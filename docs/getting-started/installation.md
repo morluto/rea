@@ -1987,8 +1987,10 @@ Set the same variables in the MCP server environment and restart/reconnect;
 `open_binary` still selects the original target file. `rea setup` retains these
 explicit settings in a saved registration. Fresh import remains the default
 when the project setting is absent. This route supports native ELF, PE and
-Mach-O programs on POSIX without provider-pinned import preparation; Windows,
-raw/DOS/DOL and special pinned-language import profiles require fresh import.
+Mach-O programs on POSIX, and the native PE programs admitted by
+[Windows Ghidra P0](../providers/windows-ghidra-p0.md) on Windows, without
+provider-pinned import preparation; raw/DOS/DOL and special pinned-language
+import profiles require fresh import.
 
 REA fingerprints only the selected `.gpr`/`.rep` pair, copies it into its owned
 runtime, verifies the copied content against the committed analysis profile,

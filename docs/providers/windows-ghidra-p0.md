@@ -305,11 +305,10 @@ restricts only child processes can still pass doctor and fail at startup with
 the message above.
 The startup-output match is limited to the English `Access is denied` text.
 
-Windows cannot open an existing Ghidra project. When the client's registration
-sets `REA_GHIDRA_PROJECT_PATH`, `rea doctor` reports a failed
-`existing_project` check and the Ghidra provider as unavailable, the same
-refusal REA returns at runtime. Unset the setting to import targets into an
-ephemeral project.
+Windows can [reuse an existing Ghidra project](../getting-started/installation.md#reuse-an-existing-ghidra-project)
+for the native PE targets listed above. REA opens only a private copy, read-only
+and without analysis. `REA_GHIDRA_CHECKPOINT_DIR` remains unavailable on
+Windows.
 
 Process creation assigns a suspended child atomically to an owned Job Object.
 Membership and kill-on-owner-close policy are verified before resume.

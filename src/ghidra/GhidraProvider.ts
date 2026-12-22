@@ -7,8 +7,6 @@ import {
   checkpointCapabilities,
   CAPABILITIES,
   existingProjectCapabilities,
-  EXISTING_PROJECT_WINDOWS_REMEDIATION,
-  EXISTING_PROJECT_WINDOWS_UNAVAILABLE,
   windowsP0Capabilities,
   WINDOWS_P0_NATIVE_PE_ARCHITECTURES,
 } from "./GhidraProviderCapabilities.js";
@@ -201,9 +199,7 @@ export class GhidraProvider implements AnalysisProviderCandidate {
       "binary_session",
       scope,
     );
-    const admission = admitGhidraInstallation(installation, {
-      existingProject: this.config.ghidraExistingProject !== undefined,
-    });
+    const admission = admitGhidraInstallation(installation);
     const readiness = admission.windowsNative;
     const availability = this.#availability(installation, admission);
     if (availability.status === "available" && signal.aborted)
@@ -214,7 +210,7 @@ export class GhidraProvider implements AnalysisProviderCandidate {
       availability,
       capabilities:
         this.config.ghidraExistingProject !== undefined
-          ? existingProjectCapabilities(installation.platform)
+          ? existingProjectCapabilities(installation.platform, readiness)
           : readiness === undefined
             ? this.config.ghidraCheckpointDirectory === undefined
               ? CAPABILITIES
@@ -232,14 +228,6 @@ export class GhidraProvider implements AnalysisProviderCandidate {
       return { status: "available", code: null, reason: null, diagnostics };
     const { refusal } = admission;
     switch (refusal.kind) {
-      case "existing_project_unsupported_host":
-        return {
-          status: "unavailable",
-          code: "unsupported_host",
-          reason: EXISTING_PROJECT_WINDOWS_UNAVAILABLE,
-          remediation: EXISTING_PROJECT_WINDOWS_REMEDIATION,
-          diagnostics,
-        };
       case "installation_rejected":
         return {
           status: "unavailable",
@@ -482,7 +470,8 @@ export class GhidraProvider implements AnalysisProviderCandidate {
       installation.status === "available"
     ) {
       if (
-        installation.platform === "win32" ||
+        (installation.platform === "win32" &&
+          inspectWindowsP0TargetSupport(target, {}).status !== "supported") ||
         ghidraPinnedLanguage(target) !== undefined ||
         !(
           target.format === "elf" ||
@@ -823,7 +812,7 @@ export class GhidraProvider implements AnalysisProviderCandidate {
 
 const existingProjectUnsupported = (): ConfigurationError => {
   const constraint =
-    "Existing-project mode supports native ELF/PE/Mach-O programs on POSIX without fresh-import loader preparation or pinned language overrides; unset REA_GHIDRA_PROJECT_PATH to use fresh import for this target/host.";
+    "Existing-project mode supports native ELF/PE/Mach-O programs on POSIX and native PE programs on Windows, without fresh-import loader preparation or pinned language overrides; unset REA_GHIDRA_PROJECT_PATH to use fresh import for this target/host.";
   return new ConfigurationError(constraint, {
     settings: [{ setting: "REA_GHIDRA_PROJECT_PATH", constraint }],
   });

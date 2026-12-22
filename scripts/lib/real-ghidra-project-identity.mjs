@@ -26,7 +26,7 @@ export async function verifyGhidraProjectIdentity({ target, entrypoint, env }) {
   if (process.platform === "win32")
     return {
       status: "not-applicable",
-      reason: "Existing Ghidra projects are not admitted on Windows.",
+      reason: "This verifier runs the POSIX analyzeHeadless script.",
     };
   assert.ok(env.GHIDRA_INSTALL_DIR, "Ghidra installation is required");
   const root = await mkdtemp(join(env.TMPDIR, "rea-project-identity-"));

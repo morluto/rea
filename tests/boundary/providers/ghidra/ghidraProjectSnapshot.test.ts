@@ -1,5 +1,9 @@
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
+  access,
   chmod,
+  open,
   rm,
   mkdir,
   readFile,
@@ -11,13 +15,14 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished } from "vitest";
 import { ArtifactResourceScope } from "../../../../src/resources/ArtifactResourceScope.js";
 import {
   copyExistingGhidraProject,
   fingerprintGhidraProject,
   resolveGhidraProject,
 } from "../../../../src/ghidra/GhidraProjectSnapshot.js";
+import { GhidraClient } from "../../../../src/ghidra/GhidraClient.js";
 import { parseConfig } from "../../../../src/config/parseConfig.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 
@@ -342,3 +347,117 @@ it.each([null, "stop-copy"])(
     expect(await readdir(destination)).toEqual([]);
   },
 );
+
+it("copies a project held open elsewhere without its leftover lock files", async () => {
+  const { source, destination } = await fixture();
+  for (const name of ["selected.lock", "selected.lock~"])
+    await writeFile(join(source, name), "stale");
+  const held = await open(join(source, "selected.rep", "data"), "r+");
+  onTestFinished(() => held.close());
+  const expectedSha256 = await fingerprintGhidraProject(
+    source,
+    "selected",
+    resources,
+  );
+  await copyExistingGhidraProject(source, destination, {
+    projectName: "selected",
+    expectedSha256,
+    resources,
+  });
+  expect((await readdir(destination)).sort()).toEqual([
+    "selected.gpr",
+    "selected.rep",
+  ]);
+  expect(await readFile(join(source, "selected.lock"), "utf8")).toBe("stale");
+});
+
+it("copies a project whose source and destination exceed 260 characters", async () => {
+  const { source, destination } = await fixture();
+  const nested = join(...Array.from({ length: 4 }, () => "d".repeat(70)));
+  const longSource = join(source, nested);
+  const longDestination = join(destination, nested);
+  await mkdir(join(longSource, "selected.rep"), { recursive: true });
+  await mkdir(longDestination, { recursive: true });
+  await writeFile(join(longSource, "selected.gpr"), "marker");
+  await writeFile(join(longSource, "selected.rep", "data"), "long program");
+  const commitment = await resolveGhidraProject(
+    { path: join(longSource, "selected.gpr") },
+    { path: join(source, "target.exe") },
+    resources,
+  );
+  await copyExistingGhidraProject(commitment.project_path, longDestination, {
+    projectName: "selected",
+    expectedSha256: commitment.sha256,
+    resources,
+  });
+  expect(
+    await readFile(join(longDestination, "selected.rep", "data"), "utf8"),
+  ).toBe("long program");
+});
+
+it("keeps the runtime copy private and removes it when startup is cancelled", async () => {
+  const { source } = await fixture();
+  const targetPath = join(source, "target.exe");
+  await writeFile(targetPath, "target");
+  const windows = process.platform === "win32";
+  const icacls = (...parameters: string[]) =>
+    execFileSync(
+      join(process.env.SystemRoot ?? "C:\\Windows", "System32", "icacls.exe"),
+      parameters,
+      { encoding: "utf8" },
+    );
+  const everyoneFullControl = "*S-1-1-0:(OI)(CI)F";
+  if (windows) icacls(source, "/grant", everyoneFullControl, "/T", "/Q");
+  const expectedSha256 = await fingerprintGhidraProject(
+    source,
+    "selected",
+    resources,
+  );
+  const controller = new AbortController();
+  let runtimeRoot = "";
+  let copied = "";
+  let aclEntries: string[] = [];
+  const client = new GhidraClient({
+    targetPath,
+    targetSha256: createHash("sha256").update("target").digest("hex"),
+    providerVersion: "fixture",
+    profileDigest: "b".repeat(64),
+    launcher: {
+      async launch(session) {
+        runtimeRoot = session.runtimeRoot;
+        const projectRoot = join(runtimeRoot, "project");
+        await mkdir(projectRoot, { recursive: true });
+        await copyExistingGhidraProject(source, projectRoot, {
+          projectName: "selected",
+          expectedSha256,
+          resources,
+        });
+        const data = join(projectRoot, "selected.rep", "data");
+        copied = await readFile(data, "utf8");
+        if (windows)
+          aclEntries = icacls(data)
+            .split(/\r?\n/u)
+            .filter((line) => line.includes(":("));
+        controller.abort("stop after copy");
+        controller.signal.throwIfAborted();
+        throw new Error("unreachable");
+      },
+    },
+  });
+  onTestFinished(async () => {
+    await client.close();
+  });
+  expect((await client.start(controller.signal)).ok).toBe(false);
+  expect(copied).toBe("original program");
+  if (windows) {
+    const inheritedUserAndSystem = aclEntries;
+    expect(inheritedUserAndSystem).toHaveLength(2);
+    for (const entry of inheritedUserAndSystem)
+      expect(entry).toMatch(/:\(I\)\(F\)/u);
+  }
+  await client.close();
+  await expect(access(runtimeRoot)).rejects.toMatchObject({ code: "ENOENT" });
+  expect(await readFile(join(source, "selected.rep", "data"), "utf8")).toBe(
+    "original program",
+  );
+});

@@ -894,8 +894,6 @@ const validateExistingProjectOptions = (
   const rawBinary = options.rawBinary;
   const override = options.languageOverride;
   if (existing !== undefined) {
-    if ((options.platform ?? HOST_PLATFORM.platform) === "win32")
-      throw new GhidraAdmissionError("existing_project_windows");
     if (existing.programName.trim() === "")
       throw new GhidraAdmissionError("existing_project_program_name");
     if (options.psp === true)

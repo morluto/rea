@@ -1,7 +1,6 @@
 import { AdmissionError } from "../kernel/AdmissionError.js";
 
 const GHIDRA_ADMISSION_CODES = [
-  "existing_project_windows",
   "existing_project_program_name",
   "existing_project_psp",
   "existing_project_dos",

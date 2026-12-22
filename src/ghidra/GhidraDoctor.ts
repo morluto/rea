@@ -5,11 +5,7 @@ import type {
   DoctorProviderCheck,
   DoctorProviderInspection,
 } from "../ports/DoctorProviderInspection.js";
-import {
-  admitGhidraInstallation,
-  EXISTING_PROJECT_WINDOWS_REMEDIATION,
-  EXISTING_PROJECT_WINDOWS_UNAVAILABLE,
-} from "./GhidraAdmission.js";
+import { admitGhidraInstallation } from "./GhidraAdmission.js";
 import {
   inspectGhidraInstallation,
   type GhidraInstallationInspection,
@@ -38,13 +34,9 @@ export const GHIDRA_DOCTOR_SETTINGS = [
 export const projectGhidraDoctorInspection = (
   inspection: GhidraInstallationInspection,
   temporaryDirectory?: GhidraTemporaryDirectoryProbe,
-  selection: { readonly existingProject: boolean } = { existingProject: false },
   javaCandidates: readonly GhidraJavaCandidate[] = [],
 ): DoctorProviderInspection => {
-  const admission = admitGhidraInstallation(inspection, selection);
-  const existingProjectRefused =
-    !admission.admitted &&
-    admission.refusal.kind === "existing_project_unsupported_host";
+  const admission = admitGhidraInstallation(inspection);
   const readiness =
     inspection.status === "available" ? admission.windowsNative : undefined;
   const temporaryDirectoryUnavailable = temporaryDirectory?.ok === false;
@@ -94,18 +86,6 @@ export const projectGhidraDoctorInspection = (
       ...(temporaryDirectory === undefined
         ? []
         : [temporaryDirectoryCheck(temporaryDirectory)]),
-      ...(existingProjectRefused
-        ? [
-            {
-              name: "existing_project",
-              ok: false as const,
-              code: "unsupported_host",
-              detail: EXISTING_PROJECT_WINDOWS_UNAVAILABLE,
-              remediation: EXISTING_PROJECT_WINDOWS_REMEDIATION,
-              classification: "unsupported_host" as const,
-            },
-          ]
-        : []),
     ],
   };
 };
@@ -172,9 +152,6 @@ export const inspectSystemGhidraProvider = async (
     return projectGhidraDoctorInspection(
       installation,
       temporaryDirectory,
-      {
-        existingProject: environment.REA_GHIDRA_PROJECT_PATH !== undefined,
-      },
       javaCandidates,
     );
   } catch (cause: unknown) {

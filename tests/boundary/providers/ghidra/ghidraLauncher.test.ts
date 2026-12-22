@@ -1021,23 +1021,26 @@ describe("Ghidra existing project", () => {
     },
   );
 
-  it("rejects a Windows existing-project open on the P0 launch path", () => {
-    expect(() =>
-      ghidraHeadlessArguments({
-        ...base,
-        platform: "win32",
-        bridgeScriptPath: win32.join(
-          "/package",
-          "bridge",
-          "ReaGhidraBridge.java",
-        ),
-      }),
-    ).toThrow(
-      expect.objectContaining({
-        _tag: "GhidraAdmissionError",
-        code: "existing_project_windows",
-      }),
+  it("opens a Windows existing project read-only without analysis", () => {
+    const arguments_ = ghidraHeadlessArguments({
+      ...base,
+      platform: "win32",
+      bridgeScriptPath: win32.join(
+        "/package",
+        "bridge",
+        "ReaGhidraBridge.java",
+      ),
+    });
+    expect(arguments_).toEqual(
+      expect.arrayContaining([
+        "-process",
+        "game.exe",
+        "-noanalysis",
+        "-readOnly",
+      ]),
     );
+    for (const refused of ["-import", "-deleteProject"])
+      expect(arguments_).not.toContain(refused);
   });
 
   it("requires a program name for -process", () => {
