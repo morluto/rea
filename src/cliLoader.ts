@@ -49,7 +49,16 @@ const selectCliRegistrations = (
   } else {
     const { command, flags } = request;
     if (flags.has("--mcp") && command.length > 0) return [];
-    if (command.length === 0 && flags.size === 1 && flags.has("--version"))
+    if (
+      flags.has("--version") &&
+      !flags.has("--help") &&
+      !flags.has("-h") &&
+      !flags.has("--llms") &&
+      !flags.has("--llms-full") &&
+      !flags.has("--mcp") &&
+      !flags.has("--update") &&
+      !flags.has("--incur-update-check")
+    )
       return [];
     for (const flag of flags)
       if (

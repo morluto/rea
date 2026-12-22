@@ -182,6 +182,15 @@ describe("lazy CLI execution", () => {
         expect(version.stderr).not.toContain(COMPLETE_CLI_IMPORT);
         expect(version.stderr).not.toContain(RESULT_OUTPUT_IMPORT);
       }
+      for (const args of [
+        ["doctor", "--version"],
+        ["doctor", "--version", "--json"],
+      ]) {
+        const version = await run(args);
+        expect(version.exitCode, version.stderr).toBe(0);
+        expect(version.stdout).toBe(`${PRODUCT_IDENTITY.packageVersion}\n`);
+        expect(version.stderr).not.toContain(COMPLETE_CLI_IMPORT);
+      }
       const retired = await run(["doctor", "--mcp", "--json", "--full-output"]);
       expect(retired.exitCode, retired.stderr).toBe(1);
       expect(JSON.parse(retired.stdout)).toMatchObject({
