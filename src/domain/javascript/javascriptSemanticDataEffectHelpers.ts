@@ -439,6 +439,19 @@ const convertedBuiltinCandidate = (
     : undefined;
 };
 
+const EVENT_EMITTER_INSTANCE = [["events", ["prototype"]]] as const;
+
+const BUILTIN_MODULE_SHARED_MARKERS: Readonly<
+  Record<string, readonly (readonly [string, readonly string[]])[]>
+> = {
+  cluster: EVENT_EMITTER_INSTANCE,
+  process: EVENT_EMITTER_INSTANCE,
+  stream: [
+    ["stream", ["Stream"]],
+    ["events", []],
+  ],
+};
+
 const convertedModuleMayBeMarked = (
   origin: JavaScriptModuleOrigin,
   node: t.Node,
@@ -463,12 +476,12 @@ const convertedModuleMayBeMarked = (
         observesPrototype,
       );
     });
-  const specifier = builtinNamespaceOrigin(origin).specifier;
   return (
     markerMayHaveChanged(origin.specifier) ||
-    (specifier === "process" &&
-      markerMayHaveChanged("events", ["prototype"])) ||
-    (specifier === "stream" && markerMayHaveChanged("events"))
+    (
+      BUILTIN_MODULE_SHARED_MARKERS[builtinNamespaceOrigin(origin).specifier] ??
+      []
+    ).some(([specifier, path]) => markerMayHaveChanged(specifier, path))
   );
 };
 

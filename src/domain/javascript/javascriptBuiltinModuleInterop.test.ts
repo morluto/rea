@@ -685,6 +685,37 @@ describe("Unproven builtin module interop", () => {
     },
   );
 
+  it.each([
+    ["cluster", 'require("events").prototype'],
+    ["cluster", 'require("events").EventEmitter.prototype'],
+    ["process", 'require("events").prototype'],
+    ["stream", 'require("events")'],
+    ["stream", 'require("stream").Stream'],
+  ])("checks the inherited %s marker on %s", (specifier, ancestor) => {
+    for (const convert of ["__importDefault", "__importStar"]) {
+      const origins = (before: string, after = "") =>
+        analyzeCommonJsSemanticFixture(
+          `${TYPESCRIPT_IMPORT_DEFAULT} ${TYPESCRIPT_5_9_IMPORT_STAR}
+           ${before}
+           const ns = ${convert}(require("${specifier}"));
+           ${after}
+           const saved = ns.default;
+           module.exports = saved;`,
+        ).bindings.find(({ name }) => name === "saved")?.provenance.origins;
+      const origin = [
+        { specifier, importedPath: [], resolutionMode: "require" },
+      ];
+      const marked = `${ancestor}.__esModule = true;`;
+      expect(origins("")).toEqual(origin);
+      expect(origins(`${ancestor}.unrelated = true;`)).toEqual(origin);
+      expect(origins("", marked)).toEqual(origin);
+      expect(origins(marked)).toEqual([]);
+      expect(origins(`${ancestor}.__proto__ = {__esModule: true};`)).toEqual(
+        [],
+      );
+    }
+  });
+
   it.each(["__importDefault", "__importStar"])(
     "observes the shared global console marker for %s",
     (convert) => {
