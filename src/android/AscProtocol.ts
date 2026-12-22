@@ -363,11 +363,62 @@ export const normalizeAscClassSearch = (
   };
 };
 
+export const ascInterruptedObservation = (
+  raw: JsonValue,
+  snapshot: ProviderProcessSnapshot,
+  target: BinaryTarget,
+  request: Extract<AndroidRequest, { operation: "search_android_classes" }>,
+) => {
+  const report = classSchema.parse(raw);
+  if (report.complete !== false || report.error?.kind !== "cancelled")
+    throw new AnalysisOutputError(
+      request.operation,
+      "ASC returned an unexpected interrupted report.",
+    );
+  if (
+    report.input.path !== target.path ||
+    report.input.sha256 !== target.sha256 ||
+    report.query !== request.input.query
+  )
+    throw new AnalysisOutputError(
+      request.operation,
+      "ASC returned a different target or query.",
+    );
+  const examined = new Set(report.coverage.examined_entries);
+  if (
+    examined.size > report.coverage.root_dex_entries ||
+    report.dexes.length !== examined.size ||
+    report.dexes.some(({ entry }) => !examined.has(entry)) ||
+    report.classes.length > report.total_classes ||
+    report.classes.some(
+      (cls) =>
+        report.dexes[cls.dex] === undefined ||
+        !cls.name.includes(request.input.query),
+    )
+  )
+    throw new AnalysisOutputError(
+      request.operation,
+      "ASC class definitions or examined DEX coverage are incomplete or inconsistent.",
+    );
+  return ascPartialObservation(target, request, raw, {
+    result: { status: "partial", complete: false },
+    rawResult: raw,
+    limitations: [
+      ...LIMITATIONS,
+      "The worker was interrupted after the listed DEX entries were examined; later entries and their matches were not examined.",
+    ],
+    locations: [],
+  });
+};
+
 export const ascPartialObservation = (
   target: BinaryTarget,
   request: AndroidRequest,
   raw: JsonValue,
-  completed?: AndroidAnalysisExecution,
+  completed?: Pick<
+    AndroidAnalysisExecution,
+    "result" | "rawResult" | "limitations" | "locations"
+  >,
 ) =>
   createEvidence(target, ASC_PROVIDER_IDENTITY, {
     operation: request.operation,

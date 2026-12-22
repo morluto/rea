@@ -66,8 +66,12 @@ if (mode === "wrong-identity") result.input.sha256 = "${"d".repeat(64)}";
 if (mode === "incomplete") result.coverage.examined_entries = [];
 if (mode === "unavailable") {result.complete=false; result.error={kind:"provider_unavailable",message:"missing reviewed ASC installation"};}
 if (mode === "changed-target") writeFileSync(field("--apk"),"changed input");
+const interrupted = mode.startsWith("interrupted");
+if (interrupted) { result.complete = false; result.error = {kind:"cancelled",message:"Cancelled; retained evidence is partial."}; }
+if (mode === "interrupted-wrong-identity") result.input.sha256 = "${"d".repeat(64)}";
 if (mode === "output-limit") process.stdout.write("x".repeat(16384));
 else if (mode === "stall") {writeFileSync(${JSON.stringify(marker)},"started");setInterval(()=>{},1000);}
+else if (interrupted) {const text=JSON.stringify(result);process.stdout.write(mode === "interrupted-invalid" ? text.slice(0, Math.floor(text.length / 2)) : text, () => writeFileSync(${JSON.stringify(marker)},"started"));setInterval(()=>{},1000);}
 else {process.stdout.write(JSON.stringify(result));process.exitCode=result.complete?0:1;}
 `,
   );
@@ -875,4 +879,114 @@ it("launches the interpreter without a launcher-path command check and still cle
   expect(() => process.kill(-launches[0]!.pid!, 0)).toThrowError(
     expect.objectContaining({ code: "ESRCH" }),
   );
+});
+
+it("retains the examined classes of a report interrupted by the worker deadline", async () => {
+  const { service, apk } = await fixture("interrupted-timeout", {
+    REA_ASC_OPERATION_TIMEOUT_MS: "1000",
+  });
+  const result = await service.execute("search_android_classes", {
+    path: apk,
+    query: "Target",
+  });
+  if (result.ok) throw new Error("Expected a timeout");
+  expect(result.error).toMatchObject({
+    _tag: "AnalysisTimeoutError",
+    partialObservation: {
+      raw_result: {
+        complete: false,
+        error: { kind: "cancelled" },
+        classes: [
+          { descriptor: "Lfixture/Target;" },
+          { descriptor: "Lfixture/Target;" },
+        ],
+      },
+    },
+  });
+  const evidence = parseEvidence(
+    JSON.parse(JSON.stringify(result.error.partialObservation)),
+  );
+  expect(evidence.normalized_result).toEqual({
+    status: "partial",
+    complete: false,
+  });
+  expect(evidence.subject).toMatchObject({
+    identity: {
+      sha256: createHash("sha256")
+        .update(await readFile(apk))
+        .digest("hex"),
+    },
+  });
+  expect(evidence.limitations.join(" ")).toMatch(/interrupted/u);
+});
+
+it("retains the examined classes of a report interrupted by caller cancellation", async () => {
+  const { service, apk, marker } = await fixture("interrupted-cancel");
+  const controller = new AbortController();
+  const reason = { request: "cancel ASC" };
+  const pending = service.execute(
+    "search_android_classes",
+    { path: apk, query: "Target" },
+    { signal: controller.signal },
+  );
+  await expect
+    .poll(() => readFile(marker, "utf8").catch(() => ""))
+    .toBe("started");
+  controller.abort(reason);
+  const result = await pending;
+  if (result.ok) throw new Error("Expected a cancellation");
+  expect(result.error).toMatchObject({
+    _tag: "AnalysisCancelledError",
+    partialObservation: {
+      raw_result: {
+        complete: false,
+        classes: [
+          { descriptor: "Lfixture/Target;" },
+          { descriptor: "Lfixture/Target;" },
+        ],
+      },
+    },
+  });
+  expect(result.error.cause).toBe(reason);
+});
+
+it.each(["interrupted-invalid", "interrupted-wrong-identity"])(
+  "keeps the interruption as the only outcome when the final report is unusable, %s",
+  async (mode) => {
+    const { service, apk } = await fixture(mode, {
+      REA_ASC_OPERATION_TIMEOUT_MS: "1000",
+    });
+    const result = await service.execute("search_android_classes", {
+      path: apk,
+      query: "Target",
+    });
+    if (result.ok) throw new Error("Expected a timeout");
+    expect(result.error).toMatchObject({ _tag: "AnalysisTimeoutError" });
+    expect(result.error.partialObservation).toBeUndefined();
+  },
+);
+
+it("exposes the retained interrupted report through the MCP error result", async () => {
+  const { provider, apk } = await fixture("interrupted-timeout", {
+    REA_ASC_OPERATION_TIMEOUT_MS: "1000",
+  });
+  const harness = await createApplicationMcpHarness({
+    serverOptions: { androidAnalysis: provider },
+    clientIdentity: { name: "android-asc-interrupted", version: "1" },
+  });
+  try {
+    const response = await harness.client.callTool({
+      name: "search_android_classes",
+      arguments: { path: apk, query: "Target" },
+    });
+    expect(response.isError).toBe(true);
+    const delivered = JSON.stringify([
+      response.content,
+      response.structuredContent,
+    ]);
+    expect(delivered).toContain("fixture.Target");
+    expect(delivered).toContain("cancelled");
+  } finally {
+    await harness.close();
+  }
 });

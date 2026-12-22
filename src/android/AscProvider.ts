@@ -17,7 +17,10 @@ import {
   ArtifactResourceScope,
   ArtifactResourceRetryFailure,
 } from "../resources/index.js";
-import { AnalysisError } from "../domain/analysisErrorBase.js";
+import {
+  AnalysisError,
+  type AnalysisPartialObservation,
+} from "../domain/analysisErrorBase.js";
 import {
   AnalysisCancelledError,
   AnalysisCapabilityUnavailableError,
@@ -42,7 +45,10 @@ import {
 } from "../filesystem/OwnedRegularFile.js";
 import { hashStableFile } from "../filesystem/StableFileHash.js";
 import { AbortedWait, waitForAbortable } from "../process/AbortablePromise.js";
-import { runOwnedCommand } from "../process/OwnedCommand.js";
+import {
+  OwnedCommandFailure,
+  runOwnedCommand,
+} from "../process/OwnedCommand.js";
 import { ProviderStartupDeadline } from "../process/ProviderDeadline.js";
 import type { ProviderProcessSnapshot } from "../process/ProviderProcess.js";
 import { capturedProviderOutput } from "../process/capturedProviderOutput.js";
@@ -64,6 +70,7 @@ import {
 } from "./AscConfiguration.js";
 import {
   ascFailureDialect,
+  ascInterruptedObservation,
   ascPartialObservation,
   ascTimeoutIfInterrupted,
   normalizeAscClassSearch,
@@ -255,6 +262,13 @@ export class AscProvider implements AndroidAnalysisPort {
                   );
                   return completed;
                 },
+                retainInterrupted: (observed, snapshot) =>
+                  ascInterruptedObservation(
+                    observed,
+                    snapshot,
+                    target,
+                    request,
+                  ),
               });
               await this.#verifyTarget(
                 target,
@@ -367,6 +381,10 @@ export class AscProvider implements AndroidAnalysisPort {
         raw: JsonValue,
         snapshot: ProviderProcessSnapshot,
       ) => T;
+      readonly retainInterrupted?: (
+        raw: JsonValue,
+        snapshot: ProviderProcessSnapshot,
+      ) => AnalysisPartialObservation;
     },
   ): Promise<T> {
     const { operation } = invocation;
@@ -442,6 +460,24 @@ export class AscProvider implements AndroidAnalysisPort {
         throw failure.cleanupIncomplete
           ? analysisErrorWithCleanupDependencies(primary, failure, operation)
           : primary.retainSecondaryFailure(failure);
+      }
+      if (
+        observation === undefined &&
+        invocation.retainInterrupted !== undefined &&
+        cause instanceof OwnedCommandFailure &&
+        cause.snapshot !== null
+      ) {
+        let interrupted: AnalysisPartialObservation | undefined;
+        try {
+          interrupted = invocation.retainInterrupted(
+            parseAscOutput(cause.snapshot, operation),
+            cause.snapshot,
+          );
+        } catch {
+          interrupted = undefined;
+        }
+        if (interrupted !== undefined)
+          failure.retainPartialObservation(interrupted);
       }
       throw failure;
     }
