@@ -7,6 +7,7 @@ import {
 import type { BinaryTarget } from "../../domain/binaryTargetTypes.js";
 import { openBinaryInputSchema } from "../../contracts/sessionLifecycleInputs.js";
 import { createEvidence, parseEvidence } from "../../domain/evidence.js";
+import { espAppTargetFixture } from "../../domain/espAppTarget.fixture.js";
 import {
   createImmutableEvidenceBundle,
   parseEvidenceBundle,
@@ -69,6 +70,7 @@ const TARGETS: TargetFixtures = {
     ...singleArchitectureTarget("raw-binary", "m68k"),
     rawLoad: rawLoadAtEntry("0x1000"),
   },
+  "esp-app-program": espAppTargetFixture(),
   "gamecube-dol": {
     ...singleArchitectureTarget("gamecube-dol", "powerpc"),
     byteOrder: "big",
@@ -252,4 +254,30 @@ describe("target format vocabularies", () => {
       });
     },
   );
+
+  it("reports the ESP app occurrence and caller-supplied dump offsets", () => {
+    const app = espAppTargetFixture("ota_0");
+    expect(binaryTargetSummary(app)).toEqual({
+      path: app.path,
+      sha256: app.sha256,
+      kind: "executable",
+      format: "esp-app-program",
+      architecture: "riscv",
+      occurrence_id: app.espApp.occurrence_id,
+      chip: "esp32c3",
+      flash_offset: 0,
+      partition_table_offset: 0x9000,
+      entry_point: "0x40380000",
+    });
+    expect(
+      binaryTargetSummary({
+        ...app,
+        espFlash: {
+          selected: true,
+          flashOffset: null,
+          partitionTableOffset: null,
+        },
+      }),
+    ).toMatchObject({ flash_offset: null, partition_table_offset: null });
+  });
 });

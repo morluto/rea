@@ -13,7 +13,9 @@ order, `e_type`, `e_flags`, and the ISA string that `.riscv.attributes`
 declares. Recognition does not mean every provider or RISC-V variant is
 supported. Existing PE, managed and Mach-O architecture sets are unchanged.
 Headerless inputs use the separate [raw-binary admission
-boundary](raw-binary.md); raw RISC-V images are not supported.
+boundary](raw-binary.md); raw RISC-V images are not supported. An ESP32-C3,
+ESP32-C6 or ESP32-H2 app opens from its flash dump through
+[its own route](../esp-flash-image.md#open-one-esp-app-in-ghidra).
 
 The Ghidra lane admits little-endian `ET_EXEC` images and position-independent
 executables (`ET_DYN` with `PT_INTERP`) with no `EF_RISCV_RVE`, `EF_RISCV_TSO`,

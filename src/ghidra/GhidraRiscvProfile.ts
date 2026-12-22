@@ -244,11 +244,8 @@ const ghidraRiscvSectionOverlapRefusal = (
 export const ghidraRiscvUnsupportedReason = (
   target: BinaryTarget,
 ): string | null => {
-  if (target.kind !== "executable" || target.architecture !== "riscv")
-    return null;
+  if (target.format !== "elf" || target.architecture !== "riscv") return null;
   const metadata = target.riscv;
-  if (target.format !== "elf")
-    return "RISC-V analysis requires ELF header metadata; a family name alone does not select an ISA or ABI.";
   if (metadata.byteOrder !== "little")
     return "This Ghidra RISC-V lane supports little-endian images only; Ghidra 12.1.4 ships no big-endian RISC-V language.";
   if (metadata.elfClass !== 32 && metadata.elfClass !== 64)
@@ -285,7 +282,7 @@ export const ghidraRiscvLoadPreparation = (
   target: BinaryTarget,
 ): GhidraRiscvLoadPreparation | undefined => {
   if (
-    target.kind !== "executable" ||
+    target.format !== "elf" ||
     target.architecture !== "riscv" ||
     ghidraRiscvUnsupportedReason(target) !== null
   )
@@ -323,7 +320,7 @@ export const ghidraRiscvLoadPreparationParameters = (
 export const ghidraRiscvCallingConvention = (
   target: BinaryTarget,
 ): GhidraRiscvCallingConvention | undefined =>
-  target.kind === "executable" &&
+  target.format === "elf" &&
   target.architecture === "riscv" &&
   ghidraRiscvUnsupportedReason(target) === null
     ? ghidraRiscvLane(target.riscv)?.callingConvention
@@ -332,7 +329,7 @@ export const ghidraRiscvCallingConvention = (
 export const ghidraRiscvLanguageOverride = (
   target: BinaryTarget,
 ): GhidraLanguageOverride | undefined =>
-  target.kind === "executable" &&
+  target.format === "elf" &&
   target.architecture === "riscv" &&
   ghidraRiscvUnsupportedReason(target) === null
     ? {
@@ -345,7 +342,7 @@ export const ghidraRiscvProfileParameters = (
   target: BinaryTarget,
 ): Readonly<Record<string, JsonValue>> => {
   if (
-    target.kind !== "executable" ||
+    target.format !== "elf" ||
     target.architecture !== "riscv" ||
     target.riscv === undefined
   )
@@ -397,8 +394,7 @@ export const ghidraRiscvProfileParameters = (
 export const ghidraRiscvLimitations = (
   target: BinaryTarget,
 ): readonly string[] => {
-  if (target.kind !== "executable" || target.architecture !== "riscv")
-    return [];
+  if (target.format !== "elf" || target.architecture !== "riscv") return [];
   const convention = ghidraRiscvCallingConvention(target);
   const floatAbi = riscvFloatAbi(target.riscv.flags);
   const isa = target.riscv.isa;

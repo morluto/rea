@@ -21,6 +21,7 @@ import {
   binaryTargetIdentity,
   directoryTargetIdentitySchema,
   type DirectoryTargetIdentity,
+  fileTargetSelectionIssue,
   fileTargetSelectionSchema,
   nonFileTargetIdentitySchema,
   sessionTargetIdentitySchema,
@@ -68,13 +69,6 @@ export const providerSchema = z.strictObject({
   name: z.string().min(1),
   version: z.string().nullable(),
 });
-const SELECTION_FORMATS: Readonly<
-  Record<FileTargetSelection["kind"], readonly string[]>
-> = {
-  "entry-point": ["raw-binary", "gamecube-dol"],
-  "esp-flash": ["esp-flash-image"],
-  "universal-slice": ["mach-o-universal"],
-};
 const subjectIdentitySchema = withEvidenceSubjectDeclaration(
   z.strictObject({
     kind: z.literal("file"),
@@ -82,15 +76,9 @@ const subjectIdentitySchema = withEvidenceSubjectDeclaration(
     selection: fileTargetSelectionSchema.nullable(),
   }),
 ).superRefine((identity, context) => {
-  if (
-    identity.selection !== null &&
-    !SELECTION_FORMATS[identity.selection.kind].includes(identity.format)
-  )
-    context.addIssue({
-      code: "custom",
-      path: ["selection"],
-      message: `A ${identity.selection.kind} selection does not apply to format ${identity.format}`,
-    });
+  const message = fileTargetSelectionIssue(identity, "observation");
+  if (message !== undefined)
+    context.addIssue({ code: "custom", path: ["selection"], message });
 });
 const fileSubjectSchema = z.strictObject({
   identity: subjectIdentitySchema,

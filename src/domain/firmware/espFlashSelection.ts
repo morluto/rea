@@ -18,9 +18,10 @@ export const espFlashSelectionError = (input: {
   if (
     (input.flashOffset !== undefined ||
       input.partitionTableOffset !== undefined) &&
-    input.format !== "esp-flash-image"
+    input.format !== "esp-flash-image" &&
+    input.format !== "esp-app-program"
   )
-    return "flash_offset and partition_table_offset apply only with format=esp-flash-image";
+    return "flash_offset and partition_table_offset apply only with format=esp-flash-image or format=esp-app-program";
   if (
     input.partitionTableOffset !== undefined &&
     input.partitionTableOffset % ESP_PARTITION_TABLE_SECTOR_BYTES !== 0

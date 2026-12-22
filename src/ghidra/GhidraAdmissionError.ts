@@ -14,6 +14,7 @@ const GHIDRA_ADMISSION_CODES = [
   "existing_project_elf_image_base",
   "existing_project_analysis",
   "gamecube_dol_combined",
+  "esp_app_combined",
   "psp_combined",
   "psp_raw_binary",
   "mips_soft_float_scope",

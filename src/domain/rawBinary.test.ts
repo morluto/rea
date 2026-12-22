@@ -434,7 +434,10 @@ describe("raw-binary admission results", () => {
   });
 
   it("keeps every format, architecture and entry pairing result", () => {
-    const rows = [undefined, ...TARGET_FORMAT_HINTS].flatMap((format) =>
+    const hints = TARGET_FORMAT_HINTS.filter(
+      (format) => format !== "esp-app-program",
+    );
+    const rows = [undefined, ...hints].flatMap((format) =>
       [undefined, "arm"].flatMap((architecture) =>
         [undefined, "0x8000000"].map((entryPoint) => [
           format,

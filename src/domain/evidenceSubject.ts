@@ -10,6 +10,7 @@ import {
   BINARY_TARGET_FORMATS,
   targetFormatsOfKind,
 } from "./targetFormats.js";
+import { espAppProgramDeclaration } from "./targetIdentity.js";
 
 const nonArtifactTargetFormats = BINARY_TARGET_FORMATS.filter(
   (format) =>
@@ -38,7 +39,11 @@ export const evidenceSubjectFormatSchema = z.enum([
 ]);
 
 const detectedEvidenceSubjectDeclaration = {
-  format: evidenceSubjectFormatSchema.exclude(["raw-binary", "gamecube-dol"]),
+  format: evidenceSubjectFormatSchema.exclude([
+    "raw-binary",
+    "gamecube-dol",
+    espAppProgramDeclaration.format.value,
+  ]),
   architecture: z
     .enum(BINARY_ARCHITECTURES)
     .exclude([...RAW_ONLY_ARCHITECTURES])
@@ -65,4 +70,5 @@ export const withEvidenceSubjectDeclaration = <
     base.extend(detectedEvidenceSubjectDeclaration),
     base.extend(rawEvidenceSubjectDeclaration),
     base.extend(gamecubeEvidenceSubjectDeclaration),
+    base.extend(espAppProgramDeclaration),
   ]);

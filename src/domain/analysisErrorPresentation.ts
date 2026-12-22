@@ -269,7 +269,9 @@ export const analysisErrorRemediationAction = (
     error instanceof BinaryTargetError &&
     error.constraint === "load_selection_rejected"
   )
-    return "Correct the reported load argument (format, architecture, architecture_variant, entry_point, base_address, or vector_table_address) and retry.";
+    return error.field === "occurrence_id" || error.field === "chip"
+      ? error.reason
+      : "Correct the reported load argument (format, architecture, architecture_variant, entry_point, base_address, or vector_table_address) and retry.";
   if (
     error instanceof BinaryTargetError &&
     error.constraint === "target_in_use"
@@ -583,7 +585,7 @@ const outcomeUserMessage = (error: AnalysisError): string => {
       ? `This operation opens a file or an Apple bundle directory (${OPENABLE_APPLE_BUNDLE_TYPES_TEXT}); this target is another directory. Directory-capable operations are inspect_desktop_application, audit_release_exposure, and analyze_javascript_application for JavaScript/Electron applications.`
       : error.constraint === undefined
         ? `${error.message}. Check that the path exists, is readable, and points to a supported file.`
-        : `${error.message}.`;
+        : `${error.message.replace(/\.$/u, "")}.`;
   if (error._tag === "ProcessCaptureError")
     return (
       error.userMessage ??
@@ -711,14 +713,17 @@ const presentedRelatedInputs = (
       return { operations: ["inspect_plist"] };
     if (error.constraint === "load_selection_rejected")
       return {
-        parameters: [
-          "format",
-          "architecture",
-          "architecture_variant",
-          "entry_point",
-          "base_address",
-          "vector_table_address",
-        ],
+        parameters:
+          error.field === "occurrence_id" || error.field === "chip"
+            ? ["format", "occurrence_id", "chip"]
+            : [
+                "format",
+                "architecture",
+                "architecture_variant",
+                "entry_point",
+                "base_address",
+                "vector_table_address",
+              ],
       };
     if (error.constraint === "wasm_requires_static_inspection")
       return { operations: ["inspect_wasm_artifact"] };

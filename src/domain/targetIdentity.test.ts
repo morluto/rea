@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import { rawLoadAtEntry } from "./rawBinary.fixture.js";
 import type { BinaryTarget } from "./binaryTargetTypes.js";
+import { espAppTargetFixture } from "./espAppTarget.fixture.js";
 import {
   binaryTargetIdentity,
+  sameTargetCoordinates,
   sameTargetIdentity,
   targetIdentityKey,
   urlTargetIdentitySchema,
@@ -13,6 +15,24 @@ import {
 const SHA256 = "a".repeat(64);
 
 describe("target identity key", () => {
+  it("keeps same-byte ESP slots distinct", () => {
+    const app = espAppTargetFixture();
+    const sibling = espAppTargetFixture("ota_0");
+    const identity = binaryTargetIdentity(app);
+    const otherSlot = binaryTargetIdentity(sibling);
+    expect(sibling.espApp.slot_sha256).toBe(app.espApp.slot_sha256);
+    expect(identity.selection).toEqual({
+      kind: "esp-app",
+      version: 1,
+      occurrence_id: app.espApp.occurrence_id,
+      chip: "esp32c3",
+      flash_offset: 0,
+      partition_table_offset: 0x9000,
+    });
+    expect(sameTargetIdentity(identity, otherSlot)).toBe(false);
+    expect(sameTargetCoordinates(identity, otherSlot)).toBe(false);
+  });
+
   it("does not depend on member order", () => {
     const identity: FileTargetIdentity = {
       kind: "file",

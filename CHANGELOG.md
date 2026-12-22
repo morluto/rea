@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Open a selected ESP32-C3, ESP32-C6 or ESP32-H2 app from a flash dump in Ghidra on Linux. REA checks the imported segments, bytes and entry against the dump before answering.
+
+- Place ESP32-C6 and ESP32-H2 segments past `0x42200000` when the app descriptor declares an MMU page size that covers them.
+
 - Compare normalized function text faster when many qualified symbols share the same suffix.
 
 - Avoid reusing a recorded editor name when the request supplies the editor ID and only one field starts with `last`. [#23128](https://github.com/morluto/rea/pull/23128). Thanks @Plastic-time.

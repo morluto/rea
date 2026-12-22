@@ -17,6 +17,10 @@ import type {
 import { err, ok } from "../domain/result.js";
 import { cancelledBy, isAborted } from "../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
+import {
+  espAppProgramProviderProfileError,
+  espAppProgramProviderSupport,
+} from "../domain/providerAlternativeRecovery.js";
 import type {
   AnalysisClient,
   AnalysisProviderBoundClientFactory,
@@ -256,6 +260,8 @@ export class IdaProvider implements AnalysisProviderCandidate {
     };
   }
   inspectTargetSupport(target: BinaryTarget): ProviderTargetSupport {
+    if (target.format === "esp-app-program")
+      return espAppProgramProviderSupport(target);
     const diagnostics = {
       target_kind: target.kind,
       target_format: target.format,
@@ -379,6 +385,8 @@ export class IdaProvider implements AnalysisProviderCandidate {
   ) {
     if (isAborted(options?.signal))
       return err(cancelledBy("ida:profile", options.signal));
+    if (target.format === "esp-app-program")
+      return err(espAppProgramProviderProfileError(target, "ida"));
     const config = await this.#configuration(options);
     if (!config.ok) return config;
     const profile = createAnalysisProfile(IDA_PROVIDER_IDENTITY, {

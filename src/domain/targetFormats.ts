@@ -65,6 +65,7 @@ export const BINARY_TARGET_FORMAT_KINDS = {
   "amiga-hunk": "archive",
   bflt: "archive",
   "esp-flash-image": "archive",
+  "esp-app-program": "executable",
   fit: "archive",
   "windows-prefetch": "archive",
   swf: "archive",
@@ -116,6 +117,7 @@ export const TARGET_FORMAT_HINTS = [
   "raw-binary",
   "gamecube-dol",
   "esp-flash-image",
+  "esp-app-program",
   "esp8266-image",
 ] as const satisfies readonly TargetFormat[];
 

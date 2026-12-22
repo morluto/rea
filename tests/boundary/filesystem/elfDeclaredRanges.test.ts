@@ -275,7 +275,10 @@ it("detects PT_INTERP in program headers and records hasInterpreter for RISC-V",
   expect(withoutInterp.ok).toBe(true);
   if (!withoutInterp.ok) throw withoutInterp.error;
   expect(withoutInterp.value.architecture).toBe("riscv");
-  if (withoutInterp.value.architecture === "riscv") {
+  if (
+    withoutInterp.value.format === "elf" &&
+    withoutInterp.value.architecture === "riscv"
+  ) {
     expect(withoutInterp.value.riscv.hasInterpreter).toBeUndefined();
   }
 
@@ -284,7 +287,10 @@ it("detects PT_INTERP in program headers and records hasInterpreter for RISC-V",
   expect(withInterp.ok).toBe(true);
   if (!withInterp.ok) throw withInterp.error;
   expect(withInterp.value.architecture).toBe("riscv");
-  if (withInterp.value.architecture === "riscv") {
+  if (
+    withInterp.value.format === "elf" &&
+    withInterp.value.architecture === "riscv"
+  ) {
     expect(withInterp.value.riscv.hasInterpreter).toBe(true);
   }
 });

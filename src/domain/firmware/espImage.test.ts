@@ -13,7 +13,7 @@ import {
   recognizeEspImage,
 } from "./espImage.js";
 import {
-  classifyEspSegment,
+  espSegmentPlacement,
   espChipForId,
   espSegmentLengthLimit,
   espPageSizedMappingAmbiguity,
@@ -262,36 +262,64 @@ describe("ESP image segment classification", () => {
     ]);
   });
 
-  it("leaves ESP32-C6 mapping unknown where the bootloader page size decides it", () => {
-    const bytes = espImage({
-      chipId: 0x0d,
-      segments: [
-        { address: 0x4200_0020, data: appDescriptor({ mmuPageSizeLog2: 16 }) },
-        { address: 0x4210_0000, data: pattern(16, 1) },
-        { address: 0x4230_0000, data: pattern(16, 2) },
-        { address: 0x4300_0000, data: pattern(16, 3) },
-      ],
-    });
-    const chip = espChipForId(0x0d);
-    if (chip === undefined) throw new Error("Expected ESP32-C6 fixture chip");
-    expect(espPageSizedMappingAmbiguity(chip)).toEqual({
-      low: 0x4220_0000,
-      high: 0x4300_0000,
-    });
-    expect(classifications(bytes)).toEqual([
-      "mapped",
-      "mapped",
-      "unknown",
-      "loaded",
-    ]);
-    expect(image(bytes).limitations).toEqual([
-      ESP_IMAGE_LIMITATIONS.unclassifiedPages(
-        "esp32c6",
-        0x4220_0000,
-        0x4300_0000,
-      ),
-    ]);
-  });
+  it.each([
+    { log2: 16, high: 0x4300_0000, placed: ["mapped", "mapped", "mapped"] },
+    { log2: 15, high: 0x4280_0000, placed: ["mapped", "mapped", "unknown"] },
+    { log2: 14, high: 0x4240_0000, placed: ["mapped", "unknown", "unknown"] },
+    { log2: 13, high: 0x4220_0000, placed: ["unknown", "unknown", "unknown"] },
+    { log2: 12, high: undefined, placed: ["unknown", "unknown", "unknown"] },
+    { log2: 17, high: undefined, placed: ["unknown", "unknown", "unknown"] },
+    { log2: 0, high: undefined, placed: ["unknown", "unknown", "unknown"] },
+  ] as const)(
+    "places ESP32-C6 segments with the app's declared MMU page size (2^$log2)",
+    ({ log2, high, placed }) => {
+      const bytes = espImage({
+        chipId: 0x0d,
+        segments: [
+          {
+            address: 0x4200_0020,
+            data: appDescriptor({ mmuPageSizeLog2: log2 }),
+          },
+          { address: 0x4220_0000, data: pattern(16, 1) },
+          { address: 0x4240_0000, data: pattern(16, 2) },
+          { address: 0x4280_0000, data: pattern(16, 3) },
+          { address: 0x4300_0000, data: pattern(16, 4) },
+        ],
+      });
+      const chip = espChipForId(0x0d);
+      if (chip?.pageSizedMapping === undefined)
+        throw new Error("Expected ESP32-C6 page sizes");
+      const ambiguity = { low: 0x4220_0000, high: 0x4300_0000 };
+      expect(espPageSizedMappingAmbiguity(chip.pageSizedMapping)).toEqual(
+        ambiguity,
+      );
+      expect(
+        espSegmentPlacement(chip, 0x4200_0000, 2 ** log2).endExclusive,
+      ).toBe(high ?? 0x4200_0000 + 2 ** log2 * 256);
+      expect(classifications(bytes)).toEqual(["mapped", ...placed, "loaded"]);
+      const kinds: readonly string[] = placed;
+      expect(image(bytes).limitations).toEqual([
+        ...(kinds.includes("mapped")
+          ? [
+              ESP_IMAGE_LIMITATIONS.declaredPages(
+                "esp32c6",
+                2 ** log2,
+                ambiguity.low,
+              ),
+            ]
+          : []),
+        ...(kinds.includes("unknown")
+          ? [
+              ESP_IMAGE_LIMITATIONS.unclassifiedPages(
+                "esp32c6",
+                ambiguity.low,
+                ambiguity.high,
+              ),
+            ]
+          : []),
+      ]);
+    },
+  );
 
   it("derives the ISA from chip_id, not from the series letter", () => {
     expect(espChipForId(0x20)).toMatchObject({
@@ -302,7 +330,9 @@ describe("ESP image segment classification", () => {
       target: "esp32s3",
       isa: "xtensa",
     });
-    expect(classifyEspSegment(espChipForId(0x12), 0x4800_0000)).toBe("mapped");
+    expect(
+      espSegmentPlacement(espChipForId(0x12), 0x4800_0000).classification,
+    ).toBe("mapped");
   });
 });
 

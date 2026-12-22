@@ -1,4 +1,5 @@
 import { gamecubeDolTargetFixture } from "../domain/gamecubeDol.fixture.js";
+import { espAppTargetFixture } from "../domain/espAppTarget.fixture.js";
 import { AnalysisSettings } from "../application/AnalysisSettings.js";
 import { runtimeAnalysisConfig } from "../config/runtimeAnalysisSettings.js";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
@@ -75,6 +76,36 @@ describe("Hopper provider capabilities", () => {
 });
 
 describe("Hopper provider target support", () => {
+  it("preserves ESP app controls when directing the caller to Ghidra", async () => {
+    const config = parseConfig({});
+    if (!config.ok) throw config.error;
+    const provider = new HopperProvider(config.value, silentLogger, {});
+    const target = espAppTargetFixture("ota_0");
+    const support = provider.inspectTargetSupport(target);
+    expect(support).toMatchObject({
+      status: "unsupported",
+      code: "target_format_unsupported",
+      diagnostics: {
+        selection: {
+          format: "esp-app-program",
+          occurrence_id: target.espApp.occurrence_id,
+          chip: "esp32c3",
+          flash_offset: "0x0",
+          partition_table_offset: "0x9000",
+        },
+      },
+    });
+    expect(support.reason).toContain('open_binary with provider_id "ghidra"');
+    expect(support.reason).toContain(target.espApp.occurrence_id);
+    expect(await provider.resolveAnalysisProfile(target)).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisCapabilityUnavailableError",
+        remediationAction: expect.stringContaining(target.espApp.occurrence_id),
+      },
+    });
+  });
+
   it("declines caller-selected gamecube-dol targets before the ELF powerpc gate", () => {
     const config = parseConfig({});
     if (!config.ok) throw new Error("expected valid configuration");

@@ -8,11 +8,20 @@ import {
 import { evidenceBundleSchema } from "./evidenceBundle.js";
 import { evidenceSchema } from "./evidence.js";
 import { evidenceSubjectFormatSchema } from "./evidenceSubject.js";
+import { espAppTargetFixture } from "./espAppTarget.fixture.js";
 
 const evidenceSubject = evidenceSchema.shape.subject;
 const snapshotSubject =
   analysisSnapshotSchema.shape.entries.element.shape.execution.shape.subject;
 const digest = "a".repeat(64);
+const espAppSelection = {
+  kind: "esp-app",
+  version: 1,
+  occurrence_id: espAppTargetFixture().espApp.occurrence_id,
+  chip: "esp32c3",
+  flash_offset: null,
+  partition_table_offset: 0x9000,
+};
 
 describe("persisted observation subject declarations", () => {
   it("keeps Evidence and cache admission aligned for every format and architecture", () => {
@@ -29,7 +38,7 @@ describe("persisted observation subject declarations", () => {
             kind: "file",
             sha256: digest,
             ...declaration,
-            selection: null,
+            selection: format === "esp-app-program" ? espAppSelection : null,
           },
           name: "fixture",
           local_path: "/tmp/fixture",
@@ -38,10 +47,12 @@ describe("persisted observation subject declarations", () => {
           architecture !== "unsupported" &&
           (format === "gamecube-dol"
             ? architecture === "powerpc"
-            : format === "raw-binary" ||
-              !(RAW_ONLY_ARCHITECTURES as readonly unknown[]).includes(
-                architecture,
-              ));
+            : format === "esp-app-program"
+              ? architecture === "riscv"
+              : format === "raw-binary" ||
+                !(RAW_ONLY_ARCHITECTURES as readonly unknown[]).includes(
+                  architecture,
+                ));
         expect(evidence.success, JSON.stringify(declaration)).toBe(allowed);
         const manifest = evidenceBundleSchema.shape.artifacts.element.safeParse(
           {
@@ -69,5 +80,57 @@ describe("persisted observation subject declarations", () => {
         extra: true,
       }).success,
     ).toBe(false);
+  });
+
+  it("requires a versioned ESP app occurrence in Evidence and snapshots", () => {
+    const program = {
+      kind: "file",
+      sha256: digest,
+      format: "esp-app-program",
+      architecture: "riscv",
+      selection: espAppSelection,
+    };
+    const accepts = (identity: unknown, kind: "executable" | "archive") => [
+      evidenceSubject.safeParse({
+        identity,
+        name: "fixture",
+        local_path: "/tmp/flash.bin",
+      }).success,
+      analysisSnapshotSchema.shape.target.safeParse({ kind, identity }).success,
+    ];
+    for (const chip of ["esp32c3", "esp32c6", "esp32h2"]) {
+      const selection = { ...espAppSelection, chip };
+      expect(accepts({ ...program, selection }, "executable")).toEqual([
+        true,
+        true,
+      ]);
+    }
+    expect(
+      accepts(
+        { ...program, format: "esp-flash-image", architecture: null },
+        "archive",
+      ),
+    ).toEqual([false, false]);
+    expect(accepts({ ...program, architecture: "arm" }, "executable")).toEqual([
+      false,
+      false,
+    ]);
+    for (const selection of [
+      null,
+      {
+        kind: "esp-flash",
+        flash_offset: null,
+        partition_table_offset: 0x9000,
+      },
+      { ...espAppSelection, version: 2 },
+      { ...espAppSelection, occurrence_id: digest },
+      { ...espAppSelection, chip: "esp32c61" },
+      { ...espAppSelection, flash_offset: -1 },
+    ]) {
+      expect(accepts({ ...program, selection }, "executable")).toEqual([
+        false,
+        false,
+      ]);
+    }
   });
 });

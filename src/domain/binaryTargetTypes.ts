@@ -1,3 +1,4 @@
+import type { EspAppProgram } from "./firmware/espAppProgram.js";
 import type { AnalysisDatabaseEngine } from "./analysisDatabase.js";
 import type { DolHeader } from "./gamecubeDol.js";
 import type {
@@ -384,6 +385,18 @@ export type BinaryTarget =
       readonly rawLoad: RawBinaryLoad;
       readonly executableRole?: never;
       readonly managed?: never;
+    })
+  | (BinaryTargetIdentity & {
+      readonly kind: "executable";
+      readonly format: "esp-app-program";
+      readonly architecture: "riscv";
+      readonly availableArchitectures: readonly ["riscv"];
+      readonly bits: 32;
+      readonly byteOrder: "little";
+      readonly espApp: EspAppProgram;
+      readonly espFlash: EspFlashTargetSelection & { readonly selected: true };
+      readonly managed?: never;
+      readonly executableRole?: never;
     })
   | (BinaryTargetIdentity & {
       readonly kind: "executable";

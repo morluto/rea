@@ -65,6 +65,7 @@ import {
 } from "../domain/jsonValue.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
+import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import type { Logger } from "pino";
 import { GhidraClient } from "./GhidraClient.js";
@@ -102,6 +103,12 @@ import {
   type GhidraAdmission,
 } from "./GhidraAdmission.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import {
+  ghidraEspAppConfigurationError,
+  ghidraEspAppTargetDiagnostics,
+  ghidraEspAppUnsupportedReason,
+  isEspAppTarget,
+} from "./GhidraEspAppProfile.js";
 
 const GHIDRA_ARCHITECTURES = {
   x86: true,
@@ -286,7 +293,16 @@ export class GhidraProvider implements AnalysisProviderCandidate {
           : null,
       executable_role: target.executableRole ?? null,
       managed: target.managed ?? null,
+      ...(isEspAppTarget(target) ? ghidraEspAppTargetDiagnostics(target) : {}),
     };
+    const espAppReason = ghidraEspAppUnsupportedReason(target, hostPlatform);
+    if (espAppReason !== null)
+      return {
+        status: "unsupported",
+        code: "target_format_unsupported",
+        reason: espAppReason,
+        diagnostics,
+      };
     if (target.kind !== "executable")
       return {
         status: "unsupported",
@@ -476,6 +492,8 @@ export class GhidraProvider implements AnalysisProviderCandidate {
     installation: GhidraInstallationInspection,
     options?: AnalysisProfileResolutionOptions,
   ): Promise<Result<AnalysisProfileResolution, AnalysisError>> {
+    const espAppRefusal = ghidraEspAppConfigurationError(target, this.config);
+    if (espAppRefusal !== undefined) return err(espAppRefusal);
     if (
       this.config.ghidraExistingProject !== undefined &&
       target.kind === "executable" &&
@@ -524,7 +542,12 @@ export class GhidraProvider implements AnalysisProviderCandidate {
           : { analyzerOptions: this.config.ghidraAnalyzerOptions }),
       },
     );
-    if (!resolved.ok || resolved.value.profile === null) return resolved;
+    if (
+      !resolved.ok ||
+      resolved.value.profile === null ||
+      isEspAppTarget(target)
+    )
+      return resolved;
     const override = this.config.ghidraLanguageOverride;
     if (override !== undefined && installation.status === "available") {
       let catalog: Awaited<ReturnType<typeof readGhidraLanguageCatalog>>;
@@ -670,6 +693,8 @@ export class GhidraProvider implements AnalysisProviderCandidate {
     resolvedInstallation?: GhidraInstallationInspection,
   ): AnalysisClient {
     return new DeferredAnalysisClient(async (signal, resourceOwner) => {
+      const espAppRefusal = ghidraEspAppConfigurationError(target, this.config);
+      if (espAppRefusal !== undefined) throw espAppRefusal;
       const admitted = admitGhidraClient(
         target,
         profile,
@@ -679,6 +704,23 @@ export class GhidraProvider implements AnalysisProviderCandidate {
       const installation =
         resolvedInstallation ??
         (await this.#observeInstallation(signal, resourceOwner));
+      if (isEspAppTarget(target) && resolvedInstallation === undefined) {
+        const current = await this.#resolveProfileFor(target, installation, {
+          signal,
+        });
+        if (!current.ok) throw current.error;
+        if (
+          current.value.profile === null ||
+          !analysisProfilesEqual(admitted.value.profile, current.value.profile)
+        )
+          throw new ProviderAdapterError("ghidra", "open_binary", {
+            userMessage:
+              "The Ghidra analysis profile belongs to a different ESP app selection or installation.",
+            remediationAction:
+              "Reopen the selected app occurrence with open_binary to resolve its current Ghidra analysis profile.",
+            diagnostics: ghidraEspAppTargetDiagnostics(target),
+          });
+      }
       const created = createGhidraProviderClient({
         config: this.config,
         environment: this.environment,

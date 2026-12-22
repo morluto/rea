@@ -10,6 +10,7 @@ import {
   immutableAnalysisSnapshot,
   snapshotBinding,
   snapshotEvidenceForQuery,
+  snapshotSubjectMatchesTarget,
   snapshotTarget,
   snapshotMatchesTarget,
 } from "./analysisSnapshot.js";
@@ -23,6 +24,7 @@ import {
   createEvidence,
   evidenceSubject,
   immutableEvidence,
+  type EvidenceSubjectTarget,
 } from "./evidence.js";
 import { unknownTarget } from "./targetIdentity.js";
 import {
@@ -30,6 +32,7 @@ import {
   createImmutableEvidenceBundle,
 } from "./evidenceBundle.js";
 import { freezeJsonSnapshot } from "./immutableJson.js";
+import { espAppTargetFixture } from "./espAppTarget.fixture.js";
 import {
   RAW_ONLY_ARCHITECTURES,
   type BinaryTarget,
@@ -379,6 +382,66 @@ describe("analysis snapshot nested subject contract", () => {
 });
 
 describe("analysis snapshot contract", () => {
+  it("replays ESP app Evidence only for the original selected occurrence", () => {
+    const app = espAppTargetFixture("factory");
+    const sibling = espAppTargetFixture("ota_0");
+    const dump = {
+      path: app.path,
+      sha256: app.sha256,
+      kind: "archive",
+      format: "esp-flash-image",
+      espFlash: app.espFlash,
+    } as const satisfies BinaryTarget;
+    const target = snapshotTarget(app);
+    const binding = snapshotBinding(ANALYSIS_SNAPSHOT_PROFILE);
+    const operation = "read_bytes";
+    const parameters = { address: "0x40380000", length: 4 };
+    const makeEvidence = (subject: BinaryTarget | EvidenceSubjectTarget) =>
+      createEvidence(subject, ANALYSIS_SNAPSHOT_PROVIDER, {
+        operation,
+        parameters,
+        result: { bytes: "01020304" },
+        analysisProfile: ANALYSIS_SNAPSHOT_PROFILE,
+      });
+    const current = makeEvidence(app);
+    const stale = [
+      makeEvidence(sibling),
+      makeEvidence(dump),
+      makeEvidence({ path: app.path, sha256: app.sha256, format: "file" }),
+      makeEvidence({
+        ...app,
+        espFlash: { ...app.espFlash, flashOffset: null },
+      }),
+    ];
+    const entry = (record: typeof current) => ({
+      query_id: analysisQueryId(target, binding, operation, parameters),
+      operation,
+      parameters,
+      execution: snapshotExecution(
+        binding.provider,
+        record.subject,
+        record.normalized_result,
+      ),
+    });
+    const snapshot = {
+      target,
+      binding,
+      entries: [entry(current)],
+      workflow_entries: [],
+      evidence_bundle: createEvidenceBundle([current, ...stale]),
+    };
+    expect(parseAnalysisSnapshot(snapshot)).toEqual(snapshot);
+    expect(
+      snapshotSubjectMatchesTarget(current.subject, snapshotTarget(dump)),
+    ).toBe(false);
+    for (const record of stale) {
+      expect(evidenceMatchesEntry(record, entry(record), snapshot)).toBe(false);
+      expect(() =>
+        parseAnalysisSnapshot({ ...snapshot, entries: [entry(record)] }),
+      ).toThrow(/Evidence record/u);
+    }
+  });
+
   it.each([
     ["dos-mz", "x86"],
     ["mach-o-universal", "arm64"],

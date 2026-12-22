@@ -32,6 +32,7 @@ import {
   snapshotBinding,
   snapshotBindingMismatch,
   snapshotMatchesProfile,
+  snapshotSubjectMatchesTarget,
   snapshotTarget,
   parseAnalysisSnapshot,
   immutableAnalysisSnapshot,
@@ -434,8 +435,7 @@ export class AnalysisSnapshotCache {
     try {
       const persistedTarget = snapshotTarget(target);
       const namesTarget = (subject: Evidence["subject"]): boolean =>
-        subject.identity.kind === "file" &&
-        subject.identity.sha256 === target.sha256;
+        snapshotSubjectMatchesTarget(subject, persistedTarget);
       const binding = snapshotBinding(profile);
       const entries = [...this.#entries.values()]
         .filter((entry) => namesTarget(entry.execution.subject))

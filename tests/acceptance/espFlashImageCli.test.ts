@@ -56,7 +56,14 @@ cliTest(
     expect(inspection.next_probes.map((probe) => probe.operation)).toEqual([
       "inspect_esp_nvs",
       "inspect_artifact",
+      "open_binary",
     ]);
+    expect(inspection.next_probes.at(-1)).toMatchObject({
+      authority: "native-analysis-provider",
+      rationale: expect.stringMatching(
+        /occurrence_id.*logical_path.*esp32c3.*esp32c6.*esp32h2.*esp-app-program/u,
+      ),
+    });
     expect(graph.manifest.root_format).toBe("esp-flash-image");
     expect(root).toMatchObject({
       kind: "esp-flash-image",

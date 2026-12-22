@@ -154,7 +154,7 @@ const resolve = async (bytes: Buffer) => {
   const resolved = await parseBinaryTarget(path);
   if (!resolved.ok) throw resolved.error;
   if (
-    resolved.value.kind !== "executable" ||
+    resolved.value.format !== "elf" ||
     resolved.value.architecture !== "riscv"
   )
     throw new Error("Expected a resolved RISC-V executable");

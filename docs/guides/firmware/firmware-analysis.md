@@ -577,7 +577,9 @@ facts for the bootloader and each app partition, and the OTA records with a
 derived selection; the running partition stays unknown. Extraction writes
 each partition, `nvs_keys` included, as an ordinary file. For a dump that
 does not start at flash address 0, select `esp-flash-image` with
-`flash_offset`. See [ESP flash images](../../esp-flash-image.md).
+`flash_offset`. See [ESP flash images](../../esp-flash-image.md). To read an
+ESP32-C3, C6 or H2 app as code, [open its partition in
+Ghidra](../../esp-flash-image.md#open-one-esp-app-in-ghidra).
 
 ## Inspect extracted devicetrees
 

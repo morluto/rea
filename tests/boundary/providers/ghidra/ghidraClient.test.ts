@@ -3,7 +3,10 @@ import type { BridgeMaxReplyBytes } from "../../../../src/config/bridgeMaxReplyB
 import type { GhidraCancelGrace } from "../../../../src/config/ghidraCancelGrace.js";
 import { GhidraProvider } from "../../../../src/ghidra/GhidraProvider.js";
 import { fixtureDosLoadImage } from "../../../../src/ghidra/GhidraLoadImage.fixture.js";
-import { jsonValueSchema } from "../../../../src/domain/jsonValue.js";
+import {
+  jsonValueSchema,
+  type JsonValue,
+} from "../../../../src/domain/jsonValue.js";
 import { artifactFilePrimaryFacts } from "../../../../src/resources/ArtifactFileOperation.js";
 import {
   AnalysisCancelledError,
@@ -18,6 +21,7 @@ import {
   access,
   chmod,
   mkdir,
+  readFile,
   writeFile,
   open,
   type FileHandle,
@@ -37,6 +41,8 @@ import type { ProgressUpdate } from "../../../../src/ports/ProgressReporter.js";
 import { err, ok } from "../../../../src/domain/result.js";
 import * as GhidraTransport from "../../../../src/ghidra/GhidraTransport.js";
 import { GhidraClient } from "../../../../src/ghidra/GhidraClient.js";
+import { GhidraWire } from "../../../../src/ghidra/GhidraClientWire.js";
+import type { EspAppTarget } from "../../../../src/ghidra/GhidraEspAppProfile.js";
 import { GhidraAdmissionError } from "../../../../src/ghidra/GhidraAdmissionError.js";
 import { ProviderRunLineage } from "../../../../src/process/ProviderRunLineage.js";
 import { PrivateRuntimeRoot } from "../../../../src/process/PrivateRuntimeRoot.js";
@@ -142,6 +148,7 @@ const clientFor = (
     readonly logger?: Logger;
     readonly targetPath?: string;
     readonly targetSha256?: string;
+    readonly espAppTarget?: EspAppTarget;
     readonly universalSlice?: UniversalMachOSlice;
     readonly universalContainerImport?: boolean;
     readonly bridgeMaxReplyBytes?: BridgeMaxReplyBytes;
@@ -152,6 +159,9 @@ const clientFor = (
     launcher,
     targetPath: options.targetPath ?? fixturePath,
     targetSha256: options.targetSha256 ?? TARGET_SHA256,
+    ...(options.espAppTarget === undefined
+      ? {}
+      : { espAppTarget: options.espAppTarget }),
     transport: options.transport ?? HOST_TRANSPORT,
     providerVersion: PROVIDER_VERSION,
     profileDigest: PROFILE_DIGEST,
@@ -205,6 +215,193 @@ describe("GhidraClient ready-only dispatch", () => {
     expect(launcher.processes).toHaveLength(1);
   });
 });
+
+it.each([true, false])(
+  "gates ESP app requests on the original dump offsets (matching=%s)",
+  async (matching) => {
+    const runtime = await createTestTempDirectory("rea-esp-startup-");
+    const path = join(runtime, "flash.bin");
+    const dump = Buffer.alloc(160, 0xff);
+    const slotLength = 64;
+    const selectedSlot = 16 + slotLength;
+    dump.set([1, 2, 3, 4], 48);
+    dump.set([5, 6, 7, 8], 60);
+    dump.copy(dump, selectedSlot, 16, selectedSlot);
+    await writeFile(path, dump);
+    const dwarf = join(`${path}.dSYM`, "Contents", "Resources", "DWARF");
+    await mkdir(dwarf, { recursive: true });
+    await writeFile(join(dwarf, "flash.bin"), "unrelated sidecar");
+    const sha256 = digest(dump);
+    const ranges = (
+      [
+        { load_addr: 0x4200_0020, appOffset: 32, classification: "mapped" },
+        { load_addr: 0x4038_0000, appOffset: 44, classification: "loaded" },
+      ] as const
+    ).map(({ load_addr, appOffset, classification }, index) => ({
+      kind: "esp-image-segment" as const,
+      index,
+      load_addr,
+      data_len: 4,
+      header_offset: appOffset - 8,
+      classification,
+      app_offset: appOffset,
+      dump_offset: selectedSlot + appOffset,
+      flash_address: 0x8000 + selectedSlot + appOffset,
+      sha256: digest(
+        dump.subarray(selectedSlot + appOffset, selectedSlot + appOffset + 4),
+      ),
+    }));
+    const target: EspAppTarget = {
+      path,
+      sha256,
+      kind: "executable",
+      format: "esp-app-program",
+      architecture: "riscv",
+      availableArchitectures: ["riscv"],
+      bits: 32,
+      byteOrder: "little",
+      espFlash: {
+        selected: true,
+        flashOffset: 0x8000,
+        partitionTableOffset: null,
+      },
+      espApp: {
+        manifest_id: `agm_${"a".repeat(64)}`,
+        occurrence_id: `occ_${"b".repeat(64)}`,
+        root_sha256: sha256,
+        logical_path: "partitions/ota_0.bin",
+        slot_sha256: digest(
+          dump.subarray(selectedSlot, selectedSlot + slotLength),
+        ),
+        flash_offset: 0x8000,
+        table_address: 0x8000,
+        slot_offset: selectedSlot,
+        slot_length: slotLength,
+        image_end: 56,
+        chip: { target: "esp32c3", isa: "riscv", source: "header" },
+        entry: 0x4038_0000,
+        ranges,
+      },
+    };
+    const fixture = new FixtureLauncher();
+    const client = clientFor(
+      {
+        async launch(session) {
+          expect(session.targetPath).not.toBe(path);
+          expect((await readFile(session.targetPath)).equals(dump)).toBe(true);
+          expect(session.targetSha256).toBe(sha256);
+          await expectRemoved(`${session.targetPath}.dSYM`);
+          return fixture.launch(session);
+        },
+      },
+      { targetPath: path, targetSha256: sha256, espAppTarget: target },
+    );
+    const mapReply = phaseGate<void, JsonValue>();
+    const request = GhidraWire.prototype.request;
+    const wire = vi
+      .spyOn(GhidraWire.prototype, "request")
+      .mockImplementation(async function (
+        this: GhidraWire,
+        method,
+        params,
+        options,
+      ) {
+        return method === "inspect_native_load_image"
+          ? ok(await mapReply.hold())
+          : request.call(this, method, params, options);
+      });
+    const operation = client.callTool("list_strings", {});
+    try {
+      await mapReply.reached(operation, "ESP app map attestation");
+      expect(client.isReady()).toBe(false);
+      await expect(client.callToolIfReady("list_strings", {})).resolves.toBe(
+        undefined,
+      );
+      expect(
+        wire.mock.calls.some(([method]) => method === "list_strings"),
+      ).toBe(false);
+      mapReply.release({
+        executable_format: "Raw Binary",
+        language_id: "RISCV:LE:32:default",
+        compiler_spec_id: "gcc",
+        image_base: "0x0",
+        default_address_space: "ram",
+        source_files: [
+          {
+            name: "flash.bin",
+            size: dump.length,
+            original_sha256: sha256,
+            modified_sha256: sha256,
+          },
+        ],
+        mappings: ranges
+          .toReversed()
+          .map(
+            ({
+              load_addr,
+              data_len,
+              dump_offset,
+              classification,
+              sha256: hash,
+            }) => ({
+              block: `segment_${load_addr.toString(16)}`,
+              start: `0x${load_addr.toString(16)}`,
+              end: `0x${(load_addr + data_len - 1).toString(16)}`,
+              address_space: "ram",
+              initialized: true,
+              loaded: true,
+              overlay: false,
+              readable: true,
+              writable: classification === "loaded",
+              executable: true,
+              length: data_len,
+              source_file_index: 0,
+              file_offset: matching ? dump_offset : dump_offset - slotLength,
+              sha256: hash,
+            }),
+          ),
+        relocations: [],
+        entry_points: ["0x40380000"],
+        entry_context: [{ address: "0x40380000", registers: [] }],
+      });
+      const result = await operation;
+      expect(
+        wire.mock.calls.filter(
+          ([method]) => method === "inspect_native_load_image",
+        ),
+      ).toHaveLength(1);
+      if (matching) {
+        expect(result).toMatchObject({ ok: true });
+        expect(client.isReady()).toBe(true);
+        await client.close();
+      } else {
+        expect(result).toMatchObject({
+          ok: false,
+          error: {
+            kind: "admission",
+            cause: {
+              diagnostics: {
+                reason: "esp_app_map_mismatch",
+                target_selection: {
+                  occurrence_id: target.espApp.occurrence_id,
+                },
+              },
+            },
+          },
+        });
+        expect(
+          wire.mock.calls.some(([method]) => method === "list_strings"),
+        ).toBe(false);
+        expect(client.isReady()).toBe(false);
+      }
+      await expectRemoved(fixture.runtimeRoots[0]);
+      expect((await readFile(path)).equals(dump)).toBe(true);
+    } finally {
+      mapReply.release(null);
+      wire.mockRestore();
+    }
+  },
+);
 
 it("reports unknown startup work and stops notifications when cancellation releases the process", async () => {
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });

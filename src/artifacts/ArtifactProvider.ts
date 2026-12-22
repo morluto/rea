@@ -477,7 +477,10 @@ class ArtifactClient implements AnalysisClient {
                 ? this.target.sha256
                 : undefined,
             selectedPath: this.target.artifactSelectedPath,
-            inputFormat: this.target.format,
+            inputFormat:
+              this.target.format === "esp-app-program"
+                ? "esp-flash-image"
+                : this.target.format,
             espFlashSelection: espFlashSelection(this.target),
             outputRoot: parsed.output_root,
             ...(parsed.occurrence_ids === undefined
@@ -809,7 +812,9 @@ const executionSubject = (
 const espFlashSelection = (
   target: BinaryTarget,
 ): EspFlashSelection | undefined =>
-  target.format === "esp-flash-image" && target.espFlash.selected
+  (target.format === "esp-flash-image" ||
+    target.format === "esp-app-program") &&
+  target.espFlash.selected
     ? {
         flashOffset: target.espFlash.flashOffset ?? undefined,
         partitionTableOffset: target.espFlash.partitionTableOffset ?? undefined,

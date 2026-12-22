@@ -5,6 +5,7 @@ import type { GhidraCancelGrace } from "../config/ghidraCancelGrace.js";
 import type { GhidraCheckpointSaveWait } from "../config/ghidraCheckpointSaveWait.js";
 import type { BridgeMaxReplyBytes } from "../config/bridgeMaxReplyBytes.js";
 import type { UniversalMachOSlice } from "../domain/binaryTargetTypes.js";
+import type { EspAppTarget } from "./GhidraEspAppProfile.js";
 import type { Result } from "../domain/result.js";
 import type { LinuxCgroupMemoryState } from "../process/LinuxCgroupMemory.js";
 import type { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
@@ -52,6 +53,7 @@ export interface GhidraClientOptions {
   readonly runId?: string;
   readonly targetPath: string;
   readonly targetSha256: string;
+  readonly espAppTarget?: EspAppTarget;
   readonly companionDsymSha256?: string | null;
   readonly existingProject?: boolean;
   readonly checkpoint?: GhidraCheckpointSelection;

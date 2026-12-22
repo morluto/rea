@@ -24,7 +24,7 @@ import { ghidraProducerIdentity } from "./GhidraProducerIdentity.js";
 import { createAnalysisProfile } from "../domain/analysisProfile.js";
 import { packagedSourcesDigest } from "../filesystem/ProducerIdentity.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
-import { GHIDRA_BRIDGE_SOURCES } from "./GhidraBridgeSources.js";
+import { GHIDRA_COMMON_BRIDGE_SOURCES } from "./GhidraBridgeSources.js";
 
 const expectCommittedProfile = (
   profile: ReturnType<typeof createAnalysisProfile> | null | undefined,
@@ -89,7 +89,7 @@ it("commits the raw entry and analyzer settings independently of the carrier", a
     rea_version: PRODUCT_IDENTITY.packageVersion,
     sources_sha256: packagedSourcesDigest(
       new URL("../../bridge/ghidra/", import.meta.url),
-      Object.values(GHIDRA_BRIDGE_SOURCES),
+      Object.values(GHIDRA_COMMON_BRIDGE_SOURCES),
     ),
   };
   const standard = await rawProfile(target);
