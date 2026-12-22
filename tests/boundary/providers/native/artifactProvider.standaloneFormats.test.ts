@@ -18,6 +18,7 @@ import { luaBytecodeChunk } from "../../../../src/domain/luaBytecode.fixture.js"
 import { megaDriveRom } from "../../../../src/domain/megaDriveRom.fixture.js";
 import { mqlProgram } from "../../../../src/domain/mqlProgram.fixture.js";
 import { n64RomImage } from "../../../../src/domain/n64Rom.fixture.js";
+import { XNB_FIXTURE_READER, xnb } from "../../../../src/domain/xnb.fixture.js";
 import { psxExe } from "../../../../src/domain/psxExe.fixture.js";
 import { windowsShortcutBytes } from "../../../fixtures/binaryDiagnostics/windowsShortcut.js";
 import { prefetchFixture } from "../../../../src/artifacts/windows/Prefetch.fixture.js";
@@ -503,6 +504,29 @@ it("inventories a Nintendo 64 ROM in any byte order as n64-rom", async () => {
     role: "program",
     source_order: "v64",
     decoded: true,
+  });
+});
+
+it("names the type readers of an XNB asset through the public artifact route", async () => {
+  const directory = await createTestTempDirectory("rea-xnb-");
+  const path = await writeBytes("sprite.xnb", () => xnb())(directory);
+  const evidence = parseEvidence(
+    await runProviderAnalysis(path, "inspect_artifact", {}).then(
+      projectCliAnalysisResult,
+    ),
+  );
+  const inspection = artifactInspectionResultSchema.parse(
+    evidence.normalized_result,
+  );
+
+  expect(inspection.subject.root_format).toBe("xnb");
+  const inventory = inspection.substeps[0]?.evidence.normalized_result;
+  expect(
+    inventory?.occurrences.find((row) => row.logical_path === ".")
+      ?.format_metadata,
+  ).toMatchObject({
+    kind: "xnb",
+    type_readers: [{ name: XNB_FIXTURE_READER, version: 0 }, {}],
   });
 });
 

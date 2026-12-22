@@ -44,6 +44,7 @@ import { EspImageArtifactReader } from "./EspImageArtifactReader.js";
 import { SwfArtifactReader } from "./SwfArtifactReader.js";
 import { FitArtifactReader } from "./FitArtifactReader.js";
 import { McubootArtifactReader } from "./McubootArtifactReader.js";
+import { XnbArtifactReader } from "./XnbArtifactReader.js";
 import { WindowsPrefetchArtifactReader } from "./WindowsPrefetchArtifactReader.js";
 import type { GodotPckAdmission } from "./GodotPckLocation.js";
 import { GodotPckArtifactReader } from "./GodotPckArtifactReader.js";
@@ -450,6 +451,18 @@ const NON_ZIP_FORMATS = {
         path,
         admittedAs("godot-pck", options),
         options.readerLimits?.godot,
+        options.readerLimits?.expanded_bytes,
+      ),
+  }),
+  xnb: container("xnb", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation:
+      "XNB inventory reports the header and, for an uncompressed asset, the type readers it names. payload.bin is the stored payload. LZX and LZ4 payloads are not decompressed, and textures, fonts, sounds and other objects are not decoded.",
+    createReader: (path, options) =>
+      new XnbArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.xnb,
         options.readerLimits?.expanded_bytes,
       ),
   }),

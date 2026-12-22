@@ -87,6 +87,14 @@ export const godotReaderLimitsSchema = z.strictObject({
 });
 export type GodotReaderLimits = z.output<typeof godotReaderLimitsSchema>;
 
+export const DEFAULT_XNB_READER_LIMITS = {
+  manifest_bytes: 64 * 1024,
+};
+export const xnbReaderLimitsSchema = z.strictObject({
+  manifest_bytes: representedBytes,
+});
+export type XnbReaderLimits = z.output<typeof xnbReaderLimitsSchema>;
+
 export const DEFAULT_ANDROID_VBMETA_READER_LIMITS = {
   authentication_block_bytes: 64 * 1024,
   auxiliary_block_bytes: 2 * 1024 * 1024,
@@ -356,6 +364,15 @@ export const artifactReaderLimitsInputSchema = z.strictObject({
     .describe(
       `Godot directory representation admission; omitted fields use ${JSON.stringify(DEFAULT_GODOT_READER_LIMITS)}. Applies before path allocation and again to retained metadata.`,
     ),
+  xnb: z
+    .strictObject({
+      manifest_bytes:
+        xnbReaderLimitsSchema.shape.manifest_bytes.exactOptional(),
+    })
+    .exactOptional()
+    .describe(
+      `XNB type reader list admission; omitted fields use ${JSON.stringify(DEFAULT_XNB_READER_LIMITS)}. A longer list is reported as unread.`,
+    ),
   android_vbmeta: z
     .strictObject({
       authentication_block_bytes:
@@ -559,6 +576,7 @@ const readerLimitGroups = {
   dotnet_bundle: dotnetBundleReaderLimitsSchema,
   node_sea: nodeSeaReaderLimitsSchema,
   godot: godotReaderLimitsSchema,
+  xnb: xnbReaderLimitsSchema,
   android_vbmeta: androidVbmetaReaderLimitsSchema,
   android_sparse_image: androidSparseImageReaderLimitsSchema,
   android_super_image: androidSuperImageReaderLimitsSchema,
@@ -586,6 +604,7 @@ export type ArtifactReaderLimits = z.output<
 
 export const artifactReaderLimitsSchema =
   resolvedArtifactReaderLimitsSchema.extend({
+    xnb: xnbReaderLimitsSchema.exactOptional(),
     android_vbmeta: androidVbmetaReaderLimitsSchema.exactOptional(),
     android_sparse_image: androidSparseImageReaderLimitsSchema.exactOptional(),
     android_super_image: androidSuperImageReaderLimitsSchema.exactOptional(),
@@ -630,6 +649,7 @@ export const resolveArtifactReaderLimits = (
     ...selected?.node_sea,
   },
   godot: { ...DEFAULT_GODOT_READER_LIMITS, ...selected?.godot },
+  xnb: { ...DEFAULT_XNB_READER_LIMITS, ...selected?.xnb },
   android_vbmeta: {
     ...DEFAULT_ANDROID_VBMETA_READER_LIMITS,
     ...selected?.android_vbmeta,

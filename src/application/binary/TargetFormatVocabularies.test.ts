@@ -112,6 +112,7 @@ const TARGETS: TargetFixtures = {
   "godot-pck": { ...archive, format: "godot-pck" },
   unityfs: { ...archive, format: "unityfs" },
   wxapkg: { ...archive, format: "wxapkg" },
+  xnb: { ...archive, format: "xnb" },
   tar: { ...archive, format: "tar" },
   ar: { ...archive, format: "ar" },
   "dotnet-resources": { ...archive, format: "dotnet-resources" },

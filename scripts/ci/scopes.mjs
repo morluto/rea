@@ -268,6 +268,8 @@ const PATH_SCOPES = {
     "src/domain/megaDriveRom*.ts",
     "src/artifacts/N64RomArtifactReader*.ts",
     "src/domain/n64Rom*.ts",
+    "src/artifacts/XnbArtifactReader*.ts",
+    "src/domain/xnb*.ts",
     "src/artifacts/PsxExeArtifactReader*.ts",
     "src/domain/psxExe*.ts",
     "src/artifacts/RomfsArtifactReader*.ts",

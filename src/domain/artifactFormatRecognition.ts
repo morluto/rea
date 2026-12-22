@@ -43,6 +43,7 @@ import { type MegaDriveLayout, recognizeMegaDriveRom } from "./megaDriveRom.js";
 import { hasGameBoyRomSignature } from "./gameBoyRomHeader.js";
 import { gbaRomRecognition } from "./gbaRomHeader.js";
 import { n64RomRecognition } from "./n64Rom.js";
+import { hasXnbHeader } from "./xnb.js";
 import { psxExeRecognition } from "./psxExe.js";
 import { hasLuaBytecodeHeader } from "./luaBytecode.js";
 import { hasNdsHeader } from "./ndsRom.js";
@@ -248,6 +249,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     (fileSize < UNITYFS_SIGNATURE.length && hasUnityFsHeaderPrefix(prefix))
       ? { state: "recognized", format: "unityfs" }
       : undefined,
+  when("xnb", hasXnbHeader),
   ({ prefix, fileSize }) =>
     hasWxapkgEncryptedMagic(prefix, fileSize) || hasWxapkgMagic(prefix)
       ? { state: "recognized", format: "wxapkg" }

@@ -27,6 +27,10 @@ import {
   gbaRomMetadataSchema,
 } from "./formatMetadata/handheldRomMetadata.js";
 import {
+  xnbEntryMetadataSchema,
+  xnbMetadataSchema,
+} from "./formatMetadata/xnbMetadata.js";
+import {
   psxExeEntryMetadataSchema,
   psxExeMetadataSchema,
 } from "./formatMetadata/psxExeMetadata.js";
@@ -246,6 +250,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   gbaRomEntryMetadataSchema,
   n64RomMetadataSchema,
   n64RomEntryMetadataSchema,
+  xnbMetadataSchema,
+  xnbEntryMetadataSchema,
   psxExeMetadataSchema,
   psxExeEntryMetadataSchema,
 ]);
@@ -287,6 +293,9 @@ const declarationsByKind: {
   unityfs:
     "Its fields come from the bundle's own bytes, which content comparison covers.",
   "unityfs-entry": declaredFields("source_path", "flags"),
+  xnb: "Its fields come from the asset's own bytes, which content comparison covers.",
+  "xnb-entry":
+    "role repeats the member path and compression is in the header bytes; content comparison covers its bytes.",
   wxapkg:
     "Its fields come from the package's own bytes, which content comparison covers.",
   "wxapkg-entry":
