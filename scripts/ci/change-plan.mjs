@@ -47,6 +47,7 @@ const PORTABLE_CI_REPORTERS = new Set([
   "scripts/ci/artifacts.mjs",
   "scripts/ci/coverage-blob-reporter.mjs",
   "scripts/ci/coverage-merge-provider.mjs",
+  "scripts/ci/coverage-ranges.mjs",
   "scripts/ci/failure-report.d.mts",
   "scripts/ci/failure-report.mjs",
   "scripts/ci/github-api.d.mts",

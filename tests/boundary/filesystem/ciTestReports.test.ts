@@ -1495,7 +1495,7 @@ it("shares coverage locations across file orders and refreshes changed locations
     reporter.onCoverage(map);
     const report = z.string().parse(reporter.coverage);
     const [, locations, hits] = z
-      .tuple([z.literal("v5"), z.string(), z.string()])
+      .tuple([z.literal("v6"), z.string(), z.string()])
       .parse(report.split(":"));
     const decode = (value: string) =>
       zstdDecompressSync(Buffer.from(value, "base64")).toString();
@@ -1507,17 +1507,25 @@ it("shares coverage locations across file orders and refreshes changed locations
       .record(z.string(), z.unknown())
       .parse(JSON.parse(decode(locations)));
     const maps: Record<string, unknown> = {};
+    const tables: Record<string, unknown> = {};
     const original = Object.fromEntries(
       map.files().map((name) => {
         const { s, f, b, path, statementMap, fnMap, branchMap } = map
           .fileCoverageFor(name)
           .toJSON();
         maps[name] = { path, statementMap, fnMap, branchMap };
-        expect(packed[name]).toEqual([
+        tables[name] = [
           path,
           Object.values(statementMap),
           Object.values(fnMap),
           Object.values(branchMap),
+        ];
+        const { start, end } = statementMap[0]!;
+        expect(packed[name]).toEqual([
+          path,
+          [[start.line, start.column, end.line, end.column]],
+          [],
+          [],
         ]);
         expect(counters[name]).toEqual([
           Object.values(s),
@@ -1534,7 +1542,12 @@ it("shares coverage locations across file orders and refreshes changed locations
     const v3 =
       "v3:" + encoded + ":" + zstdCompressSync(json).toString("base64");
     const v4 = "v4:" + encoded + ":" + hits;
-    return { report, locations, v2: "v2:" + v2.toString("base64"), v3, v4 };
+    const v5 =
+      "v5:" +
+      zstdCompressSync(JSON.stringify(tables)).toString("base64") +
+      ":" +
+      hits;
+    return { report, locations, v2: "v2:" + v2.toString("base64"), v3, v4, v5 };
   };
   const first = files(1, 2);
   const second = files(1, 3, true);
@@ -1560,15 +1573,40 @@ it("shares coverage locations across file orders and refreshes changed locations
     );
   };
   await provider.mergeReports([backward.report, forward.report, moved.report]);
+  await provider.mergeReports([backward.v5, forward.report, moved.v5]);
   await provider.mergeReports([backward.v4, forward.report, moved.v4]);
   await provider.mergeReports([backward.v3, forward.report, moved.v3]);
   await provider.mergeReports([backward.v2, forward.v2, moved.report]);
   const legacy = zstdCompressSync(JSON.stringify(second)).toString("base64");
   await provider.mergeReports([first, legacy, moved.report]);
   expect(results).toEqual([
-    ...Array(4).fill([{ 9: 33 }, { 1: 5, 2: 7 }]),
+    ...Array(5).fill([{ 9: 33 }, { 1: 5, 2: 7 }]),
     [{ 1: 5, 2: 7 }, { 9: 33 }],
   ]);
+});
+
+it("preserves open-ended, omitted and annotated positions across the coverage JSON boundary", async () => {
+  const { packRanges, unpackRanges } =
+    await import("../../../scripts/ci/coverage-ranges.mjs");
+  const loc = {
+    start: { line: 1, column: 2 },
+    end: { line: 3, column: Infinity },
+  };
+  const branch = {
+    loc,
+    locations: [
+      { start: {}, end: {} },
+      { ...loc, skip: true },
+    ],
+  };
+  const tables = [[loc], [{ decl: loc, loc }], [branch]];
+  const expected = JSON.stringify(tables);
+  expect(packRanges(tables)).toBe(true);
+  const packed = JSON.parse(JSON.stringify(tables));
+  expect(packed[0]).toEqual([[1, 2, 3, null]]);
+  expect(branch.loc).toBe(loc);
+  expect(unpackRanges(packed)).toBe(true);
+  expect(JSON.stringify(packed)).toBe(expected);
 });
 
 it("matches Istanbul for repeated hits and files that need location merging", async () => {
@@ -1645,6 +1683,14 @@ it("matches Istanbul for repeated hits and files that need location merging", as
       },
       b: { 0: [hits, 1], 1: [hits + 3] },
     });
+    const skipped = { ...loc, skip: true };
+    map.addFileCoverage({
+      ...file,
+      path: "annotated.ts",
+      statementMap: { 0: skipped },
+      fnMap: { 0: { ...file.fnMap[0], decl: skipped } },
+      branchMap: { 0: { ...file.branchMap[0], locations: [skipped, other] } },
+    });
     map.addFileCoverage({ ...file, path: "logical.ts", bT: { 0: [1, 0] } });
     map.addFileCoverage({ ...file, path: "placeholder.ts", all: true });
     return map;
@@ -1701,6 +1747,12 @@ it("stops at invalid coverage before loading another shard", async () => {
   ).rejects.toThrow("Invalid coverage counters");
   await expect(
     provider.mergeReports([`v5:${malformed}:${hits}`]),
+  ).rejects.toThrow("Invalid coverage locations");
+  const invalidRange = zstdCompressSync(
+    '{"one.ts":["one.ts",[[1,0,1]],[],[]]}',
+  ).toString("base64");
+  await expect(
+    provider.mergeReports([`v6:${invalidRange}:${hits}`]),
   ).rejects.toThrow("Invalid coverage locations");
   const mismatched = zstdCompressSync('{"one.ts":{}}\n{"other.ts":{}}');
   await expect(

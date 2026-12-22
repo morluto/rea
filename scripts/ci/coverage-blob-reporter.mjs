@@ -1,6 +1,7 @@
 import { constants, zstdCompressSync } from "node:zlib";
 
 import { ReportersMap } from "vitest/node";
+import { packRanges } from "./coverage-ranges.mjs";
 
 function encode(value) {
   return zstdCompressSync(JSON.stringify(value), {
@@ -28,7 +29,7 @@ function denseTables(statements, functions, branches) {
 function packLocations(map) {
   if (typeof map.path !== "string" || Object.keys(map).length !== 4) return map;
   const tables = denseTables(map.statementMap, map.fnMap, map.branchMap);
-  return tables ? [map.path, ...tables] : map;
+  return tables && packRanges(tables) ? [map.path, ...tables] : map;
 }
 
 export default class CoverageBlobReporter extends ReportersMap.blob {
@@ -46,6 +47,6 @@ export default class CoverageBlobReporter extends ReportersMap.blob {
         .sort()
         .map((name) => [name, locations[name]]),
     );
-    super.onCoverage(`v5:${encode(maps)}:${encode(counters)}`);
+    super.onCoverage(`v6:${encode(maps)}:${encode(counters)}`);
   }
 }
