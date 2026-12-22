@@ -71,6 +71,7 @@ export const indexSemanticOpaqueEffects = (
     );
   };
   for (const { node, scopeId } of candidates) {
+    state.opaqueEffects.evalCalls.push(node);
     if (
       resolveSemanticBindingState(state, node, "eval") !== undefined &&
       !holdsGlobalEval(node)
@@ -442,12 +443,12 @@ export const ambientBindingMayObserveWriteAt = (
     semanticEffectMayPrecede(state, read, write),
   );
 
-export const opaqueCodeMayPrecede = (
+export const evalCallMayPrecede = (
   state: JavaScriptSemanticAnalysisState,
   read: t.Node,
 ): boolean =>
-  [...state.opaqueEffects.byScope.values()].some((sites) =>
-    sites.some((site) => semanticEffectMayPrecede(state, read, site)),
+  state.opaqueEffects.evalCalls.some((call) =>
+    semanticEffectMayPrecede(state, read, call),
   );
 
 export const semanticAmbientEffectGeneration = (

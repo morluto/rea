@@ -66,7 +66,7 @@ import {
   ambientMemberReadMayChangeAt,
   ambientPathOrMemberMayHaveChanged,
   bindingHasUnmodeledMemberValues,
-  opaqueCodeMayPrecede,
+  evalCallMayPrecede,
   opaqueCodeMayRebindBinding,
   semanticEffectMayPrecede,
   semanticMemberWriteSources,
@@ -350,7 +350,7 @@ const commonJsFilenameMayHaveChangedAt = (
   state: JavaScriptSemanticAnalysisState,
 ): boolean =>
   ambientBindingMayObserveWriteAt(state, read, "__filename") ||
-  opaqueCodeMayPrecede(state, read) ||
+  evalCallMayPrecede(state, read) ||
   (javaScriptStrictnessAt(state.program, state.parentsByNode) !== "strict" &&
     (ambientPathMayObserveAt(state, read, FILENAME_ARGUMENT_PATH, "contents") ||
       resolveSemanticBindingState(

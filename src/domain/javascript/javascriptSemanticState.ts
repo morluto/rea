@@ -111,6 +111,7 @@ export interface JavaScriptSemanticScopeState {
 
 export interface JavaScriptOpaqueScopeEffects {
   mayReferenceGlobalCode: boolean;
+  readonly evalCalls: t.CallExpression[];
   readonly sites: WeakSet<t.Node>;
   readonly sloppySites: WeakSet<t.Node>;
   readonly byScope: Map<string, t.CallExpression[]>;

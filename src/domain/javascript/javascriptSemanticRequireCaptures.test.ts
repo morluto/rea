@@ -152,6 +152,21 @@ it.each([
     "",
     `const eval=globalThis.eval;${filenameEval}`,
   ],
+  [
+    "a direct eval through a stored native eval",
+    "",
+    `const h={};h.run=globalThis.eval;const eval=h.run;${filenameEval}`,
+  ],
+  [
+    "a direct eval through a loop-bound native eval",
+    "",
+    `for(const eval of [globalThis.eval]){${filenameEval}}`,
+  ],
+  [
+    "a call to any other local named eval",
+    "",
+    `const eval=()=>{};${filenameEval}`,
+  ],
   ["a direct eval in a with statement", "", `with({}){${filenameEval}}`],
   [
     "a direct eval beside a block-scoped filename",
@@ -200,12 +215,6 @@ it.each([
 
 it.each([
   ["a direct eval after capture", "", "", filenameEval],
-  [
-    "a call to a local function named eval",
-    "",
-    `const eval=()=>{};${filenameEval}`,
-    "",
-  ],
   ["an indirect eval alias", "", 'const run=eval;run("1");', ""],
   [
     "a write to block-scoped arguments",
