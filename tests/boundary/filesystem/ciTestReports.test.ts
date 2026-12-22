@@ -244,7 +244,10 @@ it("applies default success to step conditions without changing environment valu
 it("limits the portable checkout to install, report and test inventory inputs", async () => {
   const { steps } = (await workflow()).test;
   const install = steps.find((step) => step.run === "npm ci");
-  expect(install?.env?.npm_config_ignore_scripts).toBe("true");
+  expect(install?.env).toMatchObject({
+    npm_config_ignore_scripts: "true",
+    UV_THREADPOOL_SIZE: "1",
+  });
   expect(install).not.toHaveProperty("env.npm_config_audit");
   const checkout = steps.find((step) =>
     step.uses?.startsWith("actions/checkout@"),
