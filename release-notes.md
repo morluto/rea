@@ -663,6 +663,7 @@
 * **dmg:** report a cut Apple partition-map signature as truncated ([#21662](https://github.com/morluto/rea/issues/21662)) ([2ac6542](https://github.com/morluto/rea/commit/2ac6542b7924429dd88ebe61085b8cf34300c6a2))
 * **dmg:** report a cut HFS+ volume header as truncated ([#21733](https://github.com/morluto/rea/issues/21733)) ([bf0e4ac](https://github.com/morluto/rea/commit/bf0e4acfd8b4d5e2a325fe55c0fb0e1ecf78ebb1))
 * **dmg:** report a GPT header cut after its signature as truncated ([#21506](https://github.com/morluto/rea/issues/21506)) ([033111a](https://github.com/morluto/rea/commit/033111acbc2a76232c87807e557543f6c9b52dda))
+* **docs:** parse rendered HTML attributes in route checker ([#23263](https://github.com/morluto/rea/issues/23263)) ([f30cc15](https://github.com/morluto/rea/commit/f30cc15bfaf84e8744f25fc2e9ebeac83556a5f5))
 * **doctor:** check Hopper's Python framework on macOS ([#13167](https://github.com/morluto/rea/issues/13167)) ([3d04479](https://github.com/morluto/rea/commit/3d0447938417d51b4f0f4658515709ef0362efc2))
 * **doctor:** distinguish configured client timeouts from effective caps ([#22643](https://github.com/morluto/rea/issues/22643)) ([c2e8212](https://github.com/morluto/rea/commit/c2e82121da2c1630504092649a70898a332bf631))
 * **doctor:** explain Claude Desktop launcher restrictions for Hopper ([#11685](https://github.com/morluto/rea/issues/11685)) ([98e4990](https://github.com/morluto/rea/commit/98e4990c2471dec921b80c4b3fb2499aa7620bb5))
