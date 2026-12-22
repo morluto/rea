@@ -177,6 +177,8 @@ export async function verifyPackagePack({
     throw new Error("package omitted the CLI process environment owner");
   if (!packedFileSet.has("package/scripts/lib/runtime-admission.mjs"))
     throw new Error("package omitted the CLI runtime admission owner");
+  if (!packedFileSet.has("package/scripts/lib/runtime-policy.mjs"))
+    throw new Error("package omitted the generated runtime policy");
   if (packedFiles.some((path) => path.startsWith("package/.agents/")))
     throw new Error(
       "package included authored skill sources instead of only the generated bundle",

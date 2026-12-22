@@ -256,6 +256,67 @@ describe("runtime admission dispatch", () => {
       }
     },
   );
+
+  workspaceCliTest(
+    "admits a Bun runtime when its Node compatibility version is outside the engines range",
+    async ({ processes, workspace }) => {
+      await installCliRuntime(
+        workspace,
+        'export const closeCliResources = () => {}; export const createCli = () => ({ serve: () => process.stdout.write("runtime-served\\n") });\n',
+      );
+      await workspace.write(
+        "package.json",
+        JSON.stringify({
+          type: "module",
+          version: "1.0.0",
+          engines: { node: ">=999.0.0" },
+        }),
+      );
+      // Exercise the launcher's runtime detection without requiring Bun in CI.
+      const reportBunVersion =
+        "Object.defineProperties(process.versions, { bun: { value: '1.4.4' }, node: { value: '26.3.0' } });";
+      const result = await processes.run(
+        process.execPath,
+        [
+          "--import",
+          `data:text/javascript,${encodeURIComponent(reportBunVersion)}`,
+          workspace.path("scripts/rea.mjs"),
+          "fixture",
+        ],
+        { cwd: workspace.root },
+      );
+      expect(result.exitCode, result.stderr).toBe(0);
+      expect(result.stdout).toBe("runtime-served\n");
+    },
+  );
+
+  workspaceCliTest(
+    "refuses Bun with unsupported Node compatibility before compiled imports",
+    async ({ processes, workspace }) => {
+      const marker = workspace.path("compiled-runtime-loaded");
+      const loaded = `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(marker)}, "loaded");\n`;
+      await installCliRuntime(workspace, loaded, loaded);
+      for (const version of ["24.18.0", "26.0.0-rc.1", "invalid"]) {
+        const report = `Object.defineProperties(process.versions, { bun: { value: '99.0.0' }, node: { value: ${JSON.stringify(version)} } });`;
+        const result = await processes.run(
+          process.execPath,
+          [
+            "--import",
+            `data:text/javascript,${encodeURIComponent(report)}`,
+            workspace.path("scripts/rea.mjs"),
+            "--version",
+          ],
+          { cwd: workspace.root },
+        );
+        expect(result.exitCode).toBe(1);
+        expect(result.stdout).toBe("");
+        expect(result.stderr).toContain(
+          `Bun 99.0.0 with Node.js compatibility ${version}`,
+        );
+        await expect(access(marker)).rejects.toMatchObject({ code: "ENOENT" });
+      }
+    },
+  );
 });
 
 describe("executable dispatcher", () => {

@@ -45,6 +45,7 @@ async function runSetupTerminal(
 export async function verifyInteractiveSetup(options) {
   const { commands, unchangedPaths } = options;
   const unchanged = await captureVerifierFileSnapshot(commands, unchangedPaths);
+  let selectedProfile = false;
   let cancelled = false;
   const marker = "__REA_SETUP_EXIT__";
   const wrapper = `
@@ -62,6 +63,14 @@ export async function verifyInteractiveSetup(options) {
     timeoutMs: 20_000,
     timeoutMessage: "packaged setup wizard timed out after output",
     onData(output, write) {
+      if (
+        !selectedProfile &&
+        !cancelled &&
+        output.includes("Choose setup profile:")
+      ) {
+        selectedProfile = true;
+        write("\r");
+      }
       if (!cancelled && output.includes("Which agents should use REA?")) {
         cancelled = true;
         write("\u0003");

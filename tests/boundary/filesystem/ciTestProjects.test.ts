@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -72,6 +73,33 @@ const runOxlint = async (
     },
   };
 };
+
+describe("developer test-command coverage", () => {
+  const { scripts } = JSON.parse(
+    readFileSync(join(repository, "package.json"), "utf8"),
+  ) as { scripts: Record<string, string> };
+  const selectedProjects = (command: string): string[] =>
+    Array.from(command.matchAll(/--project\s+(\S+)/g), ([, name]) => name!);
+
+  it.each(["test:boundary", "test:integration"])(
+    "%s includes the isolated CLI setup owner",
+    (command) => {
+      const selected = selectedProjects(scripts[command]!);
+      expect(selected).toContain(
+        projectForTest("tests/boundary/cli/setupPythonDiscovery.test.ts").name,
+      );
+      expect(selected.includes("acceptance")).toBe(
+        command === "test:integration",
+      );
+    },
+  );
+
+  it("keeps the isolated setup service in source watch coverage", () => {
+    expect(selectedProjects(scripts["test:watch"]!)).toContain(
+      projectForTest("src/application/SetupPythonEnvironment.test.ts").name,
+    );
+  });
+});
 
 describe("canonical test-project ownership", () => {
   it("assigns every tracked test file exactly once to source or built", () => {

@@ -27,6 +27,11 @@ export const SOURCE_TEST_PROJECTS = groupedProjects("source", [
     name: "services",
     isolate: false,
     include: ["src/application/**/*.test.ts"],
+    exclude: ["src/application/SetupPythonEnvironment.test.ts"],
+  },
+  {
+    name: "services-isolated",
+    include: ["src/application/SetupPythonEnvironment.test.ts"],
   },
   {
     name: "adapters",
@@ -70,6 +75,11 @@ export const BUILT_TEST_PROJECTS = groupedProjects("built", [
     name: "cli-boundary",
     isolate: false,
     include: ["tests/boundary/cli/**/*.test.ts"],
+    exclude: ["tests/boundary/cli/setupPythonDiscovery.test.ts"],
+  },
+  {
+    name: "cli-isolated",
+    include: ["tests/boundary/cli/setupPythonDiscovery.test.ts"],
   },
   {
     name: "process-boundary",

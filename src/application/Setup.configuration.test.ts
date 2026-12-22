@@ -1,3 +1,4 @@
+import { err, ok } from "../domain/result.js";
 import { describe, expect, it, vi } from "vitest";
 import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -891,5 +892,208 @@ it("discloses the selected catalog profile before applying it with the family sc
   expect(host.configuredProviderEnvironments).toContainEqual({
     REA_MCP_TOOL_FAMILIES: "session,application",
     REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold",
+  });
+});
+
+describe("setup python runner configuration", () => {
+  it("masks saved Python selection when the none runner is chosen", async () => {
+    const host = new FakeSetupHost();
+    host.doctorHealthy = true;
+    host.skill = "unchanged";
+    host.clients = [
+      {
+        name: "cursor",
+        registrationProfile: supportedClientRegistrationProfile("cursor"),
+        configPath: "/cursor.json",
+      },
+    ];
+
+    const originalInitialSetupState = host.initialSetupState;
+    host.initialSetupState = async (scope) => {
+      const state = await originalInitialSetupState(scope);
+      return {
+        ...state,
+        providerEnvironment: {
+          ...state.providerEnvironment,
+          REA_PWNTOOLS_PYTHON: "/usr/bin/python3",
+        },
+      };
+    };
+
+    const applied = await runSetup(
+      {
+        ...options(true),
+        clientIds: ["cursor"],
+        pythonRunner: "none",
+      },
+      host,
+    );
+
+    expect(applied.status).toBe("ready");
+    expect(host.configuredProviderEnvironments).toHaveLength(1);
+    const configured = host.configuredProviderEnvironments[0];
+    expect(configured?.REA_PWNTOOLS_PYTHON).toBe("");
+    expect(host.validatedPythonPaths).toEqual([]);
+  });
+
+  it("validates and preserves the selected uv Python executable", async () => {
+    const host = new FakeSetupHost();
+    host.doctorHealthy = true;
+    host.skill = "unchanged";
+    host.clients = [
+      {
+        name: "cursor",
+        registrationProfile: supportedClientRegistrationProfile("cursor"),
+        configPath: "/cursor.json",
+      },
+    ];
+
+    const applied = await runSetup(
+      {
+        ...options(true),
+        clientIds: ["cursor"],
+        pythonRunner: "uv",
+        uvPythonPath: "/path/to/uv/python",
+      },
+      host,
+    );
+
+    expect(applied.status).toBe("ready");
+    expect(host.configuredProviderEnvironments).toHaveLength(1);
+    const configured = host.configuredProviderEnvironments[0];
+    expect(host.validatedPythonPaths).toEqual(["/path/to/uv/python"]);
+    expect(configured?.REA_PWNTOOLS_PYTHON).toBe("/path/to/uv/python");
+  });
+});
+
+it.each(["missing", "unavailable", "invalid_path"] as const)(
+  "refuses %s uv selection before planning or applying setup",
+  async (reason) => {
+    const host = new FakeSetupHost();
+    host.doctorHealthy = true;
+    host.skill = "unchanged";
+    host.clients = [cursorClient({ configPath: "/cursor.json" })];
+    if (reason !== "missing") host.pythonValidation = err({ reason });
+    const result = await runSetup(
+      {
+        ...options(true),
+        clientIds: ["cursor"],
+        pythonRunner: "uv",
+        ...(reason === "missing" ? {} : { uvPythonPath: "/selected/python" }),
+      },
+      host,
+    );
+    expect(result.status).toBe("needs_human");
+    expect(result.plannedActions).toEqual([]);
+    expect(host.configurations).toBe(0);
+    expect(host.hopperInstalls).toBe(0);
+    expect(host.skillInstalls).toBe(0);
+    expect(host.validatedPythonPaths).toEqual(
+      reason === "missing" ? [] : ["/selected/python"],
+    );
+  },
+);
+
+it("preserves an existing Python selection for the standard runner", async () => {
+  const host = new FakeSetupHost();
+  host.doctorHealthy = true;
+  host.skill = "unchanged";
+  host.clients = [cursorClient({ configPath: "/cursor.json" })];
+  const initial = host.initialSetupState;
+  host.initialSetupState = async (scope) => ({
+    ...(await initial(scope)),
+    providerEnvironment: { REA_PWNTOOLS_PYTHON: "/selected/python" },
+  });
+  const result = await runSetup(
+    {
+      ...options(true),
+      clientIds: ["cursor"],
+      pythonRunner: "standard",
+    },
+    host,
+  );
+  expect(result.status).toBe("ready");
+  expect(host.configuredProviderEnvironments[0]?.REA_PWNTOOLS_PYTHON).toBe(
+    "/selected/python",
+  );
+  expect(host.validatedPythonPaths).toEqual([]);
+});
+
+it("validates a Windows interpreter through the selected host", async () => {
+  const host = new FakeSetupHost("win32");
+  host.doctorHealthy = true;
+  host.skill = "unchanged";
+  host.clients = [cursorClient({ configPath: "/cursor.json" })];
+  const python = "C:\\Python\\python.exe";
+  const result = await runSetup(
+    {
+      ...options(true),
+      clientIds: ["cursor"],
+      pythonRunner: "uv",
+      uvPythonPath: python,
+    },
+    host,
+  );
+  expect(result.status).toBe("ready");
+  expect(host.validatedPythonPaths).toEqual([python]);
+  expect(host.configuredProviderEnvironments[0]?.REA_PWNTOOLS_PYTHON).toBe(
+    python,
+  );
+});
+
+it("refuses a missing alternate runtime on Windows", () => {
+  expect(
+    currentClientRegistrationCommand({
+      platform: "win32",
+      entrypointPath: "C:\\rea\\dist\\cli.js",
+      environment: { PATH: "", Path: "", PATHEXT: ".EXE" },
+      runtime: process.versions.bun === undefined ? "bun" : "node",
+    }),
+  ).toEqual([]);
+});
+
+describe("selected setup runtime", () => {
+  it("refuses the selected runtime before discovery, approval, or writes", async () => {
+    const host = new FakeSetupHost();
+    const initial = vi.spyOn(host, "initialSetupState");
+    const admission = vi.fn(async () =>
+      err({ remediation: "Selected Bun is unsupported." }),
+    );
+    const confirm = vi.fn(async () => true);
+    const result = await runSetup(
+      options(true),
+      Object.assign(host, {
+        admitRegistrationRuntime: admission,
+      }),
+      confirm,
+    );
+    expect(result.status).toBe("needs_human");
+    expect(result.remediation).toContain("Selected Bun is unsupported.");
+    expect(admission).toHaveBeenCalledOnce();
+    expect(initial).not.toHaveBeenCalled();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(host.configurations).toBe(0);
+    expect(host.skillInstalls).toBe(0);
+    expect(host.hopperInstalls).toBe(0);
+  });
+
+  it("passes the admitted alternate runtime only to final validation", async () => {
+    const host = new FakeSetupHost();
+    host.hopper = "/Applications/Hopper";
+    host.skill = "unchanged";
+    const expected = { executable: "/fixture/bun", runtime: "bun" as const };
+    const doctor = vi.spyOn(host, "doctor");
+    const result = await runSetup(
+      options(true),
+      Object.assign(host, {
+        admitRegistrationRuntime: async () => ok(expected),
+      }),
+    );
+    expect(result.status).toBe("ready");
+    expect(doctor).toHaveBeenLastCalledWith(
+      { clients: [], providers: [], skill: false },
+      expected,
+    );
+    expect(doctor.mock.calls[0]).toEqual([undefined]);
   });
 });
