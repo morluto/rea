@@ -2069,6 +2069,7 @@
 * **ci:** name the local tarball in Windows package installs ([#23331](https://github.com/morluto/rea/issues/23331)) ([7b8b6cd](https://github.com/morluto/rea/commit/7b8b6cdfffbc48acc1bf343373616e42693ee0df))
 * **ci:** name the verified tarball in npm install checks ([#23289](https://github.com/morluto/rea/issues/23289)) ([a90e564](https://github.com/morluto/rea/commit/a90e564fc44998762247aed9d9cc8d7e35eeb6db))
 * **ci:** name the Windows OpenCode runtime tarball during install ([#23431](https://github.com/morluto/rea/issues/23431)) ([fd690d9](https://github.com/morluto/rea/commit/fd690d936370b75e004bb2c88f7b7731391e0a1c))
+* **ci:** narrow the portable report checkout ([#23525](https://github.com/morluto/rea/issues/23525)) ([35aa0ab](https://github.com/morluto/rea/commit/35aa0ab98c65bc537d6193633c0bd59904aa7e50))
 * **ci:** narrow Windows native build checkouts ([#20707](https://github.com/morluto/rea/issues/20707)) ([2b07685](https://github.com/morluto/rea/commit/2b076855aad93fcde52b00e22bdb5afcb89361c0))
 * **ci:** overlap independent installed CLI fixture checks ([#23455](https://github.com/morluto/rea/issues/23455)) ([e6bda24](https://github.com/morluto/rea/commit/e6bda24218d85e0b01b58482c833d4ca8baf35db))
 * **ci:** overlap independent installed package checks ([#23506](https://github.com/morluto/rea/issues/23506)) ([bc6a3e1](https://github.com/morluto/rea/commit/bc6a3e191739eee979cedf11bc5f39ee78efb68f))
