@@ -46,9 +46,10 @@ tensor's declared `data_offsets` end extends past it fails the same way with
 `details.offset` at the start of the tensor data section, `details.field` as
 `tensors.<name>.data_offsets`, `details.available_bytes` from that section start
 to the file end and `details.required_bytes` as the declared end offset. A
-declared length or offset that exceeds exact host offset precision, or bytes
-without the opening brace after the length prefix, remain `malformed` or
-`unrecognized` as appropriate.
+declared length or offset that exceeds exact host offset precision remains
+`malformed`. A file that is not a GGUF, ZIP or pickle prefix and has no opening
+brace after the length prefix, including an empty file or one too short to
+hold that brace, fails as `unrecognized`.
 
 ```bash
 rea inspect-model-artifact /absolute/path/model.gguf --json
