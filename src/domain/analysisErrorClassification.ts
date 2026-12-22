@@ -243,6 +243,12 @@ const UNKNOWN_REGISTRY_CLASSIFICATIONS = {
   Record<UnknownRegistryError["reason"], AnalysisErrorClassification>
 >;
 
+const PROVIDER_CONFIGURATION_REFUSED = classified(
+  "provider_unavailable",
+  "unavailable",
+  "change_first",
+);
+
 const PROVIDER_SELECTION_CLASSIFICATIONS = {
   unknown_provider: classified(
     "capability_unavailable",
@@ -438,7 +444,14 @@ export const classifyAnalysisError = (
       retry: targetFailureRetryClass(error.failure),
     };
   if (error instanceof ProviderSelectionError)
-    return PROVIDER_SELECTION_CLASSIFICATIONS[error.reason];
+    return error.reason === "provider_unavailable" &&
+      error.rejections.some(
+        ({ providerId, code }) =>
+          providerId === error.requestedProviderId &&
+          code === "open_options_invalid",
+      )
+      ? PROVIDER_CONFIGURATION_REFUSED
+      : PROVIDER_SELECTION_CLASSIFICATIONS[error.reason];
   if (error instanceof BrowserObservationError)
     return error.userCategory === "cancelled"
       ? ANALYSIS_CANCELLED_CLASSIFICATION
@@ -631,5 +644,10 @@ export const analysisErrorCatalogue =
       ANALYSIS_CANCELLED_CLASSIFICATION,
     ),
     ...reasonRows("ProviderSelectionError", PROVIDER_SELECTION_CLASSIFICATIONS),
+    catalogueRow(
+      "ProviderSelectionError",
+      "requested provider has invalid settings",
+      PROVIDER_CONFIGURATION_REFUSED,
+    ),
     ...reasonRows("UnknownRegistryError", UNKNOWN_REGISTRY_CLASSIFICATIONS),
   ];

@@ -21,6 +21,7 @@ const reasonMarkers = [
 const languages = new Map(
   [
     ["javascript", "js jsx mjs cjs ts tsx mts cts"],
+    ["html", "html htm"],
     ["yaml", "yaml yml"],
     ["toml", "toml"],
     ["python", "py pyi"],
@@ -42,10 +43,11 @@ const languages = new Map(
   ),
 );
 
-const languageFor = (path) =>
-  /^\.husky\/[a-z-]+$/u.test(path)
-    ? "shellscript"
-    : languages.get(extname(path));
+const languageFor = (path) => {
+  if (/^\.husky\/[a-z-]+$/u.test(path)) return "shellscript";
+  if (path.endsWith(".html.tmpl")) return "html";
+  return languages.get(extname(path));
+};
 
 const isSource = (path) =>
   path !== undefined &&
@@ -66,7 +68,7 @@ function requiredJSDoc(path, text) {
   const [doc] = ts.getJSDocCommentsAndTags(owner);
   if (!doc || !ts.isJSDoc(doc) || doc.comment || !doc.tags?.length)
     return false;
-  const javascript = /\.[cm]?jsx?$/u.test(path);
+  const javascript = /\.[cm]?jsx?$/u.test(path) || languageFor(path) === "html";
   const hasProse = (node) => {
     if (ts.isJSDocTag(node)) {
       if (node.comment) return true;
@@ -139,11 +141,18 @@ function requiredHeader(path, text) {
 
 function required(path, language, text, { before, line, inHeader }) {
   if (
-    /^(?:<?#|\/[/*]+!?|[ \t]*\*|@?rem\b|::)\s*(?:SPDX-License-Identifier:|@license\b|Copyright (?:\(c\) |© )?\d{4})/imu.test(
+    /^(?:<!--|<?#|\/[/*]+!?|[ \t]*\*|@?rem\b|::)\s*(?:SPDX-License-Identifier:|@license\b|Copyright (?:\(c\) |© )?\d{4})/imu.test(
       text,
     )
   )
     return true;
+  if (language === "html")
+    return (
+      text === "<!-- prettier-ignore -->" ||
+      /^<!-- website:(?:theme|sharing|languages|header|footer|contributors):(?:start|end) -->$/u.test(
+        text,
+      )
+    );
   if (language === "yaml")
     return (
       (/^\s*(?:-\s+)?uses:\s+\S+@[0-9a-f]{40}\s+$/iu.test(before) &&
@@ -273,7 +282,61 @@ function* grammarComments(grammar, source, language) {
   if (block !== undefined) yield { start: block, end: source.length };
 }
 
+function* htmlNodes(parent) {
+  for (const node of parent.childNodes ?? []) {
+    yield node;
+    yield* htmlNodes(node.content ?? node);
+  }
+}
+
+function embeddedLanguage(node) {
+  if (node.tagName !== "script" && node.tagName !== "style") return;
+  const type = node.attrs
+    .find((attr) => attr.name === "type")
+    ?.value.trim()
+    .toLowerCase();
+  if (node.tagName === "style")
+    return !type || type === "text/css" ? "css" : undefined;
+  if (node.attrs.some((attr) => attr.name === "src")) return;
+  if (
+    !type ||
+    type === "module" ||
+    /^(?:(?:application|text)\/(?:x-)?(?:java|ecma)script|text\/(?:javascript1\.[0-5]|jscript|livescript))$/u.test(
+      type,
+    )
+  )
+    return "javascript";
+}
+
+async function htmlComments(path, source) {
+  const { parseFragment } = await import("parse5");
+  const fragment = parseFragment(source, {
+    sourceCodeLocationInfo: true,
+    scriptingEnabled: false,
+  });
+  const result = [];
+  for (const node of htmlNodes(fragment)) {
+    const loc = node.sourceCodeLocation;
+    if (node.nodeName === "#comment") {
+      result.push({ start: loc.startOffset, end: loc.endOffset });
+      continue;
+    }
+    const language = embeddedLanguage(node);
+    if (!language || !node.childNodes.length) continue;
+    const start = loc.startTag.endOffset;
+    const body = source.slice(start, loc.endTag?.startOffset ?? loc.endOffset);
+    for (const range of await comments(path, language, body))
+      result.push({
+        start: start + range.start,
+        end: start + range.end,
+        language,
+      });
+  }
+  return result.sort((a, b) => a.start - b.start);
+}
+
 async function comments(path, language, source) {
+  if (language === "html") return htmlComments(path, source);
   if (language === "yaml") return yamlComments([...new Parser().parse(source)]);
   if (language !== "javascript") {
     const { getSingletonHighlighter } = await import("shiki");
@@ -304,7 +367,11 @@ async function prose(path, source) {
   let lineStart = 0;
   let inHeader = language === "ruby";
   let previousEnd = 0;
-  for (const { start, end } of await comments(path, language, source)) {
+  for (const { start, end, language: syntax = language } of await comments(
+    path,
+    language,
+    source,
+  )) {
     if (inHeader && source.slice(previousEnd, start).trim()) inHeader = false;
     previousEnd = end;
     while (lineStart <= start) {
@@ -315,7 +382,7 @@ async function prose(path, source) {
     }
     const text = source.slice(start, end);
     const before = source.slice(lineStart, start);
-    if (required(path, language, text, { before, line, inHeader })) continue;
+    if (required(path, syntax, text, { before, line, inHeader })) continue;
     const newline = source.indexOf("\n", end);
     const after = source.slice(end, newline < 0 ? undefined : newline);
     const kind = before.trim() || after.trim() ? "inline" : "standalone";

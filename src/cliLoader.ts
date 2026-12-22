@@ -2,7 +2,10 @@ import {
   parseCliGlobalArguments,
   type CliGlobalArguments,
 } from "./cliBuiltinArguments.js";
-import { RECORDED_CLI_COMMAND_REGISTRATIONS } from "./recordedCliCommandRegistrations.js";
+import {
+  RECORDED_CLI_COMMAND_REGISTRATIONS,
+  recordedCliRootCommands,
+} from "./recordedCliCommandRegistrations.js";
 import {
   CLI_COMMAND_REGISTRATIONS,
   type CliCommandRegistrationId,
@@ -35,12 +38,13 @@ type CliRequest = CliGlobalArguments | CliCompletionInput;
 const selectCliRegistrations = (
   request: CliRequest | undefined,
   recorded: Readonly<Record<string, string>> | undefined,
-): readonly CliCommandRegistrationId[] | undefined => {
+): readonly CliCommandRegistrationId[] | "root" | undefined => {
   if (request === undefined) return undefined;
   let name: string | undefined;
   let needsIndex = false;
   if ("kind" in request) {
     if (request.kind !== "words") return [];
+    if (request.before.length === 0) return "root";
     name = parseCliGlobalArguments(request.before).command[0];
   } else {
     const { command, flags } = request;
@@ -60,7 +64,10 @@ const selectCliRegistrations = (
   if (recorded === undefined || name === undefined) return undefined;
   if (name === "mcp" || name === "completions")
     return needsIndex ? undefined : [];
-  if (!Object.hasOwn(recorded, name)) return undefined;
+  if (!Object.hasOwn(recorded, name))
+    return "kind" in request || needsIndex || name.startsWith("-")
+      ? undefined
+      : "root";
   const id = recorded[name]!;
   return isRegistrationId(id) ? [id] : undefined;
 };
@@ -76,10 +83,18 @@ export const loadCliRuntime = async (
   savedDefaults: ReadonlySet<string> | undefined,
   options: { readonly finalizeJavaScriptAnalysis?: boolean } = {},
 ): Promise<CliRuntime> => {
-  const ids = selectCliRegistrations(
+  const selection = selectCliRegistrations(
     request,
     RECORDED_CLI_COMMAND_REGISTRATIONS,
   );
+  const rootCommands =
+    selection === "root" ? recordedCliRootCommands() : undefined;
+  const ids: readonly CliCommandRegistrationId[] | undefined =
+    selection !== "root"
+      ? selection
+      : rootCommands === undefined
+        ? undefined
+        : [];
   const javascriptAnalysis =
     options.finalizeJavaScriptAnalysis === true &&
     (ids === undefined ||
@@ -124,6 +139,7 @@ export const loadCliRuntime = async (
     createCli: (resultOutput) =>
       createCliShell({
         selectedEnvironment: environment,
+        rootCommands,
         savedDefaults,
         resultOutput,
         javascriptAnalysis,

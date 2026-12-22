@@ -25,10 +25,8 @@ import {
 import { REGISTRATION_GUARD_NODE_OPTIONS_ENV } from "./registrationEnvironment.js";
 import { terminalStdoutInvocation } from "./terminalStdout.js";
 import { childHomeEnvironment, selectsChildHome } from "./childHome.js";
-import {
-  completeEvidenceCliArguments,
-  type TestDelivery,
-} from "../completeEvidenceByDefault.js";
+import type { TestDelivery } from "../completeEvidenceByDefault.js";
+import { completeEvidenceCliArguments } from "./completeEvidenceCliArguments.js";
 
 export interface CliInvocation {
   readonly arguments: readonly string[];
