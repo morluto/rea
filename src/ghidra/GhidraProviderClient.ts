@@ -64,6 +64,7 @@ import {
   ghidraProfileAnalyzerOptions,
   sameGhidraAnalyzerOptions,
 } from "./GhidraAnalyzerOptions.js";
+import { isGhidraArmSoftFloatTarget } from "./GhidraArmProfile.js";
 import {
   ghidraMipsProfileMismatchReason,
   GHIDRA_MIPS_SOFT_FLOAT_STORAGE,
@@ -693,6 +694,11 @@ export const createGhidraProviderClient = (input: {
           pinnedLanguage === undefined
             ? "The ELF float ABI declaration does not verify Ghidra's modeled calling convention."
             : "ARM and Thumb-2 interworking is analyzed per instruction set state; the ELF float ABI declaration does not change the modeled calling convention.",
+        ]
+      : []),
+    ...(isGhidraArmSoftFloatTarget(target)
+      ? [
+          "This ELF declares the soft-float ABI, which passes float and double values in integer registers. Ghidra's default ARM model places typed float and double parameters and return values in VFP registers, so check those against the instructions.",
         ]
       : []),
     ...(committedProfile.parameters.mips_abi_basis === "inferred-o32-assumption"

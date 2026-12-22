@@ -16,6 +16,7 @@ const EF_ARM_ABI_FLOAT_SOFT = 0x00000200;
 const EF_ARM_ABI_FLOAT_HARD = 0x00000400;
 
 const ARM_CPU_ARCH_V5TE = 4;
+const ARM_CPU_ARCH_V5TEJ = 5;
 const ARM_CPU_ARCH_V7 = 10;
 const ARM_CPU_ARCH_PROFILE_A = "A";
 const pinnedLane = "elf32-exec-le-eabi5-v7-pinned";
@@ -69,6 +70,24 @@ const isArmElf = (target: BinaryTarget) =>
   target.format === "elf" &&
   target.architecture === "arm";
 
+const isArmv5teDeclaration = ({
+  cpuArch,
+  cpuArchProfile,
+}: ArmElfMetadata): boolean =>
+  (cpuArch === ARM_CPU_ARCH_V5TE || cpuArch === ARM_CPU_ARCH_V5TEJ) &&
+  (cpuArchProfile == null || cpuArchProfile === "\u0000");
+
+const isArmv7aDeclaration = ({
+  cpuArch,
+  cpuArchProfile,
+}: ArmElfMetadata): boolean =>
+  cpuArch === ARM_CPU_ARCH_V7 && cpuArchProfile === ARM_CPU_ARCH_PROFILE_A;
+
+export const isGhidraArmSoftFloatTarget = (target: BinaryTarget): boolean =>
+  isArmElf(target) &&
+  target.arm !== undefined &&
+  (target.arm.flags & EF_ARM_ABI_FLOAT_SOFT) !== 0;
+
 const selectArmLane = (
   metadata: ArmElfMetadata,
 ): Result<typeof pinnedLane | typeof headerSelectedLane, string> => {
@@ -104,14 +123,12 @@ const selectArmLane = (
     return err(
       "Conflicting EF_ARM_ABI_FLOAT_SOFT and EF_ARM_ABI_FLOAT_HARD declarations do not establish a calling convention.",
     );
+  const armv7a = isArmv7aDeclaration(metadata);
   const compatibility =
-    fixedAddress &&
-    (eabiVersion === EF_ARM_EABI_VER4 ||
-      (eabiVersion === EF_ARM_EABI_VER5 &&
-        softFloat &&
-        metadata.cpuArch === ARM_CPU_ARCH_V5TE &&
-        (metadata.cpuArchProfile == null ||
-          metadata.cpuArchProfile === "\u0000")));
+    (fixedAddress && eabiVersion === EF_ARM_EABI_VER4) ||
+    (eabiVersion === EF_ARM_EABI_VER5 &&
+      softFloat &&
+      (isArmv5teDeclaration(metadata) || armv7a));
   if (!compatibility) {
     if (eabiVersion !== EF_ARM_EABI_VER5)
       return err(
@@ -119,7 +136,7 @@ const selectArmLane = (
       );
     if (softFloat)
       return err(
-        "EF_ARM_ABI_FLOAT_SOFT is supported for ARMv5TE ET_EXEC images; other soft-float targets need separate verification.",
+        "EF_ARM_ABI_FLOAT_SOFT is supported for ARMv5TE, ARMv5TEJ and ARMv7-A images; other soft-float targets need separate verification.",
       );
     if (!hardFloat)
       return err(
@@ -140,13 +157,14 @@ const selectArmLane = (
   }
   const extension = metadata.extensions?.find(
     ({ tag, value }) =>
-      (tag === TAG_DIV_USE && value === 2) ||
       (tag === TAG_T2EE_USE && value !== 0) ||
-      (tag === TAG_VIRTUALIZATION_USE && value !== 0),
+      (!armv7a &&
+        ((tag === TAG_DIV_USE && value === 2) ||
+          (tag === TAG_VIRTUALIZATION_USE && value !== 0))),
   );
   if (extension !== undefined)
     return err(
-      `Ghidra ARM analysis requires separate verification for hardware divide, ThumbEE, and virtualization extensions. This image declares ${extension.tag === TAG_DIV_USE ? "Tag_DIV_use" : extension.tag === TAG_T2EE_USE ? "Tag_T2EE_use" : "Tag_Virtualization_use"}=${extension.value}.`,
+      `Ghidra ARM analysis requires separate verification for ThumbEE, and for hardware divide and virtualization extensions outside ARMv7-A. This image declares ${extension.tag === TAG_DIV_USE ? "Tag_DIV_use" : extension.tag === TAG_T2EE_USE ? "Tag_T2EE_use" : "Tag_Virtualization_use"}=${extension.value}.`,
     );
   return ok(fixedAddress && !compatibility ? pinnedLane : headerSelectedLane);
 };
