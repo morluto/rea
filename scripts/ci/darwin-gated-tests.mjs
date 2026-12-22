@@ -483,7 +483,7 @@ export const isDarwinGatedTestSource = (source) =>
 export const isWindowsX64GatedTestSource = (source) =>
   mayGateTestToWindows(source) && hasPlatformGate(source, "win32");
 
-export const darwinGatedTests = (root) => {
+const platformGatedTests = (root, platformName, isGatedSource) => {
   const tracked = execFileSync("git", ["ls-files", "-z", "--", "*.test.ts"], {
     cwd: root,
     encoding: "utf8",
@@ -502,18 +502,23 @@ export const darwinGatedTests = (root) => {
     }
     let isGated;
     try {
-      isGated = isDarwinGatedTestSource(source);
+      isGated = isGatedSource(source);
     } catch (cause) {
       throw new Error(`Could not parse ${path}`, { cause });
     }
     if (!isGated) continue;
     if (/\s/u.test(path))
-      throw new Error(`Darwin-gated test path contains whitespace: ${path}`);
+      throw new Error(
+        `${platformName}-gated test path contains whitespace: ${path}`,
+      );
     projectForTest(path);
     gated.push(path);
   }
   return gated.sort();
 };
+
+export const darwinGatedTests = (root) =>
+  platformGatedTests(root, "Darwin", isDarwinGatedTestSource);
 
 const main = () => {
   const command = process.argv[2];
@@ -522,18 +527,32 @@ const main = () => {
     command === "--confirm-selected-windows"
   ) {
     const selection = parseTestSelection(process.env.CI_TEST_SELECTION ?? "");
-    if (selection.mode !== "selected")
-      throw new Error("Expected a selected test inventory");
     if (command === "--confirm-selected-windows") {
-      const files = selection.files.filter((path) =>
-        isWindowsX64GatedTestSource(readFileSync(path, "utf8")),
-      );
+      const files =
+        selection.mode === "full"
+          ? platformGatedTests(
+              process.cwd(),
+              "Windows",
+              isWindowsX64GatedTestSource,
+            )
+          : selection.files.filter((path) =>
+              isWindowsX64GatedTestSource(readFileSync(path, "utf8")),
+            );
       const inventory = files.length
-        ? JSON.stringify({ ...selection, files })
+        ? JSON.stringify(
+            parseTestSelection({
+              ...selection,
+              mode: "selected",
+              files,
+              shards: 1,
+            }),
+          )
         : "";
       console.log(`selection=${inventory}`);
       return;
     }
+    if (selection.mode !== "selected")
+      throw new Error("Expected a selected test inventory");
     const gated = selection.files.find((path) =>
       isDarwinGatedTestSource(readFileSync(path, "utf8")),
     );

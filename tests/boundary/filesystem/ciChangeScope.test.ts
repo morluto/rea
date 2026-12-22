@@ -25,6 +25,10 @@ import {
 import { planChanges } from "../../../scripts/ci/change-plan.mjs";
 import { gitRepository } from "../../../scripts/ci/git-repository.mjs";
 import {
+  parseTestSelection,
+  SELECTION_CAP,
+} from "../../../scripts/ci/test-selection.mjs";
+import {
   executeWorkflowFixture as execFileAsync,
   workflowGit as git,
   workflowFixtureEnvironment,
@@ -980,6 +984,34 @@ it.for([
   },
 );
 
+async function confirmWindowsCandidates(directory: string) {
+  const outputs = await readFile(join(directory, "scope-output"), "utf8");
+  const candidates =
+    /^windows_test_candidates=(.+)$/mu.exec(outputs)?.[1] ?? "";
+  const confirmed = await execFileAsync(
+    process.execPath,
+    [
+      fileURLToPath(
+        new URL("../../../scripts/ci/darwin-gated-tests.mjs", import.meta.url),
+      ),
+      "--confirm-selected-windows",
+    ],
+    {
+      cwd: directory,
+      env: {
+        ...workflowFixtureEnvironment(),
+        CI_TEST_SELECTION: candidates,
+      },
+    },
+  );
+  return {
+    candidates: parseTestSelection(candidates),
+    confirmed: parseTestSelection(
+      confirmed.stdout.trim().slice("selection=".length),
+    ),
+  };
+}
+
 it("selects only affected Windows candidates from a mixed test plan", async () => {
   const { directory } = await fixture();
   const source = "src/example/WindowsProbe.ts";
@@ -1005,34 +1037,61 @@ it("selects only affected Windows candidates from a mixed test plan", async () =
     testSelection: { mode: "selected", files: [portable, windows] },
     windowsTestFiles: [portable, windows],
   });
-  const outputs = await readFile(join(directory, "scope-output"), "utf8");
-  const candidates = /^windows_test_candidates=(.+)$/mu.exec(outputs)?.[1];
-  expect(JSON.parse(candidates ?? "")).toMatchObject({
-    mode: "selected",
-    files: [portable, windows],
-    shards: 1,
+  expect(await confirmWindowsCandidates(directory)).toMatchObject({
+    candidates: { mode: "selected", files: [portable, windows], shards: 1 },
+    confirmed: { mode: "selected", files: [windows], shards: 1 },
   });
-  const confirmed = await execFileAsync(
-    process.execPath,
-    [
-      fileURLToPath(
-        new URL("../../../scripts/ci/darwin-gated-tests.mjs", import.meta.url),
-      ),
-      "--confirm-selected-windows",
-    ],
-    {
-      cwd: directory,
-      env: {
-        ...workflowFixtureEnvironment(),
-        CI_TEST_SELECTION: candidates ?? "",
-      },
-    },
+});
+
+const windowsOnlyTest =
+  'it.skipIf(process.platform !== "win32")("runs on Windows", () => {});\n';
+
+it("queues changed Windows-gated tests when the portable suite uses a full plan", async () => {
+  const { directory } = await fixture();
+  const shared = "src/process/ExecutableLookup.ts";
+  const windows =
+    "src/process/capture/ProcessScenarioRuntimeValidation.test.ts";
+  const portable = "src/process/ExecutableLookup.test.ts";
+  const unchanged = "tests/boundary/filesystem/unchangedWindows.test.ts";
+  const deleted = "tests/boundary/filesystem/deletedWindows.test.ts";
+  await change(directory, [unchanged, deleted], windowsOnlyTest);
+  const base = await change(directory, [shared]);
+  await rm(join(directory, deleted));
+  await change(directory, [portable], portableTest);
+  await change(directory, [windows], windowsOnlyTest);
+  const head = await change(directory, [shared], "changed\n");
+
+  expect(await runPlanScript(directory, base, head)).toMatchObject({
+    package: false,
+    testSelection: { mode: "full", reason: "Shared boundary: " + shared },
+    windowsTestFiles: [windows],
+  });
+});
+
+it("discovers Windows-gated tests when candidate paths exceed the selection cap", async () => {
+  const { directory } = await fixture();
+  const shared = "src/process/ExecutableLookup.ts";
+  const windows = "tests/boundary/filesystem/nativeWindows.test.ts";
+  const base = await change(directory, [shared, windows], windowsOnlyTest);
+  const candidates = Array.from(
+    { length: SELECTION_CAP + 1 },
+    (_, index) => `tests/boundary/filesystem/candidate${index}.test.ts`,
   );
-  expect(
-    JSON.parse(confirmed.stdout.trim().slice("selection=".length)),
-  ).toMatchObject({
-    files: [windows],
-    shards: 1,
+  await change(
+    directory,
+    candidates,
+    'export const os = "win32";\nit.runIf(true)("runs everywhere", () => {});\n',
+  );
+  const head = await change(directory, [shared]);
+
+  expect(await runPlanScript(directory, base, head)).toMatchObject({
+    package: false,
+    testSelection: { mode: "full" },
+    windowsTestFiles: candidates.toSorted(),
+  });
+  expect(await confirmWindowsCandidates(directory)).toMatchObject({
+    candidates: { mode: "full" },
+    confirmed: { mode: "selected", files: [windows], shards: 1 },
   });
 });
 
