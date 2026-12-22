@@ -11,7 +11,7 @@ import {
   mayGateTestToDarwin,
   mayGateTestToWindows,
 } from "./darwin-gate-candidates.mjs";
-import { parseTestSelection } from "./test-selection.mjs";
+import { parseTestSelection, SELECTION_CAP } from "./test-selection.mjs";
 
 // Tests gated to macOS never run on the Linux lanes, so the macOS lane runs
 // every one of them. A gate is a Vitest `skipIf`/`runIf` condition, or a
@@ -483,7 +483,7 @@ export const isDarwinGatedTestSource = (source) =>
 export const isWindowsX64GatedTestSource = (source) =>
   mayGateTestToWindows(source) && hasPlatformGate(source, "win32");
 
-export const darwinGatedTests = (root) => {
+const platformGatedTests = (root, platformName, isGatedSource) => {
   const tracked = execFileSync("git", ["ls-files", "-z", "--", "*.test.ts"], {
     cwd: root,
     encoding: "utf8",
@@ -502,18 +502,26 @@ export const darwinGatedTests = (root) => {
     }
     let isGated;
     try {
-      isGated = isDarwinGatedTestSource(source);
+      isGated = isGatedSource(source);
     } catch (cause) {
       throw new Error(`Could not parse ${path}`, { cause });
     }
     if (!isGated) continue;
     if (/\s/u.test(path))
-      throw new Error(`Darwin-gated test path contains whitespace: ${path}`);
+      throw new Error(
+        `${platformName}-gated test path contains whitespace: ${path}`,
+      );
     projectForTest(path);
     gated.push(path);
   }
   return gated.sort();
 };
+
+export const darwinGatedTests = (root) =>
+  platformGatedTests(root, "Darwin", isDarwinGatedTestSource);
+
+export const windowsX64GatedTests = (root) =>
+  platformGatedTests(root, "Windows", isWindowsX64GatedTestSource);
 
 const main = () => {
   const command = process.argv[2];
@@ -522,18 +530,33 @@ const main = () => {
     command === "--confirm-selected-windows"
   ) {
     const selection = parseTestSelection(process.env.CI_TEST_SELECTION ?? "");
-    if (selection.mode !== "selected")
-      throw new Error("Expected a selected test inventory");
     if (command === "--confirm-selected-windows") {
-      const files = selection.files.filter((path) =>
-        isWindowsX64GatedTestSource(readFileSync(path, "utf8")),
-      );
-      const inventory = files.length
-        ? JSON.stringify({ ...selection, files })
-        : "";
-      console.log(`selection=${inventory}`);
+      const files =
+        selection.mode === "full"
+          ? windowsX64GatedTests(process.cwd())
+          : selection.files.filter((path) =>
+              isWindowsX64GatedTestSource(readFileSync(path, "utf8")),
+            );
+      const inventory =
+        files.length > SELECTION_CAP
+          ? {
+              version: selection.version,
+              mode: "full",
+              reason: "Confirmed Windows tests exceed the selection cap",
+            }
+          : files.length
+            ? parseTestSelection({
+                ...selection,
+                mode: "selected",
+                files,
+                shards: 1,
+              })
+            : null;
+      console.log(`selection=${inventory ? JSON.stringify(inventory) : ""}`);
       return;
     }
+    if (selection.mode !== "selected")
+      throw new Error("Expected a selected test inventory");
     const gated = selection.files.find((path) =>
       isDarwinGatedTestSource(readFileSync(path, "utf8")),
     );

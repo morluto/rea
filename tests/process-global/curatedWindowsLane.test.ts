@@ -318,7 +318,9 @@ it("schedules Windows capability, compiler, installed package, and portable chec
   expect(conditionOf("tests/process-global/runnerCancellation.test.ts")).toBe(
     curatedCapabilities,
   );
-  expect(conditionOf("node scripts/ci/test-group.mjs selected 1/1")).toBe(
+  expect(
+    conditionOf("node scripts/ci/test-group.mjs windows-selected 1/1"),
+  ).toBe(
     "matrix.suite == 'capabilities' && needs.build.outputs.windows_test_selection != ''",
   );
   const portableCommandSteps = steps.filter((step) =>
