@@ -87,3 +87,11 @@ export const espAppProgramProviderProfileError = (
     { remediationAction: remediation, retry: "change_first", diagnostics },
   );
 };
+
+export const espFlashProgramRecovery = (): string => {
+  const spelling = currentAnalysisRefusalSpelling();
+  const provider =
+    spelling.providerSelection?.("ghidra") ?? 'provider "ghidra"';
+  const control = (field: string) => spelling.control(field, "open_binary");
+  return `This ESP flash image was opened as a set of partitions. To analyze an ESP32-C3, C6 or H2 app, reopen the original file using ${provider}, ${control("format")} "esp-app-program", the app partition's ${control("occurrence_id")}, its declared ${control("chip")}, and the same ${control("flash_offset")} and ${control("partition_table_offset")} if you set them. To list the apps, their chips and occurrence IDs, use ${spelling.call("inspect_artifact")} on the original file.`;
+};

@@ -2,6 +2,7 @@ import type { AppConfig } from "../config/types.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import type { EspAppProgram } from "../domain/firmware/espAppProgram.js";
+import { espFlashProgramRecovery } from "../domain/providerAlternativeRecovery.js";
 import { binaryTargetSelection } from "../domain/targetIdentity.js";
 
 export type EspAppTarget = Extract<BinaryTarget, { format: "esp-app-program" }>;
@@ -60,6 +61,14 @@ export const ghidraEspAppUnsupportedReason = (
   isEspAppTarget(target) && platform !== "linux"
     ? "Ghidra opens selected ESP RISC-V app partitions on Linux. To inspect the dump on this host, open it as esp-flash-image with the same flash and partition table offsets."
     : null;
+
+export const ghidraContainerRecovery = (
+  target: BinaryTarget,
+  platform: NodeJS.Platform,
+): string | undefined =>
+  target.format === "esp-flash-image" && platform === "linux"
+    ? espFlashProgramRecovery()
+    : undefined;
 
 export const ghidraEspAppTargetDiagnostics = (target: EspAppTarget) => ({
   target_sha256: target.sha256,

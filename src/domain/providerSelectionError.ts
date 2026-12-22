@@ -45,6 +45,7 @@ export class ProviderSelectionError extends AnalysisError {
   readonly candidateIds: readonly string[];
   readonly rejections: readonly ProviderSelectionRejection[];
   readonly remediationAction: string | undefined;
+  readonly targetRepairAvailable: boolean;
   override readonly userMessage: string;
 
   constructor(options: ProviderSelectionErrorOptions) {
@@ -63,12 +64,18 @@ export class ProviderSelectionError extends AnalysisError {
       ...rejection,
       diagnostics: structuredClone(rejection.diagnostics),
     }));
+    const targetRepair = targetRepairRemediation(options);
+    this.targetRepairAvailable = targetRepair !== undefined;
     this.remediationAction =
       options.remediationAction ??
+      targetRepair ??
       requestedProviderRepair(options) ??
       noReadyProviderRecovery(options);
     this.userMessage =
-      options.userMessage ?? providerSelectionUserMessage(options);
+      options.userMessage ??
+      (targetRepair === undefined
+        ? providerSelectionUserMessage(options)
+        : TARGET_REPAIR_MESSAGE);
   }
 }
 
@@ -81,6 +88,22 @@ const providerSelectionDiagnostic = (
       : options.candidateIds.join(", ");
   return `Analysis provider selection failed (${options.reason}) for ${options.requestedProviderId}; candidates: ${candidates}`;
 };
+
+const TARGET_REPAIR_MESSAGE =
+  "No analysis provider reads this file as it was opened. Reopen it as remediation.action describes.";
+
+const targetRepairRemediation = (
+  options: ProviderSelectionErrorOptions,
+): string | undefined =>
+  options.reason === "target_unsupported"
+    ? options.rejections?.find(
+        ({ providerId, origin, remediation }) =>
+          origin === "target" &&
+          remediation !== undefined &&
+          (options.requestedProviderId === "auto" ||
+            providerId === options.requestedProviderId),
+      )?.remediation
+    : undefined;
 
 const requestedProviderRepair = (
   options: ProviderSelectionErrorOptions,

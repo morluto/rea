@@ -106,6 +106,7 @@ import {
 } from "./GhidraAdmission.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import {
+  ghidraContainerRecovery,
   ghidraEspAppConfigurationError,
   ghidraEspAppTargetDiagnostics,
   ghidraEspAppUnsupportedReason,
@@ -316,13 +317,16 @@ export class GhidraProvider implements AnalysisProviderCandidate {
         reason: espAppReason,
         diagnostics,
       };
-    if (target.kind !== "executable")
+    if (target.kind !== "executable") {
+      const remediation = ghidraContainerRecovery(target, hostPlatform);
       return {
         status: "unsupported",
         code: "target_kind_unsupported",
         reason: `Ghidra v1 imports executable targets, not ${target.kind} targets.`,
+        ...(remediation === undefined ? {} : { remediation }),
         diagnostics,
       };
+    }
     if (hostPlatform === "win32")
       return inspectWindowsP0TargetSupport(target, diagnostics);
     const processorReason =
