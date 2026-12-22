@@ -216,7 +216,7 @@ it.each([false, true])(
   "records the session close on a late remote failure (cleanup failed: %s)",
   async (cleanupFailed) => {
     const execution = phaseGate<void, ExecutionResult>();
-    const original = new GhidraSessionError(
+    const original = GhidraSessionError.create(
       "remote",
       "decompile limit reached",
       { remote_code: "decompile_timed_out" },
@@ -389,7 +389,7 @@ it.each([
       ["cancellation-owner"],
       {},
     );
-    const primary = new GhidraSessionError(
+    const primary = GhidraSessionError.create(
       "remote",
       "Operation failed",
       {},
@@ -456,7 +456,7 @@ it("does not admit a read-ahead request removed while it is queued", async () =>
 
 describe("Ghidra request queue interruptible cancellation", () => {
   const cancelledReply = (): GhidraSessionError =>
-    new GhidraSessionError(
+    GhidraSessionError.create(
       "remote",
       "Ghidra decompilation was cancelled",
       {},
@@ -525,7 +525,7 @@ describe("Ghidra request queue interruptible cancellation", () => {
   it("keeps an unrelated bridge failure primary without recording a session close", async () => {
     const { queue, execution, stop } = interruptibleQueue(60_000);
     const controller = new AbortController();
-    const original = new GhidraSessionError(
+    const original = GhidraSessionError.create(
       "remote",
       "decompile limit reached",
       {},

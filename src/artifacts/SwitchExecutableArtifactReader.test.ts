@@ -12,6 +12,8 @@ import {
   defaultText,
   MODULE_ID,
 } from "../domain/switchExecutable.fixture.js";
+import { parseBinaryTarget } from "../application/BinaryTargetResolver.js";
+import { recognizeArtifactFormat } from "../domain/artifactFormatRecognition.js";
 import { SwitchExecutableArtifactReader } from "./SwitchExecutableArtifactReader.js";
 
 const writeCarrier = (name: string, bytes: Buffer): Promise<string> =>
@@ -349,3 +351,76 @@ it("marks the NRO asset section absent when no ASET follows", async () => {
   expect(root?.format_metadata).toMatchObject({ asset_section: null });
   expect(snapshot.coverage.status).toBe("complete");
 });
+
+it.each([
+  ["nso", "main", buildNso().subarray(0, 3), 0x100],
+  ["nro", "app.nro", buildNro().subarray(0, 0x13), 0x80],
+] as const)(
+  "reports a %s file cut before the last magic byte as a truncated header",
+  async (format, name, bytes, requiredBytes) => {
+    expect(classifyArtifactBytesAtPath(name, bytes)).toEqual({
+      kind: "container",
+      format,
+    });
+    const path = await writeCarrier(name, bytes);
+    expect(await parseBinaryTarget(path)).toMatchObject({
+      ok: true,
+      value: { kind: "archive", format },
+    });
+    const reader = new SwitchExecutableArtifactReader(path, format);
+    try {
+      await expect(collectEntriesWithCoverage(reader)).rejects.toMatchObject({
+        reason: "truncated",
+        parseFailure: {
+          kind: "truncated",
+          format,
+          detail: `${format.toUpperCase()} header is truncated: ${String(bytes.length)} of ${String(requiredBytes)} bytes`,
+          offset: 0,
+          field: "header",
+          extent: { availableBytes: bytes.length, requiredBytes },
+        },
+      });
+    } finally {
+      await reader.close();
+    }
+  },
+);
+
+it("keeps shorter and different magic prefixes unrecognized", () => {
+  const nso = buildNso();
+  const nro = buildNro();
+  const otherNso = Buffer.concat([
+    Buffer.from("NSO1", "latin1"),
+    nso.subarray(4, 8),
+  ]);
+  const otherNro = Buffer.from(nro.subarray(0, 0x18));
+  otherNro.write("NRO1", 0x10, "latin1");
+  for (const [name, bytes] of [
+    ["main", nso.subarray(0, 2)],
+    ["main", otherNso],
+    ["app.nro", nro.subarray(0, 0x12)],
+    ["app.nro", otherNro],
+  ] as const)
+    expect(classifyArtifactBytesAtPath(name, bytes).format).toBe("file");
+});
+
+it.each([
+  ["nso", 1],
+  ["nso", 2],
+  ["nso", 3],
+  ["nro", 0x11],
+  ["nro", 0x12],
+  ["nro", 0x13],
+] as const)(
+  "keeps a %s magic prefix of %i bytes from a longer file unrecognized",
+  (format, length) => {
+    const image = format === "nso" ? buildNso() : buildNro();
+    expect(
+      recognizeArtifactFormat({
+        prefix: image.subarray(0, length),
+        fileSize: 0x100,
+        espFlashLayout: false,
+      })?.format,
+    ).not.toBe(format);
+  },
+);

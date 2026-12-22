@@ -145,9 +145,16 @@ describe("MetaTrader program header", () => {
   });
 
   it("recognizes only the EX- and EX5 magics", () => {
-    expect(hasMqlProgramMagic(mqlProgram())).toBe(true);
-    expect(hasMqlProgramMagic(mqlProgram({ container: "ex4" }))).toBe(true);
-    expect(hasMqlProgramMagic(Buffer.from("EX4\u0002"))).toBe(false);
+    expect(hasMqlProgramMagic(mqlProgram(), mqlProgram().length)).toBe(true);
+    expect(
+      hasMqlProgramMagic(
+        mqlProgram({ container: "ex4" }),
+        mqlProgram({ container: "ex4" }).length,
+      ),
+    ).toBe(true);
+    expect(hasMqlProgramMagic(Buffer.from("EX4\u0002"), 4)).toBe(false);
+    expect(hasMqlProgramMagic(Buffer.from("EX"), 64)).toBe(false);
+    expect(hasMqlProgramMagic(Buffer.from("EX"), 2)).toBe(true);
     expect(
       failureOf(() => parseMqlProgramHeader(Buffer.from("MZ"), 2)),
     ).toMatchObject({ kind: "unrecognized", field: "magic" });
@@ -230,6 +237,27 @@ describe("MetaTrader program resources", () => {
     expect(limitations).toEqual([
       expect.stringContaining("record 1 payload of 65535 bytes"),
     ]);
+  });
+
+  it("reports a resource section cut before its declared end as truncated", () => {
+    const bytes = mqlProgram({
+      resources: [{ name: "a", payload: Buffer.alloc(16, 1) }],
+    });
+    const declaredEnd = bytes.readUInt32LE(0x18) + bytes.readUInt32LE(0x1c);
+    const cut = bytes.subarray(0, bytes.length - 8);
+    const header = parseMqlProgramHeader(
+      cut.subarray(0, MQL_PROGRAM_HEADER_BYTES),
+      cut.length,
+    );
+    expect(
+      failureOf(() => mqlProgramResourceTableRange(header, cut.length)),
+    ).toMatchObject({
+      kind: "truncated",
+      format: "mql-program",
+      offset: 0x1c,
+      field: "resource_section",
+      extent: { availableBytes: cut.length, requiredBytes: declaredEnd },
+    });
   });
 
   it("refuses a resource table that is inconsistent with the file", () => {

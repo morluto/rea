@@ -1,4 +1,3 @@
-import { groupByNonNullKey } from "../appendToMapList.js";
 import { slashPrefixes } from "../../kernel/slashPrefixes.js";
 import { escapeJsonPointerToken } from "../jsonPointer.js";
 import type { JsonValue } from "../jsonValue.js";
@@ -141,20 +140,17 @@ export const textAttributes = (
   );
 };
 
-export const readsText = (
-  checked: readonly { readonly element: string; readonly key: string }[],
-) => {
-  if (checked.length === 0)
+export const readsText = (checked: ReadonlyMap<string, readonly string[]>) => {
+  if (checked.size === 0)
     return (_pointer: string, _view: JsonValue | null) => false;
-  const byElement = groupByNonNullKey(checked, (entry) => entry.element);
   return (pointer: string, view: JsonValue | null): boolean => {
     let attribute: string | null | undefined;
     let runAttributes: Readonly<Record<string, JsonValue>> | null | undefined;
     for (const prefix of slashPrefixes(pointer)) {
-      const entries = byElement.get(prefix);
-      if (entries === undefined) continue;
+      const keys = checked.get(prefix);
+      if (keys === undefined) continue;
       if (attribute === undefined) attribute = attributeKeyOf(pointer) ?? null;
-      for (const { key } of entries) {
+      for (const key of keys) {
         if (attribute === key) return true;
         if (runAttributes === undefined) {
           const run = resolvePointer(view, pointer, "xml");

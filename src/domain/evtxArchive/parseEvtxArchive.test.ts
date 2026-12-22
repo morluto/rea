@@ -813,10 +813,25 @@ describe("EVTX source fidelity", () => {
       const bytes = Buffer.alloc(length);
       bytes.write("ElfFile\0");
       const archive = parsed(bytes);
-      expect(archive.diagnostics[0]?.code).toBe("invalid-header");
+      expect(archive.diagnostics[0]).toMatchObject({
+        code: "truncated-header",
+        message:
+          "The EVTX file header is truncated before its 128-byte extent.",
+      });
       expect(archive.source_coverage.status).toBe("partial");
     },
   );
+
+  it("keeps a complete signed header with an invalid size classified as malformed", () => {
+    const bytes = Buffer.alloc(128);
+    bytes.write("ElfFile\0");
+    const archive = parsed(bytes);
+    expect(archive.diagnostics.map((entry) => entry.code)).toEqual([
+      "invalid-header",
+      "file-header-checksum-mismatch",
+    ]);
+    expect(archive.source_coverage.status).toBe("partial");
+  });
 
   it("keeps source identity independent of path and distinct across artifacts", () => {
     const first = evtx([chunk(0, [record(1)])]);

@@ -36,7 +36,7 @@ const commands = await createPackageVerifierCommands({
 let result;
 await withVerifierCleanup(async () => {
   const packageRoot = await installCanaryPackage(
-    source,
+    `rea-agents@${source}`,
     workspace,
     environment,
     commands,

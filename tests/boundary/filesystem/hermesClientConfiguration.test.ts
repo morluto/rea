@@ -317,6 +317,37 @@ describe("Hermes configuration paths", () => {
     ).toBe(join("C:\\Users\\a\\AppData\\Local", "hermes", "config.yaml"));
   });
 
+  it.each(["%UserProfile%", "$UserProfile", "${userprofile}"])(
+    "expands Windows Hermes home references in both destinations: %s",
+    async (reference) => {
+      const home = await createTestTempDirectory("rea-hermes-variable-");
+      const env = { USERPROFILE: home, HERMES_HOME: `${reference}/agent` };
+      expect(hermesPath(env, "win32")?.configPath).toBe(
+        join(home, "agent", "config.yaml"),
+      );
+      expect(
+        clientSkillDirectories(home, ["hermes"], env, "win32").directories,
+      ).toEqual([
+        { client: "hermes", directory: join(home, "agent", "skills") },
+      ]);
+    },
+  );
+
+  it("keeps unresolved Hermes references and respects POSIX case", async () => {
+    const home = await createTestTempDirectory("rea-hermes-case-");
+    const env = { ProfileRoot: home, HERMES_HOME: `${home}/$profileroot` };
+    expect(hermesPath(env, "linux")?.markerPath).toBe(
+      join(home, "$profileroot"),
+    );
+    expect(
+      hermesPath({ HERMES_HOME: `${home}/%Unknown%` }, "win32")?.markerPath,
+    ).toBe(join(home, "%Unknown%"));
+    expect(
+      hermesPath({ ...env, HERMES_HOME: "%PROFILEROOT%/agent" }, "win32")
+        ?.markerPath,
+    ).toBe(join(home, "agent"));
+  });
+
   it("expands and trims Hermes overrides without changing the suffix", () => {
     expect(hermesPath({ HERMES_HOME: "  ~/profile  " })?.markerPath).toBe(
       join("/home/a", "profile"),

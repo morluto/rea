@@ -1212,8 +1212,6 @@ UiOutcome executeObserveOnMta(const UiObserveRequest& req) {
   const TimePoint deadline =
       SteadyClock::now() + std::chrono::milliseconds(req.timeoutMs);
 
-  // 1-2. Verify target process identity (PID, liveness, launch time, and live
-  // MEM_IMAGE backing file matching pinned active target + SHA-256).
   Handle process(
       OpenProcess(PROCESS_QUERY_INFORMATION | SYNCHRONIZE, FALSE, req.pid));
   if (!process.valid()) {

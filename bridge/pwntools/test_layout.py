@@ -149,8 +149,6 @@ class LayoutStorageTests(unittest.TestCase):
         self.assertEqual(self.plt_warnings, [])
 
     def test_plt_emulation_failure_stays_an_upstream_warning(self):
-        # The release wrapper must not change upstream's failure handling or
-        # outlive the PLT pass when emulation cannot reserve its map.
         def emulate(_elf, _section):
             raise OSError("Cannot allocate 1GB memory to run Unicorn Engine")
 

@@ -103,6 +103,7 @@ cliTest(
       data: "current",
       meta: { command: expect.stringContaining("update") },
     });
+    const beforeJsonl = await readFile(log, "utf8");
     let canonicalJsonl: string | undefined;
     for (const arguments_ of [
       ["update", "--format", "jsonl"],
@@ -115,13 +116,14 @@ cliTest(
         type: "error",
         ok: false,
         result: {
-          code: "invalid_request",
+          error: { code: "UNSUPPORTED_OUTPUT_COMBINATION" },
           remediation: { action: expect.stringContaining("--format json") },
         },
       });
       if (canonicalJsonl === undefined) canonicalJsonl = result.stdout;
       else expect(result.stdout).toBe(canonicalJsonl);
     }
+    expect(await readFile(log, "utf8")).toBe(beforeJsonl);
     const failed = await run(["--update", "--json"], true);
     expect(failed.exitCode).toBe(1);
     expect(failed.json).toMatchObject({
