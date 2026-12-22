@@ -217,6 +217,7 @@
 * **asar:** report header bytes past the JSON padding as unknown coverage ([#22065](https://github.com/morluto/rea/issues/22065)) ([36b470b](https://github.com/morluto/rea/commit/36b470b91dc01189ade9689ec248ef6a8943e3ff))
 * **auditd-log:** report a cut record header as truncated ([#21429](https://github.com/morluto/rea/issues/21429)) ([78d5980](https://github.com/morluto/rea/commit/78d598065a8540a63a953a3a0266e5ab2c6d23a1))
 * **auditd:** recognize a log whose first header is cut ([#22947](https://github.com/morluto/rea/issues/22947)) ([cd25d01](https://github.com/morluto/rea/commit/cd25d013814132e6d3cc02c3958d8203506ffb8c))
+* **auditd:** report which events retain duplicate detection ([#23427](https://github.com/morluto/rea/issues/23427)) ([13b4403](https://github.com/morluto/rea/commit/13b4403d6de0c3b95c587da9b13fe079007a73ac))
 * **baml:** mark coverage partial when serializer values go undecoded ([bbafb88](https://github.com/morluto/rea/commit/bbafb88e7f6cb4aa13e8910d3298d40bc4ed263c)), refs [#18805](https://github.com/morluto/rea/issues/18805)
 * **baml:** report a cut MSBAML signature as truncated ([#21975](https://github.com/morluto/rea/issues/21975)) ([388e2f8](https://github.com/morluto/rea/commit/388e2f8900e94256cac7e5f991755e1dac22970a))
 * **baml:** report a short MSBAML header as truncated ([#20995](https://github.com/morluto/rea/issues/20995)) ([29f1cdd](https://github.com/morluto/rea/commit/29f1cddbe5d193efd08b9abe62d71d5d8c3d8886))
