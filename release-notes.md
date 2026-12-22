@@ -2448,6 +2448,7 @@
 * **tests:** avoid repeated loader analysis across transports ([#20154](https://github.com/morluto/rea/issues/20154)) ([1fc13eb](https://github.com/morluto/rea/commit/1fc13ebbcdaf0a9890a92b24501bdd83f82068b7))
 * **tests:** cut copy overhead in release checkpoint fixtures ([#23322](https://github.com/morluto/rea/issues/23322)) ([4cd8bf0](https://github.com/morluto/rea/commit/4cd8bf08800b1416da3add921f6fc1fbad318929))
 * **tests:** defer MCP meta-schema setup until schema checks ([#23440](https://github.com/morluto/rea/issues/23440)) ([a9aecb4](https://github.com/morluto/rea/commit/a9aecb46541d95215210ce8fdf5bc8b00dffb6c0))
+* **tests:** defer MCP setup in JavaScript CLI fixtures ([#23511](https://github.com/morluto/rea/issues/23511)) ([ac5a6cb](https://github.com/morluto/rea/commit/ac5a6cb74951fba576b537dd84c0069741ba7618))
 * **tests:** generate the release notes inventory once per fixture suite ([#23321](https://github.com/morluto/rea/issues/23321)) ([88745e4](https://github.com/morluto/rea/commit/88745e4dd54df7b07c332276ab7e1eff9084b17a))
 * **tests:** keep CLI registration out of MCP fixtures ([#23314](https://github.com/morluto/rea/issues/23314)) ([1debdf9](https://github.com/morluto/rea/commit/1debdf927f0591a55b529fe0874499d6ca5d06df))
 * **tests:** keep full CLI registration out of worker startup ([#23469](https://github.com/morluto/rea/issues/23469)) ([71f22ac](https://github.com/morluto/rea/commit/71f22acddd4d28227eb747953c4c306a4925e3c3))
