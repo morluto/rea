@@ -393,12 +393,13 @@ const runMonitoredDiscoveryCli = (
     readonly home: string;
     readonly compileCache: string;
     readonly completionIndex?: number;
+    readonly recording?: Readonly<Record<string, string>>;
   },
 ) =>
   processes.run(
     process.execPath,
     [
-      `--import=${monitorCompleteCli()}`,
+      `--import=${monitorCompleteCli(options.recording)}`,
       join("scripts", "rea.mjs"),
       ...cliArguments,
     ],
@@ -469,18 +470,25 @@ describe("lazy CLI discovery", () => {
   );
 
   processTest.for(["--help", "-h"])(
-    "matches the full command list for %s without loading the complete CLI",
+    "uses recorded rows for %s and falls back to the full CLI when absent",
     async (flag, { processes }) => {
       const home = await createTestTempDirectory("rea-root-help-");
       const expected = await serveInProcessCli(createCli(ENVIRONMENT), [flag]);
       assertRootHelp(expected.stdout);
-      const result = await runMonitoredDiscoveryCli(processes, [flag], {
-        home,
-        compileCache,
-      });
-      expect(result.exitCode, result.stderr).toBe(0);
-      expect(result.stdout).toBe(expected.stdout);
-      expect(result.stderr).not.toContain(COMPLETE_CLI_IMPORT);
+      const run = (recording?: Readonly<Record<string, string>>) =>
+        runMonitoredDiscoveryCli(processes, [flag], {
+          home,
+          compileCache,
+          ...(recording === undefined ? {} : { recording }),
+        });
+      const recorded = await run();
+      expect(recorded.exitCode, recorded.stderr).toBe(0);
+      expect(recorded.stdout).toBe(expected.stdout);
+      expect(recorded.stderr).not.toContain(COMPLETE_CLI_IMPORT);
+      const fallback = await run({});
+      expect(fallback.exitCode, fallback.stderr).toBe(0);
+      expect(fallback.stdout).toBe(expected.stdout);
+      expect(fallback.stderr).toContain(COMPLETE_CLI_IMPORT);
     },
   );
 
