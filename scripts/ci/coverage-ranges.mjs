@@ -9,7 +9,7 @@ function validRange(startLine, startColumn, endLine, endColumn) {
   );
 }
 
-function pack(range) {
+function pack(range, lines) {
   if (!range || typeof range !== "object" || Array.isArray(range)) return;
   const { start, end } = range;
   if (
@@ -19,18 +19,30 @@ function pack(range) {
     Object.keys(end).length !== 2
   )
     return range;
-  return [start.line, start.column, end.line, end.column];
+  const offset = start.line - lines.previous;
+  const span = end.line - start.line;
+  if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(span))
+    return range;
+  lines.previous = start.line;
+  return [offset, start.column, span, end.column];
 }
 
-function unpack(range) {
+function unpack(range, lines) {
   if (!Array.isArray(range))
     return range && typeof range === "object" ? range : undefined;
-  const [startLine, startColumn, endLine, endColumn] = range;
+  let [startLine, startColumn, endLine, endColumn] = range;
   if (
     range.length !== 4 ||
     !validRange(startLine, startColumn, endLine, endColumn)
   )
     return;
+  if (lines) {
+    startLine += lines.previous;
+    endLine += startLine;
+    if (!Number.isSafeInteger(startLine) || !Number.isSafeInteger(endLine))
+      return;
+    lines.previous = startLine;
+  }
   return {
     start: { line: startLine, column: startColumn },
     end: { line: endLine, column: endColumn },
@@ -61,5 +73,12 @@ function transform([statements, functions, branches], convert) {
   return true;
 }
 
-export const packRanges = (tables) => transform(tables, pack);
-export const unpackRanges = (tables) => transform(tables, unpack);
+export function packRanges(tables) {
+  const lines = { previous: 0 };
+  return transform(tables, (range) => pack(range, lines));
+}
+
+export function unpackRanges(tables, format) {
+  const lines = format === "deltas" ? { previous: 0 } : undefined;
+  return transform(tables, (range) => unpack(range, lines));
+}
