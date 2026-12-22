@@ -125,6 +125,51 @@ it("preserves duplicate declarations and every original semantics flag", () => {
   ).toBe(true);
 });
 
+it.each([
+  [3, 3],
+  [8, 3],
+  [2, 2],
+  [24, 2],
+])(
+  "reports incompatible semantics %i for association %i without losing rows",
+  (flags, association) => {
+    const result = inspect(
+      buildManagedAccessorFixture({
+        semantics: [
+          [flags, 1, association],
+          [4, 2, 3],
+        ],
+      }),
+    );
+    expect(result.accessors).toMatchObject({
+      state: "partial",
+      declarations: [
+        { semantics_flags: flags, association_raw: association },
+        { semantics_flags: 4, roles: ["other"] },
+      ],
+      issues: [
+        {
+          code: "invalid-row",
+          scope: "metadata.MethodSemantics:0x18000001",
+          offset: result.accessors?.declarations[0]?.row_offset,
+        },
+      ],
+    });
+  },
+);
+
+it("accepts Other for both events and properties", () => {
+  const result = inspect(
+    buildManagedAccessorFixture({
+      semantics: [
+        [4, 1, 3],
+        [4, 3, 2],
+      ],
+    }),
+  );
+  expect(result.accessors).toMatchObject({ state: "complete", issues: [] });
+});
+
 it.each([0, 4, 5])(
   "retains an unresolved association raw coordinate %i",
   (association) => {

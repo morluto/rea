@@ -105,6 +105,17 @@ const readDeclarations = (
           offset,
           detail: `MethodSemantics flags 0x${flags.toString(16)} contain no recognized role or unknown bits; raw flags are retained`,
         });
+      else if (association.kind === "valid") {
+        const property = association.table === 23;
+        const allowedRoles = property ? 0x07 : 0x3c;
+        if ((flags & (flags - 1)) !== 0 || (flags & allowedRoles) === 0)
+          addIssue({
+            code: "invalid-row",
+            scope: `metadata.MethodSemantics:${metadataToken(24, row)}`,
+            offset,
+            detail: `MethodSemantics flags 0x${flags.toString(16)} must specify exactly one role valid for a ${property ? "Property" : "Event"}; raw flags are retained`,
+          });
+      }
       let associationRowOffset: number | null = null;
       let associationName: string | null = null;
       let associationFlags: number | null = null;
