@@ -1495,7 +1495,7 @@ it("shares coverage locations across file orders and refreshes changed locations
     reporter.onCoverage(map);
     const report = z.string().parse(reporter.coverage);
     const [, locations, hits] = z
-      .tuple([z.literal("v4"), z.string(), z.string()])
+      .tuple([z.literal("v5"), z.string(), z.string()])
       .parse(report.split(":"));
     const decode = (value: string) =>
       zstdDecompressSync(Buffer.from(value, "base64")).toString();
@@ -1503,9 +1503,22 @@ it("shares coverage locations across file orders and refreshes changed locations
       .record(z.string(), z.unknown())
       .parse(JSON.parse(decode(hits)));
     expect(Object.keys(counters)).toEqual(map.files());
+    const packed = z
+      .record(z.string(), z.unknown())
+      .parse(JSON.parse(decode(locations)));
+    const maps: Record<string, unknown> = {};
     const original = Object.fromEntries(
       map.files().map((name) => {
-        const { s, f, b } = map.fileCoverageFor(name).toJSON();
+        const { s, f, b, path, statementMap, fnMap, branchMap } = map
+          .fileCoverageFor(name)
+          .toJSON();
+        maps[name] = { path, statementMap, fnMap, branchMap };
+        expect(packed[name]).toEqual([
+          path,
+          Object.values(statementMap),
+          Object.values(fnMap),
+          Object.values(branchMap),
+        ]);
         expect(counters[name]).toEqual([
           Object.values(s),
           Object.values(f),
@@ -1515,10 +1528,13 @@ it("shares coverage locations across file orders and refreshes changed locations
       }),
     );
     const json = JSON.stringify(original);
-    const v2 = zstdCompressSync(decode(locations) + "\n" + json);
+    const previous = JSON.stringify(maps);
+    const encoded = zstdCompressSync(previous).toString("base64");
+    const v2 = zstdCompressSync(previous + "\n" + json);
     const v3 =
-      "v3:" + locations + ":" + zstdCompressSync(json).toString("base64");
-    return { report, locations, v2: "v2:" + v2.toString("base64"), v3 };
+      "v3:" + encoded + ":" + zstdCompressSync(json).toString("base64");
+    const v4 = "v4:" + encoded + ":" + hits;
+    return { report, locations, v2: "v2:" + v2.toString("base64"), v3, v4 };
   };
   const first = files(1, 2);
   const second = files(1, 3, true);
@@ -1544,14 +1560,13 @@ it("shares coverage locations across file orders and refreshes changed locations
     );
   };
   await provider.mergeReports([backward.report, forward.report, moved.report]);
+  await provider.mergeReports([backward.v4, forward.report, moved.v4]);
   await provider.mergeReports([backward.v3, forward.report, moved.v3]);
   await provider.mergeReports([backward.v2, forward.v2, moved.report]);
   const legacy = zstdCompressSync(JSON.stringify(second)).toString("base64");
   await provider.mergeReports([first, legacy, moved.report]);
   expect(results).toEqual([
-    [{ 9: 33 }, { 1: 5, 2: 7 }],
-    [{ 9: 33 }, { 1: 5, 2: 7 }],
-    [{ 9: 33 }, { 1: 5, 2: 7 }],
+    ...Array(4).fill([{ 9: 33 }, { 1: 5, 2: 7 }]),
     [{ 1: 5, 2: 7 }, { 9: 33 }],
   ]);
 });
@@ -1684,6 +1699,9 @@ it("stops at invalid coverage before loading another shard", async () => {
   await expect(
     provider.mergeReports([`v4:${locations}:${malformed}`]),
   ).rejects.toThrow("Invalid coverage counters");
+  await expect(
+    provider.mergeReports([`v5:${malformed}:${hits}`]),
+  ).rejects.toThrow("Invalid coverage locations");
   const mismatched = zstdCompressSync('{"one.ts":{}}\n{"other.ts":{}}');
   await expect(
     provider.mergeReports(["v2:" + mismatched.toString("base64")]),
