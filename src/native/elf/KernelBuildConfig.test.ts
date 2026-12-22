@@ -320,6 +320,24 @@ it("reports a truncated IKCFG member as incomplete, not absent", async () => {
   expect(report.coverage.status).toBe("partial");
 });
 
+it.each([1, 8])(
+  "reports an IKCFG member cut %i byte(s) before the end of its gzip trailer as incomplete",
+  async (missing) => {
+    const member = gzipSync(Buffer.from(SAMPLE_KERNEL_CONFIG, "latin1"));
+    const report = await parse(
+      Buffer.concat([
+        Buffer.from("IKCFG_ST"),
+        member.subarray(0, member.length - missing),
+      ]),
+    );
+    expect(report.config).toMatchObject({
+      status: "incomplete",
+      reason: "config_gzip_truncated",
+    });
+    expect(report.coverage.status).toBe("partial");
+  },
+);
+
 it("inflates a bzImage gzip payload and reports payload-relative offsets", async () => {
   const report = await parse(bzImageGzipFixture());
   expect(report.format).toBe("file");
