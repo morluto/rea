@@ -149,7 +149,6 @@ export class CdpElectronProvider implements ElectronObservationPort {
         { signal: options.signal, owner: this.#owner },
       );
       discovery = endpoint.discovery;
-      // Listing needs only discovery, so a browser socket closes here.
       if (endpoint.connection !== undefined)
         await this.#owner.finish(endpoint.connection);
       throwIfElectronOperationCancelled(
@@ -304,8 +303,6 @@ export class CdpElectronProvider implements ElectronObservationPort {
             this.#files,
             options.signal,
           );
-          // A browser socket attaches the target through itself; HTTP
-          // discovery opens the target's own socket.
           targetSession =
             endpoint.connection === undefined
               ? await openCdpTargetSession(
@@ -357,7 +354,6 @@ export class CdpElectronProvider implements ElectronObservationPort {
             cleanup: cleanupIncomplete ? "incomplete" : "transport-closed",
           }) satisfies ElectronPagePartialObservation,
         close: async () => {
-          // An unattached browser socket still belongs to this operation.
           const unattached =
             endpoint?.connection !== targetSession?.connection
               ? endpoint?.connection
