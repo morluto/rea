@@ -4265,6 +4265,7 @@
 * **website:** load clipboard fixture modules by browser URL ([#21752](https://github.com/morluto/rea/issues/21752)) ([8491324](https://github.com/morluto/rea/commit/84913241627af3cb4fde37307225f741e2f20c53))
 * **website:** preserve encoded route assertions on HFS+ ([#20238](https://github.com/morluto/rea/issues/20238)) ([26ee5c6](https://github.com/morluto/rea/commit/26ee5c67e36c49ff400d22bbe2503f3e7bf8362a))
 * **website:** reach the label fallback in the process fixture ([#22432](https://github.com/morluto/rea/issues/22432)) ([317e7ee](https://github.com/morluto/rea/commit/317e7ee2d85fc87940aa74554a9781aedd8bea61))
+* **website:** resolve temporary paths before simulating interrupted writes ([#23402](https://github.com/morluto/rea/issues/23402)) ([befe63f](https://github.com/morluto/rea/commit/befe63f966bafe9c551da2d756cf9b653e28ce8c))
 * **web:** verify oversized bundle rows over MCP ([d478089](https://github.com/morluto/rea/commit/d4780891f0926867b73ad6227de69ded82795f17))
 * **web:** verify source location limits and recovery across CLI and MCP ([#20731](https://github.com/morluto/rea/issues/20731)) ([f37a29b](https://github.com/morluto/rea/commit/f37a29b37b3aaa3617044a98da5637227bc8d841))
 * **windows:** compare Shell Link facts across CLI and MCP ([#20012](https://github.com/morluto/rea/issues/20012)) ([58a72a4](https://github.com/morluto/rea/commit/58a72a491a1e13f3567c108e24dac41a6a42f67e))
