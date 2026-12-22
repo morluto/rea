@@ -286,6 +286,7 @@
 * **captures:** keep oversized retained facet rows readable ([#19099](https://github.com/morluto/rea/issues/19099)) ([34cfb6c](https://github.com/morluto/rea/commit/34cfb6c937747ad7fe30fd9a749448e95d5de0c3))
 * **cargo:** flag legacy dependency tables in edition 2024 ([#20516](https://github.com/morluto/rea/issues/20516)) ([4a76b53](https://github.com/morluto/rea/commit/4a76b534ffb101f71806de6bed6439d5efac7bc9))
 * **cargo:** flag optional dependencies at the workspace root ([#20513](https://github.com/morluto/rea/issues/20513)) ([2866a06](https://github.com/morluto/rea/commit/2866a061a83b470e1ab915b031fd0c557a683d48))
+* **cargo:** report the registry index of a packaged dependency ([#23336](https://github.com/morluto/rea/issues/23336)) ([05eb1ea](https://github.com/morluto/rea/commit/05eb1eaba9f5d689e2248b47f4a8c58ebf41d323))
 * **ci:** acquire the native client image from the public mirror ([#20392](https://github.com/morluto/rea/issues/20392)) ([22e8271](https://github.com/morluto/rea/commit/22e827153d0d36f19fab3bd25ed804b5cde326f6))
 * **ci:** allow complete cache retention plans at the ten-page boundary ([#20830](https://github.com/morluto/rea/issues/20830)) ([be6dc07](https://github.com/morluto/rea/commit/be6dc07bdb438c539b10103c96b6337cbd96c641))
 * **ci:** allow source tests to finish on slower runners ([#20107](https://github.com/morluto/rea/issues/20107)) ([60507f7](https://github.com/morluto/rea/commit/60507f7e989e046371286248dbf90490a7981f31))
