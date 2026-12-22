@@ -101,6 +101,13 @@ page runs a fresh discovery on that device.
 zero-based `offset`. `page.total` counts every record and `page.next_offset`
 continues; see the [event log guide](../guides/data/evtx-archives.md#page-through-the-records).
 
+`inspect_nettrace` counts every event but lists at most `max_events` (default
+and maximum 20,000, which bounds retained Evidence) from the zero-based
+`offset`. `page.next_offset` continues. It lists at most 10,000 event types,
+1,000 providers, 1,000 threads with lost events and 1,000 diagnostics. A
+`listing-limit-reached` or `diagnostic-limit-reached` diagnostic reports a
+shortened list. Totals still cover the whole file.
+
 `inspect_gpu_code_objects` accepts per-call budgets `max_object_bytes` (default
 and maximum 128 MiB), `max_work_bytes` (default and maximum 512 MiB, covering
 payload input, decoded output, native-section reads, and AMDGPU note/structure
