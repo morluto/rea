@@ -131,6 +131,55 @@ Discover the actual advertised schema before sending `detail` to an older server
 use its complete operation when an equivalent workflow is required. The one-shot
 CLI keeps its existing complete result.
 
+## Instructions and basic blocks
+
+`inspect_evm_instructions` / `inspect-evm-instructions` disassembles the same raw
+or hex carriers and lists their basic blocks. It uses REA's own decoder on every
+host, without EVMole or `prlimit`.
+
+```sh
+rea inspect-evm-instructions ./runtime.hex hex cancun --json
+```
+
+`fork` is required, because opcodes differ between forks. Choose `paris`,
+`shanghai` or `cancun`, or `unknown` when the fork is not established.
+
+- An opcode the selected fork does not have is `undefined` and ends its block.
+  When a later supported fork adds it, `introduced_in` names that fork: `PUSH0`
+  from Shanghai; `TLOAD`, `TSTORE`, `MCOPY`, `BLOBHASH` and `BLOBBASEFEE` from
+  Cancun. With `unknown`, those opcodes are `fork_dependent` instead.
+- `immediate` gives the byte span of PUSH data, which is never decoded as code.
+  `missing_bytes` counts PUSH data cut off by the end of the bytecode.
+- A block's `jump` is `direct` when a PUSH directly before it holds a valid
+  JUMPDEST, `invalid_target` when it holds any other position, and `unresolved`
+  when the target is computed. `fallthrough_pc` is the next block, if execution
+  can continue there. `end_pc` is exclusive.
+- `graph_coverage` is `partial` while any jump is unresolved, or when the fork is
+  `unknown` and the bytecode holds opcodes that depend on it.
+
+The sweep is linear, so trailing data such as compiler metadata is listed as
+instructions too. Neither a listed block nor a known edge shows that code is
+reachable. EOF (`EF00`) containers return `unsupported_target`. L2 opcode sets
+and forks after Cancun are not covered.
+
+`max_file_bytes` defaults to 256 KiB, because decoded output is far larger than
+the bytecode. Results over the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget)
+become a summary with counts. Page the retained Evidence with
+`inspect_analysis_view` kind `evm-instructions`, collection `blocks` or
+`instructions`; `start_pc` skips rows that begin before that byte position:
+
+```json
+{
+  "source": { "kind": "retained-evidence", "evidence_id": "ev_…" },
+  "view": {
+    "kind": "evm-instructions",
+    "collection": "instructions",
+    "start_pc": 128
+  }
+}
+```
+
 ## Resource and lifecycle limits
 
 Per-call `producer_limits` selects `input_bytes`, `output_bytes`,
@@ -177,9 +226,10 @@ Reserved file-size exits require a matching private marker written by the
 worker's EFBIG branch. Bare launcher exits or unwritable markers retain process
 diagnostics with the resource cause unverified.
 
-Source/metadata, proxy resolution, storage/CFG and fork-explicit execution/traces
-remain separate increments under #972, with materially different result or
-execution authority. This primitive makes no deployment or runtime behavior claim.
+Source/metadata, proxy resolution, storage and execution/traces remain separate
+increments under #972, with materially different result or execution authority.
+[Instructions and basic blocks](#instructions-and-basic-blocks) are a separate
+tool with its own fork selection. This primitive makes no deployment or runtime behavior claim.
 
 The real verification lane traces representative raw/hex CLI workflows and checks
 that only declared Node/prlimit launchers and process ownership inspection run.
@@ -197,3 +247,8 @@ It compiles the owned fixture with unoptimized, viaIR, content-hash-free and
 CBOR-free settings, verifies the observed trailer facts and reports local decode
 timings. No contract is executed. This lane does not establish the complete
 Linux EVM provider's CLI/MCP, resource-limit or cleanup behavior.
+
+`npm run verify:evm:instructions` uses the same solc module for the instruction
+decoder. It compiles owned contracts for Paris, Shanghai and Cancun with
+unoptimized, optimized and viaIR settings, then compares REA's instructions and
+block starts with the compiler's own opcode listing and function entry points.

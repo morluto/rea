@@ -38,6 +38,7 @@ import { elfDependenciesSummaryViewResultSchema } from "./summarySchemas/elfDepe
 import { endpointComparisonSummaryViewResultSchema } from "./summarySchemas/endpointComparisonSummarySchemas.js";
 import { erlangBeamSummaryViewResultSchema } from "./summarySchemas/erlangBeamSummarySchemas.js";
 import { espNvsSummaryViewResultSchema } from "./summarySchemas/espNvsSummarySchema.js";
+import { evmInstructionsSummaryViewResultSchema } from "./summarySchemas/evmInstructionsSummarySchema.js";
 import { evmInterfaceSummaryViewResultSchema } from "./summarySchemas/evmInterfaceSummarySchema.js";
 import { evtxArchiveSummaryViewResultSchema } from "./summarySchemas/evtxArchiveSummarySchema.js";
 import { featureTraceSummaryViewResultSchema } from "./summarySchemas/featureTraceSummarySchemas.js";
@@ -142,6 +143,7 @@ const retainedSummaryViewResultSchemas = {
   inspect_wasm_artifact: wasmArtifactSummaryViewResultSchema,
   inspect_macho: machoSummaryViewResultSchema,
   decode_interface_builder: interfaceBuilderSummaryViewResultSchema,
+  inspect_evm_instructions: evmInstructionsSummaryViewResultSchema,
   inspect_evm_interface: evmInterfaceSummaryViewResultSchema,
   inspect_managed_artifact: managedArtifactSummaryViewResultSchema,
   inspect_managed_members: managedMemberSummaryViewResultSchema,

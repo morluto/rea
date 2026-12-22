@@ -2048,6 +2048,10 @@ it.each([
     },
   ],
   [
+    "scripts/verify-evm-instructions.mjs",
+    { code: true, evm: true, browser: false, package: false },
+  ],
+  [
     "scripts/verify-solidity-metadata.mjs",
     { code: true, evm: true, browser: false, package: false },
   ],

@@ -201,6 +201,7 @@ export const createServer = (
   });
   const {
     evmInterface,
+    evmInstructions,
     solidityMetadata,
     sqliteDatabase,
     binaryLayout,
@@ -477,6 +478,7 @@ export const createServer = (
         modelArtifact,
         gpuCodeObjects,
         evmInterface,
+        evmInstructions,
         solidityMetadata,
         goBinary,
         il2cppMetadata,

@@ -655,7 +655,9 @@ const PATH_SCOPES = {
     "src/resources/ArtifactReader.ts",
     "scripts/verify-evm-interface.mjs",
     "scripts/verify-solidity-metadata.mjs",
+    "scripts/verify-evm-instructions.mjs",
     "scripts/fixtures/evm-interface.sol",
+    "scripts/fixtures/evm-transient-storage.sol",
     "third_party/evmole/**",
   ],
   apk_signature: [

@@ -1463,6 +1463,15 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
     ),
   ),
+  "rea-evm-instructions": inProcess(
+    covered(
+      test(
+        "tests/boundary/mcp/evmInstructionsMcpCli.test.ts",
+        "reports the same unresolved jump through CLI and stdio MCP",
+      ),
+    ),
+    typedFailures("src/evm/EvmInstructionsProvider.test.ts"),
+  ),
   "rea-solidity-metadata": inProcess(
     covered(
       test(

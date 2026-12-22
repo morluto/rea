@@ -97,6 +97,8 @@ const ownerFirstPage = (evidence: Evidence): JsonValue | undefined => {
       return firstPage("batch-decompile", "items");
     case "inspect_esp_nvs":
       return firstPage("esp-nvs", "entries");
+    case "inspect_evm_instructions":
+      return firstPage("evm-instructions", "blocks");
     case "inspect_firmware_mmio":
       return firstPage("firmware-mmio", "accesses");
     case "inspect_firmware_vector_table": {

@@ -95,6 +95,11 @@ import {
   environmentStateFields,
   environmentStateViewRequestSchema,
 } from "./environmentStateView.js";
+import {
+  evmInstructionsSummarySchema,
+  evmInstructionsViewItemsSchema,
+  evmInstructionsViewRequestSchema,
+} from "./evmInstructionsView.js";
 import { evmViewItemSchema, evmViewRequestSchema } from "./evmInterfaceView.js";
 import {
   goBinaryViewContextSchema,
@@ -723,6 +728,14 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     resource_root: bundleResourceRootSchema.optional(),
     ...interfaceBuilderViewContextSchema.shape,
     parent_operation: z.literal("decode_interface_builder"),
+  }),
+  z.strictObject({
+    ...viewResultBase,
+    kind: z.literal("evm-instructions"),
+    parent_operation: z.literal("inspect_evm_instructions"),
+    view: evmInstructionsViewRequestSchema,
+    evm: evmInstructionsSummarySchema,
+    items: evmInstructionsViewItemsSchema,
   }),
   z.strictObject({
     kind: z.literal("evm"),

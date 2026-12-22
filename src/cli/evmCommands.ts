@@ -1,9 +1,13 @@
 import type { Logger } from "pino";
 
 import { evmInterfaceModule } from "../composition/evm.js";
+import { INSPECT_EVM_INSTRUCTIONS_CONTRACT } from "../contracts/evm/evmInstructionsToolContracts.js";
 import { VERIFY_SOLIDITY_METADATA_CONTRACT } from "../contracts/evm/solidityMetadataToolContracts.js";
 import { registerContractCommand } from "./contractCommand.js";
-import { inspectWithService } from "./contractCommandRunners.js";
+import {
+  deliverWithService,
+  inspectWithService,
+} from "./contractCommandRunners.js";
 import { PRODUCER_LIMITS_HELP } from "./producerLimitsOption.js";
 import type { CliInstance } from "./types.js";
 
@@ -34,6 +38,31 @@ export const registerEvmCommands = (
       },
     },
     inspectWithService(() => service, "evmole-interface"),
+  );
+  registerContractCommand(
+    cli,
+    logger,
+    INSPECT_EVM_INSTRUCTIONS_CONTRACT,
+    {
+      description:
+        "Disassemble local EVM bytecode and list its basic blocks for one fork",
+      positionals: ["path", "encoding", "fork"],
+      callerPaths: ["path"],
+      evidenceDelivery: true,
+      fields: {
+        path: { description: "Local bytecode carrier" },
+        encoding: { description: "Selected carrier representation" },
+        fork: { description: "Ethereum fork whose opcodes apply, or unknown" },
+        max_file_bytes: { description: "Maximum carrier size in bytes" },
+      },
+    },
+    deliverWithService(
+      async () =>
+        (
+          await import("../composition/evmInstructions.js")
+        ).createEvmInstructionsService(),
+      "rea-evm-instructions",
+    ),
   );
   registerContractCommand(
     cli,

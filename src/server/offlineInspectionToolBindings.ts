@@ -34,6 +34,7 @@ import type { WindowsShortcutService } from "../application/binaryDiagnostics/Wi
 import type { DebPackageService } from "../application/deb/DebPackageService.js";
 import type { BeamService } from "../application/erlang/BeamService.js";
 import type { EvmInterfaceService } from "../application/evm/EvmInterfaceService.js";
+import type { EvmInstructionsService } from "../application/evm/EvmInstructionsService.js";
 import type { SolidityMetadataBindingService } from "../application/evm/SolidityMetadataBindingService.js";
 import type { GoBinaryService } from "../application/go/GoBinaryService.js";
 import type { GpuCodeObjectsService } from "../application/gpu/GpuCodeObjectsService.js";
@@ -228,6 +229,9 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
       run: (input, options) => service.inspect(input, options, retention),
     },
   })) satisfies Bind<GpuCodeObjectsService>,
+  evmInstructions: ((service) => ({
+    inspect_evm_instructions: applicationSummary(service),
+  })) satisfies Bind<EvmInstructionsService>,
   solidityMetadata: ((service) => ({
     verify_solidity_metadata: {
       admission: "application",
