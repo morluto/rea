@@ -7,6 +7,7 @@ export interface ModuleHelperPattern {
   readonly builtinOnly: boolean;
   readonly defaultOnly?: true;
   readonly returnsMarkedInput?: true;
+  readonly iteratesArrays?: true;
 }
 
 const builtinHelper = (
@@ -31,6 +32,11 @@ const markedInputHelper = (
   returnsMarkedInput: true,
 });
 
+const arrayIterationHelper = (source: string): ModuleHelperPattern => ({
+  ...builtinHelper(source),
+  iteratesArrays: true,
+});
+
 export const TYPESCRIPT_HELPER_NAMES: ReadonlySet<string> = new Set([
   "__createBinding",
   "__importDefault",
@@ -38,7 +44,6 @@ export const TYPESCRIPT_HELPER_NAMES: ReadonlySet<string> = new Set([
   "__setModuleDefault",
 ]);
 
-const ARRAY_ITERATION = [["Array", "prototype", "Symbol.iterator"]];
 const TYPESCRIPT_READS = [
   ["Object", "defineProperty"],
   ["Object", "getOwnPropertyDescriptor"],
@@ -134,7 +139,7 @@ export const MODULE_HELPER_PARTS: Readonly<
         }
       return to;
     }`),
-    builtinHelper(
+    arrayIterationHelper(
       `(to, from, except, desc) => {
         if (from && typeof from === "object" || typeof from === "function")
           for (let key of __getOwnPropNames(from))
@@ -145,9 +150,8 @@ export const MODULE_HELPER_PARTS: Readonly<
               });
         return to;
       }`,
-      ARRAY_ITERATION,
     ),
-    builtinHelper(
+    arrayIterationHelper(
       `(to, from, except, desc) => {
         if (from && typeof from == "object" || typeof from == "function")
           for (let key of __getOwnPropNames(from))
@@ -158,9 +162,8 @@ export const MODULE_HELPER_PARTS: Readonly<
               });
         return to;
       }`,
-      ARRAY_ITERATION,
     ),
-    builtinHelper(
+    arrayIterationHelper(
       `(to, from, except, desc) => {
         if (from && typeof from === "object" || typeof from === "function")
           for (let key of __getOwnPropNames(from))
@@ -173,7 +176,6 @@ export const MODULE_HELPER_PARTS: Readonly<
             }
         return to;
       }`,
-      ARRAY_ITERATION,
     ),
   ],
   __createBinding: [

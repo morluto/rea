@@ -44,6 +44,7 @@ import {
   unwrapJavaScriptExpression,
 } from "./javascriptAstValues.js";
 import { semanticKnownArrayIterationAt } from "./javascriptSemanticReferenceSources.js";
+import { semanticNativeArrayIteratorIntactAt } from "./javascriptSemanticArrayLayout.js";
 import {
   ambientPathMayObserveAt,
   intrinsicPrototypeMemberMayHaveChanged,
@@ -88,6 +89,7 @@ type IntrinsicReadObserver = (
 interface IntrinsicDependency {
   readonly path: readonly string[];
   readonly capturedAt?: t.Node;
+  readonly iteratesArrays?: true;
 }
 
 const isObservedCallReceiver = (
@@ -254,7 +256,7 @@ export const createSemanticModuleInterop = (
 
   const capturedIntrinsic = (
     node: t.Node,
-  ): Required<IntrinsicDependency> | undefined => {
+  ): Required<Omit<IntrinsicDependency, "iteratesArrays">> | undefined => {
     const path = intrinsicPath(node);
     if (path === undefined) return undefined;
     const visited = new Set<string>();
@@ -564,6 +566,11 @@ export const createSemanticModuleInterop = (
     for (const { roles, pattern } of matches) {
       for (const path of pattern.reads)
         dependencies.push({ path: ["intrinsic", ...path] });
+      if (pattern.iteratesArrays === true)
+        dependencies.push({
+          path: ["intrinsic", "Array", "prototype", "Symbol.iterator"],
+          iteratesArrays: true,
+        });
       for (const [role, dependency] of roles) {
         const expected = INTRINSICS[role];
         if (expected === undefined) continue;
@@ -900,7 +907,7 @@ export const createSemanticModuleInterop = (
     };
     return (
       !semanticDirectEvalRecorded(state) &&
-      dependencies.every(({ path, capturedAt = call }) => {
+      dependencies.every(({ path, capturedAt = call, iteratesArrays }) => {
         const [, root = "", ...members] = path;
         const selected = ["global", root, ...members];
         const readsOwnCall =
@@ -916,6 +923,8 @@ export const createSemanticModuleInterop = (
               (readsOwnCall && isObservedCallReceiver(effect, selected)),
           );
         return (
+          (iteratesArrays !== true ||
+            semanticNativeArrayIteratorIntactAt(state, capturedAt)) &&
           !mayObserve(selected) &&
           (!readsOwnCall ||
             !mayObserve([...selected.slice(0, -1), "__proto__", "call"])) &&

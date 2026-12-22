@@ -742,6 +742,26 @@ describe("Unproven builtin module interop", () => {
     expect(spawns(`${helper} ${change} ${conversion} ${starRead}`)).toBe(0);
   });
 
+  it.each([
+    ["esbuild", ESBUILD_MODULE_INTEROP, "__toESM"],
+    ["minified esbuild", ESBUILD_MINIFIED_MODULE_INTEROP, "f"],
+    ["Rolldown 1.4", ROLLDOWN_1_4_MODULE_INTEROP, "__toESM"],
+  ])(
+    "checks array iterator next before the %s for...of helper",
+    (_name, helper, wrap) => {
+      const read = (before: string, after = "") =>
+        spawns(`${helper} ${before}
+          const ns = ${wrap}(require("child_process"));
+          ${after} ns.spawn("tool");`);
+      const iterator = "Object.getPrototypeOf([][Symbol.iterator]())";
+      const replace = `${iterator}.next = () => ({done: true});`;
+      expect(read("")).toBe(1);
+      expect(read(replace)).toBe(0);
+      expect(read(`patch(${iterator});`)).toBe(0);
+      expect(read("", replace)).toBe(1);
+    },
+  );
+
   it("checks escaped intrinsic owners at the helper dependency read", () => {
     const source = TYPESCRIPT_5_9_IMPORT_STAR;
     const escape = "patch(Object);";
