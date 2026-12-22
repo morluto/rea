@@ -123,7 +123,8 @@ evidence, and inventory coverage separate:
 
 To compare two complete `inspect-web-page --detail complete --json`
 replies offline, wrap each normalized result in an `inspection` field.
-Unlike a browser scenario, a bare page inspection returns `invalid_request`.
+Unlike a browser scenario, a bare page inspection returns `invalid_request`
+with a `missing_argument` issue for each side's `inspection` field.
 
 ```sh
 jq -e '{inspection: .normalized_result}' before.json > before-page.json &&
