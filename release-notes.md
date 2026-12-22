@@ -234,6 +234,7 @@
 * **browser:** accept a browser socket in website runtime tools ([#19576](https://github.com/morluto/rea/issues/19576)) ([eac0756](https://github.com/morluto/rea/commit/eac0756b682fcf05aa83b179f7600530c0d9ec1a))
 * **browser:** bound retained scenario record pages by bytes ([#19043](https://github.com/morluto/rea/issues/19043)) ([4cd902a](https://github.com/morluto/rea/commit/4cd902ad95fc418b71a74c7a80bd1e0c1d6992c8))
 * **browser:** bound screenshot scope refusal diagnostics ([#16732](https://github.com/morluto/rea/issues/16732)) ([f363c88](https://github.com/morluto/rea/commit/f363c88023fa859f55282d8c6fe08560db9d3a03))
+* **browser:** decode inline data: source maps in bundle analysis ([#23275](https://github.com/morluto/rea/issues/23275)) ([131a894](https://github.com/morluto/rea/commit/131a8943d4e7e20b12b27f82e3d8ccc80535bbcc))
 * **browser:** detach cancelled waiters from a shared CDP socket upgrade ([#19753](https://github.com/morluto/rea/issues/19753)) ([67425b9](https://github.com/morluto/rea/commit/67425b9d3d03f77b4e9efe46890d49f932416ec0))
 * **browser:** detach targets without disabling unused domains ([#19798](https://github.com/morluto/rea/issues/19798)) ([e712bc3](https://github.com/morluto/rea/commit/e712bc369edcae278a15b71842d60895ae490cd0))
 * **browser:** disclose unobserved out-of-process frame coverage ([#18556](https://github.com/morluto/rea/issues/18556)) ([78765fc](https://github.com/morluto/rea/commit/78765fc7d15e28bf86da9cdd22d7493a80403bd3))
@@ -602,6 +603,7 @@
 * **config:** report one error for blank listener hosts ([#22954](https://github.com/morluto/rea/issues/22954)) ([fa53e39](https://github.com/morluto/rea/commit/fa53e393db953089c79546e14bac8790f8e63dce))
 * **contracts:** advertise the Frida remote address character set ([#6350](https://github.com/morluto/rea/issues/6350)) ([9a266aa](https://github.com/morluto/rea/commit/9a266aa991b1be57630cf3e6797141298d52e3cc))
 * **contracts:** distinguish schema map entries named $id from resource boundaries ([#22960](https://github.com/morluto/rea/issues/22960)) ([178465f](https://github.com/morluto/rea/commit/178465fbcb66b0c656cee7153f96d87f045b465a))
+* **contracts:** inline in-document references to embedded resources ([#23200](https://github.com/morluto/rea/issues/23200)) ([17ecff2](https://github.com/morluto/rea/commit/17ecff21fca1e2d8d4417b6112e7a95cba3bd199))
 * **contracts:** keep large literal unions within the advertised input budget ([#19793](https://github.com/morluto/rea/issues/19793)) ([b192a45](https://github.com/morluto/rea/commit/b192a45cf9e92619f34ff954859d9072f78fbad7))
 * **contracts:** require at least one address in batch_decompile ([#16348](https://github.com/morluto/rea/issues/16348)) ([165a362](https://github.com/morluto/rea/commit/165a362759bcb11fec4e23e24a2ccdc8a75c57ba)), refs [#15319](https://github.com/morluto/rea/issues/15319)
 * **contracts:** traverse wide output schemas without argument overflow ([#19792](https://github.com/morluto/rea/issues/19792)) ([0959e46](https://github.com/morluto/rea/commit/0959e463396eeeb1194fe36809f5160583a3e196))
@@ -1665,6 +1667,7 @@
 * **website:** prevent linked route directories from redirecting new drafts ([#22672](https://github.com/morluto/rea/issues/22672)) ([c8a7a3d](https://github.com/morluto/rea/commit/c8a7a3d0ec08c2e3b549e40bd3e206bfe1aa3bff))
 * **website:** prevent literal Markdown fences from swallowing subsequent guide text ([#21585](https://github.com/morluto/rea/issues/21585)) ([2fd5eef](https://github.com/morluto/rea/commit/2fd5eefe311270c96296aba0e21e3645be1258c7))
 * **website:** prevent literal operators from becoming Markdown heading underlines ([#22201](https://github.com/morluto/rea/issues/22201)) ([e633b1b](https://github.com/morluto/rea/commit/e633b1b1ee83a7e62c2bdcc4ab98e7650b1b9286))
+* **website:** prevent malformed table spans from aborting Markdown exports ([#23297](https://github.com/morluto/rea/issues/23297)) ([bc9e7ff](https://github.com/morluto/rea/commit/bc9e7fff9cbebf9ee1869f196a77d1758bc0f94a))
 * **website:** prevent new pages from blocking generated website files ([#21987](https://github.com/morluto/rea/issues/21987)) ([27aa385](https://github.com/morluto/rea/commit/27aa3859911ac8c306ea7e2b4ef55f8fc6c0e3bc))
 * **website:** prevent new pages from colliding with published redirect aliases ([#21060](https://github.com/morluto/rea/issues/21060)) ([bb1b438](https://github.com/morluto/rea/commit/bb1b4384a2426efa09765795cfd09732506a9db8))
 * **website:** protect authored discovery files before publication ([#21578](https://github.com/morluto/rea/issues/21578)) ([8bc9056](https://github.com/morluto/rea/commit/8bc90566cb7a776406e2fcdf496a8fc85bab3f47))
@@ -1945,6 +1948,7 @@
 * **yara:** retain long unclassified yr diagnostics without spreading lines ([#20087](https://github.com/morluto/rea/issues/20087)) ([6ec7c46](https://github.com/morluto/rea/commit/6ec7c46960692904117301eaa05303d7bd45ac2c))
 * **zip:** read consistent optional ZIP64 tails ([#19148](https://github.com/morluto/rea/issues/19148)) ([b7377db](https://github.com/morluto/rea/commit/b7377dbdc1341fc0c0ba3d28c4793b7fd51f1046))
 * **zip:** report a fixed record cut after its signature as truncated ([#21302](https://github.com/morluto/rea/issues/21302)) ([00204dc](https://github.com/morluto/rea/commit/00204dce1ebe6a1296f59daf9ff30ca6150e7714))
+* **zip:** report a ZIP cut inside a declared entry or its central dir… ([#23265](https://github.com/morluto/rea/issues/23265)) ([11737f1](https://github.com/morluto/rea/commit/11737f1259a795d86b8a855202a2822debefa9cc))
 * **zip:** report package files cut inside a fixed ZIP record as truncated ([#22067](https://github.com/morluto/rea/issues/22067)) ([89434b6](https://github.com/morluto/rea/commit/89434b6ba923a4951d39168b734498ddb1e1372c))
 
 
