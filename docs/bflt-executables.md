@@ -99,13 +99,21 @@ Read `compression` to identify the stream REA tried to decode.
 - In revision 2, the same bits give `compression: "none"`. A stored body
   can yield both `text.bin` and `data.bin` with complete inventory coverage.
 
-With `gzip`, everything after the header is one gzip stream. With `gzdata`,
-text is stored and the stream starts at `data_start`. The reader
-inflates the stream in memory under `artifact_limits.expanded_bytes` (by
-default 500 times the file size, at least 256 MiB), capped at a fixed 128 MiB
-in-memory inflation ceiling. When the stream exceeds the active limit or cannot
-be inflated, the header facts are still reported, coverage is `unknown`, a
-limitation names the cause, and the stored bytes are served as
+With `gzip`, the gzip stream starts right after the header. With `gzdata`,
+text is stored and the stream starts at `data_start`. The
+[Linux loader](https://github.com/torvalds/linux/blob/v6.12/fs/binfmt_flat.c)
+inflates one stream and ignores what follows, so the reader decodes only the
+first gzip member. It also checks the member's CRC-32 and length, which the
+loader does not. Bytes after the member, such as flash padding or a second
+member, are not part of the image. The segments that the first member holds are
+still served, a limitation gives the count and file offset of the remaining
+bytes, and coverage is `unknown`.
+
+The reader inflates the stream in memory under `artifact_limits.expanded_bytes`
+(by default 500 times the file size, at least 256 MiB), capped at a fixed
+128 MiB in-memory inflation ceiling. When the stream exceeds the active limit
+or cannot be inflated, the header facts are still reported, coverage is
+`unknown`, a limitation names the cause, and the stored bytes are served as
 `compressed-body.gz` (plus `text.bin` for `gzdata`).
 
 Use `inflated_bytes` to measure the output of the compressed stream.

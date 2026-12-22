@@ -307,6 +307,59 @@ it("checks missing and mismatched scheduled entries individually and keeps artif
   expect(calls).toContain("actions/runs/52");
 });
 
+it("checks a second artifact from the same run only if the first was outside the upload", async () => {
+  const { result, calls } = await invoke(
+    [
+      artifact(18, {
+        id: 200,
+        created_at: new Date(now - 50_000).toISOString(),
+      }),
+      artifact(18),
+      artifact(18, { id: 201 }),
+      artifact(17),
+      artifact(16),
+    ],
+    {},
+    {
+      tier: "full",
+      scheduledRuns: [
+        run(18, { conclusion: "failure", run_attempt: 1 }),
+        run(17),
+        run(16),
+      ],
+      attemptJobs: { "18/1": portableJobs(18, 1) },
+    },
+  );
+  expect(JSON.parse(result.stdout)).toEqual({
+    run_ids: ["18", "17", "16"],
+    artifact_name: "test-timings-full",
+  });
+  expect(calls.match(/actions\/runs\/18\/attempts\/1\/jobs/gu)).toHaveLength(2);
+});
+
+it("keeps concurrent attempt proofs but starts no further lookups after a rate limit", async () => {
+  const ids = [18, 17, 16, 15];
+  const { result, calls } = await invoke(
+    ids.map((id) => artifact(id)),
+    {},
+    {
+      tier: "full",
+      scheduledRuns: ids.map((id) =>
+        run(id, { conclusion: "failure", run_attempt: 1 }),
+      ),
+      limitedEndpoint: "repos/example/rea/actions/runs/18/attempts/1/jobs",
+      attemptJobs: { "17/1": portableJobs(17, 1), "16/1": portableJobs(16, 1) },
+    },
+  );
+  expect(JSON.parse(result.stdout)).toEqual({
+    run_ids: ["17", "16"],
+    artifact_name: "test-timings-full",
+  });
+  expect(calls.trim().split("\n")).toHaveLength(5);
+  expect(calls).toContain("actions/runs/18/attempts/1/jobs");
+  expect(calls).not.toContain("actions/runs/15");
+});
+
 it("stops at a rate-limited schedule listing", async () => {
   const { result, calls } = await invoke(
     [54, 53, 52].map((id) => artifact(id)),

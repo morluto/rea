@@ -123,7 +123,8 @@ evidence, and inventory coverage separate:
 
 To compare two complete `inspect-web-page --detail complete --json`
 replies offline, wrap each normalized result in an `inspection` field.
-Unlike a browser scenario, a bare page inspection returns `invalid_request`.
+Unlike a browser scenario, a bare page inspection returns `invalid_request`
+with a `missing_argument` issue for each side's `inspection` field.
 
 ```sh
 jq -e '{inspection: .normalized_result}' before.json > before-page.json &&
@@ -821,7 +822,10 @@ Workers without either relationship are withheld with an `unattributed_target`
 exclusion and `workers` in `unavailable_sections`: a same-origin URL does not
 establish which page owns a worker. A supplied relationship to another target or
 frame remains `out_of_target_scope`. Missing ownership also remains unknown when
-the worker URL is empty; withheld target details are not returned.
+the worker URL is empty. A worker whose URL is outside the origin scope, such as
+a browser extension's `chrome-extension://` service worker, is excluded for
+that URL even without either relationship, because no owner would make it
+retainable. Withheld target details are not returned.
 
 ## Completeness and limits
 
@@ -946,6 +950,9 @@ ledger's reasons and counts for declarations rejected before download. No
 disallowed URL details are retained or fetched. `requested` and `processed`
 count the admitted fetch requests; exclusions are counted separately. Excluded
 declarations make the collection unavailable, or partial when maps were retained.
+Each exclusion reason is its own `source_maps` unknown with no
+`affected_script_keys`, because the capture keeps only counts. Fetched maps that
+were not fully retained are a separate unknown that names their scripts.
 An empty collection with no declarations remains `not_requested`.
 
 If the caller cancels while later source maps are being fetched, the failure's
