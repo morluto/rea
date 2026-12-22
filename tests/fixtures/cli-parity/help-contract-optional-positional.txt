@@ -11,12 +11,12 @@ Arguments:
 
 Options:
   --snapshot <string>                                                                         Load and update a local analysis snapshot
-  --target-format <dos-com|raw-binary|gamecube-dol>                                           Explicit interpretation: dos-com or raw-binary (headerless), or gamecube-dol (GameCube/Wii DOL, never auto-detected); omission preserves header-based detection
-  --architecture <6502|8051|x86|x86_64|arm|arm64|m68k>                                        Caller-supplied CPU family; required with --target-format raw-binary, must be omitted with gamecube-dol
-  --entry-point <string>                                                                      Caller-supplied code entry address (0xhex), also the load address without --base-address; required with --target-format raw-binary unless --architecture-variant is given, optional with gamecube-dol (must equal the DOL header entry)
-  --base-address <string>                                                                     Address of raw file offset 0 (0xhex), separate from --entry-point; only with --architecture-variant
-  --architecture-variant <armv6-m|armv7-m|armv7e-m|armv8-m.base|armv8-m.main|armv8.1-m.main>  ARM M-profile variant of a raw image, decoded in Thumb state; requires --architecture arm and --base-address
-  --vector-table-address <string>                                                             Address of the M-profile vector table (0xhex) when --entry-point is omitted and the table is not at --base-address
+  --target-format <dos-com|raw-binary|gamecube-dol|intel-hex-program>                         Explicit interpretation: dos-com or raw-binary (headerless), gamecube-dol (GameCube/Wii DOL, never auto-detected), or intel-hex-program (selected ARM M-profile program). Omission preserves header-based detection, which opens Intel HEX as an archive
+  --architecture <6502|8051|x86|x86_64|arm|arm64|m68k>                                        Caller-supplied CPU family. Required for raw-binary and intel-hex-program (arm). Omit for other formats
+  --entry-point <string>                                                                      Caller-supplied code entry (0xhex). Required for raw-binary unless --architecture-variant is given. The entry also supplies the raw load address unless --base-address is given. Optional for gamecube-dol and must match its header entry. Omit for intel-hex-program
+  --base-address <string>                                                                     Address of raw file offset 0 (0xhex), separate from --entry-point. Only with raw-binary and --architecture-variant
+  --architecture-variant <armv6-m|armv7-m|armv7e-m|armv8-m.base|armv8-m.main|armv8.1-m.main>  ARM M-profile variant decoded in Thumb state. Requires --architecture arm. Required for intel-hex-program. With raw-binary it also requires --base-address
+  --vector-table-address <string>                                                             Address of the M-profile vector table (0xhex). Required for intel-hex-program as a 32-bit address aligned to 128 bytes. With raw-binary, overrides --base-address as the table location when --entry-point is omitted
   --provider <value>                                                                          Bind deep analysis to a provider ID or use deterministic auto selection
   --procedure <string>                                                                        Procedure name or address; use --procedure=<value> for leading dashes. Supply at least one of the positional address or --procedure.
 
