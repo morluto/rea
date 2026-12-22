@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Skip Microsoft Store app execution aliases during Windows command lookup so a regular executable later on PATH can be selected; when an alias is the only match, explain that REA cannot launch it and ask for a non-Store install or full path. [#23491](https://github.com/morluto/rea/issues/23491). Thanks @sx4im.
+
 - Report non-NUL bytes hidden in MQL resource slot padding as unknown inventory coverage instead of complete. [#23409](https://github.com/morluto/rea/issues/23409).
 
 - Start REA when only the Ghidra settings are invalid. Ghidra reports the setting to correct and stays unavailable, and every other tool works. [#8821](https://github.com/morluto/rea/issues/8821).

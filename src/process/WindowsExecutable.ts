@@ -4,6 +4,7 @@ import { win32 } from "node:path";
 import { err, ok, type Result } from "../domain/result.js";
 import { AbortedWait, waitForAbortable } from "./AbortablePromise.js";
 import { windowsPathCandidates } from "./executableSearch.js";
+import { snapshotEnvironment } from "./snapshotEnvironment.js";
 
 export type WindowsExecutableFailure =
   | { readonly kind: "missing" }
@@ -37,8 +38,34 @@ const hasSegmentPair = (
     (segment, index) => segment === first && segments[index + 1] === second,
   );
 
+const isStoreAliasPath = (
+  path: string,
+  aliasDirectory: string | undefined,
+): boolean => {
+  if (aliasDirectory !== undefined)
+    return (
+      win32.resolve(win32.dirname(path)).toLowerCase() ===
+      win32.resolve(aliasDirectory).toLowerCase()
+    );
+  const segments = pathSegments(path);
+  return (
+    segments.slice(-5, -1).join("/") ===
+    "appdata/local/microsoft/windowsapps"
+  );
+};
+
+const isStoreInstallPath = (path: string): boolean => {
+  const segments = pathSegments(path);
+  return (
+    hasSegmentPair(segments, "program files", "windowsapps") ||
+    hasSegmentPair(segments, "program files (x86)", "windowsapps") ||
+    segments[1] === "windowsapps"
+  );
+};
+
 const storeAliasTarget = async (
   candidate: string,
+  environment: Readonly<NodeJS.ProcessEnv>,
   signal: AbortSignal,
 ): Promise<string | "interrupted" | undefined> => {
   try {
@@ -48,13 +75,15 @@ const storeAliasTarget = async (
     const linked = await waitForAbortable(readlink(candidate), signal);
     if (linked instanceof AbortedWait || signal.aborted) return "interrupted";
     const target = win32.resolve(win32.dirname(candidate), linked);
-    const candidateSegments = pathSegments(candidate);
-    const targetSegments = pathSegments(target);
+    const localAppData = snapshotEnvironment(environment, "win32").LOCALAPPDATA;
+    const aliasDirectory =
+      localAppData !== undefined && win32.isAbsolute(localAppData)
+        ? win32.join(localAppData, "Microsoft", "WindowsApps")
+        : undefined;
     const alias =
-      targetSegments.includes("windowsapps") &&
-      (hasSegmentPair(candidateSegments, "microsoft", "windowsapps") ||
-        hasSegmentPair(targetSegments, "program files", "windowsapps") ||
-        targetSegments[1] === "windowsapps");
+      isStoreAliasPath(target, aliasDirectory) ||
+      (isStoreAliasPath(candidate, aliasDirectory) &&
+        isStoreInstallPath(target));
     return alias ? target : undefined;
   } catch {
     return signal.aborted ? "interrupted" : undefined;
@@ -103,7 +132,11 @@ export const findWindowsExecutable = async (
           : undefined;
       if (code === "ENOENT" || code === "ENOTDIR") continue;
       if (code === "EACCES") {
-        const target = await storeAliasTarget(candidate, options.signal);
+        const target = await storeAliasTarget(
+          candidate,
+          environment,
+          options.signal,
+        );
         if (target === "interrupted") return err({ kind: "interrupted" });
         if (target !== undefined) {
           storeAlias ??= {

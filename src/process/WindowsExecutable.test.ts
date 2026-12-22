@@ -70,8 +70,7 @@ it("retains the failed candidate and cause rather than selecting a later executa
 });
 
 it("skips a Microsoft Store alias and selects a later executable", async () => {
-  const alias =
-    "C:\\Users\\saim\\AppData\\Local\\Microsoft\\WindowsApps\\python.EXE";
+  const alias = "D:\\LocalAppData\\Microsoft\\WindowsApps\\python.EXE";
   const cause = Object.assign(new Error("denied"), { code: "EACCES" });
   lookup.stat.mockImplementation(async (path: string) => {
     if (path === alias) throw cause;
@@ -85,7 +84,8 @@ it("skips a Microsoft Store alias and selects a later executable", async () => {
     await findWindowsExecutable(
       "python",
       {
-        PATH: "C:\\Users\\saim\\AppData\\Local\\Microsoft\\WindowsApps;D:\\Python",
+        LOCALAPPDATA: "D:\\LocalAppData",
+        PATH: "D:\\LocalAppData\\Microsoft\\WindowsApps;D:\\Python",
         PATHEXT: ".EXE",
       },
       options(),
@@ -119,7 +119,84 @@ it("retains a Microsoft Store alias when it is the only match", async () => {
   });
 });
 
-it("retains an access denial for a link outside WindowsApps", async () => {
+it("retains an access denial for an ordinary link into WindowsApps", async () => {
+  const cause = Object.assign(new Error("denied"), { code: "EACCES" });
+  lookup.stat
+    .mockRejectedValueOnce(cause)
+    .mockResolvedValue({ isFile: () => true });
+  lookup.lstat.mockResolvedValue({ isSymbolicLink: () => true });
+  lookup.readlink.mockResolvedValue("D:\\WindowsApps\\Restricted\\python.exe");
+  expect(
+    await findWindowsExecutable(
+      "python",
+      {
+        LOCALAPPDATA: "C:\\Users\\saim\\AppData\\Local",
+        PATH: "C:\\tools;D:\\Python",
+        PATHEXT: ".EXE",
+      },
+      options(),
+    ),
+  ).toEqual({
+    ok: false,
+    error: {
+      kind: "inspection",
+      path: "C:\\tools\\python.EXE",
+      code: "EACCES",
+      cause,
+    },
+  });
+  expect(lookup.stat).toHaveBeenCalledOnce();
+});
+
+it("skips a link to a Microsoft Store alias and selects a later executable", async () => {
+  const alias =
+    "C:\\Users\\saim\\AppData\\Local\\Microsoft\\WindowsApps\\python.exe";
+  const cause = Object.assign(new Error("denied"), { code: "EACCES" });
+  lookup.stat.mockImplementation(async (path: string) => {
+    if (path === "C:\\tools\\python.EXE") throw cause;
+    return { isFile: () => path === "D:\\Python\\python.EXE" };
+  });
+  lookup.lstat.mockResolvedValue({ isSymbolicLink: () => true });
+  lookup.readlink.mockResolvedValue(alias);
+  expect(
+    await findWindowsExecutable(
+      "python",
+      {
+        LOCALAPPDATA: "C:\\Users\\saim\\AppData\\Local",
+        PATH: "C:\\tools;D:\\Python",
+        PATHEXT: ".EXE",
+      },
+      options(),
+    ),
+  ).toEqual({ ok: true, value: "D:\\Python\\python.EXE" });
+});
+
+it("retains a permission denial without checking for a Store alias", async () => {
+  const alias =
+    "C:\\Users\\saim\\AppData\\Local\\Microsoft\\WindowsApps\\python.EXE";
+  const cause = Object.assign(new Error("denied"), { code: "EPERM" });
+  lookup.stat.mockRejectedValue(cause);
+  expect(
+    await findWindowsExecutable(
+      "python",
+      {
+        LOCALAPPDATA: "C:\\Users\\saim\\AppData\\Local",
+        PATH: "C:\\Users\\saim\\AppData\\Local\\Microsoft\\WindowsApps",
+        PATHEXT: ".EXE",
+      },
+      options(),
+    ),
+  ).toEqual({
+    ok: false,
+    error: { kind: "inspection", path: alias, code: "EPERM", cause },
+  });
+  expect(lookup.lstat).not.toHaveBeenCalled();
+  expect(lookup.readlink).not.toHaveBeenCalled();
+});
+
+it("retains an access denial when an alias-directory link leaves WindowsApps", async () => {
+  const alias =
+    "C:\\Users\\saim\\AppData\\Local\\Microsoft\\WindowsApps\\adb.EXE";
   const cause = Object.assign(new Error("denied"), { code: "EACCES" });
   lookup.stat
     .mockRejectedValueOnce(cause)
@@ -129,14 +206,18 @@ it("retains an access denial for a link outside WindowsApps", async () => {
   expect(
     await findWindowsExecutable(
       "adb",
-      { PATH: "C:\\tools;D:\\tools", PATHEXT: ".EXE" },
+      {
+        LOCALAPPDATA: "C:\\Users\\saim\\AppData\\Local",
+        PATH: "C:\\Users\\saim\\AppData\\Local\\Microsoft\\WindowsApps;D:\\tools",
+        PATHEXT: ".EXE",
+      },
       options(),
     ),
   ).toEqual({
     ok: false,
     error: {
       kind: "inspection",
-      path: "C:\\tools\\adb.EXE",
+      path: alias,
       code: "EACCES",
       cause,
     },
