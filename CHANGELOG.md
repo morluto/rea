@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Print the `rea --llms` command index faster using argument signatures recorded during the build.
+
 - Get faster shell completions when choosing a top-level `rea` command.
 
 - Show help faster for `rea`, `rea --help` and `rea -h` by reading the command list recorded during the build.
