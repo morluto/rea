@@ -1957,6 +1957,17 @@ in the project root; when omitted it defaults to the selected target's filename.
 Paths, globs and command flags are not program names. The matching `.rep`
 directory must be present; restore `.grez` archives with Ghidra first.
 
+When a Ghidra launch setting is invalid, such as a project path that is not a
+`.gpr` marker, REA still starts and its other tools work. This covers
+`GHIDRA_INSTALL_DIR`, `JAVA_HOME` and the `REA_GHIDRA_*` project, checkpoint,
+import and analysis settings. REA applies none of them until the invalid one is
+corrected: Ghidra is unavailable with `open_options_invalid`, never a fresh
+import in place of the selected project. `binary_session`, an explicit Ghidra
+request and `rea doctor` name the setting. Automatic selection can still use
+another ready engine; each result's `provider_selection` then records that Ghidra
+was refused. Correct the setting and restart REA. Invalid settings shared by the
+whole server still stop startup.
+
 Ghidra opens a project only for the user recorded as its owner, and a project
 copied from another user account or machine keeps that owner. REA reports this
 refusal as `configuration_invalid` for `REA_GHIDRA_PROJECT_PATH` and names the
