@@ -1,6 +1,6 @@
 import {
-  mkdtempSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   readdirSync,
   rmSync,
@@ -45,6 +45,13 @@ const environment = (
     execFileSync: (file, args, options) => {
       calls.push({ file, args, env: options.env });
       if (output instanceof Error) throw output;
+      mkdirSync(
+        join(
+          options.env.REA_NATIVE_PROJECTION_ROOT ?? "",
+          options.env.REA_NATIVE_PROJECTION_DIGEST ?? "",
+        ),
+        { recursive: true },
+      );
       return output;
     },
     homedir: () => home,
@@ -126,7 +133,8 @@ describe("private projection root verification", () => {
     }
     expect(thrown).toBeInstanceOf(WindowsNativeProjectionError);
     expect(thrown).toMatchObject({ check });
-    expect(() => readdirSync(root())).toThrow(/ENOENT/u);
+    expect(env.calls).toHaveLength(1);
+    expect(() => readFileSync(targetOf(artifact))).toThrow(/ENOENT/u);
   });
 
   it("refuses a reported user that is not an owner token", () => {
@@ -163,12 +171,6 @@ describe("private projection root verification", () => {
       failure({ code: "ETIMEDOUT", signal: "SIGTERM", stderr: "" }),
       "powershell",
       "timed out after 30 s",
-    ],
-    [
-      "elevated session",
-      failure({ status: 3, stderr: "" }),
-      "elevated",
-      "elevated (Run as administrator)",
     ],
     [
       "non-local profile",
@@ -211,7 +213,7 @@ describe("private projection root verification", () => {
         return env.execFileSync(file, args, options);
       },
     });
-    expect(seen).toEqual([["ignore", "pipe", "pipe"]]);
+    expect(seen).toEqual(Array(2).fill(["ignore", "pipe", "pipe"]));
   });
 
   it("refuses when SystemRoot is missing", () => {
@@ -223,7 +225,7 @@ describe("private projection root verification", () => {
     ).toThrow(expect.objectContaining({ check: "system-root" }));
   });
 
-  it("passes the root only through the child environment", () => {
+  it("passes the root and digest only through the child environment", () => {
     const env = environment(report(exact));
     projectWindowsNativeArtifact(artifact, env);
     const [call] = env.calls;
@@ -245,8 +247,13 @@ describe("private projection root verification", () => {
       "utf16le",
     );
     expect(script).not.toContain(home);
+    expect(script).not.toContain(sha256Hex(artifact));
     expect(script).toContain("$env:REA_NATIVE_PROJECTION_ROOT");
-    expect(call?.env).toMatchObject({ REA_NATIVE_PROJECTION_ROOT: root() });
+    expect(script).toContain("$env:REA_NATIVE_PROJECTION_DIGEST");
+    expect(call?.env).toMatchObject({
+      REA_NATIVE_PROJECTION_ROOT: root(),
+      REA_NATIVE_PROJECTION_DIGEST: sha256Hex(artifact),
+    });
   });
 });
 
@@ -256,11 +263,33 @@ describe("projection file ownership", () => {
     const target = projectWindowsNativeArtifact(artifact, env);
     const written = readdirSync(join(target, ".."));
     expect(written).toEqual(["rea-windows-x64.node"]);
+    expect(env.calls).toHaveLength(2);
     expect(projectWindowsNativeArtifact(artifact, env)).toBe(target);
+    expect(env.calls).toHaveLength(3);
     writeFileSync(target, "tampered");
     expect(projectWindowsNativeArtifact(artifact, env)).toBe(target);
+    expect(env.calls).toHaveLength(5);
     expect(readFileSync(target).equals(artifact)).toBe(true);
     expect(readdirSync(join(target, ".."))).toEqual(["rea-windows-x64.node"]);
+  });
+
+  it("sets the owner while only the temporary file exists", () => {
+    const seen: string[][] = [];
+    const base = environment(report(exact));
+    const env = {
+      ...base,
+      execFileSync: (
+        ...call: Parameters<WindowsNativeProjectionEnvironment["execFileSync"]>
+      ) => {
+        const output = base.execFileSync(...call);
+        seen.push(readdirSync(join(root(), sha256Hex(artifact))));
+        return output;
+      },
+    };
+    projectWindowsNativeArtifact(artifact, env);
+    expect(seen).toHaveLength(2);
+    expect(seen[0]).toEqual([]);
+    expect(seen[1]).toEqual([expect.stringMatching(/\.tmp$/u)]);
   });
 
   it("removes the temporary file when the rename fails", () => {
@@ -348,10 +377,29 @@ describe("projection file ownership", () => {
     );
   });
 
-  it("creates the hash directory under a pre-existing root", () => {
-    mkdirSync(root(), { recursive: true });
-    expect(
-      projectWindowsNativeArtifact(artifact, environment(report(exact))),
-    ).toBe(targetOf(artifact));
+  it("reports a retryable failure when the second run fails", () => {
+    const env = environment(report(exact));
+    let runs = 0;
+    expect(() =>
+      projectWindowsNativeArtifact(artifact, {
+        ...env,
+        execFileSync: (file, args, options) => {
+          if (++runs === 2)
+            throw Object.assign(new Error("failed"), { status: 1 });
+          return env.execFileSync(file, args, options);
+        },
+      }),
+    ).toThrow(
+      expect.objectContaining({ check: "powershell", retryable: true }),
+    );
+  });
+
+  it("refuses when the digest directory was not created", () => {
+    const env = environment(report(exact), {
+      execFileSync: () => report(exact),
+    });
+    expect(() => projectWindowsNativeArtifact(artifact, env)).toThrow(
+      expect.objectContaining({ check: "write" }),
+    );
   });
 });

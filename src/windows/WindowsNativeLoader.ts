@@ -106,7 +106,7 @@ export const WINDOWS_NATIVE_LOAD_REFUSED_REMEDIATION =
   "The file matched the package manifest, so restoring or reinstalling it will not help. If Windows reports that an Application Control policy blocked the file, Smart App Control or an App Control for Business policy refused it. Windows native controls, which Ghidra and JADX need on Windows, stay unavailable; rea setup can still register clients. Run REA on a host whose policy allows this file, or ask the REA maintainers about a signed build.";
 
 const WINDOWS_NATIVE_PROJECTION_REMEDIATION =
-  "REA keeps a private copy of its Windows helper in the per-user folder ~/.rea/cache/native/windows and refuses to use it unless only your account and SYSTEM can reach it. This can fail when REA is started with Run as administrator, when Windows PowerShell is missing or blocked by policy (Constrained Language Mode or AppLocker), when your user profile is not on a local NTFS or ReFS drive, or when the profile folder was moved through a junction or symbolic link. Fix the one that applies, then run rea doctor again. Deleting ~/.rea/cache/native is safe; REA recreates it.";
+  "REA keeps a private copy of its Windows helper in the per-user folder ~/.rea/cache/native/windows and refuses to use it unless only your account and SYSTEM can reach it. This can fail when Windows PowerShell is missing or blocked by policy (Constrained Language Mode or AppLocker), when your user profile is not on a local NTFS or ReFS drive, or when the profile folder was moved through a junction or symbolic link. Fix the one that applies, then run rea doctor again. Deleting ~/.rea/cache/native is safe; REA recreates it.";
 
 export type WindowsNativeFailureStage = Exclude<
   WindowsNativeLoadResult,

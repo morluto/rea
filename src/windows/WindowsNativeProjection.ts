@@ -1,7 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
-  mkdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -19,7 +18,6 @@ import { sha256Hex } from "../kernel/sha256Hex.js";
 export type WindowsNativeProjectionCheck =
   | "system-root"
   | "powershell"
-  | "elevated"
   | "filesystem"
   | "output"
   | "owner"
@@ -53,16 +51,15 @@ export class WindowsNativeProjectionError extends Error {
 }
 
 const WINDOWS_NATIVE_PROJECTION_ROOT_VARIABLE = "REA_NATIVE_PROJECTION_ROOT";
+const WINDOWS_NATIVE_PROJECTION_DIGEST_VARIABLE =
+  "REA_NATIVE_PROJECTION_DIGEST";
 
-const ELEVATED_EXIT_CODE = 3;
 const FILESYSTEM_EXIT_CODE = 4;
 
 const ESTABLISH_PRIVATE_ROOT_SCRIPT = `trap{[Console]::Error.WriteLine($_.Exception.Message);exit 1}
 $ErrorActionPreference='Stop'
 $p=$env:${WINDOWS_NATIVE_PROJECTION_ROOT_VARIABLE}
-$c=[Security.Principal.WindowsIdentity]::GetCurrent()
-$u=$c.User
-if($c.Owner.Value -ne $u.Value){exit ${ELEVATED_EXIT_CODE}}
+$u=[Security.Principal.WindowsIdentity]::GetCurrent().User
 [void][IO.Directory]::CreateDirectory($p)
 for($d=[IO.DirectoryInfo]$p;$null -ne $d;$d=$d.Parent){if($d.Attributes -band [IO.FileAttributes]::ReparsePoint){throw "reparse point: $($d.FullName)"}}
 $v=[IO.DriveInfo]::new($p)
@@ -75,6 +72,13 @@ foreach($i in @($u,$s)){$a.AddAccessRule([Security.AccessControl.FileSystemAcces
 [IO.Directory]::SetAccessControl($p,$a)
 $a.GetSecurityDescriptorSddlForm('Owner')
 [IO.Directory]::GetAccessControl($p).GetSecurityDescriptorSddlForm('Owner,Access')
+$g=[IO.Path]::Combine($p,$env:${WINDOWS_NATIVE_PROJECTION_DIGEST_VARIABLE})
+[void][IO.Directory]::CreateDirectory($g)
+if([IO.File]::GetAttributes($g) -band [IO.FileAttributes]::ReparsePoint){throw "reparse point: $g"}
+$o=[IO.Directory]::GetAccessControl($g,'Owner')
+$o.SetOwner($u)
+[IO.Directory]::SetAccessControl($g,$o)
+foreach($f in [IO.Directory]::GetFiles($g)){try{$o=[IO.File]::GetAccessControl($f,'Owner');$o.SetOwner($u);[IO.File]::SetAccessControl($f,$o)}catch [IO.FileNotFoundException]{}}
 `;
 
 const POWERSHELL_TIMEOUT_MILLISECONDS = 30_000;
@@ -97,7 +101,6 @@ export interface WindowsNativeProjectionEnvironment {
   readonly homedir: () => string;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly fs: {
-    readonly mkdirSync: typeof mkdirSync;
     readonly readFileSync: typeof readFileSync;
     readonly renameSync: typeof renameSync;
     readonly rmSync: typeof rmSync;
@@ -109,7 +112,7 @@ const productionEnvironment = (): WindowsNativeProjectionEnvironment => ({
   execFileSync: (file, args, options) => execFileSync(file, [...args], options),
   homedir,
   env: process.env,
-  fs: { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync },
+  fs: { readFileSync, renameSync, rmSync, writeFileSync },
 });
 
 const verifyPrivateRootSecurity = (root: string, output: string): void => {
@@ -181,12 +184,6 @@ const powershellFailure = (
     typeof facts.stderr === "string" || Buffer.isBuffer(facts.stderr)
       ? ellipsisExcerpt(facts.stderr.toString().trim(), STDERR_LIMIT)
       : "";
-  if (facts.status === ELEVATED_EXIT_CODE)
-    return {
-      check: "elevated",
-      reason:
-        "REA's Windows native controls cannot set up their private folder from an elevated (Run as administrator) session; start REA without elevation.",
-    };
   const outcome =
     facts.code === "ETIMEDOUT"
       ? `Windows PowerShell timed out after ${POWERSHELL_TIMEOUT_MILLISECONDS / 1000} s`
@@ -203,6 +200,7 @@ const powershellFailure = (
 
 const establishPrivateRoot = (
   root: string,
+  digest: string,
   environment: WindowsNativeProjectionEnvironment,
 ): void => {
   const systemRoot = environment.env.SystemRoot;
@@ -234,6 +232,7 @@ const establishPrivateRoot = (
         env: {
           ...environment.env,
           [WINDOWS_NATIVE_PROJECTION_ROOT_VARIABLE]: root,
+          [WINDOWS_NATIVE_PROJECTION_DIGEST_VARIABLE]: digest,
         },
         windowsHide: true,
         timeout: POWERSHELL_TIMEOUT_MILLISECONDS,
@@ -279,17 +278,17 @@ export const projectWindowsNativeArtifact = (
     "native",
     "windows",
   );
-  establishPrivateRoot(root, environment);
-  const directory = join(root, sha256Hex(artifact));
-  const target = join(directory, WINDOWS_NATIVE_ARTIFACT.artifact);
+  const digest = sha256Hex(artifact);
+  establishPrivateRoot(root, digest, environment);
+  const target = join(root, digest, WINDOWS_NATIVE_ARTIFACT.artifact);
   const temporary = `${target}.${randomUUID()}.tmp`;
   const matches = (): boolean =>
     readExisting(target, environment)?.equals(artifact) === true;
   let failure: unknown;
   try {
-    environment.fs.mkdirSync(directory, { recursive: true });
     if (!matches()) {
       environment.fs.writeFileSync(temporary, artifact, { flag: "wx" });
+      establishPrivateRoot(root, digest, environment);
       try {
         environment.fs.renameSync(temporary, target);
       } catch (cause: unknown) {
