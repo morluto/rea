@@ -55,8 +55,10 @@ const ESTABLISH_PRIVATE_ROOT_SCRIPT = `trap{[Console]::Error.WriteLine($_.Except
 $ErrorActionPreference='Stop'
 $p=$env:${WINDOWS_NATIVE_PROJECTION_ROOT_VARIABLE}
 $u=[Security.Principal.WindowsIdentity]::GetCurrent().User
+function Deny-Reparse([IO.DirectoryInfo]$d){for(;$null -ne $d;$d=$d.Parent){if($d.Exists -and ($d.Attributes -band [IO.FileAttributes]::ReparsePoint)){[Console]::Error.WriteLine("reparse point: $($d.FullName)");exit ${FILESYSTEM_EXIT_CODE}}}}
+Deny-Reparse $p
 [void][IO.Directory]::CreateDirectory($p)
-for($d=[IO.DirectoryInfo]$p;$null -ne $d;$d=$d.Parent){if($d.Attributes -band [IO.FileAttributes]::ReparsePoint){throw "reparse point: $($d.FullName)"}}
+Deny-Reparse $p
 $v=[IO.DriveInfo]::new($p)
 if($v.DriveType -ne 'Fixed' -or @('NTFS','ReFS') -notcontains $v.DriveFormat){[Console]::Error.WriteLine("drive $($v.Name) is $($v.DriveType) $($v.DriveFormat)");exit ${FILESYSTEM_EXIT_CODE}}
 $a=[Security.AccessControl.DirectorySecurity]::new()
@@ -69,7 +71,7 @@ $a.GetSecurityDescriptorSddlForm('Owner')
 [IO.Directory]::GetAccessControl($p).GetSecurityDescriptorSddlForm('Owner,Access')
 $g=[IO.Path]::Combine($p,$env:${WINDOWS_NATIVE_PROJECTION_DIGEST_VARIABLE})
 [void][IO.Directory]::CreateDirectory($g)
-if([IO.File]::GetAttributes($g) -band [IO.FileAttributes]::ReparsePoint){throw "reparse point: $g"}
+Deny-Reparse $g
 $o=[IO.Directory]::GetAccessControl($g,'Owner')
 $o.SetOwner($u)
 [IO.Directory]::SetAccessControl($g,$o)

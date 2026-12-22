@@ -178,6 +178,12 @@ describe("private projection root verification", () => {
       "filesystem",
       "exited with code 4",
     ],
+    [
+      "junctioned profile",
+      failure({ status: 4, stderr: "reparse point: C:\\Users\\u\\.rea" }),
+      "filesystem",
+      "reparse point",
+    ],
   ])("refuses a PowerShell %s", (_name, cause, check, reason) => {
     let thrown: unknown;
     try {
@@ -185,7 +191,10 @@ describe("private projection root verification", () => {
     } catch (error) {
       thrown = error;
     }
-    expect(thrown).toMatchObject({ check });
+    expect(thrown).toMatchObject({
+      check,
+      retryable: check !== "filesystem",
+    });
     expect((thrown as Error).message).toContain(reason);
     expect((thrown as Error).message.length).toBeLessThan(900);
   });
