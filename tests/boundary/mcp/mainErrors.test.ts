@@ -124,6 +124,8 @@ describe("MCP runtime errors", () => {
     { extra: { REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold" } },
     { extra: { REA_MCP_TOOL_FAMILIES: "pcap,native" } },
     { extra: { REA_ANALYSIS_PROVIDER: "ghidra" } },
+    { extra: { REA_GHIDRA_LANGUAGE_ID: "x86:LE:64:default" } },
+    { extra: { REA_GHIDRA_CHECKPOINT_DIR: resolve("checkpoints") } },
     { extra: { REA_GHIDRA_PROGRAM_NAME: "selected" } },
     { extra: { HOPPER_TARGET_PATH: resolve("target") } },
     { extra: { REA_LOG_LEVEL: "invalid" } },

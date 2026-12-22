@@ -8,7 +8,7 @@ import {
   launchAnalysisSetting,
 } from "./analysisSettings.js";
 import type { AnalysisSettingId } from "../domain/analysisSettings.js";
-import { parseEnvironment } from "./environment.js";
+import { parseEnvironment, projectImportOverrides } from "./environment.js";
 import { providerStartupTimeoutSchema } from "./providerStartupTimeout.js";
 import {
   DEFAULT_GHIDRA_STARTUP_TIMEOUT_MS,
@@ -273,4 +273,39 @@ export const parseConfig = (
           },
     invalidRuntimeSeeds,
   });
+};
+
+export const parseStartupConfig = (
+  environment: Readonly<Record<string, string | undefined>>,
+  allowPcapRecovery: boolean,
+): Result<AppConfig, ConfigurationError> & {
+  readonly warning?: ConfigurationError;
+} => {
+  const config = parseConfig(environment);
+  if (
+    config.ok ||
+    !allowPcapRecovery ||
+    environment.REA_MCP_TOOL_FAMILIES !== "pcap" ||
+    environment.REA_ANALYSIS_PROVIDER !== undefined ||
+    environment.REA_GHIDRA_CHECKPOINT_DIR !== undefined ||
+    environment.REA_GHIDRA_PROGRAM_NAME !== undefined ||
+    environment.HOPPER_TARGET_PATH !== undefined ||
+    projectImportOverrides.some((key) => environment[key] !== undefined) ||
+    config.error.settings.length !== 1 ||
+    config.error.settings[0]?.setting !== "REA_GHIDRA_PROJECT_PATH"
+  )
+    return config;
+
+  const scoped = parseConfig({
+    ...environment,
+    REA_GHIDRA_PROJECT_PATH: undefined,
+  });
+  if (
+    !scoped.ok ||
+    scoped.value.mcpToolFamilies?.length !== 1 ||
+    scoped.value.mcpToolFamilies[0] !== "pcap" ||
+    scoped.value.mcpToolCatalogProfile === "hot-cold"
+  )
+    return config;
+  return { ...scoped, warning: config.error };
 };

@@ -232,6 +232,15 @@ export const parseEnvironmentValues = (
   });
 };
 
+export const projectImportOverrides = [
+  "REA_GHIDRA_LANGUAGE_ID",
+  "REA_GHIDRA_COMPILER_SPEC_ID",
+  "REA_GHIDRA_SEED_FILE",
+  "REA_GHIDRA_DISABLED_ANALYZERS",
+  "REA_GHIDRA_ANALYZER_OPTIONS",
+  "REA_GHIDRA_NATIVEAOT_JAR",
+] as const;
+
 export const parseEnvironment = (
   environment: Readonly<Record<string, string | undefined>>,
   unresolvedSettings: ReadonlySet<string> = new Set(),
@@ -268,16 +277,7 @@ export const parseEnvironment = (
         unresolvedSettings.has("REA_GHIDRA_PROJECT_PATH")
         ? []
         : ["REA_GHIDRA_PROGRAM_NAME"]
-      : (
-          [
-            "REA_GHIDRA_LANGUAGE_ID",
-            "REA_GHIDRA_COMPILER_SPEC_ID",
-            "REA_GHIDRA_SEED_FILE",
-            "REA_GHIDRA_DISABLED_ANALYZERS",
-            "REA_GHIDRA_ANALYZER_OPTIONS",
-            "REA_GHIDRA_NATIVEAOT_JAR",
-          ] as const
-        ).filter((setting) => env[setting] !== undefined);
+      : projectImportOverrides.filter((setting) => env[setting] !== undefined);
   if (incompatible.length > 0)
     return err(
       new ConfigurationError("Invalid existing Ghidra project configuration", {

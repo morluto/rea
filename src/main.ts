@@ -9,7 +9,7 @@ import {
 
 import { createDrainingStdioServe } from "./main/DrainingStdioTransport.js";
 
-import { parseConfig } from "./config/parseConfig.js";
+import { parseStartupConfig } from "./config/parseConfig.js";
 import type { McpHttpCommand } from "./cliBuiltinArguments.js";
 import { projectAnalysisError } from "./domain/analysisErrorProjection.js";
 import type { RuntimeDependencies } from "./main/types.js";
@@ -100,37 +100,18 @@ export const run = async (
     dependencies.env,
     HOST_PLATFORM.platform,
   );
-  let config = parseConfig(environment);
-  if (
-    !config.ok &&
-    dependencies.transport !== "http" &&
-    environment.REA_MCP_TOOL_FAMILIES === "pcap" &&
-    environment.REA_ANALYSIS_PROVIDER === undefined &&
-    environment.REA_GHIDRA_CHECKPOINT_DIR === undefined &&
-    environment.REA_GHIDRA_PROGRAM_NAME === undefined &&
-    environment.HOPPER_TARGET_PATH === undefined &&
-    config.error.settings.length === 1 &&
-    config.error.settings[0]?.setting === "REA_GHIDRA_PROJECT_PATH"
-  ) {
-    const scoped = parseConfig({
-      ...environment,
-      REA_GHIDRA_PROJECT_PATH: undefined,
-    });
-    if (
-      scoped.ok &&
-      scoped.value.mcpToolFamilies?.length === 1 &&
-      scoped.value.mcpToolFamilies[0] === "pcap" &&
-      scoped.value.mcpToolCatalogProfile !== "hot-cold"
-    ) {
-      dependencies.writeStderr(
-        `Starting only the pcap tools. Ghidra is unavailable. ${projectAnalysisError(config.error).message}\n`,
-      );
-      config = scoped;
-    }
-  }
+  const config = parseStartupConfig(
+    environment,
+    dependencies.transport !== "http",
+  );
   if (!config.ok) {
     dependencies.writeStderr(`${projectAnalysisError(config.error).message}\n`);
     return 1;
+  }
+  if (config.warning !== undefined) {
+    dependencies.writeStderr(
+      `Starting only the pcap tools. Ghidra is unavailable. ${projectAnalysisError(config.warning).message}\n`,
+    );
   }
   const recordedOutputCatalog = true;
   const scopedProgressiveCatalog =
