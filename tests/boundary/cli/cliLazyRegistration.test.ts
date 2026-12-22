@@ -40,7 +40,7 @@ registerHooks({ resolve(specifier, context, next) {
 }, load(url, context, next) {
   const recording = ${JSON.stringify(recording ?? null)};
   if (recording !== null && url.endsWith("/dist/recordedCliCommandRegistrations.js"))
-    return { format: "module", shortCircuit: true, source: "export const RECORDED_CLI_COMMAND_REGISTRATIONS = " + JSON.stringify(recording) + "; export const RECORDED_CLI_OPTION_VALUE_FLAGS = undefined;" };
+    return { format: "module", shortCircuit: true, source: "export const RECORDED_CLI_COMMAND_REGISTRATIONS = " + JSON.stringify(recording) + "; export const RECORDED_CLI_OPTION_VALUE_FLAGS = undefined; export const recordedCliRootCommands = () => undefined;" };
   return next(url, context);
 } });`)}`;
 
@@ -370,11 +370,6 @@ const COMPLETE_CLI_DISCOVERY_CASES: readonly LazyDiscoveryCase[] = [
     assertOutput: assertRootIndex,
   },
   {
-    label: "root --help",
-    arguments: ["--help"],
-    assertOutput: assertRootHelp,
-  },
-  {
     label: "root --llms",
     arguments: ["--llms"],
     assertOutput: assertRootIndex,
@@ -398,12 +393,13 @@ const runMonitoredDiscoveryCli = (
     readonly home: string;
     readonly compileCache: string;
     readonly completionIndex?: number;
+    readonly recording?: Readonly<Record<string, string>>;
   },
 ) =>
   processes.run(
     process.execPath,
     [
-      `--import=${monitorCompleteCli()}`,
+      `--import=${monitorCompleteCli(options.recording)}`,
       join("scripts", "rea.mjs"),
       ...cliArguments,
     ],
@@ -470,6 +466,29 @@ describe("lazy CLI discovery", () => {
       expect(result.exitCode, result.stderr).toBe(0);
       expect(result.stdout).toBe(expected);
       expect(result.stderr.includes(COMPLETE_CLI_IMPORT)).toBe(complete);
+    },
+  );
+
+  processTest.for(["--help", "-h"])(
+    "uses recorded rows for %s and falls back to the full CLI when absent",
+    async (flag, { processes }) => {
+      const home = await createTestTempDirectory("rea-root-help-");
+      const expected = await serveInProcessCli(createCli(ENVIRONMENT), [flag]);
+      assertRootHelp(expected.stdout);
+      const run = (recording?: Readonly<Record<string, string>>) =>
+        runMonitoredDiscoveryCli(processes, [flag], {
+          home,
+          compileCache,
+          ...(recording === undefined ? {} : { recording }),
+        });
+      const recorded = await run();
+      expect(recorded.exitCode, recorded.stderr).toBe(0);
+      expect(recorded.stdout).toBe(expected.stdout);
+      expect(recorded.stderr).not.toContain(COMPLETE_CLI_IMPORT);
+      const fallback = await run({});
+      expect(fallback.exitCode, fallback.stderr).toBe(0);
+      expect(fallback.stdout).toBe(expected.stdout);
+      expect(fallback.stderr).toContain(COMPLETE_CLI_IMPORT);
     },
   );
 
