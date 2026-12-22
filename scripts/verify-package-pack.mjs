@@ -10,6 +10,7 @@ import { parseTarListing } from "./lib/verify-package-listing.mjs";
 import { runSettledConcurrent } from "./lib/verify-package-core.mjs";
 import { verifyPackedBridge } from "./verify-packed-bridge.mjs";
 import {
+  extractPluginPlatforms,
   packPluginPlatforms,
   pluginPackageMetadata,
   pluginPlatformPackages,
@@ -90,17 +91,12 @@ export async function verifyPackagePack({ root, workspace, commands }) {
     platformDirectory,
     commands,
   );
-  for (const { path, filename } of archives) {
-    const destination = join(stagingDirectory, path);
-    await mkdir(destination, { recursive: true });
-    await commands.exec("tar", [
-      "-xzf",
-      join(platformDirectory, filename),
-      "-C",
-      destination,
-      "--strip-components=1",
-    ]);
-  }
+  await extractPluginPlatforms(
+    archives,
+    platformDirectory,
+    stagingDirectory,
+    commands,
+  );
   const tarball = join(
     packDirectory,
     (
