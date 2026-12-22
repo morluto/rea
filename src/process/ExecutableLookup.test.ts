@@ -9,11 +9,16 @@ it("keeps cancellation visible when every PATH entry exceeds the host limit", as
     throw new Error("unexpected stat");
   });
   const lookup = (signal: AbortSignal) =>
-    lookupExecutable("tool", () => "/", directory, {
-      platform: "linux",
-      stat,
-      signal,
-    });
+    lookupExecutable(
+      "tool",
+      () => "/",
+      { PATH: directory },
+      {
+        platform: "linux",
+        stat,
+        signal,
+      },
+    );
   expect(await lookup(new AbortController().signal)).toMatchObject({
     status: "missing",
   });
@@ -33,10 +38,46 @@ it("searches a Windows PATH with Windows entries and image extensions", async ()
   });
   const access = vi.fn(async () => {});
   expect(
-    await lookupExecutable("tool", () => "C:\\work", "C:\\tools", {
-      platform: "win32",
-      stat,
-      access,
-    }),
+    await lookupExecutable(
+      "tool",
+      () => "C:\\work",
+      { PATH: "C:\\tools" },
+      {
+        platform: "win32",
+        stat,
+        access,
+      },
+    ),
   ).toEqual({ status: "found", path: "C:\\tools\\tool.EXE" });
+});
+
+it("uses the selected Windows image extensions and quoted PATH entries", async () => {
+  const stat = vi.fn(async () => ({ isFile: () => true }) as Stats);
+  const access = vi.fn(async () => {});
+  const found = await lookupExecutable(
+    "tool",
+    () => "C:\\work",
+    { Path: '"C:\\tools;selected";D:\\other', PathExt: ".EXE;.CMD" },
+    { platform: "win32", stat, access },
+  );
+  expect(found).toEqual({
+    status: "found",
+    path: "C:\\tools;selected\\tool.EXE",
+  });
+  expect(stat.mock.calls).toEqual([["C:\\tools;selected\\tool.EXE"]]);
+});
+
+it("reports an invalid Windows search extension before inspecting candidates", async () => {
+  const stat = vi.fn(async () => {
+    throw Object.assign(new Error("not found"), { code: "ENOENT" });
+  });
+  expect(
+    await lookupExecutable(
+      "tool",
+      () => "C:\\work",
+      { PATH: "C:\\tools", PATHEXT: "EXE" },
+      { platform: "win32", stat },
+    ),
+  ).toEqual({ status: "invalid-search-extension", extension: "EXE" });
+  expect(stat).not.toHaveBeenCalled();
 });
