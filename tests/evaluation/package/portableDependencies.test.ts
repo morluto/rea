@@ -1,13 +1,20 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import {
   portableDependencies,
   type PortableLockEntry,
 } from "../../../scripts/lib/portable-dependencies.mjs";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+
+const lstat = vi.hoisted(() => vi.fn());
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  lstat.mockImplementation(actual.lstat);
+  return { ...actual, lstat };
+});
 
 const dependency = (fields: PortableLockEntry = {}): PortableLockEntry => ({
   version: "1.0.0",
@@ -229,3 +236,17 @@ it.each([false, true])(
     );
   },
 );
+
+it("avoids a separate existence probe for an installed dependency", async () => {
+  const root = await installed("node_modules/required");
+  const packages = {
+    "": { dependencies: { required: "1" } },
+    "node_modules/required": dependency(),
+  };
+  lstat.mockClear();
+  await expect(
+    portableDependencies(root, { packages }, "win32", "x64"),
+  ).resolves.toEqual([{ path: "node_modules/required", version: "1.0.0" }]);
+  const source = join(root, "node_modules/required");
+  expect(lstat.mock.calls.filter(([path]) => path === source)).toEqual([]);
+});

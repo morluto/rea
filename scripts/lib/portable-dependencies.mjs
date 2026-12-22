@@ -6,14 +6,27 @@ export async function portableDependencies(root, lock, platform, architecture) {
     !matchesPlatform(entry.os, platform) ||
     !matchesPlatform(entry.cpu, architecture) ||
     (platform === "win32" && Boolean(entry.libc));
-  const present = new Set();
+  const installedManifests = new Map();
   for (const [path, entry] of Object.entries(lock.packages)) {
     if (!path || entry.dev) continue;
+    const source = join(root, path);
     try {
-      await lstat(join(root, path));
-      present.add(path);
+      installedManifests.set(
+        path,
+        await readFile(join(source, "package.json"), "utf8"),
+      );
     } catch (cause) {
-      if (cause.code !== "ENOENT") throw cause;
+      if (cause.code !== "ENOENT") {
+        installedManifests.set(path, cause);
+        continue;
+      }
+      try {
+        await lstat(source);
+      } catch (probe) {
+        if (probe.code === "ENOENT") continue;
+        throw probe;
+      }
+      installedManifests.set(path, cause);
     }
   }
 
@@ -29,7 +42,7 @@ export async function portableDependencies(root, lock, platform, architecture) {
       const path = resolveDependency(owner, name, lock.packages);
       const optional = Object.hasOwn(entry.optionalDependencies ?? {}, name);
       if (optional && platformMismatch(lock.packages[path])) continue;
-      if (owner === "" && optional && !present.has(path)) continue;
+      if (owner === "" && optional && !installedManifests.has(path)) continue;
       visit(path);
     }
   }
@@ -38,7 +51,7 @@ export async function portableDependencies(root, lock, platform, architecture) {
   const dependencies = [];
   for (const [path, entry] of Object.entries(lock.packages)) {
     if (!path || entry.dev) continue;
-    if (!present.has(path)) {
+    if (!installedManifests.has(path)) {
       const optionalAtRuntime = entry.optional || entry.devOptional;
       if (
         (entry.optional && platformMismatch(entry)) ||
@@ -47,10 +60,9 @@ export async function portableDependencies(root, lock, platform, architecture) {
         continue;
       throw new Error(`Installed dependency is missing: ${path}`);
     }
-    const source = join(root, path);
-    const installed = JSON.parse(
-      await readFile(join(source, "package.json"), "utf8"),
-    );
+    const contents = installedManifests.get(path);
+    if (typeof contents !== "string") throw contents;
+    const installed = JSON.parse(contents);
     if (installed.version !== entry.version)
       throw new Error(
         `Installed dependency differs from the lockfile: ${path}`,
