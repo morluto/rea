@@ -21,7 +21,38 @@ function matchingCounts(left, right, branch) {
   );
 }
 
-function canAddHits(merged, file) {
+function hasCanonicalLocations(hits, map, keys) {
+  if (Array.isArray(map) || Object.keys(map).length !== keys.length)
+    return false;
+  const ranges = new Set();
+  const names = new Set();
+  for (const [index, id] of keys.entries()) {
+    if (id !== String(index)) return false;
+    const entry = map[id];
+    let range = entry;
+    if (hits === "f") {
+      if (typeof entry.name !== "string" || names.has(entry.name)) return false;
+      names.add(entry.name);
+      range = entry.loc;
+    } else if (hits === "b") {
+      range = entry.locations?.[0];
+    }
+    const { start, end } = range ?? {};
+    if (
+      !Number.isSafeInteger(start?.line) ||
+      !Number.isSafeInteger(start?.column) ||
+      !Number.isSafeInteger(end?.line) ||
+      (end.column !== null && !Number.isSafeInteger(end.column))
+    )
+      return false;
+    const key = `${start.line}:${start.column}-${end.line}:${end.column}`;
+    if (ranges.has(key)) return false;
+    ranges.add(key);
+  }
+  return true;
+}
+
+function canAddHits(merged, file, firstPair) {
   if (!merged || merged.all || file.all || merged.bT || file.bT) return false;
   for (const [hits, locations] of hitMaps) {
     const next = file[hits];
@@ -36,6 +67,14 @@ function canAddHits(merged, file) {
       )
         return false;
     }
+    if (
+      firstPair &&
+      (merged[locations] !== file[locations] ||
+        Array.isArray(merged[hits]) ||
+        Array.isArray(next) ||
+        !hasCanonicalLocations(hits, file[locations], keys))
+    )
+      return false;
   }
   return true;
 }
@@ -93,9 +132,9 @@ function createCoverageMerger(coverage) {
       names.some((name) => !Object.hasOwn(previous.maps, name))
     )
       throw new Error("Mismatched coverage files");
-    const hasMergedPair = previous.merged >= 2;
     const targets =
-      hasMergedPair && names.every((name) => previous.maps[name].path === name)
+      previous.merged > 0 &&
+      names.every((name) => previous.maps[name].path === name)
         ? coverage.toJSON()
         : undefined;
     const pending = Object.create(null);
@@ -104,7 +143,8 @@ function createCoverageMerger(coverage) {
       const { s, f, b } = files[name];
       const file = { ...locations, s, f, b, meta };
       const target = targets?.[name]?.toJSON();
-      if (canAddHits(target, file)) addHits(target, file);
+      if (canAddHits(target, file, previous.merged === 1))
+        addHits(target, file);
       else pending[name] = file;
     }
     coverage.merge(pending);

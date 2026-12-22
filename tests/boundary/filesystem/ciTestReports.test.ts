@@ -1545,6 +1545,44 @@ it("matches Istanbul for repeated hits and files that need location merging", as
       path: "partial.ts",
       s: hits === 4 ? {} : file.s,
     });
+    map.addFileCoverage({
+      ...file,
+      path: "sparse.ts",
+      statementMap: { 3: loc },
+      s: { 3: hits },
+    });
+    map.addFileCoverage({
+      ...file,
+      path: "unused-location.ts",
+      statementMap: { 0: loc, 1: other },
+    });
+    map.addFileCoverage({
+      ...file,
+      path: "same-name.ts",
+      fnMap: {
+        0: file.fnMap[0],
+        1: { name: "test", decl: other, loc: other, line: 2 },
+      },
+      f: { 0: hits, 1: hits + 2 },
+    });
+    map.addFileCoverage({
+      ...file,
+      path: "same-function-body.ts",
+      fnMap: {
+        0: file.fnMap[0],
+        1: { name: "second", decl: other, loc, line: 2 },
+      },
+      f: { 0: hits, 1: hits + 2 },
+    });
+    map.addFileCoverage({
+      ...file,
+      path: "same-branch-start.ts",
+      branchMap: {
+        0: file.branchMap[0],
+        1: { type: "if", line: 2, loc: other, locations: [loc] },
+      },
+      b: { 0: [hits, 1], 1: [hits + 3] },
+    });
     map.addFileCoverage({ ...file, path: "logical.ts", bT: { 0: [1, 0] } });
     map.addFileCoverage({ ...file, path: "placeholder.ts", all: true });
     return map;
