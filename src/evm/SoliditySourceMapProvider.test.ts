@@ -107,6 +107,30 @@ describe("map_solidity_source", () => {
     });
   });
 
+  it("keeps every completed read when a later source or stage fails", async () => {
+    const input = await files();
+    const [first] = input.sources;
+    const read = {
+      argument: "sources.0.path",
+      observation: { path: first?.path, sha256: sha256(SOURCE) },
+    };
+    const missing = await failure({
+      ...input,
+      sources: [first, { name: "B.sol", path: "/rea-missing/B.sol" }],
+    });
+    expect(missing.argumentObservations).toMatchObject([
+      { argument: "path", observation: { path: input.path } },
+      read,
+    ]);
+    expect(projectAnalysisError(missing).details).toMatchObject({
+      issues: [{ path: ["sources", 1, "path"] }],
+      argument_observations: [{ argument: "path" }, read],
+    });
+    const unselected = await failure({ ...input, contract: "B" });
+    expect(unselected.partialObservation).toMatchObject({ path: input.path });
+    expect(unselected.argumentObservations).toMatchObject([read]);
+  });
+
   it("keeps the read artifact and names the failing source field", async () => {
     const input = await files();
     const error = await failure({

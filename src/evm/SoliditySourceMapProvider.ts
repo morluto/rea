@@ -54,6 +54,11 @@ interface SelectedFile {
   readonly maximum: number;
 }
 
+interface CompletedRead {
+  readonly file: SelectedFile;
+  readonly identity: { readonly sha256: string; readonly bytes: number };
+}
+
 interface SuppliedSource {
   readonly name: string;
   readonly path: string;
@@ -82,7 +87,7 @@ export class SoliditySourceMapProvider implements SoliditySourceMapPort {
     };
     let current = artifactFile;
     let observed: { sha256: string; bytes: number } | undefined;
-    let artifactIdentity: { sha256: string; bytes: number } | undefined;
+    const completed: CompletedRead[] = [];
     const read = async (file: SelectedFile) => {
       current = file;
       observed = undefined;
@@ -99,12 +104,12 @@ export class SoliditySourceMapProvider implements SoliditySourceMapPort {
       };
       observed = identity;
       assertArtifactReadActive(options?.signal);
+      completed.push({ file, identity });
       return { bytes: snapshot.bytes, identity };
     };
     try {
       return await this.#resources.run(async () => {
         const artifact = await read(artifactFile);
-        artifactIdentity = artifact.identity;
         const compilerOutput = parseCompilerOutput(input.path, artifact.bytes);
         const supplied: SuppliedSource[] = [];
         for (const [index, { name, path }] of (input.sources ?? []).entries())
@@ -155,15 +160,10 @@ export class SoliditySourceMapProvider implements SoliditySourceMapPort {
         facts.cause,
         sourceMapDialect(facts, current),
       );
-      if (artifactIdentity !== undefined && current !== artifactFile) {
-        const observation = completedStableArtifactObservation(
-          undefined,
-          artifactFile.path,
-          artifactIdentity,
-        );
-        if (observation !== undefined)
-          primary.retainArgumentObservation("path", observation);
-      }
+      retainCompletedReads(
+        primary,
+        completed.filter(({ file }) => file !== current),
+      );
       return err(
         projectStableArtifactFailure(
           cause,
@@ -177,6 +177,21 @@ export class SoliditySourceMapProvider implements SoliditySourceMapPort {
     }
   }
 }
+
+const retainCompletedReads = (
+  failure: AnalysisError,
+  completed: readonly CompletedRead[],
+): void => {
+  for (const { file, identity } of completed) {
+    const observation = completedStableArtifactObservation(
+      undefined,
+      file.path,
+      identity,
+    );
+    if (observation !== undefined)
+      failure.retainArgumentObservation(file.field.join("."), observation);
+  }
+};
 
 const malformedArtifact = (path: string, detail: string, cause?: unknown) =>
   new AnalysisTargetFailureError(

@@ -161,6 +161,7 @@ interface CodeNode {
 }
 
 interface Instruction {
+  readonly index: number;
   readonly start: number;
   readonly end: number;
   readonly opcode: number;
@@ -172,6 +173,11 @@ interface MapEntry {
   readonly sourceId: number;
   readonly jump: "i" | "o" | "-";
   readonly modifierDepth: number | null;
+}
+
+interface LocatedPc {
+  readonly instruction: Instruction;
+  readonly entry: MapEntry | null;
 }
 
 interface Source {
@@ -269,45 +275,66 @@ const parseEntry = (
   return { start, length, sourceId: source, jump, modifierDepth };
 };
 
-const decodeEntries = (sourceMap: string): (MapEntry | null)[] => {
-  if (sourceMap === "") return [];
+function* readEntries(sourceMap: string): Generator<MapEntry | null> {
+  if (sourceMap === "") return;
   let inherited: readonly (string | undefined)[] = [];
-  return sourceMap.split(";").map((text) => {
-    const fields = text.split(":");
-    inherited = Array.from(
-      { length: 5 },
-      (_, index) => fields[index] || inherited[index],
-    );
-    return fields.length > 5 ? null : parseEntry(inherited);
-  });
-};
+  let entry: MapEntry | null = null;
+  for (let start = 0; start <= sourceMap.length;) {
+    const separator = sourceMap.indexOf(";", start);
+    const end = separator === -1 ? sourceMap.length : separator;
+    let extraFields = false;
+    if (end > start) {
+      const fields = sourceMap.slice(start, end).split(":", 6);
+      const previous = inherited;
+      inherited = Array.from(
+        { length: 5 },
+        (_, index) => fields[index] || previous[index],
+      );
+      entry = parseEntry(inherited);
+      extraFields = fields.length > 5;
+    }
+    yield extraFields ? null : entry;
+    start = end + 1;
+  }
+}
 
 const IPFS_URL = "dweb:/ipfs/";
 const PUSH0 = 0x5f;
 const PUSH32 = 0x7f;
 
-const walkInstructions = (code: Uint8Array, maximum: number): Instruction[] => {
-  const instructions: Instruction[] = [];
-  for (let pc = 0; pc < code.length && instructions.length < maximum;) {
-    const opcode = code[pc]!;
-    const width = opcode > PUSH0 && opcode <= PUSH32 ? opcode - PUSH0 : 0;
-    const end = pc + 1 + width;
-    instructions.push({ start: pc, end, opcode });
-    pc = end;
-  }
-  return instructions;
-};
-
-const locatePcs = (
-  instructions: readonly Instruction[],
+const joinEntries = (
+  { code, sourceMap }: Pick<CodeNode, "code" | "sourceMap">,
+  sources: ReadonlyMap<number, Source>,
   pcs: readonly number[],
-): ReadonlyMap<number, number> => {
+) => {
   const wanted = new Set(pcs);
-  const located = new Map<number, number>();
-  for (const [index, { start, end }] of instructions.entries())
-    for (let pc = start; pc < end; pc += 1)
-      if (wanted.has(pc)) located.set(pc, index);
-  return located;
+  const located = new Map<number, LocatedPc>();
+  const statuses = {
+    mapped: 0,
+    compiler_internal: 0,
+    unknown_source_id: 0,
+    invalid_entry: 0,
+  };
+  let entries = 0;
+  let instructions = 0;
+  let mappedEnd = 0;
+  for (const entry of readEntries(sourceMap)) {
+    entries += 1;
+    statuses[entryStatus(entry, sources)] += 1;
+    const opcode = code[mappedEnd];
+    if (opcode === undefined) continue;
+    const start = mappedEnd;
+    const width = opcode > PUSH0 && opcode <= PUSH32 ? opcode - PUSH0 : 0;
+    mappedEnd = start + 1 + width;
+    for (let pc = start; pc < mappedEnd; pc += 1)
+      if (wanted.has(pc))
+        located.set(pc, {
+          instruction: { index: instructions, start, end: mappedEnd, opcode },
+          entry,
+        });
+    instructions += 1;
+  }
+  return { entries, instructions, mappedEnd, statuses, located };
 };
 
 const recordedSources = (
@@ -380,15 +407,34 @@ const entryStatus = (
   return sources.has(entry.sourceId) ? "mapped" : "unknown_source_id";
 };
 
-const lineAt = (bytes: Uint8Array, offset: number): number => {
-  let line = 1;
-  for (
-    let next = bytes.indexOf(0x0a);
-    next !== -1 && next < offset;
-    next = bytes.indexOf(0x0a, next + 1)
-  )
-    line += 1;
-  return line;
+type LineLookup = (bytes: Uint8Array, offset: number) => number;
+
+const createLineLookup = (): LineLookup => {
+  const indexed = new Map<Uint8Array, readonly number[]>();
+  const newlinesIn = (bytes: Uint8Array): readonly number[] => {
+    const known = indexed.get(bytes);
+    if (known !== undefined) return known;
+    const newlines: number[] = [];
+    for (
+      let next = bytes.indexOf(0x0a);
+      next !== -1;
+      next = bytes.indexOf(0x0a, next + 1)
+    )
+      newlines.push(next);
+    indexed.set(bytes, newlines);
+    return newlines;
+  };
+  return (bytes, offset) => {
+    const newlines = newlinesIn(bytes);
+    let low = 0;
+    let high = newlines.length;
+    while (low < high) {
+      const middle = Math.floor((low + high) / 2);
+      if (newlines[middle]! < offset) low = middle + 1;
+      else high = middle;
+    }
+    return low + 1;
+  };
 };
 
 const isContinuationByte = (byte: number | undefined): boolean =>
@@ -398,6 +444,7 @@ const describeSource = (
   { name, kind, language, bytes }: Source,
   { start, length }: MapEntry,
   maxSnippetBytes: number,
+  lineAt: LineLookup,
 ): NonNullable<SoliditySourceMapping["source"]> => {
   const without = (
     span_status: "source_unverified" | "out_of_range" | "not_char_boundary",
@@ -438,9 +485,7 @@ export const decodeSoliditySourceMap = (
   if (!output.success) return malformed(output.error);
   const node = selectCodeNode(output.data.contracts, request);
   if (!node.ok) return node;
-  const { metadata, code, sourceMap, generatedSources } = node.value;
-  const entries = decodeEntries(sourceMap);
-  const instructions = walkInstructions(code, entries.length);
+  const { metadata, code, generatedSources } = node.value;
   const recorded = recordedSources(metadata);
   const bindings = [...request.suppliedSources].map((supplied) =>
     bindSource(supplied, output.data.sources, recorded, request.ipfsCid),
@@ -451,9 +496,13 @@ export const decodeSoliditySourceMap = (
     ),
   );
   const sources = indexSources(output.data.sources, generatedSources, verified);
-  const located = locatePcs(instructions, request.pcs);
-  const aligned = instructions.length === entries.length;
-  const mappedEnd = instructions.at(-1)?.end ?? 0;
+  const { entries, instructions, mappedEnd, statuses, located } = joinEntries(
+    node.value,
+    sources,
+    request.pcs,
+  );
+  const aligned = instructions === entries;
+  const lineAt = createLineLookup();
 
   const mapPc = (pc: number): SoliditySourceMapping => {
     const row = (
@@ -471,9 +520,10 @@ export const decodeSoliditySourceMap = (
     });
     if (pc >= code.length) return row("out_of_range");
     if (!aligned) return row("association_mismatch");
-    const index = located.get(pc);
-    if (index === undefined) return row("beyond_map");
-    const { start, end, opcode } = instructions[index]!;
+    const found = located.get(pc);
+    if (found === undefined) return row("beyond_map");
+    const { entry } = found;
+    const { index, start, end, opcode } = found.instruction;
     const instruction = {
       index,
       start_pc: start,
@@ -481,7 +531,6 @@ export const decodeSoliditySourceMap = (
       opcode: `0x${byteToHex(opcode)}`,
     };
     if (pc !== start) return row("not_instruction_start", { instruction });
-    const entry = entries[index] ?? null;
     const status = entryStatus(entry, sources);
     if (entry === null) return row(status, { instruction });
     const source = sources.get(entry.sourceId);
@@ -500,25 +549,17 @@ export const decodeSoliditySourceMap = (
       source:
         source === undefined
           ? null
-          : describeSource(source, entry, request.maxSnippetBytes),
+          : describeSource(source, entry, request.maxSnippetBytes, lineAt),
     });
   };
-
-  const statuses = {
-    mapped: 0,
-    compiler_internal: 0,
-    unknown_source_id: 0,
-    invalid_entry: 0,
-  };
-  for (const entry of entries) statuses[entryStatus(entry, sources)] += 1;
 
   return ok({
     bytecode: { sha256: sha256Hex(code), bytes: code.length },
     association: aligned ? "aligned" : "mismatch",
     generated_sources: generatedSourcesStatus(generatedSources),
     coverage: {
-      entries: entries.length,
-      instructions: instructions.length,
+      entries,
+      instructions,
       ...statuses,
       bytes_beyond_map: Math.max(0, code.length - mappedEnd),
       truncated_push: mappedEnd > code.length,

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   decodeSoliditySourceMap,
@@ -203,6 +203,15 @@ describe("source map entries", () => {
     });
   });
 
+  it("inherits valid fields past an entry with an extra field", () => {
+    expect(
+      rows("3:1:0:-:0:9;").map(({ status, span }) => [status, span?.start]),
+    ).toEqual([
+      ["invalid_entry", undefined],
+      ["mapped", 3],
+    ]);
+  });
+
   it("recovers after an invalid field is replaced", () => {
     expect(rows("x:1:0:-:0;;4").map(({ status }) => status)).toEqual([
       "invalid_entry",
@@ -268,6 +277,21 @@ describe("source identity and snippets", () => {
       line: 2,
       snippet: { text: "contract", truncated: false },
     });
+  });
+
+  it("numbers lines around a newline and scans each source once", () => {
+    const source = Buffer.from("a\nb\n\nc");
+    const search = vi.spyOn(source, "indexOf");
+    const { mappings } = decode(
+      output({ object: STOP.repeat(6), sourceMap: "0:1:0:-:0;1;2;3;4;5" }),
+      request([0, 1, 2, 3, 4, 5, 5, 5], undefined, {
+        suppliedSources: new Map([[UNIT, source]]),
+      }),
+    );
+    expect(mappings.map((row) => row.source?.line)).toEqual([
+      1, 1, 2, 2, 3, 4, 4, 4,
+    ]);
+    expect(search).toHaveBeenCalledTimes(4);
   });
 
   it.each([
