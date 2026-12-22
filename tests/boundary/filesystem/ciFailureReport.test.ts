@@ -804,7 +804,9 @@ it("reports live CI failures that fall outside the timing sample once per attemp
     [21, 1],
     [21, 2],
   ];
-  expect(attemptCalls).toEqual(expectedAttempts);
+  // The listing already returned both attempts of run 21 and run 10; only the
+  // manifest-only attempt still needs a per-attempt metadata read.
+  expect(attemptCalls).toEqual([[21, 1]]);
   expect(jobCalls).toEqual(expectedAttempts);
   expect(
     report.failures.map(({ runId, runAttempt }) => [runId, runAttempt]),
@@ -1718,4 +1720,51 @@ it("releases redirect and error streams even when cancellation rejects", async (
     }),
   ).rejects.toThrow("github_http_503");
   expect(cancelled).toEqual([302, 503]);
+});
+
+it("reuses the run record returned by the failure listing", async () => {
+  const outputDirectory = await createTestTempDirectory("rea-ci-listed-run-");
+  const listed = run({ id: 10, run_attempt: 2 });
+  const unexpected = async () => {
+    throw new Error("Unexpected evidence read");
+  };
+  const result = await reportCiFailures({
+    repository: "owner/rea",
+    defaultBranch: "main",
+    outputDirectory,
+    batchManifest: { repository: "owner/rea", runs: [] },
+    failureIndex: {
+      runs: [
+        {
+          id: 10,
+          runAttempt: 2,
+          workflow: "CI",
+          event: "pull_request",
+          conclusion: "failure",
+          status: "indexed",
+          run: listed,
+        },
+      ],
+      truncated: false,
+      errors: [],
+    },
+    api: {
+      getRun: unexpected,
+      async getJobs() {
+        return [];
+      },
+      getStaticEvidence: unexpected,
+      getAncestry: unexpected,
+      verifyExecutionSource: unexpected,
+      getBlobIdentity: unexpected,
+    },
+  });
+  expect(result.failures).toEqual([
+    {
+      runId: 10,
+      runAttempt: 2,
+      classification: "unknown",
+      reason: "failed_jobs_not_present_in_api_snapshot",
+    },
+  ]);
 });

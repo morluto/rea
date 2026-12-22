@@ -63,7 +63,10 @@ export async function reportCiFailures({
   const failuresByAttempt = new Map();
   for (const entry of [...sampledFailures, ...(failureIndex?.runs ?? [])]) {
     const key = `${entry.id}:${entry.runAttempt}`;
-    if (!failuresByAttempt.has(key)) failuresByAttempt.set(key, entry);
+    const previous = failuresByAttempt.get(key);
+    if (previous === undefined) failuresByAttempt.set(key, entry);
+    else if (previous.run === undefined && entry.run !== undefined)
+      failuresByAttempt.set(key, { ...previous, run: entry.run });
   }
   const failedRuns = [...failuresByAttempt.values()].sort(
     (left, right) =>
@@ -361,7 +364,8 @@ function verifiedRunLookup(repository, api) {
         key,
         Promise.resolve().then(async () => {
           const run = normalizeWorkflowRun(
-            await api.getRun(repository, entry.id, entry.runAttempt),
+            entry.run ??
+              (await api.getRun(repository, entry.id, entry.runAttempt)),
           );
           if (!hasRunIdentity(run, entry))
             throw new Error("workflow_run_identity_mismatch");
@@ -492,6 +496,7 @@ export function createGitHubApi({
               conclusion,
               status: "indexed",
               createdAt: run.created_at,
+              run,
             });
           }
         } catch (error) {

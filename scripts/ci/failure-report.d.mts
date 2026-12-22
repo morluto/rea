@@ -10,6 +10,7 @@ interface FailureInputRun {
   readonly conclusion: string | null;
   readonly status: string;
   readonly createdAt?: string | null;
+  readonly run?: CiRun;
 }
 
 interface FailureIndex {
