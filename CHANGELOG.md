@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Report ISO 9660 bytes after the declared volume space, and a declared volume larger than the image, as unknown coverage instead of complete. [#23411](https://github.com/morluto/rea/issues/23411).
+
 - Show suggestions and help faster when you mistype a top-level `rea` command.
 
 - Print Markdown and structured `rea --llms` indexes faster using command details recorded during the build.
