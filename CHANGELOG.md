@@ -1470,6 +1470,8 @@
 
 - Report incomplete MSBAML headers as truncated and show the available and required byte counts. [#20995](https://github.com/morluto/rea/pull/20995). Thanks @XiaoBinGan.
 
+- In artifact inspection, report truncated BAML and LabVIEW headers after recognizing full or cut signatures. Thanks @Zarl-prog.
+
 - Skip content-format probes for confirmed empty archive members and reuse path classifications when assigning member roles.
 
 - Seed launched browser popups before their first script through coordinated startup ordering, count a popup as covered only once it is instrumented before resuming, scope the initial-document seed exemption to that document, and retain initialization when named blank windows are reused across origins. Retain protocol identities when storage initialization fails. [#19368](https://github.com/morluto/rea/pull/19368). Thanks @imawais004.

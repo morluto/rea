@@ -1,8 +1,5 @@
 import { hasBamlHeader } from "./managed/baml.js";
-import {
-  LABVIEW_RSRC_MAGIC,
-  startsWithLabviewRsrcMagic,
-} from "./labview/labviewArtifact.js";
+import { hasLabviewRsrcHeader } from "./labview/labviewArtifact.js";
 import type { ArtifactFormatId } from "./artifactGraph.js";
 import {
   ANDROID_BOOT_MAGIC,
@@ -219,9 +216,6 @@ const megaDriveLayout = (
     ? layout
     : undefined;
 };
-const hasLabviewRsrcHeader = (prefix: Buffer, fileSize: number): boolean =>
-  prefix.length >= Math.min(fileSize, LABVIEW_RSRC_MAGIC.length) &&
-  startsWithLabviewRsrcMagic(prefix);
 
 export const ARTIFACT_FORMAT_RECOGNIZERS = [
   ({ prefix, fileSize }) => {

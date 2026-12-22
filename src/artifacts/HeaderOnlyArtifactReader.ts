@@ -8,7 +8,12 @@ import {
   EVTX_FILE_HEADER_BYTES,
   hasEvtxHeader,
 } from "../domain/evtxArchive/evtxArchiveFormat.js";
+import { BAML_HEADER_BYTES, hasBamlHeader } from "../domain/managed/baml.js";
 import { hasHermesBytecodeHeader } from "../domain/javascript/hermesBytecode.js";
+import {
+  hasLabviewRsrcHeader,
+  LABVIEW_RSRC_HEADER_BYTES,
+} from "../domain/labview/labviewArtifact.js";
 import { truncatedInput } from "../domain/parseFailure.js";
 import {
   hasSqliteHeader,
@@ -26,6 +31,20 @@ import {
 } from "./PositionalArtifactReader.js";
 
 const headers = {
+  baml: {
+    label: "BAML document",
+    bytes: BAML_HEADER_BYTES,
+    matches: hasBamlHeader,
+    malformed: "BAML header magic does not match",
+    required: `BAML header needs ${String(BAML_HEADER_BYTES)} bytes`,
+  },
+  "labview-rsrc": {
+    label: "LabVIEW RSRC container",
+    bytes: LABVIEW_RSRC_HEADER_BYTES,
+    matches: hasLabviewRsrcHeader,
+    malformed: "LabVIEW RSRC header magic does not match",
+    required: `LabVIEW RSRC header needs ${String(LABVIEW_RSRC_HEADER_BYTES)} bytes`,
+  },
   evtx: {
     label: "EVTX event log",
     bytes: EVTX_FILE_HEADER_BYTES,
