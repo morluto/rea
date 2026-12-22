@@ -195,6 +195,23 @@ class Node:
         )
 
 
+class BodyStarted(Exception):
+    pass
+
+
+class ImplicitHeadScanner(HeadTitleParser):
+    def _start_body(self):
+        raise BodyStarted
+
+    def scan(self, source):
+        try:
+            self.feed(source)
+            self.close()
+        except BodyStarted:
+            pass
+        return self.implicit_head_start_position
+
+
 class Document(HTMLParser):
     """Parse structure while retaining original start tags, text and source positions."""
 
@@ -210,10 +227,7 @@ class Document(HTMLParser):
         self.stack, self.nodes = [self.root], []
         self.elements = ElementContext()
         self.element_nodes, self.dom_stack = [], [self.root]
-        head = HeadTitleParser()
-        head.feed(source)
-        head.close()
-        self.implicit_head_start_position = head.implicit_head_start_position
+        self.implicit_head_start_position = ImplicitHeadScanner().scan(source)
         self.feed(source)
         self.close()
         while (
