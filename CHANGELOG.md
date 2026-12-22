@@ -1223,6 +1223,8 @@
 
 - Report bytes between an NRO ASET header and its declared icon, NACP and RomFS ranges, or between two of those ranges, as unknown coverage instead of complete. Thanks @Plastic-time.
 
+- Report unaccounted bytes, nonzero payload alignment padding, and overlapping ranges inside ROMFS images as unknown coverage. [#23246](https://github.com/morluto/rea/pull/23246). Thanks @0718lol.
+
 - Reuse canonical key ordering across repeated Evidence rows with matching field layouts.
 
 - Include the HTTP status and request type in release proposal logs, including failed proposal ref updates.
