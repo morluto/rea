@@ -2102,6 +2102,14 @@ it.each([
     { code: false, website: true, package: false },
   ],
   ["scripts/website_i18n.py", { code: false, website: true, package: false }],
+  [
+    "docs/assets/rea-showcases.svg",
+    { code: false, docs: true, website: true, package: false },
+  ],
+  [
+    "docs/assets/rea-showcases-dark.svg",
+    { code: false, docs: true, website: false, package: false },
+  ],
   ["scripts/read-authored-skill-manifest.mjs", { website: true }],
   ["src/domain/skillManifest.ts", { website: true }],
   ["src/domain/safeNonNegativeInteger.ts", { website: true }],
