@@ -4,7 +4,6 @@ import { readdir, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { toolContract } from "../dist/contracts/toolContracts.js";
 import { ArtifactResourceScope } from "../dist/resources/ArtifactResourceScope.js";
 import { requireMcpOutput } from "./lib/mcp-verifier-results.mjs";
@@ -15,6 +14,7 @@ import {
   withVerifierFixture,
 } from "./lib/verifier-fixture.mjs";
 import { completeEvidenceClient } from "./lib/complete-evidence.mjs";
+import { createOwnedMcpStdioTransport } from "./lib/owned-mcp-stdio.mjs";
 
 const options = parseArguments(process.argv.slice(2));
 if (options.help) {
@@ -51,11 +51,12 @@ Object.assign(environment, {
 const client = completeEvidenceClient(
   new Client({ name: "flutter-verifier", version: "1" }),
 );
-const transport = new StdioClientTransport({
+const transport = await createOwnedMcpStdioTransport({
   command: process.execPath,
-  args: [entrypoint, "mcp"],
-  env: environment,
-  stderr: "pipe",
+  arguments: [entrypoint, "mcp"],
+  hostEnvironment: environment,
+  expectedCommand: null,
+  sweepTokenOwnedProcesses: true,
 });
 const execute = promisify(execFile);
 rootFixture.releaseAfter(async () => {
