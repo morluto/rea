@@ -2481,6 +2481,7 @@
 * **website:** reuse the page document when extracting gettext catalogs ([#20983](https://github.com/morluto/rea/issues/20983)) ([c49f48c](https://github.com/morluto/rea/commit/c49f48cb8fcc27a1ea4e7e2372fce4582afb2334))
 * **website:** reuse the readiness parse for page-specific runtime labels ([#20996](https://github.com/morluto/rea/issues/20996)) ([cded86d](https://github.com/morluto/rea/commit/cded86db6f1950bbd5f58feebdc498f01c981884))
 * **website:** reuse the validated language inventory across edition renders ([#21012](https://github.com/morluto/rea/issues/21012)) ([3518397](https://github.com/morluto/rea/commit/35183979af39b0f6785b664b60858607cd1594a7))
+* **website:** reuse translated head metadata during tag rewriting ([#23452](https://github.com/morluto/rea/issues/23452)) ([f0d4add](https://github.com/morluto/rea/commit/f0d4addd2676086b16c8814291a43e92133610e5))
 * **website:** share external link probes across fragments without losing source locations ([#20961](https://github.com/morluto/rea/issues/20961)) ([0b393a5](https://github.com/morluto/rea/commit/0b393a5d53798b82d45203ddab0c02a94014a6cc))
 * **website:** share page discovery between Markdown and the sitemap ([#21651](https://github.com/morluto/rea/issues/21651)) ([4e19fec](https://github.com/morluto/rea/commit/4e19fec47c8b7f4df0ec183ab9f03f35ae492a2f))
 * **website:** share the HTML parse across translation readiness checks ([#20959](https://github.com/morluto/rea/issues/20959)) ([9336d1e](https://github.com/morluto/rea/commit/9336d1ef4d28cc1fcd602c3c1c0ee5941db67c2f))
