@@ -2054,6 +2054,7 @@
 * **ci:** index workflow runs before classifying PR health ([#20854](https://github.com/morluto/rea/issues/20854)) ([fe91ec5](https://github.com/morluto/rea/commit/fe91ec5c94bdd74b66f787316d7410dfdf179fca))
 * **ci:** install the pinned Skills CLI while copying the repository snapshot ([#23423](https://github.com/morluto/rea/issues/23423)) ([d4adc35](https://github.com/morluto/rea/commit/d4adc35a1c9f702e924f9529047beaf1b540d8a5))
 * **ci:** leave V8 builder caches out of coverage shards ([#23377](https://github.com/morluto/rea/issues/23377)) ([6ddf47f](https://github.com/morluto/rea/commit/6ddf47fbb53cb9981363c69495dba2d2c8ef478a))
+* **ci:** list package members during full Linux extraction ([#23458](https://github.com/morluto/rea/issues/23458)) ([8e46ead](https://github.com/morluto/rea/commit/8e46ead1d9e55ec16b0b30ec44ff16fb1c89fac9))
 * **ci:** merge coverage maps one shard at a time ([#23312](https://github.com/morluto/rea/issues/23312)) ([16bf4e5](https://github.com/morluto/rea/commit/16bf4e54ea05f5d04e5789b5029df99969a0c2f7))
 * **ci:** merge portable test reports on Linux ARM64 ([#20170](https://github.com/morluto/rea/issues/20170)) ([657c664](https://github.com/morluto/rea/commit/657c664d366e1ac13b61a5d45832237bac626ca8))
 * **ci:** name the local archive in recorded crash package installs ([#23443](https://github.com/morluto/rea/issues/23443)) ([32bf851](https://github.com/morluto/rea/commit/32bf851a08f05700fcebc6ab20c512abc04776f6))
