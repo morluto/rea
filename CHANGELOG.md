@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Report ELF-layout Qualcomm MBN trailing bytes, hash-segment slack, and segment ranges past the file end as unknown inventory coverage instead of complete. [#23404](https://github.com/morluto/rea/issues/23404).
+
 - Show suggestions and help faster when you mistype a top-level `rea` command.
 
 - Print Markdown and structured `rea --llms` indexes faster using command details recorded during the build.
