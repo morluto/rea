@@ -2,6 +2,7 @@ import { completeOrUnknownCoverageSchema } from "./coverage.js";
 import {
   artifactCrc32PairSchema,
   artifactDfuCrc32PairSchema,
+  artifactFnv1a32PairSchema,
   artifactIntegrityClaimSchema,
   artifactSha256PairSchema,
   artifactMd5PairSchema,
@@ -324,6 +325,7 @@ export const integrityContradictionSchema = z.union([
   integrityContradictionBaseSchema.extend(artifactMd5PairSchema.shape),
   integrityContradictionBaseSchema.extend(artifactDfuCrc32PairSchema.shape),
   integrityContradictionBaseSchema.extend(artifactCrc32PairSchema.shape),
+  integrityContradictionBaseSchema.extend(artifactFnv1a32PairSchema.shape),
 ]);
 
 export const artifactEdgeSchema = z.object({

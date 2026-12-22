@@ -936,6 +936,32 @@
                 "unpacked"
               ],
               "additionalProperties": {}
+            },
+            {
+              "type": "object",
+              "properties": {
+                "logical_path": { "type": "string" },
+                "algorithm": { "type": "string", "const": "fnv1a-32" },
+                "declared_fnv1a32": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{8}$"
+                },
+                "calculated_fnv1a32": {
+                  "anyOf": [
+                    { "type": "string", "pattern": "^[a-f0-9]{8}$" },
+                    { "type": "null" }
+                  ]
+                },
+                "unpacked": { "type": "boolean" }
+              },
+              "required": [
+                "logical_path",
+                "algorithm",
+                "declared_fnv1a32",
+                "calculated_fnv1a32",
+                "unpacked"
+              ],
+              "additionalProperties": {}
             }
           ]
         }

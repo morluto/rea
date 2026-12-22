@@ -8,6 +8,7 @@ import {
 import {
   artifactCrc32PairSchema,
   artifactDfuCrc32PairSchema,
+  artifactFnv1a32PairSchema,
   artifactIntegrityPairOf,
   artifactSha256PairSchema,
   artifactMd5PairSchema,
@@ -80,6 +81,7 @@ const inspectionContradictionSchema = z.union([
   inspectionContradictionBaseSchema.extend(artifactMd5PairSchema.shape),
   inspectionContradictionBaseSchema.extend(artifactDfuCrc32PairSchema.shape),
   inspectionContradictionBaseSchema.extend(artifactCrc32PairSchema.shape),
+  inspectionContradictionBaseSchema.extend(artifactFnv1a32PairSchema.shape),
 ]);
 
 const nextProbeSchema = z.strictObject({

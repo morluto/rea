@@ -366,7 +366,7 @@ const scanCanonical = async <T = undefined>(
             unknownParentOccurrences: new Set(),
             limitations: [],
           },
-          rootContradiction: undefined,
+          rootContradictions: [],
           treeDigest: undefined,
           traversal: {
             status: "unknown",
@@ -590,17 +590,19 @@ const buildInventorySnapshot = async (
     )
       occurrence.parent_occurrence_id = rootOccurrence.occurrence_id;
   input.occurrences.unshift(rootOccurrence);
-  if (input.rootContradiction !== undefined) {
+  if (input.rootContradictions.length > 0) {
     rootOccurrence.hash_status = "mismatched";
     rootOccurrence.limitations.push(
       "Declared integrity metadata contradicts observed bytes.",
     );
-    input.pendingContradictions.push({
-      occurrence: rootOccurrence,
-      integrity: input.rootContradiction,
-      entryKind: "file",
-      unpacked: false,
-    });
+    for (const integrity of input.rootContradictions) {
+      input.pendingContradictions.push({
+        occurrence: rootOccurrence,
+        integrity,
+        entryKind: "file",
+        unpacked: false,
+      });
+    }
   }
 
   const parentArtifacts = indexNonRootParentArtifacts(

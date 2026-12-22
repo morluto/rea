@@ -875,4 +875,27 @@ it("routes a plain Beken RBL payload to open_binary and omits the probe when enc
   );
   expect(compressedInspection.subject.root_format).toBe("beken-rbl");
   expect(compressedInspection.next_probes).toEqual([]);
+
+  const badPath = await writeBytes("bad.rbl", () =>
+    buildBekenRblImage({ payloadCrc32: 0xbad0_0001, rawHash: 0x1234_5678 }),
+  )(directory);
+  const badInspection = artifactInspectionResultSchema.parse(
+    parseEvidence(
+      await runProviderAnalysis(badPath, "inspect_artifact", {
+        integrity_policy: "record-and-continue",
+      }).then(projectCliAnalysisResult),
+    ).normalized_result,
+  );
+  expect(badInspection.contradictions).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        algorithm: "crc32",
+        declared_crc32: "bad00001",
+      }),
+      expect.objectContaining({
+        algorithm: "fnv1a-32",
+        declared_fnv1a32: "12345678",
+      }),
+    ]),
+  );
 });

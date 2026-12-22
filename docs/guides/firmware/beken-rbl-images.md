@@ -53,12 +53,16 @@ recorded.
 
 ## Integrity policy, encryption and raw-binary hand-off
 
-- Under the default `fail` integrity policy, a `header_crc32` or
-  `payload_crc32` mismatch fails with `reason: "integrity"` and
-  `integrityCheck: "image-checksum"`. A `raw_hash` mismatch on a plain image
-  fails with `reason: "integrity"` and `integrityCheck: "declared-digest"`.
-- Under `record-and-continue`, mismatches are recorded in `limitations`, the
-  corresponding status becomes `"invalid"`, and inventory coverage becomes
+- Under the default `fail` integrity policy, any mismatch in `header_crc32`,
+  `payload_crc32`, or plain `raw_hash` fails through REA's shared container
+  integrity check with `code: "artifact_integrity_mismatch"` and structured
+  `details` (`algorithm: "crc32"` for CRC-32 checks or `"fnv1a-32"` for
+  `raw_hash`).
+- Under `record-and-continue`, mismatches mark the root occurrence
+  `hash_status: "mismatched"`, emit `integrity_contradictions` on the
+  inventory (and `contradictions` on `inspect_artifact`), set the matching
+  `format_metadata` status to `"invalid"`, and record the mismatch in
+  `limitations`. Known contradictions do not by themselves turn coverage
   `"unknown"`.
 - Any nonzero `encryption_id` marks the entry `encrypted: true` with
   `hash_status: "unavailable"`, sets `raw_hash.status` to

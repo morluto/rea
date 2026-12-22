@@ -24,16 +24,23 @@ describe("beken-rbl domain parser", () => {
     expect(hasBekenRblMagic(Buffer.from("RIFF"), 4)).toBe(false);
   });
 
-  it("computes FNV-1a 32-bit identically across single-shot and streaming chunks", () => {
-    const data = Buffer.from("beken-rt-thread-rbl-firmware");
-    const expected = fnv1a32(data);
-    let state = FNV1A_32_OFFSET_BASIS;
-    state = updateFnv1a32(state, data.subarray(0, 7));
-    state = updateFnv1a32(state, data.subarray(7, 19));
-    state = updateFnv1a32(state, data.subarray(19));
-    expect(state).toBe(expected);
-    expect(fnv1a32(Buffer.alloc(0))).toBe(FNV1A_32_OFFSET_BASIS);
-  });
+  it.each([
+    { input: "", expected: 0x811c_9dc5 },
+    { input: "a", expected: 0xe40c_292c },
+    { input: "foobar", expected: 0xbf9c_f968 },
+    { input: "123456789", expected: 0xbb86_b11c },
+  ] as const)(
+    "matches independent FNV-1a 32-bit known-answer vector for %j",
+    ({ input, expected }) => {
+      const data = Buffer.from(input, "utf8");
+      expect(fnv1a32(data)).toBe(expected);
+      let state = FNV1A_32_OFFSET_BASIS;
+      const split = Math.floor(data.length / 2);
+      state = updateFnv1a32(state, data.subarray(0, split));
+      state = updateFnv1a32(state, data.subarray(split));
+      expect(state).toBe(expected);
+    },
+  );
 
   it("parses a plain 96-byte header and validates header CRC-32", () => {
     const payload = Buffer.from("hello-bk7231");

@@ -31,6 +31,7 @@ it("inventories and extracts a plain Beken RBL firmware image", async () => {
     version: "1.23",
     sn: "BK7231T-SN01",
     payload,
+    rawHash: 0x431e_b6b4,
   });
   const path = await writeRbl("app.rbl", image);
 
@@ -61,7 +62,11 @@ it("inventories and extracts a plain Beken RBL firmware image", async () => {
       size_package: payload.length,
       header_crc32: { status: "valid" },
       payload_crc32: { status: "valid" },
-      raw_hash: { status: "valid" },
+      raw_hash: {
+        declared: 0x431e_b6b4,
+        computed: 0x431e_b6b4,
+        status: "valid",
+      },
       trailing_bytes: 0,
       trailing_erased_only: true,
     },
@@ -147,6 +152,65 @@ it("handles padded plain images and zero-byte payloads", async () => {
   expect(
     emptySnapshot.occurrences.find((row) => row.logical_path === "payload.bin"),
   ).toMatchObject({ source_location: { offset: 96, length: 0 } });
+});
+
+it("streams multi-chunk payloads (> 64 KiB) with rawSize ending inside a later chunk", async () => {
+  const payload = Buffer.from(
+    Array.from({ length: 140_000 }, (_, i) => (i * 31 + 17) & 0xff),
+  );
+  const path = await writeRbl(
+    "multi-chunk.rbl",
+    buildBekenRblImage({
+      payload,
+      rawSize: 100_000,
+      packageSize: 140_000,
+      payloadCrc32: 0x4c94_e279,
+      rawHash: 0x9612_1585,
+    }),
+  );
+
+  const snapshot = await scanCanonicalArtifactInventory(path);
+  expect(snapshot.coverage.status).toBe("complete");
+  expect(snapshot.integrity_contradictions).toEqual([]);
+  expect(
+    snapshot.occurrences.find((row) => row.logical_path === "."),
+  ).toMatchObject({
+    hash_status: "verified",
+    format_metadata: {
+      size_raw: 100_000,
+      size_package: 140_000,
+      header_crc32: { status: "valid" },
+      payload_crc32: {
+        declared: 0x4c94_e279,
+        computed: 0x4c94_e279,
+        status: "valid",
+      },
+      raw_hash: {
+        declared: 0x9612_1585,
+        computed: 0x9612_1585,
+        status: "valid",
+      },
+    },
+  });
+
+  const outDir = await createTestTempDirectory("rea-beken-rbl-multi-out-");
+  const resourceScope = new ArtifactResourceScope();
+  try {
+    const extracted = await extractArtifact({
+      inputPath: path,
+      inputFormat: "beken-rbl",
+      outputRoot: join(outDir, "out"),
+      environment: process.env,
+      integrityPolicy: "fail",
+      resourceScope,
+    });
+    const extractedPayload = await readFile(
+      join(extracted.output_root, "payload.bin"),
+    );
+    expect(extractedPayload.equals(payload)).toBe(true);
+  } finally {
+    await resourceScope.close();
+  }
 });
 
 it.each([
@@ -303,84 +367,191 @@ it.each([
   {
     label: "header CRC-32",
     override: { headerCrc32: 0xdead_beef },
-    integrityCheck: "image-checksum",
     field: "header_crc32",
+    expectedDetails: {
+      logicalPath: ".",
+      algorithm: "crc32",
+      declaredCrc32: "deadbeef",
+    },
+    expectedContradiction: {
+      logical_path: ".",
+      algorithm: "crc32",
+      declared_crc32: "deadbeef",
+      trust: "observed-untrusted",
+    },
   },
   {
     label: "payload CRC-32",
     override: { payloadCrc32: 0xbad0_0001 },
-    integrityCheck: "image-checksum",
     field: "payload_crc32",
+    expectedDetails: {
+      logicalPath: ".",
+      algorithm: "crc32",
+      declaredCrc32: "bad00001",
+    },
+    expectedContradiction: {
+      logical_path: ".",
+      algorithm: "crc32",
+      declared_crc32: "bad00001",
+      trust: "observed-untrusted",
+    },
   },
   {
     label: "raw FNV-1a hash",
     override: { rawHash: 0x1234_5678 },
-    integrityCheck: "declared-digest",
     field: "raw_hash",
+    expectedDetails: {
+      logicalPath: ".",
+      algorithm: "fnv1a-32",
+      declaredFnv1a32: "12345678",
+    },
+    expectedContradiction: {
+      logical_path: ".",
+      algorithm: "fnv1a-32",
+      declared_fnv1a32: "12345678",
+      trust: "observed-untrusted",
+    },
   },
 ] as const)(
-  "enforces $label integrity under fail and records mismatch under record-and-continue",
-  async ({ override, integrityCheck, field }) => {
+  "enforces $label integrity under fail and reports shared contradiction under record-and-continue",
+  async ({ override, field, expectedDetails, expectedContradiction }) => {
     const path = await writeRbl(
       `bad-${field}.rbl`,
       buildBekenRblImage(override),
     );
-    const strict = new BekenRblArtifactReader(path, undefined, "fail");
-    try {
-      await expect(collectEntriesWithCoverage(strict)).rejects.toMatchObject({
-        reason: "integrity",
-        integrityCheck,
-      });
-    } finally {
-      await strict.close();
-    }
+    await expect(scanCanonicalArtifactInventory(path)).rejects.toMatchObject({
+      reason: "integrity",
+      integrityCheck: "declared-digest",
+      details: expectedDetails,
+    });
 
-    const lenient = new BekenRblArtifactReader(
-      path,
-      undefined,
-      "record-and-continue",
-    );
-    try {
-      const { coverage } = await collectEntriesWithCoverage(lenient);
-      expect(coverage[0]?.status).toBe("unknown");
-      expect(lenient.formatMetadata()?.[field].status).toBe("invalid");
-    } finally {
-      await lenient.close();
-    }
+    const snapshot = await scanCanonicalArtifactInventory(path, {
+      integrity: "record-and-continue",
+    });
+    expect(snapshot.coverage.status).toBe("complete");
+    const root = snapshot.occurrences.find((row) => row.logical_path === ".");
+    expect(root).toMatchObject({
+      hash_status: "mismatched",
+      format_metadata: { [field]: { status: "invalid" } },
+    });
+    expect(snapshot.integrity_contradictions).toEqual([
+      expect.objectContaining({
+        ...expectedContradiction,
+        occurrence_id: root?.occurrence_id,
+      }),
+    ]);
   },
 );
 
-it("distinguishes erased 0xff trailing padding from non-erased trailing bytes", async () => {
+it("reports multiple simultaneous checksum and raw-hash contradictions without losing any", async () => {
+  const path = await writeRbl(
+    "multi-bad.rbl",
+    buildBekenRblImage({
+      headerCrc32: 0xdead_beef,
+      payloadCrc32: 0xbad0_0001,
+      rawHash: 0x1234_5678,
+    }),
+  );
+  const snapshot = await scanCanonicalArtifactInventory(path, {
+    integrity: "record-and-continue",
+  });
+  expect(snapshot.coverage.status).toBe("complete");
+  expect(
+    snapshot.occurrences.find((row) => row.logical_path === "."),
+  ).toMatchObject({
+    hash_status: "mismatched",
+    format_metadata: {
+      header_crc32: { status: "invalid" },
+      payload_crc32: { status: "invalid" },
+      raw_hash: { status: "invalid" },
+    },
+  });
+  expect(snapshot.integrity_contradictions).toHaveLength(3);
+  expect(snapshot.integrity_contradictions).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        algorithm: "crc32",
+        declared_crc32: "deadbeef",
+      }),
+      expect.objectContaining({
+        algorithm: "crc32",
+        declared_crc32: "bad00001",
+      }),
+      expect.objectContaining({
+        algorithm: "fnv1a-32",
+        declared_fnv1a32: "12345678",
+      }),
+    ]),
+  );
+});
+
+it("distinguishes erased 0xff trailing padding from mixed tails including past 64 KiB", async () => {
   const erasedPath = await writeRbl(
     "erased-tail.rbl",
-    buildBekenRblImage({ trailing: Buffer.alloc(32, 0xff) }),
+    buildBekenRblImage({ trailing: Buffer.alloc(70_000, 0xff) }),
   );
   const erasedReader = new BekenRblArtifactReader(erasedPath);
   try {
     const { coverage } = await collectEntriesWithCoverage(erasedReader);
     expect(coverage[0]?.status).toBe("complete");
     expect(erasedReader.formatMetadata()).toMatchObject({
-      trailing_bytes: 32,
+      trailing_bytes: 70_000,
       trailing_erased_only: true,
     });
   } finally {
     await erasedReader.close();
   }
 
-  const dataPath = await writeRbl(
+  const mixedShortPath = await writeRbl(
     "data-tail.rbl",
     buildBekenRblImage({ trailing: Buffer.from([0xff, 0x01, 0xff]) }),
   );
-  const dataReader = new BekenRblArtifactReader(dataPath);
+  const mixedShortReader = new BekenRblArtifactReader(mixedShortPath);
   try {
-    const { coverage } = await collectEntriesWithCoverage(dataReader);
-    expect(coverage[0]?.status).toBe("unknown");
-    expect(dataReader.formatMetadata()).toMatchObject({
+    const { coverage } = await collectEntriesWithCoverage(mixedShortReader);
+    expect(coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          expect.stringContaining(
+            "3 trailing byte(s) containing non-erased data follow the Beken RBL package",
+          ),
+        ],
+      },
+    ]);
+    expect(mixedShortReader.formatMetadata()).toMatchObject({
       trailing_bytes: 3,
       trailing_erased_only: false,
     });
   } finally {
-    await dataReader.close();
+    await mixedShortReader.close();
+  }
+
+  const mixedLate = Buffer.alloc(70_000, 0xff);
+  mixedLate[66_000] = 0x42;
+  const mixedLatePath = await writeRbl(
+    "late-non-erased-tail.rbl",
+    buildBekenRblImage({ trailing: mixedLate }),
+  );
+  const mixedLateReader = new BekenRblArtifactReader(mixedLatePath);
+  try {
+    const { coverage } = await collectEntriesWithCoverage(mixedLateReader);
+    expect(coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          expect.stringContaining(
+            "70000 trailing byte(s) containing non-erased data follow the Beken RBL package",
+          ),
+        ],
+      },
+    ]);
+    expect(mixedLateReader.formatMetadata()).toMatchObject({
+      trailing_bytes: 70_000,
+      trailing_erased_only: false,
+    });
+  } finally {
+    await mixedLateReader.close();
   }
 });
 

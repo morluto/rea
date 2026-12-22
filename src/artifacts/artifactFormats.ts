@@ -935,7 +935,7 @@ const NON_ZIP_FORMATS = {
     absentInventory: "unavailable",
     readerLimitation: BEKEN_RBL_INVENTORY_SCOPE,
     createReader: (path, options) =>
-      new BekenRblArtifactReader(path, sourceOf(options), options.integrity),
+      new BekenRblArtifactReader(path, sourceOf(options)),
   }),
   "qualcomm-mbn": container("qualcomm-mbn", {
     ...EXTRACTABLE_ROLE_CONTAINER,

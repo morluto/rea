@@ -1,13 +1,13 @@
 import { crc32 } from "node:zlib";
 
 import { createExactArtifactRead } from "./ArtifactFileRange.js";
+import type { ArtifactContainerIntegrityPair } from "../domain/artifactIntegrity.js";
 import type {
   BekenRblEntryMetadata,
   BekenRblMetadata,
 } from "../domain/formatMetadata/firmwareMetadata.js";
-import type { ArtifactIntegrityPolicyName } from "../domain/artifactIntegrityPolicy.js";
+import { hex32Digits } from "../domain/hex32Literal.js";
 import {
-  ArtifactReaderFailure,
   artifactParseFailure,
   truncatedArtifactFor,
 } from "../resources/index.js";
@@ -29,21 +29,14 @@ type BekenRblEntry = PositionalArtifactEntry & {
   readonly formatMetadata: BekenRblEntryMetadata;
 };
 
-const formatHex32 = (value: number): string =>
-  `0x${(value >>> 0).toString(16).padStart(8, "0")}`;
+const formatHex32 = (value: number): string => `0x${hex32Digits(value)}`;
 
 export class BekenRblArtifactReader extends PositionalArtifactReader<BekenRblMetadata> {
   override readonly format = "beken-rbl" as const;
   protected override readonly malformedEntryLabel = "Beken RBL image";
-  readonly #integrity: ArtifactIntegrityPolicyName;
 
-  constructor(
-    path: string,
-    admitted?: StableRegularFileDescriptor,
-    integrity: ArtifactIntegrityPolicyName = "fail",
-  ) {
+  constructor(path: string, admitted?: StableRegularFileDescriptor) {
     super(path, "Beken RBL", admitted, "Beken RBL image");
-    this.#integrity = integrity;
   }
 
   protected override async prepareEntries(
@@ -68,12 +61,9 @@ export class BekenRblArtifactReader extends PositionalArtifactReader<BekenRblMet
     const limitations: string[] = [];
     const headerCrcValid = header.computedHeaderCrc32 === header.headerCrc32;
     if (!headerCrcValid) {
-      const message = `Beken RBL header CRC-32 mismatch: declared ${formatHex32(header.headerCrc32)}, computed ${formatHex32(header.computedHeaderCrc32)}`;
-      if (this.#integrity === "fail")
-        throw new ArtifactReaderFailure("integrity", message, {
-          integrityCheck: "image-checksum",
-        });
-      limitations.push(message);
+      limitations.push(
+        `Beken RBL header CRC-32 mismatch: declared ${formatHex32(header.headerCrc32)}, computed ${formatHex32(header.computedHeaderCrc32)}`,
+      );
     }
 
     const packageEnd = BEKEN_RBL_HEADER_SIZE + header.packageSize;
@@ -110,12 +100,9 @@ export class BekenRblArtifactReader extends PositionalArtifactReader<BekenRblMet
 
     const payloadCrcValid = computedPayloadCrc32 === header.payloadCrc32;
     if (!payloadCrcValid) {
-      const message = `Beken RBL payload CRC-32 mismatch: declared ${formatHex32(header.payloadCrc32)}, computed ${formatHex32(computedPayloadCrc32)}`;
-      if (this.#integrity === "fail")
-        throw new ArtifactReaderFailure("integrity", message, {
-          integrityCheck: "image-checksum",
-        });
-      limitations.push(message);
+      limitations.push(
+        `Beken RBL payload CRC-32 mismatch: declared ${formatHex32(header.payloadCrc32)}, computed ${formatHex32(computedPayloadCrc32)}`,
+      );
     }
 
     let rawHashComputed: number | null = null;
@@ -125,12 +112,9 @@ export class BekenRblArtifactReader extends PositionalArtifactReader<BekenRblMet
       const valid = rawHashComputed === header.rawHash;
       rawHashStatus = valid ? "valid" : "invalid";
       if (!valid) {
-        const message = `Beken RBL raw FNV-1a 32-bit hash mismatch: declared ${formatHex32(header.rawHash)}, computed ${formatHex32(rawHashComputed)}`;
-        if (this.#integrity === "fail")
-          throw new ArtifactReaderFailure("integrity", message, {
-            integrityCheck: "declared-digest",
-          });
-        limitations.push(message);
+        limitations.push(
+          `Beken RBL raw FNV-1a 32-bit hash mismatch: declared ${formatHex32(header.rawHash)}, computed ${formatHex32(rawHashComputed)}`,
+        );
       }
     } else if (header.encrypted) {
       rawHashStatus = "encrypted-unverified";
@@ -199,7 +183,7 @@ export class BekenRblArtifactReader extends PositionalArtifactReader<BekenRblMet
       limitations.push(
         trailingErasedOnly
           ? `${String(trailingBytes)} byte(s) of 0xff flash padding follow the Beken RBL package starting at offset ${String(packageEnd)} and are not exposed as entries.`
-          : `${String(trailingBytes)} non-erased byte(s) follow the Beken RBL package starting at offset ${String(packageEnd)} and are not exposed as entries.`,
+          : `${String(trailingBytes)} trailing byte(s) containing non-erased data follow the Beken RBL package starting at offset ${String(packageEnd)} and are not exposed as entries.`,
       );
     }
 
@@ -225,6 +209,28 @@ export class BekenRblArtifactReader extends PositionalArtifactReader<BekenRblMet
           raw_size: header.rawSize,
         },
       },
+    ];
+
+    const containerIntegrity: ArtifactContainerIntegrityPair[] = [
+      {
+        algorithm: "crc32",
+        declared_crc32: hex32Digits(header.headerCrc32),
+        observed_crc32: hex32Digits(header.computedHeaderCrc32),
+      },
+      {
+        algorithm: "crc32",
+        declared_crc32: hex32Digits(header.payloadCrc32),
+        observed_crc32: hex32Digits(computedPayloadCrc32),
+      },
+      ...(rawHashComputed === null
+        ? []
+        : [
+            {
+              algorithm: "fnv1a-32" as const,
+              declared_fnv1a32: hex32Digits(header.rawHash),
+              observed_fnv1a32: hex32Digits(rawHashComputed),
+            },
+          ]),
     ];
 
     const metadata: BekenRblMetadata = {
@@ -264,9 +270,6 @@ export class BekenRblArtifactReader extends PositionalArtifactReader<BekenRblMet
 
     const nonErasedTrailing = trailingBytes > 0 && !trailingErasedOnly;
     const unknownCoverage =
-      !headerCrcValid ||
-      !payloadCrcValid ||
-      rawHashStatus === "invalid" ||
       header.encrypted ||
       header.unknownAlgoBits !== 0 ||
       header.compression === "unknown" ||
@@ -279,6 +282,7 @@ export class BekenRblArtifactReader extends PositionalArtifactReader<BekenRblMet
         limitations,
       },
       formatMetadata: metadata,
+      containerIntegrity,
     };
   }
 }
