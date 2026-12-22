@@ -95,7 +95,29 @@ export function retainedCleanupOwners(observation) {
   return [
     ["worker", observation.cleanup_owner, "stop"],
     ["sampler", observation.sampler_owner, "close"],
+    ["acquisition", observation.acquisition_owner, "close"],
   ].filter(([, owner]) => owner !== undefined);
+}
+
+export async function acquisitionOwner(cause) {
+  if (cause === null || cause === undefined) return null;
+  const { retainOwnedCommandCleanup } =
+    await import("../../dist/providers/OwnedCommandCleanup.js");
+  const { ArtifactResourceScope } =
+    await import("../../dist/resources/ArtifactResourceScope.js");
+  const scope = new ArtifactResourceScope();
+  let retained;
+  try {
+    retained = retainOwnedCommandCleanup(
+      cause,
+      scope.forCloseOwners(),
+      "benchmark-worker",
+      "node",
+    ).length;
+  } catch {
+    retained = 0;
+  }
+  return retained > 0 ? scope : null;
 }
 
 export async function measuredWorker(
@@ -234,7 +256,10 @@ export async function measuredWorker(
         : failure.reason === "output-limit"
           ? "worker-output-budget"
           : "worker-launch-failure";
-  let remaining = [];
+  const retainedAcquisition = await acquisitionOwner(failure);
+  if (retainedAcquisition !== null)
+    cleanupFailures.push("process ownership inspection cleanup retained");
+  let remaining = null;
   try {
     remaining = (
       await processes(commands, new AbortController().signal)
@@ -242,6 +267,8 @@ export async function measuredWorker(
   } catch (error) {
     samplingError ??= String(error);
   }
+  if (remaining === null)
+    cleanupFailures.push("final process inventory unavailable");
   let retainedSampler = null;
   try {
     await commands.close();
@@ -280,6 +307,7 @@ export async function measuredWorker(
   for (const [name, owner] of [
     ["cleanup_owner", retainedOwner],
     ["sampler_owner", retainedSampler],
+    ["acquisition_owner", retainedAcquisition],
   ])
     if (owner !== null)
       Object.defineProperty(observation, name, {
@@ -449,6 +477,38 @@ export async function profileSelfTest() {
       JSON.parse(JSON.stringify(samplerFailure)).sampler_owner,
       undefined,
       "A retained sampler owner is not serialized",
+    );
+    const seen = [];
+    const failingInventory = {
+      exec: async (_command, _arguments_, options) => {
+        seen[0] ??= options.signal;
+        if (options.signal !== seen[0])
+          throw new Error("inventory unavailable");
+        return { stdout: table, stderr: "" };
+      },
+      close: async () => {},
+    };
+    const unknown = await measuredWorker(
+      { ...config, sample_interval_ms: 1, timeout_ms: 5000 },
+      completing,
+      directory,
+      { createCommands: async () => failingInventory },
+    );
+    assert.ok(seen.length === 1, "The sampler ran before the final inventory");
+    assert.match(
+      unknown.sampling_error,
+      /inventory unavailable/u,
+      "A failed final inventory is reported",
+    );
+    assert.equal(
+      unknown.profile.remaining_observed_processes,
+      null,
+      "A failed final inventory is not an empty process list",
+    );
+    assert.match(
+      unknown.cleanup_failure,
+      /final process inventory unavailable/u,
+      "A failed final inventory fails the round",
     );
     assert.equal(
       stalled.profile.remaining_observed_processes.length,
