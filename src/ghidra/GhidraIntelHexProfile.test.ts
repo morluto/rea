@@ -20,6 +20,7 @@ import {
 import { sha256Hex } from "../kernel/sha256Hex.js";
 import { ArtifactResourceScope } from "../resources/index.js";
 import {
+  ghidraContainerRecovery,
   resolveGhidraAnalysisProfile,
   resolveGhidraIntelHexAnalysisProfile,
 } from "./GhidraAnalysisProfile.js";
@@ -253,3 +254,25 @@ it("keeps the legacy RAW and DOL coordinate commitments", async () => {
     );
   }
 });
+
+it.each([
+  ["linux", "intel-hex", true],
+  ["darwin", "intel-hex", false],
+  ["win32", "intel-hex", false],
+  ["linux", "srec", false],
+  ["linux", "zip", false],
+] as const)(
+  "on %s, a %s container names its program format: %s",
+  (platform, format, named) => {
+    const container: BinaryTarget = {
+      kind: "archive",
+      format,
+      path: "/firmware.hex",
+      sha256: "a".repeat(64),
+    };
+    const recovery = ghidraContainerRecovery(container, platform);
+    expect(recovery?.includes('format "intel-hex-program"') ?? false).toBe(
+      named,
+    );
+  },
+);

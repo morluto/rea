@@ -10,6 +10,7 @@ import { createAnalysisProfile } from "../domain/analysisProfile.js";
 import type { GhidraLanguageOverride } from "../config/ghidraLanguageOverride.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import { hexLiteral } from "../domain/hexLiteral.js";
+import { intelHexProgramRecovery } from "../domain/providerAlternativeRecovery.js";
 import { binaryTargetSelection } from "../domain/targetIdentity.js";
 import { invariantViolation } from "../domain/internalInvariant.js";
 import { cancelledBy, unsupportedTarget } from "../domain/analysisErrorCore.js";
@@ -146,6 +147,14 @@ const binaryLoaderPolicy = (
       : "inspected-jvm-launch-support",
   decompiler_jump_loads: true,
 });
+
+export const ghidraContainerRecovery = (
+  target: BinaryTarget,
+  platform: NodeJS.Platform,
+): string | undefined =>
+  target.format === "intel-hex" && platform === "linux"
+    ? intelHexProgramRecovery()
+    : undefined;
 
 export const ghidraIntelHexUnsupportedReason = (
   target: BinaryTarget,

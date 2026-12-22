@@ -48,6 +48,8 @@ const selectedRejection = (
   origin,
   code: rejection.code,
   reason: rejection.reason,
-  ...("remediation" in rejection ? { remediation: rejection.remediation } : {}),
+  ...("remediation" in rejection && rejection.remediation !== undefined
+    ? { remediation: rejection.remediation }
+    : {}),
   diagnostics: rejection.diagnostics,
 });

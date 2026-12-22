@@ -491,6 +491,40 @@ it("distinguishes unsupported target formats from unavailable provider capabilit
   expect(analysisErrorProjectionSchema.safeParse(projected).success).toBe(true);
 });
 
+it.each([
+  ["ghidra", "ghidra", true],
+  ["auto", "ghidra", true],
+  ["ida", "ghidra", false],
+])(
+  "for provider %s, uses the target recovery that %s reports: %s",
+  (requestedProviderId, providerId, used) => {
+    const remediation = "Reopen the file as the program it contains.";
+    const projected = projectAnalysisError(
+      new ProviderSelectionError({
+        reason: "target_unsupported",
+        requestedProviderId,
+        candidateIds: ["ghidra", "ida"],
+        rejections: [
+          {
+            providerId,
+            origin: "target",
+            code: "target_kind_unsupported",
+            reason: "This provider imports executable targets.",
+            remediation,
+            diagnostics: {},
+          },
+        ],
+      }),
+    );
+    expect(projected).toMatchObject({
+      code: "capability_unavailable",
+      retry_class: used ? "change_first" : "never",
+      details: { rejections: [{ remediation }] },
+    });
+    expect(projected.remediation.action === remediation).toBe(used);
+  },
+);
+
 it("keeps a refusing provider's recovery on a target selection failure", () => {
   const selection = {
     reason: "target_unsupported" as const,

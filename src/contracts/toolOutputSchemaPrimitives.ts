@@ -349,6 +349,7 @@ const providerTargetSupport = z.discriminatedUnion("status", [
     diagnostics: jsonObjectSchema,
   }),
   providerTargetSupportStates.unsupported.extend({
+    remediation: providerRemediation.exactOptional(),
     diagnostics: jsonObjectSchema,
   }),
 ]);
