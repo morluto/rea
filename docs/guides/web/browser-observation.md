@@ -123,7 +123,8 @@ evidence, and inventory coverage separate:
 
 To compare two complete `inspect-web-page --detail complete --json`
 replies offline, wrap each normalized result in an `inspection` field.
-Unlike a browser scenario, a bare page inspection returns `invalid_request`.
+Unlike a browser scenario, a bare page inspection returns `invalid_request`
+with a `missing_argument` issue for each side's `inspection` field.
 
 ```sh
 jq -e '{inspection: .normalized_result}' before.json > before-page.json &&
@@ -821,7 +822,10 @@ Workers without either relationship are withheld with an `unattributed_target`
 exclusion and `workers` in `unavailable_sections`: a same-origin URL does not
 establish which page owns a worker. A supplied relationship to another target or
 frame remains `out_of_target_scope`. Missing ownership also remains unknown when
-the worker URL is empty; withheld target details are not returned.
+the worker URL is empty. A worker whose URL is outside the origin scope, such as
+a browser extension's `chrome-extension://` service worker, is excluded for
+that URL even without either relationship, because no owner would make it
+retainable. Withheld target details are not returned.
 
 ## Completeness and limits
 
@@ -931,7 +935,7 @@ rejects it as unknown; other command rejections retain their reported failure.
 
 Network and console coverage starts only after REA attaches and enables the relevant CDP domains. `prior_activity_available` is always `false`; absence from these arrays is not evidence that an event never occurred. Scripts are different: scripts the page parsed before REA attached are still reported under `scripts`. A page that loaded before attach can therefore list its scripts while `network.requests` lacks the requests that fetched them. If CDP reuses a request ID without supplying redirect metadata, REA retains the predecessor observation and marks network coverage incomplete.
 
-Source maps are not fetched by inspection. Bundle analysis fetches them only when `fetch_source_maps` is selected, with exact-origin redirect checks and no credentials, cookies, or referrer. Each fetch operation uses `source_map_fetch_timeout_ms` (default 30000) and a default 64 MiB aggregate streamed-response budget across redirects. Select `source_map_limits.fetch_bytes` to change byte admission for the next call. After response cleanup completes, a fetch overrun is an item limitation, not a thrown analysis timeout. Pending or failed response cleanup instead returns an error retaining its owner. A deadline or byte-limit failure remains explicitly unavailable and makes bundle completeness partial. Source-map decoding defaults to 64 MiB for raw resolved identities and 32 MiB for aggregate inline evidence; `source_map_limits.fetch_bytes` and `source_map_limits.output_bytes` own those independent admissions. Failed maps preserve their failure context when it fits; if another context cannot fit, collection stops with the full requested count, the returned processed count, and an explicit unknown-results limitation. Retained mappings and original sources are returned inline. See [source-location limits](web-source-location.md) for the structural decoder bounds. Original source artifacts with `.ts`, `.tsx`, `.mts`, or `.cts` suffixes carry `text/typescript`; other source names retain `text/javascript`.
+Source maps are not fetched by inspection. Bundle analysis fetches them only when `fetch_source_maps` is selected, with exact-origin redirect checks and no credentials, cookies, or referrer. A script that declares its map inline (`sourceMappingURL=data:…`) needs no fetch: passive inventory reports its `source_map_url` as `data:` without the encoded map, bundle analysis decodes the declaration locally under the same `source_map_limits`, original sources resolve against the script URL, and the item reports `declared_url: "data:"` and `effective_url: null` with an `inline-data-url-bytes` response identity when one is retained. Each fetch operation uses `source_map_fetch_timeout_ms` (default 30000) and a default 64 MiB aggregate streamed-response budget across redirects. Select `source_map_limits.fetch_bytes` to change byte admission for the next call. After response cleanup completes, a fetch overrun is an item limitation, not a thrown analysis timeout. Pending or failed response cleanup instead returns an error retaining its owner. A deadline or byte-limit failure remains explicitly unavailable and makes bundle completeness partial. Source-map decoding defaults to 64 MiB for raw resolved identities and 32 MiB for aggregate inline evidence; `source_map_limits.fetch_bytes` and `source_map_limits.output_bytes` own those independent admissions. Failed maps preserve their failure context when it fits; if another context cannot fit, collection stops with the full requested count, the returned processed count, and an explicit unknown-results limitation. Retained mappings and original sources are returned inline. See [source-location limits](web-source-location.md) for the structural decoder bounds. Original source artifacts with `.ts`, `.tsx`, `.mts`, or `.cts` suffixes carry `text/typescript`; other source names retain `text/javascript`.
 
 When a fetched URL exceeds the output budget and its unread response cannot
 close, the resource error retains the response cleanup owner and reports the
@@ -946,6 +950,9 @@ ledger's reasons and counts for declarations rejected before download. No
 disallowed URL details are retained or fetched. `requested` and `processed`
 count the admitted fetch requests; exclusions are counted separately. Excluded
 declarations make the collection unavailable, or partial when maps were retained.
+Each exclusion reason is its own `source_maps` unknown with no
+`affected_script_keys`, because the capture keeps only counts. Fetched maps that
+were not fully retained are a separate unknown that names their scripts.
 An empty collection with no declarations remains `not_requested`.
 
 If the caller cancels while later source maps are being fetched, the failure's

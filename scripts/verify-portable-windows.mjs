@@ -321,11 +321,18 @@ try {
     "stdin %REA_PORTABLE_PROBE% & !NAME! 中文",
     "import { readFileSync } from 'node:fs';const args=process.argv.slice(2);const stdin=readFileSync(0,'utf8').trim();process.stdout.write(JSON.stringify({args,npm:process.env.npm_command??null,stdin}));process.exitCode=17;\n",
   );
+  const windowsPowerShellImports = (...modules) => {
+    const imports = modules.map((name) => {
+      const moduleName = `Microsoft.PowerShell.${name}`;
+      return `  Import-Module "$PSHOME\\Modules\\${moduleName}\\${moduleName}.psd1" -ErrorAction Stop`;
+    });
+    return `if ($PSVersionTable.PSVersion.Major -eq 5) {\n${imports.join("\n")}\n}`;
+  };
   const runPipelineProbe = async (name, source) => {
     const pipelineScript = join(workspace, `portable-pipeline-${name}.ps1`);
     await writeFile(
       pipelineScript,
-      `\uFEFF${source}\nexit $LASTEXITCODE\n`,
+      `\uFEFF${windowsPowerShellImports("Utility")}\n${source}\nexit $LASTEXITCODE\n`,
       "utf8",
     );
     let observed = null;
@@ -521,6 +528,7 @@ try {
     sessionHarness,
     `param([string]$Launcher, [string]$Sample, [string]$Mode, [string]$Passing)
 $ErrorActionPreference = 'Stop'
+${windowsPowerShellImports("Management", "Utility")}
 if ($Passing) { $PSNativeCommandArgumentPassing = $Passing }
 if ($Mode -eq 'argv') {
   $golden = Get-Content -LiteralPath $Sample -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -602,7 +610,7 @@ if ($LASTEXITCODE -ne 0 -or -not $piped.healthy) { throw 'Piped doctor failed' }
       assert.deepEqual(result, { captured: true, piped: true });
     }
   });
-  for (const invocation of [
+  const mcpInvocations = [
     { command: node, args: [entry, "mcp"] },
     ...["mcp", "--mcp"].map((mode) => ({
       command: powershellExecutable,
@@ -616,22 +624,29 @@ if ($LASTEXITCODE -ne 0 -or -not $piped.healthy) { throw 'Piped doctor failed' }
         mode,
       ],
     })),
-  ]) {
-    reportStage(`MCP ${invocation.command} ${invocation.args.at(-1)}`);
-    const payload = await runMcpProbe(invocation, "analysis");
-    assert.ok(payload.summary);
-    assert.equal(payload.summary.operation, "inspect_analysis_view");
-    assert.equal(payload.delivery?.kind, "agent-budget-summary");
-    assert.equal(payload.delivery?.budget_bytes, pinnedDeliveryBudgetBytes);
-    assert.equal(
-      payload.summary.normalized_result.parent_operation,
-      "analyze_javascript_application",
-    );
-    assert.deepEqual(
-      payload.summary.normalized_result,
-      cli.summary.normalized_result,
-    );
-  }
+  ];
+  await runSettledConcurrent(mcpInvocations, 2, async (invocation) => {
+    const stage = `MCP ${invocation.command} ${invocation.args.at(-1)}`;
+    reportStage(stage);
+    try {
+      const payload = await runMcpProbe(invocation, "analysis");
+      assert.ok(payload.summary);
+      assert.equal(payload.summary.operation, "inspect_analysis_view");
+      assert.equal(payload.delivery?.kind, "agent-budget-summary");
+      assert.equal(payload.delivery?.budget_bytes, pinnedDeliveryBudgetBytes);
+      assert.equal(
+        payload.summary.normalized_result.parent_operation,
+        "analyze_javascript_application",
+      );
+      assert.deepEqual(
+        payload.summary.normalized_result,
+        cli.summary.normalized_result,
+      );
+    } catch (cause) {
+      reportStage(`Failed ${stage}`);
+      throw cause;
+    }
+  });
   assert.equal(await readFile(join(sample, "app.js"), "utf8"), source);
   reportStage("offline uninstall and cleanup");
   const uninstalled = JSON.parse(

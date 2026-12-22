@@ -206,7 +206,7 @@ type RetainedSummaryViewResultSchema = Exclude<
 type MisregisteredSummaryOperation = {
   [
     Operation in RetainedViewOperationName
-  ]: (typeof retainedSummaryViewResultSchemas)[Operation] extends RetainedSummaryViewResultSchema
+  ]: (typeof retainedSummaryViewResultSchemas)[Operation] extends z.ZodType
     ? Operation extends z.output<
         (typeof retainedSummaryViewResultSchemas)[Operation]
       >["parent_operation"]

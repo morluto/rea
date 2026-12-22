@@ -20,6 +20,7 @@ import { verifyRepositorySkill } from "./verify-repository-skill.mjs";
 import { verifyManaged } from "./verify-package-managed.mjs";
 import { verifyUnknownProvider } from "./verify-package-unknown-provider.mjs";
 import { createPackageVerifierCommands } from "./lib/verify-package-commands.mjs";
+import { runSettledConcurrent } from "./lib/verify-package-core.mjs";
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
 import { completeVerifierRun, createVerifierRun } from "./lib/verifier-run.mjs";
 import {
@@ -94,8 +95,9 @@ await withVerifierCleanup(async () => {
   repositorySkill = await runStage("repository skill", () =>
     verifyRepositorySkill({ commands, root, workspace }),
   );
-  const { tarball, installSpec } = await runStage("package archive", () =>
-    verifyPackagePack({ commands, root, workspace }),
+  const { tarball, installSpec, extractedCli } = await runStage(
+    "package archive",
+    () => verifyPackagePack({ commands, root, workspace, extractPlugin: true }),
   );
   const environmentData = await runStage("package environment", () =>
     verifyPackageEnvironment({
@@ -150,67 +152,54 @@ await withVerifierCleanup(async () => {
       packageName: PRODUCT_IDENTITY.packageName,
     }),
   );
+  const cliEnvironment = { ...environmentData.environment };
+  if (
+    cliEnvironment.NODE_V8_COVERAGE === undefined &&
+    cliEnvironment.NODE_DISABLE_COMPILE_CACHE !== "1"
+  )
+    cliEnvironment.NODE_COMPILE_CACHE ??= join(workspace, "cli-bytecode");
   const { supportedSetupHost, hopperSetupSupported } = await runStage(
     "package discovery",
     () =>
       verifyPackageDiscovery({
         commands,
         cli,
-        environment: environmentData.environment,
+        environment: cliEnvironment,
       }),
   );
-  const { artifactArchive } = await runStage("artifact and Electron CLI", () =>
-    verifyPackageArtifactAndElectron({
-      commands,
-      cli,
-      workspace,
-      environment: environmentData.environment,
-    }),
-  );
-  await runStage("managed analysis CLI", () =>
-    verifyManaged({
-      commands,
-      cli,
-      workspace,
-      environment: environmentData.environment,
-    }),
-  );
-  await runStage("unknown provider CLI", () =>
-    verifyUnknownProvider({
-      commands,
-      cli,
-      environment: environmentData.environment,
-    }),
-  );
-  await runStage("platform CLI", () =>
-    verifyPackagePlatform({
-      commands,
-      cli,
-      environment: environmentData.environment,
-    }),
+  const installed = { commands, cli, workspace, environment: cliEnvironment };
+  let artifactArchive;
+  await runSettledConcurrent(
+    [
+      () => runStage("platform CLI", () => verifyPackagePlatform(installed)),
+      async () => {
+        const artifact = await runStage("artifact and Electron CLI", () =>
+          verifyPackageArtifactAndElectron(installed),
+        );
+        artifactArchive = artifact.artifactArchive;
+      },
+      () => runStage("managed analysis CLI", () => verifyManaged(installed)),
+      () =>
+        runStage("unknown provider CLI", () =>
+          verifyUnknownProvider(installed),
+        ),
+      () =>
+        runStage("evidence CLI", () =>
+          verifyPackageEvidence({ ...installed, evidenceRoot, referenceRoot }),
+        ),
+    ],
+    2,
+    (check) => check(),
   );
   await runStage("capabilities and search CLI", () =>
-    verifyPackageCapabilitiesAndSearch({
-      commands,
-      cli,
-      environment: environmentData.environment,
-    }),
-  );
-  await runStage("evidence CLI", () =>
-    verifyPackageEvidence({
-      commands,
-      cli,
-      evidenceRoot,
-      referenceRoot,
-      environment: environmentData.environment,
-    }),
+    verifyPackageCapabilitiesAndSearch(installed),
   );
   await runStage("setup and uninstall CLI", () =>
     verifyPackageSetup({
       commands,
       cli,
       packageRunnerCli,
-      environment: environmentData.environment,
+      environment: cliEnvironment,
       home: environmentData.home,
       npxLog: environmentData.npxLog,
       claudeConfig: environmentData.claudeConfig,
@@ -223,13 +212,10 @@ await withVerifierCleanup(async () => {
       root,
     }),
   );
-  const extractedDirectory = join(workspace, "extracted-plugin");
-  await mkdir(extractedDirectory);
-  await commands.exec("tar", ["-xzf", tarball, "-C", extractedDirectory]);
   await runStage("extracted plugin MCP tools and evidence", () =>
     verifyPackageMcp({
       commands,
-      cli: join(extractedDirectory, "package", "scripts", "rea.mjs"),
+      cli: extractedCli,
       environment: environmentData.environment,
       evidenceRoot,
       artifactArchive,

@@ -367,6 +367,21 @@ it("stops folding wheel headers at malformed lines and resumes at the next field
   );
 });
 
+it("compares expanded wheel tags without losing their original spelling", async () => {
+  const tags = ["py2-NONE-Any", "Py3-none-ANY", "py3-none-any"];
+  const bytes = await pythonWheelFixture({
+    members: {
+      [`${DIST_INFO}/WHEEL`]: `Wheel-Version: 1.0\n${tags.map((tag) => `Tag: ${tag}\n`).join("")}`,
+    },
+  });
+  const report = await parse(bytes, {
+    path: "/artifacts/demo_pkg-1.2.3-PY2.py3-None-any.whl",
+  });
+  expect(report.filename?.python_tags).toEqual(["PY2", "py3"]);
+  expect(report.wheel?.tags).toEqual(tags);
+  expect(report.limitations).not.toContain(WHEEL_LIMITATIONS.tagMismatch);
+});
+
 it("reports file name tags that differ from WHEEL and a name that is not a wheel's", async () => {
   const bytes = await pythonWheelFixture();
   const mismatched = await parse(bytes, {
