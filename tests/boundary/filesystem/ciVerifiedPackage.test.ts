@@ -26,7 +26,9 @@ type FixtureOptions = {
 };
 
 it("validates a tarball against the exact checkout and current workflow attempt", async () => {
-  const fixture = await createFixture();
+  const fixture = await createFixture({
+    archive: "a".repeat(512 * 1024) + "short final read",
+  });
   const result = await validate(fixture);
 
   expect(result.stdout.trim()).toBe(
@@ -279,19 +281,14 @@ await prepareNpmPublication(async (url) => {
 
 it.each([
   { version: "1.2.3", tag: "latest", published: "false" },
-  {
-    version: "1.2.3-rc.1",
-    tag: "next",
-    published: "true",
-    archive: "a".repeat(1024 * 1024) + "short final read",
-  },
+  { version: "1.2.3-rc.1", tag: "next", published: "true" },
 ])(
   "prepares $tag publication without installed dependencies (already published: $published)",
-  async ({ published, ...options }) => {
-    const fixture = await createFixture(options);
+  async ({ version, tag, published }) => {
+    const fixture = await createFixture({ version, tag });
     await preparePublication(fixture, published);
     expect(await readFile(fixture.output, "utf8")).toBe(
-      `tag=${options.tag}\npublished=${published}\n`,
+      `tag=${tag}\npublished=${published}\n`,
     );
   },
 );

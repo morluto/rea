@@ -1,10 +1,9 @@
 import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
 import { execFile } from "node:child_process";
-import { open, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
-
-import { withVerifierCleanup } from "../lib/verifier-cleanup.mjs";
 
 export const MANIFEST_NAME = "manifest.json";
 export const TARBALL_NAME = "package.tgz";
@@ -131,26 +130,17 @@ function assertEqual(actual, expected, label) {
     throw new Error(`Verified package ${label} mismatch`);
 }
 
-async function hashTarball(path, algorithm, encoding) {
-  const hash = createHash(algorithm);
-  const file = await open(path, "r");
-  return withVerifierCleanup(async () => {
-    const buffer = Buffer.allocUnsafe(1024 * 1024);
-    for (;;) {
-      const { bytesRead } = await file.read(buffer);
-      if (bytesRead === 0) return hash.digest(encoding);
-      hash.update(buffer.subarray(0, bytesRead));
-    }
-  }, [() => file.close()]);
-}
-
-export function sha256File(path) {
-  return hashTarball(path, "sha256", "hex");
+export async function sha256File(path) {
+  const hash = createHash("sha256");
+  const archive = createReadStream(path, { highWaterMark: 512 * 1024 });
+  for await (const chunk of archive) hash.update(chunk);
+  return hash.digest("hex");
 }
 
 export async function verifyPublishedPackageIntegrity(tarball, integrity) {
-  const digest = await hashTarball(tarball, "sha512", "base64");
-  if (integrity !== `sha512-${digest}`)
+  const hash = createHash("sha512");
+  for await (const chunk of createReadStream(tarball)) hash.update(chunk);
+  if (integrity !== `sha512-${hash.digest("base64")}`)
     throw new Error(
       "Published npm integrity differs from the original qualified package",
     );
