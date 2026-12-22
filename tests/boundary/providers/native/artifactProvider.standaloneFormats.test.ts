@@ -38,6 +38,10 @@ import {
 import { espFlashDump } from "../../../../src/domain/firmware/espFlash.fixture.js";
 import { espIdfCrc32 } from "../../../../src/domain/firmware/espNvsItemDecoder.js";
 import { buildMcubootImage } from "../../../../src/domain/firmware/mcuboot.fixture.js";
+import {
+  GBL_TAG,
+  gblFile,
+} from "../../../../src/domain/firmware/silabsGbl.fixture.js";
 import { buildRomfsImage } from "../../../../src/domain/firmware/romfs.fixture.js";
 
 const { runProviderAnalysis } = createDirectAnalysis({});
@@ -771,6 +775,45 @@ it("retains the ar prefix and exact reader-limit recovery through public inspect
         row.logical_path === "second.o" && row.hash_status === "verified",
     ),
   ).toBe(true);
+});
+
+it("routes a plain GBL program to extraction with its flash address and names encryption", async () => {
+  const directory = await createTestTempDirectory("rea-standalone-format-");
+  const inspect = async (name: string, bytes: Buffer) =>
+    artifactInspectionResultSchema.parse(
+      parseEvidence(
+        projectCliAnalysisResult(
+          await runProviderAnalysis(
+            await writeBytes(name, () => bytes)(directory),
+            "inspect_artifact",
+            {},
+          ),
+        ),
+      ).normalized_result,
+    );
+  const plain = await inspect(
+    "stick.gbl",
+    gblFile({
+      tags: [{ id: GBL_TAG.eraseProgram, words: [0x4000], data: [1, 2] }],
+    }),
+  );
+  expect(plain.subject.root_format).toBe("silabs-gbl");
+  expect(plain.next_probes).toEqual([
+    expect.objectContaining({
+      operation: "extract_artifact",
+      rationale: expect.stringMatching(
+        /program-0-0x00004000-0x00004001\.bin[\s\S]*base_address 0x4000/u,
+      ),
+    }),
+  ]);
+  const encrypted = await inspect(
+    "bulb.gbl",
+    gblFile({ type: 1, tags: [{ id: GBL_TAG.encryptedData, data: [1] }] }),
+  );
+  expect(encrypted.next_probes).toEqual([]);
+  expect(encrypted.limitations).toContainEqual(
+    expect.stringContaining("AES-CCM encryption"),
+  );
 });
 
 it("routes an unencrypted MCUboot image payload to open_binary and omits the probe when encrypted", async () => {

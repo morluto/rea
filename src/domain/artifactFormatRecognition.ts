@@ -32,6 +32,7 @@ import {
   MCUBOOT_V1_REFUSAL,
   recognizeMcubootPrefix,
 } from "./firmware/mcuboot.js";
+import { hasSilabsGblHeader } from "./firmware/silabsGbl.js";
 import { detectHexRecordEncoding } from "./firmware/hexRecords.js";
 import { recognizeUf2 } from "./firmware/uf2.js";
 import {
@@ -316,6 +317,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
       ? { state: "recognized", format: "mcuboot" }
       : { state: "refused", format: "mcuboot", reason: MCUBOOT_V1_REFUSAL };
   },
+  ({ prefix, fileSize }) =>
+    hasSilabsGblHeader(prefix, fileSize)
+      ? { state: "recognized", format: "silabs-gbl" }
+      : undefined,
   ({ prefix, fileSize }) =>
     hasNsoMagic(prefix, fileSize)
       ? { state: "recognized", format: "nso" }

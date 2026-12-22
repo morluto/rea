@@ -445,6 +445,7 @@ const formatProbes = (
           ),
         ]
       : [];
+  if (format === "silabs-gbl") return silabsGblProbes(inventory);
   if (format === "bflt") return bfltProbes(inventory);
   if (format === "esp-image" || format === "esp-flash-image")
     return espImageProbes(inventory);
@@ -532,6 +533,31 @@ const dotnetResourcesProbes = (
       ]
     : []),
 ];
+
+const silabsGblProbes = (
+  inventory: ArtifactInventoryResult,
+): ArtifactInspectionResult["next_probes"] => {
+  const code = inventory.occurrences.flatMap((row) =>
+    row.format_metadata?.kind === "silabs-gbl-entry" &&
+    (row.format_metadata.role === "program" ||
+      row.format_metadata.role === "bootloader") &&
+    row.format_metadata.start_address !== null
+      ? [
+          {
+            path: row.logical_path,
+            address: offsetText(row.format_metadata.start_address),
+          },
+        ]
+      : [],
+  );
+  const [first] = code;
+  if (first === undefined) return [];
+  return [
+    extractionProbe(
+      `Extract ${first.path}, then open it with format raw-binary, architecture arm and base_address ${first.address}. The GBL does not name the chip: EFR32 Series 1 parts use a Cortex-M4 (armv7e-m) and Series 2 parts a Cortex-M33 (armv8-m.main). Confirm the part from the device, or try inspect_firmware_architecture_candidates on the extracted file, then set architecture_variant. Keep base_address and omit entry_point to derive Reset from the vector table there.`,
+    ),
+  ];
+};
 
 const bfltProbes = (
   inventory: ArtifactInventoryResult,

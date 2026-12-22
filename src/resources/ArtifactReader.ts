@@ -274,6 +274,7 @@ export interface ArtifactReader {
     | "esp-image"
     | "uf2"
     | "dfuse"
+    | "silabs-gbl"
     | "amiga-hunk"
     | "bflt"
     | "esp-flash-image"
