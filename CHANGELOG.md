@@ -14,6 +14,8 @@
 
 - Report bytes after an Android super template's metadata as unknown coverage while keeping the listed partitions. [#23406](https://github.com/morluto/rea/issues/23406). Thanks @PCTEJA.
 
+- List Android super images whose metadata names a Virtual A/B `-cow` partition instead of refusing the image or losing that slot. Thanks @Plastic-time.
+
 - Show suggestions and help faster when you mistype a top-level `rea` command.
 
 - Match Greek guide searches across accents and forms of sigma, leave closed sections out of breadcrumb metadata, and leave the Notes demo unchanged when you cancel an export. [#23410](https://github.com/morluto/rea/pull/23410). Thanks @XiaoBinGan and @RAJ-IITROORKEE.
