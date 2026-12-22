@@ -452,6 +452,8 @@ const BUILTIN_MODULE_SHARED_MARKERS: Readonly<
   ],
 };
 
+const CONSTRUCTOR_PROTOTYPE = ["constructor", "prototype"] as const;
+
 const convertedModuleMayBeMarked = (
   origin: JavaScriptModuleOrigin,
   node: t.Node,
@@ -461,21 +463,23 @@ const convertedModuleMayBeMarked = (
     specifier: string,
     path: readonly string[] = [],
   ): boolean =>
-    ["__esModule", "__proto__"].some((key) => {
-      const observesPrototype = key === "__proto__";
-      return requiredModuleChanged(
-        specifier,
-        [...path, key],
-        node,
-        state,
-        !observesPrototype,
-        undefined,
-        origin.loaderAuthority === "candidate",
-        false,
-        undefined,
-        observesPrototype,
-      );
-    });
+    [path, [...path, ...CONSTRUCTOR_PROTOTYPE]].some((owner) =>
+      ["__esModule", "__proto__"].some((key) => {
+        const observesPrototype = key === "__proto__";
+        return requiredModuleChanged(
+          specifier,
+          [...owner, key],
+          node,
+          state,
+          !observesPrototype,
+          undefined,
+          origin.loaderAuthority === "candidate",
+          false,
+          undefined,
+          observesPrototype,
+        );
+      }),
+    );
   return (
     markerMayHaveChanged(origin.specifier) ||
     (

@@ -691,6 +691,10 @@ describe("Unproven builtin module interop", () => {
     ["process", 'require("events").prototype'],
     ["stream", 'require("events")'],
     ["stream", 'require("stream").Stream'],
+    ["cluster", 'require("cluster").constructor.prototype'],
+    ["path", 'require("path").constructor.prototype'],
+    ["process", 'require("process").constructor.prototype'],
+    ["stream", 'require("stream").constructor.prototype'],
   ])("checks the inherited %s marker on %s", (specifier, ancestor) => {
     for (const convert of ["__importDefault", "__importStar"]) {
       const origins = (before: string, after = "") =>
@@ -777,6 +781,12 @@ describe("Unproven builtin module interop", () => {
     expect(reads("")).toBe(1);
     expect(reads('require("process").__esModule = true;')).toBe(0);
     expect(reads('require("events").prototype.__esModule = true;')).toBe(0);
+    expect(
+      reads('require("process").constructor.prototype.__esModule = true;'),
+    ).toBe(0);
+    expect(
+      reads('require("process").constructor.prototype.unrelated = true;'),
+    ).toBe(1);
     expect(reads('require("fs").__esModule = true;')).toBe(1);
   });
 
