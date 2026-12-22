@@ -26,6 +26,8 @@
 
 - Avoid reusing a recorded editor name when the request supplies the editor ID and only one field starts with `last`. [#23128](https://github.com/morluto/rea/pull/23128). Thanks @Plastic-time.
 
+- Report Pi’s user registration and launcher scopes when a project configuration aliases the user profile. [#23207](https://github.com/morluto/rea/pull/23207). Thanks @ShuaixinHuang.
+
 - Report forced Ghidra Program resets after cancellation in `binary_session`, with guidance to check the current state of edits before reapplying them. [#23226](https://github.com/morluto/rea/pull/23226). Thanks @2SinceJuly.
 
 - Detect Flutter APKs that bundle the engine without an AOT payload and report that the payload is missing. [#23350](https://github.com/morluto/rea/issues/23350). Thanks @Sharique-Hassan-Malik.
