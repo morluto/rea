@@ -1216,6 +1216,11 @@ and provider identities:
   default to 0 and 16,384, and `coverage` measures that body. An offset inside a
   surrogate pair is refused, and a limit ending inside one stops before it. An
   unavailable or error item has no text and is refused with a pointer to `items`.
+  If the page metadata and the minimum text page exceed the byte allowance, the
+  view returns a batch summary with guidance to read or export the parent Evidence.
+  The summary can omit provider details and leave the artifact path empty.
+  It keeps the artifact digest. Read the parent Evidence for the omitted values.
+  The derived Evidence keeps the requested view in `parameters.view`.
 
 Page `coverage` counts the selection only: exhausting it establishes nothing
 about functions outside the batch. Evidence `limitations` aggregate every item's
