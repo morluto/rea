@@ -2052,6 +2052,7 @@
 * **ci:** leave V8 builder caches out of coverage shards ([#23377](https://github.com/morluto/rea/issues/23377)) ([6ddf47f](https://github.com/morluto/rea/commit/6ddf47fbb53cb9981363c69495dba2d2c8ef478a))
 * **ci:** merge coverage maps one shard at a time ([#23312](https://github.com/morluto/rea/issues/23312)) ([16bf4e5](https://github.com/morluto/rea/commit/16bf4e54ea05f5d04e5789b5029df99969a0c2f7))
 * **ci:** merge portable test reports on Linux ARM64 ([#20170](https://github.com/morluto/rea/issues/20170)) ([657c664](https://github.com/morluto/rea/commit/657c664d366e1ac13b61a5d45832237bac626ca8))
+* **ci:** name the local archive in recorded crash package installs ([#23443](https://github.com/morluto/rea/issues/23443)) ([32bf851](https://github.com/morluto/rea/commit/32bf851a08f05700fcebc6ab20c512abc04776f6))
 * **ci:** name the local tarball during package rehearsal ([#23371](https://github.com/morluto/rea/issues/23371)) ([2bc272c](https://github.com/morluto/rea/commit/2bc272c2baf83bf3777f3c78a2a3fd8e664d2507))
 * **ci:** name the local tarball in Windows package installs ([#23331](https://github.com/morluto/rea/issues/23331)) ([7b8b6cd](https://github.com/morluto/rea/commit/7b8b6cdfffbc48acc1bf343373616e42693ee0df))
 * **ci:** name the verified tarball in npm install checks ([#23289](https://github.com/morluto/rea/issues/23289)) ([a90e564](https://github.com/morluto/rea/commit/a90e564fc44998762247aed9d9cc8d7e35eeb6db))
