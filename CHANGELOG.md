@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Report ISO 9660 bytes after the declared volume space, and a declared volume larger than the image, as unknown coverage instead of complete. [#23411](https://github.com/morluto/rea/issues/23411).
+
 - Report nonzero bytes hidden in universal Mach-O slice alignment padding instead of claiming complete coverage. [#23405](https://github.com/morluto/rea/issues/23405).
 
 - Report bytes after an Android super template's metadata as unknown coverage while keeping the listed partitions. [#23406](https://github.com/morluto/rea/issues/23406). Thanks @PCTEJA.
