@@ -503,6 +503,30 @@ class DirectoryBudgetTests(unittest.TestCase):
                 with patch.object(probe, 'MIN_METADATA_BUDGET', 10 ** 9):
                     self.assertEqual(probe.admit_directory(io.BytesIO(data), len(data), 0), count)
 
+    def test_no_comment_archive_is_located_from_the_fixed_tail_like_the_standard_library(self):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, 'w', compression=zipfile.ZIP_STORED) as archive:
+            archive.writestr('classes.dex', b'dex\n035\0' + bytes(132))
+        small = buffer.getvalue()
+        local = small[:small.find(b'PK\x01\x02')]
+        central = small[small.find(b'PK\x01\x02'):small.rfind(b'PK\x05\x06')]
+        for target in (0x06054B50 - 1, 0x06054B50, 0x06054B50 + 1):
+            with self.subTest(target=hex(target)):
+                sparse = Path(self.tmp.name) / ('%d.apk' % target)
+                with sparse.open('wb') as handle:
+                    handle.write(local)
+                    handle.seek(target)
+                    handle.write(central)
+                    handle.write(b'PK\x05\x06' + struct.pack('<HHHHIIH', 0, 0, 1, 1, len(central), target, 0))
+                self.assertLess(sparse.stat().st_blocks * 512, 4 * 1024 * 1024)
+                with zipfile.ZipFile(sparse) as archive:
+                    self.assertEqual(len(archive.infolist()), 1)
+                    expected_start = archive.start_dir
+                with sparse.open('rb') as source:
+                    self.assertEqual(probe.directory_record(source, sparse.stat().st_size)[2], expected_start)
+                    source.seek(0)
+                    self.assertEqual(probe.admit_directory(source, sparse.stat().st_size, 0), 1)
+
     def test_signature_in_the_last_bytes_without_a_full_record_is_an_input_error(self):
         end_at = self.data.rfind(b'PK\x05\x06')
         for cut in (10, 21):

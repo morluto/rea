@@ -164,15 +164,25 @@ ENTRY_OVERHEAD = 1024
 
 
 def directory_record(source, file_size):
-    tail = min(file_size, 22 + 65535)
-    source.seek(file_size - tail)
-    data = source.read(tail)
-    start = data.rfind(b'PK\x05\x06')
-    if start < 0 or start + 22 > len(data):
-        raise ProbeError('input', 'ZIP end-of-central-directory record is missing or incomplete.')
-    fields = struct.unpack_from('<HHHHIIH', data, start + 4)
+    fields = None
+    if file_size >= 22:
+        source.seek(file_size - 22)
+        fixed = source.read(22)
+        if len(fixed) == 22 and fixed[:4] == b'PK\x05\x06' and fixed[20:] == b'\x00\x00':
+            fields = struct.unpack_from('<HHHHIIH', fixed, 4)
+            start = None
+    if fields is None:
+        tail = min(file_size, 22 + 65535)
+        source.seek(file_size - tail)
+        data = source.read(tail)
+        start = data.rfind(b'PK\x05\x06')
+        if start < 0 or start + 22 > len(data):
+            raise ProbeError('input', 'ZIP end-of-central-directory record is missing or incomplete.')
+        fields = struct.unpack_from('<HHHHIIH', data, start + 4)
+        end_position = file_size - (len(data) - start)
+    else:
+        end_position = file_size - 22
     entries, size, offset = fields[3], fields[4], fields[5]
-    end_position = file_size - (len(data) - start)
     record_start = end_position
     locator = b''
     if end_position >= 20:
