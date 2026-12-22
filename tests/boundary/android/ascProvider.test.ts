@@ -1082,6 +1082,12 @@ it("retains the finished DEX progress with its definition total when interrupted
     partialObservation: {
       raw_result: {
         complete: false,
+        coverage: {
+          root_dex_entries: 2,
+          examined_entries: ["classes.dex"],
+          excluded_entries: 1,
+        },
+        provider: { name: "droidasc", version: null },
         dexes: [{ entry: "classes.dex" }],
         total_classes: 3,
         classes: [

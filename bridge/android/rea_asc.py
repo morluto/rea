@@ -454,6 +454,7 @@ def run(apk, operation, query, *, expected_sha256, max_apk_bytes, max_dex_bytes,
     except KeyboardInterrupt:
         result['dexes'] = result['dexes'][:finished['dexes']]
         result[rows_key] = result[rows_key][:finished['rows']]
+        result['coverage']['examined_entries'] = result['coverage']['examined_entries'][:finished['dexes']]
         result['total_classes'] = finished['total_classes']
         result['error'] = {'kind': 'cancelled', 'message': 'Cancelled; retained evidence is partial.'}
     except ProbeError as error:

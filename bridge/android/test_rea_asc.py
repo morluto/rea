@@ -251,6 +251,46 @@ class ProbeTests(unittest.TestCase):
                 self.assertEqual([c['name'] for c in result['classes']], names)
                 self.assertEqual(result['total_classes'], 3)
 
+    def test_interruption_after_coverage_append_keeps_finished_dex_progress(self):
+        state = {'calls': 0, 'hit': False}
+
+        def classes(data):
+            state['calls'] += 1
+            if state['calls'] == 1:
+                return ['Lx/Alpha;', 'Lx/Beta;', 'Lx/Gamma;']
+            return ['Lx/Delta;', 'Lx/Epsilon;']
+
+        self.backend.classes = classes
+        for query, names in [('', ['x.Alpha', 'x.Beta', 'x.Gamma']), ('A', ['x.Alpha'])]:
+            with self.subTest(query=query):
+                state.update(calls=0, hit=False)
+
+                def trace(frame, event, arg):
+                    if event == 'line' and frame.f_code is probe.run.__code__:
+                        result = frame.f_locals.get('result')
+                        finished = frame.f_locals.get('finished')
+                        if (not state['hit'] and result is not None and finished is not None
+                                and len(result['coverage']['examined_entries']) == 2
+                                and len(result['coverage']['examined_entries']) > finished['dexes']):
+                            state['hit'] = True
+                            raise KeyboardInterrupt
+                    return trace
+
+                previous = sys.gettrace()
+                sys.settrace(trace)
+                try:
+                    result = self.run_probe(query=query)
+                finally:
+                    sys.settrace(previous)
+                self.assertTrue(state['hit'])
+                self.assertFalse(result['complete'])
+                self.assertEqual(result['error']['kind'], 'cancelled')
+                self.assertEqual([d['entry'] for d in result['dexes']], ['classes.dex'])
+                self.assertEqual(result['coverage']['examined_entries'], ['classes.dex'])
+                self.assertEqual([c['name'] for c in result['classes']], names)
+                self.assertEqual([c['dex'] for c in result['classes']], [0] * len(names))
+                self.assertEqual(result['total_classes'], 3)
+
     def test_total_budget_equal_to_the_expanded_total_is_accepted(self):
         total = sum(len(wrapper_dex(marker)) for marker in (b'first', b'second'))
         self.assertTrue(self.run_probe(max_dex_bytes=total)['complete'])
