@@ -684,6 +684,108 @@ describe("PyTorch distributed checkpoint structure and controls", () => {
     });
   });
 
+  it("bounds unreadable-chunk diagnostics when many FQNs share invalid chunks", async () => {
+    const sharedTensorMeta = pickle(
+      newObj(
+        "torch.distributed.checkpoint.metadata",
+        "TensorStorageMetadata",
+        dictNode([
+          [
+            op.shortUnicode("properties"),
+            newObj(
+              "torch.distributed.checkpoint.metadata",
+              "TensorProperties",
+              pickle(
+                op.mark,
+                op.global("torch", "float32"),
+                op.none,
+                op.newFalse,
+                op.int(0),
+                op.newFalse,
+                op.tuple,
+              ),
+            ),
+          ],
+          [op.shortUnicode("size"), sizeNode([4])],
+          [
+            op.shortUnicode("chunks"),
+            pickle(
+              op.emptyList,
+              op.mark,
+              op.none,
+              op.binput(1),
+              ...Array.from({ length: 1999 }, () => op.binget(1)),
+              op.appends,
+            ),
+          ],
+        ]),
+      ),
+      op.binput(2),
+    );
+    const entries: (readonly [Buffer, Buffer])[] = Array.from(
+      { length: 400 },
+      (_, index) => [
+        op.shortUnicode(`t.${String(index)}`),
+        index === 0 ? sharedTensorMeta : op.binget(2),
+      ],
+    );
+    const bytes = buildDcpPickle(
+      "torch.distributed.checkpoint.metadata",
+      "Metadata",
+      [[op.shortUnicode("state_dict_metadata"), dictNode(entries)]],
+    );
+    const report = await inspectBytes(bytes);
+    expect(report.tensors).toHaveLength(400);
+    expect(report.distributed_checkpoint?.chunks).toEqual([]);
+    const diagnostic = report.limitations.find((line) =>
+      line.includes("unreadable chunk declaration(s)"),
+    );
+    expect(diagnostic).toContain("800000 unreadable chunk declaration(s)");
+    expect(diagnostic).toContain("and 799992 more");
+  });
+
+  it("disambiguates FQNs whose distinct Python identities decode to the same JS string", async () => {
+    const astralUtf8 = Buffer.concat([
+      Buffer.from("X"),
+      Buffer.of(4, 0, 0, 0),
+      Buffer.from("😀", "utf8"),
+    ]);
+    const surrogateEscape = Buffer.from("V\\ud83d\\ude00\n", "latin1");
+    const entry = tensorMeta("float32", [4], [{ offsets: [0], sizes: [4] }]);
+    const bytes = buildDcpPickle(
+      "torch.distributed.checkpoint.metadata",
+      "Metadata",
+      [
+        [
+          op.shortUnicode("state_dict_metadata"),
+          dictNode([
+            [astralUtf8, entry],
+            [surrogateEscape, entry],
+            [op.shortUnicode("#0"), entry],
+          ]),
+        ],
+      ],
+    );
+    const report = await inspectBytes(bytes);
+    expect(
+      report.tensors.map(({ name, json_pointer }) => ({
+        name,
+        json_pointer,
+      })),
+    ).toEqual([
+      { name: "##0", json_pointer: null },
+      { name: "#1", json_pointer: null },
+      { name: "#0", json_pointer: "/state_dict_metadata/#0" },
+    ]);
+    expect(
+      report.limitations.some((line) =>
+        line.includes(
+          "2 DCP tensor declaration(s) share a decoded JavaScript string name",
+        ),
+      ),
+    ).toBe(true);
+  });
+
   it("rejects non-DCP state_dict_metadata values from another module", async () => {
     const bytes = buildDcpPickle("other.pkg", "FakeMetadata", [
       [

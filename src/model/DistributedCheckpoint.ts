@@ -1,11 +1,15 @@
-import { boundedList } from "../domain/boundedList.js";
 import { escapeJsonPointerToken } from "../domain/jsonPointer.js";
 import type {
   DistributedCheckpointFacts,
   ModelTensor,
 } from "../domain/model/modelArtifact.js";
 import { modelCapacityFailure, type ModelReportBudget } from "./ModelFormat.js";
-import { boundedProduct, dtypeType, safe } from "./PickleInspection.js";
+import {
+  boundedProduct,
+  disambiguateTensorNames,
+  dtypeType,
+  safe,
+} from "./PickleInspection.js";
 import {
   calleeName,
   exactInt,
@@ -276,13 +280,21 @@ const isDcpRoot = (
   return { call: root, state, stateDict, storageData };
 };
 
-const formatBounded = (items: readonly string[]): string => {
-  const shown = boundedList(items, NAMED_LIMIT);
-  const textList = shown.items.join(", ");
-  return shown.omitted > 0
-    ? `${textList}, and ${String(shown.omitted)} more`
-    : textList;
-};
+class DiagnosticCounter {
+  count = 0;
+  readonly preview: string[] = [];
+
+  record(label: string): void {
+    this.count++;
+    if (this.preview.length < NAMED_LIMIT) this.preview.push(label);
+  }
+
+  format(): string {
+    const omitted = this.count - this.preview.length;
+    const textList = this.preview.join(", ");
+    return omitted > 0 ? `${textList}, and ${String(omitted)} more` : textList;
+  }
+}
 
 export interface DistributedCheckpointReading {
   readonly facts: DistributedCheckpointFacts;
@@ -309,13 +321,13 @@ export const readDistributedCheckpoint = (
   const storages: DistributedCheckpointFacts["storages"] = [];
   const declaredFqns = new Set<string>();
 
-  const unreadableTensors: string[] = [];
-  const unreadableChunks: string[] = [];
-  const rankMismatchChunks: string[] = [];
-  const outOfBoundsChunks: string[] = [];
-  const elementMismatchTensors: string[] = [];
-  const unreadableStorageRows: string[] = [];
-  const undeclaredStorageFqns: string[] = [];
+  const unreadableTensors = new DiagnosticCounter();
+  const unreadableChunks = new DiagnosticCounter();
+  const rankMismatchChunks = new DiagnosticCounter();
+  const outOfBoundsChunks = new DiagnosticCounter();
+  const elementMismatchTensors = new DiagnosticCounter();
+  const unreadableStorageRows = new DiagnosticCounter();
+  const undeclaredStorageFqns = new DiagnosticCounter();
 
   for (const [keyNode, valueNode] of stateDict.entries) {
     const fqn = (keyNode as Extract<PickleNode, { kind: "str" }>).value;
@@ -332,7 +344,7 @@ export const readDistributedCheckpoint = (
     const entryState = objectState(entryCall);
     const size = readSize(entryState?.get("size"));
     if (size === undefined) {
-      unreadableTensors.push(fqn);
+      unreadableTensors.record(fqn);
       continue;
     }
 
@@ -370,11 +382,11 @@ export const readDistributedCheckpoint = (
 
     const chunksNode = entryState?.get("chunks");
     if (chunksNode === undefined) {
-      if (numel !== 0n) elementMismatchTensors.push(fqn);
+      if (numel !== 0n) elementMismatchTensors.record(fqn);
       continue;
     }
     if (chunksNode.kind !== "list" && chunksNode.kind !== "tuple") {
-      unreadableChunks.push(fqn);
+      unreadableChunks.record(fqn);
       continue;
     }
 
@@ -385,7 +397,7 @@ export const readDistributedCheckpoint = (
         chunkNode.kind !== "call" ||
         calleeName(chunkNode.callable) !== DCP_CHUNK_METADATA
       ) {
-        unreadableChunks.push(fqn);
+        unreadableChunks.record(fqn);
         chunksComparable = false;
         continue;
       }
@@ -393,7 +405,7 @@ export const readDistributedCheckpoint = (
       const offsets = readSize(chunkState?.get("offsets"));
       const sizes = readSize(chunkState?.get("sizes"));
       if (offsets === undefined || sizes === undefined) {
-        unreadableChunks.push(fqn);
+        unreadableChunks.record(fqn);
         chunksComparable = false;
         continue;
       }
@@ -405,13 +417,13 @@ export const readDistributedCheckpoint = (
         sizes: sizes.map(String),
       });
       if (offsets.length !== size.length || sizes.length !== size.length) {
-        rankMismatchChunks.push(fqn);
+        rankMismatchChunks.record(fqn);
         chunksComparable = false;
         continue;
       }
       for (let axis = 0; axis < size.length; axis++) {
         if (offsets[axis]! + sizes[axis]! > size[axis]!) {
-          outOfBoundsChunks.push(fqn);
+          outOfBoundsChunks.record(fqn);
           break;
         }
       }
@@ -423,7 +435,7 @@ export const readDistributedCheckpoint = (
       }
     }
     if (chunksComparable && chunkTotal !== numel)
-      elementMismatchTensors.push(fqn);
+      elementMismatchTensors.record(fqn);
   }
 
   if (storageData !== undefined) {
@@ -432,13 +444,13 @@ export const readDistributedCheckpoint = (
         keyNode.kind !== "call" ||
         calleeName(keyNode.callable) !== DCP_METADATA_INDEX
       ) {
-        unreadableStorageRows.push("<non-MetadataIndex key>");
+        unreadableStorageRows.record("<non-MetadataIndex key>");
         continue;
       }
       const keyState = objectState(keyNode);
       const fqn = text(keyState?.get("fqn"));
       if (fqn === undefined) {
-        unreadableStorageRows.push("<missing fqn>");
+        unreadableStorageRows.record("<missing fqn>");
         continue;
       }
       const offsetNode = keyState?.get("offset");
@@ -446,7 +458,7 @@ export const readDistributedCheckpoint = (
       if (offsetNode !== undefined && offsetNode.kind !== "none") {
         const parsed = readSize(offsetNode);
         if (parsed === undefined) {
-          unreadableStorageRows.push(fqn);
+          unreadableStorageRows.record(fqn);
           continue;
         }
         chunkOffset = parsed;
@@ -456,7 +468,7 @@ export const readDistributedCheckpoint = (
       if (indexNode !== undefined && indexNode.kind !== "none") {
         const parsed = exactInt(indexNode);
         if (parsed === undefined || parsed < 0n || parsed > MAX_SAFE) {
-          unreadableStorageRows.push(fqn);
+          unreadableStorageRows.record(fqn);
           continue;
         }
         chunkIndex = Number(parsed);
@@ -474,10 +486,10 @@ export const readDistributedCheckpoint = (
         byteLength < 0n ||
         byteLength > MAX_SAFE
       ) {
-        unreadableStorageRows.push(fqn);
+        unreadableStorageRows.record(fqn);
         continue;
       }
-      if (!declaredFqns.has(fqn)) undeclaredStorageFqns.push(fqn);
+      if (!declaredFqns.has(fqn)) undeclaredStorageFqns.record(fqn);
       budget.charge(
         160 +
           2 * (fqn.length + relativePath.length) +
@@ -501,36 +513,41 @@ export const readDistributedCheckpoint = (
     }
   }
 
+  const disambiguated = disambiguateTensorNames(tensors);
   const limitations: string[] = [
     "Declared torch.distributed.checkpoint metadata was read statically from this .metadata pickle. Sibling .distcp shard files were not opened, so relative paths, byte offsets, lengths and chunk contents were not verified.",
   ];
-  if (unreadableTensors.length > 0)
+  if (disambiguated > 0)
     limitations.push(
-      `DCP state_dict_metadata contains ${String(unreadableTensors.length)} tensor declaration(s) whose global size could not be read: ${formatBounded(unreadableTensors)}.`,
+      `${String(disambiguated)} DCP tensor declaration(s) share a decoded JavaScript string name with another distinct Python key; their names are #<index> and json_pointer is null.`,
     );
-  if (unreadableChunks.length > 0)
+  if (unreadableTensors.count > 0)
     limitations.push(
-      `DCP metadata contains ${String(unreadableChunks.length)} unreadable chunk declaration(s) for: ${formatBounded(unreadableChunks)}.`,
+      `DCP state_dict_metadata contains ${String(unreadableTensors.count)} tensor declaration(s) whose global size could not be read: ${unreadableTensors.format()}.`,
     );
-  if (rankMismatchChunks.length > 0)
+  if (unreadableChunks.count > 0)
     limitations.push(
-      `DCP metadata contains ${String(rankMismatchChunks.length)} chunk declaration(s) whose rank does not match the tensor's global size: ${formatBounded(rankMismatchChunks)}.`,
+      `DCP metadata contains ${String(unreadableChunks.count)} unreadable chunk declaration(s) for: ${unreadableChunks.format()}.`,
     );
-  if (outOfBoundsChunks.length > 0)
+  if (rankMismatchChunks.count > 0)
     limitations.push(
-      `DCP metadata contains ${String(outOfBoundsChunks.length)} chunk declaration(s) extending past the tensor's global size: ${formatBounded(outOfBoundsChunks)}.`,
+      `DCP metadata contains ${String(rankMismatchChunks.count)} chunk declaration(s) whose rank does not match the tensor's global size: ${rankMismatchChunks.format()}.`,
     );
-  if (elementMismatchTensors.length > 0)
+  if (outOfBoundsChunks.count > 0)
     limitations.push(
-      `DCP metadata declares ${String(elementMismatchTensors.length)} tensor(s) whose chunk element counts do not sum to the global element count: ${formatBounded(elementMismatchTensors)}.`,
+      `DCP metadata contains ${String(outOfBoundsChunks.count)} chunk declaration(s) extending past the tensor's global size: ${outOfBoundsChunks.format()}.`,
     );
-  if (unreadableStorageRows.length > 0)
+  if (elementMismatchTensors.count > 0)
     limitations.push(
-      `DCP storage_data contains ${String(unreadableStorageRows.length)} unreadable storage row(s): ${formatBounded(unreadableStorageRows)}.`,
+      `DCP metadata declares ${String(elementMismatchTensors.count)} tensor(s) whose chunk element counts do not sum to the global element count: ${elementMismatchTensors.format()}.`,
     );
-  if (undeclaredStorageFqns.length > 0)
+  if (unreadableStorageRows.count > 0)
     limitations.push(
-      `DCP storage_data references ${String(undeclaredStorageFqns.length)} row(s) whose fqn is not declared in state_dict_metadata: ${formatBounded(undeclaredStorageFqns)}.`,
+      `DCP storage_data contains ${String(unreadableStorageRows.count)} unreadable storage row(s): ${unreadableStorageRows.format()}.`,
+    );
+  if (undeclaredStorageFqns.count > 0)
+    limitations.push(
+      `DCP storage_data references ${String(undeclaredStorageFqns.count)} row(s) whose fqn is not declared in state_dict_metadata: ${undeclaredStorageFqns.format()}.`,
     );
 
   return {
