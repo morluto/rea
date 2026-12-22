@@ -43,13 +43,17 @@ import {
 import { DarwinProcessOwnershipInspectionError } from "../process/DarwinProcessRunTokenReader.js";
 import {
   AnalysisCancelledError,
+  AnalysisCapabilityUnavailableError,
   isAborted,
   cancelledBy,
   carriedReason,
 } from "../domain/analysisErrorCore.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { err, ok, type Result } from "../domain/result.js";
-import type { AnalysisCapturedOutput } from "../domain/analysisErrorBase.js";
+import type {
+  AnalysisCapturedOutput,
+  AnalysisErrorOptions,
+} from "../domain/analysisErrorBase.js";
 import {
   execFileOutputFailure,
   execFileFailureCapturedOutput,
@@ -777,6 +781,29 @@ export interface GhidraHeadlessCommand {
   readonly arguments: readonly string[];
 }
 
+const WINDOWS_CMD_LINE_LIMIT = 8_191;
+const MEASURED_GHIDRA_LAUNCH_EXPANSION = 750;
+const LONGER_JAVA_AND_GHIDRA_PATHS_MARGIN = 441;
+const WINDOWS_GHIDRA_COMMAND_LIMIT =
+  WINDOWS_CMD_LINE_LIMIT -
+  MEASURED_GHIDRA_LAUNCH_EXPANSION -
+  LONGER_JAVA_AND_GHIDRA_PATHS_MARGIN;
+
+export const windowsGhidraCommandTooLong = (
+  operation: string,
+  observed: string,
+  options?: AnalysisErrorOptions,
+): AnalysisCapabilityUnavailableError => {
+  const message = `The Ghidra command is too long for Windows: ${observed}.`;
+  return new AnalysisCapabilityUnavailableError("ghidra", operation, message, {
+    ...options,
+    retry: "change_first",
+    userMessage: message,
+    remediationAction:
+      "Use a shorter temporary or project folder: set TEMP and TMP to a short directory in the environment that starts REA, or move the target or Ghidra project to a shorter path. Then restart REA and retry.",
+  });
+};
+
 export const ghidraHeadlessCommand = (options: {
   readonly environment: Readonly<NodeJS.ProcessEnv>;
   readonly platform: NodeJS.Platform;
@@ -797,9 +824,11 @@ export const ghidraHeadlessCommand = (options: {
       ...(options.comSpec === undefined ? {} : { comSpec: options.comSpec }),
     }),
   );
-  if ((command.arguments.at(-1)?.length ?? 0) > 30_000)
-    throw new GhidraLaunchError(
-      "Windows Ghidra command exceeds the P0 length limit",
+  const length = command.arguments.at(-1)?.length ?? 0;
+  if (length > WINDOWS_GHIDRA_COMMAND_LIMIT)
+    throw windowsGhidraCommandTooLong(
+      "open_binary",
+      `it has ${length} characters and the limit is ${WINDOWS_GHIDRA_COMMAND_LIMIT}`,
     );
   return command;
 };

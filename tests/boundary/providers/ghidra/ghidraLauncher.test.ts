@@ -54,6 +54,7 @@ const ESP_PREPARATION: GhidraRiscvLoadPreparation = {
     size: "0x18000",
   },
 };
+import { AnalysisCapabilityUnavailableError } from "../../../../src/domain/analysisErrorCore.js";
 import { waitFor } from "../../../support/testWait.js";
 
 const fixturePath = fileURLToPath(
@@ -1405,6 +1406,90 @@ describe("Ghidra Windows batch command construction", () => {
           comSpec: "C:\\Windows\\System32\\cmd.exe",
         }),
       ).toThrow(/metacharacters/u);
+    },
+  );
+
+  const commandOfLength = (length: number, platform: NodeJS.Platform) => {
+    const analyzeHeadlessPath = "C:\\Ghidra\\support\\analyzeHeadless.bat";
+    return ghidraHeadlessCommand({
+      environment: {},
+      platform,
+      analyzeHeadlessPath,
+      arguments: ["p".repeat(length - analyzeHeadlessPath.length - 7)],
+      comSpec: "C:\\Windows\\System32\\cmd.exe",
+    });
+  };
+
+  it("accepts a Windows command at the length limit", () => {
+    expect(commandOfLength(7_000, "win32").arguments.at(-1)).toHaveLength(
+      7_000,
+    );
+  });
+
+  it("refuses a Windows command one character above the limit with its length and a way out", () => {
+    let refused: unknown;
+    try {
+      commandOfLength(7_001, "win32");
+    } catch (cause: unknown) {
+      refused = cause;
+    }
+    expect(refused).toBeInstanceOf(AnalysisCapabilityUnavailableError);
+    expect(refused).toMatchObject({
+      retry: "change_first",
+      userMessage:
+        "The Ghidra command is too long for Windows: it has 7001 characters and the limit is 7000.",
+      remediationAction: expect.stringMatching(/set TEMP and TMP to a short/u),
+    });
+  });
+
+  it.each(["linux", "darwin"] as const)(
+    "does not limit the command length on %s",
+    (platform) => {
+      expect(commandOfLength(40_000, platform).arguments).toHaveLength(1);
+    },
+  );
+
+  it.skipIf(process.platform !== "win32")(
+    "keeps the length refusal as the launch failure and starts no process",
+    async () => {
+      const parent = await createTestTempDirectory("rea-launch-length-");
+      const runtime = await createGhidraTestRuntime(parent);
+      runtimes.push(runtime);
+      const spawnProcess = vi.fn();
+      const javaLaunch = vi.fn();
+      const launcher = new GhidraHeadlessLauncher({
+        environment: process.env,
+        platform: "win32",
+        configurationDirectoryName: "ghidra_12.2_PUBLIC",
+        analyzeHeadlessPath: "C:\\Ghidra\\support\\analyzeHeadless.bat",
+        bridgeScriptPath: join(parent, "ReaGhidraBridge.java"),
+        javaLaunch,
+        spawnProcess,
+      });
+      const launched = await launcher.launch(
+        {
+          runtimeRoot: runtime.path,
+          transport: "unix-socket",
+          endpointPath: join(runtime.path, "bridge.sock"),
+          token: "fixture-token",
+          runId: "d6fcbb66-e829-4ff6-a535-0035aec63139",
+          targetPath: `C:\\${"p".repeat(7_000)}.exe`,
+          targetSha256: "b".repeat(64),
+          providerVersion: "12.2",
+          profileDigest: "a".repeat(64),
+        },
+        { resourceScope: createTestArtifactResourceScope() },
+      );
+      expect(launched).toMatchObject({
+        ok: false,
+        error: {
+          primaryFailure: {
+            userMessage: expect.stringMatching(/too long for Windows/u),
+          },
+        },
+      });
+      expect(javaLaunch).not.toHaveBeenCalled();
+      expect(spawnProcess).not.toHaveBeenCalled();
     },
   );
 });

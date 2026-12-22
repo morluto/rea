@@ -166,6 +166,8 @@ const GHIDRA_PROJECT_NOT_OWNED = "NotOwnerException: Project is owned by ";
 
 const GHIDRA_LOG_SOURCE_SUFFIX = /\s+\([A-Za-z_$][\w$]*\)\s*$/u;
 
+const WINDOWS_COMMAND_TOO_LONG = /^The (?:command|input) line is too long\.$/u;
+
 const GHIDRA_SETTING_REJECTED = "REA setting rejected: ";
 
 export const GHIDRA_PRE_SCRIPT_SETTINGS = [
@@ -221,6 +223,11 @@ export type GhidraLauncherFailure =
       readonly stream: "stdout" | "stderr";
       readonly line: string;
       readonly path: string;
+    }
+  | {
+      readonly kind: "command_too_long";
+      readonly stream: "stdout" | "stderr";
+      readonly line: string;
     };
 
 export const ghidraLauncherFailure = (
@@ -243,6 +250,8 @@ export const ghidraLauncherFailure = (
       .trimEnd();
     if (owner !== "") return { kind: "project_not_owned", stream, line, owner };
   }
+  if (WINDOWS_COMMAND_TOO_LONG.test(line.trim()))
+    return { kind: "command_too_long", stream, line };
   const rejected = rejectedSetting(line);
   if (rejected !== undefined)
     return { kind: "setting_rejected", stream, line, ...rejected };

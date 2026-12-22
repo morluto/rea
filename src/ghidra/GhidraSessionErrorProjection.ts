@@ -64,7 +64,10 @@ import type { AnalysisErrorOptions } from "../domain/analysisErrorBase.js";
 import { parseLimitConstraint } from "../domain/parseFailureAnalysisError.js";
 import { decodeLimit } from "../domain/parseFailure.js";
 import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
-import { GhidraLaunchError } from "./GhidraLauncher.js";
+import {
+  GhidraLaunchError,
+  windowsGhidraCommandTooLong,
+} from "./GhidraLauncher.js";
 import {
   GHIDRA_MAX_HEAP_SETTINGS,
   type GhidraConfiguredMaxHeap,
@@ -728,6 +731,15 @@ const projectPrimarySessionError = (
   );
   if (rejected?.kind === "setting_rejected")
     return rejectedPreScriptSetting(rejected, context);
+  const tooLong = output?.launcherFailures.find(
+    (observed) => observed.kind === "command_too_long",
+  );
+  if (tooLong !== undefined)
+    return windowsGhidraCommandTooLong(
+      operation,
+      `cmd.exe reported "${tooLong.line.trim()}"`,
+      context,
+    );
   const javaHomeSave = output?.launcherFailures.find(
     (observed) => observed.kind === "java_home_save_denied",
   );
@@ -811,6 +823,10 @@ const launcherFailuresSchema = z.object({
         kind: z.literal("missing_program"),
         ...launcherFailureEvidence,
         requested: z.string(),
+      }),
+      z.object({
+        kind: z.literal("command_too_long"),
+        ...launcherFailureEvidence,
       }),
       z.object({
         kind: z.literal("project_not_owned"),

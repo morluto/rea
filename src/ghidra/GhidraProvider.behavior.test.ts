@@ -6417,6 +6417,19 @@ describe("Ghidra missing project program", () => {
     );
   });
 
+  it.each(["The command line is too long.", "The input line is too long."])(
+    "reports cmd.exe's length refusal with the way out: %s",
+    async (line) => {
+      const projected = await startFailure("", {}, `${line}\r\n`);
+      expect(projected.message).toContain(
+        `The Ghidra command is too long for Windows: cmd.exe reported "${line}"`,
+      );
+      expect(projected.remediation.action).toMatch(
+        /set TEMP and TMP to a short/u,
+      );
+    },
+  );
+
   it("keeps the java_home.save denial when later output exceeds the excerpt", async () => {
     const path = "C:\\temp\\java_home.save";
     const projected = await startFailure(
