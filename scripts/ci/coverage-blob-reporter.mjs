@@ -8,6 +8,16 @@ function encode(value) {
   }).toString("base64");
 }
 
+function denseValues(counts) {
+  if (!counts || typeof counts !== "object" || Array.isArray(counts)) return;
+  const values = [];
+  for (const key of Object.keys(counts)) {
+    if (key !== String(values.length) || counts[key] === undefined) return;
+    values.push(counts[key]);
+  }
+  return values;
+}
+
 export default class CoverageBlobReporter extends ReportersMap.blob {
   onCoverage(coverage) {
     const files = coverage.toJSON();
@@ -15,7 +25,13 @@ export default class CoverageBlobReporter extends ReportersMap.blob {
     const locations = Object.create(null);
     for (const name of Object.keys(files)) {
       const { s, f, b, ...map } = files[name].toJSON();
-      counters[name] = { s, f, b };
+      const statements = denseValues(s);
+      const functions = denseValues(f);
+      const branches = denseValues(b);
+      counters[name] =
+        statements && functions && branches
+          ? [statements, functions, branches]
+          : { s, f, b };
       locations[name] = map;
     }
     const maps = Object.fromEntries(
@@ -23,6 +39,6 @@ export default class CoverageBlobReporter extends ReportersMap.blob {
         .sort()
         .map((name) => [name, locations[name]]),
     );
-    super.onCoverage(`v3:${encode(maps)}:${encode(counters)}`);
+    super.onCoverage(`v4:${encode(maps)}:${encode(counters)}`);
   }
 }
