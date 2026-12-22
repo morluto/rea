@@ -1094,6 +1094,7 @@
 * **process:** retain elapsed time at the first startup timeout observation ([#19605](https://github.com/morluto/rea/issues/19605)) ([6abb81e](https://github.com/morluto/rea/commit/6abb81ed79bf79ec5f29c7d801ca5985b5dabaa9))
 * **process:** retire abandoned Darwin compilation waits on caller cancellation ([#19777](https://github.com/morluto/rea/issues/19777)) ([957d6e9](https://github.com/morluto/rea/commit/957d6e999b587e4db3e6e8851c21b8d9f2ce2bf4))
 * **process:** return synchronous socket setup errors through the connection result ([#19609](https://github.com/morluto/rea/issues/19609)) ([e2a49c8](https://github.com/morluto/rea/commit/e2a49c8dfc171a1f85b64da7a3b39dfa231e1713))
+* **process:** search Windows PATH entries with Windows semantics ([#23412](https://github.com/morluto/rea/issues/23412)) ([047f6d2](https://github.com/morluto/rea/commit/047f6d2a431db9ee8bad1bcb9a998af22dd68650))
 * **process:** settle outstanding frame waits on worker reset ([#19377](https://github.com/morluto/rea/issues/19377)) ([9b8b082](https://github.com/morluto/rea/commit/9b8b082edfd4d0bd8b404d3a2c765855fbd14665))
 * **process:** snapshot binary stdout before releasing write buffers ([#19462](https://github.com/morluto/rea/issues/19462)) ([5ea8032](https://github.com/morluto/rea/commit/5ea8032fffb977a2e0e72dad9dc4b51a24f606bb))
 * **process:** stop owned commands when abort propagation is blocked ([#19613](https://github.com/morluto/rea/issues/19613)) ([b64792a](https://github.com/morluto/rea/commit/b64792aa456bc04442a64ed53ce5a6ce63cb5b95))
