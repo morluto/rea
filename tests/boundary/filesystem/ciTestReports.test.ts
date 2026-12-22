@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
+import { promisify, stripVTControlCharacters } from "node:util";
 import { zstdCompressSync, zstdDecompressSync } from "node:zlib";
 
 import { expect, it } from "vitest";
@@ -1856,7 +1856,7 @@ it("writes each Vite graph once and keeps diagnostics for projects sharing it", 
   const run = (...args: string[]) =>
     execute(process.execPath, [vitest, ...args], {
       cwd: root,
-      env: { ...process.env, VITEST_BLOB_LABEL: "shared", FORCE_COLOR: "0" },
+      env: { ...process.env, VITEST_BLOB_LABEL: "shared" },
       timeout: runningTestDeadline(),
     });
   await expect(run("run", `--reporter=${reporter}`)).rejects.toMatchObject({
@@ -1893,12 +1893,17 @@ it("writes each Vite graph once and keeps diagnostics for projects sharing it", 
       }
     }`,
   );
-  await expect(
-    run("--merge-reports", "--reporter=default", "--reporter=./inspect.mjs"),
-  ).rejects.toMatchObject({
-    code: 1,
-    stderr: expect.stringMatching(/shared graph failure[\s\S]*helper\.js:1:/u),
-  });
+  const failure = await run(
+    "--merge-reports",
+    "--reporter=default",
+    "--reporter=./inspect.mjs",
+  ).catch((cause: unknown) => cause);
+  const { stderr } = z
+    .object({ code: z.literal(1), stderr: z.string() })
+    .parse(failure);
+  expect(stripVTControlCharacters(stderr)).toMatch(
+    /shared graph failure[\s\S]*helper\.js:1:\d+/u,
+  );
   expect(JSON.parse(await readFile(join(root, "graphs.json"), "utf8"))).toEqual(
     {
       first: ["helper.js"],
