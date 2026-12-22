@@ -4,6 +4,7 @@ import {
   cliCompletionShell,
   isProjectScopedAmpRegistration,
   parseCliGlobalArguments,
+  type CliGlobalArguments,
 } from "./cliBuiltinArguments.js";
 import {
   parseCliOutputArguments,
@@ -47,6 +48,28 @@ const recordedOptionValueFlags = (
 
 const AMP_PROJECT_SCOPE_REFUSAL =
   "Amp does not support project-scoped registration. Run without --no-global to register Amp globally, or select a client with project settings. No client settings were changed.";
+
+const isRootPage = (global: CliGlobalArguments): boolean => {
+  const { arguments: args, command, flags, outputValues } = global;
+  if (flags.has("--llms"))
+    return (
+      command.length === 0 &&
+      [...flags].every(
+        (flag) =>
+          flag === "--llms" || flag === "--json" || flag === "--token-count",
+      ) &&
+      outputValues.every(
+        ({ flag }) =>
+          flag === "--format" ||
+          flag === "--token-limit" ||
+          flag === "--token-offset",
+      )
+    );
+  return (
+    args.length === 0 ||
+    (args.length === 1 && (args[0] === "--help" || args[0] === "-h"))
+  );
+};
 
 export const runOneShotCli = async (
   arguments_: readonly string[],
@@ -106,19 +129,6 @@ export const runOneShotCli = async (
     return;
   }
 
-  if (
-    global !== undefined &&
-    arguments_.length === 1 &&
-    (arguments_[0] === "--help" || arguments_[0] === "-h")
-  ) {
-    const { recordedRootHelp } = await import("./cli/discovery.js");
-    const help = recordedRootHelp();
-    if (help !== undefined) {
-      host.writeStdout(help);
-      return;
-    }
-  }
-
   let environment = host.environment;
   let savedDefaults: ReadonlySet<string> | undefined;
   if (
@@ -151,6 +161,15 @@ export const runOneShotCli = async (
       return;
     }
     ({ environment, savedDefaults } = configuration.value);
+  }
+
+  if (global !== undefined && isRootPage(global)) {
+    const { recordedRootPage } = await import("./cli/discovery.js");
+    const page = recordedRootPage(global, outputOptions, host.stdoutIsTerminal);
+    if (page !== undefined) {
+      host.writeStdout(page);
+      return;
+    }
   }
 
   const { loadCliRuntime } = await import("./cliLoader.js");

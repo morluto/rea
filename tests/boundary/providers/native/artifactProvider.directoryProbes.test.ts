@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 
 import { evtxLog } from "../../../fixtures/evtxLog.js";
 import { hermesBytecodeFixture } from "../../../fixtures/hermesBytecode.js";
+import { windowsShortcutBytes } from "../../../fixtures/binaryDiagnostics/windowsShortcut.js";
 import { javaClassFile } from "../../../fixtures/javaClassFile.js";
 import { pythonPycEqualityGolden } from "../../../fixtures/python-pyc-equality/golden.js";
 import { writeDatabaseFixture } from "../../../fixtures/sqlite/writeDatabase.js";
@@ -110,6 +111,51 @@ describe("directory inspection probes", () => {
     },
   );
 
+  it("suggests one static check for .wasm files without claiming a format", async () => {
+    const root = await createTestTempDirectory("rea-artifact-wasm-");
+    const module = Buffer.from("0061736d01000000", "hex");
+    await writeFixtureFiles(root, {
+      "bin/game.wasm": module,
+      "lib/math.wasm": module,
+      "main.js": "export const ok = true;",
+    });
+
+    const inspection = await inspectDirectory(root);
+    expect(
+      inspection.substeps[0]?.evidence.normalized_result.occurrences,
+    ).toContainEqual(
+      expect.objectContaining({
+        logical_path: "bin/game.wasm",
+        entry_kind: "file",
+        artifact_format: "file",
+      }),
+    );
+    expect(inspection.next_probes).toMatchObject([
+      { operation: "analyze_javascript_application" },
+      { operation: "inspect_wasm_artifact", authority: "artifact-bytes" },
+    ]);
+  });
+
+  it("suggests inspection when the only WebAssembly candidate uses uppercase .WASM", async () => {
+    const root = await createTestTempDirectory("rea-artifact-wasm-");
+    await writeFile(
+      join(root, "math.WASM"),
+      Buffer.from("0061736d01000000", "hex"),
+    );
+    expect(await probeOperations(root)).toEqual(["inspect_wasm_artifact"]);
+  });
+
+  it("skips directories, lookalike extensions and files identified as another format", async () => {
+    const root = await createTestTempDirectory("rea-artifact-wasm-");
+    await writeFixtureFiles(root, {
+      "empty.wasm/notes.txt": "notes",
+      "renamed.wasm": javaClassFile(),
+      "app.wasm.map": "{}",
+      "app.wa\u017fm": "not a wasm extension",
+    });
+    expect(await probeOperations(root)).toEqual(["inspect_jvm_members"]);
+  });
+
   it("proposes native and plist probes for an application bundle without JavaScript", async () => {
     const root = await createTestTempDirectory("rea-artifact-bundle-");
     const bundle = join(root, "Fixture.app");
@@ -201,6 +247,18 @@ describe("directory inspection probes", () => {
       ...MACH_O_STATIC_READERS,
       "inspect_plist",
       "open_binary",
+    ]);
+  });
+
+  it("proposes Windows shortcut inspection for a directory member", async () => {
+    const root = await createTestTempDirectory("rea-artifact-shortcut-");
+    const directory = join(root, "Fixture");
+    await writeFixtureFiles(directory, {
+      "launch.lnk": windowsShortcutBytes(),
+    });
+
+    expect(await probeOperations(directory)).toEqual([
+      "inspect_windows_shortcut",
     ]);
   });
 

@@ -44,14 +44,9 @@ personal Wireshark configuration is used; this is not an OS sandbox.
 The one-shot CLI command `rea inspect-pcap-capture` returns complete Evidence
 inline and has no `--detail` option.
 
-On an MCP server that retains Evidence and offers `inspect_analysis_view`,
-call `inspect_pcap_capture` with `path`. With `detail` omitted, the server
-returns complete Evidence inline when it fits the
+On MCP, call `inspect_pcap_capture` with `path`. Automatic delivery and recovery
+follow the
 [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
-For larger results, follow `delivery.next` in the automatic summary to page
-the retained Evidence. If the summary is withheld, use
-`details.reported_limits.agent_budget.next` from the `resource_constraint`
-error.
 
 Explicit `detail: "summary"` retains the same complete Evidence and returns
 identity, capture metadata, observed counts, retained counts, source coverage
@@ -86,6 +81,13 @@ it does not establish network completeness or recover missing traffic.
 tools read that copy, which is hashed again after analysis. Capture metadata and
 literal field values are producer observations; address/protocol counts and DNS
 associations are derivations. Capture Evidence has historical-reference authority.
+
+A file `capinfos` does not read as a capture is `unsupported_target` with
+`details.format` `pcap`. Wireshark also opens some ordinary files through
+whole-file readers that present the entire file as one record: images and
+executables as `mime`, and files as `mp4`, `json`, `rfc7468` (PEM text),
+`ruby_marshal` or `tnef`. Those file types are refused the same way before
+`tshark` runs, because a single whole-file record is not packet traffic.
 
 `capture_start` and `capture_end` are RFC 3339 UTC instants derived from
 `capinfos -S` epoch seconds, retaining all producer fractional digits (up to

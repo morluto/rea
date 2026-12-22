@@ -25,6 +25,10 @@ import {
 import { planChanges } from "../../../scripts/ci/change-plan.mjs";
 import { gitRepository } from "../../../scripts/ci/git-repository.mjs";
 import {
+  parseTestSelection,
+  SELECTION_CAP,
+} from "../../../scripts/ci/test-selection.mjs";
+import {
   executeWorkflowFixture as execFileAsync,
   workflowGit as git,
   workflowFixtureEnvironment,
@@ -378,6 +382,22 @@ const classifyPaths = (
   full?: boolean,
 ) => classifyCommit(paths, event, full);
 
+it("preserves Node glob results when selecting lanes by directory", async () => {
+  for (const path of [
+    "scripts/verify-package-platform.mjs",
+    "other/verify-package-platform.mjs",
+    "other/../scripts/verify-package-platform.mjs",
+    "README_fr.md",
+    "other/README_fr.md",
+    "other/../README_fr.md",
+  ]) {
+    expect(await classifyPaths([path]), path).toMatchObject({
+      package: matchesGlob(path, "scripts/verify-package-*"),
+      website: matchesGlob(path, "README*.md"),
+    });
+  }
+});
+
 it("keeps packaged schema validation for inputs beyond fast PR test files", async () => {
   const testPath = "tests/boundary/filesystem/elfDebugLink.test.ts";
   const sourceTest = "src/domain/elfFormat.test.ts";
@@ -676,6 +696,7 @@ it.each([
   "artifacts.mjs",
   "coverage-blob-reporter.mjs",
   "coverage-merge-provider.mjs",
+  "coverage-ranges.mjs",
   "failure-report.d.mts",
   "failure-report.mjs",
   "github-api.d.mts",
@@ -979,6 +1000,34 @@ it.for([
   },
 );
 
+async function confirmWindowsCandidates(directory: string) {
+  const outputs = await readFile(join(directory, "scope-output"), "utf8");
+  const candidates =
+    /^windows_test_candidates=(.+)$/mu.exec(outputs)?.[1] ?? "";
+  const confirmed = await execFileAsync(
+    process.execPath,
+    [
+      fileURLToPath(
+        new URL("../../../scripts/ci/darwin-gated-tests.mjs", import.meta.url),
+      ),
+      "--confirm-selected-windows",
+    ],
+    {
+      cwd: directory,
+      env: {
+        ...workflowFixtureEnvironment(),
+        CI_TEST_SELECTION: candidates,
+      },
+    },
+  );
+  return {
+    candidates: parseTestSelection(candidates),
+    confirmed: parseTestSelection(
+      confirmed.stdout.trim().slice("selection=".length),
+    ),
+  };
+}
+
 it("selects only affected Windows candidates from a mixed test plan", async () => {
   const { directory } = await fixture();
   const source = "src/example/WindowsProbe.ts";
@@ -1004,36 +1053,77 @@ it("selects only affected Windows candidates from a mixed test plan", async () =
     testSelection: { mode: "selected", files: [portable, windows] },
     windowsTestFiles: [portable, windows],
   });
-  const outputs = await readFile(join(directory, "scope-output"), "utf8");
-  const candidates = /^windows_test_candidates=(.+)$/mu.exec(outputs)?.[1];
-  expect(JSON.parse(candidates ?? "")).toMatchObject({
-    mode: "selected",
-    files: [portable, windows],
-    shards: 1,
-  });
-  const confirmed = await execFileAsync(
-    process.execPath,
-    [
-      fileURLToPath(
-        new URL("../../../scripts/ci/darwin-gated-tests.mjs", import.meta.url),
-      ),
-      "--confirm-selected-windows",
-    ],
-    {
-      cwd: directory,
-      env: {
-        ...workflowFixtureEnvironment(),
-        CI_TEST_SELECTION: candidates ?? "",
-      },
-    },
-  );
-  expect(
-    JSON.parse(confirmed.stdout.trim().slice("selection=".length)),
-  ).toMatchObject({
-    files: [windows],
-    shards: 1,
+  expect(await confirmWindowsCandidates(directory)).toMatchObject({
+    candidates: { mode: "selected", files: [portable, windows], shards: 1 },
+    confirmed: { mode: "selected", files: [windows], shards: 1 },
   });
 });
+
+const windowsOnlyTest =
+  'it.skipIf(process.platform !== "win32")("runs on Windows", () => {});\n';
+
+it("queues changed Windows-gated tests when the portable suite uses a full plan", async () => {
+  const { directory } = await fixture();
+  const shared = "src/process/ExecutableLookup.ts";
+  const windows =
+    "src/process/capture/ProcessScenarioRuntimeValidation.test.ts";
+  const portable = "src/process/ExecutableLookup.test.ts";
+  const unchanged = "tests/boundary/filesystem/unchangedWindows.test.ts";
+  const deleted = "tests/boundary/filesystem/deletedWindows.test.ts";
+  await change(directory, [unchanged, deleted], windowsOnlyTest);
+  const base = await change(directory, [shared]);
+  await rm(join(directory, deleted));
+  await change(directory, [portable], portableTest);
+  await change(directory, [windows], windowsOnlyTest);
+  const head = await change(directory, [shared], "changed\n");
+
+  expect(await runPlanScript(directory, base, head)).toMatchObject({
+    package: false,
+    testSelection: { mode: "full", reason: "Shared boundary: " + shared },
+    windowsTestFiles: [windows],
+  });
+});
+
+it.for([
+  [false, "selected"],
+  [true, "full"],
+] as const)(
+  "routes Windows candidate overflow with confirmed mode %s / %s",
+  async ([windowsGated, expected]) => {
+    const { directory } = await fixture();
+    const shared = "src/process/ExecutableLookup.ts";
+    const windows = "tests/boundary/filesystem/nativeWindows.test.ts";
+    const base = await change(directory, [shared, windows], windowsOnlyTest);
+    const candidates = Array.from(
+      { length: SELECTION_CAP + 1 },
+      (_, index) => `tests/boundary/filesystem/candidate${index}.test.ts`,
+    );
+    await change(
+      directory,
+      candidates,
+      windowsGated
+        ? windowsOnlyTest
+        : 'export const os = "win32";\nit.runIf(true)("runs everywhere", () => {});\n',
+    );
+    const head = await change(directory, [shared]);
+
+    expect(await runPlanScript(directory, base, head)).toMatchObject({
+      package: false,
+      testSelection: { mode: "full" },
+      windowsTestFiles: candidates.toSorted(),
+    });
+    expect(await confirmWindowsCandidates(directory)).toMatchObject({
+      candidates: { mode: "full" },
+      confirmed:
+        expected === "full"
+          ? {
+              mode: "full",
+              reason: "Confirmed Windows tests exceed the selection cap",
+            }
+          : { mode: "selected", files: [windows], shards: 1 },
+    });
+  },
+);
 
 it("uses selected Apple tests only for fast test-only pull requests", async () => {
   const { directory, base } = await fixture();
@@ -2028,6 +2118,14 @@ it.each([
     { code: false, website: true, package: false },
   ],
   ["scripts/website_i18n.py", { code: false, website: true, package: false }],
+  [
+    "docs/assets/rea-showcases.svg",
+    { code: false, docs: true, website: true, package: false },
+  ],
+  [
+    "docs/assets/rea-showcases-dark.svg",
+    { code: false, docs: true, website: false, package: false },
+  ],
   ["scripts/read-authored-skill-manifest.mjs", { website: true }],
   ["src/domain/skillManifest.ts", { website: true }],
   ["src/domain/safeNonNegativeInteger.ts", { website: true }],
@@ -2375,7 +2473,10 @@ it.each([
     "src/application/SupportedClientLocations.ts",
     "src/application/ClientConfigRoots.ts",
     "src/application/MsixPackageStorage.ts",
+    "scripts/lib/packaged-skill.mjs",
+    "scripts/lib/plugin-package.mjs",
     "scripts/lib/verify-package-commands.mjs",
+    "scripts/lib/verify-package-listing.mjs",
     "scripts/lib/verifier-cleanup.mjs",
     "scripts/lib/verifier-fixture.mjs",
     "scripts/lib/verifier-run.mjs",

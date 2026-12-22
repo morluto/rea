@@ -347,6 +347,7 @@ const completedSet = (
           field,
         );
   const { offset: _offset, ...facts } = volume;
+  const volumeBytes = volume.volumeSpaceSize * ISO9660_SECTOR_BYTES;
   const unwalked = [
     ...(joliet === null
       ? []
@@ -365,13 +366,20 @@ const completedSet = (
     bootCatalogSector: state.bootCatalogSector,
     descriptorCount,
     treeCoverage:
-      unwalked.length > 0 || state.skippedJoliet.length > 0
+      unwalked.length > 0 ||
+      state.skippedJoliet.length > 0 ||
+      fileSize !== volumeBytes
         ? "unknown"
         : "complete",
     limitations: [
-      ...(volume.volumeSpaceSize * ISO9660_SECTOR_BYTES > fileSize
+      ...(volumeBytes > fileSize
         ? [
             `The primary volume descriptor declares ${String(volume.volumeSpaceSize)} blocks; the image holds ${String(fileSize)} bytes.`,
+          ]
+        : []),
+      ...(fileSize > volumeBytes
+        ? [
+            `${String(fileSize - volumeBytes)} byte(s) after the declared ISO 9660 volume space, starting at offset ${String(volumeBytes)}, were not exposed as entries.`,
           ]
         : []),
       ...state.skippedJoliet,
