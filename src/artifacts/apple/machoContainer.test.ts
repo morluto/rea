@@ -12,11 +12,11 @@ import { javaClassFile } from "../../../tests/fixtures/javaClassFile.js";
 import { classifyArtifactBytes } from "../inventory/ArtifactGraphConstruction.js";
 import { createArtifactClassificationProbe } from "../ArtifactClassificationProbe.js";
 import { parseExecutableHeader } from "../../domain/binaryTarget.js";
-import { isJvmClassFile } from "../../domain/apple/jvmClassFile.js";
+import { isJvmClassFile } from "../../domain/java/jvmClassFile.js";
 import {
   classifyFatContainerIdentity,
   classifyFatContainerEvidence,
-  fatUnaccountedBytes,
+  fatByteAccounting,
   findOverlappingFatSlices,
   readFatContainerHeader,
   readFatSliceDeclarations,
@@ -355,6 +355,10 @@ describe("FAT slice header identity and bounds", () => {
     expect(isJvmClassFile(bytes)).toBe(true);
     expect(readFatContainerHeader(bytes, bytes.length)).toEqual({
       state: "not-fat",
+      jvmClass: expect.objectContaining({
+        kind: "jvm-class",
+        internal_name: "Hello",
+      }),
     });
   });
 
@@ -371,6 +375,10 @@ describe("FAT slice header identity and bounds", () => {
     const bytes = javaClassFile();
     expect(readFatContainerHeader(bytes, bytes.byteLength)).toEqual({
       state: "not-fat",
+      jvmClass: expect.objectContaining({
+        kind: "jvm-class",
+        internal_name: "Hello",
+      }),
     });
     expect(await readMachoImage(readerOf(bytes), bytes.byteLength)).toEqual({
       status: "not-mach-o",
@@ -490,20 +498,46 @@ describe("FAT unaccounted bytes", () => {
       alignmentExponent: exponent,
     });
     expect(
-      fatUnaccountedBytes(48, 0x81c8, [
+      fatByteAccounting(48, 0x81c8, [
         slice(0x4000, 0x41c8, 14),
         slice(0x1000, 0x10b0, 12),
-      ]),
+      ]).unaccounted,
     ).toEqual({ bytes: 0, ranges: 0, firstOffset: null });
     expect(
-      fatUnaccountedBytes(48, 0x3010, [
+      fatByteAccounting(48, 0x3010, [
         slice(0x1000, 0x10, 12),
         slice(0x3000, 0x8, 12),
-      ]),
+      ]).unaccounted,
     ).toEqual({ bytes: 0x1000 + 8, ranges: 2, firstOffset: 0x2000 });
     expect(
-      fatUnaccountedBytes(48, 0x1010, [slice(0x1000, 0x10, null)]),
+      fatByteAccounting(48, 0x1010, [slice(0x1000, 0x10, null)]).unaccounted,
     ).toEqual({ bytes: 0x1000 - 48, ranges: 1, firstOffset: 48 });
+  });
+
+  it("returns the alignment padding ranges admitted before each slice", () => {
+    const slice = (offset: number, size: number, exponent: number | null) => ({
+      offset,
+      size,
+      alignmentExponent: exponent,
+    });
+    expect(
+      fatByteAccounting(48, 0x3010, [
+        slice(0x3000, 0x8, 12),
+        slice(0x1000, 0x10, 12),
+      ]).padding,
+    ).toEqual([
+      { offset: 48, size: 0x1000 - 48 },
+      { offset: 0x1010, size: 0x2000 - 0x1010 },
+    ]);
+    expect(
+      fatByteAccounting(48, 0x1010, [slice(0x1000, 0x10, null)]).padding,
+    ).toEqual([]);
+    expect(
+      fatByteAccounting(undefined, 0x2010, [
+        slice(0x1000, 0x10, 12),
+        slice(0x2000, 0x10, 12),
+      ]).padding,
+    ).toEqual([{ offset: 0x1010, size: 0x2000 - 0x1010 }]);
   });
 
   it("ends the FAT table after Apple's hidden ARM64 row", async () => {
@@ -527,5 +561,26 @@ describe("FAT unaccounted bytes", () => {
         fatTableEnd: 48,
       },
     );
+  });
+});
+
+it("preserves a modified UTF-8 class name and reports an undecodable name", () => {
+  const bytes = javaClassFile();
+  const name = bytes.indexOf("Hello");
+  const supplementary = Buffer.from([0xed, 0xa0, 0x81, 0xed, 0xb0, 0x80]);
+  const classBytes = Buffer.concat([
+    bytes.subarray(0, name),
+    supplementary,
+    bytes.subarray(name + 5),
+  ]);
+  classBytes.writeUInt16BE(supplementary.length, name - 2);
+  expect(readFatContainerHeader(classBytes, classBytes.length)).toMatchObject({
+    state: "not-fat",
+    jvmClass: { internal_name: "\u{10400}" },
+  });
+  classBytes[name] = 0xff;
+  expect(readFatContainerHeader(classBytes, classBytes.length)).toMatchObject({
+    state: "not-fat",
+    jvmClass: { internal_name: null },
   });
 });

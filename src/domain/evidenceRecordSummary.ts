@@ -202,6 +202,7 @@ interface EvidenceRecordPage {
 export interface EvidenceRecordLookup {
   evidenceForAnalysis(id: string): Evidence | undefined;
   hasEvidence(id: string): boolean;
+  ownsEvidenceMembership?(records: readonly Evidence[]): boolean;
   investigationStatistics(): InvestigationStatistics;
   evidenceInspectionRecords(operation?: string): EvidenceInspectionRecords;
 }
@@ -281,6 +282,28 @@ const retainedLinkTargets = (
   return targets;
 };
 
+interface SummaryLinkTotals {
+  readonly directLinks: number;
+  readonly missingDirectLinks: number;
+}
+
+const ledgerTotals = new WeakMap<readonly Evidence[], SummaryLinkTotals>();
+
+const resolveLinkTotals = (
+  records: readonly Evidence[],
+  hasEvidence: (id: string) => boolean,
+): SummaryLinkTotals | undefined => {
+  const targets = retainedLinkTargets(records);
+  if (targets === undefined) return undefined;
+  let directLinks = 0;
+  let missingDirectLinks = 0;
+  for (const [id, count] of targets) {
+    directLinks += count;
+    if (!hasEvidence(id)) missingDirectLinks += count;
+  }
+  return { directLinks, missingDirectLinks };
+};
+
 const summaryRow = (
   evidence: Evidence,
   native?: NativeMetadata,
@@ -312,7 +335,7 @@ export const summarizeEvidenceBundle = (
   let directLinks = 0;
   let missingDirectLinks = 0;
   const selection = selectedFilters(filters);
-  const targets =
+  const unfilteredPage =
     paged &&
     filters.evidence_id === undefined &&
     filters.operation === undefined &&
@@ -323,15 +346,20 @@ export const summarizeEvidenceBundle = (
     offset >= 0 &&
     Number.isSafeInteger(limit) &&
     limit >= 0 &&
-    ("evidenceForAnalysis" in source || "unknownRevisions" in source)
-      ? retainedLinkTargets(bundle.records)
-      : undefined;
-  if (targets !== undefined) {
+    ("evidenceForAnalysis" in source || "unknownRevisions" in source);
+  const ownedSnapshot =
+    unfilteredPage &&
+    "evidenceForAnalysis" in source &&
+    source.ownsEvidenceMembership?.(bundle.records) === true;
+  const totals = !unfilteredPage
+    ? undefined
+    : ownedSnapshot
+      ? ledgerTotals.get(bundle.records)
+      : resolveLinkTotals(bundle.records, bundle.hasEvidence);
+  if (totals !== undefined) {
     matchingRecords = bundle.records.length;
-    for (const [id, count] of targets) {
-      directLinks += count;
-      if (!bundle.hasEvidence(id)) missingDirectLinks += count;
-    }
+    directLinks = totals.directLinks;
+    missingDirectLinks = totals.missingDirectLinks;
     for (const evidence of bundle.records.slice(offset, offset + limit))
       records.push(summaryRow(evidence));
   } else {
@@ -348,6 +376,8 @@ export const summarizeEvidenceBundle = (
       if (!selected) continue;
       records.push(summaryRow(evidence, native));
     }
+    if (ownedSnapshot)
+      ledgerTotals.set(bundle.records, { directLinks, missingDirectLinks });
   }
   return {
     kind: "evidence-bundle-summary",

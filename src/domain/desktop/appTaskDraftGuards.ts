@@ -122,14 +122,12 @@ const sharing = (
       ({ key: name }) => name,
     ),
   );
+  const varies = (key: string) =>
+    likes.some(
+      (item) => !isXmlElement(item) || item.attributes[key] !== own[key],
+    );
   const varying = Object.keys(own).filter(
-    (key) =>
-      (selected.has(key) || /type$/iu.test(key)) &&
-      new Set(
-        [member, ...likes].map((item) =>
-          isXmlElement(item) ? item.attributes[key] : undefined,
-        ),
-      ).size > 1,
+    (key) => (selected.has(key) || /type$/iu.test(key)) && varies(key),
   );
   return (item: JsonValue) =>
     isXmlElement(item)

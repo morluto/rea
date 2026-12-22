@@ -20,7 +20,10 @@ import {
 
 const table = (parts: readonly EspPartitionFixture[]): EspPartitionTable => {
   const decoded = decodeEspPartitionTable(partitionTable(parts));
-  if (!decoded.ok) throw new Error(decoded.error);
+  if (!decoded.ok)
+    throw typeof decoded.error === "string"
+      ? new Error(decoded.error)
+      : decoded.error;
   return decoded.value;
 };
 
@@ -414,7 +417,10 @@ describe("ESP flash layout otadata", () => {
     const decoded = decodeEspPartitionTable(
       partitionTable(TWO_OTA_PARTITIONS, { md5: "corrupt" }),
     );
-    if (!decoded.ok) throw new Error(decoded.error);
+    if (!decoded.ok)
+      throw typeof decoded.error === "string"
+        ? new Error(decoded.error)
+        : decoded.error;
     expect(decoded.value.limitations).toEqual([
       expect.stringMatching(/MD5.*0xc0.*does not match.*bootloader rejects/iu),
     ]);

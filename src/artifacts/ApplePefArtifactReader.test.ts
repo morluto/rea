@@ -180,6 +180,32 @@ it("lists an out-of-range section with a truncation limitation and refuses open(
   }
 });
 
+it.each([
+  ["appended text", Buffer.from("tail", "ascii")],
+  ["zero padding", Buffer.alloc(16)],
+])(
+  "reports %s after the last section as unknown coverage",
+  async (_label, tail) => {
+    const container = applePefContainer();
+    const bytes = Buffer.concat([container, tail]);
+    const path = await writePef("trailing-bytes.pef", bytes);
+    const reader = new ApplePefArtifactReader(path);
+    try {
+      const { coverage } = await readAll(reader);
+      expect(coverage).toEqual([
+        {
+          status: "unknown",
+          limitations: [
+            `${String(tail.length)} byte(s) after the PEF header and section data, starting at offset ${String(container.length)}, were not exposed as entries.`,
+          ],
+        },
+      ]);
+    } finally {
+      await reader.close();
+    }
+  },
+);
+
 it("reports conflicting section sizes as unknown coverage while preserving raw sizes", async () => {
   const bytes = applePefContainer({
     sections: [

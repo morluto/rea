@@ -9,6 +9,7 @@ import { joinCoverageStatus } from "../domain/coverage.js";
 import {
   decodeLimit,
   malformedInput,
+  truncatedInput,
   unrecognizedInput,
 } from "../domain/parseFailure.js";
 import {
@@ -33,7 +34,10 @@ import {
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import { accountZipMemberRegion } from "../domain/zip/zipMemberRegion.js";
 import { zipLogicalPath } from "../domain/zipLogicalPath.js";
-import { hasZipSignature } from "../domain/zipPackageFormat.js";
+import {
+  hasZipSignature,
+  zipPackageTruncation,
+} from "../domain/zipPackageFormat.js";
 import {
   ArtifactReaderFailure,
   assertArtifactReadActive,
@@ -135,6 +139,12 @@ const RECORD_STATE_COUNTS: Readonly<
   "not-verified": "not_verified",
 };
 
+const compatibilityTagSet = (tags: readonly string[]): Set<string> => {
+  const identities = new Set<string>();
+  for (const tag of tags) identities.add(tag.toLowerCase());
+  return identities;
+};
+
 const isRecordAlgorithm = (
   algorithm: string,
 ): algorithm is PythonWheelRecordAlgorithm =>
@@ -189,6 +199,17 @@ export const parsePythonWheel = async (
     throw malformedInput(
       PYTHON_WHEEL_FORMAT,
       "Selected artifact length disagrees with the retained bytes.",
+    );
+  const truncation = await zipPackageTruncation(source.prefix, source.size);
+  if (truncation !== undefined)
+    throw truncatedInput(
+      PYTHON_WHEEL_FORMAT,
+      `Python wheel ${truncation.reason}.`,
+      {
+        offset: 0,
+        field: "header",
+        extent: truncation.extent,
+      },
     );
   if (!hasZipSignature(source.prefix))
     throw unrecognizedInput(
@@ -408,8 +429,10 @@ export const parsePythonWheel = async (
       };
       noteRepeated(wheelText.path, repeated);
       if (filename !== null && wheel.tags.length > 0) {
-        const named = new Set(expandPythonWheelFilenameTags(filename));
-        const declared = new Set(wheel.tags);
+        const named = compatibilityTagSet(
+          expandPythonWheelFilenameTags(filename),
+        );
+        const declared = compatibilityTagSet(wheel.tags);
         if (
           named.size !== declared.size ||
           [...named].some((tag) => !declared.has(tag))

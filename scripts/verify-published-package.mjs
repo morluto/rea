@@ -80,8 +80,7 @@ async function verifyPublishedUpdate({
   const prefix = join(canaryRoot, "update-prefix");
   const home = join(canaryRoot, "update-home");
   const environment = {
-    ...process.env,
-    ...packageVerifierHomeEnvironment(home),
+    ...packageVerifierHomeEnvironment(home, process.env),
     OPENCODE_CONFIG: join(home, ".config", "opencode", "opencode.json"),
     npm_config_cache: join(canaryRoot, "npm-cache"),
     npm_config_prefix: prefix,

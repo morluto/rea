@@ -3,13 +3,60 @@ import { lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
 import { evidenceResult } from "../../support/mcp/toolResult.js";
-import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import {
+  expectAdapterErrorParity,
+  parseMcpToolError,
+} from "../../fixtures/mcpToolError.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { artifactInspectionResultSchema } from "../../../src/domain/artifactInspection.js";
 import { artifactExtractionResultSchema } from "../../../src/domain/artifactGraph.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { buildUnityFs } from "../../fixtures/unityfs.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
+
+cliTest.for([
+  [8, 34],
+  [20, 41],
+  [51, 52],
+] as const)(
+  "reports a %i-byte UnityFS header as truncated through CLI and MCP",
+  async ([availableBytes, requiredBytes], { cli }) => {
+    const root = await createTestTempDirectory("rea-unity-truncated-");
+    const path = join(root, "bundle");
+    const bytes = buildUnityFs([{ path: "payload.txt", data: "x" }]).subarray(
+      0,
+      availableBytes,
+    );
+    await writeFile(path, bytes);
+    const result = await cli.run({
+      arguments: ["inspect-artifact", path, "--json"],
+    });
+    expect(result.exitCode, result.stderr).toBe(1);
+    expect(result.json).toMatchObject({
+      code: "unsupported_target",
+      details: {
+        operation: "inspect_artifact",
+        path,
+        failure_kind: "truncated",
+        format: "unityfs",
+        offset: 0,
+        field: "header",
+        available_bytes: availableBytes,
+        required_bytes: requiredBytes,
+      },
+    });
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
+    expect((await call("open_binary", { path })).isError).not.toBe(true);
+    const { error } = parseMcpToolError(await call("inspect_artifact", {}));
+    const { error: _label, ...cliFacts } = result.json as Record<
+      string,
+      unknown
+    >;
+    expectAdapterErrorParity(error, cliFacts, "inspect_artifact");
+    await call("close_binary", {});
+  },
+);
 
 cliTest.for([
   "fixed header",

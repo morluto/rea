@@ -48,7 +48,7 @@ export const confirmInteractiveSetup = async (
     journey.introduced = true;
     intro("REA setup", promptStreams);
     writeLine(
-      "│  Understand local apps and binaries from your terminal or agent.",
+      "│  REA can inspect files on its own. For deeper analysis of compiled programs, it uses a separate tool such as Ghidra.",
     );
     renderDetectedSummary(context?.clientStates ?? []);
     renderKeyboardHelp(accessible);

@@ -3,8 +3,11 @@ name: PR title
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited]
+  pull_request_review:
+    types: [submitted, dismissed]
 
-permissions: {}
+permissions:
+  pull-requests: read
 
 concurrency:
   group: pr-title-${{ github.event.pull_request.number }}
@@ -26,3 +29,44 @@ jobs:
             console.error("PR title must use Conventional Commits, for example: feat: add historical source import");
             process.exit(1);
           }'
+      - name: Verify approval of the current fork revision
+        if: github.event.pull_request.head.repo.id != github.event.repository.id
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node --input-type=module <<'JS'
+          import { readFileSync } from "node:fs";
+
+          const { pull_request: pr } = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
+          const repo = `/repos/${process.env.GITHUB_REPOSITORY}`;
+          async function get(path) {
+            const response = await fetch(`${process.env.GITHUB_API_URL}${path}`, {
+              headers: {
+                Accept: "application/vnd.github+json",
+                Authorization: `Bearer ${process.env.GH_TOKEN}`,
+              },
+              signal: AbortSignal.timeout(10_000),
+            });
+            if (!response.ok) throw new Error(`GitHub API returned HTTP ${response.status}`);
+            return response.json();
+          }
+
+          const decisions = new Map();
+          for (let page = 1; ; page++) {
+            const reviews = await get(`${repo}/pulls/${pr.number}/reviews?per_page=100&page=${page}`);
+            for (const review of reviews) {
+              if (["APPROVED", "CHANGES_REQUESTED", "DISMISSED"].includes(review.state) &&
+                  review.user?.type === "User" && review.user.id !== pr.user.id) {
+                decisions.set(review.user.id, review);
+              }
+            }
+            if (reviews.length < 100) break;
+          }
+          for (const review of decisions.values()) {
+            if (review.state !== "APPROVED" || review.commit_id !== pr.head.sha) continue;
+            const { permission } = await get(`${repo}/collaborators/${encodeURIComponent(review.user.login)}/permission`);
+            if (["write", "maintain", "admin"].includes(permission)) process.exit(0);
+          }
+          console.error("A reviewer with repository write access must approve the current fork PR commit.");
+          process.exitCode = 1;
+          JS

@@ -123,6 +123,16 @@ try {
         specifications,
       );
     }
+    if (ciFastBuilt && shutdownSignal === undefined) {
+      const acceptance = specifications.find(
+        ({ project }) => project.name === "acceptance",
+      )?.project;
+      if (acceptance) {
+        const { completeDetailCommands } =
+          await import("./lib/complete-evidence.mjs");
+        acceptance.provide("cliDetailCommands", await completeDetailCommands());
+      }
+    }
     if (shutdownSignal === undefined)
       await vitest.runTestSpecifications(specifications);
   }

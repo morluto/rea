@@ -37,9 +37,15 @@ Omitting `format` never imports a file as a DOL. Detection does not run for DOL.
 
 ## What the import does
 
-REA reads the 256-byte DOL header at admission. It checks every section's file
-range and load address. It records BSS/data overlaps and computes the exact
-uninitialized BSS gaps once. Malformed headers are refused before Ghidra starts.
+REA reads the 256-byte DOL header at admission. It checks every used section's
+file range and load address and requires at least one used text section. Text
+section file offsets, load addresses and sizes must be 4-byte aligned. The
+entry point must be 4-byte aligned and lie inside a used text section. Used
+sections cannot overlap each other in the file or at their load addresses, and
+their file offsets cannot point into the 256-byte header. A BSS range may
+overlap data sections but cannot overlap text. It records BSS/data overlaps and
+computes the exact uninitialized BSS gaps once. Malformed headers are refused
+before Ghidra starts.
 
 Ghidra then runs in two steps:
 

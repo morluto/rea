@@ -8,10 +8,7 @@ const FILE = "Documents/doc.xml";
 it("checks only covered XML runs and uses the view supplied for each query", () => {
   const frame = "/root/children/[name=frame][@id=headline]";
   const run = frame + "/children/[name=run]";
-  const check = readsText([
-    { element: frame, key: "caption" },
-    { element: frame, key: "CH" },
-  ]);
+  const check = readsText(new Map([[frame, ["caption", "CH"]]]));
   const before = xml(
     '<doc><frame id="headline"><run CH="old" FONT="Regular"/></frame></doc>',
   );
@@ -194,17 +191,18 @@ describe("draftTaskFiles for a run's formatting", () => {
 });
 
 it("checks many covered XML pointers by complete ancestor segments", () => {
-  const entries = Array.from({ length: 4096 }, (_, i) => ({
-    element: "/doc/row" + i,
-    key: "CH",
-  }));
-  const check = readsText([
-    ...entries,
-    { element: "/doc/a~1b", key: "other" },
-    { element: "/doc/a~1b", key: "CH" },
-  ]);
+  const entries = Array.from(
+    { length: 4096 },
+    (_, i) => ["/doc/row" + i, ["CH"]] as const,
+  );
+  const check = readsText(
+    new Map<string, readonly string[]>([
+      ...entries,
+      ["/doc/a~1b", ["other", "CH"]],
+    ]),
+  );
   let count = 0;
-  for (const { element } of entries)
+  for (const [element] of entries)
     if (check(element + "/attributes/CH", null)) count++;
   expect(count).toBe(entries.length);
   expect(check("/doc/row10extra/attributes/CH", null)).toBe(false);
