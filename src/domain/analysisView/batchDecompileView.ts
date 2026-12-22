@@ -22,13 +22,20 @@ import {
   boundedViewLimitations,
   boundedViewMessages,
 } from "./analysisViewCoverage.js";
-import { invalidAnalysisView } from "./analysisViewErrors.js";
+import {
+  ANALYSIS_VIEW_PAGE_BYTES,
+  analysisViewPageTooLarge,
+  invalidAnalysisView,
+} from "./analysisViewErrors.js";
 import {
   createReportProjector,
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
 import type { SummaryAnalysisView } from "./analysisViewShape.js";
-import { WIDEST_VIEW_PAGE_COVERAGE } from "./analysisViewPageBudget.js";
+import {
+  viewPageBytesWithDigest,
+  WIDEST_VIEW_PAGE_COVERAGE,
+} from "./analysisViewPageBudget.js";
 import {
   analysisTextPageItemSchema,
   byteBoundedAnalysisTextPage,
@@ -376,11 +383,25 @@ export const projectBatchDecompileView = createReportProjector(
       "Pseudocode",
     );
     if (!page.ok) return page;
-    return ok({
+    const result = {
       ...base,
       item: { ...identity, ...page.value.item },
       coverage: page.value.coverage,
-    });
+    };
+    if (
+      result.item.text.length <= 2 &&
+      viewPageBytesWithDigest(result) > ANALYSIS_VIEW_PAGE_BYTES
+    )
+      return analysisViewPageTooLarge(
+        parent.evidenceId,
+        "The batch pseudocode metadata and minimum text page exceed the analysis-view byte allowance.",
+        {
+          collection: view.collection,
+          narrowing:
+            "Read or export the parent Evidence to recover the complete pseudocode and procedure identity.",
+        },
+      );
+    return ok(result);
   },
 );
 const deliveredPageSchema = z.looseObject({

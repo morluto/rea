@@ -5,6 +5,7 @@ import { scenarioCaptureFixture } from "../../../tests/fixtures/browserScenarioC
 import { evmInterfaceFixture } from "../../../tests/fixtures/evm/interface.js";
 import { emptyPcapCaptureFields } from "../../../tests/fixtures/pcap/emptyPcapCaptureFields.js";
 import { wasmArtifactFixture } from "../../../tests/fixtures/wasm/artifact.js";
+import { projectAnalysisError } from "../analysisErrorProjection.js";
 import {
   ANALYSIS_EVIDENCE_PREDICATE,
   createEvidence,
@@ -630,35 +631,36 @@ it("bounds playwright event-text pages within ANALYSIS_VIEW_PAGE_BYTES", () => {
   );
 });
 
+const batchParent = (
+  pseudocode: string,
+  name = "main",
+): AnalysisViewParent => ({
+  predicateType: ANALYSIS_EVIDENCE_PREDICATE,
+  evidenceId: PARENT_ID,
+  operation: "batch_decompile",
+  normalizedResult: {
+    items: [
+      {
+        address: "main",
+        procedure: { status: "resolved", address: "0x401000", name },
+        status: "ok",
+        pseudocode,
+        limitations: [],
+      },
+    ],
+    total: 1,
+    succeeded: 1,
+    failed: 0,
+    remaining: 0,
+  },
+  artifact: ARTIFACT,
+  limitations: [],
+});
+
 it("bounds batch-decompile pseudocode pages within ANALYSIS_VIEW_PAGE_BYTES", () => {
   const body = "中".repeat(600_000);
   const pages = collectTextPages(
-    {
-      predicateType: ANALYSIS_EVIDENCE_PREDICATE,
-      evidenceId: PARENT_ID,
-      operation: "batch_decompile",
-      normalizedResult: {
-        items: [
-          {
-            address: "main",
-            procedure: {
-              status: "resolved",
-              address: "0x401000",
-              name: "main",
-            },
-            status: "ok",
-            pseudocode: body,
-            limitations: [],
-          },
-        ],
-        total: 1,
-        succeeded: 1,
-        failed: 0,
-        remaining: 0,
-      },
-      artifact: ARTIFACT,
-      limitations: [],
-    },
+    batchParent(body),
     (offset) => ({
       kind: "batch-decompile",
       collection: "pseudocode",
@@ -677,3 +679,37 @@ it("bounds batch-decompile pseudocode pages within ANALYSIS_VIEW_PAGE_BYTES", ()
   expect(pages).toHaveLength(2);
   expect(pages.map((page) => page.text).join("")).toBe(body);
 });
+
+it.each([0, 2])(
+  "refuses batch pseudocode when the metadata cannot fit at offset %i",
+  (offset) => {
+    const parent = batchParent("😀", "x".repeat(ANALYSIS_VIEW_PAGE_BYTES));
+    const result = projectAnalysisView(parent, {
+      kind: "batch-decompile",
+      collection: "pseudocode",
+      index: 0,
+      offset,
+      limit: 2,
+    });
+    if (result.ok)
+      throw new Error(
+        `Expected a page refusal, received ${String(Buffer.byteLength(JSON.stringify(result.value)))} bytes.`,
+      );
+    expect(projectAnalysisError(result.error)).toMatchObject({
+      code: "resource_constraint",
+      details: {
+        reported_limits: {
+          parent_evidence_id: PARENT_ID,
+          collection: "pseudocode",
+          limit_bytes: ANALYSIS_VIEW_PAGE_BYTES,
+        },
+        refusal: {
+          kind: "fixed_ceiling",
+          narrowing: expect.stringContaining(
+            "Read or export the parent Evidence",
+          ),
+        },
+      },
+    });
+  },
+);
