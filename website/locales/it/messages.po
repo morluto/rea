@@ -14364,6 +14364,11 @@ msgstr ""
 "funzioni e le stringhe, poi spiega la parte che gestisce l'input dell'utente"
 " con riferimenti al codice."
 
+#: website/public/contributors/index.html:283
+msgctxt "page:contributors/index.html"
+msgid "Data last updated:"
+msgstr "Ultimo aggiornamento dei dati:"
+
 #: website/public/contributors/index.html:132
 msgctxt "page:contributors/index.html"
 msgid "Skip to content"

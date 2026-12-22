@@ -14224,6 +14224,11 @@ msgstr ""
 "Перечисли функции и строки, затем объясни часть, обрабатывающую "
 "пользовательский ввод, со ссылками на код."
 
+#: website/public/contributors/index.html:283
+msgctxt "page:contributors/index.html"
+msgid "Data last updated:"
+msgstr "Последнее обновление данных:"
+
 #: website/public/contributors/index.html:132
 msgctxt "page:contributors/index.html"
 msgid "Skip to content"

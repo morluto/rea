@@ -14263,6 +14263,11 @@ msgstr ""
 "memeriksa {ph0}. Tampilkan daftar fungsi dan string-nya, lalu jelaskan "
 "bagian yang menangani input pengguna dengan referensi ke kodenya."
 
+#: website/public/contributors/index.html:283
+msgctxt "page:contributors/index.html"
+msgid "Data last updated:"
+msgstr "Data terakhir diperbarui:"
+
 #: website/public/contributors/index.html:132
 msgctxt "page:contributors/index.html"
 msgid "Skip to content"

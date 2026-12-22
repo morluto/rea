@@ -12,12 +12,12 @@ const body =
   '<ul><li data-contributor="alice">alice</li><li data-contributor="bob">bob</li></ul>' +
   "<p data-contributors-empty hidden>No matching contributors.</p></body></html>";
 
-async function contributorsPage(t, translations, locale) {
+async function contributorsPage(t, translations, locale, timezoneId) {
   const browser = await chromium.launch({
     executablePath: process.env.REA_BROWSER_EXECUTABLE,
   });
   t.after(() => browser.close());
-  const page = await browser.newPage({ locale });
+  const page = await browser.newPage({ locale, timezoneId });
   await page.route("**/*", (route) => {
     const url = new URL(route.request().url());
     if (url.origin !== origin) return route.abort();
@@ -36,6 +36,30 @@ async function contributorsPage(t, translations, locale) {
   });
   return page;
 }
+
+await test("the snapshot date uses the page language without shifting days", async (t) => {
+  const page = await contributorsPage(
+    t,
+    (route) => route.abort(),
+    "en-US",
+    "America/Los_Angeles",
+  );
+  await page.route(origin + "/", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: body
+        .replace('lang="en"', 'lang="fr"')
+        .replace(
+          "</body>",
+          '<time data-contributors-updated datetime="2026-12-14">2026-12-14</time></body>',
+        ),
+    }),
+  );
+  await page.goto(origin + "/");
+  const updated = page.locator("time[data-contributors-updated]");
+  assert.equal(await updated.getAttribute("datetime"), "2026-12-14");
+  assert.equal(await updated.textContent(), "14 déc. 2026");
+});
 
 await test("contributors search stays usable when translations fail", async (t) => {
   const page = await contributorsPage(t, (route) => route.abort());

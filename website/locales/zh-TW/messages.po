@@ -12968,6 +12968,11 @@ msgid ""
 "the code."
 msgstr "使用 REA 和我已設定的分析工具檢查 {ph0}。列出其中的函式和字串，然後說明處理使用者輸入的部分，並提供程式碼引用。"
 
+#: website/public/contributors/index.html:283
+msgctxt "page:contributors/index.html"
+msgid "Data last updated:"
+msgstr "資料最後更新："
+
 #: website/public/contributors/index.html:132
 msgctxt "page:contributors/index.html"
 msgid "Skip to content"

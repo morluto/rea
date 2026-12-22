@@ -14015,6 +14015,11 @@ msgstr ""
 "แสดงรายการฟังก์ชันและสตริง "
 "แล้วอธิบายส่วนที่จัดการอินพุตของผู้ใช้พร้อมอ้างอิงโค้ด"
 
+#: website/public/contributors/index.html:283
+msgctxt "page:contributors/index.html"
+msgid "Data last updated:"
+msgstr "อัปเดตข้อมูลล่าสุด:"
+
 #: website/public/contributors/index.html:132
 msgctxt "page:contributors/index.html"
 msgid "Skip to content"

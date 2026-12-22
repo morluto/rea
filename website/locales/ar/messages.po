@@ -13888,6 +13888,11 @@ msgstr ""
 "استخدم REA مع أداة التحليل التي أعددتها لفحص {ph0}. اعرض الدوال والنصوص، ثم "
 "اشرح الجزء الذي يعالج مدخلات المستخدم مع الإشارة إلى الكود."
 
+#: website/public/contributors/index.html:283
+msgctxt "page:contributors/index.html"
+msgid "Data last updated:"
+msgstr "آخر تحديث للبيانات:"
+
 #: website/public/contributors/index.html:132
 msgctxt "page:contributors/index.html"
 msgid "Skip to content"

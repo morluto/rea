@@ -14378,6 +14378,11 @@ msgstr ""
 " sus funciones y cadenas, y después explica la parte que procesa la entrada "
 "del usuario con referencias al código."
 
+#: website/public/contributors/index.html:283
+msgctxt "page:contributors/index.html"
+msgid "Data last updated:"
+msgstr "Última actualización de los datos:"
+
 #: website/public/contributors/index.html:132
 msgctxt "page:contributors/index.html"
 msgid "Skip to content"

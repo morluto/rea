@@ -1753,6 +1753,12 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             WEBSITE.sync_pages(root)
             source = page.read_text()
             doc = Document(source)
+            dates = [node for node in doc.nodes if "data-contributors-updated" in node.attrs]
+            self.assertEqual(len(dates), 1)
+            [updated] = dates
+            self.assertEqual(updated.tag, "time")
+            self.assertEqual(updated.attrs["datetime"], data["updated"])
+            self.assertEqual(source[updated.open_end:updated.end_start], data["updated"])
             cards = [node for node in doc.nodes if "data-contributor" in node.attrs]
             self.assertEqual([node.attrs["data-contributor"] for node in cards], ["Amber", "beta", "Zulu"])
             links = [node.attrs["href"] for node in doc.nodes if node.attrs.get("class") == "contributor-card"]
@@ -1764,6 +1770,26 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             translated_units = [unit[1] for unit in prose_units(source, "contributors/index.html")]
             for person in people:
                 self.assertFalse(any(person["login"] in unit for unit in translated_units))
+            self.assertIn("Data last updated:", translated_units)
+            self.assertNotIn(data["updated"], translated_units)
+
+            for updated in (None, "20261015", "2026-02-30"):
+                with self.subTest(updated=updated):
+                    if updated is None:
+                        data.pop("updated")
+                    else:
+                        data["updated"] = updated
+                    snapshot.write_text(json.dumps(data))
+                    with self.assertRaises(ValueError):
+                        WEBSITE.sync_pages(root)
+                    self.assertEqual(page.read_text(), source)
+
+            data["updated"] = "2026-10-16"
+            snapshot.write_text(json.dumps(data))
+            with self.assertRaisesRegex(ValueError, "Shared HTML is stale"):
+                WEBSITE.sync_pages(root, check=True)
+            WEBSITE.sync_pages(root)
+            self.assertEqual(page.read_text(), source.replace("2026-10-15", "2026-10-16"))
 
     def test_commit_authors_reject_colliding_non_integer_ids_before_deduplication(self):
         sha = "a" * 40
