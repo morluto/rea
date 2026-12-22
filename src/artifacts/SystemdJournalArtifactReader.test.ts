@@ -50,6 +50,17 @@ it("reports a journal file's header and object headers as the root occurrence", 
   });
 });
 
+it("reports journal header bytes past the modeled header as uninterpreted", async () => {
+  const inventory = await scanJournal(
+    "extended-header.journal",
+    journalBytes({ headerSize: 280 }),
+  );
+  expect(inventory.manifest.root_format).toBe("systemd-journal");
+  expect(inventory.limitations.join(" ")).toContain(
+    "the header declares 280 bytes; 8 byte(s) after the modeled 272-byte header were not interpreted",
+  );
+});
+
 it("names every flag bit the header and objects declare", async () => {
   const inventory = await scanJournal(
     "flags.journal",
@@ -347,9 +358,9 @@ it("starts the object-header window at a selected index", async () => {
     objectHeaderStart: 32,
   });
   try {
-    for await (const _entry of reader.entries()) {
-      // No members.
-    }
+    await expect(
+      reader.entries()[Symbol.asyncIterator]().next(),
+    ).resolves.toMatchObject({ done: true });
     const metadata = reader.formatMetadata();
     if (metadata?.kind !== "systemd-journal")
       throw new Error("Expected systemd-journal metadata");

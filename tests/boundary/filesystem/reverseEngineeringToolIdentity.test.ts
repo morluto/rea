@@ -385,21 +385,23 @@ posix(
       throw Object.assign(new Error("uv_cwd"), { code: "ENOENT" });
     });
     await expect(
-      lookupExecutable("rizin", workingDirectory, `${directory}${delimiter}.`),
+      lookupExecutable("rizin", workingDirectory, {
+        PATH: `${directory}${delimiter}.`,
+      }),
     ).resolves.toEqual({ status: "found", path: executable });
     expect(workingDirectory).not.toHaveBeenCalled();
     await expect(
-      lookupExecutable("rizin", workingDirectory, `.${delimiter}${directory}`),
+      lookupExecutable("rizin", workingDirectory, {
+        PATH: `.${delimiter}${directory}`,
+      }),
     ).resolves.toEqual({ status: "found", path: executable });
     expect(workingDirectory).toHaveBeenCalledOnce();
     const earlier = await rizinExecutableFixture();
     const reachable = relative(process.cwd(), dirname(earlier.executable));
     await expect(
-      lookupExecutable(
-        "rizin",
-        workingDirectory,
-        `${reachable}${delimiter}${directory}`,
-      ),
+      lookupExecutable("rizin", workingDirectory, {
+        PATH: `${reachable}${delimiter}${directory}`,
+      }),
     ).resolves.toMatchObject({ status: "no-working-directory" });
   },
 );
@@ -415,35 +417,35 @@ posix(
     const unexecutable = dirname((await rizinExecutableFixture()).executable);
     await chmod(join(unexecutable, "rizin"), 0o644);
     const cwd = () => process.cwd();
-    const stopped = await lookupExecutable(
-      "rizin",
-      cwd,
-      `${looped}${delimiter}${directory}`,
-    );
+    const stopped = await lookupExecutable("rizin", cwd, {
+      PATH: `${looped}${delimiter}${directory}`,
+    });
     expect(stopped).toEqual({
       status: "missing",
       checked: [`${join(looped, "rizin")} (ELOOP)`],
       stoppedAt: { candidate: join(looped, "rizin"), code: "ELOOP" },
     });
     await expect(
-      lookupExecutable("rizin", cwd, `${unexecutable}${delimiter}${directory}`),
+      lookupExecutable("rizin", cwd, {
+        PATH: `${unexecutable}${delimiter}${directory}`,
+      }),
     ).resolves.toEqual({ status: "found", path: executable });
-    await expect(lookupExecutable("rizin", cwd, unexecutable)).resolves.toEqual(
-      {
-        status: "missing",
-        checked: [`${join(unexecutable, "rizin")} (EACCES)`],
-        deniedAt: {
-          candidate: join(unexecutable, "rizin"),
-          reason: "permission",
-        },
+    await expect(
+      lookupExecutable("rizin", cwd, { PATH: unexecutable }),
+    ).resolves.toEqual({
+      status: "missing",
+      checked: [`${join(unexecutable, "rizin")} (EACCES)`],
+      deniedAt: {
+        candidate: join(unexecutable, "rizin"),
+        reason: "permission",
       },
-    );
+    });
     const failing = join(unexecutable, "rizin");
     await expect(
       lookupExecutable(
         "rizin",
         cwd,
-        `${unexecutable}${delimiter}${directory}`,
+        { PATH: `${unexecutable}${delimiter}${directory}` },
         {
           access: async (target, mode) => {
             if (target === failing)
@@ -461,7 +463,7 @@ posix(
       lookupExecutable(
         "rizin",
         cwd,
-        `${unexecutable}${delimiter}${directory}`,
+        { PATH: `${unexecutable}${delimiter}${directory}` },
         {
           stat: async (target) => {
             if (target === failing)
@@ -490,7 +492,9 @@ posix(
     const skipped =
       process.platform === "linux" || process.platform === "darwin";
     await expect(
-      lookupExecutable("rizin", cwd, `${longEntry}${delimiter}${directory}`),
+      lookupExecutable("rizin", cwd, {
+        PATH: `${longEntry}${delimiter}${directory}`,
+      }),
     ).resolves.toEqual(
       skipped
         ? { status: "found", path: executable }
@@ -505,11 +509,9 @@ posix(
     );
     const longComponent = `/${"a".repeat(300)}`;
     await expect(
-      lookupExecutable(
-        "rizin",
-        cwd,
-        `${longComponent}${delimiter}${directory}`,
-      ),
+      lookupExecutable("rizin", cwd, {
+        PATH: `${longComponent}${delimiter}${directory}`,
+      }),
     ).resolves.toEqual({
       status: "missing",
       checked: [`${longComponent}/rizin (ENAMETOOLONG)`],

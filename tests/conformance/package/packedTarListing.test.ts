@@ -1,6 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { parseTarListing } from "../../../scripts/lib/verify-package-listing.mjs";
+import type { PackageVerifierCommands } from "../../../scripts/lib/verify-package-commands.mjs";
+import {
+  extractPackageFiles,
+  parseTarListing,
+} from "../../../scripts/lib/verify-package-listing.mjs";
 
 const packedBridges = [
   "package/bridge/hopper_bridge.py",
@@ -44,5 +48,45 @@ describe("packed tar listing", () => {
       "package/a\r",
       "package/b",
     ]);
+  });
+});
+
+describe("full Linux package extraction", () => {
+  const extract = (exec: PackageVerifierCommands["exec"]) =>
+    extractPackageFiles({
+      commands: { exec },
+      tarball: "plugin.tgz",
+      extractionRoot: "plugin",
+      extractPlugin: true,
+      platform: "linux",
+    });
+  const extraction = ["tar", ["-xzvf", "plugin.tgz", "-C", "plugin"]];
+  const member = "package/with space.js";
+
+  it("uses the extraction listing without reading the archive again", async () => {
+    const exec = vi.fn(async () => ({ stdout: member + "\n", stderr: "" }));
+    expect(await extract(exec)).toEqual([member]);
+    expect(exec.mock.calls).toEqual([extraction]);
+  });
+
+  it("lists without extracting again when verbose output goes to stderr", async () => {
+    const exec = vi
+      .fn<PackageVerifierCommands["exec"]>()
+      .mockResolvedValueOnce({ stdout: "", stderr: "x " + member + "\n" })
+      .mockResolvedValueOnce({ stdout: member + "\n", stderr: "" });
+    expect(await extract(exec)).toEqual([member]);
+    expect(exec.mock.calls).toEqual([
+      extraction,
+      ["tar", ["-tf", "plugin.tgz"]],
+    ]);
+  });
+
+  it("propagates extraction failure without falling back to listing", async () => {
+    const failure = new Error("truncated archive");
+    const exec = vi
+      .fn<PackageVerifierCommands["exec"]>()
+      .mockRejectedValue(failure);
+    await expect(extract(exec)).rejects.toBe(failure);
+    expect(exec.mock.calls).toEqual([extraction]);
   });
 });

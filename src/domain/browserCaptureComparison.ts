@@ -88,13 +88,15 @@ export type BrowserCaptureComparisonRequest = z.output<
   typeof browserCaptureComparisonRequestSchema
 >;
 
+const scenarioOnlyFields = Object.keys(
+  browserScenarioCaptureSchema.shape,
+).filter((field) => !(field in webPageInspectionSchema.shape));
+
 export const isScenarioCaptureDocument = (document: unknown): boolean =>
   typeof document === "object" &&
   document !== null &&
   !("inspection" in document) &&
-  Object.keys(browserScenarioCaptureSchema.shape).some(
-    (field) => field in document,
-  );
+  scenarioOnlyFields.some((field) => field in document);
 
 export type BrowserCaptureComparisonInput = z.output<
   typeof browserCaptureComparisonInputSchema

@@ -1315,6 +1315,7 @@ export class BinarySession
       router: this.#providerRouter,
       runtimeUnavailability: this.#runtimeAvailability.entries,
       runId: run?.runId,
+      sessionResets: client?.sessionResets?.() ?? [],
       runtimeLineageSnapshots: client?.runtimeLineageSnapshots?.() ?? [],
       requestActivitySnapshots: client?.requestActivitySnapshots?.() ?? [],
       providerOperationHealth: client?.operationHealthSnapshot?.() ?? null,

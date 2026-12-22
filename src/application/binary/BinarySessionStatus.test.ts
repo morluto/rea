@@ -194,6 +194,7 @@ const projectStatus = async (
     router,
     runtimeUnavailability: options.runtimeUnavailability ?? new Map(),
     runId: undefined,
+    sessionResets: [],
     runtimeLineageSnapshots: [],
     requestActivitySnapshots: [],
     ...(options.detail === undefined ? {} : { detail: options.detail }),

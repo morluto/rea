@@ -5,10 +5,6 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { z } from "zod";
 
-import {
-  isDarwinGatedTestSource,
-  isWindowsX64GatedTestSource,
-} from "./darwin-gated-tests.mjs";
 import { compareSelectionShadow } from "./selection-shadow.mjs";
 import { summaryCell, summaryTextLine } from "./summary-text.mjs";
 import { parseTestSelection } from "./test-selection.mjs";
@@ -117,6 +113,8 @@ if (passed && verifyInventory) {
       `Incomplete ${selected ? "selected" : "portable"} test inventory: ${JSON.stringify({ missing, unexpected, duplicateFiles: actual.length - actualSet.size })}`,
     );
   if (skippedFiles.length === files.length) {
+    const { isDarwinGatedTestSource } =
+      await import("./darwin-gated-tests.mjs");
     const gated = await Promise.all(
       files.map(async ({ name }) =>
         isDarwinGatedTestSource(await readSkippedSource(name)),
@@ -131,7 +129,9 @@ if (passed && verifyInventory) {
         (_, index) => !appleSelected || !gated[index],
       );
     }
-  } else if (selected) {
+  } else if (selected && skippedFiles.length > 0) {
+    const { isWindowsX64GatedTestSource } =
+      await import("./darwin-gated-tests.mjs");
     const gated = await Promise.all(
       skippedFiles.map(async ({ name }) =>
         isWindowsX64GatedTestSource(await readSkippedSource(name)),

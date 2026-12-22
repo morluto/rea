@@ -1,3 +1,4 @@
+import { artifactFileByteSource } from "./ArtifactFileRange.js";
 import { isAborted } from "../domain/analysisErrorCore.js";
 import { addAbortListener } from "node:events";
 import { Readable } from "node:stream";
@@ -94,25 +95,20 @@ export class DotnetBundleArtifactReader implements ArtifactReader {
 
   async #prepare(signal?: AbortSignal): Promise<void> {
     const source = await this.#source.readSelectedPath(signal);
+    const bytes = artifactFileByteSource(
+      source.handle,
+      source.initial.size,
+      signal,
+    );
     const header =
       this.#admission?.headerOffset ??
-      (await findDotnetBundleHeader(
-        source.handle,
-        source.initial.size,
-        signal,
-      ));
+      (await findDotnetBundleHeader(bytes, signal));
     if (header === undefined)
       throw unsupportedArtifact(
         "dotnet-bundle",
         "Selected file has no .NET bundle header",
       );
-    const bundle = await readDotnetBundle(
-      source.handle,
-      source.initial.size,
-      header,
-      signal,
-      this.limits,
-    );
+    const bundle = await readDotnetBundle(bytes, header, signal, this.limits);
     await this.#source.readSelectedPath(signal);
     this.#assertOpen(signal);
     const trailingBytes = source.initial.size - bundle.manifestEnd;

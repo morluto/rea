@@ -754,6 +754,75 @@ cliTest.for([
 );
 
 cliTest(
+  "distinguishes Gradle dependencies that request different capabilities of one module",
+  async ({ cli }) => {
+    const dependency = {
+      group: "org.example",
+      module: "plugin-api",
+      version: { requires: "1.7.20" },
+    };
+    const requesting = (name: string) => ({
+      ...dependency,
+      requestedCapabilities: [{ group: "org.example", name }],
+    });
+    const path = await tempFile(
+      "rea-gradle-capabilities-",
+      "plugin-1.7.20.module",
+      JSON.stringify({
+        formatVersion: "1.1",
+        component: {
+          group: "org.example",
+          module: "plugin",
+          version: "1.7.20",
+        },
+        variants: [
+          {
+            name: "gradle70RuntimeElements",
+            dependencies: [
+              dependency,
+              requesting("plugin-api-gradle70"),
+              requesting("plugin-api-test-fixtures"),
+            ],
+            capabilities: [
+              {
+                group: "org.example",
+                name: "plugin-gradle70",
+                version: "1.7.20",
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    const result = await inspectMetadataJson(cli, path);
+    expect(result.exitCode, result.stderr).toBe(0);
+    const { normalized_result: report } = outputSchema.parse(result.json);
+    expect(
+      report.dependencies.map((row) => row.requested_capabilities),
+    ).toEqual([
+      undefined,
+      [{ group: "org.example", name: "plugin-api-gradle70", version: null }],
+      [
+        {
+          group: "org.example",
+          name: "plugin-api-test-fixtures",
+          version: null,
+        },
+      ],
+    ]);
+    expect(report.gradle?.variants).toMatchObject([
+      {
+        name: "gradle70RuntimeElements",
+        capabilities: [
+          { group: "org.example", name: "plugin-gradle70", version: "1.7.20" },
+        ],
+      },
+    ]);
+    await checkRetainedMavenEvidence(cli, path, report);
+  },
+);
+
+cliTest(
   "preserves Gradle rejection limits and malformed-input identity through CLI and MCP",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-gradle-rejections-");

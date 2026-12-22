@@ -76,6 +76,28 @@ const dependencies = ({
 });
 
 describe("MCP runtime errors", () => {
+  it.each([undefined, "http"] as const)(
+    "starts with a warning over %s transport when only the Ghidra settings are invalid",
+    async (transport) => {
+      const output: string[] = [];
+      const shutdown: Array<() => void> = [];
+      const status = await run({
+        ...dependencies({
+          output,
+          shutdown,
+          exitCodes: [],
+          serve: () => ({ close: () => Promise.resolve() }),
+        }),
+        ...(transport === undefined ? {} : { transport }),
+        env: { REA_GHIDRA_PROJECT_PATH: resolve("packed.gzf") },
+      });
+      shutdown[0]?.();
+      await nextTurn();
+      expect(status).toBe(0);
+      expect(output.join("")).toContain("REA_GHIDRA_PROJECT_PATH");
+    },
+  );
+
   it("imports the compiled runtime when argv[1] is a missing synthetic path", () => {
     const runtimeUrl = pathToFileURL(resolve("dist/main.js")).href;
     const script = [
