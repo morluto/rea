@@ -1,5 +1,8 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { expect } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -8,6 +11,14 @@ import {
   cliTest,
   definedCliEnvironment,
 } from "../../support/cli/cliFixture.js";
+import {
+  createCliSessionFrameReader,
+  encodeCliSessionFrame,
+} from "../../support/cli/cliCommandSessionFrames.mjs";
+
+const sessionWorker = fileURLToPath(
+  new URL("../../support/cli/cliCommandSessionWorker.mjs", import.meta.url),
+);
 
 cliTest.for([
   { name: "a formatted version report", arguments: ["--version", "--json"] },
@@ -75,3 +86,60 @@ registerHooks({ load(url, context, next) {
     expect(await readFile(marker, "utf8")).toBe("loaded");
   },
 );
+
+cliTest("starts a session worker before loading the one-shot CLI", async () => {
+  const home = await createTestTempDirectory("rea-session-one-shot-");
+  const marker = join(home, "one-shot");
+  const hook = `import { registerHooks } from "node:module";
+import { writeFileSync } from "node:fs";
+registerHooks({ load(url, context, next) {
+  if (url.endsWith("/dist/cli-runtime/cliOneShot.js")) writeFileSync(${JSON.stringify(marker)}, "loaded");
+  return next(url, context);
+} });`;
+  const environment = definedCliEnvironment(
+    cliProcessEnvironment(
+      {
+        NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(hook)}`,
+        REA_LOG_LEVEL: "silent",
+      },
+      undefined,
+      home,
+    ),
+  );
+  const child = spawn(process.execPath, [sessionWorker], {
+    cwd: process.cwd(),
+    env: environment,
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  try {
+    const frames: unknown[] = [];
+    const waiting: Array<(frame: unknown) => void> = [];
+    const nextFrame = (): Promise<unknown> => {
+      const frame = frames.shift();
+      return frame === undefined
+        ? new Promise((resolve) => waiting.push(resolve))
+        : Promise.resolve(frame);
+    };
+    const reader = createCliSessionFrameReader((frame) => {
+      const resolve = waiting.shift();
+      if (resolve === undefined) frames.push(frame);
+      else resolve(frame);
+    });
+    child.stdout.on("data", reader);
+    expect(await nextFrame()).toEqual({ ready: true });
+    await expect(readFile(marker)).rejects.toMatchObject({ code: "ENOENT" });
+    child.stdin.write(
+      encodeCliSessionFrame({
+        id: 1,
+        arguments: ["--version"],
+        cwd: home,
+        env: environment,
+      }),
+    );
+    expect(await nextFrame()).toMatchObject({ id: 1, exitCode: 0 });
+    expect(await readFile(marker, "utf8")).toBe("loaded");
+  } finally {
+    child.kill();
+    await once(child, "close");
+  }
+});

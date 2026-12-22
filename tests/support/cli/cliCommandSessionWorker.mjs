@@ -42,8 +42,8 @@ if (!(await compiledRuntimeExists(packageRoot, runtimeFiles))) {
 
 const { closeCliResources } =
   await import("../../../dist/cli-runtime/cliResources.js");
-const { runOneShotCli } =
-  await import("../../../dist/cli-runtime/cliOneShot.js");
+/** @type {typeof import("../../../dist/cli-runtime/cliOneShot.js").runOneShotCli | undefined} */
+let loadedOneShotCli;
 /** @type {Array<() => unknown>} */
 const cleanupTasks = [closeCliResources];
 
@@ -162,6 +162,11 @@ async function handle(value) {
 }
 
 async function runOneShot(args) {
+  const runOneShotCli =
+    loadedOneShotCli ??
+    (loadedOneShotCli = (
+      await import("../../../dist/cli-runtime/cliOneShot.js")
+    ).runOneShotCli);
   const stdoutChunks = [];
   const stderrChunks = [];
   const originalStdoutWrite = process.stdout.write.bind(process.stdout);
