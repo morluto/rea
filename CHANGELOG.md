@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Report non-NUL bytes hidden in MQL resource slot padding as unknown inventory coverage instead of complete. [#23409](https://github.com/morluto/rea/issues/23409).
+
 - Report ISO 9660 bytes after the declared volume space, and a declared volume larger than the image, as unknown coverage instead of complete. [#23411](https://github.com/morluto/rea/issues/23411).
 
 - Report nonzero bytes hidden in universal Mach-O slice alignment padding instead of claiming complete coverage. [#23405](https://github.com/morluto/rea/issues/23405).
@@ -17,6 +19,8 @@
 - Get faster shell completions when choosing a top-level `rea` command.
 
 - Show help faster for `rea`, `rea --help` and `rea -h` by reading the command list recorded during the build.
+
+- Decode inline `data:` source maps in web bundle analysis without fetching them, and report only `data:` for them in passive script inventory. [#23275](https://github.com/morluto/rea/pull/23275). Thanks @sx4im.
 
 - Compare normalized function text faster when many qualified symbols share the same suffix.
 
@@ -585,6 +589,8 @@
 - Enable website copy controls while translations load and update active feedback when the labels arrive. [#21825](https://github.com/morluto/rea/pull/21825). Thanks @Zarl-prog.
 
 - Report a model artifact that ends inside the four-byte ZIP local header signature as truncated. Thanks @Plastic-time.
+
+- Report ZIP archives cut inside a declared entry or central directory record as truncated, with the available and required byte counts. [#23265](https://github.com/morluto/rea/pull/23265). Thanks @Febrianggi.
 
 - Update the reading-page contents highlight when a section link is copied. [#21491](https://github.com/morluto/rea/pull/21491). Thanks @XiaoBinGan.
 
@@ -1224,6 +1230,8 @@
 - Format JSON numbers, booleans and null directly when hashing canonical Evidence.
 
 - Report bytes between an NRO ASET header and its declared icon, NACP and RomFS ranges, or between two of those ranges, as unknown coverage instead of complete. Thanks @Plastic-time.
+
+- Report unaccounted bytes, nonzero payload alignment padding, and overlapping ranges inside ROMFS images as unknown coverage. [#23246](https://github.com/morluto/rea/pull/23246). Thanks @0718lol.
 
 - Reuse canonical key ordering across repeated Evidence rows with matching field layouts.
 
