@@ -112,8 +112,11 @@ const createMcpServer = (
     {
       capabilities: {},
       maxToolInputElements: configured.value,
-      instructions: serverInstructions(session !== undefined, (tool) =>
-        isToolFamilyAdvertised(advertisedToolFamilies, toolFamilyId(tool)),
+      instructions: serverInstructions(
+        session !== undefined,
+        advertisedToolFamilies,
+        (tool) =>
+          isToolFamilyAdvertised(advertisedToolFamilies, toolFamilyId(tool)),
       ),
     },
     session === undefined
