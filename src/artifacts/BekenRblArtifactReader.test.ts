@@ -483,6 +483,39 @@ it("reports multiple simultaneous checksum and raw-hash contradictions without l
       }),
     ]),
   );
+
+  const outDir = await createTestTempDirectory("rea-beken-rbl-multi-bad-out-");
+  const resourceScope = new ArtifactResourceScope();
+  try {
+    const extracted = await extractArtifact({
+      inputPath: path,
+      inputFormat: "beken-rbl",
+      outputRoot: join(outDir, "out"),
+      environment: process.env,
+      integrityPolicy: "record-and-continue",
+      resourceScope,
+    });
+    expect(extracted.artifacts).toHaveLength(1);
+    expect(extracted.artifacts[0]?.relative_path).toBe("payload.bin");
+    expect(extracted.integrity_contradictions).toHaveLength(3);
+    expect(
+      extracted.integrity_contradictions.every(
+        (contradiction) => contradiction.logical_path === ".",
+      ),
+    ).toBe(true);
+    expect(extracted.limitations).toContain(
+      "The container contradicts its declared integrity metadata; every extracted file is observed-untrusted.",
+    );
+    expect(
+      extracted.limitations.some((line) =>
+        /extracted file\(s\) contradict declared integrity metadata/iu.test(
+          line,
+        ),
+      ),
+    ).toBe(false);
+  } finally {
+    await resourceScope.close();
+  }
 });
 
 it("distinguishes erased 0xff trailing padding from mixed tails including past 64 KiB", async () => {
