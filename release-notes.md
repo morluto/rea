@@ -2183,6 +2183,7 @@
 * **desktop:** stop scanning text once the nearest draft guards are known ([#20613](https://github.com/morluto/rea/issues/20613)) ([35c4b8c](https://github.com/morluto/rea/commit/35c4b8c6f56df21e9362be763b5bf88b2c529c4f))
 * **devicetree:** reuse retained page lookups ([#20317](https://github.com/morluto/rea/issues/20317)) ([43b4b5b](https://github.com/morluto/rea/commit/43b4b5bef162e23bd3addda3e3b136962e107908))
 * **devicetree:** validate and count string bytes in one pass ([#20316](https://github.com/morluto/rea/issues/20316)) ([78f9305](https://github.com/morluto/rea/commit/78f9305b53a08ce26a2bf6723244afd6d91e69e0))
+* **domain:** reuse canonical key encoding across digests ([#23240](https://github.com/morluto/rea/issues/23240)) ([4007f9c](https://github.com/morluto/rea/commit/4007f9ceba88a9f9d59518fc45380701a4b78d7c))
 * **domain:** skip redundant searches across shared symbol suffixes ([#23337](https://github.com/morluto/rea/issues/23337)) ([2067703](https://github.com/morluto/rea/commit/20677032327a5dfae97176845e9f6b10156528e1))
 * **domain:** use native string ordering when canonical keys have no surrogates ([#20877](https://github.com/morluto/rea/issues/20877)) ([e75f403](https://github.com/morluto/rea/commit/e75f4037b70f1eb44f4015acb2d68f952c8e54dd))
 * **elf:** bound unwind section lookups to the returned page ([#20461](https://github.com/morluto/rea/issues/20461)) ([53f46a5](https://github.com/morluto/rea/commit/53f46a5c83e277ae1708031528e39bcc4ffe049d))
