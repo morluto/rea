@@ -52,13 +52,11 @@ async function readHostLinuxDistribution() {
 }
 
 export async function verifyPackageDiscovery({ commands, cli, environment }) {
-  const help = await commands.run(cli, ["--help"], environment);
-  const llms = await commands.run(cli, ["--llms"], environment);
-  const doctorExecution = await commands.runWithStatus(
-    cli,
-    ["doctor", "--json"],
-    environment,
-  );
+  const [help, llms, doctorExecution] = await Promise.all([
+    commands.run(cli, ["--help"], environment),
+    commands.run(cli, ["--llms"], environment),
+    commands.runWithStatus(cli, ["doctor", "--json"], environment),
+  ]);
   const doctor = JSON.parse(doctorExecution.stdout);
   const { supportedSetupHost, hopperReadinessRequired, hopperSetupSupported } =
     packageSetupSupport(doctor.checks, {
