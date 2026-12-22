@@ -77,6 +77,8 @@ const artifactChangeSchema = z.object({
     .regex(/^art_[a-f0-9]{64}$/u)
     .nullable(),
   evidence_links: z.array(evidenceIdSchema).min(2),
+  left_executable: z.boolean().optional(),
+  right_executable: z.boolean().optional(),
 });
 
 export const artifactComparisonResultSchema = z
@@ -480,6 +482,14 @@ interface ClassifyPathInput {
 
 const buildArtifactChangeBase = (input: ClassifyPathInput) => ({
   logical_path: input.path,
+  ...(input.leftOccurrence?.executable != null &&
+  input.rightOccurrence?.executable != null &&
+  input.leftOccurrence.executable !== input.rightOccurrence.executable
+    ? {
+        left_executable: input.leftOccurrence.executable,
+        right_executable: input.rightOccurrence.executable,
+      }
+    : {}),
   left_occurrence_id: input.leftOccurrence?.occurrence_id ?? null,
   right_occurrence_id: input.rightOccurrence?.occurrence_id ?? null,
   left_artifact_id: input.leftOccurrence?.artifact_id ?? null,
