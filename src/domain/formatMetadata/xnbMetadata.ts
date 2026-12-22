@@ -29,4 +29,3 @@ export const xnbEntryMetadataSchema = z.strictObject({
   role: z.literal("payload"),
   compression: z.enum(["none", "lzx", "lz4"]),
 });
-export type XnbEntryMetadata = z.infer<typeof xnbEntryMetadataSchema>;

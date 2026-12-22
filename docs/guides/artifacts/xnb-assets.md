@@ -21,6 +21,10 @@ Root `format_metadata` (`kind: "xnb"`) holds:
 `type_readers` and `shared_resource_count` are null when the payload is
 compressed or its list cannot be read.
 
+The summary view uses kind `xnb-summary`. Its `type_readers` holds the leading
+readers that fit 8 KiB as `items` and counts the rest in `omitted`. The complete
+Evidence keeps the full list.
+
 ## Members
 
 `payload.bin` holds the bytes after the header as stored, so a compressed

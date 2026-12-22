@@ -58,6 +58,7 @@ import { androidOtaPayloadSummaryMetadataSchema } from "./androidOtaPayloadSumma
 import { androidVbmetaSummaryMetadataSchema } from "./androidVbmetaSummary.js";
 import { mcubootSummaryMetadataSchema } from "./mcubootSummary.js";
 import { ubiImageSummaryMetadataSchema } from "./ubiImageSummary.js";
+import { xnbSummaryMetadataSchema } from "./xnbSummary.js";
 import { systemdJournalObjectHeaderSchema } from "../formatMetadata/androidAndSystemMetadata.js";
 import {
   espFlashImageSummaryMetadataSchema,
@@ -209,6 +210,7 @@ export const artifactInventorySummarySchema = z.strictObject({
       androidVbmetaSummaryMetadataSchema,
       mcubootSummaryMetadataSchema,
       ubiImageSummaryMetadataSchema,
+      xnbSummaryMetadataSchema,
     ])
     .exactOptional(),
   available_counts: z.strictObject({
