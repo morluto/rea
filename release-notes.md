@@ -824,6 +824,7 @@
 * **investigation:** classify occupied retention capacity ([#19337](https://github.com/morluto/rea/issues/19337)) ([e171893](https://github.com/morluto/rea/commit/e171893bef7145a2626a3c1f0e9348851a67ac9d))
 * **investigation:** explain and classify retention allowance refusals ([#21707](https://github.com/morluto/rea/issues/21707)) ([a5ce821](https://github.com/morluto/rea/commit/a5ce8219ed4406fa1bb8139d41f11c86b50f89cc))
 * **iso9660:** keep names that contain percent escapes ([#19325](https://github.com/morluto/rea/issues/19325)) ([e1a7a01](https://github.com/morluto/rea/commit/e1a7a014211bba02c5ced2778d100057e168f859))
+* **iso9660:** report bytes after the declared volume space ([#23417](https://github.com/morluto/rea/issues/23417)) ([8068c4a](https://github.com/morluto/rea/commit/8068c4ab118001caa8078b5d0a210b9d894ee19e))
 * **iso9660:** report descriptors cut before the version byte as truncated ([#21576](https://github.com/morluto/rea/issues/21576)) ([b079607](https://github.com/morluto/rea/commit/b079607b3cc8d6fe770dbce0507f7fca6598f179))
 * **javascript:** aggregate semantic omission summaries ([#19504](https://github.com/morluto/rea/issues/19504)) ([386ebff](https://github.com/morluto/rea/commit/386ebffbdeb2e813b52432f7878261f3095e620f))
 * **javascript:** anchor import.meta.dirname and import.meta.filename paths ([#20200](https://github.com/morluto/rea/issues/20200)) ([6231edc](https://github.com/morluto/rea/commit/6231edcaff1116cb314071b678992964ec4a2b07))
