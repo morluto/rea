@@ -196,7 +196,7 @@ class Node:
 
 
 class BodyStarted(Exception):
-    """The implicit head position cannot change once the body starts."""
+    pass
 
 
 class ImplicitHeadScanner(HeadTitleParser):
