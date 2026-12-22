@@ -446,10 +446,7 @@ const BUILTIN_MODULE_SHARED_MARKERS: Readonly<
 > = {
   cluster: EVENT_EMITTER_INSTANCE,
   process: EVENT_EMITTER_INSTANCE,
-  stream: [
-    ["stream", ["Stream"]],
-    ["events", []],
-  ],
+  stream: [["events", []]],
 };
 
 const CONSTRUCTOR_PROTOTYPE = ["constructor", "prototype"] as const;

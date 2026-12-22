@@ -15,6 +15,7 @@ import {
   TYPESCRIPT_5_9_IMPORT_STAR,
   TYPESCRIPT_IMPORT_DEFAULT,
 } from "./javascriptModuleInterop.fixture.js";
+import { semanticRequireExportsIdentity } from "./javascriptSemanticRequireOrigin.js";
 
 const NAMESPACE_HELPERS = [
   ["TypeScript 3.9 __importStar", TYPESCRIPT_3_9_IMPORT_STAR, "__importStar"],
@@ -945,6 +946,70 @@ describe("Unproven builtin module interop", () => {
       spawns(`${TYPESCRIPT_IMPORT_DEFAULT} ${marked} ${convert} ${read}`),
     ).toBe(0);
     expect(spawns(`${DEFAULT} ${marked} ${read}`)).toBe(1);
+  });
+
+  it.each([
+    ["__importDefault", TYPESCRIPT_IMPORT_DEFAULT, "__importDefault"],
+    ["__importStar", TYPESCRIPT_5_9_IMPORT_STAR, "__importStar"],
+    ["__toESM", ESBUILD_MODULE_INTEROP, "__toESM"],
+  ] as const)(
+    "checks %s markers written through repeated module self-aliases",
+    (_name, helper, wrap) => {
+      const origins = (module: string, before: string, after = "") =>
+        analyzeCommonJsSemanticFixture(
+          `${helper} ${before} const ns = ${wrap}(require("${module}"));
+           ${after} const saved = ns.default; module.exports = saved;`,
+        ).bindings.find(({ name }) => name === "saved")?.provenance.origins;
+      const known = (specifier: string) => [
+        { specifier, importedPath: [], resolutionMode: "require" },
+      ];
+      for (const [owner, slot, marked, unmarked] of [
+        ["events", "EventEmitter", ["events", "stream"], ["process"]],
+        ["stream", "Stream", ["stream"], ["events", "process"]],
+      ] as const)
+        for (const depth of [1, 2, 3]) {
+          const alias = `require("${owner}")${`.${slot}`.repeat(depth)}`;
+          const mark = `${alias}.__esModule = true;`;
+          for (const module of marked) {
+            expect(origins(module, mark)).toEqual([]);
+            expect(origins(module, `patch(${alias});`)).toEqual([]);
+            expect(origins(module, "", mark)).toEqual(known(module));
+            expect(origins(module, `${alias}.unrelated = true;`)).toEqual(
+              known(module),
+            );
+          }
+          for (const module of unmarked)
+            expect(origins(module, mark)).toEqual(known(module));
+        }
+      for (const module of ["process", "cluster"])
+        for (const alias of ["EventEmitter", "EventEmitter.EventEmitter"])
+          expect(
+            origins(
+              module,
+              `require("events").${alias}.prototype.__esModule = true;`,
+            ),
+          ).toEqual([]);
+    },
+  );
+
+  it.each([
+    ["events", "EventEmitter"],
+    ["stream", "Stream"],
+  ])("validates each %s self-alias slot", (module, slot) => {
+    const visited: string[][] = [];
+    expect(
+      semanticRequireExportsIdentity(module, [slot, slot, "member"], {
+        visitAliasSlot: (owner, alias) => visited.push([owner, alias]),
+      }),
+    ).toEqual({ specifier: module, path: ["member"] });
+    expect(visited).toEqual([
+      [module, slot],
+      [module, slot],
+    ]);
+    expect(semanticRequireExportsIdentity(module, [slot, slot])).toEqual({
+      specifier: module,
+      path: [slot],
+    });
   });
 
   it("keeps a deferred receiver captured through a sequence unresolved", () => {

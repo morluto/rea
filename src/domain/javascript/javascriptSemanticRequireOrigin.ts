@@ -2044,6 +2044,11 @@ export const semanticRequireOrigin = (
   return result?.origin.loaderAuthority === "candidate" ? undefined : result;
 };
 
+const SELF_ALIAS_SLOTS: ReadonlyMap<string, string> = new Map([
+  ["events", "EventEmitter"],
+  ["stream", "Stream"],
+]);
+
 export const semanticRequireExportsIdentity = <Key>(
   specifier: string,
   path: readonly Key[],
@@ -2058,13 +2063,14 @@ export const semanticRequireExportsIdentity = <Key>(
   const name = specifier.replace(/^node:/u, "");
   if (name === "fs/promises") return { specifier: name, path };
   const slotThreshold = contents ? 0 : 1;
-  if (
-    name === "events" &&
-    path[0] === "EventEmitter" &&
-    path.length > slotThreshold
-  ) {
-    visitAliasSlot?.(name, "EventEmitter");
-    return { specifier: name, path: path.slice(1) };
+  const selfAlias = SELF_ALIAS_SLOTS.get(name);
+  if (selfAlias !== undefined) {
+    let remaining = path;
+    while (remaining.length > slotThreshold && remaining[0] === selfAlias) {
+      visitAliasSlot?.(name, selfAlias);
+      remaining = remaining.slice(1);
+    }
+    return { specifier: name, path: remaining };
   }
   if (["path", "path/posix", "path/win32"].includes(name)) {
     let selected = name;
