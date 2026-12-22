@@ -241,6 +241,21 @@ it("applies default success to step conditions without changing environment valu
   expect(stepConditionValue("true", { success: () => true })).toBe(true);
 });
 
+it("limits the portable checkout to install, report and test inventory inputs", async () => {
+  const checkout = (await workflow()).test.steps.find((step) =>
+    step.uses?.startsWith("actions/checkout@"),
+  )?.with;
+  expect(checkout?.["sparse-checkout-cone-mode"] ?? true).toBe(true);
+  const paths = z.string().parse(checkout?.["sparse-checkout"]);
+  expect(paths.trim().split("\n").sort()).toEqual([
+    ".github",
+    "patches",
+    "scripts",
+    "src",
+    "tests",
+  ]);
+});
+
 it("collects either fast test group while keeping full reports tied to full shards", async () => {
   const steps = (await workflow()).test.steps;
   const inputs = steps[0];
