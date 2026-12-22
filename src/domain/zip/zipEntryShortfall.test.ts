@@ -115,6 +115,65 @@ it.each([
   },
 );
 
+const descriptorEntry = (data: Buffer, wide: boolean): Buffer => {
+  const local = Buffer.alloc(31);
+  local.writeUInt32LE(0x04034b50, 0);
+  local.writeUInt16LE(0x08, 6);
+  local.writeUInt16LE(1, 26);
+  local.write("a", 30);
+  const descriptor = Buffer.alloc(wide ? 24 : 16);
+  descriptor.writeUInt32LE(0x08074b50, 0);
+  descriptor.writeUInt32LE(data.length, 8);
+  descriptor.writeUInt32LE(data.length, wide ? 16 : 12);
+  return Buffer.concat([local, data, descriptor]);
+};
+
+it.each([false, true])(
+  "finds a data descriptor at any distance from a window edge (ZIP64: %s)",
+  async (wide) => {
+    for (let size = 1; size <= 130; size += 1) {
+      const first = descriptorEntry(Buffer.alloc(size, 0x61), wide);
+      const zip = Buffer.concat([
+        first,
+        descriptorEntry(Buffer.alloc(200, 0x62), wide),
+      ]);
+      expect(await shortfallAt(zip, first.length + 100)).toMatchObject({
+        offset: first.length,
+        field: "data",
+      });
+    }
+  },
+);
+
+it("keeps searching when payload bytes only resemble a data descriptor", async () => {
+  const lookalike = Buffer.concat([
+    Buffer.from("PK\u0007\u0008"),
+    Buffer.alloc(20),
+    Buffer.alloc(200, 0x61),
+  ]);
+  const first = descriptorEntry(lookalike, false);
+  const zip = Buffer.concat([
+    first,
+    descriptorEntry(Buffer.alloc(50, 0x62), false),
+  ]);
+  expect(await shortfallAt(zip, 150)).toMatchObject({
+    offset: 0,
+    field: "data",
+  });
+  expect(await shortfallAt(zip, first.length + 40)).toMatchObject({
+    offset: first.length,
+    field: "data",
+  });
+});
+
+it("leaves an archive undecided when other bytes follow its last data descriptor", async () => {
+  const file = Buffer.concat([
+    descriptorEntry(Buffer.alloc(50, 0x61), false),
+    Buffer.alloc(100, 0x2e),
+  ]);
+  expect(await shortfallAt(file, file.length)).toBeUndefined();
+});
+
 it("states no required size for an entry whose data descriptor is missing", async () => {
   const zip = await deferredArchive();
   expect(await shortfallAt(zip, 100)).toEqual({

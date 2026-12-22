@@ -427,7 +427,8 @@ available and 317 required bytes.
 
 `torch.save` writes each entry's size in a data descriptor after the entry's
 data. For these entries REA searches the data for a signed descriptor whose
-compressed size matches its position, in 32-bit or ZIP64 form. If the file ends
+compressed size matches its position, in 32-bit or ZIP64 form, and that is
+followed by another ZIP record or the end of the file. If the file ends
 first, the result is `truncated` with field `data` and no byte counts, because
 the entry's full size was never written. This search reads the file up to the
 cut. A file that ends exactly at an entry boundary, or whose local headers

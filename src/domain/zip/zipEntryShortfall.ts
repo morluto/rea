@@ -18,6 +18,8 @@ const DATA_DESCRIPTOR_FLAG = 0x08;
 const DATA_DESCRIPTOR_SIGNATURE = Buffer.from([0x50, 0x4b, 0x07, 0x08]);
 const DATA_DESCRIPTOR_BYTES = 16;
 const ZIP64_DATA_DESCRIPTOR_BYTES = 24;
+const DESCRIPTOR_LOOKAHEAD_BYTES =
+  ZIP64_DATA_DESCRIPTOR_BYTES + SIGNATURE_BYTES;
 const CENTRAL_SIGNATURE = 0x02014b50;
 const END_SIGNATURE = 0x06054b50;
 const RECORD_SIGNATURES = [
@@ -111,20 +113,24 @@ const descriptorEnd = (
   window: BinaryReader,
   at: number,
   dataBytes: number,
-): number | undefined => {
+): { readonly end: number; readonly followed: boolean } | undefined => {
   if (
     at + DATA_DESCRIPTOR_BYTES > window.bytes.length ||
     window.u32(at + 8) !== dataBytes % 2 ** 32
   )
     return undefined;
-  const narrow = at + DATA_DESCRIPTOR_BYTES;
-  const wide =
-    window.u32(at + 12) === Math.floor(dataBytes / 2 ** 32) &&
-    !startsRecordSignature(
-      window.bytes.subarray(narrow, narrow + SIGNATURE_BYTES),
-    );
-  if (wide) return at + ZIP64_DATA_DESCRIPTOR_BYTES;
-  return dataBytes < 2 ** 32 ? narrow : undefined;
+  const high = Math.floor(dataBytes / 2 ** 32);
+  const ends = [
+    ...(high === 0 ? [at + DATA_DESCRIPTOR_BYTES] : []),
+    ...(window.u32(at + 12) === high ? [at + ZIP64_DATA_DESCRIPTOR_BYTES] : []),
+  ];
+  const followed = ends.find((end) =>
+    startsRecordSignature(window.bytes.subarray(end, end + SIGNATURE_BYTES)),
+  );
+  const end = followed ?? ends[0];
+  return end === undefined
+    ? undefined
+    : { end, followed: followed !== undefined };
 };
 
 const deferredEntryEnd = async (
@@ -132,6 +138,7 @@ const deferredEntryEnd = async (
   fileSize: number,
   scan: ZipEntrySource,
 ): Promise<number | undefined> => {
+  let unfollowed: number | undefined;
   for (let start = dataOffset; start < fileSize;) {
     scan.checkpoint();
     const window = BinaryReader.fromView(
@@ -140,18 +147,25 @@ const deferredEntryEnd = async (
       "zip",
     );
     const { bytes } = window;
+    const last = start + bytes.length >= fileSize;
+    const searched = last
+      ? bytes.length
+      : bytes.length - DESCRIPTOR_LOOKAHEAD_BYTES;
     for (
       let at = bytes.indexOf(DATA_DESCRIPTOR_SIGNATURE);
-      at !== -1;
+      at !== -1 && at < searched;
       at = bytes.indexOf(DATA_DESCRIPTOR_SIGNATURE, at + 1)
     ) {
-      const end = descriptorEnd(window, at, start + at - dataOffset);
-      if (end !== undefined) return start + end;
+      const dataBytes = start + at - dataOffset;
+      const match = descriptorEnd(window, at, dataBytes);
+      if (match?.followed === true) return start + match.end;
+      if (match !== undefined && dataBytes > 0)
+        unfollowed ??= start + match.end;
     }
-    if (start + bytes.length >= fileSize) return undefined;
-    start += bytes.length - ZIP64_DATA_DESCRIPTOR_BYTES;
+    if (last) return unfollowed;
+    start += searched;
   }
-  return undefined;
+  return unfollowed;
 };
 
 const localStep = async (
