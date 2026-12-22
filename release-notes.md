@@ -2473,6 +2473,7 @@
 * **tests:** reuse Node bytecode across Linux CLI startup import probes ([#23537](https://github.com/morluto/rea/issues/23537)) ([77dec7a](https://github.com/morluto/rea/commit/77dec7aae9007a5ba5b2d9c946a24c40ba80529f))
 * **tests:** reuse the artifact startup trace ([#20288](https://github.com/morluto/rea/issues/20288)) ([55cb9c0](https://github.com/morluto/rea/commit/55cb9c0754c6847b8d9aa288ef7737d5c4a881e4))
 * **tests:** reuse the cold compiler cache fixture across invalidation cases ([#23320](https://github.com/morluto/rea/issues/23320)) ([d3d1847](https://github.com/morluto/rea/commit/d3d18474c7d6dfa0670f41ea5896c8169ad008d2))
+* **tests:** reuse unchanged CI workflow YAML across assertions ([#23539](https://github.com/morluto/rea/issues/23539)) ([a8b343a](https://github.com/morluto/rea/commit/a8b343a63f4047129ab27d7a6a57894d2725868e))
 * **tests:** share CLI detail command names across fast acceptance workers ([#23315](https://github.com/morluto/rea/issues/23315)) ([8854ca9](https://github.com/morluto/rea/commit/8854ca9c3d5a925442511300b846aaef895b0fc8))
 * **tests:** skip bundle name construction for unrelated CLI imports ([#23370](https://github.com/morluto/rea/issues/23370)) ([d05581a](https://github.com/morluto/rea/commit/d05581a35a8c34e2bce75396f4c9710390ab62e0))
 * **test:** trim JavaScript route checkpoint fixture ([#20298](https://github.com/morluto/rea/issues/20298)) ([64c73c8](https://github.com/morluto/rea/commit/64c73c83e9df9a8e3beb2c5dceb3883829f78989))
