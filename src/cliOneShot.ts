@@ -19,6 +19,8 @@ import { snapshotEnvironment } from "./process/snapshotEnvironment.js";
 import { CLI_COMMANDS } from "./contracts/cliCommandNames.js";
 import { RECORDED_CLI_OPTION_VALUE_FLAGS } from "./recordedCliCommandRegistrations.js";
 import type { VersionReportHost } from "./domain/versionReport.js";
+import { PRODUCT_IDENTITY } from "./identity.js";
+import type { CliInstance } from "./cli/types.js";
 
 export interface OneShotCliHost {
   readonly environment: NodeJS.ProcessEnv;
@@ -170,6 +172,30 @@ export const runOneShotCli = async (
       host.writeStdout(page);
       return;
     }
+  }
+
+  if (
+    global !== undefined &&
+    global.flags.has("--update") &&
+    !global.flags.has("--help") &&
+    !global.flags.has("-h")
+  ) {
+    const { serveDiscovery } = await import("./cli/discovery.js");
+    const cli: CliInstance = {
+      name: PRODUCT_IDENTITY.cliBinary,
+      serve: () => Promise.resolve(),
+    };
+    await serveDiscovery(
+      cli,
+      global,
+      { stdout: host.writeStdout, exit: (code) => host.setExitCode(code) },
+      {
+        variables: snapshotEnvironment(environment, HOST_PLATFORM.platform),
+        platform: HOST_PLATFORM.platform,
+      },
+      host.stdoutIsTerminal,
+    );
+    return;
   }
 
   const { loadCliRuntime } = await import("./cliLoader.js");
