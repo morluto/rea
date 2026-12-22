@@ -359,7 +359,7 @@ cliTest.runIf(process.platform === "linux")(
         retry_class: "change_first",
         remediation: {
           action: expect.stringMatching(
-            /--provider ghidra, --target-format "esp-app-program".*--occurrence-id.*--chip.*inspect-artifact/u,
+            /--provider ghidra, --target-format "esp-app-program".*--occurrence-id.*--chip.*inspect-artifact.*path/u,
           ),
         },
         details: { selection_reason: "target_unsupported" },
@@ -372,7 +372,7 @@ cliTest.runIf(process.platform === "linux")(
         retry_class: "change_first",
         remediation: {
           action: expect.stringMatching(
-            /provider_id "ghidra", format "esp-app-program".*occurrence_id.*chip.*inspect_artifact/u,
+            /provider_id "ghidra", format "esp-app-program".*occurrence_id.*chip.*inspect_artifact.*path/u,
           ) as unknown,
         },
         details: { selection_reason: "target_unsupported" },
@@ -383,6 +383,7 @@ cliTest.runIf(process.platform === "linux")(
         await call("open_binary", { path, provider_id: "ghidra" }),
       ),
     ).toMatchObject(refusal);
+    await callOk(call, "inspect_artifact", { path });
     await callOk(call, "open_binary", { path });
     try {
       expect(
