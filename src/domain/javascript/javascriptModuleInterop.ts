@@ -1240,8 +1240,8 @@ export const createSemanticModuleInterop = (
         preservesAwait:
           identity ||
           (awaitsResult &&
-            returnsMarkedInput &&
-            inputMayBeMarked(input, converted.call)),
+            (intrinsicPrototypeMemberMayHaveChanged(state, "Promise", "then") ||
+              (returnsMarkedInput && inputMayBeMarked(input, converted.call)))),
       },
     ];
   };

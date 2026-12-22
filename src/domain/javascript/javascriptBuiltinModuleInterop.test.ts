@@ -549,6 +549,29 @@ describe("Unproven builtin module interop", () => {
     },
   );
 
+  it.each(["__importDefault", "__importStar", "__toESM"])(
+    "keeps settlement when the %s result may be thenable",
+    (convert) => {
+      const count = (before: string) =>
+        spawns(`${TYPESCRIPT_IMPORT_DEFAULT} ${TYPESCRIPT_5_9_IMPORT_STAR}
+          ${ESBUILD_MODULE_INTEROP}
+          async function read() {
+            const promise = import("child_process");
+            ${before}
+            const cp = await ${convert}(promise);
+            cp.default.spawn = other;
+            require("child_process").spawn("tool");
+          }
+          read();`);
+      const then = "function (resolve) { resolve(this.default); }";
+      expect(count("")).toBe(1);
+      expect(count("Object.prototype.unrelated = true;")).toBe(1);
+      expect(count(`Object.prototype.then = ${then};`)).toBe(0);
+      expect(count(`Promise.prototype.then = ${then};`)).toBe(0);
+      expect(count("patch(Promise.prototype);")).toBe(0);
+    },
+  );
+
   it.each(["__importDefault", "__importStar"])(
     "settles the marked promise selected by an inline expression passed to %s",
     (convert) => {
