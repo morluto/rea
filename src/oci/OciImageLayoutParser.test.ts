@@ -1280,6 +1280,180 @@ it("walks local subjects as references and hashes them", async () => {
   expect(report.coverage.status).toBe("complete");
 });
 
+it("reports the artifact type and subject that referrers declare", async () => {
+  const root = await createTestTempDirectory("rea-oci-referrer-");
+  const written = await writeOciImageLayoutFixture(root);
+  const image = fixtureManifestDescriptor(written);
+  const emptyConfig = await putOciBlob(root, "{}");
+  const sbom = JSON.stringify({
+    schemaVersion: 2,
+    mediaType: "application/vnd.oci.image.manifest.v1+json",
+    artifactType: "application/spdx+json",
+    config: { ...OCI_EMPTY_CONFIG, digest: emptyConfig },
+    layers: [],
+    subject: image,
+  });
+  const sbomDescriptor = {
+    mediaType: "application/vnd.oci.image.manifest.v1+json",
+    digest: await putOciBlob(root, sbom),
+    size: Buffer.byteLength(sbom),
+    artifactType: "application/vnd.example.listed",
+  };
+  const signatures = JSON.stringify({
+    schemaVersion: 2,
+    mediaType: "application/vnd.oci.image.index.v1+json",
+    artifactType: "application/vnd.example.signatures",
+    manifests: [sbomDescriptor],
+    subject: image,
+  });
+  const signaturesDescriptor = await putOciIndex(root, signatures);
+  await writeFile(
+    join(root, "index.json"),
+    serializeIndex([image, signaturesDescriptor]),
+  );
+  const report = await inspectLayout(root);
+  const subject = {
+    media_type: image.mediaType,
+    digest: image.digest,
+    size: image.size,
+    present: true,
+  };
+  const imageRow = report.images.find((row) => row.digest === image.digest);
+  expect(imageRow).toBeDefined();
+  expect(imageRow).not.toHaveProperty("artifact_type");
+  expect(imageRow).not.toHaveProperty("subject");
+  expect(
+    report.images.find((row) => row.digest === sbomDescriptor.digest),
+  ).toMatchObject({ artifact_type: "application/spdx+json", subject });
+  const [rootIndex, nested] = report.indexes;
+  expect(rootIndex).not.toHaveProperty("artifact_type");
+  expect(rootIndex).not.toHaveProperty("subject");
+  for (const entry of rootIndex?.entries ?? [])
+    expect(entry).not.toHaveProperty("artifact_type");
+  expect(nested).toMatchObject({
+    digest: signaturesDescriptor.digest,
+    artifact_type: "application/vnd.example.signatures",
+    subject,
+    entries: [
+      {
+        digest: sbomDescriptor.digest,
+        artifact_type: "application/vnd.example.listed",
+      },
+    ],
+  });
+  expect(report.findings).toEqual([]);
+  expect(report.coverage.status).toBe("complete");
+});
+
+it("marks a declared subject the layout does not hold as absent", async () => {
+  const root = await createTestTempDirectory("rea-oci-absent-subject-");
+  const subject = {
+    mediaType: "application/vnd.oci.image.manifest.v1+json",
+    digest: `sha256:${"9".repeat(64)}`,
+    size: 527,
+  };
+  await rewriteManifestDocument(root, (manifest) => {
+    manifest.artifactType = "application/spdx+json";
+    manifest.subject = subject;
+  });
+  const report = await inspectLayout(root);
+  expect(report.images).toHaveLength(1);
+  expect(report.images[0]).toMatchObject({
+    artifact_type: "application/spdx+json",
+    subject: {
+      media_type: subject.mediaType,
+      digest: subject.digest,
+      size: subject.size,
+      present: false,
+    },
+  });
+  expect(report.findings).toEqual([]);
+  expect(report.coverage.status).toBe("complete");
+});
+
+it("keeps a declared subject whose own document is not walked", async () => {
+  const root = await createTestTempDirectory("rea-oci-opaque-subject-");
+  const body = "opaque-subject";
+  const digest = await putOciBlob(root, body);
+  await rewriteManifestDocument(root, (manifest) => {
+    manifest.subject = {
+      mediaType: "application/vnd.example.unknown",
+      digest,
+      size: body.length,
+    };
+  });
+  const report = await inspectLayout(root);
+  expect(report.images[0]?.subject).toEqual({
+    media_type: "application/vnd.example.unknown",
+    digest,
+    size: body.length,
+    present: true,
+  });
+  expect(report.findings).toContainEqual(
+    expect.objectContaining({ kind: "unknown_media_type", digest }),
+  );
+});
+
+it("reports an artifactType that is not a string and omits it", async () => {
+  const root = await createTestTempDirectory("rea-oci-bad-artifact-type-");
+  const digest = await rewriteManifestDocument(root, (manifest) => {
+    manifest.artifactType = ["application/spdx+json"];
+  });
+  const { indexPath, index } = await readFixtureIndex(root);
+  index.manifests[0] = { ...index.manifests[0], artifactType: 7 };
+  const document = { ...index, artifactType: {} };
+  await writeFile(indexPath, `${JSON.stringify(document)}\n`);
+  const report = await inspectLayout(root);
+  const [rootIndex] = report.indexes;
+  expect(report.images[0]?.digest).toBe(digest);
+  for (const row of [report.images[0], rootIndex, rootIndex?.entries[0]]) {
+    expect(row).toBeDefined();
+    expect(row).not.toHaveProperty("artifact_type");
+  }
+  const defect = "artifactType is not a string; it is omitted.";
+  expect(
+    report.findings.map(({ kind, message }) => ({ kind, message })),
+  ).toEqual(
+    [
+      `Index ${rootIndex?.digest} ${defect}`,
+      `Index ${rootIndex?.digest} manifests[0] ${defect}`,
+      `Manifest ${digest} ${defect}`,
+    ].map((message) => ({ kind: "malformed_blob_json", message })),
+  );
+});
+
+it("treats a null or blank artifactType as omitted", async () => {
+  for (const artifactType of [null, ""]) {
+    const root = await createTestTempDirectory("rea-oci-null-artifact-type-");
+    await rewriteManifestDocument(root, (manifest) => {
+      manifest.artifactType = artifactType;
+    });
+    const report = await inspectLayout(root);
+    expect(report.images).toHaveLength(1);
+    expect(report.images[0]).not.toHaveProperty("artifact_type");
+    expect(report.findings).toEqual([]);
+  }
+});
+
+it("charges declared artifact types against max_descriptor_bytes", async () => {
+  const artifactType = `application/${"x".repeat(1024)}`;
+  const inManifest = await createTestTempDirectory("rea-oci-type-manifest-");
+  await rewriteManifestDocument(inManifest, (manifest) => {
+    manifest.artifactType = artifactType;
+  });
+  await expectDescriptorBytesLimit(inManifest);
+
+  const inEntry = await createTestTempDirectory("rea-oci-type-entry-");
+  await writeOciImageLayoutFixture(inEntry);
+  const { indexPath, index } = await readFixtureIndex(inEntry);
+  index.manifests[0] = { ...index.manifests[0], artifactType };
+  await writeFile(indexPath, `${JSON.stringify(index)}\n`);
+  await expectDescriptorBytesLimit(inEntry);
+
+  const report = await inspectLayout(inEntry, { max_descriptor_bytes: 2048 });
+  expect(report.indexes[0]?.entries[0]?.artifact_type).toBe(artifactType);
+});
+
 it("reports a subject whose digest is not a valid OCI digest", async () => {
   const root = await createTestTempDirectory("rea-oci-bad-subject-");
   await writeOciImageLayoutFixture(root);
@@ -1320,6 +1494,8 @@ it("reports a subject whose digest is not a valid OCI digest", async () => {
       }),
     );
   expect(report.images.map((image) => image.digest)).toContain(manifest.digest);
+  for (const row of [...report.images, ...report.indexes])
+    expect(row).not.toHaveProperty("subject");
   expect(
     report.blobs.find((entry) => entry.digest === manifest.layer)?.referenced,
   ).toBe(true);
