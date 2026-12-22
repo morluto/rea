@@ -491,6 +491,18 @@ class DirectoryBudgetTests(unittest.TestCase):
                     self.assertEqual(rejected.exception.kind, 'capacity')
                 self.assertEqual(probe.admit_directory(io.BytesIO(zip64), len(zip64), 10 ** 6), 3)
 
+    def test_plain_archive_with_exactly_65535_entries_is_not_mistaken_for_zip64(self):
+        for count in (65534, 65535, 65536):
+            with self.subTest(count=count):
+                buffer = io.BytesIO()
+                with zipfile.ZipFile(buffer, 'w', compression=zipfile.ZIP_STORED) as archive:
+                    for index in range(count):
+                        archive.writestr('%05d' % index, b'')
+                data = buffer.getvalue()
+                self.assertEqual(len(zipfile.ZipFile(io.BytesIO(data)).infolist()), count)
+                with patch.object(probe, 'MIN_METADATA_BUDGET', 10 ** 9):
+                    self.assertEqual(probe.admit_directory(io.BytesIO(data), len(data), 0), count)
+
     def test_signature_in_the_last_bytes_without_a_full_record_is_an_input_error(self):
         end_at = self.data.rfind(b'PK\x05\x06')
         for cut in (10, 21):

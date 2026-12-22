@@ -198,8 +198,6 @@ def directory_record(source, file_size):
         record_size, entries, size, offset = values[0], values[6], values[7], values[8]
         if offset + size != located or record_size + 12 != 56 + extra:
             raise ProbeError('input', 'Corrupt zip64 end-of-central-directory record.')
-    elif 0xffff in fields[2:4] or 0xffffffff in fields[4:6]:
-        raise ProbeError('input', 'ZIP64 end-of-central-directory locator is missing.')
     return entries, size, record_start - size
 
 
