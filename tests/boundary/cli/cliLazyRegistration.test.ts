@@ -393,6 +393,7 @@ const runMonitoredDiscoveryCli = (
     readonly home: string;
     readonly compileCache: string;
     readonly completionIndex?: number;
+    readonly shell?: string;
     readonly recording?: Readonly<Record<string, string>>;
   },
 ) =>
@@ -411,7 +412,7 @@ const runMonitoredDiscoveryCli = (
         ...(options.completionIndex === undefined
           ? {}
           : {
-              COMPLETE: "bash",
+              COMPLETE: options.shell ?? "bash",
               _COMPLETE_INDEX: String(options.completionIndex),
             }),
       },
@@ -440,23 +441,20 @@ describe("lazy CLI discovery", () => {
       words: ["cutter-command", "--json-"],
       index: 2,
       expected: "--json-output",
-      complete: false,
     },
     {
       words: ["mcp", "d"],
       index: 2,
       expected: "doctor",
-      complete: false,
     },
     {
       words: ["cutter-command", "--json-"],
       index: 1,
       expected: "cutter-command",
-      complete: true,
     },
   ])(
     "completes $expected using the command before the cursor",
-    async ({ words, index, expected, complete }, { processes }) => {
+    async ({ words, index, expected }, { processes }) => {
       const home = await createTestTempDirectory("rea-cli-completion-");
       const result = await runMonitoredDiscoveryCli(
         processes,
@@ -465,7 +463,29 @@ describe("lazy CLI discovery", () => {
       );
       expect(result.exitCode, result.stderr).toBe(0);
       expect(result.stdout).toBe(expected);
-      expect(result.stderr.includes(COMPLETE_CLI_IMPORT)).toBe(complete);
+      expect(result.stderr).not.toContain(COMPLETE_CLI_IMPORT);
+    },
+  );
+
+  processTest(
+    "keeps command descriptions and builtins in root completion with or without recorded rows",
+    async ({ processes }) => {
+      const home = await createTestTempDirectory("rea-root-completion-");
+      const args = ["--", "rea", ""];
+      const options = { home, compileCache, completionIndex: 1, shell: "zsh" };
+      const recorded = await runMonitoredDiscoveryCli(processes, args, options);
+      const fallback = await runMonitoredDiscoveryCli(processes, args, {
+        ...options,
+        recording: {},
+      });
+      expect(fallback.exitCode, fallback.stderr).toBe(0);
+      expect(fallback.stderr).toContain(COMPLETE_CLI_IMPORT);
+      expect(recorded.exitCode, recorded.stderr).toBe(0);
+      expect(recorded.stderr).not.toContain(COMPLETE_CLI_IMPORT);
+      expect(recorded.stdout).toContain("setup:");
+      expect(recorded.stdout).toContain("mcp:");
+      expect(recorded.stdout).toContain("completions:");
+      expect(recorded.stdout).toBe(fallback.stdout);
     },
   );
 

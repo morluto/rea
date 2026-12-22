@@ -2,9 +2,7 @@
 
 ## Unreleased
 
-- Open a selected ESP32-C3, ESP32-C6 or ESP32-H2 app from a flash dump in Ghidra on Linux. REA checks the imported segments, bytes and entry against the dump before answering.
-
-- Place ESP32-C6 and ESP32-H2 segments past `0x42200000` when the app descriptor declares an MMU page size that covers them.
+- Get faster shell completions when choosing a top-level `rea` command.
 
 - Show `rea --help` and `rea -h` faster by reading the command list recorded during the build.
 
@@ -938,6 +936,10 @@
 - Report a short Game Boy Advance header with a complete matching boot logo as truncated. [#21178](https://github.com/morluto/rea/pull/21178). Thanks @XiaoBinGan.
 
 - Report the available and required bytes when a recognizable ESP-IDF NVS page ends early. [#21211](https://github.com/morluto/rea/pull/21211). Thanks @XiaoBinGan.
+
+- Open a selected ESP32-C3, ESP32-C6 or ESP32-H2 app from a flash dump in Ghidra on Linux. REA checks the imported segments, bytes and entry against the dump before answering.
+
+- Place ESP32-C6 and ESP32-H2 segments past `0x42200000` when the app descriptor declares an MMU page size that covers them.
 
 - Report ELF inputs cut after the magic or identification bytes as truncated, with the exact identification or class-specific header extent. [#21159](https://github.com/morluto/rea/pull/21159). Thanks @XiaoBinGan.
 
