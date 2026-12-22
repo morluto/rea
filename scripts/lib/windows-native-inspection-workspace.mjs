@@ -1,14 +1,20 @@
 import { cpSync } from "node:fs";
-import { copyFile, mkdir, symlink, writeFile } from "node:fs/promises";
+import { copyFile, cp, mkdir, symlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const repositoryDist = fileURLToPath(new URL("../../dist", import.meta.url));
 
 export const prepareWindowsNativeInspectionWorkspace = async ({
   root,
   artifact,
   workspace,
 }) => {
-  cpSync(join(root, "dist"), join(workspace, "dist"), { recursive: true });
+  const source = join(root, "dist");
+  const destination = join(workspace, "dist");
+  if (source === repositoryDist)
+    cpSync(repositoryDist, destination, { recursive: true });
+  else await cp(source, destination, { recursive: true });
   await writeFile(join(workspace, "package.json"), '{"type":"module"}');
   await symlink(
     resolve(root, "node_modules"),
