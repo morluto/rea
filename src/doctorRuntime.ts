@@ -1,3 +1,8 @@
+import {
+  BINARY_NINJA_DOCTOR_SETTINGS,
+  inspectBinaryNinjaRegistration,
+} from "./binaryNinja/BinaryNinjaDoctor.js";
+import { readBinaryNinjaConfiguration } from "./binaryNinja/BinaryNinjaConfiguration.js";
 import { HOST_PLATFORM, type HostPlatform } from "./platform/HostPlatform.js";
 import {
   systemDoctorHost,
@@ -35,6 +40,7 @@ import {
   inspectMacHopperPython,
 } from "./hopper/MacHopperPython.js";
 import { ok } from "./domain/result.js";
+import type { AnalysisProviderSelector } from "./domain/providerSelection.js";
 import { cancelledBy, carriedReason } from "./domain/analysisErrorCore.js";
 import { ProviderCleanupError } from "./domain/providerCleanupError.js";
 import {
@@ -235,6 +241,7 @@ const readSelectedRegistration = async (
 const PROVIDER_SETTINGS: Readonly<Record<string, readonly string[]>> = {
   ghidra: GHIDRA_DOCTOR_SETTINGS,
   ida: IDA_DOCTOR_SETTINGS,
+  "binary-ninja": BINARY_NINJA_DOCTOR_SETTINGS,
   jadx: JADX_DOCTOR_SETTINGS,
   kuna: KUNA_DOCTOR_SETTINGS,
 };
@@ -293,6 +300,7 @@ const providerSettingOrigins = (
 const PROVIDER_CONFIGURATION_KEYS: Readonly<Record<string, string>> = {
   ghidra: "GHIDRA_INSTALL_DIR",
   ida: "REA_IDA_MCP_CONFIG",
+  "binary-ninja": BINARY_NINJA_DOCTOR_SETTINGS[0],
   jadx: "REA_JADX_MCP_JAR",
   kuna: "REA_KUNA_COMMAND",
 };
@@ -363,6 +371,30 @@ const withProbeResourceScope = <T>(
     }
   });
 
+const scopedRegistrationReader = <T>(
+  read: (
+    path: string,
+    options: { resourceScope: RetainedResourceScope; signal: AbortSignal },
+  ) => Promise<T>,
+) => {
+  const scopes = new WeakMap<RetainedResourceScope, Map<string, Promise<T>>>();
+  return (path: string, scope: RetainedResourceScope, signal: AbortSignal) => {
+    let byPath = scopes.get(scope);
+    if (byPath === undefined) {
+      byPath = new Map();
+      scopes.set(scope, byPath);
+    }
+    let registration = byPath.get(path);
+    if (registration === undefined) {
+      registration = withProbeResourceScope(scope, path, (resourceScope) =>
+        read(path, { resourceScope, signal }),
+      );
+      byPath.set(path, registration);
+    }
+    return registration;
+  };
+};
+
 export const createSystemDoctorHost = (
   environment: Readonly<NodeJS.ProcessEnv> = process.env,
   signal?: AbortSignal,
@@ -403,48 +435,69 @@ export const createSystemDoctorHost = (
     }
     return read;
   };
-  const idaBudgetLookup = (
-    analysisProvider: Parameters<RetainedProviderRequestBudgetResolver>[0],
-    registration: Parameters<RetainedProviderRequestBudgetResolver>[1],
+  const readIdaRegistration = scopedRegistrationReader(readIdaConfiguration);
+  const readBinaryNinjaRegistration = scopedRegistrationReader(
+    readBinaryNinjaConfiguration,
+  );
+  const budgetProviders = [
+    { id: "ida", setting: IDA_DOCTOR_SETTINGS[0], read: readIdaRegistration },
+    {
+      id: "binary-ninja",
+      setting: BINARY_NINJA_DOCTOR_SETTINGS[0],
+      read: readBinaryNinjaRegistration,
+    },
+  ] as const;
+  const budgetLookups = (
+    selection: AnalysisProviderSelector,
+    registration: Readonly<Record<string, string>>,
   ) => {
-    if (analysisProvider !== "ida" && analysisProvider !== "auto")
-      return { kind: "none" } as const;
     const explicit = registrationEnvironmentOverlay(
       inheritedEnvironment,
       registration,
       platform,
     );
-    const path = explicit.REA_IDA_MCP_CONFIG;
-    return path === undefined
-      ? ({ kind: "saved", environment: explicit } as const)
-      : ({ kind: "explicit", path } as const);
+    return budgetProviders
+      .filter(({ id }) => selection === "auto" || selection === id)
+      .map((provider) => {
+        const path = explicit[provider.setting];
+        return {
+          ...provider,
+          path,
+          savedLookup:
+            provider.id === "ida" && path === undefined ? explicit : undefined,
+        };
+      });
   };
-  const registrationReads = new WeakMap<
-    RetainedResourceScope,
-    Map<string, ReturnType<typeof readIdaConfiguration>>
-  >();
-  const readRegistration = (
-    path: string,
-    resourceScope: RetainedResourceScope,
-    inspectionSignal: AbortSignal,
-  ) => {
-    let byPath = registrationReads.get(resourceScope);
-    if (byPath === undefined) {
-      byPath = new Map();
-      registrationReads.set(resourceScope, byPath);
-    }
-    let registration = byPath.get(path);
-    if (registration === undefined) {
-      registration = withProbeResourceScope(resourceScope, path, (probeScope) =>
-        readIdaConfiguration(path, {
-          resourceScope: probeScope,
-          signal: inspectionSignal,
-        }),
-      );
-      byPath.set(path, registration);
-    }
-    return registration;
-  };
+  const resolveProviderRequestBudget: RetainedProviderRequestBudgetResolver =
+    async (
+      analysisProvider,
+      registrationEnvironment,
+      resourceScope,
+      inspectionSignal,
+    ) => {
+      let budget: number | undefined;
+      for (const provider of budgetLookups(
+        analysisProvider,
+        registrationEnvironment,
+      )) {
+        let path = provider.path;
+        if (provider.savedLookup !== undefined) {
+          const defaults = await readProviderDefaults(provider.savedLookup);
+          if (!defaults.ok) return defaults;
+          path = defaults.value.REA_IDA_MCP_CONFIG;
+        }
+        if (path === undefined) continue;
+        const registration = await provider.read(
+          path,
+          resourceScope,
+          inspectionSignal,
+        );
+        if (registration.ok)
+          budget = Math.max(budget ?? 0, registration.value.timeoutMs);
+        else if (analysisProvider !== "auto") return registration;
+      }
+      return ok(budget);
+    };
   return systemDoctorHost({
     environment,
     platform,
@@ -452,53 +505,22 @@ export const createSystemDoctorHost = (
     registrationScope,
     savedDefaults,
     ...(signal === undefined ? {} : { signal }),
-    resolveProviderRequestBudget: Object.assign(
-      async (
-        analysisProvider: Parameters<RetainedProviderRequestBudgetResolver>[0],
-        registrationEnvironment: Parameters<RetainedProviderRequestBudgetResolver>[1],
-        resourceScope: Parameters<RetainedProviderRequestBudgetResolver>[2],
-        inspectionSignal: Parameters<RetainedProviderRequestBudgetResolver>[3],
-      ) => {
-        const lookup = idaBudgetLookup(
-          analysisProvider,
-          registrationEnvironment,
-        );
-        if (lookup.kind === "none") return ok(undefined);
-        let path: string | undefined;
-        if (lookup.kind === "explicit") path = lookup.path;
-        else {
-          const defaults = await readProviderDefaults(lookup.environment);
-          if (!defaults.ok) return defaults;
-          path = defaults.value.REA_IDA_MCP_CONFIG;
-        }
-        if (path === undefined) return ok(undefined);
-        const registration = await readRegistration(
-          path,
-          resourceScope,
-          inspectionSignal,
-        );
-        if (registration.ok) return ok(registration.value.timeoutMs);
-        return analysisProvider === "ida" ? registration : ok(undefined);
-      },
-      {
-        budgetSettings: (
-          analysisProvider: Parameters<RetainedProviderRequestBudgetResolver>[0],
-          registrationEnvironment: Parameters<RetainedProviderRequestBudgetResolver>[1],
-        ) => {
-          const lookup = idaBudgetLookup(
-            analysisProvider,
-            registrationEnvironment,
-          );
-          if (lookup.kind === "none") return new Set<string>();
-          return new Set([
-            "REA_IDA_MCP_CONFIG",
-            ...(lookup.kind === "saved"
-              ? userConfigLocationSettings(lookup.environment, platform)
-              : []),
-          ]);
-        },
-      },
-    ),
+    resolveProviderRequestBudget: Object.assign(resolveProviderRequestBudget, {
+      budgetSettings: (
+        provider: AnalysisProviderSelector,
+        registration: Readonly<Record<string, string>>,
+      ) =>
+        new Set(
+          budgetLookups(provider, registration).flatMap(
+            ({ setting, savedLookup }) => [
+              setting,
+              ...(savedLookup === undefined
+                ? []
+                : userConfigLocationSettings(savedLookup, platform)),
+            ],
+          ),
+        ),
+    }),
     selectProviderConfiguration: async (
       resourceScope,
       inspectionSignal,
@@ -620,6 +642,12 @@ export const createSystemDoctorHost = (
         inspectionEnvironment,
         platform,
       );
+      const binaryNinjaUnresolved = unresolvedProvider(
+        "binary-ninja",
+        unresolved,
+        inspectionEnvironment,
+        platform,
+      );
       const jadxUnresolved = unresolvedProvider(
         "jadx",
         unresolved,
@@ -654,12 +682,32 @@ export const createSystemDoctorHost = (
                 inspectionSignal,
                 inspectionEnvironment.REA_IDA_MCP_CONFIG === undefined
                   ? undefined
-                  : readRegistration(
+                  : readIdaRegistration(
                       inspectionEnvironment.REA_IDA_MCP_CONFIG,
                       resourceScope,
                       inspectionSignal,
                     ),
               ),
+            ),
+        binaryNinjaUnresolved !== undefined
+          ? Promise.resolve(binaryNinjaUnresolved)
+          : withProbeResourceScope(
+              resourceScope,
+              "binary-ninja-doctor",
+              (probeScope) =>
+                inspectBinaryNinjaRegistration(
+                  inspectionEnvironment.REA_BINARY_NINJA_MCP_CONFIG,
+                  probeScope,
+                  inspectionSignal,
+                  inspectionEnvironment.REA_BINARY_NINJA_MCP_CONFIG ===
+                    undefined
+                    ? undefined
+                    : readBinaryNinjaRegistration(
+                        inspectionEnvironment.REA_BINARY_NINJA_MCP_CONFIG,
+                        resourceScope,
+                        inspectionSignal,
+                      ),
+                ),
             ),
         jadxUnresolved !== undefined
           ? Promise.resolve(jadxUnresolved)

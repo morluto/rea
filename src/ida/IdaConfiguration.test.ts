@@ -24,6 +24,24 @@ const ATTACHED_REGISTRATION = JSON.stringify({
 const read = (path: string) => readIdaConfiguration(path, { resourceScope });
 
 describe("IDA registration and MCP result boundaries", () => {
+  it("reports an invalid endpoint as a registration error without retaining URL credentials", async () => {
+    const path = join(
+      await createTestTempDirectory("rea-ida-config-"),
+      "mcp.json",
+    );
+    await writeFile(
+      path,
+      JSON.stringify({ url: "http://user:secret@[", protocol: "native" }),
+    );
+    const result = await readIdaConfiguration(path, { resourceScope });
+    expect(result).toMatchObject({
+      ok: false,
+      error: { message: expect.stringMatching(/url/i) },
+    });
+    if (!result.ok)
+      expect(JSON.stringify(result.error.cause)).not.toContain("secret");
+  });
+
   it("reuses a direct or upstream mcpServers registration with no installation", async () => {
     const root = await createTestTempDirectory("rea-ida-config-");
     const path = join(root, "mcp.json");
@@ -134,7 +152,7 @@ describe("IDA registration and MCP result boundaries", () => {
       await writeFile(path, bytes);
       expect(await read(path)).toMatchObject({
         ok: false,
-        error: { message: expect.stringContaining("readable JSON") },
+        error: { message: expect.stringContaining("valid UTF-8 JSON") },
       });
     }
   });
@@ -167,6 +185,8 @@ it.each([
   ["growth", "denied"],
   ["admission", "cancelled"],
   ["admission", "cancelled-and-denied"],
+  ["growth", "cancelled"],
+  ["growth", "cancelled-and-denied"],
 ] as const)(
   "keeps the 64 KiB rejection from the %s size check through a %s close",
   async (branch, closeOutcome) => {
