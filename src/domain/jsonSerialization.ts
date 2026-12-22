@@ -93,6 +93,8 @@ const measureJson = (
 ): number => {
   const ancestors = new Set<object>();
   const frames: ContainerFrame[] = [];
+  const measured: { value: object; start: number; size: number }[] | undefined =
+    isImmutableJsonSnapshot(root) ? [] : undefined;
   let size = 0;
   let pending = root;
   while (true) {
@@ -100,8 +102,21 @@ const measureJson = (
       size += measureMemberString(pending, unit, maximum - size);
     else if (isValidJsonScalar(pending)) size += String(pending).length;
     else {
-      frames.push(openContainer(pending, frames.length, ancestors, false));
-      size += 2;
+      const depth = frames.length;
+      const previous = measured?.[depth];
+      if (previous !== undefined && previous.value === pending) {
+        size += previous.size;
+      } else {
+        const frame = openContainer(pending, depth, ancestors, false);
+        frames.push(frame);
+        if (previous !== undefined) {
+          previous.value = frame.value;
+          previous.start = size;
+        } else if (measured !== undefined) {
+          measured.push({ value: frame.value, start: size, size: 0 });
+        }
+        size += 2;
+      }
     }
     while (true) {
       const frame = frames.at(-1);
@@ -115,6 +130,8 @@ const measureJson = (
         pending = frame.memberItem;
         break;
       }
+      const entry = measured?.[frame.depth];
+      if (entry !== undefined) entry.size = size - entry.start;
       ancestors.delete(frame.value);
       frames.pop();
     }
