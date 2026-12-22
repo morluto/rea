@@ -263,7 +263,7 @@ cliTest(
       .soft((await run(["config", "--json"], emptyOverride)).json)
       .toMatchObject({ settings: { JAVA_HOME: effective } });
     const invalidJava = await run(["mcp"], emptyOverride);
-    expect(invalidJava.exitCode).toBe(1);
+    expect(invalidJava.exitCode).toBe(0);
     expect(invalidJava.stderr).toContain("JAVA_HOME");
 
     if (process.platform === "darwin" || process.platform === "linux") {
@@ -722,7 +722,11 @@ describe("rea config request recovery", () => {
     "distinguishes an invalid edit from environment and file errors",
     async ({ cli }) => {
       const home = await createTestTempDirectory("rea-config-origin-");
-      const run = (args: string[], java?: string) =>
+      const run = (
+        args: string[],
+        java?: string,
+        extra: NodeJS.ProcessEnv = {},
+      ) =>
         cli.run({
           arguments: [...args, "--json"],
           cwd: home,
@@ -731,6 +735,7 @@ describe("rea config request recovery", () => {
             USERPROFILE: home,
             XDG_CONFIG_HOME: home,
             JAVA_HOME: java,
+            ...extra,
           },
           freshProcess: true,
         });
@@ -758,13 +763,29 @@ describe("rea config request recovery", () => {
         source: "config",
       });
 
-      const environment = await run(["providers"], "relative");
+      const refused = await run(["providers"], "relative");
+      expect(refused.exitCode, refused.stderr).toBe(0);
+      expect(refused.json).toMatchObject({
+        analysis_provider_candidates: expect.arrayContaining([
+          expect.objectContaining({
+            provider: expect.objectContaining({ id: "ghidra" }),
+            availability: expect.objectContaining({
+              code: "open_options_invalid",
+              remediation: expect.stringContaining("JAVA_HOME"),
+            }),
+          }),
+        ]),
+      });
+
+      const environment = await run(["providers"], undefined, {
+        HOPPER_LOADER_ARGS_JSON: "{",
+      });
       expect(environment.exitCode).toBe(1);
       expect(environment.json).toMatchObject({
         error: {
           code: "configuration_invalid",
           remediation: { action: expect.stringContaining("environment") },
-          details: { settings: [{ setting: "JAVA_HOME" }] },
+          details: { settings: [{ setting: "HOPPER_LOADER_ARGS_JSON" }] },
         },
       });
       const path = join(home, "rea", "rea.json");

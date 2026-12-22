@@ -17,22 +17,56 @@ const hitMaps = [
 
 function matchingCounts(left, right, branch) {
   if (!branch) return Number.isSafeInteger(left) && Number.isSafeInteger(right);
-  return (
-    Array.isArray(left) &&
-    Array.isArray(right) &&
-    left.length === right.length &&
-    left.every(Number.isSafeInteger) &&
-    right.every(Number.isSafeInteger)
-  );
+  if (
+    !Array.isArray(left) ||
+    !Array.isArray(right) ||
+    left.length !== right.length
+  )
+    return false;
+  for (let i = 0; i < left.length; i++) {
+    if (
+      (!Number.isSafeInteger(left[i]) && i in left) ||
+      (!Number.isSafeInteger(right[i]) && i in right)
+    )
+      return false;
+  }
+  return true;
+}
+
+function recordRange(range, firstByLine, additionalRanges) {
+  const { start, end } = range ?? {};
+  if (
+    !Number.isSafeInteger(start?.line) ||
+    !Number.isSafeInteger(start?.column) ||
+    !Number.isSafeInteger(end?.line) ||
+    (end.column !== null && !Number.isSafeInteger(end.column))
+  )
+    return false;
+  const first = firstByLine.get(start.line);
+  if (first === undefined) {
+    firstByLine.set(start.line, range);
+    return true;
+  }
+  if (
+    first.start.column === start.column &&
+    first.end.line === end.line &&
+    first.end.column === end.column
+  )
+    return false;
+  const key = `${start.line}:${start.column}-${end.line}:${end.column}`;
+  if (additionalRanges.has(key)) return false;
+  additionalRanges.add(key);
+  return true;
 }
 
 function hasCanonicalLocations(hits, map, keys) {
   if (Array.isArray(map) || Object.keys(map).length !== keys.length)
     return false;
-  const ranges = new Set();
+  const firstByLine = new Map();
+  const additionalRanges = new Set();
   const names = new Set();
-  for (const [index, id] of keys.entries()) {
-    if (id !== String(index)) return false;
+  for (let id = 0; id < keys.length; id++) {
+    if (keys[id] !== id) return false;
     const entry = map[id];
     let range = entry;
     if (hits === "f") {
@@ -42,44 +76,37 @@ function hasCanonicalLocations(hits, map, keys) {
     } else if (hits === "b") {
       range = entry.locations?.[0];
     }
-    const { start, end } = range ?? {};
-    if (
-      !Number.isSafeInteger(start?.line) ||
-      !Number.isSafeInteger(start?.column) ||
-      !Number.isSafeInteger(end?.line) ||
-      (end.column !== null && !Number.isSafeInteger(end.column))
-    )
-      return false;
-    const key = `${start.line}:${start.column}-${end.line}:${end.column}`;
-    if (ranges.has(key)) return false;
-    ranges.add(key);
+    if (!recordRange(range, firstByLine, additionalRanges)) return false;
   }
   return true;
 }
 
-function alignedIds(merged, map, counters, { firstPair, packed }) {
+function alignedIds(merged, map, counters, { firstPair, packed, counterIds }) {
   const ids = {};
   for (const [hits, locations] of hitMaps) {
     const next = counters[hits];
     if (!next || typeof next !== "object") return;
-    const keys = Object.keys(merged[hits]);
-    if (keys.length !== (packed ? next.length : Object.keys(next).length))
-      return;
+    const current = merged[hits];
+    const previousLocations = merged[locations];
+    const nextLocations = map[locations];
+    const keys = counterIds(
+      current,
+      previousLocations,
+      nextLocations,
+      packed ? next.length : Object.keys(next).length,
+    );
+    if (!keys) return;
     ids[hits] = keys;
-    for (const key of keys) {
-      if (
-        !map[locations][key] ||
-        merged[locations][key] !== map[locations][key] ||
-        !matchingCounts(merged[hits][key], next[key], hits === "b")
-      )
-        return;
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i];
+      if (!matchingCounts(current[key], next[key], hits === "b")) return;
     }
     if (
       firstPair &&
-      (merged[locations] !== map[locations] ||
-        Array.isArray(merged[hits]) ||
+      (previousLocations !== nextLocations ||
+        Array.isArray(current) ||
         (!packed && Array.isArray(next)) ||
-        !hasCanonicalLocations(hits, map[locations], keys))
+        !hasCanonicalLocations(hits, nextLocations, keys))
     )
       return;
   }
@@ -134,13 +161,17 @@ function decodeLocations(raw, packed) {
   return maps;
 }
 
-function mergeFile(target, map, counts, { compact, firstPair }) {
+function mergeFile(target, map, counts, { compact, firstPair, counterIds }) {
   const packed = compact && Array.isArray(counts);
   if (packed && (counts.length !== 3 || !counts.every(Array.isArray)))
     throw new Error("Invalid coverage counters");
   const hits = packed ? { s: counts[0], f: counts[1], b: counts[2] } : counts;
   if (target && !target.all && !map.all && !target.bT && !map.bT) {
-    const ids = alignedIds(target, map, hits, { firstPair, packed });
+    const ids = alignedIds(target, map, hits, {
+      firstPair,
+      packed,
+      counterIds,
+    });
     if (ids) {
       addHits(target, hits, ids);
       return;
@@ -170,9 +201,26 @@ const locationPacking = new Map([
   ["v5:", "tables"],
   ["v6:", "ranges"],
   ["v7:", "deltas"],
+  ["v8:", "rows"],
 ]);
 
 function createCoverageMerger(coverage) {
+  const alignmentByTable = new WeakMap();
+  const counterIds = (table, current, next, size) => {
+    const cached = alignmentByTable.get(table);
+    if (cached && current === next && cached.locations === current)
+      return cached.keys.length === size ? cached.keys : undefined;
+    const keys = Object.keys(table);
+    if (keys.length !== size) return;
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i] === String(i) ? i : keys[i];
+      if (!next[key] || current[key] !== next[key]) return;
+      keys[i] = key;
+    }
+    if (current === next && typeof table === "object")
+      alignmentByTable.set(table, { locations: current, keys });
+    return keys;
+  };
   let previous;
   return (report) => {
     if (typeof report !== "string") return coverage.merge(report);
@@ -212,7 +260,7 @@ function createCoverageMerger(coverage) {
         ? coverage.toJSON()
         : undefined;
     const pending = Object.create(null);
-    const options = { compact, firstPair: previous.merged === 1 };
+    const options = { compact, firstPair: previous.merged === 1, counterIds };
     for (const name of names) {
       const target = targets?.[name]?.toJSON();
       const file = mergeFile(target, previous.maps[name], files[name], options);
