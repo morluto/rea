@@ -724,6 +724,7 @@ jobs:
           name: rea-build-cache
           overwrite: true
           path: .cache/ci-build-cache/
+          compression-level: 0
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 7
