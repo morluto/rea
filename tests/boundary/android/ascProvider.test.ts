@@ -69,6 +69,13 @@ if (mode === "changed-target") writeFileSync(field("--apk"),"changed input");
 const interrupted = mode.startsWith("interrupted");
 if (interrupted) { result.complete = false; result.error = {kind:"cancelled",message:"Cancelled; retained evidence is partial."}; }
 if (mode === "interrupted-wrong-identity") result.input.sha256 = "${"d".repeat(64)}";
+if (mode === "interrupted-late-dex" || mode === "interrupted-dangling-dex") {
+  result.coverage.root_dex_entries = 2;
+  result.dexes.push({...result.dexes[0], entry:"classes2.dex", logical_name:"classes2.dex"});
+  if (mode === "interrupted-dangling-dex") result.dexes.pop();
+  result.classes.push({dex:1,descriptor:"Lfixture/TargetLate;",name:"fixture.TargetLate"});
+  result.total_classes = result.classes.length;
+}
 if (mode === "output-limit") process.stdout.write("x".repeat(16384));
 else if (mode === "stall") {writeFileSync(${JSON.stringify(marker)},"started");setInterval(()=>{},1000);}
 else if (mode === "sigterm-report" || mode === "sigterm-ignore") {
@@ -1057,3 +1064,50 @@ it.each([
     );
   },
 );
+
+it("retains only the finished DEX entries when the worker is interrupted inside a later DEX", async () => {
+  const { service, apk } = await fixture("interrupted-late-dex", {
+    REA_ASC_OPERATION_TIMEOUT_MS: "1000",
+  });
+  const result = await service.execute("search_android_classes", {
+    path: apk,
+    query: "Target",
+  });
+  if (result.ok) throw new Error("Expected a timeout");
+  expect(result.error).toMatchObject({
+    _tag: "AnalysisTimeoutError",
+    partialObservation: {
+      raw_result: {
+        complete: false,
+        dexes: [{ entry: "classes.dex" }],
+        classes: [
+          { dex: 0, descriptor: "Lfixture/Target;" },
+          { dex: 0, descriptor: "Lfixture/Target;" },
+        ],
+      },
+    },
+  });
+  expect(JSON.stringify(result.error.partialObservation)).not.toContain(
+    "TargetLate",
+  );
+  expect(JSON.stringify(result.error.partialObservation)).not.toContain(
+    "classes2.dex",
+  );
+  expect(
+    parseEvidence(JSON.parse(JSON.stringify(result.error.partialObservation)))
+      .normalized_result,
+  ).toEqual({ status: "partial", complete: false });
+});
+
+it("keeps the interruption as the only outcome when an examined DEX has no record", async () => {
+  const { service, apk } = await fixture("interrupted-dangling-dex", {
+    REA_ASC_OPERATION_TIMEOUT_MS: "1000",
+  });
+  const result = await service.execute("search_android_classes", {
+    path: apk,
+    query: "Target",
+  });
+  if (result.ok) throw new Error("Expected a timeout");
+  expect(result.error).toMatchObject({ _tag: "AnalysisTimeoutError" });
+  expect(result.error.partialObservation).toBeUndefined();
+});
