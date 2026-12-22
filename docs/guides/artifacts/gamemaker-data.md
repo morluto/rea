@@ -35,7 +35,8 @@ executable, so its `CODE` chunk can be missing or empty.
 ## Limits
 
 `artifact_limits.gamemaker.chunk_count` (default 1024) bounds the chunk walk.
-`artifact_limits.gamemaker.string_bytes` (default 65536) bounds each name.
+`artifact_limits.gamemaker.string_bytes` (default 65536) bounds each name. A
+longer name is null, and its limitation states the limit and how to raise it.
 Members count toward `artifact_limits.expanded_bytes`.
 
 ## Limitations

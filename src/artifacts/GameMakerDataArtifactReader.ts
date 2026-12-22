@@ -190,9 +190,15 @@ export class GameMakerDataArtifactReader extends PositionalArtifactReader<GameMa
         return null;
       }
       const length = gameMakerWord(await read(at, 4));
-      if (length > tableEnd - pointer || length > this.limits.string_bytes) {
+      if (length > tableEnd - pointer) {
         limitations.push(
-          `The ${field} string declares ${String(length)} bytes, more than the STRG chunk or artifact_limits.gamemaker.string_bytes allows.`,
+          `The ${field} string at offset ${hex(pointer)} declares ${String(length)} bytes; the STRG chunk has ${String(tableEnd - pointer)} left.`,
+        );
+        return null;
+      }
+      if (length > this.limits.string_bytes) {
+        limitations.push(
+          `The ${field} string was not read. ${artifactReaderLimitFailure("artifact_limits.gamemaker.string_bytes", this.limits.string_bytes, "bytes", length).message}`,
         );
         return null;
       }

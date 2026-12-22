@@ -121,11 +121,6 @@ describe("GameMaker data reader", () => {
       "inside its pointer table",
     ],
     ["not UTF-8", { displayName: Buffer.from([0xff, 0xfe]) }, "is not UTF-8"],
-    [
-      "too long",
-      { displayName: Buffer.alloc(65 * 1024, 0x61) },
-      "artifact_limits.gamemaker.string_bytes",
-    ],
   ])("keeps the other facts when a name is %s", async (_, options, reason) => {
     const image = gameMakerData(options);
     expect((await read(image)).metadata).toMatchObject({
@@ -135,6 +130,35 @@ describe("GameMaker data reader", () => {
     expect(await limitationsOf(image)).toEqual([
       expect.stringContaining(reason),
     ]);
+  });
+
+  it("names the limit and how to raise it when a valid name is too long", async () => {
+    const image = gameMakerData({ displayName: Buffer.alloc(65 * 1024, 0x61) });
+    expect((await read(image)).metadata).toMatchObject({
+      name: "test_game",
+      display_name: null,
+    });
+    expect(await limitationsOf(image)).toEqual([
+      expect.stringMatching(
+        /display name string was not read\..*gamemaker\.string_bytes \(65536 bytes\); requires 66560 bytes\. Select a larger/u,
+      ),
+    ]);
+  });
+
+  it("does not blame the limit when a name overruns STRG", async () => {
+    const image = gameMakerData({ displayName: Buffer.from("Overrun") });
+    image.writeUInt32LE(0x7fff_0000, image.indexOf("Overrun") - 4);
+    expect((await read(image)).metadata).toMatchObject({
+      name: "test_game",
+      display_name: null,
+    });
+    const limitations = await limitationsOf(image);
+    expect(limitations).toEqual([
+      expect.stringMatching(
+        /declares 2147418112 bytes; the STRG chunk has \d+ left/u,
+      ),
+    ]);
+    expect(limitations[0]).not.toContain("artifact_limits");
   });
 
   it.each<[string, GameMakerDataFixtureOptions]>([
