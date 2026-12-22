@@ -1960,6 +1960,7 @@
 * **build:** share runtime emit across hosts and check types separately ([bcba510](https://github.com/morluto/rea/commit/bcba51036aa2c7939aef9e5394bad0e51d828345))
 * **build:** skip duplicate type checking and reuse the Linux build on Windows ([#19311](https://github.com/morluto/rea/issues/19311)) ([bcba510](https://github.com/morluto/rea/commit/bcba51036aa2c7939aef9e5394bad0e51d828345))
 * **captures:** cache tshark field glossary per tool identity ([#11342](https://github.com/morluto/rea/issues/11342)) ([e9e7336](https://github.com/morluto/rea/commit/e9e73368d1c7d2bdbdcc33ea502f984ee59ddaf1))
+* **ci:** add aligned coverage hits from the second shard ([#23357](https://github.com/morluto/rea/issues/23357)) ([e42289d](https://github.com/morluto/rea/commit/e42289ddeb897ef81f19bba19a70cea08f6c4b06))
 * **ci:** add matching coverage counters after Istanbul normalizes locations ([#23326](https://github.com/morluto/rea/issues/23326)) ([ac8568a](https://github.com/morluto/rea/commit/ac8568a296a42458950f87c1e0b192f5bcf13458))
 * **ci:** avoid exponential evaluation of shared platform gate constants ([#21671](https://github.com/morluto/rea/issues/21671)) ([7182ee7](https://github.com/morluto/rea/commit/7182ee7e50a4bba2722c421c654b8a8f486375b9))
 * **ci:** avoid exponential expansion of shared empty test case arrays ([#21727](https://github.com/morluto/rea/issues/21727)) ([7560202](https://github.com/morluto/rea/commit/7560202be980fecd9c06936ecaaa79b6779efbc1))
