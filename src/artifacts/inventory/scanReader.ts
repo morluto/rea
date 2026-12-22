@@ -35,6 +35,7 @@ import type {
   ArtifactInventoryOptions,
 } from "./types.js";
 import { AsarArtifactReader } from "../AsarArtifactReader.js";
+import { AppBundleTicketObservation } from "./AppBundleTicketObservation.js";
 import {
   InesArtifactReader,
   type InesRegionScan,
@@ -53,6 +54,7 @@ import {
   type ArtifactParentResolution,
 } from "./ArtifactGraphConstruction.js";
 import { invariantViolation } from "../../domain/internalInvariant.js";
+import type { MacosAppMetadata } from "../../domain/formatMetadata/stapledTicketMetadata.js";
 import type { ArtifactIntegrityPolicyName } from "../../domain/artifactIntegrityPolicy.js";
 import { hashReadable } from "../ArtifactHash.js";
 import {
@@ -111,6 +113,7 @@ interface ScanContext extends ScanEntries {
     | undefined;
   readonly traversal: ArtifactTraversalObservation;
   readonly tree: DirectoryTreeDigestBuilder | undefined;
+  readonly appTicket: AppBundleTicketObservation;
 }
 
 const RECORDED_SPECIAL_KINDS: ReadonlySet<string> = new Set([
@@ -136,6 +139,7 @@ export const scanReader = async (
     readonly traversal: ArtifactReaderTraversal;
     readonly rootContradiction: ArtifactContainerIntegrityPair | undefined;
     readonly rootDigest: DirectoryRootDigest | undefined;
+    readonly appMetadata: MacosAppMetadata | undefined;
     readonly terminalFailure: ArtifactTraversalTerminalFailure | undefined;
   }
 > => {
@@ -152,6 +156,7 @@ export const scanReader = async (
       traversal: { status: "complete", limitations: [] },
       rootContradiction: undefined,
       rootDigest: undefined,
+      appMetadata: undefined,
       terminalFailure: undefined,
     };
   const maximumEntries = acquisitionLimits?.maximumEntries;
@@ -185,6 +190,7 @@ export const scanReader = async (
       reader instanceof DirectoryArtifactReader
         ? new DirectoryTreeDigestBuilder()
         : undefined,
+    appTicket: new AppBundleTicketObservation(),
   };
   const terminalFailure = await visitArtifactEntries(context, reader, "");
   const rootContradiction = containerContradiction(reader, integrity);
@@ -208,6 +214,7 @@ export const scanReader = async (
     traversal: context.traversal.snapshot(),
     rootContradiction,
     rootDigest: context.tree?.finish(),
+    appMetadata: context.appTicket.metadata(),
     terminalFailure,
   };
 };
@@ -274,6 +281,7 @@ const inventoryEntries = (
       });
       if (tree === undefined) return;
       const path = omission.path;
+      context.appTicket.omit(path);
       if (RECORDED_SPECIAL_KINDS.has(omission.kind))
         tree.add({
           kind: omission.kind as
@@ -361,6 +369,7 @@ const visitArtifactEntries = async (
               | SignedAfterPackingExplanation
               | undefined;
             readonly classification: ReturnType<typeof classifyArtifactContent>;
+            readonly prefix: Buffer;
           }
         | undefined;
       try {
@@ -421,8 +430,10 @@ const visitArtifactEntries = async (
       context.occurrences.push(occurrence);
       if (entry.kind === "file" || entry.kind === "slice")
         context.boundEntries?.set(occurrence, { reader: frame.reader, entry });
-      if (frame.reader === context.reader && context.tree !== undefined)
+      if (frame.reader === context.reader && context.tree !== undefined) {
         recordTreeMember(context.tree, entry, entry.path, digested?.node);
+        context.appTicket.observe(entry, digested);
+      }
       if (
         expandableAsar &&
         digested !== undefined &&
@@ -454,6 +465,7 @@ const visitArtifactEntries = async (
         limitations: [cause.message],
       });
       context.tree?.incomplete(cause.message);
+      context.appTicket.incomplete(cause.message);
     } else if (cause instanceof ArtifactTraversalTerminalFailure) {
       terminalFailure = cause;
     } else failure = { cause };
@@ -507,6 +519,7 @@ const digestArtifactEntry = async (
       readonly mismatched: boolean;
       readonly signingExplanation: SignedAfterPackingExplanation | undefined;
       readonly classification: ReturnType<typeof classifyArtifactContent>;
+      readonly prefix: Buffer;
     }
   | undefined
 > => {
@@ -687,6 +700,7 @@ const digestArtifactEntry = async (
     mismatched,
     signingExplanation,
     classification: classified,
+    prefix: digest.prefix,
   };
 };
 

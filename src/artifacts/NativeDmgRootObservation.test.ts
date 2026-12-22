@@ -97,7 +97,12 @@ it.each(["same", "other", "missing-path", "no-path", "empty-group"] as const)(
               root_format: "dmg",
             },
             coverage: { status: "unknown" },
-            occurrences: [{ logical_path: "." }],
+            occurrences: [
+              {
+                logical_path: ".",
+                format_metadata: { stapled_ticket: { status: "unknown" } },
+              },
+            ],
             provenance: [
               { arguments: ["verify", path], exit_code: 0 },
               {

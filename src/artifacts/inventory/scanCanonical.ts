@@ -1,5 +1,6 @@
-import type { JvmClassMetadata } from "../../domain/formatMetadata/jvmClassMetadata.js";
 import { isAborted } from "../../domain/analysisErrorCore.js";
+import { rootStapledTicketLimitation } from "../../domain/apple/stapledTicket.js";
+import { artifactNameForClassification } from "../../domain/artifactNameSelection.js";
 import type { ArtifactInventoryPartialObservation } from "../../domain/artifactPartialObservation.js";
 import type { ArtifactInventorySnapshot } from "../../domain/artifactInventorySnapshot.js";
 import {
@@ -159,7 +160,7 @@ const scanCanonical = async <T = undefined>(
     readerAdmission,
     rootNativeFacts,
     recognitionLimitations,
-    jvmClass,
+    rootMetadata,
   } = await classifyAndHashRootForInventory(
     path,
     metadata.isDirectory(),
@@ -206,6 +207,7 @@ const scanCanonical = async <T = undefined>(
       rootDigest: treeDigest,
       terminalFailure,
       readerResources,
+      appMetadata,
       ...scan
     } = await scanReader(
       reader,
@@ -228,7 +230,11 @@ const scanCanonical = async <T = undefined>(
         reader,
         signal: options.signal,
         recognitionLimitations,
-        jvmClass,
+        rootMetadata:
+          rootMetadata ??
+          (/\.app$/iu.test(artifactNameForClassification(selectedPath, path))
+            ? appMetadata
+            : undefined),
         treeDigest,
       },
       terminalFailure,
@@ -367,6 +373,7 @@ const scanCanonical = async <T = undefined>(
             limitations: [],
           },
           rootContradiction: undefined,
+          rootMetadata,
           treeDigest: undefined,
           traversal: {
             status: "unknown",
@@ -545,10 +552,10 @@ const cleanupInventoryOwners = async <T>({
 
 interface SnapshotBuildInput extends Omit<
   Awaited<ReturnType<typeof scanReader>>,
-  "rootDigest" | "terminalFailure" | "readerResources"
+  "rootDigest" | "terminalFailure" | "readerResources" | "appMetadata"
 > {
   readonly recognitionLimitations?: readonly string[] | undefined;
-  readonly jvmClass?: JvmClassMetadata | undefined;
+  readonly rootMetadata: ArtifactOccurrence["format_metadata"];
   readonly resourceScope: ArtifactInventoryOptions["resourceScope"];
   readonly path: string;
   readonly metadata: Stats;
@@ -575,12 +582,13 @@ const buildInventorySnapshot = async (
   });
   input.nodes.set(rootNode.artifact_id, rootNode);
   rekeyOccurrences(rootNode.artifact_id, input.occurrences);
+  const rootMetadata = input.rootMetadata ?? reader?.formatMetadata?.();
   const rootOccurrence = rootOccurrenceFor(rootNode, {
     size: metadata.size,
     executable: hostExecutableMarking(path, metadata),
     format: rootFormat,
     path,
-    formatMetadata: input.jvmClass ?? reader?.formatMetadata?.(),
+    formatMetadata: rootMetadata,
   });
   rootOccurrence.limitations.push(...(input.recognitionLimitations ?? []));
   for (const occurrence of input.occurrences)
@@ -701,6 +709,10 @@ const buildInventorySnapshot = async (
       [
         ...(ines === undefined ? [] : [inesInventoryLimitation(ines.header)]),
         ...traversal.limitations,
+        ...(rootMetadata?.kind === "macos-app" ||
+        rootMetadata?.kind === "macos-dmg"
+          ? [rootStapledTicketLimitation(rootMetadata)]
+          : []),
         ...relationshipLimitations,
         ...(input.recognitionLimitations ?? []),
       ],

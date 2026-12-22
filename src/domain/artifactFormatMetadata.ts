@@ -35,6 +35,10 @@ import {
   macosPkgMetadataSchema,
 } from "./formatMetadata/macosPkgMetadata.js";
 import {
+  macosAppMetadataSchema,
+  macosDmgMetadataSchema,
+} from "./formatMetadata/stapledTicketMetadata.js";
+import {
   bunStandaloneEntryMetadataSchema,
   bunStandaloneMetadataSchema,
   denoStandaloneEntryMetadataSchema,
@@ -178,6 +182,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   androidOtaPartitionMetadataSchema,
   macosPkgMetadataSchema,
   macosPkgEntryMetadataSchema,
+  macosAppMetadataSchema,
+  macosDmgMetadataSchema,
   androidSparseImageMetadataSchema,
   androidSuperImageMetadataSchema,
   androidSuperPartitionMetadataSchema,
@@ -386,6 +392,10 @@ const declarationsByKind: {
     "Its fields come from the package's own bytes, which content comparison covers.",
   "macos-pkg-entry":
     "role and layout restate the entry; stored bytes are compared by content.",
+  "macos-app":
+    "Its ticket facts come from the bundle's own members, which content comparison covers.",
+  "macos-dmg":
+    "Its ticket facts come from the image's own bytes, which content comparison covers.",
   "android-sparse-image":
     "Its header and chunk facts come from the image's own bytes, which content comparison covers. Checksums are recorded, not verified.",
   "android-super-image":

@@ -79,6 +79,8 @@ import type {
 import { readFatSliceHeaders } from "../../domain/apple/machoContainer.js";
 import { readJvmClassIdentity } from "../../domain/java/jvmClassFile.js";
 import type { JvmClassMetadata } from "../../domain/formatMetadata/jvmClassMetadata.js";
+import type { MacosDmgMetadata } from "../../domain/formatMetadata/stapledTicketMetadata.js";
+import { readDmgStapledTicket } from "../DmgStapledTicket.js";
 import {
   hasDiskImageSignature,
   rawDiskImageHeaderTruncation,
@@ -109,7 +111,7 @@ type RootInventoryClassification = RootClassification & {
   readonly readerAdmission: ArtifactReaderAdmission | undefined;
   readonly rootNativeFacts?: ArtifactInventoryRootNativeFacts | undefined;
   readonly recognitionLimitations?: readonly string[];
-  readonly jvmClass?: JvmClassMetadata;
+  readonly rootMetadata?: JvmClassMetadata | MacosDmgMetadata;
 };
 
 const asRootNativeFormat = (
@@ -226,12 +228,12 @@ export const classifyAndHashRootForInventory = async (
     const {
       admission: classified,
       rootNativeFacts,
-      jvmClass,
+      rootMetadata,
     } = admittedDigest !== undefined && options.admittedJvmClass !== undefined
       ? {
           admission: options.admittedJvmClass.kind,
           rootNativeFacts: NO_ROOT_NATIVE_FACTS,
-          jvmClass: options.admittedJvmClass,
+          rootMetadata: options.admittedJvmClass,
         }
       : await classifyRootFormat(
           path,
@@ -263,7 +265,7 @@ export const classifyAndHashRootForInventory = async (
         format,
         digest,
         rootNativeFacts,
-        ...(jvmClass === undefined ? {} : { jvmClass }),
+        ...(rootMetadata === undefined ? {} : { rootMetadata }),
         ...(recognitionLimitations.length === 0
           ? {}
           : { recognitionLimitations }),
@@ -435,7 +437,7 @@ const classifyRootFormat = async (
     | ArtifactOccurrence["artifact_format"]
     | ArtifactFormatAdmission;
   readonly rootNativeFacts: ArtifactInventoryRootNativeFacts;
-  readonly jvmClass?: JvmClassMetadata;
+  readonly rootMetadata?: JvmClassMetadata | MacosDmgMetadata;
 }> => {
   const { handle } = source;
   const probe = createArtifactClassificationProbe(asarHeaderAdmission);
@@ -524,7 +526,7 @@ const classifyRootFormat = async (
     return {
       admission: jvmClass.kind,
       rootNativeFacts: NO_ROOT_NATIVE_FACTS,
-      jvmClass,
+      rootMetadata: jvmClass,
     };
   if (nesContainerFormat(evidence.prefix) !== undefined)
     return { admission: "ines", rootNativeFacts: NO_ROOT_NATIVE_FACTS };
@@ -567,7 +569,18 @@ const classifyRootFormat = async (
         truncation,
       );
     if (await hasDiskImageSignature(archiveBytes, read))
-      return { admission: "dmg", rootNativeFacts: NO_ROOT_NATIVE_FACTS };
+      return {
+        admission: "dmg",
+        rootNativeFacts: NO_ROOT_NATIVE_FACTS,
+        rootMetadata: {
+          kind: "macos-dmg",
+          stapled_ticket: await readDmgStapledTicket(
+            handle,
+            archiveBytes,
+            signal,
+          ),
+        },
+      };
   }
   if (
     await probeUefiFlashImage(handle, signal, {
