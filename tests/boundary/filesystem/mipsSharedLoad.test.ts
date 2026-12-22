@@ -113,7 +113,7 @@ for (const little of [true, false]) {
       },
     });
   });
-  it(`retains the dynamic PIE flag and refuses the shared-library lane (${little ? "LE" : "BE"})`, async () => {
+  it(`retains the dynamic PIE flag and leaves admission to the ABI declarations (${little ? "LE" : "BE"})`, async () => {
     const bytes = fixture(little);
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     view.setUint32(36, 0x70001005, little);
@@ -128,7 +128,7 @@ for (const little of [true, false]) {
     );
     assert.match(
       ghidraMipsUnsupportedReason(target) ?? "",
-      /position-independent executables/u,
+      /explicit, supported GNU floating-point ABI attribute/u,
     );
   });
   it(`retains and refuses symbol-bearing REL32 without repairing the mode tag (${little ? "LE" : "BE"})`, async () => {

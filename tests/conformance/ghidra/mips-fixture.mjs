@@ -196,25 +196,53 @@ export async function buildMipsSharedFixture(
   byteOrder,
   softFloat = false,
   run = execute,
+  positionIndependentExecutable = false,
 ) {
   if (byteOrder !== "little" && byteOrder !== "big")
     throw new Error("MIPS fixture byte order must be little or big");
   const target = byteOrder === "little" ? "mipsel-linux-gnu" : "mips-linux-gnu";
   const source = fileURLToPath(new URL("../c/mips-shared.c", import.meta.url));
-  const path = join(directory, `${target}${softFloat ? "-soft-float" : ""}.so`);
-  const args = [
+  const stem = join(directory, `${target}${softFloat ? "-soft-float" : ""}`);
+  const path = `${stem}${positionIndependentExecutable ? ".pie" : ".so"}`;
+  const common = [
     `--target=${target}`,
     "-march=mips32r2",
     "-mabi=32",
     ...(softFloat ? ["-msoft-float"] : []),
     "-mno-relax-pic-calls",
-    "-fPIC",
-    "-shared",
     "-nostdlib",
     "-fuse-ld=lld",
     "-O1",
     "-Wl,--build-id=none",
     "-Wl,--no-rosegment",
+  ];
+  const imported = `${stem}.import.so`;
+  if (positionIndependentExecutable)
+    await run(
+      fixtureCommand(FIXTURE_TOOLS.mipsClang),
+      [
+        ...common,
+        "-fPIC",
+        "-shared",
+        "-Wl,-soname,librea-import.so",
+        fileURLToPath(new URL("../c/mips-shared-import.c", import.meta.url)),
+        "-o",
+        imported,
+      ],
+      { timeout: 60000 },
+    );
+  const args = [
+    ...common,
+    ...(positionIndependentExecutable
+      ? [
+          "-DREA_MIPS_SO_PIE",
+          "-fPIE",
+          "-pie",
+          "-Wl,-e,rea_mips_so_entry",
+          "-Wl,--dynamic-linker=/lib/ld.so.1",
+          imported,
+        ]
+      : ["-fPIC", "-shared"]),
     source,
     "-o",
     path,
