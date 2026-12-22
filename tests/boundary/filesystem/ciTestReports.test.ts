@@ -394,10 +394,16 @@ it("requires portable report validation even when the timing report is missing",
   }
 });
 
-it("uses lighter compression only for the full coverage archive", async () => {
-  const { steps } = (await workflow()).test;
-  const results = steps.find((step) => step.with?.name === "test-results");
+it("uses lighter compression for shard and merged reports only on full runs", async () => {
+  const jobs = await workflow();
+  const shard = jobs["test-shard"].steps.find((step) =>
+    String(step.with?.name).startsWith("vitest-report-built-"),
+  );
+  const results = jobs.test.steps.find(
+    (step) => step.with?.name === "test-results",
+  );
   const level = z.string().parse(results?.with?.["compression-level"]);
+  expect(shard?.with?.["compression-level"]).toBe(level);
   for (const [tier, expected] of [
     ["fast", 6],
     ["full", 4],
