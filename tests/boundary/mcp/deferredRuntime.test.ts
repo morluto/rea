@@ -3,6 +3,7 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { spawnSync } from "node:child_process";
 import {
+  appendFile,
   cp,
   mkdir,
   readFile,
@@ -344,6 +345,15 @@ it.each([
       environment,
       nodeArguments,
     );
+    const instructions = client.getInstructions();
+    if (environment.REA_MCP_TOOL_FAMILIES !== undefined) {
+      expect(instructions).toContain(
+        `REA_MCP_TOOL_FAMILIES=${environment.REA_MCP_TOOL_FAMILIES} `,
+      );
+      expect(instructions).toContain("#choosing-families-for-common-workflows");
+    } else {
+      expect(instructions).not.toContain("REA_MCP_TOOL_FAMILIES=");
+    }
     let discovery = await client.listTools();
     await client.listPrompts();
     if (environment.REA_MCP_TOOL_CATALOG_PROFILE === "hot-cold") {
@@ -1017,12 +1027,26 @@ const copyCompiledPackage = async (prefix: string): Promise<string> => {
   return directory;
 };
 
-it("records the canonical catalog without a host account or ambient configuration", async () => {
+const copyMetadataRecorders = async (directory: string) => {
+  for (const script of [
+    "record-runtime-metadata.mjs",
+    "record-mcp-catalog.mjs",
+    "record-cli-commands.mjs",
+  ])
+    await cp(resolve("scripts", script), join(directory, "scripts", script));
+  return join(directory, "scripts/record-runtime-metadata.mjs");
+};
+
+it("records MCP and CLI metadata without a host account or ambient configuration", async () => {
   const directory = await copyCompiledPackage("rea-catalog-without-account-");
-  await cp(
-    resolve("scripts/record-mcp-catalog.mjs"),
-    join(directory, "scripts/record-mcp-catalog.mjs"),
-  );
+  const script = await copyMetadataRecorders(directory);
+  const outputs = [
+    "mcp-catalog.json",
+    "recordedMcpCatalog.js",
+    "recordedCliCommandRegistrations.js",
+  ];
+  for (const file of outputs)
+    await appendFile(join(directory, "dist", file), "\n");
   const temporary = join(directory, "temporary");
   await mkdir(temporary);
   const hook = `data:text/javascript,${encodeURIComponent(`
@@ -1031,35 +1055,29 @@ import { syncBuiltinESMExports } from "node:module";
 os.userInfo = () => { throw new Error("Host account is unavailable"); };
 syncBuiltinESMExports();
 `)}`;
-  const child = spawnSync(
-    process.execPath,
-    [`--import=${hook}`, join(directory, "scripts/record-mcp-catalog.mjs")],
-    {
-      cwd: directory,
-      env: withCompileCache({
-        ...process.env,
-        HOME: join(directory, "ambient-home"),
-        USERPROFILE: join(directory, "ambient-home"),
-        TMPDIR: temporary,
-        TMP: temporary,
-        TEMP: temporary,
-        REA_MCP_INPUT_SCHEMA_PROFILE: "compact",
-        REA_MCP_OUTPUT_SCHEMA_PROFILE: "off",
-      }),
-      encoding: "utf8",
-      timeout: 30000,
-    },
-  );
+  const child = spawnSync(process.execPath, [`--import=${hook}`, script], {
+    cwd: directory,
+    env: withCompileCache({
+      ...process.env,
+      HOME: join(directory, "ambient-home"),
+      USERPROFILE: join(directory, "ambient-home"),
+      TMPDIR: temporary,
+      TMP: temporary,
+      TEMP: temporary,
+      REA_MCP_INPUT_SCHEMA_PROFILE: "compact",
+      REA_MCP_OUTPUT_SCHEMA_PROFILE: "off",
+    }),
+    encoding: "utf8",
+    timeout: 30000,
+  });
   expect(child.error).toBeUndefined();
   expect(child.status, child.stderr).toBe(0);
   expect(child.stdout).toBe("");
   expect(child.stderr).toBe("");
-  expect(await readFile(join(directory, "dist/mcp-catalog.json"), "utf8")).toBe(
-    await readFile("dist/mcp-catalog.json", "utf8"),
-  );
-  expect(
-    await readFile(join(directory, "dist/recordedMcpCatalog.js"), "utf8"),
-  ).toBe(await readFile("dist/recordedMcpCatalog.js", "utf8"));
+  for (const file of outputs)
+    expect(await readFile(join(directory, "dist", file), "utf8")).toBe(
+      await readFile(join("dist", file), "utf8"),
+    );
   expect(await readdir(temporary)).toEqual([]);
 });
 
@@ -1073,11 +1091,10 @@ it.each([
     const directory = await createTestTempDirectory("rea-catalog-cleanup-");
     const log = join(directory, "cleanup.jsonl");
     const temporary = join(directory, "temporary");
-    const script = join(directory, "scripts", "record-mcp-catalog.mjs");
     await mkdir(temporary);
     await mkdir(join(directory, "dist"));
     await mkdir(join(directory, "scripts"));
-    await cp(resolve("scripts/record-mcp-catalog.mjs"), script);
+    const script = await copyMetadataRecorders(directory);
     const close = (owner: string) => `async () => {
       const { appendFileSync } = await import("node:fs");
       appendFileSync(${JSON.stringify(log)}, JSON.stringify(${JSON.stringify(owner)}) + "\\n");
@@ -1086,6 +1103,7 @@ it.each([
       return { ok: true };
     }`;
     const replacements = {
+      "/record-cli-commands.mjs": `await (${close("cli")})();`,
       "/dist/server/createServer.js": `export const createServer = () => ({ connect: async () => {}, close: ${close("server")} });`,
       "/dist/composition/binary.js": `export const createBinarySession = () => ({ close: ${close("session")} });`,
       "/dist/config/parseConfig.js":
@@ -1148,7 +1166,7 @@ registerHooks({
       (await readFile(log, "utf8"))
         .trim()
         .split("\n")
-        .map((line): unknown => JSON.parse(line))
+        .map((line) => z.string().parse(JSON.parse(line)))
         .sort(),
     ).toEqual(
       (producerFails

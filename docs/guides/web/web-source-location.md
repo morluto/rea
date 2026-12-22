@@ -193,22 +193,9 @@ are made.
 Summary delivery is useful for large point answers. Complete output can answer
 a small-map task with fewer calls.
 
-With `detail` omitted, complete Evidence returns inline when it fits the
+Automatic delivery and recovery follow the
 [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
 Complete delivery includes raw map text and embedded source content.
-
-On the CLI, an over-budget result includes `delivery` information and
-a summary when that also fits. Check `delivery.retained` to see whether
-the complete record was saved. When `delivery.next` is present, pass its
-arguments to `rea inspect-analysis-view` to page the saved record.
-`--no-retain` skips the cache write. Use `--detail complete` for the full
-inline record, or the explicit summary and bundle options below.
-
-On MCP, automatic summary delivery needs a session that retains Evidence and
-offers `inspect_analysis_view`. A retained summary includes `delivery`
-metadata. If the summary itself exceeds the budget, the `resource_constraint`
-error provides the paging call at `details.reported_limits.agent_budget.next`.
-Use `detail: "complete"` to request the full record inline.
 
 Select `detail: "summary"` in MCP, or `--detail summary` with
 `--evidence_output /analysis/source-point.json` in CLI, to retain the same complete

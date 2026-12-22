@@ -68,8 +68,9 @@ The summary now ends at `first`. REA reports two omitted lines in
 
 `wheel` reports `Wheel-Version`, `Generator`, `Root-Is-Purelib` (`true` or
 `false` without regard to case, otherwise `null`), `Build`, and every `Tag`
-from `WHEEL`. When the file name's expanded tag set differs from the `Tag`
-fields, a limitation says so.
+from `WHEEL`. REA preserves the spelling on both sides and ignores case when
+comparing the file name's expanded tag set with the declared `Tag` fields.
+A limitation reports differences between the two sets.
 
 To investigate a mismatch, compare complete triples. Each Python tag
 combines with every ABI and platform tag in the file name. For example,

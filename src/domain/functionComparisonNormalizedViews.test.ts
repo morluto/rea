@@ -2044,7 +2044,10 @@ describe("normalized view named symbol index", () => {
     const result = compareFunctions(before, after, {
       includeNormalizedViews: true,
     });
-    expect(view(result, "pseudocode_normalized")).toHaveProperty("status");
+    expect(view(result, "pseudocode_normalized")).toHaveProperty(
+      "status",
+      "unchanged",
+    );
     expect(performance.now() - started).toBeLessThan(4_000);
   });
 
