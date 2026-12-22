@@ -14,6 +14,7 @@ import {
   renderCliDocument,
   renderCliOutputArgumentError,
   type CliOutputFormat,
+  type ParsedCliOutputArguments,
 } from "./cliOutput.js";
 import { formatCliOutput } from "./cliOutputFormatter.js";
 import { estimateTokenCount } from "tokenx";
@@ -22,12 +23,10 @@ import { formatTokenWindow } from "./tokenWindow.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import {
   commandSchemaDocument,
-  formatLlmsFull,
-  formatLlmsIndex,
-  llmsManifest,
-  llmsIndexRow,
+  llmsContent,
+  type LlmsSource,
 } from "./commandManifests.js";
-import { cliCommands, type CliCommandEntry } from "./commandRegistry.js";
+import { cliCommands } from "./commandRegistry.js";
 import { suggestCommand } from "./commandSuggestion.js";
 import { unknownCommandReply } from "./unknownCommandReply.js";
 import { cliFailurePresentation, renderFailure } from "./outputEnvelope.js";
@@ -47,6 +46,7 @@ import {
   type HelpCommandRow,
 } from "./help.js";
 import { MCP_SUBCOMMANDS } from "./mcpBuiltinCommands.js";
+import { recordedCliRootCommands } from "../recordedCliCommandRegistrations.js";
 import type { CliInstance } from "./types.js";
 
 export const CLI_DESCRIPTION =
@@ -84,17 +84,42 @@ const completionsHint = (name: string): string => {
     .join("\n")}`;
 };
 
+const rootHelpCommands = (cli: CliInstance): readonly HelpCommandRow[] =>
+  cliCommands(cli).map(({ name, definition }) => ({
+    name,
+    description: definition.description,
+  }));
+
 const rootPage = (cli: CliInstance): string =>
-  formatCommandListHelp(cli.name, {
+  formatRootHelp(cli.name, rootHelpCommands(cli));
+
+export const recordedRootPage = (
+  global: CliGlobalArguments,
+  controls: ParsedCliOutputArguments,
+  stdoutIsTerminal: boolean,
+): string | undefined => {
+  const commands = recordedCliRootCommands();
+  if (commands === undefined) return undefined;
+  const name = PRODUCT_IDENTITY.cliBinary;
+  const page = global.flags.has("--llms")
+    ? llmsPage(name, { recorded: commands.toSorted(byCommandName) }, controls)
+    : answer(formatRootHelp(name, commands));
+  return presentDiscoveryAnswer(page, controls, stdoutIsTerminal);
+};
+
+const byCommandName = (
+  left: { readonly name: string },
+  right: { readonly name: string },
+): number => left.name.localeCompare(right.name);
+
+const formatRootHelp = (
+  name: string,
+  commands: readonly HelpCommandRow[],
+): string =>
+  formatCommandListHelp(name, {
     version: PRODUCT_IDENTITY.packageVersion,
     description: CLI_DESCRIPTION,
-    commands: (
-      cli.rootHelp?.slice() ??
-      cliCommands(cli).map(({ name, definition }): HelpCommandRow => ({
-        name,
-        description: definition.description,
-      }))
-    ).sort((left, right) => left.name.localeCompare(right.name)),
+    commands: commands.toSorted(byCommandName),
     globalOptions: {
       ...commandGlobalOptions,
       root: {
@@ -167,11 +192,10 @@ const documentAnswer = (
 
 const presentDiscoveryAnswer = (
   result: DiscoveryAnswer,
-  global: CliGlobalArguments,
+  controls: ParsedCliOutputArguments,
   stdoutIsTerminal: boolean,
 ): string => {
   if (result.kind === "rendered") return result.text;
-  const controls = readCliOutputArguments(global);
   if (result.kind === "text")
     return result.exitCode !== 0 && controls.format === "jsonl"
       ? renderCliDocument(jsonLinesErrorRecord(result.text), "jsonl", false)
@@ -197,43 +221,36 @@ const presentDiscoveryAnswer = (
   return window.truncated ? `${window.text}\n` : text;
 };
 
-const sortedCommands = (cli: CliInstance): readonly CliCommandEntry[] =>
-  [...cliCommands(cli)].sort((left, right) =>
-    left.name.localeCompare(right.name),
+const llmsPage = (
+  name: string,
+  source: LlmsSource,
+  controls: ParsedCliOutputArguments,
+): DiscoveryAnswer => {
+  const content = llmsContent(
+    source,
+    { name, description: CLI_DESCRIPTION, globals: CLI_CUSTOM_GLOBAL_OPTIONS },
+    controls,
   );
+  return typeof content === "string"
+    ? markupAnswer(content)
+    : documentAnswer(content, controls.format);
+};
 
 const llmsAnswer = (
   cli: CliInstance,
   global: CliGlobalArguments,
   full: boolean,
 ): DiscoveryAnswer => {
-  const { format, formatExplicit, validation } = readCliOutputArguments(global);
+  const controls = readCliOutputArguments(global);
+  const { validation } = controls;
   if (!validation.ok)
     return renderedAnswer(renderCliOutputArgumentError(validation), 1);
-  if (!full && !formatExplicit && cli.rootHelp !== undefined) {
-    const rows = cli.rootHelp
-      .slice()
-      .sort((a, b) => a.name.localeCompare(b.name));
-    return markupAnswer(formatLlmsIndex(cli.name, rows, CLI_DESCRIPTION));
-  }
   const scoped = cliCommands(cli).find(
     ({ name }) => name === global.command[0],
   );
-  const commands = scoped === undefined ? sortedCommands(cli) : [scoped];
-  if (!formatExplicit || format === "md")
-    return markupAnswer(
-      full
-        ? formatLlmsFull(cli.name, commands)
-        : formatLlmsIndex(
-            cli.name,
-            commands.map(llmsIndexRow),
-            CLI_DESCRIPTION,
-          ),
-    );
-  return documentAnswer(
-    llmsManifest(commands, CLI_CUSTOM_GLOBAL_OPTIONS, full),
-    format,
-  );
+  const commands =
+    scoped === undefined ? cliCommands(cli).toSorted(byCommandName) : [scoped];
+  return llmsPage(cli.name, { commands, full }, controls);
 };
 
 const schemaAnswer = (
@@ -489,7 +506,11 @@ export const serveDiscovery = (
   });
   if (result === undefined) return undefined;
   (options.stdout ?? ((text: string) => process.stdout.write(text)))(
-    presentDiscoveryAnswer(result, global, stdoutIsTerminal),
+    presentDiscoveryAnswer(
+      result,
+      readCliOutputArguments(global),
+      stdoutIsTerminal,
+    ),
   );
   if (result.exitCode !== 0) {
     if (options.exit !== undefined) options.exit(result.exitCode);

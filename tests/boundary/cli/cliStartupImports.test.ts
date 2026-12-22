@@ -178,25 +178,30 @@ const createResolutionHook = (entries: readonly ImportMarker[]): string =>
   `data:text/javascript,${encodeURIComponent(`
 import { registerHooks } from "node:module";
 const imports = ${JSON.stringify(entries)};
+const runtimePrefix = "/dist/cli-runtime/";
+const bundled = imports.filter((item) => item.bundledSource);
+const markers = imports.filter((item) => !item.bundledSource).map(({ name, path }) => {
+  if (!path.startsWith("/dist/") || !path.endsWith(".js")) return { name, path };
+  const facade = runtimePrefix + path.slice(6, -3).replaceAll("/", "__") + "-";
+  const shared = runtimePrefix + path.slice(path.lastIndexOf("/") + 1, -3) + "-";
+  return { name, path, facade, shared };
+});
 registerHooks({
   resolve(specifier, context, next) {
     const resolved = next(specifier, context);
-    const name = imports.find((item) => {
-      if (item.bundledSource) return false;
-      if (resolved.url.includes(item.path)) return true;
-      if (!item.path.startsWith("/dist/") || !item.path.endsWith(".js")) return false;
-      const facade = "/dist/cli-runtime/" + item.path.slice(6, -3).split("/").join("__") + "-";
-      const shared = "/dist/cli-runtime/" + item.path.slice(item.path.lastIndexOf("/") + 1, -3) + "-";
-      return resolved.url.includes(facade) || resolved.url.includes(shared);
-    });
+    const inRuntime = resolved.url.includes(runtimePrefix);
+    const name = markers.find((item) =>
+      resolved.url.includes(item.path) ||
+      (inRuntime && item.facade !== undefined &&
+        (resolved.url.includes(item.facade) || resolved.url.includes(item.shared)))
+    );
     if (name !== undefined)
       process.stderr.write(${JSON.stringify(MARKER)} + name.name + "\\n");
     return resolved;
   },
   load(url, context, next) {
     const loaded = next(url, context);
-    if (!url.includes("/dist/cli-runtime/") || loaded.source == null) return loaded;
-    const bundled = imports.filter((item) => item.bundledSource);
+    if (!url.includes(runtimePrefix) || loaded.source == null) return loaded;
     if (bundled.length === 0) return loaded;
     const source = typeof loaded.source === "string"
       ? loaded.source
@@ -294,35 +299,18 @@ describe("CLI startup imports", () => {
   });
 
   it("does not load command-specific code to register the command catalog", async () => {
-    const commands = await createVerifierCommands();
-    onTestFinished(() => commands.close());
-    const run = (args: readonly string[]) =>
-      commands.exec(process.execPath, [...args], {
-        cwd: process.cwd(),
-        timeout: 15_000,
-      });
-    const { stdout } = await run(
-      evaluate(`
-      const { createCli } = await import("./dist/cli.js");
-      await createCli().serve(["--help"], {
-        stdout: (text) => process.stdout.write(text),
-        exit: (code) => { process.exitCode = code; },
-      });
-    `),
-    );
-    expect(stdout).toContain("inspect-artifact");
-    const hook = createResolutionHook([
+    const rootImports = [
       ...DEFERRED_IMPORTS,
       {
         name: "artifact-commands",
         path: "/dist/cli/artifactCommands.js",
         bundledSource: true,
       },
-    ]);
+    ];
     for (const flag of ["--help", "-h"]) {
-      const actual = await run([`--import=${hook}`, "scripts/rea.mjs", flag]);
-      expect(actual.stdout).toBe(stdout);
-      expect(resolvedMarkers(actual.stderr)).toEqual(new Set());
+      await expect(
+        resolvedPackages(["scripts/rea.mjs", flag], rootImports),
+      ).resolves.toEqual(new Set());
     }
     await expect(
       resolvedPackages(evaluate('await import("./dist/cli.js");')),

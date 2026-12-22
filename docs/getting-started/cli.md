@@ -1557,7 +1557,11 @@ The first line is a REA metadata record,
 `# rea-delimited-v1 <JSON>`. It carries the selected path, view request, limitations and unknowns,
 coverage, source coverage and completeness, command, and duration. A metadata
 value of `null` means that the selected row collection did not provide that
-fact; it does not mean complete coverage. The following line is the header.
+fact; it does not mean complete coverage. For example, when exporting
+`guidance` matches, check `pagination.has_more` and pass
+`pagination.next_cursor` to `--cursor` with the same query to continue.
+`pagination.total_matches` counts matches across all pages.
+The following line is the header.
 CSV records use CRLF line endings; TSV records use LF. Cells containing the
 delimiter, quotes, or line breaks are quoted and embedded quotes are doubled.
 Values are emitted as UTF-8 without Unicode normalization. Missing and `null`

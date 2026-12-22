@@ -328,6 +328,7 @@ it("wires changed-file typed lint into fast Static checks", async () => {
     "${{ needs.changes.outputs.typed_lint_files }}",
   );
   expect(lint?.["continue-on-error"] ?? false).toBe(false);
+  expect(lint?.env?.GOMEMLIMIT).toBeUndefined();
 
   const condition = z.string().parse(lint?.if);
   const files = '["src/file.ts"]';
@@ -393,6 +394,7 @@ it("starts source feedback before build and requires both groups without waiving
   );
   expect(contextIndex).toBeGreaterThanOrEqual(0);
   expect(checkIndex).toBeGreaterThan(contextIndex);
+  expect(deepSteps[checkIndex]).toMatchObject({ env: { GOMEMLIMIT: "3GiB" } });
   expect(uploadIndex).toBeGreaterThan(checkIndex);
   const sourceJob = jobs["test-source"];
   expect(sourceJob?.needs).toBe("changes");
@@ -561,8 +563,8 @@ it("collects basic CI telemetry independently of optional failure attribution", 
   expect(steps.indexOf(report)).toBeGreaterThan(steps.indexOf(install));
   expect(steps.indexOf(diagnostics)).toBeGreaterThan(steps.indexOf(report));
   expect(
-    steps.find((step) => step.id === "npm-cache")?.["continue-on-error"],
-  ).toBe(true);
+    steps.some((step) => step.uses === "./.github/actions/npm-cache"),
+  ).toBe(false);
   for (const step of [install, report])
     expect(step["continue-on-error"]).toBe(true);
 

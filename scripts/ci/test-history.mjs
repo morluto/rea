@@ -12,11 +12,12 @@ import {
 
 const TIER_EVENTS = ["push", "schedule", "workflow_dispatch"];
 const TIER_PROFILES = {
-  fast: { artifactName: "test-timings-fast", events: TIER_EVENTS, limit: 1 },
-  full: { artifactName: "test-timings-full", events: TIER_EVENTS, limit: 3 },
+  fast: { artifactName: "test-timings-fast", events: TIER_EVENTS },
+  full: { artifactName: "test-timings-full", events: TIER_EVENTS },
 };
 const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_CANDIDATES = 5;
+const RECENT_SCHEDULES = 12;
 const ARTIFACT_PAGE_SIZE = 100;
 const SUCCESSFUL_RUN_PAGE_SIZE = 100;
 const MAX_SUCCESSFUL_RUN_PAGES = 3;
@@ -30,6 +31,7 @@ function findTimingRuns({
   branch,
   repositoryId,
   tier,
+  testMode,
   now = Date.now(),
 }) {
   if (
@@ -63,7 +65,7 @@ function findTimingRuns({
       throw cause;
     }
   };
-  const { artifactName, events, limit } = profile;
+  const { artifactName, events } = profile;
   const runIds = verifyTimingRuns({
     api,
     pages: timingArtifactPages({
@@ -76,7 +78,7 @@ function findTimingRuns({
     }),
     branch,
     events,
-    limit,
+    limit: tier === "fast" && testMode !== "full" ? 1 : 3,
     now,
     repository,
   });
@@ -148,7 +150,6 @@ function* timingArtifactPages({
 }
 
 function publishedInAttempt(api, repository, run, artifact) {
-  if (!isGitHubId(run.run_attempt)) return false;
   let jobs;
   try {
     const pages = api(
@@ -195,6 +196,25 @@ function publishedInAttempt(api, repository, run, artifact) {
   );
 }
 
+function listRuns({ api, repository, branch }, filter, size, page = 1) {
+  try {
+    const { workflow_runs: runs } = api(
+      `repos/${repository}/actions/workflows/ci.yml/runs`,
+      "-f",
+      `branch=${branch}`,
+      "-f",
+      filter,
+      "-F",
+      `per_page=${size}`,
+      "-F",
+      `page=${page}`,
+    );
+    return Array.isArray(runs) ? runs : [];
+  } catch {
+    return [];
+  }
+}
+
 function verifyTimingRuns({
   api,
   pages,
@@ -204,40 +224,56 @@ function verifyTimingRuns({
   now,
   repository,
 }) {
-  const accepts = (run, artifact) => {
-    const sameSource =
-      isRecent(run?.created_at, now, MAX_AGE_MS) &&
-      run.id === artifact.workflow_run.id &&
-      run.head_sha === artifact.workflow_run.head_sha &&
-      run.status === "completed" &&
-      run.workflowPath?.file === ".github/workflows/ci.yml" &&
-      events.includes(run.event) &&
-      run.head_branch === branch &&
-      sameGitHubRepository(run.head_repository?.full_name, repository);
-    if (!sameSource) return false;
-    if (run.conclusion === "success") return true;
-    return (
-      ["failure", "cancelled", "timed_out"].includes(run.conclusion) &&
-      publishedInAttempt(api, repository, run, artifact)
-    );
-  };
+  const source = { api, repository, branch };
+  const eligible = (run, artifact) =>
+    isRecent(run?.created_at, now, MAX_AGE_MS) &&
+    run.id === artifact.workflow_run.id &&
+    run.head_sha === artifact.workflow_run.head_sha &&
+    run.status === "completed" &&
+    run.workflowPath?.file === ".github/workflows/ci.yml" &&
+    events.includes(run.event) &&
+    run.head_branch === branch &&
+    sameGitHubRepository(run.head_repository?.full_name, repository) &&
+    (run.conclusion === "success" ||
+      (["failure", "cancelled", "timed_out"].includes(run.conclusion) &&
+        isGitHubId(run.run_attempt)));
+  const accepts = (run, artifact) =>
+    eligible(run, artifact) &&
+    (run.conclusion === "success" ||
+      publishedInAttempt(api, repository, run, artifact));
+  const recentSchedules = (direct) =>
+    limit > 1 && direct.length >= limit
+      ? listRuns(source, "event=schedule", RECENT_SCHEDULES)
+          .filter((run) => run?.event === "schedule")
+          .map(normalizeWorkflowRun)
+      : [];
   const accepted = new Set();
   const candidates = [];
   const successful = new Map();
+  const acceptListed = (artifacts) => {
+    for (const artifact of artifacts) {
+      const id = artifact.workflow_run.id;
+      if (!accepted.has(id) && accepts(successful.get(id), artifact))
+        accepted.add(id);
+    }
+  };
   let searched = false;
   for (const page of pages) {
     const direct = page.slice(
       0,
       Math.max(0, MAX_CANDIDATES - candidates.length),
     );
+    const scheduled = candidates.length === 0 ? recentSchedules(direct) : [];
     candidates.push(...page);
     for (const artifact of direct) {
       if (accepted.has(artifact.workflow_run.id)) continue;
       let run;
       try {
-        run = normalizeWorkflowRun(
-          api(`repos/${repository}/actions/runs/${artifact.workflow_run.id}`),
-        );
+        run =
+          scheduled.find((entry) => eligible(entry, artifact)) ??
+          normalizeWorkflowRun(
+            api(`repos/${repository}/actions/runs/${artifact.workflow_run.id}`),
+          );
       } catch {
         continue;
       }
@@ -247,38 +283,19 @@ function verifyTimingRuns({
     if (accepted.size === limit) break;
     if (candidates.length <= MAX_CANDIDATES) continue;
     if (searched) {
-      for (const artifact of page) {
-        const run = successful.get(artifact.workflow_run.id);
-        if (accepts(run, artifact)) accepted.add(run.id);
-      }
+      acceptListed(page);
     } else {
       searched = true;
       for (let index = 1; index <= MAX_SUCCESSFUL_RUN_PAGES; index += 1) {
-        let runs;
-        try {
-          ({ workflow_runs: runs } = api(
-            `repos/${repository}/actions/workflows/ci.yml/runs`,
-            "-f",
-            `branch=${branch}`,
-            "-f",
-            "status=success",
-            "-F",
-            `per_page=${SUCCESSFUL_RUN_PAGE_SIZE}`,
-            "-F",
-            `page=${index}`,
-          ));
-        } catch {
-          break;
-        }
-        if (!Array.isArray(runs)) break;
-        for (const run of runs)
-          if (isGitHubId(run?.id))
-            successful.set(run.id, normalizeWorkflowRun(run));
-        for (const artifact of candidates) {
-          const run = successful.get(artifact.workflow_run.id);
-          if (!accepted.has(artifact.workflow_run.id) && accepts(run, artifact))
-            accepted.add(run.id);
-        }
+        const runs = listRuns(
+          source,
+          "status=success",
+          SUCCESSFUL_RUN_PAGE_SIZE,
+          index,
+        );
+        for (const run of runs.filter((item) => isGitHubId(item?.id)))
+          successful.set(run.id, normalizeWorkflowRun(run));
+        acceptListed(candidates);
         if (accepted.size >= limit || runs.length < SUCCESSFUL_RUN_PAGE_SIZE)
           break;
       }
@@ -314,6 +331,7 @@ if (
       branch: process.env.CI_DEFAULT_BRANCH,
       repositoryId: process.env.CI_REPOSITORY_ID,
       tier: process.env.CI_TIMING_TIER,
+      testMode: process.env.CI_TEST_MODE,
     });
   } catch {
     // History improves shard ordering but must never block CI.

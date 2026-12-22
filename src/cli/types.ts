@@ -1,5 +1,3 @@
-import type { RecordedCommand } from "../recordedCliCommandRegistrations.js";
-
 export type CliCompletionInput =
   | { readonly kind: "script" }
   | { readonly kind: "silent" }
@@ -18,7 +16,6 @@ export interface CliServeOptions {
 }
 
 export interface CliInstance {
-  readonly rootHelp?: readonly RecordedCommand[] | undefined;
   readonly name: string;
   serve(
     arguments_?: readonly string[],
