@@ -1538,6 +1538,9 @@ JDKs (PATH launchers, plus `/Library/Java/JavaVirtualMachines`,
 `~/Library/Java/JavaVirtualMachines` and Homebrew on macOS, or `/usr/lib/jvm` on
 Linux). It names those that pass every Java admission check in the remediation
 and in the check's `details.compatible_jdks`. It does not change `JAVA_HOME`.
+When Java does not answer within 15 seconds, its version is unknown rather than
+unsuitable: the remediation is to try again when the computer is less busy, and
+doctor does not look for other JDKs.
 
 On Windows, configure the existing installation in PowerShell:
 
@@ -2254,7 +2257,7 @@ the environment that starts REA when a busy host needs longer. Restart REA to
 apply a change; the next ownership-helper compile uses the new value. A
 timeout names that effective deadline.
 On macOS, the Java prerequisite probe waits for this independently bounded
-preparation before starting its five-second command deadline. Caller cancellation
+preparation before starting its 15-second command deadline. Caller cancellation
 still interrupts preparation, and failed helper cleanup remains owned for retry.
 Linux process-table preparation remains inside the command deadline.
 Other rejection values retain their primitive value or an explicit type.
