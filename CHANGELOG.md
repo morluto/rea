@@ -2,7 +2,14 @@
 
 ## Unreleased
 
-- Keep Linux and macOS Ghidra launches from leaving HotSpot performance files in a shared temporary directory. [#21480](https://github.com/morluto/rea/pull/21480). Thanks @Entrpi.
+- Show suggestions and help faster when you mistype a top-level `rea` command.
+
+- Print Markdown and structured `rea --llms` indexes faster using command details recorded during the build.
+
+- Get faster shell completions when choosing a top-level `rea` command.
+
+- Show help faster for `rea`, `rea --help` and `rea -h` by reading the command list recorded during the build.
+
 - Compare normalized function text faster when many qualified symbols share the same suffix.
 
 - Avoid reusing a recorded editor name when the request supplies the editor ID and only one field starts with `last`. [#23128](https://github.com/morluto/rea/pull/23128). Thanks @Plastic-time.
@@ -274,6 +281,7 @@
 - Report Mega Drive SMD dumps cut inside the first block as truncated.
 
 - Point Ghidra doctor at the installation instead of a new JDK when the installation's Java bounds cannot be read. [#21765](https://github.com/morluto/rea/pull/21765). Thanks @Plastic-time.
+- Keep Linux and macOS Ghidra launches from leaving HotSpot performance files in a shared temporary directory. [#21480](https://github.com/morluto/rea/pull/21480). Thanks @Entrpi.
 
 - Report a NIBArchive file whose surviving bytes end before its declared tables as truncated.
 

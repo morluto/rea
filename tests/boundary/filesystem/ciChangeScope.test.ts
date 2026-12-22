@@ -676,6 +676,7 @@ it.each([
   "artifacts.mjs",
   "coverage-blob-reporter.mjs",
   "coverage-merge-provider.mjs",
+  "coverage-ranges.mjs",
   "failure-report.d.mts",
   "failure-report.mjs",
   "github-api.d.mts",
