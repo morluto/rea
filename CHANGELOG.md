@@ -2,8 +2,6 @@
 
 ## Unreleased
 
-- Report Android boot images with nonzero bytes in AVB gaps or page padding as unknown coverage instead of complete. [#23413](https://github.com/morluto/rea/issues/23413). Thanks @PCTEJA.
-
 - Report bytes after an Android super template's metadata as unknown coverage while keeping the listed partitions. [#23406](https://github.com/morluto/rea/issues/23406). Thanks @PCTEJA.
 
 - Show suggestions and help faster when you mistype a top-level `rea` command.
@@ -130,6 +128,8 @@
 - Validate the Linux resource limiter before EVM interface inspection, preserve retryable host-capacity failures, and report unreadable probes or a changed executable before the worker starts. [#20701](https://github.com/morluto/rea/pull/20701). Thanks @555aaditya.
 
 - Optionally return Apktool's decoded resource ID declarations in the Android resource inspection result.
+
+- Report Android boot images with nonzero bytes in AVB gaps or page padding as unknown coverage instead of complete. [#23413](https://github.com/morluto/rea/issues/23413). Thanks @PCTEJA.
 
 - Mark Android boot and vendor-boot image coverage unknown when trailing bytes are not decoded as an AVB footer. Thanks @Plastic-time.
 
