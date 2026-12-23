@@ -224,21 +224,10 @@ export class KunaProvider implements AnalysisProviderCandidate {
         ),
       );
     }
-    if (!installation.ok) {
-      const error = kunaUnavailable("open_binary", installation.error.reason, {
-        diagnostics: installation.error.diagnostics,
-        ...(!kunaResources.hasPending
-          ? {}
-          : {
-              cleanup: {
-                reason: "Kuna version-probe process cleanup is unconfirmed.",
-                resources: kunaResources.cleanupResources ?? [],
-              },
-            }),
-      });
-      kunaResources.bindRetainedFailure(error);
-      return err(error);
-    }
+    if (!installation.ok)
+      return err(
+        kunaResources.readinessError("open_binary", installation.error),
+      );
     const { value } = installation;
     const externalSpecs = kunaExternalSpecParameter(
       value.externalSpecIdentities,

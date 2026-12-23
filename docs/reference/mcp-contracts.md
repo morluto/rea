@@ -1814,10 +1814,11 @@ error's reported resources.
 If an active provider cannot confirm a command has stopped and retains its
 cleanup, both session detail levels report `cleanup_pending: true`.
 `active_command_cleanup.providers` lists each reporting `provider_id` and its
-`unconfirmed_stops` count. Kuna reports these stops. A command can already
-have exited when confirmation fails. Reading the count uses the retained
-cleanup records and starts no command. Absence of the field gives no assurance
-about providers that do not report command stops.
+`unconfirmed_stops` count. Kuna counts target commands, the session’s version
+probe and exports for its project key. File and staging cleanup are separate.
+A command can already have exited when confirmation fails. Reading the count
+uses retained cleanup records and starts no command. Absence of the field gives
+no assurance about providers that do not report command stops.
 
 When `active_command_cleanup.close_operation` names `close_binary`, first
 check that the user is ready to release the open target. Calling it on this
