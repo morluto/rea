@@ -187,7 +187,9 @@ export class Avm2Branches {
           throw new ScriptStop("unsupported", this.#guardJoin.jump);
         this.#guardJoin = undefined;
       }
-      return this.#switch.afterReturn(input);
+      const result = this.#switch.afterReturn(input);
+      if (result === "resume") this.#switch = undefined;
+      return result === true;
     }
     const arm = this.#arms.at(-1);
     const loop = this.#loop;
