@@ -5,8 +5,31 @@ import {
   TOOL_CONTRACT_GROUPS,
   toolContract,
 } from "../../src/contracts/toolContracts.js";
+import { MCP_TOOL_PACKS } from "../../src/contracts/mcpToolPacks.js";
+import { contractsForToolFamilies } from "../../src/contracts/toolFamilies.js";
+import {
+  defaultMcpEnvironment,
+  listServedTools,
+} from "../fixtures/servedToolCatalog.js";
 import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
+
+it.each(MCP_TOOL_PACKS.filter(({ id }) => id !== "all"))(
+  "keeps the $id pack within 128 KiB of default tool schemas and descriptions",
+  async ({ families }) => {
+    const tools = await listServedTools({
+      ...defaultMcpEnvironment(),
+      REA_MCP_TOOL_FAMILIES: families.join(","),
+    });
+    const expected = contractsForToolFamilies(new Set(families)).map(
+      ({ name }) => name,
+    );
+    expect(tools.map(({ name }) => name).sort()).toEqual(expected.sort());
+    expect(Buffer.byteLength(JSON.stringify(tools))).toBeLessThanOrEqual(
+      128 * 1024,
+    );
+  },
+);
 
 it.each([
   { outputProfile: "off", scope: "session", runtimeTools: [] },
@@ -50,7 +73,10 @@ it.each([
       call("inspect_native_exports", {
         path: join(process.cwd(), "disabled-target-is-never-read.elf"),
       }),
-    ).rejects.toThrow(/disabled/u);
+    ).rejects.toThrow(/disabled.*native.*Ask.*--tool-pack all/u);
+    await expect(call("inspect_managed_artifact", {})).rejects.toThrow(
+      /disabled.*managed.*Ask.*--tool-pack dotnet/u,
+    );
   },
 );
 

@@ -1551,4 +1551,25 @@ describe("ZipArtifactReader cut archives", () => {
       await reader.close();
     }
   });
+
+  it("searches for a data descriptor within the metadata read budget", async () => {
+    const directory = await createTestTempDirectory("rea-zip-cut-");
+    const budget = 256 * 1024;
+    const writer = new ZipWriter(new Uint8ArrayWriter(), {
+      dataDescriptor: true,
+      level: 0,
+    });
+    await writer.add("a.bin", new TextReader("a".repeat(budget * 3)));
+    const bytes = Buffer.from(await writer.close());
+    const path = join(directory, "cut.zip");
+    await writeFile(path, bytes.subarray(0, budget * 2));
+    const reader = new ZipArtifactReader(path, "zip", budget);
+    try {
+      await expect(collectEntries(reader)).rejects.toMatchObject({
+        reason: "truncated",
+      });
+    } finally {
+      await reader.close();
+    }
+  });
 });

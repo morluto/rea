@@ -43,6 +43,8 @@ export const decodeHarCapture = (
   const adaptedIpv6Entries = new Set(ipv6Adaptation?.entries);
   const emptyAddressAdaptation = adaptations.emptyServerAddress;
   const emptyAddressEntries = new Set(emptyAddressAdaptation?.entries);
+  const emptyExpiryAdaptation = adaptations.emptyCookieExpiry;
+  const emptyExpiryEntries = new Set(emptyExpiryAdaptation?.entries);
   const ipv6Limitations =
     ipv6Adaptation === null
       ? []
@@ -92,6 +94,11 @@ export const decodeHarCapture = (
         ...(emptyAddressAdaptation !== null && emptyAddressEntries.has(ordinal)
           ? [
               `This capture declares ${emptyAddressAdaptation.producer} and reports an empty serverIPAddress, which its HAR writer emits when a request has no remote address. The empty value is retained; only the validation copy omits the optional field. The server address is unknown. Producer declarations are not authenticated.`,
+            ]
+          : []),
+        ...(emptyExpiryAdaptation !== null && emptyExpiryEntries.has(ordinal)
+          ? [
+              `This capture declares ${emptyExpiryAdaptation.producer} and reports a response cookie with an empty expires, which its HAR writer emits when it has no expiry date for the cookie. The empty value is retained; only the validation copy omits the optional field. Whether the cookie ends with the session is unknown: some WebKit versions also write an empty value for Max-Age, and REA excludes the Set-Cookie value that would tell. Producer declarations are not authenticated.`,
             ]
           : []),
         ...(timingAdaptation !== null && failedRequests.has(ordinal)

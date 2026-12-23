@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { packageVerifierHomeEnvironment } from "./verify-package-home.mjs";
+import { packageInstallEnvironment } from "./verify-package-install.mjs";
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
 
 const transientRegistryReply = (error) => {
@@ -183,7 +184,10 @@ if (result.status === "failed") process.exitCode = 1;
       const result = JSON.parse(
         (
           await commands.exec(process.execPath, [harness], {
-            env: { ...runtimeEnvironment, npm_config_update_notifier: "false" },
+            env: {
+              ...packageInstallEnvironment(runtimeEnvironment),
+              npm_config_update_notifier: "false",
+            },
             cwd: workspace,
             signal: fixture.signal,
             diagnosticBytes: 16 * 1024 * 1024,

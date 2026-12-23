@@ -444,3 +444,54 @@ it.each(
     ).toThrow(EvidenceIntegrityError);
   },
 );
+
+it.each([{}, { reconstruction: null, abc: null, button: null }])(
+  "preserves the graph commitment of SWF scripts saved without timeline metadata %j",
+  (fields) => {
+    const inventory = artifactInventoryResultSchema.parse(
+      inventoryEvidence.normalized_result,
+    );
+    const occurrences = inventory.occurrences.map((row) => ({
+      ...row,
+      format_metadata: {
+        kind: "swf-script" as const,
+        tag_code: 12 as const,
+        normalized_tag_offset: 16,
+        normalized_payload_offset: 18,
+        init_sprite_id: null,
+        abc_flags: null,
+        abc_name: null,
+        ...fields,
+      },
+    }));
+    const digest = artifactGraphDigest({
+      nodes: inventory.nodes,
+      occurrences,
+      edges: inventory.edges,
+      contradictions: inventory.integrity_contradictions,
+    });
+    const carrier = createEvidence(
+      fileSubjectTarget(target),
+      inventoryEvidence.provider,
+      {
+        operation: "inventory_artifact",
+        parameters: {},
+        result: {
+          ...inventory,
+          occurrences,
+          manifest: {
+            ...inventory.manifest,
+            graph_sha256: digest,
+            manifest_id: artifactManifestId(
+              inventory.manifest.root_artifact_id,
+              digest,
+            ),
+          },
+        },
+      },
+    );
+    expect(
+      parseArtifactInventoryEvidence(carrier).inventory.occurrences,
+    ).toEqual(occurrences);
+  },
+);
