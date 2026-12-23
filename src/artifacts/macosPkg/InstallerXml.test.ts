@@ -186,6 +186,14 @@ it("does not list the id references of a current PackageInfo as bundles", () => 
   ]);
 });
 
+it("does not repeat a bundle that bundle-version references by path", () => {
+  const { bundles } = packageInfo(`
+    <bundle path="./App.app" id="a" CFBundleVersion="7"/>
+    <bundle-version><bundle path="./App.app" id="a"/></bundle-version>
+    <bundle-version><bundle path="./Other.app" id="b"/></bundle-version>`);
+  expect(bundles.map(({ id }) => id)).toEqual(["a", "b"]);
+});
+
 it("links nested bundles to the bundle their path starts from", () => {
   const { bundles } = packageInfo(`
     <bundle path="./Applications/A.app" id="a">
@@ -248,6 +256,28 @@ it("lists repeated package scripts and keeps the first as the summary", () => {
     "./postinstall",
     "./postflight",
   ]);
+});
+
+it("lists scripts from every place that declares them", () => {
+  const facts = packageInfo(`
+    <postinstall file="./direct"/>
+    <scripts><postinstall component-id="a"/><postinstall file="./first"/></scripts>
+    <scripts><postinstall file="./second"/></scripts>`);
+  expect(facts.postinstall).toBe("./direct");
+  expect(facts.install_scripts?.map(({ file }) => file)).toEqual([
+    "./direct",
+    null,
+    "./first",
+    "./second",
+  ]);
+});
+
+it("summarizes a script that names a file over one that does not", () => {
+  const facts = packageInfo(
+    `<scripts><postinstall/><postinstall file="./app" component-id="a"/></scripts>`,
+  );
+  expect(facts.postinstall).toBe("./app");
+  expect(facts.install_scripts).toHaveLength(2);
 });
 
 it("omits the script list when the two summary fields already say everything", () => {

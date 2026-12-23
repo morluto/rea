@@ -242,14 +242,16 @@ interface DeclaredBundle {
 }
 
 const declaredBundles = (info: Element): DeclaredBundle[] => {
-  const versionChecked = childElement(info, "bundle-version");
+  const direct = childElements(info, "bundle");
+  const referenced = new Set([
+    null,
+    ...direct.map((element) => attributeOf(element, "path")),
+  ]);
   const roots = [
-    ...childElements(info, "bundle"),
-    ...(versionChecked === undefined
-      ? []
-      : childElements(versionChecked, "bundle").filter(
-          (element) => attributeOf(element, "path") !== null,
-        )),
+    ...direct,
+    ...childElements(info, "bundle-version")
+      .flatMap((element) => childElements(element, "bundle"))
+      .filter((element) => !referenced.has(attributeOf(element, "path"))),
   ];
   const declared: DeclaredBundle[] = [];
   const pending = roots
@@ -267,8 +269,10 @@ const declaredBundles = (info: Element): DeclaredBundle[] => {
 const installScripts = (
   info: Element,
 ): Pick<PackageInfoFacts, "preinstall" | "postinstall" | "install_scripts"> => {
-  const holder = childElement(info, "scripts") ?? info;
-  const declared = childElements(holder).flatMap((element) => {
+  const elements = childElements(info).flatMap((element) =>
+    element.tagName === "scripts" ? childElements(element) : [element],
+  );
+  const declared = elements.flatMap((element) => {
     const kind = element.tagName;
     return kind === "preinstall" || kind === "postinstall"
       ? [
@@ -281,7 +285,9 @@ const installScripts = (
       : [];
   });
   const packageScript = (tag: "preinstall" | "postinstall") => {
-    const candidates = declared.filter(({ kind }) => kind === tag);
+    const candidates = declared.filter(
+      ({ kind, file }) => kind === tag && file !== null,
+    );
     const own = candidates.find(({ component_id: id }) => id === null);
     return (own ?? candidates[0])?.file ?? null;
   };

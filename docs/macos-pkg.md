@@ -29,9 +29,10 @@ reports it as `cf_bundle_short_version` alongside the build version in
 ### Bundles and install scripts in PackageInfo
 
 `bundles` lists each `<bundle>` under `<pkg-info>`, the bundles nested inside
-it, and those that older files describe inside `<bundle-version>`. An entry
-in `<bundle-version>` without a `path` only refers to a bundle by id, so it is
-not listed again. A nested bundle has `parent_index`, the position of its
+it, and those that older files describe inside `<bundle-version>`. A
+`<bundle-version>` entry is treated as a reference and not listed when it has no
+`path` or repeats the `path` of a bundle directly under `<pkg-info>`. A nested
+bundle has `parent_index`, the position of its
 parent in `bundles`, and its `path` starts from that parent. For example,
 `./Contents/Frameworks/Growl.framework` with `parent_index: 0` is inside the
 first bundle.
@@ -39,9 +40,10 @@ first bundle.
 `preinstall` and `postinstall` name the package's own scripts. If only bundles
 bring a script, the field names the first of those. A package can declare more:
 `pkgbuild` accepts separate scripts for each bundle, and some files repeat an
-element. `install_scripts` then lists every declaration in file order, with
-`component_id` naming the bundle a script belongs to, or `null` for the
-package's own. It is omitted when the two fields already cover every script.
+element. `install_scripts` then lists every `<preinstall>` and `<postinstall>`
+in file order, with `component_id` naming the bundle a script belongs to, or
+`null` for the package's own. It is omitted when the two fields already cover
+all of them. Other script elements, such as `<preflight>`, are not reported.
 
 ### Reading installer check lengths
 
@@ -191,7 +193,8 @@ to 16 MiB and the uncompressed TOC XML to 64 MiB. A TOC may declare at most
 cpio members and 4 MiB of expanded cpio logical path bytes across the package;
 `Distribution` and `PackageInfo` metadata decoding defaults to 1 MiB per
 document, 4 MiB total across the package, 4,096 retained metadata records, and
-65,536 XML nodes per document. Every `Distribution` and `PackageInfo` read
+65,536 XML nodes per document. Each package, listed bundle and `install_scripts`
+entry is one record. Every `Distribution` and `PackageInfo` read
 (including repeated or aliased stored heap ranges) is charged against the
 shared `artifact_limits.expanded_bytes` budget alongside zlib XAR members and
 `Scripts`/`Payload` expansion. Setting `artifact_limits.expanded_bytes` raises
