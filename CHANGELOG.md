@@ -277,7 +277,7 @@
 
 - Read ActionScript 3 range checks that branch on a failed comparison, preserving how they handle `NaN`. [#3614](https://github.com/morluto/rea/issues/3614).
 
-- Read ActionScript 3 loops that jump to a condition below the loop body. [#3614](https://github.com/morluto/rea/issues/3614).
+- Read ActionScript 3 loops that jump to a condition below the loop body, including nested conditions and conditional values inside the loop. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Recover conditional values inside ActionScript 3 calls, assignments and expressions. [#3614](https://github.com/morluto/rea/issues/3614).
 

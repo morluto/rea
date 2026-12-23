@@ -96,6 +96,14 @@ export class Avm2Branches {
   beforeInstruction() {
     if (this.#switch) return this.#switch.beforeInstruction();
     const source = this.source;
+    let arm = this.#arms.at(-1);
+    while (arm && source.offset >= arm.end) {
+      if (source.offset !== arm.end) throw new ScriptStop("malformed", arm.end);
+      this.#label = undefined;
+      this.#finishArm(arm);
+      this.#arms.pop();
+      arm = this.#arms.at(-1);
+    }
     const loop = this.#loop;
     if (loop) {
       if (loop.body === undefined && source.offset >= loop.test) {
@@ -106,15 +114,7 @@ export class Avm2Branches {
       }
       if (loop.body !== undefined && source.statements.length !== loop.mark)
         throw new ScriptStop("unsupported", source.offset);
-      return;
-    }
-    let arm = this.#arms.at(-1);
-    while (arm && source.offset >= arm.end) {
-      if (source.offset !== arm.end) throw new ScriptStop("malformed", arm.end);
-      this.#label = undefined;
-      this.#finishArm(arm);
-      this.#arms.pop();
-      arm = this.#arms.at(-1);
+      if (loop.body !== undefined) return;
     }
     if (!source.stack.length) this.#testStart = source.offset;
   }
@@ -173,16 +173,19 @@ export class Avm2Branches {
     if (target < 0 || target >= input.reader.bytes.length)
       throw new ScriptStop("malformed", source.offset);
     const loop = this.#loop;
-    if (loop) {
-      if (op === 0x10 || loop.body === undefined || target !== loop.label)
+    if (loop?.body !== undefined) {
+      if (op === 0x10 || target !== loop.label)
         throw new ScriptStop("unsupported", source.offset);
       source.emit(`while (${this.#condition(op, true)}) ${loop.body}`);
       this.#loop = undefined;
       this.#label = undefined;
       return;
     }
+    if (loop && (target <= input.offset || target > loop.test))
+      throw new ScriptStop("unsupported", source.offset);
     if (op === 0x10) {
       if (
+        !loop &&
         !parent &&
         target > input.offset &&
         input.reader.u8(input.offset) === 0x09
