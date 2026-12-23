@@ -2407,6 +2407,7 @@
 * **ci:** start isolated Windows capability tests earlier ([#23305](https://github.com/morluto/rea/issues/23305)) ([4f28b3c](https://github.com/morluto/rea/commit/4f28b3ce9636e3df0436b43110c81693b4c8b930))
 * **ci:** stop carrying old npm downloads across macOS ARM64 lockfiles ([#20622](https://github.com/morluto/rea/issues/20622)) ([976850b](https://github.com/morluto/rea/commit/976850bdfaac6233f768cb6acf81db4408b95ae6))
 * **ci:** stop carrying old npm downloads into new cache entries ([#23355](https://github.com/morluto/rea/issues/23355)) ([c3a2390](https://github.com/morluto/rea/commit/c3a2390245e05112b2c63788bce9cfcf75fbbbb2))
+* **ci:** stop extracting the verified Node archive after the gate binary ([#23902](https://github.com/morluto/rea/issues/23902)) ([13147cb](https://github.com/morluto/rea/commit/13147cbd8086c6971b0ed0fa56b2c5d5657db1b5))
 * **ci:** stop reading diagnostic files once source identity differs ([#20834](https://github.com/morluto/rea/issues/20834)) ([5966789](https://github.com/morluto/rea/commit/59667892f91c0e4808a173b773a4c4b0cc413d25))
 * **ci:** store redundant if branch locations once per coverage row ([#23772](https://github.com/morluto/rea/issues/23772)) ([e5afb15](https://github.com/morluto/rea/commit/e5afb153b11fa7b6f5b35478cbd21e2c41981a6a))
 * **ci:** stream archive headers during packed bridge verification ([#23529](https://github.com/morluto/rea/issues/23529)) ([c2f40f8](https://github.com/morluto/rea/commit/c2f40f8e8629e26967be7b3a13044cd4db9db7e3))
