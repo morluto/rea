@@ -294,12 +294,17 @@ and return type. This includes interface methods. These entries have no
 code range or inferred source. The list is absent when all methods have
 bodies and can be absent in older results.
 
-A script initializer that only defines one public class or interface can
+A script initializer that exports one public class or interface can
 produce a declaration such as
 `final class Catalog extends Base implements NumericLabels`. The reader
 checks the export, the class record and the entire instruction sequence.
 Look up the class in `classes` for its members and their method indexes.
-Initializers that do additional work do not produce a partial declaration.
+When a class export continues with a lexical lookup, the listing can also
+show assignments, calls and function references in order. For example,
+`(Settings).label = "welcome";` after the declaration gives you a value
+that may be missing from the slot record. The sequence must reach a
+void return without branching or changing the scope. If any instruction
+cannot be reconstructed, the reader withholds the entire listing.
 
 Each entry in `methods` gives a method index and its code range in the
 extracted ABC file. `parameters` lists names and declared types in register

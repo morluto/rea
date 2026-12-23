@@ -24,7 +24,7 @@ const read = (
   code = create,
   options: NonNullable<Parameters<typeof traceAbc>[1]> = {},
   names = ["model", "Catalog", "Base", "Labels", "Keyed"],
-  budget = 8192,
+  budget = new Budget(8192),
 ) => {
   const abc = inspectAbc(
     traceAbc(code, {
@@ -48,8 +48,9 @@ const read = (
       ],
       ...options,
     }),
-    new Budget(budget),
+    budget,
   );
+  if (abc.status === "limited") return abc;
   if (abc.status !== "decoded") throw new Error(abc.status);
   return abc.methods[0]!.reconstruction;
 };
@@ -235,7 +236,123 @@ it("charges expansions to the shared budget", () => {
       create,
       {},
       ["a".repeat(100), "Catalog", "Base", "Labels", "Keyed"],
-      2500,
+      new Budget(2500),
     ),
+  ).toMatchObject({ status: "limited" });
+});
+
+const declaration = create.slice(0, -1);
+const fieldNames = ["", "Catalog", "Base", "label", "ready"];
+const ordinary = { instanceHeader: [1, 2, 1, 0] };
+const initialize = [0x60, 1, 0x2c, 5, 0x68, 3];
+
+it("keeps class initialization statements after a public export in bytecode order", () => {
+  expect(
+    read(
+      [...declaration, ...initialize, 0x60, 1, 0x24, 4, 0x61, 3, 0x47],
+      ordinary,
+      fieldNames,
+    ),
+  ).toEqual({
+    status: "inferred",
+    source:
+      'class Catalog extends Base\n(Catalog).label = "ready";\n(Catalog).label = 4;',
+  });
+});
+
+it("follows a local alias and keeps an installed function by method index", () => {
+  const tail = [0x60, 1, 0x82, 0xd5, 0xd1, 0x40, 1, 0x68, 3, 0x47];
+  expect(
+    read([...declaration, ...tail], { ...ordinary, locals: 2 }, fieldNames),
+  ).toEqual({
+    status: "inferred",
+    source:
+      "class Catalog extends Base\nvar local1 = Catalog;\n(local1).label = AVM2.newfunction(1);",
+  });
+});
+
+it("keeps the script scope in a static initializer", () => {
+  expect(
+    read([...declaration, 0x60, 1, 0x64, 0x68, 3, 0x47], ordinary, fieldNames),
+  ).toEqual({
+    status: "inferred",
+    source: "class Catalog extends Base\n(Catalog).label = AVM2.global;",
+  });
+});
+
+it.each(["class", "base"])(
+  "does not hide a %s name with a later local",
+  (name) => {
+    const names = fieldNames.with(name === "class" ? 1 : 2, "local1");
+    const tail = [0x60, 4, 0xd5, 0xd1, 0x26, 0x68, 3, 0x47];
+    expect(
+      read([...declaration, ...tail], { ...ordinary, locals: 2 }, names),
+    ).toMatchObject({ status: "unsupported" });
+  },
+);
+
+it.each([
+  [...initialize, 0xff, 0x47],
+  [...initialize, 0x60, 1, 0x47],
+  [...initialize, 0x60, 1, 0x48, 0x47],
+  [...initialize, 0x60, 1, 3, 0x47],
+  [...initialize, 0x26, 0x12, 1, 0, 0, 0x02, 0x47],
+  [...initialize, 0xd0, 0x30, 0x47],
+  [...initialize, 0x47, 0x47],
+  [...initialize, 0x47, 0x24, 0x47],
+])("withholds the entire listing for an unproved script tail %#", (...tail) => {
+  expect(read([...declaration, ...tail], ordinary, fieldNames)).toMatchObject({
+    status: "unsupported",
+  });
+});
+
+it("keeps malformed references relative to the entire script", () => {
+  const code = [...declaration, ...initialize, 0x60, 5, 0x47];
+  expect(read(code, ordinary, fieldNames)).toEqual({
+    status: "malformed",
+    offset: declaration.length + initialize.length,
+  });
+});
+
+it("counts the stack depth of field initialization separately from the export", () => {
+  const tail = [0x60, 1, 0x26, 0x27, 0x56, 2, 0x68, 3, 0x47];
+  expect(read([...declaration, ...tail], ordinary, fieldNames)).toEqual({
+    status: "malformed",
+    offset: declaration.length + 3,
+  });
+  expect(
+    read([...declaration, ...tail], { ...ordinary, maxStack: 3 }, fieldNames),
+  ).toMatchObject({
+    status: "inferred",
+    source: expect.stringContaining("(Catalog).label = [true, false];"),
+  });
+});
+
+it("does not misread a final operand as a void return", () => {
+  const code = [...declaration, 0x60, 1, 0x24, 0x47];
+  expect(read(code, ordinary, fieldNames)).toEqual({
+    status: "malformed",
+    offset: code.length,
+  });
+});
+
+it("keeps interface exports with extra initialization opaque", () => {
+  expect(
+    read(
+      [...extend.slice(0, -1), ...initialize, 0x47],
+      { instanceHeader: [1, 0, 5, 0] },
+      fieldNames,
+    ),
+  ).toMatchObject({ status: "unsupported" });
+});
+
+it("withholds the listing when the declaration fits but the initializer does not", () => {
+  const budget = new Budget(8192);
+  const code = [...declaration, ...initialize, 0x47];
+  expect(read(create, ordinary, fieldNames, budget)).toMatchObject({
+    status: "inferred",
+  });
+  expect(
+    read(code, ordinary, fieldNames, new Budget(budget.used)),
   ).toMatchObject({ status: "limited" });
 });
