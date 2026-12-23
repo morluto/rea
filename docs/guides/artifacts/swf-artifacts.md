@@ -64,6 +64,53 @@ script tags at the root. A `DefineSprite` (39) contributes one top-level
 tag. Its control tags share the movie's tag allowance and do not increase
 the top-level counts.
 
+### Find a script body
+
+Use the complete inventory for these `jq` queries. For ActionScript 1 and 2,
+list each reconstruction with its extraction ID and the timeline, button or
+movie clip it belongs to. Check `reconstruction.status` before reading
+`reconstruction.source`.
+
+```sh
+rea inspect-artifact ./movie.swf --detail complete --json | jq '
+  .normalized_result.substeps[].evidence
+  | select(.operation == "inventory_artifact")
+  | .normalized_result.occurrences[]
+  | select(.format_metadata.kind == "swf-script")
+  | select(.format_metadata.reconstruction != null)
+  | {logical_path, occurrence_id} + (.format_metadata |
+      {timeline, button, clip, reconstruction})'
+```
+
+For ActionScript 3, the name on a class member can survive even when the
+method itself has no name. For example, to find `Catalog.label`, match the
+trait and look up its method index **in the same ABC block**. Another
+block can reuse that index.
+
+```sh
+rea inspect-artifact ./movie.swf --detail complete --json |
+  jq --arg class Catalog --arg member label '
+    .normalized_result.substeps[].evidence
+    | select(.operation == "inventory_artifact")
+    | .normalized_result.occurrences[] as $row
+    | $row.format_metadata.abc
+    | select(.status == "decoded")
+    | .classes[] as $type
+    | select($type.name == $class)
+    | $type.instance_traits[] as $trait
+    | select($trait.name == $member and $trait.method_index != null)
+    | (.methods[], .methods_without_bodies[]?)
+    | select(.method_index == $trait.method_index)
+    | {path: $row.logical_path, occurrence_id: $row.occurrence_id,
+       member: $trait.name, kind: $trait.kind, method: .}'
+```
+
+Use the exact class and trait names from the inventory, including any
+namespace. For a static member, change `instance_traits` to `class_traits`.
+An interface declaration can supply a signature without a body. If the
+query returns nothing, check the block's `status` and the names in
+`classes` before assuming the method is absent.
+
 ### Extract ActionScript
 
 Select an occurrence with `format_metadata.kind` equal to `swf-script` and use
@@ -76,17 +123,20 @@ sprite or is null on the main timeline. Each timeline starts at frame 1 and
 advances after each `ShowFrame`. For example, an action after the first
 `ShowFrame` inside sprite 23 has `{"sprite_id":23,"frame":2}`. This records
 tag order. It does not predict when a player runs an action or how often
-an instance appears. For button definitions, `timeline` is null.
+an instance appears. For button definitions, `timeline` is null. Each
+button or movie clip event record contributes one action list.
 
-| Tag               | File             | Information outside the extracted bytes |
-| ----------------- | ---------------- | --------------------------------------- |
-| DoAction (12)     | `scripts/1.avm1` | None                                    |
-| DoInitAction (59) | `scripts/2.avm1` | `init_sprite_id`                        |
-| Legacy ABC (72)   | `scripts/3.abc`  | None                                    |
-| DoABC (82)        | `scripts/4.abc`  | `abc_flags` and `abc_name`              |
-| PlaceObject2 (26) | `scripts/5.avm1` | `clip` and `timeline`                   |
-| PlaceObject3 (70) | `scripts/6.avm1` | `clip` and `timeline`                   |
-| PlaceObject4 (94) | `scripts/7.avm1` | `clip` and `timeline`                   |
+| Tag                | File             | Information outside the extracted bytes |
+| ------------------ | ---------------- | --------------------------------------- |
+| DoAction (12)      | `scripts/1.avm1` | None                                    |
+| DoInitAction (59)  | `scripts/2.avm1` | `init_sprite_id`                        |
+| Legacy ABC (72)    | `scripts/3.abc`  | None                                    |
+| DoABC (82)         | `scripts/4.abc`  | `abc_flags` and `abc_name`              |
+| PlaceObject2 (26)  | `scripts/5.avm1` | `clip` and `timeline`                   |
+| PlaceObject3 (70)  | `scripts/6.avm1` | `clip` and `timeline`                   |
+| PlaceObject4 (94)  | `scripts/7.avm1` | `clip` and `timeline`                   |
+| DefineButton (7)   | `scripts/8.avm1` | `button`                                |
+| DefineButton2 (34) | `scripts/9.avm1` | `button`                                |
 
 The AVM1 bytes include any end marker. The ABC bytes exclude the flags and
 terminated name when present. The reader preserves the raw flags and checks
