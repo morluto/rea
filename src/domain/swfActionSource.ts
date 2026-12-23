@@ -278,7 +278,10 @@ const readAction = (
     );
   } else if (code === 0x1d || code === 0x3c) {
     const value = source.pop();
-    const name = variable(identifier(source.pop(), offset), bindings, offset);
+    const name = bindingName(
+      variable(identifier(source.pop(), offset), bindings, offset),
+      offset,
+    );
     source.emit(`${code === 0x3c ? "var " : ""}${name} = ${value.text};`);
   } else if (code === 0x4e) {
     const key = source.pop();
@@ -299,6 +302,14 @@ const preloads = [
   [256, 0, "_global"],
 ] as const;
 
+const preloadNames = new Set<string>(preloads.map(([, , name]) => name));
+
+const bindingName = (name: string, offset: number) => {
+  if (preloadNames.has(name) || printedNames.has(name))
+    throw new ScriptStop("unsupported", offset);
+  return name;
+};
+
 const functionHeader = (code: number, header: Buffer, offset: number) => {
   const reader = new BinaryReader(header, true, "swf");
   let at = 0;
@@ -312,7 +323,9 @@ const functionHeader = (code: number, header: Buffer, offset: number) => {
   };
   const binding = name();
   const functionName =
-    binding === "" ? null : scriptIdentifier(binding, offset);
+    binding === ""
+      ? null
+      : bindingName(scriptIdentifier(binding, offset), offset);
   const count = reader.u16(at);
   at += 2;
   const registers = new Map<number, string>();
@@ -342,9 +355,11 @@ const functionHeader = (code: number, header: Buffer, offset: number) => {
   for (let i = 0; i < count; i++) {
     const slot = code === 0x8e ? reader.u8(at++) : 0;
     const raw = name();
-    const param = scriptIdentifier(slot && !raw ? `arg${i + 1}` : raw, offset);
-    if (unavailable.has(param) || printedNames.has(param))
-      throw new ScriptStop("unsupported", offset);
+    const param = bindingName(
+      scriptIdentifier(slot && !raw ? `arg${i + 1}` : raw, offset),
+      offset,
+    );
+    if (unavailable.has(param)) throw new ScriptStop("unsupported", offset);
     if (slot) bind(slot, param);
     params.push(param);
   }

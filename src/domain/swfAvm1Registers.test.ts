@@ -158,3 +158,43 @@ it.each(["undefined", "NaN", "Infinity", "trace", "play", "stop"])(
     });
   },
 );
+
+it.each([
+  [0x40, "_root"],
+  [0x80, "_parent"],
+  [0x100, "_global"],
+] as const)(
+  "keeps preloaded register %i distinct from enclosing names",
+  (flag, name) => {
+    const inner = fn(1, flag, [], [...read(1), 0x3e], "");
+    for (const slot of [0, 1])
+      expect(infer(fn(1, 0, [[slot, name]], [...inner, 0x3e]))).toMatchObject({
+        status: "unsupported",
+      });
+    expect(
+      infer(
+        fn(
+          1,
+          0,
+          [],
+          [...literal(name), ...literal("value"), 0x3c, ...inner, 0x3e],
+        ),
+      ),
+    ).toMatchObject({ status: "unsupported" });
+    expect(infer(fn(1, 0, [], [...inner, 0x3e]))).toMatchObject({
+      source: `var f = function() {\n  return function() {\n    return ${name};\n  };\n};`,
+    });
+  },
+);
+
+it("refuses a named function shadowing a nested global preload", () => {
+  expect(infer(fn(1, 0x100, [], [...read(1), 0x3e], "_global"))).toMatchObject({
+    status: "unsupported",
+  });
+});
+
+it("still reads ordinary global paths by name", () => {
+  expect(
+    infer([...literal("_root"), 0x1c, ...literal("score"), 0x4e, 0x26]),
+  ).toMatchObject({ source: 'trace((_root)["score"]);' });
+});

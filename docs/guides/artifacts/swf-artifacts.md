@@ -116,7 +116,8 @@ For `DefineFunction2`, the reader follows parameter registers and preloaded
 `this`, `arguments`, `_root`, `_parent` and `_global` values. An unnamed
 register parameter gets a positional label such as `arg1`. Untracked register
 reads, register writes and name-based access to a register-only parameter
-stop reconstruction for the block.
+stop reconstruction for the block. The same applies when a binding could
+make a preloaded value look like a reference to an outer parameter.
 
 Blocks must have balanced operand stacks and consistent constant pools.
 The reader stops after 32 nested blocks with `limited`. Unsupported jumps,
