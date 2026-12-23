@@ -1,6 +1,7 @@
 import type { AbcCursor } from "./swfAbcCursor.js";
 import { ScriptStop, type ScriptExpressions } from "./swfActionSource.js";
 
+const negatedComparisons = ["<", "<=", ">", ">="] as const;
 const comparisons = ["==", "!=", "<", "<=", ">", ">=", "===", "!=="] as const;
 
 interface Arm {
@@ -97,7 +98,8 @@ export class Avm2Branches {
     if (target <= input.offset || (parent && target > parent.end))
       throw new ScriptStop("unsupported", source.offset);
     if (this.#arms.length >= 32) throw new ScriptStop("limited", source.offset);
-    const operator = comparisons[op - 0x13];
+    const negated = negatedComparisons[op - 0x0c];
+    const operator = negated ?? comparisons[op - 0x13];
     if (operator) source.binary(operator);
     const test = source.pop().text;
     this.#requireEmpty();
@@ -105,7 +107,7 @@ export class Avm2Branches {
       start: this.#testStart,
       label: this.#label === this.#testStart - 1 ? this.#label : undefined,
       end: target,
-      condition: op === 0x12 ? test : `!(${test})`,
+      condition: negated !== undefined || op === 0x12 ? test : `!(${test})`,
       mark: source.statements.length,
     });
   }

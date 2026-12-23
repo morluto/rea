@@ -186,6 +186,9 @@ explicit namespace on a receiver can prevent reconstruction.
 
 The reader follows forward boolean and comparison branches, paired jumps
 around an alternate arm and back edges to the start of a condition.
+For a branch that jumps when `x >= 5` is false, the fallthrough arm reads
+`if ((x >= 5))`. Keeping the original comparison preserves its behavior
+when either operand is `NaN`.
 Each arm must balance its operand stack and leave the scope stack alone.
 A return at the end of an arm stays inside the condition. A returned value
 on the other path appears after the guard. The reader skips an unreachable

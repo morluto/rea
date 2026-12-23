@@ -207,3 +207,49 @@ it.each([
     expect(inferBody([...body])).toMatchObject({ status });
   },
 );
+
+it.each([
+  [0x0c, "<"],
+  [0x0d, "<="],
+  [0x0e, ">"],
+  [0x0f, ">="],
+] as const)(
+  "keeps the ordered comparison on the fallthrough path for opcode %i",
+  (op, comparison) => {
+    expect(infer([0x28, 0x24, 5, ...branch(op, call.length), ...call])).toEqual(
+      {
+        status: "inferred",
+        source: `if ((NaN ${comparison} 5)) {\n  trace("hello");\n}`,
+      },
+    );
+  },
+);
+
+it("retains the two return values of a negated range guard", () => {
+  const code = [
+    0xd0,
+    0x24,
+    5,
+    ...branch(0x0f, 6),
+    0xd0,
+    0x48,
+    ...branch(0x10, 3),
+    0x24,
+    0,
+    0x48,
+  ];
+  const block = inspectAbc(traceAbc(code), new Budget(4096));
+  if (block.status !== "decoded") throw new Error(block.status);
+  expect(block.methods[0]?.reconstruction).toEqual({
+    status: "inferred",
+    source: "if ((this >= 5)) {\n  return this;\n}\nreturn 0;",
+  });
+});
+
+it.each([
+  [[0x27, ...branch(0x0d, 1), 0x02], 1],
+  [[0x26, 0x27, ...branch(0x0c, 1), 0x2c, 2], 7],
+  [[0x26, 0x27, ...branch(0x0f, -20)], 2],
+] as const)("refuses a malformed negated test in case %#", (code, offset) => {
+  expect(infer([...code])).toEqual({ status: "malformed", offset });
+});
