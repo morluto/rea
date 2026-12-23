@@ -185,6 +185,12 @@ bytecode instructions. Both operands are evaluated before the instruction
 converts them to integers. For example, in `AVM2.add_i(a, f())` the call
 to `f` happens before the conversion of `a`.
 
+The listing also shows numeric and Boolean conversions, unary operators
+and type checks. For `is` and `as`, the type must come from a named
+reference such as `String` or `model.Item`. If a parameter hides the
+type name or the printed conversion function, the reader stops at that
+instruction.
+
 A static package reference can retain its full name. For example, a
 method that looks up `flash.Lib` and calls its public `trace` method can
 produce `(flash.Lib).trace("hello");`. A dot inside a single name never

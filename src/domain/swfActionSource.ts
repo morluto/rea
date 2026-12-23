@@ -40,7 +40,7 @@ interface ScriptValue {
   readonly text: string;
   readonly literal?: string;
   readonly scopeName?: number;
-  readonly known?: "string" | "null" | "undefined";
+  readonly known?: "string" | "null" | "undefined" | "lexical";
 }
 
 export const stringValue = (literal: string): ScriptValue => ({

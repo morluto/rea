@@ -28,6 +28,21 @@ const binary = new Map<number, string>([
   [0xae, "<="],
   [0xaf, ">"],
   [0xb0, ">="],
+  [0xb1, "instanceof"],
+  [0xb4, "in"],
+]);
+
+const conversions = new Map<number, string>([
+  [0x73, "int"],
+  [0x74, "uint"],
+  [0x75, "Number"],
+  [0x76, "Boolean"],
+]);
+const unary = new Map<number, string>([
+  [0x90, "-"],
+  [0x95, "typeof "],
+  [0x96, "!"],
+  [0x97, "~"],
 ]);
 
 const constants = new Map<number, string>([
@@ -106,6 +121,8 @@ export const inferAvm2 = (
       branches.beforeInstruction();
       const op = input.byte();
       const operator = binary.get(op);
+      const prefix = unary.get(op);
+      const conversion = conversions.get(op);
       const value = constants.get(op);
       if (op >= 0x10 && op <= 0x1a) branches.branch(op, input);
       else if (value)
@@ -114,6 +131,9 @@ export const inferAvm2 = (
           op === 0x20 ? "null" : op === 0x21 ? "undefined" : undefined,
         );
       else if (operator) source.binary(operator);
+      else if (prefix) source.push(`${prefix}(${source.pop().text})`);
+      else if (conversion)
+        source.push(`${lexical(conversion)}(${source.pop().text})`);
       else
         switch (op) {
           case 0x02:
@@ -144,9 +164,6 @@ export const inferAvm2 = (
             source.push(Object.is(n, -0) ? "-0" : String(n));
             break;
           }
-          case 0x73:
-            source.push(`int(${source.pop().text})`);
-            break;
           case 0xc0:
           case 0xc1:
             source.push(
@@ -163,7 +180,7 @@ export const inferAvm2 = (
             const left = source.pop().text;
             const operation =
               op === 0xc5 ? "add_i" : op === 0xc6 ? "subtract_i" : "multiply_i";
-            source.push(`AVM2.${operation}(${left}, ${right})`);
+            source.push(`${lexical("AVM2")}.${operation}(${left}, ${right})`);
             break;
           }
           case 0x30:
@@ -203,7 +220,7 @@ export const inferAvm2 = (
             break;
           }
           case 0x60:
-            source.push(lexical(property().text));
+            source.push(lexical(property().text), "lexical");
             break;
           case 0x61:
           case 0x68: {
@@ -243,9 +260,23 @@ export const inferAvm2 = (
               );
             break;
           }
-          case 0x96:
-            source.push(`!(${source.pop().text})`);
+          case 0x86:
+          case 0xb2: {
+            const type = lexical(property().text);
+            source.push(
+              `(${source.pop().text} ${op === 0xb2 ? "is" : "as"} ${type})`,
+            );
             break;
+          }
+          case 0x87:
+          case 0xb3: {
+            const type = source.pop();
+            if (type.known !== "lexical") return fail("unsupported");
+            source.push(
+              `(${source.pop().text} ${op === 0xb3 ? "is" : "as"} ${type.text})`,
+            );
+            break;
+          }
           case 0x62:
           case 0xd0:
           case 0xd1:
