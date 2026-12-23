@@ -58,7 +58,7 @@ The root `format_metadata` reports the source signature, SWF version,
 stage rectangle in twips, declared frame rate and count, and counts by
 top-level tag code. The ActionScript 3 flag comes from `FileAttributes`.
 A missing tag leaves the flag unknown. Tag counts describe framing, including
-script tags, without decoding bytecode or nested sprite timelines.
+script tags. The reader does not descend into nested sprite timelines.
 
 ### Extract ActionScript
 
@@ -79,6 +79,28 @@ terminated name when present. The reader preserves the raw flags and checks
 name encoding. The offsets refer to the normalized FWS movie. Only stored
 FWS blocks have a direct location in the source file. A script tag does
 not establish that the player runs it or that the instructions are valid.
+
+### Read ActionScript 1 and 2
+
+For a top-level AVM1 action list, check `format_metadata.reconstruction`.
+An `inferred` result includes source for the whole supported instruction
+sequence. For example, a string push followed by Trace and End produces
+`trace("hello");`. This is a reconstruction, so the original spelling,
+whitespace and comments are unknown.
+
+The reader handles straight-line timeline commands, literal and constant
+pool pushes, variables, member access, common expressions and trace calls.
+A branch, a reserved identifier or a statement that would move a saved
+read past a side effect returns `unsupported`. A broken action
+record or stack underflow returns `malformed`. The zero-based `offset` is
+relative to the extracted bytes. Both results omit partial source and leave
+the original bytes available for extraction.
+
+Across a movie, the reader gives reconstruction a separate allowance equal
+to `symbol_bytes`, charging input blocks and generated expression and
+statement text. If it runs out, look for `limited`. Increase
+`artifact_limits.swf.symbol_bytes` within the documented range and retry.
+Reconstruction never executes a script.
 
 ### Extract binary data
 

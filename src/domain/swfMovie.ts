@@ -15,6 +15,7 @@ import {
 } from "./firmware/regionDecoder.js";
 import { artifactExpansionBudgetBytes } from "./artifactExpansionBudget.js";
 import { BinaryReader } from "./binaryContainer.js";
+import { inferAvm1 } from "./swfActionSource.js";
 import { Budget } from "./budget.js";
 import { decodeUtf8PreservingBomOrNull } from "./strictUtf8.js";
 import type {
@@ -181,9 +182,14 @@ class SwfTags {
   >();
   readonly #symbols = new Map<number, string[]>();
   readonly #symbolBytes: Budget;
+  readonly #sourceBytes: Budget;
   actionScript3: boolean | null = null;
 
-  constructor(private readonly limits: SwfReaderLimits) {
+  constructor(
+    private readonly limits: SwfReaderLimits,
+    private readonly version: number,
+  ) {
+    this.#sourceBytes = new Budget(limits.symbol_bytes);
     this.#symbolBytes = new Budget(limits.symbol_bytes);
   }
 
@@ -264,6 +270,7 @@ class SwfTags {
       if (name === null) return malformed("SWF DoABC name is not UTF-8.");
       headerBytes = end + 1;
     }
+    const payload = bytes.subarray(headerBytes);
     this.scripts.push({
       metadata: {
         kind: "swf-script",
@@ -273,8 +280,12 @@ class SwfTags {
         init_sprite_id: code === 59 ? reader.u16(0) : null,
         abc_flags: code === 82 ? reader.u32(0) : null,
         abc_name: name,
+        reconstruction:
+          code === 12 || code === 59
+            ? inferAvm1(payload, this.version, this.#sourceBytes)
+            : null,
       },
-      bytes: bytes.subarray(headerBytes),
+      bytes: payload,
     });
     return ok(undefined);
   }
@@ -330,10 +341,11 @@ class SwfTags {
 const readTags = (
   reader: BinaryReader,
   start: number,
+  version: number,
   limits: SwfReaderLimits,
 ): SwfResult<SwfTags> => {
   const body = reader.bytes;
-  const tags = new SwfTags(limits);
+  const tags = new SwfTags(limits, version);
   let offset = start;
   for (let index = 0; offset < body.length; index += 1) {
     if (index === limits.tag_count)
@@ -411,7 +423,7 @@ const parseMovie = (
   if (firstTag > body.length)
     return shortBody("SWF stage or frame header ends early.", body, firstTag);
   const reader = new BinaryReader(body, true, "swf");
-  const tags = readTags(reader, firstTag, limits);
+  const tags = readTags(reader, firstTag, version, limits);
   if (!tags.ok) return tags;
   const frameRate = reader.u16(stageBytes);
   const normalizedSha = createHash("sha256")

@@ -175,6 +175,40 @@ cliTest(
 );
 
 cliTest(
+  "returns inferred AVM1 source and preserves the action block when reconstruction reaches its budget",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-swf-actions-");
+    const path = join(root, "actions.swf");
+    const actions = Buffer.from([0x96, 5, 0, 0, 65, 34, 10, 0, 0x26, 0]);
+    await writeFile(path, movie([tag(12, actions)]));
+    for (const [limit, expected] of [
+      [128, { status: "inferred", source: 'trace("A\\"\\n");' }],
+      [1, { status: "limited", offset: 0 }],
+    ] as const) {
+      const result = await cli.run({
+        arguments: [
+          "inspect-artifact",
+          path,
+          "--json",
+          "--artifact-limits",
+          JSON.stringify({ swf: { symbol_bytes: limit } }),
+        ],
+      });
+      expect(result.exitCode, result.stdout + result.stderr).toBe(0);
+      const script = readInventory(result.json).occurrences[1];
+      expect(script?.format_metadata).toMatchObject({
+        kind: "swf-script",
+        reconstruction: expected,
+      });
+      expect(script?.source_location).toEqual({
+        offset: 18,
+        length: actions.length,
+      });
+    }
+  },
+);
+
+cliTest(
   "refuses unsupported compression, broken framing and excessive SWF sizes",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-swf-refusal-");
