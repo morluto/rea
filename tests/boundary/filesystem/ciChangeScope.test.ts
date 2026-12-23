@@ -382,6 +382,22 @@ const classifyPaths = (
   full?: boolean,
 ) => classifyCommit(paths, event, full);
 
+it("preserves Node glob results when selecting lanes by directory", async () => {
+  for (const path of [
+    "scripts/verify-package-platform.mjs",
+    "other/verify-package-platform.mjs",
+    "other/../scripts/verify-package-platform.mjs",
+    "README_fr.md",
+    "other/README_fr.md",
+    "other/../README_fr.md",
+  ]) {
+    expect(await classifyPaths([path]), path).toMatchObject({
+      package: matchesGlob(path, "scripts/verify-package-*"),
+      website: matchesGlob(path, "README*.md"),
+    });
+  }
+});
+
 it("keeps packaged schema validation for inputs beyond fast PR test files", async () => {
   const testPath = "tests/boundary/filesystem/elfDebugLink.test.ts";
   const sourceTest = "src/domain/elfFormat.test.ts";
@@ -2102,6 +2118,14 @@ it.each([
     { code: false, website: true, package: false },
   ],
   ["scripts/website_i18n.py", { code: false, website: true, package: false }],
+  [
+    "docs/assets/rea-showcases.svg",
+    { code: false, docs: true, website: true, package: false },
+  ],
+  [
+    "docs/assets/rea-showcases-dark.svg",
+    { code: false, docs: true, website: false, package: false },
+  ],
   ["scripts/read-authored-skill-manifest.mjs", { website: true }],
   ["src/domain/skillManifest.ts", { website: true }],
   ["src/domain/safeNonNegativeInteger.ts", { website: true }],

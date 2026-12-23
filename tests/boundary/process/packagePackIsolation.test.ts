@@ -9,6 +9,9 @@ import { expect, it } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const execFileAsync = promisify(execFile);
+const packerUrl = pathToFileURL(
+  resolve("scripts/verify-package-pack.mjs"),
+).href;
 
 async function checkPackIsolation({
   name,
@@ -29,7 +32,9 @@ async function checkPackIsolation({
   const archivePath = join(packageRoot, archiveName);
   const sentinel = Buffer.from("caller-owned archive\n");
   await Promise.all([mkdir(packageRoot), mkdir(workspace), mkdir(npmCache)]);
+  await mkdir(join(packageRoot, "dist"));
   await Promise.all([
+    writeFile(join(packageRoot, "dist", "main.js"), "staged runtime"),
     writeFile(
       join(packageRoot, "package.json"),
       JSON.stringify({
@@ -55,9 +60,6 @@ async function checkPackIsolation({
     writeFile(join(packageRoot, "payload.txt"), "from the packed plugin"),
   ]);
   const packageContentsBefore = (await readdir(packageRoot)).sort();
-  const packerUrl = pathToFileURL(
-    resolve("scripts/verify-package-pack.mjs"),
-  ).href;
   const commandsUrl = pathToFileURL(
     resolve("scripts/lib/verify-package-commands.mjs"),
   ).href;
@@ -87,9 +89,12 @@ try {
   const metadata = join(workspace, "packed-metadata", "package");
   if (extractPlugin) {
     assert.equal(await readFile(join(plugin, "payload.txt"), "utf8"), "from the packed plugin");
+    assert.equal(await readFile(join(plugin, "dist", "main.js"), "utf8"), "staged runtime");
     await assert.rejects(readdir(metadata), { code: "ENOENT" });
   } else {
-    assert.equal((await readdir(metadata)).includes("payload.txt"), false);
+    const files = await readdir(metadata);
+    assert.equal(files.includes("payload.txt"), false);
+    assert.equal(files.includes("dist"), false);
     await assert.rejects(readdir(plugin), { code: "ENOENT" });
   }
 }
@@ -134,3 +139,45 @@ it.each([
     expectedFailure: "Packed package name differs from the product identity",
   },
 ])("isolates the archive when validation rejects $name", checkPackIsolation);
+
+it("scopes macOS staging workers to npm and retains both preparation failures", async () => {
+  const workspace = await createTestTempDirectory("rea-pack-failure-");
+  const harness = `
+import assert from "node:assert/strict";
+import { verifyPackagePack } from ${JSON.stringify(packerUrl)};
+const installError = new Error("install failed");
+let installWorkers;
+const files = [{ path: "dist/missing-runtime-fixture.js" }];
+await assert.rejects(verifyPackagePack({
+  root: process.cwd(),
+  workspace: ${JSON.stringify(workspace)},
+  commands: {
+    execNpm: async () => ({ stdout: JSON.stringify([{ files }]) }),
+    installWithoutScripts: async (_operation, _args, options) => {
+      installWorkers = (options.env ?? process.env).UV_THREADPOOL_SIZE;
+      throw installError;
+    },
+  },
+}), (error) => {
+  assert(error instanceof AggregateError);
+  assert.equal(error.errors.length, 2);
+  assert(error.errors.includes(installError));
+  assert(error.errors.some((cause) => cause.code === "ENOENT" && cause.syscall === "copyfile"));
+  return true;
+});
+assert.equal(installWorkers, "4");
+assert.equal(process.env.UV_THREADPOOL_SIZE, "2");
+`;
+  await execFileAsync(
+    process.execPath,
+    ["--input-type=module", "--eval", harness],
+    {
+      env: {
+        ...process.env,
+        GITHUB_ACTIONS: "true",
+        RUNNER_OS: "macOS",
+        UV_THREADPOOL_SIZE: "2",
+      },
+    },
+  );
+});

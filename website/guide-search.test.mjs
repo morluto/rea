@@ -193,6 +193,43 @@ await test("Turkish guide search finds lowercase tool names and keeps Turkish ca
   assert.equal(await computer.count(), 0);
 });
 
+await test("Spanish guide search matches unaccented vowels", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ locale: "es-ES" });
+  const origin = "https://rea.tools";
+  const files = new Map([
+    ["/es/faq/", "_site/es/faq/index.html"],
+    ["/es/guide-search.json", "_site/es/guide-search.json"],
+    ["/assets/guide-search.js", "public/assets/guide-search.js"],
+    ["/assets/i18n.js", "_site/assets/i18n.js"],
+  ]);
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    const file = url.origin === origin && files.get(url.pathname);
+    return file
+      ? route.fulfill({ path: fileURLToPath(new URL(file, import.meta.url)) })
+      : route.abort();
+  });
+  await page.goto(origin + "/es/faq/");
+  const input = page.getByRole("searchbox");
+  const result = page.locator('.guide-search a[href$="/es/faq/#setup"]');
+  for (const query of [
+    "Configuración",
+    "CONFIGURACION",
+    "configuración".normalize("NFD"),
+  ]) {
+    await input.fill(query);
+    await result.waitFor({ timeout: 3000 });
+    assert.match(
+      await result.textContent(),
+      /^Configuración y actualizaciones/,
+    );
+  }
+});
+
 await test("guide search displays results for a restored query", async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.REA_BROWSER_EXECUTABLE,

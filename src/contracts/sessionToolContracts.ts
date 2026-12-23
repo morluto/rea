@@ -134,7 +134,7 @@ export const SESSION_TOOL_CONTRACTS = [
       writesFilesystem: true,
       mayDiscardData: true,
     }),
-    "Atomically write the session's deterministic Evidence bundle to the requested local path. Existing files require overwrite: true; records and manifests use canonical byte-stable ordering.",
+    "Atomically save the whole investigation as a canonical, byte-stable Evidence bundle. Existing files require overwrite: true. When sharing with older readers, export before adding target selections they cannot read. One such selection can prevent import of the whole bundle.",
     exportEvidenceBundleInputSchema,
   ),
   session(

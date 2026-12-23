@@ -82,6 +82,13 @@ tools read that copy, which is hashed again after analysis. Capture metadata and
 literal field values are producer observations; address/protocol counts and DNS
 associations are derivations. Capture Evidence has historical-reference authority.
 
+A file `capinfos` does not read as a capture is `unsupported_target` with
+`details.format` `pcap`. Wireshark also opens some ordinary files through
+whole-file readers that present the entire file as one record: images and
+executables as `mime`, and files as `mp4`, `json`, `rfc7468` (PEM text),
+`ruby_marshal` or `tnef`. Those file types are refused the same way before
+`tshark` runs, because a single whole-file record is not packet traffic.
+
 `capture_start` and `capture_end` are RFC 3339 UTC instants derived from
 `capinfos -S` epoch seconds, retaining all producer fractional digits (up to
 nanoseconds). Empty captures, malformed timestamps and instants outside years

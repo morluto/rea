@@ -20,7 +20,7 @@ import { transportClosedByOwner } from "./transportOwnerClose.js";
 import { ForwardingTransport } from "./ForwardingTransport.js";
 import {
   formatUnknownMcpToolMessage,
-  formatUnloadedMcpToolMessage,
+  formatDisabledMcpToolMessage,
   type AdvertisedToolCatalog,
 } from "./toolCatalogSearch.js";
 import {
@@ -159,7 +159,9 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     private readonly maximumInputElements: number,
     private readonly evidenceReferenceAlternatives: ReadonlySet<string>,
     private readonly toolsListPageBudget: McpToolsListPageBudget,
-    private readonly currentAdvertisedTools: () => AdvertisedToolCatalog,
+    private readonly currentAdvertisedTools: (
+      requested?: string,
+    ) => AdvertisedToolCatalog,
   ) {
     super(transport);
   }
@@ -733,17 +735,15 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
       recovered.error.code !== -32602
     )
       return recovered;
-    if (
-      recovered.error.message === `Tool ${tool} disabled` &&
-      this.currentAdvertisedTools().unloadedTools?.has(tool) === true
-    )
-      return {
-        ...recovered,
-        error: {
-          ...recovered.error,
-          message: formatUnloadedMcpToolMessage(tool),
-        },
-      };
+    if (recovered.error.message === `Tool ${tool} disabled`) {
+      const message = formatDisabledMcpToolMessage(
+        tool,
+        this.currentAdvertisedTools(tool),
+      );
+      return message === undefined
+        ? recovered
+        : { ...recovered, error: { ...recovered.error, message } };
+    }
     if (recovered.error.message !== `Tool ${tool} not found`) return recovered;
     return {
       ...recovered,

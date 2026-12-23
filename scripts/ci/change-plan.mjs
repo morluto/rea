@@ -112,8 +112,17 @@ const DOCS_CHECK_SCRIPTS = [
   "test:local",
   "verify:docs:routes",
 ];
-const matchesAny = (file, patterns) =>
-  patterns.some((pattern) => matchesGlob(file, pattern));
+const literalTopDirectory = (path) =>
+  path.includes("..") ? undefined : /^[a-z0-9_-]+\//u.exec(path)?.[0];
+
+const matchesAny = (file, patterns) => {
+  const directory = literalTopDirectory(file);
+  return patterns.some((pattern) => {
+    const required = literalTopDirectory(pattern);
+    if (directory && required && directory !== required) return false;
+    return matchesGlob(file, pattern);
+  });
+};
 
 const isTestFile = (file) =>
   /^(src|tests)\/.*\.(?:test|spec)\.[cm]?[jt]sx?$/.test(file);

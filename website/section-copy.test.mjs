@@ -302,6 +302,31 @@ await test("code and section copy work while translations are still loading", as
   assert.equal(await section.textContent(), "Abschnitt kopieren");
   assert.equal(await command.textContent(), "Befehl kopieren");
   assert.equal(await help.textContent(), "Hilfe kopieren");
+
+  await t.test("one unreadable heading leaves copy usable", async () => {
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.route(origin + "/heading-text.js", (route) =>
+      route.fulfill({
+        contentType: "text/javascript",
+        body: `export function headingText(heading) {
+          if (heading.parentElement.id === "start") throw new Error("Unreadable heading");
+          return heading.textContent;
+        }`,
+      }),
+    );
+    await page.reload();
+    await page
+      .getByRole("button", { name: "Abschnitt kopieren: Hilfe", exact: true })
+      .waitFor({ timeout: 3000 });
+    await section
+      .and(
+        page.getByRole("button", { name: "Abschnitt kopieren", exact: true }),
+      )
+      .press("Enter", { timeout: 3000 });
+    assert.deepEqual(await page.evaluate(() => window.copied), ["## Setup"]);
+    assert.deepEqual(errors, []);
+  });
 });
 
 await test("a stale code copy cannot replace another button's announcement or selection", async (t) => {
@@ -742,4 +767,46 @@ await test("printed setup commands wrap instead of clipping the download URL", a
   await page.emulateMedia({ media: "print" });
   assert.ok(await command.isVisible());
   assert.equal(await overflows(), false);
+});
+
+await test("code blocks wider than their column take keyboard focus", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 640, height: 900 } });
+  const origin = "https://rea.tools";
+  const files = new Map([
+    ["/get-started/", "get-started/index.html"],
+    ["/assets/main.js", "assets/main.js"],
+    ["/assets/i18n.js", "assets/i18n.js"],
+    ["/assets/heading-text.js", "assets/heading-text.js"],
+    ["/assets/styles.css", "assets/styles.css"],
+    ["/assets/theme.js", "assets/theme.js"],
+  ]);
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    const file = url.origin === origin && files.get(url.pathname);
+    return file
+      ? route.fulfill({
+          path: fileURLToPath(new URL(`_site/${file}`, import.meta.url)),
+        })
+      : route.abort();
+  });
+  await page.goto(origin + "/get-started/");
+  const indexes = await page
+    .locator("pre")
+    .evaluateAll((blocks) =>
+      blocks
+        .filter((block) => block.scrollWidth > block.clientWidth)
+        .map((block) => block.tabIndex),
+    );
+  assert.ok(
+    indexes.length > 0,
+    "the page has a code block wider than its column",
+  );
+  assert.deepEqual(
+    indexes.filter((index) => index < 0),
+    [],
+  );
 });

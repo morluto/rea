@@ -311,9 +311,26 @@ it("reports a single tail event split into runs as an upper bound, not a lower b
     record("SYSCALL", 1700000000, 100, 1000, "success=yes"),
     record("EXECVE", 1700000000, 200, 5000, "argc=1 a0=whoami"),
   );
-  const metadata = await metadataOf(`${lines.join("\n")}\n`);
+  const inventory = await inventoryArtifact(
+    await writeLog("audit.log", `${lines.join("\n")}\n`),
+  );
+  const metadata = inventory.occurrences[0]?.format_metadata;
+  if (metadata?.kind !== "auditd-log")
+    throw new Error("Expected auditd-log metadata");
   expect(metadata.event_count_upper_bound).toBe(true);
   expect(metadata.event_count_lower_bound).toBe(false);
+  expect(metadata.event_count).toBe(4098);
+  expect(metadata.events[0]?.interleaved).toBe(true);
+  expect(metadata.interleaved_event_count).toBe(1);
+  expect(metadata.events[0]?.duplicate_record_count).toBe(1);
+  expect(metadata.duplicate_record_count).toBe(1);
+  const retained = "the first 4096 distinct events in file order";
+  expect(inventory.limitations).toContainEqual(
+    expect.stringContaining(`checks cover only ${retained}`),
+  );
+  expect(inventory.limitations).toContainEqual(
+    expect.stringContaining(`outside ${retained}`),
+  );
 });
 
 it("names the type sample omission for a wide event", async () => {

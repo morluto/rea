@@ -5,10 +5,8 @@ import { expect, it } from "vitest";
 import { estimateJavaScriptStaticApplicationProjection } from "../../../src/domain/javascript/javascriptApplicationProjectionResources.js";
 import { analyzeJavaScriptStaticSource } from "../../fixtures/javascriptStaticAnalysis.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import {
-  reconstructJavaScriptFixture,
-  writeFixtureFiles,
-} from "../../support/javascriptApplicationFixture.js";
+import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
+import { reconstructJavaScriptFixture } from "../../support/javascriptApplicationScope.js";
 
 const BACKSLASH = String.fromCharCode(92);
 

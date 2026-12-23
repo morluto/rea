@@ -10,6 +10,7 @@ import { amigaLoadFile } from "../../../../src/domain/amigaHunk.fixture.js";
 import { im4p } from "../../../../src/domain/apple/image4.fixture.js";
 import { applePefContainer } from "../../../../src/domain/apple/pef.fixture.js";
 import { bfltFile } from "../../../../src/domain/bfltExecutable.fixture.js";
+import { vpk } from "../../../../src/domain/vpk.fixture.js";
 import {
   gameBoyRom,
   gbaRom,
@@ -19,7 +20,6 @@ import { megaDriveRom } from "../../../../src/domain/megaDriveRom.fixture.js";
 import { mqlProgram } from "../../../../src/domain/mqlProgram.fixture.js";
 import { n64RomImage } from "../../../../src/domain/n64Rom.fixture.js";
 import { psxExe } from "../../../../src/domain/psxExe.fixture.js";
-import { vpk } from "../../../../src/domain/vpk.fixture.js";
 import { windowsShortcutBytes } from "../../../fixtures/binaryDiagnostics/windowsShortcut.js";
 import { prefetchFixture } from "../../../../src/artifacts/windows/Prefetch.fixture.js";
 import { baml, bamlDocument, knownType } from "../../../fixtures/baml.js";
@@ -417,6 +417,34 @@ it("classifies a synthetic Mega Drive ROM", async () => {
   expect(inspection.subject.root_format).toBe("mega-drive-rom");
 });
 
+it("lists VPK members and marks companion-archive bytes unavailable", async () => {
+  const directory = await createTestTempDirectory("rea-vpk-");
+  const path = await writeBytes("pak01_dir.vpk", () => vpk())(directory);
+  const evidence = parseEvidence(
+    await runProviderAnalysis(path, "inspect_artifact", {}).then(
+      projectCliAnalysisResult,
+    ),
+  );
+  const inspection = artifactInspectionResultSchema.parse(
+    evidence.normalized_result,
+  );
+
+  expect(inspection.subject.root_format).toBe("vpk");
+  const inventory = inspection.substeps[0]?.evidence.normalized_result;
+  expect(
+    inventory?.occurrences.find(
+      (row) => row.logical_path === "models/crate.mdl",
+    ),
+  ).toMatchObject({
+    hash_status: "unavailable",
+    format_metadata: {
+      kind: "vpk-entry",
+      storage: "archive",
+      archive_index: 3,
+    },
+  });
+});
+
 it("inventories a precompiled Lua chunk as lua-bytecode", async () => {
   const directory = await createTestTempDirectory("rea-lua-bytecode-");
   const path = await writeBytes("game.luac", () =>
@@ -504,34 +532,6 @@ it("inventories a Nintendo 64 ROM in any byte order as n64-rom", async () => {
     role: "program",
     source_order: "v64",
     decoded: true,
-  });
-});
-
-it("lists VPK members and marks companion-archive bytes unavailable", async () => {
-  const directory = await createTestTempDirectory("rea-vpk-");
-  const path = await writeBytes("pak01_dir.vpk", () => vpk())(directory);
-  const evidence = parseEvidence(
-    await runProviderAnalysis(path, "inspect_artifact", {}).then(
-      projectCliAnalysisResult,
-    ),
-  );
-  const inspection = artifactInspectionResultSchema.parse(
-    evidence.normalized_result,
-  );
-
-  expect(inspection.subject.root_format).toBe("vpk");
-  const inventory = inspection.substeps[0]?.evidence.normalized_result;
-  expect(
-    inventory?.occurrences.find(
-      (row) => row.logical_path === "models/crate.mdl",
-    ),
-  ).toMatchObject({
-    hash_status: "unavailable",
-    format_metadata: {
-      kind: "vpk-entry",
-      storage: "archive",
-      archive_index: 3,
-    },
   });
 });
 
