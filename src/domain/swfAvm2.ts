@@ -1,3 +1,5 @@
+import type { SwfScriptSource } from "./formatMetadata/swfMetadata.js";
+import { guardedReturn, type Region } from "./swfAvm2Catch.js";
 import type { Budget } from "./budget.js";
 import type { AbcPools } from "./swfAbc.js";
 import { Avm2Branches } from "./swfAvm2Branches.js";
@@ -103,6 +105,11 @@ const coerce = (
 };
 
 interface MethodLimits {
+  handler?: Region;
+  guarded?: boolean;
+  caught?: number;
+  scopeAccess?: () => void;
+  catchClosure?: (method: number, offset: number) => void;
   maxStack: number;
   locals: number;
   scopeLimit: number;
@@ -117,10 +124,36 @@ export const inferAvm2 = (
   pools: AbcPools,
   budget: Budget,
   limits: MethodLimits,
-) =>
+): SwfScriptSource =>
   inferScript(body, budget, (reader) => {
     const input = new AbcCursor(reader);
     const source = new ScriptExpressions(budget);
+    const handler = limits.handler;
+    if (handler)
+      return guardedReturn(input, source, handler, limits, (code, caught) =>
+        inferAvm2(code, pools, budget, {
+          maxStack: limits.maxStack,
+          locals: limits.locals,
+          scopeLimit: 0,
+          initialScope:
+            (limits.initialScope ?? 0) + (handler.start === 0 ? 0 : 2),
+          ...(limits.methodCount !== undefined
+            ? { methodCount: limits.methodCount }
+            : {}),
+          parameterNames: limits.parameterNames ?? [],
+          guarded: true,
+          ...(caught !== undefined
+            ? {
+                caught,
+                catchClosure: (method: number, offset: number) => {
+                  if (!limits.catchClosure)
+                    throw new ScriptStop("unsupported", offset);
+                  limits.catchClosure(method, input.offset + offset);
+                },
+              }
+            : {}),
+        }),
+      );
     const branches = new Avm2Branches(source);
     let scopes = 0;
     const fail = (status: "malformed" | "unsupported"): never => {
@@ -134,7 +167,10 @@ export const inferAvm2 = (
         limits.classExport,
         limits,
       );
-      if (header !== null) return header;
+      if (header !== null) {
+        limits.scopeAccess?.();
+        return header;
+      }
     }
     const lexical = (text: string) => locals.lexical(text);
     const property = (id = input.uint()) => {
@@ -155,6 +191,7 @@ export const inferAvm2 = (
       return { id, text: name, qualified };
     };
     const typeReference = (id = input.uint()) => {
+      limits.scopeAccess?.();
       if (id && pools.names[id] === "int") {
         source.charge("int");
         return { id, text: "int", qualified: false };
@@ -302,7 +339,7 @@ export const inferAvm2 = (
             locals.duplicateForStore(input, writeProperty);
             break;
           case 0x30:
-            if (branches.active) return fail("unsupported");
+            if (branches.active || limits.guarded) return fail("unsupported");
             if (++scopes > limits.scopeLimit) return fail("malformed");
             if (source.pop().text !== "this") return fail("unsupported");
             break;
@@ -318,6 +355,11 @@ export const inferAvm2 = (
             const method = input.uint();
             if (limits.methodCount === undefined) return fail("unsupported");
             if (method >= limits.methodCount) return fail("malformed");
+            limits.scopeAccess?.();
+            if (limits.caught !== undefined) {
+              if (!limits.catchClosure) return fail("unsupported");
+              limits.catchClosure(method, source.offset);
+            }
             source.push(`${lexical("AVM2")}.newfunction(${method})`);
             break;
           }
@@ -405,6 +447,7 @@ export const inferAvm2 = (
             writeProperty();
             break;
           case 0x64:
+            limits.scopeAccess?.();
             if (!scopes && !limits.initialScope) return fail("malformed");
             source.push(`${lexical("AVM2")}.global`);
             break;

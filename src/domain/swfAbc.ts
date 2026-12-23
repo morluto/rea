@@ -10,6 +10,7 @@ import {
 import { AbcCursor } from "./swfAbcCursor.js";
 import { readTypeName, resolveVectorTypes } from "./swfAbcVectorTypes.js";
 import { ScriptStop } from "./swfActionSource.js";
+import { readExceptionTable } from "./swfAvm2Catch.js";
 import { abcDefaultValue } from "./swfAbcDefaults.js";
 import { inferAvm2 } from "./swfAvm2.js";
 
@@ -194,7 +195,12 @@ const readMethod = (
     for (const parameter of parameters)
       parameter.name = input.index(pools.strings) || null;
   }
-  return { name: name || null, parameters, return_type };
+  return {
+    name: name || null,
+    parameters,
+    return_type,
+    activation: Boolean(flags & 2),
+  };
 };
 
 const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
@@ -229,7 +235,7 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
     "class_initializer" | "class_traits"
   >[] = [];
   const count = input.uint();
-  const traits = (record: boolean) => {
+  const traits = (record: boolean, length = input.uint()) => {
     const rows: Decoded["classes"][number]["instance_traits"] = [];
     const kinds = [
       "slot",
@@ -240,7 +246,7 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
       "function",
       "const",
     ] as const;
-    input.repeat(input.uint(), () => {
+    input.repeat(length, () => {
       const name = input.index(pools.names, false);
       const flags = input.byte();
       const kind = kinds[flags & 15];
@@ -356,6 +362,8 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
   };
   const methods: Decoded["methods"] = [];
   const seen = new Set<number>();
+  const independent = new Set<number>();
+  const closures: { owner: number; target: number; offset: number }[] = [];
   input.repeat(input.uint(), () => {
     reserve(160);
     const method_index = methodIndex();
@@ -370,26 +378,31 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
     const code_bytes = input.uint();
     const code_offset = input.offset;
     const body = input.take(code_bytes);
-    const exceptions = input.uint();
-    input.repeat(exceptions, () => {
-      const start = input.uint();
-      const end = input.uint();
-      const target = input.uint();
-      if (start >= end || end > code_bytes || target >= code_bytes)
-        throw new ScriptStop("malformed", input.offset);
-      input.index(pools.names);
-      input.index(pools.names);
-    });
-    traits(false);
+    const handler = readExceptionTable(
+      input,
+      code_bytes,
+      pools.names.length,
+      signatures[method_index]!.activation,
+    );
+    const bodyTraits = input.uint();
+    traits(false, bodyTraits);
     const signature = describe(method_index);
+    const owner = methods.length;
+    let readsScope = handler !== undefined;
     methods.push({
       ...signature,
       code_offset,
       code_bytes,
       reconstruction:
-        exceptions > 0
+        handler === null || (handler && bodyTraits > 0)
           ? { status: "unsupported", offset: 0 }
           : inferAvm2(body, pools, budget, {
+              ...(handler ? { handler } : {}),
+              scopeAccess: () => {
+                readsScope = true;
+              },
+              catchClosure: (target, offset) =>
+                closures.push({ owner, target, offset }),
               maxStack,
               locals,
               classExport: exportsByMethod.get(method_index) ?? null,
@@ -399,7 +412,14 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
               parameterNames: signature.parameters.map(({ name }) => name),
             }),
     });
+    if (!readsScope && methods[owner]!.reconstruction.status === "inferred")
+      independent.add(method_index);
   });
+  for (const { owner, target, offset } of closures) {
+    const method = methods[owner]!;
+    if (!independent.has(target) && method.reconstruction.status === "inferred")
+      method.reconstruction = { status: "unsupported", offset };
+  }
   if (input.offset !== input.reader.bytes.length)
     throw new ScriptStop("malformed", input.offset);
   const methods_without_bodies: ReturnType<typeof describe>[] = [];

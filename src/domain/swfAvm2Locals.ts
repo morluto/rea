@@ -6,6 +6,8 @@ import {
 } from "./swfActionSource.js";
 
 interface LocalLimits {
+  guarded?: boolean;
+  caught?: number;
   locals: number;
   parameterNames?: readonly (string | null)[];
 }
@@ -31,6 +33,11 @@ export class Avm2Locals {
       this.#names.set(i + 1, label);
       this.#bindings.add(label);
     });
+    if (limits.caught !== undefined) {
+      const name = "caught" + limits.caught;
+      this.#reserve(name);
+      this.#names.set(limits.caught, name);
+    }
   }
 
   lexical(text: string) {
@@ -60,6 +67,13 @@ export class Avm2Locals {
     this.#bindings.add(name);
   }
 
+  #declare(name: string, expression: string) {
+    if (this.limits.guarded)
+      throw new ScriptStop("unsupported", this.source.offset);
+    this.#reserve(name);
+    this.source.emit(`var ${name} = ${expression};`);
+  }
+
   assign(index: number, conditional: boolean) {
     const existing = this.#lookup(index);
     const value = this.source.pop();
@@ -70,9 +84,8 @@ export class Avm2Locals {
     }
     const name = `local${index}`;
     if (conditional) throw new ScriptStop("unsupported", this.source.offset);
-    this.#reserve(name);
+    this.#declare(name, value.text);
     this.#names.set(index, name);
-    this.source.emit(`var ${name} = ${value.text};`);
   }
 
   #register(input: AbcCursor, access: "read" | "write") {
@@ -180,8 +193,7 @@ export class Avm2Locals {
       )
         throw new ScriptStop("unsupported", source.offset);
       saved = `saved${source.offset}`;
-      this.#reserve(saved);
-      source.emit(`var ${saved} = ${name};`);
+      this.#declare(saved, name);
     }
     source.emit(`${name} = int(int(${name}) ${delta} 1);`);
     if (saved) source.push(saved);
