@@ -694,6 +694,7 @@
 * **dotnet:** downgrade bundle coverage for bytes after the manifest ([#19528](https://github.com/morluto/rea/issues/19528)) ([8868629](https://github.com/morluto/rea/commit/8868629565cbe21a4119e21c7624ef8293f4e625))
 * **dotnet:** list enums that extend a System.Enum defined in the same assembly ([#19415](https://github.com/morluto/rea/issues/19415)) ([0c4cc25](https://github.com/morluto/rea/commit/0c4cc251a67d6f7851e65108723732c1abd5edab))
 * **dotnet:** name Category among the inventory kind-name suffixes ([#19535](https://github.com/morluto/rea/issues/19535)) ([50e4731](https://github.com/morluto/rea/commit/50e47312fa567fca5720b3f60a6aa54e1d0ca3e0))
+* **dotnet:** name generic custom attributes by their generic type ([#23276](https://github.com/morluto/rea/issues/23276)) ([f51b6b8](https://github.com/morluto/rea/commit/f51b6b8c59f9af3d5644ae6be6b9507f2630028c))
 * **dwarf:** page compile units past 100000 and report next_offset ([#16813](https://github.com/morluto/rea/issues/16813)) ([273c138](https://github.com/morluto/rea/commit/273c1384511e43c9b3d60cc99ab1bc47b67e433e))
 * **dwarf:** reject half-zero abbreviation attribute pairs ([#22227](https://github.com/morluto/rea/issues/22227)) ([3029fa9](https://github.com/morluto/rea/commit/3029fa9e0ab5d5ec74e9dd1e1ea2ad923ac30bc4))
 * **electron:** accept forward-slash spellings of the fused framework target ([#19717](https://github.com/morluto/rea/issues/19717)) ([fe7d763](https://github.com/morluto/rea/commit/fe7d763940a448b45b3ce4a2960ec016aa8d0714))
