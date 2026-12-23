@@ -12,6 +12,8 @@ struct PrivateDaclReadback {
   std::uint32_t aceCount = 0;
   bool protectedDacl = false;
   bool tokenUserEqualsSystem = false;
+
+  bool needsProtectedRepair() const { return hasAcl && !protectedDacl; }
 };
 
 struct PrivateDaclTrusteeOutcome {
@@ -32,8 +34,12 @@ inline std::string formatPrivateDaclTrusteeReadback(const char* constraint,
   return text;
 }
 
-inline bool privateDaclNeedsProtectedRepair(const PrivateDaclReadback& readback) {
-  return readback.hasAcl && !readback.protectedDacl;
+template <class Read, class Protect>
+auto readCreatedPrivateDacl(Read read, Protect protect) {
+  auto initial = read();
+  if (!initial.readback.needsProtectedRepair()) return initial;
+  protect();
+  return read();
 }
 
 class PrivateDaclTrusteeVerifier {
