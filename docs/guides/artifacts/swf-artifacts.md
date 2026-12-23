@@ -511,6 +511,9 @@ arm. A jump between loop bodies prevents reconstruction. More than
 If the initial jump skips only the label, the first iteration begins
 before the test. When the loop has statements, the listing shows
 `do { ... } while (condition);` so those statements run at least once.
+A guarded `break` in that body skips the test. Its target must follow the
+conditional branch back to this loop's label, even when another jump
+separates the two arms of an `if`/`else`.
 
 For a branch that jumps when `x >= 5` is false, the fallthrough arm reads
 `if ((x >= 5))`. Keeping the original comparison preserves its behavior
