@@ -18,7 +18,6 @@ it("keeps the structured limit when a resource refusal is reattributed", () => {
     "Cutter status exceeded the request ceiling.",
     { max_request_bytes: 8192 },
     {
-      remediationAction: "Raise bridge.max_request_bytes.",
       retryable: false,
       limit,
     },

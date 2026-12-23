@@ -8,7 +8,10 @@ import {
   createTestTempDirectory,
   createTestTempFile,
 } from "../../tests/fixtures/temporaryDirectory.js";
-import { megaDriveRom } from "../domain/megaDriveRom.fixture.js";
+import {
+  interleaveMegaDriveSmd,
+  megaDriveRom,
+} from "../domain/megaDriveRom.fixture.js";
 import {
   MEGA_DRIVE_MAX_ROM_BYTES,
   MEGA_DRIVE_MAX_SMD_BLOCKS,
@@ -16,19 +19,6 @@ import {
   MEGA_DRIVE_SMD_HEADER_BYTES,
 } from "../domain/megaDriveRom.js";
 import { MegaDriveRomArtifactReader } from "./MegaDriveRomArtifactReader.js";
-
-const readRejected = async (bytes: Buffer) => {
-  const reader = new MegaDriveRomArtifactReader(
-    await createTestTempFile("rea-mega-drive-boundary-", "game.bin", bytes),
-  );
-  try {
-    for await (const _entry of reader.entries()) {
-      // A refusal is raised before the first entry.
-    }
-  } finally {
-    await reader.close();
-  }
-};
 
 const sparse = async (logicalSize: number): Promise<string> => {
   const directory = await createTestTempDirectory("rea-mega-drive-sparse-");
@@ -43,22 +33,23 @@ const sparse = async (logicalSize: number): Promise<string> => {
   return path;
 };
 
-const readPath = async (path: string) => {
+const readFirstEntry = async (path: string) => {
   const reader = new MegaDriveRomArtifactReader(path);
   try {
-    for await (const _entry of reader.entries()) {
-      // A refusal is raised before the first entry.
-    }
+    return await reader.entries()[Symbol.asyncIterator]().next();
   } finally {
     await reader.close();
   }
 };
 
+const readRejected = async (bytes: Buffer) =>
+  readFirstEntry(
+    await createTestTempFile("rea-mega-drive-boundary-", "game.bin", bytes),
+  );
+
 it("refuses a header cut short", async () => {
   const bytes = megaDriveRom().subarray(0, 0x180);
   await expect(readRejected(bytes)).rejects.toThrow(/truncated/u);
-  // A recognized header that stops short is truncated, with its measured
-  // extent, not malformed.
   await expect(readRejected(bytes)).rejects.toMatchObject({
     reason: "truncated",
     parseFailure: {
@@ -69,12 +60,29 @@ it("refuses a header cut short", async () => {
   });
 });
 
+it("refuses an SMD dump cut inside its first block as truncated", async () => {
+  const smd = interleaveMegaDriveSmd(
+    megaDriveRom({ imageBytes: MEGA_DRIVE_SMD_BLOCK_BYTES }),
+  );
+  await expect(readRejected(smd.subarray(0, 0x400))).rejects.toMatchObject({
+    reason: "truncated",
+    parseFailure: {
+      kind: "truncated",
+      format: "mega-drive-rom",
+      extent: {
+        availableBytes: 0x400,
+        requiredBytes: MEGA_DRIVE_SMD_HEADER_BYTES + MEGA_DRIVE_SMD_BLOCK_BYTES,
+      },
+    },
+  });
+});
+
 it("refuses an SMD dump past the block ceiling without reading the body", async () => {
   const path = await sparse(
     MEGA_DRIVE_SMD_HEADER_BYTES +
       (MEGA_DRIVE_MAX_SMD_BLOCKS + 1) * MEGA_DRIVE_SMD_BLOCK_BYTES,
   );
-  await expect(readPath(path)).rejects.toMatchObject({
+  await expect(readFirstEntry(path)).rejects.toMatchObject({
     reason: "limit",
     boundary: "file-size",
     fixedAllowance: {
@@ -88,7 +96,7 @@ it("refuses an SMD dump past the block ceiling without reading the body", async 
 
 it("refuses a file past the ROM byte ceiling when it is not an SMD size", async () => {
   const path = await sparse(MEGA_DRIVE_MAX_ROM_BYTES + 1);
-  await expect(readPath(path)).rejects.toMatchObject({
+  await expect(readFirstEntry(path)).rejects.toMatchObject({
     reason: "limit",
     boundary: "file-size",
     fixedAllowance: {
@@ -112,7 +120,7 @@ it("refuses a plain image whose size matches a max SMD dump", async () => {
   } finally {
     await handle.close();
   }
-  await expect(readPath(path)).rejects.toMatchObject({
+  await expect(readFirstEntry(path)).rejects.toMatchObject({
     reason: "limit",
     boundary: "file-size",
     fixedAllowance: {

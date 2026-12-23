@@ -1,4 +1,7 @@
-import { BinaryReader } from "../../domain/binaryContainer.js";
+import {
+  BinaryReader,
+  safeUnsignedBinaryNumber,
+} from "../../domain/binaryContainer.js";
 import {
   MACOS_PKG_FORMAT,
   MACOS_PKG_MAX_TOC_COMPRESSED_BYTES,
@@ -8,21 +11,19 @@ import {
   XAR_HEADER_MIN_BYTES,
   XAR_MAGIC,
   XAR_MAGIC_TEXT,
+  macosPkgLimitFailure,
   type MacosPkgParseError,
   type XarHeader,
 } from "../../domain/macosPkgFormat.js";
-import {
-  decodeLimit,
-  malformedInput,
-  truncatedInput,
-} from "../../domain/parseFailure.js";
+import { malformedInput, truncatedInput } from "../../domain/parseFailure.js";
 import { err, ok, type Result } from "../../domain/result.js";
 
 const asSafeLength = (
   value: bigint,
   field: string,
 ): Result<number, MacosPkgParseError> => {
-  if (value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER))
+  const length = safeUnsignedBinaryNumber(value);
+  if (length === null)
     return err(
       malformedInput(
         MACOS_PKG_FORMAT,
@@ -30,14 +31,25 @@ const asSafeLength = (
         { field },
       ),
     );
-  return ok(Number(value));
+  return ok(length);
 };
 
-/**
- * Parse the 28-byte xar header. Extra header bytes declared by `size` are not
- * interpreted; the TOC begins at that size. Fail-closed on a short buffer,
- * wrong magic, or a size that cannot hold this header.
- */
+const tocLimitFailure = (
+  kind: "compressed" | "uncompressed",
+  required: number,
+) => {
+  const maximum =
+    kind === "compressed"
+      ? MACOS_PKG_MAX_TOC_COMPRESSED_BYTES
+      : MACOS_PKG_MAX_TOC_UNCOMPRESSED_BYTES;
+  if (required <= maximum) return undefined;
+  return macosPkgLimitFailure(
+    `XAR ${kind} TOC is ${String(required)} bytes, above the ${String(maximum)}-byte allowance`,
+    { name: `macos_pkg_toc_${kind}_bytes`, maximum, required },
+    `toc_length_${kind}`,
+  );
+};
+
 export const parseXarHeader = (
   header: Buffer,
 ): Result<XarHeader, MacosPkgParseError> => {
@@ -85,32 +97,10 @@ export const parseXarHeader = (
     "toc_length_uncompressed",
   );
   if (!tocUncompressed.ok) return tocUncompressed;
-  if (tocCompressed.value > MACOS_PKG_MAX_TOC_COMPRESSED_BYTES)
-    return err(
-      decodeLimit(
-        MACOS_PKG_FORMAT,
-        `XAR compressed TOC is ${String(tocCompressed.value)} bytes, above the ${String(MACOS_PKG_MAX_TOC_COMPRESSED_BYTES)}-byte allowance`,
-        {
-          name: "macos_pkg_toc_compressed_bytes",
-          maximum: MACOS_PKG_MAX_TOC_COMPRESSED_BYTES,
-          required: tocCompressed.value,
-        },
-        { field: "toc_length_compressed" },
-      ),
-    );
-  if (tocUncompressed.value > MACOS_PKG_MAX_TOC_UNCOMPRESSED_BYTES)
-    return err(
-      decodeLimit(
-        MACOS_PKG_FORMAT,
-        `XAR uncompressed TOC is ${String(tocUncompressed.value)} bytes, above the ${String(MACOS_PKG_MAX_TOC_UNCOMPRESSED_BYTES)}-byte allowance`,
-        {
-          name: "macos_pkg_toc_uncompressed_bytes",
-          maximum: MACOS_PKG_MAX_TOC_UNCOMPRESSED_BYTES,
-          required: tocUncompressed.value,
-        },
-        { field: "toc_length_uncompressed" },
-      ),
-    );
+  const limit =
+    tocLimitFailure("compressed", tocCompressed.value) ??
+    tocLimitFailure("uncompressed", tocUncompressed.value);
+  if (limit !== undefined) return err(limit);
   const checksumAlgorithmId = reader.u32(24);
   return ok({
     magic: XAR_MAGIC,

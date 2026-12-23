@@ -14,7 +14,6 @@ import {
 } from "../domain/riscvIsaDeclaration.js";
 import type { GhidraLanguageOverride } from "../config/ghidraLanguageOverride.js";
 
-/** Calling-convention policy ids an analysis profile can commit. */
 export const GHIDRA_RISCV_CALLING_CONVENTION_IDS = [
   "ilp32-prototype-v1",
   "ilp32f-prototype-v1",
@@ -22,12 +21,6 @@ export const GHIDRA_RISCV_CALLING_CONVENTION_IDS = [
 export type GhidraRiscvCallingConvention =
   (typeof GHIDRA_RISCV_CALLING_CONVENTION_IDS)[number];
 
-/**
- * The ABI and prototype of each policy REA applies after analysis.
- * `ReaGhidraRiscvCallingConvention.java` derives each prototype from the
- * pinned language's default `riscv32-fp.cspec` model, which is ilp32d;
- * docs/providers/ghidra-riscv.md states the rules of each ABI.
- */
 const GHIDRA_RISCV_CALLING_CONVENTIONS: Readonly<
   Record<
     GhidraRiscvCallingConvention,
@@ -38,26 +31,20 @@ const GHIDRA_RISCV_CALLING_CONVENTIONS: Readonly<
   "ilp32f-prototype-v1": { abi: "ilp32f", prototype: "__rea_ilp32f" },
 };
 
-/** Admitted load models for each lane. */
 type GhidraRiscvLoadModel = "exec" | "pie";
 
-/** One admitted ELF class and declared float ABI. */
 interface GhidraRiscvLane {
   readonly elfClass: 32 | 64;
   readonly floatAbi: RiscvFloatAbi;
   readonly loadModels: readonly GhidraRiscvLoadModel[];
-  /** Absent: Ghidra's stock double-float model applies unchanged. */
   readonly callingConvention?: GhidraRiscvCallingConvention;
-  /** Extensions `Tag_RISCV_arch` must declare for the float ABI to exist. */
   readonly requiredExtensions?: readonly string[];
-  /** Extensions the lane's model is wrong with, and what goes wrong. */
   readonly excludedExtensions?: {
     readonly names: readonly string[];
     readonly reason: string;
   };
 }
 
-/** Every class and float ABI pair the Ghidra lane admits; others are refused. */
 const GHIDRA_RISCV_LANES: readonly GhidraRiscvLane[] = [
   { elfClass: 64, floatAbi: "double", loadModels: ["exec", "pie"] },
   { elfClass: 32, floatAbi: "double", loadModels: ["exec", "pie"] },
@@ -81,7 +68,6 @@ const GHIDRA_RISCV_LANES: readonly GhidraRiscvLane[] = [
   },
 ];
 
-/** Lane ids are built from their fields, so a new ABI or load model adds a value. */
 const ghidraRiscvSupportLane = (lane: {
   readonly elfClass: 32 | 64;
   readonly floatAbi: RiscvFloatAbi;
@@ -89,11 +75,6 @@ const ghidraRiscvSupportLane = (lane: {
 }): string =>
   `elf${lane.elfClass}-${lane.loadModel ?? "exec"}-le-${lane.floatAbi}-float-generic-v1`;
 
-/**
- * Extensions Ghidra 12.1.4's generic RV32 language implements with p-code, by
- * the names `Tag_RISCV_arch` records. Lanes with a calling-convention policy
- * admit an image only when it declares an RV32I base and only these.
- */
 const GHIDRA_RISCV32_DECODED_EXTENSIONS: ReadonlySet<string> = new Set([
   "m",
   "a",
@@ -110,21 +91,14 @@ const GHIDRA_RISCV32_DECODED_EXTENSIONS: ReadonlySet<string> = new Set([
   "zcd",
 ]);
 
-/** The memory-map preparation policy an analysis profile can commit. */
 export const GHIDRA_RISCV_LOAD_PREPARATION = "nobits-reservation-overlay-v1";
 
-/**
- * Before analysis, `ReaGhidraPrepareElfLoad.java` gives an executable section
- * that a NOBITS reservation shares addresses with the default address space,
- * and the reservation an overlay instead.
- */
 export interface GhidraRiscvLoadPreparation {
   readonly policy: typeof GHIDRA_RISCV_LOAD_PREPARATION;
   readonly code: ElfSectionExtent & { readonly offset: string };
   readonly reservation: ElfSectionExtent;
 }
 
-/** A memory block as the pre-analysis script left it, and its space before. */
 export interface GhidraPreparedBlock {
   readonly name: string;
   readonly address: string;
@@ -133,10 +107,6 @@ export interface GhidraPreparedBlock {
   readonly space_after: string;
 }
 
-/**
- * Outcome the pre-analysis script records for the bridge handshake. It echoes
- * the blocks it found, so the client compares them with the committed sections.
- */
 export type GhidraRiscvLoadPreparationReport =
   | {
       readonly policy: typeof GHIDRA_RISCV_LOAD_PREPARATION;
@@ -157,12 +127,6 @@ export type GhidraRiscvLoadPreparationReport =
       readonly refused: string;
     };
 
-/**
- * Outcome the post-analysis script records for the bridge handshake. Every
- * policy instead refuses an image whose DWARF defines functions in a language
- * other than C, C++ or assembly, and the ilp32f policy also refuses one whose
- * signatures its prototype misplaces.
- */
 export type GhidraRiscvCallingConventionReport =
   | {
       readonly policy: GhidraRiscvCallingConvention;
@@ -171,10 +135,6 @@ export type GhidraRiscvCallingConventionReport =
     }
   | { readonly policy: GhidraRiscvCallingConvention; readonly refused: string };
 
-/**
- * Bound on the bridge's refusal reason. The script names at most eight
- * signatures, each cut to 160 characters, so a longer report is malformed.
- */
 export const GHIDRA_RISCV_REFUSAL_MAX_LENGTH = 2048;
 
 const EF_RISCV_RVC = 0x0001;
@@ -186,13 +146,8 @@ const ET_REL = 1;
 const ET_EXEC = 2;
 const ET_DYN = 3;
 
-/**
- * Bits this lane reads. Anything else in `e_flags` — reserved today or defined by
- * a newer psABI — is refused rather than assumed compatible.
- */
 const EF_RISCV_DECLARED_BITS = EF_RISCV_RVC | EF_RISCV_FLOAT_ABI;
 
-/** The lane a class and declared float ABI select, if the table admits one. */
 const ghidraRiscvLane = (
   metadata: RiscvElfMetadata,
 ): GhidraRiscvLane | undefined => {
@@ -202,7 +157,6 @@ const ghidraRiscvLane = (
   );
 };
 
-/** Name what a refused float ABI lacks, from the table admission reads. */
 const ghidraRiscvFloatAbiRefusal = (metadata: RiscvElfMetadata): string => {
   const floatAbi = riscvFloatAbi(metadata.flags);
   const name = riscvAbiName(metadata.elfClass, floatAbi);
@@ -218,10 +172,6 @@ const ghidraRiscvFloatAbiRefusal = (metadata: RiscvElfMetadata): string => {
   } declared by e_flags has no verified calling-convention policy.`;
 };
 
-/**
- * Lanes with a calling-convention policy admit declared, decoded RV32I only,
- * with every extension their float ABI requires and none their model excludes.
- */
 const ghidraRiscvIsaRefusal = (
   isa: RiscvIsaDeclaration | undefined,
   lane: GhidraRiscvLane,
@@ -276,10 +226,6 @@ const witnessLabel = (witness: ElfSectionWitness): string =>
     `${witness.address}, ${witness.size} bytes`,
   ].join(", ")})`;
 
-/**
- * Every lane needs the section table: a section that shares an executable
- * section's addresses decides where Ghidra 12.2 loads that code.
- */
 const ghidraRiscvSectionOverlapRefusal = (
   overlap: ElfSectionOverlap | undefined,
   loadModel: GhidraRiscvLoadModel,
@@ -295,15 +241,6 @@ const ghidraRiscvSectionOverlapRefusal = (
   return `Sections ${witnessLabel(first)} and ${witnessLabel(second)} share addresses, so Ghidra 12.2's ELF loader would put one of them in an overlay address space. This lane prepares only one NOBITS section that starts at an executable PROGBITS section's address and covers it, with no other section overlapping either; see docs/providers/ghidra-riscv.md.`;
 };
 
-/**
- * Keep family recognition separate from the deliberately bounded Ghidra lane.
- *
- * Ghidra 12.1.4 selects `RISCV:LE:32:AndeStar_v5` for an ordinary RV32 ELF: its
- * `riscv.opinion` pins `variant="default"` for the 64-bit constraint and leaves
- * the 32-bit one with the comment that the loader "must choose between 'default'
- * and 'AndeStar' variants". The lane therefore pins the language instead of
- * accepting the header-based guess.
- */
 export const ghidraRiscvUnsupportedReason = (
   target: BinaryTarget,
 ): string | null => {
@@ -344,7 +281,6 @@ export const ghidraRiscvUnsupportedReason = (
   );
 };
 
-/** The memory-map preparation an admitted target's sections need, if any. */
 export const ghidraRiscvLoadPreparation = (
   target: BinaryTarget,
 ): GhidraRiscvLoadPreparation | undefined => {
@@ -373,7 +309,6 @@ const sectionParameters = (
   size: extent.size,
 });
 
-/** The committed form of a preparation; the profile digest covers every field. */
 export const ghidraRiscvLoadPreparationParameters = (
   preparation: GhidraRiscvLoadPreparation,
 ): JsonValue => ({
@@ -385,7 +320,6 @@ export const ghidraRiscvLoadPreparationParameters = (
   reservation: sectionParameters(preparation.reservation),
 });
 
-/** The calling-convention policy an admitted target's lane applies, if any. */
 export const ghidraRiscvCallingConvention = (
   target: BinaryTarget,
 ): GhidraRiscvCallingConvention | undefined =>
@@ -395,7 +329,6 @@ export const ghidraRiscvCallingConvention = (
     ? ghidraRiscvLane(target.riscv)?.callingConvention
     : undefined;
 
-/** Pin a language only for declarations admitted by the same lane boundary. */
 export const ghidraRiscvLanguageOverride = (
   target: BinaryTarget,
 ): GhidraLanguageOverride | undefined =>
@@ -408,11 +341,6 @@ export const ghidraRiscvLanguageOverride = (
       }
     : undefined;
 
-/**
- * Commit source ELF interpretation without confusing target ISA with host CPU.
- * Lanes with a calling-convention policy also commit the declarations that
- * admitted them; double-float profiles keep their original parameters.
- */
 export const ghidraRiscvProfileParameters = (
   target: BinaryTarget,
 ): Readonly<Record<string, JsonValue>> => {
@@ -452,7 +380,6 @@ export const ghidraRiscvProfileParameters = (
     ...(convention === undefined
       ? {}
       : { riscv_calling_convention: convention }),
-    // Present only when needed, so other images keep their profile digests.
     ...(preparation === undefined
       ? {}
       : {
@@ -467,7 +394,6 @@ export const ghidraRiscvProfileParameters = (
   };
 };
 
-/** The pinned language is an analysis convention, not proof of the producer. */
 export const ghidraRiscvLimitations = (
   target: BinaryTarget,
 ): readonly string[] => {
@@ -496,10 +422,6 @@ export const ghidraRiscvLimitations = (
   ];
 };
 
-/**
- * Fail closed unless the bridge applied exactly the committed policy. A policy
- * that refused the image's signatures is a failure with the bridge's reason.
- */
 export const ghidraRiscvCallingConventionFailure = (
   expected: GhidraRiscvCallingConvention | undefined,
   report: GhidraRiscvCallingConventionReport | undefined,
@@ -512,29 +434,15 @@ export const ghidraRiscvCallingConventionFailure = (
       ? `RISC-V calling-convention policy ${report.policy} refused this image, so REA does not serve its analysis: ${report.refused} See docs/providers/ghidra-riscv.md.`
       : undefined;
 
-/**
- * Compilers pass such a class through a hidden pointer. Ghidra keeps only its
- * fields, and GCC's DWARF does not record the rule, so no policy can detect it.
- */
 export const GHIDRA_RISCV_HIDDEN_REFERENCE_LIMITATION =
   "Ghidra shows a C++ class with a non-trivial copy constructor or destructor as passed by value, although compilers pass it through a hidden pointer. REA cannot detect such a signature, so its storage is unverified.";
 
-/**
- * The bridge refuses an image whose DWARF defines functions in another
- * language. Code that DWARF does not describe cannot be checked.
- */
 export const GHIDRA_RISCV_SOURCE_LANGUAGE_LIMITATION =
   "REA refuses an image whose DWARF compile units define functions in a language other than C, C++ or assembly, because the prototype models the C psABI. Functions that no DWARF compile unit describes, such as every function of a stripped image, are not checked and are taken to follow the C psABI.";
 
-/**
- * Ghidra's DWARF import erases what these types' ilp32f storage depends on: it
- * keeps no vector marker on an array, and resolves `_Atomic`, which GCC ignores
- * and Clang does not, to its base type.
- */
 export const GHIDRA_RISCV_ERASED_TYPE_LIMITATION =
   "Ghidra's DWARF import erases two ilp32f distinctions, and REA does not refuse them, so their storage is unverified. A GNU vector in a structure shows as an array of floats, although compilers use integer registers. `_Atomic(float)` shows as a `float`, which matches GCC, although Clang uses integer registers.";
 
-/** State the prototype REA applies, and its outcome once the bridge reports it. */
 export const ghidraRiscvCallingConventionLimitations = (
   expected: GhidraRiscvCallingConvention | undefined,
   report?: GhidraRiscvCallingConventionReport,
@@ -557,20 +465,17 @@ export const ghidraRiscvCallingConventionLimitations = (
   ];
 };
 
-/** Where a prepared block must be, before and after the pre-analysis script. */
 type PreparedSpaces = readonly [
   before: "default" | "overlay",
   after: "default" | "overlay",
 ];
 
-/** The first echoed coordinate or space that differs from the committed section's. */
 const preparedMismatch = (
   committed: ElfSectionExtent & { readonly offset?: string },
   block: GhidraPreparedBlock & { readonly file_offset?: string },
   [before, after]: PreparedSpaces,
   defaultSpace: string,
 ): string | undefined => {
-  // Block names are display only, as section names are, so they are not compared.
   const coordinate = (
     [
       ["address", committed.address, block.address],
@@ -596,7 +501,6 @@ const preparedMismatch = (
     : `${sectionLabel(committed)}: Ghidra's block reports space \`${space[2]}\` ${space[0]} the preparation, not ${space[1] === "default" ? `the default space \`${defaultSpace}\`` : "an overlay space"}`;
 };
 
-/** Fail closed unless the pre-analysis script applied exactly the committed preparation. */
 export const ghidraRiscvLoadPreparationFailure = (
   expected: GhidraRiscvLoadPreparation | undefined,
   report: GhidraRiscvLoadPreparationReport | undefined,
@@ -606,39 +510,29 @@ export const ghidraRiscvLoadPreparationFailure = (
     return report === undefined
       ? undefined
       : "The Ghidra session reported a RISC-V load preparation that the profile did not commit.";
-  if (report === undefined)
-    return `The Ghidra session did not report the committed RISC-V load preparation ${expected.policy}.`;
-  if ("refused" in report)
+  if (report !== undefined && "refused" in report)
     return `REA could not prepare Ghidra's memory map for ${sectionLabel(expected.code)}: ${report.refused}`;
-  if (report.policy !== expected.policy)
+  if (report === undefined || report.policy !== expected.policy)
     return `The Ghidra session did not report the committed RISC-V load preparation ${expected.policy}.`;
-  // A moved code block and its reservation trade spaces; canonical code stays put.
-  const mismatch =
-    report.outcome === "moved"
-      ? (preparedMismatch(
-          expected.code,
-          report.code,
-          ["overlay", "default"],
-          defaultSpace,
-        ) ??
-        preparedMismatch(
-          expected.reservation,
-          report.reservation,
-          ["default", "overlay"],
-          defaultSpace,
-        ))
-      : preparedMismatch(
-          expected.code,
-          report.code,
-          ["default", "default"],
-          defaultSpace,
-        );
+  const moved = report.outcome === "moved";
+  let mismatch = preparedMismatch(
+    expected.code,
+    report.code,
+    [moved ? "overlay" : "default", "default"],
+    defaultSpace,
+  );
+  if (mismatch === undefined && moved)
+    mismatch = preparedMismatch(
+      expected.reservation,
+      report.reservation,
+      ["default", "overlay"],
+      defaultSpace,
+    );
   return mismatch === undefined
     ? undefined
     : `The RISC-V load preparation did not act on the committed sections. ${mismatch}.`;
 };
 
-/** State the preparation REA applies, and its outcome once the bridge reports it. */
 export const ghidraRiscvLoadPreparationLimitations = (
   expected: GhidraRiscvLoadPreparation | undefined,
   report?: GhidraRiscvLoadPreparationReport,

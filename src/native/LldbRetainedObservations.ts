@@ -1,4 +1,4 @@
-import { strictUtf8Decoder } from "../domain/strictUtf8.js";
+import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import { parseJsonWithDuplicatePolicy } from "../domain/jsonDuplicateMember.js";
 import {
   NATIVE_CALL_CAPTURE_DEFAULTS,
@@ -60,7 +60,6 @@ export type BoundedPrefixRead =
       readonly cause: unknown;
     };
 
-/** Join safely retained journal and process evidence into its failure contract. */
 export const projectLldbPartialObservation = (input: {
   readonly captureLimits?: NativeCallCaptureLimits;
   readonly target: NativeCallPartialObservation["target"];
@@ -105,13 +104,11 @@ export const projectLldbPartialObservation = (input: {
   ],
 });
 
-/** Parse completed JSONL records while retaining valid records around bad ones. */
 const parseLldbObservationJournal = (bytes: Uint8Array): ParsedLldbJournal => {
   const hasTornTail = bytes.length > 0 && bytes[bytes.length - 1] !== 0x0a;
   const events: ParsedLldbJournal["events"] = [];
   const otherStops: string[] = [];
   const limitations: string[] = [];
-  const decoder = strictUtf8Decoder("preserve");
   let malformedCount = 0;
   let firstMalformedRow: number | undefined;
   let start = 0;
@@ -129,7 +126,7 @@ const parseLldbObservationJournal = (bytes: Uint8Array): ParsedLldbJournal => {
     };
     let text: string;
     try {
-      text = decoder.decode(line);
+      text = decodeStrictUtf8(line, "preserve");
     } catch {
       markMalformed();
       continue;
@@ -174,7 +171,6 @@ const parseLldbObservationJournal = (bytes: Uint8Array): ParsedLldbJournal => {
   return { events, otherStops, limitations };
 };
 
-/** Keep reading a bounded prefix across short reads until EOF or the bound. */
 export const readBoundedPrefix = async (
   requestedBytes: number,
   readChunk: (
@@ -219,7 +215,6 @@ const readPrefix = (handle: FileHandle, requestedBytes: number) =>
       (await handle.read(buffer, offset, length, position)).bytesRead,
   );
 
-/** Read at most the bridge's journal bound, checking size before allocation. */
 export const readLldbObservationJournal = (
   path: string,
   files: LldbReadbackFiles,
@@ -256,7 +251,6 @@ export const readLldbObservationJournal = (
       : { ...value, status: read.status };
   });
 
-/** Retain an available output prefix without claiming an unreported total. */
 export const readPartialCapture = (
   path: string,
   files: LldbReadbackFiles,

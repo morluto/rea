@@ -43,8 +43,12 @@ cliTest.skipIf(process.platform === "win32")(
       expect(response.exitCode, response.stdout + response.stderr).toBe(1);
       expect(response.stdout).not.toContain(secret);
       expect(response.json).toMatchObject({
-        code: expect.any(String),
+        code: "execution_failure",
+        category: "execution_failure",
+        retryable: false,
         details: {
+          provider_id: "rea-playwright-browser-scenario",
+          operation: "capture_browser_scenario",
           diagnostics: {
             executable_path: path,
             startup_error: expect.stringContaining(marker),

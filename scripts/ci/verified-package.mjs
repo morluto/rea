@@ -8,12 +8,12 @@ import {
   TARBALL_NAME,
   createVerifiedPackageEnvelope,
   parsePositiveInteger,
+  requireQualifiedPackageReleaseTag,
   sha256File,
   validateVerifiedPackageEnvelope,
   workflowPackageIdentity,
 } from "./qualified-package-envelope.mjs";
 
-/** Qualification owns the exact SemVer and its parsed publication channel. */
 export function createVerifiedPackageMetadata({
   sourceSha,
   runId,
@@ -40,11 +40,9 @@ export function createVerifiedPackageMetadata({
 function validateReleaseIntent(manifest) {
   if (valid(manifest.packageVersion) !== manifest.packageVersion)
     throw new Error("Verified package manifest has an invalid package version");
-  if (
-    manifest.schemaVersion === 2 &&
-    releaseNpmTag(manifest.packageVersion) !== manifest.releaseTag
-  )
-    throw new Error("Verified package release tag mismatch");
+  if (manifest.schemaVersion === 2) {
+    requireQualifiedPackageReleaseTag(manifest);
+  }
 }
 
 function createVerifiedPackageManifest(metadata) {
@@ -53,7 +51,6 @@ function createVerifiedPackageManifest(metadata) {
   return manifest;
 }
 
-/** Write only after qualification and its cleanup have completed. */
 export async function writeVerifiedPackageManifest(directory, metadata) {
   const manifest = createVerifiedPackageManifest(metadata);
   await writeFile(
@@ -64,7 +61,6 @@ export async function writeVerifiedPackageManifest(directory, metadata) {
   return manifest;
 }
 
-/** Retain the exact archive without unpacking or rebuilding it. */
 export async function retainVerifiedPackage({
   sourceTarball,
   directory,
@@ -81,7 +77,6 @@ export async function retainVerifiedPackage({
   };
 }
 
-/** Read-only consumers additionally validate SemVer and its qualified channel. */
 export async function validateVerifiedPackage(options) {
   const { tarball, manifest } = await validateVerifiedPackageEnvelope(options);
   validateReleaseIntent(manifest);

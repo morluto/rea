@@ -6,7 +6,6 @@ import { evidenceResultOf } from "../toolOutputSchemaPrimitives.js";
 import type { ToolContract } from "../toolContractTypes.js";
 import { evidenceEffects, toolContractMetadata } from "../toolEffects.js";
 
-/** Pure offline recognition, available without the EVMole engine's host profile. */
 export const INSPECT_EVM_PROXY_CONTRACT = {
   name: "inspect_evm_proxy",
   availability: "standalone",

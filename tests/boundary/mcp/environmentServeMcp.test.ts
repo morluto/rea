@@ -30,7 +30,6 @@ import {
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
 const CARD_PATH = "/.well-known/agent-env.json";
-/** Serve the fixture pair as pure replay through the built CLI. */
 const serveReplayOnly = async (
   processes: TestProcesses,
   environment: Readonly<Record<string, string>> = {},
@@ -242,8 +241,6 @@ processTest(
         tools.find(({ name }) => name === tool.name)?.inputSchema.properties
           ?.tag,
       ).toMatchObject({
-        // The recorded `oneOf` is advertised as the portable `anyOf`; the
-        // branches are disjoint, so both accept the same values.
         anyOf: [
           { type: "string" },
           { type: "number" },
@@ -281,10 +278,6 @@ describe("rea environment-serve --replay-only", () => {
         expect(tools.map(({ name }) => name).sort()).toEqual(
           source.manifest.tools.map(({ name }) => name).sort(),
         );
-        // A served catalog reaches models through the same clients as REA's.
-        // The dialect has no portable form for a query parameter's
-        // string, number, boolean or string-list union yet, so only that
-        // union's untyped node remains outside it.
         for (const violation of tools.flatMap(
           advertisedInputDialectViolations,
         )) {
@@ -374,8 +367,6 @@ describe("rea environment-serve --replay-only", () => {
       expect(card.headers.get("content-type")).toContain("application/json");
       const text = await card.text();
       const body: unknown = JSON.parse(text);
-      // Keep a readable independent golden for every description and input
-      // schema; deriving this expectation with environmentCard would hide drift.
       const expectedCard: unknown = JSON.parse(
         await readFile(
           new URL("../../fixtures/environmentReplayCard.json", import.meta.url),
@@ -417,7 +408,6 @@ describe("rea environment-serve", () => {
     async ({ processes }) => {
       const root = await createTestTempDirectory("rea-environment-state-mcp-");
       const fixture = environmentStateServeFixture();
-      // Only the manifest and the capture: the server derives the state itself.
       const files = await writeEnvironmentServeFiles(root, fixture);
       const started = await startListeningProcess(processes, [
         "environment-serve",
@@ -481,7 +471,6 @@ describe("rea environment-serve", () => {
       });
       const current = await rpc("data/get");
       const document = current.result?.parts[0].data;
-      // The derived state is the one inspect-analysis-view projects from the capture.
       expect(document?.rea_state.state_evidence_id).toBe(
         fixture.state.evidence_id,
       );

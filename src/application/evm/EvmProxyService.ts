@@ -12,7 +12,6 @@ import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_evm_proxy";
 
-/** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
 export class EvmProxyService {
   constructor(readonly provider: EvmProxyPort) {}
 
@@ -32,7 +31,6 @@ export class EvmProxyService {
         provider: this.provider,
         invalidOutputMessage:
           "EVM proxy provider returned malformed output or changed carrier identity.",
-        toParameters: (input) => input,
         validateReport: (report, input) =>
           report.artifact.path === input.path &&
           report.artifact.encoding === input.encoding &&

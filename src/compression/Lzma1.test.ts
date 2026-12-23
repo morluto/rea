@@ -5,7 +5,6 @@ import {
   type Lzma1Codec,
 } from "./Lzma1.js";
 
-/** A 13-byte LZMA-Alone header (lc=3 lp=0 pb=2) plus a zero lead-in. */
 const alone = (): Buffer => {
   const bytes = Buffer.alloc(18);
   bytes[0] = 0x5d;
@@ -49,4 +48,32 @@ describe("LZMA1 verdicts versus host faults", () => {
       );
     },
   );
+});
+
+describe("LZMA1 output limit", () => {
+  it("reports no requirement when the stream declares no output size", () => {
+    const emitting: Lzma1Codec = {
+      decompressFile(_input, output) {
+        for (let index = 0; index < 40; index += 1) output.writeByte(index);
+      },
+    };
+    const unknownSize = 0xffff_ffff_ffff_ffffn;
+    const bytes = alone();
+    bytes.writeBigUInt64LE(unknownSize, 5);
+    expect(
+      decodeLzma1Alone(
+        emitting,
+        bytes,
+        lzma1AloneHeader(1 << 16, unknownSize),
+        {
+          outputLimit: 16,
+        },
+      ),
+    ).toEqual({
+      ok: false,
+      kind: "output-limit",
+      message: "Decompressed output exceeds the 16 byte budget.",
+      limit: { maximum: 16 },
+    });
+  });
 });

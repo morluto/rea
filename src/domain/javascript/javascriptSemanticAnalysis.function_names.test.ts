@@ -52,3 +52,24 @@ it("retains an unshadowed function name in parameter defaults", () => {
   const own = ir.callables.find(({ name }) => name === "execute");
   expect(ir.callSites[0]?.calleeCallableIds).toEqual([own?.callableId]);
 });
+
+it.each([
+  ["Foo.prototype.run = function () {};", "run"],
+  ["obj[''] = () => {};", ""],
+  ["obj[42] = () => {};", "42"],
+  ["const obj = { task: function () {} };", "task"],
+  ["const obj = { ['fixed']: () => {} };", "fixed"],
+  ["obj.task = function explicit() {};", "explicit"],
+  ["obj[key] = () => {};", null],
+  ["const obj = { [key]: function () {} };", null],
+  ["const obj = { [() => {}]: 1 };", null],
+  ["obj.task = wrap(() => {});", null],
+  ["obj.task += function () {};", null],
+  ["export default function () {};", null],
+] as const)(
+  "uses the directly assigned static key in %s",
+  (source, expected) => {
+    const { callables } = analyzeJavaScriptSemantics(source);
+    expect(callables.map(({ name }) => name)).toEqual([expected]);
+  },
+);

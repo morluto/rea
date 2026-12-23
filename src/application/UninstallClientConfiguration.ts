@@ -11,6 +11,7 @@ import { clientRegistrationOwnership } from "./ClientRegistration.js";
 import { dshDocument } from "./DshCordisPatch.js";
 import type { SetupClient } from "./SupportedClients.js";
 import {
+  aggregateUninstallStatus,
   item,
   type UninstallAction,
   type UninstallFileSystem,
@@ -24,6 +25,7 @@ export const uninstallConfigPaths = (
     ...(client.readOnlyLowerLayers === true
       ? [client.configPath]
       : (client.configPaths ?? [client.configPath])),
+    ...(client.retiredConfigPaths ?? []),
     ...(client.msixPackage === undefined
       ? []
       : [
@@ -33,7 +35,6 @@ export const uninstallConfigPaths = (
   ]),
 ];
 
-/** Whether a client loads this entry: present and not disabled. */
 export const enabledRegistration = (entry: unknown): boolean =>
   entry !== undefined &&
   !(
@@ -43,17 +44,13 @@ export const enabledRegistration = (entry: unknown): boolean =>
     entry.enabled === false
   );
 
-/** Whether removal would change this configuration. */
 export const registrationPresent = (
   parsed: ClientConfigurationDocument,
 ): boolean => {
   const name = PRODUCT_IDENTITY.mcpServerKey;
   return (
     Object.hasOwn(parsed.servers, name) ||
-    // Beside a native OpenCode V2 table, OpenCode also loads a V1 `mcp.rea`.
     legacyClientServerPath(parsed, name) !== undefined ||
-    // Harness ownership is the stable entry id. A stale or malformed launcher
-    // still belongs to that id, and so does a direct patch that projects no row.
     (parsed.dialect === "dsh" && dshDocument(parsed.document).carriesEntry)
   );
 };
@@ -78,20 +75,15 @@ export const resolveUninstallConfigPath = async (
   );
 };
 
-/**
- * Share the exact ownership and applicability decision with preflight. A
- * removable legacy entry carries its document path, so removal edits exactly
- * the entry this decision admitted.
- */
 export type RegistrationRemoval = {
   readonly removeNative: boolean;
+  readonly ownershipUnknown: boolean;
   readonly legacyPath: readonly string[] | undefined;
 };
 
 export type RegistrationRemovalRefusal = {
   readonly kind: "shadowed_unowned_member" | "foreign_legacy_fallback";
   readonly detail: string;
-  /** The owned rows that motivated removal; refusing the edit keeps them. */
   readonly owned: RegistrationRemoval;
 };
 
@@ -104,20 +96,40 @@ export const ownedRegistrationRemoval = (
     parsed.dialect === "dsh" &&
     dshDocument(parsed.document).hasUnknownStructure
   )
-    return { removeNative: false, legacyPath: undefined };
-  const removeNative =
-    (parsed.dialect === "dsh" && dshDocument(parsed.document).carriesEntry) ||
-    (Object.hasOwn(parsed.servers, name) &&
-      clientRegistrationOwnership(parsed.servers[name], client) === "owned");
+    return {
+      removeNative: false,
+      legacyPath: undefined,
+      ownershipUnknown: true,
+    };
+  const native =
+    parsed.dialect === "dsh" && dshDocument(parsed.document).carriesEntry
+      ? "owned"
+      : Object.hasOwn(parsed.servers, name)
+        ? clientRegistrationOwnership(parsed.servers[name], client)
+        : undefined;
   const legacyPath = legacyClientServerPath(parsed, name);
-  const removeLegacy =
-    legacyPath !== undefined &&
-    clientRegistrationOwnership(parsed.legacyServers[name], client) === "owned";
+  const legacy =
+    legacyPath === undefined
+      ? undefined
+      : clientRegistrationOwnership(parsed.legacyServers[name], client);
   return {
-    removeNative,
-    legacyPath: removeLegacy ? legacyPath : undefined,
+    removeNative: native === "owned",
+    legacyPath: legacy === "owned" ? legacyPath : undefined,
+    ownershipUnknown: native === "unknown" || legacy === "unknown",
   };
 };
+
+export const retainedRegistration = (
+  name: string,
+  removal: RegistrationRemoval,
+): UninstallItem =>
+  item(
+    name,
+    "retained",
+    removal.ownershipUnknown
+      ? "REA could not verify ownership of this registration. Check the saved command and permissions. If you removed REA first, restore the launcher at its original path and rerun rea uninstall."
+      : "The rea-named registration is not REA-owned.",
+  );
 
 const SHADOWED_UNOWNED_MEMBER_DETAIL = `Configuration repeats the "${PRODUCT_IDENTITY.mcpServerKey}" member, and an earlier duplicate is not REA-owned; removing the registration the client reads would activate an earlier duplicate, so no change was made. Remove the duplicate members manually, then rerun uninstall.`;
 
@@ -150,6 +162,7 @@ export const clientRegistrationRemoval = (
       });
   }
   if (
+    parsed.dialect === "opencode_v2" &&
     removeNative &&
     legacyPath === undefined &&
     legacyClientServerPath(parsed, name) !== undefined
@@ -162,7 +175,6 @@ export const clientRegistrationRemoval = (
   return ok(ownership);
 };
 
-/** Apply the same exact row edits to both the projected and published document. */
 export const registrationRemovalDocument = (
   parsed: ClientConfigurationDocument,
   removal: RegistrationRemoval,
@@ -186,10 +198,6 @@ export const registrationRemovalDocument = (
   };
 };
 
-/**
- * Layered clients are removed file by file, but callers look up one status by
- * client name. Aggregate status does not invalidate any constituent outcome.
- */
 export const collapseUninstallItems = (
   items: readonly UninstallItem[],
 ): UninstallItem[] => {
@@ -207,14 +215,7 @@ export const collapseUninstallItems = (
     if (first === undefined)
       throw new Error("Uninstall outcome group has no actions.");
     if (actions.length === 1) return { name, ...first };
-    const status = actions.reduce(
-      (selected, action) =>
-        uninstallStatusPriority(action.status) >
-        uninstallStatusPriority(selected)
-          ? action.status
-          : selected,
-      first.status,
-    );
+    const status = aggregateUninstallStatus(actions);
     return {
       name,
       status,
@@ -222,23 +223,4 @@ export const collapseUninstallItems = (
       actions,
     };
   });
-};
-
-const uninstallStatusPriority = (status: UninstallItem["status"]): number => {
-  switch (status) {
-    case "failed":
-      return 3;
-    case "removed":
-      return 2;
-    case "retained":
-      return 1;
-    case "skipped":
-      return 0;
-    default: {
-      const exhaustive: never = status;
-      throw new TypeError(
-        `Unhandled uninstall item status: ${String(exhaustive)}`,
-      );
-    }
-  }
 };

@@ -1,19 +1,14 @@
 import { parse } from "@babel/parser";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
+import { createExpressionUnwrapper } from "../bindings.mjs";
+import { scriptSourceKey } from "./import-source.mjs";
 
-const withoutExtension = (path) => path.replace(/\.(?:[cm]?[jt]s)$/u, "");
-const arrayExpression = (raw) => {
-  let node = raw;
-  while (
-    node &&
-    ["TSAsExpression", "TSSatisfiesExpression"].includes(node.type)
-  )
-    node = node.expression;
-  return node;
-};
+const arrayExpression = createExpressionUnwrapper(
+  "TSAsExpression",
+  "TSSatisfiesExpression",
+);
 
-/** The object of `Object.values(object).flat()`, a static grouping of arrays. */
 const flattenedObjectValues = (node) => {
   if (
     node?.type !== "CallExpression" ||
@@ -35,7 +30,6 @@ const flattenedObjectValues = (node) => {
     : undefined;
 };
 
-/** Read only source composition, never execute the runtime contract catalog. */
 export const collectToolCatalogSources = (
   entryPath,
   readSource = (path) => readFileSync(path, "utf8"),
@@ -47,8 +41,6 @@ export const collectToolCatalogSources = (
   const moduleFacts = (path) => {
     let facts = modules.get(path);
     if (facts) return facts;
-    // Read/parse errors intentionally escape: a broken inventory cannot disable
-    // the rule by presenting an empty set of catalog bindings.
     const ast = parse(readSource(path), {
       sourceType: "module",
       plugins: ["typescript"],
@@ -95,7 +87,7 @@ export const collectToolCatalogSources = (
       flattenedObjectValues(array) === undefined
     )
       throw new Error(`Expected exported tool catalog array: ${path}#${name}`);
-    const source = withoutExtension(path);
+    const source = scriptSourceKey(path);
     const names = catalogs.get(source) ?? new Set();
     names.add(name);
     catalogs.set(source, names);
@@ -107,7 +99,6 @@ export const collectToolCatalogSources = (
             composition(element.argument, localPath);
         return;
       }
-      // A static object of groups contributes each property value.
       if (expression?.type === "ObjectExpression") {
         for (const property of expression.properties) {
           if (property.type === "SpreadElement")
@@ -136,16 +127,13 @@ export const collectToolCatalogSources = (
         composition(object, localPath);
         return;
       }
-      // Calls such as HOPPER_MEMORY_TOOL_DEFINITIONS.map(official) construct
-      // entries locally; they are not imported catalog arrays. Do not execute
-      // or infer catalog ownership from arbitrary computed expressions.
       if (expression?.type !== "Identifier") return;
       const binding = facts.imports.get(expression.name);
       if (binding) {
         if (!binding.source.startsWith("."))
           throw new Error(`Expected local catalog module: ${path}#${name}`);
         visit(
-          `${withoutExtension(resolve(dirname(path), binding.source))}.ts`,
+          `${scriptSourceKey(resolve(dirname(path), binding.source))}.ts`,
           binding.name,
         );
         return;

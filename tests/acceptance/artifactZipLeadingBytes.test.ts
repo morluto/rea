@@ -26,7 +26,6 @@ cliTest.for([false, true])(
     });
     await writer.add("a.txt", new TextReader("hello world\n"));
     await writer.add("d/b.txt", new TextReader("x\n"));
-    // A self-extractor stub prepended to an unchanged archive.
     const original = Buffer.concat([
       Buffer.from("#!/bin/sh\nexit 0\n"),
       await writer.close(),

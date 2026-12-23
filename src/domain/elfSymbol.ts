@@ -1,7 +1,6 @@
 import { readUint16At, readUint32At, readUint64At } from "./binaryContainer.js";
 import { err, ok, type Result } from "./result.js";
 
-/** Wire widths of the fixed Elf32_Sym and Elf64_Sym prefixes. */
 export const elfSymbolSize = (bits: 32 | 64): 16 | 24 =>
   bits === 64 ? 24 : 16;
 
@@ -32,11 +31,9 @@ const EXPORT_VISIBILITIES: Readonly<
   3: "protected",
 };
 
-/** Lookup eligibility of a dynamic symbol binding, independent of definition ownership. */
 export const elfSymbolExportBinding = (binding: number) =>
   EXPORT_BINDINGS[binding];
 
-/** The low two bits of st_other encode visibility independently of processor flags. */
 export const elfSymbolExportVisibility = (other: number) =>
   EXPORT_VISIBILITIES[other & 3];
 
@@ -49,7 +46,6 @@ const TRUNCATED_SYMBOL = Object.freeze(
   }),
 );
 
-/** Decode the fixed symbol fields without materializing its address and size. */
 export const readElfSymbolFieldsAt = (
   bytes: Uint8Array,
   offset: number,
@@ -73,7 +69,6 @@ export const readElfSymbolFieldsAt = (
   };
 };
 
-/** Decode only the `st_value` word of a symbol already bounds-checked by `readElfSymbolFieldsAt`. */
 export const readElfSymbolValueAt = (
   bytes: Uint8Array,
   offset: number,
@@ -84,7 +79,6 @@ export const readElfSymbolValueAt = (
     ? readUint64At(bytes, offset + 8, littleEndian)
     : BigInt(readUint32At(bytes, offset + 4, littleEndian));
 
-/** Decode one fixed ELF32/ELF64 symbol record without slicing its bytes. */
 export const readElfSymbolAt = (
   bytes: Uint8Array,
   offset: number,
@@ -93,23 +87,16 @@ export const readElfSymbolAt = (
 ): ElfSymbol | null => {
   const fields = readElfSymbolFieldsAt(bytes, offset, bits, littleEndian);
   if (fields === null) return null;
-  return bits === 64
-    ? {
-        ...fields,
-        value: readUint64At(bytes, offset + 8, littleEndian),
-        size: readUint64At(bytes, offset + 16, littleEndian),
-      }
-    : {
-        ...fields,
-        value: BigInt(readUint32At(bytes, offset + 4, littleEndian)),
-        size: BigInt(readUint32At(bytes, offset + 8, littleEndian)),
-      };
+  return {
+    ...fields,
+    value: readElfSymbolValueAt(bytes, offset, bits, littleEndian),
+    size:
+      bits === 64
+        ? readUint64At(bytes, offset + 16, littleEndian)
+        : BigInt(readUint32At(bytes, offset + 8, littleEndian)),
+  };
 };
 
-/** Fixed ELF32/ELF64 symbol facts; consumers own definition, visibility and processor-flag policies.
- * section_index is the raw st_shndx field. Use readElfSymbolSectionReference
- * before treating it as a directory index: SHN_XINDEX requires a companion.
- */
 export const readElfSymbol = (
   bytes: Uint8Array,
   bits: 32 | 64,

@@ -18,7 +18,7 @@ import {
   type ArtifactFilePrimaryFacts,
   ArtifactResourceScope,
   assertArtifactReadActive,
-  closeArtifactResources,
+  closeArtifactScope,
   projectStableArtifactFailure,
   readStableArtifact,
 } from "../resources/index.js";
@@ -29,17 +29,12 @@ import {
 
 const OPERATION = "inspect_evm_proxy";
 
-/** Offline proxy recognition over one bounded, identity-checked carrier. */
 export class EvmProxyProvider implements EvmProxyPort {
   readonly identity = EVM_PROXY_PROVIDER;
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
-      EVM_PROXY_PROVIDER,
-      OPERATION,
-    );
+    return closeArtifactScope(this.#resources, EVM_PROXY_PROVIDER, OPERATION);
   }
 
   async inspect(input: InspectEvmProxyInput, options?: ExecutionOptions) {
@@ -107,7 +102,6 @@ const evmProxyDialect = (
           })
         : undefined,
     fileSize: (failure) => {
-      // Absent or beyond a safe integer: report no retry value.
       const observed = Number(failure.observedBytes);
       const required = Number.isSafeInteger(observed) ? observed : undefined;
       const limit = evmProxyBudgetLimit("max_file_bytes", input.max_file_bytes);

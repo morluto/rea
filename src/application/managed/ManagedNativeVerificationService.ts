@@ -20,6 +20,7 @@ import {
   type ManagedNativeVerificationResult,
 } from "../../domain/managed/managedNativeVerificationSchemas.js";
 import { MANAGED_WORKFLOW_PROVIDER } from "../../domain/investigationProviders.js";
+import { inferredWorkflowObservation } from "../InferredWorkflowObservation.js";
 import type { InvestigationWorkflowExecution } from "../investigation/InvestigationWorkflows.js";
 import { workflowUnknownInput } from "../investigation/WorkflowUnknown.js";
 
@@ -32,10 +33,6 @@ export interface ManagedNativeVerificationExecution {
   readonly hasUnknowns: boolean;
 }
 
-/**
- * Verify session-held boundaries and keep declarations that remain
- * unresolved or contradicted as the verification's residual unknown.
- */
 export const verifyManagedNativeBoundariesExecution = (
   rawInput: unknown,
   lookup: EvidenceLookup,
@@ -72,7 +69,6 @@ export const verifyManagedNativeBoundariesExecution = (
     : unknown;
 };
 
-/** Resolve untrusted source Evidence, then execute over the trusted parsed source. */
 export const executeManagedNativeBoundaries = (
   rawInput: unknown,
   lookup?: EvidenceLookup,
@@ -83,7 +79,15 @@ export const executeManagedNativeBoundaries = (
     rawInput,
     managedNativeVerificationRequestSchema,
     lookup,
-    options,
+    {
+      ...options,
+      completeProducers: [
+        "inspect_managed_native_boundaries",
+        "inspect_macho",
+        "inspect_native_exports",
+        "analyze_function",
+      ],
+    },
   );
   if (!request.ok) return request;
   const source = readManagedNativeVerificationSource(request.value.input);
@@ -122,12 +126,6 @@ const createManagedNativeVerificationEvidence = (
           ({ evidence }) => evidence.evidence_id,
         ),
       },
-      result,
-      rawResult: null,
-      confidence: "inferred",
-      authority: "analyst-inference",
-      environment: null,
-      limitations: result.limitations,
-      evidenceLinks: result.evidence_links,
+      ...inferredWorkflowObservation(result),
     },
   );

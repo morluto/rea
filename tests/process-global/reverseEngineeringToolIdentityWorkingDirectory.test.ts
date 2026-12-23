@@ -10,11 +10,8 @@ import {
   versionProbeRunner,
 } from "../support/rizinToolIdentity.js";
 
-// The selected executable is a POSIX mode-0755 file; Windows resolves
-// REA_RIZIN_COMMAND separately and is not covered here.
 const posix = it.skipIf(process.platform === "win32");
 
-/** As when the server's working directory has been removed. */
 const unreadableWorkingDirectory = () =>
   vi.spyOn(process, "cwd").mockImplementation(() => {
     throw Object.assign(new Error("uv_cwd"), { code: "ENOENT" });
@@ -28,7 +25,6 @@ posix(
     const service = new TestReverseEngineeringService({
       run,
       lookup: lookupExecutable,
-      // A relative PATH entry is not searched for an explicit command.
       environment: { REA_RIZIN_COMMAND: executable, PATH: "bin" },
     });
     const cwd = unreadableWorkingDirectory();
@@ -102,7 +98,6 @@ posix.each([
         provider_executable_path: executable,
         provider_identity: "banner",
       });
-      // A relative entry before the match is reached and skipped.
       expect(cwd).toHaveBeenCalledTimes(relativeFirst ? 1 : 0);
     } finally {
       cwd.mockRestore();
@@ -121,7 +116,6 @@ posix(
       lookup: lookupExecutable,
       environment: {
         REA_RIZIN_COMMAND: "rizin",
-        // Relative to the working directory, as `../bin` is.
         PATH: `${relative(process.cwd(), dirname(earlier.executable))}${delimiter}${dirname(executable)}`,
       },
     });
@@ -133,7 +127,6 @@ posix(
       expect(result.value.parameters).not.toHaveProperty(
         "provider_executable_path",
       );
-      // The later match is not selected: the launch by name follows PATH.
       expect(run.mock.calls.map(([command]) => command)).toEqual(["rizin"]);
       expect(versionProbeCount(run)).toBe(0);
     } finally {

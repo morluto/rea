@@ -26,7 +26,6 @@ const SEED = "envs/notes/seed/Documents/Budget.gnumeric";
 const CELLS =
   "/root/children/[name=gnm:Sheets]/children/[name=gnm:Sheet][>gnm:Name=Budget]/children/[name=gnm:Cells]/children";
 
-/** A Gnumeric workbook's XML with its rent, author and any comment as given. */
 const workbook = (
   rent: string,
   author: string,
@@ -42,12 +41,6 @@ const workbook = (
 </gnm:Workbook>
 `;
 
-/**
- * The notes capture of a host with the workbook, named in a window title,
- * saved before and after the user changed the rent and set the author to the
- * value the scrub writes, each save made by `save`, with any other files the
- * app kept unchanged by their home path.
- */
 const budgetCapture = (
   save: (text: string) => Buffer,
   comment = "",
@@ -100,7 +93,6 @@ const budgetCapture = (
 const gzipped = (text: string) => gzipSync(text);
 const plain = (text: string) => Buffer.from(text);
 
-/** The workbook's path in the capture's state view. */
 const budgetState = async (folder: string) => {
   const evidence = await inspectDesktopApplicationState(folder, readers);
   if (!("normalized_result" in evidence)) throw evidence;
@@ -115,7 +107,6 @@ const draftOf = async (folder: string) => {
   return drafted.normalized_result;
 };
 
-/** Export the capture with a task that checks the rent and the author the scrub writes. */
 const exportBudget = async (folder: string) => {
   const scratch = await createTestTempDirectory("desktop-gzip-task-");
   const task = join(scratch, "task.json");
@@ -208,7 +199,6 @@ describe("documents saved gzip-compressed", () => {
       join(directory, "envs/notes/notes_app.py"),
       "utf8",
     );
-    // Boot respells text seeds as UTF-8, so the gzip workbook is not one of them.
     expect(module).toContain(
       'TEXT_SEEDS = frozenset([".config/notes/settings.ini"])',
     );

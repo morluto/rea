@@ -44,8 +44,6 @@ describe.skipIf(
           "fixture-user:fixture,password@vendor.invalid",
         ),
       );
-      // APT continues across the indented blank line. The active deb822
-      // source below must still match native targets at stanza 2.
       const disabled =
         "Types: deb\nURIs: https://disabled.invalid/\nSuites: stable\nComponents: main\n \nEnabled: no\n\n";
       await writeFile(
@@ -54,11 +52,7 @@ describe.skipIf(
           ? `deb [arch=amd64,arm64 arch+=i386 arch-=arm64 signed-by=${key}] ${declaredUris[0]} stable,updates main,extra contrib\n`
           : `${disabled}Types: deb\nURIs: ${declaredUris.join("/\n ")}/\nSuites: stable,updates\nComponents: main,extra contrib\nArchitectures: amd64 arm64\nArchitectures-Add: i386\nArchitectures-Remove: arm64\nSigned-By: ${key}\n`,
       );
-      // No update, download or package installation: APT only describes the
-      // configured targets, with source and state paths confined to this root.
       const query: QueryRunner = async (command, argv, signal, options) => {
-        // Key verification uses the existing captured status fixture; only
-        // APT's source grammar and target coordinates are exercised natively.
         if (command === "gpgv") return { stdout: GPGV_A_ONLY, exitCode: 2 };
         if (command !== "apt-get")
           throw new Error(`Unexpected query ${command}`);
@@ -591,13 +585,11 @@ describe.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
       const sources = join(root, "vendor.list");
       const key = join(root, "vendor.gpg");
       const trustedParts = join(root, "trusted.gpg.d");
-      // A symlink into a folder the check cannot search makes InRelease alone unprobeable.
       const denied = join(root, "denied");
       await mkdir(lists);
       await mkdir(trustedParts);
       await mkdir(denied);
       await writeFile(key, VENDOR_A.key);
-      // A symlink into a folder the check cannot search makes InRelease alone unprobeable.
       const released = "vendor.example_repo_";
       await writeFile(
         join(denied, `${released}InRelease`),
@@ -661,9 +653,6 @@ describe.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
   "an InRelease the check cannot reach with no detached pair beside it",
   () => {
     it("leaves the signed release unknown instead of reporting none", async () => {
-      // Only an InRelease known to be missing establishes that apt holds no
-      // signed release. An unprobed one may still be there, so the check has to
-      // report that it could not tell rather than absence.
       const root = await createTestTempDirectory("apt-inrelease-unknown-");
       const lists = join(root, "lists");
       const sources = join(root, "vendor.list");

@@ -11,6 +11,8 @@ import {
   gooseEnvironmentField,
 } from "./ClientRegistrationSource.js";
 import type { SetupClient } from "./SupportedClients.js";
+import type { ClientRegistrationCommandLookup } from "./ClientRegistrationIdentity.js";
+import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 
 import { launchAnalysisSetting } from "../config/analysisSettings.js";
 import {
@@ -20,6 +22,7 @@ import {
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import { err, ok, type Result } from "../domain/result.js";
 import {
+  clientConfigurationEnvironmentKey,
   effectiveClientServer,
   type ClientConfigurationDocument,
 } from "./ClientConfigurationDocument.js";
@@ -37,11 +40,6 @@ export interface ProviderRequestBudgetResolver {
     analysisProvider: AnalysisProviderSelector,
     environment: Readonly<Record<string, string>>,
   ): Promise<Result<number | undefined, ConfigurationError>>;
-  /**
-   * Settings needed for the provider and lookup selected by the literals.
-   * An unresolved expression blocks that lookup when it could change its
-   * inputs. An omitted declaration keeps the fail-closed whole-environment gate.
-   */
   readonly budgetSettings?: (
     analysisProvider: AnalysisProviderSelector,
     environment: Readonly<Record<string, string>>,
@@ -50,7 +48,6 @@ export interface ProviderRequestBudgetResolver {
 
 export interface ClientRegistrationEnvironmentDetails {
   readonly values: Readonly<Record<string, string>>;
-  /** The platform-admitted keys used for launch setting and budget lookup. */
   readonly runtimeEnvironment: Readonly<Record<string, string>>;
   readonly configHomeFallbackApplied?: true;
   readonly unresolvedSettings: ReadonlySet<string>;
@@ -85,7 +82,6 @@ const environmentSchema = clientConfigurationRecordSchema.transform(
   },
 );
 
-/** Invalid recorded shape, with literal environment keys kept for source attribution. */
 export class ClientRegistrationEnvironmentShapeError extends ConfigurationError {
   constructor(
     field: string,
@@ -115,7 +111,6 @@ export class ClientRegistrationEnvironmentShapeError extends ConfigurationError 
  */
 const VAR_EXPANDING_CLIENTS: ReadonlySet<string> = new Set(["qwen_code"]);
 
-/** Recorded setting names whose value is an expression, not a literal. */
 const expressionSettings = (
   clientName: string | undefined,
   values: Readonly<Record<string, string>>,
@@ -132,7 +127,52 @@ const expressionSettings = (
       )
     : new Set();
 
-/** Read explicit REA overrides without dropping peers when one value is invalid. */
+const readRecordedEnvironment = (
+  registration: unknown,
+  profile: SetupClient["registrationProfile"] | undefined,
+  key: ClientConfigurationDocument["environmentKey"],
+): Result<Readonly<Record<string, string>>, ConfigurationError> => {
+  const source = clientRegistrationSource(registration, profile);
+  const field =
+    key === "envs" ? gooseEnvironmentField(source.connection) : ok(key);
+  if (!field.ok) return field;
+  const raw = source.connection?.[field.value];
+  const existing = environmentSchema.safeParse(raw === undefined ? {} : raw);
+  if (!existing.success)
+    return err(
+      new ClientRegistrationEnvironmentShapeError(
+        source.nested ? `transport.${field.value}` : field.value,
+        existing.error.issues.flatMap(({ path: [key] }) =>
+          typeof key === "string" ? [key] : [],
+        ),
+      ),
+    );
+  return ok(existing.data);
+};
+
+export const clientRegistrationCommandLookup = (
+  value: unknown,
+  client: SetupClient,
+  inherited: Readonly<NodeJS.ProcessEnv> = process.env,
+  key?: ClientConfigurationDocument["environmentKey"],
+): ClientRegistrationCommandLookup => {
+  if (client.format === "unsupported") return { unresolvedPath: true };
+  const recorded = readRecordedEnvironment(
+    value,
+    client.registrationProfile,
+    key ?? clientConfigurationEnvironmentKey(client.format ?? "json"),
+  );
+  if (!recorded.ok) return { unresolvedPath: true };
+  const platform = HOST_PLATFORM.platform;
+  return {
+    environment: mergeEnvironmentOverrides(inherited, recorded.value, platform),
+    unresolvedPath: [...expressionSettings(client.name, recorded.value)].some(
+      (name) =>
+        platform === "win32" ? name.toLowerCase() === "path" : name === "PATH",
+    ),
+  };
+};
+
 export const clientRegistrationEnvironment = (
   parsed: ClientConfigurationDocument | undefined,
   client: Pick<SetupClient, "name" | "registrationProfile"> | undefined,
@@ -150,7 +190,6 @@ export const clientRegistrationEnvironment = (
   return details.ok ? ok(details.value.values) : details;
 };
 
-/** Retain original strings and the parser-owned timeout facts. */
 export const clientRegistrationEnvironmentDetails = (
   parsed: ClientConfigurationDocument | undefined,
   client: Pick<SetupClient, "name" | "registrationProfile"> | undefined,
@@ -167,33 +206,18 @@ export const clientRegistrationEnvironmentDetails = (
     if (!environment.ok) return environment;
     return ok(environmentDetails(environment.value.values, environment.value));
   }
-  const key = parsed?.environmentKey ?? "env";
   const registration =
     parsed === undefined
       ? undefined
       : effectiveClientServer(parsed, PRODUCT_IDENTITY.mcpServerKey);
-  const source = clientRegistrationSource(
+  const existing = readRecordedEnvironment(
     registration,
     client?.registrationProfile,
+    parsed?.environmentKey ?? "env",
   );
-  const field =
-    key === "envs" ? gooseEnvironmentField(source.connection) : ok(key);
-  if (!field.ok) return field;
-  const raw = source.connection?.[field.value];
-  const existing = environmentSchema.safeParse(raw === undefined ? {} : raw);
-  if (!existing.success)
-    return err(
-      new ClientRegistrationEnvironmentShapeError(
-        source.nested ? `transport.${field.value}` : field.value,
-        existing.error.issues.flatMap(({ path: [key] }) =>
-          typeof key === "string" ? [key] : [],
-        ),
-      ),
-    );
-  // Validate known settings with the runtime's parser, but retain the original
-  // string overrides, including unknown client-specific keys and no defaults.
+  if (!existing.ok) return existing;
   const merged = mergeRegistrationEnvironment(
-    existing.data,
+    existing.value,
     overrides,
     platform,
   );
@@ -208,15 +232,8 @@ export const clientRegistrationEnvironmentDetails = (
     : validated;
 };
 
-/** Consume a resolved setting inside its reader without including its value in diagnostics. */
 export type ProviderSettingObserver = (name: string, value: string) => void;
 
-/**
- * Compare settings selected in this process with a registration's own file.
- * The server's environment also depends on what its client passes on, which is
- * not observable here, so a gap is never a claim about the effective value.
- * Returns only names: recorded values stay in the file that owns them.
- */
 export const recordedProviderSettings = (
   parsed: ClientConfigurationDocument,
   client: Pick<SetupClient, "name" | "registrationProfile"> | undefined,
@@ -270,7 +287,26 @@ export const recordedProviderSettings = (
     : { ...facts, ...(owned.length === 0 ? {} : { owned }) };
 };
 
-/** Resolve the async provider-specific budget through its retained reader owner. */
+export const registrationRecordsSetting = (
+  parsed: ClientConfigurationDocument,
+  client: Pick<SetupClient, "name" | "registrationProfile"> | undefined,
+  setting: string,
+  platform: NodeJS.Platform,
+): boolean | undefined => {
+  const details = clientRegistrationEnvironmentDetails(
+    parsed,
+    client,
+    platform,
+    {},
+    "fragment",
+  );
+  if (!details.ok) return undefined;
+  return (
+    details.value.runtimeEnvironment[setting] !== undefined ||
+    details.value.unresolvedSettings.has(setting)
+  );
+};
+
 export const clientRegistrationEnvironmentDetailsWithBudget = async (
   parsed: ClientConfigurationDocument | undefined,
   client: Pick<SetupClient, "name" | "registrationProfile"> | undefined,
@@ -289,9 +325,6 @@ export const clientRegistrationEnvironmentDetailsWithBudget = async (
     validation,
   );
   if (!details.ok) return details;
-  // The budget gate stays fail-closed: settings the resolver may read must be
-  // literals, and an undeclared read set keeps every unresolved expression
-  // blocking, because an unreadable budget cannot be treated as absent.
   const { timeoutInputs, runtimeEnvironment } = details.value;
   const budgetSettings =
     timeoutInputs === undefined

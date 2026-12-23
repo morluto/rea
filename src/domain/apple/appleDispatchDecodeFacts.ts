@@ -1,4 +1,3 @@
-/** Stable internal decode issues used to derive public facet coverage. */
 export type DispatchFacet =
   | "objc_class_method_ivar_metadata"
   | "binary_relative_pointers"

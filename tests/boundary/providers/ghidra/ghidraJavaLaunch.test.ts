@@ -1,5 +1,4 @@
 import { ok as javaProbeOk } from "../../../../src/domain/result.js";
-import type { GhidraJavaObservation } from "../../../../src/ghidra/GhidraJavaProbe.js";
 import {
   mkdir,
   stat,
@@ -13,24 +12,22 @@ import { existsSync, statSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { ArtifactResourceScope } from "../../../../src/resources/ArtifactResourceScope.js";
 import { ArtifactFileCleanupFailure } from "../../../../src/resources/ArtifactFileOperation.js";
 import {
   GhidraLaunchSupportError,
   ghidraJavaLaunch,
 } from "../../../../src/ghidra/GhidraJavaLaunch.js";
-import {
-  inspectGhidraInstallation,
-  ghidraJavaEnvironment,
-} from "../../../../src/ghidra/GhidraInstallation.js";
+import { inspectGhidraInstallation } from "../../../../src/ghidra/GhidraInstallation.js";
+import { ghidraJavaEnvironment } from "../../../../src/ghidra/GhidraJavaSelection.js";
 import {
   SUPPORTED_GHIDRA_VERSION,
   SUPPORTED_GHIDRA_JAVA_MAJOR,
 } from "../../../../src/ghidra/GhidraReleasePolicy.js";
-import { createInspectionResources } from "../../../fixtures/inspectionResources.js";
+import { createTestArtifactResourceScope } from "../../../fixtures/artifactResourceScope.js";
 import { OwnedFileHandle } from "../../../../src/filesystem/OwnedFileHandle.js";
 import { AnalysisCancelledError } from "../../../../src/domain/analysisErrorCore.js";
 
+import { ghidraJavaObservation } from "../../../fixtures/ghidraJavaObservation.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 import { createGhidraDiagnostics } from "../../../../src/ghidra/GhidraDiagnostics.js";
 import {
@@ -100,8 +97,6 @@ fi
 `,
       { mode: 0o700 },
     );
-    const resources = createInspectionResources();
-    onTestFinished(() => resources.close());
     const observedJava: string[] = [];
     const inspected = await inspectGhidraInstallation(
       {
@@ -110,7 +105,7 @@ fi
         environment: {},
         platform: process.platform,
         architecture: "x64",
-        resourceOwner: resources.owner,
+        resourceOwner: createTestArtifactResourceScope().forCloseOwners(),
       },
       {
         readText: (path) => readFile(path, "utf8"),
@@ -174,7 +169,8 @@ const args = process.argv.slice(2);
 const probe = args.at(-1);
 if (probe !== "-envvars" && probe !== "-vmargs") process.exit(64);
 const mode = ${JSON.stringify(mode)};
-if (mode === "non-hotspot" && args.some(arg => arg.startsWith("-Xlog:"))) process.exit(65);
+if (mode === "non-hotspot" && args.some(arg => arg.startsWith("-Xlog:") || arg === "-XX:-UsePerfData")) process.exit(65);
+if (mode === "success" && !args.includes("-XX:-UsePerfData")) process.exit(66);
 const warning = ${JSON.stringify(warning)};
 const stream = args.includes("-Xlog:disable") && args.includes("-Xlog:all=warning:stderr") ? process.stderr : process.stdout;
 if (mode !== "quiet" && mode !== "non-hotspot") stream.write(probe + ": " + warning + "\\n");
@@ -214,8 +210,7 @@ if (mode === "env-failure" || (probe === "-vmargs" && mode === "vm-failure")) {
   };
   const analysisArguments: (readonly string[])[] = [];
   const analysisEnvironments: NodeJS.ProcessEnv[] = [];
-  const resources = new ArtifactResourceScope();
-  onTestFinished(() => resources.close());
+  const resources = createTestArtifactResourceScope();
   const controller = new AbortController();
   const launcher = new GhidraHeadlessLauncher({
     environment: { PATH: process.env.PATH ?? "" },
@@ -337,7 +332,10 @@ describe.skipIf(process.platform === "win32")(
       expect(
         analysisArguments[0]?.filter((argument) => argument.startsWith("-Xmx")),
       ).toEqual(["-Xmx128M", "-Xmx1G"]);
-      expect(launched.value.configuredMaxHeap).toBe("1G");
+      expect(launched.value.configuredMaxHeap).toEqual({
+        value: "1G",
+        source: "GHIDRA_MAXMEM",
+      });
       expect(
         createGhidraDiagnostics({
           targetPath: session.targetPath,
@@ -349,7 +347,10 @@ describe.skipIf(process.platform === "win32")(
           token: session.token,
           previous: {},
         }),
-      ).toMatchObject({ configured_jvm_max_heap: "1G" });
+      ).toMatchObject({
+        configured_jvm_max_heap: "1G",
+        configured_jvm_max_heap_source: "GHIDRA_MAXMEM",
+      });
     });
 
     it.each(["Eclipse OpenJ9 VM", "unrecognized VM", ""])(
@@ -362,6 +363,7 @@ describe.skipIf(process.platform === "win32")(
         });
         if (!launched.ok) throw launched.error;
         expect(analysisArguments).toHaveLength(1);
+        expect(analysisArguments[0]).not.toContain("-XX:-UsePerfData");
         expect(launched.value.launchSupport).toBeUndefined();
       },
     );
@@ -371,7 +373,7 @@ describe.skipIf(process.platform === "win32")(
       "Java HotSpot(TM) 64-Bit Server VM",
       "OpenJDK 64-Bit Zero VM",
     ])(
-      "preserves redirected warnings for %s while keeping the analysis JVM arguments clean",
+      "isolates %s helpers and analysis from shared performance files and redirects only helper warnings",
       async (javaVmName) => {
         const { session, launcher, analysisArguments, resources } =
           await fixture("success", javaVmName);
@@ -381,6 +383,7 @@ describe.skipIf(process.platform === "win32")(
         if (!launched.ok) throw launched.error;
         expect(analysisArguments[0]).toContain("-Dfile.encoding=UTF8");
         expect(analysisArguments[0]).toContain("-Xmx1G");
+        expect(analysisArguments[0]).toContain("-XX:-UsePerfData");
         expect(
           analysisArguments[0]?.some(
             (argument) =>
@@ -942,21 +945,7 @@ describe.skipIf(process.platform === "win32")(
             readText: () =>
               "application.version=12.2\napplication.java.min=25\n",
             executable: () => true,
-            probeJava: () =>
-              javaProbeOk<GhidraJavaObservation>({
-                osArch: process.arch === "arm64" ? "aarch64" : "amd64",
-                osName:
-                  process.platform === "darwin"
-                    ? "Mac OS X"
-                    : process.platform === "win32"
-                      ? "Windows 11"
-                      : "Linux",
-                version: "25.0.1",
-                major: 25,
-                home: "/fixture/jdk",
-                bits: 64,
-                runtime: "jdk",
-              }),
+            probeJava: () => javaProbeOk(ghidraJavaObservation()),
           },
           (options) => new GhidraClient({ ...options, launcher }),
         );

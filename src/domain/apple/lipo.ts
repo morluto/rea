@@ -31,12 +31,10 @@ export type LipoFieldObservation =
     };
 
 export type LipoArchitecture = z.infer<typeof architectureSchema> & {
-  /** CPU pair lipo prints in place of a name for an unnamed architecture. */
   readonly numericName?: {
     readonly cpuType: number;
     readonly cpuSubtypeBase: number;
   };
-  /** ABI flags lipo names without establishing the version bits. */
   readonly pointerAuthAbi?: "USERSPACE" | "KERNEL";
   readonly fields: Readonly<
     Record<"offset" | "size" | "align", LipoFieldObservation>
@@ -44,7 +42,6 @@ export type LipoArchitecture = z.infer<typeof architectureSchema> & {
   readonly limitations: readonly string[];
 };
 
-/** Capacity refusal before retaining expanded per-declaration source facts. */
 export class LipoFieldRetentionError extends Error {
   readonly _tag = "LipoFieldRetentionError";
   constructor(readonly requiredBytes: number) {
@@ -57,15 +54,12 @@ export class LipoFieldRetentionError extends Error {
 
 export interface LipoOutput {
   readonly format: "thin" | "fat";
-  /** `nfat_arch` counts visible rows; Apple may append one hidden ARM64 row. */
   readonly declaredArchitectureCount: number | null;
   readonly hiddenArchitectureCount: number | null;
   readonly architectures: LipoArchitecture[];
 }
 
-/** Parse `lipo -detailed_info` framing and deterministic slice metadata. */
 const parseLipoOutput = (output: string, operandPath?: string): LipoOutput => {
-  // The echoed FAT operand is one value, even when its pathname contains lines.
   if (operandPath !== undefined) {
     const header = `Fat header in: ${operandPath}`;
     if (output.startsWith(header)) {
@@ -75,8 +69,6 @@ const parseLipoOutput = (output: string, operandPath?: string): LipoOutput => {
         output = output.slice(header.length + 1);
     }
   }
-  // lipo echoes a thin file's pathname verbatim, including embedded newlines.
-  // Match its final architecture field before splitting records into lines.
   const thinArchitecture =
     /(?:^|\r?\n)Non-fat file:[\s\S]* is architecture: ([^\r\n]+)$/u.exec(
       output.trimEnd(),
@@ -231,10 +223,6 @@ const parseLipoOutput = (output: string, operandPath?: string): LipoOutput => {
     ) {
       current ??= {};
       const field = numericField[1];
-      // UTF-16 source, joined and rendered strings, worst-case escaped JSON,
-      // and per-observation bookkeeping fit the existing native output allowance.
-      // Charge before storing another observation; every source line is retained
-      // at most once per field and rendered at most once, never per duplicate pair.
       admitFieldBytes(rawLine.length * 18 + 128);
       const sourceValue = (numericField[2] ?? "").trim();
       const observed = {
@@ -265,7 +253,6 @@ const parseLipoOutput = (output: string, operandPath?: string): LipoOutput => {
   };
 };
 
-/** Compare all CPU facts lipo actually declared with one structural slice. */
 export const lipoDescribesCpu = (
   row: LipoArchitecture,
   cpuType: number | null,
@@ -289,7 +276,6 @@ export const lipoDescribesCpu = (
   );
 };
 
-/** Classify expected lipo parse failures once for all command adapters. */
 export const parseLipoOutputResult = (
   output: string,
   operandPath?: string,
@@ -344,7 +330,6 @@ const CPU_SUBTYPES: Readonly<Record<string, number>> = {
   CPU_SUBTYPE_POWERPC_970: 100,
 };
 
-/** Normalize known lipo names while retaining the producer's original text. */
 const ownCpuCode = (
   codes: Readonly<Record<string, number>>,
   name: string,
@@ -358,7 +343,6 @@ const cpuTypeCode = (value: string | undefined): number | null => {
     : signedCpuType(decimal);
 };
 
-/** A printed subtype base is distinct from the full subtype with its capability byte. */
 const cpuSubtypeFacts = (
   value: string | undefined,
   capabilities: string | undefined,
@@ -382,15 +366,12 @@ const cpuSubtypeFacts = (
 const pointerAuthenticationAbi = (
   capabilities: string | undefined,
 ): LipoArchitecture["pointerAuthAbi"] => {
-  // cctools has emitted the same number for different version bits. Its
-  // KERNEL/USERSPACE choice still reads the two high ABI flags directly.
   const abi = /^PTR_AUTH_VERSION\s+(USERSPACE|KERNEL)\s+\d+$/u.exec(
     capabilities ?? "",
   )?.[1];
   return abi === "USERSPACE" || abi === "KERNEL" ? abi : undefined;
 };
 
-/** cctools uses signed decimal for CPU type and masks the subtype in both spellings. */
 const numericArchitectureName = (
   value: string,
 ): LipoArchitecture["numericName"] => {
@@ -413,7 +394,6 @@ const printedSubtypeBase = (decimal: string): number | null => {
   return value <= 0x00ffffff ? value : null;
 };
 
-/** lipo names the LIB64 capability and prints other capability bits in hex. */
 const capabilityBits = (capabilities: string | undefined): number | null => {
   if (capabilities === "CPU_SUBTYPE_LIB64") return 0x80;
   const bits = /^0x([\da-f]{1,2})$/iu.exec(capabilities ?? "")?.[1];

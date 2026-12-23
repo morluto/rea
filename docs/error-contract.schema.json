@@ -22,9 +22,9 @@
         },
         "message": { "type": "string", "minLength": 1 },
         "retryable": { "type": "boolean" },
-        "retry": {
+        "retry_class": {
           "type": "string",
-          "enum": ["none", "backoff", "after_change"]
+          "enum": ["same_call", "change_first", "never", "unknown_outcome"]
         },
         "remediation": {
           "type": "object",
@@ -98,9 +98,9 @@
         },
         "message": { "type": "string", "minLength": 1 },
         "retryable": { "type": "boolean" },
-        "retry": {
+        "retry_class": {
           "type": "string",
-          "enum": ["none", "backoff", "after_change"]
+          "enum": ["same_call", "change_first", "never", "unknown_outcome"]
         },
         "remediation": {
           "type": "object",
@@ -174,9 +174,9 @@
         },
         "message": { "type": "string", "minLength": 1 },
         "retryable": { "type": "boolean" },
-        "retry": {
+        "retry_class": {
           "type": "string",
-          "enum": ["none", "backoff", "after_change"]
+          "enum": ["same_call", "change_first", "never", "unknown_outcome"]
         },
         "remediation": {
           "type": "object",
@@ -250,9 +250,9 @@
         },
         "message": { "type": "string", "minLength": 1 },
         "retryable": { "type": "boolean" },
-        "retry": {
+        "retry_class": {
           "type": "string",
-          "enum": ["none", "backoff", "after_change"]
+          "enum": ["same_call", "change_first", "never", "unknown_outcome"]
         },
         "remediation": {
           "type": "object",
@@ -326,9 +326,9 @@
         },
         "message": { "type": "string", "minLength": 1 },
         "retryable": { "type": "boolean" },
-        "retry": {
+        "retry_class": {
           "type": "string",
-          "enum": ["none", "backoff", "after_change"]
+          "enum": ["same_call", "change_first", "never", "unknown_outcome"]
         },
         "remediation": {
           "type": "object",
@@ -402,9 +402,9 @@
         },
         "message": { "type": "string", "minLength": 1 },
         "retryable": { "type": "boolean" },
-        "retry": {
+        "retry_class": {
           "type": "string",
-          "enum": ["none", "backoff", "after_change"]
+          "enum": ["same_call", "change_first", "never", "unknown_outcome"]
         },
         "remediation": {
           "type": "object",
@@ -478,9 +478,9 @@
         },
         "message": { "type": "string", "minLength": 1 },
         "retryable": { "type": "boolean" },
-        "retry": {
+        "retry_class": {
           "type": "string",
-          "enum": ["none", "backoff", "after_change"]
+          "enum": ["same_call", "change_first", "never", "unknown_outcome"]
         },
         "remediation": {
           "type": "object",
@@ -554,9 +554,9 @@
         },
         "message": { "type": "string", "minLength": 1 },
         "retryable": { "type": "boolean" },
-        "retry": {
+        "retry_class": {
           "type": "string",
-          "enum": ["none", "backoff", "after_change"]
+          "enum": ["same_call", "change_first", "never", "unknown_outcome"]
         },
         "remediation": {
           "type": "object",
@@ -630,9 +630,9 @@
         },
         "message": { "type": "string", "minLength": 1 },
         "retryable": { "type": "boolean" },
-        "retry": {
+        "retry_class": {
           "type": "string",
-          "enum": ["none", "backoff", "after_change"]
+          "enum": ["same_call", "change_first", "never", "unknown_outcome"]
         },
         "remediation": {
           "type": "object",
@@ -706,9 +706,9 @@
         },
         "message": { "type": "string", "minLength": 1 },
         "retryable": { "type": "boolean" },
-        "retry": {
+        "retry_class": {
           "type": "string",
-          "enum": ["none", "backoff", "after_change"]
+          "enum": ["same_call", "change_first", "never", "unknown_outcome"]
         },
         "remediation": {
           "type": "object",
@@ -782,9 +782,9 @@
         },
         "message": { "type": "string", "minLength": 1 },
         "retryable": { "type": "boolean" },
-        "retry": {
+        "retry_class": {
           "type": "string",
-          "enum": ["none", "backoff", "after_change"]
+          "enum": ["same_call", "change_first", "never", "unknown_outcome"]
         },
         "remediation": {
           "type": "object",
@@ -971,9 +971,9 @@
         },
         "message": { "type": "string", "minLength": 1 },
         "retryable": { "type": "boolean" },
-        "retry": {
+        "retry_class": {
           "type": "string",
-          "enum": ["none", "backoff", "after_change"]
+          "enum": ["same_call", "change_first", "never", "unknown_outcome"]
         },
         "remediation": {
           "type": "object",
@@ -1047,9 +1047,9 @@
         },
         "message": { "type": "string", "minLength": 1 },
         "retryable": { "type": "boolean" },
-        "retry": {
+        "retry_class": {
           "type": "string",
-          "enum": ["none", "backoff", "after_change"]
+          "enum": ["same_call", "change_first", "never", "unknown_outcome"]
         },
         "remediation": {
           "type": "object",
@@ -1123,9 +1123,9 @@
         },
         "message": { "type": "string", "minLength": 1 },
         "retryable": { "type": "boolean" },
-        "retry": {
+        "retry_class": {
           "type": "string",
-          "enum": ["none", "backoff", "after_change"]
+          "enum": ["same_call", "change_first", "never", "unknown_outcome"]
         },
         "remediation": {
           "type": "object",
@@ -1199,9 +1199,9 @@
         },
         "message": { "type": "string", "minLength": 1 },
         "retryable": { "type": "boolean" },
-        "retry": {
+        "retry_class": {
           "type": "string",
-          "enum": ["none", "backoff", "after_change"]
+          "enum": ["same_call", "change_first", "never", "unknown_outcome"]
         },
         "remediation": {
           "type": "object",
@@ -1275,9 +1275,9 @@
         },
         "message": { "type": "string", "minLength": 1 },
         "retryable": { "type": "boolean" },
-        "retry": {
+        "retry_class": {
           "type": "string",
-          "enum": ["none", "backoff", "after_change"]
+          "enum": ["same_call", "change_first", "never", "unknown_outcome"]
         },
         "remediation": {
           "type": "object",
@@ -1351,9 +1351,9 @@
         },
         "message": { "type": "string", "minLength": 1 },
         "retryable": { "type": "boolean" },
-        "retry": {
+        "retry_class": {
           "type": "string",
-          "enum": ["none", "backoff", "after_change"]
+          "enum": ["same_call", "change_first", "never", "unknown_outcome"]
         },
         "remediation": {
           "type": "object",
@@ -1427,9 +1427,9 @@
         },
         "message": { "type": "string", "minLength": 1 },
         "retryable": { "type": "boolean" },
-        "retry": {
+        "retry_class": {
           "type": "string",
-          "enum": ["none", "backoff", "after_change"]
+          "enum": ["same_call", "change_first", "never", "unknown_outcome"]
         },
         "remediation": {
           "type": "object",
@@ -1503,9 +1503,9 @@
         },
         "message": { "type": "string", "minLength": 1 },
         "retryable": { "type": "boolean" },
-        "retry": {
+        "retry_class": {
           "type": "string",
-          "enum": ["none", "backoff", "after_change"]
+          "enum": ["same_call", "change_first", "never", "unknown_outcome"]
         },
         "remediation": {
           "type": "object",
@@ -1579,9 +1579,9 @@
         },
         "message": { "type": "string", "minLength": 1 },
         "retryable": { "type": "boolean" },
-        "retry": {
+        "retry_class": {
           "type": "string",
-          "enum": ["none", "backoff", "after_change"]
+          "enum": ["same_call", "change_first", "never", "unknown_outcome"]
         },
         "remediation": {
           "type": "object",
@@ -1655,9 +1655,9 @@
         },
         "message": { "type": "string", "minLength": 1 },
         "retryable": { "type": "boolean" },
-        "retry": {
+        "retry_class": {
           "type": "string",
-          "enum": ["none", "backoff", "after_change"]
+          "enum": ["same_call", "change_first", "never", "unknown_outcome"]
         },
         "remediation": {
           "type": "object",
@@ -1731,9 +1731,9 @@
         },
         "message": { "type": "string", "minLength": 1 },
         "retryable": { "type": "boolean" },
-        "retry": {
+        "retry_class": {
           "type": "string",
-          "enum": ["none", "backoff", "after_change"]
+          "enum": ["same_call", "change_first", "never", "unknown_outcome"]
         },
         "remediation": {
           "type": "object",
@@ -1807,9 +1807,9 @@
         },
         "message": { "type": "string", "minLength": 1 },
         "retryable": { "type": "boolean" },
-        "retry": {
+        "retry_class": {
           "type": "string",
-          "enum": ["none", "backoff", "after_change"]
+          "enum": ["same_call", "change_first", "never", "unknown_outcome"]
         },
         "remediation": {
           "type": "object",

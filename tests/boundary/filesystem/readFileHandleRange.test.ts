@@ -2,7 +2,10 @@ import { open, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { readFileHandleRange } from "../../../src/filesystem/readFileHandleRange.js";
+import {
+  createCachedPrefixReader,
+  readFileHandleRange,
+} from "../../../src/filesystem/readFileHandleRange.js";
 
 const source = async () => {
   const root = await createTestTempDirectory("rea-file-window-");
@@ -28,7 +31,6 @@ it("fills positional windows across positive short reads and stops only at EOF",
   expect((await readFileHandleRange(handle, 3, 5)).toString()).toBe("34567");
   expect((await readFileHandleRange(handle, 8, 5)).toString()).toBe("89");
   expect(await readFileHandleRange(handle, 12, 2)).toHaveLength(0);
-  // The helper borrows the descriptor; it remains usable after EOF.
   expect((await handle.stat()).size).toBe(10);
 });
 
@@ -99,4 +101,41 @@ it("reports complete acquisition so the owner can finalize bytes after a late ab
       (value, index) => index === 0 || value >= checkpoints[index - 1]!,
     ),
   ).toBe(true);
+});
+
+it("rejects invalid windows even when the complete file is cached", async () => {
+  const { handle, spy } = await source();
+  const read = createCachedPrefixReader(handle, Buffer.from("0123456789"), 10);
+  for (const [position, length] of [
+    [0.5, 2],
+    [2, 1.5],
+    [Number.MAX_SAFE_INTEGER, 1],
+    [Infinity, 1],
+  ] as const) {
+    await expect(read(position, length)).rejects.toThrow(RangeError);
+  }
+  expect((await read(9, 3)).equals(Buffer.from("9"))).toBe(true);
+  expect(spy).not.toHaveBeenCalled();
+});
+
+it("validates cached windows before checking cancellation", async () => {
+  const { handle, spy } = await source();
+  const cancelled = new Error("read cancelled");
+  const assertActive = vi.fn(() => {
+    throw cancelled;
+  });
+  const read = createCachedPrefixReader(
+    handle,
+    Buffer.from("0123456789"),
+    10,
+    assertActive,
+  );
+
+  await expect(read(0.5, 2)).rejects.toThrow(RangeError);
+  expect(assertActive).not.toHaveBeenCalled();
+  expect(spy).not.toHaveBeenCalled();
+
+  await expect(read(0, 1)).rejects.toBe(cancelled);
+  expect(assertActive).toHaveBeenCalledTimes(1);
+  expect(spy).not.toHaveBeenCalled();
 });

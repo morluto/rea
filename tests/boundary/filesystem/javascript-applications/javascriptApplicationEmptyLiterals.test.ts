@@ -83,7 +83,6 @@ it("retains empty literal evidence across the application boundary surfaces", as
   );
 });
 
-/** Endpoint identity keys tag literal values apart from candidates. */
 const literalEndpointKey = (value: string): string =>
   JSON.stringify(["literal", value]);
 
@@ -184,8 +183,6 @@ it("analyzes a plain long-line loader without package metadata", async () => {
   for (const node of nodes) {
     expect(node.identity).toMatchObject({
       strategy: "artifact-local-key",
-      // A Worker string is relative to the unestablished document base, so
-      // its identity is the retained expression rather than a specifier.
       key: node.kind === "endpoint" ? literalEndpointKey("") : 'new Worker("")',
     });
     expect(node.observations.map(({ label }) => label)).toEqual([null]);
@@ -203,8 +200,6 @@ it("keeps exact values for empty literals without synthetic application labels",
       labels: observations.map(({ label }) => label),
       values: observations.map(({ properties }) => properties.value),
     }));
-  // The empty endpoint has no display label, so it cannot be confused with
-  // a literal two-quote endpoint; both keep exact identities.
   expect(endpoints).toEqual(
     expect.arrayContaining([
       { key: literalEndpointKey(""), labels: [null], values: [""] },

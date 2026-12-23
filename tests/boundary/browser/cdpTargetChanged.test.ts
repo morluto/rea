@@ -15,10 +15,6 @@ import {
 } from "../../fixtures/fakeCdpBrowser.js";
 import { frameNavigated, trackBrowser } from "./cdpBrowserProvider.support.js";
 
-/**
- * One table per consumer of the selected document's identity. Each row names
- * the identity transition and the result the consumer reports for it.
- */
 interface Document {
   readonly id?: string;
   readonly loaderId?: string | undefined;
@@ -38,19 +34,6 @@ const frameTree = (origin: string, document: Document) => ({
   },
 });
 
-/** Answer the first `reads` frame-tree reads with `before`, later ones with `after`. */
-const frameTrees =
-  (
-    reads: number,
-    before: Document,
-    after: Document,
-  ): NonNullable<FakeOptions["commandResult"]> =>
-  ({ method }, origin, frameReads) =>
-    method === "Page.getFrameTree"
-      ? frameTree(origin, frameReads > reads ? after : before)
-      : undefined;
-
-/** Answer frame-tree read N with `documents[N - 1]`, repeating the last one. */
 const frameTreeSequence =
   (documents: readonly Document[]): NonNullable<FakeOptions["commandResult"]> =>
   ({ method }, origin, frameReads) =>
@@ -69,10 +52,6 @@ const start = async (options: FakeOptions) => {
 
 const known: Document = { loaderId: "loader-main" };
 
-/**
- * A refusal reason, or a completed result whose document was proven
- * (`verified`) or left unproven with limited coverage (`limited`).
- */
 type Outcome = "verified" | "limited" | BrowserObservationFailureReason;
 
 const expectOutcome = (
@@ -148,13 +127,16 @@ describe("page capture", () => {
     "reports $name as $outcome",
     async ({ before, after, outcome }) => {
       const result = await inspect({
-        commandResult: frameTrees(2, before ?? known, after),
+        commandResult: frameTreeSequence([
+          before ?? known,
+          before ?? known,
+          after,
+        ]),
       });
       expectOutcome(result, outcome, "frames");
     },
   );
 
-  // Reads: 1 selects the document, 2 opens final capture, 3+ complete it.
   it.each([
     {
       name: "a pre-capture loader change to another origin",
@@ -229,7 +211,7 @@ describe("page capture", () => {
   }[])("reports $name as $outcome", async ({ frame, before, outcome }) => {
     const result = await inspect({
       eventsBeforeReply: ["Network.enable"],
-      commandResult: frameTrees(99, before ?? known, before ?? known),
+      commandResult: frameTreeSequence([before ?? known]),
       commandEvents: (command, origin) =>
         command.method === "Network.enable"
           ? [
@@ -291,7 +273,7 @@ describe("WebMCP discovery", () => {
     "reports $name as $outcome",
     async ({ before, after, outcome }) => {
       const result = await discover({
-        commandResult: frameTrees(1, before ?? known, after),
+        commandResult: frameTreeSequence([before ?? known, after]),
       });
       expectOutcome(result, outcome, "webmcp_tools");
       if (result.ok) expect(result.value.target.url).toMatch(/\/app$/u);
@@ -318,7 +300,7 @@ describe("screenshot capture", () => {
     },
   ] as const)("reports $name as $outcome", async ({ after, outcome }) => {
     const browser = await start({
-      commandResult: frameTrees(1, known, after),
+      commandResult: frameTreeSequence([known, after]),
     });
     const result = await new CdpBrowserProvider().captureScreenshot(
       captureWebScreenshotInputSchema.parse({
@@ -368,11 +350,6 @@ describe("screenshot capture", () => {
   });
 });
 
-/**
- * Root navigation events reach every consumer through the target session's
- * document owner, so the same event means the same thing to each of them.
- * The `emits` command carries the event while the operation is running.
- */
 type RootEvent = (
   command: Parameters<NonNullable<FakeOptions["commandEvents"]>>[0],
   origin: string,
@@ -406,7 +383,7 @@ const runWithRootEvent = async (
     consumer === "page capture" ? "Network.enable" : "Page.getLayoutMetrics";
   const browser = await start({
     eventsBeforeReply: [emits],
-    commandResult: frameTrees(99, known, known),
+    commandResult: frameTreeSequence([known]),
     commandEvents: (command, origin) =>
       command.method === emits ? [event(command, origin)] : undefined,
   });
@@ -425,9 +402,6 @@ const runWithRootEvent = async (
 };
 
 describe("root navigation events through the target session's document owner", () => {
-  // Before the owner, page capture ignored same-document events and reported
-  // a replacement root with a malformed loader as protocol_error; screenshot
-  // reported a malformed loader on its own frame as target_changed.
   const transitions = [
     ["a malformed loader on the selected frame", "protocol_error"],
     ["a malformed loader on a replacement root frame", "target_changed"],
@@ -522,9 +496,6 @@ describe("root navigation events through the target session's document owner", (
 });
 
 describe("observation window replay", () => {
-  // The observation window replays events buffered before its clock sample;
-  // each is scoped by the root frame it arrived under, not by a root
-  // replacement received after it.
   it("observation scopes buffered rows by the root frame each arrived under", async () => {
     const withinDocument = (
       command: Parameters<NonNullable<FakeOptions["commandEvents"]>>[0],

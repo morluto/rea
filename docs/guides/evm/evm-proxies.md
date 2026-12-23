@@ -38,7 +38,9 @@ Slot status is `unavailable` (not supplied), `zero`, `address`, or
 
 An edge from bytecode has a null `from`: the selected bytes are not proven to
 belong to any account. The admin slot creates no edge. A beacon's
-implementation is not resolved.
+implementation is not resolved. For an implementation edge, `to` is the code
+address and `from` is the storage and execution context; a null `from` means
+that context is unknown.
 
 Only the exact 45-byte runtime matches. `none_recognized` does not show that the
 code is not a proxy: shortened-address clones and other proxy patterns are not

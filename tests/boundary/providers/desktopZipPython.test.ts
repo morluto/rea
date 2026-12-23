@@ -42,7 +42,6 @@ import {
 const MIB = 1024 * 1024;
 const FIXTURES = join(import.meta.dirname, "../../fixtures/freecad");
 
-/** Archives as FreeCAD documents under the home. */
 const saved = (archives: readonly Buffer[]) =>
   archives.map((bytes) => ({ name: "plate.FCStd", bytes }));
 
@@ -51,14 +50,12 @@ const expectSameViews = (
   policy?: DesktopViewPolicy,
 ) => expectSameFileViews(saved(archives), policy);
 
-/** REA's view of an archive, once the exported module's is shown to be the same. */
 const sameView = async (archive: Buffer, policy?: DesktopViewPolicy) => {
   const [file] = await expectSameViews([archive], policy);
   if (file?.view == null) throw new Error(file?.error ?? "No ZIP view");
   return file.view;
 };
 
-/** The exported module's zip view of an archive file, and the most memory reading it traced. */
 const pythonPeak = async (archive: Buffer) =>
   JSON.parse(
     exportedPython(
@@ -147,8 +144,6 @@ it.each([
       },
       { name: "control.txt", data: "unaffected" },
     ]);
-    // The complete production decoder is the semantic control for the bounded
-    // preflight, including invalid final claims falling back to the raw name.
     const reader = new ZipReader(
       new Uint8ArrayReader(archive),
       ZIP_READER_OPTIONS,
@@ -307,7 +302,6 @@ describe("zip views in the exported module", () => {
   });
 
   it("refuses the same entries for the same reasons, and an archive it cannot read", async () => {
-    // A short declared size with the checksum of that prefix still leaves data the entry does not declare.
     const helCrc = crc32(Buffer.from("hel"));
     const archive = zipArchive([
       { name: "secret.txt", data: "x", flags: 1 },
@@ -454,7 +448,6 @@ describe("zip directories in the exported module", () => {
       { name: "b.json", data: '{"b": 1}' },
     ];
 
-    // A classic record keeping its own values once left both readers short of the directory.
     for (const sentinels of [true, false])
       expect(
         await sameView(withZip64End(zipArchive(members), sentinels)),
@@ -486,8 +479,6 @@ describe("zip directories in the exported module", () => {
   );
 
   it("retains the fixed Zip64 fallback when a prefix shifts its relative locator", async () => {
-    // Keep a recognized ZIP opening for desktop format detection. Only the
-    // real recorded local entry and central directory contribute to the view.
     const prefix = Buffer.from("PK\x03\x04inert prefix");
     const archive = Buffer.concat([
       prefix,
@@ -545,7 +536,6 @@ describe("ZIP directory counts and volume admission in the exported module", () 
       await createTestTempDirectory("rea-zip64-count-"),
       "many.zip",
     );
-    // An independent writer emits an original Zip64 archive, not a decoder-copy fixture.
     execFileSync("python3", [
       "-I",
       "-B",
@@ -649,7 +639,6 @@ print(json.dumps(None if view is None else {
   });
 
   it("keeps the classic values when bytes before the end record only look like a Zip64 locator", async () => {
-    // The last name ends in a locator signature and 16 more bytes, which sit just before the end record.
     const name = `c-PK\u0006\u0007${"0".repeat(16)}`;
     const archive = zipArchive([
       { name: "a.txt", data: "a\n" },
@@ -671,14 +660,12 @@ print(json.dumps(None if view is None else {
     expect(file.view.entries).toHaveLength(1000);
     expect(file.view.entries[0]?.name).toBe("e/0");
     expect(file.view.entries.at(-1)?.name).toBe("e/999");
-    // Parsing every record before the listing limit applied traced about 25 MiB here.
     expect(peak).toBeLessThan(4 * MIB);
   });
 });
 
 describe("zip entries the exported module cannot fully read", () => {
   it("reads an entry at most a byte past its declared size, so a forged small size holds no memory", async () => {
-    // 32 MiB of zeros deflate to about 32 KiB; the entry declares one byte.
     const archive = zipArchive([
       {
         name: "bomb.txt",
@@ -692,7 +679,6 @@ describe("zip entries the exported module cannot fully read", () => {
     expect(file.view.entries[0]?.view_error).toBe(
       "its compressed data is damaged",
     );
-    // Reading the stream whole before clipping it traced about 77 MiB here.
     expect(peak).toBeLessThan(4 * MIB);
   });
 
@@ -719,7 +705,6 @@ describe("zip entries the exported module cannot fully read", () => {
     const { peak } = await pythonPeak(
       zipArchive([{ name: "objects.json", data: objects, method: 0 }]),
     );
-    // Parsing the 4,200,004-byte entry before refusing it traced about 110 MB here.
     expect(peak).toBeLessThan(4 * objects.length);
   });
 
@@ -747,7 +732,6 @@ describe("zip entries the exported module cannot fully read", () => {
   });
 });
 
-/** A FreeCAD document zipped as FreeCAD saves it, with a shape and a thumbnail beside it. */
 const fcstd = async (version: string, end: "before" | "after") =>
   zipArchive([
     {
@@ -768,7 +752,6 @@ const fcstd = async (version: string, end: "before" | "after") =>
 const DOCUMENT = "/entries/[name=Document.xml]/view/root/children";
 const FILE = "Documents/plate.FCStd";
 
-/** The FreeCAD task's checks, by name: they hold in both versions' files. */
 const HOLE_CHECKS: DesktopTaskCheck[] = [
   {
     id: "cut",

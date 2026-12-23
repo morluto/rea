@@ -20,6 +20,7 @@ import { OwnedFileHandle } from "../../../../src/filesystem/OwnedFileHandle.js";
 import { RegularFileCleanupFailure } from "../../../../src/filesystem/OwnedRegularFile.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 import { makeLauncher, ownedGroupCleanup } from "./kunaVersionProbeProcess.js";
+import { expectProcessRunning } from "../../../support/process/observePosixProcess.js";
 
 const writeProbe = async (
   root: string,
@@ -347,7 +348,7 @@ it.skipIf(process.platform === "win32")(
       expect(launcher.launches).toBe(2);
       expect(scope.hasPending).toBe(false);
       expect(primary.cleanupIncomplete).toBe(false);
-      expect(() => process.kill(unrelated.pid!, 0)).not.toThrow();
+      await expectProcessRunning(unrelated.pid);
     } finally {
       allowCleanup = true;
       await scope.close();
@@ -418,11 +419,13 @@ it("keeps unknown cleanup labels unknown instead of substituting the lookup key"
     cleanupResources: undefined,
   };
   kunaResources.owner.retain(unknownOwner, "display-only lookup key");
-  const primary = new ProviderAdapterError("kuna", "kuna:profile", {
-    userMessage: "Cleanup is still pending.",
-    cleanup: { reason: "stop remains unconfirmed", resources: [] },
+  const primary = kunaResources.readinessError("open_binary", {
+    code: "version_unresolved",
+    reason: "Cleanup is still pending.",
+    diagnostics: {},
   });
-  kunaResources.bindRetainedFailure(primary);
+  expect(primary.cleanupIncomplete).toBe(true);
+  expect(kunaResources.hasUnconfirmedProbeStop).toBe(false);
   expect(kunaResources.hasPending).toBe(true);
   expect(kunaResources.cleanupResources).toBeUndefined();
   await scope.close().catch(() => undefined);

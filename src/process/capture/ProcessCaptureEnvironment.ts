@@ -12,7 +12,6 @@ interface ProcessCaptureEnvironmentOptions {
   readonly platform?: NodeJS.Platform;
 }
 
-/** Build the child environment from the host plus caller-selected overrides. */
 export const makeProcessCaptureEnvironment = (
   options: ProcessCaptureEnvironmentOptions,
 ): Record<string, string> => {

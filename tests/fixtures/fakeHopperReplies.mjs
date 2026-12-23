@@ -1,10 +1,3 @@
-/**
- * Successful bridge replies the fake Hopper serves. Each must satisfy the
- * reply contract REA applies to the real bridge
- * (src/hopper/HopperReplyContracts.ts).
- */
-
-/** The one procedure the fake reports, in the bridge's identity shape. */
 const FIXTURE_PROCEDURE = Object.freeze({
   address: "0x1000",
   name: "fixture",
@@ -16,19 +9,21 @@ const FIXTURE_PROCEDURE = Object.freeze({
   }),
 });
 
-/**
- * Reply factories keyed by bridge method. The keys are the single list of
- * methods the fake answers, so the contract test covers every reply. A
- * factory may read the request's params; without them it answers the
- * default request.
- */
+const fixtureRows = () => [{ address: "0x1000", value: "fixture" }];
+const searchFixtureRows = (params) =>
+  typeof params.pattern === "string" &&
+  (params.case_sensitive === true
+    ? "fixture".includes(params.pattern)
+    : "fixture".includes(params.pattern.toLowerCase()))
+    ? fixtureRows()
+    : [];
+
 export const FAKE_HOPPER_REPLIES = Object.freeze({
   list_segments: () => [
     {
       name: "__TEXT",
       start: "0x1000",
       end: "0x2000",
-      // The real bridge cannot read permissions from Hopper's public API.
       readable: null,
       writable: null,
       executable: null,
@@ -42,8 +37,8 @@ export const FAKE_HOPPER_REPLIES = Object.freeze({
     },
   ],
   list_documents: () => ["fixture"],
-  list_procedures: () => [{ address: "0x1000", value: "fixture" }],
-  list_strings: () => [{ address: "0x1000", value: "fixture" }],
+  list_procedures: () => fixtureRows(),
+  list_strings: () => fixtureRows(),
   procedure_pseudo_code: () => "return 0;",
   rea_caller_scan_target: () => ({
     target: FIXTURE_PROCEDURE,
@@ -90,20 +85,8 @@ export const FAKE_HOPPER_REPLIES = Object.freeze({
     native_value_flow: null,
     limitations: [],
   }),
-  search_strings: (params = {}) =>
-    typeof params.pattern === "string" &&
-    (params.case_sensitive === true
-      ? "fixture".includes(params.pattern)
-      : "fixture".includes(params.pattern.toLowerCase()))
-      ? [{ address: "0x1000", value: "fixture" }]
-      : [],
-  search_procedures: (params = {}) =>
-    typeof params.pattern === "string" &&
-    (params.case_sensitive === true
-      ? "fixture".includes(params.pattern)
-      : "fixture".includes(params.pattern.toLowerCase()))
-      ? [{ address: "0x1000", value: "fixture" }]
-      : [],
+  search_strings: (params = {}) => searchFixtureRows(params),
+  search_procedures: (params = {}) => searchFixtureRows(params),
   xrefs: () => ["0x1000"],
   resolve_containing_procedure: (params = {}) => ({
     query_address:
@@ -125,7 +108,6 @@ export const fakeHopperReply = (method, params = {}) =>
     ? FAKE_HOPPER_REPLIES[method](params)
     : undefined;
 
-/** Every method fakeHopperReply answers, derived from the factories. */
 export const FAKE_HOPPER_REPLY_METHODS = Object.freeze(
   Object.keys(FAKE_HOPPER_REPLIES),
 );

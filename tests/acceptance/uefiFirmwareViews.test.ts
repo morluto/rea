@@ -168,7 +168,6 @@ it("summarizes UEFI firmware by default and finds a named driver for extraction"
   const extraction = extractionResult(extracted.structuredContent);
   if (!("kind" in extraction) || extraction.kind !== "summary")
     throw new Error("Default extraction delivery must be the retained summary");
-  // A targeted extraction fits in the summary preview, so no page is needed.
   expect(extraction.summary.files_preview.omitted).toBe(0);
   const pe32 = extraction.summary.files_preview.items.find(
     (entry) => entry.size === PE32_BODY.length,
@@ -385,7 +384,6 @@ it("previews the first extracted files and pages the rest in both orders", async
             buildFfsFile({
               guid: guidOf(index),
               typeCode: 0x02,
-              // Distinct sizes give an unambiguous size order.
               payload: buildSection(0x19, Buffer.alloc(16 + index * 4, index)),
             }),
           ),

@@ -1,5 +1,11 @@
 import { z } from "zod";
+import type { AnalysisParameterLimit } from "../analysisSettings.js";
 import { digestSchema } from "../digests.js";
+import {
+  parameterBudgetLimit,
+  parameterBudgetSchema,
+  type ParameterBudget,
+} from "../parameterBudget.js";
 import {
   absoluteLocalPathStringSchema,
   localPathStringSchema,
@@ -8,10 +14,8 @@ import {
 export const PYTHON_PYC_HEADER_BYTES = 16;
 const PYTHON_PYC_HASH_BASED = 0x1;
 const PYTHON_PYC_CHECK_SOURCE = 0x2;
-/** CPython 3.14a1 magic 3608 added TYPE_SLICE to marshal (gh-125063). */
 export const PYTHON_PYC_SLICE_MAGIC = 3608;
 
-/** PEP 552 stores the check-source bit even where hash validation is inapplicable. */
 export const interpretPythonPycHeaderFlags = (flags: number) => {
   const hashBased = (flags & PYTHON_PYC_HASH_BASED) !== 0;
   const checkSource = (flags & PYTHON_PYC_CHECK_SOURCE) !== 0;
@@ -27,16 +31,13 @@ export const interpretPythonPycHeaderFlags = (flags: number) => {
 const uint = z.number().int().min(0).max(0xffffffff);
 const index = z.number().int().nonnegative();
 const signedInt32 = z.number().int().min(-0x80000000).max(0x7fffffff);
-/** Non-negative CPython `int` counts. */
 const nonNegativeInt32 = z.number().int().min(0).max(0x7fffffff);
 
-/** Marshal TYPE_CODE field order for CPython 3.7, 3.8–3.10, and 3.11+. */
 export const PYTHON_PYC_CODE_LAYOUTS = ["py37", "py38", "py311"] as const;
 export type PythonPycCodeLayout = (typeof PYTHON_PYC_CODE_LAYOUTS)[number];
 
 interface PythonPycMarshalProfile {
   readonly code_layout: PythonPycCodeLayout;
-  /** CPython constructor policy for negative co_stacksize/co_flags fields. */
   readonly negative_code_fields: "accepted" | "revision-dependent" | "rejected";
 }
 
@@ -57,27 +58,19 @@ const consecutiveProfiles = (
     code_layout,
   );
 
-/** Standalone marshal coverage; source identity and header shape have a separate owner. */
 const PYTHON_PYC_MARSHAL_PROFILES: ReadonlyMap<
   number,
   PythonPycMarshalProfile
 > = new Map([
   ...profiles([3390, 3391, 3392, 3393, 3394], "py37", "accepted"),
   ...profiles([3400, 3401], "py37", "accepted"),
-  // 3410 spans 3.8.0a4 and b1; a9f05d69 added constructor sign checks between.
   ...profiles([3410], "py38", "revision-dependent"),
   ...profiles([3411, 3412, 3413], "py38"),
   ...consecutiveProfiles(3420, 3425, "py38"),
   ...consecutiveProfiles(3430, 3439, "py38"),
-  // 3.11 alphas before 3494 marshal other code layouts: no co_qualname
-  // before 3460, and PEP 657 end-line and column tables until 3494.
   ...consecutiveProfiles(3494, 3495, "py311"),
   ...consecutiveProfiles(3500, 3531, "py311"),
   ...consecutiveProfiles(3550, 3571, "py311"),
-  // 3.14 and 3.15 keep the 3.11 code layout; 3.14a1 magic 3608 adds slice
-  // constants to marshal, which the reader gates by magic. Only magics checked
-  // against a real interpreter are pinned: 3627 (CPython 3.14.6) and 3666
-  // (CPython 3.15.0b3). Other pre-release magics stay unpinned.
   ...profiles([3627, 3666], "py311"),
 ]);
 
@@ -86,50 +79,52 @@ export const pythonPycMarshalProfile = (
 ): PythonPycMarshalProfile | null =>
   PYTHON_PYC_MARSHAL_PROFILES.get(magic) ?? null;
 
-export const PYTHON_PYC_LIMIT_MAXIMA = {
-  max_file_bytes: 64 * 1024 * 1024,
-  max_objects: 65536,
-  max_depth: 256,
-  max_string_bytes: 8 * 1024 * 1024,
+export const PYTHON_PYC_READ_BUDGETS = {
+  max_file_bytes: {
+    minimum: 16,
+    maximum: 64 * 1024 * 1024,
+    default_value: 16 * 1024 * 1024,
+  },
+  max_objects: { minimum: 1, maximum: 65536, default_value: 16384 },
+  max_depth: { minimum: 1, maximum: 256, default_value: 64 },
+  max_string_bytes: {
+    minimum: 1,
+    maximum: 8 * 1024 * 1024,
+    default_value: 1024 * 1024,
+  },
 } as const;
+export type PythonPycReadBudget = keyof typeof PYTHON_PYC_READ_BUDGETS;
+
+const pycBudget = (parameter: PythonPycReadBudget): ParameterBudget => ({
+  ...PYTHON_PYC_READ_BUDGETS[parameter],
+  unit:
+    parameter === "max_objects" || parameter === "max_depth"
+      ? "count"
+      : "bytes",
+});
+
+export const pythonPycBudgetLimit = (
+  parameter: PythonPycReadBudget,
+  effectiveValue: number,
+): AnalysisParameterLimit =>
+  parameterBudgetLimit(parameter, pycBudget(parameter), effectiveValue);
+
+const budget = (name: PythonPycReadBudget) =>
+  parameterBudgetSchema(pycBudget(name));
 
 export const pythonPycLimitsSchema = z.strictObject({
-  max_file_bytes: z
-    .number()
-    .int()
-    .min(16)
-    .max(PYTHON_PYC_LIMIT_MAXIMA.max_file_bytes)
-    .default(16 * 1024 * 1024)
-    .describe(
-      "Maximum selected file size in bytes; exceeding the budget fails without partial success",
-    ),
-  max_objects: z
-    .number()
-    .int()
-    .min(1)
-    .max(PYTHON_PYC_LIMIT_MAXIMA.max_objects)
-    .default(16384)
-    .describe(
-      "Maximum marshal objects to examine; exceeding the budget fails without partial success",
-    ),
-  max_depth: z
-    .number()
-    .int()
-    .min(1)
-    .max(PYTHON_PYC_LIMIT_MAXIMA.max_depth)
-    .default(64)
-    .describe(
-      "Maximum marshal nesting depth; exceeding the budget fails without partial success",
-    ),
-  max_string_bytes: z
-    .number()
-    .int()
-    .min(1)
-    .max(PYTHON_PYC_LIMIT_MAXIMA.max_string_bytes)
-    .default(1024 * 1024)
-    .describe(
-      "Maximum bytes retained for one marshal string or byte string; exceeding the budget fails without partial success",
-    ),
+  max_file_bytes: budget("max_file_bytes").describe(
+    "Maximum selected file size in bytes; exceeding the budget fails without partial success",
+  ),
+  max_objects: budget("max_objects").describe(
+    "Maximum marshal objects to examine; exceeding the budget fails without partial success",
+  ),
+  max_depth: budget("max_depth").describe(
+    "Maximum marshal nesting depth; exceeding the budget fails without partial success",
+  ),
+  max_string_bytes: budget("max_string_bytes").describe(
+    "Maximum bytes retained for one marshal string or byte string; exceeding the budget fails without partial success",
+  ),
 });
 
 export type PythonPycLimits = z.infer<typeof pythonPycLimitsSchema>;
@@ -140,10 +135,8 @@ export const inspectPythonPycInputSchema = pythonPycLimitsSchema.extend({
 });
 
 export const PYTHON_PYC_CONST_PREVIEW_LIMIT = 80;
-/** Integers up to 256 bits fit the 80-character preview in decimal. */
 export const PYTHON_PYC_INT_PREVIEW_BITS = 256;
 
-/** CPython float repr for values JSON numbers cannot carry. */
 const pythonFloatSchema = z.union([
   z.number(),
   z.enum(["inf", "-inf", "nan", "-0.0"]),
@@ -215,11 +208,6 @@ const pythonCodeFields = {
 
 export type PythonPycConst = z.infer<typeof pythonConstSchema>;
 
-/**
- * One distinct marshal code object. `nested_code` holds indexes into the
- * report's `code_objects`, so a child shared through TYPE_REF is listed once.
- * The owner's own index is included when its constants reach that object.
- */
 const pythonCodeObjectSchema = z.strictObject({
   ...pythonCodeFields,
   nested_code: z.array(index),
@@ -281,7 +269,6 @@ export const pythonPycHeaderSchema = z
       });
   });
 
-/** Bounded CPython 3.7–3.15 pyc observation; marshal is walked, bytecode is not decompiled. */
 export const pythonPycSchema = z
   .strictObject({
     artifact: z.strictObject({
@@ -290,7 +277,6 @@ export const pythonPycSchema = z
       bytes: index,
     }),
     header: pythonPycHeaderSchema,
-    /** The top-level module code object is first. */
     code_objects: z.array(pythonCodeObjectSchema).min(1),
     coverage: z.strictObject({
       status: z.literal("complete"),
@@ -324,8 +310,6 @@ export const pythonPycSchema = z
         message: "Code-object coverage disagrees with the listed code objects.",
       });
     }
-    // Every decoded object consumes at least its one-byte marshal tag, and
-    // the report can list only code objects reached during that walk.
     if (
       report.coverage.objects < report.code_objects.length ||
       report.coverage.objects > marshalBytes

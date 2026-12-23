@@ -11,6 +11,7 @@ import { reconcileJavaScriptRuntimeEvidence } from "../../../../src/application/
 import {
   createEvidence,
   evidenceSubjectInput,
+  type Evidence,
 } from "../../../../src/domain/evidence.js";
 import { mappedRuntimePaths } from "../../../../src/domain/javascript/javascriptRuntimeStaticCandidates.js";
 import { projectRuntimeCaptures } from "../../../../src/domain/javascript/javascriptRuntimeReconciliationRuntime.js";
@@ -923,7 +924,6 @@ it.skipIf(process.platform === "win32")(
     ).toMatchObject({
       status: "unmatched",
     });
-    // Recorded Windows paths exercise matching without native Windows IO.
     expect(
       reconcileScriptLocation(application, root, literal, "C:\\runtime"),
     ).toMatchObject({
@@ -1007,6 +1007,21 @@ const rendererCapture = (runtimeRoot: string, filePath: string) => {
   );
 };
 
+const fileTargetReconciler =
+  (analysis: Evidence) => (runtimeRoot: string, path: string) =>
+    reconcileInput({
+      static_layers: [
+        {
+          analysis,
+          role: "application",
+          runtime_mappings: [
+            { kind: "file-root", root: runtimeRoot, artifact_prefix: "" },
+          ],
+        },
+      ],
+      runtime_observations: [rendererCapture(runtimeRoot, path)],
+    }).reconciliations.find(({ entity_kind }) => entity_kind === "target");
+
 it.skipIf(process.platform === "win32")(
   "interprets raw loadFile declarations using the captured native path format",
   async () => {
@@ -1021,20 +1036,7 @@ it.skipIf(process.platform === "win32")(
       `const { BrowserWindow } = require('electron'); const win = new BrowserWindow(); win.loadFile(${JSON.stringify("dist\\index.html")});`,
     );
     const analysis = await analyzeFixture(root);
-    const reconcileTarget = (runtimeRoot: string, path: string) =>
-      reconcileInput({
-        static_layers: [
-          {
-            analysis,
-            role: "application",
-            runtime_mappings: [
-              { kind: "file-root", root: runtimeRoot, artifact_prefix: "" },
-            ],
-          },
-        ],
-        runtime_observations: [rendererCapture(runtimeRoot, path)],
-      }).reconciliations.find(({ entity_kind }) => entity_kind === "target");
-    // These Windows paths are recorded data, not native Windows execution.
+    const reconcileTarget = fileTargetReconciler(analysis);
     expect(
       reconcileTarget("C:\\runtime", "C:\\runtime\\dist\\index.html"),
     ).toMatchObject({ status: "matched" });
@@ -1179,19 +1181,7 @@ it.skipIf(process.platform === "win32")(
       `const { BrowserWindow } = require('electron'); const win = new BrowserWindow(); win.loadFile(${JSON.stringify("\\index.html")});`,
     );
     const analysis = await analyzeFixture(root);
-    const reconcileTarget = (runtimeRoot: string, path: string) =>
-      reconcileInput({
-        static_layers: [
-          {
-            analysis,
-            role: "application",
-            runtime_mappings: [
-              { kind: "file-root", root: runtimeRoot, artifact_prefix: "" },
-            ],
-          },
-        ],
-        runtime_observations: [rendererCapture(runtimeRoot, path)],
-      }).reconciliations.find(({ entity_kind }) => entity_kind === "target");
+    const reconcileTarget = fileTargetReconciler(analysis);
     expect(reconcileTarget(root, join(root, "\\index.html"))).toMatchObject({
       status: "matched",
     });
@@ -1319,8 +1309,6 @@ it.skipIf(process.platform === "win32")(
   "maps raw renderer declarations through the exact logical artifact prefix",
   async () => {
     const root = await createTestTempDirectory("rea-prefixed-native-renderer-");
-    // Separate the Unicode spellings' parents so the fixture also works on
-    // filesystems that treat canonically equivalent names as the same entry.
     const prefixes = ["app", "literal\\app", "nfc/café", "nfd/cafe\u0301"];
     for (const prefix of prefixes) {
       await mkdir(join(root, prefix, "dist"), { recursive: true });
