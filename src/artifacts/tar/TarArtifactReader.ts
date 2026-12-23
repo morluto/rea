@@ -259,7 +259,9 @@ export class TarArtifactReader implements ArtifactReader {
     await this.#source.read(signal);
     this.#assertOpen(signal);
     const complete =
-      walk.endState === "end-marker" && walk.trailingNonZeroBytes === 0;
+      walk.endState === "end-marker" &&
+      walk.firstNonzeroPadding === undefined &&
+      walk.trailingNonZeroBytes === 0;
     this.#prepared = {
       entries,
       omissions: walk.omissions,
