@@ -123,12 +123,25 @@ alone. Each user can run `rea setup` to select their agents. Set
 default package, run `nix flake update rea` in the system flake, rebuild
 and rerun setup.
 
+To install for one user, add the package to that user's NixOS configuration.
+This example assumes your module has `pkgs` and the `rea` flake input in
+scope. Replace `alice` with the account name.
+
+```nix
+users.users.alice.packages = [ rea.packages.${pkgs.stdenv.hostPlatform.system}.default ];
+```
+
+After rebuilding, run `rea setup` as that user. The saved command follows
+the user's profile under `/etc/profiles/per-user` when that is the launcher
+on the search path.
+
 To test the module from a REA checkout without changing your system, run
 `nix build .#nixos-test --no-link -L`. This optional check boots a NixOS
 guest with 3 GiB of RAM. It runs setup twice as an ordinary user, starts
 the saved MCP command with an empty tool search path, inspects an ELF file
-and checks that updates stay with Nix. The first run can download the NixOS
-system and QEMU. Software emulation works when KVM is unavailable.
+and checks that updates stay with Nix. A second user checks the per-user
+launcher. The first run can download the NixOS system and QEMU. Software
+emulation works when KVM is unavailable.
 
 ### Updating the Nix package
 
