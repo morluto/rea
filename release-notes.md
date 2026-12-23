@@ -81,6 +81,7 @@
 * **jvm:** show declared superclass identity and class flags ([#20838](https://github.com/morluto/rea/issues/20838)) ([f04e7ca](https://github.com/morluto/rea/commit/f04e7ca99bbaf2ca4d127c9b2c1a9c5b189ae7bd))
 * **macos-pkg:** report stapled notarization ticket SHA-256 and offline verification caveats ([#21926](https://github.com/morluto/rea/issues/21926)) ([19f046c](https://github.com/morluto/rea/commit/19f046cd2460b0664701d093c46f5af33538125b)), refs [#4305](https://github.com/morluto/rea/issues/4305)
 * **managed:** retain switch branch destinations ([#14137](https://github.com/morluto/rea/issues/14137)) ([beb999f](https://github.com/morluto/rea/commit/beb999f8d01ee3585d43082cd46a81e6e1e4a797))
+* **mcp:** offer smaller tool packs during setup and guide scope changes ([#23572](https://github.com/morluto/rea/issues/23572)) ([1aade07](https://github.com/morluto/rea/commit/1aade075f2f33bd430127b6e3d189a9c3927018f))
 * **mcp:** preview discovery matches before loading ([#20244](https://github.com/morluto/rea/issues/20244)) ([ed9abd1](https://github.com/morluto/rea/commit/ed9abd1c32a6b4794d641b4e4b8fee283a551d80))
 * **native:** give inspect_binary_hardening a per-call max_table_entries budget ([#14772](https://github.com/morluto/rea/issues/14772)) ([5fd5d43](https://github.com/morluto/rea/commit/5fd5d4396070f6782062f29ee00ef7eaa5432cf8))
 * **native:** identify Fortran toolchains ([#16822](https://github.com/morluto/rea/issues/16822)) ([16b46e4](https://github.com/morluto/rea/commit/16b46e44dbfdcc73bc0fcc065ca1bbb7222a4f1e))
