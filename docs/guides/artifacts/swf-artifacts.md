@@ -103,7 +103,7 @@ whitespace and comments are unknown.
 
 The reader handles timeline commands, literal and constant pool pushes,
 variables, member access, common expressions and trace calls. It can also
-recover named functions with plain parameters, returns, forward conditionals,
+recover named functions with parameters, returns, forward conditionals,
 two-way branches and loops whose back edge reaches the start of the condition.
 A named function appears as an assignment where the action list defines
 it. An anonymous function stays in the expression that uses it. For
@@ -112,9 +112,15 @@ example, a prototype assignment can appear as
 This shows the assignment. It does not establish that the handler ran.
 A recovered `while` loop may have originated as a different loop construct.
 
+For `DefineFunction2`, the reader follows parameter registers and preloaded
+`this`, `arguments`, `_root`, `_parent` and `_global` values. An unnamed
+register parameter gets a positional label such as `arg1`. Untracked register
+reads, register writes and name-based access to a register-only parameter
+stop reconstruction for the block.
+
 Blocks must have balanced operand stacks and consistent constant pools.
 The reader stops after 32 nested blocks with `limited`. Unsupported jumps,
-register mappings, reserved names or deferred reads across side effects
+reserved names or deferred reads across side effects
 return `unsupported`. A broken action
 record or stack underflow returns `malformed`. The zero-based `offset` is
 relative to the extracted bytes. Both results omit partial source and leave
