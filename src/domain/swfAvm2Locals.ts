@@ -327,12 +327,16 @@ export class Avm2Locals {
     input: AbcCursor,
     readIndex: () => void,
     startsLoopTest: boolean,
+    numeric: "int" | "Number" = "int",
   ) {
     this.checkCatchWrite(index);
     const name = this.read(index);
     const source = this.source;
     if (index === 0) throw new ScriptStop("unsupported", source.offset);
-    const assignment = `${name} = int(int(${name}) ${delta} 1)`;
+    const assignment =
+      numeric === "int"
+        ? `${name} = int(int(${name}) ${delta} 1)`
+        : `${name} = (${this.lexical("Number")}(${name}) ${delta} 1)`;
     let saved: string | undefined;
     let receiver: string | undefined;
     let left: string | undefined;
@@ -350,7 +354,7 @@ export class Avm2Locals {
         return;
       }
       const next =
-        conversion(input) === "int" ? code[input.offset + 1] : reload;
+        conversion(input) === numeric ? code[input.offset + 1] : reload;
       if (!source.stack.length || source.pop().text !== name)
         throw new ScriptStop("unsupported", source.offset);
       if (source.stack.length === 1 && code[input.offset] === 0x66) {
