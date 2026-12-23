@@ -74,8 +74,7 @@ export const inferAvm2 = (
       if (bindings.has(text.split(".", 1)[0]!)) return fail("unsupported");
       return text;
     };
-    const property = () => {
-      const id = input.uint();
+    const property = (id = input.uint()) => {
       const name = pools.names[id];
       if (!id || name === undefined) return fail("malformed");
       if (name === null) return fail("unsupported");
@@ -87,7 +86,15 @@ export const inferAvm2 = (
       } else scriptIdentifier(name, source.offset);
       return { id, text: name, qualified };
     };
-    const member = (name: ReturnType<typeof property>) => {
+    const address = () => {
+      const id = input.uint();
+      return pools.indexedNames?.has(id) ? null : property(id);
+    };
+    const member = (name: ReturnType<typeof address>) => {
+      if (name === null) {
+        const key = source.pop();
+        return `(${source.pop().text})[${key.text}]`;
+      }
       const base = source.pop(true);
       if (base.scopeName === name.id) return lexical(name.text);
       if (base.scopeName !== undefined || name.qualified)
@@ -173,7 +180,7 @@ export const inferAvm2 = (
             break;
           case 0x46:
           case 0x4f: {
-            const name = property();
+            const name = address();
             const values = args();
             const call = `${member(name)}(${values})`;
             if (op === 0x4f) source.emit(call + ";");
@@ -207,13 +214,13 @@ export const inferAvm2 = (
             break;
           case 0x61:
           case 0x68: {
-            const name = property();
+            const name = address();
             const assigned = source.pop().text;
             source.emit(`${member(name)} = ${assigned};`);
             break;
           }
           case 0x66:
-            source.push(member(property()));
+            source.push(member(address()));
             break;
           case 0x70:
             source.push(`${lexical("String")}(${source.pop().text})`, "string");

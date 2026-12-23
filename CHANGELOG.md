@@ -127,6 +127,8 @@
 
 - Retain package names on ActionScript 3 class references and static calls. [#3614](https://github.com/morluto/rea/issues/3614).
 
+- Read indexed properties and calls such as `items[key](value)` in ActionScript 3 methods. [#3614](https://github.com/morluto/rea/issues/3614).
+
 - Inspect ActionScript 3 class hierarchies, initializers and method bodies in SWF files. Read inferred source for supported ABC 46.16 methods and extract the original bytecode even when a method cannot be translated. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Distinguish signed integer operations from general arithmetic in ActionScript 3 method listings. [#3614](https://github.com/morluto/rea/issues/3614).
