@@ -649,31 +649,32 @@ it.skipIf(process.platform !== "linux")(
     const stdout = `${process.pid} ${process.ppid} 1 ${process.getuid?.() ?? 0} S node\n`;
     let reads = 0;
     let baseline: ProcessOwnershipBaseline | undefined;
-    await runOwnedCommand(
-      { ...command("process.exit(0)"), sweepTokenOwnedProcesses: true },
-      { timeoutMs: 5000, diagnosticBytes: 1024 },
-      {
-        launcher: async (input) => {
-          const inventory = vi
-            .spyOn(processOutput, "execFileOutput")
-            .mockResolvedValue({
-              stdout,
-              stderr: "",
-              stdoutBytes: Buffer.byteLength(stdout),
-              stderrBytes: 0,
-            });
-          try {
+    const inventory = vi
+      .spyOn(processOutput, "execFileOutput")
+      .mockResolvedValue({
+        stdout,
+        stderr: "",
+        stdoutBytes: Buffer.byteLength(stdout),
+        stderrBytes: 0,
+      });
+    try {
+      await runOwnedCommand(
+        { ...command("process.exit(0)"), sweepTokenOwnedProcesses: true },
+        { timeoutMs: 5000, diagnosticBytes: 1024 },
+        {
+          launcher: async (input) => {
             const launched = await spawnOwnedProviderProcess(input);
             reads = inventory.mock.calls.length;
             baseline = launched.ownership.captureBaseline;
             return launched;
-          } finally {
-            inventory.mockRestore();
-          }
+          },
         },
-      },
-    );
-    expect(reads).toBe(1);
+      );
+      expect(reads).toBe(1);
+      expect(inventory.mock.calls.length).toBeGreaterThan(reads);
+    } finally {
+      inventory.mockRestore();
+    }
     expect(baseline).toEqual([
       {
         pid: process.pid,
