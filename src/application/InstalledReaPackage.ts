@@ -128,8 +128,6 @@ export const nixRegistrationLauncher = (
   const target = resolvedScript(directory);
   if (!target) return undefined;
   const profile = nixProfile.test(target);
-  if (!profile && !/^result(?:-[0-9]+)?$/u.test(basename(directory)))
-    return undefined;
   const script = resolvedScript(path);
   const suffix =
     "/lib/node_modules/" + PRODUCT_IDENTITY.packageName + "/scripts/rea.mjs";

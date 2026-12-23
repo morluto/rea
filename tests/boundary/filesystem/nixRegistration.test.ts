@@ -93,3 +93,21 @@ it.each(["7.1.0", "7.2.0-rc.1"])(
     });
   },
 );
+it("pins the store executable behind a named build link", () => {
+  const packageRoot = store + "-rea-agents-7.3.0";
+  const script = packageRoot + "/lib/node_modules/rea-agents/scripts/rea.mjs";
+  const link = "/home/tester/rea-build";
+  const launcher = link + "/bin/rea";
+  fixture.links.set(link, packageRoot);
+  fixture.links.set(launcher, script);
+  fixture.links.set(packageRoot + "/bin/rea", script);
+  fixture.files.set(
+    packageRoot + "/lib/node_modules/rea-agents/package.json",
+    JSON.stringify({ name: "rea-agents", bin: { rea: "scripts/rea.mjs" } }),
+  );
+  fixture.files.set(script, `#!${node}\n`);
+  expect(nixRegistrationLauncher(launcher, node, "linux")).toEqual({
+    kind: "result",
+    path: packageRoot + "/bin/rea",
+  });
+});
