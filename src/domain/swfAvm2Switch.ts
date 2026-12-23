@@ -48,6 +48,22 @@ export class Avm2Switch {
     throw new ScriptStop("unsupported", next);
   }
 
+  #skipDeadJump(input: AbcCursor, next?: number) {
+    const jump = input.offset;
+    const length = input.reader.bytes.length;
+    if (next !== undefined && jump + 4 !== next)
+      throw new ScriptStop("unsupported", jump);
+    if (input.byte() !== 0x10) throw new ScriptStop("unsupported", jump);
+    if (jump + 4 > length) throw new ScriptStop("malformed", jump);
+    const target = jump + 4 + input.signed24();
+    if (target < 0 || target > length) throw new ScriptStop("malformed", jump);
+    if (
+      target !== length &&
+      !(target === length - 1 && input.reader.u8(target) === 0x47)
+    )
+      throw new ScriptStop("unsupported", jump);
+  }
+
   afterReturn(input: AbcCursor) {
     const source = this.source;
     const [, labels] = this.#arms[this.#index++]!;
@@ -56,6 +72,8 @@ export class Avm2Switch {
     const next = this.#arms[this.#index]?.[0];
     const length = input.reader.bytes.length;
     if (next === undefined) {
+      if (input.offset < length && input.reader.u8(input.offset) === 0x10)
+        this.#skipDeadJump(input);
       if (
         input.offset !== length &&
         !(input.offset + 1 === length && input.byte() === 0x47)
@@ -65,17 +83,7 @@ export class Avm2Switch {
       return true;
     }
     if (input.offset > next) throw new ScriptStop("malformed", next);
-    if (input.offset === next) return false;
-    const jump = input.offset;
-    if (jump + 4 !== next || input.byte() !== 0x10)
-      throw new ScriptStop("unsupported", jump);
-    const target = next + input.signed24();
-    if (target < 0 || target > length) throw new ScriptStop("malformed", jump);
-    if (
-      target !== length &&
-      !(target === length - 1 && input.reader.u8(target) === 0x47)
-    )
-      throw new ScriptStop("unsupported", jump);
+    if (input.offset !== next) this.#skipDeadJump(input, next);
     return false;
   }
 }

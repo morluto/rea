@@ -155,3 +155,27 @@ it("charges the text of case labels even with a shared return", () => {
     status: "limited",
   });
 });
+
+it.each([
+  [0x10, ...signed(0), 0x47],
+  [0x10, ...signed(1), 0x47],
+  [0x10, ...signed(0)],
+])("allows a final dead jump to the epilogue in case %#", (...tail) => {
+  expect(
+    infer([0xd1, ...table(8, 10), 0x27, 0x48, 0x26, 0x48, ...tail]),
+  ).toEqual({
+    status: "inferred",
+    source:
+      "switch (arg1) {\n  default:\n    return false;\n  case 0:\n    return true;\n}",
+  });
+});
+it.each([
+  [[0x10, ...signed(-8), 0x47], "unsupported"],
+  [[0x10, ...signed(0), 0x02, 0x47], "unsupported"],
+  [[0x10, ...signed(2), 0x47], "malformed"],
+  [[0x10, 0, 0], "malformed"],
+] as const)("validates the last dead jump in case %#", (tail, status) => {
+  expect(infer([0xd1, ...table(8, 8), 0x26, 0x48, ...tail])).toMatchObject({
+    status,
+  });
+});
