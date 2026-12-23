@@ -42,6 +42,8 @@
 
 - Keep prefix counter updates inside ActionScript 3 loop tests, including the final comparison and tests that start with debug records.
 
+- Omit empty `else` blocks created by ActionScript 3 debug positions.
+
 - [Inspect and extract ActionScript](docs/guides/artifacts/swf-artifacts.md#find-a-script-body) from FWS, zlib-compressed CWS and LZMA-compressed ZWS movies through the CLI and MCP. REA reads scripts without executing them. Original bytecode remains available when source reconstruction stops. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Read conditions, guarded returns and conditional expressions inside ActionScript 3 switch arms. A jump to the shared exit appears as `break`, including in empty default arms. Shared calls and fallback returns stay after the switch, even when the last arm ends with an assignment.

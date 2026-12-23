@@ -40,6 +40,36 @@ it("pairs a conditional and a forward jump without dropping the alternate arm", 
       'if (!(true)) {\n  trace("hello");\n} else {\n  (this).trace = false;\n}',
   });
 });
+const alternative = (other: number[], span = other.length) =>
+  infer([
+    0x26,
+    ...branch(0x12, call.length + 4),
+    ...call,
+    ...branch(0x10, span),
+    ...other,
+    ...call,
+  ]);
+it.each([
+  [0xf0, 56],
+  [0xf1, 2, 0xf0, 0x80, 1],
+])("omits an alternate arm made up of debug positions %#", (...positions) => {
+  expect(alternative(positions)).toEqual({
+    status: "inferred",
+    source: 'if (true) {\n  trace("hello");\n}\ntrace("hello");',
+  });
+});
+it("keeps statements after the alternate arm's positions", () => {
+  expect(alternative([0xf0, 56, ...call])).toEqual({
+    status: "inferred",
+    source:
+      'if (true) {\n  trace("hello");\n} else {\n  trace("hello");\n}\ntrace("hello");',
+  });
+});
+it("rejects a join inside a debug position", () => {
+  expect(alternative([0xf0, 0x80, 1], 2)).toMatchObject({
+    status: "malformed",
+  });
+});
 it("sign-extends a 24-bit back edge to the start of a loop test", () => {
   expect(
     infer([0x26, ...branch(0x12, 11), ...call, ...branch(0x10, -16)]),
