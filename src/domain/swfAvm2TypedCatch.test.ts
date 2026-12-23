@@ -153,13 +153,18 @@ it("keeps a throw in the protected range and a rethrow in the handler", () => {
   });
 });
 
-it.each([
-  { protectedCode: [3] },
-  { fallback: [3] },
-  { fallback: [0x24, 3] },
-  { protectedCode: [0x24, 3] },
-])("rejects a missing throw operand or exit in case %#", (options) => {
-  expect(read(options)).toMatchObject({ status: "malformed" });
+it.each([{ protectedCode: [3] }, { fallback: [3] }, { fallback: [0x24, 3] }])(
+  "rejects a missing throw operand or exit in case %#",
+  (options) => {
+    expect(read(options)).toMatchObject({ status: "malformed" });
+  },
+);
+
+it("declines a protected pushbyte that leaves its literal on the stack at the join", () => {
+  expect(read({ protectedCode: [0x24, 3] })).toEqual({
+    status: "unsupported",
+    offset: 12,
+  });
 });
 
 it("leaves nonterminal and void handlers opaque", () => {

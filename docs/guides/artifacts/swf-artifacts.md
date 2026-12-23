@@ -499,11 +499,12 @@ different type. The reader leaves that handler opaque. A hidden
 type name, a named exception slot or multiple handlers can prevent
 reconstruction.
 
-If the protected range falls through, a jump can skip the scope restoration
-and catch register assignment. When both paths meet immediately after
-that assignment, the catch body is empty. REA prints the shared statements
-once, outside the protected range. For example, the return in this listing
-can run even if the call throws a matching error.
+If the protected range falls through, the jump over the handler identifies
+where the paths meet. Instructions between the catch register assignment
+and that destination belong to the handler. The handler can be empty,
+update an initialized local, call a function, return early or rethrow.
+REA prints the shared statements once, outside the protected range. In this
+example, the return can run even if the call throws a matching error.
 
 ```actionscript
 try {
@@ -512,8 +513,9 @@ try {
 return 11;
 ```
 
-A jump into the handler, a value left on the stack or a shared statement
-that reads the caught value prevents this reconstruction.
+A jump into the scope setup or the middle of an instruction prevents
+this reconstruction. The operand stack must be empty where the paths
+meet. The shared statements cannot read the catch binding.
 
 If the activation initializes other registers before the protected range,
 both paths can refer to those locals. For example, `var local4 = null;`
