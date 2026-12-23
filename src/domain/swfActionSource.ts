@@ -138,12 +138,43 @@ export const scriptIdentifier = (
 const identifier = (name: ScriptValue, offset: number) =>
   scriptIdentifier(name.literal, offset);
 
+const printedNames = new Set([
+  ...timeline.values(),
+  "trace",
+  "undefined",
+  "NaN",
+  "Infinity",
+]);
+
+interface FunctionBindings {
+  readonly registers: ReadonlyMap<number, string>;
+  readonly unavailable: ReadonlySet<string>;
+  readonly parameters: ReadonlySet<string>;
+  readonly parent: FunctionBindings | undefined;
+}
+
+const variable = (
+  name: string,
+  bindings: FunctionBindings | undefined,
+  offset: number,
+) => {
+  if (printedNames.has(name)) throw new ScriptStop("unsupported", offset);
+  for (let scope = bindings; scope; scope = scope.parent) {
+    if (scope.unavailable.has(name))
+      throw new ScriptStop("unsupported", offset);
+    if (scope.parameters.has(name) || name === "this" || name === "arguments")
+      break;
+  }
+  return name;
+};
+
 const readOperands = (
   code: number,
   body: Buffer,
   version: number,
   source: ScriptExpressions,
   pool: ScriptValue[],
+  bindings: FunctionBindings | undefined,
 ): ScriptValue[] => {
   const size = body.length;
   const offset = source.offset;
@@ -172,6 +203,12 @@ const readOperands = (
       source.stack.push(literal);
     } else if (kind === 2 || kind === 3) {
       source.push(kind === 2 ? "null" : "undefined");
+    } else if (kind === 4) {
+      if (at === size) return invalid();
+      const name = bindings?.registers.get(data.u8(at++));
+      if (!name || name === "super")
+        throw new ScriptStop("unsupported", offset);
+      source.push(name);
     } else if (kind === 5) {
       if (at === size) return invalid();
       source.push(data.u8(at++) === 0 ? "false" : "true");
@@ -218,7 +255,11 @@ const readOperands = (
   return pool;
 };
 
-const readAction = (code: number, source: ScriptExpressions): void => {
+const readAction = (
+  code: number,
+  source: ScriptExpressions,
+  bindings: FunctionBindings | undefined,
+): void => {
   const offset = source.offset;
   const action = timeline.get(code);
   const operator = operators.get(code);
@@ -228,10 +269,19 @@ const readAction = (code: number, source: ScriptExpressions): void => {
   else if (code === 0x12) source.push(`!(${source.pop().text})`);
   else if (code === 0x1c) {
     const name = source.pop();
-    source.push(name.literal === "this" ? "this" : identifier(name, offset));
+    source.push(
+      variable(
+        name.literal === "this" ? "this" : identifier(name, offset),
+        bindings,
+        offset,
+      ),
+    );
   } else if (code === 0x1d || code === 0x3c) {
     const value = source.pop();
-    const name = identifier(source.pop(), offset);
+    const name = bindingName(
+      variable(identifier(source.pop(), offset), bindings, offset),
+      offset,
+    );
     source.emit(`${code === 0x3c ? "var " : ""}${name} = ${value.text};`);
   } else if (code === 0x4e) {
     const key = source.pop();
@@ -241,6 +291,23 @@ const readAction = (code: number, source: ScriptExpressions): void => {
     const key = source.pop();
     source.emit(`(${source.pop().text})[${key.text}] = ${value.text};`);
   } else throw new ScriptStop("unsupported", offset);
+};
+
+const preloads = [
+  [1, 2, "this"],
+  [4, 8, "arguments"],
+  [16, 32, "super"],
+  [64, 0, "_root"],
+  [128, 0, "_parent"],
+  [256, 0, "_global"],
+] as const;
+
+const preloadNames = new Set<string>(preloads.map(([, , name]) => name));
+
+const bindingName = (name: string, offset: number) => {
+  if (preloadNames.has(name) || printedNames.has(name))
+    throw new ScriptStop("unsupported", offset);
+  return name;
 };
 
 const functionHeader = (code: number, header: Buffer, offset: number) => {
@@ -256,27 +323,53 @@ const functionHeader = (code: number, header: Buffer, offset: number) => {
   };
   const binding = name();
   const functionName =
-    binding === "" ? null : scriptIdentifier(binding, offset);
+    binding === ""
+      ? null
+      : bindingName(scriptIdentifier(binding, offset), offset);
   const count = reader.u16(at);
   at += 2;
+  const registers = new Map<number, string>();
+  const unavailable = new Set<string>();
+  const limit = code === 0x8e ? reader.u8(at) : 0;
+  const bind = (index: number, param: string) => {
+    if (index > limit || registers.has(index))
+      throw new ScriptStop("malformed", offset);
+    registers.set(index, param);
+    unavailable.add(param);
+  };
   if (code === 0x8e) {
-    if (reader.u8(at) !== 0 || reader.u16(at + 1) !== 0)
-      throw new ScriptStop("unsupported", offset);
+    const flags = reader.u16(at + 1);
+    if (flags & 0xfe00) throw new ScriptStop("unsupported", offset);
+    for (const [preload, suppress, variableName] of preloads) {
+      if (flags & suppress) {
+        if (flags & preload) throw new ScriptStop("malformed", offset);
+        unavailable.add(variableName);
+      }
+      if (flags & preload) bind(registers.size + 1, variableName);
+    }
     at += 3;
   }
   if (at + count * (code === 0x8e ? 2 : 1) + 2 > header.length)
     throw new ScriptStop("malformed", offset);
   const params: string[] = [];
   for (let i = 0; i < count; i++) {
-    if (code === 0x8e && reader.u8(at++) !== 0)
-      throw new ScriptStop("unsupported", offset);
-    params.push(scriptIdentifier(name(), offset));
+    const slot = code === 0x8e ? reader.u8(at++) : 0;
+    const raw = name();
+    const param = bindingName(
+      scriptIdentifier(slot && !raw ? `arg${i + 1}` : raw, offset),
+      offset,
+    );
+    if (unavailable.has(param)) throw new ScriptStop("unsupported", offset);
+    if (slot) bind(slot, param);
+    params.push(param);
   }
   if (at + 2 !== header.length) throw new ScriptStop("malformed", offset);
-  if (new Set(params).size !== params.length)
+  const parameters = new Set(params);
+  if (parameters.size !== params.length)
     throw new ScriptStop("unsupported", offset);
   return {
     length: reader.u16(at),
+    bindings: { registers, unavailable, parameters },
     functionName,
     signature: `function(${params.join(", ")})`,
   };
@@ -302,7 +395,7 @@ export const inferAvm1 = (
       depth: number,
       pool: ScriptValue[],
       kind: "script" | "function" | "branch" | "alternate",
-      inFunction: boolean,
+      bindings?: FunctionBindings,
     ): Block => {
       if (depth > 32) throw new ScriptStop("limited", start);
       const source = new ScriptExpressions(budget);
@@ -318,7 +411,7 @@ export const inferAvm1 = (
             throw new ScriptStop("malformed", offset);
           return { source: source.finish() };
         }
-        if (code === 0x3e && inFunction) {
+        if (code === 0x3e && bindings) {
           if (
             cursor !== end &&
             !(cursor + 1 === end && reader.u8(cursor) === 0)
@@ -328,7 +421,7 @@ export const inferAvm1 = (
           continue;
         }
         if (code < 0x80) {
-          readAction(code, source);
+          readAction(code, source, bindings);
           continue;
         }
         if (cursor + 2 > end) throw new ScriptStop("malformed", offset);
@@ -354,11 +447,14 @@ export const inferAvm1 = (
             depth + 1,
             pool,
             "function",
-            true,
+            { ...fn.bindings, parent: bindings },
           );
           const value = `${fn.signature} ${braced(block.source)}`;
           if (fn.functionName === null) source.push(value);
-          else source.emit(`var ${fn.functionName} = ${value};`);
+          else
+            source.emit(
+              `var ${variable(fn.functionName, bindings, offset)} = ${value};`,
+            );
           cursor += fn.length;
           continue;
         }
@@ -380,7 +476,7 @@ export const inferAvm1 = (
             depth + 1,
             pool,
             "branch",
-            inFunction,
+            bindings,
           );
           cursor = target;
           if (skipped.jump === undefined || skipped.jump === testStart) {
@@ -398,7 +494,7 @@ export const inferAvm1 = (
               depth + 1,
               pool,
               "alternate",
-              inFunction,
+              bindings,
             );
             source.emit(
               `if (${condition}) ${braced(taken.source)} else ${braced(skipped.source)}`,
@@ -409,10 +505,10 @@ export const inferAvm1 = (
         }
         if (code === 0x88 && (kind === "branch" || kind === "alternate"))
           throw new ScriptStop("unsupported", offset);
-        pool = readOperands(code, body, version, source, pool);
+        pool = readOperands(code, body, version, source, pool, bindings);
       }
       if (kind === "script") throw new ScriptStop("malformed", end);
       return { source: source.finish() };
     };
-    return translate(0, bytes.length, 0, [], "script", false).source;
+    return translate(0, bytes.length, 0, [], "script").source;
   });
