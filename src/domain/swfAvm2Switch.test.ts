@@ -290,3 +290,45 @@ it.each([
 ])("declines a case with an escaping or ambiguous branch %#", (...body) => {
   expect(infer(cases(body))).toMatchObject({ status: "unsupported" });
 });
+
+it.each([
+  [[0x27, 0x48], "return false;"],
+  [[0x47], "return;"],
+  [[0x2c, 2, 3], 'throw "hello";'],
+] as const)(
+  "keeps the guarded case exit inside its condition %#",
+  (exit, statement) => {
+    const first = [...condition([...exit]), 0x26, 0x48];
+    expect(infer(cases(first))).toEqual({
+      status: "inferred",
+      source: [
+        "switch (arg1) {",
+        "  default:",
+        "    if (arg1) {",
+        "      " + statement,
+        "    }",
+        "    return true;",
+        "  case 0:",
+        "    return true;",
+        "}",
+      ].join("\n"),
+    });
+  },
+);
+
+const exits = (delta: number, last = jump(2)) =>
+  cases([...condition([0x27, 0x48, ...jump(delta)]), 0x26, 0x48, ...last]);
+
+it("checks the jump after the last case return before closing the guard", () => {
+  expect(infer(exits(2))).toEqual(
+    infer(cases([...condition([0x27, 0x48]), 0x26, 0x48])),
+  );
+  expect(infer(exits(2))?.status).toBe("inferred");
+});
+
+it.each([exits(1), exits(3), exits(6), exits(2, jump(0)), exits(2, [])])(
+  "rejects a case exit with an unproven join %#",
+  (...code) => {
+    expect(infer([...code])).toMatchObject({ status: "unsupported" });
+  },
+);
