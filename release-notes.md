@@ -93,6 +93,7 @@
 * **pcap:** admit Wireshark 5.x tshark and capinfos ([#16699](https://github.com/morluto/rea/issues/16699)) ([8b94f73](https://github.com/morluto/rea/commit/8b94f7371ff4f4dac180cd08c0c3e3776ab31cbe))
 * **setup:** register Muse Code with its settings path and table rules ([#13223](https://github.com/morluto/rea/issues/13223)) ([107f7e4](https://github.com/morluto/rea/commit/107f7e46c5e94d885517b24b44278acbbed03a0f))
 * **sqlite:** project a retained summary of SQLite inspection Evidence ([9a2b179](https://github.com/morluto/rea/commit/9a2b1794c6d36281f03a6999a6d764edb778102d))
+* **swf:** extract ActionScript from sprite timelines ([#23602](https://github.com/morluto/rea/issues/23602)) ([1b9528d](https://github.com/morluto/rea/commit/1b9528dabe6b4bf7c3cfa27035b1f37867e65840))
 * **swf:** extract AVM1 button handlers and their event conditions ([#23590](https://github.com/morluto/rea/issues/23590)) ([81390d0](https://github.com/morluto/rea/commit/81390d048ac5badb84e7da93d976b16b517c3416))
 * **swf:** inventory and extract AVM1 and ABC script blocks ([#23570](https://github.com/morluto/rea/issues/23570)) ([bd21dd9](https://github.com/morluto/rea/commit/bd21dd9587ae5a7c9b18db517764c1edb53fdbaa))
 * **swf:** reconstruct anonymous AVM1 callbacks and prototype assignments ([#23598](https://github.com/morluto/rea/issues/23598)) ([c2617c2](https://github.com/morluto/rea/commit/c2617c249ecbf6a9246025fe1578af75961d5d0c))
