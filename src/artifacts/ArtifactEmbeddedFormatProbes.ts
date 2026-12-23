@@ -36,7 +36,7 @@ import {
   type PyInstallerCookie,
   type PyInstallerCookieObservation,
 } from "./pyinstaller/CArchiveLayout.js";
-import { pyInstallerReaderFailure } from "./pyinstaller/PyInstallerFailure.js";
+import type { ByteSource } from "../domain/byteSource.js";
 
 const NODE_SEA_ISOLATED_LIMIT_PARAMETERS = new Set([
   "artifact_limits.node_sea.recognition_header_count",
@@ -57,17 +57,141 @@ export interface ArtifactEmbeddedFormatProbeFacts {
   readonly pyInstaller?: PyInstallerCookieObservation;
 }
 
-export class ArtifactEmbeddedFormatProbes {
-  #facts: ArtifactEmbeddedFormatProbeFacts;
+export class EmbeddedPackageProbes {
+  protected facts: Omit<ArtifactEmbeddedFormatProbeFacts, "sourceState">;
+  constructor(
+    private readonly bytes: ByteSource,
+    protected readonly signal?: AbortSignal,
+    private readonly limits: ArtifactReaderLimits = resolveArtifactReaderLimits(),
+  ) {
+    abortIfNeeded(signal);
+    this.facts = { readerLimits: limits };
+  }
+  async nodeSea(): Promise<NodeSeaLocation | undefined> {
+    abortIfNeeded(this.signal);
+    if (this.facts.nodeSeaRecognitionFailure !== undefined) return undefined;
+    if (this.facts.nodeSea !== undefined)
+      return this.facts.nodeSea ?? undefined;
+    try {
+      const location = await locateNodeSea(
+        this.bytes,
+        this.signal,
+        this.limits.node_sea,
+      );
+      this.facts = { ...this.facts, nodeSea: location ?? null };
+      return location;
+    } catch (cause) {
+      if (
+        cause instanceof ArtifactReaderFailure &&
+        cause.readerLimit !== undefined &&
+        NODE_SEA_ISOLATED_LIMIT_PARAMETERS.has(cause.readerLimit.parameter)
+      ) {
+        abortIfNeeded(this.signal);
+        this.recordNodeSeaRecognitionFailure(cause);
+        return undefined;
+      }
+      throw cause;
+    }
+  }
+
+  recordNodeSeaRecognitionFailure(failure: ArtifactReaderFailure): void {
+    const { nodeSea: _sea, ...facts } = this.facts;
+    this.facts = { ...facts, nodeSeaRecognitionFailure: failure };
+  }
+
+  async pyInstaller(): Promise<PyInstallerCookie | undefined> {
+    abortIfNeeded(this.signal);
+    if (this.facts.pyInstaller !== undefined)
+      return this.facts.pyInstaller.state === "located"
+        ? this.facts.pyInstaller.cookie
+        : undefined;
+    const found = await observePyInstallerCookie(this.bytes, this.signal);
+    abortIfNeeded(this.signal);
+    this.facts = { ...this.facts, pyInstaller: found };
+    return found.state === "located" ? found.cookie : undefined;
+  }
+
+  async dotnetBundle(): Promise<number | undefined> {
+    abortIfNeeded(this.signal);
+    if (this.facts.dotnetBundleHeaderOffset !== undefined)
+      return this.facts.dotnetBundleHeaderOffset ?? undefined;
+    const packaged = await this.pyInstaller();
+    const header = await findDotnetBundleHeader(
+      this.bytes,
+      this.signal,
+      packaged?.archiveStart ?? this.bytes.size,
+    );
+    abortIfNeeded(this.signal);
+    this.facts = { ...this.facts, dotnetBundleHeaderOffset: header ?? null };
+    return header;
+  }
+
+  async bunStandalone(): Promise<BunStandaloneProbe> {
+    abortIfNeeded(this.signal);
+    if (this.facts.bunStandalone !== undefined) return this.facts.bunStandalone;
+    const observed = await probeBunStandaloneGraph(
+      this.bytes,
+      this.signal,
+      this.limits.bun,
+    );
+    abortIfNeeded(this.signal);
+    this.facts = { ...this.facts, bunStandalone: observed };
+    return observed;
+  }
+
+  async denoStandalone(): Promise<DenoStandaloneProbe> {
+    abortIfNeeded(this.signal);
+    if (this.facts.denoStandalone !== undefined)
+      return this.facts.denoStandalone;
+    const packaged = await this.pyInstaller();
+    const observed = await locateDenoStandalone(
+      this.bytes,
+      this.signal,
+      packaged === undefined
+        ? undefined
+        : {
+            start: packaged.archiveStart,
+            end: packaged.archiveStart + packaged.packageLength,
+          },
+    );
+    abortIfNeeded(this.signal);
+    this.facts = { ...this.facts, denoStandalone: observed };
+    return observed;
+  }
+
+  recognitionLimitations(): string[] {
+    const { bunStandalone, nodeSeaRecognitionFailure } = this.facts;
+    return [
+      ...(bunStandalone?.status === "limited"
+        ? [
+            `Bun graph recognition remains unknown: ${bunStandalone.failure.message}`,
+          ]
+        : []),
+      ...(nodeSeaRecognitionFailure === undefined
+        ? []
+        : [
+            `Node SEA recognition remains unknown: ${nodeSeaRecognitionFailure.message}`,
+          ]),
+    ];
+  }
+}
+
+export class ArtifactEmbeddedFormatProbes extends EmbeddedPackageProbes {
+  readonly #sourceState: RegularFileState;
 
   constructor(
     path: string,
     private readonly source: StableRegularFileDescriptor,
-    private readonly signal?: AbortSignal,
+    signal?: AbortSignal,
     previous?: ArtifactEmbeddedFormatProbeFacts,
-    private readonly limits: ArtifactReaderLimits = resolveArtifactReaderLimits(),
+    limits: ArtifactReaderLimits = resolveArtifactReaderLimits(),
   ) {
-    abortIfNeeded(signal);
+    super(
+      artifactFileByteSource(source.handle, source.initial.size, signal),
+      signal,
+      limits,
+    );
+    this.#sourceState = regularFileState(source.initial);
     if (
       previous !== undefined &&
       !sameRegularFileState(previous.sourceState, source.initial)
@@ -87,18 +211,14 @@ export class ArtifactEmbeddedFormatProbes {
         nodeSeaRecognitionFailure: _seaLimit,
         ...facts
       } = previous;
-      this.#facts = { ...facts, readerLimits: limits };
-    } else
-      this.#facts = previous ?? {
-        sourceState: regularFileState(source.initial),
-        readerLimits: limits,
-      };
+      this.facts = { ...facts, readerLimits: limits };
+    } else if (previous !== undefined) this.facts = previous;
   }
 
   async godotPck(prefix?: Uint8Array): Promise<GodotPckLocation | undefined> {
     abortIfNeeded(this.signal);
-    if (this.#facts.godotPck !== undefined)
-      return this.#facts.godotPck ?? undefined;
+    if (this.facts.godotPck !== undefined)
+      return this.facts.godotPck ?? undefined;
     const location = await locateGodotPck(
       artifactFileByteSource(
         this.source.handle,
@@ -108,82 +228,13 @@ export class ArtifactEmbeddedFormatProbes {
       ),
       this.signal,
     );
-    this.#facts = { ...this.#facts, godotPck: location ?? null };
+    this.facts = { ...this.facts, godotPck: location ?? null };
     return location;
-  }
-
-  async nodeSea(): Promise<NodeSeaLocation | undefined> {
-    abortIfNeeded(this.signal);
-    if (this.#facts.nodeSeaRecognitionFailure !== undefined) return undefined;
-    if (this.#facts.nodeSea !== undefined)
-      return this.#facts.nodeSea ?? undefined;
-    try {
-      const location = await locateNodeSea(
-        this.source.handle,
-        this.source.initial.size,
-        this.signal,
-        this.limits.node_sea,
-      );
-      this.#facts = { ...this.#facts, nodeSea: location ?? null };
-      return location;
-    } catch (cause) {
-      if (
-        cause instanceof ArtifactReaderFailure &&
-        cause.readerLimit !== undefined &&
-        NODE_SEA_ISOLATED_LIMIT_PARAMETERS.has(cause.readerLimit.parameter)
-      ) {
-        abortIfNeeded(this.signal);
-        this.recordNodeSeaRecognitionFailure(cause);
-        return undefined;
-      }
-      throw cause;
-    }
-  }
-
-  recordNodeSeaRecognitionFailure(failure: ArtifactReaderFailure): void {
-    const { nodeSea: _sea, ...facts } = this.#facts;
-    this.#facts = { ...facts, nodeSeaRecognitionFailure: failure };
-  }
-
-  async pyInstaller(): Promise<PyInstallerCookie | undefined> {
-    abortIfNeeded(this.signal);
-    if (this.#facts.pyInstaller !== undefined)
-      return this.#facts.pyInstaller.state === "located"
-        ? this.#facts.pyInstaller.cookie
-        : undefined;
-    const found = await observePyInstallerCookie(
-      this.source.handle,
-      this.source.initial.size,
-      this.signal,
-    );
-    abortIfNeeded(this.signal);
-    if (!found.ok) throw pyInstallerReaderFailure(found.error);
-    this.#facts = { ...this.#facts, pyInstaller: found.value };
-    return found.value.state === "located" ? found.value.cookie : undefined;
-  }
-
-  async dotnetBundle(): Promise<number | undefined> {
-    abortIfNeeded(this.signal);
-    if (this.#facts.dotnetBundleHeaderOffset !== undefined)
-      return this.#facts.dotnetBundleHeaderOffset ?? undefined;
-    const packaged = await this.pyInstaller();
-    const header = await findDotnetBundleHeader(
-      artifactFileByteSource(
-        this.source.handle,
-        this.source.initial.size,
-        this.signal,
-      ),
-      this.signal,
-      packaged?.archiveStart ?? this.source.initial.size,
-    );
-    abortIfNeeded(this.signal);
-    this.#facts = { ...this.#facts, dotnetBundleHeaderOffset: header ?? null };
-    return header;
   }
 
   async managedImage(): Promise<ManagedImageLocationResult> {
     abortIfNeeded(this.signal);
-    if (this.#facts.managedImage !== undefined) return this.#facts.managedImage;
+    if (this.facts.managedImage !== undefined) return this.facts.managedImage;
     const observed = await locateManagedImage(
       (offset, length) =>
         readFileHandleRange(
@@ -195,66 +246,11 @@ export class ArtifactEmbeddedFormatProbes {
       this.source.initial.size,
     );
     abortIfNeeded(this.signal);
-    this.#facts = { ...this.#facts, managedImage: observed };
+    this.facts = { ...this.facts, managedImage: observed };
     return observed;
-  }
-
-  async bunStandalone(): Promise<BunStandaloneProbe> {
-    abortIfNeeded(this.signal);
-    if (this.#facts.bunStandalone !== undefined)
-      return this.#facts.bunStandalone;
-    const observed = await probeBunStandaloneGraph(
-      artifactFileByteSource(
-        this.source.handle,
-        this.source.initial.size,
-        this.signal,
-      ),
-      this.signal,
-      this.limits.bun,
-    );
-    abortIfNeeded(this.signal);
-    this.#facts = { ...this.#facts, bunStandalone: observed };
-    return observed;
-  }
-
-  async denoStandalone(): Promise<DenoStandaloneProbe> {
-    abortIfNeeded(this.signal);
-    if (this.#facts.denoStandalone !== undefined)
-      return this.#facts.denoStandalone;
-    const packaged = await this.pyInstaller();
-    const observed = await locateDenoStandalone(
-      this.source.handle,
-      this.source.initial.size,
-      this.signal,
-      packaged === undefined
-        ? undefined
-        : {
-            start: packaged.archiveStart,
-            end: packaged.archiveStart + packaged.packageLength,
-          },
-    );
-    abortIfNeeded(this.signal);
-    this.#facts = { ...this.#facts, denoStandalone: observed };
-    return observed;
-  }
-
-  recognitionLimitations(): string[] {
-    const { bunStandalone, nodeSeaRecognitionFailure } = this.#facts;
-    return [
-      ...(bunStandalone?.status === "limited"
-        ? [
-            `Bun graph recognition remains unknown: ${bunStandalone.failure.message}`,
-          ]
-        : []),
-      ...(nodeSeaRecognitionFailure === undefined
-        ? []
-        : [
-            `Node SEA recognition remains unknown: ${nodeSeaRecognitionFailure.message}`,
-          ]),
-    ];
   }
 
   completedFacts(): ArtifactEmbeddedFormatProbeFacts {
-    return this.#facts;
+    return { ...this.facts, sourceState: this.#sourceState };
   }
 }

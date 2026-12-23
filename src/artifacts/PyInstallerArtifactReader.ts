@@ -1,3 +1,4 @@
+import { artifactFileByteSource } from "./ArtifactFileRange.js";
 import { hasElfMagic } from "../domain/binaryContainer.js";
 import type { PyInstallerAdmission } from "./pyinstaller/PyInstallerAdmission.js";
 import type { Readable } from "node:stream";
@@ -484,9 +485,10 @@ export class PyInstallerArtifactReader implements ArtifactReader {
     size: number,
     signal?: AbortSignal,
   ): Promise<PyInstallerCookie> {
-    const found = await observePyInstallerCookie(handle, size, signal);
-    if (!found.ok) throw failure(found.error);
-    const observed = found.value;
+    const observed = await observePyInstallerCookie(
+      artifactFileByteSource(handle, size, signal),
+      signal,
+    );
     if (observed.state === "absent")
       throw unsupportedArtifact(
         "pyinstaller",

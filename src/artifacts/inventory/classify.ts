@@ -34,6 +34,7 @@ import type { AsarHeaderAdmission } from "../../config/asarHeaderAdmission.js";
 import { isTruncatedRiffXma2Selection } from "../../domain/mediaAssetFormats.js";
 import {
   ArtifactEmbeddedFormatProbes,
+  type EmbeddedPackageProbes,
   type ArtifactEmbeddedFormatProbeFacts,
 } from "../ArtifactEmbeddedFormatProbes.js";
 import type { BunStandaloneProbe } from "../bun/BunModuleGraphLayout.js";
@@ -299,7 +300,7 @@ export const classifyAndHashRootForInventory = async (
 };
 
 type DenoPresentProbe = Extract<
-  Awaited<ReturnType<ArtifactEmbeddedFormatProbes["denoStandalone"]>>,
+  Awaited<ReturnType<EmbeddedPackageProbes["denoStandalone"]>>,
   { readonly status: "present" }
 >;
 
@@ -328,7 +329,7 @@ export type EmbeddedExecutablePackageProbe =
     };
 
 export const classifyEmbeddedExecutablePackage = async (
-  probes: ArtifactEmbeddedFormatProbes,
+  probes: EmbeddedPackageProbes,
   nativeFormat: string,
   signal?: AbortSignal,
 ): Promise<EmbeddedExecutablePackageProbe> => {
