@@ -509,6 +509,7 @@ cliTest(
       format_metadata: {
         timeline: { sprite_id: 23, frame: 2 },
         clip: { depth: 4, key_code: 13, events: ["keyPress"] },
+        handler_header: 'on (keyPress "<Enter>")',
         reconstruction: { source: "nextFrame();" },
       },
     });
@@ -525,6 +526,7 @@ cliTest(
       source_location: null,
       format_metadata: {
         button: { character_id: 2, events: ["release"] },
+        handler_header: "on (release)",
         reconstruction: { source: "stop();" },
       },
     });

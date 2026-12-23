@@ -445,6 +445,63 @@ describe("AVM1 button handlers", () => {
   const character = [1, 9, 0, 1, 0, 0];
   const button2 = (...actions: number[]) =>
     swfTag(34, Buffer.from([1, 0, 0, 10, 0, ...character, 0, 0, ...actions]));
+  it.each([
+    [3, 0, "on (rollOver, rollOut)"],
+    [0, 0, undefined],
+    [8, 7, undefined],
+    [0x100, 0, undefined],
+    [0x81, 0, undefined],
+    [0, 1, 'on (keyPress "<Left>")'],
+    [0, 19, 'on (keyPress "<Escape>")'],
+    [0, 65, 'on (keyPress "A")'],
+    [0, 34, 'on (keyPress "\\"")'],
+    [4, 92, 'on (press, keyPress "\\\\")'],
+    [0, 127, undefined],
+  ] as const)(
+    "renders only complete button conditions %i and key %i",
+    (bits, key, expected) => {
+      const flags = bits | (key << 9);
+      const result = decode(
+        swfMovie([button2(0, 0, flags & 255, flags >> 8, 7, 0)]),
+      );
+      if (!result.ok) throw new Error(result.error.message);
+      const metadata = result.value.scripts[0]!.metadata;
+      expect(metadata).toMatchObject({
+        button: { conditions: flags },
+        reconstruction: { source: "stop();" },
+      });
+      expect(metadata.handler_header).toBe(expected);
+      const declaration = formatMetadataDeclaration(metadata);
+      expect(declaration).toMatchObject({ facts: { button: metadata.button } });
+      expect(declaration).toEqual(
+        formatMetadataDeclaration({
+          ...metadata,
+          handler_header: "different presentation",
+        }),
+      );
+    },
+  );
+
+  it("gives all action bodies priority when only one header fits", () => {
+    const bytes = swfMovie([button2(5, 0, 4, 0, 0, 0, 0, 8, 0, 7, 0)]);
+    const decoder = createSwfDecoder(bytes.length, {
+      ...DEFAULT_SWF_READER_LIMITS,
+      symbol_bytes: 3 + "stop();\n".length + "on (press)".length,
+    });
+    if (!decoder.ok) throw new Error(decoder.error.message);
+    expect(decoder.value.write(bytes).ok).toBe(true);
+    const result = decoder.value.finish();
+    if (!result.ok || !("scripts" in result.value))
+      throw new Error("Missing action lists");
+    const [first, second] = result.value.scripts;
+    expect(first?.metadata.handler_header).toBe("on (press)");
+    expect(second?.metadata.reconstruction).toEqual({
+      status: "inferred",
+      source: "stop();",
+    });
+    expect(second?.metadata).not.toHaveProperty("handler_header");
+  });
+
   it.each(["FWS", "CWS"])(
     "keeps the tag offset and individual handler bytes in %s",
     (signature) => {
@@ -459,6 +516,7 @@ describe("AVM1 button handlers", () => {
       expect(scripts.map((row) => row.metadata)).toMatchObject([
         {
           tag_code: 7,
+          handler_header: "on (release)",
           button: {
             character_id: 5,
             conditions: null,
@@ -469,6 +527,7 @@ describe("AVM1 button handlers", () => {
         },
         {
           tag_code: 34,
+          handler_header: "on (press)",
           button: {
             character_id: 1,
             conditions: 4,
@@ -479,6 +538,7 @@ describe("AVM1 button handlers", () => {
         },
         {
           tag_code: 34,
+          handler_header: 'on (release, keyPress "<Enter>")',
           button: {
             character_id: 1,
             conditions: 6664,

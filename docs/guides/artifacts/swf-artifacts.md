@@ -172,6 +172,20 @@ associated with a handler. A conditional record also preserves its raw
 specify more than one event. The inferred source covers the handler body.
 The extracted bytes omit the button graphics, sizes and conditions.
 
+### Read handler declarations
+
+When the recorded conditions have an ActionScript spelling,
+`format_metadata.handler_header` shows the declaration. For example, a
+button with the release flag and key code 13 has the header
+`on (release, keyPress "<Enter>")`. A clip that listens for each frame has
+`onClipEvent (enterFrame)`. Read the body separately in
+`reconstruction.source` when available.
+
+The reader omits the header for unrecognized keys, transitions without
+a matching event name and combined clip events that require different
+declarations. It gives script bodies priority if the shared allowance
+runs low. The original event flags and action bytes remain available.
+
 ### Read ActionScript 1 and 2
 
 For an AVM1 action list, check `format_metadata.reconstruction`.
