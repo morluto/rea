@@ -476,11 +476,15 @@ also shows empty arrays and objects, and an untyped value can start
 as `null`. When the bytecode names a type for a null coercion, it must
 match the slot's public `String`, `Object` or `Array` name exactly.
 
-Integer addition, subtraction and multiplication can use parameters and
-integer literals in either order. For example, `var total = AVM2.add_i(arg1, 1);`
-keeps the integer operation before the function is created. The result
-fits an untyped slot, an `int` slot or a `Number` slot. Every slot needs a
-unique public name and a single compatible write.
+A captured calculation such as `var factor = (arg1 * 0.5);` keeps the
+operand order. For `+`, `-`, `*`, `/` and `%`, both operands must be
+numeric literals or parameters declared as `Number`, `int` or `uint`.
+The result fits a `Number` or untyped slot.
+
+Integer addition, subtraction and multiplication keep the explicit
+operation, as in `var total = AVM2.add_i(arg1, 1);`. Their results also
+fit an `int` slot. Every slot needs a unique public name and a single
+compatible write.
 
 The listing also shows numeric and Boolean conversions, unary operators
 and type checks. A named reference such as `String` or `model.Item` can
@@ -715,8 +719,12 @@ The instructions `coerce_b`, `coerce_i`, `coerce_d` and `coerce_u` print as
 their corresponding conversions. This also applies to an integer
 conversion after a counter update or before a `try` block.
 
-A string conversion prints as `String(value)`. A coercion to a string or
-object maps both `null` and `undefined` to `null`. The listing keeps
+A string conversion prints as `String(value)`. An object conversion prints
+as `AVM2.convert_o(value)`. It throws for `null` or `undefined` and leaves
+other values unchanged.
+
+A coercion to a string or object maps both `null` and `undefined` to `null`.
+The listing keeps
 `AVM2.coerce_s(value)` or `AVM2.coerce_o(value)` as pseudocode when that
 distinction matters. A known string, such as `"hello " + name`, passes
 through either coercion unchanged. For other named types, a listing such
