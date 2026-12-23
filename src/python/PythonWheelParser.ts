@@ -47,6 +47,7 @@ import {
   throwZipPackageFailure,
   Zip64TailReader,
   ZIP_READER_OPTIONS,
+  checkZipPackageShortfall,
   zipDirectoryRecords,
   zipEntryNameLimitations,
   zipEntryPath,
@@ -218,8 +219,9 @@ export const parsePythonWheel = async (
       PYTHON_WHEEL_FORMAT,
       "Selected file is not a ZIP archive (Python wheel).",
     );
+  const zipSource = new RandomAccessZipReader(source, artifact.path);
   const reader = new ZipReader(
-    new Zip64TailReader(new RandomAccessZipReader(source, artifact.path)),
+    new Zip64TailReader(zipSource),
     ZIP_READER_OPTIONS,
   );
   const limitations: string[] = [...BASE_LIMITATIONS];
@@ -253,6 +255,13 @@ export const parsePythonWheel = async (
         entries.push(entry);
       }
     } catch (cause: unknown) {
+      await checkZipPackageShortfall(
+        cause,
+        zipSource,
+        PYTHON_WHEEL_FORMAT,
+        input.max_entries,
+        signal,
+      );
       return wrapZipFailure(cause);
     }
     assertArtifactReadActive(signal);

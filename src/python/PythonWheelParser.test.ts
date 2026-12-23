@@ -6,6 +6,7 @@ import { expect, it, vi } from "vitest";
 
 import { fixtureArtifact } from "../../tests/fixtures/artifactEvidence.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { expectZipPackageShortfall } from "../../tests/support/expectZipPackageShortfall.js";
 import { expectZipEnumerationEntryLimit } from "../../tests/support/expectZipEnumerationEntryLimit.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { bufferByteSource } from "../domain/byteSource.js";
@@ -620,6 +621,10 @@ it("refuses bytes that are not a ZIP as another format", async () => {
     constructor: ParseFailureError,
     failure: { kind: "unrecognized" },
   });
+});
+
+it("distinguishes incomplete ZIP records from a missing directory at an entry boundary", async () => {
+  await expectZipPackageShortfall("python-wheel", parse);
 });
 
 it.each(["P", "PK", "PK\x03", "PK\x07"])(
