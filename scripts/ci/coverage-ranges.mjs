@@ -15,6 +15,20 @@ const fitsDigit = (value) => value >= 0 && value < rangeRadix;
 const omittedRange = -1;
 const firstFiniteRange = omittedRange - 1;
 
+function positioned(value) {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    typeof value.start === "object" &&
+    value.start !== null &&
+    !Array.isArray(value.start) &&
+    typeof value.end === "object" &&
+    value.end !== null &&
+    !Array.isArray(value.end)
+  );
+}
+
 function omittedPosition(value) {
   if (!value || Object.getPrototypeOf(value) !== Object.prototype) return false;
   for (const key in value) {
@@ -41,7 +55,7 @@ function plainRange(range) {
 }
 
 function pack(range, lines) {
-  if (!range || typeof range !== "object" || Array.isArray(range)) return;
+  if (!positioned(range)) return;
   const { start, end } = range;
   if (!validRange(start?.line, start?.column, end?.line, end?.column))
     return packIncompleteRange(range);
@@ -95,8 +109,7 @@ function unpack(range, lines) {
     startColumn = value % rangeRadix;
     endLine = Math.floor(delta / rangeRadix);
   } else {
-    if (!Array.isArray(range))
-      return range && typeof range === "object" ? range : undefined;
+    if (!Array.isArray(range)) return positioned(range) ? range : undefined;
     [startLine, startColumn, endLine, endColumn] = range;
     if (range.length !== 4) {
       if (!lines?.short || (range.length !== 2 && range.length !== 3)) return;
