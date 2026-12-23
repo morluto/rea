@@ -82,6 +82,8 @@
 
 - Keep the MCP launcher on the selected Nix profile or NixOS system path so that the CLI and Node.js change together during upgrades and rollbacks.
 
+- Reuse the full MCP catalog when every current tool family is selected, including `--tool-pack all`. The saved family list still controls which tools appear after an upgrade.
+
 - Refresh saved MCP registrations with `rea setup` after Nix has collected the old REA package and runtime.
 
 - Suggest the existing JVM class, SQLite, EVTX and Python bytecode readers when artifact inspection finds those files in a directory. [#22057](https://github.com/morluto/rea/issues/22057). Thanks @Zarl-prog.
