@@ -611,7 +611,9 @@ stays opaque because it could shadow a name on the other path.
 
 A condition can guard a single protected return, including inside a loop.
 The branch and the jump over the handler must lead to the same next
-instruction. If the catch-all handler only restores the scope and saves
+instruction. Debug records can sit between the guard and the protected
+range, or between the handler's assignment and the join.
+If the catch-all handler only restores the scope and saves
 the exception, the listing shows both the catch binding and the original
 local. For example, `local3 = caught3;` keeps the value visible to code
 after the condition. When the condition is false, the local keeps its

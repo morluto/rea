@@ -203,6 +203,7 @@ const handlerStart = (
     } else requireByte(input, 0x82);
   }
   const caught = register(input, true);
+  if (destination !== undefined) input.skipDebug(strings, destination);
   if (frame === caught) throw new ScriptStop("unsupported", target);
   if (
     destination !== undefined &&
@@ -243,6 +244,7 @@ const conditionalReturn = (
   region: Region,
   limits: HandlerLimits,
   handler: ReturnType<typeof handlerStart>,
+  strings: readonly string[],
 ) => {
   const { start, end } = region;
   const { caught, frame, destination: resume } = handler;
@@ -255,11 +257,18 @@ const conditionalReturn = (
     bytes[end - 1] !== 0x48
   )
     return;
+  const positionsOnly = (from: number, to: number) => {
+    const gap = new AbcCursor(input.reader);
+    gap.offset = from;
+    gap.skipDebug(strings, to);
+    return gap.offset === to;
+  };
   const discard =
-    handler.startAt + 3 === resume &&
+    handler.startAt + 3 <= resume &&
     bytes[handler.startAt] === 0x20 &&
     bytes[handler.startAt + 1] === 0x82 &&
-    bytes[handler.startAt + 2] === 0x29;
+    bytes[handler.startAt + 2] === 0x29 &&
+    positionsOnly(handler.startAt + 3, resume);
   if (!discard && handler.startAt !== resume) return;
   checkHandler(limits, region, caught, frame);
   let mark: number | undefined;
@@ -270,13 +279,19 @@ const conditionalReturn = (
       const { source } = locals;
       if (done) return false;
       if (op === 0x1b) throw new ScriptStop("unsupported", source.offset);
-      if (source.offset < start) return false;
       if (
-        source.offset === start &&
+        source.offset <= start &&
         branches.startsGuard(resume) &&
-        !source.stack.length
-      )
+        !source.stack.length &&
+        positionsOnly(source.offset, start)
+      ) {
         mark = source.statements.length;
+        if (source.offset < start) {
+          input.offset = start;
+          return true;
+        }
+      }
+      if (source.offset < start) return false;
       if (
         source.offset >= end ||
         mark !== source.statements.length ||
@@ -334,7 +349,13 @@ export const guardedBlock = (
       error.status !== "unsupported"
     )
       throw error;
-    const conditional = conditionalReturn(input, region, limits, handler);
+    const conditional = conditionalReturn(
+      input,
+      region,
+      limits,
+      handler,
+      strings,
+    );
     if (!conditional) throw error;
     source.budget.restore(mark);
     input.offset = setup;
