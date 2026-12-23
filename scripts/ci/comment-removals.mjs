@@ -2,6 +2,15 @@ import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
 
+const blankLines = (text, at) => {
+  let count = 0;
+  while (text[at] === "\n" || text.startsWith("\r\n", at)) {
+    at += text[at] === "\n" ? 1 : 2;
+    count++;
+  }
+  return count;
+};
+
 function removesProse(before, after) {
   if (after.length >= before.length || before.includes("\uFFFD")) return false;
   const { parse } = require("@babel/parser");
@@ -34,13 +43,11 @@ function removesProse(before, after) {
     cursor = next;
     if (after.startsWith(before.slice(line, next), offset)) {
       offset += next - line;
-    } else if (
-      before.startsWith("\r\n", next) &&
-      !after.startsWith("\r\n", offset)
-    ) {
-      cursor += 2;
-    } else if (before[next] === "\n" && after[offset] !== "\n") {
-      cursor++;
+    } else {
+      const removed = blankLines(before, cursor) - blankLines(after, offset);
+      if (removed < 0) return false;
+      for (let i = 0; i < removed; i++)
+        cursor += before[cursor] === "\n" ? 1 : 2;
     }
   }
   return before.slice(cursor) === after.slice(offset);
