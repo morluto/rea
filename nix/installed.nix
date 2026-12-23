@@ -1,5 +1,7 @@
 {
+  lib,
   runCommand,
+  xz,
   jq,
   nodejs,
   procps,
@@ -79,5 +81,6 @@ runCommand "rea-installed-check" { nativeBuildInputs = [ jq ]; } ''
     | .manifest.root_format == "elf" and .coverage.status == "complete"
   ' elf.json
   fromClient ${nodejs}/bin/node ${./terminal.mjs} ${rea}
+  fromClient ${nodejs}/bin/node ${./swf.mjs} "$cli" ${lib.getExe' xz "xz"}
   touch "$out"
 ''
