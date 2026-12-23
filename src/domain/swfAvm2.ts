@@ -136,6 +136,9 @@ export const inferAvm2 = (
               ? { methodCount: limits.methodCount }
               : {}),
             parameterNames: limits.parameterNames ?? [],
+            ...(limits.parameterSlots
+              ? { parameterSlots: limits.parameterSlots }
+              : {}),
             guarded: {
               start: input.offset,
               ...(outer ? { outer } : {}),
@@ -406,7 +409,8 @@ export const inferAvm2 = (
             const method = input.uint();
             if (limits.methodCount === undefined) return fail("unsupported");
             if (method >= limits.methodCount) return fail("malformed");
-            if (limits.guarded?.binding) return fail("unsupported");
+            if (limits.guarded?.binding || limits.parameterSlots)
+              return fail("unsupported");
             limits.scopeAccess?.();
             if (
               conditional ||
@@ -514,7 +518,14 @@ export const inferAvm2 = (
             break;
           case 0x66: {
             const id = input.uint();
-            if (source.stack.at(-1)?.scope?.id === id) {
+            const key = pools.multinameKeys?.get(id);
+            if (key !== undefined) {
+              const receiver = source.pop().text;
+              const label = source.string(key).text;
+              source.push(
+                `${lexical("AVM2")}.getproperty(${receiver}, ${id}, ${label})`,
+              );
+            } else if (source.stack.at(-1)?.scope?.id === id) {
               source.push(member(typeReference(id)), "lexical");
             } else source.push(member(address(id)));
             break;

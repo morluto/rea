@@ -13,6 +13,7 @@ import {
 
 export interface LocalLimits {
   guarded?: { start: number; outer?: Avm2Locals; binding?: string };
+  parameterSlots?: number;
   initialized?: ReadonlySet<number>;
   caught?: { index: number; typed: boolean };
   locals: number;
@@ -98,14 +99,16 @@ export class Avm2Locals {
 
   scopeSlot(input: AbcCursor) {
     const binding = this.limits.guarded?.binding;
-    if (
-      !binding ||
-      input.byte() !== 2 ||
-      input.byte() !== 0x6c ||
-      input.uint() !== 1
-    )
-      throw new ScriptStop("unsupported", this.source.offset);
-    return binding;
+    const count = this.limits.parameterSlots ?? 0;
+    if (binding || count) {
+      const scope = input.byte();
+      if (input.byte() === 0x6c) {
+        const slot = input.uint();
+        if (scope === 2 && slot === 1 && binding) return binding;
+        if (scope === 1 && slot > 0 && slot <= count) return this.read(slot);
+      }
+    }
+    throw new ScriptStop("unsupported", this.source.offset);
   }
 
   read(index: number) {
@@ -142,8 +145,11 @@ export class Avm2Locals {
   }
 
   checkCatchWrite(index: number) {
-    const { caught } = this.limits;
-    if (caught?.typed && caught.index === index)
+    const { caught, parameterSlots = 0 } = this.limits;
+    if (
+      (caught?.typed && caught.index === index) ||
+      (index > 0 && index <= parameterSlots)
+    )
       throw new ScriptStop("unsupported", this.source.offset);
   }
 

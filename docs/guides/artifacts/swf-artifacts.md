@@ -521,8 +521,13 @@ operation explicit. For example,
 the constructor runs. The reader leaves the runtime result unknown.
 
 A static name with exactly one package namespace in its lookup set can
-identify a type, member or class. A set with several namespaces stays
-unresolved. A package reference can retain its full name. For example, a
+identify a type, member or class. For a read on an explicit receiver with
+several possible namespaces, the listing can show
+`AVM2.getproperty(value, 1, "label")`. The number is the original ABC
+multiname index and the string is the local name. The listing leaves the
+selected namespace, type names and lexical lookups unresolved.
+
+A package reference can retain its full name. For example, a
 method that looks up `flash.Lib` and calls its public `trace` method can
 produce `(flash.Lib).trace("hello");`. A public member with a reserved
 name uses brackets, as in `(items)["each"](callback);` or
@@ -635,13 +640,21 @@ handler overwrites a typed catch register, the new value may have a
 different type. The reader leaves that handler opaque. A hidden
 type name or multiple handlers can prevent reconstruction.
 
-For a catch-all handler built with `newcatch`, the ABC exception table can
-supply the original name. For example, the listing can show
-`catch (problem:*) { return problem; }`. The reader checks that the handler
+For a handler built with `newcatch`, the ABC exception table can supply
+both the original binding and a public exception type. For example, a
+listing can show `catch (problem:*) { return problem; }` or
+`catch (problem:events.Issue) { throw problem; }`. The binding cannot hide
+the type or its package. The reader checks that the handler
 stores the exception in the first slot of the catch object, then reads that
 slot from the same scope. It also checks the scope cleanup and the register
 that held the object. A private or ambiguous name, a different slot or an
 unverified jump leaves the handler unsupported.
+
+A compiler may copy parameters into the activation object before `try`.
+When each parameter has one matching untyped slot, the listing uses the
+parameter name or its `arg1`, `arg2`, … label in either arm. The first
+slot of the catch object still refers to the exception. A write to a
+copied register or slot leaves the method unsupported.
 
 If the protected range falls through, the jump over the handler identifies
 where the paths meet. Instructions between the catch register assignment

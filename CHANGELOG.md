@@ -48,6 +48,8 @@
 
 - Show the null check in ActionScript 3 object conversions as `AVM2.convert_o(value)`. [#23862](https://github.com/morluto/rea/pull/23862). Thanks @XiaoBinGan.
 
+- Keep the lookup index and local name when an ActionScript 3 property read searches several namespaces.
+
 - Keep prefix counter updates inside ActionScript 3 loop tests, including the final comparison and tests that start with debug records.
 
 - Omit empty `else` blocks created by ActionScript 3 debug positions.
@@ -70,7 +72,7 @@
 
 - Use brackets for ActionScript 3 public member names such as `each` that would otherwise read as keywords.
 
-- Recover named ActionScript 3 catch bindings and rethrows from `newcatch` scopes.
+- Recover named ActionScript 3 catch bindings, public exception types and rethrows from `newcatch` scopes. Follow read-only parameter copies in the protected code and the handler.
 
 - Distinguish [an unnamed AVM1 constructor](https://github.com/morluto/rea/pull/23831) from a property named `"undefined"`. When both argument array flags are set, [read the AVM2 rest array](https://github.com/morluto/rea/pull/23828). Thanks @XiaoBinGan.
 
