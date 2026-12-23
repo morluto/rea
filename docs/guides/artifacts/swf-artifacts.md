@@ -90,7 +90,8 @@ whitespace and comments are unknown.
 
 The reader handles straight-line timeline commands, literal and constant
 pool pushes, variables, member access, common expressions and trace calls.
-A branch or an unsupported operation returns `unsupported`. A broken action
+A branch, a reserved identifier or a statement that would move a saved
+read past a side effect returns `unsupported`. A broken action
 record or stack underflow returns `malformed`. The zero-based `offset` is
 relative to the extracted bytes. Both results omit partial source and leave
 the original bytes available for extraction.

@@ -99,6 +99,8 @@ class ScriptExpressions {
   }
 
   emit(statement: string): void {
+    if (this.stack.length !== 0)
+      throw new ScriptStop("unsupported", this.offset);
     this.charge(statement + "\n");
     this.statements.push(statement);
   }
@@ -119,7 +121,7 @@ const identifier = (name: ScriptValue, offset: number): string => {
   if (
     name.literal === undefined ||
     !/^[A-Za-z_$][\w$]*$/u.test(name.literal) ||
-    /^(?:break|case|catch|class|const|continue|default|delete|do|else|extends|false|finally|for|function|if|import|in|instanceof|new|null|return|switch|throw|true|try|typeof|var|void|while|with)$/u.test(
+    /^(?:abstract|as|boolean|break|byte|case|cast|catch|char|class|const|continue|debugger|default|delete|do|double|dynamic|each|else|enum|export|extends|false|final|finally|float|for|function|get|goto|if|implements|import|in|include|instanceof|int|interface|internal|is|long|namespace|native|new|null|override|package|private|protected|public|return|set|short|static|super|switch|synchronized|this|throw|throws|to|transient|true|try|typeof|use|var|virtual|void|volatile|while|with|yield)$/u.test(
       name.literal,
     )
   )
@@ -193,7 +195,11 @@ const readOperands = (
     const count = data.u16(0);
     at = 2;
     pool = [];
-    for (let i = 0; i < count; i++) pool.push(string());
+    for (let i = 0; i < count; i++) {
+      const value = string();
+      source.charge(value.text);
+      pool.push(value);
+    }
   } else if (code === 0x96) {
     while (at < size) {
       readValue();
