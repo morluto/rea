@@ -54,13 +54,15 @@ Every call runs six static byte detectors over the examined prefix
   `initial_sp`, and `reset_code_address`. `basis` says how REA chose the base:
   - `function-pointers`: a program names its own functions by address. REA counts,
     for every 32-byte step, how many possible code pointers in the examined bytes
-    land on a function start (`push` with `lr`). A base stands out when at least 8
-    pointers match and the next best base gets no more than half as many. A file
-    with several programs can have several such bases. REA gives a table the one
-    base where Reset and at least 80% of the table's handlers land on code. If
-    none or more than one fits, REA does not choose. `function_pointers` gives the
-    counts. This finds firmware that starts after a bootloader or a SoftDevice,
-    such as `0x8004000` or `0x26000`, or behind an update header.
+    land on a function start (`push` with `lr`). The bases that stand out have at
+    least 8 matches and at least twice as many as the bases below them. A file with
+    several programs can have several. A table gets such a base only when all of
+    these hold for exactly one: its Reset and at least 80% of its handlers land on
+    code, its own address is in the same memory region and 128-byte aligned (a
+    file's only table may be unaligned), and no other table of that program lies
+    between it and its Reset. `function_pointers` gives the matches, and the most
+    that any other base has. This finds firmware that starts after a bootloader or
+    a SoftDevice, such as `0x8004000` or `0x26000`, or behind an update header.
   - `standard-flash-window` or `page-aligned-minimum-handler`: the pointers and
     the handlers do not agree on one base, so REA reports the first common address
     that fits. `function_pointers` is `null` and the note calls the address a
@@ -68,8 +70,11 @@ Every call runs six static byte detectors over the examined prefix
     references. Only tables in the first 64 KiB, at an offset that is a multiple
     of 128, get a guess, and never one that puts Reset on blank bytes.
 
-  Confirmed tables come first. All counts come from the examined bytes, so raise
-  `max_scan_bytes` when the file is longer.
+  Tables with counts come first. All counts come from the examined bytes, so raise
+  `max_scan_bytes` when the file is longer. REA cannot place small programs with
+  few function pointers, programs whose handlers come before their table, or
+  tables whose offset is not a multiple of 32. When a file holds too many possible
+  pointers or tables to check, `limitations` says so and coverage is `partial`.
 
 - **Opening the candidate**: Because the vector table does not identify a specific
   M profile (`armv6-m` vs. `armv7-m` vs. `armv8-m.main`), `open_binary_arguments`

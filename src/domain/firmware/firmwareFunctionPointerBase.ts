@@ -8,8 +8,10 @@ const MIN_LEAD_OVER_NEXT_BASE = 2;
 const MAX_PROGRAMS_PER_REGION = 8;
 const MIN_DISTINCT_HANDLERS = 2;
 const HANDLERS_ON_CODE_SHARE = 0.8;
+const VECTOR_TABLE_ALIGNMENT_BYTES = 128;
 const YIELD_BYTES = 1024 * 1024;
 const YIELD_PAIRS = 1 << 22;
+const YIELD_BASES = 1 << 20;
 export const MAX_POINTER_CHECK_ENTRIES = 1 << 18;
 const MAX_POINTER_CHECK_PAIRS = 1 << 28;
 
@@ -21,18 +23,18 @@ export interface VectorTableCode {
 
 export interface ProgramBases {
   readonly examinedPointers: number;
-  readonly programs: readonly {
+  readonly ranked: readonly {
     readonly base: number;
     readonly atFunctionStart: number;
   }[];
-  readonly nextBestBase: number;
+  readonly standingOut: number;
 }
 
 export interface FunctionPointerEvidence {
   readonly base: number;
   readonly examined: number;
   readonly atFunctionStart: number;
-  readonly nextBestBase: number;
+  readonly bestOtherBase: number;
 }
 
 export const memoryRegion = (address: number): number => address >>> 24;
@@ -71,6 +73,7 @@ export class ThumbProgramPointers {
   readonly #startsByStepOffset: readonly (readonly number[])[];
   readonly #targetsByRegion: ReadonlyMap<number, ReadonlySet<number>>;
   readonly #basesByRegion = new Map<number, ProgramBases | undefined>();
+  #pairsLeft = MAX_POINTER_CHECK_PAIRS;
 
   private constructor(
     readonly bytes: Buffer,
@@ -136,7 +139,8 @@ export class ThumbProgramPointers {
       this.#startsByStepOffset[target % BASE_STEP_BYTES] ?? [];
     let pairs = 0;
     for (const target of targets) pairs += startsFor(target).length;
-    if (pairs > MAX_POINTER_CHECK_PAIRS) return undefined;
+    if (pairs > this.#pairsLeft) return undefined;
+    this.#pairsLeft -= pairs;
 
     const first =
       Math.floor(
@@ -162,6 +166,7 @@ export class ThumbProgramPointers {
 
     const ranked: { base: number; atFunctionStart: number }[] = [];
     for (const [index, atFunctionStart] of matches.entries()) {
+      if (index % YIELD_BASES === 0) await breathe(checkActive);
       const last = ranked[MAX_PROGRAMS_PER_REGION];
       if (
         atFunctionStart === 0 ||
@@ -182,8 +187,8 @@ export class ThumbProgramPointers {
     );
     return {
       examinedPointers: targets.size,
-      programs: ranked.filter((_, index) => index <= lastProgram),
-      nextBestBase: nextAfter(lastProgram),
+      ranked,
+      standingOut: lastProgram + 1,
     };
   }
 }
@@ -206,20 +211,49 @@ const handlersLandOnCode = (
   return onCode >= handlers.length * HANDLERS_ON_CODE_SHARE;
 };
 
+const resetIsInOwnProgram = (
+  bytes: Buffer,
+  table: VectorTableCode,
+  base: number,
+  others: readonly VectorTableCode[],
+): boolean =>
+  !others.some(
+    (other) =>
+      other.tableOffset > table.tableOffset &&
+      other.tableOffset < table.resetCode - base &&
+      (base + other.tableOffset) % VECTOR_TABLE_ALIGNMENT_BYTES === 0 &&
+      handlersLandOnCode(bytes, other, base),
+  );
+
+const canHoldVectorTable = (
+  address: number,
+  table: VectorTableCode,
+  others: readonly VectorTableCode[],
+): boolean =>
+  memoryRegion(address) === memoryRegion(table.resetCode) &&
+  (address % VECTOR_TABLE_ALIGNMENT_BYTES === 0 || others.length === 0);
+
 export const placeByFunctionPointers = (
   bytes: Buffer,
   table: VectorTableCode,
   bases: ProgramBases,
+  others: readonly VectorTableCode[],
 ): FunctionPointerEvidence | undefined => {
-  const [only, another] = bases.programs.filter(({ base }) =>
-    handlersLandOnCode(bytes, table, base),
+  const fitting = bases.ranked.filter(
+    ({ base }, index) =>
+      index < bases.standingOut &&
+      canHoldVectorTable(base + table.tableOffset, table, others) &&
+      handlersLandOnCode(bytes, table, base) &&
+      resetIsInOwnProgram(bytes, table, base, others),
   );
-  return only === undefined || another !== undefined
-    ? undefined
-    : {
-        base: only.base,
-        examined: bases.examinedPointers,
-        atFunctionStart: only.atFunctionStart,
-        nextBestBase: bases.nextBestBase,
-      };
+  const [only] = fitting;
+  if (only === undefined || fitting.length > 1) return undefined;
+  const best = bases.ranked[0];
+  const rival = best?.base === only.base ? bases.ranked[1] : best;
+  return {
+    base: only.base,
+    examined: bases.examinedPointers,
+    atFunctionStart: only.atFunctionStart,
+    bestOtherBase: rival?.atFunctionStart ?? 0,
+  };
 };

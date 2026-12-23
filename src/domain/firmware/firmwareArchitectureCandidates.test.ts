@@ -366,7 +366,7 @@ describe("scanFirmwareArchitectureCandidates load address after a bootloader", (
         function_pointers: {
           examined: 48,
           at_function_start: 48,
-          next_best_base: expect.any(Number),
+          best_other_base: expect.any(Number),
         },
       }),
     ]);
@@ -469,10 +469,11 @@ describe("scanFirmwareArchitectureCandidates load address after a bootloader", (
           item.base_address,
           item.vector_table_address,
           item.function_pointers?.at_function_start,
+          item.function_pointers?.best_other_base,
         ]),
       ).toEqual([
-        [0, "0x8000000", "0x8000000", 24],
-        [at, applicationBase, `0x${linkedAt.toString(16)}`, 48],
+        [0, "0x8000000", "0x8000000", 24, 48],
+        [at, applicationBase, `0x${linkedAt.toString(16)}`, 48, 24],
       ]);
     },
   );
@@ -507,6 +508,55 @@ describe("scanFirmwareArchitectureCandidates load address after a bootloader", (
       basis: "function-pointers",
     });
   });
+
+  const revisionPair = (secondAt: number, secondSlot8?: number) => {
+    const revision = (functions: number): Buffer => {
+      const image = Buffer.alloc(0x800, 0x5a);
+      image.fill(0, 0, 0x100);
+      for (const [slot, word] of [
+        [0, 0x20008000],
+        [1, 0x08000101],
+        [2, 0x08000121],
+        [3, 0x08000121],
+      ] as const)
+        image.writeUInt32LE(word, slot * 4);
+      image.writeUInt16LE(0x4801, 0x100);
+      image.writeUInt16LE(0xe7fe, 0x120);
+      for (let index = 0; index < functions; index += 1) {
+        image.writeUInt16LE(0xb510, 0x200 + index * 34);
+        image.writeUInt32LE((0x08000200 + index * 34) | 1, 0x600 + index * 4);
+      }
+      return image;
+    };
+    const file = Buffer.alloc(secondAt + 0x800, 0x5a);
+    revision(0).copy(file);
+    const second = revision(12);
+    if (secondSlot8 !== undefined) second.writeUInt32LE(secondSlot8, 32);
+    second.copy(file, secondAt);
+    return file;
+  };
+
+  it.each([
+    [0x2020, undefined],
+    [0x10020, undefined],
+    [0x2000, undefined],
+    [0x2020, 0x12345678],
+  ])(
+    "never ties a table to another revision of its program at offset %i",
+    async (secondAt, slot8) => {
+      const candidate = await vectorTableCandidate(
+        revisionPair(secondAt, slot8),
+      );
+      const first = candidate?.load_base_candidates?.find(
+        ({ table_file_offset }) => table_file_offset === 0,
+      );
+      expect(first).toMatchObject({
+        base_address: "0x8000000",
+        basis: "standard-flash-window",
+        function_pointers: null,
+      });
+    },
+  );
 
   it("offers no address that puts Reset on blank bytes, and confirms none it did not read", async () => {
     const image = buildLinkedImage({ base: 0x08000000 });
@@ -607,6 +657,34 @@ describe("scanFirmwareArchitectureCandidates load address after a bootloader", (
         function_pointers: null,
       }),
     ]);
+  });
+
+  it("says so when the pointers go unchecked and no table is left", async () => {
+    const program = buildLinkedImage({ base: 0x1c000 });
+    const dense = Buffer.alloc(MAX_POINTER_CHECK_ENTRIES * 2 + 64);
+    dense.fill(Buffer.from([0x00, 0xb5]));
+    const report = await scanFixture(
+      "/tmp/unchecked.bin",
+      "8",
+      Buffer.concat([Buffer.alloc(32, 0x5a), program, dense]),
+    );
+    expect(
+      report.candidates.some((c) => c.detector === "cortex-m-vector-table"),
+    ).toBe(false);
+    expect(report.coverage.status).toBe("partial");
+    expect(report.limitations).toContainEqual(
+      expect.stringContaining("can be missing here"),
+    );
+  });
+
+  it("counts the fault handlers among the table's handlers", async () => {
+    const image = buildLinkedImage({ base: 0x1c000 });
+    expect(
+      (await vectorTableCandidate(image))?.load_base_candidates?.[0]?.basis,
+    ).toBe("function-pointers");
+    for (const [index, slot] of [4, 5, 6, 12].entries())
+      image.writeUInt32LE((0x1c000 + 0x60 + index * 4) | 1, slot * 4);
+    expect(await vectorTableCandidate(image)).toBeUndefined();
   });
 
   it("lets the caller cancel at each stage of the table search", async () => {

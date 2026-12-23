@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Find the load address of Cortex-M firmware that starts after a bootloader. `inspect_firmware_architecture_candidates` used to suggest the start of flash for these images. It now finds a vector table behind a header of any multiple of 32 bytes, checks where the image's own function pointers land, reports the counts, and calls the address a guess when they do not settle it.
+- Find the load address of Cortex-M firmware that starts after a bootloader. `inspect_firmware_architecture_candidates` used to suggest the start of flash for these images. It now checks where the image's function pointers and interrupt handlers land, also behind an update header, and reports the counts. It calls the address a guess when they do not settle it.
 
 - Preserve line breaks in long indented values when exporting CLI results as YAML.
 

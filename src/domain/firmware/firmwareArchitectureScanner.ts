@@ -409,9 +409,9 @@ const buildCandidateSnapshot = (options: {
     examined,
   );
   const candidates = unranked.map((item, idx) => ({ rank: idx + 1, ...item }));
-  if (vectorScan?.pointers_unchecked === true && vectorScan.total > 0)
+  if (vectorScan?.pointers_unchecked === true)
     limitations.push(
-      "The file holds too many possible function pointers to check a load address against. Confirm base_address from device or build information.",
+      "The file holds too many possible function pointers or vector tables to check a load address against, so a Cortex-M program in it can be missing here. Confirm base_address from device or build information.",
     );
   const allDetectorsCompleted =
     elf !== undefined &&
@@ -445,10 +445,14 @@ const buildCandidateSnapshot = (options: {
     status: candidates.length > 0 ? "candidates_found" : "unknown",
     coverage: {
       status: knownCoverage(
-        allDetectorsCompleted && examined === artifact.bytes,
-        allDetectorsCompleted
-          ? "unscanned trailing bytes"
-          : "cancelled detector stages",
+        allDetectorsCompleted &&
+          examined === artifact.bytes &&
+          vectorScan?.pointers_unchecked !== true,
+        !allDetectorsCompleted
+          ? "cancelled detector stages"
+          : examined < artifact.bytes
+            ? "unscanned trailing bytes"
+            : "unchecked function pointers",
       ),
       examined_bytes: examined,
       total_bytes: artifact.bytes,

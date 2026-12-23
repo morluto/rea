@@ -50,6 +50,7 @@ export const MAX_SAMPLE_LOCATIONS = 16;
 export const MAX_VECTOR_SCAN_OFFSET = 65536;
 const VECTOR_TABLE_STEP_BYTES = 32;
 const ALIGNED_TABLE_STEP_BYTES = 128;
+const MAX_COMPARED_VECTOR_TABLES = 1024;
 
 export interface UImageArchTraits {
   readonly cpuFamily: FirmwareCpuFamily;
@@ -494,6 +495,7 @@ const guessCortexMBase = (
 
 const CORE_VECTOR_SLOTS = 16;
 const MAX_VECTOR_SLOTS = CORE_VECTOR_SLOTS + 240;
+const OPTIONAL_CORE_SLOTS = [4, 5, 6, 7, 12] as const;
 
 const externalHandlers = (
   bytes: Buffer,
@@ -546,6 +548,12 @@ const readVectorTable = (bytes: Buffer, offset: number): VectorTable | null => {
     coreHandlers.push(codeAddr);
   }
   if (coreHandlers.length < 2) return null;
+  const optionalHandlers = OPTIONAL_CORE_SLOTS.flatMap((slot) => {
+    const word = readUint32At(bytes, offset + slot * 4, true);
+    return (word & 1) === 1 && memoryRegion(word) === resetRegion
+      ? [word - 1]
+      : [];
+  });
   return {
     tableOffset: offset,
     initialSp: sp,
@@ -555,6 +563,7 @@ const readVectorTable = (bytes: Buffer, offset: number): VectorTable | null => {
     handlers: [
       ...new Set([
         ...coreHandlers,
+        ...optionalHandlers,
         ...externalHandlers(bytes, offset, resetRegion),
       ]),
     ],
@@ -563,9 +572,13 @@ const readVectorTable = (bytes: Buffer, offset: number): VectorTable | null => {
 };
 
 const landsOnBlankBytes = (bytes: Buffer, offset: number): boolean => {
-  if (offset < 0 || offset + 4 > bytes.length) return false;
-  const word = readUint32At(bytes, offset, true);
-  return word === 0 || word === 0xffffffff;
+  if (offset < 0) return false;
+  const stored = bytes.subarray(offset, offset + 4);
+  return (
+    stored.length >= 2 &&
+    (stored.every((byte) => byte === 0) ||
+      stored.every((byte) => byte === 0xff))
+  );
 };
 
 const describePlacedTable = (
@@ -598,7 +611,7 @@ const evidenceForTable = (
         function_pointers: {
           examined: evidence.examined,
           at_function_start: evidence.atFunctionStart,
-          next_best_base: evidence.nextBestBase,
+          best_other_base: evidence.bestOtherBase,
         },
       });
 
@@ -649,15 +662,19 @@ export const scanCortexMVectorTableCandidates = async (
   checkActive?: () => void,
 ): Promise<CortexMVectorScanResult> => {
   const regions = new Set<number>();
+  const tables: VectorTable[] = [];
+  let manyTables = false;
   await forEachVectorTable(
     bytes,
-    ({ resetCode }) => {
-      regions.add(memoryRegion(resetCode));
+    (table) => {
+      regions.add(memoryRegion(table.resetCode));
+      if (tables.length < MAX_COMPARED_VECTOR_TABLES) tables.push(table);
+      else manyTables = true;
     },
     checkActive,
   );
   const pointers =
-    regions.size === 0
+    regions.size === 0 || manyTables
       ? undefined
       : await ThumbProgramPointers.read(bytes, regions, checkActive);
   let unchecked = regions.size > 0 && pointers === undefined;
@@ -679,7 +696,14 @@ export const scanCortexMVectorTableCandidates = async (
         const evidence =
           bases === undefined
             ? undefined
-            : placeByFunctionPointers(bytes, table, bases);
+            : placeByFunctionPointers(
+                bytes,
+                table,
+                bases,
+                tables.filter(
+                  ({ tableOffset }) => tableOffset !== table.tableOffset,
+                ),
+              );
         const candidate =
           evidence === undefined
             ? guessForTable(bytes, table, totalBytes)

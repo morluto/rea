@@ -166,11 +166,11 @@ export const cortexMLoadBaseCandidateSchema = z.strictObject({
     .strictObject({
       examined: uint,
       at_function_start: uint,
-      next_best_base: uint,
+      best_other_base: uint,
     })
     .nullable()
     .describe(
-      "Counts from the examined bytes: distinct words that could point to code in this memory region, how many land on a function start at base_address, and the most that do at any base that no program explains; null when the pointers and the table's own handlers do not agree on one base",
+      "Counts from the examined bytes: distinct words that could point to code in this memory region, how many land on a function start at base_address, and the most that do at any other base; null when the pointers and the table's own handlers do not agree on one base",
     ),
 });
 export type CortexMLoadBaseCandidate = z.infer<
@@ -451,7 +451,7 @@ export const cortexMBaseRationale = ({
 }: CortexMLoadBaseCandidate): string =>
   function_pointers === null
     ? `${base_address} is the first common address that fits, and the image's own function pointers do not confirm it`
-    : `base ${base_address} places ${String(function_pointers.at_function_start)} of ${String(function_pointers.examined)} possible code pointers on a function start, against ${String(function_pointers.next_best_base)} at the next best base, and the table's own handlers land on code`;
+    : `base ${base_address} places ${String(function_pointers.at_function_start)} of ${String(function_pointers.examined)} possible code pointers on a function start, against ${String(function_pointers.best_other_base)} at the best other base, and the table's own handlers land on code there`;
 
 const isVectorTableAligned = (candidate: CortexMLoadBaseCandidate): boolean =>
   BigInt(candidate.vector_table_address) % VECTOR_TABLE_ALIGNMENT === 0n;
@@ -478,7 +478,7 @@ const buildThumbRawBinarySuggestion = (
       admitted_today: false,
       open_binary_arguments: null,
       rizin_decoder_hint: { asm_arch: "arm", asm_bits: 16 },
-      note: "The file holds several vector tables, for example a bootloader and an application. File order does not say which one to open. Pick a row of load_base_candidates, ask which program is meant if it is unclear, then call open_binary with format raw-binary, architecture arm, an architecture_variant, and the base_address and vector_table_address of that row. Omit entry_point when vector_table_address is 128-byte aligned. Otherwise omit vector_table_address and set entry_point to the row's reset_code_address.",
+      note: "The file holds several vector tables, for example a bootloader and an application. File order does not say which one to open. Pick a row of load_base_candidates and ask which program is meant if it is unclear. A row whose function_pointers is null holds only a guess, so confirm its address first. Then call open_binary with format raw-binary, architecture arm, an architecture_variant, and the base_address and vector_table_address of that row. Omit entry_point when vector_table_address is 128-byte aligned. Otherwise omit vector_table_address and set entry_point to the row's reset_code_address.",
     };
   if (
     byteOrder === "little" &&
