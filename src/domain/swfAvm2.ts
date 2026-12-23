@@ -120,7 +120,8 @@ export const inferAvm2 = (
         new ScriptExpressions(budget),
         handler,
         limits,
-        (code, initialized, caught, onFallthrough) =>
+        pools.strings,
+        (code, initialized, caught, onFallthrough, outer) =>
           inferAvm2(code, pools, budget, {
             maxStack: limits.maxStack,
             locals: limits.locals,
@@ -132,6 +133,7 @@ export const inferAvm2 = (
               : {}),
             parameterNames: limits.parameterNames ?? [],
             guarded: true,
+            ...(outer ? { outer } : {}),
             setsDxns: !!limits.setsDxns,
             ...(onFallthrough ? { onFallthrough } : {}),
             initialized,
@@ -576,17 +578,13 @@ export const inferAvm2 = (
               op === 0xc2 ? "+" : "-",
               input,
               readIndex,
+              branches.startsLoopTest,
             );
             break;
           case 0xef:
-            input.byte();
-            input.uint();
-            input.byte();
-            input.uint();
-            break;
           case 0xf0:
           case 0xf1:
-            input.readPosition(op, pools.strings);
+            input.readDebug(op, pools.strings);
             break;
           default:
             return fail("unsupported");

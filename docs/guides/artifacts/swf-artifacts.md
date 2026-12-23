@@ -325,9 +325,9 @@ A script initializer that exports one public class or interface can
 produce a declaration such as
 `final class Catalog extends Base implements NumericLabels`. The reader
 checks the export, the class record and the entire instruction sequence.
-Source file and line records between the initial scope setup and the
-global scope lookup do not change the declaration. Byte offsets still
-include those records. A file record must refer to an existing string.
+Source file, line and local debug records can appear before the global
+scope lookup and after the export. Byte offsets still include those
+records. A file record must refer to an existing string.
 Look up the class in `classes` for its members and their method indexes.
 A compiler can install functions on the class before exporting it. A line
 such as `static var trace:Function = AVM2.newfunction(12);` inside the
@@ -506,9 +506,17 @@ value and rejoin before the branch back to the body. A nested loop
 must finish before its enclosing test and stay within its conditional
 arm. A jump between loop bodies prevents reconstruction. More than
 32 nested loops return `limited`.
+If the initial jump skips only the label, the first iteration begins
+before the test. When the loop has statements, the listing shows
+`do { ... } while (condition);` so those statements run at least once.
+
 For a branch that jumps when `x >= 5` is false, the fallthrough arm reads
 `if ((x >= 5))`. Keeping the original comparison preserves its behavior
 when either operand is `NaN`.
+
+A test such as `while (++i < limit)` updates the counter even on the
+last comparison. When the test reloads the same integer register right
+after updating it, the listing keeps the assignment inside the condition.
 
 Some compilers turn a group of string case labels into equality tests
 that jump to one body. If the last comparison skips that body on a
@@ -527,7 +535,9 @@ Statement branches must balance the operand stack. Both forms leave the
 scope stack alone.
 
 A `return` or `throw` at the end of an arm stays inside the condition.
-The other path appears after the guard. The reader can skip an unreachable
+Inside a loop with a trailing test, the exit must end a condition in the
+body. The other path can continue through the body or reach the next
+test. Outside the loop, the reader can skip an unreachable
 jump ending that arm when it leads to the end of an enclosing arm, a final
 void return or the method end. A jump can also reach the enclosing arm's
 own exit jump when that jump follows another return or throw.
@@ -593,7 +603,9 @@ reconstruction.
 
 The handler's assignment identifies the catch register. Its matching null
 initializer can appear before, between or after other local initializers.
-The reader decodes these initializers before looking for a conditional
+Debug records can separate these initializers or appear between scope
+restoration and the catch conversion. Each record must end within the
+same region. The reader decodes these initializers before looking for a conditional
 return. A type or register number inside an initializer cannot introduce
 a branch. A missing or repeated catch initializer keeps the method opaque. Both
 paths can refer to the remaining locals in their original order. For example, `var local4 = null;`
@@ -606,6 +618,12 @@ and a signed byte. The calculation must use `add_i`, `subtract_i` or
 expressions before `try` so a property read that throws stays outside
 the protected range. A path that needs a new function-scoped variable
 stays opaque because it could shadow a name on the other path.
+
+Calls and completed conditions can precede a protected block.
+For a catch-all handler with a separate body, REA keeps that setup
+outside `try`. An exception from a preceding call still escapes the
+handler. Both paths can update existing locals, and only the handler
+can read the exception register.
 
 A condition can guard a single protected return, including inside a loop.
 The branch and the jump over the handler must lead to the same next

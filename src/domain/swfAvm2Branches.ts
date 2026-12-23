@@ -63,6 +63,10 @@ export class Avm2Branches {
     return this.#switch !== undefined || this.#arms.length !== 0;
   }
 
+  get startsLoopTest() {
+    return this.#loop?.test === this.source.offset;
+  }
+
   startSwitch(input: AbcCursor) {
     if (this.active || this.#guardJoin)
       throw new ScriptStop("unsupported", this.source.offset);
@@ -147,7 +151,11 @@ export class Avm2Branches {
         this.#requireEmpty();
         loop.body = block(source.statements.splice(loop.mark).join("\n"));
       }
-      if (loop.body !== undefined && source.statements.length !== loop.mark)
+      if (
+        loop.body !== undefined &&
+        loop.test !== loop.label + 1 &&
+        source.statements.length !== loop.mark
+      )
         throw new ScriptStop("unsupported", source.offset);
       if (loop.body !== undefined) return;
     }
@@ -175,8 +183,18 @@ export class Avm2Branches {
 
   afterReturn(input: AbcCursor) {
     if (this.#switch) return this.#switch.afterReturn(input);
-    if (this.#loop) throw new ScriptStop("unsupported", this.source.offset);
     const arm = this.#arms.at(-1);
+    const loop = this.#loop;
+    if (loop) {
+      if (
+        loop.body !== undefined ||
+        this.#arms.length <= loop.depth ||
+        arm?.end !== input.offset ||
+        arm.depth
+      )
+        throw new ScriptStop("unsupported", this.source.offset);
+      return false;
+    }
     if (!arm) return false;
     const outer = this.#arms.at(-2);
     if (input.offset === arm.end) {
@@ -284,7 +302,10 @@ export class Avm2Branches {
           throw new ScriptStop("unsupported", source.offset);
         const { taken } = this.#condition(op);
         this.#requireEmpty();
-        source.emit(`while (${taken}) ${loop.body}`);
+        if (source.statements.length > loop.mark) {
+          const body = block(source.statements.splice(loop.mark).join("\n"));
+          source.emit(`do ${body} while (${taken});`);
+        } else source.emit(`while (${taken}) ${loop.body}`);
         this.#loops.pop();
         this.#label = undefined;
         return;
