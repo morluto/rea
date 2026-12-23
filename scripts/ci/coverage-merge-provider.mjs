@@ -173,6 +173,13 @@ function decodeLocations(raw, packed) {
   return maps;
 }
 
+function unpackHits(values) {
+  for (let i = 0; i < values.length; i++) {
+    if (!Number.isSafeInteger(values[i]))
+      throw new Error("Invalid coverage counters");
+  }
+}
+
 function unpackBranchHits(values, branchPairs) {
   let written = 0;
   for (let i = 0; i < values.length; i++) {
@@ -204,6 +211,10 @@ function mergeFile(
   if (packed && (counts.length !== 3 || !counts.every(Array.isArray)))
     throw new Error("Invalid coverage counters");
   const hits = packed ? { s: counts[0], f: counts[1], b: counts[2] } : counts;
+  if (packed) {
+    unpackHits(hits.s);
+    unpackHits(hits.f);
+  }
   if (packed && pairs) unpackBranchHits(hits.b, branchPairs);
   if (target && !target.all && !map.all && !target.bT && !map.bT) {
     const ids = alignedIds(target, map, hits, {
