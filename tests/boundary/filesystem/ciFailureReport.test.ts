@@ -804,8 +804,6 @@ it("reports live CI failures that fall outside the timing sample once per attemp
     [21, 1],
     [21, 2],
   ];
-  // The listing already returned both attempts of run 21 and run 10; only the
-  // manifest-only attempt still needs a per-attempt metadata read.
   expect(attemptCalls).toEqual([[21, 1]]);
   expect(jobCalls).toEqual(expectedAttempts);
   expect(
