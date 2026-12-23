@@ -273,6 +273,18 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
     script_initializers.push(methodIndex());
     traits(false);
   });
+  const describe = (method_index: number) => {
+    const signature = signatures[method_index]!;
+    return {
+      method_index,
+      name: keep(signature.name),
+      parameters: signature.parameters.map(({ name, declared_type }) => ({
+        name: keep(name),
+        declared_type: keep(declared_type),
+      })),
+      return_type: keep(signature.return_type),
+    };
+  };
   const methods: Decoded["methods"] = [];
   const seen = new Set<number>();
   input.repeat(input.uint(), () => {
@@ -297,16 +309,9 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
     );
     const bodyTraits = input.uint();
     traits(false, bodyTraits);
-    const signature = signatures[method_index]!;
-    const parameters = signature.parameters.map(({ name, declared_type }) => ({
-      name: keep(name),
-      declared_type: keep(declared_type),
-    }));
+    const signature = describe(method_index);
     methods.push({
-      method_index,
-      name: keep(signature.name),
-      parameters,
-      return_type: keep(signature.return_type),
+      ...signature,
       code_offset,
       code_bytes,
       reconstruction:
@@ -317,17 +322,26 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
               maxStack,
               locals,
               scopeLimit: maxScope - initialScope,
-              parameterNames: parameters.map(({ name }) => name),
+              parameterNames: signature.parameters.map(({ name }) => name),
             }),
     });
   });
   if (input.offset !== input.reader.bytes.length)
     throw new ScriptStop("malformed", input.offset);
+  const methods_without_bodies: ReturnType<typeof describe>[] = [];
+  if (seen.size < signatures.length) {
+    for (let i = 0; i < signatures.length; i++) {
+      if (seen.has(i)) continue;
+      reserve(80);
+      methods_without_bodies.push(describe(i));
+    }
+  }
   return {
     status: "decoded",
     major: 46,
     minor: 16,
     method_count: signatures.length,
+    ...(methods_without_bodies.length ? { methods_without_bodies } : {}),
     script_initializers,
     classes,
     methods,

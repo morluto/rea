@@ -54,6 +54,7 @@ export const traceAbc = (
     locals = 1,
     maxStack = 2,
     maxScope = 1,
+    bodyIndex = 0,
   }: {
     withClass?: boolean;
     instanceHeader?: readonly number[];
@@ -64,6 +65,7 @@ export const traceAbc = (
     locals?: number;
     maxStack?: number;
     maxScope?: number;
+    bodyIndex?: number;
     instanceTraits?: number[];
     classTraits?: number[];
   } = {},
@@ -98,7 +100,7 @@ export const traceAbc = (
   const script = [1, withClass ? 2 : 0, 0];
   const body = [
     secondBody ? 2 : 1,
-    0,
+    bodyIndex,
     maxStack,
     locals,
     0,
