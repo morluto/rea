@@ -248,7 +248,7 @@ export class Avm2Locals {
 
   duplicateForStore(
     input: AbcCursor,
-    writeProperty: () => void,
+    writeProperty: (op: number) => void,
     conditional: boolean,
   ) {
     const source = this.source;
@@ -342,8 +342,7 @@ export class Avm2Locals {
     if (chained) {
       source.stack.push(held.pop()!);
       source.push(this.read(index), "local");
-      input.byte();
-      writeProperty();
+      writeProperty(input.byte());
       this.#transfer(input, index);
     }
     for (const item of held) source.stack.push(item);

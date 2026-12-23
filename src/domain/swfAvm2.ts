@@ -261,21 +261,51 @@ export const inferAvm2 = (
         return fail("unsupported");
       source.push(member(null));
     };
-    const writeProperty = () => {
-      const name = address();
-      const assigned = source.pop().text;
-      locals.emitPropertyWrite(
-        `${member(name)} = ${assigned};`,
-        input,
-        readIndex,
-      );
-    };
     const args = () => {
       const count = input.uint();
       if (count >= source.stack.length) return fail("malformed");
       const values: string[] = [];
       for (let i = 0; i < count; i++) values.push(source.pop().text);
       return values.reverse().join(", ");
+    };
+    const access = (
+      operation:
+        | "getproperty"
+        | "setproperty"
+        | "initproperty"
+        | "deleteproperty"
+        | "callproperty"
+        | "callpropvoid"
+        | "constructprop",
+      id = input.uint(),
+    ) => {
+      const key = pools.multinameKeys?.get(id);
+      const name =
+        key !== undefined
+          ? { lookup: key }
+          : operation === "constructprop"
+            ? staticAddress(id)
+            : address(id);
+      const write = operation === "setproperty" || operation === "initproperty";
+      const read =
+        operation === "getproperty" || operation === "deleteproperty";
+      const values = write ? source.pop().text : read ? "" : args();
+      if (name && "lookup" in name) {
+        const receiver = source.pop().text;
+        const label = source.string(name.lookup).text;
+        const extra = values ? `, ${values}` : "";
+        return `${lexical("AVM2")}.${operation}(${receiver}, ${id}, ${label}${extra})`;
+      }
+      const target = member(name, operation !== "deleteproperty");
+      if (write) return `${target} = ${values}`;
+      if (operation === "getproperty") return target;
+      if (operation === "deleteproperty") return `delete ${target}`;
+      const construct = operation === "constructprop" ? "new " : "";
+      return `${construct}${target}(${values})`;
+    };
+    const writeProperty = (op: number) => {
+      const statement = access(op === 0x68 ? "initproperty" : "setproperty");
+      locals.emitPropertyWrite(statement + ";", input, readIndex);
     };
     while (input.offset < body.length) {
       source.offset = input.offset;
@@ -438,9 +468,7 @@ export const inferAvm2 = (
           }
           case 0x46:
           case 0x4f: {
-            const name = address();
-            const values = args();
-            const call = `${member(name)}(${values})`;
+            const call = access(op === 0x4f ? "callpropvoid" : "callproperty");
             if (op === 0x4f) source.emit(call + ";");
             else source.push(call, "call");
             break;
@@ -470,12 +498,9 @@ export const inferAvm2 = (
             source.emit(`super(${values});`);
             break;
           }
-          case 0x4a: {
-            const name = staticAddress(input.uint());
-            const values = args();
-            source.push(`new ${member(name)}(${values})`);
+          case 0x4a:
+            source.push(access("constructprop"));
             break;
-          }
           case 0x53: {
             const count = input.uint();
             if (count >= source.stack.length) return fail("malformed");
@@ -503,7 +528,7 @@ export const inferAvm2 = (
             break;
           case 0x61:
           case 0x68:
-            writeProperty();
+            writeProperty(op);
             break;
           case 0x64:
             limits.scopeAccess?.();
@@ -515,20 +540,13 @@ export const inferAvm2 = (
             break;
           case 0x66: {
             const id = input.uint();
-            const key = pools.multinameKeys?.get(id);
-            if (key !== undefined) {
-              const receiver = source.pop().text;
-              const label = source.string(key).text;
-              source.push(
-                `${lexical("AVM2")}.getproperty(${receiver}, ${id}, ${label})`,
-              );
-            } else if (source.stack.at(-1)?.scope?.id === id) {
+            if (source.stack.at(-1)?.scope?.id === id) {
               source.push(member(typeReference(id)), "lexical");
-            } else source.push(member(address(id)));
+            } else source.push(access("getproperty", id));
             break;
           }
           case 0x6a:
-            source.push(`delete ${member(address(), false)}`, "delete");
+            source.push(access("deleteproperty"), "delete");
             break;
           case 0x70:
             source.push(`${lexical("String")}(${source.pop().text})`, "string");
