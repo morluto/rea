@@ -151,6 +151,8 @@
 
 - Inspect ABC script traits, follow class exports and see final or overridden methods and accessors. [#3614](https://github.com/morluto/rea/issues/3614).
 
+- Read class and interface declarations from matching ActionScript 3 script initializers. [#3614](https://github.com/morluto/rea/issues/3614).
+
 - Read constructors, arrays and object literals in ActionScript 3 method listings. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Distinguish signed integer operations from general arithmetic in ActionScript 3 method listings. [#3614](https://github.com/morluto/rea/issues/3614).

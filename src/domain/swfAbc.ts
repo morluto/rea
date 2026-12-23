@@ -2,6 +2,7 @@ import { BinaryFormatFailure, BinaryReader } from "./binaryContainer.js";
 import type { Budget } from "./budget.js";
 import type { SwfAbc } from "./formatMetadata/swfMetadata.js";
 import { decodeUtf8PreservingBomOrNull } from "./strictUtf8.js";
+import { scriptClass, type ClassExport } from "./swfAbcDeclarations.js";
 import { AbcCursor } from "./swfAbcCursor.js";
 import { ScriptStop } from "./swfActionSource.js";
 import { inferAvm2 } from "./swfAvm2.js";
@@ -20,7 +21,11 @@ const readPool = <T>(
   return rows;
 };
 
-const readPools = (input: AbcCursor, budget: Budget) => {
+const readPools = (
+  input: AbcCursor,
+  budget: Budget,
+  publicNames: Map<string, number>,
+) => {
   const integers = readPool(input, 0, () => input.uint(32) | 0);
   const unsigned = readPool(input, 0, () => input.uint(32));
   const doubles = readPool(input, Number.NaN, () => {
@@ -80,7 +85,11 @@ const readPools = (input: AbcCursor, budget: Budget) => {
         if (ns.builtin) builtinNames.set(id, name);
         if (ns.kind === 22 && ns.name && !name.includes("."))
           qualifiedNames.add(id);
-        return ns.name ? ns.name + "." + name : name;
+        const text = ns.name ? ns.name + "." + name : name;
+        if (ns.kind !== 22 || name.includes(".")) publicNames.set(text, 0);
+        else if (kind === 7)
+          publicNames.set(text, publicNames.has(text) ? 0 : id);
+        return text;
       }
       case 15:
       case 16: {
@@ -158,7 +167,8 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
   if (input.reader.u16(0) !== 16 || input.reader.u16(2) !== 46)
     throw new ScriptStop("unsupported", 0);
   input.offset = 4;
-  const pools = readPools(input, budget);
+  const publicNames = new Map<string, number>();
+  const pools = readPools(input, budget, publicNames);
   const reserve = (size: number) =>
     budget.charge(size, () => new ScriptStop("limited", input.offset));
   const keep = (text: string | null) => {
@@ -239,11 +249,16 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
     });
     return rows;
   };
-  input.repeat(count, () => {
+  const opaqueClasses = new Set<number>();
+  input.repeat(count, (index) => {
     reserve(194);
     const name = keep(input.index(pools.names, false));
-    const base = keep(input.index(pools.names));
+    const baseIndex = input.uint();
+    const baseName = pools.names[baseIndex];
+    if (baseName === undefined) throw new ScriptStop("malformed", input.offset);
+    const base = keep(baseName);
     const flags = input.byte();
+    if ((baseIndex && base === null) || flags & 0xf0) opaqueClasses.add(index);
     if (flags & 8) input.index(pools.namespaces ?? [null]);
     const interfaces: (string | null)[] = [];
     input.repeat(input.uint(), () =>
@@ -269,12 +284,21 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
       class_traits: traits(true),
     });
   }
+  const exportsByMethod = new Map<number, ClassExport | null>();
   const script_initializers: number[] = [];
   const script_traits: ReturnType<typeof traits>[] = [];
   input.repeat(input.uint(), () => {
     reserve(14);
-    script_initializers.push(methodIndex());
-    script_traits.push(traits(true));
+    const id = methodIndex();
+    const rows = traits(true);
+    script_initializers.push(id);
+    script_traits.push(rows);
+    exportsByMethod.set(
+      id,
+      exportsByMethod.has(id)
+        ? null
+        : scriptClass(rows, classes, publicNames, opaqueClasses),
+    );
   });
   const describe = (method_index: number) => {
     const signature = signatures[method_index]!;
@@ -326,6 +350,7 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
           : inferAvm2(body, pools, budget, {
               maxStack,
               locals,
+              classExport: exportsByMethod.get(method_index) ?? null,
               scopeLimit: maxScope - initialScope,
               parameterNames: signature.parameters.map(({ name }) => name),
             }),

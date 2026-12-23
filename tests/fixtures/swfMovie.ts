@@ -54,6 +54,7 @@ export const traceAbc = (
     signature = [0, 0, 0, 0],
     locals = 1,
     maxStack = 2,
+    maxScope = 1,
     bodyIndex = 0,
   }: {
     withClass?: boolean;
@@ -65,6 +66,7 @@ export const traceAbc = (
     signature?: readonly number[];
     locals?: number;
     maxStack?: number;
+    maxScope?: number;
     bodyIndex?: number;
     instanceTraits?: number[];
     classTraits?: number[];
@@ -104,7 +106,7 @@ export const traceAbc = (
     maxStack,
     locals,
     0,
-    1,
+    maxScope,
     code.length,
     ...code,
     ...exceptions,
