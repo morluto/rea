@@ -123,6 +123,7 @@
 * **swf:** keep the old local index in AVM2 collection reads ([#23703](https://github.com/morluto/rea/issues/23703)) ([4d96b61](https://github.com/morluto/rea/commit/4d96b61aa09b8bd993314726e6bde8af34b02469))
 * **swf:** link ABC script exports and preserve method modifiers ([#23671](https://github.com/morluto/rea/issues/23671)) ([f7fadef](https://github.com/morluto/rea/commit/f7fadef56e2d2554a92accf4cea0f811c0ff8b83))
 * **swf:** preserve ABC parameter and field defaults ([#23688](https://github.com/morluto/rea/issues/23688)) ([f1a2654](https://github.com/morluto/rea/commit/f1a26540da5bc752a283ff1fc2e98aa997627b40))
+* **swf:** preserve AVM2 call arguments across register updates ([#23884](https://github.com/morluto/rea/issues/23884)) ([9d66c73](https://github.com/morluto/rea/commit/9d66c7381f36cbf3a368b7c9f751ac4880c8b2bd))
 * **swf:** preserve AVM2 calls and conditions before a catch range ([#23814](https://github.com/morluto/rea/issues/23814)) ([0f8a889](https://github.com/morluto/rea/commit/0f8a889f47fb35eb36bb3527632d79bc24865c04))
 * **swf:** preserve AVM2 coercions to named types ([#23656](https://github.com/morluto/rea/issues/23656)) ([9c3df4a](https://github.com/morluto/rea/commit/9c3df4a2aa7c6b905ce9e5a1e90347c6c5ba9156))
 * **swf:** preserve AVM2 prefix and postfix values on return ([#23874](https://github.com/morluto/rea/issues/23874)) ([21a86a0](https://github.com/morluto/rea/commit/21a86a0f2d187619b0f582800a45dcadb910d528))
