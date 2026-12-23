@@ -72,6 +72,37 @@ it("follows a newcatch object from its local to the first scope slot", () => {
     }),
   ).toEqual(expected);
 });
+it.each([
+  [127, [0x7f]],
+  [129, [0x81, 1]],
+  [16385, [0x81, 0x80, 1]],
+  [2097153, [0x81, 0x80, 0x80, 1]],
+  [268435457, [0x81, 0x80, 0x80, 0x80, 1]],
+] as const)(
+  "checks popscope and kill for catch register %i",
+  (index, operand) => {
+    const handler = enter.toSpliced(7, 1, 0x63, ...operand);
+    const cleanup = [0x1d, 8, ...operand];
+    expect(read({ handler, cleanup, locals: index + 1 })).toEqual(expected);
+    expect(read({ handler, cleanup, locals: index })).toMatchObject({
+      status: "malformed",
+    });
+  },
+);
+
+it.each([[0x82, 1], [0x81], [0x81, 1, 0], [0x81, 0x80, 0x80, 0x80, 0x80, 0]])(
+  "rejects a mismatched or incomplete kill operand %#",
+  (...operand) => {
+    expect(
+      read({
+        handler: enter.toSpliced(7, 1, 0x63, 0x81, 1),
+        cleanup: [0x1d, 8, ...operand],
+        locals: 130,
+      }),
+    ).toMatchObject({ status: "unsupported" });
+  },
+);
+
 it("preserves a multiline catch across the jump and the last debug line", () => {
   expect(
     read({

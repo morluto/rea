@@ -40,6 +40,15 @@ export const swfBinaryData = (id: number, bytes: Buffer): Buffer => {
   return swfTag(87, Buffer.concat([header, bytes]));
 };
 
+const abcLocalCount = (count: number) => {
+  const bytes = [];
+  while (count >= 128) {
+    bytes.push((count & 0x7f) | 0x80);
+    count >>>= 7;
+  }
+  return [...bytes, count];
+};
+
 export const traceAbc = (
   code: readonly number[] = [0xd0, 0x30, 0x5d, 1, 0x2c, 2, 0x4f, 1, 1, 0x47],
   {
@@ -114,7 +123,7 @@ export const traceAbc = (
     secondBody ? 2 : 1,
     bodyIndex,
     maxStack,
-    locals,
+    ...abcLocalCount(locals),
     initialScope,
     maxScope,
     code.length,

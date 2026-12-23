@@ -54,7 +54,14 @@ export const catchScope = (
   for (const op of [0x2a, 0x30, 0x2b, 0x6d]) requireByte(input, op);
   if (input.uint() !== 1) throw new ScriptStop("unsupported", target);
   const from = input.offset;
-  const to = done - 3;
+  let operand = done - 1;
+  while (
+    operand > from + 2 &&
+    done - operand < 5 &&
+    input.reader.bytes[operand - 1]! >= 0x80
+  )
+    operand--;
+  const to = operand - 2;
   if (to <= from) throw new ScriptStop("unsupported", from);
   input.offset = to;
   requireByte(input, 0x1d);
