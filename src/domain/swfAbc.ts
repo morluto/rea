@@ -351,6 +351,8 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
               maxStack,
               locals,
               classExport: exportsByMethod.get(method_index) ?? null,
+              initialScope,
+              methodCount: signatures.length,
               scopeLimit: maxScope - initialScope,
               parameterNames: signature.parameters.map(({ name }) => name),
             }),
