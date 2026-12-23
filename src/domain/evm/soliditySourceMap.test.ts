@@ -50,6 +50,13 @@ const request = (
   ),
   maxSnippetBytes: 240,
   checkpoint: async () => {},
+  parseMetadata: async (text) => {
+    try {
+      return JSON.parse(text) as unknown;
+    } catch {
+      return undefined;
+    }
+  },
   ...extra,
 });
 const decode = async (artifact: unknown, input: SoliditySourceMapRequest) => {

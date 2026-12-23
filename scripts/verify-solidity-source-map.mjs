@@ -47,6 +47,7 @@ const decode = async (compiled, code, supplied) => {
     ipfsCid: ipfsFileCid,
     maxSnippetBytes: Number.MAX_SAFE_INTEGER,
     checkpoint: async () => {},
+    parseMetadata: async (text) => JSON.parse(text),
   });
   assert.ok(result.ok, JSON.stringify(result));
   return result.value;

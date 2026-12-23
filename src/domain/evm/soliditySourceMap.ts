@@ -1,10 +1,14 @@
 import { z } from "zod";
 
 import { byteToHex } from "../../kernel/byteToHex.js";
+import { asRecord, isRecord, ownField } from "../../kernel/isRecord.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
-import { parseJsonWithDuplicatePolicy } from "../jsonDuplicateMember.js";
+import { BoundedListCollector, type BoundedList } from "../boundedList.js";
 import { err, ok, type Result } from "../result.js";
 import { decodeUtf8PreservingBomOrNull } from "../strictUtf8.js";
+
+const IPFS_URL = "dweb:/ipfs/";
+const LISTED_CONTRACTS = 20;
 
 const count = z.int().nonnegative();
 const sourceId = z.int();
@@ -20,9 +24,13 @@ const codeNodeSchema = z.object({
   sourceMap: z.string().optional(),
   generatedSources: z.array(generatedSourceSchema).optional(),
 });
+const recordSchema = z.custom<Readonly<Record<string, unknown>>>(
+  isRecord,
+  "Expected an object",
+);
 const compilerOutputSchema = z.object({
-  sources: z.record(z.string(), z.object({ id: sourceId })),
-  contracts: z.record(z.string(), z.record(z.string(), z.unknown())),
+  sources: recordSchema,
+  contracts: recordSchema,
 });
 const contractSchema = z.object({
   metadata: z.string().optional(),
@@ -32,16 +40,10 @@ const contractSchema = z.object({
     .optional(),
 });
 
-const recordedSourcesSchema = z.object({
-  sources: z.record(
-    z.string(),
-    z.object({
-      urls: z.array(z.string()).optional(),
-      content: z.string().optional(),
-    }),
-  ),
+const recordedSourceSchema = z.object({
+  urls: z.array(z.string()).optional(),
+  content: z.string().optional(),
 });
-type RecordedSources = z.output<typeof recordedSourcesSchema>["sources"];
 
 export const soliditySourceBindingSchema = z.strictObject({
   name: z.string(),
@@ -131,7 +133,7 @@ export type SoliditySourceMapFailure =
   | { readonly kind: "malformed_artifact"; readonly detail: string }
   | {
       readonly kind: "contract_not_found";
-      readonly available: readonly string[];
+      readonly available: BoundedList<string>;
     }
   | {
       readonly kind:
@@ -151,6 +153,7 @@ export interface SoliditySourceMapRequest {
   readonly ipfsCid: (content: Uint8Array) => string | undefined;
   readonly maxSnippetBytes: number;
   readonly checkpoint: () => Promise<void>;
+  readonly parseMetadata: (text: string) => Promise<unknown>;
 }
 
 interface CodeNode {
@@ -189,15 +192,25 @@ interface Source {
   readonly bytes: Uint8Array | undefined;
 }
 
+interface SourceIndex {
+  readonly has: (id: number) => boolean;
+  readonly get: (id: number) => Source | undefined;
+}
+
 const malformed = (
   error: z.ZodError,
 ): Result<never, SoliditySourceMapFailure> =>
   err({ kind: "malformed_artifact", detail: z.prettifyError(error) });
 
-const ownValue = <T>(
-  record: Readonly<Record<string, T>>,
-  key: string,
-): T | undefined => (Object.hasOwn(record, key) ? record[key] : undefined);
+const listContracts = (
+  contracts: Readonly<Record<string, unknown>>,
+): BoundedList<string> => {
+  const listed = new BoundedListCollector<string>(LISTED_CONTRACTS);
+  for (const unit of Object.keys(contracts))
+    for (const name of Object.keys(asRecord(contracts[unit]) ?? {}))
+      listed.push(`${unit}:${name}`);
+  return listed.toList();
+};
 
 const decodeObject = (
   object: string,
@@ -216,19 +229,17 @@ const decodeObject = (
 };
 
 const selectCodeNode = (
-  contracts: z.output<typeof compilerOutputSchema>["contracts"],
+  contracts: Readonly<Record<string, unknown>>,
   request: SoliditySourceMapRequest,
 ): Result<CodeNode, SoliditySourceMapFailure> => {
-  const contract = ownValue(
-    ownValue(contracts, request.sourceUnit) ?? {},
+  const contract = ownField(
+    asRecord(ownField(contracts, request.sourceUnit)) ?? {},
     request.contract,
   );
   if (contract === undefined)
     return err({
       kind: "contract_not_found",
-      available: Object.entries(contracts).flatMap(([unit, named]) =>
-        Object.keys(named).map((name) => `${unit}:${name}`),
-      ),
+      available: listContracts(contracts),
     });
   const parsed = contractSchema.safeParse(contract);
   if (!parsed.success) return malformed(parsed.error);
@@ -300,7 +311,6 @@ function* readEntries(sourceMap: string): Generator<MapEntry | null> {
   }
 }
 
-const IPFS_URL = "dweb:/ipfs/";
 const PUSH0 = 0x5f;
 const PUSH32 = 0x7f;
 const ENTRIES_PER_CHECKPOINT = 65_536;
@@ -309,7 +319,7 @@ const MAPPINGS_PER_CHECKPOINT = 256;
 
 const joinEntries = async (
   { code, sourceMap }: Pick<CodeNode, "code" | "sourceMap">,
-  sources: ReadonlyMap<number, Source>,
+  sources: SourceIndex,
   { pcs, checkpoint }: Pick<SoliditySourceMapRequest, "pcs" | "checkpoint">,
 ) => {
   const wanted = new Set(pcs);
@@ -352,20 +362,10 @@ const joinEntries = async (
   return { entries, instructions, mappedEnd, statuses, located };
 };
 
-const recordedSources = (
-  metadata: string | undefined,
-): RecordedSources | undefined => {
-  if (metadata === undefined) return undefined;
-  const parsed = parseJsonWithDuplicatePolicy(metadata, "reject");
-  return parsed.ok
-    ? recordedSourcesSchema.safeParse(parsed.value).data?.sources
-    : undefined;
-};
-
 const bindSource = (
   [name, bytes]: readonly [string, Uint8Array],
-  sources: z.output<typeof compilerOutputSchema>["sources"],
-  recorded: RecordedSources | undefined,
+  sources: Readonly<Record<string, unknown>>,
+  recorded: Readonly<Record<string, unknown>> | undefined,
   ipfsCid: SoliditySourceMapRequest["ipfsCid"],
 ): SoliditySourceBinding => {
   const unverified = (
@@ -378,7 +378,8 @@ const bindSource = (
   });
   if (!Object.hasOwn(sources, name)) return unverified("unknown_source");
   if (recorded === undefined) return unverified("no_metadata");
-  const { content, urls = [] } = ownValue(recorded, name) ?? {};
+  const { content, urls = [] } =
+    recordedSourceSchema.safeParse(ownField(recorded, name)).data ?? {};
   if (content !== undefined)
     return compared(Buffer.from(content, "utf8").equals(bytes));
   const links = urls.filter((url) => url.startsWith(IPFS_URL));
@@ -390,33 +391,46 @@ const bindSource = (
 };
 
 const indexSources = (
-  sources: z.output<typeof compilerOutputSchema>["sources"],
+  sources: Readonly<Record<string, unknown>>,
   generated: CodeNode["generatedSources"],
   verified: ReadonlyMap<string, Uint8Array>,
-): ReadonlyMap<number, Source> =>
-  new Map<number, Source>([
-    ...(generated ?? []).map(({ id, name, language, contents }) => {
-      const bytes = Buffer.from(contents, "utf8");
-      return [id, { name, kind: "generated", language, bytes }] as const;
-    }),
-    ...Object.entries(sources).map(
-      ([name, { id }]) =>
-        [
-          id,
-          {
-            name,
-            kind: "original",
-            language: null,
-            bytes: verified.get(name),
-          },
-        ] as const,
-    ),
-  ]);
+): Result<SourceIndex, SoliditySourceMapFailure> => {
+  const originals = new Map<number, string>();
+  for (const name of Object.keys(sources)) {
+    const id = asRecord(sources[name])?.["id"];
+    if (!Number.isSafeInteger(id))
+      return err({
+        kind: "malformed_artifact",
+        detail: `Source ${JSON.stringify(name)} has no integer id.`,
+      });
+    originals.set(id as number, name);
+  }
+  const described = new Map<number, Source>();
+  for (const { id, name, language, contents } of generated ?? [])
+    if (!originals.has(id))
+      described.set(id, {
+        name,
+        kind: "generated",
+        language,
+        bytes: Buffer.from(contents, "utf8"),
+      });
+  return ok({
+    has: (id) => originals.has(id) || described.has(id),
+    get: (id) => {
+      const name = originals.get(id);
+      if (name !== undefined && !described.has(id))
+        described.set(id, {
+          name,
+          kind: "original",
+          language: null,
+          bytes: verified.get(name),
+        });
+      return described.get(id);
+    },
+  });
+};
 
-const entryStatus = (
-  entry: MapEntry | null,
-  sources: ReadonlyMap<number, Source>,
-) => {
+const entryStatus = (entry: MapEntry | null, sources: SourceIndex) => {
   if (entry === null) return "invalid_entry";
   if (entry.sourceId === -1) return "compiler_internal";
   return sources.has(entry.sourceId) ? "mapped" : "unknown_source_id";
@@ -426,7 +440,7 @@ type SourceLines = ReadonlyMap<Source, ReadonlyMap<number, number>>;
 
 const countSourceLines = async (
   located: ReadonlyMap<number, LocatedPc>,
-  sources: ReadonlyMap<number, Source>,
+  sources: SourceIndex,
   checkpoint: SoliditySourceMapRequest["checkpoint"],
 ): Promise<SourceLines> => {
   const starts = new Map<Source, Set<number>>();
@@ -505,7 +519,10 @@ export const decodeSoliditySourceMap = async (
   const node = selectCodeNode(output.data.contracts, request);
   if (!node.ok) return node;
   const { metadata, code, generatedSources } = node.value;
-  const recorded = recordedSources(metadata);
+  const recorded =
+    metadata === undefined || request.suppliedSources.size === 0
+      ? undefined
+      : asRecord(asRecord(await request.parseMetadata(metadata))?.["sources"]);
   const bindings: SoliditySourceBinding[] = [];
   for (const supplied of request.suppliedSources) {
     await request.checkpoint();
@@ -518,7 +535,9 @@ export const decodeSoliditySourceMap = async (
       (_, index) => bindings[index]?.binding === "verified",
     ),
   );
-  const sources = indexSources(output.data.sources, generatedSources, verified);
+  const indexed = indexSources(output.data.sources, generatedSources, verified);
+  if (!indexed.ok) return indexed;
+  const sources = indexed.value;
   await request.checkpoint();
   const { entries, instructions, mappedEnd, statuses, located } =
     await joinEntries(node.value, sources, request);

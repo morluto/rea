@@ -107,6 +107,30 @@ describe("map_solidity_source", () => {
     });
   });
 
+  it.each([
+    ["compiler output", [0]],
+    ["embedded metadata", [Number.MAX_SAFE_INTEGER, 0]],
+  ])("refuses to parse %s that cannot fit in memory", async (_, available) => {
+    const input = await files();
+    const samples = [...available];
+    const provider = new SoliditySourceMapProvider(() => samples.shift() ?? 0);
+    const result = await provider.inspect(
+      mapSoliditySourceInputSchema.parse(input),
+    );
+    await provider.close();
+    expect(!result.ok && result.error).toMatchObject({
+      _tag: "AnalysisResourceConstraintError",
+      resource: "memory",
+      reportedLimits: {
+        input_path: input.path,
+        boundary: "available_heap_bytes",
+        maximum: 0,
+      },
+      partialObservation: { path: input.path },
+    });
+    expect(samples).toEqual([]);
+  });
+
   it("honors cancellation that arrives while decoding", async () => {
     const entries = 200_000;
     const input = mapSoliditySourceInputSchema.parse(

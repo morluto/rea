@@ -4,7 +4,7 @@ import {
   AnalysisTargetFailureError,
   unsupportedTarget,
 } from "../domain/analysisErrorCore.js";
-import { boundedList, describeBoundedList } from "../domain/boundedList.js";
+import { describeBoundedList } from "../domain/boundedList.js";
 import {
   decodeSoliditySourceMap,
   type SoliditySourceMapFailure,
@@ -14,9 +14,14 @@ import {
   type MapSoliditySourceInput,
 } from "../domain/evm/soliditySourceMapInspection.js";
 import { SOLIDITY_SOURCE_MAP_PROVIDER } from "../domain/investigationProviders.js";
-import { parseJsonWithDuplicatePolicy } from "../domain/jsonDuplicateMember.js";
+import {
+  parseJsonWithDuplicatePolicy,
+  type ParsedJsonWithPolicy,
+} from "../domain/jsonDuplicateMember.js";
 import { err, ok } from "../domain/result.js";
-import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
+import { decodeLimit } from "../domain/parseFailure.js";
+import { parseLimitConstraint } from "../domain/parseFailureAnalysisError.js";
+import { decodeStrictUtf8, isStrictUtf8 } from "../domain/strictUtf8.js";
 import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
 import type { SoliditySourceMapPort } from "../ports/evm/SoliditySourceMapPort.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
@@ -36,10 +41,13 @@ import {
   type ArtifactFilePrimaryFacts,
 } from "../resources/index.js";
 import { ipfsFileCid } from "./IpfsFileHash.js";
+import {
+  estimateJsonHeapBytes,
+  retainableHeapBytes,
+} from "./JsonHeapAdmission.js";
 
 const OPERATION = "map_solidity_source";
 const FORMAT = "solidity-standard-json";
-const LISTED_CONTRACTS = 20;
 
 const LIMITATIONS = [
   "Positions are what the compiler attributed to each instruction. They are not runtime observations or decompiled pseudocode, and optimized or viaIR maps can be coarse.",
@@ -71,6 +79,10 @@ export class SoliditySourceMapProvider implements SoliditySourceMapPort {
   readonly identity = SOLIDITY_SOURCE_MAP_PROVIDER;
   readonly #resources = new ArtifactResourceScope();
 
+  constructor(
+    private readonly availableHeapBytes: () => number = retainableHeapBytes,
+  ) {}
+
   close(): Promise<void> {
     return closeArtifactScope(
       this.#resources,
@@ -89,6 +101,21 @@ export class SoliditySourceMapProvider implements SoliditySourceMapPort {
     let current = artifactFile;
     let observed: { sha256: string; bytes: number } | undefined;
     const completed: CompletedRead[] = [];
+    const checkpoint = () => yieldArtifactRead(options?.signal);
+    const parseJson = async (
+      json: Uint8Array,
+    ): Promise<ParsedJsonWithPolicy> => {
+      const required = await estimateJsonHeapBytes(json, checkpoint);
+      const available = this.availableHeapBytes();
+      if (required > available)
+        throw insufficientHeap(input.path, json.length, required, available);
+      if (!isStrictUtf8(json))
+        throw malformedArtifact(input.path, "The file is not valid UTF-8.");
+      return parseJsonWithDuplicatePolicy(
+        decodeStrictUtf8(json, "strip-signature"),
+        "reject",
+      );
+    };
     const read = async (file: SelectedFile) => {
       current = file;
       observed = undefined;
@@ -111,7 +138,10 @@ export class SoliditySourceMapProvider implements SoliditySourceMapPort {
     try {
       return await this.#resources.run(async () => {
         const artifact = await read(artifactFile);
-        const compilerOutput = parseCompilerOutput(input.path, artifact.bytes);
+        const compilerOutput = parsedCompilerOutput(
+          input.path,
+          await parseJson(artifact.bytes),
+        );
         const supplied: SuppliedSource[] = [];
         for (const [index, { name, path }] of (input.sources ?? []).entries())
           supplied.push({
@@ -136,7 +166,11 @@ export class SoliditySourceMapProvider implements SoliditySourceMapPort {
           ),
           ipfsCid: ipfsFileCid,
           maxSnippetBytes: input.max_snippet_bytes,
-          checkpoint: () => yieldArtifactRead(options?.signal),
+          checkpoint,
+          parseMetadata: async (text) => {
+            const parsed = await parseJson(Buffer.from(text, "utf8"));
+            return parsed.ok ? parsed.value : undefined;
+          },
         });
         assertArtifactReadActive(options?.signal);
         if (!decoded.ok) throw decodingFailure(input, decoded.error);
@@ -203,14 +237,33 @@ const malformedArtifact = (path: string, detail: string, cause?: unknown) =>
     cause === undefined ? undefined : { cause },
   );
 
-const parseCompilerOutput = (path: string, bytes: Uint8Array): unknown => {
-  let text: string;
-  try {
-    text = decodeStrictUtf8(bytes, "strip-signature");
-  } catch (cause: unknown) {
-    throw malformedArtifact(path, "The file is not valid UTF-8.", cause);
-  }
-  const parsed = parseJsonWithDuplicatePolicy(text, "reject");
+const insufficientHeap = (
+  path: string,
+  jsonBytes: number,
+  required: number,
+  available: number,
+) =>
+  parseLimitConstraint(
+    OPERATION,
+    "memory",
+    decodeLimit(
+      FORMAT,
+      "Insufficient heap headroom to parse the compiler output.",
+      { name: "available_heap_bytes", maximum: available, required },
+    ),
+    {
+      path,
+      reportedLimitContext: { input_path: path, json_bytes: jsonBytes },
+      measuredExhaustion: true,
+      remediationAction:
+        "Recompile with outputSelection limited to the selected contract's metadata, evm.bytecode and evm.deployedBytecode, or restart REA with a larger --max-old-space-size and retry.",
+    },
+  );
+
+const parsedCompilerOutput = (
+  path: string,
+  parsed: ParsedJsonWithPolicy,
+): unknown => {
   if (parsed.ok) return parsed.value;
   if (parsed.duplicate !== undefined)
     throw malformedArtifact(
@@ -252,13 +305,7 @@ const decodingFailure = (
       FORMAT,
       UNSUPPORTED_DETAIL[failure.kind],
     );
-  const contracts =
-    failure.available.length === 0
-      ? "none"
-      : describeBoundedList(
-          boundedList(failure.available, LISTED_CONTRACTS),
-          ", ",
-        );
+  const contracts = describeBoundedList(failure.available, ", ") || "none";
   return new AnalysisInputError(
     OPERATION,
     {

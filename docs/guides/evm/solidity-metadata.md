@@ -98,3 +98,8 @@ a modifier applies.
 
 `max_artifact_bytes` (default 64 MiB), `max_source_bytes` (default 4 MiB per
 file) and `max_snippet_bytes` (default 240) apply to the next call.
+
+If the compiler output would not fit in REA's memory, the tool stops before
+parsing it and reports the estimated and available bytes. Compile with a
+narrower `outputSelection`, or restart REA with a larger
+`--max-old-space-size`.
