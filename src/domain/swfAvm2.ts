@@ -165,19 +165,14 @@ export const inferAvm2 = (
       throw new ScriptStop(status, source.offset);
     };
     const locals = new Avm2Locals(source, limits);
-    if (limits.classExport) {
-      const header = classDeclaration(
-        input,
-        source,
-        limits.classExport,
-        limits,
-      );
-      if (header !== null) {
-        limits.scopeAccess?.();
-        return header;
-      }
-    }
     const lexical = (text: string) => locals.lexical(text);
+    const declaration =
+      limits.classExport &&
+      classDeclaration(input, source, limits.classExport, limits, lexical);
+    if (declaration) {
+      limits.scopeAccess?.();
+      scopes = 1;
+    }
     const property = (id = input.uint()) => {
       const name = pools.names[id];
       if (!id || name === undefined) return fail("malformed");
@@ -269,6 +264,15 @@ export const inferAvm2 = (
       branches.beforeInstruction();
       locals.beginInstruction();
       const op = input.byte();
+      if (
+        declaration &&
+        (op === 0x03 ||
+          (op >= 0x0c && op <= 0x1b) ||
+          op === 0x30 ||
+          op === 0x48 ||
+          op === 0x49)
+      )
+        return fail("unsupported");
       const operator = binary.get(op);
       const operation = binaryInstructions.get(op);
       const prefix = unary.get(op);

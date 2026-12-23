@@ -45,7 +45,8 @@ export const classDeclaration = (
     scopeLimit: number;
     parameterNames?: readonly (string | null)[];
   },
-): string | null => {
+  lexical: (text: string) => string,
+): boolean => {
   const bytes = input.reader.bytes;
   if (
     bytes[0] !== 0xd0 ||
@@ -53,15 +54,15 @@ export const classDeclaration = (
     bytes[2] !== 0x64 ||
     limits.parameterNames?.length
   )
-    return null;
+    return false;
   const cursor = new AbcCursor(input.reader);
   cursor.offset = 3;
   const { name, base, interfaces, is_sealed, is_final } = definition;
   const isInterface = definition.kind === "interface";
-  if (!name || !names.get(name) || (is_final && !is_sealed)) return null;
+  if (!name || !names.get(name) || (is_final && !is_sealed)) return false;
   if (isInterface) {
     if (base !== null || is_final || !is_sealed || cursor.byte() !== 0x20)
-      return null;
+      return false;
   } else {
     const id = base && names.get(base);
     if (
@@ -73,18 +74,23 @@ export const classDeclaration = (
       cursor.byte() !== 0x60 ||
       cursor.uint() !== id
     )
-      return null;
+      return false;
   }
   if (
     cursor.byte() !== 0x58 ||
     cursor.uint() !== index ||
     (!isInterface && cursor.byte() !== 0x1d) ||
     cursor.byte() !== 0x68 ||
-    cursor.uint() !== names.get(name) ||
-    cursor.byte() !== 0x47 ||
-    cursor.offset !== bytes.length
+    cursor.uint() !== names.get(name)
   )
-    return null;
+    return false;
+  const start = cursor.offset;
+  const next = cursor.byte();
+  if (
+    bytes.at(-1) !== 0x47 ||
+    (next !== 0x47 && (isInterface || next !== 0x60))
+  )
+    return false;
   if (limits.maxStack < 2 || limits.scopeLimit < (isInterface ? 1 : 2))
     throw new ScriptStop("malformed", 3);
   const seen = new Set<string>();
@@ -94,7 +100,7 @@ export const classDeclaration = (
     source.charge(text);
     seen.add(text);
     for (const part of text.split(".")) scriptIdentifier(part, 3);
-    return text;
+    return lexical(text);
   };
   const modifier = is_final ? "final " : is_sealed ? "" : "dynamic ";
   let header =
@@ -105,5 +111,6 @@ export const classDeclaration = (
       (isInterface ? " extends " : " implements ") +
       interfaces.map(identifier).join(", ");
   source.emit(header);
-  return source.finish();
+  input.offset = start;
+  return true;
 };
