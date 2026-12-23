@@ -11,6 +11,7 @@ import {
 } from "./artifactReaderLimits.js";
 import type { RegionDecodeFailure } from "./firmware/regionDecoder.js";
 import type { Result } from "./result.js";
+import { formatMetadataDeclaration } from "./artifactFormatMetadata.js";
 import { createSwfDecoder } from "./swfMovie.js";
 
 const END = 0;
@@ -431,6 +432,125 @@ describe("SWF decoding at the edges", () => {
           unit: "bytes",
         },
         boundary: "memory",
+      },
+    });
+  });
+});
+
+describe("AVM1 button handlers", () => {
+  const character = [1, 9, 0, 1, 0, 0];
+  const button2 = (...actions: number[]) =>
+    swfTag(34, Buffer.from([1, 0, 0, 10, 0, ...character, 0, 0, ...actions]));
+  it.each(["FWS", "CWS"])(
+    "keeps the tag offset and individual handler bytes in %s",
+    (signature) => {
+      const tags = [
+        swfTag(7, Buffer.from([5, 0, ...character, 0, 7, 0])),
+        button2(6, 0, 4, 0, 6, 0, 0, 0, 8, 26, 7, 0),
+      ];
+      const normalized = swfMovie(tags);
+      const movie = decode(swfMovie(tags, signature));
+      if (!movie.ok) throw new Error(movie.error.message);
+      const scripts = movie.value.scripts;
+      expect(scripts.map((row) => row.metadata)).toMatchObject([
+        {
+          tag_code: 7,
+          button: {
+            character_id: 5,
+            conditions: null,
+            key_code: null,
+            events: ["release"],
+          },
+          reconstruction: { source: "stop();" },
+        },
+        {
+          tag_code: 34,
+          button: {
+            character_id: 1,
+            conditions: 4,
+            key_code: null,
+            events: ["press"],
+          },
+          reconstruction: { source: "play();" },
+        },
+        {
+          tag_code: 34,
+          button: {
+            character_id: 1,
+            conditions: 6664,
+            key_code: 13,
+            events: ["release"],
+          },
+          reconstruction: { source: "stop();" },
+        },
+      ]);
+      expect(scripts[1]!.metadata.normalized_tag_offset).toBe(
+        scripts[2]!.metadata.normalized_tag_offset,
+      );
+      for (const script of scripts) {
+        const start = script.metadata.normalized_payload_offset;
+        expect(normalized.subarray(start, start + 2).equals(script.bytes)).toBe(
+          true,
+        );
+      }
+    },
+  );
+  it("compares button conditions even when handlers share their bytecode", () => {
+    const result = decode(
+      swfMovie([button2(6, 0, 4, 0, 7, 0, 0, 0, 8, 0, 7, 0)]),
+    );
+    if (!result.ok) throw new Error(result.error.message);
+    const [press, release] = result.value.scripts;
+    expect(Buffer.from(press!.bytes).equals(release!.bytes)).toBe(true);
+    expect(formatMetadataDeclaration(press!.metadata)).not.toEqual(
+      formatMetadataDeclaration(release!.metadata),
+    );
+  });
+  it("skips scale and rotate matrix bits before a legacy handler", () => {
+    const bytes = Buffer.from([1, 0, 1, 2, 0, 1, 0, 0x84, 0x84, 0, 0, 6, 0]);
+    const result = decode(swfMovie([swfTag(7, bytes)]));
+    if (!result.ok) throw new Error(result.error.message);
+    expect(result.value.scripts[0]?.metadata.reconstruction).toEqual({
+      status: "inferred",
+      source: "play();",
+    });
+  });
+  it("does not turn a button with no actions into a script", () => {
+    const result = decode(
+      swfMovie([swfTag(34, Buffer.from([2, 0, 0, 0, 0, ...character, 0, 0]))]),
+    );
+    if (!result.ok) throw new Error(result.error.message);
+    expect(result.value.scripts).toEqual([]);
+  });
+  it.each([
+    swfTag(7, Buffer.from([1, 0, 1, 2, 0, 1, 0, 0xff])),
+    swfTag(7, Buffer.from([1, 0, 1, 2])),
+    swfTag(34, Buffer.from([1, 0, 0, 6, 0, 0])),
+    button2(1, 0, 8, 0, 6, 0),
+    button2(9, 0, 8, 0, 6, 0),
+    button2(6, 0, 8, 0, 6, 0),
+    button2(0, 0, 8, 0),
+  ])("rejects inconsistent button framing %#", (tag) => {
+    expect(outcome(decode(swfMovie([tag])))).toEqual({
+      ok: false,
+      error: malformed,
+    });
+  });
+  it("caps the number of action ranges independently of the number of tags", () => {
+    const bytes = swfMovie([
+      button2(5, 0, 4, 0, 0, 5, 0, 8, 0, 0, 0, 0, 4, 0, 0),
+    ]);
+    const decoder = createSwfDecoder(bytes.length, {
+      ...DEFAULT_SWF_READER_LIMITS,
+      tag_count: 2,
+    });
+    if (!decoder.ok) throw new Error(decoder.error.message);
+    expect(decoder.value.write(bytes).ok).toBe(true);
+    expect(decoder.value.finish()).toMatchObject({
+      ok: false,
+      error: {
+        kind: "limit",
+        readerLimit: { parameter: "artifact_limits.swf.tag_count" },
       },
     });
   });

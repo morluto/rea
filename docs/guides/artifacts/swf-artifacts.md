@@ -80,6 +80,19 @@ name encoding. The offsets refer to the normalized FWS movie. Only stored
 FWS blocks have a direct location in the source file. A script tag does
 not establish that the player runs it or that the instructions are valid.
 
+### Inspect button handlers
+
+A top-level `DefineButton` (7) supplies a release handler.
+`DefineButton2` (34) can supply multiple handlers. Each action list has
+its own numbered `.avm1` path. The reader follows the declared action
+offset and record sizes without rendering button graphics.
+
+Look at `format_metadata.button` for the character ID and the events
+associated with a handler. A conditional record also preserves its raw
+16-bit `conditions` value and the optional `key_code`. A record can
+specify more than one event. The inferred source covers the handler body.
+The extracted bytes omit the button graphics, sizes and conditions.
+
 ### Read ActionScript 1 and 2
 
 For a top-level AVM1 action list, check `format_metadata.reconstruction`.
@@ -180,7 +193,7 @@ Pass `artifact_limits.swf` to adjust reader admission for the next call
 | Field               | Default | Maximum | Applies to                                                             |
 | ------------------- | ------: | ------: | ---------------------------------------------------------------------- |
 | `movie_bytes`       |  64 MiB | 128 MiB | Source and normalized movie, individually                              |
-| `tag_count`         | 100,000 | 200,000 | Top-level tags, including End                                          |
+| `tag_count`         | 100,000 | 200,000 | Top-level tags including End, and separately, script blocks            |
 | `binary_data_count` |   8,192 |  16,384 | Extractable DefineBinaryData occurrences                               |
 | `symbol_bytes`      |   1 MiB |   4 MiB | Combined SymbolClass payloads and DoABC name bytes without terminators |
 
