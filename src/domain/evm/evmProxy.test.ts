@@ -133,7 +133,9 @@ describe("ERC-1967 supplied slots", () => {
   it.each([`0x${"00".repeat(31)}`, "00".repeat(32), `0x${"gg".repeat(32)}`])(
     "rejects the malformed slot word %s",
     (value) => {
-      expect(() => snapshot({ implementation: value })).toThrow();
+      expect(() => snapshot({ implementation: value })).toThrow(
+        /implementation/,
+      );
     },
   );
 });
