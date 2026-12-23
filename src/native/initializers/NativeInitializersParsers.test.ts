@@ -765,6 +765,54 @@ describe("ELF section relocation extents", () => {
   });
 });
 
+describe("ELF relocation kinds this reader does not decode", () => {
+  const UNDECODED =
+    "1 initializer slot(s) have section relocations of a kind this reader does not decode and are listed as unresolved.";
+  const withConstructorKind = (machine: number, kind: number): Buffer => {
+    const bytes = elfRelocatableCtors();
+    bytes.writeUInt16LE(machine, 18);
+    bytes.writeUInt32LE(1, 0x308);
+    bytes.writeUInt32LE(kind, 0x320);
+    return bytes;
+  };
+
+  it("leaves coverage unknown when a constructor's own relocation kind is unlisted", async () => {
+    const report = await read(withConstructorKind(62, 99));
+    expect(
+      report.entries.map((entry) => [entry.kind, entry.resolution]),
+    ).toEqual([
+      ["init_array", "unresolved"],
+      ["ctors", "symbol_addend"],
+    ]);
+    expect(report.status).toBe("incomplete");
+    expect(report.coverage).toMatchObject({
+      status: "unknown",
+      total_entries: null,
+    });
+    expect(report.limitations).toContain(UNDECODED);
+  });
+
+  it("counts each slot on a machine without relocation support", async () => {
+    const report = await read(withConstructorKind(258, 2));
+    expect(report.entries.map((entry) => entry.resolution)).toEqual([
+      "unresolved",
+      "unresolved",
+    ]);
+    expect(report.coverage.status).toBe("unknown");
+    expect(report.limitations).toContain(UNDECODED.replace("1 ", "2 "));
+  });
+
+  it("keeps coverage complete for a decoded kind whose value is a resolver", async () => {
+    const bytes = withConstructorKind(62, 1);
+    bytes.writeUInt8(0x1a, 0x338 + 4);
+    const report = await read(bytes);
+    expect(
+      report.entries.find((entry) => entry.kind === "ctors"),
+    ).toMatchObject({ resolution: "unresolved" });
+    expect(report.coverage.status).toBe("complete");
+  });
+});
+
 describe("ELF table budgets", () => {
   it("caps symbols in total across every symbol table, not per table", async () => {
     const perTable = 40_000;

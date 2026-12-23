@@ -519,6 +519,7 @@ export const sectionRelocations = async (
   const relative = elfRelativeRelocationType(input.machine, input.bits);
   const copy = elfCopyRelocationType(input.machine, input.bits);
   const relocationWidths = elfRelocationWidthLookup(input.machine, input.bits);
+  const undecoded = new Set<string>();
   let copyAllowance = input.bytes.length;
   const copySpan = (
     section: NativeSection,
@@ -670,10 +671,14 @@ export const sectionRelocations = async (
             encoding === "rel"
               ? readInitializerWord(reader, writtenFileOffset, input.bits)
               : null;
-          found.set(key, relocationFromEntry(input, parsed, symbols, inplace));
+          const applied = relocationFromEntry(input, parsed, symbols, inplace);
+          found.set(key, applied);
+          if (applied.method === "unresolved" && extent === undefined)
+            undecoded.add(key);
           continue;
         }
         found.delete(key);
+        undecoded.delete(key);
         clobbered.add(key);
       }
     }
@@ -686,6 +691,10 @@ export const sectionRelocations = async (
   if (clobbered.size > 0)
     input.notes.add(
       `${String(clobbered.size)} initializer slot(s) are partly overwritten or relocated more than once by section relocations and are listed as unresolved.`,
+    );
+  if (undecoded.size > 0)
+    input.notes.add(
+      `${String(undecoded.size)} initializer slot(s) have section relocations of a kind this reader does not decode and are listed as unresolved.`,
     );
   return { found, clobbered, complete };
 };
