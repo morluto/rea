@@ -92,6 +92,9 @@ export const inferAvm2 = (
         switch (op) {
           case 0x02:
             break;
+          case 0x09:
+            branches.markLabel();
+            break;
           case 0x24:
             source.push(String((input.byte() << 24) >> 24));
             break;

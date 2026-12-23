@@ -5,6 +5,7 @@ const comparisons = ["==", "!=", "<", "<=", ">", ">=", "===", "!=="] as const;
 
 interface Arm {
   start: number;
+  label: number | undefined;
   end: number;
   condition: string;
   mark: number;
@@ -18,6 +19,7 @@ const block = (text: string) =>
 export class Avm2Branches {
   readonly #arms: Arm[] = [];
   #testStart = 0;
+  #label: number | undefined;
 
   constructor(readonly source: ScriptExpressions) {}
 
@@ -43,9 +45,14 @@ export class Avm2Branches {
           : `${arm.first} else ${statements}`;
       source.emit(`${arm.loop ? "while" : "if"} (${arm.condition}) ${arms}`);
       this.#arms.pop();
+      this.#label = undefined;
       arm = this.#arms.at(-1);
     }
     if (!source.stack.length) this.#testStart = source.offset;
+  }
+
+  markLabel() {
+    if (!this.source.stack.length) this.#label = this.source.offset;
   }
 
   branch(op: number, input: AbcCursor) {
@@ -59,7 +66,7 @@ export class Avm2Branches {
       if (!parent || parent.end !== input.offset || parent.first !== undefined)
         throw new ScriptStop("unsupported", source.offset);
       this.#requireEmpty();
-      if (target === parent.start) {
+      if (target === parent.start || target === parent.label) {
         parent.loop = true;
         return;
       }
@@ -79,6 +86,7 @@ export class Avm2Branches {
     this.#requireEmpty();
     this.#arms.push({
       start: this.#testStart,
+      label: this.#label === this.#testStart - 1 ? this.#label : undefined,
       end: target,
       condition: op === 0x12 ? test : `!(${test})`,
       mark: source.statements.length,

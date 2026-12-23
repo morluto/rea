@@ -48,6 +48,17 @@ it("sign-extends a 24-bit back edge to the start of a loop test", () => {
     source: 'while (true) {\n  trace("hello");\n}',
   });
 });
+it.each([-17, -16])(
+  "accepts a back edge to a label or its test (%i)",
+  (delta) => {
+    expect(
+      infer([0x09, 0x26, ...branch(0x12, 11), ...call, ...branch(0x10, delta)]),
+    ).toEqual({
+      status: "inferred",
+      source: 'while (true) {\n  trace("hello");\n}',
+    });
+  },
+);
 it("recovers comparison tests and nested conditions", () => {
   expect(
     infer([
@@ -73,6 +84,14 @@ it.each([
   [[0x26, ...branch(0x11, 2), 0xd0, 0x30], "unsupported"],
   [[0x26, ...branch(0x12, 5), 0x26, ...branch(0x12, 1), 0x02], "unsupported"],
   [[0x26, ...branch(0x12, -5)], "unsupported"],
+  [
+    [0xf0, 9, 0x26, ...branch(0x12, 11), ...call, ...branch(0x10, -17)],
+    "unsupported",
+  ],
+  [
+    [0x09, ...call, 0x26, ...branch(0x12, 11), ...call, ...branch(0x10, -24)],
+    "unsupported",
+  ],
 ] as const)("does not invent an arm for %j", (bytes, status) => {
   expect(infer([...bytes])).toMatchObject({ status });
 });
