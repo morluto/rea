@@ -22,6 +22,7 @@ interface Arm {
   saved: ScriptExpressions["stack"][number] | undefined;
   first?: { kind: "statements" | "value" | "default"; text: string };
   loop?: boolean;
+  pendingExit?: number;
 }
 
 const block = (text: string) =>
@@ -68,6 +69,8 @@ export class Avm2Branches {
   }
 
   #finishArm(arm: Arm) {
+    if (arm.pendingExit !== undefined)
+      throw new ScriptStop("unsupported", arm.pendingExit);
     const source = this.source;
     if (arm.first && arm.first.kind !== "statements") {
       const other = this.#value(arm);
@@ -135,12 +138,19 @@ export class Avm2Branches {
     if (target < 0 || target > end)
       throw new ScriptStop("malformed", input.offset - 4);
     const finalVoid = target === end - 1 && input.reader.u8(target) === 0x47;
-    const enclosingEnd = this.#arms.at(-2)?.end;
-    if (
-      target <= input.offset ||
-      (target !== end && !finalVoid && target !== enclosingEnd)
-    )
-      throw new ScriptStop("unsupported", input.offset - 4);
+    const outer = this.#arms.at(-2);
+    const jump = input.offset - 4;
+    if (target <= input.offset) throw new ScriptStop("unsupported", jump);
+    if (target !== end && !finalVoid && target !== outer?.end) {
+      if (
+        !outer ||
+        target + 4 !== outer.end ||
+        input.reader.u8(target) !== 0x10
+      )
+        throw new ScriptStop("unsupported", jump);
+      outer.pendingExit = target;
+    }
+    if (arm.pendingExit === jump) delete arm.pendingExit;
     return false;
   }
 

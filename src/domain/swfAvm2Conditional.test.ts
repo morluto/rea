@@ -209,3 +209,48 @@ it.each([
     expect(infer(code)).toMatchObject({ status: "unsupported" });
   },
 );
+
+const nestedReturns = [
+  0xd1,
+  0x96,
+  ...branch(0x12, 17),
+  0xd2,
+  ...branch(0x12, 6),
+  0xd3,
+  0x48,
+  ...branch(0x10, 2),
+  0x27,
+  0x48,
+  ...branch(0x10, 2),
+  0x26,
+  0x48,
+];
+it("follows nested boolean returns when the unreachable jumps join", () => {
+  expect(infer(nestedReturns)).toEqual(
+    ok(
+      "if (!(flag)) {\n  if (x) {\n    return y;\n  }\n  return false;\n}\nreturn true;",
+    ),
+  );
+});
+it.each([
+  nestedReturns.with(14, 1),
+  nestedReturns.with(14, 3),
+  nestedReturns.with(19, 0x02),
+  nestedReturns.with(20, 1),
+  [
+    ...nestedReturns.slice(0, 17),
+    0x02,
+    0x24,
+    0x10,
+    0x02,
+    0x02,
+    0x48,
+    0x26,
+    0x48,
+  ],
+])(
+  "requires the outer jump to follow a terminal instruction at the exact join %#",
+  (...code) => {
+    expect(infer(code)).toMatchObject({ status: "unsupported" });
+  },
+);
