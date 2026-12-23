@@ -226,8 +226,10 @@ const readAction = (code: number, source: ScriptExpressions): void => {
   else if (operator) source.binary(operator);
   else if (code === 0x26) source.emit(`trace(${source.pop().text});`);
   else if (code === 0x12) source.push(`!(${source.pop().text})`);
-  else if (code === 0x1c) source.push(identifier(source.pop(), offset));
-  else if (code === 0x1d || code === 0x3c) {
+  else if (code === 0x1c) {
+    const name = source.pop();
+    source.push(name.literal === "this" ? "this" : identifier(name, offset));
+  } else if (code === 0x1d || code === 0x3c) {
     const value = source.pop();
     const name = identifier(source.pop(), offset);
     source.emit(`${code === 0x3c ? "var " : ""}${name} = ${value.text};`);
@@ -250,9 +252,11 @@ const functionHeader = (code: number, header: Buffer, offset: number) => {
     const word = decodeUtf8PreservingBomOrNull(header.subarray(at, end));
     if (word === null) throw new ScriptStop("malformed", offset);
     at = end + 1;
-    return identifier(stringValue(word), offset);
+    return word;
   };
-  const functionName = name();
+  const binding = name();
+  const functionName =
+    binding === "" ? null : scriptIdentifier(binding, offset);
   const count = reader.u16(at);
   at += 2;
   if (code === 0x8e) {
@@ -266,14 +270,15 @@ const functionHeader = (code: number, header: Buffer, offset: number) => {
   for (let i = 0; i < count; i++) {
     if (code === 0x8e && reader.u8(at++) !== 0)
       throw new ScriptStop("unsupported", offset);
-    params.push(name());
+    params.push(scriptIdentifier(name(), offset));
   }
   if (at + 2 !== header.length) throw new ScriptStop("malformed", offset);
   if (new Set(params).size !== params.length)
     throw new ScriptStop("unsupported", offset);
   return {
     length: reader.u16(at),
-    signature: `var ${functionName} = function(${params.join(", ")})`,
+    functionName,
+    signature: `function(${params.join(", ")})`,
   };
 };
 
@@ -333,7 +338,6 @@ export const inferAvm1 = (
         const body = reader.range(cursor, size, "action");
         cursor += size;
         if (code === 0x9b || code === 0x8e) {
-          if (source.stack.length) throw new ScriptStop("unsupported", offset);
           let fn: ReturnType<typeof functionHeader>;
           try {
             fn = functionHeader(code, body, offset);
@@ -352,7 +356,9 @@ export const inferAvm1 = (
             "function",
             true,
           );
-          source.emit(`${fn.signature} ${braced(block.source)};`);
+          const value = `${fn.signature} ${braced(block.source)}`;
+          if (fn.functionName === null) source.push(value);
+          else source.emit(`var ${fn.functionName} = ${value};`);
           cursor += fn.length;
           continue;
         }
