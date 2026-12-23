@@ -103,6 +103,17 @@ it.each([
   });
 });
 
+it("retains an object conversion while rejecting a shadowed helper", () => {
+  expect(infer([0xd1, 0x77])).toEqual({
+    status: "inferred",
+    source: "return AVM2.convert_o(name);",
+  });
+  expect(infer([0xd1, 0x77], "AVM2")).toEqual({
+    status: "unsupported",
+    offset: 1,
+  });
+});
+
 it("refuses a conversion if a parameter shadows the printed helper", () => {
   expect(infer([0xd1, 0x70], "String")).toEqual({
     status: "unsupported",
