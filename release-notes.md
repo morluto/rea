@@ -142,6 +142,7 @@
 * **swf:** recover AVM2 property deletions ([#23700](https://github.com/morluto/rea/issues/23700)) ([bedeabe](https://github.com/morluto/rea/commit/bedeabe5c521e6610e7cae90b5f2f62f6632128b))
 * **swf:** recover AVM2 runtime-qualified property names ([#23653](https://github.com/morluto/rea/issues/23653)) ([679f6ab](https://github.com/morluto/rea/commit/679f6ab266dbb7f08b75156db80edab8c08a27e9))
 * **swf:** recover AVM2 switch tables with returning arms ([#23641](https://github.com/morluto/rea/issues/23641)) ([d073d30](https://github.com/morluto/rea/commit/d073d30f0484165063027dd041fb781a45341eab))
+* **swf:** recover computed locals before AVM2 exception regions ([#23744](https://github.com/morluto/rea/issues/23744)) ([610e91f](https://github.com/morluto/rea/commit/610e91f2c3fd05a5a14c87cafc6c1234a1381bd6))
 * **swf:** recover conditional values in AVM2 expressions ([#23682](https://github.com/morluto/rea/issues/23682)) ([892a5c4](https://github.com/morluto/rea/commit/892a5c4df01552a40f1d07f5008f5e0bc63b9412))
 * **swf:** recover early returns in AVM2 conditionals ([#23615](https://github.com/morluto/rea/issues/23615)) ([1b5998f](https://github.com/morluto/rea/commit/1b5998f15c67956290a74c06f6b0ecf89d59e919))
 * **swf:** recover nested conditions inside AVM2 loops ([#23707](https://github.com/morluto/rea/issues/23707)) ([c245fa8](https://github.com/morluto/rea/commit/c245fa845dafd0c4ff0904c98733d12005bbf256))
