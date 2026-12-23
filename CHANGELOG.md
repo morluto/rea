@@ -28,7 +28,7 @@
 
 - Use `nix develop` for pinned Node.js, npm, native headers and TypeScript checks. Nix verifies the Node.js archive for `.nvmrc` and builds from the npm lockfile, skipping downloads for incompatible optional packages. Edits to excluded tests, fixtures or CI helpers no longer trigger package rebuilds. The npm integrity pin still applies. The installed runtime omits the build headers.
 
-- Run `nix flake check` to verify the development shell’s tools, installed CLI, MCP server, client setup, [Home Manager profile changes](docs/getting-started/installation.md#home-manager) and NixOS module. [Boot a NixOS guest](docs/getting-started/installation.md#declarative-nixos-installation) with `nix build .#nixos-test --no-link -L` to test system and per-user installations.
+- Run `nix flake check` to verify the development shell, native npm tools, installed CLI, MCP server, client setup, [Home Manager profile changes](docs/getting-started/installation.md#home-manager) and NixOS module. [Boot a NixOS guest](docs/getting-started/installation.md#declarative-nixos-installation) with `nix build .#nixos-test --no-link -L` to test system and per-user installations.
 
 - Give a slow Java 15 seconds to answer the Ghidra readiness check, and suggest trying again instead of replacing the JDK when it does not answer in time.
 
@@ -54,11 +54,13 @@
 
 - Use brackets for ActionScript 3 public member names such as `each` that would otherwise read as keywords.
 
+- Distinguish [an unnamed AVM1 constructor](https://github.com/morluto/rea/pull/23831) from a property named `"undefined"`. When both argument array flags are set, [read the AVM2 rest array](https://github.com/morluto/rea/pull/23828). Thanks @XiaoBinGan.
+
 - Read [inferred ActionScript 1 and 2](docs/guides/artifacts/swf-artifacts.md#read-actionscript-1-and-2) with functions, registers, prototype assignments, calls, collections and deletions. Follow frame and label navigation, branches, counted loops, `do` loops, switches and exception handlers with named or register bindings.
 
 - Read nested ActionScript 3 loops when each loop starts by jumping to its own test. A `do` loop runs its body before the first test and can break out of either arm of a condition.
 
-- Inspect [ActionScript 3 classes and methods](docs/guides/artifacts/swf-artifacts.md#read-actionscript-3-methods) in ABC 46.16 blocks. Follow inheritance, interfaces, traits and static assignments before and after export. Class and interface declarations can include source position records in their initializers. Read typed signatures, defaults, namespaces, nested Vector types, rest or arguments arrays and parameters captured by closures, including in debug builds. Captures can also hold the integer sum, difference or product of two parameters.
+- Inspect [ActionScript 3 classes and methods](docs/guides/artifacts/swf-artifacts.md#read-actionscript-3-methods) in ABC 46.16 blocks. Follow inheritance, interfaces, traits and static assignments before and after export. Class and interface declarations can include source position records in their initializers. Read typed signatures, defaults, namespaces, nested Vector types, rest or arguments arrays and parameters captured by closures, including in debug builds. Closures keep integer initializers and the sum, difference or product of parameters and integer literals.
 
 - Recognize ActionScript 3 Boolean and numeric coercion aliases, including integer conversions after counter updates and before `try`. [#23813](https://github.com/morluto/rea/pull/23813). Thanks @XiaoBinGan.
 

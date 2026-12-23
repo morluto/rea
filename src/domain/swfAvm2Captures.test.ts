@@ -413,3 +413,115 @@ it("checks the third stack entry and the second parameter register", () => {
     status: "malformed",
   });
 });
+
+const initializer = (...value: number[]) => [
+  ...start,
+  0x65,
+  1,
+  ...value,
+  0x6d,
+  1,
+  ...close,
+];
+const noArgs = { signature: [0, 0, 0, 2], locals: 1 };
+const integerPools = [
+  2,
+  0xac,
+  2,
+  2,
+  0xff,
+  0xff,
+  0xff,
+  0xff,
+  15,
+  ...namePool("x", "int").slice(2),
+];
+
+it.each([
+  [[0x24, 0xff], "-1"],
+  [[0x25, 0xff, 0xff, 3], "-1"],
+  [[0x2d, 1], "300"],
+  [[0x2e, 1], "4294967295"],
+] as const)(
+  "keeps an integer initializer in a closure without parameters %#",
+  (ops, value) => {
+    expect(
+      read({
+        ...noArgs,
+        body: initializer(...ops),
+        constantPool: integerPools,
+      }),
+    ).toEqual({
+      status: "inferred",
+      source: `var x = ${value};\nreturn AVM2.newfunction(1);`,
+    });
+  },
+);
+
+it("keeps more captured locals than parameters in assignment order", () => {
+  expect(
+    read({
+      body: [
+        ...start,
+        ...assign,
+        ...positions,
+        0x65,
+        1,
+        0x24,
+        0,
+        0x6d,
+        2,
+        ...close,
+      ],
+      bodyTraits: [2, ...second, ...slot],
+    }),
+  ).toEqual({
+    status: "inferred",
+    source: "var x = arg1;\nvar y = 0;\nreturn AVM2.newfunction(1);",
+  });
+});
+
+it.each([
+  [[0xd1, 0x24, 1, 0xc5], "add_i(arg1, 1)"],
+  [[0x24, 7, 0xd1, 0xc6], "subtract_i(7, arg1)"],
+  [[0xd1, ...positions, 0x2d, 1, ...positions, 0xc7], "multiply_i(arg1, 300)"],
+] as const)(
+  "preserves integer operands in a captured expression %#",
+  (ops, value) => {
+    expect(
+      read({
+        body: initializer(...ops),
+        constantPool: integerPools,
+        maxStack: 3,
+        bodyTraits: [1, 1, 0, 1, 2, 0],
+      }),
+    ).toEqual({
+      status: "inferred",
+      source: `var x = AVM2.${value};\nreturn AVM2.newfunction(1);`,
+    });
+  },
+);
+
+it("checks the declared type and stack limit of captured integers", () => {
+  expect(
+    read({
+      constantPool: integerPools,
+      body: initializer(0x2e, 1),
+      bodyTraits: [1, 1, 0, 1, 2, 0],
+    }),
+  ).toMatchObject({ status: "unsupported" });
+  expect(read({ body: initializer(0xd1, 0x24, 1, 0xc5) })).toEqual({
+    status: "malformed",
+    offset: 7,
+  });
+});
+
+it.each([
+  [0x2d, 0],
+  [0x2d, 2],
+  [0x2e, 2],
+])("validates pool indices in a captured integer %#", (...ops) => {
+  expect(
+    read({ ...noArgs, constantPool: integerPools, body: initializer(...ops) }),
+  ).toMatchObject({ status: "malformed" });
+});

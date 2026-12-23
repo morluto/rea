@@ -1,4 +1,30 @@
+import type { AbcPools } from "./swfAbc.js";
+import type { AbcCursor } from "./swfAbcCursor.js";
 import type { ScriptExpressions } from "./swfScriptExpressions.js";
+
+type IntegerPush = 0x24 | 0x25 | 0x2d | 0x2e;
+export const isIntegerPush = (op: number | undefined): op is IntegerPush =>
+  op === 0x24 || op === 0x25 || op === 0x2d || op === 0x2e;
+
+export const integerLiteral = (
+  op: IntegerPush,
+  input: AbcCursor,
+  pools: AbcPools,
+) => {
+  switch (op) {
+    case 0x24:
+      return { value: String((input.byte() << 24) >> 24), type: "int" };
+    case 0x25:
+      return { value: String((input.uint() << 16) >> 16), type: "int" };
+    case 0x2d:
+      return { value: String(input.index(pools.integers, false)), type: "int" };
+    case 0x2e:
+      return {
+        value: String(input.index(pools.unsigned, false)),
+        type: "uint",
+      };
+  }
+};
 
 export const integerOperations = new Map<number, string>([
   [0xc5, "add_i"],

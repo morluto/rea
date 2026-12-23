@@ -239,6 +239,11 @@ For example, a discarded method result may appear as
 before looking up the callee. The reader accepts literal arguments and stops
 when printing a call could reorder reads or side effects.
 
+With `ActionNewMethod`, an empty name or the value `undefined` selects
+the receiver itself as the constructor. For example, `new (view)();`
+constructs `view` directly. The string `"undefined"` names a property,
+so that call appears as `new (view)["undefined"]();`.
+
 Array and object initializers use the same argument order. For example,
 pushing `30`, `20`, `10` and the count `3` before `InitArray` produces
 `[10, 20, 30]`. Literal collections can be nested. Object keys must be
@@ -363,8 +368,10 @@ the declared parameters. With `"arguments"`, the listing uses
 `arguments` for the array of all supplied arguments. With `"rest"`, it
 uses `rest` for the extra arguments only. For example, a method with
 one declared parameter can read `(rest)[0]` for the next argument.
-The array does not add an entry to `parameters`. These names come from
-the reader. A collision with a parameter name prevents reconstruction.
+If a method sets both `NEED_ARGUMENTS` and `NEED_REST`, the single
+register holds `rest`. The array does not add an entry to `parameters`.
+These names come from the reader. A collision with a parameter name
+prevents reconstruction.
 Older results can omit `argument_array`.
 
 Inferred source labels unnamed parameters `arg1`, `arg2` and
@@ -456,8 +463,13 @@ listing preserves the order of the writes, even if the declaration order
 differs. Source positions and debug records can appear before the activation
 setup, between slot instructions and before the closure return.
 
-A slot can also hold the result of adding, subtracting or multiplying two
-parameters with integer arithmetic. For example, `var total = AVM2.add_i(arg1, arg2);`
+A closure can start with a local value such as `var count = 0;` even if
+its enclosing method takes no parameters. Signed byte, short and integer
+values fit an `int` slot. Unsigned pool values fit a `uint` slot. An untyped
+slot accepts either.
+
+Integer addition, subtraction and multiplication can use parameters and
+integer literals in either order. For example, `var total = AVM2.add_i(arg1, 1);`
 keeps the integer operation before the function is created. The result
 requires an untyped slot or one declared as `int`. Every slot needs a
 unique public name and a single compatible write.

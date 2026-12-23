@@ -304,6 +304,15 @@ the Nix files with the version pinned by `flake.lock`. To check them
 without writing, use `nix fmt -- --check flake.nix nix/*.nix`.
 The same check runs in `nix flake check`.
 
+The `development` flake check installs the locked npm dependencies in a
+separate build directory. Once Nix has fetched the archives, npm runs
+offline. The check verifies the installation against the original manifest
+and lockfile, then runs Turbo, oxfmt, oxlint, tsrs and the Vitest test for
+the Node.js archive pins. It uses the shell tools before any package build
+can patch the native dependencies. To run just this check, use
+`nix build --no-link -L .#checks.x86_64-linux.development` or replace
+`x86_64-linux` with `aarch64-linux`.
+
 The Nix shell points `node-gyp` at the matching local headers through
 `npm_package_config_node_gyp_nodedir`. The `native-addon` flake check
 compiles and loads a small Node-API module. The lockfile hook uses the same
