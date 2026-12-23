@@ -111,12 +111,13 @@ const projectVisitFailure = (
   if (!(
     primary instanceof Error &&
     "code" in primary &&
-    primary.code === "EBUSY"
+    primary.code === "EBUSY" &&
+    ("path" in primary
+      ? primary.path === path
+      : "syscall" in primary && primary.syscall === "read")
   ))
     return cause;
-  const file =
-    "path" in primary && typeof primary.path === "string" ? primary.path : path;
-  const message = `Ghidra project file is locked by another program, probably Ghidra (EBUSY): ${file}. Close the program that has the project open, then retry.`;
+  const message = `Ghidra project file is locked by another program, probably Ghidra (EBUSY): ${path}. Close the program that has the project open, then retry.`;
   return mapArtifactFileFailure(cause, (failure) =>
     Object.is(failure, primary)
       ? new AnalysisCapabilityUnavailableError("ghidra", operation, message, {

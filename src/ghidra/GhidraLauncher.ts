@@ -47,7 +47,9 @@ import {
   isAborted,
   cancelledBy,
   carriedReason,
+  fixedCeilingConstraint,
 } from "../domain/analysisErrorCore.js";
+import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { err, ok, type Result } from "../domain/result.js";
 import type {
@@ -789,6 +791,9 @@ const WINDOWS_GHIDRA_COMMAND_LIMIT =
   MEASURED_GHIDRA_LAUNCH_EXPANSION -
   LONGER_JAVA_AND_GHIDRA_PATHS_MARGIN;
 
+const shorterWindowsCommand = (folders: string): string =>
+  `Set TEMP and TMP to a short directory in the environment that starts REA. If that is not enough, install ${folders} in a shorter folder, or use a shorter Ghidra project or program name. Moving the target or the project to another folder does not shorten the command. Then restart REA and retry.`;
+
 export const windowsGhidraCommandTooLong = (
   operation: string,
   observed: string,
@@ -799,8 +804,7 @@ export const windowsGhidraCommandTooLong = (
     ...options,
     retry: "change_first",
     userMessage: message,
-    remediationAction:
-      "Set TEMP and TMP to a short directory in the environment that starts REA. If that is not enough, install Ghidra or REA in a shorter folder, or use a shorter Ghidra project or program name. Moving the target or the project to another folder does not shorten the command. Then restart REA and retry.",
+    remediationAction: shorterWindowsCommand("Ghidra, its JDK or REA"),
   });
 };
 
@@ -826,9 +830,19 @@ export const ghidraHeadlessCommand = (options: {
   );
   const length = command.arguments.at(-1)?.length ?? 0;
   if (length > WINDOWS_GHIDRA_COMMAND_LIMIT)
-    throw windowsGhidraCommandTooLong(
+    throw fixedCeilingConstraint(
       "open_binary",
-      `it has ${length} characters and the limit is ${WINDOWS_GHIDRA_COMMAND_LIMIT}`,
+      "transport",
+      `The Ghidra command is too long for Windows: it has ${length} characters and the limit is ${WINDOWS_GHIDRA_COMMAND_LIMIT}.`,
+      fixedAllowanceOptions(
+        "The Windows Ghidra command length allowance",
+        "count",
+        {
+          limit: WINDOWS_GHIDRA_COMMAND_LIMIT,
+          unit: "characters",
+          narrowing: shorterWindowsCommand("Ghidra or REA"),
+        },
+      ).fixedAllowance,
     );
   return command;
 };

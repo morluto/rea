@@ -54,7 +54,8 @@ const ESP_PREPARATION: GhidraRiscvLoadPreparation = {
     size: "0x18000",
   },
 };
-import { AnalysisCapabilityUnavailableError } from "../../../../src/domain/analysisErrorCore.js";
+import { AnalysisResourceConstraintError } from "../../../../src/domain/analysisErrorCore.js";
+import { analysisErrorRefusal } from "../../../../src/domain/analysisErrorRefusal.js";
 import { waitFor } from "../../../support/testWait.js";
 
 const fixturePath = fileURLToPath(
@@ -1433,14 +1434,23 @@ describe("Ghidra Windows batch command construction", () => {
     } catch (cause: unknown) {
       refused = cause;
     }
-    expect(refused).toBeInstanceOf(AnalysisCapabilityUnavailableError);
+    if (!(refused instanceof AnalysisResourceConstraintError)) throw refused;
     expect(refused).toMatchObject({
-      retry: "change_first",
-      userMessage:
+      reason:
         "The Ghidra command is too long for Windows: it has 7001 characters and the limit is 7000.",
-      remediationAction: expect.stringMatching(
-        /^Set TEMP and TMP to a short.*Moving the target or the project to another folder does not shorten the command/u,
-      ),
+    });
+    expect(analysisErrorRefusal(refused)).toEqual({
+      kind: "fixed_ceiling",
+      operation: "open_binary",
+      ceiling: {
+        name: "The Windows Ghidra command length allowance",
+        kind: "count",
+        limit: 7_000,
+        unit: "characters",
+        narrowing: expect.stringMatching(
+          /^Set TEMP and TMP to a short.*Moving the target or the project to another folder does not shorten the command/u,
+        ),
+      },
     });
   });
 
@@ -1486,7 +1496,7 @@ describe("Ghidra Windows batch command construction", () => {
         ok: false,
         error: {
           primaryFailure: {
-            userMessage: expect.stringMatching(/too long for Windows/u),
+            reason: expect.stringMatching(/too long for Windows/u),
           },
         },
       });

@@ -6461,7 +6461,7 @@ describe("Ghidra missing project program", () => {
         `The Ghidra command is too long for Windows: cmd.exe reported "${line}"`,
       );
       expect(projected.remediation.action).toMatch(
-        /^Set TEMP and TMP to a short/u,
+        /^Set TEMP and TMP to a short.*install Ghidra, its JDK or REA in a shorter folder/u,
       );
     },
   );

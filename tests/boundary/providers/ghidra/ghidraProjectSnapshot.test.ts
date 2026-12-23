@@ -16,17 +16,33 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it, onTestFinished } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { ArtifactResourceScope } from "../../../../src/resources/ArtifactResourceScope.js";
 import {
   copyExistingGhidraProject,
   fingerprintGhidraProject,
   resolveGhidraProject,
 } from "../../../../src/ghidra/GhidraProjectSnapshot.js";
+import { AnalysisCapabilityUnavailableError } from "../../../../src/domain/analysisErrorCore.js";
 import { GhidraClient } from "../../../../src/ghidra/GhidraClient.js";
 import { parseEnvironment } from "../../../../src/config/environment.js";
 import { parseConfig } from "../../../../src/config/parseConfig.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
+
+const destinationOpen = vi.hoisted(() => ({
+  failures: new Map<unknown, Error>(),
+}));
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return {
+    ...actual,
+    open: async (...args: Parameters<typeof actual.open>) => {
+      const failure = destinationOpen.failures.get(args[0]);
+      if (failure !== undefined) throw failure;
+      return actual.open(...args);
+    },
+  };
+});
 
 let resources: ArtifactResourceScope;
 const GHIDRA_PROJECT_PROFILE_MISMATCH =
@@ -440,6 +456,42 @@ it.runIf(process.platform === "win32")(
         resources,
       }),
     ).rejects.toMatchObject({ ...failure, operation: "open_binary" });
+  },
+);
+
+it.each(["open", "write"] as const)(
+  "does not blame Ghidra when the private copy is busy on %s",
+  async (syscall) => {
+    const { source, destination } = await fixture();
+    const expectedSha256 = await fingerprintGhidraProject(
+      source,
+      "selected",
+      resources,
+    );
+    const copy = join(destination, "selected.gpr");
+    const busy = Object.assign(new Error(`EBUSY: ${syscall}`), {
+      code: "EBUSY",
+      syscall,
+      ...(syscall === "open" ? { path: copy } : {}),
+    });
+    if (syscall === "open") destinationOpen.failures.set(copy, busy);
+    else {
+      const probe = await open(join(source, "selected.gpr"));
+      const write = vi
+        .spyOn(Object.getPrototypeOf(probe) as typeof probe, "write")
+        .mockRejectedValue(busy);
+      await probe.close();
+      onTestFinished(() => write.mockRestore());
+    }
+    onTestFinished(() => destinationOpen.failures.clear());
+    const failure: unknown = await copyExistingGhidraProject(
+      source,
+      destination,
+      { projectName: "selected", expectedSha256, resources },
+    ).catch((cause: unknown) => cause);
+    expect(failure).toMatchObject({ cause: busy });
+    expect(failure).not.toBeInstanceOf(AnalysisCapabilityUnavailableError);
+    expect(String(failure)).not.toContain("probably Ghidra");
   },
 );
 
