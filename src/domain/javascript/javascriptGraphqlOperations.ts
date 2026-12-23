@@ -85,6 +85,30 @@ const skipGraphqlIgnored = (text: string, start: number): number => {
   return index;
 };
 
+const graphqlStringEnd = (text: string, start: number): number | undefined => {
+  if (text.startsWith('"""', start)) {
+    let close = text.indexOf('"""', start + 3);
+    while (close !== -1 && text.charAt(close - 1) === "\\")
+      close = text.indexOf('"""', close + 3);
+    return close === -1 ? undefined : close + 3;
+  }
+  for (let index = start + 1; index < text.length; index += 1) {
+    const character = text.charAt(index);
+    if (character === '"') return index + 1;
+    if (character === "\n" || character === "\r") return undefined;
+    if (character === "\\" && !/[\n\r]/u.test(text.charAt(index + 1)))
+      index += 1;
+  }
+  return undefined;
+};
+
+const skipGraphqlDescription = (text: string, start: number): number => {
+  const index = skipGraphqlIgnored(text, start);
+  if (text.charAt(index) !== '"') return index;
+  const end = graphqlStringEnd(text, index);
+  return end === undefined ? index : skipGraphqlIgnored(text, end);
+};
+
 const graphqlNameAt = (
   text: string,
   index: number,
@@ -120,7 +144,7 @@ const graphqlSelectionAt = (text: string, start: number): boolean => {
 const graphqlOperationFromText = (
   text: string,
 ): JavaScriptRpcEndpoint | undefined => {
-  const type = graphqlNameAt(text, skipGraphqlIgnored(text, 0));
+  const type = graphqlNameAt(text, skipGraphqlDescription(text, 0));
   if (type === undefined || !GRAPHQL_OPERATION_TYPES.has(type.value))
     return undefined;
   const name = graphqlNameAt(text, skipGraphqlIgnored(text, type.end));
@@ -129,7 +153,7 @@ const graphqlOperationFromText = (
   const next = text.charAt(index);
   const hasHeader =
     next === "("
-      ? text.charAt(skipGraphqlIgnored(text, index + 1)) === "$"
+      ? text.charAt(skipGraphqlDescription(text, index + 1)) === "$"
       : next === "@"
         ? graphqlNameAt(text, skipGraphqlIgnored(text, index + 1)) !== undefined
         : next === "{" && graphqlSelectionAt(text, index + 1);
