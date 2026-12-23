@@ -2727,6 +2727,8 @@
 
 - Roll back shared HTML changes if page replacement fails, and report interrupted cleanup with its recovery path. [#22256](https://github.com/morluto/rea/pull/22256). Thanks @ShuaixinHuang.
 
+- Name the target of CUDA 13 cubins built for sm_75 through sm_90 in `inspect_gpu_code_objects`, instead of reporting an unknown target and partial coverage. Thanks @mvanhorn.
+
 ## [7.1.0](https://github.com/morluto/rea/compare/rea-agents-7.0.0...rea-agents-7.1.0) (2026-12-09)
 
 ### Highlights
