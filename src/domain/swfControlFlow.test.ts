@@ -35,13 +35,13 @@ it("reads a named function with a parameter and a body outside the action length
     infer([0x9b, 8, 0, 102, 0, 1, 0, 120, 0, code.length, 0, ...code, 6]),
   ).toEqual({
     status: "inferred",
-    source: "function f(x) {\n  return x;\n}\nplay();",
+    source: "var f = function(x) {\n  return x;\n};\nplay();",
   });
 });
 it("accepts a register-free DefineFunction2 with a terminated body", () => {
   expect(infer([0x8e, 9, 0, 102, 0, 0, 0, 0, 0, 0, 2, 0, 7, 0])).toEqual({
     status: "inferred",
-    source: "function f() {\n  stop();\n}",
+    source: "var f = function() {\n  stop();\n};",
   });
 });
 it.each([
@@ -78,4 +78,33 @@ it("bounds nested blocks without consuming the JavaScript call stack", () => {
       ...code,
     ];
   expect(infer(code)).toMatchObject({ status: "limited" });
+});
+
+it("binds a named function where its definition replaces an earlier value", () => {
+  const assign = [0x96, 8, 0, 0, 102, 0, 7, 1, 0, 0, 0, 0x1d];
+  const define = [0x9b, 6, 0, 102, 0, 0, 0, 0, 0];
+  const trace = [0x96, 3, 0, 0, 102, 0, 0x1c, 0x26];
+  expect(infer([...assign, ...define, ...trace])).toEqual({
+    status: "inferred",
+    source: "f = 1;\nvar f = function() {};\ntrace(f);",
+  });
+});
+it("reads the loop variable again after the body changes it", () => {
+  const test = [0x96, 3, 0, 0, 120, 0, 0x1c];
+  const assign = [0x96, 5, 0, 0, 120, 0, 5, 1, 0x1d];
+  const size = test.length + 5 + assign.length + 5;
+  expect(
+    infer([...test, ...branch(assign.length + 5), ...assign, ...jump(-size)]),
+  ).toEqual({
+    status: "inferred",
+    source: "while (!(x)) {\n  x = true;\n}",
+  });
+  expect(
+    infer([
+      ...test,
+      ...branch(assign.length + 5),
+      ...assign,
+      ...jump(-size + 6),
+    ]),
+  ).toMatchObject({ status: "unsupported" });
 });

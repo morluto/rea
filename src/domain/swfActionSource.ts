@@ -264,7 +264,7 @@ const functionHeader = (code: number, header: Buffer, offset: number) => {
     throw new ScriptStop("unsupported", offset);
   return {
     length: reader.u16(at),
-    signature: `function ${functionName}(${params.join(", ")})`,
+    signature: `var ${functionName} = function(${params.join(", ")})`,
   };
 };
 
@@ -343,7 +343,7 @@ export const inferAvm1 = (
             "function",
             true,
           );
-          source.emit(`${fn.signature} ${braced(block.source)}`);
+          source.emit(`${fn.signature} ${braced(block.source)};`);
           cursor += fn.length;
           continue;
         }
