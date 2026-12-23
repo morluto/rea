@@ -584,20 +584,12 @@ export const inferAvm2 = (
             break;
           case 0x92:
           case 0x94:
-            locals.updateInteger(
-              input.uint(),
-              op === 0x92 ? "+" : "-",
-              input,
-              readIndex,
-              branches.startsLoopTest,
-              "Number",
-            );
-            break;
           case 0xc2:
           case 0xc3:
-            locals.updateInteger(
+            locals.updateNumeric(
               input.uint(),
-              op === 0xc2 ? "+" : "-",
+              op === 0x92 || op === 0xc2 ? "+" : "-",
+              op === 0x92 || op === 0x94 ? "Number" : "int",
               input,
               readIndex,
               branches.startsLoopTest,

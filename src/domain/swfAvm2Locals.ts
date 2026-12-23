@@ -321,13 +321,13 @@ export class Avm2Locals {
     source.push(saved ?? this.read(index), "local");
   }
 
-  updateInteger(
+  updateNumeric(
     index: number,
     delta: "+" | "-",
+    numeric: "int" | "Number",
     input: AbcCursor,
     readIndex: () => void,
     startsLoopTest: boolean,
-    numeric: "int" | "Number" = "int",
   ) {
     this.checkCatchWrite(index);
     const name = this.read(index);
