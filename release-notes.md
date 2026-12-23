@@ -3622,6 +3622,7 @@
 * **gradle:** interpret rich versions beyond the displayed selector ([#22288](https://github.com/morluto/rea/issues/22288)) ([0724df8](https://github.com/morluto/rea/commit/0724df811821ee69685ddba7c1fcc3794e60cc60))
 * **gradle:** map unresolved version indexes to dependency and constraint rows ([#20653](https://github.com/morluto/rea/issues/20653)) ([1952d21](https://github.com/morluto/rea/commit/1952d21da6d198eb131c6050c11a1e8ded9bc7db))
 * **graphql:** find aliased field references in a saved contract ([#22295](https://github.com/morluto/rea/issues/22295)) ([4c0045f](https://github.com/morluto/rea/commit/4c0045f0c1438f170a03821c801fb24e57a0e635))
+* group NixOS and ActionScript changes and clarify SWF limits ([#23761](https://github.com/morluto/rea/issues/23761)) ([3e42936](https://github.com/morluto/rea/commit/3e4293639cbdf89736c5422be310eb57b5742d62))
 * **guidance:** explain how to continue and restart a paged search ([#21260](https://github.com/morluto/rea/issues/21260)) ([e7ba250](https://github.com/morluto/rea/commit/e7ba250eafb7aa8559ea7997b85cf14920456901))
 * **guide:** distinguish npx setup refreshes from global updates ([#20637](https://github.com/morluto/rea/issues/20637)) ([0ee3d50](https://github.com/morluto/rea/commit/0ee3d50de1508ac1d40011e6c00bcae03f0a0295))
 * **guide:** point the MCP tool list at procedure_pseudo_code ([#23089](https://github.com/morluto/rea/issues/23089)) ([62a2a65](https://github.com/morluto/rea/commit/62a2a65bc863b00374369273404780822e01ca22))
