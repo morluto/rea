@@ -257,6 +257,8 @@ jobs:
         with:
           save: "true"
       - run: npm ci
+        env:
+          UV_THREADPOOL_SIZE: &npm-install-workers ${{ runner.os == 'Linux' && runner.arch == 'ARM64' && steps.npm-cache.outputs.cache-hit == 'true' && '1' || '4' }}
       - name: Validate source architecture
         if: needs.changes.outputs.code == 'true' || needs.changes.outputs.comment_merge != ''
         run: node scripts/verify/architecture-guards.mjs
@@ -361,6 +363,8 @@ jobs:
         id: npm-cache
         uses: ./.github/actions/npm-cache
       - run: npm ci
+        env:
+          UV_THREADPOOL_SIZE: *npm-install-workers
       - name: Restore deep static task cache
         id: static-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -433,6 +437,8 @@ jobs:
         id: npm-cache
         uses: ./.github/actions/npm-cache
       - run: npm ci
+        env:
+          UV_THREADPOOL_SIZE: *npm-install-workers
       - name: Run source tests without waiting for build
         id: source
         timeout-minutes: 13
@@ -479,7 +485,7 @@ jobs:
       - run: npm ci
         env:
           npm_config_audit: ${{ runner.os != needs.build.outputs.npm_os || runner.arch != needs.build.outputs.npm_arch }}
-          UV_THREADPOOL_SIZE: ${{ runner.os == 'Linux' && runner.arch == 'ARM64' && steps.npm-cache.outputs.cache-hit == 'true' && '1' || '4' }}
+          UV_THREADPOOL_SIZE: *npm-install-workers
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: rea-test-runtime
@@ -562,6 +568,8 @@ jobs:
         id: npm-cache
         uses: ./.github/actions/npm-cache
       - run: npm ci
+        env:
+          UV_THREADPOOL_SIZE: *npm-install-workers
       - name: Require mutation targets in the checker projects
         run: npm run verify:mutation-targets
       - name: Reuse portable build outputs across runs
@@ -620,6 +628,8 @@ jobs:
         with:
           save: ${{ runner.os == 'Linux' && runner.arch == 'X64' }}
       - run: npm ci
+        env:
+          UV_THREADPOOL_SIZE: *npm-install-workers
       - name: Confirm whether selected tests require macOS
         id: apple-tests
         if: needs.changes.outputs.confirm_apple_tests == 'true'
@@ -1183,6 +1193,8 @@ jobs:
         id: npm-cache
         uses: ./.github/actions/npm-cache
       - run: npm ci
+        env:
+          UV_THREADPOOL_SIZE: *npm-install-workers
       - name: Reuse portable build outputs across runs
         uses: ./.github/actions/portable-build-cache
       - name: Verify static CLI/MCP journeys and synthetic report conformance
@@ -1476,6 +1488,8 @@ jobs:
         id: npm-cache
         uses: ./.github/actions/npm-cache
       - run: npm ci
+        env:
+          UV_THREADPOOL_SIZE: *npm-install-workers
       - name: Reuse portable build outputs across runs
         uses: ./.github/actions/portable-build-cache
       - name: Check documented numeric limits
