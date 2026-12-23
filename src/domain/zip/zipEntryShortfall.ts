@@ -15,9 +15,13 @@ import {
 
 const SIGNATURE_BYTES = 4;
 const DATA_DESCRIPTOR_FLAG = 0x08;
-const DATA_DESCRIPTOR_SIGNATURE = Buffer.from([0x50, 0x4b, 0x07, 0x08]);
+const DATA_DESCRIPTOR_SIGNATURE = 0x08074b50;
+const SIGNATURE_PREFIX = Buffer.from("PK");
 const DATA_DESCRIPTOR_BYTES = 16;
 const ZIP64_DATA_DESCRIPTOR_BYTES = 24;
+const UNSIGNED_DESCRIPTOR_BYTES = DATA_DESCRIPTOR_BYTES - SIGNATURE_BYTES;
+const ZIP64_UNSIGNED_DESCRIPTOR_BYTES =
+  ZIP64_DATA_DESCRIPTOR_BYTES - SIGNATURE_BYTES;
 const DESCRIPTOR_LOOKAHEAD_BYTES =
   ZIP64_DATA_DESCRIPTOR_BYTES + SIGNATURE_BYTES;
 const CENTRAL_SIGNATURE = 0x02014b50;
@@ -116,6 +120,7 @@ const descriptorEnd = (
 ): { readonly end: number; readonly followed: boolean } | undefined => {
   if (
     at + DATA_DESCRIPTOR_BYTES > window.bytes.length ||
+    window.u32(at) !== DATA_DESCRIPTOR_SIGNATURE ||
     window.u32(at + 8) !== dataBytes % 2 ** 32
   )
     return undefined;
@@ -131,6 +136,26 @@ const descriptorEnd = (
   return end === undefined
     ? undefined
     : { end, followed: followed !== undefined };
+};
+
+const unsignedDescriptorBefore = (
+  window: BinaryReader,
+  at: number,
+  entryBytes: number,
+): boolean => {
+  const narrow = entryBytes - UNSIGNED_DESCRIPTOR_BYTES;
+  const wide = entryBytes - ZIP64_UNSIGNED_DESCRIPTOR_BYTES;
+  return (
+    (narrow >= 0 &&
+      at >= UNSIGNED_DESCRIPTOR_BYTES &&
+      window.u32(at - 12) !== DATA_DESCRIPTOR_SIGNATURE &&
+      window.u32(at - 8) === narrow) ||
+    (wide >= 0 &&
+      at >= ZIP64_UNSIGNED_DESCRIPTOR_BYTES &&
+      window.u32(at - 20) !== DATA_DESCRIPTOR_SIGNATURE &&
+      window.u32(at - 16) === wide % 2 ** 32 &&
+      window.u32(at - 12) === Math.floor(wide / 2 ** 32))
+  );
 };
 
 const deferredEntryEnd = async (
@@ -152,18 +177,30 @@ const deferredEntryEnd = async (
       ? bytes.length
       : bytes.length - DESCRIPTOR_LOOKAHEAD_BYTES;
     for (
-      let at = bytes.indexOf(DATA_DESCRIPTOR_SIGNATURE);
+      let at = bytes.indexOf(SIGNATURE_PREFIX);
       at !== -1 && at < searched;
-      at = bytes.indexOf(DATA_DESCRIPTOR_SIGNATURE, at + 1)
+      at = bytes.indexOf(SIGNATURE_PREFIX, at + 1)
     ) {
       const dataBytes = start + at - dataOffset;
       const match = descriptorEnd(window, at, dataBytes);
       if (match?.followed === true) return start + match.end;
       if (match !== undefined && dataBytes > 0)
         unfollowed ??= start + match.end;
+      if (
+        startsRecordSignature(bytes.subarray(at, at + SIGNATURE_BYTES)) &&
+        unsignedDescriptorBefore(window, at, dataBytes)
+      )
+        return start + at;
     }
-    if (last) return unfollowed;
-    start += searched;
+    if (last)
+      return unsignedDescriptorBefore(
+        window,
+        bytes.length,
+        fileSize - dataOffset,
+      )
+        ? fileSize
+        : unfollowed;
+    start += searched - ZIP64_UNSIGNED_DESCRIPTOR_BYTES;
   }
   return unfollowed;
 };
@@ -189,7 +226,7 @@ const localStep = async (
   if (next === undefined)
     return {
       shortfall: {
-        detail: `ZIP entry at offset ${String(at.offset)} declares its size in a data descriptor after its data; the file ends before that descriptor`,
+        detail: `ZIP end record is missing and no data descriptor was found for the entry at offset ${String(at.offset)}, so where that entry ends is undetermined`,
         offset: at.offset,
         field: "data",
       },

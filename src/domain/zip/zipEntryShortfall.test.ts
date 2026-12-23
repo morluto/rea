@@ -115,7 +115,11 @@ it.each([
   },
 );
 
-const descriptorEntry = (data: Buffer, wide: boolean): Buffer => {
+const descriptorEntry = (
+  data: Buffer,
+  wide: boolean,
+  signed = true,
+): Buffer => {
   const local = Buffer.alloc(31);
   local.writeUInt32LE(0x04034b50, 0);
   local.writeUInt16LE(0x08, 6);
@@ -125,17 +129,22 @@ const descriptorEntry = (data: Buffer, wide: boolean): Buffer => {
   descriptor.writeUInt32LE(0x08074b50, 0);
   descriptor.writeUInt32LE(data.length, 8);
   descriptor.writeUInt32LE(data.length, wide ? 16 : 12);
-  return Buffer.concat([local, data, descriptor]);
+  return Buffer.concat([local, data, descriptor.subarray(signed ? 0 : 4)]);
 };
 
-it.each([false, true])(
-  "finds a data descriptor at any distance from a window edge (ZIP64: %s)",
-  async (wide) => {
+it.each([
+  [false, true],
+  [true, true],
+  [false, false],
+  [true, false],
+])(
+  "finds a data descriptor at any distance from a window edge (ZIP64: %s, signed: %s)",
+  async (wide, signed) => {
     for (let size = 1; size <= 130; size += 1) {
-      const first = descriptorEntry(Buffer.alloc(size, 0x61), wide);
+      const first = descriptorEntry(Buffer.alloc(size, 0x61), wide, signed);
       const zip = Buffer.concat([
         first,
-        descriptorEntry(Buffer.alloc(200, 0x62), wide),
+        descriptorEntry(Buffer.alloc(200, 0x62), wide, signed),
       ]);
       expect(await shortfallAt(zip, first.length + 100)).toMatchObject({
         offset: first.length,
@@ -174,11 +183,45 @@ it("leaves an archive undecided when other bytes follow its last data descriptor
   expect(await shortfallAt(file, file.length)).toBeUndefined();
 });
 
+it.each([
+  ["signed", false, true],
+  ["signed ZIP64", true, true],
+  ["unsigned", false, false],
+  ["unsigned ZIP64", true, false],
+])(
+  "leaves complete entries with %s data descriptors undecided when only the end record is missing",
+  async (_label, wide, signed) => {
+    const first = descriptorEntry(Buffer.alloc(90, 0x61), wide, signed);
+    const locals = Buffer.concat([
+      first,
+      descriptorEntry(Buffer.alloc(0), wide, signed),
+      descriptorEntry(Buffer.alloc(70, 0x62), wide, signed),
+    ]);
+    const central = Buffer.alloc(47);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(1, 28);
+    const damaged = Buffer.concat([
+      locals,
+      central,
+      central,
+      central,
+      Buffer.alloc(22),
+    ]);
+    expect(await shortfallAt(first, first.length)).toBeUndefined();
+    expect(await shortfallAt(locals, locals.length)).toBeUndefined();
+    expect(await shortfallAt(damaged, damaged.length)).toBeUndefined();
+    expect(await shortfallAt(locals, first.length - 1)).toMatchObject({
+      offset: 0,
+      field: "data",
+    });
+  },
+);
+
 it("states no required size for an entry whose data descriptor is missing", async () => {
   const zip = await deferredArchive();
   expect(await shortfallAt(zip, 100)).toEqual({
     detail:
-      "ZIP entry at offset 0 declares its size in a data descriptor after its data; the file ends before that descriptor",
+      "ZIP end record is missing and no data descriptor was found for the entry at offset 0, so where that entry ends is undetermined",
     offset: 0,
     field: "data",
   });

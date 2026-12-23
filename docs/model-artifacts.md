@@ -426,15 +426,17 @@ past the end of the file is also `truncated`, with `details.format` set to
 available and 317 required bytes.
 
 `torch.save` writes each entry's size in a data descriptor after the entry's
-data. For these entries REA searches the data for a signed descriptor whose
-compressed size matches its position, in 32-bit or ZIP64 form, and that is
-followed by another ZIP record or the end of the file. If the file ends
-first, the result is `truncated` with field `data` and no byte counts, because
-the entry's full size was never written. This search reads the file up to the
-cut. A file that ends exactly at an entry boundary, or whose local headers
-defer sizes to a ZIP64 extra field, stays `malformed`. The check follows at
-most one local and one central record per session ZIP member, plus the end
-records, and stops when the request is cancelled.
+data. For these entries REA searches the data for a descriptor whose compressed
+size matches its position and that is followed by another ZIP record or the end
+of the file. It recognizes 32-bit and ZIP64 descriptors, with or without the
+optional signature. If it finds none and the end record is missing, the result
+is `truncated` with field `data` and no byte counts. The reason states that
+where the entry ends is undetermined. This search reads the file up to its end.
+A file that ends exactly at an entry boundary, or whose local headers defer
+sizes to a ZIP64 extra field, stays `malformed`. So does an archive whose
+entries are complete and only the end record is missing or damaged. The check
+follows at most one local and one central record per session ZIP member, plus
+the end records, and stops when the request is cancelled.
 
 `format` is `pytorch-zip`, `pytorch-legacy` or `pickle`:
 
