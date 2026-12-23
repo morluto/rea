@@ -784,6 +784,8 @@
 
 - Keep firmware vector reads within the architecture’s address space and report coverage for the bytes actually read.
 
+- Report x86 string port I/O that Ghidra lists with a `.REP` suffix, such as `INSW.REP` and `OUTSB.REP`, in `inspect_procedure_hardware_instructions`. Thanks @mvanhorn.
+
 - Keep macOS-gated tests in CI selection when their platform lists use read-only array aliases. [#21140](https://github.com/morluto/rea/pull/21140). Thanks @XiaoBinGan.
 
 - Select the right CI lanes for tests gated by named `node:os` imports such as `platform()` and `arch()`. [#22955](https://github.com/morluto/rea/pull/22955). Thanks @MalikAhed.
