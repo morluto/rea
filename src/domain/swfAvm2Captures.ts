@@ -7,6 +7,7 @@ import {
   integerOperations,
   integerLiteral,
   isIntegerPush,
+  numberOperations,
   operationCall,
 } from "./swfAvm2Values.js";
 import { scriptIdentifier, ScriptStop } from "./swfScriptExpressions.js";
@@ -23,13 +24,16 @@ interface Initializer {
   coercedTo?: number;
 }
 
+const numeric = (type: string | null) =>
+  type === "Number" || type === "int" || type === "uint";
+
 const compatible = (slot: ActivationSlot, init: Initializer) => {
   if (init.coercedTo !== undefined)
     return slot.type === init.type && slot.typeIndex === init.coercedTo;
   return (
     slot.type === null ||
     slot.type === init.type ||
-    (slot.type === "Number" && (init.type === "int" || init.type === "uint"))
+    (slot.type === "Number" && numeric(init.type))
   );
 };
 
@@ -76,6 +80,9 @@ export const capturedFunction = (
   if (limits.scopeLimit === 0) throw new ScriptStop("malformed", start + 1);
   if (limits.scopeLimit < 2) throw new ScriptStop("malformed", start + 3);
   const readOperand = (op: number) => {
+    if (op === 0x28) return { value: "NaN", type: "Number" };
+    if (op === 0x2f)
+      return { value: doubleLiteral(input, pools), type: "Number" };
     if (isIntegerPush(op)) return integerLiteral(op, input, pools);
     const index = op === 0x62 ? input.uint() : op - 0xd0;
     if (op !== 0x62 && (index < 1 || index > 3))
@@ -117,18 +124,17 @@ export const capturedFunction = (
     }
     if (op === 0x26 || op === 0x27)
       return { value: String(op === 0x26), type: "Boolean" };
-    if (op === 0x28) return { value: "NaN", type: "Number" };
     if (op === 0x2c)
       return {
         value: source.string(input.index(strings, false)).text,
         type: "String",
       };
-    if (op === 0x2f)
-      return { value: doubleLiteral(input, pools), type: "Number" };
     const left = readOperand(op);
     input.skipDebug(strings);
     const next = input.reader.bytes[input.offset];
     if (
+      next === 0x28 ||
+      next === 0x2f ||
       isIntegerPush(next) ||
       next === 0x62 ||
       (next !== undefined && next >= 0xd1 && next <= 0xd3)
@@ -136,7 +142,15 @@ export const capturedFunction = (
       if (limits.maxStack < 3) throw new ScriptStop("malformed", input.offset);
       const right = readOperand(input.byte());
       input.skipDebug(strings);
-      const operation = integerOperations.get(input.byte());
+      const code = input.byte();
+      const operator = numberOperations.get(code);
+      if (operator && numeric(left.type) && numeric(right.type)) {
+        source.push(left.value);
+        source.push(right.value);
+        source.binary(operator);
+        return { value: source.pop().text, type: "Number" };
+      }
+      const operation = integerOperations.get(code);
       if (!operation) throw new ScriptStop("unsupported", input.offset - 1);
       return {
         value: operationCall(operation, left.value, right.value, (name) =>
