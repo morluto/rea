@@ -82,6 +82,8 @@
 
 - Launch mise-managed REA through the Aube shim on NixOS using the system's `dirname` and `readlink`, even when the client's tool search path is empty.
 
+- Document how to remove a Nix installation and recover client registrations left behind when the launcher disappears first.
+
 - Recognize NixOS in `rea doctor` while keeping automatic Hopper installation disabled. [#4096](https://github.com/morluto/rea/pull/4096). Thanks @flakesonnix.
 
 - Keep the MCP launcher on the selected Nix profile or NixOS system path so that the CLI and Node.js change together during upgrades and rollbacks. Rerunning setup from the same store package keeps the profile command.

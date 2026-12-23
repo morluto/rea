@@ -117,6 +117,32 @@ runCommand "rea-profile-check" { nativeBuildInputs = [ jq ]; } ''
   jq -e '.status == "ready"' refreshed.json
   jq -e --slurp '.[0].mcpServers.rea == .[1].mcpServers.rea' before.json .claude.json
 
+  jq '.mcpServers.other = {command: "other-tool", args: ["keep"]}' .claude.json > shared.json
+  cp shared.json .claude.json
+  mkdir -p .claude/skills/other
+  echo keep > .claude/skills/other/README.md
+  test -s .claude/skills/reverse-engineer-anything/SKILL.md
+  uninstall() {
+    env -i HOME="$HOME" PATH=/no-ambient-tools "$1" uninstall --json > removal.json
+    jq -e --arg status "$2" '
+      .status == "complete" and
+      ([.items[] | select(.name == "claude_code" or .name == "codex" or .name == "cursor")
+        | select(.status == $status) | .name] | sort) == ["claude_code", "codex", "cursor"]
+    ' removal.json
+  }
+  unlink .nix-profile
+  uninstall ${rea}/bin/rea retained
+  cmp shared.json .claude.json
+  cmp before.toml .codex/config.toml
+  cmp cursor.json .cursor/mcp.json
+  test ! -e .claude/skills/reverse-engineer-anything
+  ln -s ${profile} .nix-profile
+  uninstall "$cli" removed
+  jq -e '.mcpServers == {other: {command: "other-tool", args: ["keep"]}}' .claude.json
+  test "$(cat .claude/skills/other/README.md)" = keep
+  test -x "$editorCli"
+  uninstall "$editorCli" skipped
+
   export HOME="$TMPDIR/other"
   mkdir "$HOME"
   cd "$HOME"
