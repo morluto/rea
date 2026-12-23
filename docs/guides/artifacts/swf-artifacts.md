@@ -269,11 +269,23 @@ immediately after that initial jump.
 For a branch that jumps when `x >= 5` is false, the fallthrough arm reads
 `if ((x >= 5))`. Keeping the original comparison preserves its behavior
 when either operand is `NaN`.
-Each arm must balance its operand stack and leave the scope stack alone.
+
+A pair of branches that each leave one value can form a conditional
+expression, such as `trace((flag ? "ok" : "no"));`. Neither arm may emit
+statements or replace an earlier operand, such as the receiver of a call.
+The listing can also keep a boolean default when only one path replaces
+it, as in `flag ? Boolean(x) : false`. When this expression controls a
+loop, the back edge must reach the start of the full test or its label.
+A jump into either arm leaves the loop unsupported.
+Statement branches must balance the operand stack. Both forms leave the
+scope stack alone.
+
 A `return` or `throw` at the end of an arm stays inside the condition.
 The other path appears after the guard. The reader can skip an unreachable
 jump ending that arm when it leads to the end of an enclosing arm, a final
-void return or the method end. A discarded call still appears as a statement.
+void return or the method end. A jump can also reach the enclosing arm's
+own exit jump when that jump follows another return or throw.
+A discarded call still appears as a statement.
 Other discarded expressions appear as `void (expression);` to preserve
 observable effects such as a getter call.
 More than 32 nested branches return `limited`. For indexed reads, writes and

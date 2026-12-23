@@ -267,6 +267,8 @@
 
 - Read ActionScript 3 loops that jump to a condition below the loop body. [#3614](https://github.com/morluto/rea/issues/3614).
 
+- Recover conditional values inside ActionScript 3 calls, assignments and expressions. [#3614](https://github.com/morluto/rea/issues/3614).
+
 - Recover ActionScript 3 conditionals, alternate branches and simple loops in SWF method listings. Preserve the original ABC when branch targets or stack state prevent reconstruction. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Preserve the original value of ActionScript 3 integer locals across a post-increment or post-decrement. [#3614](https://github.com/morluto/rea/issues/3614).
