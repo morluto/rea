@@ -147,6 +147,8 @@
 
 - Inspect ActionScript 3 class hierarchies, initializers and method bodies in SWF files. Read inferred source for supported ABC 46.16 methods and extract the original bytecode even when a method cannot be translated. [#3614](https://github.com/morluto/rea/issues/3614).
 
+- Inspect ABC script traits, follow class exports and see final or overridden methods and accessors. [#3614](https://github.com/morluto/rea/issues/3614).
+
 - Read constructors, arrays and object literals in ActionScript 3 method listings. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Distinguish signed integer operations from general arithmetic in ActionScript 3 method listings. [#3614](https://github.com/morluto/rea/issues/3614).

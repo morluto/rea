@@ -183,7 +183,11 @@ the interfaces a class implements or an interface extends. `is_sealed`
 and `is_final` preserve the declaration flags. Older records can omit
 these flags and `kind`. Look at `instance_traits` and
 `class_traits` for slots, constants, accessors, functions, methods and
-nested classes. Follow `method_index` to a body, even when the method
+nested classes. Method, getter and setter traits preserve `is_final` and
+`is_override`. When a script declares any traits, `script_traits[i]` lists
+the traits for `script_initializers[i]`. A class trait's `class_index`
+points into `classes`. Scripts without traits keep their position with
+an empty list. Follow `method_index` to a body, even when the method
 itself has no recorded name. An unresolved name is null.
 `method_count` counts declarations, including methods without a body.
 
