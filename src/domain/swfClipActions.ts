@@ -48,7 +48,7 @@ export const readClipActions = (
     };
     const all = eventFlags();
     const mask = version === 5 ? 0x1ff : version === 6 ? 0x3ffff : 0x7ffff;
-    if (!all || all & ~mask) return "malformed";
+    if (all & ~mask) return "malformed";
     let seen = 0;
     while (at < reader.bytes.length) {
       const event_flags = eventFlags();

@@ -15,7 +15,11 @@ const decode = (
   if (!decoder.ok) return decoder;
   const written = decoder.value.write(bytes);
   if (!written.ok) return written;
-  return decoder.value.finish();
+  const result = decoder.value.finish();
+  if (!result.ok) return result;
+  if (!("scripts" in result.value))
+    throw new Error("Expected decoded action lists");
+  return { ok: true, value: result.value } as const;
 };
 const flags = (bits: number) => [
   bits & 255,
@@ -218,3 +222,35 @@ it("leaves placements without the clip-actions flag alone", () => {
     value: { scripts: [] },
   });
 });
+
+it.each([5, 6, 13])(
+  "treats a terminated event table without records as empty in SWF %i",
+  (version) => {
+    const width = version === 5 ? 2 : 4;
+    const empty = Buffer.concat([
+      Buffer.from(placement),
+      Buffer.alloc(2 + 2 * width),
+    ]);
+    const data = swfMovie([swfTag(26, empty), swfTag(12, Buffer.of(7, 0))]);
+    data[3] = version;
+    expect(decode(data)).toMatchObject({
+      ok: true,
+      value: {
+        scripts: [
+          { metadata: { tag_code: 12, reconstruction: { source: "stop();" } } },
+        ],
+      },
+    });
+    for (const invalid of [
+      empty.subarray(0, -1),
+      Buffer.concat([empty, Buffer.of(0)]),
+    ]) {
+      const input = swfMovie([swfTag(26, invalid)]);
+      input[3] = version;
+      expect(decode(input)).toMatchObject({
+        ok: false,
+        error: { kind: "malformed" },
+      });
+    }
+  },
+);
