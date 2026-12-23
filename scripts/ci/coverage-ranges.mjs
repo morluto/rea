@@ -12,11 +12,31 @@ function validRange(startLine, startColumn, endLine, endColumn) {
 const rangeRadix = 100;
 const fitsDigit = (value) => value >= 0 && value < rangeRadix;
 
+const omittedRange = -1;
+
+function omittedPosition(value) {
+  if (!value || Object.getPrototypeOf(value) !== Object.prototype) return false;
+  for (const key in value) {
+    if (value[key] !== undefined) return false;
+  }
+  return true;
+}
+
+function packIncompleteRange(range) {
+  if (!omittedPosition(range.start) || !omittedPosition(range.end))
+    return range;
+  const keys = Object.keys(range);
+  return keys.length === 2 && keys[0] === "start" && keys[1] === "end"
+    ? omittedRange
+    : range;
+}
+
 function pack(range, lines) {
   if (!range || typeof range !== "object" || Array.isArray(range)) return;
   const { start, end } = range;
+  if (!validRange(start?.line, start?.column, end?.line, end?.column))
+    return packIncompleteRange(range);
   if (
-    !validRange(start?.line, start?.column, end?.line, end?.column) ||
     Object.keys(range).length !== 2 ||
     Object.keys(start).length !== 2 ||
     Object.keys(end).length !== 2
@@ -47,6 +67,7 @@ function validNumericRange(range, lines) {
 function unpack(range, lines) {
   let startLine, startColumn, endLine, endColumn;
   if (typeof range === "number") {
+    if (range === omittedRange && lines?.omitted) return { start: {}, end: {} };
     if (!validNumericRange(range, lines)) return;
     const value = range - 1;
     const delta = Math.floor(value / rangeRadix);
@@ -170,11 +191,12 @@ export function packRanges(tables) {
 }
 
 export function unpackRanges(tables, format) {
-  const numeric = format === "numeric";
+  const omitted = format === "omitted";
+  const numeric = omitted || format === "numeric";
   const short = numeric || format === "short-ranges";
   const lines =
     format === "deltas" || format === "rows" || short
-      ? { previous: 0, short, numeric }
+      ? { previous: 0, short, numeric, omitted }
       : undefined;
   return transform(
     tables,
