@@ -126,3 +126,25 @@ it("charges the whole conditional and fallback to one budget", () => {
     status: "limited",
   });
 });
+
+it("preserves a discarded null before the protected branch resumes", () => {
+  const result = expected();
+  expect(read({ handler: [...restore, 0x20, 0x82, 0x29] })).toEqual({
+    ...result,
+    source: result.source.replace(
+      "local3 = caught3;",
+      "local3 = caught3;\n    void (null);",
+    ),
+  });
+});
+it.each([
+  [0xd1, 0x82, 0x29],
+  [0x20, 0x80, 0x29],
+  [0x20, 0x82, 0xd7],
+  [0x20, 0x82],
+  [0x20, 0x82, 0x29, 0x02],
+])("requires an exact discard in a guarded return %#", (...extra) => {
+  expect(read({ handler: [...restore, ...extra] })).toMatchObject({
+    status: "unsupported",
+  });
+});

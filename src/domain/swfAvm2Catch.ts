@@ -245,7 +245,15 @@ export const conditionalReturn = (
   const setup = input.offset;
   const handler = handlerStart(input, region, frame);
   const { caught } = handler;
-  if (handler.destination !== resume || handler.startAt !== resume)
+  const discard =
+    handler.startAt + 3 === resume &&
+    bytes[handler.startAt] === 0x20 &&
+    bytes[handler.startAt + 1] === 0x82 &&
+    bytes[handler.startAt + 2] === 0x29;
+  if (
+    handler.destination !== resume ||
+    (!discard && handler.startAt !== resume)
+  )
     throw new ScriptStop("unsupported", target);
   checkHandler(limits, region, caught, frame);
   input.offset = setup;
@@ -277,9 +285,10 @@ export const conditionalReturn = (
         throw new ScriptStop("unsupported", source.offset);
       const value = source.pop().text;
       const binding = "caught" + caught;
-      const store = locals.read(caught) + " = " + binding + ";";
+      const store = `${locals.read(caught)} = ${binding};`;
+      const fallback = discard ? store + "\nvoid (null);" : store;
       source.emit(
-        `try ${block("return " + value + ";")} catch (${binding}:*) ${block(store)}`,
+        `try ${block("return " + value + ";")} catch (${binding}:*) ${block(fallback)}`,
       );
       input.offset = resume;
       done = true;
@@ -361,22 +370,29 @@ export const guardedBlock = (
   }
   const bytes = input.reader.bytes;
   const prefix = `try ${block(main)} catch (caught${caught}:${type ?? "*"})`;
-  if (shared && destination !== undefined) {
+  const finalVoid = destination === bytes.length - 1 && bytes.at(-1) === 0x47;
+  if (
+    destination !== undefined &&
+    (shared || (handler && destination > startAt && !finalVoid))
+  ) {
+    let reachesTail = shared;
     const fallback =
       destination === startAt
         ? ""
         : segment(startAt, destination, {
             caught,
-            onFallthrough: () => undefined,
+            onFallthrough: () => {
+              reachesTail = true;
+            },
           });
+    if (!reachesTail) throw new ScriptStop("unsupported", destination);
     source.emit(`${prefix} ${block(fallback)}`);
     const tail = segment(destination, bytes.length, { tail: true });
     if (tail) source.emit(tail);
   } else {
     let stop = bytes.length;
     if (destination !== undefined && !(handler && destination === startAt)) {
-      if (destination !== stop - 1 || bytes.at(-1) !== 0x47)
-        throw new ScriptStop("unsupported", region.end);
+      if (!finalVoid) throw new ScriptStop("unsupported", region.end);
       stop--;
     }
     source.emit(`${prefix} ${block(segment(startAt, stop, { caught }))}`);

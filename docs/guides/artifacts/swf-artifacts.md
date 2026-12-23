@@ -546,6 +546,12 @@ A jump into the scope setup or the middle of an instruction prevents
 this reconstruction. The operand stack must be empty where the paths
 meet. The shared statements cannot read the catch binding.
 
+A protected return can also have a fallback after the handler. When the
+handler sets a variable and falls through, the listing shows the assignment
+inside the catch and the fallback after it. Only the error path reaches
+that fallback. A jump into the operand of a handler instruction prevents
+reconstruction.
+
 The handler's assignment identifies the catch register. Its matching null
 initializer can appear before, between or after other local initializers.
 A missing or repeated catch initializer keeps the method opaque. Both
@@ -566,7 +572,8 @@ instruction. If the catch-all handler only restores the scope and saves
 the exception, the listing shows both the catch binding and the original
 local. For example, `local3 = caught3;` keeps the value visible to code
 after the condition. When the condition is false, the local keeps its
-earlier value.
+earlier value. Some compilers also push and discard a null value in
+the handler. The listing preserves that sequence as `void (null);`.
 
 A closure in the handler could capture the generated catch binding.
 With initialized locals, a closure on either path could capture one of

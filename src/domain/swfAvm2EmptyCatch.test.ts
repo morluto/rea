@@ -259,3 +259,65 @@ it("charges all three segments to one allowance", () => {
     read({ ...options, budget: new Budget(budget.used - 1) }),
   ).toMatchObject({ status: "limited" });
 });
+
+const protectedReturn = [0xd1, 0x48];
+it("keeps a discarded null in the catch before a fallback return", () => {
+  expect(read({ body: protectedReturn, fallback: [0x20, 0x82, 0x29] })).toEqual(
+    {
+      status: "inferred",
+      source:
+        "try {\n  return arg1;\n} catch (caught3:*) {\n  void (null);\n}\nreturn 4;",
+    },
+  );
+});
+it("keeps a handler assignment after a protected return", () => {
+  expect(
+    read({
+      prefix: [0x20, 0x82, 0x63, 4],
+      body: protectedReturn,
+      fallback: [0xd3, 0x63, 4],
+      tail: [0x62, 4, 0x48],
+    }),
+  ).toEqual({
+    status: "inferred",
+    source:
+      "var local4 = null;\ntry {\n  return arg1;\n} catch (caught3:*) {\n  local4 = caught3;\n}\nreturn local4;",
+  });
+});
+it("uses the typed binding only until the exit from the handler", () => {
+  const options = { typed: true, body: protectedReturn, fallback: caughtCall };
+  expect(read(options)).toEqual({
+    status: "inferred",
+    source:
+      "try {\n  return arg1;\n} catch (caught3:Error) {\n  " +
+      catchStatement +
+      "\n}\nreturn 4;",
+  });
+  expect(read({ ...options, tail: [0xd3, 0x48] })).toMatchObject({
+    status: "unsupported",
+  });
+});
+it("rejects an unreachable tail when both paths already returned", () => {
+  expect(read({ body: protectedReturn, fallback: [0xd3, 0x48] })).toMatchObject(
+    { status: "unsupported" },
+  );
+});
+it("rejects a nonempty stack before the fallback", () => {
+  expect(
+    read({
+      body: protectedReturn,
+      fallback: [0x20, 0x82],
+      tail: [0x29, 0xd1, 0x48],
+    }),
+  ).toMatchObject({ status: "unsupported" });
+});
+it("counts the fallback against the method budget", () => {
+  const budget = new Budget(8192);
+  const options = { body: protectedReturn, fallback: caughtCall };
+  const result = read({ ...options, budget });
+  expect(result).toMatchObject({ status: "inferred" });
+  expect(read({ ...options, budget: new Budget(budget.used) })).toEqual(result);
+  expect(
+    read({ ...options, budget: new Budget(budget.used - 1) }),
+  ).toMatchObject({ status: "limited" });
+});
