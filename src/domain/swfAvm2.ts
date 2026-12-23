@@ -131,6 +131,28 @@ export const inferAvm2 = (
             source.push(Object.is(n, -0) ? "-0" : String(n));
             break;
           }
+          case 0x73:
+            source.push(`int(${source.pop().text})`);
+            break;
+          case 0xc0:
+          case 0xc1:
+            source.push(
+              `int(int(${source.pop().text}) ${op === 0xc0 ? "+" : "-"} 1)`,
+            );
+            break;
+          case 0xc4:
+            source.push(`int(-int(${source.pop().text}))`);
+            break;
+          case 0xc5:
+          case 0xc6:
+          case 0xc7: {
+            const right = source.pop().text;
+            const left = source.pop().text;
+            const operation =
+              op === 0xc5 ? "add_i" : op === 0xc6 ? "subtract_i" : "multiply_i";
+            source.push(`AVM2.${operation}(${left}, ${right})`);
+            break;
+          }
           case 0x30:
             if (branches.active) return fail("unsupported");
             if (++scopes > limits.scopeLimit) return fail("malformed");
