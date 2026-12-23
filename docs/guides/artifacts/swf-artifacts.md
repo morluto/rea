@@ -534,8 +534,10 @@ A jump into the scope setup or the middle of an instruction prevents
 this reconstruction. The operand stack must be empty where the paths
 meet. The shared statements cannot read the catch binding.
 
-If the activation initializes other registers before the protected range,
-both paths can refer to those locals. For example, `var local4 = null;`
+The handler's assignment identifies the catch register. Its matching null
+initializer can appear before, between or after other local initializers.
+A missing or repeated catch initializer keeps the method opaque. Both
+paths can refer to the remaining locals in their original order. For example, `var local4 = null;`
 before `try` and `local4 = caught3;` inside `catch` name the same register.
 The reader accepts signed bytes, booleans, `NaN` and null initializers
 with a matching conversion. A local can also start with a public property
