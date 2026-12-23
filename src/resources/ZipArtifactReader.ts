@@ -145,6 +145,7 @@ export const ZIP_READER_OPTIONS = {
 
 const ZIP_READ_AHEAD_BYTES = 4096;
 const ZIP_SMALL_READ_BYTES = 256;
+const ZIP_CUT_SCAN_WINDOW_BYTES = 1024 * 1024;
 
 class NodeFileReader extends Reader<string> {
   #readAhead: { readonly start: number; readonly bytes: Buffer } | undefined;
@@ -154,7 +155,7 @@ class NodeFileReader extends Reader<string> {
 
   constructor(
     private readonly path: string,
-    private readonly maximumReadBytes?: number,
+    readonly maximumReadBytes?: number,
     admitted?: StableRegularFileDescriptor,
   ) {
     super(path);
@@ -516,12 +517,17 @@ export class ZipArtifactReader implements ArtifactReader {
   }
 
   async #cutArchive(cause: unknown, signal?: AbortSignal): Promise<unknown> {
-    const cut = await zipDirectoryShortfall(cause, this.#source, {
-      maximumEntries: this.#memberCount,
-      checkpoint: () => {
-        this.#assertOpen(signal);
+    const cut = await zipDirectoryShortfall(
+      cause,
+      this.#source,
+      {
+        maximumEntries: this.#memberCount,
+        checkpoint: () => {
+          this.#assertOpen(signal);
+        },
       },
-    });
+      this.#source.maximumReadBytes,
+    );
     return cut === undefined
       ? typedZipFailure(cause)
       : truncatedArtifact("zip", cut.detail, {
@@ -869,7 +875,8 @@ const typedZipFailure = (
 const zipDirectoryShortfall = (
   cause: unknown,
   source: Reader<unknown>,
-  scan: ZipEntryScan,
+  scan: Omit<ZipEntryScan, "windowBytes">,
+  maximumReadBytes = Infinity,
 ) => {
   if (
     !(cause instanceof Error) ||
@@ -880,7 +887,10 @@ const zipDirectoryShortfall = (
   return zipEntryShortfall(
     source.size,
     (offset, length) => Promise.resolve(source.readUint8Array(offset, length)),
-    scan,
+    {
+      ...scan,
+      windowBytes: Math.min(ZIP_CUT_SCAN_WINDOW_BYTES, maximumReadBytes),
+    },
   );
 };
 
@@ -901,7 +911,7 @@ export const checkZipPackageShortfall = async (
   throw truncatedInput(format, cut.detail, {
     offset: cut.offset,
     field: cut.field,
-    extent: cut.extent,
+    ...(cut.extent === undefined ? {} : { extent: cut.extent }),
     cause,
   });
 };
