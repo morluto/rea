@@ -1023,9 +1023,7 @@ function* measureTemplateIntervalsSteps(
   cursor: SvdCooperativeCursor,
   trail: ReadonlySet<SvdRegItemTemplate> = EMPTY_TRAIL,
 ): Generator<"step", bigint, void> {
-  // A derived cluster can reach itself through its parent's children; the
-  // trail holds the clusters already being expanded on this path.
-  if (trail.has(item)) return 0n;
+  if (trail.has(item) || trail.size > MAX_SVD_DERIVED_ITEM_DEPTH) return 0n;
   if (item.kind === "register") {
     return registerFactsIntervals(
       resolveRegisterItemFacts(
@@ -1049,6 +1047,7 @@ function* measureTemplateIntervalsSteps(
     readonly cluster: Extract<SvdRegItemTemplate, { readonly kind: "cluster" }>;
     readonly scopeItems: readonly SvdRegItemTemplate[] | null;
     readonly bits: number | null;
+    readonly path: ReadonlySet<SvdRegItemTemplate>;
     resolved: ResolvedClusterFacts | null;
     entered: boolean;
   }
@@ -1057,6 +1056,7 @@ function* measureTemplateIntervalsSteps(
       cluster: item,
       scopeItems: env.scopeItems,
       bits: env.defaultBits,
+      path: EMPTY_TRAIL,
       resolved: null,
       entered: false,
     },
@@ -1100,18 +1100,18 @@ function* measureTemplateIntervalsSteps(
       }
       const effBits = top.resolved.clusterBits;
       const children = top.resolved.children;
+      const childPath = new Set(top.path).add(top.cluster);
       for (let i = children.length - 1; i >= 0; i -= 1) {
         const ch = children[i]!;
         if (ch.kind === "cluster") {
-          // A derived cluster's children can include an ancestor of itself, so
-          // never re-enter a cluster that is already on the stack.
-          if (stack.some((frame) => frame.cluster === ch)) continue;
+          if (childPath.has(ch)) continue;
           const chKey = effBits ?? 0;
           if (ch.hasDerivedRef || env.cache.get(ch)?.has(chKey) !== true) {
             stack.push({
               cluster: ch,
               scopeItems: children,
               bits: effBits,
+              path: childPath,
               resolved: null,
               entered: false,
             });
@@ -1124,6 +1124,7 @@ function* measureTemplateIntervalsSteps(
     const resolved = top.resolved!;
     const effBits = resolved.clusterBits;
     const children = resolved.children;
+    const childPath = new Set(top.path).add(top.cluster);
     let childSum = 0n;
     for (const ch of children) {
       cursor.stepsSinceYield += 1;
@@ -1156,7 +1157,7 @@ function* measureTemplateIntervalsSteps(
             resolverCtx: env.resolverCtx,
           },
           cursor,
-          new Set(trail).add(top.cluster),
+          childPath,
         );
       }
     }
@@ -1305,7 +1306,6 @@ interface TemplateExpandFrame {
   readonly isRootScope: boolean;
   readonly baseOffset: number;
   readonly defaultBits: number | null;
-  /** The clusters already being expanded on this path, so a derived self-reference cannot re-enter. */
   readonly ancestors: ReadonlySet<SvdRegItemTemplate>;
 }
 
@@ -1393,6 +1393,11 @@ function* materializeRegTemplatesSteps(
         resolverCtx,
       );
       if (clusterFacts === null) continue;
+      const ancestors =
+        frame.ancestors.has(item) ||
+        frame.ancestors.size > MAX_SVD_DERIVED_ITEM_DEPTH
+          ? null
+          : new Set(frame.ancestors).add(item);
       for (let idx = item.dim - 1; idx >= 0; idx -= 1) {
         cursor.stepsSinceYield += 1;
         if (cursor.stepsSinceYield >= SVD_COOPERATIVE_STEP) {
@@ -1401,14 +1406,13 @@ function* materializeRegTemplatesSteps(
         }
         const instBase =
           frame.baseOffset + item.relOffset + idx * item.dimIncrement;
-        if (instBase <= 0xffff_ffff) {
-          if (frame.ancestors.has(item)) continue;
+        if (instBase <= 0xffff_ffff && ancestors !== null) {
           stack.push({
             items: clusterFacts.children,
             isRootScope: false,
             baseOffset: instBase,
             defaultBits: clusterFacts.clusterBits,
-            ancestors: new Set(frame.ancestors).add(item),
+            ancestors,
           });
         }
       }

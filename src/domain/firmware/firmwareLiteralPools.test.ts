@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   classifyLoadedConstant,
   EMPTY_SVD_PERIPHERAL_PROFILE,
+  findSvdMatch,
   parseSvdPeripheralSpans,
   parseSvdPeripheralSpansSteps,
   type SvdPeripheralProfile,
@@ -1231,14 +1232,18 @@ describe("firmwareLiteralPools domain scanner", () => {
   });
 
   it("terminates a cluster that derives from its own parent", () => {
-    const xml = `<device><peripherals><peripheral><name>P</name><baseAddress>0x40000000</baseAddress><registers><cluster><name>A</name><addressOffset>0x0</addressOffset><cluster derivedFrom="A"><name>C</name><addressOffset>0x0</addressOffset></cluster></cluster></registers></peripheral></peripherals></device>`;
+    const xml = `<device><peripherals><peripheral><name>P</name><baseAddress>0x40000000</baseAddress><registers><cluster><name>A</name><addressOffset>0x0</addressOffset><register><name>R0</name><addressOffset>0x0</addressOffset><size>32</size></register><cluster derivedFrom="A"><name>C</name><addressOffset>0x10</addressOffset></cluster></cluster></registers></peripheral></peripherals></device>`;
     const steps = parseSvdPeripheralSpansSteps(xml);
     let pulled = 0;
     let next = steps.next();
-    while (!next.done && pulled < 200) {
+    while (!next.done && pulled < 20_000) {
       pulled += 1;
       next = steps.next();
     }
     expect(next.done).toBe(true);
+    if (!next.done) return;
+    expect(next.value.ok).toBe(true);
+    if (!next.value.ok) return;
+    expect(findSvdMatch(0x4000_0000, next.value.value)).toBeDefined();
   });
 });
