@@ -8,6 +8,7 @@ import {
 
 export interface LocalLimits {
   guarded?: boolean;
+  initialized?: ReadonlySet<number>;
   caught?: { index: number; typed: boolean };
   locals: number;
   parameterNames?: readonly (string | null)[];
@@ -36,6 +37,11 @@ export class Avm2Locals {
       this.#names.set(i + 1, label);
       this.#bindings.add(label);
     });
+    for (const index of limits.initialized ?? []) {
+      const name = "local" + index;
+      this.#reserve(name);
+      this.#names.set(index, name);
+    }
     if (limits.caught !== undefined) {
       const name = "caught" + limits.caught.index;
       this.#reserve(name);

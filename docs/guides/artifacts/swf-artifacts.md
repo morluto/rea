@@ -485,13 +485,21 @@ caught value. The reader keeps the package name where present. If a
 handler overwrites a typed catch register, the new value may have a
 different type. The reader leaves that handler opaque. A hidden
 type name, a named exception slot, a shared tail or multiple handlers
-can prevent reconstruction. A path that
-needs a new function-scoped variable also stays opaque because it could
-shadow a name on the other path. When the handler creates a function,
-the reader checks the referenced method after reading all bodies. If the
-method reads the outer scope, creates another closure or cannot be
-reconstructed, the generated catch binding could change name lookup.
-The handler then stays opaque. The listing never runs the protected code.
+can prevent reconstruction.
+
+If the activation initializes other registers before the protected range,
+both paths can refer to those locals. For example, `var local4 = null;`
+before `try` and `local4 = caught3;` inside `catch` name the same register.
+The reader accepts signed bytes, booleans, `NaN` and null initializers
+with a matching conversion. A path that needs a new function-scoped
+variable stays opaque because it could shadow a name on the other path.
+
+A closure in the handler could capture the generated catch binding.
+With initialized locals, a closure on either path could capture one of
+their names. In these cases, the reader checks the referenced method after
+reading all bodies. If the method reads the outer scope, creates another
+closure or cannot be reconstructed, the surrounding method stays opaque.
+The listing never runs the protected code.
 
 The failure offset inside a method is relative to `code_offset`. A failure
 for the block itself uses an offset from the start of the ABC file.
