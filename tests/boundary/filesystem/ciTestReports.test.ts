@@ -1181,6 +1181,15 @@ const readPackageScripts = async () =>
       ),
     ).scripts;
 
+it("keeps CI scripts launched by node --run free of npm lifecycle hooks", async () => {
+  const scripts = await readPackageScripts();
+  for (const command of ["lint:comments", "test:ci:merge"]) {
+    expect(scripts[command]).toBeTruthy();
+    expect(scripts[`pre${command}`]).toBeUndefined();
+    expect(scripts[`post${command}`]).toBeUndefined();
+  }
+});
+
 it("runs the dependency checker directly before build and check commands", async () => {
   const scripts = await readPackageScripts();
   expect(scripts["deps:check"]).toBe(
