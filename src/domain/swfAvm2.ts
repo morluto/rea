@@ -108,6 +108,8 @@ interface MethodLimits {
   handler?: Region;
   guarded?: boolean;
   caught?: number;
+  scopeAccess?: () => void;
+  catchClosure?: (method: number, offset: number) => void;
   maxStack: number;
   locals: number;
   scopeLimit: number;
@@ -139,7 +141,16 @@ export const inferAvm2 = (
             : {}),
           parameterNames: limits.parameterNames ?? [],
           guarded: true,
-          ...(caught !== undefined ? { caught } : {}),
+          ...(caught !== undefined
+            ? {
+                caught,
+                catchClosure: (method: number, offset: number) => {
+                  if (!limits.catchClosure)
+                    throw new ScriptStop("unsupported", offset);
+                  limits.catchClosure(method, input.offset + offset);
+                },
+              }
+            : {}),
         }),
       );
     const branches = new Avm2Branches(source);
@@ -167,6 +178,7 @@ export const inferAvm2 = (
       return { id, text: name, qualified };
     };
     const typeReference = (id = input.uint()) => {
+      limits.scopeAccess?.();
       if (id && pools.names[id] === "int") {
         source.charge("int");
         return { id, text: "int", qualified: false };
@@ -312,6 +324,11 @@ export const inferAvm2 = (
             const method = input.uint();
             if (limits.methodCount === undefined) return fail("unsupported");
             if (method >= limits.methodCount) return fail("malformed");
+            limits.scopeAccess?.();
+            if (limits.caught !== undefined) {
+              if (!limits.catchClosure) return fail("unsupported");
+              limits.catchClosure(method, source.offset);
+            }
             source.push(`${lexical("AVM2")}.newfunction(${method})`);
             break;
           }
@@ -390,6 +407,7 @@ export const inferAvm2 = (
             break;
           }
           case 0x64:
+            limits.scopeAccess?.();
             if (!scopes && !limits.initialScope) return fail("malformed");
             source.push(`${lexical("AVM2")}.global`);
             break;

@@ -296,6 +296,8 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
   };
   const methods: Decoded["methods"] = [];
   const seen = new Set<number>();
+  const independent = new Set<number>();
+  const closures: { owner: number; target: number; offset: number }[] = [];
   input.repeat(input.uint(), () => {
     reserve(160);
     const method_index = methodIndex();
@@ -319,6 +321,8 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
     const bodyTraits = input.uint();
     traits(false, bodyTraits);
     const signature = describe(method_index);
+    const owner = methods.length;
+    let readsScope = handler !== undefined;
     methods.push({
       ...signature,
       code_offset,
@@ -328,6 +332,11 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
           ? { status: "unsupported", offset: 0 }
           : inferAvm2(body, pools, budget, {
               ...(handler ? { handler } : {}),
+              scopeAccess: () => {
+                readsScope = true;
+              },
+              catchClosure: (target, offset) =>
+                closures.push({ owner, target, offset }),
               maxStack,
               locals,
               initialScope,
@@ -336,7 +345,14 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
               parameterNames: signature.parameters.map(({ name }) => name),
             }),
     });
+    if (!readsScope && methods[owner]!.reconstruction.status === "inferred")
+      independent.add(method_index);
   });
+  for (const { owner, target, offset } of closures) {
+    const method = methods[owner]!;
+    if (!independent.has(target) && method.reconstruction.status === "inferred")
+      method.reconstruction = { status: "unsupported", offset };
+  }
   if (input.offset !== input.reader.bytes.length)
     throw new ScriptStop("malformed", input.offset);
   const methods_without_bodies: ReturnType<typeof describe>[] = [];

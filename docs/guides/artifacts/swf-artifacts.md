@@ -283,7 +283,11 @@ scope available after setup. After a protected return, a redundant jump may poin
 to the final void return or to the fallback after scope restoration.
 Typed catches, shared tails and multiple handlers stay opaque. A path that
 needs a new function-scoped variable also stays opaque because it could
-shadow a name on the other path. The listing never runs the protected code.
+shadow a name on the other path. When the handler creates a function,
+the reader checks the referenced method after reading all bodies. If the
+method reads the outer scope, creates another closure or cannot be
+reconstructed, the generated catch binding could change name lookup.
+The handler then stays opaque. The listing never runs the protected code.
 
 The failure offset inside a method is relative to `code_offset`. A failure
 for the block itself uses an offset from the start of the ABC file.

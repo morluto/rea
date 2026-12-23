@@ -125,6 +125,51 @@ it("resolves a function reference in the catch body against the original method 
   );
   expect(read(code, [0, 3, 3])).toEqual({ status: "malformed", offset: 4 });
 });
+it("declines a catch closure that could resolve the generated binding instead of a global", () => {
+  const code = [...simple.slice(0, 4), 0x40, 1, 0x48];
+  expect(
+    read(code, [0, 3, 3], {
+      constantPool: [
+        1,
+        1,
+        1,
+        2,
+        7,
+        ...Buffer.from("caught1"),
+        2,
+        22,
+        0,
+        1,
+        2,
+        7,
+        1,
+        1,
+      ],
+      secondBody: [0x60, 1, 0x48],
+    }),
+  ).toEqual({ status: "unsupported", offset: 4 });
+});
+it.each([
+  [0x40, 0, 0x48],
+  [0xff, 0x48],
+  [0x5d, 1, 0x66, 1, 0x48],
+  [0x20, 0x86, 1, 0x48],
+])(
+  "declines another closure, unknown instructions and outer lookups in a captured body %#",
+  (...secondBody) => {
+    const code = [...simple.slice(0, 4), 0x40, 1, 0x48];
+    expect(read(code, [0, 3, 3], { secondBody })).toEqual({
+      status: "unsupported",
+      offset: 4,
+    });
+  },
+);
+it("keeps the closure in the protected arm outside the catch binding", () => {
+  const code = [0x40, 1, 0x48, 0xd5, ...fallback];
+  expect(read(code, [0, 3, 3], { secondBody: [0x60, 1, 0x48] })).toEqual(
+    inferred("return AVM2.newfunction(1);"),
+  );
+});
 it("retains calls before a return", () => {
   const statement = [0x5d, 1, 0x2c, 2, 0x4f, 1, 1];
   expect(read([...statement, ...simple], [0, 10, 10])).toEqual(
