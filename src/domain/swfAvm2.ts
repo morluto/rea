@@ -1,3 +1,4 @@
+import { coerce, integerOperations, operationCall } from "./swfAvm2Values.js";
 import type { SwfScriptSource } from "./formatMetadata/swfMetadata.js";
 import { guardedBlock, type Region } from "./swfAvm2Catch.js";
 import type { Budget } from "./budget.js";
@@ -39,9 +40,7 @@ const binaryInstructions = new Map<number, string>([
   [0x1e, "nextname"],
   [0x1f, "hasnext"],
   [0x23, "nextvalue"],
-  [0xc5, "add_i"],
-  [0xc6, "subtract_i"],
-  [0xc7, "multiply_i"],
+  ...integerOperations,
 ]);
 
 const conversions = new Map<number, string>([
@@ -93,24 +92,6 @@ const collection = (
   const list = entries.reverse().join(", ");
   if (object) return count ? `{ ${list} }` : "{}";
   return `[${list}]`;
-};
-
-const coerce = (
-  source: ScriptExpressions,
-  type: string,
-  lexical: (text: string) => string,
-) => {
-  const operand = source.pop();
-  if (type !== "String" && type !== "Object") {
-    source.push(`${lexical("AVM2")}.coerce(${operand.text}, ${lexical(type)})`);
-  } else if (operand.known === "null" || operand.known === "undefined") {
-    source.push("null", "null");
-  } else if (operand.known === "string") {
-    source.stack.push(operand);
-  } else {
-    const operation = type === "String" ? "coerce_s" : "coerce_o";
-    source.push(`${lexical("AVM2")}.${operation}(${operand.text})`);
-  }
 };
 
 interface MethodLimits extends LocalLimits {
@@ -294,7 +275,7 @@ export const inferAvm2 = (
       else if (operation) {
         const right = source.pop().text;
         const left = source.pop().text;
-        source.push(`${lexical("AVM2")}.${operation}(${left}, ${right})`);
+        source.push(operationCall(operation, left, right, lexical));
       } else if (prefix)
         source.push(
           `${prefix}(${source.pop().text})`,

@@ -303,6 +303,8 @@
 
 - Keep statements after an empty ActionScript 3 catch outside the protected range, including shared returns and calls. [#3614](https://github.com/morluto/rea/issues/3614).
 
+- Show integer calculations and public property reads that initialize ActionScript 3 locals before a protected range. [#3614](https://github.com/morluto/rea/issues/3614).
+
 - Read ActionScript 3 methods with a single catch-all handler and separate return paths. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Report the handler offset when a parameter or an initialized local hides an ActionScript 3 catch type. [#3614](https://github.com/morluto/rea/issues/3614).
