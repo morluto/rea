@@ -2,6 +2,7 @@ export {
   admitAsarHeader,
   asarHeaderAdmissionFailure,
   asarHeaderAdmissionRecovery,
+  asarHeaderSlack,
   createAsarHeaderSignatureProbe,
   readAsarHeader,
   resolveAsarHeaderAdmission,
@@ -156,6 +157,11 @@ export {
   withMachoTargetSource,
 } from "./MachoTargetSource.js";
 export type { MachoTargetSource } from "./MachoTargetSource.js";
+export {
+  assertPathIdentity,
+  readDirectoryIdentity,
+  type DirectoryIdentity,
+} from "./SafeOutputTreeIdentity.js";
 export { SafeOutputTree } from "./SafeOutputTree.js";
 export {
   SafeOutputTreeDestinationRefusal,
@@ -189,9 +195,11 @@ export {
   decodeZipEntryText,
   zipEntryNameLimitations,
   zipEntryPath,
+  checkZipPackageShortfall,
   zipDirectoryRecords,
-  zipListingCoverage,
-  zipLocalRecord,
+  zipMemberCoverage,
+  zipReaderListingCoverage,
+  zipListingRecord,
   throwZipPackageFailure,
   ZIP_ZSTANDARD_WINDOW_CEILING,
 } from "./ZipArtifactReader.js";

@@ -36,7 +36,33 @@ import { servedToolCatalog } from "../../fixtures/servedToolCatalog.js";
 import {
   canonicalInputSchema,
   canonicalOutputSchema,
+  lazyCanonicalToolDefinition,
 } from "../../fixtures/canonicalOutputSchema.js";
+
+it("rejects unknown tool names at discovery and reuses each requested definition", () => {
+  expect(() =>
+    lazyCanonicalToolDefinition({ name: "unknown_fixture_tool" }),
+  ).toThrow("No tool contract named unknown_fixture_tool");
+  for (const name of ["binary_session", "discover_tools"]) {
+    let reads = 0;
+    const read = lazyCanonicalToolDefinition({
+      name,
+      get description() {
+        reads += 1;
+        return "advertised";
+      },
+    });
+    expect(reads).toBe(0);
+    const definition = read();
+    expect(definition).toEqual({
+      name,
+      description: "advertised",
+      outputSchema: canonicalOutputSchema(name),
+    });
+    expect(read()).toBe(definition);
+    expect(reads).toBe(1);
+  }
+});
 
 interface ToolSchemas {
   readonly name: string;

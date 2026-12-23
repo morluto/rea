@@ -832,6 +832,8 @@ describe("KTX headers", () => {
   it.each([
     ["BC7", 145, 12],
     ["R64G64B64", 116, 20],
+    ["ASTC 4x4 SFLOAT", 1000066000, 12],
+    ["ASTC 12x12 SFLOAT", 1000066013, 12],
   ] as const)(
     "accepts zero KTX2 mip padding for %s levels",
     async (_name, vkFormat, padding) => {
@@ -854,6 +856,8 @@ describe("KTX headers", () => {
   it.each([
     ["zero bytes beyond the format alignment", 37, 0, 4, 0],
     ["nonzero mip padding", 145, 0, 12, 0xaa],
+    ["a format past the ASTC SFLOAT range", 1000066014, 0, 12, 0],
+    ["nonzero ASTC SFLOAT mip padding", 1000066000, 0, 12, 0xaa],
     ["padding before a supercompressed level", 145, 2, 12, 0],
   ] as const)(
     "keeps KTX2 coverage unknown for %s",

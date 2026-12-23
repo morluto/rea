@@ -151,6 +151,10 @@ async function collectApiSnapshot({
             ? unresolved
             : unresolvedRunHeads(candidates, runs.items),
           proveRunHeads: !batchDetails,
+          additionalDetails:
+            !pulls.complete && unresolved.length > MAX_PULL_REQUEST_DETAILS
+              ? unresolved
+              : [],
           identity,
           request,
           apiHeadLookup,
@@ -221,21 +225,26 @@ function unresolvedRunHeads(candidates, runs) {
 async function queryHeadDetails({
   candidates,
   proveRunHeads,
+  additionalDetails = [],
   identity,
   request,
   apiHeadLookup,
 }) {
   const byRef = new Map();
-  for (const pull of candidates) {
+  const add = (pull) => {
     const group = byRef.get(pull.head.ref) ?? [];
     group.push(pull);
     byRef.set(pull.head.ref, group);
-  }
+  };
+  const prioritized = new Set(candidates);
+  for (const pull of candidates) add(pull);
+  const proofRefs = byRef.size;
+  for (const pull of additionalDetails) if (!prioritized.has(pull)) add(pull);
   const refs = [...byRef.keys()];
   const limit = MAX_HEAD_LOOKUP_REQUESTS * HEAD_LOOKUP_BATCH_SIZE;
   const proven = new Set();
   const errors = new Set();
-  if (proveRunHeads && refs.length > limit)
+  if (proveRunHeads && proofRefs > limit)
     errors.add("pull_request_head_lookup_budget_exhausted");
   for (
     let index = 0;
@@ -280,7 +289,7 @@ async function queryHeadDetails({
             match.isDraft === false &&
             match.baseRefName === pull.base.ref
           ) {
-            if (proveRunHeads) proven.add(pull.number);
+            if (proveRunHeads && prioritized.has(pull)) proven.add(pull.number);
             if (pull.mergeable === undefined) {
               if (match.mergeable === "MERGEABLE") pull.mergeable = true;
               else if (match.mergeable === "CONFLICTING")

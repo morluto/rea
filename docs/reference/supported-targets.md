@@ -45,15 +45,20 @@ These version numbers describe what the programs need to run.
   [Windows Ghidra's recovery guidance](../providers/windows-ghidra-p0.md#mach-o-targets-on-windows).
 - On **Linux**, the Node.js platform tables above list kernel 4.18 and
   glibc 2.28 as the baseline for the standard x64 and arm64 builds.
-  REA checks the distribution separately. `rea doctor` recognizes the
-  apt, dnf and pacman families.
+  REA checks the distribution separately. `rea doctor` recognizes NixOS
+  and the apt, dnf and pacman families.
+- The [Nix package](../getting-started/installation.md#nixos) targets x86_64
+  and aarch64 Linux. Run `nix flake check` to test the installed commands.
+  The optional [NixOS guest test](../getting-started/installation.md#declarative-nixos-installation)
+  also exercises the system module, per-user setup, MCP startup and built-in
+  ELF inspection. Verify external providers on your own host.
 - Alpine uses musl. [Node.js 26 has a separate Linux x64 musl build](https://github.com/nodejs/node/blob/v26.12.1/BUILDING.md#official-binary-platforms-and-toolchains).
   [Alpine 3.24 checks](https://github.com/morluto/rea/actions/runs/50081800227)
   exercised package startup and built-in ELF inspection on x64 and arm64 with
   REA 7.1.0 and Node.js 26.12.1. MCP doctor passed with `procps-ng`.
   To use MCP on Alpine, run `apk add procps-ng` as an administrator.
   Live terminal capture needs a glibc-based Node.js runtime on Linux.
-  NixOS, Android/Termux and FreeBSD lack full REA host verification.
+  Android/Termux and FreeBSD lack full REA host verification.
   Some built-in readers may still work on these systems.
 
 A package test checks that REA can start and perform selected tasks.
@@ -65,6 +70,31 @@ See [provider setup](#choosing-a-deep-analysis-provider) for other options.
 
 For worked examples by target type, see the [guides on rea.tools](https://rea.tools/guides/).
 
+Use `inspect-artifact` or `inspect_artifact` to identify JVM class files and
+record their SHA-256 digests, internal names, class-file versions, access flags and
+declaration counts. The class and superclass indexes name constant-pool entries.
+A zero `super_class_index` means no superclass was declared. A nonzero index
+with a null `super_internal_name` means the name could not be decoded.
+`access_flag_names` lists recognized bits from the file. REA keeps the raw
+`access_flags` value and does not load the named classes or need a JDK.
+For field and method declarations, use [JVM member inspection](../getting-started/cli.md#inspect-jvm-members).
+Use the [Android APK workflow](../guides/android/android-analysis.md) for DEX.
+
+Archive inventories recognize a `jvm-class` from the complete member bytes,
+even when the file has been renamed. The class identity scan covers up to
+16 MiB per member. If the scan limit prevents identification, the entry
+reports the limit in `limitations` and keeps its observed SHA-256. A complete
+inventory can therefore contain a member with `artifact_format: "unknown"`
+and `hash_status: "verified"`.
+
+Use the occurrence ID to extract the original bytes and compare the
+extracted SHA-256 with the inventory. Extraction preserves the size that
+triggered the limit. For example, with a 16 MiB class plus one byte,
+both `inspect-artifact` and `inspect-jvm-members --table methods` can
+reject the extracted file with `target_unavailable`. Check
+`details.reason` for the class identity limit before treating the file as
+damaged or trying a smaller method page.
+
 | Target                  | What REA returns                                                                                                                   | Requirements and guide                                                                                                                                           |
 | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Desktop installations   | Runtime candidates, supporting files, component markers and next probes                                                            | Built-in bounded directory/header inspection; [desktop applications](../desktop-applications.md)                                                                 |
@@ -75,8 +105,9 @@ For worked examples by target type, see the [guides on rea.tools](https://rea.to
 | Model artifacts         | GGUF / safetensors / PyTorch / pickle declarations, tensors, pickle references and totals                                          | Built-in header inspection and static pickle walk, never unpickled; optional full-file hash; [model files](../model-artifacts.md)                                |
 | IL2CPP metadata         | Unity global-metadata.dat assembly images, type and method names and index ranges                                                  | Built-in static decoding of versions 24, 27, 29, 31 and 39; version 108 gets partial header and bounded string observation only; no Unity required               |
 | Godot PCK               | Archive inventory and extraction, original header/directory facts and selected content identities                                  | Built-in static formats 1, 2, 3 and 4; no Godot required                                                                                                         |
-| Flash SWF files         | Header facts, tag counts and top-level binary-data payloads from FWS/CWS; ZWS refused                                              | Built-in static reader; [Flash SWF files](../guides/artifacts/swf-artifacts.md)                                                                                  |
+| Flash SWF files         | FWS, CWS and ZWS headers, tag counts, top-level binary data, script blocks and inferred ActionScript for movies and sprites        | Built-in static reader; [Flash SWF files](../guides/artifacts/swf-artifacts.md)                                                                                  |
 | Amiga Hunk executables  | Hunk list, memory flags, relocation counts, symbols and stored code and data ranges                                                | Built-in static Hunk parsing; [Amiga Hunk executables](../guides/native/amiga-hunk-executables.md)                                                               |
+| JAR, WAR and EAR        | List and extract stored entries by occurrence, including nested archives                                                           | Built-in ZIP reader. No JDK required.                                                                                                                            |
 | tar archives            | Member inventory and extraction for stored and gzip tar, including `.unitypackage`                                                 | Built-in static ustar, pax and GNU headers; [tar archives](../tar-archives.md)                                                                                   |
 | Unix ar archives        | GNU and BSD member inventory, thin references, and stored-member extraction                                                        | Built-in static reader; [Unix ar archives](../guides/artifacts/ar-archives.md)                                                                                   |
 | .NET resource sets      | Named strings, byte arrays, streams and primitives with decoded values; serialized objects listed by type                          | Built-in static reader; [.NET resource sets](../guides/managed/dotnet-resources.md)                                                                              |
@@ -128,6 +159,7 @@ For worked examples by target type, see the [guides on rea.tools](https://rea.to
 | Websites                | Page structure, scripts, network observations and requested screenshots                                                            | A Chrome-family browser; [browser analysis](../guides/web/browser-observation.md)                                                                                |
 | Saved network captures  | Requests, responses, exposed payloads and source locations                                                                         | HAR or Fiddler Everywhere SAZ; mitmdump on Linux for native mitmproxy; [capture guide](../guides/web/web-network-captures.md)                                    |
 | .NET assemblies         | Metadata, CIL instructions, declared native dependencies and build comparisons                                                     | None (static only); [managed-code guide](../guides/managed/managed-code-analysis.md)                                                                             |
+| JVM classes, JARs, ZIPs | Reconstructed Java, explicit dependencies, source hashes and a durable manifest                                                    | Caller-supplied [Vineflower launcher and JDK](../guides/artifacts/jvm-analysis.md)                                                                               |
 | Android APKs            | Manifest declarations, classes, decompiled methods and references                                                                  | Headless JADX and a full JDK on Linux/macOS/Windows x64; [Android guide](../guides/android/android-analysis.md)                                                  |
 | HarmonyOS packages      | Package identification and component inventory for .hap, .hsp and .app packs                                                       | Built-in static ZIP reader; [HarmonyOS packages](../guides/harmony/harmony-analysis.md)                                                                          |
 | APK signatures          | v1/v2/v3/v3.1 signers, certificate fingerprints, key rotation and digest self-consistency                                          | None (static only); `inspect_apk_signature`                                                                                                                      |
@@ -141,6 +173,7 @@ For worked examples by target type, see the [guides on rea.tools](https://rea.to
 | Recorded logic signals  | Decoder annotations, sample ranges and diagnostics                                                                                 | Linux: sigrok-cli 0.7.2 + prlimit; [signal recordings](../guides/signals/signal-recordings.md)                                                                   |
 | Packages and resources  | File inventories, digests, plists, Apple bundle anatomy, CarPlay scene and entitlement detection, and extracted resources          | [Artifact and JavaScript guide](../guides/javascript/javascript-artifact-reconstruction.md), [Apple applications](../guides/apple/apple-application-analysis.md) |
 | Process behavior        | Terminal output, interactions, exit and filesystem observations, and run comparisons                                               | Linux/macOS with a native PTY; [process capture](../guides/runtime/process-capture.md)                                                                           |
+| Running programs        | Memory and registers at breakpoints, messages from caller-authored Frida scripts, and memory ranges saved for static analysis      | Frida; GDB or Rizin on Linux; Ghidra for saved ranges; [Frida](../guides/runtime/frida-instrumentation.md), [GDB/Rizin](../reverse-engineering-tools.md#gdb)     |
 | PyInstaller executables | CArchive members, Python version, entry scripts and extracted bytecode                                                             | None (static only); [Python packaged applications](../python-packaged-applications.md)                                                                           |
 | Python wheels           | File name tags, METADATA and WHEEL fields, entry points, ZIP contents and per-member RECORD digest checks                          | Built-in static .whl inspection; [Python wheel inspection](../guides/artifacts/python-wheel.md)                                                                  |
 | Deno compile binaries   | Virtual files, entry point, recorded options, npm snapshot length                                                                  | None (static only); [Deno compile executables](../deno-standalone.md)                                                                                            |

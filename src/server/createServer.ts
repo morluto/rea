@@ -53,6 +53,7 @@ import type { Logger } from "pino";
 import { JavaScriptRecoveryService } from "../application/javascript/JavaScriptRecoveryService.js";
 import { AndroidAnalysisService } from "../application/android/AndroidAnalysisService.js";
 import {
+  createJvmAnalysisService,
   createJebAnalysisService,
   createPcapAnalysisService,
   createApktoolResourceAnalysisService,
@@ -111,8 +112,11 @@ const createMcpServer = (
     {
       capabilities: {},
       maxToolInputElements: configured.value,
-      instructions: serverInstructions(session !== undefined, (tool) =>
-        isToolFamilyAdvertised(advertisedToolFamilies, toolFamilyId(tool)),
+      instructions: serverInstructions(
+        session !== undefined,
+        advertisedToolFamilies,
+        (tool) =>
+          isToolFamilyAdvertised(advertisedToolFamilies, toolFamilyId(tool)),
       ),
     },
     session === undefined
@@ -197,6 +201,7 @@ export const createServer = (
   });
   const {
     evmInterface,
+    solidityMetadata,
     sqliteDatabase,
     binaryLayout,
     recordedCrash,
@@ -269,6 +274,7 @@ export const createServer = (
     signalRecording,
     webRuntime,
     apktool,
+    jvm,
     jeb,
     adbDevice,
     cutter,
@@ -471,6 +477,7 @@ export const createServer = (
         modelArtifact,
         gpuCodeObjects,
         evmInterface,
+        solidityMetadata,
         goBinary,
         il2cppMetadata,
         rustBinary,
@@ -537,6 +544,7 @@ export const createServer = (
       registerServices({
         apktoolAnalysis: createApktoolResourceAnalysisService(apktool),
       }),
+    jvm: () => registerServices({ jvmAnalysis: createJvmAnalysisService(jvm) }),
     jeb: () => registerServices({ jebAnalysis: createJebAnalysisService(jeb) }),
     adb: () =>
       registerServices({

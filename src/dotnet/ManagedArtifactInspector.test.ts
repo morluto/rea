@@ -45,6 +45,7 @@ import {
 } from "./ManagedPe.fixture.js";
 import { readManagedFixtureMetadataLayout } from "./ManagedPeMetadata.fixture.js";
 import { readManagedPeLayout } from "../domain/managed/managedPeReader.js";
+import * as managedSignatures from "../domain/managed/managedMemberInspectorCore.js";
 
 const inspectArtifactFixture = (bytes: Buffer) =>
   inspectManagedArtifactBytes(bytes, managedPeFixtureTarget(bytes));
@@ -647,6 +648,98 @@ describe("managed artifact reference inventory", () => {
     );
     expect(result.coverage).toEqual({ state: "complete", issues: [] });
   });
+
+  it.each([
+    [
+      "a generic instantiation",
+      [0x15, 0x12, 0x0d, 0x01, 0x0e],
+      "Fixture.Outer+BindingAttribute`1",
+    ],
+    [
+      "a value-type generic instantiation",
+      [0x15, 0x11, 0x0d, 0x01, 0x08],
+      "Fixture.Outer+BindingAttribute`1",
+    ],
+    ["an array", [0x1d, 0x0d], null],
+  ] as const)(
+    "resolves the attribute type of a constructor on %s TypeSpec",
+    (_shape, signature, typeName) => {
+      const bytes = buildManagedPeFixture({
+        customAttributeTypeRaw: (1 << 3) | 3,
+        memberRefParentRaw: (1 << 3) | 4,
+        typeSpecSignatures: [Buffer.from(signature)],
+        typeReferences: [
+          { namespace: "Fixture", name: "Outer" },
+          { namespace: "", name: "BindingAttribute`1", enclosingRow: 2 },
+        ],
+      });
+      const result = inspectArtifactFixture(bytes);
+
+      expect(result.attributes[0]).toMatchObject({
+        constructor_token: "0x0a000001",
+        type_name: typeName,
+      });
+      expect(result.coverage).toEqual({ state: "complete", issues: [] });
+    },
+  );
+
+  it("reports a malformed constructor TypeSpec and keeps the attribute", () => {
+    const bytes = buildManagedPeFixture({
+      customAttributeTypeRaw: (1 << 3) | 3,
+      memberRefParentRaw: (1 << 3) | 4,
+      typeSpecSignatures: [Buffer.from([0x15, 0x12, 0x09])],
+      typeReferences: [{ namespace: "Fixture", name: "BindingAttribute`1" }],
+    });
+    const result = inspectArtifactFixture(bytes);
+
+    expect(result.attributes[0]).toMatchObject({
+      constructor_token: "0x0a000001",
+      type_name: null,
+    });
+    expect(result.coverage).toMatchObject({
+      state: "partial",
+      issues: [
+        expect.objectContaining({ scope: "metadata.TypeSpec:0x1b000001" }),
+      ],
+    });
+  });
+
+  it.each([
+    [
+      "generic",
+      [0x15, 0x12, 0x09, 0x01, 0x0e],
+      "Fixture.BindingAttribute`1",
+      0,
+    ],
+    ["non-generic", [0x1d, 0x0d], null, 0],
+    ["malformed", [0x15, 0x12, 0x09], null, 1],
+  ] as const)(
+    "resolves a shared %s attribute TypeSpec once per inspection",
+    (_shape, signature, expectedName, expectedIssues) => {
+      const bytes = buildManagedPeFixture({
+        customAttributeRowCount: 16,
+        customAttributeTypeRaw: (1 << 3) | 3,
+        memberRefParentRaw: (1 << 3) | 4,
+        typeSpecSignatures: [Buffer.from(signature)],
+        typeReferences: [{ namespace: "Fixture", name: "BindingAttribute`1" }],
+      });
+      const decode = vi.spyOn(managedSignatures, "typeSpecSignatureFacts");
+      try {
+        const result = inspectArtifactFixture(bytes);
+        expect(
+          result.attributes.map((attribute) => attribute.type_name),
+        ).toEqual(Array(16).fill(expectedName));
+        expect(
+          result.coverage.issues.filter(
+            (issue) => issue.scope === "metadata.TypeSpec:0x1b000001",
+          ),
+        ).toHaveLength(expectedIssues);
+        expect(decode).toHaveBeenCalledTimes(1);
+      } finally {
+        decode.mockRestore();
+      }
+    },
+  );
 
   it.each([
     {

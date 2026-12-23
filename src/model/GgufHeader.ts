@@ -302,6 +302,7 @@ export class GgufHeader {
       );
     };
     if (this.reader.size < VERSION_FIELD_END) truncatedHeader();
+    await this.reader.take(4);
     const versionBytes = await this.reader.take(4);
     const littleVersion = new BinaryReader(versionBytes, true, "gguf").u32(0);
     const bigVersion = new BinaryReader(versionBytes, false, "gguf").u32(0);

@@ -923,8 +923,18 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
     writeDatabaseFixture(complete, "CREATE TABLE example (value TEXT)");
     const database = await readFile(complete);
     const cases = [
-      ["truncated-byte", "S", "malformed"],
-      ["truncated-prefix", "SQLi", "malformed"],
+      [
+        "truncated-byte",
+        "S",
+        "truncated",
+        "SQLite database header is truncated",
+      ],
+      [
+        "truncated-prefix",
+        "SQLi",
+        "truncated",
+        "SQLite database header is truncated",
+      ],
       ["foreign-byte", "M", "unrecognized"],
       ["foreign-prefix", "MZ\x90\x00\xff", "unrecognized"],
       [

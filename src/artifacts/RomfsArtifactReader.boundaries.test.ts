@@ -248,7 +248,7 @@ describe("RomfsArtifactReader boundaries", () => {
       state: "recognized",
       format: "romfs",
     });
-    expect(recognition(Buffer.from("-rom1fs"))).toBeUndefined();
+    expect(recognition(Buffer.from("-rom2fs"))).toBeUndefined();
     const path = await writeBoundaryImage(shortSuperblock);
     await expect(readBoundary(path)).rejects.toMatchObject({
       reason: "truncated",

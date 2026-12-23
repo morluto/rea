@@ -96,8 +96,10 @@ When the range is non-empty, extraction writes:
 | `descriptor-<index>-<name>.bin` | one complete stored descriptor, including its 16-byte header |
 
 Descriptor indexes start at zero. Names are `property`, `hashtree`, `hash`,
-`kernel-cmdline`, `chain-partition`, or `unknown`. Each child records its file
-offset, size, index, and exact tag in `android-vbmeta-descriptor` metadata.
+`kernel-cmdline`, `chain-partition`, or `unknown`. Each child occurrence
+records its file offset and size in `source_location` and `declared_size`; its
+`android-vbmeta-descriptor` metadata records the index, exact tag, tag name,
+and descriptor size.
 These bytes are copied from the carrier; decoded fields are not serialized
 back into a replacement descriptor. If a malformed descriptor stops the walk,
 the descriptors before it remain available as children alongside the header's
@@ -138,7 +140,8 @@ rea inspect-artifact ./vbmeta.img --json \
 Block sizes must be multiples of 64. A descriptor's `num_bytes_following` must
 be a multiple of 8, and every range must fit its block before those bytes are
 read. A declared image that ends past the file, or an `AVB0` header cut before
-its 256 bytes, returns `unsupported_target` with `details.failure_kind`
+its 256 bytes, including a file that ends inside the magic, returns
+`unsupported_target` with `details.failure_kind`
 `truncated`, the failing structure's `offset` and `field` (`header` at offset
 0, or `image` at offset 256), and `details.available_bytes` and
 `details.required_bytes`; a structural mismatch uses the same
@@ -157,13 +160,15 @@ rather than `complete`, and the summary descriptor counts cover only the
 decoded prefix. The header and the stored-range children are still reported.
 `descriptor_failure` is null when every descriptor decodes. Coverage is
 `complete` only when every descriptor decodes and the major version is
-supported, any trailing bytes have been verified as NUL padding, and the
-auxiliary block is fully accounted for. An unsupported major version leaves
-coverage `unknown` even when every descriptor decodes.
+supported, any trailing bytes have been verified as NUL padding, and both the
+authentication block and the auxiliary block are fully accounted for. An
+unsupported major version leaves coverage `unknown` even when every descriptor
+decodes.
 
-Inside the auxiliary block, the public key, public key metadata, and
-descriptor table are the only listed ranges. Verified NUL padding between or
-after them adds no limitation. A gap containing non-NUL data, or declared
+Inside the authentication block, the hash and signature ranges are the only
+listed ranges. Inside the auxiliary block, the public key, public key metadata,
+and descriptor table are the only listed ranges. Verified NUL padding between
+or after them adds no limitation. A gap containing non-NUL data, or declared
 ranges that overlap each other, leave coverage `unknown`, with a limitation
 naming the unaccounted byte count, range count, and first file offset, or the
 overlapping range count and its first file offset. Parsed descriptors and

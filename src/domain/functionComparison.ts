@@ -17,10 +17,19 @@ import {
 } from "./functionComparisonSchemas.js";
 import { overallStatus, summarize } from "./functionComparisonResults.js";
 import { compareDimensions } from "./functionComparisonDimensions.js";
+import { normalizedViews } from "./functionComparisonNormalizedViews.js";
+
+export interface FunctionComparisonRequest {
+  readonly includeNormalizedViews?: boolean;
+  readonly maxNamedSymbolCodeUnits?: number;
+  readonly maxNormalizedDiffEdits?: number;
+  readonly normalizedDiffTimeoutMs?: number;
+}
 
 export const compareFunctions = (
   left: FunctionSnapshot,
   right: FunctionSnapshot,
+  request: FunctionComparisonRequest = {},
 ): FunctionComparisonResult => {
   const links = [left.evidence.evidence_id, right.evidence.evidence_id];
   const providersDiffer =
@@ -44,6 +53,27 @@ export const compareFunctions = (
     summary: summarize(dimensions),
     dimensions,
     changes,
+    ...(request.includeNormalizedViews === true
+      ? {
+          normalized_views: normalizedViews(left, right, {
+            links,
+            providersDiffer,
+            sameEvidence: links[0] === links[1],
+            ...(request.maxNamedSymbolCodeUnits === undefined
+              ? {}
+              : { namedSymbolCodeUnits: request.maxNamedSymbolCodeUnits }),
+            ...(request.maxNormalizedDiffEdits === undefined
+              ? {}
+              : { diffEdits: request.maxNormalizedDiffEdits }),
+            ...(request.normalizedDiffTimeoutMs === undefined
+              ? {}
+              : { diffTimeoutMs: request.normalizedDiffTimeoutMs }),
+            callsStatus:
+              dimensions.find(({ dimension }) => dimension === "calls")
+                ?.status ?? "unknown",
+          }),
+        }
+      : {}),
     limitations: [
       ...new Set([
         ...left.limitations.map((item) => `Left: ${item}`),
@@ -61,8 +91,9 @@ export const compareFunctions = (
 export const compareFunctionSnapshotsWithEvidence = (
   left: FunctionSnapshot,
   right: FunctionSnapshot,
+  request: FunctionComparisonRequest = {},
 ): { comparison: FunctionComparisonResult; evidence: Evidence } => {
-  const comparison = compareFunctions(left, right);
+  const comparison = compareFunctions(left, right, request);
   const leftId = left.evidence.evidence_id;
   const rightId = right.evidence.evidence_id;
   const evidence = createEvidence(
@@ -72,11 +103,30 @@ export const compareFunctionSnapshotsWithEvidence = (
       predicateType: "rea.function-comparison",
       operation: "compare_functions",
       analysisProfile: FUNCTION_COMPARISON_PROFILE,
-      parameters: { left_evidence_id: leftId, right_evidence_id: rightId },
+      parameters: {
+        left_evidence_id: leftId,
+        right_evidence_id: rightId,
+        ...(comparison.normalized_views === undefined
+          ? {}
+          : { include_normalized_views: true }),
+        ...(request.maxNamedSymbolCodeUnits === undefined
+          ? {}
+          : { max_named_symbol_code_units: request.maxNamedSymbolCodeUnits }),
+        ...(request.maxNormalizedDiffEdits === undefined
+          ? {}
+          : { max_normalized_diff_edits: request.maxNormalizedDiffEdits }),
+        ...(request.normalizedDiffTimeoutMs === undefined
+          ? {}
+          : { normalized_diff_timeout_ms: request.normalizedDiffTimeoutMs }),
+      },
       result: comparison,
       confidence: "derived",
       authority: "analyst-inference",
-      limitations: comparison.limitations,
+      limitations: [
+        ...comparison.limitations,
+        // optional-fact-default: views are absent only when the caller did not request them.
+        ...(comparison.normalized_views?.limitations ?? []),
+      ],
       evidenceLinks: [leftId, rightId],
     },
   );

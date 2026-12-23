@@ -3,9 +3,11 @@ import { statSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { availableParallelism } from "node:os";
-import { dirname, isAbsolute, join, normalize, relative, sep } from "node:path";
+import { dirname, isAbsolute, join, normalize, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { z } from "zod";
+
+import { duplicateReportPath } from "./duplicate-report-path.mjs";
 
 const require = createRequire(import.meta.url);
 const mode = process.argv[2];
@@ -104,6 +106,15 @@ const informationFlags = new Set([
   "--rules",
   "--print-config",
 ]);
+const duplicateInformationFlags = new Set([
+  "--help",
+  "-h",
+  "--version",
+  "-V",
+  "--list",
+  "--semantic-models",
+  "--debug",
+]);
 
 try {
   const lintWithArguments = mode === "lint" || mode === "typed-lint";
@@ -121,14 +132,22 @@ try {
       values.version !== undefined ||
       (typeof values.debug === "string" &&
         values.debug.split(",").includes("files")));
-  if (!informationQuery) await mkdir(reportRoot, { recursive: true });
+  const duplicateInformationQuery =
+    mode === "duplicates" &&
+    options.some((argument) => duplicateInformationFlags.has(argument));
+  if (!informationQuery && !duplicateInformationQuery)
+    await mkdir(reportRoot, { recursive: true });
   const changed = mode === "typed-lint-changed";
+  const typeAwareFlags =
+    changed || (mode === "typed-lint" && values["type-aware"] !== true)
+      ? ["--type-aware"]
+      : [];
   const typedReportPath = join(reportRoot, "typed-oxlint.json");
   if (changed) await rm(typedReportPath, { force: true });
   const changedFiles = changed ? parseChangedLintFiles() : null;
   if (informationQuery) {
     const result = run("oxlint", "bin/oxlint", [
-      ...(mode === "typed-lint" ? ["--type-aware"] : []),
+      ...typeAwareFlags,
       ...extraArguments,
     ]);
     process.stdout.write(result.stdout);
@@ -159,11 +178,10 @@ try {
       "oxlint",
       "bin/oxlint",
       [
-        ...(typed
-          ? ["--type-aware", "--threads", "1"]
-          : values.threads !== undefined
-            ? []
-            : ["--threads", String(untypedThreads)]),
+        ...typeAwareFlags,
+        ...(values.threads === undefined
+          ? ["--threads", typed ? "1" : String(untypedThreads)]
+          : []),
         ...(changed ? [] : options),
         ...(values.format === "json" ? [] : ["--format", "json"]),
         ...(changed ? [] : paths),
@@ -230,6 +248,10 @@ try {
       `Full diagnostics: ${reportPath}${typed ? "" : "; npm run lint:details"}`,
     );
     process.exitCode = result.status;
+  } else if (duplicateInformationQuery) {
+    const result = run("jscpd", "run-jscpd.js", extraArguments);
+    process.stdout.write(result.stdout);
+    process.exitCode = result.status;
   } else if (mode === "duplicates") {
     const output = join(reportRoot, "jscpd");
     const reportPath = join(output, "jscpd-report.json");
@@ -237,7 +259,7 @@ try {
     const result = run("jscpd", "run-jscpd.js", [
       "src/",
       "tests/",
-      ...extraArguments,
+      ...options,
       "--reporters",
       "json",
       "--output",
@@ -245,6 +267,7 @@ try {
       "--no-colors",
       "--no-tips",
       "--absolute",
+      ...paths,
     ]);
     if (result.stdout) process.stdout.write(result.stdout);
     const report = duplicateReport.parse(
@@ -252,7 +275,7 @@ try {
     );
     for (const clone of report.duplicates)
       for (const file of [clone.firstFile, clone.secondFile])
-        file.name = relative(process.cwd(), file.name).split(sep).join("/");
+        file.name = duplicateReportPath(process.cwd(), file.name);
     report.reaCheck = { exitCode: result.status };
     await writeFile(reportPath, JSON.stringify(report, null, 2));
     const { sources, clones, percentage } = report.statistics.total;

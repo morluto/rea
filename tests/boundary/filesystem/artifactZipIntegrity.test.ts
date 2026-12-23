@@ -307,6 +307,32 @@ it("retains original ZIP names when logical paths use NFC or omit current-direct
   expect(byPath.get("unchanged.txt")).not.toHaveProperty("source_path");
 });
 
+it.each([
+  [Buffer.from("café.class"), "caf├⌐.class", "café.class"],
+  [Buffer.from("café.class", "latin1"), "cafΘ.class", null],
+] as const)(
+  "separates the JAR lookup name from the unflagged ZIP path %s",
+  async (raw, logicalPath, storedName) => {
+    const root = await createTestTempDirectory("rea-jar-stored-name-");
+    const path = join(root, "names.jar");
+    const name = "x".repeat(raw.length);
+    await writeFile(
+      path,
+      rewriteZipMemberName(zipArchive([{ name, data: "class" }]), name, raw, {
+        utf8Flag: false,
+      }),
+    );
+    const inventory = await inventoryArtifact(path);
+    expect(inventory.occurrences).toContainEqual(
+      expect.objectContaining({
+        logical_path: logicalPath,
+        format_metadata: { kind: "jar-entry", stored_name: storedName },
+        hash_status: "verified",
+      }),
+    );
+  },
+);
+
 it("preserves valid Info-ZIP Unicode Path overrides", async () => {
   const root = await createTestTempDirectory("rea-zip-unicode-path-");
   const path = join(root, "unicode-path.zip");
@@ -678,6 +704,25 @@ it("preserves encrypted-member and malformed-compression observations", async ()
     /^ZIP archive is malformed: Invalid (?:compressed data|CRC32)$/u,
   );
 });
+
+it.each([
+  ["ordinary.zip", "META-INF/MANIFEST.MF"],
+  ["alias.jar", "./META-INF/MANIFEST.MF"],
+  ["class.jar", "App.class"],
+])(
+  "keeps CRC failures fatal for %s outside a stored JAR manifest",
+  async (filename, name) => {
+    const root = await createTestTempDirectory("rea-zip-crc-scope-");
+    const path = join(root, filename);
+    await writeFile(path, zipArchive([{ name, data: "damaged", crc: 0 }]));
+    await expect(
+      inventoryArtifact(path, { integrity: "record-and-continue" }),
+    ).rejects.toMatchObject({
+      reason: "malformed",
+      message: "ZIP archive is malformed: Invalid CRC32",
+    });
+  },
+);
 
 it("rejects a stored ZIP member whose payload disagrees with its CRC", async () => {
   const root = await createTestTempDirectory("rea-zip-crc-");

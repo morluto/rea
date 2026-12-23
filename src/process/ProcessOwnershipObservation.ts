@@ -1580,7 +1580,12 @@ export const createSystemProcessOwnershipHost = (
     signal?: AbortSignal,
   ): Promise<ProcessOwnershipBaseline> => {
     if (platform !== "linux" && darwinTokens === undefined) return [];
-    const processes = liveProcesses(await safeListProcesses(signal));
+    assertProcessOwnershipInspectionActive(signal);
+    const prepared = await host.prepare(signal, "launch");
+    assertProcessOwnershipInspectionActive(signal);
+    const processes = liveProcesses(
+      prepared ?? (await safeListProcesses(signal)),
+    );
     let identities = await processIdentities(processes, signal);
     const unreadable = processes.filter(
       ({ pid }) => identities.get(pid)?.state !== "readable",
@@ -1617,19 +1622,19 @@ export const createSystemProcessOwnershipHost = (
       };
     });
   };
-  return {
+  const host = {
     platform,
     prepare: async (signal, purpose) => {
       if (purpose === "discovery")
         await darwinTokens?.checkPrerequisites(signal);
       else await darwinTokens?.prepare(signal);
-      if (platform === "linux") {
-        const processes = await safeListProcesses(signal);
-        if (!processes.some(({ pid }) => pid === process.pid))
-          throw new LinuxOwnedProcessPrerequisiteError(
-            new ProcessAdmissionError("current_process_unreported"),
-          );
-      }
+      if (platform !== "linux") return undefined;
+      const processes = await safeListProcesses(signal);
+      if (!processes.some(({ pid }) => pid === process.pid))
+        throw new LinuxOwnedProcessPrerequisiteError(
+          new ProcessAdmissionError("current_process_unreported"),
+        );
+      return processes;
     },
     listProcesses,
     async environment(pid, signal) {
@@ -1708,7 +1713,8 @@ export const createSystemProcessOwnershipHost = (
     signalGroup(processGroupId, signal) {
       process.kill(-processGroupId, signal);
     },
-  };
+  } satisfies ProcessOwnershipHost;
+  return host;
 };
 
 export const systemProcessOwnershipHost = createSystemProcessOwnershipHost(

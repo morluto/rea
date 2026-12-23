@@ -22,15 +22,22 @@ import {
   boundedViewLimitations,
   boundedViewMessages,
 } from "./analysisViewCoverage.js";
-import { invalidAnalysisView } from "./analysisViewErrors.js";
+import {
+  ANALYSIS_VIEW_PAGE_BYTES,
+  invalidAnalysisView,
+} from "./analysisViewErrors.js";
 import {
   createReportProjector,
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
 import type { SummaryAnalysisView } from "./analysisViewShape.js";
 import {
-  analysisTextPage,
+  viewPageBytesWithDigest,
+  WIDEST_VIEW_PAGE_COVERAGE,
+} from "./analysisViewPageBudget.js";
+import {
   analysisTextPageItemSchema,
+  byteBoundedAnalysisTextPage,
 } from "./analysisViewText.js";
 import { filterSet } from "./selectViewRows.js";
 
@@ -134,6 +141,7 @@ export const batchDecompileViewContextSchema = z.strictObject({
     total: z.int().nonnegative(),
     succeeded: z.int().nonnegative(),
     failed: z.int().nonnegative(),
+    remaining: z.int().nonnegative().nullable(),
   }),
   source_provider: providerSchema.nullable(),
   source_analysis_profile_digest: digestSchema.nullable(),
@@ -198,9 +206,9 @@ const decompilingProvider = (
 
 const batchContext = (
   parent: AnalysisViewParent,
-  { total, succeeded, failed }: BatchDecompileResult,
+  { total, succeeded, failed, remaining }: BatchDecompileResult,
 ) => ({
-  batch: { total, succeeded, failed },
+  batch: { total, succeeded, failed, remaining },
   source_provider: parent.provider ?? null,
   source_analysis_profile_digest: parent.analysisProfile?.digest ?? null,
   decompiling_provider: decompilingProvider(parent),
@@ -272,29 +280,89 @@ export const projectBatchDecompileView = createReportProjector(
   ["summary", "batch-decompile"],
   "batch_decompile Evidence supports summary and batch-decompile views of items or pseudocode.",
   (parent, view: SummaryAnalysisView | BatchDecompileViewRequest, batch) => {
-    const sharedFor = (unknownIdentity: number) => ({
+    const sharedFor = (unknownIdentity: number, pageOmission?: string) => ({
       ...viewParentIdentity(parent, OPERATION),
       artifact: parent.artifact ?? null,
       limitations: boundedViewLimitations(parent),
       unknowns: boundedViewMessages([], parent.evidenceId, "unknowns", [
+        ...(pageOmission === undefined ? [] : [pageOmission]),
         ...(unknownIdentity === 0
           ? []
           : [
               `${String(unknownIdentity)} items have unknown procedure identity; their address is the caller's selector, not an observed entry.`,
             ]),
+        ...(batch.remaining === null
+          ? [
+              "Older batch Evidence does not record how many requested addresses remained; total is the stored count.",
+            ]
+          : batch.remaining === 0
+            ? []
+            : [
+                `${String(batch.remaining)} of ${String(batch.total)} requested addresses have no retained item result because the batch stopped; this Evidence covers only the ${String(batch.items.length)} retained items.`,
+              ]),
         "Evidence limitations aggregate every item's provider observations; each item row also carries its own observation's limitations. A batch covers only its selected procedures, and exhausting a page establishes nothing outside it.",
       ]),
     });
     const context = batchContext(parent, batch);
-    if (view.kind === "summary") {
+    const summaryFor = (pageOmission?: string) => {
       const summary = summarizeBatch(batch.items);
-      const shared = sharedFor(summary.procedures.unknown_identity);
-      return completeSummaryView(shared, view, {
-        ...context,
-        ...summary,
-        limitation_count: new Set(parent.limitations).size,
+      const shared = sharedFor(
+        summary.procedures.unknown_identity,
+        pageOmission,
+      );
+      const response = completeSummaryView(
+        shared,
+        { kind: "summary" },
+        {
+          ...context,
+          ...summary,
+          limitation_count: new Set(parent.limitations).size,
+        },
+      );
+      if (
+        !response.ok ||
+        pageOmission === undefined ||
+        viewPageBytesWithDigest(response.value) <= ANALYSIS_VIEW_PAGE_BYTES
+      )
+        return response;
+      const requiredNotes = [
+        pageOmission,
+        "Provider details are omitted from this summary. The parent Evidence preserves these values.",
+      ];
+      const fallback = {
+        ...response.value,
+        summary: {
+          ...response.value.summary,
+          source_provider: null,
+          decompiling_provider: null,
+        },
+        unknowns: boundedViewMessages(
+          response.value.unknowns,
+          parent.evidenceId,
+          "unknowns",
+          requiredNotes,
+        ),
+      };
+      if (
+        fallback.artifact === null ||
+        viewPageBytesWithDigest(fallback) <= ANALYSIS_VIEW_PAGE_BYTES
+      )
+        return ok(fallback);
+      return ok({
+        ...fallback,
+        artifact: { path: "", sha256: fallback.artifact.sha256 },
+        unknowns: boundedViewMessages(
+          fallback.unknowns,
+          parent.evidenceId,
+          "unknowns",
+          [
+            ...requiredNotes,
+            "The artifact path is omitted from this summary and remains in the parent Evidence.",
+          ],
+        ),
       });
-    }
+    };
+    if (view.kind === "summary") return summaryFor();
     let unknownIdentity = 0;
     for (const { procedure } of batch.items)
       if (procedure.status === "unknown") unknownIdentity++;
@@ -338,22 +406,46 @@ export const projectBatchDecompileView = createReportProjector(
       return pseudocodeRefusal(
         `Item ${String(view.index)} has status ${item.status} and no pseudocode; read its reason or error and limitations through the items collection.`,
       );
-    const page = analysisTextPage(item.pseudocode, view.offset, view.limit);
-    if (!page.ok) return page;
-    return ok({
+    const base = {
       kind: "batch-decompile" as const,
       view,
       ...shared,
       ...context,
-      item: {
-        index: view.index,
-        address: item.address,
-        procedure: item.procedure,
-        pseudocode_code_units: item.pseudocode.length,
-        ...page.value.item,
+    };
+    const identity = {
+      index: view.index,
+      address: item.address,
+      procedure: item.procedure,
+      pseudocode_code_units: item.pseudocode.length,
+    };
+    const page = byteBoundedAnalysisTextPage(
+      item.pseudocode,
+      view,
+      {
+        ...base,
+        item: {
+          ...identity,
+          text: "",
+          unit: "utf16-code-units" as const,
+        },
+        coverage: WIDEST_VIEW_PAGE_COVERAGE,
       },
+      "Pseudocode",
+    );
+    if (!page.ok) return page;
+    const result = {
+      ...base,
+      item: { ...identity, ...page.value.item },
       coverage: page.value.coverage,
-    });
+    };
+    if (
+      result.item.text.length <= 2 &&
+      viewPageBytesWithDigest(result) > ANALYSIS_VIEW_PAGE_BYTES
+    )
+      return summaryFor(
+        `This batch summary replaces the pseudocode page for item ${String(view.index)} because its metadata fills the analysis-view byte allowance. Read or export the parent Evidence to recover the complete pseudocode and procedure identity. To page Evidence JSON, use the same source with view kind evidence-json.`,
+      );
+    return ok(result);
   },
 );
 const deliveredPageSchema = z.looseObject({

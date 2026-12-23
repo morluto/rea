@@ -189,8 +189,23 @@ const zstdWorkRefusal = (
 const androidOtaUnsupportedVersion = (version: bigint): string =>
   `Android OTA payload major version ${String(version)} is unsupported; this reader supports version 2 only`;
 
-export const hasAndroidOtaPayloadMagic = (prefix: Buffer): boolean =>
-  prefix.length >= 4 && prefix.subarray(0, 4).equals(ANDROID_OTA_MAGIC_BYTES);
+export const hasAndroidOtaPayloadMagic = (
+  prefix: Uint8Array,
+  fileSize: number,
+): boolean => {
+  const bytes = Buffer.from(
+    prefix.buffer,
+    prefix.byteOffset,
+    prefix.byteLength,
+  );
+  return bytes.length >= ANDROID_OTA_MAGIC_BYTES.length
+    ? bytes
+        .subarray(0, ANDROID_OTA_MAGIC_BYTES.length)
+        .equals(ANDROID_OTA_MAGIC_BYTES)
+    : bytes.length > 0 &&
+        bytes.length === fileSize &&
+        ANDROID_OTA_MAGIC_BYTES.subarray(0, bytes.length).equals(bytes);
+};
 
 export type AndroidOtaPayloadRecognition =
   | { readonly state: "recognized" }
@@ -201,8 +216,9 @@ const readAndroidOtaMajorVersion = (bytes: Uint8Array): bigint | undefined =>
 
 export const recognizeAndroidOtaPayload = (
   prefix: Buffer,
+  fileSize: number,
 ): AndroidOtaPayloadRecognition | undefined => {
-  if (!hasAndroidOtaPayloadMagic(prefix)) return undefined;
+  if (!hasAndroidOtaPayloadMagic(prefix, fileSize)) return undefined;
   const version = readAndroidOtaMajorVersion(prefix);
   return version === undefined || version === ANDROID_OTA_MAJOR_VERSION
     ? { state: "recognized" }
@@ -369,10 +385,7 @@ export const parseAndroidOtaHeader = (
     return err(
       malformed("Android OTA payload size is not an exact nonnegative extent"),
     );
-  if (
-    bytes.length < 4 ||
-    Buffer.from(bytes.subarray(0, 4)).toString("latin1") !== ANDROID_OTA_MAGIC
-  )
+  if (!hasAndroidOtaPayloadMagic(bytes, fileSize))
     return err(malformed("Android OTA payload magic mismatch: expected CrAU"));
   const majorVersion = readAndroidOtaMajorVersion(bytes);
   if (majorVersion !== undefined && majorVersion !== ANDROID_OTA_MAJOR_VERSION)

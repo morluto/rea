@@ -7,8 +7,10 @@ from http.client import HTTPException, InvalidURL
 import json
 from pathlib import Path
 import re
+from stat import S_IMODE
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import xml.etree.ElementTree as ET
 from typing import NamedTuple
 from urllib.error import HTTPError, URLError
@@ -17,7 +19,7 @@ from urllib.request import Request, urlopen
 
 import idna
 
-from website import authored_markdown
+from website import authored_markdown, html_documents
 from website_references import URL_EDGE_SPACE, css_references, html_references, markdown_references, split_reference, svg_css_references, svg_references, url_path_requires_directory
 
 
@@ -37,7 +39,9 @@ class InvalidLink(ValueError):
 class GitHubTarget(NamedTuple):
     endpoint: str
     release_asset: str | None = None
+    is_release: bool = False
     source_route: str | None = None
+    is_repository: bool = False
 
 
 SOURCE_ROUTE_LABELS = {
@@ -64,6 +68,8 @@ def github_contents(repo, parts, source_route, *, requires_directory):
     if not parts:
         return None
     ref = parts[0]
+    if not ref:
+        raise InvalidLink(f"{label} has an empty ref")
     suffix = "/".join(parts)
     if namespace or not re.fullmatch(r"[0-9a-f]{40}", ref):
         scopes = (namespace,) if namespace else ("heads", "tags")
@@ -112,7 +118,7 @@ def github_target(url):
     if raw_parts is not None:
         return github_contents(repo, raw_parts, "raw", requires_directory=url_path_requires_directory(url.path))
     if len(parts) == 2:
-        return GitHubTarget(repo)
+        return GitHubTarget(repo, is_repository=True)
     kind = parts[2]
     if kind in ("blob", "tree"):
         return github_contents(repo, parts[3:], kind, requires_directory=url_path_requires_directory(url.path))
@@ -121,10 +127,17 @@ def github_target(url):
     if kind == "commit" and len(parts) == 4:
         return GitHubTarget(f"{repo}/commits/{quote(parts[3], safe='')}")
     if kind == "releases":
+        if parts[3:4] == ["download"] or parts[3:5] == ["latest", "download"]:
+            if len(parts) < 6 or url_path_requires_directory(url.path):
+                raise InvalidLink("GitHub release download needs a file path")
+            if not parts[4]:
+                raise InvalidLink("GitHub release download needs a tag")
         if parts[3:] == ["latest"]:
-            return GitHubTarget(f"{repo}/releases/latest")
-        if len(parts) == 6 and parts[3:5] == ["latest", "download"]:
-            return GitHubTarget(f"{repo}/releases/latest", release_asset=parts[5])
+            return GitHubTarget(f"{repo}/releases/latest", is_release=True)
+        if parts[3:5] == ["latest", "download"]:
+            if len(parts) != 6:
+                raise InvalidLink("Latest release download needs a single asset name")
+            return GitHubTarget(f"{repo}/releases/latest", release_asset=parts[5], is_release=True)
         if len(parts) >= 5 and parts[3] == "tag":
             tag = "/".join(parts[4:])
         elif len(parts) >= 6 and parts[3] == "download":
@@ -133,7 +146,7 @@ def github_target(url):
             return None
         return GitHubTarget(
             f"{repo}/releases/tags/{quote(tag, safe='')}",
-            release_asset=parts[-1] if parts[3] == "download" else None,
+            is_release=True, release_asset=parts[-1] if parts[3] == "download" else None,
         )
     return None
 
@@ -181,17 +194,32 @@ def probe_url(value):
             if target is None:
                 return dict(result, status="unknown", reason="GitHub UI route; check in a browser")
             data = github_api(target.endpoint)
+            if target.source_route is None and not isinstance(data, dict):
+                return dict(result, status="unknown", reason="Expected a GitHub API object")
+            if target.is_repository and (
+                data.get("private") is True or data.get("visibility") in ("private", "internal")
+            ):
+                return dict(result, status="broken", reason="GitHub repository is not publicly accessible")
             if target.source_route is not None:
                 label = SOURCE_ROUTE_LABELS[target.source_route]
-                if target.source_route in FILE_SOURCE_ROUTES:
-                    if isinstance(data, list):
-                        return dict(result, status="broken", reason=f"{label} points to a directory")
-                    if not isinstance(data, dict):
-                        return dict(result, status="unknown", reason="Unexpected GitHub Contents response")
-                if isinstance(data, dict) and (data.get("type") == "submodule" or data.get("submodule_git_url")):
+                if isinstance(data, list):
+                    kind = "dir"
+                elif isinstance(data, dict):
+                    kind = data.get("type")
+                else:
+                    kind = None
+                if kind not in ("dir", "file", "symlink", "submodule"):
+                    return dict(result, status="unknown", reason="Unexpected GitHub Contents response")
+                if kind == "dir" and target.source_route in FILE_SOURCE_ROUTES:
+                    return dict(result, status="broken", reason=f"{label} points to a directory")
+                if isinstance(data, dict) and (kind == "submodule" or data.get("submodule_git_url")):
                     return dict(result, status="broken", reason=f"{label} points to a submodule")
-                if target.source_route == "tree" and isinstance(data, dict) and data.get("type") == "file":
+                if target.source_route == "tree" and kind == "symlink":
+                    return dict(result, status="unknown", reason=f"{label} points to a symlink, directory unconfirmed")
+                if target.source_route == "tree" and kind == "file":
                     return dict(result, status="broken", reason=f"{label} points to a file")
+            if target.is_release and data.get("draft") is True:
+                return dict(result, status="broken", reason="Link points to an unpublished draft release")
             if target.release_asset is not None:
                 assets = data.get("assets") if isinstance(data, dict) else None
                 if not isinstance(assets, list):
@@ -235,7 +263,8 @@ def probe_url(value):
     except (InvalidURL, InvalidLink) as error:
         return dict(result, status="broken", reason=f"Invalid URL: {error}")
     except ValueError as error:
-        return dict(result, status="broken" if "HTTP 404" in str(error) else "unknown", reason=str(error))
+        missing = re.search(r"\bHTTP (?:404|410)\b", str(error))
+        return dict(result, status="broken" if missing else "unknown", reason=str(error))
     except (HTTPException, OSError, URLError, TimeoutError, subprocess.TimeoutExpired) as error:
         return dict(result, status="unknown", reason=str(error))
 
@@ -252,7 +281,7 @@ def external_links(root):
 
     def add(value, source):
         authored = value
-        value = value.strip(URL_EDGE_SPACE)
+        value = re.sub(r"[\t\r\n]", "", value.strip(URL_EDGE_SPACE))
         if value.startswith("//") and not value.startswith("///"):
             value = "https:" + value
         if re.match(r"\s*https?:", value, re.IGNORECASE):
@@ -279,13 +308,13 @@ def external_links(root):
             yield path, text
 
     public = root / "website/public"
-    for path, text in text_sources(sorted(public.rglob("*.html"))):
+    for path, text in text_sources(html_documents(public)):
         for value in html_references(text, include_css=True):
             add(value, path)
-    for path, text in text_sources(sorted(public.rglob("*.css"))):
+    for path, text in text_sources(sorted(public.rglob("*.[cC][sS][sS]"))):
         for value in css_references(text):
             add(value, path)
-    for path in sorted(public.rglob("*.svg")):
+    for path in sorted(public.rglob("*.[sS][vV][gG]")):
         try:
             document = ET.parse(path).getroot()
         except (OSError, ET.ParseError, LookupError, ValueError) as error:
@@ -303,6 +332,7 @@ def external_links(root):
 
 def audit_links(links):
     """Probe each request URL once per audit, retaining each authored fragment in the report."""
+    github_api.cache_clear()
     requests = {value: value.partition("#")[0] for value in links}
     targets = list(dict.fromkeys(requests.values()))
     with ThreadPoolExecutor(max_workers=4) as pool:
@@ -319,15 +349,29 @@ def main():
     parser.add_argument("--report", type=Path, help="Write the complete JSON report outside public assets")
     args = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
+    if args.report:
+        if args.report.is_symlink():
+            parser.error("Choose a report file rather than a symbolic link.")
+        destination = args.report.resolve()
+        for folder in ("public", "_site", "locales", "templates", "artwork"):
+            inputs = root / "website" / folder
+            if destination.is_relative_to(inputs.resolve()):
+                parser.error(f"Keep audit reports outside website/{folder}.")
+        if any(path.resolve() == destination for path in authored_markdown(root)):
+            parser.error("Choose a report path outside authored website Markdown.")
     discovered = external_links(root)
     results = audit_links(discovered.links)
     if args.report:
-        if args.report.resolve().is_relative_to(root / "website/public"):
-            parser.error("Keep audit reports outside website/public.")
-        args.report.write_text(
-            json.dumps(results + discovered.skipped_sources, indent=2) + "\n",
-            encoding="utf-8",
-        )
+        with TemporaryDirectory(dir=destination.parent) as directory:
+            staged = Path(directory) / destination.name
+            staged.write_text(json.dumps(results + discovered.skipped_sources, indent=2) + "\n", encoding="utf-8")
+            try:
+                mode = S_IMODE(destination.stat().st_mode)
+            except FileNotFoundError:
+                pass
+            else:
+                staged.chmod(mode)
+            staged.replace(destination)
     counts = {status: sum(item["status"] == status for item in results) for status in ("ok", "broken", "unknown")}
     print(f"External links: {counts['ok']} reachable, {counts['broken']} broken, {counts['unknown']} need manual verification.")
     print("GitHub checks establish target existence; external fragment IDs are not checked.")

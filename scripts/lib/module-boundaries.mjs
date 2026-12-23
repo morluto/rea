@@ -37,6 +37,7 @@ const MIGRATED_PROVIDER_ROOTS = new Set([
   "ida",
   "inspector",
   "javascript",
+  "jvm",
 ]);
 const CENTRALIZED_CONSTRUCTOR_OWNER =
   /^src\/(?:frida\/FridaInstrumentationManager|cutter\/CutterBridge(?:Client|Service)|gdb\/GdbSessionManager|rizin\/RizinDebugSessionManager)\.(?:js|ts)$/u;

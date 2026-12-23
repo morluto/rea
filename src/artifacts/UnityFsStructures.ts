@@ -9,7 +9,7 @@ import {
 } from "../resources/index.js";
 import { readArtifactFileBytes } from "./ArtifactFileRange.js";
 import { decodeLz4Block } from "../compression/Lz4Block.js";
-import { decodeUnityLzmaBlock } from "../compression/LzmaUnityBlock.js";
+import { decodeLzmaBlock } from "../compression/LzmaBlock.js";
 import {
   BinaryReader,
   BinaryFormatFailure,
@@ -281,7 +281,7 @@ export const decodeUnityFsCompressedBlock = async (
   expected: number,
   signal?: AbortSignal,
 ): Promise<Buffer> => {
-  const decode = codec === "LZ4" ? decodeLz4Block : decodeUnityLzmaBlock;
+  const decode = codec === "LZ4" ? decodeLz4Block : decodeLzmaBlock;
   try {
     return await decode(
       encoded,

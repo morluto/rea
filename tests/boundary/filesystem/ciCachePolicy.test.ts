@@ -480,8 +480,12 @@ function expectNpmCacheRouting(action: Awaited<ReturnType<typeof readAction>>) {
     expect(cache.with).toMatchObject({
       path: "${{ steps.context.outputs.path }}",
       key: "${{ steps.context.outputs.key }}",
-      "restore-keys": "${{ steps.context.outputs.restore-key }}",
     });
+    expect(cache.with?.["restore-keys"]).toBe(
+      cache.uses?.startsWith("actions/cache/restore@")
+        ? "${{ steps.context.outputs.restore-key }}"
+        : undefined,
+    );
   }
   const writer = caches.find(({ uses }) => uses?.startsWith("actions/cache@"));
   const revision = writer?.uses?.split("@")[1];
@@ -560,7 +564,7 @@ printf '%s\n' 'C:\Users\runner with spaces\AppData\Local\npm-cache'
       for (const [name, value] of Object.entries({
         "can-save": expected,
         path: String.raw`C:\Users\runner with spaces\AppData\Local\npm-cache`,
-        key: `npm-download-Windows-${process.arch}-lock-hash`,
+        key: `npm-download-Windows-${process.arch}-locked-v1-lock-hash`,
         "restore-key": `npm-download-Windows-${process.arch}-`,
       })) {
         expect(lines.filter((line) => line.startsWith(`${name}=`))).toEqual([
@@ -570,7 +574,7 @@ printf '%s\n' 'C:\Users\runner with spaces\AppData\Local\npm-cache'
     }
   });
 
-  it("uses an exact lock cache for the macOS ARM64 downloader", async () => {
+  it("keeps platform fallback keys for readers except on macOS ARM64", async () => {
     const action = await readAction();
     const command = z
       .string()
@@ -592,14 +596,20 @@ printf '%s\n' 'C:\Users\runner with spaces\AppData\Local\npm-cache'
       [
         "macOS",
         "x64",
-        "npm-download-macOS-x64-lock-hash",
+        "npm-download-macOS-x64-locked-v1-lock-hash",
         "npm-download-macOS-x64-",
       ],
       [
         "Linux",
         "arm64",
-        "npm-download-Linux-arm64-lock-hash",
+        "npm-download-Linux-arm64-locked-v1-lock-hash",
         "npm-download-Linux-arm64-",
+      ],
+      [
+        "Linux",
+        "x64",
+        "npm-download-Linux-x64-locked-v1-lock-hash",
+        "npm-download-Linux-x64-",
       ],
     ]) {
       const output = join(outputDirectory, platform + "-" + arch);
@@ -673,13 +683,9 @@ printf '%s\n' 'C:\Users\runner with spaces\AppData\Local\npm-cache'
             `${file}:${jobName} npm cache action requires preceding setup-node`,
           ).toBeDefined();
           expect(step.if).toBe(setup?.if);
-          const installCommand =
-            file === "ci-timings.yml" && jobName === "report"
-              ? "npm ci --omit=dev --ignore-scripts"
-              : "npm ci";
           const npmCiIndex = steps.findIndex(
             (candidate, candidateIndex) =>
-              candidateIndex > index && candidate.run === installCommand,
+              candidateIndex > index && candidate.run === "npm ci",
           );
           expect(
             npmCiIndex,
@@ -843,6 +849,7 @@ it("deletes superseded caches only from the trusted follow-up workflow", async (
         z.object({
           if: z.string(),
           "runs-on": z.literal("ubuntu-latest"),
+          permissions: z.record(z.string(), z.string()).optional(),
           steps: z.array(z.record(z.string(), z.unknown())),
         }),
       ),
@@ -852,11 +859,12 @@ it("deletes superseded caches only from the trusted follow-up workflow", async (
     );
   expect(workflow.on.workflow_call).toBeUndefined();
   expect(workflow.on.pull_request).toBeUndefined();
-  expect(workflow.permissions).toEqual({
+  expect(workflow.permissions).toEqual({ contents: "read" });
+  const job = workflow.jobs.retain;
+  expect(job?.permissions).toEqual({
     contents: "read",
     actions: "write",
   });
-  const job = workflow.jobs.retain;
   assertRetentionPolicy(z.string().parse(job?.if));
   const steps = job?.steps ?? [];
   expect(steps.some((step) => step.run === "npm ci")).toBe(false);
@@ -932,17 +940,20 @@ it("deletes superseded caches only from the trusted follow-up workflow", async (
       .replaceAll("${{ github.sha }}", savedOnThisRun)
       .replaceAll("hashFiles('", "hashFiles('triggering-source/")
       .replaceAll(", '", ", 'triggering-source/");
-  const fastStaticKey = targetSourceKey(staticSteps, "static-cache").replace(
-    "${{ runner.os }}-${{ runner.arch }}",
-    "Linux-ARM64",
+  const onStaticRunner = (key: string) =>
+    key.replace("${{ runner.os }}-${{ runner.arch }}", "Linux-ARM64");
+  const fastStaticKey = onStaticRunner(
+    targetSourceKey(staticSteps, "static-cache"),
   );
   expect(retentionEnv.CACHE_KEEP_KEY).toBe(fastStaticKey);
   const staticPrefix = z.string().min(1).parse(retentionEnv.CACHE_PREFIX);
   expect(fastStaticKey.startsWith(staticPrefix)).toBe(true);
-  expect(retentionEnv.CACHE_DEEP_PREFIX).toBe(deepPrefix);
+  expect(retentionEnv.CACHE_DEEP_PREFIX).toBe(onStaticRunner(deepPrefix));
   expect(retentionEnv.CACHE_DEEP_KEEP_KEY).toBe(
-    targetSourceKey(deepSteps, "static-cache"),
+    onStaticRunner(targetSourceKey(deepSteps, "static-cache")),
   );
+  expect(retentionEnv).not.toHaveProperty("CACHE_DEEP_ARM64_PREFIX");
+  expect(retentionEnv).not.toHaveProperty("CACHE_DEEP_ARM64_KEEP_KEY");
   expect(publishedKey(deepSteps, "static-cache").startsWith(deepPrefix)).toBe(
     true,
   );
@@ -975,12 +986,6 @@ it("deletes superseded caches only from the trusted follow-up workflow", async (
   expect(ci.jobs?.["static-deep"]).toHaveProperty(
     "runs-on",
     "ubuntu-24.04-arm",
-  );
-  const onDeepRunner = (key: string) =>
-    key.replace("${{ runner.os }}-${{ runner.arch }}", "Linux-ARM64");
-  expect(retentionEnv.CACHE_DEEP_ARM64_PREFIX).toBe(onDeepRunner(deepPrefix));
-  expect(retentionEnv.CACHE_DEEP_ARM64_KEEP_KEY).toBe(
-    onDeepRunner(targetSourceKey(deepSteps, "static-cache")),
   );
   const windowsNativeSteps = ci.jobs?.["windows-native-build"]?.steps ?? [];
   const windowsNativeKey = windowsNativeSteps.find(
@@ -1121,6 +1126,24 @@ it("publishes each hosted npm download cache from one writer", async () => {
     contents: "read",
     actions: "read",
   });
+});
+
+it("limits the larger npm ci worker pool to native macOS package installs", () => {
+  const ci = workflows.find(({ file }) => file === "ci.yml");
+  const job = ci?.workflow.jobs?.["package-e2e"];
+  expect(job?.env?.UV_THREADPOOL_SIZE).toBe("2");
+  const install = job?.steps?.find((step) => step.run === "npm ci");
+  const { UV_THREADPOOL_SIZE: workers } = z
+    .object({ UV_THREADPOOL_SIZE: z.string() })
+    .parse(install?.env);
+  const pool = (os: string) =>
+    evaluatePolicy(workers, { runner: { os }, env: job?.env });
+  expect(pool("macOS")).toBe("4");
+  expect(pool("Linux")).toBe("2");
+  const verify = job?.steps?.find(
+    (step) => step.run === "npm run verify:package",
+  );
+  expect(verify).not.toHaveProperty("env.UV_THREADPOOL_SIZE");
 });
 
 it("passes the npm cache owner's selected path to package installation", async () => {

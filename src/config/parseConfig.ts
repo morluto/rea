@@ -8,7 +8,7 @@ import {
   launchAnalysisSetting,
 } from "./analysisSettings.js";
 import type { AnalysisSettingId } from "../domain/analysisSettings.js";
-import { parseEnvironment } from "./environment.js";
+import { parseEnvironment, parseRuntimeEnvironment } from "./environment.js";
 import { providerStartupTimeoutSchema } from "./providerStartupTimeout.js";
 import {
   DEFAULT_GHIDRA_STARTUP_TIMEOUT_MS,
@@ -92,9 +92,11 @@ export const inspectNativeAnalysisConfiguration = (
 export const parseConfig = (
   environment: Readonly<Record<string, string | undefined>>,
 ): Result<AppConfig, ConfigurationError> => {
-  const parsed = parseEnvironment(nativeAnalysisEnvironment(environment));
+  const parsed = parseRuntimeEnvironment(
+    nativeAnalysisEnvironment(environment),
+  );
   if (!parsed.ok) return parsed;
-  const env = parsed.value;
+  const { environment: env, providerFailures } = parsed.value;
   const invalidRuntimeSeeds: Partial<
     Record<AnalysisSettingId, ConfigurationError>
   > = {};
@@ -150,6 +152,12 @@ export const parseConfig = (
     ...(env.REA_IDA_MCP_CONFIG === undefined
       ? {}
       : { idaMcpConfigPath: env.REA_IDA_MCP_CONFIG }),
+    ...(providerFailures.ida === undefined
+      ? {}
+      : { idaConfigurationFailure: providerFailures.ida }),
+    ...(providerFailures.ghidra === undefined
+      ? {}
+      : { ghidraConfigurationFailure: providerFailures.ghidra }),
     ...(env.REA_GHIDRA_PROJECT_PATH === undefined
       ? {}
       : {

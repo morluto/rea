@@ -13,7 +13,18 @@ const MAX_BUFFER = 16 * 1024 * 1024;
 const TIMEOUT_MS = 30_000;
 const OUTPUT_DIRECTORY = join(".cache", "ci-job-timings");
 const STEP_COSTS = [
-  { key: "npmCi", pattern: /\bnpm ci\b/iu },
+  {
+    key: "npmCi",
+    pattern: /\bnpm ci\b/iu,
+    names: new Set([
+      "Install checkpoint validation dependencies",
+      "Install dependencies",
+      "Install locked dependencies for provider checks",
+      "Install proposal controller dependencies",
+      "Install runtime dependencies for static failure attribution",
+      "Install website build dependencies",
+    ]),
+  },
   {
     key: "artifactUpload",
     pattern: /upload.*artifact/iu,
