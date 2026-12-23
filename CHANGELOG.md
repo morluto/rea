@@ -179,6 +179,8 @@
 
 - Stop a cancelled jump to a distant JSON page in oversized Evidence. Subsequent pages still return the exact record text.
 
+- Recover ActionScript 3 conditionals, alternate branches and simple loops in SWF method listings. Preserve the original ABC when branch targets or stack state prevent reconstruction. [#3614](https://github.com/morluto/rea/issues/3614).
+
 - Check 1-to-15-byte Godot PCK alignment gaps and tails for nonzero bytes before reporting complete coverage. Thanks @Plastic-time.
 
 - Stop a cancelled JavaScript application package-scope scan before starting a source worker.

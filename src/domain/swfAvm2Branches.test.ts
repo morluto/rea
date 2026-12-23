@@ -1,0 +1,77 @@
+import { it, expect } from "vitest";
+import { traceAbc } from "../../tests/fixtures/swfMovie.js";
+import { Budget } from "./budget.js";
+import { inspectAbc } from "./swfAbc.js";
+
+const call = [0x5d, 1, 0x2c, 2, 0x4f, 1, 1];
+const branch = (op: number, delta: number) => [
+  op,
+  delta & 255,
+  (delta >> 8) & 255,
+  (delta >> 16) & 255,
+];
+const infer = (code: number[]) => {
+  const block = inspectAbc(traceAbc([...code, 0x47]), new Budget(4096));
+  if (block.status !== "decoded") throw new Error(block.status);
+  return block.methods[0]?.reconstruction;
+};
+it("keeps false-branch fallthrough statements under the original condition", () => {
+  expect(infer([0x26, ...branch(0x12, 7), ...call])).toEqual({
+    status: "inferred",
+    source: 'if (true) {\n  trace("hello");\n}',
+  });
+});
+it("pairs a conditional and a forward jump without dropping the alternate arm", () => {
+  expect(
+    infer([
+      0x26,
+      ...branch(0x11, 11),
+      ...call,
+      ...branch(0x10, 4),
+      0xd0,
+      0x27,
+      0x61,
+      1,
+    ]),
+  ).toEqual({
+    status: "inferred",
+    source:
+      'if (!(true)) {\n  trace("hello");\n} else {\n  (this).trace = false;\n}',
+  });
+});
+it("sign-extends a 24-bit back edge to the start of a loop test", () => {
+  expect(
+    infer([0x26, ...branch(0x12, 11), ...call, ...branch(0x10, -16)]),
+  ).toEqual({
+    status: "inferred",
+    source: 'while (true) {\n  trace("hello");\n}',
+  });
+});
+it("recovers comparison tests and nested conditions", () => {
+  expect(
+    infer([
+      0x24,
+      1,
+      0x24,
+      3,
+      ...branch(0x15, 12),
+      0x26,
+      ...branch(0x12, 7),
+      ...call,
+    ]),
+  ).toEqual({
+    status: "inferred",
+    source: 'if (!((1 < 3))) {\n  if (true) {\n    trace("hello");\n  }\n}',
+  });
+});
+it.each([
+  [[0x26, ...branch(0x11, 100)], "malformed"],
+  [[0x26, ...branch(0x12, 1), 0x2c, 2], "malformed"],
+  [[0x26, ...branch(0x12, 1), 0x26], "unsupported"],
+  [[0x26, ...branch(0x12, 11), ...call, ...branch(0x10, -15)], "unsupported"],
+  [[0x26, ...branch(0x11, 2), 0xd0, 0x30], "unsupported"],
+  [[0x26, ...branch(0x12, 5), 0x26, ...branch(0x12, 1), 0x02], "unsupported"],
+  [[0x26, ...branch(0x12, -5)], "unsupported"],
+] as const)("does not invent an arm for %j", (bytes, status) => {
+  expect(infer([...bytes])).toMatchObject({ status });
+});

@@ -122,10 +122,15 @@ itself has no recorded name. An unresolved name is null.
 
 Each entry in `methods` gives a method index and its code range in the
 extracted ABC file. `reconstruction` describes that body alone. The reader
-can infer straight-line calls, property reads and writes, literal values,
-arithmetic, superclass construction and returns. For example, a call to
-`trace` with a pooled string can produce `trace("hello");`. Branches,
-runtime names and exception handlers can leave a method unsupported.
+can infer calls, property reads and writes, literal values, arithmetic,
+superclass construction and returns. For example, a call to `trace` with
+a pooled string can produce `trace("hello");`.
+
+The reader follows forward boolean and comparison branches, paired jumps
+around an alternate arm and back edges to the start of a condition.
+Each arm must balance its operand stack and leave the scope stack alone.
+More than 32 nested branches return `limited`. Unstructured jumps, runtime
+names and exception handlers can leave a method unsupported.
 The failure offset inside a method is relative to `code_offset`. A failure
 for the block itself uses an offset from the start of the ABC file.
 An unsupported version, incomplete structure or exhausted allowance still
