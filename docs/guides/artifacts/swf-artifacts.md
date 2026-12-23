@@ -230,9 +230,12 @@ For a branch that jumps when `x >= 5` is false, the fallthrough arm reads
 `if ((x >= 5))`. Keeping the original comparison preserves its behavior
 when either operand is `NaN`.
 Each arm must balance its operand stack and leave the scope stack alone.
-A return at the end of an arm stays inside the condition. A returned value
-on the other path appears after the guard. The reader skips an unreachable
-jump after a return only when it ends the arm and points to the method end.
+A `return` or `throw` at the end of an arm stays inside the condition.
+The other path appears after the guard. The reader can skip an unreachable
+jump ending that arm when it leads to the end of an enclosing arm, a final
+void return or the method end. A discarded call still appears as a statement.
+Other discarded expressions appear as `void (expression);` to preserve
+observable effects such as a getter call.
 More than 32 nested branches return `limited`. For indexed reads, writes and
 calls such as `(items)[key](value)`, the runtime name must use the single
 public namespace. For `RTQName`, a literal `pushnamespace` can supply the
@@ -251,7 +254,7 @@ object maps both `null` and `undefined` to `null`. The listing keeps
 distinction matters. A known string, such as `"hello " + name`, passes
 through either coercion unchanged.
 
-A final `lookupswitch` can produce a `switch` when each arm returns.
+A final `lookupswitch` can produce a `switch` when each arm returns or throws.
 Labels that share a target share one body. A table with more than 4,096
 cases returns `limited`. Fallthrough and nested switches remain unsupported.
 

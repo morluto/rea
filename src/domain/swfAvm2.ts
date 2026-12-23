@@ -244,6 +244,15 @@ export const inferAvm2 = (
             source.push(`${lexical("AVM2")}.${operation}(${left}, ${right})`);
             break;
           }
+          case 0x29: {
+            const discarded = source.pop();
+            source.emit(
+              discarded.known === "call"
+                ? `${discarded.text};`
+                : `void (${discarded.text});`,
+            );
+            break;
+          }
           case 0x30:
             if (branches.active) return fail("unsupported");
             if (++scopes > limits.scopeLimit) return fail("malformed");
@@ -268,17 +277,25 @@ export const inferAvm2 = (
             const values = args();
             const call = `${member(name)}(${values})`;
             if (op === 0x4f) source.emit(call + ";");
-            else source.push(call);
+            else source.push(call, "call");
             break;
           }
+          case 0x03:
           case 0x47:
           case 0x48:
-            if (op === 0x48) source.emit(`return ${source.pop().text};`);
+            if (op === 0x03) source.emit(`throw ${source.pop().text};`);
+            else if (op === 0x48) source.emit(`return ${source.pop().text};`);
             else if (branches.active) source.emit("return;");
             if (branches.active) {
               if (branches.afterReturn(input)) return source.finish();
               break;
             }
+            if (
+              op === 0x03 &&
+              input.offset + 1 === body.length &&
+              body[input.offset] === 0x47
+            )
+              return source.finish();
             if (input.offset !== body.length) return fail("unsupported");
             return source.finish();
           case 0x49: {

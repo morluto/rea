@@ -118,11 +118,16 @@ it("accounts for name lookups before rendering a call", () => {
     source: "start();",
   });
 });
-it.each([true, false])(
-  "keeps both method ranges when the first body is supported = %s",
-  (supportedFirst) => {
+it.each([
+  [true, 0xff, "unsupported"],
+  [false, 0xff, "unsupported"],
+  [true, 0x03, "malformed"],
+  [false, 0x03, "malformed"],
+] as const)(
+  "keeps both method ranges when the first body is supported = %s, opcode %i is %s",
+  (supportedFirst, op, status) => {
     const good = [0x26, 0x48];
-    const bad = [0x03];
+    const bad = [op];
     const bodies = supportedFirst ? [good, bad] : [bad, good];
     const abc = traceAbc(bodies[0]!, { secondBody: bodies[1]! });
     const block = inspectAbc(abc, new Budget(4096));
@@ -142,7 +147,7 @@ it.each([true, false])(
       expect(method.reconstruction).toEqual(
         code === good
           ? { status: "inferred", source: "return true;" }
-          : { status: "unsupported", offset: 0 },
+          : { status, offset: 0 },
       );
     }
   },
