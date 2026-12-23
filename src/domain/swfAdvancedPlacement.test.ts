@@ -128,6 +128,17 @@ it("uses the character ID for an image from the same movie", () => {
     value: { scripts: [{ metadata: { clip: { character_id: 23 } } }] },
   });
 });
+it("reads the implicit class name of an image without a character ID", () => {
+  const result = decode(
+    movie([0x80, 0x10, 9, 0, ...Buffer.from("Movie\0"), ...handler]),
+  );
+  if (!result.ok) throw new Error(result.error.message);
+  expect(result.value.scripts[0]!.metadata).toMatchObject({
+    tag_code: 70,
+    clip: { depth: 9, character_id: null, key_code: 65, events: ["keyPress"] },
+    reconstruction: { source: "stop();" },
+  });
+});
 
 it("keeps PlaceObject4 data after the action terminator out of the script", () => {
   for (const tail of [[], [6, 5, 65, 66]]) {
