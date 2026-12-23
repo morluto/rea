@@ -38,6 +38,36 @@ const constants = new Map<number, string>([
   [0x28, "NaN"],
 ]);
 
+const collection = (
+  source: ScriptExpressions,
+  count: number,
+  object: boolean,
+) => {
+  if (count * (object ? 2 : 1) > source.stack.length)
+    throw new ScriptStop("malformed", source.offset);
+  const entries: string[] = [];
+  const keys = new Set<string>();
+  for (let i = 0; i < count; i++) {
+    const value = source.pop().text;
+    if (!object) {
+      entries.push(value);
+      continue;
+    }
+    const key = source.pop();
+    if (
+      key.literal === undefined ||
+      key.literal === "__proto__" ||
+      keys.has(key.literal)
+    )
+      throw new ScriptStop("unsupported", source.offset);
+    keys.add(key.literal);
+    entries.push(`${key.text}: ${value}`);
+  }
+  const list = entries.reverse().join(", ");
+  if (object) return count ? `{ ${list} }` : "{}";
+  return `[${list}]`;
+};
+
 interface MethodLimits {
   maxStack: number;
   locals: number;
@@ -127,12 +157,12 @@ export const inferAvm2 = (
           case 0x25:
             source.push(String((input.uint() << 16) >> 16));
             break;
-          case 0x2c:
-            source.push(
-              stringValue(input.index(pools.strings, false)).text,
-              "string",
-            );
+          case 0x2c: {
+            const literal = stringValue(input.index(pools.strings, false));
+            source.charge(literal.text);
+            source.stack.push({ ...literal, known: "string" });
             break;
+          }
           case 0x2d:
             source.push(String(input.index(pools.integers, false)));
             break;
@@ -171,6 +201,11 @@ export const inferAvm2 = (
             if (++scopes > limits.scopeLimit) return fail("malformed");
             if (source.pop().text !== "this") return fail("unsupported");
             break;
+          case 0x42: {
+            const values = args();
+            source.push(`new (${source.pop().text})(${values})`);
+            break;
+          }
           case 0x46:
           case 0x4f: {
             const name = property();
@@ -196,6 +231,16 @@ export const inferAvm2 = (
             source.emit(`super(${values});`);
             break;
           }
+          case 0x4a: {
+            const name = property();
+            const values = args();
+            source.push(`new ${member(name)}(${values})`);
+            break;
+          }
+          case 0x55:
+          case 0x56:
+            source.push(collection(source, input.uint(), op === 0x55));
+            break;
           case 0x5d:
           case 0x5e: {
             const name = property();

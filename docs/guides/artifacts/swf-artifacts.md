@@ -170,7 +170,9 @@ so on. It leaves ambiguous bindings and untracked locals unsupported.
 
 `reconstruction` describes that body alone. The reader
 can infer calls, property reads and writes, literal values, arithmetic,
-superclass construction and returns. For example, a call to `trace` with
+constructors, superclass calls and returns. It preserves the order of
+array elements and object fields. Object keys must be distinct string
+literals and cannot be `__proto__`. For example, a call to `trace` with
 a pooled string can produce `trace("hello");`. Unary integer operations
 use `int(...)` casts. For binary integer operations the listing uses
 `AVM2.add_i`, `AVM2.subtract_i` and `AVM2.multiply_i` as notation for the
