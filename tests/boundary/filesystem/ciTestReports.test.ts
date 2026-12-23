@@ -1169,9 +1169,8 @@ it("selects the Python producer job from the CI tier and scope outputs", async (
   }
 });
 
-it("runs the existing onboarding and Python producer guards from their selected CI owners", async () => {
-  const jobs = await workflow();
-  const scripts = z
+const readPackageScripts = async () =>
+  z
     .object({ scripts: z.record(z.string(), z.string()) })
     .parse(
       JSON.parse(
@@ -1181,6 +1180,29 @@ it("runs the existing onboarding and Python producer guards from their selected 
         ),
       ),
     ).scripts;
+
+it("runs the dependency checker directly before build and check commands", async () => {
+  const scripts = await readPackageScripts();
+  expect(scripts["deps:check"]).toBe(
+    "node scripts/check-dependency-install.mjs",
+  );
+  for (const command of [
+    "build",
+    "check",
+    "check:fast",
+    "check:changed",
+    "check:test",
+    "check:pr",
+    "check:ci",
+    "check:ci:fast",
+    "check:ci:deep:job",
+  ])
+    expect(scripts[`pre${command}`], command).toBe(scripts["deps:check"]);
+});
+
+it("runs the existing onboarding and Python producer guards from their selected CI owners", async () => {
+  const jobs = await workflow();
+  const scripts = await readPackageScripts();
   expect(
     jobs.docs.steps.some((step) => step.run === "npm run docs:check"),
   ).toBe(true);
@@ -1196,7 +1218,6 @@ it("runs the existing onboarding and Python producer guards from their selected 
   expect(scripts["check:ci:deep"]).toBe(
     "npm run verify:architecture-guards && npm run check:ci:deep:job",
   );
-  expect(scripts["precheck:ci:deep:job"]).toBe("npm run deps:check");
   expect(scripts["check:ci:deep:job"]).not.toContain("architecture-guards");
   expect(scripts["check:ci:deep:job"]).toContain("npm run test:python");
   expect(scripts["check:ci:fast"]).toBe(
