@@ -58,7 +58,10 @@
 
       checks = withToolchain (
         pkgs: nodejs: {
-          package = self.packages.${pkgs.stdenv.hostPlatform.system}.rea;
+          installed = pkgs.callPackage ./nix/installed.nix {
+            inherit nodejs;
+            rea = self.packages.${pkgs.stdenv.hostPlatform.system}.rea;
+          };
           toolchain = pkgs.runCommand "rea-toolchain-check" { nativeBuildInputs = [ nodejs ]; } ''
             test "$(node --version)" = "v$(cat ${./.nvmrc})"
             test "npm@$(npm --version)" = "$(node -p 'require("${./package.json}").packageManager')"
