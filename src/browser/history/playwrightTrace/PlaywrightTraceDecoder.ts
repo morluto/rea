@@ -15,6 +15,7 @@ import {
 } from "../../../resources/index.js";
 import { readFileHandleRange } from "../../../filesystem/readFileHandleRange.js";
 import {
+  hasTrailingZipArchive,
   hasZipSignature,
   ZIP_SIGNATURE_BYTES,
   zipPackageTruncation,
@@ -48,16 +49,17 @@ const PLAYWRIGHT_TRACE_FORMAT = "playwright-trace";
 
 type SelectedMember = { entry: ArtifactEntry; member: TraceMember };
 
-const assertZipTraceSignature = async (
+const assertTraceArchive = async (
   path: string,
   source: StableRegularFileDescriptor,
   size: number,
+  signal: AbortSignal | undefined,
 ) => {
-  const prefix = await readFileHandleRange(
-    source.handle,
-    0,
-    Math.min(size, ZIP_SIGNATURE_BYTES),
-  );
+  const read = (offset: number, length: number) =>
+    readFileHandleRange(source.handle, offset, length, () =>
+      assertArtifactReadActive(signal),
+    );
+  const prefix = await read(0, Math.min(size, ZIP_SIGNATURE_BYTES));
   const truncation = await zipPackageTruncation(prefix, size);
   if (truncation !== undefined)
     throw truncatedArtifact(
@@ -65,7 +67,7 @@ const assertZipTraceSignature = async (
       `Playwright trace ${truncation.reason}.`,
       { offset: 0, field: "header", ...truncation.extent },
     );
-  if (!hasZipSignature(prefix))
+  if (!hasZipSignature(prefix) && !(await hasTrailingZipArchive(size, read)))
     throw unrecognizedTarget(
       operation,
       path,
@@ -210,7 +212,7 @@ class TraceArchiveRead {
       this.limits,
     );
     this.inventory = facts;
-    await assertZipTraceSignature(this.path, source, hash.bytes);
+    await assertTraceArchive(this.path, source, hash.bytes, this.signal);
     const memberCount = operationZipMemberCount(
       this.environment,
       this.settings,

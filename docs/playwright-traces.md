@@ -109,9 +109,10 @@ and trace/network profile pairing use original names, so `resources/x` and
 `./resources/x` remain distinct. Reader limitations remain attached to each member
 and keep source interpretation partial when present.
 
-A selected file that does not start with a ZIP signature, including an empty
-file, is refused as `unrecognized` with `details.format: "playwright-trace"`
-before any archive read. A file that ends inside the four-byte signature is
+A trace ZIP can follow a file preamble. If the file has neither a leading ZIP
+signature nor a recognizable trailing ZIP archive, including when the file is
+empty, the result is `unrecognized` with `details.format: "playwright-trace"`.
+A file that ends inside the four-byte signature is
 `truncated` with `details.available_bytes` and `details.required_bytes: 4`. A
 ZIP without `.trace` or `.network` members is also `unrecognized`.
 
