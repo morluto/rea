@@ -210,6 +210,7 @@ const handlerStart = (
 };
 
 type HandlerLimits = {
+  parameterSlots?: number;
   classExport?: ClassExport | null;
   locals: number;
   maxStack: number;
@@ -428,7 +429,13 @@ export const guardedBlock = (
   if (region.binding) {
     if (activation === undefined || limits.classExport)
       throw new ScriptStop("unsupported", region.start);
-    const { caught, from, to } = catchScope(input, region, activation, strings);
+    const { caught, from, to } = catchScope(
+      input,
+      region,
+      activation,
+      strings,
+      limits.parameterSlots,
+    );
     checkHandler(limits, region, caught, activation);
     if (limits.scopeLimit < 3 || limits.maxStack < 3)
       throw new ScriptStop("malformed", region.target);

@@ -29,8 +29,19 @@ export const catchScope = (
   region: Region,
   frame: number,
   strings: readonly string[],
+  parameterSlots = 0,
 ) => {
   const { start, end, target } = region;
+  for (let slot = 1; slot <= parameterSlots; slot++) {
+    input.skipDebug(strings, start);
+    requireByte(input, 0x65);
+    requireByte(input, 1);
+    if (register(input, false) !== slot)
+      throw new ScriptStop("unsupported", input.offset);
+    requireByte(input, 0x6d);
+    if (input.uint() !== slot)
+      throw new ScriptStop("unsupported", input.offset);
+  }
   input.skipDebug(strings, start);
   if (input.offset !== start || target < end + 4)
     throw new ScriptStop("unsupported", start);

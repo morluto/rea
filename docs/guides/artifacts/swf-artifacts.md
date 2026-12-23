@@ -628,6 +628,12 @@ slot from the same scope. It also checks the scope cleanup and the register
 that held the object. A private or ambiguous name, a different slot or an
 unverified jump leaves the handler unsupported.
 
+A compiler may copy parameters into the activation object before `try`.
+When each parameter has one matching untyped slot, the listing uses the
+parameter name or its `arg1`, `arg2`, … label in either arm. The first
+slot of the catch object still refers to the exception. A write to a
+copied register or slot leaves the method unsupported.
+
 If the protected range falls through, the jump over the handler identifies
 where the paths meet. Instructions between the catch register assignment
 and that destination belong to the handler. The handler can be empty,

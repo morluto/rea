@@ -139,6 +139,9 @@ export const inferAvm2 = (
               ? { methodCount: limits.methodCount }
               : {}),
             parameterNames: limits.parameterNames ?? [],
+            ...(limits.parameterSlots
+              ? { parameterSlots: limits.parameterSlots }
+              : {}),
             guarded: {
               start: input.offset,
               ...(outer ? { outer } : {}),
@@ -409,7 +412,8 @@ export const inferAvm2 = (
             const method = input.uint();
             if (limits.methodCount === undefined) return fail("unsupported");
             if (method >= limits.methodCount) return fail("malformed");
-            if (limits.guarded?.binding) return fail("unsupported");
+            if (limits.guarded?.binding || limits.parameterSlots)
+              return fail("unsupported");
             limits.scopeAccess?.();
             if (
               conditional ||

@@ -56,7 +56,9 @@ const readPools = (
       const name = input.index(strings);
       const builtin =
         kind === 8 && name === "http://adobe.com/AS3/2006/builtin";
-      return kind === 22 || kind === 8 ? { kind, name, builtin } : null;
+      return kind === 22 || kind === 23 || kind === 8
+        ? { kind, name, builtin }
+        : null;
     },
   );
   const packageSets = readPool(
@@ -72,6 +74,7 @@ const readPools = (
       return packageName;
     },
   );
+  const internalNames = new Map<number, string>();
   const indexedNames = new Set<number>();
   const qualifiedNames = new Set<number>();
   const builtinNames = new Map<number, string>();
@@ -91,6 +94,12 @@ const readPools = (
         const name = input.index(strings);
         const ns = set ? input.index(packageSets) : single;
         if (ns === null || !name || kind === 13 || kind === 14) return null;
+        if (ns.kind === 23) {
+          if (!budget.tryCharge(16))
+            throw new ScriptStop("limited", input.offset);
+          internalNames.set(id, name);
+          return null;
+        }
         if (!budget.tryCharge(ns.name.length + name.length + 1))
           throw new ScriptStop("limited", input.offset);
         if (ns.builtin) builtinNames.set(id, name);
@@ -140,6 +149,7 @@ const readPools = (
     doubles,
     strings,
     ...(namespaces.length > 1 ? { namespaces } : {}),
+    ...(internalNames.size ? { internalNames } : {}),
     names,
     ...(types.size
       ? {
@@ -249,6 +259,7 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
     record: boolean,
     length = input.uint(),
     slots?: Map<number, ActivationSlot>,
+    parameterCopies = false,
   ) => {
     const rows: Decoded["classes"][number]["instance_traits"] = [];
     const kinds = [
@@ -277,19 +288,25 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
         const typeIndex = input.uint();
         declared_type = declaredType(input, pools, typeIndex);
         const index = input.uint();
+        const slotName = parameterCopies
+          ? pools.internalNames?.get(nameIndex)
+          : name;
         if (
           slots &&
           flags === 0 &&
           id > 0 &&
           id <= length &&
           !index &&
-          name &&
-          publicNames.get(name) === nameIndex &&
-          (!typeIndex ||
-            (declared_type && publicNames.get(declared_type) === typeIndex))
+          slotName &&
+          (parameterCopies
+            ? !typeIndex
+            : publicNames.get(slotName) === nameIndex &&
+              (!typeIndex ||
+                (declared_type &&
+                  publicNames.get(declared_type) === typeIndex)))
         ) {
           reserve(32);
-          slots.set(id, { name, type: declared_type, typeIndex });
+          slots.set(id, { name: slotName, type: declared_type, typeIndex });
         }
         if (index !== 0) {
           if (record)
@@ -430,9 +447,18 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
       !exportsByMethod.has(method_index)
         ? activationStart(body, pools.strings)
         : undefined;
+    const parameterCopies =
+      !!handler?.binding &&
+      bodyTraits > 0 &&
+      bodyTraits === method.parameters.length &&
+      bodyTraits * 5 <= handler.start &&
+      !method.argument_array;
     const slots =
-      start === undefined ? undefined : new Map<number, ActivationSlot>();
-    traits(false, bodyTraits, slots);
+      start !== undefined || parameterCopies
+        ? new Map<number, ActivationSlot>()
+        : undefined;
+    traits(false, bodyTraits, slots, parameterCopies);
+    const complete = slots?.size === bodyTraits;
     const signature = describe(method_index);
     const parameterNames = signature.parameters.map(({ name }) => name);
     if (signature.argument_array) parameterNames.push(signature.argument_array);
@@ -443,11 +469,12 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
       code_offset,
       code_bytes,
       reconstruction:
-        handler === null || (handler && bodyTraits > 0)
+        handler === null || (handler && bodyTraits > 0 && !complete)
           ? { status: "unsupported", offset: 0 }
           : inferAvm2(body, pools, budget, {
               ...(handler ? { handler } : {}),
-              ...(start !== undefined && slots && slots.size === bodyTraits
+              ...(parameterCopies ? { parameterSlots: bodyTraits } : {}),
+              ...(start !== undefined && slots && complete
                 ? {
                     captures: {
                       owner: method_index,
