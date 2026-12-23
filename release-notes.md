@@ -115,6 +115,7 @@
 * **swf:** keep field updates in AVM2 collection indexes ([#23715](https://github.com/morluto/rea/issues/23715)) ([895f34f](https://github.com/morluto/rea/commit/895f34fc25d0fe5f59b58e533e607f0d739eae20))
 * **swf:** keep indexed AVM2 object fields in evaluation order ([#23748](https://github.com/morluto/rea/issues/23748)) ([3daff9d](https://github.com/morluto/rea/commit/3daff9d0261d428fe84dd5736a66ba7beebc46d9))
 * **swf:** keep integer initializers in AVM2 closures ([#23847](https://github.com/morluto/rea/issues/23847)) ([ef08777](https://github.com/morluto/rea/commit/ef08777b7e0fba930d9808e90e4dfcea933571a4))
+* **swf:** keep namespace searches in AVM2 property operations ([#23875](https://github.com/morluto/rea/issues/23875)) ([d7df6a4](https://github.com/morluto/rea/commit/d7df6a44e70cff7831c77d840d4766900a697171))
 * **swf:** keep protected AVM2 statements inside while loops ([#23829](https://github.com/morluto/rea/issues/23829)) ([e6b2456](https://github.com/morluto/rea/commit/e6b24561e1f2078921f85a8320920be44db66676))
 * **swf:** keep runtime type operands in AVM2 listings ([#23689](https://github.com/morluto/rea/issues/23689)) ([aa0b338](https://github.com/morluto/rea/commit/aa0b338efc7d5b1c648733bd713a5eace0f0bf48))
 * **swf:** keep switch breaks inside AVM2 while loops ([#23848](https://github.com/morluto/rea/issues/23848)) ([c4c400a](https://github.com/morluto/rea/commit/c4c400a1348a5bd1018608d6f9d2cdd63fc03d0b))
