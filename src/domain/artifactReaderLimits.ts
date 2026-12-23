@@ -165,6 +165,14 @@ export const iso9660ReaderLimitsSchema = z.strictObject({
 });
 export type Iso9660ReaderLimits = z.output<typeof iso9660ReaderLimitsSchema>;
 
+export const DEFAULT_XBE_READER_LIMITS = {
+  header_bytes: 1024 * 1024,
+};
+export const xbeReaderLimitsSchema = z.strictObject({
+  header_bytes: representedBytes,
+});
+export type XbeReaderLimits = z.output<typeof xbeReaderLimitsSchema>;
+
 export const DEFAULT_ANDROID_DTBO_READER_LIMITS = {
   entry_count: 4096,
   entry_table_bytes: 16 * 1024 * 1024,
@@ -430,6 +438,14 @@ export const artifactReaderLimitsInputSchema = z.strictObject({
     .describe(
       `ISO 9660 admission; omitted fields use ${JSON.stringify(DEFAULT_ISO9660_READER_LIMITS)}. Descriptor count bounds the volume descriptor set; directory depth, record count, directory bytes and path bytes bound directory-tree traversal.`,
     ),
+  xbe: z
+    .strictObject({
+      header_bytes: xbeReaderLimitsSchema.shape.header_bytes.exactOptional(),
+    })
+    .exactOptional()
+    .describe(
+      `Original Xbox executable admission; omitted fields use ${JSON.stringify(DEFAULT_XBE_READER_LIMITS)}. Header bytes bound the headers read, which hold every section, library version and name record.`,
+    ),
   android_dtbo: z
     .strictObject({
       entry_count:
@@ -565,6 +581,7 @@ const readerLimitGroups = {
   media_asset: mediaAssetReaderLimitsSchema,
   swf: swfReaderLimitsSchema,
   iso9660: iso9660ReaderLimitsSchema,
+  xbe: xbeReaderLimitsSchema,
   android_dtbo: androidDtboReaderLimitsSchema,
   deno: denoReaderLimitsSchema,
   wxapkg: wxapkgReaderLimitsSchema,
@@ -592,6 +609,7 @@ export const artifactReaderLimitsSchema =
     media_asset: mediaAssetReaderLimitsSchema.exactOptional(),
     swf: swfReaderLimitsSchema.exactOptional(),
     android_dtbo: androidDtboReaderLimitsSchema.exactOptional(),
+    xbe: xbeReaderLimitsSchema.exactOptional(),
     ar: arReaderLimitsSchema.exactOptional(),
     dotnet_assembly: dotnetAssemblyReaderLimitsSchema.exactOptional(),
     dotnet_resources: dotnetResourcesReaderLimitsSchema.exactOptional(),
@@ -648,6 +666,7 @@ export const resolveArtifactReaderLimits = (
   },
   swf: { ...DEFAULT_SWF_READER_LIMITS, ...selected?.swf },
   iso9660: { ...DEFAULT_ISO9660_READER_LIMITS, ...selected?.iso9660 },
+  xbe: { ...DEFAULT_XBE_READER_LIMITS, ...selected?.xbe },
   android_dtbo: {
     ...DEFAULT_ANDROID_DTBO_READER_LIMITS,
     ...selected?.android_dtbo,

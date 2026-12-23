@@ -537,6 +537,33 @@ it("inventories an XBE as xbe without executing it", async () => {
   ).toMatchObject({ kind: "xbe-entry", role: "section", name: ".text" });
 });
 
+it("applies the caller's header limit when inspecting an XBE", async () => {
+  const directory = await createTestTempDirectory("rea-xbe-limit-");
+  const path = await writeBytes("default.xbe", () => xbe())(directory);
+  const inspect = async (headerBytes: number) =>
+    projectCliAnalysisResult(
+      await runProviderAnalysis(path, "inspect_artifact", {
+        artifact_limits: { xbe: { header_bytes: headerBytes } },
+      }),
+    );
+
+  expect(await inspect(0xfff)).toMatchObject({
+    code: "resource_constraint",
+    details: {
+      reader_limit: {
+        parameter: "artifact_limits.xbe.header_bytes",
+        effective_value: 0xfff,
+        required_value: 0x1000,
+      },
+    },
+  });
+  expect(
+    artifactInspectionResultSchema.parse(
+      parseEvidence(await inspect(0x1000)).normalized_result,
+    ).subject.root_format,
+  ).toBe("xbe");
+});
+
 it("inventories a PS-X EXE as psx-exe without executing it", async () => {
   const directory = await createTestTempDirectory("rea-psx-exe-");
   const path = await writeBytes("SLUS_000.01", () => psxExe())(directory);

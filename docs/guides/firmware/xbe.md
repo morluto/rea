@@ -34,6 +34,11 @@ Root `format_metadata` (`kind: "xbe"`) holds these fields:
 Addresses inside the headers map to file offsets by subtracting
 `base_address`. A structure that does not lie inside the headers is not read.
 
+`artifact_limits.xbe.header_bytes` (default 1048576) bounds the headers that are
+read, and with them the section, library version and name records. A file with
+larger headers is refused before they are read. The error states the size to
+allow on the next call.
+
 ## Members
 
 | Path                  | Holds                                           |
@@ -85,6 +90,6 @@ discussed in [#7265](https://github.com/morluto/rea/issues/7265).
 
 Synthetic executables cover the header fields, the certificate, library
 versions, retail and debug entry words, empty, cut and missing sections, cut
-headers, a misplaced or undersized certificate, data outside every member, unreadable names, a malformed title name and
-the expanded-bytes allowance. No real
-XBE was used.
+headers, a misplaced or undersized certificate, data outside every member,
+unreadable names, a malformed title name, the header limit and the
+expanded-bytes allowance. No real XBE was used.

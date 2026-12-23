@@ -1,4 +1,8 @@
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
+import {
+  DEFAULT_XBE_READER_LIMITS,
+  type XbeReaderLimits,
+} from "../domain/artifactReaderLimits.js";
 import { hexLiteral } from "../domain/hexLiteral.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
 import {
@@ -12,11 +16,11 @@ import {
   type XbeRegion,
 } from "../domain/xbe.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
-import { artifactParseFailure } from "../resources/index.js";
 import {
-  admitArtifactExpansion,
-  admitPositionalRegionBytes,
-} from "./artifactExpansionAdmission.js";
+  artifactParseFailure,
+  artifactReaderLimitFailure,
+} from "../resources/index.js";
+import { admitPositionalRegionBytes } from "./artifactExpansionAdmission.js";
 import { createExactArtifactRead } from "./ArtifactFileRange.js";
 import {
   PositionalArtifactReader,
@@ -85,6 +89,7 @@ export class XbeArtifactReader extends PositionalArtifactReader<XbeMetadata> {
   constructor(
     path: string,
     admitted?: StableRegularFileDescriptor,
+    private readonly limits: XbeReaderLimits = DEFAULT_XBE_READER_LIMITS,
     private readonly expandedBytes?: number,
   ) {
     super(path, "XBE", admitted);
@@ -114,7 +119,14 @@ export class XbeArtifactReader extends PositionalArtifactReader<XbeMetadata> {
         fileSize,
         Math.max(XBE_IMAGE_HEADER_BYTES, xbeHeadersBytes(imageHeader)),
       );
-      admitArtifactExpansion(headersLength, budget);
+      if (headersLength > this.limits.header_bytes)
+        throw artifactReaderLimitFailure(
+          "artifact_limits.xbe.header_bytes",
+          this.limits.header_bytes,
+          "bytes",
+          headersLength,
+          "memory",
+        );
       image = parseXbe(await read(0, headersLength), fileSize);
       admitPositionalRegionBytes(image.entries, fileSize, budget);
       uncovered = await uncoveredLimitations(

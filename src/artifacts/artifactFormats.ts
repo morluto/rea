@@ -584,6 +584,7 @@ const NON_ZIP_FORMATS = {
       new XbeArtifactReader(
         path,
         sourceOf(options),
+        options.readerLimits?.xbe,
         options.readerLimits?.expanded_bytes,
       ),
   }),

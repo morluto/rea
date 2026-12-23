@@ -16,7 +16,13 @@ import {
   createTestTempFile,
 } from "../../tests/fixtures/temporaryDirectory.js";
 import { parseBinaryTarget } from "../application/BinaryTargetResolver.js";
-import { XBE_FIXTURE_TITLE_ID, xbe } from "../domain/xbe.fixture.js";
+import { DEFAULT_XBE_READER_LIMITS } from "../domain/artifactReaderLimits.js";
+import {
+  XBE_FIXTURE_BASE,
+  XBE_FIXTURE_TITLE_ID,
+  xbe,
+} from "../domain/xbe.fixture.js";
+import { XBE_FIELD, XBE_LIBRARY_VERSION_BYTES } from "../domain/xbe.js";
 import { XbeArtifactReader } from "./XbeArtifactReader.js";
 
 const write = (bytes: Buffer, name = "default.xbe"): Promise<string> =>
@@ -152,7 +158,7 @@ describe("XBE reader", () => {
     ]);
     const path = await write(image);
     const limited = await readArtifactEntries(
-      new XbeArtifactReader(path, undefined, 0x1000),
+      new XbeArtifactReader(path, undefined, undefined, 0x1000),
     );
     expect(limited.contents.size).toBe(3);
     expect(limited.coverage).toEqual([
@@ -185,11 +191,65 @@ describe("XBE reader", () => {
     });
   });
 
+  it("refuses a library table that fills headers over the default limit", async () => {
+    const headersBytes = DEFAULT_XBE_READER_LIMITS.header_bytes + 0x10;
+    const image = Buffer.concat([
+      xbe({ headersBytes, dataRawBytes: 0 }),
+      Buffer.alloc(headersBytes - 0x1a00),
+    ]);
+    const libraryCount = (headersBytes - 0x2000) / XBE_LIBRARY_VERSION_BYTES;
+    image.writeUInt32LE(libraryCount, XBE_FIELD.libraryVersionCount);
+    image.writeUInt32LE(
+      XBE_FIXTURE_BASE + 0x2000,
+      XBE_FIELD.libraryVersionsAddress,
+    );
+    const path = await write(image);
+    await expect(
+      readArtifactEntries(new XbeArtifactReader(path)),
+    ).rejects.toMatchObject({
+      reason: "limit",
+      readerLimit: {
+        parameter: "artifact_limits.xbe.header_bytes",
+        effective_value: DEFAULT_XBE_READER_LIMITS.header_bytes,
+        unit: "bytes",
+        required_value: headersBytes,
+        can_increase: true,
+      },
+    });
+    const admitted = await readArtifactEntries(
+      new XbeArtifactReader(path, undefined, { header_bytes: headersBytes }),
+    );
+    expect(admitted.metadata).toMatchObject({
+      headers_bytes: headersBytes,
+      library_versions: expect.objectContaining({ length: libraryCount }),
+    });
+  });
+
+  it("applies the header limit to the bytes the file holds", async () => {
+    const path = await write(xbe({ headersBytes: 0x4000_0000 }));
+    const result = await readArtifactEntries(
+      new XbeArtifactReader(path, undefined, { header_bytes: 0x1a00 }),
+    );
+    expect(result.coverage[0]?.status).toBe("unknown");
+    await expect(
+      readArtifactEntries(
+        new XbeArtifactReader(path, undefined, { header_bytes: 0x19ff }),
+      ),
+    ).rejects.toMatchObject({
+      reason: "limit",
+      readerLimit: {
+        parameter: "artifact_limits.xbe.header_bytes",
+        required_value: 0x1a00,
+      },
+    });
+  });
+
   it.each([16, 0x1000])(
     "charges the headers and sections against %i expanded bytes",
     async (budget) => {
       const reader = new XbeArtifactReader(
         await write(xbe()),
+        undefined,
         undefined,
         budget,
       );
