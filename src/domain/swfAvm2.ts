@@ -334,6 +334,12 @@ export const inferAvm2 = (
           case 0x1b:
             branches.startSwitch(input);
             break;
+          case 0x2b: {
+            const right = source.pop();
+            const left = source.pop();
+            source.stack.push(right, left);
+            break;
+          }
           case 0x2c: {
             const literal = source.string(input.index(pools.strings, false));
             source.stack.push({ ...literal, known: "string" });
