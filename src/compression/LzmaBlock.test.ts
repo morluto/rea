@@ -7,14 +7,14 @@ import {
   LIBLZMA_UNITY_BLOCK,
   LIBLZMA_UNITY_PLAIN,
 } from "../../tests/fixtures/unityfs.js";
-import { decodeUnityLzmaBlock } from "./LzmaUnityBlock.js";
+import { decodeLzmaBlock } from "./LzmaBlock.js";
 
 it("decodes a Unity LZMA block to its declared size", async () => {
   const plain = Buffer.from("unityfs lzma member bytes ".repeat(8));
   const budget = 64 * 1024 * 1024;
   expect(
     (
-      await decodeUnityLzmaBlock(encodeUnityLzma(plain), plain.length, budget)
+      await decodeLzmaBlock(encodeUnityLzma(plain), plain.length, budget)
     ).equals(plain),
   ).toBe(true);
 });
@@ -24,7 +24,7 @@ it("accepts a Unity LZMA block that still carries an end marker", async () => {
   const budget = 64 * 1024 * 1024;
   expect(
     (
-      await decodeUnityLzmaBlock(
+      await decodeLzmaBlock(
         encodeUnityLzmaWithEndMarker(plain),
         plain.length,
         budget,
@@ -34,7 +34,7 @@ it("accepts a Unity LZMA block that still carries an end marker", async () => {
 });
 
 it("decodes a stream from an independent encoder that ends in a marker", async () => {
-  const decoded = await decodeUnityLzmaBlock(
+  const decoded = await decodeLzmaBlock(
     LIBLZMA_UNITY_BLOCK,
     LIBLZMA_UNITY_PLAIN.length,
     64 * 1024 * 1024,
@@ -46,7 +46,7 @@ it("decodes a small block whose dictionary exceeds the output budget", async () 
   const plain = Buffer.from("small block, large dictionary ".repeat(2));
   const encoded = Buffer.from(encodeUnityLzma(plain));
   encoded.writeUInt32LE(256 * 1024 * 1024, 1);
-  const decoded = await decodeUnityLzmaBlock(encoded, plain.length, 1024);
+  const decoded = await decodeLzmaBlock(encoded, plain.length, 1024);
   expect(decoded.equals(plain)).toBe(true);
 });
 
@@ -57,7 +57,7 @@ it.each([
   "decodes LZMA1 literal bits beyond the LZMA2 lc + lp limit (%o)",
   async (bits) => {
     const plain = Buffer.from("literal context bits ".repeat(12));
-    const decoded = await decodeUnityLzmaBlock(
+    const decoded = await decodeLzmaBlock(
       encodeUnityLzma(plain, bits),
       plain.length,
       64 * 1024 * 1024,
@@ -74,13 +74,13 @@ it("refuses trailing bytes that are not an end marker", async () => {
     Buffer.from([0x01, 0x02, 0x03, 0x04]),
   ]);
   await expect(
-    decodeUnityLzmaBlock(encoded, plain.length, budget),
+    decodeLzmaBlock(encoded, plain.length, budget),
   ).rejects.toMatchObject({ kind: "malformed" });
 });
 
 it("refuses a truncated Unity LZMA header", async () => {
   await expect(
-    decodeUnityLzmaBlock(Buffer.from([0x5d, 0, 0]), 4, 4),
+    decodeLzmaBlock(Buffer.from([0x5d, 0, 0]), 4, 4),
   ).rejects.toMatchObject({
     kind: "malformed",
   });
@@ -88,29 +88,25 @@ it("refuses a truncated Unity LZMA header", async () => {
 
 it("refuses Unity LZMA properties outside the decoder range", async () => {
   await expect(
-    decodeUnityLzmaBlock(
-      Buffer.from([225, 0, 0, 0x80, 0, 0, 1, 2, 3, 4]),
-      1,
-      1,
-    ),
+    decodeLzmaBlock(Buffer.from([225, 0, 0, 0x80, 0, 0, 1, 2, 3, 4]), 1, 1),
   ).rejects.toMatchObject({ kind: "malformed" });
 });
 
 it("refuses a Unity LZMA stream that cannot finish", async () => {
   await expect(
-    decodeUnityLzmaBlock(Buffer.from([0x5d, 0, 0, 0, 1, 0, 0xff, 0xff]), 8, 8),
+    decodeLzmaBlock(Buffer.from([0x5d, 0, 0, 0, 1, 0, 0xff, 0xff]), 8, 8),
   ).rejects.toMatchObject({ kind: "malformed" });
 });
 
 it("refuses a decode whose declared length exceeds the budget", async () => {
   await expect(
-    decodeUnityLzmaBlock(encodeUnityLzma(Buffer.from("x")), 2, 1),
+    decodeLzmaBlock(encodeUnityLzma(Buffer.from("x")), 2, 1),
   ).rejects.toMatchObject({ kind: "limit" });
 });
 
 it("reports a stream that exceeds its declared size as malformed, not over budget", async () => {
   await expect(
-    decodeUnityLzmaBlock(encodeUnityLzma(Buffer.from("overrun")), 0, 64),
+    decodeLzmaBlock(encodeUnityLzma(Buffer.from("overrun")), 0, 64),
   ).rejects.toMatchObject({ kind: "malformed" });
 });
 
@@ -120,7 +116,7 @@ it("preserves timer-driven cancellation during Unity LZMA decode", async () => {
   const encoded = encodeUnityLzma(plain);
   const controller = new AbortController();
   const reason = new Error("cancel during lzma decode");
-  const pending = decodeUnityLzmaBlock(
+  const pending = decodeLzmaBlock(
     encoded,
     plain.length,
     budget,
@@ -155,7 +151,7 @@ it.each(["cancellation", "completion"] as const)(
           : Buffer.alloc(2 * 1024 * 1024, 0x61);
       const controller = new AbortController();
       let exitedAtSettle: boolean | undefined;
-      const pending = decodeUnityLzmaBlock(
+      const pending = decodeLzmaBlock(
         encodeUnityLzma(plain),
         plain.length,
         64 * 1024 * 1024,
@@ -188,7 +184,7 @@ it("terminates the Unity LZMA worker when another abort listener stops propagati
     (event) => event.stopImmediatePropagation(),
     { once: true },
   );
-  const pending = decodeUnityLzmaBlock(
+  const pending = decodeLzmaBlock(
     encodeUnityLzma(plain),
     plain.length,
     64 * 1024 * 1024,
@@ -207,7 +203,7 @@ it("terminates the Unity LZMA worker when another abort listener stops propagati
 it("disposes its abort listener after a Unity LZMA decode completes normally", async () => {
   const plain = Buffer.from("unityfs lzma cleanup ".repeat(4));
   const controller = new AbortController();
-  const decoded = await decodeUnityLzmaBlock(
+  const decoded = await decodeLzmaBlock(
     encodeUnityLzma(plain),
     plain.length,
     64 * 1024 * 1024,

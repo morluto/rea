@@ -174,21 +174,19 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
     );
 
     const trailingBytes = initial.size - imageEnd;
-    let trailingErasedOnly = true;
-    if (trailingBytes > 0) {
-      let checked = 0;
-      while (checked < trailingBytes) {
-        this.assertOpen(signal);
-        const chunk = await readBytes(
-          imageEnd + checked,
-          Math.min(READ_CHUNK_BYTES, trailingBytes - checked),
-        );
-        if (chunk.some((byte) => byte !== 0xff)) {
-          trailingErasedOnly = false;
-          break;
-        }
-        checked += chunk.length;
+    let firstNonErased: number | undefined;
+    for (let offset = imageEnd; offset < initial.size;) {
+      this.assertOpen(signal);
+      const chunk = await readBytes(
+        offset,
+        Math.min(READ_CHUNK_BYTES, initial.size - offset),
+      );
+      const index = chunk.findIndex((byte) => byte !== 0xff);
+      if (index !== -1) {
+        firstNonErased = offset + index;
+        break;
       }
+      offset += chunk.length;
     }
 
     const limitations = [...digestResults.limitations];
@@ -202,9 +200,9 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
       );
     if (trailingBytes > 0)
       limitations.push(
-        trailingErasedOnly
+        firstNonErased === undefined
           ? `${String(trailingBytes)} byte(s) of 0xff flash padding/trailer follow the MCUboot image starting at offset ${String(imageEnd)} and are not exposed as entries.`
-          : `${String(trailingBytes)} non-erased byte(s) follow the MCUboot image starting at offset ${String(imageEnd)} (such as an MCUboot swap trailer or appended data) and are not exposed as entries.`,
+          : `The MCUboot image has ${String(trailingBytes)} trailing byte(s) starting at offset ${String(imageEnd)}, with the first non-erased byte at file offset ${String(firstNonErased)}. These bytes may contain a swap trailer or appended data and are not exposed as entries.`,
       );
 
     const entries: McubootEntry[] = [
@@ -278,7 +276,7 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
         null,
       unprotected_tlv_size: unprotectedArea?.totalBytes ?? null,
       trailing_bytes: trailingBytes,
-      trailing_erased_only: trailingErasedOnly,
+      trailing_erased_only: firstNonErased === undefined,
       digests: digestResults.digests,
       signatures,
       dependencies,
@@ -289,12 +287,11 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
     const hasInvalidDigest = digestResults.digests.some(
       (digest) => digest.status === "invalid",
     );
-    const nonErasedTrailing = trailingBytes > 0 && !trailingErasedOnly;
     return {
       entries,
       coverage: {
         status:
-          hasInvalidDigest || nonErasedTrailing || encrypted
+          hasInvalidDigest || firstNonErased !== undefined || encrypted
             ? "unknown"
             : "complete",
         limitations,

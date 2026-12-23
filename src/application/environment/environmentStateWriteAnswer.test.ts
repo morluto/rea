@@ -447,6 +447,33 @@ describe("served updates and deletes", () => {
     });
   });
 
+  it.each([
+    ["10", "9"],
+    ["010", "009"],
+    [10, 9],
+  ] as const)(
+    "preserves the count format after deleting one of %j books",
+    (total, remaining) => {
+      const items = Array.from({ length: 10 }, (_, i) => ({
+        id: i + 1,
+        title: `Book ${String(i + 1)}`,
+      }));
+      const books = servedFrom([
+        ["GET", "/api/books", { items, total }],
+        ...items.map(
+          (book) => ["GET", `/api/books/${String(book.id)}`, book] as const,
+        ),
+        ["DELETE", "/api/books/1", null, 204],
+        ["GET", "/api/books", { items: items.slice(1), total: remaining }],
+      ]);
+      expect(books.answer("delete_books_by_id", { id: "2" }).status).toBe(204);
+      expect(books.answer("get_books").body).toEqual({
+        items: items.filter((book) => book.id !== 2),
+        total: remaining,
+      });
+    },
+  );
+
   it("removes a deleted book; a later read answers the recorded 404 as a missing entity", () => {
     const books = servedFrom();
     expect(books.answer("delete_books_by_id", { id: "2" })).toMatchObject({

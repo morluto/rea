@@ -73,6 +73,50 @@ it("locates real JS and TS comments including inline blocks without interpreting
   });
 });
 
+it("checks HTML and template comments without treating examples or data as code", async () => {
+  const root = await fixture();
+  const page = join(root, "page.html");
+  const template = join(root, "header.html.tmpl");
+  const clean = [
+    "<!-- website:theme:start -->",
+    "<!-- prettier-ignore -->",
+    "<!-- SPDX-License-Identifier: MIT -->",
+    "<pre><code>// example</code></pre>",
+    '<div title="<!-- value -->">/* literal */</div>',
+    '<script type="application/json">{"example":"// text"}</script>',
+    '<script src="app.js">// fallback data</script>',
+    "<script>/** @type {number} */ const count = 1;</script>",
+    '<script>const url = "https://example.test/";</script>',
+    '<style>p::before { content: "/* text */"; }</style>',
+    "<style>/* stylelint-disable color-no-hex */</style>",
+    "<!-- website:theme:end -->",
+  ].join("\n");
+  await writeFile(page, clean);
+  await writeFile(template, "<script>start()</script>");
+  await expect(lint(root)).resolves.toMatchObject({ stderr: "" });
+  await writeFile(template, "<script>start(); // note\n</script>");
+  await writeFile(
+    page,
+    [
+      "<!-- history -->",
+      '<template><script type="module">',
+      "  // context",
+      "</script></template>",
+      "<noscript>",
+      "<!-- fallback -->",
+      "<style>p { /* color */ color: red }</style>",
+      "</noscript>",
+    ].join("\r\n"),
+  );
+  await workflowGit(root, ["add", "."]);
+  await expect(lint(root, "--staged")).rejects.toMatchObject({
+    code: 1,
+    stderr: expect.stringMatching(
+      /header\.html\.tmpl:1:18: new inline.*page\.html:1:1: new standalone.*page\.html:3:3: new standalone.*page\.html:6:1: new standalone.*page\.html:7:12: new inline/su,
+    ),
+  });
+});
+
 it("checks YAML comments without reading action pins, quoted values or script bodies as prose", async () => {
   const root = await fixture();
   const path = join(root, "workflow.yml");
@@ -255,6 +299,79 @@ it("checks build and fixture sources while preserving directives, literals and a
     "route.rb:2:15: inline",
     "route.rb:3:1: standalone",
     "verify.go:6:1: standalone",
+  ]);
+});
+
+it("checks Makefiles and fixture languages without treating literals or indices as prose", async () => {
+  const root = await fixture();
+  const samples = {
+    "App.csproj": [
+      "<Project><![CDATA[<!-- data -->]]>",
+      "<!-- note -->",
+      "</Project>",
+    ],
+    "Main.smali": [
+      'const-string v0, "a\\"#data" # note',
+      "const/16 v0, '#'",
+      "# note",
+    ],
+    Makefile: [
+      "VALUE := literal\\#value # note",
+      "all:",
+      "\t@echo '# data' # note",
+    ],
+    "arm.s": [
+      "movz x0, #0x20 // note",
+      "movk x0, #0x40, lsl #16",
+      '.ascii "; # // data"',
+      "/* note */",
+      "svc # 0",
+      "mov x0, # 4",
+    ],
+    "gnu.s": [
+      "nop; ret",
+      ".type marker, @function",
+      ".byte 97 # note",
+      ".byte 'a # note",
+      ".byte '#",
+      ".byte '\\n # note",
+    ],
+    "module.wat": [
+      '(module (func (;0;) (export ";; data (; data ;)"))',
+      "  (; outer (; inner ;) end ;)",
+      "  ;; note",
+      ")",
+    ],
+    "other.cfg": ["# unrelated syntax"],
+    "probe.s": ['.setcpu "6502"', "lda #7 ; note", "; note"],
+    "proguard.cfg": ["-repackageclasses 'a#b' # note", "# note"],
+  };
+  for (const [file, lines] of Object.entries(samples))
+    await writeFile(join(root, file), lines.join("\n"));
+  await workflowGit(root, ["add", "."]);
+  await expect(lint(root, "--staged")).rejects.toMatchObject({
+    code: 1,
+    stderr: expect.stringContaining("module.wat:2:3: new standalone"),
+  });
+  await workflowGit(root, ["commit", "-qm", "record fixture comments"]);
+  const { stdout } = await lint(root, "--audit", ...Object.keys(samples));
+  expect(stdout.trim().split("\n")).toEqual([
+    "App.csproj:2:1: standalone",
+    "Main.smali:1:29: inline",
+    "Main.smali:3:1: standalone",
+    "Makefile:1:25: inline",
+    "Makefile:3:17: inline",
+    "arm.s:1:16: inline",
+    "arm.s:4:1: standalone",
+    "gnu.s:3:10: inline",
+    "gnu.s:4:10: inline",
+    "gnu.s:6:11: inline",
+    "module.wat:2:3: standalone",
+    "module.wat:3:3: standalone",
+    "probe.s:2:8: inline",
+    "probe.s:3:1: standalone",
+    "proguard.cfg:1:25: inline",
+    "proguard.cfg:2:1: standalone",
   ]);
 });
 

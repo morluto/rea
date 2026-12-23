@@ -548,7 +548,7 @@ export class ModelArtifactProvider implements ModelArtifactPort {
         : {
             ...(format === "safetensors-index"
               ? await readSafetensorsIndex(reader)
-              : await readSafetensorsHeader(reader, await reader.take(4))),
+              : await readSafetensorsHeader(reader)),
             unindexed_bytes: 0,
           };
     partial.version = parsed.version;
