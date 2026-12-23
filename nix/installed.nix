@@ -91,19 +91,36 @@ runCommand "rea-installed-check" { nativeBuildInputs = [ jq ]; } ''
     | .manifest.root_format == "elf" and .coverage.status == "complete"
   ' elf.json
   fromClient ${nodejs}/bin/node ${./terminal.mjs} ${rea}
-  echo 'WldTDR8AAAAhAAAAXQAAgAAAGzKLioQgZhpCdWWh2npUPQGXJWTy2tlLiGb///5HoAA=' | base64 --decode > sample.swf
+  echo 'WldTDR8AAAAhAAAAXQAAgAAAGzKLioQgZhpCdWWh2npUPQGXJWTy2tlLiGb///5HoAA=' | base64 --decode > avm1.swf
+  echo 'Q1dTDdgAAAB4nDWOva4BURRGv2/v7WyVTETkNrdTy6k8AMVQaZXmMtdPJqYwUSk8jregVh1vJBJWsuq1Ro/z9fJD3Hp3fMgwBMm2T4qmqOpNmP/ty1UTjmVVrhof13VVFgfdHRo71bu1/VfFRvqgO+kUpzrN2XIGQwC+smW4OEghQCWUoJBGGEi1kGKaIce7Lqop5oAIIZ0U10uJS1ngd8scUIpaluKzG4ABMwEGMn3PvwAPzh7O' | base64 --decode > abc.swf
+  checkMovie() {
+    local kind="$1" signature="$2"
+    fromClient "$cli" inspect-artifact "$kind.swf" --detail complete --json > "$kind-inventory.json"
+    jq -e --arg signature "$signature" --arg kind "$kind" '
+      .normalized_result.substeps[0].evidence.normalized_result
+      | select(.coverage.status == "complete" and .occurrences[0].format_metadata.signature == $signature)
+      | .occurrences[1] | select(.logical_path == ("scripts/1." + $kind) and .source_location == null)
+    ' "$kind-inventory.json" > "$kind.json"
+    fromClient "$cli" extract-artifact "$kind.swf" --occurrence-id "$(jq -er .occurrence_id "$kind.json")" \
+      --output-root "$PWD/extracted-$kind" --json > "$kind-extraction.json"
+  }
+  checkMovie avm1 ZWS
+  jq -e '.format_metadata.reconstruction == {status:"inferred", source:"trace(\"ok\");"}' avm1.json
   printf '\x96\x04\x00\x00ok\x00\x26\x00' > expected.avm1
-  fromClient "$cli" inspect-artifact sample.swf --detail complete --json > swf.json
+  cmp expected.avm1 extracted-avm1/scripts/1.avm1
+  checkMovie abc CWS
   jq -e '
-    .normalized_result.substeps[0].evidence.normalized_result.occurrences
-    | .[0].format_metadata.signature == "ZWS"
-      and .[1].format_metadata.reconstruction == {status:"inferred", source:"trace(\"ok\");"}
-    ' swf.json
-  jq -e '.normalized_result.substeps[0].evidence.normalized_result.occurrences[1]' swf.json > script.json
-  fromClient "$cli" extract-artifact sample.swf --occurrence-id "$(jq -er .occurrence_id script.json)" \
-    --output-root "$PWD/extracted" --json > extraction.json
-  cmp expected.avm1 "extracted/$(jq -er .logical_path script.json)"
-  cmp before.json "$config"
+    .format_metadata.abc
+    | .status == "decoded" and .classes[0].name == "Catalog"
+      and .classes[0].instance_traits[0].name == "select"
+      and .classes[0].instance_traits[0].method_index == 3
+      and .methods[2].reconstruction.source == "class Catalog extends Object"
+      and .methods[3].parameters[0].declared_type == "Boolean"
+      and .methods[3].return_type == "int"
+      and .methods[3].reconstruction == {status:"inferred", source:"return (flag ? 1 : 2);"}
+    ' abc.json
+  echo 'd1e0353ad83ac9772af2aa672ad563274d6dac0754f585c850db0653bd3732d4  extracted-abc/scripts/1.abc' | sha256sum -c -
   fromClient ${nodejs}/bin/node ${./installed-mcp.mjs} ${rea}
+  cmp before.json "$config"
   touch "$out"
 ''
