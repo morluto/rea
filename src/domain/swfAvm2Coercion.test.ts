@@ -91,6 +91,18 @@ it.each([
   },
 );
 
+it.each([
+  [0x81, "Boolean(name)"],
+  [0x83, "int(name)"],
+  [0x84, "Number(name)"],
+  [0x88, "uint(name)"],
+] as const)("reads the %# conversion alias", (opcode, expression) => {
+  expect(infer([0xd1, opcode])).toEqual({
+    status: "inferred",
+    source: `return ${expression};`,
+  });
+});
+
 it("refuses a conversion if a parameter shadows the printed helper", () => {
   expect(infer([0xd1, 0x70], "String")).toEqual({
     status: "unsupported",
@@ -116,4 +128,12 @@ it("charges a printed type name and helper before publishing the method", () => 
       scopeLimit: 0,
     }),
   ).toEqual({ status: "limited", offset: 1 });
+});
+
+it.each([0xc2, 0xc3])("reads a signed coercion after local update %#", (op) => {
+  const code = [0xd1, op, 1];
+  const explicit = infer([...code, 0x73]);
+  expect(explicit.status).toBe("inferred");
+  expect(infer([...code, 0x83])).toEqual(explicit);
+  expect(infer([...code, 0x88])).toMatchObject({ status: "unsupported" });
 });

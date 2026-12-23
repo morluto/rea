@@ -76,6 +76,13 @@ it("leaves a throwing call before the protected assignment", () => {
   expect(read()).toEqual({ status: "inferred", source: listing });
 });
 
+it("retains the shared return after a handler with only debug records", () => {
+  expect(read({ discard: false, fallback: [0xf0, 1] })).toEqual({
+    status: "inferred",
+    source: listing.replace("{\n  void (null);\n  local4 = caught3;\n}", "{}"),
+  });
+});
+
 it("keeps preceding guards outside the protected code", () => {
   expect(read({ prefix: [0xd1, 0x12, 2, 0, 0, 0x27, 0x48, ...setup] })).toEqual(
     {
@@ -113,6 +120,62 @@ it("reports failures relative to the original method", () => {
     status: "unsupported",
     offset: 32,
   });
+});
+
+const jump = (op: number, delta: number) => [
+  op,
+  delta & 255,
+  (delta >> 8) & 255,
+  (delta >> 16) & 255,
+];
+
+const loop = (after: number[] = [], shift = 0, inside: number[] = []) => {
+  const protectedBytes = store.length + 4 + 12;
+  const extent = 1 + inside.length + protectedBytes + after.length;
+  return {
+    prefix: [...setup, ...jump(0x10, extent + shift), 0x09, ...inside],
+    tail: [...after, 0xd1, ...jump(0x11, -extent - 5), 0x62, 4, 0x48],
+  };
+};
+
+it("resumes at the loop test after a protected assignment", () => {
+  const result = read(loop());
+  expect(result).toEqual({
+    status: "inferred",
+    source: [
+      "var local4 = AVM2.call(arg1, AVM2.global);",
+      "while (arg1) {",
+      "  try {",
+      "    local4 = 1;",
+      "  } catch (caught3:*) {",
+      "    void (null);",
+      "    local4 = caught3;",
+      "  }",
+      "}",
+      "return local4;",
+    ].join("\n"),
+  });
+});
+
+it("keeps the loop exit outside the protected range", () => {
+  const after = [0xd1, ...jump(0x12, 4), ...jump(0x10, 5)];
+  expect(read(loop(after))).toMatchObject({
+    status: "inferred",
+    source: expect.stringContaining(
+      "    local4 = caught3;\n  }\n  if (arg1) {\n    break;\n  }",
+    ),
+  });
+});
+
+it.each([
+  loop([], -1),
+  loop([], -20),
+  loop([], 1),
+  loop([], 0, [0xd1, ...jump(0x12, 20)]),
+  loop([], 0, [0xd1]),
+  loop([], 0, binding),
+])("requires the whole handler in a straight loop body %#", (options) => {
+  expect(read(options)).toMatchObject({ status: "unsupported" });
 });
 
 it("uses one byte allowance for the setup, both paths and tail", () => {
@@ -155,5 +218,50 @@ it("keeps an immediate handler store after a guarded setup", () => {
     source: listing
       .replace("try {", "if (arg1) {\n  return local4;\n}\ntry {")
       .replace("  void (null);\n", ""),
+  });
+});
+
+const update = [0xd1, 0xc2, 1, 0x73, 0x63, 4];
+const previous = (offset: number) =>
+  [
+    `var saved${offset} = arg1;`,
+    "  arg1 = int(int(arg1) + 1);",
+    `  local4 = int(saved${offset});`,
+  ].join("\n");
+
+it("numbers each saved register from its byte offset in the method", () => {
+  expect(read({ body: update })).toEqual({
+    status: "inferred",
+    source: listing.replace("local4 = 1;", previous(16)),
+  });
+  expect(read({ fallback: update, discard: false })).toEqual({
+    status: "inferred",
+    source: listing.replace("void (null);\n  local4 = caught3;", previous(30)),
+  });
+  expect(read({ body: update, fallback: update, discard: false })).toEqual({
+    status: "inferred",
+    source: listing
+      .replace("local4 = 1;", previous(16))
+      .replace("void (null);\n  local4 = caught3;", previous(32)),
+  });
+});
+
+it("reserves generated temporaries across setup, paths and continuation", () => {
+  const access = [0x60, 1, 0x29];
+  for (const options of [
+    { body: update, fallback: access, globalName: "saved16" },
+    { body: access, fallback: update, discard: false, globalName: "saved29" },
+    { body: update, tail: [...access, 0x47], globalName: "saved16" },
+  ])
+    expect(read(options)).toMatchObject({ status: "unsupported" });
+  expect(
+    read({
+      prefix: [...access, ...setup],
+      globalName: "saved19",
+      body: update,
+    }),
+  ).toEqual({
+    status: "unsupported",
+    offset: 19,
   });
 });

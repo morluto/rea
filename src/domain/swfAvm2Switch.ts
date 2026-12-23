@@ -31,6 +31,7 @@ export class Avm2Switch {
   readonly #lines: string[];
   #index = 0;
   #exit: number | "returnvoid" | undefined;
+  #deadExit: { target: number; jump: number } | undefined;
 
   constructor(
     readonly source: ScriptExpressions,
@@ -75,6 +76,26 @@ export class Avm2Switch {
     this.source.emit([...this.#lines, "}"].join("\n"));
   }
 
+  deadExit(
+    input: AbcCursor,
+    target: number,
+    hasNext = this.#index + 1 < this.#arms.length,
+  ) {
+    if (target === this.#exit) return true;
+    if (
+      this.#exit !== undefined ||
+      !hasNext ||
+      target <= this.#arms.at(-1)![0] ||
+      target >= input.reader.bytes.length - 1
+    )
+      return false;
+    const jump = input.offset - 4;
+    if (this.#deadExit && this.#deadExit.target !== target)
+      throw new ScriptStop("unsupported", jump);
+    this.#deadExit ??= { target, jump };
+    return true;
+  }
+
   #skipDeadJump(input: AbcCursor, next?: number) {
     const jump = input.offset;
     const length = input.reader.bytes.length;
@@ -85,9 +106,9 @@ export class Avm2Switch {
     const target = jump + 4 + input.signed24();
     if (target < 0 || target > length) throw new ScriptStop("malformed", jump);
     if (
-      target !== this.#exit &&
       target !== length &&
-      !(target === length - 1 && input.reader.u8(target) === 0x47)
+      !(target === length - 1 && input.reader.u8(target) === 0x47) &&
+      !this.deadExit(input, target, next !== undefined)
     )
       throw new ScriptStop("unsupported", jump);
   }
@@ -112,9 +133,11 @@ export class Avm2Switch {
       (exit !== "returnvoid" &&
         (target <= this.#arms.at(-1)![0] || target >= last)) ||
       (this.#exit !== undefined && this.#exit !== exit) ||
+      (this.#deadExit && this.#deadExit.target !== exit) ||
       input.offset !== (next ?? target)
     )
       throw new ScriptStop("unsupported", source.offset);
+    this.#deadExit = undefined;
     this.#exit = exit;
     source.emit("break;");
     this.#closeArm();
@@ -128,6 +151,8 @@ export class Avm2Switch {
     const next = this.#closeArm();
     const length = input.reader.bytes.length;
     if (next === undefined) {
+      if (this.#deadExit)
+        throw new ScriptStop("unsupported", this.#deadExit.jump);
       if (
         input.offset !== this.#exit &&
         input.offset < length &&

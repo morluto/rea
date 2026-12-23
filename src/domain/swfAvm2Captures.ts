@@ -1,5 +1,6 @@
 import type { AbcCursor } from "./swfAbcCursor.js";
 import type { Avm2Locals } from "./swfAvm2Locals.js";
+import { integerOperations, operationCall } from "./swfAvm2Values.js";
 import { scriptIdentifier, ScriptStop } from "./swfScriptExpressions.js";
 
 export interface ActivationSlot {
@@ -36,13 +37,7 @@ export const capturedFunction = (
   if (limits.scopeLimit === 0) throw new ScriptStop("malformed", 1);
   if (limits.scopeLimit < 2) throw new ScriptStop("malformed", 3);
   if (limits.maxStack < 2) throw new ScriptStop("malformed", 6);
-  const assigned = new Set<string>();
-  for (let i = 0; i < slots.size; i++) {
-    input.skipDebug(strings);
-    source.offset = input.offset;
-    expectByte(0x65);
-    expectByte(1);
-    input.skipDebug(strings);
+  const readParameter = () => {
     const op = input.byte();
     const index = op === 0x62 ? input.uint() : op - 0xd0;
     if (op !== 0x62 && (index < 1 || index > 3))
@@ -51,9 +46,31 @@ export const capturedFunction = (
     const parameter = parameters[index - 1];
     if (!parameter) throw new ScriptStop("unsupported", source.offset);
     input.skipDebug(strings);
+    return { value, type: parameter.declared_type };
+  };
+  const assigned = new Set<string>();
+  for (let i = 0; i < slots.size; i++) {
+    input.skipDebug(strings);
+    source.offset = input.offset;
+    expectByte(0x65);
+    expectByte(1);
+    input.skipDebug(strings);
+    let { value, type } = readParameter();
+    const next = input.reader.bytes[input.offset];
+    if (next === 0x62 || (next !== undefined && next >= 0xd1 && next <= 0xd3)) {
+      if (limits.maxStack < 3) throw new ScriptStop("malformed", input.offset);
+      const right = readParameter();
+      const operation = integerOperations.get(input.byte());
+      if (!operation) throw new ScriptStop("unsupported", input.offset - 1);
+      value = operationCall(operation, value, right.value, (name) =>
+        locals.lexical(name),
+      );
+      type = "int";
+      input.skipDebug(strings);
+    }
     expectByte(0x6d);
     const slot = slots.get(input.uint());
-    if (!slot || (slot.type !== null && slot.type !== parameter.declared_type))
+    if (!slot || (slot.type !== null && slot.type !== type))
       throw new ScriptStop("unsupported", source.offset);
     const name = scriptIdentifier(slot.name, source.offset);
     if (reserved.has(name) || assigned.has(name))

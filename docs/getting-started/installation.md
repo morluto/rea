@@ -159,9 +159,20 @@ emulation works when KVM is unavailable.
 
 ### Home Manager
 
-To install REA with Home Manager, add the same `rea` flake input and
-pass it to your home module with `extraSpecialArgs = { inherit rea; };`.
-Add the package to `home.packages` in that module.
+Add the same `rea` input to your flake. In the `modules` list of your
+`homeManagerConfiguration`, enable REA for that user.
+
+```nix
+rea.homeModules.default
+{ programs.rea.enable = true; }
+```
+
+The module adds REA to `home.packages` and leaves your client files alone.
+Set `programs.rea.package` to use a different derivation. With Home Manager
+inside NixOS, import `rea.homeModules.default` in the user's home module.
+
+You can also add the package directly. Pass the input to your home
+module with `extraSpecialArgs = { inherit rea; };`.
 
 ```nix
 { pkgs, rea, ... }:

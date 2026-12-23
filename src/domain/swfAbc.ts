@@ -180,10 +180,7 @@ const readMethod = (
   const flags = input.byte();
   let argument_array: Decoded["methods"][number]["argument_array"];
   if (flags & 1) argument_array = "arguments";
-  if (flags & 4) {
-    if (argument_array) throw new ScriptStop("malformed", input.offset - 1);
-    argument_array = "rest";
-  }
+  if (flags & 4) argument_array = "rest";
   if (argument_array) reserve(32);
   if (flags & 8) {
     const defaults = input.uint();
