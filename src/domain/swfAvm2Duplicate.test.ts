@@ -48,6 +48,27 @@ it.each([
   );
 });
 
+it.each([
+  [0x75, 0x91, 0x68, "+"],
+  [0x84, 0x93, 0x61, "-"],
+] as const)(
+  "keeps the saved field value across a Number update %#",
+  (convert, update, write, delta) => {
+    expect(read(field.with(5, convert).with(7, update).with(8, write))).toEqual(
+      ok(
+        `var saved4 = (item).n;\nvar local3 = Number(saved4);\n(item).n = (Number(saved4) ${delta} 1);\nreturn local3;`,
+      ),
+    );
+  },
+);
+
+it("still requires a property write after a Number update", () => {
+  expect(read(field.with(7, 0x91).with(8, 0x48))).toMatchObject({
+    status: "unsupported",
+    offset: 4,
+  });
+});
+
 it("keeps an indexed receiver and key across a postfix decrement", () => {
   expect(
     read([
@@ -135,7 +156,7 @@ it.each([
   [11, 0xc0],
   [12, 6],
   [13, 0xd2],
-  [14, 0x77],
+  [14, 0x71],
   [15, 0x29],
   [16, 0xd6],
   [17, 0x48],
