@@ -450,8 +450,13 @@ listing preserves the order of the writes, even if the declaration order
 differs. Source positions and debug records can appear before the activation
 setup, between slot instructions and before the closure return.
 
-A slot can also hold the result of adding, subtracting or multiplying two
-parameters with integer arithmetic. For example, `var total = AVM2.add_i(arg1, arg2);`
+A closure can start with a local value such as `var count = 0;` even if
+its enclosing method takes no parameters. Signed byte, short and integer
+values fit an `int` slot. Unsigned pool values fit a `uint` slot. An untyped
+slot accepts either.
+
+Integer addition, subtraction and multiplication can use parameters and
+integer literals in either order. For example, `var total = AVM2.add_i(arg1, 1);`
 keeps the integer operation before the function is created. The result
 requires an untyped slot or one declared as `int`. Every slot needs a
 unique public name and a single compatible write.

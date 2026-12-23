@@ -1,4 +1,10 @@
-import { coerce, integerOperations, operationCall } from "./swfAvm2Values.js";
+import {
+  coerce,
+  integerOperations,
+  integerLiteral,
+  isIntegerPush,
+  operationCall,
+} from "./swfAvm2Values.js";
 import type { SwfScriptSource } from "./formatMetadata/swfMetadata.js";
 import { guardedBlock, type Region } from "./swfAvm2Catch.js";
 import type { Budget } from "./budget.js";
@@ -157,13 +163,7 @@ export const inferAvm2 = (
     const lexical = (text: string) => locals.lexical(text);
     if (limits.captures) {
       limits.scopeAccess?.();
-      return capturedFunction(
-        input,
-        locals,
-        limits.captures,
-        limits,
-        pools.strings,
-      );
+      return capturedFunction(input, locals, limits.captures, limits, pools);
     }
     const declaration =
       limits.classExport &&
@@ -291,6 +291,8 @@ export const inferAvm2 = (
           value,
           op === 0x20 ? "null" : op === 0x21 ? "undefined" : undefined,
         );
+      else if (isIntegerPush(op))
+        source.push(integerLiteral(op, input, pools).value);
       else if (operator) source.binary(operator);
       else if (operation) {
         const right = source.pop().text;
@@ -323,23 +325,11 @@ export const inferAvm2 = (
           case 0x1b:
             branches.startSwitch(input);
             break;
-          case 0x24:
-            source.push(String((input.byte() << 24) >> 24));
-            break;
-          case 0x25:
-            source.push(String((input.uint() << 16) >> 16));
-            break;
           case 0x2c: {
             const literal = source.string(input.index(pools.strings, false));
             source.stack.push({ ...literal, known: "string" });
             break;
           }
-          case 0x2d:
-            source.push(String(input.index(pools.integers, false)));
-            break;
-          case 0x2e:
-            source.push(String(input.index(pools.unsigned, false)));
-            break;
           case 0x2f: {
             const n = input.index(pools.doubles, false);
             source.push(Object.is(n, -0) ? "-0" : String(n));
