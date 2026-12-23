@@ -1,6 +1,9 @@
 import { expect, it } from "vitest";
 
-import { estimateJsonHeapBytes } from "./JsonHeapAdmission.js";
+import {
+  estimateJsonHeapBytes,
+  retainableHeapBytes,
+} from "./JsonHeapAdmission.js";
 
 const estimate = (text: string) =>
   estimateJsonHeapBytes(Buffer.from(text), async () => {});
@@ -24,4 +27,18 @@ it("keeps string state across checkpoints", async () => {
   });
   expect(checkpoints).toBe(2);
   expect(bytes).toBe(text.length * 2);
+});
+
+it.each([
+  [4096, 3904],
+  [320, 128],
+  [150, 60],
+])("leaves room for small files in a %i MiB heap", (limit, retainable) => {
+  const mebibyte = 1024 * 1024;
+  expect(
+    retainableHeapBytes({
+      total_available_size: limit * mebibyte,
+      heap_size_limit: limit * mebibyte,
+    }) / mebibyte,
+  ).toBeCloseTo(retainable);
 });

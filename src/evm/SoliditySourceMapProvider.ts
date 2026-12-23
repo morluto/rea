@@ -1,3 +1,5 @@
+import { constants } from "node:buffer";
+
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
   AnalysisInputError,
@@ -13,13 +15,14 @@ import {
   soliditySourceMapBudgetLimit,
   type MapSoliditySourceInput,
 } from "../domain/evm/soliditySourceMapInspection.js";
+import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { SOLIDITY_SOURCE_MAP_PROVIDER } from "../domain/investigationProviders.js";
 import {
   parseJsonWithDuplicatePolicy,
   type ParsedJsonWithPolicy,
 } from "../domain/jsonDuplicateMember.js";
 import { err, ok } from "../domain/result.js";
-import { decodeLimit } from "../domain/parseFailure.js";
+import { decodeLimit, hostRangeErrorKind } from "../domain/parseFailure.js";
 import { parseLimitConstraint } from "../domain/parseFailureAnalysisError.js";
 import { decodeStrictUtf8, isStrictUtf8 } from "../domain/strictUtf8.js";
 import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
@@ -48,6 +51,8 @@ import {
 
 const OPERATION = "map_solidity_source";
 const FORMAT = "solidity-standard-json";
+const NARROW_OUTPUT_SELECTION =
+  "Recompile with outputSelection limited to the selected contract's metadata, evm.bytecode and evm.deployedBytecode.";
 
 const LIMITATIONS = [
   "Positions are what the compiler attributed to each instruction. They are not runtime observations or decompiled pseudocode, and optimized or viaIR maps can be coarse.",
@@ -80,7 +85,8 @@ export class SoliditySourceMapProvider implements SoliditySourceMapPort {
   readonly #resources = new ArtifactResourceScope();
 
   constructor(
-    private readonly availableHeapBytes: () => number = retainableHeapBytes,
+    private readonly availableHeapBytes: () => number = () =>
+      retainableHeapBytes(),
   ) {}
 
   close(): Promise<void> {
@@ -112,7 +118,7 @@ export class SoliditySourceMapProvider implements SoliditySourceMapPort {
       if (!isStrictUtf8(json))
         throw malformedArtifact(input.path, "The file is not valid UTF-8.");
       return parseJsonWithDuplicatePolicy(
-        decodeStrictUtf8(json, "strip-signature"),
+        decodeJsonText(input.path, json),
         "reject",
       );
     };
@@ -255,10 +261,38 @@ const insufficientHeap = (
       path,
       reportedLimitContext: { input_path: path, json_bytes: jsonBytes },
       measuredExhaustion: true,
-      remediationAction:
-        "Recompile with outputSelection limited to the selected contract's metadata, evm.bytecode and evm.deployedBytecode, or restart REA with a larger --max-old-space-size and retry.",
+      remediationAction: `${NARROW_OUTPUT_SELECTION} Or restart REA with a larger --max-old-space-size and retry.`,
     },
   );
+
+const decodeJsonText = (path: string, json: Uint8Array): string => {
+  try {
+    return decodeStrictUtf8(json, "strip-signature");
+  } catch (cause: unknown) {
+    if (hostRangeErrorKind(cause) !== "host-capacity") throw cause;
+    throw parseLimitConstraint(
+      OPERATION,
+      "memory",
+      decodeLimit(
+        FORMAT,
+        "The compiler output is longer than one JavaScript string can hold.",
+        {
+          name: "maximum_string_code_units",
+          maximum: constants.MAX_STRING_LENGTH,
+        },
+        { cause },
+      ),
+      {
+        path,
+        ...fixedAllowanceOptions("The single-string JSON limit", "input", {
+          limit: constants.MAX_STRING_LENGTH,
+          unit: "code_units",
+          narrowing: NARROW_OUTPUT_SELECTION,
+        }),
+      },
+    );
+  }
+};
 
 const parsedCompilerOutput = (
   path: string,

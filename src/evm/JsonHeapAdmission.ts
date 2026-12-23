@@ -1,16 +1,26 @@
-import { getHeapStatistics } from "node:v8";
+import { getHeapStatistics, type HeapInfo } from "node:v8";
 
 const BYTES_PER_CHECKPOINT = 1024 * 1024;
 const TEXT_COPIES = 2;
 const STRUCTURE_BYTES = 48;
 const FIRST_TWO_BYTE_STRING_LEAD = 0xc4;
 
-const YOUNG_GENERATION_RESERVE_BYTES = 192 * 1024 * 1024;
+const YOUNG_GENERATION_MAXIMUM_BYTES = 192 * 1024 * 1024;
+const YOUNG_GENERATION_MAXIMUM_SHARE = 0.6;
 
-export const retainableHeapBytes = (): number =>
+export const retainableHeapBytes = (
+  heap: Pick<
+    HeapInfo,
+    "total_available_size" | "heap_size_limit"
+  > = getHeapStatistics(),
+): number =>
   Math.max(
     0,
-    getHeapStatistics().total_available_size - YOUNG_GENERATION_RESERVE_BYTES,
+    heap.total_available_size -
+      Math.min(
+        YOUNG_GENERATION_MAXIMUM_BYTES,
+        heap.heap_size_limit * YOUNG_GENERATION_MAXIMUM_SHARE,
+      ),
   );
 
 export const estimateJsonHeapBytes = async (

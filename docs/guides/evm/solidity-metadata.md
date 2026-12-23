@@ -77,8 +77,11 @@ deployed contract can differ from it, and no on-chain code is compared.
 
 `span` holds byte offsets into the UTF-8 source, not character offsets.
 `source.kind` is `original` or `generated` (compiler-written Yul). If
-`generated_sources` is `not_requested`, recompile with
-`evm.bytecode.generatedSources` and `evm.deployedBytecode.generatedSources`.
+`generated_sources` is `not_reported`, the output has no generated-source list:
+recompile with `evm.bytecode.generatedSources` and
+`evm.deployedBytecode.generatedSources`. Older compilers do not emit one. A file
+in which two sources share an ID is refused, because a position could belong to
+either.
 
 ### Lines and snippets
 

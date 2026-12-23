@@ -274,6 +274,31 @@ describe("source identity and snippets", () => {
     expect(await text("creation")).toMatchObject({ snippet: { text: "init" } });
   });
 
+  it.each([
+    ["two originals", { [UNIT]: { id: 0 }, "Other.sol": { id: 0 } }, []],
+    [
+      "an original and a generated source",
+      { [UNIT]: { id: 0 } },
+      [yul(0, "a")],
+    ],
+    [
+      "two generated sources",
+      { [UNIT]: { id: 0 } },
+      [yul(1, "a"), yul(1, "b")],
+    ],
+    ["a source with id -1", { [UNIT]: { id: -1 } }, []],
+    ["a source without an id", { [UNIT]: {} }, []],
+  ])("refuses %s it cannot identify", async (_, sources, generatedSources) => {
+    const artifact = output({
+      object: STOP,
+      sourceMap: "0:1:0:-:0",
+      generatedSources,
+    });
+    expect(await failure({ ...artifact, sources }, request([0], "a"))).toBe(
+      "malformed_artifact",
+    );
+  });
+
   it("does not borrow a generated source from the other code kind", async () => {
     const decoded = await decode(
       output(
@@ -286,7 +311,7 @@ describe("source identity and snippets", () => {
       ),
       request([0]),
     );
-    expect(decoded.generated_sources).toBe("not_requested");
+    expect(decoded.generated_sources).toBe("not_reported");
     expect(decoded.mappings[0]).toMatchObject({
       status: "unknown_source_id",
       span: { source_id: 1, start: 0, length: 4 },

@@ -11,7 +11,7 @@ const IPFS_URL = "dweb:/ipfs/";
 const LISTED_CONTRACTS = 20;
 
 const count = z.int().nonnegative();
-const sourceId = z.int();
+const sourceId = z.int().nonnegative();
 
 const generatedSourceSchema = z.object({
   id: sourceId,
@@ -111,7 +111,7 @@ export const soliditySourceMapDecodingSchema = z.strictObject({
     bytes: count,
   }),
   association: z.enum(["aligned", "mismatch"]),
-  generated_sources: z.enum(["present", "none", "not_requested"]),
+  generated_sources: z.enum(["present", "none", "not_reported"]),
   coverage: z.strictObject({
     entries: count,
     instructions: count,
@@ -396,24 +396,33 @@ const indexSources = (
   verified: ReadonlyMap<string, Uint8Array>,
 ): Result<SourceIndex, SoliditySourceMapFailure> => {
   const originals = new Map<number, string>();
+  const described = new Map<number, Source>();
+  const ambiguous = (id: number, first: string, second: string) =>
+    err({
+      kind: "malformed_artifact",
+      detail: `Sources ${JSON.stringify(first)} and ${JSON.stringify(second)} share id ${String(id)}, so a position cannot be attributed to one of them.`,
+    } as const);
   for (const name of Object.keys(sources)) {
-    const id = asRecord(sources[name])?.["id"];
-    if (!Number.isSafeInteger(id))
+    const id = sourceId.safeParse(asRecord(sources[name])?.["id"]).data;
+    if (id === undefined)
       return err({
         kind: "malformed_artifact",
-        detail: `Source ${JSON.stringify(name)} has no integer id.`,
+        detail: `Source ${JSON.stringify(name)} has no nonnegative integer id.`,
       });
-    originals.set(id as number, name);
+    const known = originals.get(id);
+    if (known !== undefined) return ambiguous(id, known, name);
+    originals.set(id, name);
   }
-  const described = new Map<number, Source>();
-  for (const { id, name, language, contents } of generated ?? [])
-    if (!originals.has(id))
-      described.set(id, {
-        name,
-        kind: "generated",
-        language,
-        bytes: Buffer.from(contents, "utf8"),
-      });
+  for (const { id, name, language, contents } of generated ?? []) {
+    const known = originals.get(id) ?? described.get(id)?.name;
+    if (known !== undefined) return ambiguous(id, known, name);
+    described.set(id, {
+      name,
+      kind: "generated",
+      language,
+      bytes: Buffer.from(contents, "utf8"),
+    });
+  }
   return ok({
     has: (id) => originals.has(id) || described.has(id),
     get: (id) => {
@@ -506,7 +515,7 @@ const describeSource = (
 const generatedSourcesStatus = (
   generated: CodeNode["generatedSources"],
 ): SoliditySourceMapDecoding["generated_sources"] => {
-  if (generated === undefined) return "not_requested";
+  if (generated === undefined) return "not_reported";
   return generated.length === 0 ? "none" : "present";
 };
 
