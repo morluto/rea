@@ -27,10 +27,6 @@ import {
 } from "../AnalysisInput.js";
 import { completeProviderEvidence } from "../ProviderOperationExecution.js";
 
-/**
- * The shared owner classifies the file read's typed reasons; this dialect only
- * names the selected event log and what a cause nothing recognised reports.
- */
 const readFailure = (failure: unknown, input: InspectEvtxArchiveInput) =>
   classifyProviderFailure(failure, {
     providerId: EVTX_ARCHIVE_PROVIDER.id,
@@ -88,11 +84,9 @@ const readArchive = async (
 
 export interface EvtxArchiveInspection {
   readonly evidence: Evidence;
-  /** The verified file snapshot, retained when cancellation follows the read. */
   readonly observation: EvtxArchive["artifact"];
 }
 
-/** Shared CLI/MCP import: one verified file read, no network, no replay, no execution. */
 export const inspectEvtxArchiveEvidence = async (
   rawInput: unknown,
   resources: ArtifactResourceScope,

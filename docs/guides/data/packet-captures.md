@@ -8,9 +8,12 @@ a device. HAR/SAZ/mitmproxy web-capture workflows remain separate.
 
 Supply an existing TShark 4.x or 5.x installation **on Linux**, with util-linux
 `prlimit` available at `/usr/bin/prlimit`. Override its absolute path with
-`REA_TSHARK_PRLIMIT_COMMAND` if required. Unsupported hosts, including macOS
-and Windows, are refused before inspection because this integration requires
-an enforced address-space limit.
+`REA_TSHARK_PRLIMIT_COMMAND` if required. Each call admits the selected limiter
+only when it is an absolute regular executable whose `--version` reports
+`<name> from util-linux <version>` and whose `--help` lists `--as`, `--fsize`,
+`--cpu` and `--core`; otherwise inspection is refused as a capability gap.
+Unsupported hosts, including macOS and Windows, are refused before inspection
+because this integration requires an enforced address-space limit.
 
 TShark selection follows the same rule as [`inspect_pcap_capture`](pcap-analysis.md):
 an absolute `REA_TSHARK_COMMAND`, otherwise `tshark` from the first absolute
@@ -88,8 +91,9 @@ Additional selections:
   match. Omitted means read to EOF within resource limits. The report records
   `to-eof` or `up-to-input-packet-limit`, never inferring total capture size from
   the returned packet count.
-- `two_pass`: defaults to true for fields that need later packets and reassembly
-  dependencies. MCP may set false; CLI uses `--no-two_pass` for a single pass.
+- `two_pass`: defaults to true for every selection, requesting the two-pass
+  analysis that resolves fields needing later packets and reassembly
+  dependencies. MCP may set false; CLI uses `--no-two-pass` for a single pass.
 
 See the [TShark manual](https://www.wireshark.org/docs/man-pages/tshark.html)
 for field names, display filters, decode-as syntax and pass semantics. Invalid

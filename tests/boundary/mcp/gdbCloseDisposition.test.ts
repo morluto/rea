@@ -89,8 +89,6 @@ createInterface({ input: process.stdin }).on('line', line => {
         error: {
           code: "capability_unavailable",
           category: "unavailable",
-          // The identical replay below fails the same way until the caller
-          // disposes the inferior, so the refusal is not retryable unchanged.
           retryable: false,
           remediation: { action: expect.stringContaining("gdb_console") },
           details: {

@@ -40,7 +40,6 @@ const BOOKS = [
   },
 ].map((book) => entity({ ...book, active: true }));
 
-/** A line as the gate reads it: its query, and the books it listed in order. */
 const line = (
   query: string,
   listed: readonly number[],
@@ -103,9 +102,7 @@ describe("explaining a recorded line", () => {
     });
     expect(sortedIds("?sort=-name")).toEqual(["3", "1", "2", "4"]);
     expect(sortedIds("?sort=NAME-asc")).toEqual(["4", "2", "1", "3"]);
-    // Null values sort last ascending.
     expect(sortedIds("?sort=shelf")).toEqual(["1", "3", "2", "4"]);
-    // The collection has the sort field even when none of the matches do.
     expect(
       ids("?sort=url&shelf=b", {
         sort: { role: "sort" },
@@ -195,7 +192,6 @@ describe("learning a list's query", () => {
     expect(learned).toEqual({
       parameters: {
         shelf: { role: "filter", field: "shelf" },
-        // The URL on Kelp also contains TIDE. Only the names explained the recording.
         q: { role: "search", fields: ["name"] },
         variant: { role: "inert", values: ["blue", "green"] },
       },
@@ -218,6 +214,59 @@ describe("learning a list's query", () => {
       size: { role: "inert", values: ["2"] },
       limit: { role: "limit" },
     });
+  });
+
+  it.each([
+    ["作者", "分类"],
+    ["作者ID", "分类ID"],
+    ["著者名", "書名"],
+    ["क", "का"],
+    ["卷१", "卷२"],
+    ["📚", "📖"],
+    ["€", "¥"],
+    ["€_id", "¥_id"],
+    ["!", "?"],
+  ])("requires two values to connect %s with %s", (field, key) => {
+    const entities = ["red", "blue"].map((value, id) =>
+      entity({ id, [field]: value }),
+    );
+    const recorded = (name: string, ordinal: number): QueryLine => {
+      const row = entities[ordinal]!;
+      const values = new Map([[name, String(row.fields[field])]]);
+      return {
+        ordinal,
+        values,
+        listed: [row.id],
+        choices: lineChoices(values, [row.fields]),
+        entities,
+      };
+    };
+    const filter = { role: "filter", field };
+    expect(learnQuery([recorded(key, 0)])?.parameters[key]).toBeUndefined();
+    expect(
+      learnQuery([recorded(key, 0), recorded(key, 1)])?.parameters[key],
+    ).toEqual(filter);
+    expect(learnQuery([recorded(field, 0)])?.parameters[field]).toEqual(filter);
+    const alias = `${field}_id`;
+    expect(learnQuery([recorded(alias, 0)])?.parameters[alias]).toEqual(filter);
+  });
+
+  it.each([
+    ["作者", "分类"],
+    ["!", "?"],
+  ])("does not resolve a sort on %s to %s", (key, field) => {
+    const books = [
+      entity({ id: 1, [field]: "Z" }),
+      entity({ id: 2, [field]: "A" }),
+    ];
+    const sorted = (name: string) =>
+      evaluateQuery(
+        { sort: { role: "sort" } },
+        new Map([["sort", name]]),
+        books,
+      )?.page.map((row) => row.id);
+    expect(sorted(field)).toEqual(["2", "1"]);
+    expect(sorted(key)).toBeUndefined();
   });
 
   it("adopts a filter on a field named unlike its parameter only once lines with two values agree on it", () => {
@@ -299,6 +348,117 @@ describe("queries the state can always answer", () => {
     }
   });
 
+  it("orders mixed numeric and text keys as text regardless of the input order", () => {
+    const a = entity({ id: 1, rank: 2 });
+    const b = entity({ id: 2, rank: 10 });
+    const c = entity({ id: 3, rank: "11" });
+    const parameters = {
+      sort: { role: "sort" },
+      limit: { role: "limit" },
+    } as const;
+    for (const rows of [
+      [a, b, c],
+      [a, c, b],
+      [b, a, c],
+      [b, c, a],
+      [c, a, b],
+      [c, b, a],
+    ]) {
+      const sorted = (query: string) =>
+        evaluateQuery(parameters, singleQueryValues(query)!, rows)?.page;
+      expect(sorted("?sort=rank")).toEqual([b, c, a]);
+      expect(sorted("?sort=-rank")).toEqual([a, c, b]);
+      expect(sorted("?sort=rank&limit=1")).toEqual([b]);
+    }
+  });
+
+  it("keeps mixed ties together and in their original order", () => {
+    const a = entity({ id: 1, rank: 2 });
+    const b = entity({ id: 2, rank: 10 });
+    const c = entity({ id: 3, rank: "2" });
+    for (const [first, last] of [
+      [a, c],
+      [c, a],
+    ] as const) {
+      expect(
+        evaluateQuery(
+          { sort: { role: "sort" } },
+          singleQueryValues("?sort=rank")!,
+          [first, b, last],
+        ),
+      ).toEqual({
+        page: [b, first, last],
+        total: 3,
+        positional: [first, last],
+      });
+    }
+  });
+
+  it("uses numeric order when the filter excludes all text keys", () => {
+    const a = entity({ id: 1, rank: 2, shelf: "a" });
+    const b = entity({ id: 2, rank: 10, shelf: "a" });
+    const c = entity({ id: 3, rank: "11", shelf: "b" });
+    expect(
+      evaluateQuery(
+        {
+          shelf: { role: "filter", field: "shelf" },
+          sort: { role: "sort" },
+          limit: { role: "limit" },
+        },
+        singleQueryValues("?shelf=a&sort=rank&limit=1")!,
+        [c, b, a],
+      )?.page,
+    ).toEqual([a]);
+  });
+
+  it("keeps numeric page offsets when other keys are null", () => {
+    const a = entity({ id: 1, rank: 2 });
+    const b = entity({ id: 2, rank: 10 });
+    const c = entity({ id: 3, rank: null });
+    expect(
+      evaluateQuery(
+        {
+          sort: { role: "sort" },
+          limit: { role: "limit" },
+          offset: { role: "offset" },
+        },
+        singleQueryValues("?sort=rank&offset=1&limit=1")!,
+        [c, b, a],
+      ),
+    ).toEqual({ page: [b], total: 3, positional: [] });
+  });
+
+  it("keeps numeric ties and case-insensitive text ties positional after sorting", () => {
+    const rows = [
+      entity({ id: 1, rank: 2, name: "delta" }),
+      entity({ id: 2, rank: 1, name: "Echo" }),
+      entity({ id: 3, rank: 2, name: "echo" }),
+      entity({ id: 4, rank: 1, name: "Foxtrot" }),
+    ];
+    const byRank = evaluateQuery(
+      { sort: { role: "sort" } },
+      singleQueryValues("?sort=rank")!,
+      rows,
+    );
+    expect(byRank?.page.map((row) => row.id)).toEqual(["2", "4", "1", "3"]);
+    expect(
+      byRank?.positional === "all"
+        ? []
+        : byRank?.positional.map((row) => row.id),
+    ).toEqual(["2", "4", "1", "3"]);
+    const byName = evaluateQuery(
+      { sort: { role: "sort" } },
+      singleQueryValues("?sort=name")!,
+      rows,
+    );
+    expect(byName?.page.map((row) => row.id)).toEqual(["1", "2", "3", "4"]);
+    expect(
+      byName?.positional === "all"
+        ? []
+        : byName?.positional.map((row) => row.id),
+    ).toEqual(["2", "3"]);
+  });
+
   it("answers a sort of an emptied collection with no entities rather than giving up", () => {
     expect(
       evaluateQuery(
@@ -351,7 +511,6 @@ describe("parameters that ask for an order", () => {
       sortKey: { role: "sort" },
       sortDirection: { role: "direction" },
     });
-    // A sort value naming no field leaves the line unexplained rather than without effect.
     expect(explainLine(line("?_sort=newest", [1, 2, 3, 4]))).toBeUndefined();
   });
 

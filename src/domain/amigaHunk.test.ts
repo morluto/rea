@@ -82,7 +82,6 @@ it("recognizes names and library lists within the parser allowance", () => {
   expect(parseAmigaHunk(load).residentLibraries).toEqual(libraries);
   const overAllowance = Buffer.alloc(8);
   overAllowance.writeUInt32BE(0x3e7, 0);
-  // One longword past the 65536-byte name allowance.
   overAllowance.writeUInt32BE(65_536 / 4 + 1, 4);
   expect(
     amigaHunkPrefixDecision(overAllowance, overAllowance.length + 8),
@@ -103,6 +102,36 @@ it("asks for a unit name the prefix does not yet hold", () => {
   ).toEqual({ state: "recognized" });
 });
 
+it("distinguishes interior header cuts from bounded prefixes", () => {
+  const load = amigaLoadFile({
+    libraries: ["library"],
+    hunks: [{ type: "code", bytes: CODE }],
+  });
+  const object = amigaObjectFile([
+    { name: "object", hunks: [{ type: "code", bytes: CODE }] },
+  ]);
+  const cuts = [
+    { name: "resident library name", bytes: load, length: 9 },
+    { name: "load table size", bytes: load, length: 21 },
+    { name: "load first hunk", bytes: load, length: 26 },
+    { name: "load last hunk", bytes: load, length: 30 },
+    { name: "object unit name", bytes: object, length: 9 },
+    { name: "object block type", bytes: object, length: 17 },
+  ];
+  for (const { name, bytes, length } of cuts) {
+    const prefix = bytes.subarray(0, length);
+    expect(amigaHunkPrefixDecision(prefix), name).toEqual({
+      state: "recognized",
+    });
+    const bounded = amigaHunkPrefixDecision(prefix, bytes.length);
+    expect(bounded?.state, name).toBe("needs-prefix");
+    if (bounded?.state === "needs-prefix") {
+      expect(bounded.bytes, name).toBeGreaterThan(length);
+      expect(bounded.bytes, name).toBeLessThanOrEqual(bytes.length);
+    }
+  }
+});
+
 it("recognizes load and object files from header structure", () => {
   const load = amigaLoadFile({
     libraries: ["dos.library"],
@@ -111,7 +140,8 @@ it("recognizes load and object files from header structure", () => {
   expect(hasAmigaHunkMagic(load)).toBe(true);
   const object = amigaObjectFile([{ name: "obj.o", hunks: [] }]);
   expect(hasAmigaHunkMagic(object, object.length)).toBe(true);
-  expect(hasAmigaHunkMagic(Buffer.from([0x00, 0x00, 0x03, 0xf3]))).toBe(false);
+  expect(hasAmigaHunkMagic(Buffer.from([0x00, 0x00, 0x03, 0xf3]))).toBe(true);
+  expect(hasAmigaHunkMagic(Buffer.from([0x00, 0x00, 0x03, 0xe7]))).toBe(true);
   expect(hasAmigaHunkMagic(Buffer.from([0x00, 0x00, 0x03, 0xf2]))).toBe(false);
   expect(hasAmigaHunkMagic(Buffer.from([0x00, 0x00, 0x03]))).toBe(false);
 });
@@ -256,7 +286,6 @@ it("skips a SAS/C debug block that comes before the first hunk", () => {
     );
     return bytes;
   };
-  // Header, a two-longword HEADDBGV01 debug block, then one code hunk.
   const file = parseAmigaHunk(
     Buffer.concat([
       longs(0x3f3, 0, 1, 0, 0, 1),
@@ -330,7 +359,6 @@ it.each(["code", "data"] as const)(
 );
 
 it("leaves an object hunk's declared size unknown until its size word is read", () => {
-  // HUNK_UNIT, empty name, HUNK_CODE, then end of file.
   const cut = Buffer.alloc(12);
   cut.writeUInt32BE(0x3e7, 0);
   cut.writeUInt32BE(0, 4);
@@ -811,7 +839,6 @@ it("keeps a size-table row whose extended memory flags are truncated", () => {
 });
 
 it("keeps an object hunk whose extended memory flags are truncated", () => {
-  // HUNK_UNIT, empty name, extended HUNK_CODE, then end of file.
   const bytes = Buffer.alloc(12);
   bytes.writeUInt32BE(0x3e7, 0);
   bytes.writeUInt32BE(0, 4);

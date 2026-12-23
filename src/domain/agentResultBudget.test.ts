@@ -48,11 +48,6 @@ it.each([
   },
 );
 
-/**
- * A record whose UTF-8 JSON is exactly `bytes` long. `text` is measured as
- * JSON encodes it: escapes take their escaped width, multibyte characters
- * their UTF-8 width.
- */
 const recordOfBytes = (bytes: number, text: string): JsonValue => {
   const base = { normalized_result: { text, padding: "" } };
   const used = Buffer.byteLength(JSON.stringify(base));
@@ -112,7 +107,6 @@ it("gives nested Evidence only the budget its envelope leaves", () => {
   const fits = budget.bytes - envelopeBytes;
   expect(decideNested(recordOfBytes(fits, "plain"))).toBeUndefined();
   expect(decideNested(recordOfBytes(fits + 1, "plain"))).toBe(fits + 1);
-  // The envelope is measured without its partial observation.
   const failure = {
     code: "resource_constraint",
     details: { partial_observation: recordOfBytes(fits + 1, "plain") },

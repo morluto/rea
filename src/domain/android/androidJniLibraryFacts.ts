@@ -6,7 +6,6 @@ const address = z.string().regex(/^0x[0-9a-f]+$/u);
 const index = z.number().int().nonnegative();
 const status = coverageStatusSchema;
 
-/** The source record, or packed group/member, establishing a link-time pointer value. */
 export const androidJniRelocationSourceSchema = z.strictObject({
   encoding: z.enum(["rel", "rela", "relr"]),
   record_file_offset: index,
@@ -16,7 +15,6 @@ export const androidJniRelocationSourceSchema = z.strictObject({
     .exactOptional(),
 });
 
-/** A file-backed JNINativeMethod word, before any runtime load bias. */
 export const androidJniTableSlotSchema = z.strictObject({
   role: z.enum(["name", "signature", "function"]),
   address,
@@ -25,26 +23,22 @@ export const androidJniTableSlotSchema = z.strictObject({
   relocation: androidJniRelocationSourceSchema.nullable(),
 });
 
-/** Structural table evidence does not establish RegisterNatives execution. */
 export const androidJniTableEntrySchema = z.strictObject({
   entry_index: index,
   name: z.string().min(1),
   descriptor: dexDescriptorSchema,
   function_address: address,
-  /** ARM Thumb's low bit is retained above and cleared only for this code lookup. */
   code_address: address,
   function_file_offset: index.nullable(),
   slots: z.array(androidJniTableSlotSchema).length(3),
 });
 
-/** Facts from one immutable ELF library, before APK/DEX attribution. */
 export const androidJniLibraryFactsSchema = z.strictObject({
   architecture: z.string(),
   bits: z.union([z.literal(32), z.literal(64)]),
   byte_order: z.enum(["little", "big"]),
   exports: z.array(
     z.strictObject({
-      /** Index in the shared export parser's ordered defined-export inventory. */
       source_index: index,
       name: z.string(),
       address,

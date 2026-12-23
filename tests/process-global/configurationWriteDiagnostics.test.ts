@@ -19,7 +19,6 @@ vi.mock("node:fs/promises", async (importOriginal) => {
         const operation = selected.operation;
         selected.operation = undefined;
         if (operation === "ownership") {
-          // Make the staged group differ without requiring a privileged chown.
           const stat = handle.stat.bind(handle);
           vi.spyOn(handle, "stat").mockImplementationOnce(async () => {
             const state = await stat();

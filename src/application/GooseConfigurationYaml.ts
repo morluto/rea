@@ -144,10 +144,8 @@ const gooseYamlOptions = {
   customTags: gooseScalarTags,
 } as const;
 
-/** A diagnostic from Goose's native YAML reader or editor. */
 export class GooseConfigurationYamlError extends ConfigurationError {}
 
-/** A duplicate YAML member cannot establish one selected configuration value. */
 class GooseDuplicateMemberError extends GooseConfigurationYamlError {
   readonly kind = "shadowed_member";
   constructor(
@@ -161,7 +159,6 @@ class GooseDuplicateMemberError extends GooseConfigurationYamlError {
   }
 }
 
-/** Recover a diagnostic key path from the parser-owned duplicate position. */
 const duplicatePath = (
   node: unknown,
   offset: number,
@@ -212,7 +209,6 @@ const gooseDocumentValue = (document: Document): unknown => {
   }
 };
 
-/** Parse Goose's native scalar facts without replacing exact 64-bit integers. */
 export const parseGooseConfigurationYaml = (text: string): unknown =>
   gooseDocumentValue(parseGooseDocument(text));
 
@@ -221,15 +217,12 @@ export const stringifyGooseConfigurationYaml = (
 ): string =>
   new Document(document, gooseYamlOptions).toString({ lineWidth: 0 });
 
-/** Edit one extension member while retaining unrelated YAML nodes and comments. */
 export const editGooseConfigurationYaml = (
   text: string,
   path: readonly string[],
   value: unknown,
 ): string => {
   const document = parseGooseDocument(text);
-  // Resolve against the original graph before editing, including the YAML
-  // library's native alias-expansion admission.
   gooseDocumentValue(document);
   initializeEmptyYamlMapping(document);
   if (!isMap(document.contents))

@@ -4,10 +4,6 @@ import { analyzeCommonJsSemanticFixture } from "../../../tests/fixtures/javascri
 import { analyzeJavaScriptSemantics } from "./javascriptSemanticAnalysis.js";
 import { socketResourceOperations } from "./javascriptSocketResource.fixture.js";
 
-/**
- * `net.connect` / `net.createConnection` / `tls.connect` validate `options.port`
- * synchronously unless `options.path` (or TLS `options.socket`) takes precedence.
- */
 const acquisitionsFor = (body: string) =>
   socketResourceOperations(body).filter(({ kind }) => kind === "acquire");
 
@@ -267,7 +263,6 @@ it.each([
 });
 
 it("ignores a prototype setter installed after the TLS call", () => {
-  // A reusable function could have installed the setter in an earlier call.
   expect(
     analyzeJavaScriptSemantics(`import tls from "node:tls";
       tls.connect(443, { path: null, socket: null, port: -1 });

@@ -1,10 +1,8 @@
 #!/usr/bin/env node
 
-import { access, readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
-// Release Please owns the scalar pin in each client declaration. The runtime
-// and skill come from the same installed artifact, without another npx child.
 const [version, ...extra] = process.argv.slice(2);
 try {
   if (
@@ -24,15 +22,16 @@ try {
       "version pin does not match its installed rea-agents package; reinstall the plugin",
     );
 
-  await access(new URL("../dist/mcp/main.js", import.meta.url)).catch(
-    (cause) => {
-      if (cause?.code !== "ENOENT") throw cause;
+  for (const path of ["./rea.mjs", "../dist/mcp/main.js"]) {
+    const file = await stat(new URL(path, import.meta.url)).catch((cause) => {
+      if (cause?.code !== "ENOENT" && cause?.code !== "ENOTDIR") throw cause;
+      return undefined;
+    });
+    if (!file?.isFile())
       throw new Error(
         "runtime is missing; reinstall the plugin, or run npm ci && npm run build:cached in a source checkout",
-        { cause },
       );
-    },
-  );
+  }
 } catch (cause) {
   process.stderr.write(`REA plugin ${cause.message}.\n`);
   process.exitCode = 1;

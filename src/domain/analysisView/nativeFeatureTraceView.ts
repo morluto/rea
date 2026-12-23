@@ -82,7 +82,6 @@ export const nativeFeatureTraceSummarySchema = z.strictObject({
   truncated: z.boolean(),
 });
 
-/** Page retained trace rows without collapsing independently resolvable unknowns. */
 export const projectNativeFeatureTraceView = createReportProjector(
   literalFeatureTraceSchema,
   ["summary", "native-feature-trace"],

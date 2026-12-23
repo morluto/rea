@@ -122,7 +122,6 @@ it("projects web bundle summary views over MCP using retained and inline sources
     view: { kind: "summary" },
   });
   expect(summaryCall.isError, JSON.stringify(summaryCall)).not.toBe(true);
-  // A view names the page its parent observed.
   expect(parseEvidence(summaryCall.structuredContent).subject).toEqual(
     parent.subject,
   );
@@ -296,7 +295,6 @@ it.each(["endpoints", "inferences"] as const)(
         ? `/api/${index}/${"x".repeat(700_000)}`
         : `/api/${index}`,
     );
-    // An unselected row also matches the combined filter below.
     values[2] = values[1]!;
     const original = sampleWebBundleAnalysis();
     const result =

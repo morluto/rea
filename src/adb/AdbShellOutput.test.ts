@@ -84,8 +84,6 @@ describe("parseDumpsysPackageOutput", () => {
     ).toBe("com.android.vending");
   });
 
-  // Package Manager prints an absent String field as the text "null"; a
-  // missing or empty declaration means the same absence (morluto/rea#3943).
   it.each([
     ["the literal null sentinel", "installerPackageName=null"],
     ["an empty value", "installerPackageName="],
@@ -97,8 +95,6 @@ describe("parseDumpsysPackageOutput", () => {
     });
   });
 
-  // A manifest may declare the literal string "null" as its version name and
-  // dumpsys prints it the same way as an absent one, so the text is kept.
   it("keeps a version name printed as the text null", () => {
     expect(
       parseDumpsysPackageOutput(

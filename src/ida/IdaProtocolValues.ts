@@ -2,7 +2,6 @@ import { z } from "zod";
 import { jsonValueSchema } from "../domain/jsonValue.js";
 import { AnalysisProtocolError } from "../domain/analysisErrorCore.js";
 
-/** Normalize an IDA hexadecimal coordinate without passing through a JavaScript number. */
 export const idaAddressSchema = z
   .string()
   .regex(/^(?:0x)?[0-9a-f]+$/iu)
@@ -11,10 +10,6 @@ export const idaAddressSchema = z
       `0x${BigInt(value.startsWith("0x") || value.startsWith("0X") ? value : `0x${value}`).toString(16)}`,
   );
 
-/**
- * Function identity only. Upstream size is an enclosing span, not body coverage;
- * retain it in the raw observation rather than requiring it for identity.
- */
 export const idaFunctionSchema = z.union([
   z.object({
     address: idaAddressSchema,
@@ -29,7 +24,6 @@ export const idaFunctionSchema = z.union([
 ]);
 export type IdaFunction = z.infer<typeof idaFunctionSchema>;
 
-/** Attached metadata describes the recorded input, whereas modern health names live paths. */
 export const attachedMetadataSchema = z
   .object({
     path: z.string().min(1),
@@ -38,7 +32,6 @@ export const attachedMetadataSchema = z
     base: idaAddressSchema,
   })
   .passthrough();
-/** A worker that is still busy right after opening reports this transient shape instead of its identity. */
 export const busyHealthSchema = z
   .object({
     status: z.literal("busy"),
@@ -60,12 +53,10 @@ export const modernHealthSchema = z
   })
   .passthrough();
 
-/** An upstream cursor must either finish or advance strictly to avoid replay loops. */
 export const cursorSchema = z.union([
   z.object({ next: z.int().nonnegative() }),
   z.object({ done: z.literal(true) }),
 ]);
-/** Offset pages and cursors must finish or advance strictly. */
 export const nextPageOffset = (
   next: number | null,
   current: number,
@@ -82,7 +73,6 @@ export const nextOffset = (
 ): number | null =>
   nextPageOffset("done" in cursor ? null : cursor.next, current);
 
-/** One `list_funcs` page: a single-query batch with an offset continuation. */
 export const modernPageSchema = z
   .array(
     z.object({
@@ -176,7 +166,6 @@ export const modernCalleesSchema = z
     }),
   )
   .length(1);
-/** Depth-one `callgraph` reply: one row per root, with function-only call edges. */
 export const modernCallGraphSchema = z
   .array(
     z
@@ -202,7 +191,6 @@ export const modernCallGraphSchema = z
   )
   .length(1);
 
-/** Parsed database lifecycle observations retain explicit ownership information. */
 export const openDatabaseSchema = z
   .object({
     success: z.literal(true),
@@ -211,15 +199,9 @@ export const openDatabaseSchema = z
       .passthrough(),
   })
   .passthrough();
-/**
- * ida-pro-mcp's database supervisor (snapshot c133c385) rejects an open whose
- * worker outlived IDA_MCP_OPEN_TIMEOUT with this sentence and the whole-second
- * deadline. Only that exact prefix is read; any other rejection keeps its text.
- */
 const SUPERVISOR_OPEN_TIMEOUT =
   /^idalib worker timed out after (\d+)s while opening and analyzing /u;
 
-/** The supervisor's open deadline in seconds when a rejection reports it. */
 export const supervisorOpenTimeoutSeconds = (
   reason: string,
 ): number | undefined => {
@@ -231,7 +213,6 @@ export const supervisorOpenTimeoutSeconds = (
     : undefined;
 };
 
-/** Only an explicit completed rejection preserves legacy no-worker cleanup. */
 export const rejectedOpenDatabaseSchema = z
   .object({
     error: z.string().min(1),
@@ -263,23 +244,16 @@ export const closeDatabaseSchema = z
     backend: z.enum(["worker", "gui"]),
   })
   .passthrough();
-/** Supervisor response when the requested worker was already reaped. */
 export const absentDatabaseCloseSchema = (sessionId: string) =>
   z
     .object({ error: z.literal(`Session not found: ${sessionId}`) })
     .passthrough();
 
-// Piped, so a malformed coordinate is a schema issue and never reaches BigInt.
 const hexCoordinate = z
   .string()
   .regex(/^0x[0-9a-f]+$/iu)
   .pipe(z.transform((value) => BigInt(value)));
 
-/**
- * The minimal `survey_binary` reply, reduced to validated segment intervals
- * (exclusive ends). Any malformed, reversed or inconsistent fact rejects the
- * whole reply, because a membership answer needs every segment.
- */
 export const surveySegmentsSchema = z
   .object({
     statistics: z
@@ -309,7 +283,6 @@ export const surveySegmentsSchema = z
         message: "survey segment count disagrees with its statistics",
       });
     for (const { start, end, size } of segments) {
-      // A malformed row has already reported its own issue; refinements still run.
       if (typeof start !== "bigint" || typeof end !== "bigint") continue;
       if (start >= end || (size !== undefined && size !== end - start))
         context.addIssue({
@@ -319,20 +292,6 @@ export const surveySegmentsSchema = z
     }
   });
 
-/**
- * Translate a `search_strings` literal query into a candidate regex for upstream
- * `find_regex` across all IDA protocols (`modern`, `hexrays`, and `native`)
- * while keeping REA's ECMAScript Unicode simple case folding as the final filter.
- *
- * Across all 1,114,112 Unicode code points, only U+017F (`ſ` ↔ `s`/`S`) and
- * U+212A (`K` ↔ `k`/`K`) fold to ASCII under `/iu`. Spelling them inline as
- * `(?:[sS]|\u017f)` and `(?:[kK]|\u212a)` matches both Unicode regex engines
- * (Python `re`) and UTF-8-as-bytes matchers (`ida-free-mcp`) without a catch-all
- * wildcard that forces every non-ASCII string across paginated RPCs.
- *
- * Returns `undefined` when ill-formed UTF-16 surrogates or non-ASCII
- * case-insensitive characters require unfiltered enumeration.
- */
 export const idaLiteralSearchPattern = (
   pattern: string,
   caseSensitive: boolean,
@@ -343,8 +302,6 @@ export const idaLiteralSearchPattern = (
     /[.*+?^${}()|[\]\\]/gu,
     "\\$&",
   );
-  // Spell ASCII variants (plus U+017F/U+212A simple folds) explicitly rather
-  // than depending on upstream regex case flags or locale rules.
   if (!caseSensitive)
     literal = literal.replace(/[a-z]/gu, (char) => {
       if (char === "s") return "(?:[sS]|\u017f)";

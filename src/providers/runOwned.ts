@@ -28,29 +28,14 @@ import type { Result } from "../domain/result.js";
 import { classifyProviderFailure } from "./classifyProviderFailure.js";
 import { artifactCloseFailureDialect } from "./artifactCloseFailure.js";
 
-/** What closing the work's owner established. */
 export type CleanupOutcome =
   | { readonly kind: "released" }
   | { readonly kind: "retained"; readonly failure: AnalysisError };
 
-/**
- * Work, owner cleanup and cancellation composed by one precedence rule:
- * - a recorded failure stays primary; a later cancellation is attached to it;
- * - cancellation observed before commit turns a completed value into a
- *   cancellation that keeps the value (see `CompletedValueRecord`);
- * - cancellation observed after commit keeps the completed value;
- * - unconfirmed cleanup never replaces the primary. A completed value whose
- *   cleanup is unconfirmed is a `cleanup_incomplete` error that keeps the
- *   value (the documented one-shot contract);
- * - an elapsed work budget is a timeout, not a cancellation, and keeps a
- *   completed value the way a pre-commit cancellation does; a caller abort
- *   stays a cancellation even when the budget also elapsed.
- */
 export type Finalized<Value> =
   | {
       readonly kind: "completed";
       readonly value: Value;
-      /** A cancellation observed after the commit cutoff. */
       readonly lateCancellation?: unknown;
     }
   | {
@@ -69,22 +54,13 @@ export type Finalized<Value> =
       readonly cleanup: CleanupOutcome;
     };
 
-/** A completed value recovered from a failure whose only cause was cleanup. */
 export interface RecoveredCompletion<Value> {
   readonly value: Value;
-  /** Diagnostics a later pre-commit cancellation carries, such as the resolved cleanup history. */
   readonly cancellationDiagnostics?: Readonly<Record<string, JsonValue>>;
 }
 
-/** The error that replaces a completed value and must keep it. */
 export type CompletedValueReplacement = "cancellation" | "failure";
 
-/**
- * How an error that replaces a completed value keeps it: as its partial
- * observation, or as diagnostics when the value is not an observation a
- * caller can recover. The replacement lets a producer keep a different
- * projection for a cancellation than for a cleanup or publication failure.
- */
 export type CompletedValueRecord<Value> =
   | {
       readonly partial: (
@@ -113,58 +89,25 @@ interface RunOwnedBaseOptions<Value> {
   readonly providerId: string;
   readonly operation: string;
   readonly signal?: AbortSignal | undefined;
-  /**
-   * Bounds the work by its work budget and `close` by its finalize budget.
-   * The work's signal aborts with `OwnerCancellation.deadlineElapsed` when the
-   * work budget elapses, and the outcome is an `AnalysisTimeoutError`. A
-   * close that outlasts the finalize budget leaves cleanup incomplete: the
-   * leases stay retained (or, without leases, the close still running is the
-   * lease) and their confirmed release later resolves it. Publication
-   * (`commit`) is outside both budgets.
-   */
   readonly deadline?: Deadline | undefined;
-  /**
-   * The provider's recovery for an elapsed work budget, carried by the
-   * `AnalysisTimeoutError` that budget produces. Its diagnostics are added to
-   * the ones the replaced outcome recorded. Without it the timeout names only
-   * the operation and its work budget.
-   */
   readonly timeoutRecovery?: AnalysisTimeoutRecovery | undefined;
-  /** Release owned resources with the primary outcome available before cleanup. */
   readonly close?: (primary: Result<Value, AnalysisError>) => Promise<void>;
-  /** Existing contracts can keep a failed close primary over cancellation of completed work. */
   readonly cleanupFailureBeforeCancellation?: true;
-  /** Preserve a provider's published cleanup envelope. The finalizer binds both owners. */
   readonly composeCleanupFailure?: (
     primary: AnalysisError,
     cleanup: AnalysisError,
   ) => AnalysisError;
-  /** Retain separately bounded command output alongside the observation on cancellation. */
   readonly capturedOutput?: (
     value: Value,
     replacedBy: CompletedValueReplacement,
   ) => AnalysisCapturedOutput | undefined;
-  /** Names the owned resources when a non-REA close failure names none. */
   readonly fallbackResource?: string;
-  /**
-   * The exact leases whose confirmed release resolves a close failure; they
-   * also attribute its resources. Omit them when close throws an error its
-   * producer already bound, or an artifact reader failure that names its own
-   * retained leases.
-   */
   readonly cleanupLeases?: readonly AnalysisCleanupLease[];
-  /**
-   * Publishes a completed value. Cancellation observed before it runs cancels
-   * the work; cancellation observed after it keeps the committed value.
-   */
   readonly commit?: (value: Value) => Promise<void>;
-  /** Observe the primary outcome before close may change its cleanup status. */
   readonly inspectPrimary?: (primary: Result<Value, AnalysisError>) => void;
-  /** Recover a completed value from a primary failure after close settled. */
   readonly recoverCompleted?: (
     primary: AnalysisError,
     observed: {
-      /** The primary reported unconfirmed cleanup before close and not after. */
       readonly cleanupResolvedByClose: boolean;
       readonly cleanup: CleanupOutcome;
     },
@@ -222,7 +165,6 @@ const closeFailure = (
   );
 };
 
-/** The work's signal: the caller's, plus the work budget when one is set. */
 const boundWork = (
   signal: AbortSignal | undefined,
   deadline: Deadline | undefined,
@@ -234,8 +176,6 @@ const boundWork = (
   if (deadline === undefined)
     return { signal, elapsed: () => false, stop: () => undefined };
   const budget = new AbortController();
-  // A budget that elapsed before work starts is already aborted, so the work
-  // never sees a live signal it cannot finish under.
   if (deadline.expired()) budget.abort(OwnerCancellation.deadlineElapsed);
   const timer = setTimeout(
     () => budget.abort(OwnerCancellation.deadlineElapsed),
@@ -246,18 +186,11 @@ const boundWork = (
       signal === undefined
         ? budget.signal
         : AbortSignal.any([signal, budget.signal]),
-    // Work that settles without yielding to the timer still overran the
-    // budget when the monotonic deadline has passed.
-    elapsed: () => budget.signal.aborted || deadline.expired(),
+    elapsed: () => isAborted(budget.signal) || deadline.expired(),
     stop: () => clearTimeout(timer),
   };
 };
 
-/**
- * Await close within the finalize budget. When the budget elapses first, the
- * close keeps running and the returned failure stays incomplete until the
- * exact leases (or, without them, that close) confirm release.
- */
 const closeWithin = async <Value>(
   options: Pick<
     RunOwnedBaseOptions<Value>,
@@ -288,8 +221,6 @@ const closeWithin = async <Value>(
   } finally {
     clearTimeout(timer);
   }
-  // Without exact leases, the close still running is the lease: its success
-  // confirms release.
   const supplied =
     options.cleanupLeases !== undefined && options.cleanupLeases.length > 0
       ? options.cleanupLeases
@@ -313,10 +244,6 @@ const closeWithin = async <Value>(
   );
   new AnalysisCleanupLeaseGroup(failure, leases);
   if (supplied === undefined) {
-    // A late rejection names its own retry owner: a producer-bound error, or
-    // an artifact reader failure with its leases. Completion and resource
-    // attribution then follow that owner, the same way an in-budget close
-    // failure would; an unattributed rejection keeps the close's fallback.
     let late: AnalysisError | undefined;
     failure.bindCleanupReleaseClaim({
       get cleanupReleased() {
@@ -331,9 +258,6 @@ const closeWithin = async <Value>(
           : undefined;
       if (readerLeases !== undefined)
         new AnalysisCleanupLeaseGroup(rejection, readerLeases);
-      // A rejection that carries no cleanup of its own (such as a
-      // cancellation) names no owner: the close's lease stays unreleased. One
-      // whose owner already released (a retry finished first) still names it.
       if (!rejection.carriesCleanup) return;
       late = rejection;
       if (cause instanceof AnalysisError || readerLeases !== undefined)
@@ -343,7 +267,6 @@ const closeWithin = async <Value>(
   return failure;
 };
 
-/** Run owned work, close its owner, and apply the finalization precedence once. */
 export const runOwned = async <Value>(
   work: (
     signal: AbortSignal | undefined,
@@ -360,10 +283,7 @@ export const runOwned = async <Value>(
       error:
         cause instanceof AnalysisError
           ? cause
-          : // The budget's abort is this boundary's own typed reason, so work
-            // that throws it (throwIfAborted) observed the budget. A caller's
-            // reason is opaque and never classifies a thrown value.
-            bound.elapsed() && cause === OwnerCancellation.deadlineElapsed
+          : bound.elapsed() && cause === OwnerCancellation.deadlineElapsed
             ? cancelledBy(options.operation, OwnerCancellation.deadlineElapsed)
             : new ProviderAdapterError(options.providerId, options.operation, {
                 cause,
@@ -371,9 +291,6 @@ export const runOwned = async <Value>(
     };
   }
   bound.stop();
-  // A caller abort stays a cancellation even when the budget also elapsed.
-  // Budget expiry is tracked apart from the caller: the caller may abort
-  // after the budget did, and its reason still takes precedence below.
   const budgetElapsed = bound.elapsed();
   const workTimedOut = budgetElapsed && !isAborted(options.signal);
   let committed = false;
@@ -409,8 +326,6 @@ export const runOwned = async <Value>(
   const hadIncompleteCleanup = !primary.ok && primary.error.cleanupIncomplete;
   let cleanup: CleanupOutcome = { kind: "released" };
   try {
-    // Owners may resolve the primary's retained cleanup during close; only
-    // they can confirm it, so its status is read again afterwards.
     const unfinished =
       options.close === undefined
         ? undefined
@@ -421,8 +336,6 @@ export const runOwned = async <Value>(
     const failure = closeFailure(cause, options);
     const leases =
       options.cleanupLeases ??
-      // A reader failure's leases are authoritative only for the cleanup it
-      // reports.
       (cause instanceof ArtifactReaderFailure && cause.cleanup !== undefined
         ? cause.cleanupLeases
         : undefined);
@@ -466,8 +379,6 @@ export const runOwned = async <Value>(
   ) {
     const publication = await commit(outcome.value);
     if (!publication.ok) {
-      // Publication is the last awaited step; a cancellation during it stays
-      // attached to the publication failure without replacing it.
       outcome = publication;
       if (isAborted(signal))
         analysisErrorWithCancellation(
@@ -476,7 +387,6 @@ export const runOwned = async <Value>(
         );
     }
   }
-  // Whether this outcome is the work's own observation of the budget's abort.
   const budgetCancellation = (error: AnalysisError): boolean => {
     const primaryError = primaryAnalysisError(error);
     return (
@@ -484,8 +394,6 @@ export const runOwned = async <Value>(
       primaryError.cause === OwnerCancellation.deadlineElapsed
     );
   };
-  // A replacement keeps the failures the replaced error recorded, and its
-  // live cleanup as its own dependency, so neither is lost.
   const replacing = (
     replaced: AnalysisError,
     replacement: AnalysisError,
@@ -504,10 +412,6 @@ export const runOwned = async <Value>(
       : replacement;
   };
   if (budgetElapsed && isAborted(signal)) {
-    // The caller aborted after the budget, during work or cleanup: a caller
-    // abort stays a cancellation, and its reason replaces the budget's. A
-    // late completed value becomes that cancellation below, as any
-    // pre-commit cancellation does.
     if (!outcome.ok && budgetCancellation(outcome.error))
       outcome = {
         ok: false,
@@ -558,7 +462,6 @@ export const runOwned = async <Value>(
       );
     };
     if (outcome.ok && !committed) {
-      // The value arrived after the budget elapsed and was not published.
       outcome = {
         ok: false,
         error: timeout(
@@ -566,8 +469,6 @@ export const runOwned = async <Value>(
         ),
       };
     } else if (!outcome.ok && budgetCancellation(outcome.error))
-      // The work observed the budget's abort; that cancellation is the
-      // timeout's cause, and the cleanup it retains stays bound.
       outcome = {
         ok: false,
         error: replacing(outcome.error, timeout(outcome.error, outcome.error)),
@@ -579,9 +480,6 @@ export const runOwned = async <Value>(
     outcome.error.cleanupIncomplete
   )
     cleanup = { kind: "retained", failure: outcome.error };
-  // The kind follows the primary failure, so a producer's composite whose
-  // primary is a cancellation is cancelled, and a failure that only retains a
-  // later cancellation as a secondary stays failed.
   let cancelled =
     !outcome.ok &&
     primaryAnalysisError(outcome.error) instanceof AnalysisCancelledError;
@@ -649,7 +547,6 @@ export const runOwned = async <Value>(
   };
 };
 
-/** The single Result a caller sees for a finalized outcome. */
 export const finalizedResult = <Value>(
   finalized: Finalized<Value>,
 ): Result<Value, AnalysisError> =>

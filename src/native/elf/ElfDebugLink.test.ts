@@ -250,7 +250,6 @@ it("reports conflicting build-ids without selecting a lookup path", async () => 
   expect(report.build_id.status).toBe("conflict");
   expect(report.build_id.hex).toBeNull();
   expect(report.build_id.ids).toEqual([FIXTURE_BUILD_ID_HEX, "aa".repeat(20)]);
-  // Each contributing note keeps its file ranges so a conflict is traceable.
   const [first, second] = report.build_id.sources;
   expect(report.build_id.sources.map((source) => source.hex)).toEqual([
     FIXTURE_BUILD_ID_HEX,
@@ -425,7 +424,6 @@ it("counts legacy .zdebug_info as present candidate debug info", async () => {
   expect(report.candidate).toMatchObject({ debug_info: "present" });
 });
 
-/** Point one named section of a little-endian ELF64 candidate past its end. */
 const moveSectionPastEnd = (candidate: Buffer, name: string): Buffer => {
   const damaged = Buffer.from(candidate);
   const declared = readElfImage(candidate, "elf-directory").sections.find(

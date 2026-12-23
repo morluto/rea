@@ -10,7 +10,10 @@ import {
   FILE_STRINGS_PROVIDER,
 } from "../domain/investigationProviders.js";
 import { ok } from "../domain/result.js";
-import { BINARY_DIAGNOSTICS_TOOL_CONTRACTS } from "../contracts/native/binaryDiagnosticsToolContracts.js";
+import {
+  BINARY_DIAGNOSTICS_TOOL_CONTRACTS,
+  FIRMWARE_VECTOR_TABLE_DESCRIPTION,
+} from "../contracts/native/binaryDiagnosticsToolContracts.js";
 import { deliverCliAnalysisEvidence } from "./analysisEvidenceDelivery.js";
 import { cliPublicationInvocation } from "./cliEvidencePublication.js";
 import {
@@ -37,7 +40,6 @@ type BinaryDiagnosticsOperation =
 const contract = <Name extends BinaryDiagnosticsOperation>(name: Name) =>
   contractNamed(BINARY_DIAGNOSTICS_TOOL_CONTRACTS, name);
 
-/** Inspect operator-selected files through the same shared workflow as MCP. */
 export const registerBinaryDiagnosticsCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -625,8 +627,6 @@ export const registerBinaryDiagnosticsCommands = (
             { signal: context.signal },
             retention,
           );
-          // Summary delivery returns no inline entries; project the summary and
-          // publish its bundle from the uncapped parent Evidence.
           if (
             result.ok &&
             context.delivery?.detail === "summary" &&
@@ -686,8 +686,7 @@ export const registerBinaryDiagnosticsCommands = (
     logger,
     contract("inspect_firmware_vector_table"),
     {
-      description:
-        "Decode an ARM M-profile, ARM A/R, RISC-V mtvec, AVR, or M68000 interrupt/exception vector table without executing it",
+      description: FIRMWARE_VECTOR_TABLE_DESCRIPTION,
       ...pathWithEvidence,
       fields: {
         path: { description: "Local firmware binary or flash dump" },

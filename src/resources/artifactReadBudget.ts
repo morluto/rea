@@ -26,10 +26,6 @@ const exhausted = (
   return failure;
 };
 
-/**
- * Count the header prefix the reader parses and every positional read of
- * `handle` against `budget`, failing before the read that would exceed it.
- */
 export const budgetArtifactReads = (
   handle: StableArtifactHandle,
   budget: ArtifactReadBudget,
@@ -55,12 +51,6 @@ export const budgetArtifactReads = (
   };
 };
 
-/**
- * The typed refusal for an exhausted read allowance, or undefined for any
- * other cause. The reads counted so far are only a lower bound on what the
- * image needs, since later reads depend on structures not yet decoded, so they
- * stay in `required_read_bytes` and the limit reports no `required_value`.
- */
 export const artifactReadBudgetConstraint = (
   operation: string,
   cause: unknown,
@@ -93,10 +83,6 @@ export const artifactReadBudgetConstraint = (
   );
 };
 
-/**
- * A file larger than the identity pass admits. `max_file_bytes` does not
- * raise this ceiling; it bounds only the bytes the reader reads.
- */
 export const artifactFileCeilingConstraint = (
   operation: string,
   cause: ArtifactReaderFailure,

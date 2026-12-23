@@ -441,7 +441,6 @@ it
       cleaned: true,
       unverified: [{ pid: 908, diagnostic }],
     });
-    // EACCES alone and a withheld member of the owned group stay fail-closed.
     for (const [processGroupId, environmentRestriction] of [
       [908, undefined],
       [100, restriction],
@@ -540,8 +539,6 @@ it("keeps a matching-token replacement through omission and retries cleanup only
         ]),
       ),
     runTokens: async (entries) => {
-      // The token belongs to the replacement, but the surrounding identity
-      // reads straddle reuse and therefore cannot yet grant signal authority.
       replaced = true;
       return new Map(
         entries.map(({ pid }) => [
@@ -1453,8 +1450,6 @@ it("fails closed when candidate PIDs change identity during token reading", asyn
       diagnostic: "process identity changed during token validation",
     })),
   });
-  // Retry the exact candidate generations with native identity reads; do not
-  // rescan the full process table, which would add unrelated transient rows.
   expect(listProcesses).toHaveBeenCalledTimes(1);
 });
 

@@ -100,7 +100,6 @@ describe("postgrestQuery syntax parser and evaluator", () => {
     expect(evaluatePostgrestFilter(eq!, "list-1")).toBe(true);
     expect(evaluatePostgrestFilter(eq!, "list-2")).toBe(false);
 
-    // Whole-value JSON equality (eq.["sea"] matches ["sea"], eq.sea does not match array membership).
     const eqJsonArray = parsePostgrestFilter('eq.["sea"]')!;
     const eqScalarInArray = parsePostgrestFilter("eq.sea")!;
     expect(evaluatePostgrestFilter(eqJsonArray, ["sea"])).toBe(true);
@@ -143,7 +142,6 @@ describe("postgrestQuery syntax parser and evaluator", () => {
       nulls: "first",
     });
 
-    // SQL three-valued NULL handling: negative/negated comparison filters exclude null/undefined, while `is` remains boolean.
     const neqClosed = parsePostgrestFilter("neq.closed")!;
     const notEqClosed = parsePostgrestFilter("not.eq.closed")!;
     const notInClosed = parsePostgrestFilter("not.in.(closed,archived)")!;
@@ -175,7 +173,6 @@ describe("postgrestQuery syntax parser and evaluator", () => {
       true,
     );
 
-    // Ordinary API literal filter values shaped like PostgREST operators keep working; PostgREST routes prefer operator semantics.
     const ordinaryEntities = [
       {
         type: "tickets",
@@ -231,7 +228,6 @@ describe("postgrestQuery syntax parser and evaluator", () => {
       status: { role: "filter", field: "status", syntax: "postgrest" },
     });
 
-    // Null placement modifiers override default asc/desc null placement in evaluateQuery.
     const scoredEntities = [
       {
         type: "items",
@@ -278,6 +274,59 @@ describe("postgrestQuery syntax parser and evaluator", () => {
       { parameter: "list_id", operator: "eq", values: ["list-2"] },
       { parameter: "id", operator: "in", values: ["a", "b"] },
     ]);
+  });
+
+  it("accepts PostgREST order values that omit the ascending direction", () => {
+    expect(parsePostgrestOrder("score")).toEqual({
+      column: "score",
+      descending: false,
+    });
+    expect(parsePostgrestOrder("score.nullsfirst")).toEqual({
+      column: "score",
+      descending: false,
+      nulls: "first",
+    });
+    expect(parsePostgrestOrder("score.nullslast")).toEqual({
+      column: "score",
+      descending: false,
+      nulls: "last",
+    });
+    const rows = [
+      {
+        type: "items",
+        collection: "/rest/v1/items",
+        id: "a",
+        fields: { id: "a", score: 10 },
+        view_fields: [],
+        record_ordinals: [0],
+      },
+      {
+        type: "items",
+        collection: "/rest/v1/items",
+        id: "b",
+        fields: { id: "b", score: null },
+        view_fields: [],
+        record_ordinals: [0],
+      },
+      {
+        type: "items",
+        collection: "/rest/v1/items",
+        id: "c",
+        fields: { id: "c", score: 20 },
+        view_fields: [],
+        record_ordinals: [0],
+      },
+    ];
+    const parameters = {
+      order: { role: "sort", syntax: "postgrest" },
+    } as const;
+    const idsFor = (order: string) =>
+      evaluateQuery(parameters, new Map([["order", order]]), rows)?.page.map(
+        (row) => row.id,
+      );
+    expect(idsFor("score")).toEqual(["a", "c", "b"]);
+    expect(idsFor("score.nullsfirst")).toEqual(["b", "a", "c"]);
+    expect(idsFor("score.nullslast")).toEqual(["a", "c", "b"]);
   });
 
   it("keeps PostgREST tables, RPCs, and edge functions as distinct manifest tools under default template rules", () => {
@@ -402,7 +451,6 @@ describe("PostgREST RPC and edge-function write linking in environment export", 
     });
     expect(coverage.writes.withheld).toEqual([]);
 
-    // Learned PostgREST filter evaluates eq. and in.(...) dynamically on entities.
     const queried = evaluateQuery(
       itemsView.query!.parameters,
       new Map([
@@ -486,7 +534,6 @@ describe("PostgREST RPC and edge-function write linking in environment export", 
   });
 
   it("explains precisely when an RPC or edge-function write cannot be linked to a modelled PostgREST read", () => {
-    // Case A: RPC returns a parent list id that only appears as a foreign-key PostgREST filter on another table.
     const filterOnly = extractState([
       {
         method: "GET",
@@ -517,7 +564,6 @@ describe("PostgREST RPC and edge-function write linking in environment export", 
       }),
     );
 
-    // Case B: Edge function returns no candidate entity identity.
     const noId = extractState([
       {
         method: "GET",
@@ -542,7 +588,6 @@ describe("PostgREST RPC and edge-function write linking in environment export", 
       }),
     );
 
-    // Case C: RPC creates into a table whose view is recorded-only (no-init-recording).
     const recordedOnly = extractState([
       {
         method: "POST",

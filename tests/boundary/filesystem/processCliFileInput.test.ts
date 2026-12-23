@@ -89,7 +89,6 @@ describe("process CLI error projection", () => {
           analysisErrorProjectionSchema.parse(projection).remediation.action;
         expect(action).not.toContain("SECRET");
         expect(action).not.toMatch(/\bretry\b/iu);
-        // The caller receives the process boundary's own recovery.
         expect(action).toBe(PROCESS_UNEXPECTED_FAILURE_REMEDIATION);
       } finally {
         read.mockRestore();
@@ -224,7 +223,6 @@ it("keeps a physical read primary when its cause is also the abort reason", asyn
   }
 });
 
-/** The process CLI's input-file refusal, naming whether reading or parsing failed. */
 const inputFileIssue = (fileReason: string) => ({
   path: ["input_file"],
   reason: "invalid_value",
@@ -519,7 +517,6 @@ it("reports a comparison capture whose file close fails as incomplete cleanup", 
         diagnostics: { reason: "injected file close failure" },
       },
     });
-    // The handle stays with its owner rather than being reported closed.
     expect(owner?.handle.fd).toBeGreaterThanOrEqual(0);
   } finally {
     close.mockRestore();
@@ -541,7 +538,6 @@ it("retries a transient comparison capture close refusal through its owner", asy
     expect(await compareProcessCaptureFiles(path, path)).toMatchObject({
       operation: "compare_process_captures",
     });
-    // The refused close and its retry, then the right capture's close.
     expect(close).toHaveBeenCalledTimes(3);
   } finally {
     close.mockRestore();
@@ -659,8 +655,6 @@ it.each([
     const closingScope = vi
       .spyOn(ArtifactResourceScope.prototype, "close")
       .mockImplementationOnce(async function (this: ArtifactResourceScope) {
-        // A real descriptor is retained at the final input-scope boundary;
-        // this supplies cleanup authority, not a fabricated ownership receipt.
         this.retain({ kind: "file-handle", resource: path, handle: owner });
         await realScopeClose.call(this);
       });

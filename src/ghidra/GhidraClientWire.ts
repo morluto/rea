@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import type { Socket } from "node:net";
 
 import {
@@ -28,7 +29,6 @@ import type {
   GhidraSessionFailureFactory,
 } from "./GhidraSessionError.js";
 
-/** Dependencies needed to write one authenticated line and await its reply. */
 export interface GhidraWireOptions {
   readonly getSocket: () => Socket | undefined;
   readonly getToken: () => string | undefined;
@@ -39,17 +39,13 @@ export interface GhidraWireOptions {
   >;
   readonly logger: Logger;
   readonly failure: GhidraSessionFailureFactory;
-  /** Effective Ghidra request ceiling; the bridge itself enforces none. */
   readonly bridgeMaxRequestBytes: BridgeMaxRequestBytes;
-  /** Effective reply line ceiling, admitted with each request. */
   readonly bridgeMaxReplyBytes: BridgeMaxReplyBytes;
 }
 
-/** Owns the socket write and pending-reply lifecycle for one bridge session. */
 export class GhidraWire {
   readonly #options: GhidraWireOptions;
   #replyLimit: BridgeMaxReplyBytes = DEFAULT_BRIDGE_MAX_REPLY;
-  /** Reply ceilings of written requests whose replies have not settled. */
   readonly #inFlightReplyLimits = new Map<number, BridgeMaxReplyBytes>();
   #sessionLimits: GhidraAdmittedLimits | undefined;
 
@@ -57,12 +53,6 @@ export class GhidraWire {
     this.#options = options;
   }
 
-  /**
-   * The ceiling for the next reply line. The stream measures a line before it
-   * can read the reply's id, so while requests overlap (a shutdown written
-   * beside an active request) the largest in-flight ceiling applies. With
-   * none in flight it is the ceiling of the request last written.
-   */
   replyLimit(): BridgeMaxReplyBytes {
     let selected: BridgeMaxReplyBytes | undefined;
     for (const limit of this.#inFlightReplyLimits.values())
@@ -71,11 +61,6 @@ export class GhidraWire {
     return selected ?? this.#replyLimit;
   }
 
-  /**
-   * Copy the effective request and reply ceilings in the admitting caller's
-   * context. A malformed launch seed no override covers is an admission
-   * refusal carrying its `ConfigurationError`.
-   */
   admitLimits(): Result<GhidraAdmittedLimits, GhidraSessionError> {
     const requestLimit = admitBridgeRequestLimit(
       this.#options.bridgeMaxRequestBytes,
@@ -101,7 +86,6 @@ export class GhidraWire {
     return limits;
   }
 
-  /** Ceilings admitted when the current session started, for its cleanup. */
   sessionLimits(): GhidraAdmittedLimits | undefined {
     return this.#sessionLimits;
   }
@@ -112,7 +96,6 @@ export class GhidraWire {
     });
   }
 
-  /** Write one authenticated request and return its correlated reply. */
   async request(
     method: string,
     params: JsonValue,
@@ -174,8 +157,6 @@ export class GhidraWire {
       payloadValue,
       requestLimit.maximumBytes,
     );
-    // Refuse before registering the operation and before any socket write, so
-    // an oversized request never reaches the bridge or occupies a pending key.
     if (payloadBytes > requestLimit.maximumBytes) {
       const oversize = bridgeRequestOversizeError(
         method,
@@ -192,8 +173,6 @@ export class GhidraWire {
     // admission. An oversized hint never reaches the socket and must not
     // replace the previous owner.
     options.onAdmitted?.();
-    // Only the request being written owns the next reply's ceiling; a
-    // refused or still-queued request never changes it.
     this.#replyLimit = replyLimit;
     this.#inFlightReplyLimits.set(id, replyLimit);
     const response = this.#options.pending.wait(id, {
@@ -214,8 +193,6 @@ export class GhidraWire {
       ...(options.signal === undefined ? {} : { signal: options.signal }),
       cancelledValue: () => err(this.#cancelled(options.signal)),
     });
-    // A cancel is a request frame with its own id and no reply: the reply of
-    // the request it names is the acknowledgement.
     const onInterrupt = (): void => {
       if (!this.#options.pending.has(id) || socket.destroyed) return;
       socket.write(
@@ -227,7 +204,8 @@ export class GhidraWire {
         })}\n`,
       );
     };
-    options.interrupt?.addEventListener("abort", onInterrupt, { once: true });
+    const subscription =
+      options.interrupt && addAbortListener(options.interrupt, onInterrupt);
     socket.write(`${payload}\n`, (cause) => {
       if (cause !== undefined && cause !== null)
         this.#options.pending.settle(
@@ -242,7 +220,7 @@ export class GhidraWire {
         );
     });
     const result = await response.finally(() => {
-      options.interrupt?.removeEventListener("abort", onInterrupt);
+      subscription?.[Symbol.dispose]();
       this.#inFlightReplyLimits.delete(id);
     });
     this.#options.logger[result.ok ? "debug" : "warn"](
@@ -252,10 +230,6 @@ export class GhidraWire {
     return result;
   }
 
-  /**
-   * Stop read-ahead workers without waiting for the Program request ahead of
-   * them. Like cancel, this frame has no reply.
-   */
   abandonReadAhead(): void {
     const socket = this.#options.getSocket();
     const token = this.#options.getToken();

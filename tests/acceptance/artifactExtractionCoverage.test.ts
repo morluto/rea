@@ -104,7 +104,6 @@ cliTest.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
   },
 );
 
-// APFS rejects the raw FF basename with EILSEQ; match the filename-byte lane.
 cliTest.skipIf(process.platform !== "linux").for([false, true])(
   "preserves extraction traversal uncertainty through CLI and stdio MCP (opaque name: %s)",
   async (withOpaqueName, { cli }) => {

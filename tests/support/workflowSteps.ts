@@ -1,5 +1,20 @@
+import { readFile } from "node:fs/promises";
 import { runInNewContext } from "node:vm";
+import { parse } from "yaml";
 import { z } from "zod";
+
+let ciWorkflow: { source: string; value: unknown } | undefined;
+
+export async function readWorkflow(filename = "ci.yml"): Promise<unknown> {
+  const source = await readFile(
+    new URL(`../../.github/workflows/${filename}`, import.meta.url),
+    "utf8",
+  );
+  if (filename !== "ci.yml") return parse(source);
+  if (ciWorkflow?.source !== source)
+    ciWorkflow = { source, value: parse(source) };
+  return structuredClone(ciWorkflow.value);
+}
 
 export const stepsSchema = z.array(
   z.object({
@@ -13,7 +28,6 @@ export const stepsSchema = z.array(
   }),
 );
 
-// Evaluate the boolean and string subset used by the checked-in CI steps.
 export function conditionValue(
   condition: string | undefined,
   context: Record<string, unknown>,
@@ -23,8 +37,6 @@ export function conditionValue(
   const expression = condition.startsWith("${{")
     ? condition.slice(3, -2)
     : condition;
-  // GitHub applies success() to step conditions that have no status function.
-  // Ignore quoted function spellings; environment values use raw expressions.
   const unquoted = expression.replace(/'(?:''|[^'])*'/gu, "");
   const guarded =
     kind === "step" &&

@@ -18,8 +18,6 @@ import { analyzeJavaScriptApplication } from "../../support/javascriptApplicatio
 
 it("checks native client fixture Evidence, provenance, and every result observation", async () => {
   const target = await createTestTempDirectory("rea-client-evidence-");
-  // Independent source exercises the verifier's expectations through production
-  // analysis instead of manufacturing a copy of its graph representation.
   await writeFile(
     join(target, "result.js"),
     'export function result() { return { count: 7, clientCompatibility: "REA_CLIENT_FIXTURE" }; }',
@@ -144,7 +142,6 @@ it("checks native client fixture Evidence, provenance, and every result observat
       projection_complete: false,
     },
   });
-  // Establish schema-valid fixtures so rejection proves the client assertion.
   toolContract("analyze_javascript_application").outputSchema.parse(incomplete);
   await expect(
     assertClientJavaScriptFixtureEvidence(incomplete, target),

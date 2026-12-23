@@ -18,20 +18,24 @@ const swfRegions = (
   createDecoder: (size) => createSwfDecoder(size, limits, expandedBytes),
   describe: (movie) => ({
     metadata: movie.metadata,
-    regions: movie.binaryData.map(({ metadata, bytes }) => ({
-      path: `binary-data/${String(metadata.character_id)}.${metadata.nested_swf_signature === null ? "bin" : "swf"}`,
-      byteOffset:
-        movie.metadata.signature === "FWS"
-          ? metadata.normalized_payload_offset
-          : null,
-      formatMetadata: metadata,
-      bytes,
-    })),
+    regions: [...movie.binaryData, ...movie.scripts].map(
+      ({ metadata, bytes }, index) => ({
+        path:
+          metadata.kind === "swf-script"
+            ? `scripts/${String(index - movie.binaryData.length + 1)}.${metadata.tag_code === 12 || metadata.tag_code === 59 ? "avm1" : "abc"}`
+            : `binary-data/${String(metadata.character_id)}.${metadata.nested_swf_signature === null ? "bin" : "swf"}`,
+        byteOffset:
+          movie.metadata.signature === "FWS"
+            ? metadata.normalized_payload_offset
+            : null,
+        formatMetadata: metadata,
+        bytes,
+      }),
+    ),
     coverage: { status: "complete", limitations: [] },
   }),
 });
 
-/** Inspect the top-level SWF tag stream and serve selected binary-data payloads. */
 export class SwfArtifactReader extends DecodedRegionArtifactReader<SwfMovie> {
   constructor(
     path: string,

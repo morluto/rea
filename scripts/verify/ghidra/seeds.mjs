@@ -32,8 +32,6 @@ const workspaceFixture = await VerifierFixture.open({
 const workspace = workspaceFixture.path;
 const run = createVerifierRun();
 let supervisor;
-// The owned Ghidra process may still use the workspace: its stop confirms
-// before the root is removed.
 workspaceFixture.releaseAfter(async () => {
   if (supervisor === undefined) return;
   const stopped = await supervisor.stop();
@@ -43,8 +41,6 @@ workspaceFixture.releaseAfter(async () => {
 await withVerifierFixture(workspaceFixture, async () => {
   const target = join(workspace, "seed-functions.bin");
   const seeds = join(workspace, "seeds.tsv");
-  // Falling through from the lower entry reaches the higher entry. Creating
-  // the higher function first is what keeps the two function bodies separate.
   await writeFile(target, Buffer.from([0x90, 0x90, 0xc3]));
   await writeFile(
     seeds,
@@ -62,7 +58,6 @@ await withVerifierFixture(workspaceFixture, async () => {
     "ReaSeedRegressionProbe.java",
     seeds,
   ]);
-  // Headless can exit zero after a script fails, so require the probe's marker.
   assert.ok(output.includes("REA_SEED_REGRESSION_OK "), output);
 
   const analyzer = "Decompiler Switch Analysis";
@@ -82,7 +77,6 @@ await withVerifierFixture(workspaceFixture, async () => {
     disabled,
   );
 
-  // Installed, but Ghidra registers them only for specific formats (Objective-C 2 Mach-O, PE).
   const formatSpecificAnalyzer = "Objective-C Message Analyzer";
   const parenthesizedAnalyzer =
     "Windows x86 Thread Environment Block (TEB) Analyzer";
@@ -228,8 +222,6 @@ await withVerifierFixture(workspaceFixture, async () => {
     applied,
   );
 
-  // One unregistered option of a registered analyzer refuses the whole file,
-  // so the valid entry beside it is not set either.
   const refused = await runHeadless(target, "analyzer-sub-option-unknown", [
     "-preScript",
     "ReaGhidraAnalyzerOptions.java",
@@ -257,8 +249,6 @@ await withVerifierFixture(workspaceFixture, async () => {
   );
   assert.ok(!refused.includes("REA_ANALYZER_SUB_OPTION_OK"), refused);
 
-  // The refused file's valid entry, resolved before the refused one, keeps
-  // Ghidra's default in the same program.
   const atomic = await runHeadless(target, "analyzer-sub-option-atomic", [
     "-postScript",
     "ReaAnalyzerSubOptionAtomicityProbe.java",
@@ -271,7 +261,6 @@ await withVerifierFixture(workspaceFixture, async () => {
     atomic,
   );
 
-  // A long value is shortened so the refusal stays one classifiable line.
   const long = await runHeadless(target, "analyzer-sub-option-long-value", [
     "-preScript",
     "ReaGhidraAnalyzerOptions.java",

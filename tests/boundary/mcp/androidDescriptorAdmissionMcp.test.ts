@@ -29,8 +29,6 @@ it.each(["compact"])(
     const ajv = new Ajv2020({ strict: false, validateFormats: false });
     expect(ajv.validateSchema(definition.inputSchema)).toBe(true);
     const validate = ajv.compile(definition.inputSchema);
-    // Grammar-constrained providers reject the large counted repeat, so the
-    // served schema must widen it while the handler keeps the DEX bound.
     expect(JSON.stringify(definition.inputSchema)).not.toContain("[{0,255}");
     for (const dimensions of [255, 256]) {
       const type = "[".repeat(dimensions) + "I";

@@ -50,12 +50,6 @@ export interface ManagedCliHeader {
   readonly readyToRunSignature: boolean;
 }
 
-/**
- * How the CLI header constrains process bitness. 32BITREQUIRED and
- * 32BITPREFERRED are one two-bit field: required alone is x86-only, both set
- * is platform-neutral code that prefers a 32-bit process, and preferred alone
- * is reserved and constrains nothing.
- */
 export const managedCli32BitRequirement = (
   flags: number,
 ): "required" | "preferred" | "none" => {
@@ -64,10 +58,6 @@ export const managedCli32BitRequirement = (
   return pair === 0x0002_0002 ? "preferred" : "none";
 };
 
-/**
- * crossgen2 clears ILONLY on ReadyToRun output, so only a clear ILONLY flag
- * without the ReadyToRun signature marks mixed CLR/native code.
- */
 export const managedCliIsMixedClrNative = (cli: ManagedCliHeader): boolean =>
   (cli.flags & 0x0000_0001) === 0 && !cli.readyToRunSignature;
 
@@ -156,7 +146,6 @@ const architectureFor = (
   return decoded.architecture;
 };
 
-/** Resolve one section identity for both exact reads and available-byte queries. */
 const resolveRva = (
   mapping: RvaMapping,
 ): { readonly offset: number; readonly available: number } => {
@@ -171,7 +160,6 @@ const resolveRva = (
       scope,
       `${scope} has an invalid RVA range`,
     );
-  // VirtualSize owns RVA containment; raw size also includes alignment padding.
   const { section: owned, overlaps, nextStart } = lookup(rva);
   if (owned === undefined || rva + size > owned.end)
     throw managedFailure(
@@ -255,8 +243,6 @@ const readCliHeader = (
       "CLI header size is outside its PE data directory",
       offset,
     );
-  // cb owns the complete header extent, including opaque backed extensions.
-  // Admit it before reading remaining fields or publishing a location range.
   mapRva({
     bytes,
     lookup,
@@ -449,7 +435,6 @@ const readCliDirectory = (
     : { kind: "absent" };
 };
 
-/** Parse the file-backed PE and CLI layout without loading target code. */
 export const readManagedPeLayout = (bytes: Buffer): ManagedPeLayout => {
   requireRange(bytes, 0, 64, "pe.dos-header");
   if (!hasDosMzMagic(bytes))
@@ -482,8 +467,6 @@ export const readManagedPeLayout = (bytes: Buffer): ManagedPeLayout => {
               : "PE SizeOfHeaders extends past the end of the file",
           offset: optional.optionalOffset + PE_SIZE_OF_HEADERS_OFFSET,
         };
-  // Retain the header and any CLI declaration we can observe, but admit no
-  // RVA mappings from a section table outside a valid header envelope.
   const sections =
     extentIssue === null
       ? readSections(bytes, sectionTableOffset, coff.sectionCount)

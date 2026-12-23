@@ -63,14 +63,13 @@ with tempfile.TemporaryDirectory(prefix='rea-fit-producer-') as directory:
             node = f'/images/{name}'
             facts = {}
             for field, declared in [('load', load), ('entry', entry)]:
-                # libfdt reads the emitted property, independently of REA and the ITS source.
                 words = [int(word, 16) for word in run('fdtget', '-t', 'x', path, node, field).split()]
                 assert words == declared
                 value = 0
                 for word in words:
                     value = (value << 32) | word
                 facts[field] = hex(value)
-                assert hex(value) in listing  # U-Boot's own printed address agrees.
+                assert hex(value) in listing
             target = cwd / f'extracted-{index}'
             run('dumpimage', '-T', 'flat_dt', '-p', index, '-o', target, path)
             extracted = target.read_bytes()

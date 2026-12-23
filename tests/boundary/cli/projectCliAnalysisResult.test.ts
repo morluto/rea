@@ -174,7 +174,6 @@ it("renders a generated per-call budget recovery in the command's spelling and k
   expect(action(refusal())).toBe(
     "inspect_pe_resources reached its max_file_bytes budget of 4096 bytes. Pass a larger --max-file-bytes on the next rea inspect-pe-resources run (at least 5000 bytes; range 64..8192 bytes), then retry.",
   );
-  // MCP keeps the contract field and tool.
   expect(projectAnalysisError(refusal()).remediation.action).toContain(
     "Pass a larger max_file_bytes on the next inspect_pe_resources call",
   );
@@ -221,7 +220,6 @@ it("renders related_cli_flags and related_cli_commands from the CLI command regi
   )
     throw new Error("Expected registered CLI commands");
 
-  // Artifact integrity errors omit details.operation when artifactDetails are present.
   const integrityFailure = projectAnalysisError(
     new ArtifactOperationError("inspect_artifact", "integrity", {
       logicalPath: "main.js",
@@ -245,8 +243,6 @@ it("renders related_cli_flags and related_cli_commands from the CLI command regi
     },
   });
 
-  // Operation references resolve canonical contract commands and aliased direct
-  // commands while omitting MCP-only operations such as open_binary.
   const operationRefs = projectAnalysisError(
     new AnalysisInputError("procedure_pseudo_code", {
       related: {
@@ -283,7 +279,6 @@ it("renders related_cli_flags and related_cli_commands from the CLI command regi
     },
   });
 
-  // Non-contract host commands that bind contract operations render flags too.
   const compareFailure = projectAnalysisError(
     new AnalysisInputError("compare_bundles", {
       related: { parameters: ["record_pairs"] },
@@ -388,7 +383,6 @@ it("names a target failure's alternative operations and providers in each adapte
       providers: ["ghidra"],
     },
   };
-  // MCP, and Evidence, name the tool and the open_binary argument.
   expect(projected).toMatchObject({
     remediation: {
       action: renderTargetFailureRecovery(facts, MCP_TARGET_FAILURE_SPELLING),
@@ -403,7 +397,6 @@ it("names a target failure's alternative operations and providers in each adapte
   expect(projected.remediation.action).toContain(
     'open_binary with provider_id "ghidra"',
   );
-  // The CLI renders the same table entry with its commands and option.
   const cliProjected = projectCliCommandOutput(projected, context) as {
     remediation: { action: string };
   };
@@ -554,7 +547,6 @@ it("rewrites conflict recovery input names to CLI flags even after renaming deta
   );
   expect(projected.remediation.action).toContain("(path, binary_path)");
 
-  // Contract commands run projectCliInputFields before projectCliCommandOutput.
   const fieldProjected = projectCliInputFields(projected, {
     operation: "inspect_il2cpp_metadata",
     fields: { binary_path: "binary" },
@@ -573,7 +565,6 @@ it("rewrites conflict recovery input names to CLI flags even after renaming deta
   expect(cliProjected.remediation.action).toContain("(path, --binary)");
   expect(cliProjected.remediation.action).not.toContain("binary_path");
 
-  // Direct command-output projection without prior field renaming also maps flags.
   const directProjected = projectCliCommandOutput(projected, context);
   expect(directProjected.remediation.action).toContain("(path, --binary)");
   expect(directProjected.remediation.action).not.toContain("binary_path");

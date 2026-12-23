@@ -35,10 +35,6 @@ const LIMITATIONS = [
   "Only Nim, Zig, Haskell (GHC), OCaml, D and Fortran (gfortran, Intel, LLVM Flang) markers are listed. Go and Rust have inspect_go_binary and inspect_rust_binary; DWARF producer and language attributes are read by inspect_dwarf_units.",
 ] as const;
 
-/**
- * Satisfies the application's NativeToolchainPort structurally; composition
- * checks the fit, so this provider does not import the application layer.
- */
 export class NativeToolchainProvider {
   readonly identity = NATIVE_TOOLCHAIN_PROVIDER;
   readonly #resources = new ArtifactResourceScope();

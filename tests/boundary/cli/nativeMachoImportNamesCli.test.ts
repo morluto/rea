@@ -14,8 +14,6 @@ describe.skipIf(process.platform !== "darwin")(
       async ({ cli, processes }) => {
         const directory = await createTestTempDirectory("rea-macho-imports-");
         const source = join(directory, "coalesce.cpp");
-        // Taking an exported inline function's address makes the linker bind
-        // it through <weak-def-coalesce>, as a defined weak symbol.
         await writeFile(
           source,
           [
@@ -73,8 +71,6 @@ describe.skipIf(process.platform !== "darwin")(
       async ({ cli, processes }) => {
         const directory = await createTestTempDirectory("rea-macho-addend-");
         const source = join(directory, "shape.cpp");
-        // A polymorphic class's typeinfo binds 16 bytes into the libc++
-        // class_type_info vtable; arm64e records that in the import table.
         await writeFile(
           source,
           [
@@ -100,7 +96,6 @@ describe.skipIf(process.platform !== "darwin")(
           library,
         ]);
         expect(imports.exitCode, imports.stderr).toBe(0);
-        // dyld_info prints one or two spaces after the ordinal.
         expect(imports.stdout).toMatch(
           /0x[\dA-Fa-f]+ {1,2}__ZTVN10__cxxabiv117__class_type_infoE\+0x10 {2}\(from libc\+\+\)/u,
         );

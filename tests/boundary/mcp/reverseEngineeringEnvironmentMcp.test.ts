@@ -191,12 +191,6 @@ it("passes Rizin decoder and map inputs as flags before the artifact", async () 
 
   const { tools } = await client.listTools();
   const listed = tools.find((tool) => tool.name === rizinContract.name);
-  // Rizin applies any width that shares a bit with a declared one, so REA
-  // admits only the declared widths. The portable dialect keeps no numeric
-  // enum and the compact listing strips property descriptions, so the listed
-  // tool description names them, and the call below enforces them. The
-  // listing delivers what the advertised projection describes; the projection
-  // test owns its wording.
   const description = listed?.description ?? "";
   expect(description).toBe(
     advertiseToolInput(
@@ -212,8 +206,6 @@ it("passes Rizin decoder and map inputs as flags before the artifact", async () 
         .success,
   );
   expect(admitted).toEqual([4, 8, 16, 32, 64]);
-  // The guidance after the contract's own description names asm_bits and
-  // exactly the widths the contract admits.
   expect(description.startsWith(rizinContract.description)).toBe(true);
   const guidance = description.slice(rizinContract.description.length);
   expect(guidance).toContain("asm_bits");

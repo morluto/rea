@@ -7,7 +7,6 @@ import { callQuery } from "./environmentStateCallLines.js";
 import type { WriteRequest } from "./environmentStateWriteAnswer.js";
 import { hasRepeatedQueryArgument } from "./environmentTools.js";
 
-/** Admit a served write against its pinned query, retaining the caller's supplied arguments for response provenance. */
 export const admitWriteQuery = (
   serving: StateServing,
   request: WriteRequest,
@@ -31,8 +30,6 @@ export const admitWriteQuery = (
     );
   const query = validatePinnedQuery(
     serving.source.exchanges.get(plan.exemplar_ordinal ?? -1)?.query,
-    // Comparison supplies the raw query as well as translated known arguments.
-    // Keep unmodeled parameters visible without replacing those translations.
     new Map([...observed, ...supplied]),
   );
   return query.ok

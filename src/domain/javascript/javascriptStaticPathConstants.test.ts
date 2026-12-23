@@ -33,7 +33,6 @@ const consumers = (expression: string) =>
     `utilityProcess.fork(${expression});`,
   ].join("\n");
 
-/** Preload and utility-process paths, which share one path owner. */
 const pathFacts = (analysis: ReturnType<typeof analyze>) => ({
   preloads: analysis.electron.browser_windows.map(
     ({ preload_path, preload_resolution_context }) => ({
@@ -58,7 +57,6 @@ const UNKNOWN = {
   utilities: [{ path: null, context: null }],
 };
 
-/** Inert Electron and path modules for checking initialization order. */
 const runtime = () => ({
   __dirname: "/app",
   require: (specifier: string) =>
@@ -145,7 +143,6 @@ describe("constant path bindings", () => {
   });
 
   it("classifies a constant named like the source file by its value", () => {
-    // An ES module has no `__filename`, so this is a plain string constant.
     const analysis = analyze(
       "main.mjs",
       `${MODULE_HEADER}\nconst __filename = "service";\n${consumers("__filename")}`,
@@ -278,8 +275,6 @@ describe("constant path ownership and initialization", () => {
 });
 
 describe("file URL path bases", () => {
-  // `path.join("file:", __dirname, ...)` prefixes the source directory, so the
-  // URL names a path under that directory and not `/preload.js`.
   it.each([
     [
       "inline",
@@ -407,7 +402,6 @@ describe("constant resolution budget", () => {
     controls: [semanticPrecisionControl("expression_depth")],
   };
   const alias = (previous: string) => previous;
-  /** `length` constants after `c0`, each defined only by the one before it. */
   const chain = (length: number, link: (previous: string) => string) => [
     'const c0 = "./preload.js";',
     ...Array.from(
@@ -427,7 +421,6 @@ describe("constant resolution budget", () => {
     );
 
   it("resolves the longest alias chain that fits the budget", () => {
-    // `c0` to `c(limit - 1)` are as many constants as one expression may read.
     const analysis = analyzeChain(SEMANTIC_EXPRESSION_DEPTH_LIMIT - 1);
     expect(pathFacts(analysis)).toEqual(
       resolved("./preload.js", "module-specifier"),

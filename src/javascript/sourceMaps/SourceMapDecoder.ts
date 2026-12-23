@@ -35,7 +35,6 @@ import {
 } from "../../process/AbortablePromise.js";
 const OPERATION = "trace_web_source_location";
 
-/** Integrate the pinned upstream codec through an independently bounded owned process. */
 export class SourceMapDecoder implements WebSourceMapPort {
   readonly #closeState = new QueuedProviderClose();
   #pendingCleanup: SourceMapCleanupOwner | undefined;
@@ -48,7 +47,6 @@ export class SourceMapDecoder implements WebSourceMapPort {
   ) {
     this.#session = reuseCodec ? {} : undefined;
   }
-  /** Return complete point evidence after process and private-root cleanup. */
   async trace(
     input: Parameters<WebSourceMapPort["trace"]>[0],
     options?: ExecutionOptions,
@@ -57,9 +55,7 @@ export class SourceMapDecoder implements WebSourceMapPort {
     const { predecessor, releaseTurn } = this.#closeState.reserveTurn();
     const ready = await waitForAbortable(predecessor, options?.signal);
     if (ready instanceof AbortedWait) {
-      // The caller can leave before admission, but later work still queues
-      // behind the request that owns the decoder and its cleanup.
-      void predecessor.then(releaseTurn);
+      releaseTurn();
       return err(cancelledBy(OPERATION, ready));
     }
     try {

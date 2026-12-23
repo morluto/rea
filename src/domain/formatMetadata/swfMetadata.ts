@@ -36,5 +36,16 @@ export const swfBinaryDataMetadataSchema = z.strictObject({
   nested_swf_signature: swfSignatureSchema.nullable(),
 });
 
+export const swfScriptMetadataSchema = z.strictObject({
+  kind: z.literal("swf-script"),
+  tag_code: z.literal([12, 59, 72, 82]),
+  normalized_tag_offset: z.int().min(8),
+  normalized_payload_offset: z.int().min(8),
+  init_sprite_id: z.int().min(0).max(0xffff).nullable(),
+  abc_flags: z.int().min(0).max(0xffff_ffff).nullable(),
+  abc_name: z.string().nullable(),
+});
+
+export type SwfScriptMetadata = z.infer<typeof swfScriptMetadataSchema>;
 export type SwfMetadata = z.infer<typeof swfMetadataSchema>;
 export type SwfBinaryDataMetadata = z.infer<typeof swfBinaryDataMetadataSchema>;

@@ -259,8 +259,6 @@ describe("managed comparison selected nominal membership", () => {
       ...source,
       result: partial,
     });
-    // The partial side cannot establish its selected scope, so scope
-    // agreement and the comparison's coverage are unknown.
     expect(comparison.coverage.status).toBe("unknown");
     expect(comparison.summary).toEqual({
       added: 0,
@@ -374,8 +372,6 @@ describe("managed comparison selected scope agreement", () => {
         ...source,
         result: limited,
       });
-      // Scope agreement that cannot be established makes the comparison
-      // unknown, not a known partial gap.
       expect(comparison.coverage.status).toBe("unknown");
       expect(comparison.limitations).toContainEqual(
         expect.stringContaining(
@@ -402,9 +398,6 @@ describe("managed comparison selected scope agreement", () => {
     if (issue === undefined)
       throw new Error("Expected the metadata diagnostic");
     const sides = [source, unavailable] as const;
-    // Both selections are whole-assembly, so only the unavailable side, not
-    // scope agreement, makes the result unknown; it wins beside the partial
-    // method-row inventory, and in either order.
     for (const [left, right] of [sides, [sides[1], sides[0]]] as const) {
       const comparison = compareManagedMembers(left, right);
       expect(comparison.coverage).toEqual({
@@ -719,13 +712,13 @@ describe("managed operand-free instruction structural matching", () => {
         0,
         0,
         0,
-        0, // ldfld token
-        0x26, // pop
-        swapImplicitConstants ? 0x18 : 0x17, // ldc.i4.1 or ldc.i4.2
-        0x26, // pop
-        swapImplicitConstants ? 0x17 : 0x18, // the other implicit constant
-        0x26, // pop
-        0x2a, // ret
+        0,
+        0x26,
+        swapImplicitConstants ? 0x18 : 0x17,
+        0x26,
+        swapImplicitConstants ? 0x17 : 0x18,
+        0x26,
+        0x2a,
       ]);
       il.writeUInt32LE(fieldToken, 1);
       return inspect(
@@ -1509,8 +1502,6 @@ const switchedMethod = (
   targets: readonly [number, number],
   methodName = "Main",
 ): Buffer => {
-  // ldarg.0; switch (case 0, case 1); ldc.i4.0; ret; ldc.i4.1; ret.
-  // Both cases target instruction starts, relative to the end of the table.
   const il = Buffer.alloc(18);
   il[0] = 0x02;
   il[1] = 0x45;
@@ -1614,7 +1605,6 @@ describe("managed member comparison floating-point constants", () => {
           status: "present",
           anchors: [
             { il_offset: 0, opcode, operand_kind: "constant", operand },
-            // ldc.r4 spans 5 bytes and ldc.r8 spans 9 before the ret.
             {
               il_offset: opcode === "ldc.r4" ? 5 : 9,
               opcode: "ret",
@@ -1712,8 +1702,6 @@ describe("managed member comparison uncertainty", () => {
     const rightField = right.result.fields[0];
     expect(rightField).toBeDefined();
     if (rightField === undefined) return;
-    // Both right fields are renamed, so neither left field keeps its declared
-    // identity and only the shared signature links them.
     const duplicatedRight = {
       ...right.result,
       fields: [
@@ -1967,8 +1955,6 @@ describe("managed member comparison of ambiguous undecoded signatures", () => {
     if (undecodedMethod === undefined || decodedMethod === undefined)
       throw new Error("Expected fixture methods");
     expect(decodedMethod.name).toBe(undecodedMethod.name);
-    // One undecoded T.M on the left meets two identical undecoded T.M on the
-    // right, so that group stays ambiguous; the left also has a decoded T.M.
     const result = compareManagedMembers(
       {
         ...left,
@@ -2179,7 +2165,6 @@ describe("managed member comparison of one signature in several types", () => {
       ),
       left,
     );
-    // Either side may hold the member whose own identity is left behind.
     const forward = compareManagedMembers(left, changed);
     const backward = compareManagedMembers(changed, left);
 
@@ -2208,8 +2193,6 @@ describe("managed member comparison of one signature in several types", () => {
     const [own, twin] = changed.result.methods;
     if (own === undefined || twin === undefined)
       throw new Error("Expected two methods");
-    // Same body shape, different CIL digest: only the structural round links
-    // the left method to the twin.
     const result = compareManagedMembers(left, {
       ...changed,
       result: {
@@ -2257,10 +2240,7 @@ describe("managed member comparison remaps around kept identities", () => {
       }),
       "/tmp/kept-signature.dll",
     );
-    // Left: Fixture.Program.Main, plus Other.Twin.Main with another signature.
     const left = withTwin(base, changedSignature);
-    // Right: Other.Twin.Main and Other.Twin3.Main, both identical to the
-    // left Fixture.Program.Main, which the right no longer has.
     const twins = withTwin(base, base, 2);
     const right = {
       ...twins,
@@ -2288,8 +2268,6 @@ describe("managed member comparison remaps around kept identities", () => {
   it("names the shared structural shape of an ambiguous remap group", () => {
     const base = inspect(buildManagedPeFixture(), "/tmp/shape-group.dll");
     const twins = withTwin(base, base, 2);
-    // Two right methods share the left method's shape but not its CIL digest,
-    // and the right no longer declares the left method's identity.
     const right = {
       ...twins,
       result: {
@@ -2324,8 +2302,6 @@ describe("managed member comparison of unresolved and held identities", () => {
     const [method] = base.result.methods;
     if (method === undefined) throw new Error("Expected a fixture method");
     const left = { ...base, result: { ...base.result, fields: [] } };
-    // The right keeps Main with an unresolved owner, and an identical copy
-    // in another type; either could be the left Main.
     const right = {
       ...base,
       result: {
@@ -2506,7 +2482,6 @@ describe("managed member comparison of consumed ownerless ambiguity", () => {
       declaring_type_token:
         owner === null ? null : ownerTypes.get(owner)!.token,
       name,
-      // An operand-free signature: its resolved digest is the raw one.
       signature: {
         ...method.signature,
         raw_sha256: raw.repeat(64),
@@ -2753,8 +2728,6 @@ describe("managed member comparison of ownerless members", () => {
       ...base,
       result: { ...base.result, methods: [ownerless], fields: [] },
     };
-    // The right keeps the ownerless Foo and a resolved copy with the same
-    // CIL and signature; the left Foo's owner may be either one.
     const right = {
       ...base,
       result: {
@@ -2790,8 +2763,6 @@ describe("managed member comparison of ownerless members", () => {
         declaring_type: null,
         declaring_type_token: null,
       };
-      // The ownerless Foo may belong to the same type as the resolved Foo,
-      // so both comparison directions must leave the three members ambiguous.
       const withOwnerless = {
         ...base,
         result: { ...base.result, methods: [method, ownerless], fields: [] },
@@ -2906,7 +2877,6 @@ describe("managed member comparison of unresolved owners", () => {
     };
     const result = compareManagedMembers(inspected, inspected);
 
-    // Their owners are unknown, so `p` may be `q`; names alone cannot tell.
     expect(result.matching.ambiguous).toBe(2);
     expect(
       [...result.methods, ...result.fields].filter(
@@ -2923,8 +2893,6 @@ describe("managed member comparison of unresolved owners", () => {
     const [decodedMethod] = decoded.result.methods;
     if (undecodedMethod === undefined || decodedMethod === undefined)
       throw new Error("Expected fixture methods");
-    // The right keeps two identical undecoded Fixture.Program.Main, which
-    // stay ambiguous, and a copy of the decoded Main in another type.
     const left = {
       ...held,
       result: {
@@ -3009,9 +2977,6 @@ describe("managed member comparison of unresolved owners", () => {
   });
 });
 
-// Signatures name types by TypeDef/TypeRef row. The right build inserts a
-// TypeDef and a TypeRef ahead of the ones its members use, so the same
-// types sit at different rows and the raw signature bytes differ.
 const LIST_REFERENCE = {
   namespace: "System.Collections.Generic",
   name: "List`1",
@@ -3023,14 +2988,10 @@ const rightBuild = {
   additionalEmptyTypes: 1,
   typeReferences: [{ namespace: "System", name: "Uri" }, LIST_REFERENCE],
 };
-// List`1 is TypeRef row 2 on the left and row 3 on the right; Program is
-// TypeDef row 1 on the left and row 2 on the right.
 const leftTypes = { list: (2 << 2) | 1, program: 1 << 2 };
 const rightTypes = { list: (3 << 2) | 1, program: 2 << 2 };
-// List`1<Program> counter
 const fieldSignature = (types: typeof leftTypes) =>
   Buffer.from([0x06, 0x15, 0x12, types.list, 0x01, 0x12, types.program]);
-// List`1<Program> Main(Program)
 const methodSignature = (types: typeof leftTypes) =>
   Buffer.from([
     0x00,
@@ -3148,7 +3109,6 @@ describe("managed member comparison across builds", () => {
   });
 
   it("does not pair members whose identical signature bytes name different types", () => {
-    // TypeDef row 1 is Program on the left and Empty0 on the right.
     const result = compareBuilds(
       {
         fieldSignature: Buffer.from([0x06, 0x12, leftTypes.program]),
@@ -3174,7 +3134,6 @@ describe("managed member comparison across builds", () => {
 
 describe("managed member comparison of resolved signatures", () => {
   it("pairs a partially decoded field by declared type, name, and resolved signature", () => {
-    // Trailing data after the field type leaves the signature partial.
     const result = compareBuilds(
       { fieldSignature: Buffer.from([0x06, 0x12, leftTypes.program, 0x00]) },
       {
@@ -3192,8 +3151,6 @@ describe("managed member comparison of resolved signatures", () => {
   });
 
   it("does not pair a raw digest with an equal resolved digest", () => {
-    // class Fixture.Program on the left; on the right, the bytes of its
-    // resolved preimage, which do not decode and so compare by raw digest.
     const programDigest = createHash("sha256")
       .update(Buffer.from([0]))
       .update("Fixture")
@@ -3215,8 +3172,6 @@ describe("managed member comparison of resolved signatures", () => {
       }),
       "/tmp/right-collision.dll",
     );
-    // The collision this guards against must exist: the right blob does not
-    // decode, and its raw digest is the left signature's resolved digest.
     const [leftMethod] = left.result.methods;
     const [rightMethod] = right.result.methods;
     expect(rightMethod?.signature.resolved_sha256).toBeNull();
@@ -3255,7 +3210,6 @@ describe("managed member comparison of nested signature types", () => {
     result.fields.map(({ status }) => status).sort();
 
   it("pairs a nested TypeDef by its enclosing type at different rows", () => {
-    // Fixture.Empty0/Fixture.Program is TypeDef row 2, then row 3.
     const result = compareBuilds(
       {
         additionalEmptyTypes: 1,
@@ -3273,7 +3227,6 @@ describe("managed member comparison of nested signature types", () => {
   });
 
   it("tells same-named TypeDefs apart by their enclosing types", () => {
-    // TypeDef row 2 is nested in Empty0 on the left only.
     const result = compareBuilds(
       {
         additionalEmptyTypes: 2,
@@ -3313,7 +3266,6 @@ describe("managed member comparison of nested signature types", () => {
   };
 
   it("pairs a nested TypeRef by its enclosing TypeRef at different rows", () => {
-    // List`1/Enumerator is TypeRef row 3, then row 4.
     const result = compareBuilds(
       {
         typeReferences: [list, enumerator(2)],
@@ -3329,7 +3281,6 @@ describe("managed member comparison of nested signature types", () => {
   });
 
   it("tells same-named TypeRefs apart by their enclosing TypeRefs", () => {
-    // List`1/Enumerator on the left, Dictionary`2/Enumerator on the right.
     const result = compareBuilds(
       {
         typeReferences: [list, enumerator(2)],
@@ -3346,8 +3297,6 @@ describe("managed member comparison of nested signature types", () => {
 });
 
 describe("managed member comparison of unresolved signatures", () => {
-  // A TypeSpec operand has no name, so the method compares by raw bytes,
-  // while the default field resolves.
   const typeSpecs = [Buffer.from([0x1d, 0x08]), Buffer.from([0x1d, 0x0e])];
   const unresolvedAt = (row: number) => ({
     typeSpecSignatures: typeSpecs,
@@ -3457,7 +3406,6 @@ describe("managed member comparison of resolved-signature contention", () => {
     const base = inspect(buildManagedPeFixture(), "/tmp/ownerless-builds.dll");
     const [method] = base.result.methods;
     if (method === undefined) throw new Error("Expected a fixture method");
-    // The same signature names a type at another row in the right build.
     const member = (raw: string, body: string, stack: number) => ({
       ...method,
       signature: {
@@ -3509,11 +3457,6 @@ describe("managed member comparison of resolved-signature contention", () => {
   });
 });
 
-/**
- * Add copies of the fixture's method and field, each pair declared by another
- * type, to an inspection. The copies come from `source`, so they can carry
- * the bytes of a different build than the inspection they join.
- */
 const namedTypeFact = (
   typeName: string,
   typeNamespace: string,
@@ -3540,9 +3483,6 @@ const withTwin = (
   if (method === undefined || field === undefined)
     throw new Error("Expected a fixture method and field");
   const rows = Array.from({ length: count }, (_, index) => index + 2);
-  // This consumer fixture needs matching TypeDef facts as well as member
-  // facts. Obtain nominal digests from the production metadata owner; copying
-  // only display names leaves declaring_type_token pointing at a missing row.
   const types = rows.map((row) =>
     namedTypeFact(
       row === 2 ? "Twin" : `Twin${String(row)}`,
@@ -3606,7 +3546,6 @@ const withTwin = (
   };
 };
 
-/** Every retained source token, including unresolved candidates with no selected identity. */
 const comparedTokens = (
   result: ReturnType<typeof compareManagedMembers>,
   kind: "methods" | "fields",
@@ -3638,8 +3577,6 @@ describe("historical managed definition names", () => {
       `/fixture/archive-${String(mvidByte)}.dll`,
     );
     const { result } = side;
-    // Recreate the facts persisted by the old parser. The current parser
-    // refuses those names, so asking it to produce them would miss replay.
     const historical = {
       ...result,
       types:

@@ -1,6 +1,9 @@
 import { captureResultOutput } from "../../support/cli/capturedOutput.js";
 import { cliCommand } from "../../../src/cli/commandRegistry.js";
-import { createCommandCli } from "../../support/cli/commandCli.js";
+import {
+  createCommandCli,
+  commandPayload,
+} from "../../support/cli/commandCli.js";
 
 import { expect, it } from "vitest";
 import { z } from "zod";
@@ -22,7 +25,6 @@ import {
 import { producerLimitControl } from "../../../src/domain/producerResourceLimits.js";
 import { silentLogger } from "../../../src/logger.js";
 
-/** A partial result that records its controls by contract field only. */
 const partialResult = () => ({
   status: "partial",
   unknowns: [
@@ -34,7 +36,6 @@ const partialResult = () => ({
   coverage: {
     limits: [
       producerLimitControl("output_bytes", 4, 8),
-      // An environment control has no per-call option.
       {
         control_kind: "environment",
         environment: "REA_FIXTURE_BYTES",
@@ -42,19 +43,14 @@ const partialResult = () => ({
       },
     ],
   },
-  // A control this command takes no flag for keeps only its field.
   unbound: { limit: deadlineParameterLimit("other_timeout_ms", 1, 2) },
-  // Captured content that looks like a control is data, not a reference
-  // REA recorded, even when it names a bound flag.
   captured: {
     reported: deadlineParameterLimit("max_reply_bytes", 1, 2),
     nested: [{ limit: deadlineParameterLimit("max_reply_bytes", 1, 2) }],
   },
-  // An omitted optional value that JSON output skips ends nothing.
   trailing: undefined,
 });
 
-/** The fixture's output schema: only its declared positions are controls. */
 const partialResultSchema = z.strictObject({
   status: z.string(),
   unknowns: z.array(
@@ -103,8 +99,6 @@ it("collects each recorded control's flag without changing the result", () => {
 it("reads a union value under the option the producer used", () => {
   const limit = deadlineParameterLimit("worker_timeout_ms", 5, 1_000);
   const flagged = { worker_timeout_ms: "--worker-timeout-ms" };
-  // Both options accept the value, so the first one, where `limit` is
-  // captured content, is the one the producer used.
   const overlapping = z.union([
     z.strictObject({ note: z.strictObject({ limit: z.unknown() }) }),
     z.strictObject({
@@ -114,8 +108,6 @@ it("reads a union value under the option the producer used", () => {
   expect(
     cliResultControlsIn({ note: { limit } }, overlapping, binding),
   ).toEqual({});
-  // A value whose keys and literals rule out every option but one is read
-  // under that option; a value that fits the view reads none.
   const views = z.union([
     z.strictObject({
       kind: z.literal("view"),
@@ -156,7 +148,6 @@ it("reads declared controls without inspecting unrelated captured values", () =>
 });
 
 it("finds a control a recursive schema reaches only past a back-reference", () => {
-  // Visiting `inner` first reaches `outer` again before `outer`'s control.
   const outer: z.ZodType = z.strictObject({
     get inner() {
       return inner;
@@ -178,7 +169,6 @@ it("finds a control a recursive schema reaches only past a back-reference", () =
   ).toEqual({ worker_timeout_ms: "--worker-timeout-ms" });
 });
 
-/** Run the fixture command once, returning its output and recorded controls. */
 const runFixtureCommand = async (produce: () => unknown) => {
   const contract = {
     name: "inspect_control_fixture",
@@ -205,9 +195,7 @@ const runFixtureCommand = async (produce: () => unknown) => {
   const parse = (key: "args" | "options", value: unknown) =>
     command[key]!.parse(value);
   return withCliResultControls(async () => {
-    const value: unknown = await (
-      Reflect.get(command, "run") as (value: unknown) => Promise<unknown>
-    )({
+    const value: unknown = await commandPayload(command)({
       args: parse("args", { path: "fixture.bin" }),
       options: parse("options", {}),
     });
@@ -228,7 +216,6 @@ it("reads a failure's partial Evidence of the same operation at the declared pos
   );
   expect(same.output).toEqual(failure("inspect_control_fixture"));
   expect(same.controls).toEqual({ worker_timeout_ms: "--worker-timeout-ms" });
-  // Evidence of another operation is not described by this output schema.
   const other = await runFixtureCommand(() => failure("inspect_source_step"));
   expect(other.controls).toBeUndefined();
 });
@@ -240,7 +227,6 @@ const written = async (
   const { output, text: readText } = captureResultOutput(["fixture", ...argv]);
   if (output === undefined) throw new Error("Missing output surface");
   let collected = 0;
-  // The ordinary command path: no forced output, controls collected on demand.
   const handled = await output.write(partialResult(), {
     command: "fixture",
     duration: "0ms",
@@ -272,8 +258,6 @@ it("renders the flags in the full-output envelope, outside the result", async ()
     },
   });
   expect(full.collected).toBe(1);
-  // The bare result is the record itself: it gains nothing, and the result
-  // is not walked for controls nothing will show.
   const bare = await written(["--format", "json"], cliControls);
   expect(JSON.parse(bare.text)).toEqual(partialResult());
   expect(bare.collected).toBe(0);

@@ -9,13 +9,11 @@ import {
   type ToolCallback,
 } from "@modelcontextprotocol/server";
 
-/** Tracks tools automatically; other resource-using MCP callbacks use runRequest. */
 export class RequestTrackingMcpServer extends McpServer {
   readonly #calls = new Set<Promise<unknown>>();
   readonly #drains = new Set<() => void>();
   #tracking = false;
 
-  /** HTTP sessions share resources across transports; stdio keeps the SDK's original behavior. */
   enableRequestTracking(): void {
     this.#tracking = true;
   }
@@ -37,9 +35,6 @@ export class RequestTrackingMcpServer extends McpServer {
     },
     callback: ToolCallback<InputArgs>,
   ): RegisteredTool {
-    // The SDK calls a schema-less callback with context alone, and a schema'd
-    // callback with (validated input, context). Narrow its conditional type at
-    // the same inputSchema discriminant used by the SDK.
     const tracked =
       config.inputSchema === undefined
         ? (context: ServerContext) =>
@@ -57,7 +52,6 @@ export class RequestTrackingMcpServer extends McpServer {
     );
   }
 
-  /** Retain HTTP dispatch, tool and completion work under the HTTP owner's shared drain. */
   runRequest<T>(
     signal: AbortSignal | undefined,
     callback: () => T | Promise<T>,
@@ -73,7 +67,6 @@ export class RequestTrackingMcpServer extends McpServer {
     return call.finally(() => {
       this.#calls.delete(call);
       if (this.#calls.size === 0 && this.#drains.size > 0) {
-        // Recheck after already queued continuations can register nested work.
         queueMicrotask(() => {
           if (this.#calls.size === 0) for (const wake of this.#drains) wake();
         });
@@ -81,11 +74,8 @@ export class RequestTrackingMcpServer extends McpServer {
     });
   }
 
-  /** Wait for running handlers, including their finally blocks; a timeout retains ownership. */
   async drainRequests(timeoutMs?: number): Promise<boolean> {
     if (this.#calls.size === 0) return true;
-    // A timed-out session can retry while the same handler is still running.
-    // Keep only live waiters, without attaching reactions to the handler on each retry.
     return new Promise<boolean>((resolve) => {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const finish = (drained: boolean): void => {

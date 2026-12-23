@@ -167,7 +167,6 @@ it.runIf(process.platform === "win32")(
       );
     expect(launches).toBe(0);
 
-    // An absolute path stays with the native owner, which reports its own errno.
     start(join(directory, "rea-missing-tool.exe"));
     expect(launches).toBe(1);
   },

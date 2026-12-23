@@ -136,7 +136,6 @@ cliTest(
       cwd: root,
     });
     expect(result.exitCode).toBe(1);
-    // The argument takes the contract's own field, so argv parsing refuses it.
     expect(result.json).toMatchObject({
       code: "VALIDATION_ERROR",
       fieldErrors: [
@@ -167,15 +166,11 @@ cliTest(
       cwd: root,
       environment: { REA_RIZIN_COMMAND: join(root, "no-rizin") },
     });
-    // Rizin would apply 17 on ARM and decode as ARM32. REA rejects it before
-    // it looks for Rizin.
     expect(result.exitCode).toBe(1);
     expect(result.json).toMatchObject({
       code: "VALIDATION_ERROR",
       fieldErrors: [expect.objectContaining({ path: "asmBits" })],
     });
-    // The message lists the admitted widths, taken from the owning contract;
-    // its wording is not part of the contract.
     const [fieldError] = (
       result.json as { fieldErrors: readonly { message: string }[] }
     ).fieldErrors;

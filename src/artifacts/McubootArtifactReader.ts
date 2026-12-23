@@ -15,7 +15,7 @@ import {
   artifactParseFailure,
   malformedArtifact,
   malformedArtifactFor,
-  truncatedArtifact,
+  truncatedArtifactFor,
 } from "../resources/index.js";
 import {
   PositionalArtifactReader,
@@ -42,11 +42,6 @@ type McubootEntry = PositionalArtifactEntry & {
   readonly formatMetadata: McubootEntryMetadata;
 };
 
-/**
- * Inventory and extract MCUboot v1/v2 (`0x96f3b83d`) firmware images offline.
- * Plaintext image digests are verified over `header + payload + protected_tlv`;
- * encrypted payloads are marked `encrypted: true` and never opened as plain code.
- */
 export class McubootArtifactReader extends PositionalArtifactReader<McubootMetadata> {
   override readonly format = "mcuboot" as const;
   protected override readonly malformedEntryLabel = "MCUboot image";
@@ -82,9 +77,8 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
     const payloadEnd = header.headerSize + header.imageSize;
     const protectedEnd = payloadEnd + header.protectedTlvSize;
     if (initial.size < protectedEnd)
-      throw truncatedArtifact(
-        "mcuboot",
-        `MCUboot image is truncated: header (${String(header.headerSize)} B), payload (${String(header.imageSize)} B) and protected TLVs (${String(header.protectedTlvSize)} B) require ${String(protectedEnd)} bytes, found ${String(initial.size)}`,
+      throw truncatedArtifactFor("mcuboot", "MCUboot image")(
+        `header (${String(header.headerSize)} B), payload (${String(header.imageSize)} B) and protected TLVs (${String(header.protectedTlvSize)} B) require ${String(protectedEnd)} bytes, found ${String(initial.size)}`,
         {
           availableBytes: initial.size,
           requiredBytes: protectedEnd,
@@ -113,8 +107,12 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
 
     let unprotectedArea: ParsedMcubootTlvArea | undefined;
     let imageEnd = protectedEnd;
-    if (initial.size >= protectedEnd + MCUBOOT_TLV_INFO_BYTES) {
-      const infoPeek = await readBytes(protectedEnd, MCUBOOT_TLV_INFO_BYTES);
+    const unprotectedBytes = initial.size - protectedEnd;
+    if (unprotectedBytes > 0) {
+      const infoPeek = await readBytes(
+        protectedEnd,
+        Math.min(unprotectedBytes, MCUBOOT_TLV_INFO_BYTES),
+      );
       const magic = (infoPeek[0] ?? 0) | ((infoPeek[1] ?? 0) << 8);
       if (magic === MCUBOOT_TLV_MAGIC) {
         const info = parseMcubootTlvInfo(
@@ -124,9 +122,8 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
         );
         if (!info.ok) throw artifactParseFailure(info.error, signal);
         if (initial.size < protectedEnd + info.value.totalBytes)
-          throw truncatedArtifact(
-            "mcuboot",
-            `MCUboot image is truncated: unprotected TLV area at offset ${String(protectedEnd)} declares ${String(info.value.totalBytes)} bytes, but file ends at ${String(initial.size)}`,
+          throw truncatedArtifactFor("mcuboot", "MCUboot image")(
+            `unprotected TLV area at offset ${String(protectedEnd)} declares ${String(info.value.totalBytes)} bytes, but file ends at ${String(initial.size)}`,
             {
               availableBytes: initial.size,
               requiredBytes: protectedEnd + info.value.totalBytes,
@@ -141,7 +138,10 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
         if (!parsed.ok) throw artifactParseFailure(parsed.error, signal);
         unprotectedArea = parsed.value;
         imageEnd = protectedEnd + parsed.value.totalBytes;
-      } else if (magic === MCUBOOT_PROTECTED_TLV_MAGIC) {
+      } else if (
+        unprotectedBytes >= MCUBOOT_TLV_INFO_BYTES &&
+        magic === MCUBOOT_PROTECTED_TLV_MAGIC
+      ) {
         throw malformedArtifactFor(
           "mcuboot",
           "MCUboot image",
@@ -336,7 +336,6 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
       if (!hashers.has(item.algorithm))
         hashers.set(item.algorithm, createHash(item.algorithm));
 
-    // MCUboot hashes [0 .. ih_hdr_size + ih_img_size) followed by protected TLVs.
     const prefixEnd = header.headerSize + header.imageSize;
     let offset = 0;
     while (offset < prefixEnd) {

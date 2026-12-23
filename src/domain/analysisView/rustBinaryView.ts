@@ -32,7 +32,6 @@ import { filterSet, matchingViewFields, pickFields } from "./selectViewRows.js";
 
 const count = z.number().int().nonnegative();
 
-/** Unknowns owned by the Rust binary view. Other projections reuse them. */
 export const rustBinaryUnknowns = (
   report: RustBinary,
 ): {
@@ -138,7 +137,6 @@ const summarize = (
   };
 };
 
-/** Query owner-normalized facts without reopening a source or walking dependency paths. */
 export const projectRustBinaryView = (
   parent: AnalysisViewParent,
   admitted: AdmittedView,

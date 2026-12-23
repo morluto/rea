@@ -60,7 +60,6 @@ import {
 import { releaseOwnedCleanup } from "../../../support/cleanupRelease.js";
 import { NATIVE_COMMAND_OUTPUT_BUDGET_BYTES } from "../../../../src/domain/native/nativeCommandOutput.js";
 
-/** The file runner identifies selected .plist inputs as XML. */
 const writeFixturePlist = async (path: string): Promise<void> => {
   await writeFile(path, build(JSON.parse(await fixture("plist.json"))));
 };
@@ -456,8 +455,6 @@ describe("native command failure capture and limits", () => {
         stdin: "pipe",
       });
       launchedProcess = launched.process;
-      // The awaiting runner installs its supervisor in a microtask before this
-      // callback. Hold child output until its capture listeners are in place.
       setImmediate(() => {
         const { stdin, stdout, stderr } = launched.process;
         if (stdin == null || stdout === null || stderr === null) {
@@ -862,8 +859,6 @@ describe("native returned cleanup ownership", () => {
         ).toBe(true);
         expect(cleanupCalls).toBe(1);
 
-        // Client close retries the same retained owner and returns a live
-        // aggregate marker when that retry is still incomplete.
         const closed = await client.close();
         expect(cleanupCalls).toBe(2);
         if (closed.ok) throw new Error("Expected cleanup to remain incomplete");
@@ -1003,10 +998,8 @@ describe("native command failure capture and limits", () => {
         ok(nativeResolvedToolFixture(process.execPath, "a".repeat(64))),
       ),
     );
-    // "é" is two bytes and straddles the excerpt boundary, so it is dropped whole.
     const stdout = `${"x".repeat(NATIVE_FAILURE_DIAGNOSTIC_BYTES - 1)}é${"y".repeat(1024)}`;
     const stderr = "z".repeat(NATIVE_FAILURE_DIAGNOSTIC_BYTES + 1024);
-    // Build the output in the child: one Linux argument is limited to 128 KiB.
     const result = await runner.run(
       "file",
       [
@@ -1054,7 +1047,6 @@ describe("native command failure capture and limits", () => {
       (result.error.capture?.stdoutBytes ?? 0) +
         (result.error.capture?.stderrBytes ?? 0),
     ).toBeLessThanOrEqual(NATIVE_COMMAND_OUTPUT_BUDGET_BYTES);
-    // The failure carries an excerpt, not the whole retained output budget.
     expect(result.error.capture?.stdout.length).toBe(
       NATIVE_FAILURE_DIAGNOSTIC_BYTES,
     );
@@ -1559,8 +1551,6 @@ it("rejects malformed selected plist bytes that plutil also rejects instead of i
     async run(tool, arguments_, options) {
       tools.push(tool);
       const result = await replay.run(tool, arguments_, options);
-      // REA's XML reader refuses these bytes, so plutil decides (#12234);
-      // like the real tool, it rejects them rather than printing a plist.
       if (tool !== "plutil" || !result.ok) return result;
       return ok({
         ...result.value,
@@ -1595,7 +1585,6 @@ it("rejects malformed selected plist bytes that plutil also rejects instead of i
   expect(await readFile(path, "utf8")).toBe("fixture");
 });
 
-/** Emit the given entitlements plist for `codesign --entitlements`. */
 class EntitlementsRunner extends FixtureRunner {
   constructor(readonly entitlements: string) {
     super();
@@ -1672,7 +1661,6 @@ describe("native signature repeated entitlement keys", () => {
   });
 });
 
-/** Fail every codesign call nonzero after writing more than one excerpt. */
 class VerboseCodeSignFailureRunner extends FixtureRunner {
   override async run(tool: string, arguments_: readonly string[]) {
     const result = await super.run(tool, arguments_);
@@ -1913,9 +1901,6 @@ describe("native output parsing", () => {
 });
 
 describe("native signature inspection target scope", () => {
-  // This provider's inspect_signature path is scoped to Mach-O targets; on
-  // another container a codesign verdict cannot see a format-level signature
-  // such as a xar pkg signature.
   it.each(["pkg", "elf"] as const)(
     "refuses inspect_signature on a %s target without running codesign",
     async (format) => {
@@ -2111,7 +2096,6 @@ it("reports the selected command deadline when preparation times out", async () 
       operation: "demangle_swift",
       timeout_ms: 1_500,
     });
-    // The setting and the fixed output allowance exist only in this prose.
     expect(projected.remediation.action).toMatch(
       new RegExp(
         `^Increase native_command_timeout_ms above 1500 .*The ${String(NATIVE_COMMAND_OUTPUT_BUDGET_BYTES)}-byte command output allowance`,
@@ -2166,7 +2150,6 @@ it("projects an ownership-helper compile timeout independently from the command 
       retryable: true,
     });
     expect(projected.details).toMatchObject({ timeout_ms: 1 });
-    // The compile-timeout setting exists only in this prose.
     expect(projected.remediation.action).toMatch(
       /^The effective REA_SWIFTC_COMPILE_TIMEOUT_MS value is 1 ms/u,
     );

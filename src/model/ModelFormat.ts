@@ -4,6 +4,7 @@ import {
   decodeLimit,
   malformedInput,
   type ParseFailureError,
+  truncatedInput,
   unsupportedInput,
 } from "../domain/parseFailure.js";
 import {
@@ -11,11 +12,17 @@ import {
   parseLimitConstraint,
 } from "../domain/parseFailureAnalysisError.js";
 import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
+import type { JsonValue } from "../domain/jsonValue.js";
 
-/** The ParseFailure format of GGUF, Safetensors, PyTorch and pickle model headers. */
 export const MODEL_FORMAT = "model";
 
-/** A fixed model allowance refused the input; the limit name is its {@link ModelCapacityLimit}. */
+export const scalarMetadata = (value: JsonValue) => ({
+  value,
+  element_type: null,
+  element_count: null,
+  complete: true,
+});
+
 export const modelCapacityFailure = (
   limit: ModelCapacityLimit,
   detail: string,
@@ -32,28 +39,31 @@ export function rejectModel(
   throw malformedInput(MODEL_FORMAT, message, site);
 }
 
-/** How the first bytes frame the file; each reader owns the rest of its format. */
 export type ModelContainer = "gguf" | "safetensors" | "pickle" | "zip";
 
 const GGUF_MAGIC = Buffer.from("GGUF");
 const ZIP_LOCAL_HEADER = Buffer.from([0x50, 0x4b, 3, 4]);
 
-/**
- * Classify a model file from up to its first nine bytes. A safetensors length
- * prefix can begin like a pickle PROTO opcode (640 is 80 02 ...) or a ZIP
- * local header; a brace after an admissible length is safetensors, even if
- * the header is later truncated.
- */
+const endsInsideGgufMagic = (head: Buffer, size: number): boolean =>
+  size > 0 &&
+  size < GGUF_MAGIC.length &&
+  head.equals(GGUF_MAGIC.subarray(0, size));
+
 export const classifyModelPrefix = (
   prefix: Buffer,
   size: number,
 ): ModelContainer => {
   const head = prefix.subarray(0, 4);
-  if (head.equals(GGUF_MAGIC)) return "gguf";
+  if (head.equals(GGUF_MAGIC) || endsInsideGgufMagic(head, size)) return "gguf";
   const protocol = prefix[1] ?? 0;
-  const pickle = prefix[0] === 0x80 && protocol >= 2 && protocol <= 5;
+  const pickle =
+    prefix[0] === 0x80 &&
+    (prefix.length < 2 || (protocol >= 2 && protocol <= 5));
   const zip = head.equals(ZIP_LOCAL_HEADER);
-  if (!pickle && !zip) return "safetensors";
+  if (!pickle && !zip) {
+    rejectCutZipSignature(head, size);
+    return "safetensors";
+  }
   if (size >= 9 && prefix.length >= 9) {
     const length = new BinaryReader(prefix, true, MODEL_FORMAT).word(0, 64);
     if (
@@ -66,7 +76,27 @@ export const classifyModelPrefix = (
   return pickle ? "pickle" : "zip";
 };
 
-/** A ZIP archive without PyTorch's record layout is another package format. */
+const rejectCutZipSignature = (head: Buffer, size: number): void => {
+  if (
+    size === 0 ||
+    size >= ZIP_LOCAL_HEADER.length ||
+    !head.equals(ZIP_LOCAL_HEADER.subarray(0, size))
+  )
+    return;
+  throw truncatedInput(
+    MODEL_FORMAT,
+    "File ends inside the four-byte ZIP local header signature.",
+    {
+      offset: 0,
+      field: "header",
+      extent: {
+        availableBytes: size,
+        requiredBytes: ZIP_LOCAL_HEADER.length,
+      },
+    },
+  );
+};
+
 export const rejectForeignZip = (detail: string): never => {
   throw unsupportedInput(
     MODEL_FORMAT,
@@ -74,9 +104,6 @@ export const rejectForeignZip = (detail: string): never => {
   );
 };
 
-// Shared header ceiling for GGUF and Safetensors. Safetensors counts declared
-// JSON bytes after the eight-byte length prefix; GGUF counts the complete
-// header. Retained rows and the serialized report have separate allowances.
 export const MODEL_HEADER_BYTES = 100_000_000;
 export const MODEL_REPORT_BYTES = 32 * 1024 * 1024;
 export const MODEL_ARRAY_PREVIEW = 8;
@@ -152,7 +179,6 @@ type ModelCapacityLimit = keyof typeof modelCapacityLimits;
 const isModelCapacityLimit = (name: string): name is ModelCapacityLimit =>
   Object.hasOwn(modelCapacityLimits, name);
 
-/** The model parser supplies the enforced maximum and the original cause. */
 export const modelCapacityConstraint = (operation: string, cause: unknown) => {
   if (!isParseLimit(cause, MODEL_FORMAT)) return undefined;
   const { name, maximum } = cause.failure.limit;
@@ -169,7 +195,6 @@ export const modelCapacityConstraint = (operation: string, cause: unknown) => {
   });
 };
 
-/** Charge representation growth before retaining rows or decoding long strings. */
 export class ModelReportBudget {
   readonly #bytes = new Budget(MODEL_REPORT_BYTES);
   charge(bytes: number): void {

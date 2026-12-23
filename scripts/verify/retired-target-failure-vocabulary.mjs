@@ -8,18 +8,13 @@ const RETIRED_TARGET_FAILURE_VOCABULARY = [
   /\bMachoReadIssue\b/u,
   /\bFatSliceRangeIssue\b/u,
   /\bformat_failure\b/u,
-  // A "format" failure reason in TypeScript, on a JSON wire, or in a Python
-  // bridge's failure constructor.
-  /\breason\s*(?::|===|!==)\s*["']format["']/u,
+  /\breason\s*(?::|===?|!==?)\s*["']format["']/u,
+  /["']format["']\s*(?:===?|!==?)\s*(?:[\w$]+(?:\[[^\]\r\n]*\]|\([^()\r\n]*\))*\??\.)*reason\b/u,
   /"reason"\s*:\s*"format"/u,
   /Failure\(\s*["']format["']\s*,/u,
-  // A failure-kind union that spells malformed bytes as "format" beside a
-  // TargetFailure kind. Unrelated "format" kinds (a desktop draft change, a
-  // `Pick<..., "format" | ...>` field list) are not failure unions.
   /["']format["']\s*\|\s*["'](?:unsupported|malformed|truncated|unrecognized)["']/u,
   /["'](?:unsupported|malformed|truncated|unrecognized)["']\s*\|\s*["']format["']/u,
 ];
 
-/** Whether source text reintroduces a retired target-failure vocabulary. */
 export const usesRetiredTargetFailureVocabulary = (content) =>
   RETIRED_TARGET_FAILURE_VOCABULARY.some((pattern) => pattern.test(content));

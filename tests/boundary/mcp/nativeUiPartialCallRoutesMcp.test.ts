@@ -270,7 +270,6 @@ it.each([
 ])(
   "keeps handler offsets distinct from $label Evidence through public MCP",
   async ({ recordOffset }) => {
-    // Explicit synthetic decoded facts; no AppKit, Ghidra or Kuna runtime claim.
     const ui = buildInterfaceBuilderAnalysis({
       targetSha256: sha256,
       toolVersion: "synthetic",

@@ -256,7 +256,6 @@ it.each(["opaque", "already released", "still owned"] as const)(
     expect(await client.close()).toEqual(ok(null));
     expect(left.close).toHaveBeenCalledTimes(2);
     expect(right.close).toHaveBeenCalledTimes(3);
-    // Only a child's own cleanup claim can release the typed owner it reported.
     expect(initial.error.cleanupIncomplete).toBe(stillOwned);
     rightRelease.confirm();
     expect(initial.error.cleanupIncomplete).toBe(false);
@@ -360,8 +359,6 @@ it.each([1, 2])(
       child.close.mockImplementation(async (options) => {
         attempts += 1;
         if (attempts > 2) return ok(null);
-        // The resource owner discovers its failure while final cleanup is
-        // still pending, before the composite can return its result.
         options?.onCleanupFailure?.(child.cleanupError);
         await finalization;
         return err(child.cleanupError);

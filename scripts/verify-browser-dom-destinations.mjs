@@ -34,7 +34,6 @@ await withVerifierCleanup(async () => {
     lease: AnalysisCleanupLease.forCloseOwner(
       {
         close: async () => {
-          // The browser owns files in this profile until shutdown is confirmed.
           await context?.close();
           context = undefined;
           await profileFixture.release();

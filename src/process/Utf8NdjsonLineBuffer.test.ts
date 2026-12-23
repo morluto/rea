@@ -215,3 +215,64 @@ it("releases a large backing store while awaiting a split character", () => {
   );
   expect(texts(lines.push(encoded.subarray(2)))).toEqual(["界"]);
 });
+
+for (const prefix of ["", "0\n"]) {
+  it("owns partial records after draining " + JSON.stringify(prefix), () => {
+    const lines = new Utf8NdjsonLineBuffer(() => 128);
+    const input = Buffer.from(prefix + "12");
+    const complete = [...lines.pushRaw(input)];
+    expect(complete).toHaveLength(prefix === "" ? 0 : 1);
+    input.fill(57);
+    expect([...lines.pushRaw(Buffer.from("3\n"))]).toEqual([
+      { ok: true, value: "123" },
+    ]);
+  });
+}
+
+it("bounds storage for thousands of one-byte fragments and preserves their order", () => {
+  const count = 32768;
+  const lines = new Utf8NdjsonLineBuffer(() => count);
+  const byte = Buffer.alloc(1);
+  for (let index = 0; index < count; index++) {
+    byte[0] = index % 2 === 0 ? 97 : 98;
+    for (const line of lines.pushRaw(byte))
+      throw new Error(JSON.stringify(line));
+  }
+  expect(lines.retainedTail().backingBytes).toBeLessThanOrEqual(count * 2);
+  expect(texts(lines.push(Buffer.from("\n")))).toEqual([
+    "ab".repeat(count / 2),
+  ]);
+  expect(lines.retainedTail()).toEqual({ pendingBytes: 0, backingBytes: 0 });
+});
+
+it.each([
+  { label: "complete", bytes: Buffer.from("abcé"), result: ok(null) },
+  {
+    label: "split",
+    bytes: Buffer.from("abcé").subarray(0, -1),
+    result: {
+      ok: false,
+      error: { failure: { kind: "malformed", format: "ndjson" } },
+    },
+  },
+])(
+  "decodes only used bytes at EOF with a $label UTF-8 tail",
+  ({ bytes, result }) => {
+    const lines = new Utf8NdjsonLineBuffer(() => 32);
+    expect(texts(lines.pushRaw(bytes.subarray(0, 3)))).toEqual([]);
+    expect(texts(lines.pushRaw(bytes.subarray(3)))).toEqual([]);
+    expect(lines.retainedTail().backingBytes).toBeGreaterThan(bytes.length);
+
+    const decode = vi.spyOn(TextDecoder.prototype, "decode");
+    try {
+      const finished = lines.finish();
+      expect(decode).toHaveBeenCalledTimes(1);
+      const [input] = decode.mock.calls[0]!;
+      expect(input?.byteLength).toBe(bytes.length);
+      expect(input).toEqual(bytes);
+      expect(finished).toMatchObject(result);
+    } finally {
+      decode.mockRestore();
+    }
+  },
+);

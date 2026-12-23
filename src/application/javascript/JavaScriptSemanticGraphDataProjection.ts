@@ -22,7 +22,6 @@ import {
 } from "./JavaScriptSemanticGraphFlowProjection.js";
 import { semanticResourceLimitReason } from "../../domain/javascript/javascriptSemanticResourceLimits.js";
 
-/** Project environment, argv, file, default, and precedence candidates. */
 export const projectSemanticConfiguration = (
   context: SemanticFlowProjectionContext,
 ): void => {
@@ -108,7 +107,6 @@ const configurationRelation = (
         ? "reads-config"
         : "defaults";
 
-/** Project request construction, field provenance, and response consumers. */
 export const projectSemanticRequests = (
   context: SemanticFlowProjectionContext,
 ): void => {
@@ -227,7 +225,6 @@ const projectResponseConsumer = (
   });
 };
 
-/** Project parse, coercion, and validation consumers as static boundaries. */
 export const projectSemanticBoundaries = (
   context: SemanticFlowProjectionContext,
 ): void => {
@@ -252,8 +249,6 @@ export const projectSemanticBoundaries = (
       relation,
       resolution,
     });
-    // The producer only supplies a scalar result binding when this call is
-    // the assigned value itself, rather than an operand of another expression.
     if (operation.resultBindingId !== null)
       addSemanticGraphRelation(context.state, {
         source: boundary,

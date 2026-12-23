@@ -79,8 +79,6 @@ export const projectNativeInstructionReferencesView = (
           "Retrieve or export the complete parent Evidence by ID, or read its local bundle.",
       },
     );
-  // Parameters already belong to the authenticated parent; measure before
-  // parsing their detached page representation.
   if (
     jsonValueByteLength((parent.parameters ?? null) as JsonValue, PAGE_BYTES) >
     PAGE_BYTES

@@ -146,10 +146,10 @@ omitted arguments into Evidence parameters. See the
 [analysis settings and recovery](../../reference/limits-and-recovery.md#precedence-and-lifetime).
 
 For example, `rea inspect-wasm-artifact /artifacts/module.wasm
---command-timeout-ms 60000 --format json` uses a 60-second per-command deadline;
-the equivalent MCP input is `{"path":"/artifacts/module.wasm",
-"command_timeout_ms":60000,"detail":"summary"}`. Summary delivery retains the
-complete Evidence but does not reduce WABT analysis work.
+--command-timeout-ms 60000 --format json` uses a 60-second deadline for each
+WABT command. Set MCP `command_timeout_ms: 60000` for the same deadline.
+The CLI returns complete Evidence. With MCP `detail: "summary"`, the server
+retains complete Evidence and returns a summary after the same analysis.
 
 The default input, executable, and combined command-output allowances remain
 8 MiB, 64 MiB, and 32 MiB respectively. Select `max_input_bytes`,
@@ -177,17 +177,10 @@ Output past the budget fails with `resource_constraint`, including a `--version`
 probe; no truncated output is claimed as a successful inspection. Both streams share the
 budget, so a stream that starts after the other has filled it retains nothing.
 The captured output keeps up to the first 4,096 bytes that each stream retained,
-each stream's retained byte count, and the exit code and signal. Retained text
+each stream's observed byte count, including bytes omitted by the output budget,
+and the exit code and signal. Retained text
 can end in U+FFFD where the budget cut a multi-byte character.
 
-These excerpts bound the returned diagnostic text.
-[PR #2117](https://github.com/morluto/rea/pull/2117) reports elapsed time, CPU
-time, and peak process-family memory, including WABT children, for warm Linux
-x64 WABT 1.0.42 CLI workflows; those costs did not change outside measurement
-noise. Agent token usage and truly cold workflows remain
-unmeasured. The underlying error cause still retains the full captured
-subprocess snapshot, so the excerpt does not establish lower retained memory
-or faster analysis.
 All commands use existing owned-process cancellation and cleanup. Workspace
 cleanup failures remain explicit errors with resource paths.
 
@@ -210,6 +203,30 @@ Both CLI and MCP use the same typed port and application service. MCP publishes
 SDK-compatible schemas and records Evidence for `get_evidence_bundle` readback.
 See [WABT provenance](https://github.com/morluto/rea/blob/main/third_party/wabt/README.md) and
 [testing lanes](../../testing-lanes.md#offline-wasm-artifacts) for real-tool verification.
+
+## Delivery budget
+
+The one-shot CLI command `rea inspect-wasm-artifact` returns complete Evidence
+inline and has no `--detail` option.
+
+On an MCP server that retains Evidence and offers `inspect_analysis_view`, call
+`inspect_wasm_artifact` with `detail` omitted. Complete Evidence is returned
+inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+Above the budget, the server can return a retained summary. It keeps the
+artifact identity and byte count, validation, debug-name metadata, custom-section
+warnings, section/import/export/candidate/glue counts, WAT metadata, tool
+profile, runtime and network facts, and limitation count. Follow `delivery.next`
+in the automatic summary to page the complete retained record. If the summary
+is withheld, MCP returns `resource_constraint` with the paging call at
+`details.reported_limits.agent_budget.next`. Other MCP sessions return complete
+Evidence subject to the transport limit.
+
+Explicit `detail: "summary"` requests the summary directly and retains
+the complete Evidence in the session. Pass its
+`normalized_result.parent_evidence_id` to `inspect_analysis_view` kind `wasm`
+for import/export rows or UTF-16 WAT pages. `detail: "complete"` requests
+complete Evidence inline even above the budget, subject to the transport limit.
 
 ## Compare core-module interfaces
 

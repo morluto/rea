@@ -14,11 +14,6 @@ import {
   requirePresence,
 } from "./schemaConstraints.js";
 
-/**
- * The declared JSON Schema and the Zod parser accept the same values, or, for
- * a declaration annotated as a wider pattern approximation, the declaration
- * accepts every value parsing does.
- */
 const expectAgreement = (schema: z.ZodType, samples: readonly unknown[]) => {
   const declared = new Ajv2020({ strict: false }).compile(
     z.toJSONSchema(schema, { io: "input" }),
@@ -52,7 +47,6 @@ describe("schema constraints", () => {
   it("bounds code points, the unit JSON Schema maxLength counts", () => {
     const schema = maxCodePoints(z.string(), 2, "too long");
     expect(z.toJSONSchema(schema)).toHaveProperty("maxLength", 2);
-    // Two astral code points are four UTF-16 code units.
     expectAgreement(schema, ["", "ab", "abc", "\u{1F600}\u{1F600}"]);
     expect(schema.safeParse("\u{1F600}\u{1F600}").success).toBe(true);
   });
@@ -189,6 +183,37 @@ describe("schema constraints", () => {
 });
 
 describe("value requirements and JSON document text", () => {
+  it("checks each allowed conditional value in the parser and advertised schema", () => {
+    const schema = requirePresence(
+      z.strictObject({
+        query: z.string().optional(),
+        table: z.enum(["first", "second", "third"]).optional(),
+      }),
+      [
+        {
+          when: "query",
+          requires: "table",
+          requiresValue: ["first", "second"],
+          message: "select a searchable table",
+        },
+      ],
+    );
+    expectAgreement(schema, [
+      {},
+      { query: "x" },
+      { table: "third" },
+      { query: "x", table: "first" },
+      { query: "x", table: "second" },
+      { query: "x", table: "third" },
+    ]);
+    expect(schema.safeParse({ query: "x", table: "second" }).success).toBe(
+      true,
+    );
+    expect(schema.safeParse({ query: "x", table: "third" }).success).toBe(
+      false,
+    );
+  });
+
   it("declares a rule requiring a value as if/then with a const", () => {
     const schema = requirePresence(
       z.strictObject({

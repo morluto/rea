@@ -1,10 +1,12 @@
 import { createHash } from "node:crypto";
 import { inflateSync } from "node:zlib";
 import { nodeCodecResult } from "../kernel/nodeCodecResult.js";
+import { systemCodeFromError } from "../kernel/reportedSystemCode.js";
 
 import type {
   SwfBinaryDataMetadata,
   SwfMetadata,
+  SwfScriptMetadata,
 } from "./formatMetadata/swfMetadata.js";
 import {
   createBufferedRegionDecoder,
@@ -21,7 +23,7 @@ import type {
 } from "./artifactReaderLimits.js";
 import { err, ok, type Result } from "./result.js";
 import { appendToMapList } from "./appendToMapList.js";
-import { swfSignature } from "./swfSignature.js";
+import { swfSignature, truncatedSwfSignature } from "./swfSignature.js";
 
 const HEADER_BYTES = 8;
 const BINARY_DATA_HEADER_BYTES = 6;
@@ -29,6 +31,11 @@ const END = 0;
 const FILE_ATTRIBUTES = 69;
 const SYMBOL_CLASS = 76;
 const DEFINE_BINARY_DATA = 87;
+
+interface SwfScript {
+  readonly metadata: SwfScriptMetadata;
+  readonly bytes: Uint8Array;
+}
 
 interface SwfBinaryData {
   readonly metadata: SwfBinaryDataMetadata;
@@ -38,6 +45,7 @@ interface SwfBinaryData {
 export interface SwfMovie {
   readonly metadata: SwfMetadata;
   readonly binaryData: readonly SwfBinaryData[];
+  readonly scripts: readonly SwfScript[];
 }
 
 type SwfResult<T> = Result<T, RegionDecodeFailure>;
@@ -122,25 +130,31 @@ const decodeBody = (
       { effective: expandedBytes, required: expected },
       "memory",
     );
+  let decoded: { readonly buffer: Buffer; readonly consumedBytes: number };
   try {
-    const { buffer, consumedBytes } = nodeCodecResult(
+    decoded = nodeCodecResult(
       inflateSync(input, { info: true, maxOutputLength: expected }),
     );
-    if (consumedBytes !== input.length)
-      return malformed("CWS has bytes after its zlib stream.");
-    if (buffer.length !== expected)
-      return malformed(
-        "CWS decoded body does not match the declared file length.",
-      );
-    return ok(buffer);
-  } catch {
+  } catch (cause) {
+    if (systemCodeFromError(cause) === "Z_BUF_ERROR")
+      return err({
+        kind: "truncated",
+        message: "CWS zlib stream is truncated.",
+      } as const);
     return malformed(
       "CWS zlib stream is invalid or expands past the declared file length.",
     );
   }
+  const { buffer, consumedBytes } = decoded;
+  if (consumedBytes !== input.length)
+    return malformed("CWS has bytes after its zlib stream.");
+  if (buffer.length !== expected)
+    return malformed(
+      "CWS decoded body does not match the declared file length.",
+    );
+  return ok(buffer);
 };
 
-/** RECT packs four signed, most-significant-bit-first coordinates after its bit width. */
 const readStage = (body: Buffer, width: number): SwfMetadata["stage_twips"] => {
   let bit = 5;
   const coordinate = (): number => {
@@ -159,6 +173,7 @@ const readStage = (body: Buffer, width: number): SwfMetadata["stage_twips"] => {
 };
 
 class SwfTags {
+  readonly scripts: SwfScript[] = [];
   readonly counts = new Uint32Array(1024);
   readonly binary = new Map<
     number,
@@ -180,6 +195,11 @@ class SwfTags {
   ): SwfResult<void> {
     this.counts[code]! += 1;
     switch (code) {
+      case 12:
+      case 59:
+      case 72:
+      case 82:
+        return this.#readScript(code, tagOffset, payloadOffset, bytes);
       case FILE_ATTRIBUTES:
         if (bytes.length !== 4 || this.actionScript3 !== null)
           return malformed(
@@ -214,6 +234,48 @@ class SwfTags {
       case SYMBOL_CLASS:
         return this.#readSymbols(bytes);
     }
+    return ok(undefined);
+  }
+
+  #readScript(
+    code: SwfScriptMetadata["tag_code"],
+    tagOffset: number,
+    payloadOffset: number,
+    bytes: Buffer,
+  ): SwfResult<void> {
+    const reader = new BinaryReader(bytes, true, "swf");
+    let headerBytes = 0;
+    let name: string | null = null;
+    if (code === 59) {
+      if (bytes.length < 2)
+        return malformed("SWF DoInitAction has no sprite ID.");
+      headerBytes = 2;
+    } else if (code === 82) {
+      const end = bytes.indexOf(0, 4);
+      if (end < 0)
+        return malformed("SWF DoABC requires flags and a terminated name.");
+      if (!this.#symbolBytes.tryCharge(end - 4))
+        return limit(
+          "artifact_limits.swf.symbol_bytes",
+          { effective: this.#symbolBytes.maximum },
+          "memory",
+        );
+      name = decodeUtf8PreservingBomOrNull(bytes.subarray(4, end));
+      if (name === null) return malformed("SWF DoABC name is not UTF-8.");
+      headerBytes = end + 1;
+    }
+    this.scripts.push({
+      metadata: {
+        kind: "swf-script",
+        tag_code: code,
+        normalized_tag_offset: HEADER_BYTES + tagOffset,
+        normalized_payload_offset: HEADER_BYTES + payloadOffset + headerBytes,
+        init_sprite_id: code === 59 ? reader.u16(0) : null,
+        abc_flags: code === 82 ? reader.u32(0) : null,
+        abc_name: name,
+      },
+      bytes: bytes.subarray(headerBytes),
+    });
     return ok(undefined);
   }
 
@@ -317,7 +379,7 @@ const parseMovie = (
   limits: SwfReaderLimits,
   expandedBytes: number,
 ): SwfResult<SwfMovie> => {
-  const signature = swfSignature(source);
+  const signature = swfSignature(source) ?? truncatedSwfSignature(source);
   if (signature === undefined) return malformed("SWF signature is missing.");
   if (source.length < HEADER_BYTES)
     return truncated(
@@ -374,5 +436,6 @@ const parseMovie = (
       ),
     },
     binaryData: tags.value.binaryData(),
+    scripts: tags.value.scripts,
   });
 };

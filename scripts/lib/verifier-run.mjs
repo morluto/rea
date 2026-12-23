@@ -388,7 +388,6 @@ const processSnapshot = async () => {
 let linuxStatParser;
 
 const linuxProcessSnapshot = async () => {
-  // The pinned Node can strip this leaf module without a transform or loader.
   linuxStatParser ??= import(
     new URL("../../src/process/LinuxProcessStat.ts", import.meta.url).href
   );

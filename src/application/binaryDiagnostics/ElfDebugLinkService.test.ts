@@ -291,7 +291,6 @@ it("rejects an unreadable-candidate verdict without its limitation", async () =>
     throw new Error("Expected missing unreadable-candidate limitation to fail");
   expect(result.error).toBeInstanceOf(AnalysisOutputError);
 
-  // Typed limitation_codes drive validation rather than prose matching.
   const reworded = await serviceFor({
     ...report,
     limitations: ["Custom standing caveat prose."],

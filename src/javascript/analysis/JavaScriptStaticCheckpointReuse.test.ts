@@ -50,7 +50,6 @@ const request = (
   });
 
 it("retains a discovery checkpoint once for the exact request, including sources without call paths", () => {
-  // A plain module records no Electron call paths.
   const plain = "module.exports = 1;";
   const facts = analyzeJavaScriptStaticSource(plain);
   const key = javaScriptStaticReuseKey(
@@ -62,7 +61,6 @@ it("retains a discovery checkpoint once for the exact request, including sources
   expect(retained?.parse_status).toBe(facts.parse_status);
   expect(takeJavaScriptStaticCheckpoint(key)).toBeUndefined();
 
-  // Request ids differ between passes; every result-affecting field is keyed.
   const base = request(randomUUID(), plain, "analysis");
   retainJavaScriptStaticCheckpoint(javaScriptStaticReuseKey(base), facts);
   for (const other of [
@@ -80,8 +78,6 @@ it("retains a discovery checkpoint once for the exact request, including sources
 });
 
 it("drops a checkpoint the normal pass reads with another package type", () => {
-  // Discovery reads an ESM package's preload as a module; the normal pass
-  // reads the discovered preload as CommonJS and cannot reuse that checkpoint.
   const preload = "export const ready = true;";
   const facts = analyzeJavaScriptStaticSource(preload);
   const discovered = request(randomUUID(), preload, "preload-discovery", {
@@ -96,13 +92,11 @@ it("drops a checkpoint the normal pass reads with another package type", () => {
   expect(
     takeJavaScriptStaticCheckpoint(javaScriptStaticReuseKey(normal)),
   ).toBeUndefined();
-  // The mismatched take released the entry rather than parking it forever.
   expect(
     takeJavaScriptStaticCheckpoint(javaScriptStaticReuseKey(discovered)),
   ).toBeUndefined();
 });
 
-/** Start the production worker entrypoint in its own private root. */
 const startWorker = async () => {
   const root = await createTestTempDirectory("rea-js-static-reuse-");
   const entry = new URL(
@@ -133,7 +127,6 @@ const startWorker = async () => {
     return javaScriptWorkerMessageSchema.parse(JSON.parse(line.value));
   };
   expect(await next()).toMatchObject({ kind: "ready" });
-  /** Run one job and return its static checkpoint text and terminal frame. */
   const job = async (purpose: "analysis" | "preload-discovery") => {
     const id = randomUUID();
     await writeFile(join(root, `${id}.source`), declaring, { flag: "wx" });
@@ -169,7 +162,6 @@ it("checkpoints the discovery-retained static facts byte-for-byte as a recomputa
   try {
     const discovery = await reusing.job("preload-discovery");
     expect(discovery.terminal).toMatchObject({ kind: "complete" });
-    // Discovery crosses only declarations.
     expect(
       JSON.parse(discovery.checkpoint!).electron.browser_windows,
     ).toHaveLength(1);
@@ -178,7 +170,6 @@ it("checkpoints the discovery-retained static facts byte-for-byte as a recomputa
     expect(reused.terminal).toMatchObject({ kind: "complete" });
     expect(recomputed.terminal).toMatchObject({ kind: "complete" });
     expect(reused.checkpoint).toBe(recomputed.checkpoint);
-    // The retained checkpoint is consumed; a repeat recomputes the same bytes.
     expect((await reusing.job("analysis")).checkpoint).toBe(
       recomputed.checkpoint,
     );

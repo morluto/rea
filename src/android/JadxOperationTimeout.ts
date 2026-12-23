@@ -4,10 +4,8 @@ import {
   MAX_NODE_TIMER_DELAY_MS,
 } from "../domain/analysisResourceLimits.js";
 
-/** Remediation when the JADX operation deadline override is malformed. */
 export const JADX_OPERATION_TIMEOUT_REMEDIATION = `Set REA_JADX_OPERATION_TIMEOUT_MS to a decimal millisecond count from 1 to ${String(MAX_NODE_TIMER_DELAY_MS)}, or unset it to keep the ${String(DEFAULT_JADX_OPERATION_TIMEOUT_MS)} ms default.`;
 
-/** Name the launch-environment deadline when a JADX operation reaches it. */
 export const jadxOperationTimeoutGuidance = (timeoutMs: number) => ({
   limit: analysisSettingLimit(
     "jadx.operation_timeout_ms",

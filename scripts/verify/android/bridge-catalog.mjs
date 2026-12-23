@@ -4,15 +4,8 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { jadxBridgeIdentity } from "../../../dist/android/JadxRelease.js";
 import { completeEvidenceClient } from "../../lib/complete-evidence.mjs";
 
-/** Retained Java diagnostics tail; a failing bridge can be arbitrarily noisy. */
 const STDERR_TAIL_BYTES = 64 * 1024;
 
-/**
- * Input schemas and property types the bridge advertises for the tools it
- * reimplements. REA owns these, so a caller can page, select over one overload
- * and read manifest facts without depending on whichever schema the pinned
- * engine happens to publish.
- */
 const expectedInputs = {
   list_classes: {
     properties: { offset: "integer", limit: "integer", query: "string" },
@@ -57,7 +50,6 @@ const expectedInputs = {
   get_android_manifest: { properties: {}, required: [] },
 };
 
-/** Prove the real bridge advertises a serializable, REA-owned tool catalog. */
 export const verifyAndroidBridgeCatalog = async ({
   java,
   jar,

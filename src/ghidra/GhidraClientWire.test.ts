@@ -274,6 +274,9 @@ it("preserves distinct decompile and value-flow options on the wire", async () =
 it("writes one authenticated cancel frame for an interrupted request and keeps awaiting its reply", async () => {
   const { wire, writes, pending } = harness(limit(8_192));
   const interrupt = new AbortController();
+  interrupt.signal.addEventListener("abort", (event) => {
+    event.stopImmediatePropagation();
+  });
   const request = wire.request(
     "procedure_pseudo_code",
     { procedure: "main" },
@@ -281,7 +284,6 @@ it("writes one authenticated cancel frame for an interrupted request and keeps a
   );
   expect(writes).toHaveLength(1);
   interrupt.abort("caller stopped");
-  // The cancel is a request frame with its own id; the request stays pending.
   expect(writes.slice(1).map((line) => JSON.parse(line) as JsonValue)).toEqual([
     {
       id: 2,
@@ -359,7 +361,6 @@ it("writes no cancel frame once the interrupted request has settled", async () =
     },
   );
   pending.settle(1, ok(null));
-  // Before the request's own continuation runs, and after it.
   interrupt.abort("caller stopped");
   await request;
   expect(writes).toHaveLength(1);

@@ -83,7 +83,6 @@ it("reports a binary source-size refusal as a typed resource limit", async () =>
       },
     },
   });
-  // Guidance comes from the refusal's owning formatter, not a fixed sentence.
   expect(projected.remediation.action).toBe(
     analysisRefusalRemediation({
       kind: "fixed_ceiling",
@@ -105,8 +104,6 @@ const nested = (depth: number): PlistValue =>
 it.each([
   {
     budget: "decode",
-    // Three times the source length exceeds the 64 MiB decode estimate while
-    // the source stays below the separate 64 MiB input ceiling.
     value: { data: Buffer.alloc(22 * 1024 * 1024, 0x78) },
     limits: { boundary: "plist-decode-bytes", maximum: 64 * 1024 * 1024 },
     refusal: {
@@ -193,7 +190,6 @@ it("rejects a reachable binary date with an invalid marker before projection", a
   const bytes = Buffer.from(
     buildBinary({ date: new Date("2001-01-01T00:00:00.100Z") }),
   );
-  // Date marker followed by 0.1 seconds since the 2001 plist epoch.
   const encodedDate = Buffer.from("333fb999999999999a", "hex");
   const offset = bytes.indexOf(encodedDate);
   expect(offset).toBeGreaterThanOrEqual(0);
@@ -335,4 +331,24 @@ it("retains the exact binary descriptor owner when reading and closing fail", as
   expect((await client.close()).ok).toBe(true);
   expect(attempts).toBe(3);
   expect(result.error.cleanupIncomplete).toBe(false);
+});
+
+it("reports a source that ends inside the binary plist magic as truncated without conversion", async () => {
+  const { root, path } = await binaryPath();
+  await writeFile(path, Buffer.from("bpli", "latin1"));
+  const runner = new BinaryNativeRunner({ file: "ASCII text\n" });
+  const client = binaryClient(root, runner);
+
+  const result = await client.execute("inspect_plist", { path });
+  if (result.ok) throw new Error("Expected a truncated binary plist header");
+  expect(result.error).toMatchObject({
+    failure: {
+      kind: "truncated",
+      format: "plist",
+      field: "header",
+      offset: 0,
+      extent: { availableBytes: 4, requiredBytes: 8 },
+    },
+  });
+  expect(runner.tools).toEqual(["file"]);
 });

@@ -135,7 +135,6 @@ it.skipIf(process.platform !== "linux").each([false, true])(
     expect(first.closes()).toBe(closedFirst);
     await expect(second.handle.stat()).rejects.toMatchObject({ code: "EBADF" });
     expect(closeFault.handles).toHaveLength(1);
-    // The aggregate owner closes the database only after all inspection owners.
     await expect(selected.stat()).rejects.toMatchObject({ code: "EBADF" });
   },
 );
