@@ -8,6 +8,7 @@ const comparisons = ["==", "!=", "<", "<=", ">", ">=", "===", "!=="] as const;
 interface JumpToTest {
   label: number;
   test: number;
+  end: number;
   mark: number;
   body?: string;
 }
@@ -96,6 +97,12 @@ export class Avm2Branches {
   beforeInstruction() {
     if (this.#switch) return this.#switch.beforeInstruction();
     const source = this.source;
+    const loop = this.#loop;
+    if (loop && source.offset >= loop.end)
+      throw new ScriptStop(
+        source.offset === loop.end ? "unsupported" : "malformed",
+        loop.end,
+      );
     let arm = this.#arms.at(-1);
     while (arm && source.offset >= arm.end) {
       if (source.offset !== arm.end) throw new ScriptStop("malformed", arm.end);
@@ -104,7 +111,6 @@ export class Avm2Branches {
       this.#arms.pop();
       arm = this.#arms.at(-1);
     }
-    const loop = this.#loop;
     if (loop) {
       if (loop.body === undefined && source.offset >= loop.test) {
         if (source.offset !== loop.test)
@@ -174,6 +180,7 @@ export class Avm2Branches {
       throw new ScriptStop("malformed", source.offset);
     const loop = this.#loop;
     if (loop?.body !== undefined) {
+      if (input.offset > loop.end) throw new ScriptStop("malformed", loop.end);
       if (op === 0x10 || target !== loop.label)
         throw new ScriptStop("unsupported", source.offset);
       source.emit(`while (${this.#condition(op, true)}) ${loop.body}`);
@@ -186,7 +193,7 @@ export class Avm2Branches {
     if (op === 0x10) {
       if (
         !loop &&
-        !parent &&
+        (!parent || target < parent.end) &&
         target > input.offset &&
         input.reader.u8(input.offset) === 0x09
       ) {
@@ -194,6 +201,7 @@ export class Avm2Branches {
         this.#loop = {
           label: input.offset,
           test: target,
+          end: parent?.end ?? input.reader.bytes.length,
           mark: source.statements.length,
         };
         return;

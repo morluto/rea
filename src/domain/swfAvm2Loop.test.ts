@@ -197,3 +197,70 @@ it("enforces the same arm limit inside a rotated loop", () => {
   expect(inferNested(body)).toMatchObject({ status: "inferred" });
   expect(inferNested(guarded(body))).toMatchObject({ status: "limited" });
 });
+
+const countDown = loop([0xc3, 1], [0xd1, 0x24, 0], 0x17);
+
+it("keeps a loop and its neighbors in the right conditional arm", () => {
+  expect(
+    infer([...guarded([...trace, ...countDown, ...trace]), ...trace]),
+  ).toEqual({
+    status: "inferred",
+    source: [
+      "if (arg1) {",
+      '  trace("hello");',
+      "  while ((arg1 > 0)) {",
+      "    arg1 = int(int(arg1) - 1);",
+      "  }",
+      '  trace("hello");',
+      "}",
+      'trace("hello");',
+    ].join("\n"),
+  });
+});
+
+it("finishes separate loops before the join and at the end of the else arm", () => {
+  const countUp = loop([0xc2, 1], [0xd1, 0x24, 0], 0x15);
+  expect(infer(twoArms(countDown, countUp))).toEqual({
+    status: "inferred",
+    source: [
+      "if (arg1) {",
+      "  while ((arg1 > 0)) {",
+      "    arg1 = int(int(arg1) - 1);",
+      "  }",
+      "} else {",
+      "  while ((arg1 < 0)) {",
+      "    arg1 = int(int(arg1) + 1);",
+      "  }",
+      "}",
+    ].join("\n"),
+  });
+});
+
+it("distinguishes arms inside a loop from the ones that contain it", () => {
+  expect(infer(guarded(guarded(loop(guarded(trace), [0xd1], 0x11))))).toEqual({
+    status: "inferred",
+    source: [
+      "if (arg1) {",
+      "  if (arg1) {",
+      "    while (arg1) {",
+      "      if (arg1) {",
+      '        trace("hello");',
+      "      }",
+      "    }",
+      "  }",
+      "}",
+    ].join("\n"),
+  });
+});
+
+it.each([
+  [6, "unsupported"],
+  [7, "unsupported"],
+  [8, "unsupported"],
+  [10, "unsupported"],
+  [11, "malformed"],
+] as const)("rejects an arm ending %i bytes into a loop", (length, status) => {
+  expect(infer([0xd1, ...branch(0x12, length), ...countDown])).toMatchObject({
+    status,
+  });
+});

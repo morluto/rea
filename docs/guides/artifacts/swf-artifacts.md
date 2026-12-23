@@ -388,8 +388,10 @@ The reader follows forward boolean and comparison branches, paired jumps
 around an alternate arm and back edges to the start of a condition.
 It can also recover a `while` loop that begins with a jump to the test
 below the body. The conditional branch must jump back to the label
-immediately after that initial jump. Inside this loop, forward branches
-can form nested conditions, alternatives and conditional expressions.
+immediately after that initial jump. Either arm of an `if`/`else` can
+contain such a loop. Its test and the complete branch back to the label
+must fit inside the same arm. Inside the loop, forward branches can form
+nested conditions, alternatives and conditional expressions.
 Each branch must finish by the start of the test. A jump past the test
 or into a second loop prevents reconstruction.
 For a branch that jumps when `x >= 5` is false, the fallthrough arm reads
