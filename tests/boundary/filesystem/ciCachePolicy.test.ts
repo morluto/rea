@@ -1128,6 +1128,24 @@ it("publishes each hosted npm download cache from one writer", async () => {
   });
 });
 
+it("limits the larger npm ci worker pool to native macOS package installs", () => {
+  const ci = workflows.find(({ file }) => file === "ci.yml");
+  const job = ci?.workflow.jobs?.["package-e2e"];
+  expect(job?.env?.UV_THREADPOOL_SIZE).toBe("2");
+  const install = job?.steps?.find((step) => step.run === "npm ci");
+  const { UV_THREADPOOL_SIZE: workers } = z
+    .object({ UV_THREADPOOL_SIZE: z.string() })
+    .parse(install?.env);
+  const pool = (os: string) =>
+    evaluatePolicy(workers, { runner: { os }, env: job?.env });
+  expect(pool("macOS")).toBe("4");
+  expect(pool("Linux")).toBe("2");
+  const verify = job?.steps?.find(
+    (step) => step.run === "npm run verify:package",
+  );
+  expect(verify).not.toHaveProperty("env.UV_THREADPOOL_SIZE");
+});
+
 it("passes the npm cache owner's selected path to package installation", async () => {
   const ci = workflows.find(({ file }) => file === "ci.yml");
   const steps = ci?.workflow.jobs?.["package-e2e"]?.steps ?? [];
