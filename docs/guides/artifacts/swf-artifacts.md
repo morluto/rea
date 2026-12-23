@@ -510,6 +510,13 @@ several possible namespaces, the listing can show
 multiname index and the string is the local name. The listing leaves the
 selected namespace, type names and lexical lookups unresolved.
 
+The same notation keeps the original operation on that receiver. For
+example, `AVM2.callproperty(value, 1, "paint", 1, 2)` passes two arguments,
+and `AVM2.setproperty(value, 1, "label", "ok")` writes a value. The other
+operations are `callpropvoid`, `constructprop`, `initproperty` and
+`deleteproperty`. A parameter or local binding named `AVM2` prevents the
+reader from using this notation.
+
 A package reference can retain its full name. For example, a
 method that looks up `flash.Lib` and calls its public `trace` method can
 produce `(flash.Lib).trace("hello");`. A public member with a reserved
