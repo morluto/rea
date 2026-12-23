@@ -165,6 +165,8 @@
 
 - Keep earlier ActionScript 3 object fields in order when an entry increments or decrements a property. [#3614](https://github.com/morluto/rea/issues/3614).
 
+- Recover indexed reads in ActionScript 3 object literals that update the index, keeping earlier fields and the array lookup in order. [#3614](https://github.com/morluto/rea/issues/3614).
+
 - Read supported ActionScript 3 chained assignments, field updates and indexed updates that return the assigned or previous value without repeating a getter. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Read indexed properties and calls such as `items[key](value)` in ActionScript 3 methods. [#3614](https://github.com/morluto/rea/issues/3614).

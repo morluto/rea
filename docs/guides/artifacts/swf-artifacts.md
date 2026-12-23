@@ -364,7 +364,10 @@ Object literals can also use the stored value. In
 `{ item: load(), key: pos++ }`, a temporary holds the result of `load()`
 before the lookup and update of `pos`. The `key` field gets the old value.
 The reader requires literal field names and a reload of the saved register
-after the write. Dynamic and duplicate names stay unsupported.
+after the write. For `{ key: pos, item: load()[pos++] }`, the listing
+saves the key and the result of `load()` before incrementing `pos`.
+The indexed read uses the saved position. Dynamic and duplicate field
+names stay unsupported.
 
 `reconstruction` describes that body alone. The reader
 can infer calls, property reads and writes, literal values, arithmetic,
