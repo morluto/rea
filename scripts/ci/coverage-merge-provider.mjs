@@ -125,6 +125,7 @@ function addHits(merged, file, ids) {
 function decode(encoded, maxOutputLength = constants.MAX_STRING_LENGTH) {
   return zstdDecompressSync(Buffer.from(encoded, "base64"), {
     maxOutputLength,
+    chunkSize: 128 * 1024,
   });
 }
 

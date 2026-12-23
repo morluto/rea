@@ -2118,7 +2118,7 @@ it("merges coverage from complementary CI shards and enforces global thresholds"
     "export const sign = x => x > 0 ? 1 : -1;",
   );
   await mkdir(join(root, "nested"));
-  const unusedName = "unused".repeat(12_000);
+  const unusedName = "unused".repeat(24_000);
   await writeFile(
     join(root, "nested/unused.js"),
     `export function ${unusedName}() { return "東京🚀"; }`,
@@ -2159,7 +2159,7 @@ it("merges coverage from complementary CI shards and enforces global thresholds"
   const info = await readFile(join(root, "coverage/lcov.info"), "utf8");
   expect(info).toContain("SF:logic.js");
   expect(info).toContain("SF:" + join("nested", "unused.js"));
-  expect(info.length).toBeGreaterThan(2 * 64 * 1024);
+  expect(info).toContain(unusedName);
   expect(info.endsWith("end_of_record\n")).toBe(true);
   const xml = await readFile(join(root, "test-results.xml"), "utf8");
   expect(xml).toContain('name="checks 1"');
