@@ -96,7 +96,7 @@ export const parseConfig = (
     nativeAnalysisEnvironment(environment),
   );
   if (!parsed.ok) return parsed;
-  const { environment: env, ghidraFailure } = parsed.value;
+  const { environment: env, providerFailures } = parsed.value;
   const invalidRuntimeSeeds: Partial<
     Record<AnalysisSettingId, ConfigurationError>
   > = {};
@@ -152,9 +152,12 @@ export const parseConfig = (
     ...(env.REA_IDA_MCP_CONFIG === undefined
       ? {}
       : { idaMcpConfigPath: env.REA_IDA_MCP_CONFIG }),
-    ...(ghidraFailure === undefined
+    ...(providerFailures.ida === undefined
       ? {}
-      : { ghidraConfigurationFailure: ghidraFailure }),
+      : { idaConfigurationFailure: providerFailures.ida }),
+    ...(providerFailures.ghidra === undefined
+      ? {}
+      : { ghidraConfigurationFailure: providerFailures.ghidra }),
     ...(env.REA_GHIDRA_PROJECT_PATH === undefined
       ? {}
       : {

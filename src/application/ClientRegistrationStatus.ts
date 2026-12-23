@@ -35,6 +35,7 @@ import {
 import { lstat, stat } from "node:fs/promises";
 import { err, ok, type Result } from "../domain/result.js";
 
+import { isNixProfileLauncher } from "./InstalledReaPackage.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { CURRENT_ENTRYPOINT_PATH } from "../process/CurrentEntrypointPath.js";
 import type { McpToolTimeoutInputs } from "../config/mcpStartupPolicy.js";
@@ -199,7 +200,12 @@ export const readClientRegistrationInspections = async (
       currentCommandPath,
       options.environment ?? process.env,
       options.platform,
-    ) !== undefined;
+    ) !== undefined ||
+    isNixProfileLauncher(
+      currentCommandPath,
+      process.execPath,
+      options.platform,
+    );
   for (const client of await resolveSupportedClients(
     home,
     options.platform,
@@ -724,7 +730,10 @@ export const readClientRegistrationInspections = async (
           (transientPaths.length > 0 && effectiveIdentity === "owned"
             ? `The saved launcher uses a session path (${transientPaths.join(", ")}). ${remediation(effectiveClient, launcherPath, launcherRegistrationScope)}`
             : undefined) ??
-          (commandFacts.removedNpxCache === true
+          (commandFacts.removedInstallation === "nix"
+            ? `The saved launcher points to a REA package removed from the Nix store. ${remediation(effectiveClient, launcherPath, launcherRegistrationScope)}`
+            : undefined) ??
+          (commandFacts.removedInstallation === "npx"
             ? `The saved launcher is in an npx cache entry that npm has removed. ${remediation(effectiveClient, launcherPath, launcherRegistrationScope, `npx ${PRODUCT_IDENTITY.packageSpecifier} setup`)}`
             : undefined) ??
           (commandFacts.installation === "other"
@@ -881,6 +890,7 @@ const registrationAligned = ({
     commandFacts.installation === "other"
   )
     return "stale";
+  if (commandFacts.launch === "nix_profile") return "aligned";
   if (commandFacts.launch === "managed_shim")
     return commandFacts.independentFallback === true ? "aligned" : "stale";
   return commandFacts.launch === "runtime_script" && !preferManaged

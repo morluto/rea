@@ -1,0 +1,364 @@
+import { BinaryFormatFailure, BinaryReader } from "./binaryContainer.js";
+import type { Budget } from "./budget.js";
+import type { SwfAbc } from "./formatMetadata/swfMetadata.js";
+import { decodeUtf8PreservingBomOrNull } from "./strictUtf8.js";
+import { AbcCursor } from "./swfAbcCursor.js";
+import { ScriptStop } from "./swfActionSource.js";
+import { inferAvm2 } from "./swfAvm2.js";
+
+type Decoded = Extract<SwfAbc, { status: "decoded" }>;
+
+const readPool = <T>(
+  input: AbcCursor,
+  zero: T,
+  read: (id: number) => T,
+): T[] => {
+  const rows = [zero];
+  input.repeat(Math.max(0, input.uint() - 1), () =>
+    rows.push(read(rows.length)),
+  );
+  return rows;
+};
+
+const readPools = (input: AbcCursor, budget: Budget) => {
+  const integers = readPool(input, 0, () => input.uint(32) | 0);
+  const unsigned = readPool(input, 0, () => input.uint(32));
+  const doubles = readPool(input, Number.NaN, () => {
+    const number = input.reader.f64(input.offset);
+    input.offset += 8;
+    return number;
+  });
+  const strings = readPool(input, "", () => {
+    const text = decodeUtf8PreservingBomOrNull(input.take(input.uint()));
+    if (text === null) throw new ScriptStop("malformed", input.offset);
+    return text;
+  });
+  const namespaces = readPool(
+    input,
+    null as { kind: number; name: string; builtin: boolean } | null,
+    () => {
+      const kind = input.byte();
+      if (![5, 8, 22, 23, 24, 25, 26].includes(kind))
+        throw new ScriptStop("malformed", input.offset - 1);
+      const name = input.index(strings);
+      const builtin =
+        kind === 8 && name === "http://adobe.com/AS3/2006/builtin";
+      return kind === 22 || kind === 8 ? { kind, name, builtin } : null;
+    },
+  );
+  const packageSets = readPool(
+    input,
+    null as (typeof namespaces)[number],
+    () => {
+      const count = input.uint();
+      let packageName: (typeof namespaces)[number] = null;
+      input.repeat(count, () => {
+        const ns = input.index(namespaces);
+        if (count === 1 && ns?.kind === 22) packageName = ns;
+      });
+      return packageName;
+    },
+  );
+  const indexedNames = new Set<number>();
+  const qualifiedNames = new Set<number>();
+  const builtinNames = new Map<number, string>();
+  const runtimeNames = new Map<number, string | null>();
+  const names = readPool(input, null as string | null, (id) => {
+    const kind = input.byte();
+    switch (kind) {
+      case 7:
+      case 9:
+      case 13:
+      case 14: {
+        const set = kind === 9 || kind === 14;
+        const single = set ? null : input.index(namespaces);
+        const name = input.index(strings);
+        const ns = set ? input.index(packageSets) : single;
+        if (ns === null || !name || kind === 13 || kind === 14) return null;
+        if (!budget.tryCharge(ns.name.length + name.length + 1))
+          throw new ScriptStop("limited", input.offset);
+        if (ns.builtin) builtinNames.set(id, name);
+        if (ns.kind === 22 && ns.name && !name.includes("."))
+          qualifiedNames.add(id);
+        return ns.name ? ns.name + "." + name : name;
+      }
+      case 15:
+      case 16: {
+        const name = input.index(strings);
+        if (kind === 15 && name) runtimeNames.set(id, name);
+        break;
+      }
+      case 17:
+        runtimeNames.set(id, null);
+        break;
+      case 18:
+        break;
+      case 27:
+      case 28:
+        if (input.index(packageSets)?.name === "" && kind === 27)
+          indexedNames.add(id);
+        break;
+      case 29:
+        input.uint();
+        input.repeat(input.uint(), () => input.uint());
+        break;
+      default:
+        throw new ScriptStop("unsupported", input.offset - 1);
+    }
+    return null;
+  });
+  return {
+    integers,
+    unsigned,
+    doubles,
+    strings,
+    ...(namespaces.length > 1 ? { namespaces } : {}),
+    names,
+    qualifiedNames,
+    ...(builtinNames.size ? { builtinNames } : {}),
+    ...(runtimeNames.size ? { runtimeNames } : {}),
+    ...(indexedNames.size ? { indexedNames } : {}),
+  };
+};
+
+export type AbcPools = ReturnType<typeof readPools>;
+
+const readMethod = (
+  input: AbcCursor,
+  pools: AbcPools,
+  reserve: (size: number) => void,
+) => {
+  const count = input.uint();
+  const return_type = input.index(pools.names);
+  const parameters: { name: string | null; declared_type: string | null }[] =
+    [];
+  reserve(32);
+  input.repeat(count, () => {
+    reserve(32);
+    parameters.push({ name: null, declared_type: input.index(pools.names) });
+  });
+  const name = input.index(pools.strings);
+  const flags = input.byte();
+  if (flags & 8) {
+    const defaults = input.uint();
+    if (defaults > count) throw new ScriptStop("malformed", input.offset);
+    input.repeat(defaults, () => {
+      input.uint();
+      input.byte();
+    });
+  }
+  if (flags & 128) {
+    for (const parameter of parameters)
+      parameter.name = input.index(pools.strings) || null;
+  }
+  return { name: name || null, parameters, return_type };
+};
+
+const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
+  if (input.reader.u16(0) !== 16 || input.reader.u16(2) !== 46)
+    throw new ScriptStop("unsupported", 0);
+  input.offset = 4;
+  const pools = readPools(input, budget);
+  const reserve = (size: number) =>
+    budget.charge(size, () => new ScriptStop("limited", input.offset));
+  const keep = (text: string | null) => {
+    reserve(text === null ? 4 : Buffer.byteLength(text) + 2);
+    return text;
+  };
+  const signatures: ReturnType<typeof readMethod>[] = [];
+  input.repeat(input.uint(), () =>
+    signatures.push(readMethod(input, pools, reserve)),
+  );
+  const methodIndex = () => {
+    const index = input.uint();
+    if (index >= signatures.length)
+      throw new ScriptStop("malformed", input.offset);
+    return index;
+  };
+  const metadataCount = input.uint();
+  input.repeat(metadataCount, () => {
+    input.index(pools.strings);
+    input.repeat(input.uint() * 2, () => input.index(pools.strings));
+  });
+  const instances: Omit<
+    Decoded["classes"][number],
+    "class_initializer" | "class_traits"
+  >[] = [];
+  const count = input.uint();
+  const traits = (record: boolean) => {
+    const rows: Decoded["classes"][number]["instance_traits"] = [];
+    const kinds = [
+      "slot",
+      "method",
+      "getter",
+      "setter",
+      "class",
+      "function",
+      "const",
+    ] as const;
+    input.repeat(input.uint(), () => {
+      const name = input.index(pools.names, false);
+      const flags = input.byte();
+      const kind = kinds[flags & 15];
+      if (!kind) throw new ScriptStop("unsupported", input.offset - 1);
+      input.uint();
+      let method_index: number | null = null;
+      let class_index: number | null = null;
+      let declared_type: string | null = null;
+      if (kind === "slot" || kind === "const") {
+        declared_type = input.index(pools.names);
+        if (input.uint() !== 0) input.byte();
+      } else if (kind === "class") {
+        class_index = input.uint();
+        if (class_index >= count)
+          throw new ScriptStop("malformed", input.offset);
+      } else method_index = methodIndex();
+      if (flags & 64)
+        input.repeat(input.uint(), () => {
+          if (input.uint() >= metadataCount)
+            throw new ScriptStop("malformed", input.offset);
+        });
+      if (record) {
+        reserve(96);
+        rows.push({
+          name: keep(name),
+          kind,
+          method_index,
+          class_index,
+          declared_type: keep(declared_type),
+        });
+      }
+    });
+    return rows;
+  };
+  input.repeat(count, () => {
+    reserve(194);
+    const name = keep(input.index(pools.names, false));
+    const base = keep(input.index(pools.names));
+    const flags = input.byte();
+    if (flags & 8) input.index(pools.namespaces ?? [null]);
+    const interfaces: (string | null)[] = [];
+    input.repeat(input.uint(), () =>
+      interfaces.push(keep(input.index(pools.names))),
+    );
+    const instance_initializer = methodIndex();
+    instances.push({
+      name,
+      kind: flags & 4 ? "interface" : "class",
+      is_sealed: Boolean(flags & 1),
+      is_final: Boolean(flags & 2),
+      base,
+      interfaces,
+      instance_initializer,
+      instance_traits: traits(true),
+    });
+  });
+  const classes: Decoded["classes"] = [];
+  for (const instance of instances) {
+    classes.push({
+      ...instance,
+      class_initializer: methodIndex(),
+      class_traits: traits(true),
+    });
+  }
+  const script_initializers: number[] = [];
+  input.repeat(input.uint(), () => {
+    reserve(10);
+    script_initializers.push(methodIndex());
+    traits(false);
+  });
+  const describe = (method_index: number) => {
+    const signature = signatures[method_index]!;
+    return {
+      method_index,
+      name: keep(signature.name),
+      parameters: signature.parameters.map(({ name, declared_type }) => ({
+        name: keep(name),
+        declared_type: keep(declared_type),
+      })),
+      return_type: keep(signature.return_type),
+    };
+  };
+  const methods: Decoded["methods"] = [];
+  const seen = new Set<number>();
+  input.repeat(input.uint(), () => {
+    reserve(160);
+    const method_index = methodIndex();
+    if (seen.has(method_index)) throw new ScriptStop("malformed", input.offset);
+    seen.add(method_index);
+    const maxStack = input.uint();
+    const locals = input.uint();
+    const initialScope = input.uint();
+    const maxScope = input.uint();
+    if (maxScope < initialScope)
+      throw new ScriptStop("malformed", input.offset);
+    const code_bytes = input.uint();
+    const code_offset = input.offset;
+    const body = input.take(code_bytes);
+    const exceptions = input.uint();
+    input.repeat(exceptions, () => {
+      const start = input.uint();
+      const end = input.uint();
+      const target = input.uint();
+      if (start >= end || end > code_bytes || target >= code_bytes)
+        throw new ScriptStop("malformed", input.offset);
+      input.index(pools.names);
+      input.index(pools.names);
+    });
+    traits(false);
+    const signature = describe(method_index);
+    methods.push({
+      ...signature,
+      code_offset,
+      code_bytes,
+      reconstruction:
+        exceptions > 0
+          ? { status: "unsupported", offset: 0 }
+          : inferAvm2(body, pools, budget, {
+              maxStack,
+              locals,
+              scopeLimit: maxScope - initialScope,
+              parameterNames: signature.parameters.map(({ name }) => name),
+            }),
+    });
+  });
+  if (input.offset !== input.reader.bytes.length)
+    throw new ScriptStop("malformed", input.offset);
+  const methods_without_bodies: ReturnType<typeof describe>[] = [];
+  if (seen.size < signatures.length) {
+    for (let i = 0; i < signatures.length; i++) {
+      if (seen.has(i)) continue;
+      reserve(80);
+      methods_without_bodies.push(describe(i));
+    }
+  }
+  return {
+    status: "decoded",
+    major: 46,
+    minor: 16,
+    method_count: signatures.length,
+    ...(methods_without_bodies.length ? { methods_without_bodies } : {}),
+    script_initializers,
+    classes,
+    methods,
+  };
+};
+
+export const inspectAbc = (bytes: Buffer, budget: Budget): SwfAbc => {
+  if (!budget.tryCharge(bytes.length)) return { status: "limited", offset: 0 };
+  try {
+    return decodeAbc(
+      new AbcCursor(new BinaryReader(bytes, true, "swf")),
+      budget,
+    );
+  } catch (cause) {
+    if (cause instanceof ScriptStop)
+      return { status: cause.status, offset: cause.offset };
+    if (cause instanceof BinaryFormatFailure)
+      return {
+        status: "malformed",
+        offset: cause.failure.offset ?? bytes.length,
+      };
+    throw cause;
+  }
+};

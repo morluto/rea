@@ -76,8 +76,17 @@ const ghidraEnvironmentShape = {
     .optional(),
 };
 
+const idaEnvironmentShape = {
+  REA_IDA_MCP_CONFIG: z
+    .string()
+    .min(1)
+    .refine(isAbsolute, "REA_IDA_MCP_CONFIG must be absolute")
+    .optional(),
+};
+
 const environmentSchema = z.object({
   ...ghidraEnvironmentShape,
+  ...idaEnvironmentShape,
   ...debuggerSessionLimitEnvironmentShape,
   REA_ANALYSIS_PROVIDER: analysisProviderSelectorSchema.default("auto"),
   REA_MCP_MAX_RESPONSE_BYTES: mcpResponseBudgetSchema.optional(),
@@ -91,11 +100,6 @@ const environmentSchema = z.object({
   REA_MCP_TOOL_FAMILIES: mcpToolFamiliesSchema.optional(),
   REA_MCP_OUTPUT_SCHEMA_PROFILE: mcpOutputSchemaProfileSchema.optional(),
   REA_MCP_TOOL_CATALOG_PROFILE: mcpToolCatalogProfileSchema.optional(),
-  REA_IDA_MCP_CONFIG: z
-    .string()
-    .min(1)
-    .refine(isAbsolute, "REA_IDA_MCP_CONFIG must be absolute")
-    .optional(),
   REA_JEB_MCP_URL: z
     .string()
     .superRefine((value, context) => {
@@ -312,33 +316,50 @@ export const parseEnvironment = (
   return parsed;
 };
 
+type ProviderEnvironmentId = "ghidra" | "ida";
+
+const providerOwningSetting = (
+  setting: string,
+): ProviderEnvironmentId | undefined => {
+  if (Object.hasOwn(ghidraEnvironmentShape, setting)) return "ghidra";
+  return Object.hasOwn(idaEnvironmentShape, setting) ? "ida" : undefined;
+};
+
 export const parseRuntimeEnvironment = (
   environment: Readonly<Record<string, string | undefined>>,
 ): Result<
   {
     readonly environment: Environment;
-    readonly ghidraFailure?: ConfigurationError;
+    readonly providerFailures: Readonly<
+      Partial<Record<ProviderEnvironmentId, ConfigurationError>>
+    >;
   },
   ConfigurationError
 > => {
-  const parsed = parseEnvironment(environment);
-  if (parsed.ok) return ok({ environment: parsed.value });
-  const { settings } = parsed.error;
-  if (
-    settings.length === 0 ||
-    !settings.every(({ setting }) =>
-      Object.hasOwn(ghidraEnvironmentShape, setting),
-    )
-  )
-    return parsed;
-  const shared = parseEnvironment(
-    Object.fromEntries(
-      Object.entries(environment).filter(
-        ([setting]) => !Object.hasOwn(ghidraEnvironmentShape, setting),
+  const providerFailures: Partial<
+    Record<ProviderEnvironmentId, ConfigurationError>
+  > = {};
+  let admitted = environment;
+  for (;;) {
+    const parsed = parseEnvironment(admitted);
+    if (parsed.ok) return ok({ environment: parsed.value, providerFailures });
+    const { error } = parsed;
+    const refused = new Set(
+      error.settings.map(({ setting }) => providerOwningSetting(setting)),
+    );
+    if (refused.size === 0 || refused.has(undefined)) return parsed;
+    for (const id of refused)
+      if (id !== undefined)
+        providerFailures[id] = new ConfigurationError(error.message, {
+          cause: error,
+          settings: error.settings.filter(
+            ({ setting }) => providerOwningSetting(setting) === id,
+          ),
+        });
+    admitted = Object.fromEntries(
+      Object.entries(admitted).filter(
+        ([setting]) => !refused.has(providerOwningSetting(setting)),
       ),
-    ),
-  );
-  return shared.ok
-    ? ok({ environment: shared.value, ghidraFailure: parsed.error })
-    : shared;
+    );
+  }
 };

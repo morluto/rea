@@ -1,0 +1,126 @@
+import { expect, it } from "vitest";
+import { Budget } from "./budget.js";
+import { inferAvm2 } from "./swfAvm2.js";
+
+const pools = {
+  integers: [0],
+  unsigned: [0],
+  doubles: [NaN],
+  strings: [""],
+  names: [
+    null,
+    "local3",
+    "run",
+    "local4.Widget",
+    "undefined",
+    "NaN",
+    "Infinity",
+  ],
+  qualifiedNames: new Set([3]),
+};
+const infer = (
+  code: readonly number[],
+  parameters = ["x", "y"],
+  locals = 6,
+  budget = 4096,
+) =>
+  inferAvm2(Buffer.from(code), pools, new Budget(budget), {
+    maxStack: 3,
+    locals,
+    scopeLimit: 0,
+    parameterNames: parameters,
+  });
+
+it.each([
+  [
+    [0xd1, 0xd2, 0xc5, 0x73, 0xd7, 0xc2, 3, 0xd3, 0x48],
+    "var local3 = int(AVM2.add_i(x, y));\nlocal3 = int(int(local3) + 1);\nreturn local3;",
+  ],
+  [[0x26, 0x63, 5, 0x62, 5, 0x48], "var local5 = true;\nreturn local5;"],
+  [
+    [0x26, 0xd7, 0x27, 0x63, 3, 0x62, 3, 0x48],
+    "var local3 = true;\nlocal3 = false;\nreturn local3;",
+  ],
+  [
+    [0xd0, 0x46, 2, 0, 0xd7, 0xd3, 0xd3, 0xa0, 0x48],
+    "var local3 = (this).run();\nreturn (local3 + local3);",
+  ],
+  [
+    [0xd1, 0xd6, 0xc3, 2, 0xd2, 0x48],
+    "y = x;\ny = int(int(y) - 1);\nreturn y;",
+  ],
+  [
+    [0x26, 0xd7, 0xd1, 0x12, 2, 0, 0, 0x27, 0xd7, 0xd3, 0x48],
+    "var local3 = true;\nif (x) {\n  local3 = false;\n}\nreturn local3;",
+  ],
+  [
+    [0xd1, 0xd7, 0xd3, 0x66, 1, 0x48],
+    "var local3 = x;\nreturn (local3).local3;",
+  ],
+] as const)("keeps the declaration and later writes in %j", (code, source) => {
+  expect(infer(code)).toEqual({ status: "inferred", source });
+});
+it.each([
+  [[0xd1, 0xd4, 0x47], "unsupported", 1],
+  [[0xc2, 0, 0x47], "unsupported", 0],
+  [[0xc3, 3, 0x47], "unsupported", 0],
+  [[0x63, 3, 0x47], "malformed", 0],
+  [[0xd1, 0x63, 6, 0x47], "malformed", 1],
+  [[0xc2, 6, 0x47], "malformed", 0],
+  [[0xd1, 0xd2, 0xd7, 0x48], "unsupported", 2],
+  [[0xd2, 0xc2, 1, 0x48], "unsupported", 1],
+  [[0x5d, 1, 0xd7, 0x47], "unsupported", 2],
+  [[0xd1, 0x12, 2, 0, 0, 0x26, 0xd7, 0xd3, 0x48], "unsupported", 6],
+  [[0x60, 1, 0xd7, 0xd3, 0x48], "unsupported", 2],
+  [[0xd1, 0xd7, 0x60, 1, 0x48], "unsupported", 2],
+  [[0x60, 3, 0x63, 4, 0x47], "unsupported", 2],
+  [[0xd1, 0x63, 4, 0x60, 3, 0x48], "unsupported", 3],
+] as const)(
+  "refuses to guess about invalid or ambiguous stores in %j",
+  (code, status, offset) => {
+    expect(infer(code)).toEqual({ status, offset });
+  },
+);
+it("never shadows a parameter with a generated local", () => {
+  expect(infer([0xd1, 0xd7, 0xd3, 0x48], ["local3"])).toEqual({
+    status: "unsupported",
+    offset: 1,
+  });
+});
+it("keeps sparse registers bounded by the code that uses them", () => {
+  const index = [0xfe, 0xff, 0xff, 0xff, 3];
+  expect(
+    infer([0x26, 0x63, ...index, 0x62, ...index, 0x48], [], 0x3fffffff),
+  ).toEqual({
+    status: "inferred",
+    source: "var local1073741822 = true;\nreturn local1073741822;",
+  });
+});
+it("charges a generated declaration before publishing it", () => {
+  expect(infer([0xd1, 0xd7, 0x47], ["x"], 4, 8)).toEqual({
+    status: "limited",
+    offset: 1,
+  });
+});
+
+it.each([
+  [4, "undefined"],
+  [5, "NaN"],
+  [6, "Infinity"],
+] as const)("reads global constant %i without binding it", (id, name) => {
+  expect(infer([0x60, id, 0x48], [])).toEqual({
+    status: "inferred",
+    source: `return ${name};`,
+  });
+  expect(infer([0x5d, id, 0x66, id, 0x48], [])).toEqual({
+    status: "inferred",
+    source: `return ${name};`,
+  });
+  expect(infer([0xd1, 0x48], [name])).toMatchObject({ status: "unsupported" });
+});
+it("declines an integer helper shadowed by a parameter", () => {
+  expect(infer([0xd1, 0xd1, 0xc5, 0x48], ["AVM2"])).toEqual({
+    status: "unsupported",
+    offset: 2,
+  });
+});

@@ -8,7 +8,6 @@ on:
 
 permissions:
   contents: read
-  actions: write
 
 concurrency:
   group: cache-retention-${{ github.event.workflow_run.head_sha }}
@@ -28,6 +27,9 @@ jobs:
       github.event.workflow_run.event == 'workflow_dispatch')
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write
     steps:
       - name: Load and verify exact cache retention inputs
         env:

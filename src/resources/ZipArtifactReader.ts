@@ -1,12 +1,16 @@
 import {
   malformedInput,
   ParseFailureError,
+  truncatedInput,
   unsupportedInput,
 } from "../domain/parseFailure.js";
 import { OwnerCancellation } from "../domain/analysisErrorCore.js";
 import type { ArtifactIntegrityPolicyName } from "../domain/artifactIntegrityPolicy.js";
 import { zipRecordShortfall } from "../domain/zipPackageFormat.js";
-import { zipEntryShortfall } from "../domain/zip/zipEntryShortfall.js";
+import {
+  zipEntryShortfall,
+  type ZipEntryScan,
+} from "../domain/zip/zipEntryShortfall.js";
 import { assertArtifactReadActive } from "./ArtifactFileOperation.js";
 import {
   ArtifactEntryContentUnavailable,
@@ -141,6 +145,7 @@ export const ZIP_READER_OPTIONS = {
 
 const ZIP_READ_AHEAD_BYTES = 4096;
 const ZIP_SMALL_READ_BYTES = 256;
+const ZIP_CUT_SCAN_WINDOW_BYTES = 1024 * 1024;
 
 class NodeFileReader extends Reader<string> {
   #readAhead: { readonly start: number; readonly bytes: Buffer } | undefined;
@@ -150,7 +155,7 @@ class NodeFileReader extends Reader<string> {
 
   constructor(
     private readonly path: string,
-    private readonly maximumReadBytes?: number,
+    readonly maximumReadBytes?: number,
     admitted?: StableRegularFileDescriptor,
   ) {
     super(path);
@@ -512,21 +517,16 @@ export class ZipArtifactReader implements ArtifactReader {
   }
 
   async #cutArchive(cause: unknown, signal?: AbortSignal): Promise<unknown> {
-    if (
-      !(cause instanceof Error) ||
-      cause.message !== ERR_EOCDR_NOT_FOUND ||
-      this.#source.size === undefined
-    )
-      return typedZipFailure(cause);
-    const cut = await zipEntryShortfall(
-      this.#source.size,
-      (offset, length) => this.#source.readUint8Array(offset, length),
+    const cut = await zipDirectoryShortfall(
+      cause,
+      this.#source,
       {
         maximumEntries: this.#memberCount,
         checkpoint: () => {
           this.#assertOpen(signal);
         },
       },
+      this.#source.maximumReadBytes,
     );
     return cut === undefined
       ? typedZipFailure(cause)
@@ -870,6 +870,50 @@ const typedZipFailure = (
         `ZIP archive uses an unsupported feature: ${cause.message}`,
         { cause: failureCause },
       );
+};
+
+const zipDirectoryShortfall = (
+  cause: unknown,
+  source: Reader<unknown>,
+  scan: Omit<ZipEntryScan, "windowBytes">,
+  maximumReadBytes = Infinity,
+) => {
+  if (
+    !(cause instanceof Error) ||
+    cause.message !== ERR_EOCDR_NOT_FOUND ||
+    source.size === undefined
+  )
+    return undefined;
+  return zipEntryShortfall(
+    source.size,
+    (offset, length) => Promise.resolve(source.readUint8Array(offset, length)),
+    {
+      ...scan,
+      windowBytes: Math.min(ZIP_CUT_SCAN_WINDOW_BYTES, maximumReadBytes),
+    },
+  );
+};
+
+export const checkZipPackageShortfall = async (
+  cause: unknown,
+  source: Reader<unknown>,
+  format: string,
+  maximumEntries: number,
+  signal?: AbortSignal,
+): Promise<void> => {
+  if (signal?.aborted === true) return;
+  const cut = await zipDirectoryShortfall(cause, source, {
+    maximumEntries,
+    checkpoint: () => assertArtifactReadActive(signal),
+  });
+  if (cut === undefined) return;
+  assertArtifactReadActive(signal);
+  throw truncatedInput(format, cut.detail, {
+    offset: cut.offset,
+    field: cut.field,
+    ...(cut.extent === undefined ? {} : { extent: cut.extent }),
+    cause,
+  });
 };
 
 export const throwZipPackageFailure = (
