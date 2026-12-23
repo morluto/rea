@@ -163,6 +163,8 @@ register parameter gets a positional label such as `arg1`. In SWF 7 and
 later, the first unconditional write to a free function register gives it
 a name such as `register2`. A store leaves the saved value on the stack.
 A following read can use that name without repeating the expression.
+For stores inside a loop test, the listing puts the writes and an explicit
+exit check inside `while (true)` so they run on every pass.
 
 The reader declines untracked reads, writes to preloaded values, global
 registers and name collisions. It also stops when name-based access to a

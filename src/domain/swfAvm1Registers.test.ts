@@ -199,6 +199,74 @@ it("still reads ordinary global paths by name", () => {
 });
 
 const store = (slot: number) => [0x87, 1, 0, slot];
+const counting = (test: number[]) => {
+  const back = -(test.length + 11);
+  return [
+    ...test,
+    0x9d,
+    2,
+    0,
+    6,
+    0,
+    0x07,
+    0x99,
+    2,
+    0,
+    back & 255,
+    (back >> 8) & 255,
+  ];
+};
+const lessThanFive = [0x96, 5, 0, 7, 5, 0, 0, 0, 0x48, 0x12];
+it("repeats a register write on every evaluation of a loop test", () => {
+  const test = [...read(1), 0x50, ...store(1), ...lessThanFive];
+  expect(
+    infer(fn(1, 0, [[1, "x"]], [6, ...counting(test), ...read(1), 0x3e])),
+  ).toEqual({
+    status: "inferred",
+    source:
+      "var f = function(x) {\n  play();\n  while (true) {\n    x = (+(x) + 1);\n    if (!((x < 5))) { break; }\n    stop();\n  }\n  return x;\n};",
+  });
+});
+it("keeps chained stores in order inside an empty loop", () => {
+  const test = [...read(1), 0x50, ...store(1), ...store(2)];
+  const back = -(test.length + 10);
+  const body = [
+    ...test,
+    0x9d,
+    2,
+    0,
+    5,
+    0,
+    0x99,
+    2,
+    0,
+    back & 255,
+    (back >> 8) & 255,
+    ...read(2),
+    0x3e,
+  ];
+  expect(infer(fn(2, 0, [[1, "x"]], body))).toMatchObject({
+    source:
+      "var f = function(x) {\n  while (true) {\n    x = (+(x) + 1);\n    var register2 = x;\n    if (register2) { break; }\n  }\n  return register2;\n};",
+  });
+});
+it("leaves a discarded store before the loop outside its test", () => {
+  const test = [...read(1), ...lessThanFive];
+  expect(
+    infer(
+      fn(
+        1,
+        0,
+        [[1, "x"]],
+        [...read(1), 0x50, ...store(1), 0x17, ...counting(test)],
+      ),
+    ),
+  ).toMatchObject({
+    source:
+      "var f = function(x) {\n  x = (+(x) + 1);\n  while ((x < 5)) {\n    stop();\n  }\n};",
+  });
+});
+
 it("keeps the saved value available after a register write", () => {
   expect(
     infer(

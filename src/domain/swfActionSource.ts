@@ -559,11 +559,15 @@ export const inferAvm1 = (
       const source = new ScriptExpressions(budget);
       let cursor = start;
       let testStart = start;
+      let testMark = 0;
       let write: VariableWrite | undefined;
       while (cursor < end) {
         const offset = cursor;
         source.offset = offset;
-        if (source.stack.length === 0) testStart = offset;
+        if (source.stack.length === 0) {
+          testStart = offset;
+          testMark = source.statements.length;
+        }
         const code = reader.u8(cursor++);
         if (code === 0) {
           if (cursor !== end || kind === "branch" || kind === "alternate")
@@ -684,6 +688,15 @@ export const inferAvm1 = (
           if (skipped.jump === undefined || skipped.jump === testStart) {
             const test = condition.negated ?? `!(${condition.text})`;
             if (
+              skipped.jump === testStart &&
+              testMark < source.statements.length
+            ) {
+              const lines = source.statements.splice(testMark);
+              lines.push(`if (${condition.text}) { break; }`);
+              if (skipped.source) lines.push(skipped.source);
+              source.emit(`while (true) ${braced(lines.join("\n"))}`);
+              write = undefined;
+            } else if (
               skipped.jump === testStart &&
               skipped.step &&
               write &&
