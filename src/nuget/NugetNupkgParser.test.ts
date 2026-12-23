@@ -1,3 +1,4 @@
+import { expectZipPackageShortfall } from "../../tests/support/expectZipPackageShortfall.js";
 import { expectZipEnumerationEntryLimit } from "../../tests/support/expectZipEnumerationEntryLimit.js";
 import { expectXmlElementDepthRefusal } from "../../tests/support/expectXmlElementDepthRefusal.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
@@ -1097,6 +1098,10 @@ it("inherits xml:space for publisher text until the field resets it", async () =
     authors: "Casey",
     description: "    first\n    second\n",
   });
+});
+
+it("distinguishes incomplete ZIP records from a missing directory at an entry boundary", async () => {
+  await expectZipPackageShortfall("nuget-nupkg", parseFixture);
 });
 
 it.each(["P", "PK", "PK\x03", "PK\x05"])(
