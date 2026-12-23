@@ -468,13 +468,18 @@ A closure can start with a local value such as `var count = 0;` even if
 its enclosing method takes no parameters. Signed byte, short and integer
 values fit an `int` slot. Unsigned pool values fit a `uint` slot. A closure
 can also start with a Boolean flag, a string prefix or a `Number` such as
-`1.5`. The slot must be untyped or match the value's type. Strings retain
+`1.5`. These values fit a matching or untyped slot. Strings retain
 their quotes and escapes, and negative zero stays distinct from zero.
+
+A counter declared as `Number` can start with an integer. The listing
+also shows empty arrays and objects, and an untyped value can start
+as `null`. When the bytecode names a type for a null coercion, it must
+match the slot's public `String`, `Object` or `Array` name exactly.
 
 Integer addition, subtraction and multiplication can use parameters and
 integer literals in either order. For example, `var total = AVM2.add_i(arg1, 1);`
 keeps the integer operation before the function is created. The result
-requires an untyped slot or one declared as `int`. Every slot needs a
+fits an untyped slot, an `int` slot or a `Number` slot. Every slot needs a
 unique public name and a single compatible write.
 
 The listing also shows numeric and Boolean conversions, unary operators

@@ -14,7 +14,24 @@ import { scriptIdentifier, ScriptStop } from "./swfScriptExpressions.js";
 export interface ActivationSlot {
   name: string;
   type: string | null;
+  typeIndex?: number;
 }
+
+interface Initializer {
+  value: string;
+  type: string | null;
+  coercedTo?: number;
+}
+
+const compatible = (slot: ActivationSlot, init: Initializer) => {
+  if (init.coercedTo !== undefined)
+    return slot.type === init.type && slot.typeIndex === init.coercedTo;
+  return (
+    slot.type === null ||
+    slot.type === init.type ||
+    (slot.type === "Number" && (init.type === "int" || init.type === "uint"))
+  );
+};
 
 export interface Captures {
   owner: number;
@@ -68,8 +85,36 @@ export const capturedFunction = (
     if (!parameter) throw new ScriptStop("unsupported", source.offset);
     return { value, type: parameter.declared_type };
   };
-  const readInitializer = () => {
+  const readNull = (): Initializer => {
+    input.skipDebug(strings);
+    const op = input.reader.bytes[input.offset];
+    if (op === 0x80) {
+      input.byte();
+      const id = input.uint();
+      const type = pools.names[id];
+      if (!id || type === undefined)
+        throw new ScriptStop("malformed", input.offset);
+      if (type !== "String" && type !== "Object" && type !== "Array")
+        throw new ScriptStop("unsupported", source.offset);
+      return { value: "null", type, coercedTo: id };
+    }
+    if (op === 0x85 || op === 0x89) {
+      input.byte();
+      return { value: "null", type: op === 0x85 ? "String" : "Object" };
+    }
+    if (op === 0x82) input.byte();
+    return { value: "null", type: null };
+  };
+  const readInitializer = (): Initializer => {
     const op = input.byte();
+    if (op === 0x20) return readNull();
+    if (op === 0x55 || op === 0x56) {
+      if (input.uint() !== 0)
+        throw new ScriptStop("unsupported", source.offset);
+      return op === 0x55
+        ? { value: "{}", type: "Object" }
+        : { value: "[]", type: "Array" };
+    }
     if (op === 0x26 || op === 0x27)
       return { value: String(op === 0x26), type: "Boolean" };
     if (op === 0x28) return { value: "NaN", type: "Number" };
@@ -110,17 +155,17 @@ export const capturedFunction = (
     expectByte(1);
     input.skipDebug(strings);
     if (limits.maxStack < 2) throw new ScriptStop("malformed", input.offset);
-    const { value, type } = readInitializer();
+    const init = readInitializer();
     input.skipDebug(strings);
     expectByte(0x6d);
     const slot = slots.get(input.uint());
-    if (!slot || (slot.type !== null && slot.type !== type))
+    if (!slot || !compatible(slot, init))
       throw new ScriptStop("unsupported", source.offset);
     const name = scriptIdentifier(slot.name, source.offset);
     if (reserved.has(name) || assigned.has(name))
       throw new ScriptStop("unsupported", source.offset);
     assigned.add(name);
-    source.emit(`var ${locals.lexical(name)} = ${value};`);
+    source.emit(`var ${locals.lexical(name)} = ${init.value};`);
   }
   input.skipDebug(strings);
   source.offset = input.offset;
