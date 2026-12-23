@@ -447,8 +447,10 @@ activation object. For example, `var amount = arg1;` before
 `return AVM2.newfunction(6);` means that the new function can read
 `amount`. The slot IDs determine which names receive the values. The
 listing preserves the order of the writes, even if the declaration order
-differs. REA requires a direct copy to each slot, a unique public name and
-a compatible declared type. It leaves more complex captures opaque.
+differs. Source positions and debug records can appear between the slot
+instructions and before the closure return. REA requires a direct copy to
+each slot, a unique public name and a compatible declared type. It leaves
+more complex captures opaque.
 
 The listing also shows numeric and Boolean conversions, unary operators
 and type checks. A named reference such as `String` or `model.Item` can
