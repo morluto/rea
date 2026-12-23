@@ -368,7 +368,7 @@ const protectedStatements = (
         !bound ||
         !hasSetup ||
         source.offset !== region.start ||
-        branches.active ||
+        !branches.canProtectThrough(destination) ||
         source.stack.length
       )
         throw new ScriptStop("unsupported", source.offset);

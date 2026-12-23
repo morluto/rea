@@ -60,7 +60,7 @@
 
 - Trace ActionScript 3 calls, constructors, field and indexed updates, comparisons with postfix updates, enumeration, casts, default XML namespace assignments, nested conditions and loops, switches with shared labels, typed catches, rethrows and fallback returns. Listings use temporary variables and explicit AVM2 operations to show when expressions are evaluated and converted.
 
-- Recognize guarded `break`, `continue`, `return` and `throw` statements in ActionScript 3 loops whose test follows the body.
+- Recognize guarded `break`, `continue`, `return` and `throw` statements in ActionScript 3 loops whose test follows the body. Keep a `try` and its handler inside the loop when both fit before the test.
 
 - Read Safari HAR exports that contain a cookie without an expiry date instead of refusing the whole capture. [#23658](https://github.com/morluto/rea/pull/23658). Thanks @Plastic-time.
 

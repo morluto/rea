@@ -626,6 +626,10 @@ expressions before `try` so a property read that throws stays outside
 the protected range. A path that needs a new function-scoped variable
 stays opaque because it could shadow a name on the other path.
 
+A loop can contain a protected block. The initial jump must skip the
+entire `try` and its handler. Both paths must rejoin in the loop body
+or at its test, outside any unfinished condition.
+
 Calls and completed conditions can precede a protected block.
 For a catch-all handler with a separate body, REA keeps that setup
 outside `try`. An exception from a preceding call still escapes the
