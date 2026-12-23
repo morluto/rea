@@ -631,11 +631,16 @@ export const equivalentClientRegistrationCommands = (
   const current = requestedFacts.entrypoint;
   if (current === undefined) return false;
   const prior = inspectClientRegistrationCommand(previous, current);
+  const keepProfile =
+    platform === "linux" &&
+    prior.launch === "nix_profile" &&
+    requestedFacts.launch === "runtime_script" &&
+    requestedFacts.removedInstallation === undefined;
   return (
     prior.entrypoint !== undefined &&
     prior.identity === "owned" &&
     prior.installation === "current" &&
-    prior.launch === requestedFacts.launch &&
+    (prior.launch === requestedFacts.launch || keepProfile) &&
     (prior.launch !== "managed_shim" || prior.independentFallback === true)
   );
 };
