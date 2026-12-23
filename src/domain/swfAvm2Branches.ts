@@ -58,6 +58,10 @@ export class Avm2Branches {
     return this.#switch !== undefined || this.#arms.length !== 0;
   }
 
+  get startsLoopTest() {
+    return this.#loop?.test === this.source.offset;
+  }
+
   startSwitch(input: AbcCursor) {
     if (this.active || this.#guardJoin)
       throw new ScriptStop("unsupported", this.source.offset);

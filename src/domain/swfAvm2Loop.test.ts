@@ -53,6 +53,33 @@ it.each([
     });
   },
 );
+it.each([
+  [[0xc2, 1, 0xd1, 0x24, 5], 0x15, "((arg1 = int(int(arg1) + 1)) < 5)"],
+  [[0xc3, 1, 0x62, 1, 0x28], 0x0f, "!(((arg1 = int(int(arg1) - 1)) >= NaN))"],
+] as const)(
+  "evaluates a leading update on each visit to the loop test %#",
+  (test, op, condition) => {
+    expect(infer(loop(trace, test, op))).toEqual({
+      status: "inferred",
+      source: `while (${condition}) {\n  trace("hello");\n}`,
+    });
+  },
+);
+
+it.each([
+  [0xc2, 1, 0xd0],
+  [0xc2, 1, 0x62, 0],
+  [0xc3, 1, 0x24, 7],
+  [0xc2, 1, 0x02, 0xd1],
+])(
+  "requires the updated register to be reloaded immediately in test %#",
+  (...test) => {
+    expect(infer(loop(trace, test, 0x11))).toMatchObject({
+      status: "unsupported",
+    });
+  },
+);
+
 it("does not move statements across either loop boundary", () => {
   const first = loop(trace, [0xd1], 0x11);
   const second = loop([], [0xd1], 0x12);
