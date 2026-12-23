@@ -44,6 +44,26 @@ it("starts isolated Windows projects earlier without crossing sequence groups", 
   }
 });
 
+it("requires a successful v1 timing report and finite durations", () => {
+  const root = resolve("/workspace/rea");
+  const files = [{ name: "tests/valid.test.ts", durationMs: 10 }];
+  for (const report of [
+    { version: 2, success: true, files },
+    { version: "1", success: true, files },
+    { version: 1, success: false, files },
+    { version: 1, success: "true", files },
+    { version: 1, success: true, files: {} },
+  ]) {
+    expect(parseTestDurations(JSON.stringify(report), root)).toBeUndefined();
+  }
+  expect(
+    parseTestDurations(
+      '{"version":1,"success":true,"files":[{"name":"a","durationMs":1e400}]}',
+      root,
+    ),
+  ).toBeUndefined();
+});
+
 describe("CI test history", () => {
   it("uses median file costs across trusted reports with partial samples", async () => {
     const root = await createTestTempDirectory("rea-ci-sequencer-");
@@ -139,6 +159,9 @@ describe("CI test history", () => {
           { name: "tests/negative.test.ts", durationMs: -1 },
           { name: "tests/zero.test.ts", durationMs: 0 },
           { name: "tests/invalid.test.ts", durationMs: "100" },
+          { name: 42, durationMs: 100 },
+          { name: "tests/missing-duration.test.ts" },
+          [],
           null,
         ],
       }),
@@ -146,9 +169,6 @@ describe("CI test history", () => {
     );
 
     expect(durations).toEqual(new Map([["tests/slow.test.ts", 100]]));
-    expect(
-      parseTestDurations('{"version": 1, "success": false, "files": []}', root),
-    ).toBeUndefined();
     expect(
       parseTestDurations(
         JSON.stringify({
