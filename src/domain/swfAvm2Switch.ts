@@ -58,9 +58,22 @@ export class Avm2Switch {
 
   beforeInstruction() {
     const next = this.#boundary;
-    if (next === undefined || this.source.offset < next) return;
-    if (this.source.offset !== next) throw new ScriptStop("malformed", next);
-    throw new ScriptStop("unsupported", next);
+    const source = this.source;
+    if (next === undefined || source.offset < next) return false;
+    if (source.offset !== next) throw new ScriptStop("malformed", next);
+    if (
+      this.#index !== this.#arms.length - 1 ||
+      source.statements.length === this.#mark ||
+      source.stack.length
+    )
+      throw new ScriptStop("unsupported", next);
+    this.#closeArm();
+    this.#finish();
+    return true;
+  }
+
+  #finish() {
+    this.source.emit([...this.#lines, "}"].join("\n"));
   }
 
   deadExit(
@@ -129,7 +142,7 @@ export class Avm2Switch {
     source.emit("break;");
     this.#closeArm();
     if (next !== undefined) return false;
-    source.emit([...this.#lines, "}"].join("\n"));
+    this.#finish();
     return true;
   }
 
@@ -149,7 +162,7 @@ export class Avm2Switch {
       if (typeof this.#exit === "number") {
         if (input.offset !== this.#exit)
           throw new ScriptStop("unsupported", source.offset);
-        source.emit([...this.#lines, "}"].join("\n"));
+        this.#finish();
         return "resume";
       }
       if (
@@ -157,7 +170,7 @@ export class Avm2Switch {
         !(input.offset + 1 === length && input.byte() === 0x47)
       )
         throw new ScriptStop("unsupported", source.offset);
-      source.emit([...this.#lines, "}"].join("\n"));
+      this.#finish();
       return true;
     }
     if (input.offset > next) throw new ScriptStop("malformed", next);
