@@ -1,10 +1,12 @@
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 import { BinaryFormatFailure } from "../binaryContainer.js";
+import { Budget } from "../budget.js";
 import { BINARY_GUID_BYTES, formatBinaryGuid } from "../binaryGuid.js";
 import {
   NETTRACE_MAX_DIAGNOSTICS,
   NETTRACE_MAX_EVENT_TYPES,
   NETTRACE_MAX_LOSS_THREADS,
+  NETTRACE_MAX_NAME_CHARACTERS,
   NETTRACE_MAX_PROVIDERS,
   NETTRACE_MAX_TRACKED,
   type NetTrace,
@@ -32,7 +34,10 @@ const MAX_TRACE_VERSION = 5;
 const BLOCK_READER_VERSION = 2;
 const MAX_TYPE_NAME_BYTES = 256;
 const SEQUENCE_HALF_RANGE = 0x8000_0000;
-const EVENT_TYPES = "event types";
+const TRACKING_LIMITS = {
+  types: `The file describes more event types than REA tracks (${NETTRACE_MAX_TRACKED} types or ${NETTRACE_MAX_NAME_CHARACTERS} characters of names). The rest are left out of event_types, providers and their totals.`,
+  threads: `The file names more than ${NETTRACE_MAX_TRACKED} capture threads. Lost events on the rest are not counted.`,
+} as const;
 const SAMPLE_PROFILER = "Microsoft-DotNETCore-SampleProfiler";
 const EMPTY_GUID = Buffer.alloc(BINARY_GUID_BYTES);
 
@@ -121,7 +126,8 @@ class NetTraceDecoder {
     stack_blocks: 0,
     sequence_point_blocks: 0,
   };
-  readonly #untracked = new Set<string>();
+  readonly #untracked = new Set<keyof typeof TRACKING_LIMITS>();
+  readonly #nameCharacters = new Budget(NETTRACE_MAX_NAME_CHARACTERS);
   #unknownEvents = 0;
   #diagnosticsSuppressed = false;
   #skippedEventBlocks = 0;
@@ -148,19 +154,6 @@ class NetTraceDecoder {
     else this.#diagnostics.push({ offset, code, message });
   }
 
-  #tracks(entries: ReadonlyMap<unknown, unknown>, label: string): boolean {
-    if (entries.size < NETTRACE_MAX_TRACKED) return true;
-    if (!this.#untracked.has(label)) {
-      this.#untracked.add(label);
-      this.#diagnose(
-        "tracking-limit-reached",
-        null,
-        `The file describes more than ${NETTRACE_MAX_TRACKED} ${label}. The rest are left out of the totals.`,
-      );
-    }
-    return false;
-  }
-
   #unknownType(metadataId: number, offset: number): void {
     this.#unknownEvents += 1;
     if (this.#unknown.has(metadataId)) return;
@@ -172,7 +165,7 @@ class NetTraceDecoder {
     this.#diagnose(
       "unknown-metadata",
       offset,
-      this.#untracked.has(EVENT_TYPES)
+      this.#untracked.has("types")
         ? `Events use type ${metadataId}, which the file had not described or which is past the event type limit; their provider and name are unknown.`
         : `Events use type ${metadataId}, which the file had not described; their provider and name are unknown.`,
     );
@@ -363,10 +356,15 @@ class NetTraceDecoder {
     );
     const type = readEventType(payload);
     if (
-      !this.#types.has(type.metadataId) &&
-      !this.#tracks(this.#types, EVENT_TYPES)
-    )
+      (this.#types.size >= NETTRACE_MAX_TRACKED &&
+        !this.#types.has(type.metadataId)) ||
+      !this.#nameCharacters.tryCharge(
+        type.providerName.length + type.eventName.length,
+      )
+    ) {
+      this.#untracked.add("types");
       return;
+    }
     let opcode: number | null = null;
     try {
       opcode = readOpcode(payload);
@@ -454,7 +452,10 @@ class NetTraceDecoder {
     const thread = this.#threads.get(threadId);
     const attempted = isEvent ? sequence - 1 : sequence;
     if (thread === undefined) {
-      if (!this.#tracks(this.#threads, "capture threads")) return;
+      if (this.#threads.size >= NETTRACE_MAX_TRACKED) {
+        this.#untracked.add("threads");
+        return;
+      }
       if (attempted > 0 && this.#skippedEventBlocks === 0)
         this.#diagnose(
           "sequence-start-gap",
@@ -569,6 +570,12 @@ class NetTraceDecoder {
       "event types",
     );
     const loss = this.#loss();
+    for (const limit of this.#untracked)
+      this.#diagnostics.push({
+        offset: null,
+        code: "tracking-limit-reached",
+        message: TRACKING_LIMITS[limit],
+      });
     if (this.#diagnosticsSuppressed)
       this.#diagnostics.push({
         offset: null,

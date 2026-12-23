@@ -106,9 +106,10 @@ and maximum 20,000, which bounds retained Evidence) from the zero-based
 `offset`. `page.next_offset` continues. It lists at most 10,000 event types,
 1,000 providers, 1,000 threads with lost events and 1,000 diagnostics. A
 `listing-limit-reached` or `diagnostic-limit-reached` diagnostic reports a
-shortened list. Totals still cover the whole file, unless
-`tracking-limit-reached` says it describes more than 100,000 event types or
-capture threads. Those past the limit are left out and coverage is `partial`.
+shortened list. Totals still cover the whole file unless a
+`tracking-limit-reached` diagnostic appears. REA tracks at most 100,000 event
+types, 4,194,304 characters of their names and 100,000 capture threads. Entries
+past those limits are left out and coverage is `partial`.
 
 `inspect_gpu_code_objects` accepts per-call budgets `max_object_bytes` (default
 and maximum 128 MiB), `max_work_bytes` (default and maximum 512 MiB, covering

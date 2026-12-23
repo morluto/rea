@@ -9,6 +9,7 @@ export const NETTRACE_MAX_PROVIDERS = 1_000;
 export const NETTRACE_MAX_LOSS_THREADS = 1_000;
 export const NETTRACE_MAX_DIAGNOSTICS = 1_000;
 export const NETTRACE_MAX_TRACKED = 100_000;
+export const NETTRACE_MAX_NAME_CHARACTERS = 4 * 1024 * 1024;
 export const NETTRACE_OPERATION = "inspect_nettrace" as const;
 export const NETTRACE_PROVIDER = {
   id: "rea-nettrace",

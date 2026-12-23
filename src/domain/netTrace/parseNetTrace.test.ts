@@ -14,6 +14,7 @@ import {
 } from "../../../tests/fixtures/netTrace.js";
 import {
   NETTRACE_MAX_DIAGNOSTICS,
+  NETTRACE_MAX_NAME_CHARACTERS,
   NETTRACE_MAX_TRACKED,
   netTraceSchema,
 } from "./netTrace.js";
@@ -451,9 +452,55 @@ describe("parseNetTrace", () => {
       events: 1,
     });
     expect(trace.diagnostics.map(({ code }) => code)).toEqual([
-      "tracking-limit-reached",
       "unknown-metadata",
       "listing-limit-reached",
+      "tracking-limit-reached",
+    ]);
+  });
+
+  it("bounds the characters kept for names, including redefinitions", () => {
+    const name = "n".repeat(NETTRACE_MAX_NAME_CHARACTERS / 2);
+    const type = { provider: "", eventId: 1, name };
+    const trace = parse(
+      traceStream([
+        metadataBlock([
+          { ...type, id: 1 },
+          { ...type, id: 2 },
+          { ...type, id: 1, name: "x" },
+          { ...type, id: 3, name: "" },
+        ]),
+      ]),
+    );
+    expect(
+      trace.event_types.map(({ metadata_id, event_name }) => [
+        metadata_id,
+        event_name?.length ?? 0,
+      ]),
+    ).toEqual([
+      [1, name.length],
+      [2, name.length],
+      [3, 0],
+    ]);
+    expect(trace.diagnostics.map(({ code }) => code)).toEqual([
+      "tracking-limit-reached",
+    ]);
+    expect(trace.source_coverage.status).toBe("partial");
+  });
+
+  it("reports the tracking limit even when other problems fill the list", () => {
+    const trace = parse(
+      traceStream([
+        sequencePoint(
+          Array.from(
+            { length: NETTRACE_MAX_TRACKED + 1 },
+            (_, index) => [BigInt(index), 5] as const,
+          ),
+        ),
+      ]),
+    );
+    expect(trace.diagnostics.slice(-2).map(({ code }) => code)).toEqual([
+      "tracking-limit-reached",
+      "diagnostic-limit-reached",
     ]);
   });
 
