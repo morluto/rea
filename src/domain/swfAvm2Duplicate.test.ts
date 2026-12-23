@@ -170,3 +170,63 @@ it.each(["saved4", "local3"])(
     });
   },
 );
+
+const cached = [0x5e, 1, 0xd2, 0x46, 5, 0, 0x2a, 0xd7, 0x68, 1, 0xd3, 0x48];
+const conditional = (arm = cached, setup = [0x20, 0x82, 0xd7]) => [
+  ...setup,
+  0xd1,
+  0x12,
+  arm.length,
+  0,
+  0,
+  ...arm,
+  0xd3,
+  0x48,
+];
+it("uses the existing local for a conditional field assignment", () => {
+  expect(read(conditional())).toEqual(
+    ok(
+      "var local3 = null;\nif (item) {\n  var target14 = AVM2.findproperty(1);\n  local3 = (idx).read();\n  (target14).n = local3;\n  return local3;\n}\nreturn local3;",
+    ),
+  );
+});
+it("keeps the strict lookup ahead of a call and uses the long local form", () => {
+  const arm = [
+    0x5d, 1, 0xd2, 0x46, 5, 0, 0x2a, 0x63, 4, 0x61, 1, 0x62, 4, 0x48,
+  ];
+  expect(
+    read([0x20, 0x63, 4, 0xd1, 0x12, arm.length, 0, 0, ...arm, 0xd2, 0x48]),
+  ).toEqual(
+    ok(
+      "var local4 = null;\nif (item) {\n  var target14 = AVM2.findpropstrict(1);\n  local4 = (idx).read();\n  (target14).n = local4;\n  return local4;\n}\nreturn idx;",
+    ),
+  );
+});
+it("preserves a prior declaration outside a branch", () => {
+  expect(read([0x20, 0xd7, ...cached])).toEqual(
+    ok(
+      "var local3 = null;\nvar target8 = AVM2.findproperty(1);\nlocal3 = (idx).read();\n(target8).n = local3;\nreturn local3;",
+    ),
+  );
+});
+it.each([
+  conditional(cached, []),
+  conditional(cached.with(7, 0xd5)),
+  conditional(cached.with(7, 0xd4)),
+  conditional(cached.with(9, 6)),
+  conditional([0xd3, ...cached.slice(2)]),
+  conditional([0x5e, 6, ...cached]),
+  conditional([0x5e, 1, 0xd2, 0x2a, 0x73, 0xd7, 0x68, 1, 0xd3, 0x48]),
+  conditional([0x5e, 1, 0xd2, 0x2a, 0xd7, 0xc0, 0x68, 1, 0xd3, 0x48]),
+])("declines an ambiguous conditional copy %#", (...code) => {
+  expect(read(code)).toMatchObject({ status: "unsupported" });
+});
+it("checks transient depth, name collisions and output cost before emitting a copy", () => {
+  const code = conditional();
+  expect(read(code, 2)).toEqual({ status: "malformed", offset: 14 });
+  expect(read(code, 3)).toMatchObject({ status: "inferred" });
+  expect(read(code, 3, ["target14", "idx"])).toMatchObject({
+    status: "unsupported",
+  });
+  expect(read(code, 3, undefined, 61)).toMatchObject({ status: "limited" });
+});

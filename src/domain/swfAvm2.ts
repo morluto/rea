@@ -340,8 +340,7 @@ export const inferAvm2 = (
               locals.duplicateReceiver();
               break;
             }
-            if (branches.active) return fail("unsupported");
-            locals.duplicateForStore(input, writeProperty);
+            locals.duplicateForStore(input, writeProperty, branches.active);
             break;
           case 0x32: {
             const object = input.uint();

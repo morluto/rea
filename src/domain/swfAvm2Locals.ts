@@ -183,7 +183,11 @@ export class Avm2Locals {
     }
   }
 
-  duplicateForStore(input: AbcCursor, writeProperty: () => void) {
+  duplicateForStore(
+    input: AbcCursor,
+    writeProperty: () => void,
+    conditional: boolean,
+  ) {
     const source = this.source;
     const value = source.pop();
     const prefix = source.stack;
@@ -203,10 +207,21 @@ export class Avm2Locals {
     const convert = input.reader.bytes[input.offset] === 0x73;
     if (convert) input.byte();
     const index = this.#register(input, "write");
-    if (this.#lookup(index) !== undefined)
-      throw new ScriptStop("unsupported", source.offset);
+    const existing = this.#lookup(index);
     const bytes = input.reader.bytes;
     const next = bytes[input.offset];
+    if (conditional || existing !== undefined) {
+      if (
+        existing === undefined ||
+        index <= (this.limits.parameterNames?.length ?? 0) ||
+        index === this.limits.caught?.index ||
+        !scoped ||
+        prefix.length !== 1 ||
+        convert ||
+        (next !== 0x61 && next !== 0x68)
+      )
+        throw new ScriptStop("unsupported", source.offset);
+    }
     const store =
       next === 0xc0 || next === 0xc1 ? bytes[input.offset + 1] : next;
     if (prefix.length ? store !== 0x61 && store !== 0x68 : next !== 0x48)
@@ -247,7 +262,7 @@ export class Avm2Locals {
       this.#declare(saved, value.text);
       source.push(`int(${saved})`);
     } else source.stack.push(value);
-    this.assign(index, false);
+    this.assign(index, conditional);
     if (chained) {
       source.stack.push(held.pop()!);
       source.push(this.read(index), "local");
