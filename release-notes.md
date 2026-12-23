@@ -2183,6 +2183,7 @@
 * **ci:** give the Windows application typecheck four CPUs ([#20640](https://github.com/morluto/rea/issues/20640)) ([49a9f0a](https://github.com/morluto/rea/commit/49a9f0ac201e35fa95264fc425f3e8299709c794))
 * **ci:** hash the update fixture archive once per verification ([#21648](https://github.com/morluto/rea/issues/21648)) ([5b475fd](https://github.com/morluto/rea/commit/5b475fdabe452afb633b74165ce2b5f34f84dd8e))
 * **ci:** index workflow runs before classifying PR health ([#20854](https://github.com/morluto/rea/issues/20854)) ([fe91ec5](https://github.com/morluto/rea/commit/fe91ec5c94bdd74b66f787316d7410dfdf179fca))
+* **ci:** inline paired branch hits in coverage shards ([#23769](https://github.com/morluto/rea/issues/23769)) ([6f7db65](https://github.com/morluto/rea/commit/6f7db65e4cf362e228affce6543fecc6314765a7))
 * **ci:** install the pinned Skills CLI while copying the repository snapshot ([#23423](https://github.com/morluto/rea/issues/23423)) ([d4adc35](https://github.com/morluto/rea/commit/d4adc35a1c9f702e924f9529047beaf1b540d8a5))
 * **ci:** launch portable report merges with Node ([#23524](https://github.com/morluto/rea/issues/23524)) ([b606fb0](https://github.com/morluto/rea/commit/b606fb0916faf60e3489de9f9ba33d6ad3716a3b))
 * **ci:** leave V8 builder caches out of coverage shards ([#23377](https://github.com/morluto/rea/issues/23377)) ([6ddf47f](https://github.com/morluto/rea/commit/6ddf47fbb53cb9981363c69495dba2d2c8ef478a))
