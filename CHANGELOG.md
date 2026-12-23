@@ -1101,6 +1101,8 @@
 
 - Guide CLI and MCP users to extract firmware regions and verify the CPU and entry address before opening them as code. [#20824](https://github.com/morluto/rea/pull/20824). Thanks @Entrpi.
 
+- Report incomplete ZIP record headers as truncated when inspecting APK signatures. [#23655](https://github.com/morluto/rea/issues/23655).
+
 - Report short APK signing block footers as truncated, with the file offset and available and required bytes. [#21193](https://github.com/morluto/rea/pull/21193). Thanks @XiaoBinGan.
 
 - Keep identified JVM classes in the Android application graph when their APK entries use other extensions, including misleading `.dex` names.
