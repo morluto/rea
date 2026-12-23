@@ -1972,6 +1972,7 @@
 * **zip:** report a fixed record cut after its signature as truncated ([#21302](https://github.com/morluto/rea/issues/21302)) ([00204dc](https://github.com/morluto/rea/commit/00204dce1ebe6a1296f59daf9ff30ca6150e7714))
 * **zip:** report a ZIP cut inside a declared entry or its central dir… ([#23265](https://github.com/morluto/rea/issues/23265)) ([11737f1](https://github.com/morluto/rea/commit/11737f1259a795d86b8a855202a2822debefa9cc))
 * **zip:** report package files cut inside a fixed ZIP record as truncated ([#22067](https://github.com/morluto/rea/issues/22067)) ([89434b6](https://github.com/morluto/rea/commit/89434b6ba923a4951d39168b734498ddb1e1372c))
+* **zip:** report truncated records in wheels, NuGet packages and VSIX files ([#23503](https://github.com/morluto/rea/issues/23503)) ([cff5204](https://github.com/morluto/rea/commit/cff52045f907baceaaba49d530e0181a8ebd6a5b))
 
 
 ### Performance Improvements
