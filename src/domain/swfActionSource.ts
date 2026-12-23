@@ -474,6 +474,38 @@ const storeRegister = (
   if (!discard) pushOperand(source, name, "reference");
 };
 
+const catchBinding = (
+  binding: string | number,
+  bindings: FunctionBindings | undefined,
+  offset: number,
+) => {
+  if (typeof binding === "string")
+    return {
+      name: bindingName(
+        variable(scriptIdentifier(binding, offset), bindings, offset),
+        offset,
+      ),
+      bindings,
+    };
+  const name = "caught" + binding;
+  if (
+    bindings?.limit === undefined ||
+    binding === 0 ||
+    binding >= bindings.limit ||
+    bindings.registers.has(binding) ||
+    bindings.parameters.has(name)
+  )
+    throw new ScriptStop("unsupported", offset);
+  return {
+    name,
+    bindings: {
+      ...bindings,
+      registers: new Map(bindings.registers).set(binding, name),
+      unavailable: new Set(bindings.unavailable).add(name),
+    },
+  };
+};
+
 const braced = (body: string) =>
   body ? `{\n  ${body.replaceAll("\n", "\n  ")}\n}` : "{}";
 
@@ -624,18 +656,15 @@ export const inferAvm1 = (
               throw new ScriptStop(status, offset);
             },
           );
-          const arm = (from: number, to: number) =>
+          const arm = (from: number, to: number, scope = bindings) =>
             braced(
-              translate(from, to, depth + 1, pool, "alternate", bindings)
-                .source,
+              translate(from, to, depth + 1, pool, "alternate", scope).source,
             );
           let text = "try " + arm(cursor, tryEnd);
           if (binding !== undefined) {
-            const name = bindingName(
-              variable(scriptIdentifier(binding, offset), bindings, offset),
-              offset,
-            );
-            text += ` catch (${name}) ${arm(tryEnd, catchEnd)}`;
+            const caught = catchBinding(binding, bindings, offset);
+            const handler = arm(tryEnd, catchEnd, caught.bindings);
+            text += ` catch (${caught.name}) ${handler}`;
           }
           if (hasFinally) text += " finally " + arm(catchEnd, next);
           source.emit(text);

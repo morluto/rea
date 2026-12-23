@@ -258,10 +258,15 @@ registers and name collisions. It also stops when name-based access to a
 register-only parameter could change which binding a reference uses.
 
 SWF 7 and later can include a terminal `throw` and protected blocks.
-For a `try` with a named `catch` or a `finally`, the reader uses each
-declared byte length to locate the next block. A catch that writes to a
-register, an escaping jump or a constant pool change in a protected block
-prevents reconstruction.
+For a `try` with a `catch` or a `finally`, the reader uses each declared
+byte length to locate the next block. A handler can name its catch variable
+or use a free register inside `DefineFunction2`. For example, a handler
+that receives the exception in register 2 can appear as
+`catch (caught2) { trace(caught2); }`. The binding is visible only inside
+that catch. REA requires a nonzero register below the declared register
+count. A conflict with a parameter or saved value, a read of the exception
+in `finally`, an escaping jump or a constant pool change in a protected
+block prevents reconstruction.
 
 Blocks must have balanced operand stacks and consistent constant pools.
 The reader stops after 32 nested blocks with `limited`. Unsupported jumps,

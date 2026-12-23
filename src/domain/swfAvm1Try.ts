@@ -22,7 +22,11 @@ export const readAvm1Try = (
   )
     return fail("malformed");
   if (flags & 0xf8 || (!hasCatch && !hasFinally)) return fail("unsupported");
-  if (flags & 4) return fail(header.length === 8 ? "unsupported" : "malformed");
+  if (flags & 4) {
+    if (header.length !== 8) return fail("malformed");
+    if (!hasCatch) return fail("unsupported");
+    return { tryEnd, catchEnd, next, binding: reader.u8(7), hasFinally };
+  }
   if (header.indexOf(0, 7) !== header.length - 1) return fail("malformed");
   const name = decodeUtf8PreservingBomOrNull(header.subarray(7, -1));
   if (name === null) return fail("malformed");
