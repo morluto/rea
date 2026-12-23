@@ -83,6 +83,7 @@ buildNpmPackage {
   postBuild = ''
     npm run artifacts:skills --ignore-scripts
     node scripts/generate-skill-metadata.mjs --check
+    node scripts/generate-cursor-plugin-skill.mjs --check
   '';
 
   installPhase = ''
@@ -106,6 +107,7 @@ buildNpmPackage {
   doInstallCheck = true;
   installCheckPhase = ''
     runHook preInstallCheck
+    node "$out/lib/node_modules/rea-agents/scripts/prepack.mjs"
     for command in rea rea-agents; do
       test "$(PATH=/no-ambient-tools "$out/bin/$command" --version)" = "$version"
     done

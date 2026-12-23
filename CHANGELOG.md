@@ -247,6 +247,8 @@
 
 - Build the Nix package from the npm lockfile so a REA version bump no longer breaks dependency verification.
 
+- Check the bundled Cursor skill and required CLI and MCP files during the Nix package build.
+
 - Run `nix build .#nixos-test --no-link -L` to check the NixOS module, per-user setup and saved MCP launcher inside a disposable guest.
 
 - Keep recorded list membership in simulated environments when `hasNextPage: true` or `isLastPage: false` indicates more results. [#22454](https://github.com/morluto/rea/pull/22454). Thanks @Plastic-time.
