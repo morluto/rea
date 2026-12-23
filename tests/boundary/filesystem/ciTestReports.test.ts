@@ -1545,7 +1545,7 @@ it("shares coverage locations across file orders and refreshes changed locations
     reporter.onCoverage(map);
     const report = z.string().parse(reporter.coverage);
     const [, locations, hits] = z
-      .tuple([z.literal("v16"), z.string(), z.string()])
+      .tuple([z.literal("v17"), z.string(), z.string()])
       .parse(report.split(":"));
     const decode = (value: string) =>
       zstdDecompressSync(Buffer.from(value, "base64")).toString();
@@ -1617,6 +1617,7 @@ it("shares coverage locations across file orders and refreshes changed locations
           (version) => `v${version}:${legacyRanges}`,
         ),
         `v15:${locations}:${hits}`,
+        `v16:${locations}:${hits}`,
       ],
     };
   };
@@ -1955,6 +1956,47 @@ it("packs two-arm coverage branches in delta order and rejects invalid pairs", a
   expect(unpackRanges([[], [], [[1, 1, 0, 0]]], "pairs")).toBe(false);
 });
 
+it("stores an if location once only for an identical first arm and absent second position", async () => {
+  const { packRanges, unpackRanges } =
+    await import("../../../scripts/ci/coverage-ranges.mjs");
+  const open = {
+    start: { line: 3, column: 2 },
+    end: { line: 4, column: null },
+  };
+  const finite = { start: { line: 5, column: 0 }, end: { line: 5, column: 7 } };
+  const absent = { start: {}, end: {} };
+  const branch = (loc: typeof open | typeof finite) => ({
+    loc,
+    type: "if",
+    locations: [structuredClone(loc), absent],
+    line: loc.start.line,
+  });
+  const first = branch(open);
+  const rows = [
+    first,
+    branch(finite),
+    {
+      ...branch(finite),
+      locations: [{ ...finite, end: { line: 5, column: 6 } }, absent],
+    },
+    { ...first, type: "binary-expr" },
+    { ...branch(finite), locations: [finite, open] },
+    branch({ ...open, start: { line: 1, column: 2 } }),
+  ];
+  const expected = structuredClone(rows);
+  const tables = [[], [], rows];
+  expect(packRanges(tables)).toBe(true);
+  expect(rows.slice(0, 2)).toEqual([10303, -20009]);
+  expect(rows.slice(2).every(Array.isArray)).toBe(true);
+  expect(unpackRanges(structuredClone(tables), "pairs")).toBe(false);
+  expect(unpackRanges(tables, "implicit-if")).toBe(true);
+  expect(rows).toEqual(expected);
+  expect(rows[0]!.loc.start).not.toBe(rows[0]!.locations[0]!.start);
+  expect(rows[1]!.loc.end).not.toBe(rows[1]!.locations[0]!.end);
+  for (const invalid of [0, -1, 1.5, 1000001])
+    expect(unpackRanges([[], [], [invalid]], "implicit-if")).toBe(false);
+});
+
 it("omits only redundant function and branch lines in coverage rows", async () => {
   const { packRanges, unpackRanges } =
     await import("../../../scripts/ci/coverage-ranges.mjs");
@@ -2054,16 +2096,19 @@ it("packs branch hit pairs without changing mixed rows or older shards", async (
   ).toEqual({
     "mixed.ts": [[], [], [0, 4, [2], 3, 0, [5, 6, 7], 8, 9]],
   });
-  expect(version).toBe("v16");
+  expect(version).toBe("v17");
   const withRows = (prefix: string, values: unknown[]) => {
     const counters = JSON.stringify({ "mixed.ts": [[], [], values] });
     return `${prefix}:${locations}:${zstdCompressSync(counters).toString("base64")}`;
   };
   const previous = withRows("v15", rows);
+  const paired = `v16:${locations}:${hits}`;
   const totals: unknown[] = [];
   provider.generateReports = async (merged) => {
     totals.push(merged.fileCoverageFor("mixed.ts").b);
   };
+  await provider.mergeReports([previous, paired, previous]);
+  await provider.mergeReports([paired, reporter.coverage, paired]);
   await provider.mergeReports([previous, reporter.coverage, previous]);
   await provider.mergeReports([reporter.coverage, previous, reporter.coverage]);
   const expected = {
@@ -2073,10 +2118,10 @@ it("packs branch hit pairs without changing mixed rows or older shards", async (
     3: [15, 18, 21],
     4: [24, 27],
   };
-  expect(totals).toEqual([expected, expected]);
+  expect(totals).toEqual([expected, expected, expected, expected]);
   for (const invalid of [[1], [2, [3]], [null, 4], [5, 1.5]])
     await expect(
-      provider.mergeReports([withRows("v16", invalid)]),
+      provider.mergeReports([withRows("v17", invalid)]),
     ).rejects.toThrow("Invalid coverage counters");
 });
 
