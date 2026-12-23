@@ -239,6 +239,11 @@ For example, a discarded method result may appear as
 before looking up the callee. The reader accepts literal arguments and stops
 when printing a call could reorder reads or side effects.
 
+With `ActionNewMethod`, an empty name or the value `undefined` selects
+the receiver itself as the constructor. For example, `new (view)();`
+constructs `view` directly. The string `"undefined"` names a property,
+so that call appears as `new (view)["undefined"]();`.
+
 Array and object initializers use the same argument order. For example,
 pushing `30`, `20`, `10` and the count `3` before `InitArray` produces
 `[10, 20, 30]`. Literal collections can be nested. Object keys must be
@@ -257,8 +262,14 @@ A variable path such as `clip:stale` stays unsupported.
 
 The reader can show a `for` loop when an assignment immediately before the
 test and an increment or decrement at the end of the body use the same
-variable. Other supported loops appear as `while`. The original source
-may have used another loop construct. A standalone increment or decrement
+variable. A backward `ActionIf` can produce a `do` loop when it returns to
+the start of a statement with an empty stack. For example,
+`do { i++; } while ((i < 5));` increments the counter before testing it.
+The body must be a straight sequence of statements without a constant
+pool change or register store.
+
+Other supported loops appear as `while`. The original source may have
+used another loop construct. A standalone increment or decrement
 only changes the variable when the bytecode writes the result back.
 
 A `switch` can appear when each test duplicates one selector, compares a
@@ -285,10 +296,11 @@ byte length to locate the next block. A handler can name its catch variable
 or use a free register inside `DefineFunction2`. For example, a handler
 that receives the exception in register 2 can appear as
 `catch (caught2) { trace(caught2); }`. The binding is visible only inside
-that catch. REA requires a nonzero register below the declared register
-count. A conflict with a parameter or saved value, a read of the exception
-in `finally`, an escaping jump or a constant pool change in a protected
-block prevents reconstruction.
+that catch. Register numbers run from 1 through `RegisterCount`, inclusive.
+With three registers, a handler can use register 3 if it is free.
+A conflict with a parameter or saved value, a read of the exception in
+`finally`, an escaping jump or a constant pool change in a protected block
+prevents reconstruction.
 
 Blocks must have balanced operand stacks and consistent constant pools.
 The reader stops after 32 nested blocks with `limited`. Unsupported jumps,
@@ -357,8 +369,10 @@ the declared parameters. With `"arguments"`, the listing uses
 `arguments` for the array of all supplied arguments. With `"rest"`, it
 uses `rest` for the extra arguments only. For example, a method with
 one declared parameter can read `(rest)[0]` for the next argument.
-The array does not add an entry to `parameters`. These names come from
-the reader. A collision with a parameter name prevents reconstruction.
+If a method sets both `NEED_ARGUMENTS` and `NEED_REST`, the single
+register holds `rest`. The array does not add an entry to `parameters`.
+These names come from the reader. A collision with a parameter name
+prevents reconstruction.
 Older results can omit `argument_array`.
 
 Inferred source labels unnamed parameters `arg1`, `arg2` and
@@ -447,8 +461,30 @@ activation object. For example, `var amount = arg1;` before
 `return AVM2.newfunction(6);` means that the new function can read
 `amount`. The slot IDs determine which names receive the values. The
 listing preserves the order of the writes, even if the declaration order
-differs. REA requires a direct copy to each slot, a unique public name and
-a compatible declared type. It leaves more complex captures opaque.
+differs. Source positions and debug records can appear before the activation
+setup, between slot instructions and before the closure return.
+
+A closure can start with a local value such as `var count = 0;` even if
+its enclosing method takes no parameters. Signed byte, short and integer
+values fit an `int` slot. Unsigned pool values fit a `uint` slot. A closure
+can also start with a Boolean flag, a string prefix or a `Number` such as
+`1.5`. These values fit a matching or untyped slot. Strings retain
+their quotes and escapes, and negative zero stays distinct from zero.
+
+A counter declared as `Number` can start with an integer. The listing
+also shows empty arrays and objects, and an untyped value can start
+as `null`. When the bytecode names a type for a null coercion, it must
+match the slot's public `String`, `Object` or `Array` name exactly.
+
+A captured calculation such as `var factor = (arg1 * 0.5);` keeps the
+operand order. For `+`, `-`, `*`, `/` and `%`, both operands must be
+numeric literals or parameters declared as `Number`, `int` or `uint`.
+The result fits a `Number` or untyped slot.
+
+Integer addition, subtraction and multiplication keep the explicit
+operation, as in `var total = AVM2.add_i(arg1, 1);`. Their results also
+fit an `int` slot. Every slot needs a unique public name and a single
+compatible write.
 
 The listing also shows numeric and Boolean conversions, unary operators
 and type checks. A named reference such as `String` or `model.Item` can
@@ -475,8 +511,11 @@ A static name with exactly one package namespace in its lookup set can
 identify a type, member or class. A set with several namespaces stays
 unresolved. A package reference can retain its full name. For example, a
 method that looks up `flash.Lib` and calls its public `trace` method can
-produce `(flash.Lib).trace("hello");`. A dot inside a single name never
-creates a package path. Calls in the built-in AS3 namespace retain their
+produce `(flash.Lib).trace("hello");`. A public member with a reserved
+name uses brackets, as in `(items)["each"](callback);` or
+`new (items)["class"]();`. This requires an
+explicit receiver and the empty package namespace. A dot inside a single
+name never creates a package path. Calls in the built-in AS3 namespace retain their
 qualifier, as in `(text).AS3::toUpperCase()`. A parameter that shadows the
 package or qualifier, or another explicit namespace on a receiver, can
 prevent reconstruction.
@@ -490,6 +529,8 @@ itself consumes no extra bytes in the method signature.
 
 The reader follows forward boolean and comparison branches, paired jumps
 around an alternate arm and back edges to the start of a condition.
+If an alternate arm contains only debug positions, the listing omits
+`else {}` and keeps the next shared statement after the condition.
 It can also recover a `while` loop that begins with a jump to the test
 below the body. The conditional branch must jump back to the label
 immediately after that initial jump. Either arm of an `if`/`else` can
@@ -506,6 +547,13 @@ value and rejoin before the branch back to the body. A nested loop
 must finish before its enclosing test and stay within its conditional
 arm. A jump between loop bodies prevents reconstruction. More than
 32 nested loops return `limited`.
+If the initial jump skips only the label, the first iteration begins
+before the test. When the loop has statements, the listing shows
+`do { ... } while (condition);` so those statements run at least once.
+A guarded `break` in that body skips the test. Its target must follow the
+conditional branch back to this loop's label, even when another jump
+separates the two arms of an `if`/`else`.
+
 For a branch that jumps when `x >= 5` is false, the fallthrough arm reads
 `if ((x >= 5))`. Keeping the original comparison preserves its behavior
 when either operand is `NaN`.
@@ -513,6 +561,8 @@ when either operand is `NaN`.
 A test such as `while (++i < limit)` updates the counter even on the
 last comparison. When the test reloads the same integer register right
 after updating it, the listing keeps the assignment inside the condition.
+A test can start with debug records. A `continue` still targets the
+original start of the test, before those records.
 
 Some compilers turn a group of string case labels into equality tests
 that jump to one body. If the last comparison skips that body on a
@@ -570,8 +620,15 @@ handler must refer to that same type when they prepare and store the
 caught value. The reader keeps the package name where present. If a
 handler overwrites a typed catch register, the new value may have a
 different type. The reader leaves that handler opaque. A hidden
-type name, a named exception slot or multiple handlers can prevent
-reconstruction.
+type name or multiple handlers can prevent reconstruction.
+
+For a catch-all handler built with `newcatch`, the ABC exception table can
+supply the original name. For example, the listing can show
+`catch (problem:*) { return problem; }`. The reader checks that the handler
+stores the exception in the first slot of the catch object, then reads that
+slot from the same scope. It also checks the scope cleanup and the register
+that held the object. A private or ambiguous name, a different slot or an
+unverified jump leaves the handler unsupported.
 
 If the protected range falls through, the jump over the handler identifies
 where the paths meet. Instructions between the catch register assignment
@@ -590,6 +647,11 @@ return 11;
 A jump into the scope setup or the middle of an instruction prevents
 this reconstruction. The operand stack must be empty where the paths
 meet. The shared statements cannot read the catch binding.
+
+When the protected code always returns, the compiler can still emit a jump
+over the catch setup. If only debug records separate the catch binding
+from the jump target, a return there stays inside `catch` and can read the
+caught value.
 
 A protected return can also have a fallback after the handler. When the
 handler sets a variable and falls through, the listing shows the assignment
@@ -612,12 +674,26 @@ read followed by a coercion, or an integer calculation on a known register
 and a signed byte. The calculation must use `add_i`, `subtract_i` or
 `multiply_i` followed by conversion to `int`. The listing keeps these
 expressions before `try` so a property read that throws stays outside
-the protected range. A path that needs a new function-scoped variable
-stays opaque because it could shadow a name on the other path.
+the protected range. Neither path can introduce a new local register.
+
+A loop can contain a protected block. The initial jump must skip the
+entire `try` and its handler. Both paths must rejoin in the loop body
+or at its test, outside any unfinished condition.
+
+Calls and completed conditions can precede a protected block.
+For a catch-all handler with a separate body, REA keeps that setup
+outside `try`. An exception from a preceding call still escapes the
+handler. Both paths can update existing locals, and only the handler
+can read the exception register. When an update inside either path needs
+the old value, REA can save it in a temporary such as `saved16`. The name
+must be free across the setup, both paths and the following statements.
+If REA cannot check the whole scope, it leaves that method opaque.
 
 A condition can guard a single protected return, including inside a loop.
 The branch and the jump over the handler must lead to the same next
-instruction. If the catch-all handler only restores the scope and saves
+instruction. Debug records can sit between the guard and the protected
+range, or between the handler's assignment and the join.
+If the catch-all handler only restores the scope and saves
 the exception, the listing shows both the catch binding and the original
 local. For example, `local3 = caught3;` keeps the value visible to code
 after the condition. When the condition is false, the local keeps its
@@ -636,8 +712,17 @@ for the block itself uses an offset from the start of the ABC file.
 An unsupported version, incomplete structure or exhausted allowance still
 leaves the original ABC available.
 
-A string conversion prints as `String(value)`. A coercion to a string or
-object maps both `null` and `undefined` to `null`. The listing keeps
+The instructions `coerce_b`, `coerce_i`, `coerce_d` and `coerce_u` print as
+`Boolean(value)`, `int(value)`, `Number(value)` and `uint(value)`, just like
+their corresponding conversions. This also applies to an integer
+conversion after a counter update or before a `try` block.
+
+A string conversion prints as `String(value)`. An object conversion prints
+as `AVM2.convert_o(value)`. It throws for `null` or `undefined` and leaves
+other values unchanged.
+
+A coercion to a string or object maps both `null` and `undefined` to `null`.
+The listing keeps
 `AVM2.coerce_s(value)` or `AVM2.coerce_o(value)` as pseudocode when that
 distinction matters. A known string, such as `"hello " + name`, passes
 through either coercion unchanged. For other named types, a listing such
@@ -645,11 +730,24 @@ as `AVM2.coerce(value, model.Item)` records the bytecode operation. A failed
 type check can throw, so replacing it with `value as model.Item` would change
 the behavior.
 
-A final `lookupswitch` can produce a `switch` when each arm returns, throws
-or jumps to a shared final `returnvoid`. A jump appears as `break` only
-at the end of an arm with an empty operand stack.
+A `lookupswitch` can produce a `switch` when each arm returns, throws
+or jumps to the same instruction after the last arm. A jump appears as
+`break` only at the end of an arm with an empty operand stack. The reader
+continues at that instruction once, so a fallback return or a shared
+call stays outside the switch. The last arm can end there after a
+statement without a jump if its operand stack is empty. Earlier arms
+cannot fall through to another label. An arm can contain
+a condition or a conditional expression when its branches rejoin inside
+that arm, before the next label or shared exit. A conditional
+return or throw stays inside its guard. Any jump skipped after that
+exit must lead to a verified join. If a skipped jump leads to a shared
+continuation, a reachable break must confirm the target, even in a later arm.
 Labels that share a target share one body. A table with more than 4,096
-cases returns `limited`. Fallthrough and nested switches remain unsupported.
+cases returns `limited`. Nested switches remain unsupported.
+
+A loop body can end in a switch. When the cases jump to the loop test,
+`break` ends the switch. A `continue` before the switch skips all the cases.
+Every label must precede the test and the switch must close by that point.
 
 ### Reconstruction limits
 

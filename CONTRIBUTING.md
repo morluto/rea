@@ -279,8 +279,16 @@ version is already installed, `nvm use` is enough.
 
 On x86_64 and aarch64 Linux with Nix flakes enabled, run `nix develop` in
 the checkout to select both pinned versions. Check the shell without changing
-your system packages with `nix flake check -L`. When updating Node.js, replace both
-Linux archive names and hashes in `nix/node-archives.json` using the
+your system packages with `nix flake check -L`. To check just the shell's
+tools and compile a native module against the pinned headers, run
+
+```sh
+system=$(nix eval --impure --raw --expr builtins.currentSystem)
+nix build --no-link -L ".#checks.$system.toolchain" ".#checks.$system.native-addon"
+```
+
+When updating Node.js, replace both Linux archive names and hashes in
+`nix/node-archives.json` using the
 release checksums for the version in `.nvmrc`. For each Linux arm64 and x64
 tarball, convert its SHA-256 digest with
 `nix hash convert --hash-algo sha256 --to sri <hex-digest>`. The portable
@@ -290,6 +298,20 @@ When updating npm, refresh `scripts/ci/npm-toolchain-integrity.json` from
 the package's `dist.integrity`. Nix, web verification, and Termux use the
 same npm archive pin. Verify both architectures before advertising a new
 toolchain.
+
+Run `nix fmt -- flake.nix nix/*.nix` from the checkout root to format
+the Nix files with the version pinned by `flake.lock`. To check them
+without writing, use `nix fmt -- --check flake.nix nix/*.nix`.
+The same check runs in `nix flake check`.
+
+The `development` flake check installs the locked npm dependencies in a
+separate build directory. Once Nix has fetched the archives, npm runs
+offline. The check verifies the installation against the original manifest
+and lockfile, then runs Turbo, oxfmt, oxlint, tsrs and the Vitest test for
+the Node.js archive pins. It uses the shell tools before any package build
+can patch the native dependencies. To run just this check, use
+`nix build --no-link -L .#checks.x86_64-linux.development` or replace
+`x86_64-linux` with `aarch64-linux`.
 
 The Nix shell points `node-gyp` at the matching local headers through
 `npm_package_config_node_gyp_nodedir`. The `native-addon` flake check

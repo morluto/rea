@@ -1,4 +1,12 @@
-import { coerce, integerOperations, operationCall } from "./swfAvm2Values.js";
+import {
+  coerce,
+  doubleLiteral,
+  integerOperations,
+  integerLiteral,
+  isIntegerPush,
+  numberOperations,
+  operationCall,
+} from "./swfAvm2Values.js";
 import type { SwfScriptSource } from "./formatMetadata/swfMetadata.js";
 import { guardedBlock, type Region } from "./swfAvm2Catch.js";
 import type { Budget } from "./budget.js";
@@ -17,11 +25,7 @@ import {
 } from "./swfScriptExpressions.js";
 
 const binary = new Map<number, string>([
-  [0xa0, "+"],
-  [0xa1, "-"],
-  [0xa2, "*"],
-  [0xa3, "/"],
-  [0xa4, "%"],
+  ...numberOperations,
   [0xa5, "<<"],
   [0xa6, ">>"],
   [0xa7, ">>>"],
@@ -121,7 +125,7 @@ export const inferAvm2 = (
         handler,
         limits,
         pools.strings,
-        (code, initialized, caught, onFallthrough) =>
+        (code, initialized, { caught, onFallthrough, outer, binding }) =>
           inferAvm2(code, pools, budget, {
             maxStack: limits.maxStack,
             locals: limits.locals,
@@ -132,7 +136,11 @@ export const inferAvm2 = (
               ? { methodCount: limits.methodCount }
               : {}),
             parameterNames: limits.parameterNames ?? [],
-            guarded: true,
+            guarded: {
+              start: input.offset,
+              ...(outer ? { outer } : {}),
+              ...(binding ? { binding } : {}),
+            },
             setsDxns: !!limits.setsDxns,
             ...(onFallthrough ? { onFallthrough } : {}),
             initialized,
@@ -157,7 +165,7 @@ export const inferAvm2 = (
     const lexical = (text: string) => locals.lexical(text);
     if (limits.captures) {
       limits.scopeAccess?.();
-      return capturedFunction(input, locals, limits.captures, limits);
+      return capturedFunction(input, locals, limits.captures, limits, pools);
     }
     const declaration =
       limits.classExport &&
@@ -206,16 +214,23 @@ export const inferAvm2 = (
       source.charge(vector.text);
       return vector.text;
     };
+    const staticAddress = (id: number) => {
+      const keyword = pools.publicKeywords?.get(id);
+      return keyword === undefined
+        ? property(id)
+        : { key: source.string(keyword).text };
+    };
     const address = (id = input.uint()) => {
       const runtime = pools.runtimeNames?.get(id);
       if (runtime !== undefined) return { runtime };
-      return pools.indexedNames?.has(id) ? null : property(id);
+      return pools.indexedNames?.has(id) ? null : staticAddress(id);
     };
     const member = (name: ReturnType<typeof address>, allowScope = true) => {
       if (name === null) {
         const key = source.pop();
         return `(${source.pop().text})[${key.text}]`;
       }
+      if ("key" in name) return `(${source.pop().text})[${name.key}]`;
       if ("runtime" in name) {
         const key = name.runtime === null ? source.pop() : null;
         const ns = source.stack.pop();
@@ -285,6 +300,8 @@ export const inferAvm2 = (
           value,
           op === 0x20 ? "null" : op === 0x21 ? "undefined" : undefined,
         );
+      else if (isIntegerPush(op))
+        source.push(integerLiteral(op, input, pools).value);
       else if (operator) source.binary(operator);
       else if (operation) {
         const right = source.pop().text;
@@ -317,28 +334,14 @@ export const inferAvm2 = (
           case 0x1b:
             branches.startSwitch(input);
             break;
-          case 0x24:
-            source.push(String((input.byte() << 24) >> 24));
-            break;
-          case 0x25:
-            source.push(String((input.uint() << 16) >> 16));
-            break;
           case 0x2c: {
             const literal = source.string(input.index(pools.strings, false));
             source.stack.push({ ...literal, known: "string" });
             break;
           }
-          case 0x2d:
-            source.push(String(input.index(pools.integers, false)));
+          case 0x2f:
+            source.push(doubleLiteral(input, pools));
             break;
-          case 0x2e:
-            source.push(String(input.index(pools.unsigned, false)));
-            break;
-          case 0x2f: {
-            const n = input.index(pools.doubles, false);
-            source.push(Object.is(n, -0) ? "-0" : String(n));
-            break;
-          }
           case 0xc0:
           case 0xc1:
             source.push(
@@ -403,9 +406,11 @@ export const inferAvm2 = (
             const method = input.uint();
             if (limits.methodCount === undefined) return fail("unsupported");
             if (method >= limits.methodCount) return fail("malformed");
+            if (limits.guarded?.binding) return fail("unsupported");
             limits.scopeAccess?.();
             if (
               conditional ||
+              limits.guarded?.outer ||
               limits.caught !== undefined ||
               limits.initialized?.size
             ) {
@@ -465,7 +470,7 @@ export const inferAvm2 = (
             break;
           }
           case 0x4a: {
-            const name = property();
+            const name = staticAddress(input.uint());
             const values = args();
             source.push(`new ${member(name)}(${values})`);
             break;
@@ -503,6 +508,9 @@ export const inferAvm2 = (
             limits.scopeAccess?.();
             if (!scopes && !limits.initialScope) return fail("malformed");
             source.push(`${lexical("AVM2")}.global`);
+            break;
+          case 0x65:
+            source.push(locals.scopeSlot(input));
             break;
           case 0x66: {
             const id = input.uint();
@@ -584,6 +592,7 @@ export const inferAvm2 = (
           case 0xf0:
           case 0xf1:
             input.readDebug(op, pools.strings);
+            branches.afterDebug(input);
             break;
           default:
             return fail("unsupported");

@@ -238,6 +238,14 @@ it.each([
     );
   },
 );
+it("reads the signed coercion alias in an initializer before try", () => {
+  expect(read({ init: computed.with(4, 0x83) })).toEqual(
+    read({ init: computed }),
+  );
+  expect(read({ init: computed.with(4, 0x88) })).toMatchObject({
+    status: "unsupported",
+  });
+});
 it("uses a previous local and checks its numbered register", () => {
   expect(
     read({ init: [...first, 0x62, 4, 0x24, 2, 0xc7, 0x73, 0x63, 5] }),

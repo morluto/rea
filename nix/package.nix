@@ -63,12 +63,11 @@ buildNpmPackage {
       (lib.fileset.fileFilter (
         file: !(lib.any (suffix: lib.hasSuffix suffix file.name) excludedSuffixes)
       ) ../src)
-      (lib.fileset.intersection
-        (lib.fileset.difference ../scripts ../scripts/ci)
-        (lib.fileset.fileFilter (
-          file:
-            !(lib.hasPrefix "test-" file.name) && !(lib.hasInfix ".test." file.name)
-        ) ../scripts))
+      (lib.fileset.intersection (lib.fileset.difference ../scripts ../scripts/ci) (
+        lib.fileset.fileFilter (
+          file: !(lib.hasPrefix "test-" file.name) && !(lib.hasInfix ".test." file.name)
+        ) ../scripts
+      ))
       ../bridge
       ../third_party/evmole
       ../third_party/pwntools

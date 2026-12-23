@@ -12,6 +12,7 @@ const read = ({
   condition = [0xd1],
   test = 0x12,
   delta = 0,
+  before = [] as number[],
   body = call,
   handler = restore,
   skip = 0,
@@ -32,9 +33,10 @@ const read = ({
     ...setup,
     ...condition,
     test,
-    end + delta,
+    end + delta + before.length,
     0,
     0,
+    ...before,
   ];
   const code = [
     ...head,
@@ -237,4 +239,50 @@ it("retains a malformed local before a guard", () => {
   expect(
     read({ setup: [0x24, 7, 0x63, 5, ...empty], locals: 5 }),
   ).toMatchObject({ status: "malformed" });
+});
+
+const positions = [0xf1, 1, 0xf0, 0xb8, 1, 0xef, 1, 2, 0, 9];
+it("preserves a protected return with debug positions on both boundaries", () => {
+  expect(
+    read({
+      before: positions,
+      body: [0xf0, 0xb9, 1, ...call],
+      handler: [...restore, ...positions],
+    }),
+  ).toEqual(expected());
+});
+
+it.each([{ before: positions }, { handler: [...restore, ...positions] }])(
+  "accepts positions independently at either boundary %#",
+  (options) => {
+    expect(read(options)).toEqual(expected());
+  },
+);
+
+it.each([
+  { before: [...positions, 0x02] },
+  { before: [...positions, 0xd1, 0x29] },
+  { handler: [...restore, ...positions, 0x02] },
+  { before: positions, delta: -1 },
+])("keeps the guarded region exact in case %#", (options) => {
+  expect(read(options)).toMatchObject({ status: "unsupported" });
+});
+
+it.each([
+  { before: [0xf1, 3] },
+  { before: [0xf0, 0x80] },
+  { handler: [...restore, 0xf1, 3] },
+  { handler: [...restore, 0xef, 1, 1, 1, 0x80] },
+])("validates position operands at either boundary %#", (options) => {
+  expect(read(options)).toMatchObject({ status: "malformed" });
+});
+
+it("permits debug positions surrounding an exact discarded null", () => {
+  const discard = [0x20, 0x82, 0x29];
+  expect(
+    read({ handler: [...restore, ...positions, ...discard, ...positions] }),
+  ).toEqual(read({ handler: [...restore, ...discard] }));
+  expect(read({ handler: [...restore, ...discard, 0xf0, 0x80] })).toMatchObject(
+    { status: "malformed" },
+  );
 });

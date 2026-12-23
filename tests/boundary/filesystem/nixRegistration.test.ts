@@ -44,8 +44,9 @@ vi.mock("node:fs", async (importOriginal) => {
 const store = "/nix/store/0123456789abcdfghijklmnpqrsvwxyz";
 const node = store + "-rea-nodejs-24.24.0/bin/node";
 const app = store + "-rea-agents-7.1.0/bin/rea";
+const prerelease = store + "-rea-agents-7.2.0-rc.1/bin/rea";
 
-it.each([app, app + "-agents"])(
+it.each([app, app + "-agents", prerelease, prerelease + "-agents"])(
   "recognizes a collected REA launcher %s",
   (script) => {
     expect(removedReaInstallation(node, script, "linux")).toBe("nix");
@@ -56,7 +57,7 @@ it.each([
   [node.replace("rea-nodejs", "nodejs"), app],
   [node, app.replace("rea-agents", "other")],
   [node, app.replace("7.1.0", "7")],
-  [node, app.replace("7.1.0", "7.1.0-backup")],
+  [node, app.replace("7.1.0", "7.1.0-01")],
   [node, app.replace("abc", "abc\\")],
   [node, app.replace("123", "1234")],
   [node, app.replace("abc", "abe")],
@@ -69,20 +70,26 @@ it.each([
 it("keeps the store convention specific to Linux", () => {
   expect(removedReaInstallation(node, app, "darwin")).toBeUndefined();
 });
-it("recognizes a Home Manager profile launcher", () => {
-  const packageRoot = store + "-rea-agents-7.1.0";
-  const script = packageRoot + "/lib/node_modules/rea-agents/scripts/rea.mjs";
-  const launcher = "/home/tester/.nix-profile/bin/rea";
-  fixture.links.set("/home/tester/.nix-profile", store + "-home-manager-path");
-  fixture.links.set(launcher, script);
-  fixture.links.set(packageRoot + "/bin/rea", script);
-  fixture.files.set(
-    packageRoot + "/lib/node_modules/rea-agents/package.json",
-    JSON.stringify({ name: "rea-agents", bin: { rea: "scripts/rea.mjs" } }),
-  );
-  fixture.files.set(script, `#!${node}\n`);
-  expect(nixRegistrationLauncher(launcher, node, "linux")).toEqual({
-    kind: "profile",
-    path: launcher,
-  });
-});
+it.each(["7.1.0", "7.2.0-rc.1"])(
+  "recognizes a Home Manager profile launcher for %s",
+  (version) => {
+    const packageRoot = store + "-rea-agents-" + version;
+    const script = packageRoot + "/lib/node_modules/rea-agents/scripts/rea.mjs";
+    const launcher = "/home/tester/.nix-profile/bin/rea";
+    fixture.links.set(
+      "/home/tester/.nix-profile",
+      store + "-home-manager-path",
+    );
+    fixture.links.set(launcher, script);
+    fixture.links.set(packageRoot + "/bin/rea", script);
+    fixture.files.set(
+      packageRoot + "/lib/node_modules/rea-agents/package.json",
+      JSON.stringify({ name: "rea-agents", bin: { rea: "scripts/rea.mjs" } }),
+    );
+    fixture.files.set(script, `#!${node}\n`);
+    expect(nixRegistrationLauncher(launcher, node, "linux")).toEqual({
+      kind: "profile",
+      path: launcher,
+    });
+  },
+);
