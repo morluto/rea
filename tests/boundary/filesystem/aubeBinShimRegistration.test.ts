@@ -209,7 +209,7 @@ it.skipIf(process.platform === "win32")(
     const readProject = async () =>
       (
         await readClientRegistrationStatuses(home, entrypoint, {
-          platform: "linux",
+          platform: process.platform,
           environment: {},
           selectedClientIds: ["opencode"],
         })

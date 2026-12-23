@@ -85,7 +85,12 @@ then restart the clients that you selected. Keep the installation reachable
 after deleting the checkout or its `result` link.
 
 Use Nix to update this copy, then rerun `rea setup` to refresh the registered
-paths and bundled skill. Both `rea` and `rea-agents` use the packaged Node.js
+paths and bundled skill. If Nix already removed the previous package,
+`rea setup` recognizes a saved pair of REA Node.js and CLI store paths.
+Review the proposed refresh before applying it. A custom launcher may
+need a manual update in the client.
+
+Both `rea` and `rea-agents` use the packaged Node.js
 runtime and procps, including when an agent starts with a minimal search path.
 Bring your own analysis tools. The package omits the optional Frida binding.
 Hopper installation and individual providers need separate host checks.
