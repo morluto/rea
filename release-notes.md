@@ -2,7 +2,7 @@
 ---
 
 
-## [7.2.0](https://github.com/morluto/rea/compare/rea-agents-7.1.0...rea-agents-7.2.0) (2026-12-22)
+## [7.2.0](https://github.com/morluto/rea/compare/rea-agents-7.1.0...rea-agents-7.2.0) (2026-12-23)
 
 
 ### ⚠ BREAKING CHANGES
@@ -2049,6 +2049,7 @@
 * **ci:** compare serial-first packing for mixed test shards ([#20835](https://github.com/morluto/rea/issues/20835)) ([e28eb70](https://github.com/morluto/rea/commit/e28eb70ea5eba2b5a55ab9243292dcfcde414203))
 * **ci:** compress V8 coverage maps in full-suite Vitest reports ([#23280](https://github.com/morluto/rea/issues/23280)) ([8e7f899](https://github.com/morluto/rea/commit/8e7f8997c5c83c70b80bec5c90d8a2a7027e6ec8))
 * **ci:** cross-build Windows controls on Linux ARM64 ([#20254](https://github.com/morluto/rea/issues/20254)) ([7a8e105](https://github.com/morluto/rea/commit/7a8e1054073296347405b510e3fdb8907d514348))
+* **ci:** decompress coverage reports in larger chunks ([#23541](https://github.com/morluto/rea/issues/23541)) ([dc8463b](https://github.com/morluto/rea/commit/dc8463bce06bca950636bad3376c769e0f6f9f97))
 * **ci:** defer ancestry and checkout requests until static diagnostics match ([#21712](https://github.com/morluto/rea/issues/21712)) ([fce688f](https://github.com/morluto/rea/commit/fce688ff42c6baeb26b9b040a352d2e50663908f))
 * **ci:** defer blob reads until failure diagnostics match ([#20727](https://github.com/morluto/rea/issues/20727)) ([186a5c3](https://github.com/morluto/rea/commit/186a5c328d4216cbc9ef364fda11c0d3039107a2))
 * **ci:** encode coverage lines as per-file deltas ([#23407](https://github.com/morluto/rea/issues/23407)) ([7003cff](https://github.com/morluto/rea/commit/7003cff8708c8932cfe202ebe5724e895dba2506))
