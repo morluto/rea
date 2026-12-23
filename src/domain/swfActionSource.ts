@@ -135,6 +135,9 @@ export const scriptIdentifier = (
   return name;
 };
 
+const identifier = (name: ScriptValue, offset: number) =>
+  scriptIdentifier(name.literal, offset);
+
 const readOperands = (
   code: number,
   body: Buffer,
@@ -223,11 +226,10 @@ const readAction = (code: number, source: ScriptExpressions): void => {
   else if (operator) source.binary(operator);
   else if (code === 0x26) source.emit(`trace(${source.pop().text});`);
   else if (code === 0x12) source.push(`!(${source.pop().text})`);
-  else if (code === 0x1c)
-    source.push(scriptIdentifier(source.pop().literal, offset));
+  else if (code === 0x1c) source.push(identifier(source.pop(), offset));
   else if (code === 0x1d || code === 0x3c) {
     const value = source.pop();
-    const name = scriptIdentifier(source.pop().literal, offset);
+    const name = identifier(source.pop(), offset);
     source.emit(`${code === 0x3c ? "var " : ""}${name} = ${value.text};`);
   } else if (code === 0x4e) {
     const key = source.pop();

@@ -510,6 +510,35 @@ describe("embedded AVM2 bytecode", () => {
     return script.metadata.abc;
   };
 
+  it("distinguishes class and instance traits even when method names are stripped", () => {
+    const bytes = traceAbc([0x47], {
+      withClass: true,
+      instanceTraits: [2, 1, 2, 0, 0, 1, 3, 0, 1],
+      classTraits: [1, 1, 6, 1, 1, 0],
+    });
+    expect(inspect(bytes)).toMatchObject({
+      classes: [
+        {
+          instance_traits: [
+            { kind: "getter", method_index: 0, name: "trace" },
+            { kind: "setter", method_index: 1 },
+          ],
+          class_traits: [
+            { kind: "const", declared_type: "trace", method_index: null },
+          ],
+        },
+      ],
+    });
+  });
+  it.each([
+    [1, 1, 1, 0, 3],
+    [1, 1, 4, 1, 1],
+    [1, 1, 65, 1, 1, 1, 0],
+  ])("checks trait references %#", (...instanceTraits) => {
+    expect(
+      inspect(traceAbc([0x47], { withClass: true, instanceTraits })),
+    ).toMatchObject({ status: "malformed" });
+  });
   it("maps script and class initializers and method offsets into the original ABC", () => {
     const bytes = traceAbc([0xd0, 0x49, 0, 0x47], { withClass: true });
     expect(inspect(bytes)).toEqual({
@@ -525,6 +554,8 @@ describe("embedded AVM2 bytecode", () => {
           interfaces: [],
           instance_initializer: 0,
           class_initializer: 1,
+          instance_traits: [],
+          class_traits: [],
         },
       ],
       methods: [

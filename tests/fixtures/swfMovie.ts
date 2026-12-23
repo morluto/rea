@@ -37,8 +37,15 @@ export const traceAbc = (
   code: readonly number[] = [0xd0, 0x30, 0x5d, 1, 0x2c, 2, 0x4f, 1, 1, 0x47],
   {
     withClass = false,
+    instanceTraits = [0],
+    classTraits = [0],
     exceptions = [0],
-  }: { withClass?: boolean; exceptions?: number[] } = {},
+  }: {
+    withClass?: boolean;
+    exceptions?: number[];
+    instanceTraits?: number[];
+    classTraits?: number[];
+  } = {},
 ): Buffer => {
   const pools = [
     1,
@@ -62,7 +69,9 @@ export const traceAbc = (
   const methods = withClass
     ? [3, ...method, ...method, ...method]
     : [1, ...method];
-  const instances = withClass ? [1, 1, 0, 0, 0, 0, 0, 1, 0] : [0];
+  const instances = withClass
+    ? [1, 1, 0, 0, 0, 0, ...instanceTraits, 1, ...classTraits]
+    : [0];
   const script = [1, withClass ? 2 : 0, 0];
   const body = [1, 0, 2, 1, 0, 1, code.length, ...code, ...exceptions, 0];
   return Buffer.from([

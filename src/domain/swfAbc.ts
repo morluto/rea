@@ -99,21 +99,6 @@ const readMethod = (input: AbcCursor, pools: AbcPools) => {
   return name || null;
 };
 
-const traits = (input: AbcCursor, pools: AbcPools) => {
-  input.repeat(input.uint(), () => {
-    input.index(pools.names);
-    const kind = input.byte();
-    const type = kind & 15;
-    input.uint();
-    if (type === 0 || type === 6) {
-      input.index(pools.names);
-      if (input.uint() !== 0) input.byte();
-    } else if (type <= 5) input.uint();
-    else throw new ScriptStop("unsupported", input.offset);
-    if (kind & 64) input.repeat(input.uint(), () => input.uint());
-  });
-};
-
 const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
   if (input.reader.u16(0) !== 16 || input.reader.u16(2) !== 46)
     throw new ScriptStop("unsupported", 0);
@@ -133,14 +118,64 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
       throw new ScriptStop("malformed", input.offset);
     return index;
   };
-  input.repeat(input.uint(), () => {
+  const metadataCount = input.uint();
+  input.repeat(metadataCount, () => {
     input.index(pools.strings);
     input.repeat(input.uint() * 2, () => input.index(pools.strings));
   });
-  const instances: Omit<Decoded["classes"][number], "class_initializer">[] = [];
+  const instances: Omit<
+    Decoded["classes"][number],
+    "class_initializer" | "class_traits"
+  >[] = [];
   const count = input.uint();
+  const traits = (record: boolean) => {
+    const rows: Decoded["classes"][number]["instance_traits"] = [];
+    const kinds = [
+      "slot",
+      "method",
+      "getter",
+      "setter",
+      "class",
+      "function",
+      "const",
+    ] as const;
+    input.repeat(input.uint(), () => {
+      const name = input.index(pools.names, false);
+      const flags = input.byte();
+      const kind = kinds[flags & 15];
+      if (!kind) throw new ScriptStop("unsupported", input.offset - 1);
+      input.uint();
+      let method_index: number | null = null;
+      let class_index: number | null = null;
+      let declared_type: string | null = null;
+      if (kind === "slot" || kind === "const") {
+        declared_type = input.index(pools.names);
+        if (input.uint() !== 0) input.byte();
+      } else if (kind === "class") {
+        class_index = input.uint();
+        if (class_index >= count)
+          throw new ScriptStop("malformed", input.offset);
+      } else method_index = methodIndex();
+      if (flags & 64)
+        input.repeat(input.uint(), () => {
+          if (input.uint() >= metadataCount)
+            throw new ScriptStop("malformed", input.offset);
+        });
+      if (record) {
+        reserve(96);
+        rows.push({
+          name: keep(name),
+          kind,
+          method_index,
+          class_index,
+          declared_type: keep(declared_type),
+        });
+      }
+    });
+    return rows;
+  };
   input.repeat(count, () => {
-    reserve(96);
+    reserve(132);
     const name = keep(input.index(pools.names, false));
     const base = keep(input.index(pools.names));
     if (input.byte() & 8) input.uint();
@@ -149,19 +184,27 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
       interfaces.push(keep(input.index(pools.names))),
     );
     const instance_initializer = methodIndex();
-    traits(input, pools);
-    instances.push({ name, base, interfaces, instance_initializer });
+    instances.push({
+      name,
+      base,
+      interfaces,
+      instance_initializer,
+      instance_traits: traits(true),
+    });
   });
   const classes: Decoded["classes"] = [];
   for (const instance of instances) {
-    classes.push({ ...instance, class_initializer: methodIndex() });
-    traits(input, pools);
+    classes.push({
+      ...instance,
+      class_initializer: methodIndex(),
+      class_traits: traits(true),
+    });
   }
   const script_initializers: number[] = [];
   input.repeat(input.uint(), () => {
     reserve(10);
     script_initializers.push(methodIndex());
-    traits(input, pools);
+    traits(false);
   });
   const methods: Decoded["methods"] = [];
   const seen = new Set<number>();
@@ -189,7 +232,7 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
       input.index(pools.names);
       input.index(pools.names);
     });
-    traits(input, pools);
+    traits(false);
     methods.push({
       method_index,
       name: keep(methodNames[method_index]!),

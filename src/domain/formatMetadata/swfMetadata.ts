@@ -45,6 +45,22 @@ const swfScriptSourceSchema = z.union([
 ]);
 export type SwfScriptSource = z.infer<typeof swfScriptSourceSchema>;
 
+const abcTraitSchema = z.strictObject({
+  name: z.string().nullable(),
+  kind: z.enum([
+    "slot",
+    "method",
+    "getter",
+    "setter",
+    "class",
+    "function",
+    "const",
+  ]),
+  method_index: z.int().nonnegative().nullable(),
+  class_index: z.int().nonnegative().nullable(),
+  declared_type: z.string().nullable(),
+});
+
 const abcSchema = z.union([
   z.strictObject({
     status: z.literal("decoded"),
@@ -59,6 +75,8 @@ const abcSchema = z.union([
         interfaces: z.array(z.string().nullable()),
         instance_initializer: z.int().nonnegative(),
         class_initializer: z.int().nonnegative(),
+        instance_traits: z.array(abcTraitSchema),
+        class_traits: z.array(abcTraitSchema),
       }),
     ),
     methods: z.array(
