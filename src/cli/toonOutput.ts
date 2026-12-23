@@ -2,8 +2,6 @@ import { open } from "node:fs/promises";
 import { join } from "node:path";
 import type { Writable } from "node:stream";
 
-import { encodeLines } from "@toon-format/toon";
-
 import {
   AnalysisCancelledError,
   cancelledBy,
@@ -19,7 +17,7 @@ import {
   ArtifactResourceScope,
 } from "../resources/index.js";
 import { registerCliScopeCleanup } from "./cliResources.js";
-import { formatCliOutput } from "./cliOutputFormatter.js";
+import { formatCliOutput, loadToonEncoder } from "./cliOutputFormatter.js";
 import { writeOutputParts, writeOutputText } from "./jsonOutput.js";
 
 const retainStage = registerCliScopeCleanup(
@@ -72,7 +70,7 @@ export const toonOutputCancellationStatus = (
 };
 
 function* toonParts(value: object | string): Generator<string> {
-  for (const line of encodeLines(value)) {
+  for (const line of loadToonEncoder().encodeLines(value)) {
     yield line;
     yield "\n";
   }

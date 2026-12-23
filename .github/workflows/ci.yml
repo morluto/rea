@@ -479,10 +479,16 @@ jobs:
       - run: npm ci
         env:
           npm_config_audit: ${{ runner.os != needs.build.outputs.npm_os || runner.arch != needs.build.outputs.npm_arch }}
+          UV_THREADPOOL_SIZE: ${{ runner.os == 'Linux' && runner.arch == 'ARM64' && steps.npm-cache.outputs.cache-hit == 'true' && '1' || '4' }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: rea-test-runtime
           path: .
+      - name: Restore the test distribution
+        if: needs.build.outputs.packed_runtime == 'true'
+        run: |
+          tar -xmf rea-test-dist.tar dist
+          rm rea-test-dist.tar
       - name: Run complete portable suite with coverage
         id: full
         if: needs.changes.outputs.tier == 'full'
@@ -587,6 +593,7 @@ jobs:
     name: Build package
     needs: changes
     outputs:
+      packed_runtime: ${{ steps.runtime.outputs.path == 'rea-test-dist.tar' }}
       npm_os: ${{ runner.os }}
       npm_arch: ${{ runner.arch }}
       apple_test_gate: ${{ steps.apple-tests.outputs.apple }}
@@ -691,15 +698,27 @@ jobs:
           run-id: ${{ fromJSON(steps.history.outputs.run-ids)[2] }}
           github-token: ${{ github.token }}
           path: .cache/ci-test-history/previous-3
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: >-
+      - name: Prepare the test distribution
+        id: runtime
+        if: &publish-test-runtime >-
           (needs.changes.outputs.code == 'true' && needs.changes.outputs.tier != 'warm') ||
           needs.changes.outputs.sqlite == 'true'
+        env:
+          RELEASE_SOURCE: ${{ inputs.source_sha }}
+        run: |
+          if [[ -n "$RELEASE_SOURCE" ]]; then
+            echo "path=dist/" >> "$GITHUB_OUTPUT"
+          else
+            tar -cf rea-test-dist.tar dist
+            echo "path=rea-test-dist.tar" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: *publish-test-runtime
         with:
           name: rea-test-runtime
           overwrite: true
           path: |
-            dist/
+            ${{ steps.runtime.outputs.path }}
             skills/
             .cache/ci-test-history/test-results.json
             .cache/ci-test-history/previous-*/test-results.json
@@ -764,6 +783,8 @@ jobs:
     needs: [changes, static, build]
     if: needs.changes.outputs.sqlite == 'true'
     uses: ./.github/workflows/sqlite-runtime.yml
+    with:
+      packed_runtime: ${{ needs.build.outputs.packed_runtime == 'true' }}
 
   test:
     name: Portable tests
@@ -1059,6 +1080,8 @@ jobs:
           assert.equal(process.arch, process.env.EXPECTED_CI_ARCHITECTURE);
           console.log(JSON.stringify({ platform: process.platform, architecture: process.arch, node: process.version }));"
       - run: npm ci
+        env:
+          UV_THREADPOOL_SIZE: ${{ runner.os == 'macOS' && '4' || env.UV_THREADPOOL_SIZE }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: rea-build-cache

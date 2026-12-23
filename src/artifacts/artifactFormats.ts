@@ -454,6 +454,13 @@ const NON_ZIP_FORMATS = {
         options.readerLimits?.expanded_bytes,
       ),
   }),
+  unityfs: container("unityfs", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation:
+      "UnityFS inventory establishes packaged bytes and metadata; serialized objects, textures, meshes and runtime asset behavior were not decoded.",
+    createReader: (path, options) =>
+      new UnityFsArtifactReader(path, sourceOf(options)),
+  }),
   "gamemaker-data": container("gamemaker-data", {
     ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
@@ -465,13 +472,6 @@ const NON_ZIP_FORMATS = {
         options.readerLimits?.gamemaker,
         options.readerLimits?.expanded_bytes,
       ),
-  }),
-  unityfs: container("unityfs", {
-    ...EXTRACTABLE_ROLE_CONTAINER,
-    readerLimitation:
-      "UnityFS inventory establishes packaged bytes and metadata; serialized objects, textures, meshes and runtime asset behavior were not decoded.",
-    createReader: (path, options) =>
-      new UnityFsArtifactReader(path, sourceOf(options)),
   }),
   wxapkg: container("wxapkg", {
     ...EXTRACTABLE_ROLE_CONTAINER,
@@ -871,7 +871,7 @@ const NON_ZIP_FORMATS = {
   swf: container("swf", {
     ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
-      "SWF inventory covers top-level tags and DefineBinaryData payloads. Embedded SWF signatures are candidates that can be inspected after extraction. Script execution and nested sprite timelines are outside this inventory.",
+      "SWF inventory covers top-level tags, DefineBinaryData payloads, button and clip actions and script blocks on movie and sprite timelines. Embedded SWF signatures are candidates that can be inspected after extraction. Inspection does not execute scripts or simulate playback.",
     createReader: (path, options) =>
       new SwfArtifactReader(
         path,

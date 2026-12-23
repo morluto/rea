@@ -130,6 +130,7 @@ import {
 import {
   swfBinaryDataMetadataSchema,
   swfMetadataSchema,
+  swfScriptMetadataSchema,
 } from "./formatMetadata/swfMetadata.js";
 import {
   mqlProgramEntryMetadataSchema,
@@ -149,6 +150,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   godotPckEntryMetadataSchema,
   unityFsMetadataSchema,
   unityFsEntryMetadataSchema,
+  gameMakerDataMetadataSchema,
+  gameMakerDataEntryMetadataSchema,
   wxapkgMetadataSchema,
   wxapkgEntryMetadataSchema,
   tarMetadataSchema,
@@ -208,6 +211,7 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   fitMetadataSchema,
   fitImageMetadataSchema,
   swfMetadataSchema,
+  swfScriptMetadataSchema,
   swfBinaryDataMetadataSchema,
   image4EntryMetadataSchema,
   image4MetadataSchema,
@@ -250,8 +254,6 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   gbaRomEntryMetadataSchema,
   n64RomMetadataSchema,
   n64RomEntryMetadataSchema,
-  gameMakerDataMetadataSchema,
-  gameMakerDataEntryMetadataSchema,
   psxExeMetadataSchema,
   psxExeEntryMetadataSchema,
 ]);
@@ -290,13 +292,13 @@ const declarationsByKind: {
     "Its fields come from the pack's own bytes, which content comparison covers.",
   "godot-pck-entry":
     "index and declared_offset are layout; flags and md5_status repeat occurrence facts; source_path spells Godot's lookup path in a version-dependent way. docs/godot-pck.md gives the evidence.",
+  unityfs:
+    "Its fields come from the bundle's own bytes, which content comparison covers.",
+  "unityfs-entry": declaredFields("source_path", "flags"),
   "gamemaker-data":
     "Its fields come from the GEN8 and STRG chunks, whose bytes content comparison covers.",
   "gamemaker-data-entry":
     "name repeats the member path; index and declared_bytes are layout. Content comparison covers its bytes.",
-  unityfs:
-    "Its fields come from the bundle's own bytes, which content comparison covers.",
-  "unityfs-entry": declaredFields("source_path", "flags"),
   wxapkg:
     "Its fields come from the package's own bytes, which content comparison covers.",
   "wxapkg-entry":
@@ -556,6 +558,25 @@ const declarationsByKind: {
   "mega-drive-rom-entry":
     "Its role is in its path and its image offset is layout; content comparison covers its bytes.",
   swf: "The carrier and normalized digests identify the stored file and its decoded representation. Content comparison covers stored bytes.",
+  "swf-script": {
+    declaration: ({
+      tag_code,
+      init_sprite_id,
+      timeline,
+      clip,
+      button,
+      abc_flags,
+      abc_name,
+    }) => ({
+      tag_code,
+      init_sprite_id,
+      timeline: timeline ?? null,
+      clip: clip ?? null,
+      button: button ?? null,
+      abc_flags,
+      abc_name,
+    }),
+  },
   "swf-binary-data": declaredFields("symbol_names"),
   fit: "Its fields come from the FIT's own bytes, which content comparison covers.",
   mcuboot:

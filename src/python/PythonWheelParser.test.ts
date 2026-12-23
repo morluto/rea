@@ -6,6 +6,7 @@ import { expect, it, vi } from "vitest";
 
 import { fixtureArtifact } from "../../tests/fixtures/artifactEvidence.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { expectZipPackageShortfall } from "../../tests/support/expectZipPackageShortfall.js";
 import { expectZipEnumerationEntryLimit } from "../../tests/support/expectZipEnumerationEntryLimit.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { bufferByteSource } from "../domain/byteSource.js";
@@ -622,6 +623,10 @@ it("refuses bytes that are not a ZIP as another format", async () => {
   });
 });
 
+it("distinguishes incomplete ZIP records from a missing directory at an entry boundary", async () => {
+  await expectZipPackageShortfall("python-wheel", parse);
+});
+
 it.each(["P", "PK", "PK\x03", "PK\x07"])(
   "reports a ZIP signature cut inside %j as a truncated header",
   async (signature) => {
@@ -688,6 +693,21 @@ it("reports unknown coverage when the central directory leaves bytes unaccounted
   expect(
     report.limitations.some((line) =>
       line.includes("does not account for 64 byte"),
+    ),
+  ).toBe(true);
+});
+
+it("reports unknown coverage for bytes appended after the EOCD", async () => {
+  const packed = Buffer.from(await pythonWheelFixture());
+  const bytes = Buffer.concat([packed, Buffer.alloc(64, 0xaa)]);
+  const report = await parse(bytes);
+  expect(report.coverage.status).toBe("unknown");
+  expect(report.record_states.verified).toBe(6);
+  expect(
+    report.limitations.some((line) =>
+      line.includes(
+        `does not account for 64 byte(s) in 1 range(s) after the central directory records, first at offset ${String(packed.length)}`,
+      ),
     ),
   ).toBe(true);
 });

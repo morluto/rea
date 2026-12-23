@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -525,30 +525,76 @@ it("keeps every SQLite runtime selector inside the published package engine rang
     expect(subset(selector, engines.node), selector).toBe(true);
 });
 
-it("binds SQLite compatibility jobs to the build's prepared runtime artifact and root layout", async () => {
-  const steps = z.array(
-    z.object({
-      uses: z.string().optional(),
-      with: z
-        .object({ name: z.string().optional(), path: z.string().optional() })
-        .optional(),
-    }),
-  );
-  const uploads = steps.parse((await workflow()).jobs.build?.steps).filter(
-    (step) =>
-      step.uses?.startsWith("actions/upload-artifact@") &&
-      step.with?.path
-        ?.split(/\r?\n/u)
-        .map((path) => path.trim())
-        .includes("dist/"),
+it("delivers the built distribution to both shard jobs and SQLite while keeping release files loose", async () => {
+  const { jobs } = await workflow();
+  const build = stepsSchema.element
+    .passthrough()
+    .array()
+    .parse(jobs.build?.steps);
+  const uploads = build.filter(
+    (step) => step.with?.name === "rea-test-runtime",
   );
   expect(uploads).toHaveLength(1);
-  const name = z.string().min(1).parse(uploads[0]?.with?.name);
-  const downloads = steps
-    .parse((await workflow("sqlite-runtime.yml")).jobs.sqlite?.steps)
-    .filter((step) => step.uses?.startsWith("actions/download-artifact@"));
-  expect(downloads).toHaveLength(1);
-  expect(downloads[0]?.with).toEqual({ name, path: "." });
+  const upload = uploads[0]!;
+  expect(upload.uses).toMatch(/^actions\/upload-artifact@/u);
+  const pack = build[build.indexOf(upload) - 1]!;
+  expect(pack.id).toBe("runtime");
+  expect(pack.if).toBe(upload.if);
+  expect(pack.env?.RELEASE_SOURCE).toBe("${{ inputs.source_sha }}");
+  expect(z.string().parse(upload.with?.path).split("\n")).toContain(
+    "${{ steps.runtime.outputs.path }}",
+  );
+  expect(jobs.build?.outputs).toMatchObject({
+    packed_runtime: "${{ steps.runtime.outputs.path == 'rea-test-dist.tar' }}",
+  });
+  expect(jobs["sqlite-runtime"]?.with).toMatchObject({
+    packed_runtime: "${{ needs.build.outputs.packed_runtime == 'true' }}",
+  });
+  const sqlite = (await workflow("sqlite-runtime.yml")).jobs.sqlite;
+  const restore = [jobs["test-shard"], jobs["test-shard-broad"], sqlite].map(
+    (job) => {
+      const steps = stepsSchema.parse(job?.steps);
+      const downloads = steps.filter((step) =>
+        step.uses?.startsWith("actions/download-artifact@"),
+      );
+      expect(downloads).toHaveLength(1);
+      const download = downloads[0]!;
+      expect(download.with).toEqual({ name: "rea-test-runtime", path: "." });
+      const unpack = steps[steps.indexOf(download) + 1]!;
+      expect(unpack.if).toBe(
+        job === sqlite
+          ? "inputs.packed_runtime"
+          : "needs.build.outputs.packed_runtime == 'true'",
+      );
+      return z.string().parse(unpack.run);
+    },
+  );
+  expect(new Set(restore).size).toBe(1);
+  const root = await createTestTempDirectory("rea-ci-dist-");
+  const prepare = async (source: string) => {
+    const output = join(root, source || "ci");
+    await executeWorkflowFixture("bash", ["-ec", z.string().parse(pack.run)], {
+      cwd: root,
+      env: workflowFixtureEnvironment({
+        RELEASE_SOURCE: source,
+        GITHUB_OUTPUT: output,
+      }),
+    });
+    return (await readFile(output, "utf8")).trim();
+  };
+  const run = () =>
+    executeWorkflowFixture("bash", ["-ec", restore[0]!], { cwd: root });
+  await expect(run()).rejects.toMatchObject({ code: expect.any(Number) });
+  await mkdir(join(root, "dist", "nested"), { recursive: true });
+  const file = join("dist", "nested", "built file.js");
+  await writeFile(join(root, file), "export default 42;");
+  expect(await prepare("release")).toBe("path=dist/");
+  expect(await readdir(root)).not.toContain("rea-test-dist.tar");
+  expect(await prepare("")).toBe("path=rea-test-dist.tar");
+  await rm(join(root, "dist"), { recursive: true });
+  await run();
+  expect(await readFile(join(root, file), "utf8")).toBe("export default 42;");
+  expect(await readdir(root)).not.toContain("rea-test-dist.tar");
 });
 
 it("requires each named SQLite compatibility test while retaining both directory suites", async () => {
@@ -2050,8 +2096,8 @@ it("tries setup-node only when downloading the official pinned Node release fail
 
 it
   .skipIf(process.platform === "win32")
-  .each(["verified", "transport", "checksum"] as const)(
-  "admits the final gate Node runtime with a %s archive",
+  .each(["verified", "transport", "checksum", "missing-binary"] as const)(
+  "handles the %s case when provisioning Node for the final gate",
   async (scenario) => {
     const root = await createTestTempDirectory("rea-required-node-");
     const version = (await readRepoFile("../../../.nvmrc")).trim();
@@ -2065,7 +2111,7 @@ it
       await mkdir(directory, { recursive: true });
     await writeFile(join(root, ".nvmrc"), version + "\n");
     await writeFile(
-      join(expectedBin, "node"),
+      join(expectedBin, scenario === "missing-binary" ? "npm" : "node"),
       '#!/bin/sh\nprintf "invoked\\n" >> "$fixture_execution"\n' +
         "printf 'v" +
         version +
@@ -2124,6 +2170,11 @@ it
       await expect(verified).rejects.toHaveProperty(
         "stderr",
         expect.stringContaining("did not match its SHA-256 checksum"),
+      );
+    } else if (scenario === "missing-binary") {
+      await expect(verified).rejects.toHaveProperty(
+        "stderr",
+        expect.stringContaining(release + "/bin/node"),
       );
     } else {
       await verified;

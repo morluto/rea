@@ -1,12 +1,16 @@
 import {
   malformedInput,
   ParseFailureError,
+  truncatedInput,
   unsupportedInput,
 } from "../domain/parseFailure.js";
 import { OwnerCancellation } from "../domain/analysisErrorCore.js";
 import type { ArtifactIntegrityPolicyName } from "../domain/artifactIntegrityPolicy.js";
 import { zipRecordShortfall } from "../domain/zipPackageFormat.js";
-import { zipEntryShortfall } from "../domain/zip/zipEntryShortfall.js";
+import {
+  zipEntryShortfall,
+  type ZipEntryScan,
+} from "../domain/zip/zipEntryShortfall.js";
 import { assertArtifactReadActive } from "./ArtifactFileOperation.js";
 import {
   ArtifactEntryContentUnavailable,
@@ -74,6 +78,12 @@ import {
   type ZipLocalRecord,
   type ZipMemberRegionAccount,
 } from "../domain/zip/zipMemberRegion.js";
+import {
+  accountZipTailRegion,
+  readZipTailBoundaries,
+  type ZipTailAccount,
+} from "../domain/zip/zipTailRegion.js";
+import { ZIP_CENTRAL_HEADER } from "../domain/zip/zipCentralHeader.js";
 import type { ZipPackageFormat } from "../domain/zipPackageFormat.js";
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
 import { Budget } from "../domain/budget.js";
@@ -137,10 +147,12 @@ export const ZIP_READER_OPTIONS = {
   checkOverlappingEntry: true,
   filenameEncoding: "cp437",
   filenameValidation: "tolerant",
+  extractAppendedData: true,
 } as const satisfies ZipReaderConstructorOptions;
 
 const ZIP_READ_AHEAD_BYTES = 4096;
 const ZIP_SMALL_READ_BYTES = 256;
+const ZIP_CUT_SCAN_WINDOW_BYTES = 1024 * 1024;
 
 class NodeFileReader extends Reader<string> {
   #readAhead: { readonly start: number; readonly bytes: Buffer } | undefined;
@@ -150,7 +162,7 @@ class NodeFileReader extends Reader<string> {
 
   constructor(
     private readonly path: string,
-    private readonly maximumReadBytes?: number,
+    readonly maximumReadBytes?: number,
     admitted?: StableRegularFileDescriptor,
   ) {
     super(path);
@@ -333,7 +345,7 @@ export class ZipArtifactReader implements ArtifactReader {
     let index = 0;
     let expansionBudget: Budget | undefined;
     let prefixedMembers = 0;
-    const records: ZipLocalRecord[] = [];
+    const records: ZipListingRecord[] = [];
     let manifest: ZipJarManifest | null | undefined;
     const enumeration = this.#directoryRecords(signal);
     this.#enumerations.add(enumeration);
@@ -348,7 +360,7 @@ export class ZipArtifactReader implements ArtifactReader {
             "count",
             declaredEntries,
           );
-        records.push(zipLocalRecord(entry));
+        records.push(zipListingRecord(entry));
         const metadata = projectZipEntry(entry, index++, this.format);
         const stored = metadata && this.#entries.get(metadata.adapterKey);
         const candidate =
@@ -395,19 +407,19 @@ export class ZipArtifactReader implements ArtifactReader {
         yield metadata;
       }
       this.#assertOpen(signal);
-      const directoryOffset = this.#reader.directoryOffset;
-      const account =
-        directoryOffset === undefined
-          ? undefined
-          : await accountZipMemberRegion(
-              records,
-              directoryOffset,
-              (at, length) => this.#source.readUint8Array(at, length),
-            );
+      const coverage = await zipReaderListingCoverage(
+        this.#reader,
+        records,
+        this.#source.size,
+        (at, length) => {
+          this.#assertOpen(signal);
+          return this.#source.readUint8Array(at, length);
+        },
+        prefixedMembers,
+      );
       this.#assertOpen(signal);
       await this.#source.verify();
       this.#assertOpen(signal);
-      const coverage = zipListingCoverage(account, prefixedMembers);
       if (this.format === "jar") {
         const observed = await observeZipJarManifest(
           manifest,
@@ -512,21 +524,16 @@ export class ZipArtifactReader implements ArtifactReader {
   }
 
   async #cutArchive(cause: unknown, signal?: AbortSignal): Promise<unknown> {
-    if (
-      !(cause instanceof Error) ||
-      cause.message !== ERR_EOCDR_NOT_FOUND ||
-      this.#source.size === undefined
-    )
-      return typedZipFailure(cause);
-    const cut = await zipEntryShortfall(
-      this.#source.size,
-      (offset, length) => this.#source.readUint8Array(offset, length),
+    const cut = await zipDirectoryShortfall(
+      cause,
+      this.#source,
       {
         maximumEntries: this.#memberCount,
         checkpoint: () => {
           this.#assertOpen(signal);
         },
       },
+      this.#source.maximumReadBytes,
     );
     return cut === undefined
       ? typedZipFailure(cause)
@@ -549,7 +556,16 @@ export class ZipArtifactReader implements ArtifactReader {
   }
 }
 
-export const zipLocalRecord = (entry: Entry): ZipLocalRecord => ({
+interface ZipListingRecord extends ZipLocalRecord {
+  readonly centralBytes: number;
+}
+
+export const zipListingRecord = (entry: Entry): ZipListingRecord => ({
+  centralBytes:
+    ZIP_CENTRAL_HEADER.bytes +
+    entry.rawFilename.length +
+    entry.rawExtraField.length +
+    entry.rawComment.length,
   offset: entry.offset,
   compressedSize: entry.compressedSize,
   uncompressedSize: entry.uncompressedSize,
@@ -558,20 +574,14 @@ export const zipLocalRecord = (entry: Entry): ZipLocalRecord => ({
   dataDescriptor: entry.bitFlag?.dataDescriptor ?? false,
 });
 
-export const zipListingCoverage = (
+export const zipMemberCoverage = (
   account: ZipMemberRegionAccount | undefined,
-  prefixedMembers = 0,
 ): ArtifactReaderTraversal => {
-  const prefixed =
-    prefixedMembers === 0
-      ? []
-      : [currentDirectoryPrefixLimitation("ZIP", prefixedMembers)];
   if (account === undefined)
     return {
       status: "unknown",
       limitations: [
         "ZIP central directory offset was not established; bytes outside the listed members were not accounted for.",
-        ...prefixed,
       ],
     };
   const gaps = [
@@ -593,7 +603,86 @@ export const zipListingCoverage = (
   ];
   return {
     status: gaps.length === 0 ? "complete" : "unknown",
-    limitations: [...gaps, ...prefixed],
+    limitations: gaps,
+  };
+};
+
+const zipTailLimitations = (
+  tail: ZipTailAccount | undefined,
+): readonly string[] =>
+  tail === undefined
+    ? [
+        "ZIP end of central directory structures could not be established; bytes after the central directory records were not accounted for.",
+      ]
+    : tail.unaccountedRanges === 0
+      ? []
+      : [
+          `ZIP listing does not account for ${String(tail.unaccountedBytes)} byte(s) in ${String(tail.unaccountedRanges)} range(s) after the central directory records, first at offset ${String(tail.firstUnaccountedOffset)}; another archive or payload may exist there.`,
+        ];
+
+export const zipReaderListingCoverage = async (
+  reader: {
+    readonly directoryOffset?: number;
+    readonly directoryLength?: number;
+    readonly comment?: Uint8Array;
+    readonly digitalSignature?: Uint8Array;
+    readonly appendedData?: Uint8Array;
+  },
+  records: readonly ZipListingRecord[],
+  fileSize: number,
+  read: (offset: number, length: number) => Promise<Uint8Array>,
+  prefixedMembers = 0,
+): Promise<ArtifactReaderTraversal> => {
+  const { directoryOffset, directoryLength, comment } = reader;
+  const signatureLength = reader.digitalSignature?.length;
+  const appendedLength = reader.appendedData?.length;
+  const members = zipMemberCoverage(
+    directoryOffset === undefined
+      ? undefined
+      : await accountZipMemberRegion(records, directoryOffset, read),
+  );
+  const boundaries =
+    directoryOffset === undefined ||
+    directoryLength === undefined ||
+    comment === undefined ||
+    appendedLength === undefined
+      ? undefined
+      : await readZipTailBoundaries(
+          {
+            directoryOffset,
+            directoryLength,
+            recordCount: records.length,
+            commentLength: comment.length,
+            fileSize,
+            recordsEnd: records.reduce(
+              (offset, record) => offset + record.centralBytes,
+              directoryOffset,
+            ),
+            ...(signatureLength === undefined ? {} : { signatureLength }),
+            appendedLength,
+          },
+          read,
+        );
+  const tail =
+    directoryOffset === undefined
+      ? []
+      : zipTailLimitations(
+          boundaries === undefined
+            ? undefined
+            : accountZipTailRegion(boundaries),
+        );
+  return {
+    status:
+      members.status === "complete" && tail.length === 0
+        ? "complete"
+        : "unknown",
+    limitations: [
+      ...members.limitations,
+      ...tail,
+      ...(prefixedMembers === 0
+        ? []
+        : [currentDirectoryPrefixLimitation("ZIP", prefixedMembers)]),
+    ],
   };
 };
 
@@ -870,6 +959,50 @@ const typedZipFailure = (
         `ZIP archive uses an unsupported feature: ${cause.message}`,
         { cause: failureCause },
       );
+};
+
+const zipDirectoryShortfall = (
+  cause: unknown,
+  source: Reader<unknown>,
+  scan: Omit<ZipEntryScan, "windowBytes">,
+  maximumReadBytes = Infinity,
+) => {
+  if (
+    !(cause instanceof Error) ||
+    cause.message !== ERR_EOCDR_NOT_FOUND ||
+    source.size === undefined
+  )
+    return undefined;
+  return zipEntryShortfall(
+    source.size,
+    (offset, length) => Promise.resolve(source.readUint8Array(offset, length)),
+    {
+      ...scan,
+      windowBytes: Math.min(ZIP_CUT_SCAN_WINDOW_BYTES, maximumReadBytes),
+    },
+  );
+};
+
+export const checkZipPackageShortfall = async (
+  cause: unknown,
+  source: Reader<unknown>,
+  format: string,
+  maximumEntries: number,
+  signal?: AbortSignal,
+): Promise<void> => {
+  if (signal?.aborted === true) return;
+  const cut = await zipDirectoryShortfall(cause, source, {
+    maximumEntries,
+    checkpoint: () => assertArtifactReadActive(signal),
+  });
+  if (cut === undefined) return;
+  assertArtifactReadActive(signal);
+  throw truncatedInput(format, cut.detail, {
+    offset: cut.offset,
+    field: cut.field,
+    ...(cut.extent === undefined ? {} : { extent: cut.extent }),
+    cause,
+  });
 };
 
 export const throwZipPackageFailure = (
