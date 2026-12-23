@@ -486,8 +486,11 @@ A static name with exactly one package namespace in its lookup set can
 identify a type, member or class. A set with several namespaces stays
 unresolved. A package reference can retain its full name. For example, a
 method that looks up `flash.Lib` and calls its public `trace` method can
-produce `(flash.Lib).trace("hello");`. A dot inside a single name never
-creates a package path. Calls in the built-in AS3 namespace retain their
+produce `(flash.Lib).trace("hello");`. A public member with a reserved
+name uses brackets, as in `(items)["each"](callback);` or
+`new (items)["class"]();`. This requires an
+explicit receiver and the empty package namespace. A dot inside a single
+name never creates a package path. Calls in the built-in AS3 namespace retain their
 qualifier, as in `(text).AS3::toUpperCase()`. A parameter that shadows the
 package or qualifier, or another explicit namespace on a receiver, can
 prevent reconstruction.
@@ -688,14 +691,16 @@ A `lookupswitch` can produce a `switch` when each arm returns, throws
 or jumps to the same instruction after the last arm. A jump appears as
 `break` only at the end of an arm with an empty operand stack. The reader
 continues at that instruction once, so a fallback return or a shared
-call stays outside the switch. An arm can contain
+call stays outside the switch. The last arm can end there after a
+statement without a jump if its operand stack is empty. Earlier arms
+cannot fall through to another label. An arm can contain
 a condition or a conditional expression when its branches rejoin inside
 that arm, before the next label or shared exit. A conditional
 return or throw stays inside its guard. Any jump skipped after that
 exit must lead to a verified join. If a skipped jump leads to a shared
 continuation, a reachable break must confirm the target, even in a later arm.
 Labels that share a target share one body. A table with more than 4,096
-cases returns `limited`. Fallthrough and nested switches remain unsupported.
+cases returns `limited`. Nested switches remain unsupported.
 
 ### Reconstruction limits
 

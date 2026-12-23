@@ -42,7 +42,7 @@
 
 - [Inspect and extract ActionScript](docs/guides/artifacts/swf-artifacts.md#find-a-script-body) from FWS, zlib-compressed CWS and LZMA-compressed ZWS movies through the CLI and MCP. REA reads scripts without executing them. Original bytecode remains available when source reconstruction stops. [#3614](https://github.com/morluto/rea/issues/3614).
 
-- Read conditions, guarded returns and conditional expressions inside ActionScript 3 switch arms. A jump to the shared exit appears as `break`, including in empty default arms. Shared calls and fallback returns stay after the switch.
+- Read conditions, guarded returns and conditional expressions inside ActionScript 3 switch arms. A jump to the shared exit appears as `break`, including in empty default arms. Shared calls and fallback returns stay after the switch, even when the last arm ends with an assignment.
 
 - Keep calls and completed conditions that precede an ActionScript 3 `try` outside the protected block. Preserve the old value of a counter updated inside either path when the temporary name is free throughout the method.
 
@@ -51,6 +51,8 @@
 - Preserve captures in ActionScript 3 methods with source positions before the activation setup. [#23839](https://github.com/morluto/rea/pull/23839). Thanks @XiaoBinGan.
 
 - Read ActionScript 3 methods with local debug records, including class exports, catch setup and guarded returns. [#23768](https://github.com/morluto/rea/pull/23768). Thanks @XiaoBinGan.
+
+- Use brackets for ActionScript 3 public member names such as `each` that would otherwise read as keywords.
 
 - Read [inferred ActionScript 1 and 2](docs/guides/artifacts/swf-artifacts.md#read-actionscript-1-and-2) with functions, registers, prototype assignments, calls, collections and deletions. Follow frame and label navigation, branches, counted loops, switches and exception handlers with named or register bindings.
 
