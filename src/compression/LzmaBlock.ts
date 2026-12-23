@@ -76,7 +76,7 @@ const workerRuntimeFailure = (
     ? new BinaryResourceFailure(
         "structure",
         expected,
-        "Unity LZMA worker exhausted its memory",
+        "LZMA worker exhausted its memory",
       )
     : cause;
 
@@ -139,7 +139,7 @@ const decodeAloneInWorker = async (
           reject(
             new AggregateError(
               [outcome.cause, termCause],
-              "Unity LZMA decode and worker termination both failed",
+              "LZMA decode and worker termination both failed",
               { cause: outcome.cause },
             ),
           );
@@ -150,7 +150,7 @@ const decodeAloneInWorker = async (
       let cause: unknown;
       try {
         assertArtifactReadActive(signal);
-        rejectLzma("Unity LZMA worker terminated");
+        rejectLzma("LZMA worker terminated");
       } catch (caught: unknown) {
         cause = caught;
       }
@@ -174,7 +174,7 @@ const decodeAloneInWorker = async (
       try {
         assertArtifactReadActive(signal);
         throw new Error(
-          `Unity LZMA worker exited with code ${String(code)} without returning a result`,
+          `LZMA worker exited with code ${String(code)} without returning a result`,
         );
       } catch (caught: unknown) {
         cause = caught;
@@ -184,7 +184,7 @@ const decodeAloneInWorker = async (
   });
 };
 
-export const decodeUnityLzmaBlock = async (
+export const decodeLzmaBlock = async (
   input: Buffer,
   expected: number,
   maximumBytes: number,
@@ -203,10 +203,9 @@ export const decodeUnityLzmaBlock = async (
   assertArtifactReadActive(signal);
   const alone = lzma1AloneFromRaw(input, BigInt(expected));
   const header = readLzma1AloneHeader(alone);
-  if (!header.ok) return rejectLzma(`Unity LZMA block: ${header.message}`);
+  if (!header.ok) return rejectLzma(`LZMA block: ${header.message}`);
   const leadIn = checkLzma1RangeCoderLeadIn(alone);
-  if (leadIn !== undefined)
-    return rejectLzma(`Unity LZMA block: ${leadIn.message}`);
+  if (leadIn !== undefined) return rejectLzma(`LZMA block: ${leadIn.message}`);
   return await decodeAloneInWorker(
     alone,
     header.dictionaryBytes,

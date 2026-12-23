@@ -15,7 +15,9 @@ omitted; other TOC files stay visible.
 
 A product archive carries a `Distribution` document plus nested
 `*.pkg/PackageInfo` component packages. A component package carries
-`PackageInfo` at the archive root. Inventory reports title, `pkg-ref`
+`PackageInfo` at the archive root. The `Distribution` root element can be
+`<installer-gui-script>` or the older `<installer-script>`, which some
+projects still write. REA reads both the same way. Inventory reports title, `pkg-ref`
 identifiers, versions and `installKBytes`, the choices outline,
 `allowed-os-versions`, and text lengths for installer checks. Each
 `PackageInfo` contributes identifier, version,

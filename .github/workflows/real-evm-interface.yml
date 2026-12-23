@@ -51,7 +51,8 @@ jobs:
         run: |
           evm_fixture_root="${RUNNER_TEMP}/rea-evm-fixture-compiler"
           mkdir -p "${evm_fixture_root}"
-          npm install --prefix "${evm_fixture_root}" --ignore-scripts --no-audit --no-fund --save-exact solc@0.8.30
+          cp scripts/fixtures/evm-fixture-toolchain/package{,-lock}.json "${evm_fixture_root}/"
+          npm ci --prefix "${evm_fixture_root}" --ignore-scripts --no-audit --no-fund
           command -v prlimit
           command -v strace
           echo "REA_VERIFY_STRACE_COMMAND=$(command -v strace)" >> "${GITHUB_ENV}"
