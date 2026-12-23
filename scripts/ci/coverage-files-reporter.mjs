@@ -46,12 +46,15 @@ export default class CoverageFilesReporter {
     const writer = bufferedWriter(context.writer, open);
     const buffered = Object.create(context, { writer: { value: writer } });
     const errors = [];
-    try {
-      create("json-summary", this.options).execute(buffered);
-      create("lcov", this.options).execute(buffered);
-    } catch (error) {
-      errors.push(error);
-    }
+    const run = (name) => {
+      try {
+        create(name, this.options).execute(buffered);
+      } catch (error) {
+        errors.push(error);
+      }
+    };
+    run("json-summary");
+    run("lcov");
     for (const output of open) {
       try {
         output.close();
