@@ -591,7 +591,6 @@ it.each([
     errors: [{ severity: "warning" }, { severity: "warning" }],
   });
   const artifact = (parent.normalizedResult as EvmInterface).compiler_artifact!;
-  // Byte spans may overlap; the distinct source JSON records cannot.
   artifact.link_references!.reverse();
   expect(projectAnalysisView(parent, { kind: "summary" }).ok).toBe(true);
   const links = artifact.link_references!;

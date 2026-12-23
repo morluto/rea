@@ -23,7 +23,6 @@ afterEach(async () => {
   }
 });
 
-/** Serve a web handler through the bridge on an ephemeral loopback port. */
 const serve = async (
   handle: (request: Request) => Response | Promise<Response>,
   options: WebResponseOptions = {},
@@ -55,7 +54,6 @@ it("ends a HEAD reply after the headers and cancels a body the handler attached"
         new ReadableStream<Uint8Array>({
           pull: async () => {
             pulls += 1;
-            // Never produces a chunk, like an idle event stream.
             await new Promise(() => undefined);
           },
           cancel: () => {

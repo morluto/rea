@@ -33,6 +33,24 @@ const nodeAt = (snapshot: Snapshot, logicalPath: string) => {
 const writeCarrier = (name: string, bytes: Buffer): Promise<string> =>
   createTestTempFile("rea-android-sparse-", name, bytes);
 
+it("reports a sparse signature cut before its last byte as truncated", async () => {
+  const bytes = Buffer.from("3aff26", "hex");
+  expect(classifyArtifactBytesAtPath("system.img", bytes)).toEqual({
+    kind: "container",
+    format: "android-sparse-image",
+  });
+  await expect(
+    scanCanonicalArtifactInventory(await writeCarrier("system.img", bytes)),
+  ).rejects.toMatchObject({
+    reason: "truncated",
+    parseFailure: {
+      kind: "truncated",
+      format: "android-sparse-image",
+      extent: { availableBytes: 3, requiredBytes: 28 },
+    },
+  });
+});
+
 it("classifies sparse image bytes as a container by magic, not by suffix", () => {
   expect(
     classifyArtifactBytesAtPath("vendor.bin", mixedAndroidSparseImage()),

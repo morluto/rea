@@ -9,7 +9,6 @@ const returned = (source: string) => {
 };
 
 it("keeps members unknown after a write through a local setter", () => {
-  // The setter runs on assignment and may replace any member of `this`.
   expect(
     returned(`
       export function observe() {

@@ -1,12 +1,7 @@
 import type { ArtifactResourceScope } from "../resources/index.js";
 
-/**
- * Process-owned CLI resources. Each owning module registers its closer when it
- * loads, so a CLI closes only the command families it loaded.
- */
 const closers = new Map<string, () => Promise<void>>();
 
-/** Register an owner's closer. A repeated name keeps its first closer. */
 export const ownCliProcessResource = (
   name: string,
   close: () => Promise<void>,
@@ -19,7 +14,6 @@ const throwCleanupFailures = (failures: unknown[], message: string): void => {
   if (failures.length > 1) throw new AggregateError(failures, message);
 };
 
-/** Register cleanup for one family and retain scopes whose close needs a retry. */
 export const registerCliScopeCleanup = (
   name: string,
   failureMessage: string,
@@ -42,17 +36,29 @@ export const registerCliScopeCleanup = (
   };
 };
 
-/**
- * Settle every process-owned resource, then report each failure.
- * A closer can throw before it returns a promise. Each call starts on its
- * own turn so that failure stays with its owner and the others still settle.
- */
-export const closeCliResources = async (): Promise<void> => {
+const settleCliResources = async (
+  owners: readonly (() => Promise<void>)[],
+): Promise<void> => {
   const results = await Promise.allSettled(
-    [...closers.values()].map((close) => Promise.resolve().then(close)),
+    owners.map((close) => Promise.resolve().then(close)),
   );
   const failures = results.flatMap((result) =>
     result.status === "rejected" ? [result.reason] : [],
   );
   throwCleanupFailures(failures, "CLI resource cleanup failed");
+};
+
+export const closeCliResources = (): Promise<void> =>
+  settleCliResources([...closers.values()]);
+
+export const createCliResourceCloser = (
+  ...owners: readonly (() => Promise<void>)[]
+): (() => Promise<void>) => {
+  let closing: Promise<void> | undefined;
+  return () => {
+    closing ??= settleCliResources(owners).finally(() => {
+      closing = undefined;
+    });
+    return closing;
+  };
 };

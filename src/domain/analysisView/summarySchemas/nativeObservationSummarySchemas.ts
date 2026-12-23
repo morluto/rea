@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { NativeObservationOperation } from "../../native/nativeObservation.js";
+import type { NativeObservationOperation } from "../../native/nativeOperations.js";
 import { artifactSchema, summaryViewResultBase } from "../analysisViewBase.js";
 import {
   nativeObservationItemsSchemas,

@@ -6,22 +6,15 @@ import { isParseLimit } from "../parseFailureAnalysisError.js";
 interface SolcJsonError {
   readonly reason: "malformed" | "resource";
   readonly message: string;
-  /** The named ceiling that stopped a resource-limited parse. */
   readonly limit?: LimitRef;
 }
 
-/** Pre-allocation ceilings within the existing 256 MiB EVM worker heap.
- * Node cost is conservatively estimated at 512 bytes: 65,536 nodes reserve
- * about 32 MiB per tree, leaving room for carrier text, metadata and inference.
- * This is an allocation estimate, not a measured process-memory guarantee.
- */
 export const SOLC_JSON_LIMITS = {
   inputBytes: 4 * 1024 * 1024,
   depth: 128,
   nodes: 65_536,
   estimatedBytesPerNode: 512,
 } as const;
-/** The format identity this parser reports its failures under. */
 export const SOLC_JSON_FORMAT = "solc-json";
 const strictOptions = {
   disallowComments: true,
@@ -39,12 +32,10 @@ export const child = (node: Node | undefined, name: string): Node | undefined =>
         ?.children?.[1]
     : undefined;
 
-/** Diagnostic severity is a derived fact of its retained JSON value. */
 export const compilerDiagnosticSeverity = (node: Node): string | null => {
   const severity = child(node, "severity");
   return severity?.type === "string" ? (severity.value as string) : null;
 };
-/** Validate syntax, duplicate identities and depth before allocating the AST. */
 export function strictTree(text: string): Result<Node, SolcJsonError> {
   let depth = 0;
   let invalid = false;
@@ -79,7 +70,7 @@ export function strictTree(text: string): Result<Node, SolcJsonError> {
           return true;
         },
         onObjectProperty: (name) => {
-          account(2); // Property node plus its string-key node.
+          account(2);
           const current = objects.at(-1);
           if (current?.has(name)) invalid = true;
           current?.add(name);
@@ -122,7 +113,6 @@ export function strictTree(text: string): Result<Node, SolcJsonError> {
     : ok(tree);
 }
 
-/** Derive metadata facts from the retained source, preserving exact settings text. */
 export function compilerMetadataFacts(raw: string | null): {
   parse_status: "absent" | "malformed" | "resource-limited" | "valid";
   compiler_version: string | null;

@@ -1,3 +1,4 @@
+import { appendToMapList } from "../../domain/appendToMapList.js";
 import {
   nibCollectionMembers,
   nibObjectReference,
@@ -28,8 +29,6 @@ const childReferences = new Set([
   "UIContentView",
 ]);
 
-// These exact AppKit classes derive from NSCell, not NSView. Do not infer
-// custom class semantics from a suffix: their inheritance is not in the NIB.
 const nonViewCellClasses = new Set([
   "NSCell",
   "NSActionCell",
@@ -57,7 +56,6 @@ const isNonViewCell = (
   object !== undefined &&
   nonViewCellClasses.has(trimTrailingNul(object.class_name));
 
-/** Interpret serialized relationships once, before bounded forest materialization. */
 export const projectNibViewHierarchy = (
   objects: NibArchiveDocument["objects"],
   retainedIds: ReadonlySet<number>,
@@ -79,7 +77,6 @@ export const projectNibViewHierarchy = (
     }
     involved.add(child);
     const previous = parents.get(child);
-    // A disagreement invalidates placement; archive order is not authority.
     parents.set(
       child,
       previous === undefined || previous === parent ? parent : null,
@@ -91,6 +88,12 @@ export const projectNibViewHierarchy = (
   ) =>
     object.repeated_values?.[key] ??
     (Object.hasOwn(object.values, key) ? [object.values[key]!] : []);
+  const collectionMembersForReference = (value: JsonValue | undefined) => {
+    const reference = nibObjectReference(value);
+    return nibCollectionMembers(
+      reference === null ? undefined : byId.get(reference),
+    );
+  };
   const addReference = (value: JsonValue, parent: number) => {
     if (value === null) return;
     const child = nibObjectReference(value);
@@ -113,10 +116,7 @@ export const projectNibViewHierarchy = (
       if (childCollections.has(key)) {
         for (const value of fieldValues(object, key)) {
           if (value === null) continue;
-          const collection = nibObjectReference(value);
-          const members = nibCollectionMembers(
-            collection === null ? undefined : byId.get(collection),
-          );
+          const members = collectionMembersForReference(value);
           if (members === undefined) invalid += 1;
           else {
             involved.add(object.id);
@@ -135,7 +135,6 @@ export const projectNibViewHierarchy = (
         !(key === "NSControlView" && isNonViewCell(object)) &&
         /(?:subviews|contentview|childviewcontrollers|view)$/iu.test(key)
       ) {
-        // Preserve formerly admitted fields as raw facts without inventing semantics.
         invalid += 1;
       }
     }
@@ -163,18 +162,12 @@ export const projectNibViewHierarchy = (
         : null;
     if (rootValue !== undefined && rootValue !== null && owner === null)
       invalid += 1;
-    const keysRef = nibObjectReference(keysValue);
-    const valuesRef = nibObjectReference(valuesValue);
     if (keysValue === undefined && valuesValue === undefined) {
       if (rootValue !== undefined) ownerWithoutRegistry = true;
       continue;
     }
-    const keys = nibCollectionMembers(
-      keysRef === null ? undefined : byId.get(keysRef),
-    );
-    const values = nibCollectionMembers(
-      valuesRef === null ? undefined : byId.get(valuesRef),
-    );
+    const keys = collectionMembersForReference(keysValue);
+    const values = collectionMembersForReference(valuesValue);
     if (
       keys === undefined ||
       values === undefined ||
@@ -192,8 +185,6 @@ export const projectNibViewHierarchy = (
       }
       if (!retainedIds.has(child) || isNonViewCell(byId.get(child))) continue;
       involved.add(child);
-      // The registry identifies top-level membership through the owner.
-      // Other registry associations alone do not establish view parentage.
       if (owner !== null && parent === owner) {
         if (parents.has(child)) parents.set(child, null);
       } else {
@@ -211,9 +202,7 @@ export const projectNibViewHierarchy = (
   const children = new Map<number, number[]>();
   for (const [child, parent] of parents) {
     if (parent === null || !retainedIds.has(parent)) continue;
-    const siblings = children.get(parent) ?? [];
-    siblings.push(child);
-    children.set(parent, siblings);
+    appendToMapList(children, parent, child);
   }
   if (involved.size === 0)
     return {

@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import { jsonParts } from "../../domain/jsonSerialization.js";
+import { jsonByteLength } from "../../domain/jsonSerialization.js";
 import {
   nativeValueTraceTruncationReasonSchema,
   type nativeValueTraceSchema,
@@ -11,7 +11,6 @@ type TraceNode = Trace["nodes"][number];
 type TraceEdge = Trace["edges"][number];
 type TraceUnknown = Trace["unknowns"][number];
 
-/** Retained node JSON allowance; this release has no runtime override. */
 const NODE_PAYLOAD_BYTES = 8 * 1024 * 1024;
 
 const rowBudgetReasons = {
@@ -20,11 +19,6 @@ const rowBudgetReasons = {
   max_edges: "Edge budget reached",
 } as const;
 
-/**
- * Own row admission and every observed cause of a narrowed traversal. Each
- * cause is recorded with a located unknown, and a row budget is recorded only
- * after it rejects a row, so an exactly filled budget is not truncation.
- */
 export const createValueTraceBudget = (
   limits: { readonly max_nodes: number; readonly max_edges: number },
   unknowns: TraceUnknown[],
@@ -59,15 +53,11 @@ export const createValueTraceBudget = (
         nodesExhausted = true;
         return reject(value.procedure, "max_nodes");
       }
-      let size = 0;
-      // Reuse bounded JSON encoding to count escapes and UTF-8 expansion
-      // before allocating a complete serialized node that might not fit.
-      for (const part of jsonParts(value)) {
-        size += Buffer.byteLength(part);
-        if (size > NODE_PAYLOAD_BYTES - bytes) {
-          nodesExhausted = true;
-          return reject(value.procedure, "node_payload_bytes");
-        }
+      const remaining = NODE_PAYLOAD_BYTES - bytes;
+      const size = jsonByteLength(value, remaining);
+      if (size > remaining) {
+        nodesExhausted = true;
+        return reject(value.procedure, "node_payload_bytes");
       }
       bytes += size;
       nodes.push(value);
@@ -82,9 +72,7 @@ export const createValueTraceBudget = (
       edges.push(value);
       return true;
     },
-    /** A rejected edge means no later call edge or expansion can be retained. */
     edgesExhausted: () => edgesExhausted,
-    /** Traversal stops after the procedure in which a row budget rejected work. */
     exhausted: () => nodesExhausted || edgesExhausted,
     traversal: (): Trace["traversal"] => {
       const reasons = nativeValueTraceTruncationReasonSchema.options.filter(

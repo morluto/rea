@@ -98,7 +98,6 @@ it("accepts a system registration whose Windows environment names differ only in
   expect(
     await readClientPolicyBlock(windows, undefined, entry({ PATH: "C:\\bin" })),
   ).toEqual({ ok: true, value: undefined });
-  // POSIX names are case-sensitive, so the system entry still differs.
   expect(
     await readClientPolicyBlock(client, undefined, entry({ PATH: "C:\\bin" })),
   ).toMatchObject({ ok: true, value: expect.stringContaining("overrides") });

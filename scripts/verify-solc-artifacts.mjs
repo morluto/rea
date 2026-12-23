@@ -46,7 +46,6 @@ const environment = Object.fromEntries(
   Object.entries(process.env).filter(([, value]) => typeof value === "string"),
 );
 const root = await VerifierFixture.open({ prefix: "rea-solc-verifier-" });
-// The root is removed only after owned command cleanup confirms.
 root.releaseAfter(() => commands.close());
 const client = new Client({ name: "solc-artifact-verifier", version: "1" });
 const transport = new StdioClientTransport({
@@ -70,7 +69,6 @@ try {
   );
   assert.ok(definition, "Missing EVM interface tool");
   inputSchema = definition.inputSchema;
-  // tools/list omits output schemas by default; validate against the contract.
   outputSchema = canonicalOutputSchema("inspect_evm_interface");
   validate = new Ajv2020({ strict: false, validateFormats: false });
   for (const schema of [inputSchema, outputSchema])
@@ -299,7 +297,6 @@ try {
       }
     }
   }
-  // Identical contract names and basenames remain distinct compiler identities.
   for (const mode of ["cli", "mcp"]) {
     const digests = [];
     for (const unit of ["a/Same.sol", "b/Same.sol"]) {
@@ -384,7 +381,6 @@ try {
     assert.equal(report.bytecode.hex, null);
     assert.equal(report.inference_status, "unavailable");
   }
-  // A real failed compilation has errors and no contract objects.
   const failedPath = join(root.path, "compiler-error-only.json");
   await writeFile(failedPath, JSON.stringify(failedCompile));
   for (const mode of ["cli", "mcp"]) {
@@ -407,7 +403,6 @@ try {
       failedCompile.errors,
     );
   }
-  // Synthetic unsupported bytecode uses real compiler diagnostics unchanged.
   const eof = structuredClone(linked);
   eof.errors = failedCompile.errors;
   eof.contracts[sourceUnit].FirstFixture.evm.deployedBytecode.object = "ef0001";
@@ -431,8 +426,6 @@ try {
       failedCompile.errors,
     );
   }
-  // Synthetic boundary fixtures exercise representation capacity and legacy names;
-  // they do not establish output from an old compiler.
   const warning = { severity: "warning", message: "Retained capacity warning" };
   const placeholder = `__$${"a".repeat(34)}$__`;
   const expanded = {
@@ -481,7 +474,6 @@ try {
       [warning],
     );
   }
-  // A synthetic carrier fits the inherited file limit; its expanded Evidence does not.
   const limited = {
     contracts: {
       [sourceUnit]: {
@@ -538,7 +530,6 @@ try {
     ),
     limited.errors,
   );
-  // Cancel an admitted, gated real worker; this does not assert active inference.
   const gate = await createEvmVerifierGate(root.path, environment);
   const cliArguments = [
     entrypoint,
@@ -582,7 +573,6 @@ try {
     },
   );
   cases++;
-  // Observation failures must still await the CLI and release an admitted worker.
   for (const phase of ["identity", "worker"]) {
     const failure = new Error(`Injected ${phase} observation failure`);
     let pid, worker;
@@ -616,7 +606,6 @@ try {
     env: gate.environment,
     stderr: "pipe",
   });
-  // Drain the cancellation session's diagnostics even when an assertion fails.
   cancellationTransport.stderr?.on("data", (chunk) => {
     transportDiagnostics = (transportDiagnostics + chunk.toString()).slice(
       -4096,
@@ -807,7 +796,6 @@ try {
     encoding: "hex",
     compiler_selection: selection,
   };
-  // The scalar schema cannot express the pairing; the service refuses it.
   const rawRejection = await artifactMcpCall(client, {
     name: "inspect_evm_interface",
     arguments: invalidRawInput,

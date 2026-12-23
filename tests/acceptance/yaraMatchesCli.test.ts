@@ -19,6 +19,7 @@ const completeYaraEvidenceSchema = contractNamed(
   YARA_TOOL_CONTRACTS,
   "inspect_yara_matches",
 ).outputSchema.safeExtend({ normalized_result: yaraMatchesSchema });
+// distinct-adapter: CLI checks relative path resolution, rule compile/include error exit codes and missing yara command reporting. MCP boundary checks advertised annotations, structured invalid_request diagnostics and capability_unavailable isolation.
 const posixCliTest = cliTest.skipIf(process.platform === "win32");
 
 const workspace = async () => {
@@ -47,7 +48,6 @@ posixCliTest(
     });
     expect(output.exitCode, output.stderr).toBe(0);
     const evidence = completeYaraEvidenceSchema.parse(output.json);
-    // Relative caller paths reach yara as absolute paths.
     expect(isAbsolute(evidence.normalized_result.artifact.path)).toBe(true);
     expect(evidence.normalized_result.artifact.path).toMatch(/sample\.bin$/u);
     expect(evidence.normalized_result.rule_files).toEqual([
@@ -82,6 +82,36 @@ posixCliTest(
     const error = analysisErrorProjectionSchema.parse(output.json);
     expect(error.code).toBe("invalid_request");
     expect(JSON.stringify(error)).toContain("packers.yar(3)");
+  },
+);
+
+posixCliTest(
+  "refuses a rule file with an include directive before yara starts",
+  async ({ cli }) => {
+    const { root, command } = await workspace();
+    await writeFile(
+      join(root, "including.yar"),
+      'rule Main { strings: $s = "include \\"no.yar\\"" condition: $s }\ninclude "packers.yar"\n',
+    );
+    const output = await cli.run({
+      arguments: [
+        "inspect-yara-matches",
+        "./sample.bin",
+        "--rule_paths",
+        "./including.yar",
+        "--format",
+        "json",
+      ],
+      cwd: root,
+      environment: { REA_YARA_COMMAND: command, YARA_STUB_MODE: "match" },
+    });
+    expect(output.exitCode).toBe(1);
+    const error = analysisErrorProjectionSchema.parse(output.json);
+    expect(error.code).toBe("invalid_request");
+    expect(error.message).toMatch(
+      /including\.yar\(2:1\): include "packers\.yar"/u,
+    );
+    expect(error.message).not.toContain("no.yar");
   },
 );
 

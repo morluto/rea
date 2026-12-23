@@ -6,20 +6,17 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 import {
+  checkOnly,
   ensureGeneratedFile,
   regularFilePaths,
 } from "./lib/generated-file.mjs";
 import { importVerifierSource } from "./lib/verifier-source-loader.mjs";
 
 const exec = promisify(execFile);
-const arguments_ = new Set(process.argv.slice(2));
-for (const argument of arguments_)
-  if (argument !== "--check")
-    throw new Error(`Unknown completion ledger option: ${argument}`);
+const check = checkOnly("completion ledger");
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const outputRoot = join(root, "docs/verification");
-const check = arguments_.has("--check");
 const verifierEnvironment = { ...process.env };
 delete verifierEnvironment.REA_MANAGED_APP_MANIFEST_PATH;
 delete verifierEnvironment.REA_ILSPY_CMD_PATH;
@@ -34,9 +31,6 @@ const { stdout } = await exec(
   },
 );
 const verifierOutput = JSON.parse(stdout);
-// Managed conformance claims are host-independent. Keep the generated
-// commitment reproducible across macOS, Linux, and Windows rather than
-// embedding the machine that happened to generate it.
 const portableCompletionReport = {
   ...verifierOutput.completionReport,
   environment: {

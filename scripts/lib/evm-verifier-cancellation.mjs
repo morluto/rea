@@ -19,7 +19,6 @@ import {
 import { cleanupOwnedProcessGroup } from "../../dist/process/ProcessOwnership.js";
 import { readProcessRunTokens } from "../../dist/process/ProcessRunTokenObservations.js";
 
-/** Hold only cancellation-test workers, through the existing limiter override. */
 export async function createEvmVerifierGate(root, environment) {
   const preload = join(root, "worker-gate.mjs");
   const limiter = join(root, "gated-prlimit");
@@ -61,7 +60,6 @@ export async function createEvmVerifierGate(root, environment) {
   };
 }
 
-/** Always retire the owned CLI, including when identity/readiness checks fail. */
 export async function withEvmVerifierCli(arguments_, environment, action) {
   const launched = await spawnOwnedProviderProcess({
     command: process.execPath,
@@ -107,7 +105,6 @@ export async function withEvmVerifierCli(arguments_, environment, action) {
     failure = cause;
   } finally {
     try {
-      // Let the CLI retire its independently owned worker before group cleanup.
       if (
         owner.observedExit() === undefined &&
         identity?.state === "readable"
@@ -142,7 +139,6 @@ export async function withEvmVerifierCli(arguments_, environment, action) {
   return result;
 }
 
-/** Observe an admitted real worker within this verifier's selected child tree. */
 export async function waitForEvmVerifierWorker(parentPid, settled) {
   const deadline = Date.now() + 10_000;
   while (Date.now() < deadline) {
@@ -209,7 +205,6 @@ export async function waitForEvmVerifierWorker(parentPid, settled) {
   throw new Error("Real EVM worker admission was not observed");
 }
 
-/** Distinguish exit/PID reuse from unknown identity, and require root cleanup. */
 export async function assertEvmVerifierWorkerReleased(worker) {
   const current = await observeProcessStartIdentity(worker.pid);
   if (current !== undefined) {

@@ -5,7 +5,6 @@ import { pathToFileURL } from "node:url";
 export const sourceUnit = "fixtures/~unicode-λ/compiler-artifacts.sol";
 export const compilerVersion = "0.8.30+commit.73712a01.Emscripten.clang";
 
-/** Generate owned linked, unlinked and error-only outputs without source import resolution. */
 export async function createSolcFixtureOutputs(modulePath) {
   const solc = (await import(pathToFileURL(modulePath).href)).default;
   assert.equal(solc.version(), compilerVersion);

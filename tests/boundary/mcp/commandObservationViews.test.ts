@@ -18,6 +18,7 @@ import { TestReverseEngineeringService } from "../../support/reverseEngineeringS
 import { ownedOutput } from "../../support/reverseEngineeringCompositionFixtures.js";
 import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { callOk } from "../../support/mcp/toolResult.js";
 
 const sessionId = "00000000-0000-4000-8000-000000000001";
 const capture = {
@@ -112,9 +113,22 @@ const connect = async (retain = true) => {
   return { client, ledger, execute, run };
 };
 
+const expectCommandDetail = (schema: Record<string, unknown>) => {
+  const description = z
+    .object({
+      properties: z.object({ detail: z.object({ description: z.string() }) }),
+    })
+    .parse(schema).properties.detail.description;
+  expect(description).toContain("available_counts");
+  expect(description).toContain("evidence-json");
+  expect(description).toContain("details.reported_limits.agent_budget.next");
+  expect(description).not.toContain("returns command output once");
+};
+
 it("delivers ordered GDB records once and queries their retained parent after close through advertised SDK schemas", async () => {
   const { client, ledger } = await connect();
   const schemas = await advertisedMcpToolSchemas(client, "gdb_console");
+  expectCommandDetail(schemas.inputSchema);
   const viewSchemas = await advertisedMcpToolSchemas(
     client,
     "inspect_analysis_view",
@@ -141,8 +155,6 @@ it("delivers ordered GDB records once and queries their retained parent after cl
     source_provider: gdbEvidence().provider,
     source_parameters: gdbEvidence().parameters,
     summary: {
-      // The console stream record is reported by size; asynchronous,
-      // unrecognized and result records keep their order.
       records: ['=thread-created,id="1"', "unrecognized 🧪 record", "7^done"],
       mi: capture.mi,
       completion_status: "unknown",
@@ -161,10 +173,7 @@ it("delivers ordered GDB records once and queries their retained parent after cl
   expect(selected.normalized_result).not.toHaveProperty("summary.console");
   expect(selected.normalized_result).not.toHaveProperty("summary.target");
   expect(selected.normalized_result).not.toHaveProperty("summary.log");
-  await client.callTool({
-    name: "close_gdb_session",
-    arguments: { session_id: sessionId },
-  });
+  await callOk(client, "close_gdb_session", { session_id: sessionId });
   const queried = await client.callTool(
     {
       name: "inspect_analysis_view",
@@ -188,6 +197,7 @@ it("keeps pathless objdump observations subjectless and preserves the default co
     client,
     "inspect_with_objdump",
   );
+  expectCommandDetail(schemas.inputSchema);
   expect(
     schemas.ajv.validate(schemas.inputSchema, {
       operation: "architectures",
@@ -224,6 +234,7 @@ it("keeps pathless objdump observations subjectless and preserves the default co
     },
   });
   expect(summary.normalized_result).not.toHaveProperty("summary.stdout");
+  expect(summary.normalized_result).not.toHaveProperty("summary.stderr");
   expect(summary.raw_result).toBeNull();
   expect(summary.subject.identity.kind).toBe("unknown");
   expect(ledger.get(parent.evidence_id)).toEqual(parent);
@@ -286,8 +297,6 @@ it.each([true, false, null])(
   "summarizes opaque objdump capture by its size and keeps unknown/change facts (%s)",
   async (changed) => {
     const report = {
-      // A whole-binary disassembly can be megabytes; its summary reports only
-      // the output size.
       stdout: "opaque output 🧪\n".repeat(64 * 1024),
       stderr: "diagnostic",
       exit_code: "ETIMEDOUT",

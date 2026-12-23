@@ -19,7 +19,6 @@ import {
   resolveProducerLimits,
 } from "../producerResourceLimits.js";
 
-/** EVM advertises only producer controls it actually enforces. */
 export const evmProducerLimitsSchema = producerResourceLimitsSchema.omit({
   command_timeout_ms: true,
 });
@@ -44,7 +43,6 @@ export const selectedEvmProducerLimits = (
   );
 export type EvmProducerLimits = ReturnType<typeof selectedEvmProducerLimits>;
 
-/** Recover the exact producer budget; inherited OS restrictions remain external. */
 export const evmProducerLimitRecovery = (
   limits: EvmProducerLimits,
   field: keyof EvmProducerLimits,
@@ -53,17 +51,14 @@ export const evmProducerLimitRecovery = (
 
 const byteOffset = z.int().nonnegative();
 const sha256 = z.string().regex(/^[a-f0-9]{64}$/);
-/** Owned EVMole worker deadline. Omission keeps this value. */
 export const DEFAULT_EVM_TIMEOUT_MS = 30_000;
 
-/** One scalar encoding keeps the advertised input within the portable schema dialect. */
 export const evmEncodingSchema = z.enum(["raw", "hex", "solc-json"]);
 export type EvmEncoding = z.infer<typeof evmEncodingSchema>;
 interface EvmEncodingSelection {
   readonly encoding: EvmEncoding;
   readonly compiler_selection?: CompilerSelection | undefined;
 }
-/** Exact compiler identity belongs to solc-json only; the other encodings carry none. */
 export const evmCompilerSelectionIssue = ({
   encoding,
   compiler_selection: selection,
@@ -74,12 +69,10 @@ export const evmCompilerSelectionIssue = ({
     return "compiler_selection is valid only with solc-json encoding.";
   return undefined;
 };
-/** One owner projects exact compiler identity from the selected representation. */
 export const evmCompilerSelection = (
   input: EvmEncodingSelection,
 ): CompilerSelection | undefined =>
   input.encoding === "solc-json" ? input.compiler_selection : undefined;
-/** Explicit local carrier; compiler identities are opaque keys rather than paths. */
 export const inspectEvmInterfaceInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
     "Absolute caller-selected bytecode or solc Standard JSON carrier",
@@ -104,7 +97,6 @@ export const inspectEvmInterfaceInputSchema = z.strictObject({
     ),
 });
 
-/** Recovered interface candidates are inferences, independently of observed byte identity. */
 export const evmInterfaceSchema = z
   .strictObject({
     artifact: z.strictObject({
@@ -258,7 +250,6 @@ export type InspectEvmInterfaceInput = z.infer<
 >;
 export type EvmInterface = z.infer<typeof evmInterfaceSchema>;
 
-/** Bind parsed report facts to the exact caller-selected carrier and compiler object. */
 export const matchesEvmInterfaceInput = (
   report: EvmInterface,
   input: InspectEvmInterfaceInput,

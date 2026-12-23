@@ -73,7 +73,7 @@ it("runs both complete canonical sweeps independently of PR and release gates", 
   expect(sweep?.env?.MUTATION_CONFIG).toBe("${{ matrix.config }}");
   expect(sweep?.run?.trim().split("\n")).toEqual([
     "node scripts/prepare-reverse-tools-mutation.mjs",
-    'npx --no-install stryker run "${MUTATION_CONFIG}"',
+    'npx --no-install stryker run "${MUTATION_CONFIG}" --concurrency 4 --checkerNodeArgs=--max-old-space-size=5120',
   ]);
   expect(job.steps.some((step) => step.run === "npm run test:prepare")).toBe(
     true,
@@ -136,7 +136,6 @@ it("fails a successful sweep when either required report is absent or empty", as
     }
     const result = execute("bash", ["-eu", "-c", command], {
       cwd: directory,
-      // Exercise the report guard without loading the developer shell startup file.
       env: { ...process.env, BASH_ENV: "", REPORT_BASE: base },
     });
     if (state === "complete")

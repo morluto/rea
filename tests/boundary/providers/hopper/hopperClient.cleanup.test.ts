@@ -18,6 +18,7 @@ import {
   startHopperFixtureClient as startClient,
 } from "./hopperClient.fixture.js";
 import { stopProviderProcessFixture } from "../../../fixtures/providerProcess.js";
+import { expectProcessRunning } from "../../../support/process/observePosixProcess.js";
 
 class OwnedFixtureLauncher implements BridgeLauncher {
   ownership:
@@ -128,7 +129,6 @@ describe("HopperClient cleanup", () => {
     const client = new HopperClient({
       launcher,
       runId,
-      // Cold Darwin ownership-reader compilation runs inside launcher startup.
       startupTimeoutMs: 10_000,
       onDiagnostic: (event) => diagnostics.push(event),
     });
@@ -141,7 +141,7 @@ describe("HopperClient cleanup", () => {
       const unrelatedPid = unrelated.pid;
       if (unrelatedPid === undefined)
         throw new Error("Unrelated Hopper fixture has no PID");
-      expect(() => process.kill(unrelatedPid, 0)).not.toThrow();
+      await expectProcessRunning(unrelatedPid);
       expect(diagnostics).toContainEqual({
         type: "owned-shutdown",
         status: "verified-cleanup",

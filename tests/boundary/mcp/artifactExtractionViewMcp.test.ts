@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { receivedEvidence } from "../../fixtures/mcpClientProjection.js";
 import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
 
@@ -8,7 +9,6 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { artifactExtractionResultSchema } from "../../../src/domain/artifactGraph.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 
-/** An archive whose written-file list exceeds the default agent result budget. */
 const ENTRIES = [
   "AndroidManifest.xml",
   ...Array.from(
@@ -28,7 +28,6 @@ const connect = async () => {
     onTestFinished,
     {},
     undefined,
-    // These cases cover the budget's choice for an omitted detail.
     "budgeted",
   );
   const opened = await call("open_binary", { path });
@@ -36,7 +35,7 @@ const connect = async () => {
   const evidence = async (name: string, args: Record<string, unknown>) => {
     const reply = await call(name, args);
     expect(reply.isError, JSON.stringify(reply.content)).not.toBe(true);
-    return { reply, evidence: parseEvidence(reply.structuredContent) };
+    return { reply, evidence: parseEvidence(receivedEvidence(reply)) };
   };
   return { root, evidence };
 };
@@ -67,7 +66,6 @@ it("retains a large extraction behind its summary and pages written files", asyn
     },
   });
   expect(summary.normalized_result).not.toHaveProperty("summary.artifacts");
-  // The files themselves are written whatever the delivery.
   expect(
     await readFile(join(root, "out", "lib/x86_64/libapp.so"), "utf8"),
   ).toBe("evidence\n");

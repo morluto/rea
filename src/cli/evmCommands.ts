@@ -5,13 +5,13 @@ import { AnalysisInputError } from "../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { evmEncodingSchema } from "../domain/evm/evmInterface.js";
 import { compilerSelectionSchema } from "../domain/evm/solcArtifact.js";
+import { VERIFY_SOLIDITY_METADATA_CONTRACT } from "../contracts/evm/solidityMetadataToolContracts.js";
 import { registerContractCommand } from "./contractCommand.js";
 import { inspectWithService } from "./contractCommandRunners.js";
 import { PRODUCER_LIMITS_HELP } from "./producerLimitsOption.js";
 import type { Logger } from "pino";
 import type { CliInstance } from "./types.js";
 
-/** Resolve operator paths and preserve explicit encoding through the shared workflow. */
 export const registerEvmCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -26,8 +26,6 @@ export const registerEvmCommands = (
       description:
         "Infer interface candidates from explicit local EVM bytecode. solc-json requires --source-unit, --contract-name, and --bytecode-kind together.",
       positionals: ["path"],
-      // The encoding positional is one CLI-only value the handler folds into
-      // the contract's encoding and compiler_selection fields; argv never supplies them.
       cliOptions: {
         encoding: evmEncodingSchema.describe("Selected carrier representation"),
         sourceUnit: z
@@ -60,7 +58,7 @@ export const registerEvmCommands = (
           "One-shot output is complete Evidence; this command has no summary delivery",
       },
     },
-    (input, context) => {
+    (input, context): Promise<unknown> => {
       const {
         cliOptions: { encoding, sourceUnit, contractName, bytecodeKind },
       } = context;
@@ -107,5 +105,30 @@ export const registerEvmCommands = (
         context,
       );
     },
+  );
+  registerContractCommand(
+    cli,
+    logger,
+    VERIFY_SOLIDITY_METADATA_CONTRACT,
+    {
+      description:
+        "Check a local metadata file against a bytecode metadata commitment",
+      positionals: ["path", "encoding", "metadata_path"],
+      callerPaths: ["path", "metadata_path"],
+      fields: {
+        path: { description: "Local bytecode carrier" },
+        encoding: { description: "Selected carrier representation" },
+        metadata_path: { description: "Local compiler metadata JSON file" },
+        max_file_bytes: { description: "Maximum carrier size in bytes" },
+        max_metadata_bytes: { description: "Maximum metadata size in bytes" },
+      },
+    },
+    inspectWithService(
+      async () =>
+        (
+          await import("../composition/solidityMetadata.js")
+        ).createSolidityMetadataBindingService(),
+      "rea-solidity-metadata",
+    ),
   );
 };

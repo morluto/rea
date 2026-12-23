@@ -5,10 +5,8 @@ import { sha256Hex } from "../../kernel/sha256Hex.js";
 import type { AnalysisParameterLimit } from "../analysisSettings.js";
 
 const positiveBudget = z.int().safe().positive();
-/** Retained terminal and output bytes when `limits.output_bytes` is omitted. */
 export const DEFAULT_PROCESS_OUTPUT_BYTES = 1_000_000;
 
-/** The scenario output budget, as the per-call parameter that raises it. */
 export const processOutputBytesLimit = (
   effectiveValue: number,
 ): AnalysisParameterLimit => ({
@@ -21,35 +19,33 @@ export const processOutputBytesLimit = (
   default_value: DEFAULT_PROCESS_OUTPUT_BYTES,
   applies_at: "next_call",
 });
-/** Read the explicitly committed output budget without applying scenario defaults. */
 export const processScenarioOutputBudgetProjectionSchema = z
   .object({ output_bytes: positiveBudget })
   .passthrough();
-/**
- * Maximum xterm backing cells for one visible-plus-scrollback buffer. Each
- * xterm BufferLine stores three Uint32 words per cell (12 MB at this cap),
- * before row objects, serialization strings, and retained frame copies.
- */
 export const PROCESS_TERMINAL_CELL_BUDGET = 1_000_000;
-/** The pinned xterm renderer cannot represent a one-column terminal. */
 export const PROCESS_TERMINAL_MIN_COLUMNS = 2;
 const timedEventBase = { at_ms: z.int().safe().nonnegative() };
+const timedControlEventSchemas = () =>
+  [
+    z.strictObject({
+      ...timedEventBase,
+      type: z.literal("resize"),
+      columns: z.int().min(PROCESS_TERMINAL_MIN_COLUMNS).max(65_535),
+      rows: z.int().min(1).max(65_535),
+    }),
+    z.strictObject({
+      ...timedEventBase,
+      type: z.literal("signal"),
+      signal: z.enum(["SIGINT", "SIGTERM", "SIGKILL"]),
+    }),
+  ] as const;
 const reservedRunIdEnvironmentName = "REA_PROCESS_RUN_ID";
 const ENVIRONMENT_NAME_CHARACTER = "[^=\\x00]";
 
-/**
- * Nonempty environment names other than the reserved run identifier. The
- * exclusion is spelled as a complement instead of a negative look-ahead,
- * because RE2 and Rust schema validators reject look-around and would refuse
- * every tool in the advertised catalog.
- */
 const environmentNamePattern = (reserved: string): RegExp => {
-  // After the complete reserved name, at least one more character is needed.
   let rest = `${ENVIRONMENT_NAME_CHARACTER}+`;
   for (let index = reserved.length - 1; index >= 0; index -= 1) {
     const character = reserved[index] ?? "";
-    // Diverge here, match the next reserved character, or (after a nonempty
-    // prefix) end the name early.
     const choice = `[^=\\x00${character}]${ENVIRONMENT_NAME_CHARACTER}*|${character}${rest}`;
     rest = index === 0 ? choice : `(?:${choice})?`;
   }
@@ -108,11 +104,9 @@ const serializeCommitment = canonicalJsonSerializer(
   "Process capture commitment is not canonical JSON",
 );
 
-/** Compute a canonical SHA-256 commitment independent of object key order. */
 export const digestProcessCommitment = (value: unknown): string =>
   sha256Hex(serializeCommitment(value));
 
-/** Explicit private-input facts contain no textual marker that can collide with a value. */
 export const sensitiveProcessInputProjection = (data: string) => ({
   data: "",
   sensitive: true as const,
@@ -134,12 +128,10 @@ const committedScenarioEvents = (
       : event,
   );
 
-/** Build the caller-selected scenario projection committed by process-capture Evidence. */
 export const processScenarioCommitment = (
   scenario: ProcessScenario,
   executableSha256?: string,
 ): Readonly<Record<string, unknown>> => {
-  // dry_run selects a preparation operation, not a different scenario.
   const {
     dry_run: _dryRun,
     finalization_ms: finalizationMs,
@@ -153,7 +145,6 @@ export const processScenarioCommitment = (
   };
 };
 
-/** Project observation settings shared by capture and reconstruction. */
 export const processComparisonContract = (
   scenario: ProcessScenario,
 ): Readonly<Record<string, unknown>> => ({
@@ -162,9 +153,6 @@ export const processComparisonContract = (
   ambient_environment: "unknown",
   filesystem_observation_paths: scenario.filesystem_observation_paths,
   terminal: scenario.terminal,
-  // Input bytes are intentionally absent from compatibility identity. Their
-  // redacted observations remain unknown, so equal commitments never imply
-  // that two secret values were the same.
   events: committedScenarioEvents(scenario.events, false),
   timeout_ms: scenario.timeout_ms,
   idle_timeout_ms: scenario.idle_timeout_ms,
@@ -193,10 +181,6 @@ export const processComparisonContract = (
   rendered_line_format: "trailing-spaces-trimmed-v1",
 });
 
-/**
- * Boundary schema for one bounded process experiment.
- * Defaults are part of the evidence contract and must remain deterministic.
- */
 export const processScenarioSchema = z
   .strictObject({
     executable: childProcessString.min(1),
@@ -235,17 +219,7 @@ export const processScenarioSchema = z
             data: z.string(),
             sensitive: z.boolean().default(false),
           }),
-          z.strictObject({
-            ...timedEventBase,
-            type: z.literal("resize"),
-            columns: z.int().min(PROCESS_TERMINAL_MIN_COLUMNS).max(65_535),
-            rows: z.int().min(1).max(65_535),
-          }),
-          z.strictObject({
-            ...timedEventBase,
-            type: z.literal("signal"),
-            signal: z.enum(["SIGINT", "SIGTERM", "SIGKILL"]),
-          }),
+          ...timedControlEventSchemas(),
         ]),
       )
       .default([]),
@@ -304,25 +278,18 @@ export const processScenarioSchema = z
       }),
   })
   .superRefine((scenario, context) => {
-    // Shared with the plan schema below: a resolved plan claims it was
-    // validated, so it must reject the same impossible scenarios this
-    // contract does.
     scenarioRefinements(scenario, context);
   });
 
-/** The fields the refinements read; present on both the input and plan shapes. */
 type ScenarioRefinementTarget = Pick<
   ProcessScenario,
   "timeout_ms" | "finalization_ms" | "settle_ms" | "terminal" | "events"
 >;
 
-/** The constraints every scenario shape must satisfy, input or resolved. */
 const scenarioRefinements = (
   scenario: ScenarioRefinementTarget,
   context: z.RefinementCtx,
 ): void => {
-  // Each budget is a safe integer, but their sum is not checked anywhere
-  // else. BigInt keeps the comparison exact beyond the representable range.
   const lifecycleBudget =
     BigInt(scenario.timeout_ms) +
     BigInt(scenario.finalization_ms) +
@@ -386,7 +353,6 @@ const eventsOutOfOrder = (
 ): boolean =>
   event !== undefined && previous !== undefined && event.at_ms < previous.at_ms;
 
-/** Project a resolved scenario for planning without exposing sensitive input bytes. */
 export const processScenarioPlanProjection = (
   scenario: ProcessScenario | Omit<ProcessScenario, "dry_run">,
 ) => {
@@ -397,16 +363,9 @@ export const processScenarioPlanProjection = (
   };
 };
 
-/** Parsed instructions and resource bounds for one process experiment. */
 export type ProcessScenario = z.infer<typeof processScenarioSchema>;
 
-// A plain union, not a discriminated one: the two `input` variants split on
-// `sensitive`, which a `type`-only discriminator cannot distinguish.
 const processScenarioPlanEventSchema = z.union([
-  // Public input keeps its bytes; a sensitive input is projected to an empty
-  // string plus its length. Two exact variants, so the named output contract
-  // rejects a response that marks an event sensitive while shipping its data
-  // (codex review on rea#8469).
   z.strictObject({
     ...timedEventBase,
     type: z.literal("input"),
@@ -421,29 +380,15 @@ const processScenarioPlanEventSchema = z.union([
     sensitive: z.literal(true),
     input_bytes: z.int().safe().nonnegative(),
   }),
-  z.strictObject({
-    ...timedEventBase,
-    type: z.literal("resize"),
-    columns: z.int().min(PROCESS_TERMINAL_MIN_COLUMNS).max(65_535),
-    rows: z.int().min(1).max(65_535),
-  }),
-  z.strictObject({
-    ...timedEventBase,
-    type: z.literal("signal"),
-    signal: z.enum(["SIGINT", "SIGTERM", "SIGKILL"]),
-  }),
+  ...timedControlEventSchemas(),
 ]);
 
-// The plan's `events` differ from the input contract (a sensitive input is
-// projected), but every other field is the same contract, and the scenario
-// bounds hold for a resolved plan just as they do for an input scenario.
 const {
   dry_run: _dryRun,
   events: _events,
   ...processScenarioPlanShape
 } = processScenarioSchema.shape;
 
-/** Resolved, non-executing scenario returned by a dry run. */
 export const processScenarioPlanSchema = z.strictObject({
   status: z.literal("planned"),
   scenario: z
@@ -451,9 +396,6 @@ export const processScenarioPlanSchema = z.strictObject({
       ...processScenarioPlanShape,
       events: z.array(processScenarioPlanEventSchema).default([]),
     })
-    // A plan claims the scenario was validated, so it must reject the
-    // impossible ones the input contract rejects: unordered events, an event
-    // past timeout_ms, or a resize/terminal beyond the renderer budget.
     .superRefine(scenarioRefinements),
   ambient_environment: z.literal("inherited-at-run"),
 });

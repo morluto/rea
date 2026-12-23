@@ -2,10 +2,8 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { finished } from "node:stream";
 import { CallerAbort } from "../../domain/analysisErrorCore.js";
 
-/** Fetch rejects a body on these methods, so their request streams are not forwarded. */
 const BODYLESS_METHODS: ReadonlySet<string> = new Set(["GET", "HEAD"]);
 
-/** The request target was not an origin-form path; the bridge serves an origin server only. */
 export class UnsupportedRequestTargetError extends Error {
   override readonly name = "UnsupportedRequestTargetError";
   constructor(target: string) {
@@ -13,7 +11,6 @@ export class UnsupportedRequestTargetError extends Error {
   }
 }
 
-/** Join an origin-form target onto the listener's origin verbatim, so `//host/path` stays a path and a path that URL parsing would rewrite (dot segments) is refused rather than routed elsewhere. */
 const requestUrl = (target: string, origin: string): URL => {
   if (!target.startsWith("/") || target.includes("#"))
     throw new UnsupportedRequestTargetError(target);
@@ -34,7 +31,6 @@ const toHeaders = (incoming: IncomingMessage["headers"]): Headers => {
   return headers;
 };
 
-/** Cancelling a body stops reads; the response owner closes an unread upload after replying. */
 const requestBody = (request: IncomingMessage): ReadableStream<Uint8Array> => {
   let ended = false;
   let controller: ReadableStreamDefaultController<Uint8Array>;
@@ -77,7 +73,6 @@ const requestBody = (request: IncomingMessage): ReadableStream<Uint8Array> => {
         ended = true;
         request.pause();
         request.off("data", onData);
-        // Keep finished's error/close ownership until the raw request settles.
       },
     },
     new ByteLengthQueuingStrategy({
@@ -86,7 +81,6 @@ const requestBody = (request: IncomingMessage): ReadableStream<Uint8Array> => {
   );
 };
 
-/** Translate a node:http request into a web Request whose signal aborts when the client leaves. */
 export const toWebRequest = (
   request: IncomingMessage,
   response: ServerResponse,
@@ -108,7 +102,6 @@ export const toWebRequest = (
   });
 };
 
-/** Header fields for writeHead; repeated Set-Cookie values survive as one array. */
 const responseHeaders = (
   headers: Headers,
   closeConnection: boolean,
@@ -120,7 +113,6 @@ const responseHeaders = (
   return fields;
 };
 
-/** Resolve on the next `drain` or `close`, removing both listeners, so a long stream does not accumulate waiters. */
 const drainOrClose = (target: ServerResponse): Promise<void> =>
   new Promise((resolve) => {
     if (target.destroyed) {
@@ -138,7 +130,6 @@ const drainOrClose = (target: ServerResponse): Promise<void> =>
 
 export interface WebResponseOptions {
   readonly closeConnection?: boolean;
-  /** Retain cleanup independently of request completion, including pending tee cancellation. */
   readonly onBodyCleanup?: (cleanup: Promise<void>) => void;
 }
 
@@ -147,11 +138,9 @@ const retainCleanup = (
   options: WebResponseOptions,
 ): void => {
   options.onBodyCleanup?.(cleanup);
-  // The owner receives the original outcome; standalone writers stay nonblocking.
   void cleanup.catch(() => undefined);
 };
 
-/** Copy with backpressure; request completion does not wait on source cancellation. */
 const pumpBody = async (
   reader: ReadableStreamDefaultReader<Uint8Array>,
   target: ServerResponse,
@@ -181,14 +170,11 @@ const pumpBody = async (
   if (!left) target.end();
 };
 
-/** Stream a web Response into node:http, flushing headers and each chunk as it arrives; `closeConnection` ends the socket after this reply. A HEAD reply ends after the headers and cancels any body the route attached. */
 export const writeWebResponse = async (
   response: Response,
   target: ServerResponse,
   options: WebResponseOptions = {},
 ): Promise<void> => {
-  // One owner spans headers, pumping and completion. The pump borrows its reader,
-  // so every output failure cancels the same source exactly once before release.
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   try {
     reader = response.body?.getReader();
@@ -214,7 +200,6 @@ export const writeWebResponse = async (
     target.flushHeaders();
     if (reader === undefined || target.req.method === "HEAD") {
       target.end();
-      // A tee's sibling may remain caller-owned; delivery does not wait for its cleanup.
       cancel();
       return;
     }

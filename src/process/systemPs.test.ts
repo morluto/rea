@@ -56,12 +56,8 @@ it("names the executable or the fixed locations tried before PATH", () => {
 it.runIf(process.platform === "darwin")(
   "confirms owned cleanup on macOS when REA's own PATH cannot find ps",
   async () => {
-    // Ownership inspection reads REA's environment; an unusable PATH must not
-    // turn a confirmable launch and cleanup into an incomplete one.
     vi.stubEnv("PATH", "/nonexistent-rea-path");
     const launch = await spawnOwnedProviderProcess({
-      // A descendant shares the group, so cleanup must inspect the process
-      // table to confirm that no member remains.
       command: process.execPath,
       arguments: [
         "-e",
@@ -72,7 +68,6 @@ it.runIf(process.platform === "darwin")(
       hostEnvironment: process.env,
     });
     let stopped = false;
-    // A failed wait or assertion must still release the fixture group.
     onTestFinished(() => {
       if (stopped) return;
       try {
@@ -86,7 +81,6 @@ it.runIf(process.platform === "darwin")(
       ownsProcessLifetime: true,
       cleanup: () => cleanupOwnedProcessGroup(launch.ownership),
     });
-    // Stop only once the descendant exists, so cleanup covers the whole group.
     await waitFor(() =>
       expect(supervisor.snapshot().stdout.text).toContain("descendant"),
     );

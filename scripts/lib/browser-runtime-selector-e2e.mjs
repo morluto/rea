@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mcpTextValue } from "./mcp-verifier-results.mjs";
 
-/** Verify native malformed-selector classification through the public CLI and MCP. */
 export async function verifyRuntimeInvalidSelectors(
   client,
   entrypoint,

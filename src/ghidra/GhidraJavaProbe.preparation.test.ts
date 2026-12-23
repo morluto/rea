@@ -3,11 +3,11 @@ import { probeGhidraJava } from "./GhidraJavaProbe.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { DarwinProcessOwnershipInspectionError } from "../process/DarwinProcessRunTokenReader.js";
 import { ProcessOwnershipInspectionCancelled } from "../process/ProcessInspectionCancellation.js";
+import { systemProcessOwnershipHost } from "../process/ProcessOwnershipObservation.js";
 import {
-  prepareProcessOwnershipInspection,
-  systemProcessOwnershipHost,
-} from "../process/ProcessOwnershipObservation.js";
-import { expectJavaProbePreparationCleanup } from "../../tests/support/process/javaProbePreparation.js";
+  expectJavaProbePreparationCleanup,
+  javaPreparationLauncher,
+} from "../../tests/support/process/javaProbePreparation.js";
 import { createInspectionResources } from "../../tests/fixtures/inspectionResources.js";
 import { spawnFailure } from "../../tests/support/process/spawnFailure.js";
 
@@ -58,6 +58,7 @@ it("keeps the owned command deadline primary when launcher inspection is stopped
         _tag: "GhidraJavaProbeFailure",
         code: "runtime_unavailable",
         processErrorCode: "ETIMEDOUT",
+        timeoutMs: 20,
       },
     });
     if (result.ok || result.error instanceof AnalysisError)
@@ -88,10 +89,7 @@ it("reports EMFILE during macOS ownership helper preparation as a resource const
       {},
       {
         resourceOwner: resources.owner,
-        launcher: async (input) => {
-          await prepareProcessOwnershipInspection(input.signal);
-          throw new Error("Java must not start");
-        },
+        launcher: javaPreparationLauncher(),
       },
     );
     expect(result.ok).toBe(false);
@@ -130,10 +128,7 @@ it("keeps caller cancellation primary when macOS helper preparation is cancelled
       {},
       {
         resourceOwner: resources.owner,
-        launcher: async (input) => {
-          await prepareProcessOwnershipInspection(input.signal);
-          throw new Error("Java must not start");
-        },
+        launcher: javaPreparationLauncher(),
       },
     );
     expect(result.ok).toBe(false);

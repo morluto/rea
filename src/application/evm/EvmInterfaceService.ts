@@ -23,7 +23,6 @@ const diagnosticsSchema = z.object({
   diagnostics: evmInterfaceSchema.shape.diagnostics,
 });
 
-/** Shared carrier validation and typed inline Evidence for CLI/MCP. */
 export class EvmInterfaceService {
   constructor(readonly provider: EvmInterfacePort) {}
 
@@ -31,7 +30,6 @@ export class EvmInterfaceService {
     return this.provider.close?.() ?? Promise.resolve();
   }
 
-  /** Preserve selected byte identity while clearly labeling recovered ABI candidates as inferences. */
   async inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
@@ -77,10 +75,7 @@ export class EvmInterfaceService {
         ),
       );
     return completeProviderEvidence(
-      evmInterfaceEvidence(input.value, {
-        ...execution,
-        result: report.data,
-      }),
+      evmInterfaceEvidence(input.value, execution),
       options?.signal,
       outputOptions?.capturedOutput,
     );

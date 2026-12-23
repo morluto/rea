@@ -1,7 +1,9 @@
+import { answeringLimiterProbes } from "../../support/evm/answeringLimiterProbes.js";
 import { EVMOLE_VERSION } from "../../../src/evm/EvmoleProviderIdentity.js";
+import { emptyEvmoleReplyJson } from "../../fixtures/evm/interface.js";
 import { fileIdentity } from "../../fixtures/evidenceSubject.js";
 import { createHash } from "node:crypto";
-import { access, readFile, symlink, writeFile } from "node:fs/promises";
+import { access, readFile, rename, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
 import { z } from "zod";
@@ -13,8 +15,10 @@ import {
   evmWorkerRequestSchema,
 } from "../../../src/evm/EvmInterfaceWorkerContract.js";
 import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
+import { linuxResourceFailureFixture } from "../../fixtures/resourceFailureFixture.js";
 import { cleanupOwnedProcessGroup } from "../../../src/process/ProcessOwnership.js";
 import { waitForProviderProcessReady } from "../../fixtures/providerProcess.js";
+import { processHasStopped } from "../../support/process/observePosixProcess.js";
 import { PrivateRuntimeRoot } from "../../../src/process/PrivateRuntimeRoot.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { SOLC_JSON_LIMITS } from "../../../src/domain/evm/solcCompilerJson.js";
@@ -49,28 +53,23 @@ it.runIf(unsupportedHost)(
   },
 );
 
-it.runIf(!unsupportedHost).each(["SIGXCPU", "SIGXFSZ", "EFBIG"])(
+it.runIf(!unsupportedHost).each(["SIGXCPU", "SIGXFSZ", "EFBIG"] as const)(
   "preserves %s with configured limits distinct from unknown effective limits",
   async (failure) => {
     const { path } = await fixture();
     let ownedPath = "";
-    const provider = new EvmoleInterfaceProvider({}, async (spawn) => {
-      ownedPath = spawn.cwd ?? "";
-      if (failure === "EFBIG")
-        await writeFile(join(ownedPath, "resource.failure"), "F");
-      return spawnOwnedProviderProcess({
-        ...spawn,
-        command: process.execPath,
-        arguments: [
-          "-e",
-          failure === "EFBIG"
-            ? 'process.stdout.write("resource diagnostic", () => { process.exitCode = 76; })'
-            : failure === "SIGXFSZ"
-              ? 'process.on("SIGXFSZ", () => { process.removeAllListeners("SIGXFSZ"); process.kill(process.pid, "SIGXFSZ"); }); process.stdout.write("resource diagnostic", () => process.kill(process.pid, "SIGXFSZ")); setTimeout(() => {}, 1000);'
-              : `process.stdout.write("resource diagnostic", () => process.kill(process.pid, "${failure}"))`,
-        ],
-      });
-    });
+    const provider = new EvmoleInterfaceProvider(
+      {},
+      answeringLimiterProbes(async (spawn) => {
+        ownedPath = spawn.cwd ?? "";
+        if (failure === "EFBIG")
+          await writeFile(join(ownedPath, "resource.failure"), "F");
+        return spawnOwnedProviderProcess({
+          ...spawn,
+          ...linuxResourceFailureFixture(failure),
+        });
+      }),
+    );
     const result = await provider.inspect({ path, encoding: "hex" });
     if (result.ok) throw new Error("Expected observed resource failure");
     expect(projectAnalysisError(result.error)).toMatchObject({
@@ -96,22 +95,25 @@ it.runIf(!unsupportedHost).each(["missing", "wrong"])(
   async (scenario) => {
     const { path } = await fixture();
     let ownedPath = "";
-    const provider = new EvmoleInterfaceProvider({}, async (spawn) => {
-      ownedPath = spawn.cwd ?? "";
-      if (scenario === "wrong")
-        await writeFile(
-          join(ownedPath, "resource.failure"),
-          Buffer.from([0xc6]),
-        );
-      return spawnOwnedProviderProcess({
-        ...spawn,
-        command: process.execPath,
-        arguments: [
-          "-e",
-          'process.stdout.write("launcher failure", () => { process.exitCode = 76; });',
-        ],
-      });
-    });
+    const provider = new EvmoleInterfaceProvider(
+      {},
+      answeringLimiterProbes(async (spawn) => {
+        ownedPath = spawn.cwd ?? "";
+        if (scenario === "wrong")
+          await writeFile(
+            join(ownedPath, "resource.failure"),
+            Buffer.from([0xc6]),
+          );
+        return spawnOwnedProviderProcess({
+          ...spawn,
+          command: process.execPath,
+          arguments: [
+            "-e",
+            'process.stdout.write("launcher failure", () => { process.exitCode = 76; });',
+          ],
+        });
+      }),
+    );
     const result = await provider.inspect({ path, encoding: "hex" });
     if (result.ok) throw new Error("Expected launcher failure");
     expect(projectAnalysisError(result.error).code).toBe("execution_failure");
@@ -135,27 +137,30 @@ it.runIf(!unsupportedHost)(
     let ownedPath = "";
     let failCleanup = true;
     let launches = 0;
-    const provider = new EvmoleInterfaceProvider({}, async (spawn) => {
-      launches += 1;
-      ownedPath = spawn.cwd ?? "";
-      const launched = await spawnOwnedProviderProcess({
-        ...spawn,
-        command: process.execPath,
-        arguments: ["-e", 'process.stdout.write("x".repeat(1048577))'],
-      });
-      const cleanupOwned =
-        launched.cleanup ??
-        (() => cleanupOwnedProcessGroup(launched.ownership));
-      return {
-        ...launched,
-        cleanup: async () => {
-          const cleaned = await cleanupOwned();
-          if (failCleanup)
-            throw new Error("injected post-cleanup reporting failure");
-          return cleaned;
-        },
-      };
-    });
+    const provider = new EvmoleInterfaceProvider(
+      {},
+      answeringLimiterProbes(async (spawn) => {
+        launches += 1;
+        ownedPath = spawn.cwd ?? "";
+        const launched = await spawnOwnedProviderProcess({
+          ...spawn,
+          command: process.execPath,
+          arguments: ["-e", 'process.stdout.write("x".repeat(1048577))'],
+        });
+        const cleanupOwned =
+          launched.cleanup ??
+          (() => cleanupOwnedProcessGroup(launched.ownership));
+        return {
+          ...launched,
+          cleanup: async () => {
+            const cleaned = await cleanupOwned();
+            if (failCleanup)
+              throw new Error("injected post-cleanup reporting failure");
+            return cleaned;
+          },
+        };
+      }),
+    );
     onTestFinished(async () => {
       failCleanup = false;
       await provider.close();
@@ -163,7 +168,6 @@ it.runIf(!unsupportedHost)(
     const result = await provider.inspect({ path, encoding: "hex" });
     if (result.ok) throw new Error("Expected compounded lifecycle failure");
     expect(result.error.cleanupIncomplete).toBe(true);
-    // Inspect the retained error chain without diffing a megabyte of stdout.
     const cleanup = z
       .object({
         reason: z.string(),
@@ -213,7 +217,7 @@ it.runIf(!unsupportedHost).each(["completed", "malformed-reply"] as const)(
     let mayClean = false;
     const provider = new EvmoleInterfaceProvider(
       {},
-      async (spawn) => {
+      answeringLimiterProbes(async (spawn) => {
         launches += 1;
         ownedRoot = spawn.cwd ?? "";
         const requestPath = spawn.arguments.at(-1);
@@ -224,20 +228,7 @@ it.runIf(!unsupportedHost).each(["completed", "malformed-reply"] as const)(
         if (scenario === "malformed-reply")
           await writeFile(request.reply_path, "malformed worker reply");
         else {
-          const bytes = Buffer.from("60006000f3", "hex");
-          await writeFile(
-            request.reply_path,
-            JSON.stringify({
-              ok: true,
-              version: EVMOLE_VERSION,
-              bytecode: {
-                sha256: createHash("sha256").update(bytes).digest("hex"),
-                bytes: bytes.length,
-                hex: bytes.toString("hex"),
-              },
-              raw: { functions: [] },
-            }),
-          );
+          await writeFile(request.reply_path, emptyEvmoleReplyJson());
         }
         const launched = await spawnOwnedProviderProcess({
           ...spawn,
@@ -255,7 +246,7 @@ it.runIf(!unsupportedHost).each(["completed", "malformed-reply"] as const)(
             return stopped;
           },
         };
-      },
+      }),
       async () => {
         const root = await PrivateRuntimeRoot.create({
           prefix: "rea-evm-mixed-cleanup-",
@@ -328,33 +319,26 @@ it.runIf(!unsupportedHost).each([1048576, 1048577])(
   async (size) => {
     const { path } = await fixture();
     let ownedPath = "";
-    const provider = new EvmoleInterfaceProvider({}, async (spawn) => {
-      ownedPath = spawn.cwd ?? "";
-      const requestPath = spawn.arguments.at(-1);
-      if (requestPath === undefined) throw new Error("Request missing");
-      const request = evmWorkerRequestSchema.parse(
-        JSON.parse(await readFile(requestPath, "utf8")),
-      );
-      const bytes = Buffer.from("60006000f3", "hex");
-      await writeFile(
-        request.reply_path,
-        JSON.stringify({
-          ok: true,
-          version: EVMOLE_VERSION,
-          bytecode: {
-            sha256: createHash("sha256").update(bytes).digest("hex"),
-            bytes: bytes.length,
-            hex: bytes.toString("hex"),
-          },
-          raw: { functions: [] },
-        }),
-      );
-      return spawnOwnedProviderProcess({
-        ...spawn,
-        command: process.execPath,
-        arguments: ["-e", `process.stderr.write("x".repeat(${String(size)}))`],
-      });
-    });
+    const provider = new EvmoleInterfaceProvider(
+      {},
+      answeringLimiterProbes(async (spawn) => {
+        ownedPath = spawn.cwd ?? "";
+        const requestPath = spawn.arguments.at(-1);
+        if (requestPath === undefined) throw new Error("Request missing");
+        const request = evmWorkerRequestSchema.parse(
+          JSON.parse(await readFile(requestPath, "utf8")),
+        );
+        await writeFile(request.reply_path, emptyEvmoleReplyJson());
+        return spawnOwnedProviderProcess({
+          ...spawn,
+          command: process.execPath,
+          arguments: [
+            "-e",
+            `process.stderr.write("x".repeat(${String(size)}))`,
+          ],
+        });
+      }),
+    );
     const result = await provider.inspect({ path, encoding: "hex" });
     if (size === 1048576) {
       if (!result.ok) throw result.error;
@@ -399,7 +383,7 @@ it
     let ownedRoot = "";
     const provider = new EvmoleInterfaceProvider(
       { NODE_OPTIONS: "--inspect=0" },
-      async (spawn) => {
+      answeringLimiterProbes(async (spawn) => {
         ownedRoot = spawn.cwd ?? "";
         expect(spawn.hostEnvironment?.NODE_OPTIONS).toBeUndefined();
         expect(spawn.arguments).toContain("--as=3221225472:");
@@ -483,7 +467,7 @@ it
           command: process.execPath,
           arguments: ["-e", 'process.stderr.write("upstream warning")'],
         });
-      },
+      }),
     );
     const result = await provider.inspect({ path, encoding: "hex" });
     if (scenario === "literal-replacement")
@@ -555,33 +539,36 @@ it.runIf(!unsupportedHost)(
       ],
     };
     let ownedRoot = "";
-    const provider = new EvmoleInterfaceProvider({}, async (spawn) => {
-      ownedRoot = spawn.cwd ?? "";
-      const requestPath = spawn.arguments.at(-1);
-      if (requestPath === undefined) throw new Error("request missing");
-      const request = evmWorkerRequestSchema.parse(
-        JSON.parse(await readFile(requestPath, "utf8")),
-      );
-      const bytes = Buffer.from("60006000f3", "hex");
-      await writeFile(
-        request.reply_path,
-        JSON.stringify({
-          ok: true,
-          version: EVMOLE_VERSION,
-          bytecode: {
-            sha256: createHash("sha256").update(bytes).digest("hex"),
-            bytes: bytes.length,
-            hex: bytes.toString("hex"),
-          },
-          raw,
-        }),
-      );
-      return spawnOwnedProviderProcess({
-        ...spawn,
-        command: process.execPath,
-        arguments: ["-e", 'process.stderr.write("upstream warning")'],
-      });
-    });
+    const provider = new EvmoleInterfaceProvider(
+      {},
+      answeringLimiterProbes(async (spawn) => {
+        ownedRoot = spawn.cwd ?? "";
+        const requestPath = spawn.arguments.at(-1);
+        if (requestPath === undefined) throw new Error("request missing");
+        const request = evmWorkerRequestSchema.parse(
+          JSON.parse(await readFile(requestPath, "utf8")),
+        );
+        const bytes = Buffer.from("60006000f3", "hex");
+        await writeFile(
+          request.reply_path,
+          JSON.stringify({
+            ok: true,
+            version: EVMOLE_VERSION,
+            bytecode: {
+              sha256: createHash("sha256").update(bytes).digest("hex"),
+              bytes: bytes.length,
+              hex: bytes.toString("hex"),
+            },
+            raw,
+          }),
+        );
+        return spawnOwnedProviderProcess({
+          ...spawn,
+          command: process.execPath,
+          arguments: ["-e", 'process.stderr.write("upstream warning")'],
+        });
+      }),
+    );
     onTestFinished(() => provider.close());
     const result = await provider.inspect({ path, encoding: "hex" });
     if (!result.ok) throw result.error;
@@ -620,27 +607,30 @@ it.runIf(!unsupportedHost).each(["cancelled", "output-limit", "process"])(
     const controller = new AbortController();
     let pid: number | undefined;
     let ownedRoot = "";
-    const provider = new EvmoleInterfaceProvider({}, async (spawn) => {
-      ownedRoot = spawn.cwd ?? "";
-      const launched = await spawnOwnedProviderProcess({
-        ...spawn,
-        command: process.execPath,
-        arguments: [
-          "-e",
-          scenario === "cancelled"
-            ? 'process.stdout.write("ready\\n");setInterval(()=>undefined,1000)'
-            : scenario === "output-limit"
-              ? 'process.stdout.write("x".repeat(1048577))'
-              : 'process.stderr.write("worker failed");process.exit(7)',
-        ],
-      });
-      pid = launched.process.pid;
-      if (scenario === "cancelled") {
-        await waitForProviderProcessReady(launched.process);
-        setImmediate(() => controller.abort());
-      }
-      return launched;
-    });
+    const provider = new EvmoleInterfaceProvider(
+      {},
+      answeringLimiterProbes(async (spawn) => {
+        ownedRoot = spawn.cwd ?? "";
+        const launched = await spawnOwnedProviderProcess({
+          ...spawn,
+          command: process.execPath,
+          arguments: [
+            "-e",
+            scenario === "cancelled"
+              ? 'process.stdout.write("ready\\n");setInterval(()=>undefined,1000)'
+              : scenario === "output-limit"
+                ? 'process.stdout.write("x".repeat(1048577))'
+                : 'process.stderr.write("worker failed");process.exit(7)',
+          ],
+        });
+        pid = launched.process.pid;
+        if (scenario === "cancelled") {
+          await waitForProviderProcessReady(launched.process);
+          setImmediate(() => controller.abort());
+        }
+        return launched;
+      }),
+    );
     expect(
       await provider.inspect(
         { path, encoding: "hex" },
@@ -659,7 +649,7 @@ it.runIf(!unsupportedHost).each(["cancelled", "output-limit", "process"])(
     });
     if (pid === undefined) throw new Error("worker not acquired");
     const acquiredPid = pid;
-    expect(() => process.kill(acquiredPid, 0)).toThrow();
+    expect(await processHasStopped(acquiredPid)).toBe(true);
     await expect(access(ownedRoot)).rejects.toMatchObject({ code: "ENOENT" });
   },
 );
@@ -735,9 +725,9 @@ it.runIf(!unsupportedHost)(
     let ownedRoot = "";
     const provider = new EvmoleInterfaceProvider(
       {},
-      () => {
+      answeringLimiterProbes(() => {
         throw new Error("must not launch worker");
-      },
+      }),
       async () => {
         const root = await PrivateRuntimeRoot.create({
           prefix: "rea-evm-cancel-",
@@ -782,7 +772,7 @@ it.runIf(!unsupportedHost)(
     const { path, root } = await fixture();
     const provider = new EvmoleInterfaceProvider(
       {},
-      async (spawn) => {
+      answeringLimiterProbes(async (spawn) => {
         const requestPath = spawn.arguments.at(-1);
         if (requestPath === undefined) throw new Error("request missing");
         const request = evmWorkerRequestSchema.parse(
@@ -801,7 +791,7 @@ it.runIf(!unsupportedHost)(
           command: process.execPath,
           arguments: ["-e", "process.exit(0)"],
         });
-      },
+      }),
       () =>
         Promise.resolve({
           path: root,
@@ -842,32 +832,19 @@ it
     let ownedRoot = "";
     const provider = new EvmoleInterfaceProvider(
       {},
-      async (spawn) => {
+      answeringLimiterProbes(async (spawn) => {
         const requestPath = spawn.arguments.at(-1);
         if (requestPath === undefined) throw new Error("request missing");
         const request = evmWorkerRequestSchema.parse(
           JSON.parse(await readFile(requestPath, "utf8")),
         );
-        const bytes = Buffer.from("60006000f3", "hex");
-        await writeFile(
-          request.reply_path,
-          JSON.stringify({
-            ok: true,
-            version: EVMOLE_VERSION,
-            bytecode: {
-              sha256: createHash("sha256").update(bytes).digest("hex"),
-              bytes: bytes.length,
-              hex: bytes.toString("hex"),
-            },
-            raw: { functions: [] },
-          }),
-        );
+        await writeFile(request.reply_path, emptyEvmoleReplyJson());
         return spawnOwnedProviderProcess({
           ...spawn,
           command: process.execPath,
           arguments: ["-e", 'process.stderr.write("upstream warning")'],
         });
-      },
+      }),
       async () => {
         const root = await PrivateRuntimeRoot.create({
           prefix: "rea-evm-late-",
@@ -990,7 +967,13 @@ it.runIf(!unsupportedHost).each(["directory", "missing-interpreter"])(
           code: "prlimit_not_file",
         },
       });
-    else expect(result.error.message).toContain(limiter);
+    else
+      expect(result.error).toMatchObject({
+        diagnostics: {
+          configuration_key: "REA_EVM_PRLIMIT_COMMAND",
+          configured: limiter,
+        },
+      });
     if (ownedRoot !== undefined)
       await expect(access(ownedRoot)).rejects.toMatchObject({ code: "ENOENT" });
     expect(await readFile(path, "utf8")).toBe("0x60006000f3\n");
@@ -1013,64 +996,68 @@ it
   async (scenario) => {
     const { path } = await fixture();
     await writeFile(path, '{"errors":[{}]}');
-    const provider = new EvmoleInterfaceProvider({}, async (spawn) => {
-      const request = evmWorkerRequestSchema.parse(
-        JSON.parse(await readFile(spawn.arguments.at(-1)!, "utf8")),
-      );
-      const snapshot = await readFile(request.snapshot_path);
-      const start =
-        scenario === "outside-diagnostic"
-          ? snapshot.length + 1
-          : scenario === "mismatched-diagnostic"
-            ? snapshot.toString().indexOf('":[') + 1
-            : snapshot.toString().indexOf("{}");
-      const digest = createHash("sha256").update(snapshot).digest("hex");
-      await writeFile(
-        request.reply_path,
-        JSON.stringify({
-          ok: false,
-          reason:
-            scenario === "rows-and-omission" ? "output-limit" : "selection",
-          message: "Selected contract is absent",
-          ...(scenario === "missing"
-            ? {}
-            : {
-                carrier_sha256: scenario === "wrong" ? "a".repeat(64) : digest,
-              }),
-          ...(["invalid-omission", "rows-and-omission"].includes(scenario)
-            ? { compiler_diagnostics_omitted: "reply-budget" }
-            : {}),
-          ...([
-            "valid-diagnostic",
-            "outside-diagnostic",
-            "mismatched-diagnostic",
-          ].includes(scenario)
-            ? {
-                compiler_diagnostics: [
-                  {
-                    raw_json: "{}",
-                    json_pointer: "/errors/0",
-                    severity: null,
-                    source_range: {
-                      start,
-                      end: start + 2,
-                      unit: "utf16-code-unit",
+    const provider = new EvmoleInterfaceProvider(
+      {},
+      answeringLimiterProbes(async (spawn) => {
+        const request = evmWorkerRequestSchema.parse(
+          JSON.parse(await readFile(spawn.arguments.at(-1)!, "utf8")),
+        );
+        const snapshot = await readFile(request.snapshot_path);
+        const start =
+          scenario === "outside-diagnostic"
+            ? snapshot.length + 1
+            : scenario === "mismatched-diagnostic"
+              ? snapshot.toString().indexOf('":[') + 1
+              : snapshot.toString().indexOf("{}");
+        const digest = createHash("sha256").update(snapshot).digest("hex");
+        await writeFile(
+          request.reply_path,
+          JSON.stringify({
+            ok: false,
+            reason:
+              scenario === "rows-and-omission" ? "output-limit" : "selection",
+            message: "Selected contract is absent",
+            ...(scenario === "missing"
+              ? {}
+              : {
+                  carrier_sha256:
+                    scenario === "wrong" ? "a".repeat(64) : digest,
+                }),
+            ...(["invalid-omission", "rows-and-omission"].includes(scenario)
+              ? { compiler_diagnostics_omitted: "reply-budget" }
+              : {}),
+            ...([
+              "valid-diagnostic",
+              "outside-diagnostic",
+              "mismatched-diagnostic",
+            ].includes(scenario)
+              ? {
+                  compiler_diagnostics: [
+                    {
+                      raw_json: "{}",
+                      json_pointer: "/errors/0",
+                      severity: null,
+                      source_range: {
+                        start,
+                        end: start + 2,
+                        unit: "utf16-code-unit",
+                      },
                     },
-                  },
-                ],
-              }
-            : {}),
-          ...(scenario === "rows-and-omission"
-            ? { compiler_diagnostics: [] }
-            : {}),
-        }),
-      );
-      return spawnOwnedProviderProcess({
-        ...spawn,
-        command: process.execPath,
-        arguments: ["-e", ""],
-      });
-    });
+                  ],
+                }
+              : {}),
+            ...(scenario === "rows-and-omission"
+              ? { compiler_diagnostics: [] }
+              : {}),
+          }),
+        );
+        return spawnOwnedProviderProcess({
+          ...spawn,
+          command: process.execPath,
+          arguments: ["-e", ""],
+        });
+      }),
+    );
     const result = await provider.inspect({
       path,
       encoding: "solc-json",
@@ -1142,15 +1129,18 @@ it.runIf(!unsupportedHost)(
     const { path } = await fixture();
     const sourceUnit = "\u0001".repeat(70 * 1024);
     let requestBytes = 0;
-    const provider = new EvmoleInterfaceProvider({}, async (spawn) => {
-      const requestPath = spawn.arguments.at(-1) ?? "";
-      requestBytes = (await readFile(requestPath)).byteLength;
-      return spawnOwnedProviderProcess({
-        ...spawn,
-        command: process.execPath,
-        arguments: ["-e", ""],
-      });
-    });
+    const provider = new EvmoleInterfaceProvider(
+      {},
+      answeringLimiterProbes(async (spawn) => {
+        const requestPath = spawn.arguments.at(-1) ?? "";
+        requestBytes = (await readFile(requestPath)).byteLength;
+        return spawnOwnedProviderProcess({
+          ...spawn,
+          command: process.execPath,
+          arguments: ["-e", ""],
+        });
+      }),
+    );
     await provider.inspect({
       path,
       encoding: "solc-json",
@@ -1193,5 +1183,134 @@ it.runIf(!unsupportedHost)(
     });
     expect(projected.remediation.action).toContain("no runtime override");
     expect(spawned).toBe(false);
+  },
+);
+
+it.runIf(!unsupportedHost)(
+  "refuses a limiter that is not util-linux prlimit before the worker runs",
+  async () => {
+    const { path, root } = await fixture();
+    const limiter = join(root, "prlimit");
+    await writeFile(limiter, '#!/bin/sh\necho "prlimit 1.0"\n', {
+      mode: 0o700,
+    });
+    const launches: string[][] = [];
+    const provider = new EvmoleInterfaceProvider(
+      { REA_EVM_PRLIMIT_COMMAND: limiter },
+      async (spawn) => {
+        launches.push([...spawn.arguments]);
+        return spawnOwnedProviderProcess(spawn);
+      },
+    );
+    const result = await provider.inspect({ path, encoding: "hex" });
+    if (result.ok) throw new Error("Expected limiter refusal");
+    expect(result.error).toMatchObject({
+      _tag: "AnalysisCapabilityUnavailableError",
+      diagnostics: {
+        configuration_key: "REA_EVM_PRLIMIT_COMMAND",
+        configured: limiter,
+      },
+    });
+    expect(launches).toEqual([["--version"]]);
+  },
+);
+
+it.runIf(!unsupportedHost)(
+  "reports a limiter selection changed during admission before launching the worker",
+  async () => {
+    const { path, root } = await fixture();
+    const limiter = join(root, "prlimit");
+    const replacement = join(root, "prlimit-next");
+    const updated = join(root, "updated-prlimit");
+    await symlink(process.execPath, limiter);
+    await writeFile(updated, "#!/bin/sh\nexit 0\n", { mode: 0o700 });
+    await symlink(updated, replacement);
+    let launchedWorker = false;
+    const launcher = answeringLimiterProbes(() => {
+      launchedWorker = true;
+      throw new Error("Unexpected EVM worker launch");
+    });
+    const provider = new EvmoleInterfaceProvider(
+      { REA_EVM_PRLIMIT_COMMAND: limiter },
+      async (spawn) => {
+        if (spawn.arguments[0] === "--help") await rename(replacement, limiter);
+        return launcher(spawn);
+      },
+    );
+    const result = await provider.inspect({ path, encoding: "hex" });
+    if (result.ok) throw new Error("Expected a changed limiter refusal");
+    expect(projectAnalysisError(result.error)).toMatchObject({
+      code: "artifact_changed",
+      details: { path: limiter },
+    });
+    expect(launchedWorker).toBe(false);
+  },
+);
+
+it.runIf(!unsupportedHost).each([
+  ["EAGAIN", "processes"],
+  ["ENOMEM", "memory"],
+  ["EMFILE", "file-descriptors"],
+])(
+  "reports %s during a limiter probe as retryable host capacity",
+  async (code, exhaustedResource) => {
+    const { path } = await fixture();
+    const launches: string[][] = [];
+    const provider = new EvmoleInterfaceProvider({}, (spawn) => {
+      launches.push([...spawn.arguments]);
+      throw Object.assign(new Error("Fixture host capacity unavailable"), {
+        code,
+        syscall: "spawn",
+      });
+    });
+    const result = await provider.inspect({ path, encoding: "hex" });
+    if (result.ok) throw new Error("Expected host capacity refusal");
+    expect(projectAnalysisError(result.error)).toMatchObject({
+      code: "resource_constraint",
+      retryable: true,
+      details: {
+        resource: "capacity",
+        reported_limits: {
+          spawn_error: code,
+          exhausted_resource: exhaustedResource,
+        },
+      },
+    });
+    expect(launches).toEqual([["--version"]]);
+  },
+);
+
+it.runIf(!unsupportedHost).each(["stdout", "stderr"] as const)(
+  "refuses unreadable limiter help %s before launching the worker",
+  async (stream) => {
+    const { path } = await fixture();
+    const launches: string[][] = [];
+    const launcher = answeringLimiterProbes(() => {
+      throw new Error("Unexpected EVM worker launch");
+    });
+    const provider = new EvmoleInterfaceProvider({}, (spawn) => {
+      launches.push([...spawn.arguments]);
+      if (spawn.arguments[0] !== "--help") return launcher(spawn);
+      return spawnOwnedProviderProcess({
+        ...spawn,
+        command: process.execPath,
+        expectedCommand: process.execPath,
+        arguments: [
+          "-e",
+          `process.stdout.write("--as --fsize --cpu --core\\n"); process.${stream}.write(Buffer.from([255]));`,
+        ],
+      });
+    });
+    const result = await provider.inspect({ path, encoding: "hex" });
+    if (result.ok) throw new Error("Expected unreadable help refusal");
+    expect(projectAnalysisError(result.error)).toMatchObject({
+      code: "capability_unavailable",
+      message: expect.stringContaining("unreadable help output"),
+      details: {
+        diagnostics: { invalid_utf8_streams: [stream] },
+        captured_output: { [stream]: expect.stringContaining("\ufffd") },
+      },
+    });
+    expect(launches).toEqual([["--version"], ["--help"]]);
   },
 );

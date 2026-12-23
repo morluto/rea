@@ -57,8 +57,6 @@ const createCancellationBoundary = (phase: string, message: string) => {
       }
     },
     acknowledge(client: Client) {
-      // Ordered in-memory messages make the ping acknowledge the cancellation
-      // before the producer crosses the held boundary.
       void client.ping().then(
         () => {
           acknowledgedCancellation = true;
@@ -174,7 +172,6 @@ it.each([
     );
     await expect(call).rejects.toThrow("SDK cancellation verification");
     expect(requested).toBe(true);
-    // A rejected client promise alone does not prove that the server stopped.
     expect(await completed.promise).toBe("error");
     boundary.expectAcknowledged();
     await client.ping();

@@ -122,6 +122,7 @@ it.skipIf(process.platform !== "linux").each([false, true])(
     const selected = closeFault.handles.at(-1);
     if (selected === undefined) throw new Error("Missing database descriptor");
     first.allow();
+    // oxlint-disable-next-line vitest/require-to-throw-message -- Linux-only fixture; its retry refusal has not been observed, and the lease state below is the asserted fact.
     await expect(failure.cleanupLease.release()).rejects.toThrow();
     expect(failure.cleanupLease.released).toBe(false);
     await expect(first.handle.stat()).rejects.toMatchObject({ code: "EBADF" });
@@ -134,7 +135,6 @@ it.skipIf(process.platform !== "linux").each([false, true])(
     expect(first.closes()).toBe(closedFirst);
     await expect(second.handle.stat()).rejects.toMatchObject({ code: "EBADF" });
     expect(closeFault.handles).toHaveLength(1);
-    // The aggregate owner closes the database only after all inspection owners.
     await expect(selected.stat()).rejects.toMatchObject({ code: "EBADF" });
   },
 );

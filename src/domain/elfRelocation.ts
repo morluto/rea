@@ -10,7 +10,6 @@ export const ELF_RELR_DYNAMIC_TAGS = {
   android: { address: 0x6fffe000n, size: 0x6fffe001n, entry: 0x6fffe003n },
 } as const;
 
-/** Android packed REL and RELA tables declare an address, byte size, and encoding. */
 export const ELF_ANDROID_PACKED_RELOCATION_TABLES = [
   [0x6000000fn, 0x60000010n, "rel"],
   [0x60000011n, 0x60000012n, "rela"],
@@ -26,7 +25,6 @@ const androidRelocationTags = new Set<bigint>([
   ...ELF_ANDROID_PACKED_RELOCATION_TAGS,
 ]);
 
-/** Recognize Android relocation declarations independently of decoding support. */
 export const isElfAndroidRelocationDynamicTag = (tag: bigint): boolean =>
   androidRelocationTags.has(tag);
 
@@ -50,7 +48,6 @@ interface ElfRelocationEntry {
 interface ElfRelaEntry extends ElfRelocationEntry {
   readonly addend: bigint;
 }
-/** The class-specific r_info split, shared by fixed and Android packed records. */
 export const decodeElfRelocationInfo = (info: bigint, bits: 32 | 64) => ({
   type: Number(info & (bits === 64 ? 0xffffffffn : 0xffn)),
   symbolIndex: Number(info >> (bits === 64 ? 32n : 8n)),
@@ -79,10 +76,6 @@ export function readElfRelocationEntryAt(
   littleEndian: boolean,
   encoding: "rel" | "rela",
 ): ElfRelocationEntry | ElfRelaEntry | null;
-/**
- * Decode standard REL/RELA fields starting at `offset` without creating a
- * temporary slice or BinaryReader; returns `null` when truncated.
- */
 export function readElfRelocationEntryAt(
   bytes: Uint8Array,
   offset: number,

@@ -69,8 +69,6 @@ const GITHUB_MERGE_SUBJECT = /^Merge pull request #(\d+) from \S+/u;
 
 function conventionalTitle(subject, body) {
   if (!GITHUB_MERGE_SUBJECT.test(subject)) return subject;
-  // GitHub's default merge message puts the PR title after its subject.
-  // Inspect that first nonempty line, not arbitrary examples in commit prose.
   return (
     body
       .split(/\r?\n/u)
@@ -197,8 +195,6 @@ function releaseReferences(blocks, repository, commits) {
     for (const match of prose.matchAll(/\b[a-f0-9]{7,40}\b/giu))
       shas.add(match[0].toLowerCase());
   }
-  // Resolve each abbreviation once in the frozen history. A shared prefix
-  // alone cannot establish which of its candidate commits the notes name.
   const matches = new Map();
   for (const { sha } of commits)
     for (let length = 7; length <= sha.length; length++) {
@@ -243,26 +239,15 @@ async function validateCandidate(
   history,
   repository,
 ) {
+  const read = (path, schema) => readJson(git, sha, path, schema);
   const versions = [
-    [
-      "package.json",
-      (await readJson(git, sha, "package.json", versionSchema)).version,
-    ],
+    ["package.json", (await read("package.json", versionSchema)).version],
     [
       ".release-please-manifest.json",
-      (
-        await readJson(
-          git,
-          sha,
-          ".release-please-manifest.json",
-          manifestSchema,
-        )
-      )["."],
+      (await read(".release-please-manifest.json", manifestSchema))["."],
     ],
   ];
-  const lock = await readJson(
-    git,
-    sha,
+  const lock = await read(
     "package-lock.json",
     versionSchema.extend({
       packages: z.object({ "": versionSchema }),
@@ -272,9 +257,7 @@ async function validateCandidate(
     ["package-lock.json", lock.version],
     ["package-lock.json packages.root", lock.packages[""].version],
   );
-  const server = await readJson(
-    git,
-    sha,
+  const server = await read(
     "server.json",
     versionSchema.extend({
       packages: z.tuple([
@@ -291,42 +274,23 @@ async function validateCandidate(
     ["server.json", server.version],
     ["server.json rea-agents package", npmPackage.version],
   );
-  // A stale manifest keeps the previous plugin cache key or launches the
-  // previous server, so both are version authority like server.json.
   const launches = [];
   for (const path of PLUGIN_MANIFEST_PATHS) {
-    const manifest =
-      path === ".codex-plugin/plugin.json"
-        ? await readJson(git, sha, path, codexPluginManifestSchema)
-        : await readJson(git, sha, path, inlinePluginManifestSchema);
+    const codex = path === ".codex-plugin/plugin.json";
+    const manifest = await read(
+      path,
+      codex ? codexPluginManifestSchema : inlinePluginManifestSchema,
+    );
     versions.push([path, manifest.version]);
-    const server =
-      path === ".codex-plugin/plugin.json"
-        ? await readJson(
-            git,
-            sha,
-            ".codex-plugin/mcp.json",
-            codexServerConfigSchema,
-          )
-        : manifest;
+    const server = codex
+      ? await read(".codex-plugin/mcp.json", codexServerConfigSchema)
+      : manifest;
     launches.push([path, server.mcpServers.rea.args[1]]);
   }
-  const cursorManifest = await readJson(
-    git,
-    sha,
-    cursorPluginManifest,
-    versionSchema,
-  );
+  const cursorManifest = await read(cursorPluginManifest, versionSchema);
   versions.push([cursorPluginManifest, cursorManifest.version]);
-  const cursorServer = await readJson(
-    git,
-    sha,
-    cursorPluginServer,
-    cursorServerConfigSchema,
-  );
+  const cursorServer = await read(cursorPluginServer, cursorServerConfigSchema);
   const cursorPin = cursorServer.mcpServers.rea.args[1];
-  // Catalogs are generated and checked from this candidate by the release job;
-  // they are not version authority stored in the immutable source tree.
   const generated = await git([
     "show",
     `${sha}:src/generatedPackageMetadata.ts`,
@@ -346,9 +310,6 @@ async function validateCandidate(
       );
     }
   }
-  // The launcher checks the scalar pin against the runtime in its own package.
-  // Compare manifest versions first so a wholly stale candidate reports the
-  // shared version authority before this Marketplace package specifier.
   if (cursorPin !== `rea-agents@${version}`) {
     throw new Error(
       `${cursorPluginServer}@${sha} launches ${cursorPin}; release branch requires rea-agents@${version}.`,
@@ -388,7 +349,6 @@ async function validateCandidate(
   return commits.filter((commit) => !referencesCommit(references, commit));
 }
 
-/** Validate a recorded checkpoint and optional candidate using exact Git ancestry. */
 export async function inspectReleaseCheckpoint(git, options) {
   const { phase, stage, releaseBranch, sourceSha, candidateSha } = z
     .object({

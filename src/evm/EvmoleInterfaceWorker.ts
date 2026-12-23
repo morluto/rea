@@ -29,7 +29,6 @@ import { sha256Hex } from "../kernel/sha256Hex.js";
 
 class UnsupportedContainer extends Error {}
 
-/** Admit bounded encoded parts before allocating a complete worker reply. */
 const encodeReply = (
   reply: unknown,
   budget: number,

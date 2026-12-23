@@ -1,7 +1,13 @@
 import {
+  PLACEHOLDER_COVERAGE,
+  selectByteBoundedViewRowsWithSingleRowFallback,
+} from "./byteBoundedViewRows.js";
+import type { JsonValue } from "../jsonValue.js";
+import { completeSummaryView } from "./analysisViewBase.js";
+import { viewParentIdentity } from "./viewParentIdentity.js";
+import {
   analysisViewInputError,
   invalidAnalysisViewSubject,
-  invalidAnalysisView,
 } from "./analysisViewErrors.js";
 import { z } from "zod";
 import { uniqueSorted } from "../canonicalOrdering.js";
@@ -16,26 +22,19 @@ import {
   solcSourceRangeSchema,
   type SolcArtifact,
 } from "../evm/solcArtifact.js";
-import { err, ok, type Result } from "../result.js";
-import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import type { AnalysisViewParent } from "./analysisViewParent.js";
+import { err, ok } from "../result.js";
+import { createReportProjector } from "./analysisViewParent.js";
+import type { SummaryAnalysisView } from "./analysisViewShape.js";
 import {
-  ownedView,
-  type AdmittedView,
-  type SummaryAnalysisView,
-} from "./analysisViewShape.js";
-import {
-  completeWithinViewCoverage,
   pageViewCoverage,
   unknownViewCoverage,
 } from "./analysisViewCoverage.js";
 import {
-  analysisTextPage,
   analysisTextPageItemSchema,
+  byteBoundedTextItemView,
 } from "./analysisViewText.js";
 import { evidenceFileTarget } from "../evidence.js";
 
-/** Retained inferred candidates or exact text; offsets for text count UTF-16 code units. */
 export const evmViewRequestSchema = z.strictObject({
   kind: z.literal("evm"),
   facet: z.enum(["functions", "bytecode_hex", "stdout", "stderr"]),
@@ -48,10 +47,8 @@ export const evmViewItemSchema = z.union([
   analysisTextPageItemSchema,
 ]);
 
-// A carrier within the node cap can hold tens of thousands of diagnostic rows.
 const DIAGNOSTIC_PREVIEW_ROWS = 16;
 const REFERENCE_PREVIEW_ROWS = 16;
-// Longest carrier-controlled string a summary repeats; longer ones are counted.
 const SUMMARY_TEXT_CODE_UNITS = 256;
 
 const summaryTextSchema = z.union([
@@ -73,7 +70,6 @@ type PreviewRow = {
 const diagnosticSummary = (
   diagnostics: NonNullable<SolcArtifact["diagnostics"]>,
 ) => {
-  // One pass: count everything, keep at most one preview's worth of each kind.
   const errors: PreviewRow[] = [];
   const others: PreviewRow[] = [];
   let errorCount = 0;
@@ -100,7 +96,6 @@ const diagnosticSummary = (
   };
 };
 
-/** Counted preview; the exact rows stay in the parent Evidence. */
 const boundedRowsSchema = <T extends z.ZodType>(row: T) =>
   z.strictObject({
     total: z.number().int().nonnegative(),
@@ -135,7 +130,6 @@ const boundedReferences = (
   };
 };
 
-/** Selected compiler facts without duplicate bytecode, raw metadata, settings or diagnostic JSON. */
 const {
   object: _objectSchema,
   metadata: _metadataSchema,
@@ -148,7 +142,6 @@ const compilerArtifactSummarySchema = z.strictObject({
   placeholders: boundedRowsSchema(
     solcArtifactSchema.shape.placeholders.element,
   ),
-  // Counts plus a bounded, errors-first preview; every exact row stays in the parent Evidence.
   diagnostics: z
     .strictObject({
       total: z.number().int().nonnegative(),
@@ -206,7 +199,6 @@ const compilerArtifactSummary = (artifact: SolcArtifact) => {
   };
 };
 
-/** Complete inferred interface facts without the unrequested hex or duplicated stdout. */
 export const evmSummarySchema = z.strictObject({
   artifact: evmInterfaceSchema.shape.artifact,
   bytecode: evmInterfaceSchema.shape.bytecode.omit({ hex: true }),
@@ -224,67 +216,56 @@ export const evmSummarySchema = z.strictObject({
   limitations: evmInterfaceSchema.shape.limitations,
 });
 
-const readEvmInterface = createAnalysisViewResultReader(evmInterfaceSchema);
-
-/** Select already authenticated producer facts; no interpreter or provider is invoked. */
-export const projectEvmInterfaceView = (
-  parent: AnalysisViewParent,
-  admitted: AdmittedView,
-) => {
-  const view = ownedView<
-    SummaryAnalysisView | z.output<typeof evmViewRequestSchema>
-  >(admitted, "summary", "evm");
-  if (view === undefined)
-    return invalidAnalysisView("EVM Evidence supports summary and evm views.");
-  const parsed = readEvmInterface(parent);
-  if (!parsed.ok) return parsed;
-  const report = parsed.value;
-  const subject = evidenceFileTarget(parent);
-  if (
-    subject == null ||
-    subject.format !== "file" ||
-    subject.sha256 !== report.artifact.sha256
-  )
-    return invalidAnalysisViewSubject(
-      "EVM parent subject must identify the report's carrier format and SHA-256.",
-    );
-  if (report.compiler_artifact !== undefined) {
-    const input = inspectEvmInterfaceInputSchema.safeParse(parent.parameters);
-    if (!input.success || !matchesEvmInterfaceInput(report, input.data))
-      return err(
-        analysisViewInputError([
-          {
-            path: ["source", "parameters"],
-            reason: "invalid_value",
-            message:
-              "EVM compiler parent parameters must identify the exact carrier, encoding and compiler selection.",
-          },
-        ]),
+export const projectEvmInterfaceView = createReportProjector(
+  evmInterfaceSchema,
+  ["summary", "evm"],
+  "EVM Evidence supports summary and evm views.",
+  (
+    parent,
+    view: SummaryAnalysisView | z.output<typeof evmViewRequestSchema>,
+    report,
+  ) => {
+    const subject = evidenceFileTarget(parent);
+    if (
+      subject == null ||
+      subject.format !== "file" ||
+      subject.sha256 !== report.artifact.sha256
+    )
+      return invalidAnalysisViewSubject(
+        "EVM parent subject must identify the report's carrier format and SHA-256.",
       );
-  }
-  const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_evm_interface" as const,
-    parent_digest: parent.evidenceId.slice(3),
-    artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
-    limitations: uniqueSorted([...parent.limitations, ...report.limitations]),
-    unknowns: [
-      `Candidates remain inferred; discovery completeness, ${report.bytecode.kind === "unknown" ? "bytecode kind, " : ""}hardfork and deployment authenticity are unknown. Runtime execution was not performed.`,
-      ...(report.inference_status === "unavailable"
-        ? [
-            "Interface inference is unavailable for the selected compiler object; candidate total and exhaustion are unknown.",
-          ]
-        : []),
-    ],
-  };
-  if (view.kind === "summary") {
-    const { hex: _hex, ...bytecode } = report.bytecode;
-    const { stdout, ...diagnostics } = report.diagnostics;
-    return ok({
-      kind: "summary" as const,
-      view,
-      ...shared,
-      summary: {
+    if (report.compiler_artifact !== undefined) {
+      const input = inspectEvmInterfaceInputSchema.safeParse(parent.parameters);
+      if (!input.success || !matchesEvmInterfaceInput(report, input.data))
+        return err(
+          analysisViewInputError([
+            {
+              path: ["source", "parameters"],
+              reason: "invalid_value",
+              message:
+                "EVM compiler parent parameters must identify the exact carrier, encoding and compiler selection.",
+            },
+          ]),
+        );
+    }
+    const unavailable = report.inference_status === "unavailable";
+    const shared = {
+      ...viewParentIdentity(parent, "inspect_evm_interface"),
+      artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
+      limitations: uniqueSorted([...parent.limitations, ...report.limitations]),
+      unknowns: [
+        `Candidates remain inferred; discovery completeness, ${report.bytecode.kind === "unknown" ? "bytecode kind, " : ""}hardfork and deployment authenticity are unknown. Runtime execution was not performed.`,
+        ...(unavailable
+          ? [
+              "Interface inference is unavailable for the selected compiler object; candidate total and exhaustion are unknown.",
+            ]
+          : []),
+      ],
+    };
+    if (view.kind === "summary") {
+      const { hex: _hex, ...bytecode } = report.bytecode;
+      const { stdout, ...diagnostics } = report.diagnostics;
+      const summary = {
         artifact: report.artifact,
         bytecode,
         evidence_kind: report.evidence_kind,
@@ -303,43 +284,61 @@ export const projectEvmInterfaceView = (
           : { inference_status: report.inference_status }),
         diagnostics: { ...diagnostics, stdout_code_units: stdout.length },
         limitations: report.limitations,
-      },
-      coverage:
-        report.inference_status === "unavailable"
+      };
+      return unavailable
+        ? ok({
+            ...shared,
+            kind: "summary" as const,
+            view,
+            summary,
+            coverage: unknownViewCoverage(),
+          })
+        : completeSummaryView(shared, view, summary, report.functions.length);
+    }
+    if (view.facet === "functions") {
+      const envelope = { kind: "evm" as const, view, ...shared };
+      const { rows: item, total } =
+        selectByteBoundedViewRowsWithSingleRowFallback(
+          report.functions,
+          view,
+          { matches: undefined, project: (row) => row },
+          {
+            parentEvidenceId: parent.evidenceId,
+            facet: "EVM interface functions",
+            envelope: {
+              ...envelope,
+              item: [],
+              coverage: PLACEHOLDER_COVERAGE,
+            } as JsonValue,
+          },
+        );
+      return ok({
+        ...envelope,
+        item,
+        coverage: unavailable
           ? unknownViewCoverage()
-          : completeWithinViewCoverage(report.functions.length),
-    });
-  }
-  if (view.facet === "functions") {
-    const item = report.functions.slice(view.offset, view.offset + view.limit);
-    return ok({
-      kind: "evm" as const,
-      view,
-      item,
-      ...shared,
-      coverage:
-        report.inference_status === "unavailable"
-          ? unknownViewCoverage()
-          : pageViewCoverage(view.offset, item.length, report.functions.length),
-    });
-  }
-  const text =
-    view.facet === "bytecode_hex"
-      ? report.bytecode.hex
-      : report.diagnostics[view.facet];
-  if (text === null)
-    return err(
-      analysisViewInputError([
-        {
-          path: ["view", "facet"],
-          reason: "invalid_value",
-          message:
-            "Decoded bytecode hex is unavailable for the selected compiler object; inspect its compiler artifact evidence.",
-        },
-      ]),
+          : pageViewCoverage(view.offset, item.length, total),
+      });
+    }
+    const text =
+      view.facet === "bytecode_hex"
+        ? report.bytecode.hex
+        : report.diagnostics[view.facet];
+    if (text === null)
+      return err(
+        analysisViewInputError([
+          {
+            path: ["view", "facet"],
+            reason: "invalid_value",
+            message:
+              "Decoded bytecode hex is unavailable for the selected compiler object; inspect its compiler artifact evidence.",
+          },
+        ]),
+      );
+    return byteBoundedTextItemView(
+      text,
+      { kind: "evm" as const, view, ...shared },
+      view.facet,
     );
-  const page = analysisTextPage(text, view.offset, view.limit, view.facet);
-  return page.ok
-    ? ok({ kind: "evm" as const, view, ...page.value, ...shared })
-    : page;
-};
+  },
+);

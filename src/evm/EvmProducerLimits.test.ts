@@ -83,7 +83,6 @@ it.each(["hex", "solc-json"] as const)(
         hex: "60006000f3",
       },
     });
-    // A larger resource budget does not change the explicitly selected encoding contract.
     await writeFile(snapshot, "0xzz");
     expect(await inspect(4096, 2)).toMatchObject({
       ok: false,

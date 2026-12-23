@@ -42,10 +42,6 @@ interface LayoutContext {
   readonly word: (offset: number, value: bigint) => void;
 }
 
-/**
- * Authored multi-section ELF, PE and Mach-O images with separate `.text`,
- * `.rodata` / `__rodata` / `.rdata`, and `.data` / `__data` spans.
- */
 export const createGoRodataStringFixture = (
   options: GoRodataStringFixtureOptions,
 ) => {

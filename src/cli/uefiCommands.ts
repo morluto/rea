@@ -10,7 +10,10 @@ import type { UefiOperation } from "../domain/uefi/uefiFirmwareAnalysis.js";
 import { UEFI_PROVIDER_IDENTITY } from "../uefi/UefiProviderIdentity.js";
 import { contractNamed } from "./contractCliDescription.js";
 import { registerContractCommand } from "./contractCommand.js";
-import { inspectWithService } from "./contractCommandRunners.js";
+import {
+  bindProviderInspection,
+  inspectWithService,
+} from "./contractCommandRunners.js";
 import { cliDecimalField } from "./options.js";
 import type { CliInstance } from "./types.js";
 
@@ -22,20 +25,14 @@ const OFFSET_OPTIONS = {
 } as const;
 const targetOffset = cliDecimalField(z.number().int().nonnegative().optional());
 
-/** One-shot UEFI firmware CLI commands backed by the same workflows as MCP. */
 export const registerUefiCommands = (
   cli: CliInstance,
   logger: Logger,
 ): void => {
   const service = createUefiAnalysisService(createUefiAnalysisProvider());
+  const bind = bindProviderInspection(service, service);
   const run = (operation: UefiOperation) =>
-    inspectWithService(
-      () => ({
-        inspect: (input, options) => service.execute(operation, input, options),
-        close: () => service.close(),
-      }),
-      UEFI_PROVIDER_IDENTITY.id,
-    );
+    inspectWithService(bind(operation), UEFI_PROVIDER_IDENTITY.id);
 
   registerContractCommand(
     cli,

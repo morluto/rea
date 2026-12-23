@@ -500,7 +500,6 @@ describe("diagnostic and contract wrapper syntax", () => {
         },
       }),
     ).artifact;
-    // The genuine carrier keeps every wrapper token between its siblings.
     expect(solcArtifactSchema.safeParse(artifact).success).toBe(true);
     artifact.diagnostics![0]!.source_range = {
       start: artifact.contract_range.start - 2,
@@ -512,7 +511,6 @@ describe("diagnostic and contract wrapper syntax", () => {
 
   it("rejects a following diagnostic that leaves less than the wrappers after its contract", () => {
     const artifact = successful(carrier("6000")).artifact;
-    // Contract first: `}},"errors":[` is the minimum distance after it.
     artifact.diagnostics = [
       {
         raw_json: "{}",

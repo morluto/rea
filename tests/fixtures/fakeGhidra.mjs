@@ -23,6 +23,7 @@ const {
   transport,
   mode = "success",
   handshakeReports = {},
+  existingProject = false,
 } = configuration ?? {};
 
 if (
@@ -39,7 +40,6 @@ if (
 
 const OOME_LINE =
   "ERROR Abort due to Headless analyzer error: Java heap space (HeadlessAnalyzer) java.lang.OutOfMemoryError: Java heap space\n";
-// Exceeds the 8 MiB diagnostic retention budget in many small chunks.
 const floodStdout = async () => {
   const line = "INFO  fixture analyzer progress line\n";
   const block = line.repeat(Math.ceil((64 * 1024) / line.length));
@@ -50,7 +50,6 @@ const floodStdout = async () => {
   }
 };
 
-// The retention boundary ends exactly at the class-name prefix of a different identifier.
 const cutIdentifierAtBudget = async () => {
   const marker = "java.lang.OutOfMemoryError";
   let remaining = 8 * 1024 * 1024 - marker.length;
@@ -128,16 +127,17 @@ else {
       });
       const address = server.address();
       if (address === null || typeof address === "string") process.exit(65);
-      const pending = `${endpointPath}.pending`;
-      await writeFile(
-        pending,
-        `${JSON.stringify({
-          host: "127.0.0.1",
-          port: address.port,
-        })}\n`,
-        { flag: "wx" },
-      );
-      await rename(pending, endpointPath);
+      const contents = `${JSON.stringify({
+        host: "127.0.0.1",
+        port: address.port,
+      })}\n`;
+      if (process.platform === "win32") {
+        await writeFile(endpointPath, contents, { flag: "wx" });
+      } else {
+        const pending = `${endpointPath}.pending`;
+        await writeFile(pending, contents, { flag: "wx" });
+        await rename(pending, endpointPath);
+      }
     })();
   }
 }
@@ -165,7 +165,6 @@ const onSocketData = (socket, server, chunk, state) => {
   }
 };
 
-/** Tool-request failures that follow process output, as the Ghidra JVM prints them. */
 const handleOutputFailure = (socket, state) => {
   const oome = () =>
     writeThen(process.stderr, OOME_LINE, () => process.exit(1));
@@ -199,8 +198,6 @@ const handleRequest = (socket, server, request, state) => {
       );
       return;
     }
-    // A prototype or type edit changes the Program like a rename does. The
-    // hang mode never answers one and never applies it.
     if (
       request.method === "annotate_native_function" ||
       request.method === "define_native_data_types"
@@ -220,7 +217,6 @@ const handleRequest = (socket, server, request, state) => {
       void handleCheckpoint(socket, request, state);
       return;
     }
-    // A tool that never answers, so a caller is still active during close.
     if (
       (state.mode === "checkpoint_hold_close_hang_tool" ||
         state.mode === "checkpoint_hang_tool") &&
@@ -321,7 +317,6 @@ const handleRequest = (socket, server, request, state) => {
     handleCancel(socket, request, state);
     return;
   }
-  // A decompile that answers only once a cancel names it.
   if (
     state.mode.startsWith("interruptible_tools") &&
     request.method === "procedure_pseudo_code"
@@ -336,7 +331,6 @@ const handleRequest = (socket, server, request, state) => {
     const params = request.params;
     const insensitiveLiteral =
       params.mode === "literal" && params.case_sensitive === false;
-    // Fixed producer expectations deliberately do not reuse the host derivation.
     const candidates = new Map([
       ["source", "source"],
       ["ſOURCE", "source"],
@@ -361,7 +355,6 @@ const handleRequest = (socket, server, request, state) => {
       return;
     }
   }
-  // The bridge's per-procedure deadline: only this request fails.
   if (
     state.mode === "decompile_timed_out" &&
     request.method === "procedure_pseudo_code"
@@ -500,7 +493,6 @@ const handleRequest = (socket, server, request, state) => {
   }
 };
 
-/** A cancel has no reply of its own; the request it names answers. */
 function handleCancel(socket, request, state) {
   if (
     state.heldRequest === undefined ||
@@ -520,7 +512,6 @@ function handleCancel(socket, request, state) {
         },
   )}\n`;
   state.heldRequest = undefined;
-  // The second copy is a late reply for a request that already settled.
   socket.write(reply + reply);
 }
 
@@ -656,6 +647,7 @@ const handlePing = (socket, request, state) => {
       profileDigest: state.profileDigest,
       targetSha256: state.targetSha256,
       timedOut: state.mode === "analysis_timeout",
+      existingProject,
     }),
     ...handshakeReports,
   };

@@ -9,16 +9,9 @@ import {
   type YaraLauncher,
 } from "../../../src/yara/YaraMatchesProvider.js";
 
-/**
- * A yara stand-in. YARA_STUB_MODE selects the behavior; the last argument is
- * the scanned path and the arguments before it are the options and rules.
- * Rule arguments resolve as yara 4.6.0 resolves them: the whole argument,
- * relative to the working directory, when that file exists, and otherwise
- * the NAMESPACE:FILE split at the first colon.
- */
 export const YARA_STUB = String.raw`
 const fs = require("node:fs");
-const { dirname, resolve } = require("node:path");
+const { resolve } = require("node:path");
 const args = process.argv.slice(2);
 const target = args.at(-1);
 const ruleArgs = args.filter((value) => value.endsWith(".yar"));
@@ -38,17 +31,6 @@ const collectRuleNames = (filePath) => {
   const text = fs.readFileSync(fullPath, "utf8");
   const names = [];
   for (const line of text.split(/\r?\n/)) {
-    const inc = /^\s*include\s+"([^"]+)"\s*$/.exec(line);
-    if (inc) {
-      const targetInc = resolve(dirname(fullPath), inc[1]);
-      if (!fs.existsSync(targetInc)) {
-        // yara 4.x print_compiler_error, rule-less form.
-        process.stderr.write(filePath + "(1): error: can't open include file: " + inc[1] + "\n");
-        process.exit(1);
-      }
-      names.push(...collectRuleNames(targetInc));
-      continue;
-    }
     const rule = /^\s*rule\s+(\w+)/.exec(line);
     if (rule) names.push(rule[1]);
   }
@@ -111,13 +93,9 @@ export const YARA_STUB_SAMPLE = Buffer.from(
 export const YARA_STUB_RULE =
   'rule Packed { strings: $mz = "MZ" condition: $mz }\n';
 
-// The stand-in runs under node, so its process-table command is node rather
-// than the selected path; disable argv-prefix matching as interpreter-driven
-// launch scripts do. Process-group ownership is still verified.
 export const interpreterLauncher: YaraLauncher = (spawn) =>
   spawnOwnedProviderProcess({ ...spawn, expectedCommand: null });
 
-/** Write the stand-in as an executable node script named `yara-stub.cjs`. */
 export const writeYaraStub = async (root: string): Promise<string> => {
   const command = join(root, "yara-stub.cjs");
   await writeFile(command, `#!${process.execPath}\n${YARA_STUB}`, {
@@ -126,7 +104,6 @@ export const writeYaraStub = async (root: string): Promise<string> => {
   return command;
 };
 
-/** A service whose provider runs `command` through the interpreter launcher. */
 export const yaraStubService = (
   command: string,
   environment: Readonly<NodeJS.ProcessEnv>,
@@ -140,3 +117,30 @@ export const yaraStubService = (
     }),
     environment,
   );
+
+export const YARA_X_STUB = String.raw`
+const fs = process.getBuiltinModule("node:fs");
+const args = process.argv.slice(2);
+if (process.env.YARA_STUB_ARGS) fs.writeFileSync(process.env.YARA_STUB_ARGS, JSON.stringify({ args, cwd: process.cwd() }));
+const recording = JSON.parse(process.env.YR_STUB_RECORDING);
+const recordedRules = JSON.parse(process.env.YR_STUB_RULES ?? "[]");
+const rules = args.filter((value) => value.startsWith("rea:")).map((value) => value.slice(4));
+const rewrite = (text) => {
+  let result = text.replaceAll(recording.target, args.at(-1));
+  recordedRules.forEach((recorded, index) => {
+    if (rules[index] !== undefined) result = result.replaceAll(recorded, rules[index]);
+  });
+  return result;
+};
+process.stdout.write(rewrite(recording.stdout));
+process.stderr.write(rewrite(recording.stderr));
+process.exitCode = recording.exitCode;
+`;
+
+export const writeYaraXStub = async (root: string): Promise<string> => {
+  const command = join(root, "yr");
+  await writeFile(command, `#!${process.execPath}\n${YARA_X_STUB}`, {
+    mode: 0o755,
+  });
+  return command;
+};

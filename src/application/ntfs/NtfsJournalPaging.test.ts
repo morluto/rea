@@ -18,21 +18,13 @@ import { inspectNtfsJournalEvidence } from "./NtfsJournalService.js";
 import { createDeferred } from "../../../tests/fixtures/binarySession.js";
 import { awaitAcknowledgement } from "../../../tests/fixtures/lifecycleAcknowledgement.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
+import { emptyJournalMftRecord } from "../../../tests/fixtures/ntfsMftExtension.js";
 
 const acquisitions = async () => {
   const root = await createTestTempDirectory("rea-ntfs-cache-");
   const mftPath = join(root, "mft"),
     journalPath = join(root, "journal");
-  const mft = Buffer.alloc(1024);
-  mft.write("FILE");
-  mft.writeUInt16LE(48, 4);
-  mft.writeUInt16LE(3, 6);
-  mft.writeUInt16LE(2, 16);
-  mft.writeUInt16LE(56, 20);
-  mft.writeUInt32LE(64, 24);
-  mft.writeUInt32LE(1024, 28);
-  mft.writeUInt32LE(0xffffffff, 56);
-  for (const offset of [48, 510, 1022]) mft.writeUInt16LE(1, offset);
+  const mft = emptyJournalMftRecord(2);
   const journal = Buffer.alloc(192);
   for (let offset = 0; offset < 192; offset += 64) {
     journal.writeUInt32LE(64, offset);

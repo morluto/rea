@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
 import { PassThrough, type Readable } from "node:stream";
@@ -17,19 +16,15 @@ import {
   type JavaScriptWorkerMessage,
 } from "../../../src/javascript/analysis/JavaScriptAnalysisWorkerProtocol.js";
 import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
-import type { JavaScriptArtifactFile } from "../../../src/domain/javascript/javascriptArtifactFiles.js";
+import { javaScriptWorkerSource } from "../../fixtures/javascriptWorkerSource.js";
 import { staticCheckpointFacts } from "../../fixtures/javascriptWorkerCheckpoint.js";
 
-// The observer is attached before the protocol reader. A queued microtask
-// runs after both readers have synchronously processed the current chunk.
 const observeWorkerFrames = (
   stdout: Readable | null | undefined,
   observe: (frame: JavaScriptWorkerMessage, beforeEof: boolean) => void,
 ): void => {
   if (stdout === null || stdout === undefined)
     throw new Error("Expected fixture worker stdout pipe");
-  // The runtime attaches its diagnostic and protocol readers together after
-  // adopting the launch. Wait for that owner before starting a flowing reader.
   const attach = (event: string | symbol): void => {
     if (event !== "data") return;
     stdout.off("newListener", attach);
@@ -64,17 +59,7 @@ it("preserves buffered startup bytes until the runtime owns stdout", async () =>
   }
 });
 
-const sourceText = "export const observed = 1;";
-const file: JavaScriptArtifactFile = {
-  path: "app.mjs",
-  sha256: createHash("sha256").update(sourceText).digest("hex"),
-  container_sha256: "1".repeat(64),
-  bytes: Buffer.byteLength(sourceText),
-  inventory_artifact_id: "fixture-source",
-  kind: "javascript",
-  unpacked: false,
-  text: { included: true, value: sourceText },
-};
+const file = javaScriptWorkerSource("app.mjs", "export const observed = 1;");
 const ready =
   'process.stdout.write(JSON.stringify({kind:"ready",heap_limit_bytes:require("node:v8").getHeapStatistics().heap_size_limit})+"\\n");';
 const phaseAfterRequest =
@@ -757,7 +742,6 @@ it("admits a final valid control frame written after the worker exit event", asy
 
 it.each([
   ["at the start of stderr", 0],
-  // The 256 KiB retention budget keeps only the head; the report lies past it.
   ["past the retained stderr budget", 300 * 1024],
 ])(
   "retains the owned worker's V8 heap exhaustion classification %s",
@@ -780,8 +764,6 @@ it.each([
         expect(result.error.error).toBeInstanceOf(
           AnalysisResourceConstraintError,
         );
-        // The runtime's own report survives even when it lies past the
-        // retained stderr.
         expect(result.error.error.diagnostics).toMatchObject({
           runtime_exhaustion_report: {
             runtime: "v8",
@@ -794,10 +776,8 @@ it.each([
           expect(projected.message).toContain(
             "128 MiB V8 old-space heap (max_heap_mb)",
           );
-          // The adapter-neutral remediation names the request field; only
-          // the CLI renders its option.
           expect(projected.remediation.action).toContain(
-            "Increase max_heap_mb",
+            "Pass a larger max_heap_mb",
           );
           expect(projected.remediation.action).not.toContain("--max-heap-mb");
         } else {
@@ -808,7 +788,7 @@ it.each([
             "128 MiB V8 old-space heap (max_heap_mb)",
           );
           expect(projected.remediation.action).not.toContain(
-            "Increase max_heap_mb",
+            "Pass a larger max_heap_mb",
           );
         }
       }
@@ -1172,7 +1152,6 @@ it.each([
           ],
         });
         observeWorkerFrames(launched.process.stdout, (frame) => {
-          // This launcher observer precedes the worker's protocol reader.
           if (frame.kind === "phase") controller.abort(null);
           if (controller.signal.aborted && frame.kind === "failure")
             failureFrameSeenAfterAbort = true;

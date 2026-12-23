@@ -1,22 +1,23 @@
+import { hasUnpairedSurrogate } from "../kernel/hasUnpairedSurrogate.js";
 import { constants } from "node:buffer";
 import type { Writable } from "node:stream";
 
 import { estimateTokenCount } from "tokenx";
 
 import { analysisErrorProjectionSchema } from "../domain/analysisErrorProjectionSchema.js";
+import { FAILURE_DELIVERY } from "../domain/agentResultBudget.js";
 import { isRecord } from "../kernel/isRecord.js";
 import type { ParsedCliOutputArguments } from "./cliOutput.js";
-import {
-  cliOperationFailureIdentity,
-  cliOperationFailurePayload,
-  isCliCompletedFailureReport,
-} from "../cliLogging.js";
+import { CliOutcome, type CliFailureIdentity } from "../cliLogging.js";
 import {
   AnalysisInputError,
   AnalysisResourceConstraintError,
 } from "../domain/analysisErrorCore.js";
+import { isJsonOmittedValue } from "../domain/jsonSerialization.js";
 import { hostRangeErrorKind } from "../domain/parseFailure.js";
+import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { err, ok, type Result } from "../domain/result.js";
+import { appendToMapList } from "../domain/appendToMapList.js";
 import { formatTokenWindow } from "./tokenWindow.js";
 import {
   projectAnalysisError,
@@ -25,11 +26,11 @@ import {
 import {
   formatDelimitedOutputParts,
   formatCliOutput,
+  terminateCliOutput,
   prepareDelimitedOutput,
   delimitedOutputInputError,
   containsUnpairedSurrogate,
   containsUnrepresentableMarkdown,
-  hasUnpairedSurrogate,
 } from "./cliOutputFormatter.js";
 import {
   cliEvidencePublicationReceipt,
@@ -38,7 +39,7 @@ import {
 import type { CliResultControls } from "./cliResultControls.js";
 import { formatCliCallToAction, type CallToAction } from "./outputEnvelope.js";
 import { jsonLinesErrorRecord } from "./jsonLines.js";
-import type { OutputFilterPath } from "./outputFilter.js";
+import { resolveOutputFilter, type OutputFilterPath } from "./outputFilter.js";
 import { writeCliJsonLines } from "./jsonLinesOutput.js";
 import {
   ToonOutputCleanupFailure,
@@ -48,6 +49,7 @@ import {
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import {
   jsonOutputParts,
+  jsonTextForTokenCount,
   isTerminalOutput,
   writeJsonOutput,
   writeOutputParts,
@@ -55,25 +57,16 @@ import {
 } from "./jsonOutput.js";
 export { toonOutputCancellationStatus as cliOutputCancellationStatus } from "./toonOutput.js";
 
-/** Result metadata supplied by the command that actually ran. */
 export interface CliResultOutputMetadata {
   readonly command: string;
   readonly duration: string;
-  /** Terminal update notice; selected views and owned envelopes omit it. */
   readonly cta?: CallToAction | undefined;
   readonly renderOutput?: boolean;
-  /** The producer owns a failure document whose complete facts must survive filtering. */
   readonly failure?: boolean;
-  /**
-   * Flags of the per-call controls the result records, by contract field,
-   * collected only when a full-output envelope will show them.
-   */
   readonly cliControls?: CliResultControls | undefined;
-  /** Collects `cliControls` on demand. */
   readonly collectCliControls?: () => CliResultControls | undefined;
 }
 
-/** The full-output envelope's metadata: the CLI's presentation, not the result. */
 const resultMeta = (metadata: CliResultOutputMetadata) => ({
   command: metadata.command,
   duration: metadata.duration,
@@ -83,7 +76,6 @@ const resultMeta = (metadata: CliResultOutputMetadata) => ({
     : { cli_controls: { ...metadata.cliControls } }),
 });
 
-/** CLI-only issue tracker URL appended to human-TTY refusal hints. */
 const CLI_ISSUE_REPORT_URL = "https://github.com/morluto/rea/issues";
 
 const ISSUE_HINT_ERROR_CODES: ReadonlySet<AnalysisErrorProjection["code"]> =
@@ -96,11 +88,6 @@ const shouldAppendIssueReportHint = (
   projection.details?.reason === "file_format_rejected" ||
   projection.details?.constraint === "file_format_rejected";
 
-/**
- * Interactive terminal presentation gate for command-execution failures:
- * activates only when stdout is a TTY and no explicit format, full-output,
- * token, or filter control was requested.
- */
 const isHumanTerminalFailurePresentation = (
   options: ParsedCliOutputArguments,
   destination: Writable,
@@ -112,11 +99,6 @@ const isHumanTerminalFailurePresentation = (
   !options.tokenWindow &&
   options.filterOutput === undefined;
 
-/**
- * Render an `AnalysisErrorProjection` as concise plain text for a human
- * reading an interactive terminal. Never used for piped output, explicit
- * machine formats, or MCP responses.
- */
 const renderHumanAnalysisError = (
   projection: AnalysisErrorProjection,
 ): string => {
@@ -131,12 +113,6 @@ const renderHumanAnalysisError = (
   return `${lines.join("\n")}\n`;
 };
 
-/**
- * Concise human-TTY rendering prints only code, message, and remediation.
- * Bypass it whenever the failure carries preserved local evidence, inline
- * observations, published bundle receipts/errors, or incomplete-cleanup
- * resource records that would otherwise be dropped before exit.
- */
 const hasPreservedFailureEvidence = (
   projection: AnalysisErrorProjection,
 ): boolean => {
@@ -148,6 +124,7 @@ const hasPreservedFailureEvidence = (
     details.completed_observation !== undefined ||
     details.argument_observations !== undefined ||
     details.captured_output !== undefined ||
+    details[FAILURE_DELIVERY] !== undefined ||
     details.cleanup === "incomplete"
   )
     return true;
@@ -170,42 +147,34 @@ const hasPreservedFailureEvidence = (
 };
 
 const resolveHumanFailureProjection = (
-  value: unknown,
-  metadata: CliResultOutputMetadata,
+  outcome: CliOutcome,
   options: ParsedCliOutputArguments,
   destination: Writable,
 ): AnalysisErrorProjection | undefined => {
-  if (!isHumanTerminalFailurePresentation(options, destination))
+  if (
+    !isHumanTerminalFailurePresentation(options, destination) ||
+    outcome.failure?.kind !== "analysis"
+  )
     return undefined;
-  const candidate = metadata.failure
-    ? value
-    : cliOperationFailurePayload(value);
-  if (candidate === undefined || isCliCompletedFailureReport(value))
-    return undefined;
-  const parsed = analysisErrorProjectionSchema.safeParse(candidate);
-  if (!parsed.success || hasPreservedFailureEvidence(parsed.data))
-    return undefined;
-  return parsed.data;
+  const { projection } = outcome.failure;
+  return hasPreservedFailureEvidence(projection) ? undefined : projection;
 };
 
-/** Optional executable-owned result surface for one CLI invocation. */
 export interface CliResultOutput {
+  readonly isTerminal: boolean;
   readonly handled: boolean;
   readonly failed: boolean;
   readonly error: AnalysisErrorProjection | undefined;
-  /** Start another completed invocation on a reusable command registry. */
   begin(options: ParsedCliOutputArguments): void;
-  /** Wait for all queued destination writes before its process owner exits. */
   finish(): Promise<void>;
   write(value: unknown, metadata: CliResultOutputMetadata): Promise<boolean>;
-  /** Recover only before any stdout has been written. */
   recoverFormattingFailure(cause: unknown): Promise<boolean>;
 }
 
-/** Own result presentation, streaming writes and formatting recovery. */
 export const createCliResultOutput = (
   initialOptions: ParsedCliOutputArguments,
   destination: Writable,
+  finishRawOutput = () => writeOutputText(destination, ""),
 ): CliResultOutput | undefined => {
   let options = initialOptions;
   if (!options.validation.ok) return undefined;
@@ -217,6 +186,13 @@ export const createCliResultOutput = (
     | "md"
     | "csv"
     | "tsv";
+  const pendingPresentations = new Set<Promise<boolean>>();
+  const track = (presentation: Promise<boolean>): Promise<boolean> => {
+    pendingPresentations.add(presentation);
+    return presentation.finally(() => {
+      pendingPresentations.delete(presentation);
+    });
+  };
   let handled = false;
   let failed = false;
   let interrupted = false;
@@ -225,14 +201,31 @@ export const createCliResultOutput = (
     | {
         readonly metadata: CliResultOutputMetadata;
         readonly receipt: ReturnType<typeof cliEvidencePublicationReceipt>;
-        readonly originalFailure: ReturnType<
-          typeof cliOperationFailureIdentity
-        >;
+        readonly originalFailure: CliFailureIdentity | undefined;
       }
     | undefined;
+  const writeOwnedOutput = async (send: () => Promise<void>): Promise<true> => {
+    handled = true;
+    try {
+      await send();
+    } catch (cause: unknown) {
+      failed = true;
+      throw cause;
+    }
+    return true;
+  };
+  const presentationFailureDocument = (
+    failure: AnalysisErrorProjection,
+    metadata: CliResultOutputMetadata,
+  ) =>
+    options.fullOutput
+      ? {
+          ok: false,
+          error: failure,
+          meta: { command: metadata.command, duration: metadata.duration },
+        }
+      : failure;
   const recoverFormattingFailure = async (cause: unknown): Promise<boolean> => {
-    // A rejected command never reaches write(). Destination failures retain
-    // handled ownership. Only a completed, unwritten result can be replaced.
     const formattingCause =
       cause instanceof ToonOutputCleanupFailure
         ? cause.outputFailure?.cause
@@ -278,11 +271,25 @@ export const createCliResultOutput = (
         },
         {
           cause: formattingCause,
-          retryable: false,
-          remediationAction:
-            stagingCapacity === undefined
-              ? "Use --format json to stream the complete result, or narrow it with --filter-output. Token limits are applied after formatting and cannot avoid this constraint."
-              : "Free space in the system temporary directory, use --format json, or narrow the result with --filter-output.",
+          ...(stagingCapacity === undefined
+            ? fixedAllowanceOptions(
+                "The JavaScript runtime single-string length limit",
+                "output",
+                {
+                  limit: constants.MAX_STRING_LENGTH,
+                  unit: "code_units",
+                  narrowing:
+                    "Use --format json to stream the complete result, or narrow it with --filter-output; token limits are applied after formatting and cannot avoid this constraint.",
+                },
+              )
+            : {
+                measuredExhaustion: true as const,
+                ...(stagingCapacity === "EFBIG"
+                  ? { retryable: false as const }
+                  : {}),
+                remediationAction:
+                  "Free space in the system temporary directory, use --format json, or narrow the result with --filter-output.",
+              }),
         },
       ),
       completed.receipt,
@@ -296,58 +303,42 @@ export const createCliResultOutput = (
           )
         : refusal,
     );
-    const document = options.fullOutput
-      ? {
-          ok: false,
-          error,
-          meta: {
-            command: completed.metadata.command,
-            duration: completed.metadata.duration,
-          },
-        }
-      : error;
-    // Recovery must remain actionable even when a token window/count was
-    // requested. Do not apply those controls to this small typed failure.
+    const document = presentationFailureDocument(error, completed.metadata);
     const recoveryFormat =
       format === "csv" || format === "tsv" ? "json" : format;
     const text = formatCliOutput(
       format === "jsonl" ? jsonLinesErrorRecord(document) : document,
       recoveryFormat,
     );
-    handled = true;
-    try {
-      await writeOutputText(destination, `${text}\n`);
-    } catch (writeFailure: unknown) {
-      failed = true;
-      throw writeFailure;
-    }
-    return true;
+    return writeOwnedOutput(() =>
+      writeOutputText(destination, terminateCliOutput(text, recoveryFormat)),
+    );
   };
   const write = async (
-    value: unknown,
+    input: unknown,
     metadata: CliResultOutputMetadata,
   ): Promise<boolean> => {
     completed = undefined;
-    // Only the full-output envelope shows the result's control flags, so the
-    // result is read for them only then.
+    const outcome = input instanceof CliOutcome ? input : new CliOutcome(input);
+    const { value } = outcome;
     const cliControls = options.fullOutput
       ? metadata.collectCliControls?.()
       : undefined;
     const selectedMetadata =
       cliControls === undefined ? metadata : { ...metadata, cliControls };
-    const filterPaths = options.filterPaths?.ok
-      ? options.filterPaths.value
+    const filterSelections = options.filterSelections?.ok
+      ? options.filterSelections.value
       : undefined;
     const operationFailure = metadata.failure
       ? value
-      : format === "jsonl" || options.fullOutput || filterPaths !== undefined
-        ? cliOperationFailurePayload(value)
+      : format === "jsonl" ||
+          options.fullOutput ||
+          filterSelections !== undefined
+        ? outcome.failurePayload
         : undefined;
-    // These presentations own complete documents. A terminal notice must not
-    // become part of their selected view, retained envelope or token count.
     const ownsDocument =
       operationFailure !== undefined ||
-      (filterPaths !== undefined && filterPaths.length > 0) ||
+      (filterSelections !== undefined && filterSelections.length > 0) ||
       (options.tokenWindow && !options.tokenCount) ||
       (options.fullOutput &&
         (options.tokenCount || selectedMetadata.cliControls !== undefined));
@@ -358,7 +349,7 @@ export const createCliResultOutput = (
     let renderedHumanFailure = false;
     try {
       const written = await writeResult(
-        value,
+        outcome,
         presentedMetadata,
         operationFailure,
         () => {
@@ -393,6 +384,9 @@ export const createCliResultOutput = (
     }
   };
   return {
+    get isTerminal() {
+      return isTerminalOutput(destination);
+    },
     get handled() {
       return handled;
     },
@@ -411,63 +405,51 @@ export const createCliResultOutput = (
       error = undefined;
       completed = undefined;
     },
-    finish() {
-      return interrupted ? Promise.resolve() : writeOutputText(destination, "");
+    async finish() {
+      if (!interrupted && pendingPresentations.size > 0)
+        await Promise.allSettled(pendingPresentations);
+      if (!interrupted) await finishRawOutput();
     },
-    write,
-    recoverFormattingFailure,
+    write: (value, metadata) => track(write(value, metadata)),
+    recoverFormattingFailure: (cause) => track(recoverFormattingFailure(cause)),
   };
 
   async function writeResult(
-    value: unknown,
+    outcome: CliOutcome,
     metadata: CliResultOutputMetadata,
     reportedFailure: unknown,
     onHumanFailure: () => void,
   ): Promise<boolean> {
+    const { value, failure } = outcome;
     completed = {
       metadata,
       receipt: cliEvidencePublicationReceipt(),
-      originalFailure: cliOperationFailureIdentity(value),
+      originalFailure:
+        failure?.kind === "analysis" ? failure.identity : undefined,
     };
     const humanFailure = resolveHumanFailureProjection(
-      value,
-      metadata,
+      outcome,
       options,
       destination,
     );
     if (humanFailure !== undefined) {
       onHumanFailure();
-      handled = true;
-      try {
-        await writeOutputText(
-          destination,
-          renderHumanAnalysisError(humanFailure),
-        );
-      } catch (cause: unknown) {
-        failed = true;
-        throw cause;
-      }
-      return true;
+      return writeOwnedOutput(() =>
+        writeOutputText(destination, renderHumanAnalysisError(humanFailure)),
+      );
     }
-    const filterPaths = options.filterPaths?.ok
-      ? options.filterPaths.value
+    const filterPaths = options.filterSelections?.ok
+      ? resolveOutputFilter(value, options.filterSelections.value)
       : undefined;
-    // A completed report with a failed verdict, such as an unhealthy doctor
-    // report, is still the command's result: --filter-output selects from it.
-    // The selection then stands in for the report in the full-output envelope.
-    // Whether the outcome failed is decided before selection, so a selection
-    // that omits the health signal, or selects nothing, never turns it into a
-    // success. JSONL frames every classified failure whole.
     const reportSelection =
       reportedFailure !== undefined &&
       filterPaths !== undefined &&
       format !== "csv" &&
       format !== "tsv" &&
       format !== "jsonl" &&
-      isCliCompletedFailureReport(value)
+      failure?.kind === "completedReport"
         ? applyCliOutputFilter(value, filterPaths)
         : undefined;
-    // An invalid selection is reported as a filter error below instead.
     const failureReported =
       reportedFailure !== undefined && reportSelection?.ok !== false;
     const operationFailure =
@@ -484,8 +466,6 @@ export const createCliResultOutput = (
       !ownsFilteredOutput
     )
       return false;
-    // Suppressed human presentation must never erase
-    // the typed failure that this boundary already owns.
     if (
       !failureReported &&
       metadata.renderOutput === false &&
@@ -497,30 +477,24 @@ export const createCliResultOutput = (
     if (format === "csv" || format === "tsv") {
       const meta = resultMeta(metadata);
       if (failureReported) {
-        const parsedFailure =
-          analysisErrorProjectionSchema.safeParse(operationFailure);
-        error = parsedFailure.success
-          ? parsedFailure.data
-          : projectAnalysisError(
-              delimitedOutputInputError(
-                ["--format"],
-                "CSV/TSV output was not produced because the command did not return a successful row collection.",
-                metadata.command,
-              ),
-            );
-        handled = true;
-        try {
-          await writeJsonOutput(
+        error =
+          failure?.kind === "analysis"
+            ? failure.projection
+            : projectAnalysisError(
+                delimitedOutputInputError(
+                  ["--format"],
+                  "CSV/TSV output was not produced because the command did not return a successful row collection.",
+                  metadata.command,
+                ),
+              );
+        return writeOwnedOutput(() =>
+          writeJsonOutput(
             options.fullOutput
               ? { ok: false, error: operationFailure, meta }
               : operationFailure,
             destination,
-          );
-        } catch (cause: unknown) {
-          failed = true;
-          throw cause;
-        }
-        return true;
+          ),
+        );
       }
       const selection = resolveDelimitedRows(
         value,
@@ -537,27 +511,19 @@ export const createCliResultOutput = (
         error = projectAnalysisError(
           retainCliPublicationOnError(prepared.error),
         );
-        handled = true;
-        try {
-          await writeJsonOutput(
+        await writeOwnedOutput(() =>
+          writeJsonOutput(
             options.fullOutput ? { ok: false, error, meta } : error,
             destination,
-          );
-        } catch (writeFailure: unknown) {
-          failed = true;
-          throw writeFailure;
-        }
+          ),
+        );
       } else {
-        handled = true;
-        try {
-          await writeOutputParts(
+        await writeOwnedOutput(() =>
+          writeOutputParts(
             destination,
             formatDelimitedOutputParts(prepared.value),
-          );
-        } catch (cause: unknown) {
-          failed = true;
-          throw cause;
-        }
+          ),
+        );
       }
       return true;
     }
@@ -586,17 +552,17 @@ export const createCliResultOutput = (
           ),
         ),
       );
-      const document = options.fullOutput
-        ? {
-            ok: false,
-            error,
-            meta: { command: metadata.command, duration: metadata.duration },
-          }
-        : error;
+      const document = presentationFailureDocument(error, metadata);
       handled = true;
       await writeOutputText(
         destination,
-        `${formatCliOutput(format === "jsonl" ? jsonLinesErrorRecord(document) : document, format)}\n`,
+        terminateCliOutput(
+          formatCliOutput(
+            format === "jsonl" ? jsonLinesErrorRecord(document) : document,
+            format,
+          ),
+          format,
+        ),
       );
       return true;
     }
@@ -631,24 +597,10 @@ export const createCliResultOutput = (
           ),
         ),
       );
-      const document = options.fullOutput
-        ? {
-            ok: false,
-            error,
-            meta: { command: metadata.command, duration: metadata.duration },
-          }
-        : error;
-      handled = true;
-      try {
-        await writeOutputText(
-          destination,
-          `${formatCliOutput(document, format)}\n`,
-        );
-      } catch (cause: unknown) {
-        failed = true;
-        throw cause;
-      }
-      return true;
+      const document = presentationFailureDocument(error, metadata);
+      return writeOwnedOutput(() =>
+        writeOutputText(destination, `${formatCliOutput(document, format)}\n`),
+      );
     };
     if (
       format === "md" &&
@@ -656,13 +608,15 @@ export const createCliResultOutput = (
       containsUnrepresentableMarkdown(selected)
     )
       return refuseUnrepresentableText();
+    const ownsSuccessfulTokenWindow =
+      !failureReported &&
+      options.tokenWindow &&
+      !options.tokenCount &&
+      format !== "json" &&
+      format !== "jsonl";
     if (format === "toon") {
-      // Scalar strings can be counted or sliced directly. Structured TOON
-      // documents must be representable before the encoder can produce text.
       const usesRawString =
-        typeof selected === "string" &&
-        !failureReported &&
-        (options.tokenCount ? !options.fullOutput : options.tokenWindow);
+        typeof selected === "string" && ownsSuccessfulTokenWindow;
       if (!usesRawString && containsUnpairedSurrogate(selected))
         return refuseUnrepresentableText();
     }
@@ -672,15 +626,8 @@ export const createCliResultOutput = (
       Array.isArray(selected)
         ? normalizeJsonArrayValues(selected)
         : selected;
-    const ownsSuccessfulTokenWindow =
-      !failureReported &&
-      options.tokenWindow &&
-      !options.tokenCount &&
-      format !== "json" &&
-      format !== "jsonl";
-    if (format === "jsonl") {
-      handled = true;
-      try {
+    if (format === "jsonl")
+      return writeOwnedOutput(async () => {
         error = await writeCliJsonLines(
           {
             ...options,
@@ -696,12 +643,7 @@ export const createCliResultOutput = (
           },
           destination,
         );
-      } catch (cause: unknown) {
-        failed = true;
-        throw cause;
-      }
-      return true;
-    }
+      });
     const meta = resultMeta(metadata);
     const errorDocument = envelopeFailed
       ? fullFailureEnvelope(
@@ -718,49 +660,21 @@ export const createCliResultOutput = (
         : filtered === undefined
           ? { ok: true, meta }
           : { ok: true, data: filtered, meta }
-      : // A selected null is a value; only a selection with no JSON value
-        // falls back to the empty document.
-        filtered === undefined ||
-          typeof filtered === "function" ||
-          typeof filtered === "symbol"
+      : isJsonOmittedValue(filtered)
         ? {}
         : filtered;
     if (options.tokenCount) {
-      // Token counting materializes JSON. Measure its UTF-16 expansion before
-      // allowing that allocation, independently of UTF-8 bytes. Other formats
-      // require a complete formatted string.
-      const tokenValue = document;
-      let characters = 0;
-      if (format === "json") {
-        for (const part of jsonOutputParts(
-          tokenValue,
-          format,
-          isTerminalOutput(destination),
-        ))
-          characters += part.length;
-      }
-      if (characters <= constants.MAX_STRING_LENGTH) {
-        let formatted: string;
-        if (format === "json") {
-          // Reuse the writer's exact representation after its capacity admission.
-          // tokenx requires one string; retain only this bounded formatted value.
-          formatted = "";
-          for (const part of jsonOutputParts(
-            tokenValue,
-            format,
-            isTerminalOutput(destination),
-          ))
-            formatted += part;
-        } else formatted = `${formatCliOutput(tokenValue, format)}\n`;
-        const count = estimateTokenCount(formatted);
-        handled = true;
-        try {
-          await writeOutputText(destination, `${count}\n`);
-          return true;
-        } catch (cause: unknown) {
-          failed = true;
-          throw cause;
-        }
+      const formatted =
+        format === "json"
+          ? jsonTextForTokenCount(() =>
+              jsonOutputParts(document, "json", isTerminalOutput(destination)),
+            )
+          : ok(terminateCliOutput(formatCliOutput(document, format), format));
+      if (formatted.ok) {
+        const count = estimateTokenCount(formatted.value);
+        return writeOwnedOutput(() =>
+          writeOutputText(destination, `${count}\n`),
+        );
       }
       error = projectAnalysisError(
         retainCliPublicationOnError(
@@ -769,28 +683,31 @@ export const createCliResultOutput = (
             "memory",
             "Token counting requires a formatted string larger than the runtime permits.",
             {
-              formatted_characters: characters,
+              formatted_characters: formatted.error,
               max_string_characters: constants.MAX_STRING_LENGTH,
             },
-            {
-              remediationAction:
-                "Remove --token-count to stream the complete JSON result, or narrow it with --filter-output.",
-            },
+            fixedAllowanceOptions(
+              "The JavaScript runtime single-string length limit",
+              "output",
+              {
+                limit: constants.MAX_STRING_LENGTH,
+                unit: "code_units",
+                narrowing:
+                  "Remove --token-count to stream the complete JSON result, or narrow it with --filter-output.",
+              },
+            ),
           ),
         ),
       );
     }
     if (ownsSuccessfulTokenWindow) {
-      // Ordinary Markdown windows share rendering/counting's document, including
-      // its missing-selection fallback. Full output windows budget the data
-      // separately from their envelope and retain that policy.
-      const formatted = formatCliOutput(
-        format === "md" && !options.fullOutput ? document : filtered,
-        format,
-      );
+      const windowValue =
+        format === "md" && !options.fullOutput ? document : filtered;
+      const formatted =
+        format === "toon" && typeof windowValue === "string"
+          ? windowValue
+          : formatCliOutput(windowValue, format);
       const window = formatTokenWindow(formatted, options);
-      // Keep the established empty human/agent presentation. Nonempty text
-      // already belongs to this formatter, even when the whole result fits.
       if (!window.truncated && !options.fullOutput && formatted === "")
         return false;
 
@@ -798,34 +715,24 @@ export const createCliResultOutput = (
         return refuseUnrepresentableText();
       const outputDocument = options.fullOutput
         ? formatCliOutput(
-            window.truncated
-              ? {
-                  ok: true,
-                  data: window.text,
-                  meta: {
-                    ...resultMeta(metadata),
-                    ...(window.nextOffset === undefined
-                      ? {}
-                      : { nextOffset: window.nextOffset }),
-                  },
-                }
-              : { ok: true, data: filtered, meta },
+            {
+              ok: true,
+              data: window.truncated ? window.text : filtered,
+              meta: window.truncated
+                ? tokenWindowMeta(resultMeta(metadata), window.nextOffset)
+                : meta,
+            },
             format,
           )
         : window.text;
-      handled = true;
-      try {
-        await writeOutputText(
+      return writeOwnedOutput(() =>
+        writeOutputText(
           destination,
           outputDocument.endsWith("\n")
             ? outputDocument
             : `${outputDocument}\n`,
-        );
-      } catch (cause: unknown) {
-        failed = true;
-        throw cause;
-      }
-      return true;
+        ),
+      );
     }
     if (format === "toon") {
       await writeToonOutput(
@@ -838,7 +745,6 @@ export const createCliResultOutput = (
       );
       return true;
     }
-    // Once writing starts, a failed destination must not receive another document.
     const formattedText =
       format === "json" ? undefined : formatCliOutput(document, format);
     if (
@@ -849,29 +755,29 @@ export const createCliResultOutput = (
       operationFailure === undefined
     )
       return false;
-    handled = true;
-    try {
-      if (formattedText !== undefined) {
-        // Retain the complete owned projection at the output boundary.
-        await writeOutputText(destination, `${formattedText}\n`);
-      } else {
-        await writeJsonOutput(
-          error === undefined
-            ? document
-            : options.fullOutput
-              ? { ok: false, error, meta }
-              : error,
-          destination,
-          format as "json" | "jsonl",
-        );
-      }
-    } catch (cause: unknown) {
-      failed = true;
-      throw cause;
-    }
-    return true;
+    return writeOwnedOutput(() =>
+      formattedText !== undefined
+        ? writeOutputText(
+            destination,
+            terminateCliOutput(formattedText, format),
+          )
+        : writeJsonOutput(
+            error === undefined
+              ? document
+              : options.fullOutput
+                ? { ok: false, error, meta }
+                : error,
+            destination,
+            format as "json" | "jsonl",
+          ),
+    );
   }
 };
+
+const tokenWindowMeta = (
+  meta: Readonly<Record<string, unknown>>,
+  nextOffset: number | undefined,
+) => ({ ...meta, ...(nextOffset === undefined ? {} : { nextOffset }) });
 
 const fullFailureEnvelope = (
   failure: unknown,
@@ -888,12 +794,7 @@ const fullFailureEnvelope = (
   return {
     ok: false,
     error: window.text,
-    meta: {
-      ...meta,
-      ...(window.nextOffset === undefined
-        ? {}
-        : { nextOffset: window.nextOffset }),
-    },
+    meta: tokenWindowMeta(meta, window.nextOffset),
   };
 };
 
@@ -947,37 +848,30 @@ const delimitedMetadata = (
   format: "csv" | "tsv",
   metadata: CliResultOutputMetadata,
 ): Readonly<Record<string, unknown>> => {
-  const valueFromOwner = (
-    key: string,
-  ): { readonly found: boolean; readonly value: unknown } => {
-    for (let index = selection.ancestors.length - 1; index >= 0; index -= 1) {
-      const owner = selection.ancestors[index]!;
-      if (Object.hasOwn(owner, key)) return { found: true, value: owner[key] };
-    }
-    return { found: false, value: undefined };
-  };
+  const ownerOf = (key: string) =>
+    selection.ancestors.findLast((owner) => Object.hasOwn(owner, key));
   const projectOwnFields = (
     keys: readonly string[],
   ): Readonly<Record<string, unknown>> =>
     Object.fromEntries(
       keys.flatMap((key) => {
-        const found = valueFromOwner(key);
-        return found.found ? [[key, found.value]] : [];
+        const owner = ownerOf(key);
+        return owner === undefined ? [] : [[key, owner[key]]];
       }),
     );
-  const metadataValue = (key: string): unknown => valueFromOwner(key).value;
+  const metadataValue = (key: string): unknown => ownerOf(key)?.[key] ?? null;
   return {
     version: 1,
     format,
     command: metadata.command,
     duration: metadata.duration,
     selected_path: selection.path,
-    coverage: metadataValue("coverage") ?? null,
-    source_coverage: metadataValue("source_coverage") ?? null,
-    source_complete: metadataValue("source_complete") ?? null,
-    view: metadataValue("view") ?? null,
-    limitations: metadataValue("limitations") ?? null,
-    unknowns: metadataValue("unknowns") ?? null,
+    coverage: metadataValue("coverage"),
+    source_coverage: metadataValue("source_coverage"),
+    source_complete: metadataValue("source_complete"),
+    view: metadataValue("view"),
+    limitations: metadataValue("limitations"),
+    unknowns: metadataValue("unknowns"),
     provenance: projectOwnFields([
       "parent_evidence_id",
       "parent_operation",
@@ -988,6 +882,9 @@ const delimitedMetadata = (
       "offset",
       "limit",
       "total",
+      "total_matches",
+      "has_more",
+      "next_cursor",
       "next_offset",
       "truncated",
       "pagination",
@@ -995,7 +892,6 @@ const delimitedMetadata = (
   };
 };
 
-/** Apply the parsed output path grammar while merging sibling array selections. */
 type FilterProjection = Result<unknown, string>;
 
 const applyCliOutputFilter = (
@@ -1004,14 +900,12 @@ const applyCliOutputFilter = (
 ): FilterProjection => {
   if (paths.length === 0) return ok(value);
   if (Array.isArray(value)) {
-    if (paths.some((path) => path[0] !== undefined && "start" in path[0]))
+    if (paths.some((path) => path[0] !== undefined && !("key" in path[0])))
       return projectArraySlices(
         value,
         paths.flatMap((path) => {
           const first = path[0];
-          if (first === undefined || "start" in first) return [path];
-          // Root keys retain implicit per-record traversal, including
-          // numeric keys. Only nested array keys address array positions.
+          if (first === undefined || !("key" in first)) return [path];
           return expandImplicitArrayPath(value, path);
         }),
       );
@@ -1046,7 +940,6 @@ const applyCliOutputFilter = (
   return projectObjectPaths(value, paths);
 };
 
-/** Preserve implicit traversal through every root-array layer before merging slices. */
 const expandImplicitArrayPath = (
   value: unknown,
   path: OutputFilterPath,
@@ -1068,7 +961,6 @@ const expandImplicitArrayPath = (
     : [];
 };
 
-/** Build a fresh object projection; a path ending at a key selects its subtree. */
 const projectObjectPaths = (
   value: unknown,
   paths: readonly OutputFilterPath[],
@@ -1078,9 +970,7 @@ const projectObjectPaths = (
   for (const path of paths) {
     const [segment, ...tail] = path;
     if (segment === undefined || !("key" in segment)) continue;
-    const siblings = byKey.get(segment.key) ?? [];
-    siblings.push(tail);
-    byKey.set(segment.key, siblings);
+    appendToMapList(byKey, segment.key, tail);
   }
   const result = new Map<string, unknown>();
   for (const key of [...byKey.keys()].sort()) {
@@ -1099,35 +989,37 @@ const projectObjectPaths = (
   return ok(Object.fromEntries(result));
 };
 
-/** Keep key-only array projections compatible; mixed projections use source indices. */
 const projectChildPaths = (
   value: unknown,
   paths: readonly OutputFilterPath[],
 ): FilterProjection => {
   if (typeof value !== "object" || value === null) return ok(undefined);
   return Array.isArray(value) &&
-    paths.some((path) => path[0] !== undefined && "start" in path[0])
+    paths.some((path) => path[0] !== undefined && !("key" in path[0]))
     ? projectArraySlices(value, paths)
     : projectObjectPaths(value, paths);
 };
 
-/** Union sliced rows and explicit array indices, then emit them in source order. */
+interface FilterInterval {
+  readonly start: number;
+  readonly end: number;
+  readonly tail: OutputFilterPath;
+  readonly order: number;
+}
+
 const projectArraySlices = (
   source: readonly unknown[],
   paths: readonly OutputFilterPath[],
 ): FilterProjection => {
-  const selected = new Map<number, OutputFilterPath[]>();
-  const select = (index: number, tail: OutputFilterPath): void => {
-    const siblings = selected.get(index) ?? [];
-    siblings.push(tail);
-    selected.set(index, siblings);
+  const intervals: FilterInterval[] = [];
+  const select = (start: number, end: number, tail: OutputFilterPath): void => {
+    if (start < end)
+      intervals.push({ start, end, tail, order: intervals.length });
   };
   for (const path of paths) {
     const [segment, ...tail] = path;
     if (segment === undefined) continue;
     if ("key" in segment) {
-      // Canonical own array indices share the same identity as slice positions.
-      // Missing properties contribute nothing, as in key-only projections.
       if (!Object.hasOwn(source, segment.key)) continue;
       const index = Number(segment.key);
       if (
@@ -1139,27 +1031,60 @@ const projectArraySlices = (
         return err(
           `The --filter-output selection mixes array slices with the non-index property ${JSON.stringify(segment.key)}. These selections cannot share an array result.`,
         );
-      select(index, tail);
+      select(index, index + 1, tail);
       continue;
     }
-    const start = normalizeSliceIndex(segment.start, source.length);
-    const end = normalizeSliceIndex(segment.end, source.length);
-    for (let index = start; index < end; index += 1) select(index, tail);
+    if ("index" in segment) {
+      const { index } = segment;
+      const position = index < 0 ? source.length + index : index;
+      if (position >= 0 && position < source.length)
+        select(position, position + 1, tail);
+      continue;
+    }
+    select(
+      normalizeSliceIndex(segment.start, source.length),
+      normalizeSliceIndex(segment.end, source.length),
+      tail,
+    );
   }
+  intervals.sort((left, right) => left.start - right.start);
+  return projectIntervals(source, intervals);
+};
+
+const projectIntervals = (
+  source: readonly unknown[],
+  intervals: readonly FilterInterval[],
+): FilterProjection => {
   const result: unknown[] = [];
-  for (const index of [...selected.keys()].sort(
-    (left, right) => left - right,
-  )) {
-    const siblings = selected.get(index)!;
-    const item = source[index];
-    if (siblings.some((path) => path.length === 0)) {
-      result.push(item === undefined ? null : item);
-      continue;
+  let active: FilterInterval[] = [];
+  let next = 0;
+  let start = 0;
+  while (next < intervals.length || active.length > 0) {
+    if (active.length === 0) start = intervals[next]!.start;
+    if (intervals[next]?.start === start) {
+      while (intervals[next]?.start === start) active.push(intervals[next++]!);
+      if (active.length > 1)
+        active.sort((left, right) => left.order - right.order);
     }
-    const projection = projectChildPaths(item, siblings);
-    if (!projection.ok) return projection;
-    // Slices have historically retained selected scalar rows as empty objects.
-    result.push(projection.value ?? {});
+    let end = intervals[next]?.start ?? source.length;
+    const siblings: OutputFilterPath[] = [];
+    for (const interval of active) {
+      end = Math.min(end, interval.end);
+      siblings.push(interval.tail);
+    }
+    const wholeRow = siblings.some((path) => path.length === 0);
+    for (let index = start; index < end; index += 1) {
+      const item = source[index];
+      if (wholeRow) {
+        result.push(item === undefined ? null : item);
+        continue;
+      }
+      const projection = projectChildPaths(item, siblings);
+      if (!projection.ok) return projection;
+      result.push(projection.value ?? {});
+    }
+    active = active.filter((interval) => interval.end > end);
+    start = end;
   }
   return ok(result);
 };
@@ -1171,23 +1096,15 @@ const normalizeSliceIndex = (index: number, length: number): number => {
     : Math.min(integer, length);
 };
 
-/**
- * The streaming JSON writer requires JSON values in arrays. Copy only array
- * branches that need normalization so a parent selection never mutates its
- * source value.
- */
 const normalizeJsonArrayValues = (source: unknown[]): unknown[] => {
   let result: unknown[] | undefined;
   for (let index = 0; index < source.length; index += 1) {
     const value: unknown = source[index];
-    const normalized =
-      value === undefined ||
-      typeof value === "function" ||
-      typeof value === "symbol"
-        ? null
-        : Array.isArray(value)
-          ? normalizeJsonArrayValues(value)
-          : value;
+    const normalized = isJsonOmittedValue(value)
+      ? null
+      : Array.isArray(value)
+        ? normalizeJsonArrayValues(value)
+        : value;
     if (normalized !== value) {
       result ??= source.slice();
       result[index] = normalized;

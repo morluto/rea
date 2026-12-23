@@ -24,7 +24,6 @@ const segment = (name: string, start: string, end: string) => ({
   permissions: "r--",
 });
 
-/** Unsorted segments with an adjacent boundary, a gap, and a one-byte range above 2^53. */
 const SEGMENTS = [
   segment(".huge", "0x20000000000001", "0x20000000000002"),
   segment(".data", "0x2000", "0x3000"),
@@ -56,14 +55,11 @@ const MODERN_WITHOUT_SURVEY = [
 ];
 
 interface Upstream {
-  /** Answer for the lookup of the queried address; default is "Not a function". */
   readonly lookup?: (query: string) => JsonValue;
   readonly survey?: JsonValue;
   readonly tools?: readonly string[];
   readonly surveyFailure?: "error" | "preview";
-  /** A distinct source alias of the admitted target, as for an app bundle. */
   readonly sourcePath?: string;
-  /** Report a different input from the second health read on. */
   readonly identityChangesAfterOperation?: boolean;
 }
 

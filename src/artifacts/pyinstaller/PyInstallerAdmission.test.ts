@@ -295,6 +295,7 @@ it("continues past an invalid trailing magic copy to inventory the valid cookie"
       resourceScope,
     });
     expect(result.manifest.root_format).toBe("pyinstaller");
+    expect(result.coverage.status).toBe("unknown");
     expect(result.occurrences).toContainEqual(
       expect.objectContaining({
         logical_path: "payload",
@@ -327,7 +328,6 @@ it("does not cache an incomplete tail read as an absent cookie and can retry", a
       });
     try {
       await expect(probes.pyInstaller()).rejects.toMatchObject({
-        // The tail lies inside the measured size: the file changed.
         reason: "integrity",
         integrityCheck: "read-coverage",
       });

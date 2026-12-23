@@ -1,3 +1,4 @@
+import { failNextLeaseRelease } from "../../tests/fixtures/ownedLease.js";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { createHash } from "node:crypto";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
@@ -20,7 +21,11 @@ import { join } from "node:path";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
 import { createAnalysisProfile } from "../domain/analysisProfile.js";
-import { acquireOwnedLease } from "../process/OwnedLease.js";
+import {
+  acquireOwnedLease,
+  LEASE_OWNER_PROBE_ABORTED,
+  LEASE_OWNER_RESPONSE_TIMED_OUT,
+} from "../process/OwnedLease.js";
 import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import {
@@ -79,33 +84,12 @@ it.skipIf(process.platform === "win32")(
   "retains lease identity after release fails and releases it on retry",
   async () => {
     const f = await fixture();
-    const actual = await vi.importActual<
-      typeof import("../process/OwnedLease.js")
-    >("../process/OwnedLease.js");
-    vi.mocked(acquireOwnedLease).mockImplementationOnce(async (input) => {
-      const result = await actual.acquireOwnedLease(input);
-      if (!result.acquired) return result;
-      let failed = false;
-      return {
-        acquired: true,
-        lease: {
-          ...result.lease,
-          release: async () => {
-            if (!failed) {
-              failed = true;
-              throw new Error("controlled lease release failure");
-            }
-            await result.lease.release();
-          },
-        },
-      };
-    });
+    await failNextLeaseRelease();
     await f.owner.admit("original");
     expect(f.owner.hasResources).toBe(false);
     await expect(f.owner.publish(f.packed)).rejects.toThrow(
       "controlled lease release failure",
     );
-    // The manifest was committed; only the lease release is outstanding.
     const committed = await readFile(
       join(f.selection.directory, "current.json"),
       "utf8",
@@ -269,7 +253,6 @@ it.skipIf(process.platform === "win32")(
       pending_cleanup: [],
     });
     expect(other.hasResources).toBe(false);
-    // The adopter's later edits build on the published generation.
     await other.publish(await edit(f, "second-edited"));
     expect(JSON.parse(await readFile(manifest, "utf8")).source).toEqual(
       other.observation.source,
@@ -295,7 +278,6 @@ it.skipIf(process.platform === "win32").each(["restored", "analyzed"] as const)(
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const refused = await stale.publish(staged).catch((cause) => cause);
       expect(refused).toBeInstanceOf(GhidraCheckpointSupersededError);
-      // A session that only analyzed has no edits to lose; it reopens.
       expect(refused).toMatchObject({
         stage: start === "analyzed" ? "restore" : "save",
       });
@@ -308,7 +290,6 @@ it.skipIf(process.platform === "win32").each(["restored", "analyzed"] as const)(
       expect((await readdir(f.selection.directory)).sort()).toEqual(files);
       expect(stale.hasResources).toBe(false);
     }
-    // The refused session did not disturb the winner or a later reader.
     await f.owner.publish(await edit(f, "first-edited-again"));
     const reader = peerOf(f);
     const selection = await resolveGhidraCheckpoint(
@@ -324,31 +305,6 @@ it.skipIf(process.platform === "win32").each(["restored", "analyzed"] as const)(
   },
 );
 
-/** Fail the next acquired lease's first release, then release normally. */
-const failNextLeaseRelease = async () => {
-  const leases = await vi.importActual<
-    typeof import("../process/OwnedLease.js")
-  >("../process/OwnedLease.js");
-  vi.mocked(acquireOwnedLease).mockImplementationOnce(async (input) => {
-    const result = await leases.acquireOwnedLease(input);
-    if (!result.acquired) return result;
-    let failed = false;
-    return {
-      acquired: true,
-      lease: {
-        ...result.lease,
-        release: async () => {
-          if (!failed) {
-            failed = true;
-            throw new Error("controlled lease release failure");
-          }
-          await result.lease.release();
-        },
-      },
-    };
-  });
-};
-
 it.skipIf(process.platform === "win32")(
   "keeps a refused save typed when releasing its lease also fails",
   async () => {
@@ -361,7 +317,6 @@ it.skipIf(process.platform === "win32")(
     const staged = await edit(f, "stale-edited");
     await failNextLeaseRelease();
     const refused = await stale.publish(staged).catch((cause) => cause);
-    // The refusal stays the owner's typed outcome, not a wrapped error.
     expect(refused).toBeInstanceOf(GhidraCheckpointSupersededError);
     expect(refused).toMatchObject({ stage: "save" });
     expect(refused.cleanupFailure?.cause).toMatchObject({
@@ -385,16 +340,14 @@ it.skipIf(process.platform === "win32")(
       typeof import("../process/OwnedLease.js")
     >("../process/OwnedLease.js");
     const forced = new AbortController();
-    // The forced stop arrives during the acquisition's own directory work.
     vi.mocked(acquireOwnedLease).mockImplementationOnce(async (input) => {
       forced.abort(new Error("forced stop"));
       return leases.acquireOwnedLease(input);
     });
     await expect(
       f.owner.publish(await edit(f, "edited"), undefined, forced.signal),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({ _tag: "AnalysisCancelledError" });
     expect(await readFile(manifest, "utf8")).toBe(committed);
-    // The acquired lease was released by the publication's cleanup.
     expect(f.owner.hasResources).toBe(false);
     const peer = peerOf(f);
     expect((await peer.admit("peer"))?.sha256).toBe(
@@ -441,7 +394,6 @@ it.skipIf(process.platform === "win32")(
     });
     const publishing = f.owner.publish(f.packed);
     await renaming;
-    // The peer polls the held lease; cancellation ends its wait.
     const controller = new AbortController();
     const cancelled = other.publish(
       await edit(f, "second-initial"),
@@ -453,7 +405,6 @@ it.skipIf(process.platform === "win32")(
     controller.abort({ caller: "stopped waiting" });
     await expect(cancelled).rejects.toBeInstanceOf(AnalysisCancelledError);
     expect(other.hasResources).toBe(false);
-    // A second wait ends when the publication does, and adopts its result.
     const waiting = other.publish(await edit(f, "second-initial-retry"));
     await waitFor(() =>
       expect(vi.mocked(acquireOwnedLease).mock.calls.length).toBeGreaterThan(5),
@@ -480,15 +431,12 @@ it.skipIf(process.platform === "win32").each([
     const leases = await vi.importActual<
       typeof import("../process/OwnedLease.js")
     >("../process/OwnedLease.js");
-    // The owner released while this probe read its identity, or another
-    // waiter was recovering the released socket: both end within the wait.
     vi.mocked(acquireOwnedLease).mockImplementationOnce(async (input) => {
       throw input.failure(race);
     });
     await f.owner.publish(f.packed);
     expect(f.owner.observation.state).toEqual({ kind: "initial-analysis" });
     expect(vi.mocked(acquireOwnedLease)).toHaveBeenCalledTimes(2);
-    // The same failure still surfaces once the wait is exhausted.
     const session = new GhidraCheckpoint(
       await resolveGhidraCheckpoint(f.root, target, profile, f.resources),
       f.resources,
@@ -551,17 +499,12 @@ it.skipIf(process.platform === "win32")(
 );
 
 it.skipIf(process.platform === "win32").each([
-  // Past the 30 s default, a longer launch value keeps polling.
-  // Each probe reads the clock to bound the owner response and again after
-  // the refusal. A poll that continues also reads it once the delay returns.
   {
     waitMs: 120_000,
     clock: [0, 0, 60_000, 60_000, 60_000, 119_999, 119_999, 119_999, 120_000],
     attempts: 3,
   },
-  // A shorter launch value reports busy where the default would still wait.
   { waitMs: 50, clock: [0, 0, 50], attempts: 1 },
-  // Unset: the default bound.
   {
     waitMs: undefined,
     clock: [0, 0, 29_999, 29_999, 29_999, 30_000],
@@ -584,8 +527,6 @@ it.skipIf(process.platform === "win32").each([
         acquired: false,
         owner: { runId: "publisher", processId: 4242 },
       });
-    // The deadline reads the clock to start, then once to bound each owner
-    // probe, once after each refusal, and once when a poll delay returns.
     const now = vi.spyOn(performance, "now");
     for (const reading of clock.slice(0, -1)) now.mockReturnValueOnce(reading);
     now.mockReturnValue(clock.at(-1) ?? 0);
@@ -618,8 +559,6 @@ it.skipIf(process.platform === "win32").each(["manifest", "packed"] as const)(
       )
         return;
       interleaved = true;
-      // A whole publication runs between the reader's admission of the
-      // superseded file and its first read of it.
       const read = handle.read.bind(handle);
       vi.spyOn(handle, "read").mockImplementationOnce(
         async (...args: Parameters<typeof handle.read>) => {
@@ -732,11 +671,27 @@ it.skipIf(process.platform === "win32")(
     );
     await expect(
       resolveGhidraCheckpoint(f.root, target, profile, f.resources),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({
+      _tag: "ConfigurationError",
+      settings: [
+        expect.objectContaining({
+          setting: "REA_GHIDRA_CHECKPOINT_DIR",
+          constraint: "the manifest is malformed",
+        }),
+      ],
+    });
     await writeFile(manifestPath, "{");
     await expect(
       resolveGhidraCheckpoint(f.root, target, profile, f.resources),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({
+      _tag: "ConfigurationError",
+      settings: [
+        expect.objectContaining({
+          setting: "REA_GHIDRA_CHECKPOINT_DIR",
+          constraint: "the manifest is malformed",
+        }),
+      ],
+    });
   },
 );
 
@@ -812,8 +767,6 @@ it.skipIf(process.platform === "win32")(
         message: "controlled cleanup failure",
       }),
     });
-    // The retained file is not a publication: the lease is released, so
-    // another session's save does not wait on this cleanup.
     expect(f.owner.cleanupResources).toEqual([
       join(f.selection.directory, old.file),
     ]);
@@ -833,7 +786,6 @@ it.skipIf(process.platform === "win32")(
     );
     expect(peerManifest).not.toEqual(committed);
     vi.mocked(rm).mockImplementation(actual.rm);
-    // The owner's retry finishes its cleanup without saving `next` again.
     await f.owner.publish(next);
     expect(
       await readFile(join(f.selection.directory, "current.json"), "utf8"),
@@ -852,27 +804,7 @@ it.skipIf(process.platform === "win32")(
     const old = join(f.selection.directory, f.owner.observation.source!.file);
     const next = join(f.root, "next.gzf");
     await writeFile(next, "changed");
-    const leases = await vi.importActual<
-      typeof import("../process/OwnedLease.js")
-    >("../process/OwnedLease.js");
-    vi.mocked(acquireOwnedLease).mockImplementationOnce(async (input) => {
-      const result = await leases.acquireOwnedLease(input);
-      if (!result.acquired) return result;
-      let failed = false;
-      return {
-        acquired: true,
-        lease: {
-          ...result.lease,
-          release: async () => {
-            if (!failed) {
-              failed = true;
-              throw new Error("controlled lease release failure");
-            }
-            await result.lease.release();
-          },
-        },
-      };
-    });
+    await failNextLeaseRelease();
     const files =
       await vi.importActual<typeof import("node:fs/promises")>(
         "node:fs/promises",
@@ -915,7 +847,10 @@ it.skipIf(process.platform === "win32")(
     });
     await expect(
       f.owner.publish(f.packed, controller.signal),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({
+      name: "ArtifactReaderFailure",
+      reason: "cancelled",
+    });
     expect(f.owner.observation.source).not.toBeNull();
     expect(
       (await resolveGhidraCheckpoint(f.root, target, profile, f.resources))
@@ -973,7 +908,7 @@ it.skipIf(process.platform === "win32")(
     );
     await expect(
       access(join(f.root, "selected", selection.key, "current.json")),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({ code: "ENOENT" });
     const alias = await resolveGhidraCheckpoint(
       join(f.root, "physical", "selected"),
       target,
@@ -985,7 +920,6 @@ it.skipIf(process.platform === "win32")(
     expect((await peer.admit("physical"))?.sha256).toBe(
       owner.observation.source?.sha256,
     );
-    // Both spellings publish under one lease identity: the physical directory.
     const identities: unknown[] = [];
     const leases = await vi.importActual<
       typeof import("../process/OwnedLease.js")
@@ -1007,9 +941,9 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
-/** A peer that accepts the lease socket and never sends its identity. */
 const silentLeaseHolder = async (
   directory: string,
+  onConnection?: () => void,
 ): Promise<() => Promise<void>> => {
   const canonical = await realpath(directory);
   const key = sha256Hex(
@@ -1027,6 +961,7 @@ const silentLeaseHolder = async (
   await rm(socketPath, { force: true });
   const server = createServer((socket) => {
     socket.resume();
+    onConnection?.();
   });
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
@@ -1036,6 +971,28 @@ const silentLeaseHolder = async (
     new Promise((resolve) => {
       server.close(() => resolve());
     });
+};
+
+const recordLeaseProbes = async (): Promise<{
+  readonly timeoutsMs: (number | undefined)[];
+  readonly reasons: string[];
+}> => {
+  const leases = await vi.importActual<
+    typeof import("../process/OwnedLease.js")
+  >("../process/OwnedLease.js");
+  const timeoutsMs: (number | undefined)[] = [];
+  const reasons: string[] = [];
+  vi.mocked(acquireOwnedLease).mockImplementation((input) => {
+    timeoutsMs.push(input.probe?.timeoutMs);
+    return leases.acquireOwnedLease({
+      ...input,
+      failure: (reason, cause) => {
+        if (reason.kind === "owner_unverified") reasons.push(reason.reason);
+        return input.failure(reason, cause);
+      },
+    });
+  });
+  return { timeoutsMs, reasons };
 };
 
 it.skipIf(process.platform === "win32")(
@@ -1050,11 +1007,47 @@ it.skipIf(process.platform === "win32")(
     await session.admit("waiter");
     const release = await silentLeaseHolder(f.selection.directory);
     onTestFinished(release);
-    const started = performance.now();
+    const probes = await recordLeaseProbes();
     const busy = await session
       .publish(f.packed)
       .catch((cause: unknown) => cause);
-    expect(performance.now() - started).toBeLessThan(220);
+    expect(busy).toBeInstanceOf(GhidraCheckpointBusyError);
+    expect(busy).toMatchObject({
+      owner: undefined,
+      wait: { waitMs: 50, source: "setting" },
+    });
+    expect(probes.timeoutsMs[0]).toBeLessThanOrEqual(50);
+    expect(probes.reasons.at(-1)).toBe(LEASE_OWNER_RESPONSE_TIMED_OUT);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "reports a wait-bounded probe timeout as busy even when its timer fires before the deadline reads expired",
+  async () => {
+    const f = await fixture();
+    const session = new GhidraCheckpoint(f.selection, f.resources, {
+      waitMs: 50,
+      source: "setting",
+    });
+    owners.push(session);
+    await session.admit("waiter");
+    const base = performance.now();
+    let now = base;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    vi.mocked(acquireOwnedLease).mockImplementation((input) => {
+      setTimeout(() => {
+        now = base + 1000;
+      }, 0);
+      return Promise.reject(
+        input.failure(
+          { kind: "owner_unverified", reason: LEASE_OWNER_RESPONSE_TIMED_OUT },
+          undefined,
+        ),
+      );
+    });
+    const busy = await session
+      .publish(f.packed)
+      .catch((cause: unknown) => cause);
     expect(busy).toBeInstanceOf(GhidraCheckpointBusyError);
     expect(busy).toMatchObject({
       owner: undefined,
@@ -1070,14 +1063,16 @@ it.skipIf(process.platform === "win32")(
     const session = new GhidraCheckpoint(f.selection, f.resources);
     owners.push(session);
     await session.admit("waiter");
-    const release = await silentLeaseHolder(f.selection.directory);
-    onTestFinished(release);
     const controller = new AbortController();
-    const started = performance.now();
-    const pending = session.publish(f.packed, controller.signal);
-    setTimeout(() => controller.abort({ caller: "stop the probe" }), 30);
-    await expect(pending).rejects.toBeInstanceOf(AnalysisCancelledError);
-    expect(performance.now() - started).toBeLessThan(220);
+    const release = await silentLeaseHolder(f.selection.directory, () =>
+      controller.abort({ caller: "stop the probe" }),
+    );
+    onTestFinished(release);
+    const probes = await recordLeaseProbes();
+    await expect(
+      session.publish(f.packed, controller.signal),
+    ).rejects.toBeInstanceOf(AnalysisCancelledError);
+    expect(probes.reasons).toEqual([LEASE_OWNER_PROBE_ABORTED]);
   },
 );
 
@@ -1218,5 +1213,77 @@ it.skipIf(process.platform === "win32")(
       kind: "initial-analysis",
     });
     expect(vi.mocked(acquireOwnedLease)).toHaveBeenCalledTimes(1);
+  },
+);
+
+const profileWithCompanion = (digest: string) =>
+  createAnalysisProfile(profile.provider, {
+    ...profile.parameters,
+    companion_dsym_sha256: digest,
+  });
+
+it.skipIf(process.platform === "win32")(
+  "keeps the established checkpoint identity when the profile commits no companion dSYM",
+  async () => {
+    const f = await fixture();
+    expect(
+      await resolveGhidraCheckpoint(f.root, target, profile, f.resources),
+    ).toEqual(f.selection);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "selects a fresh checkpoint when the profile commits a companion dSYM without replacing the saved Program",
+  async () => {
+    const f = await fixture();
+    await f.owner.admit("first");
+    await f.owner.publish(f.packed);
+    const manifestPath = join(f.selection.directory, "current.json");
+    const before = await readFile(manifestPath, "utf8");
+
+    const withCompanion = await resolveGhidraCheckpoint(
+      f.root,
+      target,
+      profileWithCompanion("a".repeat(64)),
+      f.resources,
+    );
+    expect(withCompanion.key).not.toBe(f.selection.key);
+    expect(withCompanion.directory).not.toBe(f.selection.directory);
+
+    const fresh = new GhidraCheckpoint(withCompanion, f.resources);
+    owners.push(fresh);
+    expect(await fresh.admit("second")).toBeUndefined();
+    expect(await readFile(manifestPath, "utf8")).toBe(before);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "binds the checkpoint identity to the committed companion dSYM digest",
+  async () => {
+    const f = await fixture();
+    const initial = await resolveGhidraCheckpoint(
+      f.root,
+      target,
+      profileWithCompanion("a".repeat(64)),
+      f.resources,
+    );
+    expect(initial.key).not.toBe(f.selection.key);
+    expect(
+      await resolveGhidraCheckpoint(
+        f.root,
+        target,
+        profileWithCompanion("a".repeat(64)),
+        f.resources,
+      ),
+    ).toEqual(initial);
+
+    const changed = await resolveGhidraCheckpoint(
+      f.root,
+      target,
+      profileWithCompanion("b".repeat(64)),
+      f.resources,
+    );
+    expect(changed.key).not.toBe(initial.key);
+    expect(changed.directory).not.toBe(initial.directory);
   },
 );

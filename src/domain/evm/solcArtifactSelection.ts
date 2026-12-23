@@ -20,7 +20,6 @@ import type { LimitRef } from "../parseFailure.js";
 export interface SolcArtifactSelectionError {
   readonly reason: "malformed" | "selection" | "resource";
   readonly message: string;
-  /** The named ceiling that stopped a resource-limited selection. */
   readonly limit?: LimitRef;
   readonly compiler_diagnostics?: NonNullable<SolcArtifact["diagnostics"]>;
 }
@@ -128,7 +127,6 @@ function references(
   return ok(output);
 }
 
-/** Select one recorded compiler object without executing solc or resolving imports. */
 export function selectSolcArtifact(
   bytes: Uint8Array,
   selection: CompilerSelection,

@@ -3,19 +3,9 @@ import { analyzeAndAdoptJavaScriptArtifactFiles } from "./JavaScriptArtifactAnal
 import { createJavaScriptSemanticGraphProjection } from "./JavaScriptSemanticGraphBuilder.js";
 import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.js";
 import { analyzeJavaScriptStaticSource } from "../../../tests/fixtures/javascriptStaticAnalysis.js";
+import { inventorySource as source } from "../../../tests/fixtures/javascriptWorkerSource.js";
 import type { JavaScriptArtifactFile } from "../../domain/javascript/javascriptArtifactFiles.js";
 import { err, ok } from "../../domain/result.js";
-
-const source = (path: string): JavaScriptArtifactFile => ({
-  path,
-  container_sha256: "a".repeat(64),
-  sha256: "b".repeat(64),
-  bytes: 20,
-  inventory_artifact_id: path,
-  kind: "javascript",
-  unpacked: false,
-  text: { included: true, value: "export const x = 1;" },
-});
 
 const manifest = (path: string): JavaScriptArtifactFile => ({
   ...source(path),
@@ -23,8 +13,6 @@ const manifest = (path: string): JavaScriptArtifactFile => ({
   text: { included: true, value: "{}" },
 });
 
-// Lexical inventory order puts `node_modules/` before an electron-vite `out-*`
-// directory, which is the shape that exhausted the result budget in #9321.
 const inventory = [
   source("node_modules/a/index.js"),
   manifest("node_modules/a/package.json"),
@@ -37,8 +25,6 @@ const inventory = [
 it("spends a limited result budget on first-party sources and keeps inventory order", async () => {
   const javascript = analyzeJavaScriptStaticSource("export const x = 1;");
   const analyzed: string[] = [];
-  // Admit two sources, then report the budget as spent, as the parent does
-  // once its remaining result capacity is reserved for static observations.
   const worker = {
     analyze: async (file: JavaScriptArtifactFile) => {
       analyzed.push(file.path);

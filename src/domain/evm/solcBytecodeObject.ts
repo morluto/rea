@@ -11,7 +11,6 @@ const isHex = (value: number | undefined): boolean =>
     (value >= 0x41 && value <= 0x46) ||
     (value >= 0x61 && value <= 0x66));
 
-/** Own bytecode offsets independently of the original object's text coordinates. */
 export const inspectSolcBytecodeObject = (
   object: string,
 ): Result<SolcBytecodeObjectFacts, string> => {
@@ -24,7 +23,6 @@ export const inspectSolcBytecodeObject = (
       offset += 2;
       continue;
     }
-    // Both generations reserve 40 representation bytes for a 20-byte address.
     const value = encoded.subarray(offset, offset + 40);
     const delimited =
       value.length === 40 &&
@@ -32,7 +30,6 @@ export const inspectSolcBytecodeObject = (
       value[1] === 0x5f &&
       value[38] === 0x5f &&
       value[39] === 0x5f;
-    // Legacy opaque names can also have dollar delimiters; both remain unlinked.
     if (
       !delimited ||
       !value.subarray(2, 38).every((byte) => byte >= 0x20 && byte !== 0x7f)

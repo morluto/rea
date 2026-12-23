@@ -3,7 +3,6 @@ import { expect, it, vi } from "vitest";
 const filesystem = vi.hoisted(() => ({
   readFile: vi.fn(),
   readlink: vi.fn(async (_path: string) => "user:[1]"),
-  // Host procfs ownership must never leak into fixture PIDs.
   stat: vi.fn(async () => {
     throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
   }),
@@ -163,9 +162,6 @@ it.each(["environ", "status"])(
         fields[19] = "100";
         return `900 (fixture) ${fields.join(" ")}`;
       }
-      // The run token must stay unreadable for the status stage so PID 900
-      // enters the credential set and the "after" identity probe reads its
-      // status content; only the selected stage cancels.
       if (path === "/proc/900/environ") {
         if (stage !== "environ") throw denied("EACCES");
         controller.abort(reason);
