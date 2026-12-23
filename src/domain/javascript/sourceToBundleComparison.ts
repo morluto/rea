@@ -1,3 +1,4 @@
+import { addToMapSet } from "../addToMapSet.js";
 import { appendToMapList } from "../appendToMapList.js";
 import { uniqueSorted } from "../canonicalOrdering.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
@@ -116,6 +117,10 @@ const compareMappings = (
   input: SourceToBundleComparisonInput,
   projection: ComparisonProjection,
 ): MappingProjection => {
+  const belongsToLongerPath = longerPathOwnership(
+    input.reference.entries,
+    projection.index,
+  );
   let candidateEvaluations = 0;
   const provisionalItems: SourceToBundleComparisonItem[] = [];
   for (const source of projection.sources) {
@@ -135,6 +140,7 @@ const compareMappings = (
       (candidate) =>
         source.sha256 !== null &&
         candidateHasDigest(projection.index, candidate),
+      (candidate) => belongsToLongerPath(candidate, source.path),
     );
     const semantic = {
       source_path: source.path,
@@ -186,6 +192,7 @@ const classifyMapping = (
   candidates: readonly SourceToBundleCandidate[],
   absenceComplete: boolean,
   digestComparable: (candidate: SourceToBundleCandidate) => boolean,
+  belongsToLongerPath: (candidate: SourceToBundleCandidate) => boolean,
 ): ClassifiedMapping => {
   const exact = candidates.filter((candidate) =>
     hasSignal(candidate, "exact-source-digest"),
@@ -208,14 +215,11 @@ const classifyMapping = (
       limitation:
         "The same historical source digest occurs in multiple current source occurrences.",
     };
-  const pathCandidates = candidates.filter((candidate) =>
-    candidate.signals.some(({ kind }) =>
-      [
-        "source-map-original-path",
-        "current-path-exact",
-        "current-path-suffix",
-      ].includes(kind),
-    ),
+  const locatedCandidates = candidates.filter(
+    (candidate) => locationValues(candidate).length > 0,
+  );
+  const pathCandidates = locatedCandidates.filter(
+    (candidate) => !belongsToLongerPath(candidate),
   );
   const topScore = pathCandidates[0]?.score;
   const topPathCandidates =
@@ -251,6 +255,14 @@ const classifyMapping = (
       limitation:
         "Multiple equally scored current source occurrences retain the historical source path; this is a static split inference, not runtime proof.",
     };
+  if (locatedCandidates.length > 0)
+    return {
+      status: "unknown",
+      confidence: "unknown",
+      currentNodeIds: [],
+      limitation:
+        "Every current location that ends with this source path holds the exact digest of a longer historical path, so no mapping was forced.",
+    };
   if (candidates.length > 0)
     return {
       status: "unknown",
@@ -277,6 +289,62 @@ const classifyMapping = (
         limitation:
           "No candidate was observed, but incomplete input or graph coverage prevents a removal claim.",
       };
+};
+
+const LOCATION_SIGNALS: ReadonlySet<
+  SourceToBundleCandidate["signals"][number]["kind"]
+> = new Set([
+  "source-map-original-path",
+  "current-path-exact",
+  "current-path-suffix",
+]);
+
+const locationValues = (candidate: SourceToBundleCandidate): string[] =>
+  candidate.signals.flatMap(({ kind, current_values: values }) =>
+    LOCATION_SIGNALS.has(kind) ? values : [],
+  );
+
+const longerPathOwnership = (
+  entries: HistoricalSourceGraph["entries"],
+  index: SourceToBundleCandidateIndex,
+): ((candidate: SourceToBundleCandidate, sourcePath: string) => boolean) => {
+  const suffixesByDigest = new Map<string, Set<string>>();
+  for (const entry of entries) {
+    if (entry.kind !== "file" || entry.sha256 === null) continue;
+    const { path, sha256 } = entry;
+    for (
+      let slash = path.indexOf("/");
+      slash !== -1;
+      slash = path.indexOf("/", slash + 1)
+    )
+      addToMapSet(suffixesByDigest, sha256, path.slice(slash + 1));
+  }
+  const fileDigestsByPath = new Map<string, Set<string>>();
+  for (const { occurrence } of index.nodes.values())
+    if (occurrence !== undefined)
+      addToMapSet(fileDigestsByPath, occurrence.path, occurrence.sha256);
+  const ownsEvery = (
+    digests: ReadonlySet<string> | undefined,
+    sourcePath: string,
+  ): boolean =>
+    digests !== undefined &&
+    digests.size > 0 &&
+    [...digests].every((digest) =>
+      suffixesByDigest.get(digest)?.has(sourcePath),
+    );
+  return (candidate, sourcePath) => {
+    const locations = locationValues(candidate);
+    if (locations.includes(sourcePath)) return false;
+    const digests = index.nodes.get(
+      sourceToBundleCandidateIdentity(candidate),
+    )?.digests;
+    return (
+      ownsEvery(digests, sourcePath) ||
+      locations.every((path) =>
+        ownsEvery(fileDigestsByPath.get(path), sourcePath),
+      )
+    );
+  };
 };
 
 const markMergedMappings = (
