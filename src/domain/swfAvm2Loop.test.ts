@@ -167,6 +167,46 @@ it("closes both nested conditions on the loop test boundary", () => {
     ].join("\n"),
   });
 });
+it.each([
+  [[0x47], "return;"],
+  [[0xd1, 0x48], "return arg1;"],
+  [[0x2c, 2, 3], 'throw "hello";'],
+] as const)(
+  "keeps a guarded exit inside the loop body %#",
+  (exit, statement) => {
+    const body = [...guarded([...exit]), ...trace];
+    expect(infer(loop(body, [0xd1], 0x11))).toEqual({
+      status: "inferred",
+      source: [
+        "while (arg1) {",
+        "  if (arg1) {",
+        "    " + statement,
+        "  }",
+        '  trace("hello");',
+        "}",
+      ].join("\n"),
+    });
+  },
+);
+
+it("finishes a guarded return at the loop test and resumes after the loop", () => {
+  const code = loop(guarded([0x27, 0x48]), [0xd1], 0x11);
+  expect(infer([...code, 0x26, 0x48])).toEqual({
+    status: "inferred",
+    source:
+      "while (arg1) {\n  if (arg1) {\n    return false;\n  }\n}\nreturn true;",
+  });
+});
+
+it("rejects a return in the test or without an inner guard", () => {
+  expect(infer(loop(trace, [...guarded([0x47]), 0xd1], 0x11))).toMatchObject({
+    status: "unsupported",
+  });
+  expect(infer(guarded(loop([0x47], [0xd1], 0x11)))).toMatchObject({
+    status: "unsupported",
+  });
+});
+
 it("keeps both sides of an if and the update inside the loop", () => {
   const body = [...twoArms(trace, [0xc2, 1]), 0xc3, 1];
   expect(infer(loop(body, [0xd1], 0x11))).toEqual({
@@ -198,7 +238,7 @@ it.each([
     [0xd1, ...branch(0x12, 6), 0xc2, 1, ...branch(0x10, 3), 0xc3, 1],
     "unsupported",
   ],
-  [guarded([0x47]), "unsupported"],
+  [guarded([0x47, 0x02]), "unsupported"],
   [guarded([0xd1]), "unsupported"],
   [twoArms([0x24, 3], [0x24, 7]), "unsupported"],
   [guarded(loop(trace, [0xd1], 0x11, 1)), "unsupported"],
