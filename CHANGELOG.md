@@ -44,7 +44,7 @@
 
 - Inspect [ActionScript 3 classes and methods](docs/guides/artifacts/swf-artifacts.md#read-actionscript-3-methods) in ABC 46.16 blocks. Follow inheritance, interfaces, traits and static assignments before and after export. Read typed signatures, defaults, namespaces, nested Vector types, rest or arguments arrays and parameters captured by closures.
 
-- Trace ActionScript 3 calls, constructors, field and indexed updates, comparisons with postfix updates, enumeration, casts, nested conditions and loops, switches with shared labels, typed catches, rethrows and fallback returns. Listings use temporary variables and explicit AVM2 operations to show when expressions are evaluated and converted.
+- Trace ActionScript 3 calls, constructors, field and indexed updates, comparisons with postfix updates, enumeration, casts, default XML namespace assignments, nested conditions and loops, switches with shared labels, typed catches, rethrows and fallback returns. Listings use temporary variables and explicit AVM2 operations to show when expressions are evaluated and converted.
 
 - Read Safari HAR exports that contain a cookie without an expiry date instead of refusing the whole capture. [#23658](https://github.com/morluto/rea/pull/23658). Thanks @Plastic-time.
 
@@ -460,6 +460,8 @@
 
 - Report a cut ar member header as truncated and keep readable members in the partial inventory.
 
+- Classify empty files and unrelated inputs up to eight bytes as `unrecognized` in `inspect_model_artifact`. A lone pickle protocol marker still reports a truncated file. [#23428](https://github.com/morluto/rea/issues/23428).
+
 - Report a model file cut after the pickle protocol marker as truncated. [#21446](https://github.com/morluto/rea/pull/21446). Thanks @XiaoBinGan.
 
 - Report unindexed GGUF bytes before and between declared tensors and mark tensor-range coverage partial when those gaps are present. [#21706](https://github.com/morluto/rea/pull/21706). Thanks @PCTEJA.
@@ -619,6 +621,8 @@
 - Reject a qualified npm package whose release channel disagrees with its version before preparing publication.
 
 - Keep the website theme switch usable when label translations fail to load.
+
+- Report short files with unrelated bytes as unsupported in `inspect_devicetree`. A matching but incomplete devicetree signature still reports a truncated header. [#23432](https://github.com/morluto/rea/issues/23432).
 
 - Report a devicetree blob cut inside its four-byte FDT magic as a truncated header in `inspect_devicetree`, with the available and required byte counts. Thanks @Plastic-time.
 

@@ -121,6 +121,8 @@ it.each([
   [[0x27], "false"],
   [[0x28], "NaN"],
   [[0x24, 0xff], "-1"],
+  [[0x25, 0xe8, 0x07], "1000"],
+  [[0x25, 0x80, 0x80, 0x02], "-32768"],
   [[0x20, 0x86, 1], "(null as String)"],
 ] as const)("retains a literal initializer %j", (ops, value) => {
   expect(

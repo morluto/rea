@@ -97,6 +97,7 @@ const collection = (
 
 interface MethodLimits extends LocalLimits {
   handler?: Region;
+  setsDxns?: boolean;
   captures?: Captures;
   onFallthrough?: () => void;
   scopeAccess?: () => void;
@@ -136,6 +137,7 @@ export const inferAvm2 = (
               : {}),
             parameterNames: limits.parameterNames ?? [],
             guarded: true,
+            setsDxns: !!limits.setsDxns,
             ...(onFallthrough ? { onFallthrough } : {}),
             initialized,
             ...(caught !== undefined
@@ -296,6 +298,16 @@ export const inferAvm2 = (
         switch (op) {
           case 0x02:
             break;
+          case 0x06:
+          case 0x07: {
+            if (!limits.setsDxns) return fail("malformed");
+            const uri =
+              op === 0x06
+                ? source.string(input.index(pools.strings, false))
+                : source.pop();
+            source.emit(`default xml namespace = ${uri.text};`);
+            break;
+          }
           case 0x09:
             branches.markLabel();
             break;
