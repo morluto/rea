@@ -9,7 +9,7 @@ import {
   currentClientRegistrationCommand,
   inspectClientRegistrationCommand,
 } from "../../../src/application/ClientRegistrationIdentity.js";
-import { isExecutableFileSync } from "../../../src/filesystem/regularFileProbe.js";
+import * as fileProbe from "../../../src/filesystem/regularFileProbe.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const aubeShim = (target: string): string => `#!/bin/sh
@@ -91,8 +91,8 @@ const bindAubeShimNode = async (
 
 const legacyHelpersAvailable = ["dirname", "readlink"].every(
   (name) =>
-    isExecutableFileSync(`/usr/bin/${name}`) ||
-    isExecutableFileSync(`/bin/${name}`),
+    fileProbe.isExecutableFileSync(`/usr/bin/${name}`) ||
+    fileProbe.isExecutableFileSync(`/bin/${name}`),
 );
 
 const oldAubeRegistration = (
@@ -623,5 +623,41 @@ it.skipIf(process.platform === "win32")(
     await symlink(process.execPath, join(nativeBin, "node"));
     expect(classifyClientRegistrationCommand(direct, entrypoint)).toBe("owned");
     expect(launchFromClient(registerCommand(entrypoint))).toBe("6.7.0");
+  },
+);
+
+it.runIf(process.platform === "linux")(
+  "repairs saved Aube commands when the host switches to NixOS helpers",
+  async () => {
+    const { home, entrypoint } = await createMiseFixture("rea-aube-nixos-");
+    const original = fileProbe.isExecutableFileSync;
+    let nixos = false;
+    const helpers = vi
+      .spyOn(fileProbe, "isExecutableFileSync")
+      .mockImplementation((path) => {
+        if (/^\/(?:usr\/)?bin\/(?:dirname|readlink)$/u.test(path))
+          return !nixos;
+        if (
+          /^\/run\/current-system\/sw\/bin\/(?:dirname|readlink)$/u.test(path)
+        )
+          return nixos;
+        return original(path);
+      });
+    try {
+      const saved = registerCommand(entrypoint);
+      await registerWithClaudeCode(home, saved);
+      expect(await claudeCodeState(home, entrypoint)).toBe("aligned");
+      nixos = true;
+      expect(await claudeCodeState(home, entrypoint)).toBe("stale");
+      const replacement = registerCommand(entrypoint);
+      expect(replacement[2]).toContain("/run/current-system/sw/bin/dirname");
+      expect(replacement[2]).toContain("/run/current-system/sw/bin/readlink");
+      await registerWithClaudeCode(home, replacement);
+      expect(await claudeCodeState(home, entrypoint)).toBe("aligned");
+      nixos = false;
+      expect(await claudeCodeState(home, entrypoint)).toBe("stale");
+    } finally {
+      helpers.mockRestore();
+    }
   },
 );
