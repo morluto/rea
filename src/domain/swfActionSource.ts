@@ -1,5 +1,6 @@
 import { BinaryFormatFailure, BinaryReader } from "./binaryContainer.js";
 import type { Budget } from "./budget.js";
+import { jsonStringCharacterByteLength } from "./jsonStringByteLength.js";
 import type { SwfScriptSource } from "./formatMetadata/swfMetadata.js";
 import { readAvm1Try } from "./swfAvm1Try.js";
 import { readAvm1Switch } from "./swfAvm1Switch.js";
@@ -45,15 +46,38 @@ interface ScriptValue {
   readonly literal?: string;
   readonly scopeName?: number;
   readonly namespace?: "public" | "AS3";
-  readonly known?: "string" | "null" | "undefined" | "lexical" | "call";
+  readonly known?:
+    | "string"
+    | "null"
+    | "undefined"
+    | "lexical"
+    | "call"
+    | "local";
 }
 
-export const stringValue = (literal: string): ScriptValue => ({
-  text: JSON.stringify(literal)
-    .replaceAll("\u2028", "\\u2028")
-    .replaceAll("\u2029", "\\u2029"),
-  literal,
-});
+export const stringValue = (
+  literal: string,
+  reserve: (bytes: number) => void,
+): ScriptValue => {
+  reserve(literal.length + 2);
+  let extra = 0;
+  for (let i = 0; i < literal.length; i++) {
+    const unit = literal.charCodeAt(i);
+    const size =
+      unit === 0x2028 || unit === 0x2029
+        ? 6
+        : jsonStringCharacterByteLength(literal, i);
+    if (size === 4) i++;
+    extra += size - (size === 4 ? 2 : 1);
+  }
+  if (extra) reserve(extra);
+  return {
+    text: JSON.stringify(literal)
+      .replaceAll("\u2028", "\\u2028")
+      .replaceAll("\u2029", "\\u2029"),
+    literal,
+  };
+};
 
 const operators = new Map<number, string>([
   [0x0b, "-"],
@@ -103,6 +127,12 @@ export class ScriptExpressions {
   push(text: string, known?: ScriptValue["known"]): void {
     this.charge(text);
     this.stack.push(known ? { text, known } : { text });
+  }
+
+  string(literal: string): ScriptValue {
+    return stringValue(literal, (bytes) =>
+      this.budget.charge(bytes, () => new ScriptStop("limited", this.offset)),
+    );
   }
 
   charge(text: string): void {
@@ -165,8 +195,10 @@ const printedNames = new Set([
 ]);
 
 interface FunctionBindings {
-  readonly registers: ReadonlyMap<number, string>;
-  readonly unavailable: ReadonlySet<string>;
+  readonly registers: Map<number, string>;
+  readonly limit: number | undefined;
+  readonly references: Set<string>;
+  readonly unavailable: Set<string>;
   readonly parameters: ReadonlySet<string>;
   readonly parent: FunctionBindings | undefined;
 }
@@ -178,6 +210,7 @@ const variable = (
 ) => {
   if (printedNames.has(name)) throw new ScriptStop("unsupported", offset);
   for (let scope = bindings; scope; scope = scope.parent) {
+    if (/^register[1-9]\d{0,2}$/u.test(name)) scope.references.add(name);
     if (scope.unavailable.has(name))
       throw new ScriptStop("unsupported", offset);
     if (scope.parameters.has(name) || name === "this" || name === "arguments")
@@ -219,15 +252,13 @@ const readOperands = (
     const literal = decodeUtf8PreservingBomOrNull(raw);
     if (literal === null) return invalid();
     at = end + 1;
-    return stringValue(literal);
+    return source.string(literal);
   };
 
   const readValue = () => {
     const kind = data.u8(at++);
     if (kind === 0) {
-      const literal = string();
-      source.charge(literal.text);
-      source.stack.push(literal);
+      source.stack.push(string());
     } else if (kind === 2 || kind === 3) {
       pushOperand(
         source,
@@ -273,9 +304,7 @@ const readOperands = (
     at = 2;
     pool = [];
     for (let i = 0; i < count; i++) {
-      const value = string();
-      source.charge(value.text);
-      pool.push(value);
+      pool.push(string());
     }
   } else if (code === 0x96) {
     while (at < size) {
@@ -504,10 +533,47 @@ const functionHeader = (code: number, header: Buffer, offset: number) => {
     throw new ScriptStop("unsupported", offset);
   return {
     length: reader.u16(at),
-    bindings: { registers, unavailable, parameters },
+    bindings: {
+      registers,
+      unavailable,
+      parameters,
+      limit: code === 0x8e ? limit : undefined,
+      references: new Set<string>(),
+    },
     functionName,
     signature: `function(${params.join(", ")})`,
   };
+};
+
+const storeRegister = (
+  body: Buffer,
+  source: ScriptExpressions,
+  bindings: FunctionBindings | undefined,
+  unconditional: boolean,
+  discard: boolean,
+) => {
+  const offset = source.offset;
+  if (body.length !== 1) throw new ScriptStop("malformed", offset);
+  const index = body[0]!;
+  if (bindings?.limit === undefined || !index)
+    throw new ScriptStop("unsupported", offset);
+  if (index > bindings.limit) throw new ScriptStop("malformed", offset);
+  const value = source.pop();
+  const existing = bindings.registers.get(index);
+  const name = existing ?? "register" + index;
+  if (!existing) {
+    if (
+      !unconditional ||
+      bindings.parameters.has(name) ||
+      bindings.references.has(name)
+    )
+      throw new ScriptStop("unsupported", offset);
+    bindings.registers.set(index, name);
+    bindings.unavailable.add(name);
+  } else if (preloadNames.has(name))
+    throw new ScriptStop("unsupported", offset);
+  source.emit((existing ? "" : "var ") + name + " = " + value.text + ";");
+  if (!discard) pushOperand(source, name, "reference");
 };
 
 const braced = (body: string) =>
@@ -537,11 +603,15 @@ export const inferAvm1 = (
       const source = new ScriptExpressions(budget);
       let cursor = start;
       let testStart = start;
+      let testMark = 0;
       let write: VariableWrite | undefined;
       while (cursor < end) {
         const offset = cursor;
         source.offset = offset;
-        if (source.stack.length === 0) testStart = offset;
+        if (source.stack.length === 0) {
+          testStart = offset;
+          testMark = source.statements.length;
+        }
         const code = reader.u8(cursor++);
         if (code === 0) {
           if (cursor !== end || kind === "branch" || kind === "alternate")
@@ -604,6 +674,12 @@ export const inferAvm1 = (
         if (cursor + size > end) throw new ScriptStop("malformed", offset);
         const body = reader.range(cursor, size, "action");
         cursor += size;
+        if (code === 0x87 && version >= 7) {
+          const discard = cursor < end && reader.u8(cursor) === 0x17;
+          storeRegister(body, source, bindings, kind === "function", discard);
+          if (discard) cursor++;
+          continue;
+        }
         if (code === 0x9b || code === 0x8e) {
           let fn: ReturnType<typeof functionHeader>;
           try {
@@ -692,6 +768,15 @@ export const inferAvm1 = (
           if (skipped.jump === undefined || skipped.jump === testStart) {
             const test = condition.negated ?? `!(${condition.text})`;
             if (
+              skipped.jump === testStart &&
+              testMark < source.statements.length
+            ) {
+              const lines = source.statements.splice(testMark);
+              lines.push(`if (${condition.text}) { break; }`);
+              if (skipped.source) lines.push(skipped.source);
+              source.emit(`while (true) ${braced(lines.join("\n"))}`);
+              write = undefined;
+            } else if (
               skipped.jump === testStart &&
               skipped.step &&
               write &&

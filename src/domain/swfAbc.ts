@@ -2,9 +2,15 @@ import { BinaryFormatFailure, BinaryReader } from "./binaryContainer.js";
 import type { Budget } from "./budget.js";
 import type { SwfAbc } from "./formatMetadata/swfMetadata.js";
 import { decodeUtf8PreservingBomOrNull } from "./strictUtf8.js";
+import {
+  scriptClass,
+  type ClassExport,
+  type PublicName,
+} from "./swfAbcDeclarations.js";
 import { AbcCursor } from "./swfAbcCursor.js";
 import { ScriptStop } from "./swfActionSource.js";
 import { readExceptionTable } from "./swfAvm2Catch.js";
+import { abcDefaultValue } from "./swfAbcDefaults.js";
 import { inferAvm2 } from "./swfAvm2.js";
 
 type Decoded = Extract<SwfAbc, { status: "decoded" }>;
@@ -21,7 +27,11 @@ const readPool = <T>(
   return rows;
 };
 
-const readPools = (input: AbcCursor, budget: Budget) => {
+const readPools = (
+  input: AbcCursor,
+  budget: Budget,
+  publicNames: Map<string, PublicName>,
+) => {
   const integers = readPool(input, 0, () => input.uint(32) | 0);
   const unsigned = readPool(input, 0, () => input.uint(32));
   const doubles = readPool(input, Number.NaN, () => {
@@ -81,7 +91,16 @@ const readPools = (input: AbcCursor, budget: Budget) => {
         if (ns.builtin) builtinNames.set(id, name);
         if (ns.kind === 22 && ns.name && !name.includes("."))
           qualifiedNames.add(id);
-        return ns.name ? ns.name + "." + name : name;
+        const text = ns.name ? ns.name + "." + name : name;
+        const prior = publicNames.get(text);
+        if (ns.kind !== 22 || name.includes(".")) publicNames.set(text, null);
+        else if (kind === 7)
+          publicNames.set(
+            text,
+            prior === undefined || prior === "multiname" ? id : null,
+          );
+        else if (prior === undefined) publicNames.set(text, "multiname");
+        return text;
       }
       case 15:
       case 16: {
@@ -131,8 +150,7 @@ const readMethod = (
 ) => {
   const count = input.uint();
   const return_type = input.index(pools.names);
-  const parameters: { name: string | null; declared_type: string | null }[] =
-    [];
+  const parameters: NonNullable<Decoded["methods"][number]["parameters"]> = [];
   reserve(32);
   input.repeat(count, () => {
     reserve(32);
@@ -142,10 +160,15 @@ const readMethod = (
   const flags = input.byte();
   if (flags & 8) {
     const defaults = input.uint();
-    if (defaults > count) throw new ScriptStop("malformed", input.offset);
-    input.repeat(defaults, () => {
-      input.uint();
-      input.byte();
+    if (!defaults || defaults > count)
+      throw new ScriptStop("malformed", input.offset);
+    input.repeat(defaults, (i) => {
+      parameters[count - defaults + i]!.default_value = abcDefaultValue(
+        input,
+        input.uint(),
+        pools,
+        reserve,
+      );
     });
   }
   if (flags & 128) {
@@ -164,7 +187,8 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
   if (input.reader.u16(0) !== 16 || input.reader.u16(2) !== 46)
     throw new ScriptStop("unsupported", 0);
   input.offset = 4;
-  const pools = readPools(input, budget);
+  const publicNames = new Map<string, PublicName>();
+  const pools = readPools(input, budget, publicNames);
   const reserve = (size: number) =>
     budget.charge(size, () => new ScriptStop("limited", input.offset));
   const keep = (text: string | null) => {
@@ -211,9 +235,15 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
       let method_index: number | null = null;
       let class_index: number | null = null;
       let declared_type: string | null = null;
+      let default_value: ReturnType<typeof abcDefaultValue> | undefined;
       if (kind === "slot" || kind === "const") {
         declared_type = input.index(pools.names);
-        if (input.uint() !== 0) input.byte();
+        const index = input.uint();
+        if (index !== 0) {
+          if (record)
+            default_value = abcDefaultValue(input, index, pools, reserve);
+          else input.byte();
+        }
       } else if (kind === "class") {
         class_index = input.uint();
         if (class_index >= count)
@@ -240,16 +270,22 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
               }
             : {}),
           declared_type: keep(declared_type),
+          ...(default_value ? { default_value } : {}),
         });
       }
     });
     return rows;
   };
-  input.repeat(count, () => {
+  const opaqueClasses = new Set<number>();
+  input.repeat(count, (index) => {
     reserve(194);
     const name = keep(input.index(pools.names, false));
-    const base = keep(input.index(pools.names));
+    const baseIndex = input.uint();
+    const baseName = pools.names[baseIndex];
+    if (baseName === undefined) throw new ScriptStop("malformed", input.offset);
+    const base = keep(baseName);
     const flags = input.byte();
+    if ((baseIndex && base === null) || flags & 0xf0) opaqueClasses.add(index);
     if (flags & 8) input.index(pools.namespaces ?? [null]);
     const interfaces: (string | null)[] = [];
     input.repeat(input.uint(), () =>
@@ -275,21 +311,31 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
       class_traits: traits(true),
     });
   }
+  const exportsByMethod = new Map<number, ClassExport | null>();
   const script_initializers: number[] = [];
   const script_traits: ReturnType<typeof traits>[] = [];
   input.repeat(input.uint(), () => {
     reserve(14);
-    script_initializers.push(methodIndex());
-    script_traits.push(traits(true));
+    const id = methodIndex();
+    const rows = traits(true);
+    script_initializers.push(id);
+    script_traits.push(rows);
+    exportsByMethod.set(
+      id,
+      exportsByMethod.has(id)
+        ? null
+        : scriptClass(rows, classes, publicNames, opaqueClasses),
+    );
   });
   const describe = (method_index: number) => {
     const signature = signatures[method_index]!;
     return {
       method_index,
       name: keep(signature.name),
-      parameters: signature.parameters.map(({ name, declared_type }) => ({
-        name: keep(name),
-        declared_type: keep(declared_type),
+      parameters: signature.parameters.map((parameter) => ({
+        ...parameter,
+        name: keep(parameter.name),
+        declared_type: keep(parameter.declared_type),
       })),
       return_type: keep(signature.return_type),
     };
@@ -339,6 +385,7 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
                 closures.push({ owner, target, offset }),
               maxStack,
               locals,
+              classExport: exportsByMethod.get(method_index) ?? null,
               initialScope,
               methodCount: signatures.length,
               scopeLimit: maxScope - initialScope,

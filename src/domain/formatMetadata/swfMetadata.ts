@@ -45,6 +45,12 @@ const swfScriptSourceSchema = z.union([
 ]);
 export type SwfScriptSource = z.infer<typeof swfScriptSourceSchema>;
 
+const abcDefaultSchema = z.strictObject({
+  kind: z.int().min(0).max(255),
+  index: z.int().min(0).max(0x3fff_ffff),
+  source: z.string().nullable(),
+});
+
 const abcTraitSchema = z.strictObject({
   name: z.string().nullable(),
   kind: z.enum([
@@ -60,6 +66,7 @@ const abcTraitSchema = z.strictObject({
   class_index: z.int().nonnegative().nullable(),
   is_final: z.boolean().exactOptional(),
   is_override: z.boolean().exactOptional(),
+  default_value: abcDefaultSchema.exactOptional(),
   declared_type: z.string().nullable(),
 });
 
@@ -70,6 +77,7 @@ const abcSignature = {
     z.strictObject({
       name: z.string().nullable(),
       declared_type: z.string().nullable(),
+      default_value: abcDefaultSchema.exactOptional(),
     }),
   ),
   return_type: z.string().nullable(),

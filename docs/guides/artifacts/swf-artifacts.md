@@ -166,10 +166,16 @@ can share one body. The listing leaves fallthrough between bodies unsupported.
 
 For `DefineFunction2`, the reader follows parameter registers and preloaded
 `this`, `arguments`, `_root`, `_parent` and `_global` values. An unnamed
-register parameter gets a positional label such as `arg1`. Untracked register
-reads, register writes and name-based access to a register-only parameter
-stop reconstruction for the block. The same applies when a binding could
-make a preloaded value look like a reference to an outer parameter.
+register parameter gets a positional label such as `arg1`. In SWF 7 and
+later, the first unconditional write to a free function register gives it
+a name such as `register2`. A store leaves the saved value on the stack.
+A following read can use that name without repeating the expression.
+For stores inside a loop test, the listing puts the writes and an explicit
+exit check inside `while (true)` so they run on every pass.
+
+The reader declines untracked reads, writes to preloaded values, global
+registers and name collisions. It also stops when name-based access to a
+register-only parameter could change which binding a reference uses.
 
 SWF 7 and later can include a terminal `throw` and protected blocks.
 For a `try` with a named `catch` or a `finally`, the reader uses each
@@ -208,10 +214,26 @@ and return type. This includes interface methods. These entries have no
 code range or inferred source. The list is absent when all methods have
 bodies and can be absent in older results.
 
+A script initializer that only defines one public class or interface can
+produce a declaration such as
+`final class Catalog extends Base implements NumericLabels`. The reader
+checks the export, the class record and the entire instruction sequence.
+Look up the class in `classes` for its members and their method indexes.
+Initializers that do additional work do not produce a partial declaration.
+
 Each entry in `methods` gives a method index and its code range in the
 extracted ABC file. `parameters` lists names and declared types in register
 order. `return_type` gives the result type. Missing names and unresolved
-types are null. Inferred source labels unnamed parameters `arg1`, `arg2` and
+types are null. A trailing optional parameter can have a `default_value`
+with the recorded `kind` byte and `index`. Its `source` shows the literal
+when the reader can resolve it, including quotes around strings. The
+literal `null` appears as the string `"null"`. A JSON null leaves the
+value unresolved, for example when the index is zero or refers to a
+namespace. Slots and constants with explicit values use the same field.
+A slot with no recorded value omits it. Check the initializer for later
+assignments. Older results can omit defaults.
+
+Inferred source labels unnamed parameters `arg1`, `arg2` and
 so on. The first unconditional write to a local creates a name based on
 its register number, such as `local3`. Later reads, assignments and integer
 updates use the same name. A read before initialization, a first write
@@ -238,10 +260,12 @@ scope. `AVM2.newfunction(11)` creates a closure over the current scope.
 Look up method index 11 in the same ABC block to read its body.
 
 The listing also shows numeric and Boolean conversions, unary operators
-and type checks. For `is` and `as`, the type must come from a named
-reference such as `String` or `model.Item`. If a parameter hides the
-type name or the printed conversion function, the reader stops at that
-instruction.
+and type checks. A named reference such as `String` or `model.Item` can
+appear after `is` or `as`. When the type comes from a parameter or local
+variable, `AVM2.istypelate(value, type)` and `AVM2.astypelate(value, type)`
+preserve the runtime lookup without guessing which class it selects.
+If a parameter hides the type name or the printed conversion function,
+the reader stops at that instruction.
 
 A static name with exactly one package namespace in its lookup set can
 identify a type, member or class. A set with several namespaces stays
@@ -261,11 +285,23 @@ immediately after that initial jump.
 For a branch that jumps when `x >= 5` is false, the fallthrough arm reads
 `if ((x >= 5))`. Keeping the original comparison preserves its behavior
 when either operand is `NaN`.
-Each arm must balance its operand stack and leave the scope stack alone.
+
+A pair of branches that each leave one value can form a conditional
+expression, such as `trace((flag ? "ok" : "no"));`. Neither arm may emit
+statements or replace an earlier operand, such as the receiver of a call.
+The listing can also keep a boolean default when only one path replaces
+it, as in `flag ? Boolean(x) : false`. When this expression controls a
+loop, the back edge must reach the start of the full test or its label.
+A jump into either arm leaves the loop unsupported.
+Statement branches must balance the operand stack. Both forms leave the
+scope stack alone.
+
 A `return` or `throw` at the end of an arm stays inside the condition.
 The other path appears after the guard. The reader can skip an unreachable
 jump ending that arm when it leads to the end of an enclosing arm, a final
-void return or the method end. A discarded call still appears as a statement.
+void return or the method end. A jump can also reach the enclosing arm's
+own exit jump when that jump follows another return or throw.
+A discarded call still appears as a statement.
 Other discarded expressions appear as `void (expression);` to preserve
 observable effects such as a getter call.
 More than 32 nested branches return `limited`. For indexed reads, writes and

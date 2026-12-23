@@ -131,7 +131,6 @@ it.each([
   [fn(1, 2, [], [...literal("this"), 0x1c, 0x3e]), "unsupported"],
   [fn(1, 4, [[0, "arguments"]], []), "unsupported"],
   [fn(1, 16, [], [...read(1), 0x3e]), "unsupported"],
-  [fn(1, 0, [[1, "x"]], [...read(1), 0x87, 1, 0, 1, 0x3e]), "unsupported"],
 ] as const)(
   "does not infer inconsistent or untracked register state %#",
   (code, status) => {
@@ -197,4 +196,188 @@ it("still reads ordinary global paths by name", () => {
   expect(
     infer([...literal("_root"), 0x1c, ...literal("score"), 0x4e, 0x26]),
   ).toMatchObject({ source: 'trace((_root)["score"]);' });
+});
+
+const store = (slot: number) => [0x87, 1, 0, slot];
+const counting = (test: number[]) => {
+  const back = -(test.length + 11);
+  return [
+    ...test,
+    0x9d,
+    2,
+    0,
+    6,
+    0,
+    0x07,
+    0x99,
+    2,
+    0,
+    back & 255,
+    (back >> 8) & 255,
+  ];
+};
+const lessThanFive = [0x96, 5, 0, 7, 5, 0, 0, 0, 0x48, 0x12];
+it("repeats a register write on every evaluation of a loop test", () => {
+  const test = [...read(1), 0x50, ...store(1), ...lessThanFive];
+  expect(
+    infer(fn(1, 0, [[1, "x"]], [6, ...counting(test), ...read(1), 0x3e])),
+  ).toEqual({
+    status: "inferred",
+    source:
+      "var f = function(x) {\n  play();\n  while (true) {\n    x = (+(x) + 1);\n    if (!((x < 5))) { break; }\n    stop();\n  }\n  return x;\n};",
+  });
+});
+it("keeps chained stores in order inside an empty loop", () => {
+  const test = [...read(1), 0x50, ...store(1), ...store(2)];
+  const back = -(test.length + 10);
+  const body = [
+    ...test,
+    0x9d,
+    2,
+    0,
+    5,
+    0,
+    0x99,
+    2,
+    0,
+    back & 255,
+    (back >> 8) & 255,
+    ...read(2),
+    0x3e,
+  ];
+  expect(infer(fn(2, 0, [[1, "x"]], body))).toMatchObject({
+    source:
+      "var f = function(x) {\n  while (true) {\n    x = (+(x) + 1);\n    var register2 = x;\n    if (register2) { break; }\n  }\n  return register2;\n};",
+  });
+});
+it("leaves a discarded store before the loop outside its test", () => {
+  const test = [...read(1), ...lessThanFive];
+  expect(
+    infer(
+      fn(
+        1,
+        0,
+        [[1, "x"]],
+        [...read(1), 0x50, ...store(1), 0x17, ...counting(test)],
+      ),
+    ),
+  ).toMatchObject({
+    source:
+      "var f = function(x) {\n  x = (+(x) + 1);\n  while ((x < 5)) {\n    stop();\n  }\n};",
+  });
+});
+
+it("keeps the saved value available after a register write", () => {
+  expect(
+    infer(
+      fn(
+        2,
+        0,
+        [[1, "x"]],
+        [
+          ...read(1),
+          0x50,
+          ...store(2),
+          0x17,
+          ...read(2),
+          0x26,
+          ...read(2),
+          ...store(1),
+          0x3e,
+        ],
+      ),
+    ),
+  ).toEqual({
+    status: "inferred",
+    source:
+      "var f = function(x) {\n  var register2 = (+(x) + 1);\n  trace(register2);\n  x = register2;\n  return x;\n};",
+  });
+});
+it("evaluates the expression just once and updates the existing register", () => {
+  expect(
+    infer(
+      fn(
+        2,
+        0,
+        [],
+        [
+          ...literal("first"),
+          ...store(2),
+          0x26,
+          ...literal("next"),
+          ...store(2),
+          0x17,
+          ...read(2),
+          0x3e,
+        ],
+      ),
+    ),
+  ).toMatchObject({
+    source:
+      'var f = function() {\n  var register2 = "first";\n  trace(register2);\n  register2 = "next";\n  return register2;\n};',
+  });
+});
+it("records an explicit parameter self-assignment", () => {
+  expect(
+    infer(fn(1, 0, [[1, "x"]], [...read(1), ...store(1), 0x3e])),
+  ).toMatchObject({
+    source: "var f = function(x) {\n  x = x;\n  return x;\n};",
+  });
+});
+it.each([
+  [...literal("register2"), 0x1c, 0x26, ...literal("x"), ...store(2), 0x17],
+  [...literal("x"), ...store(2), 0x17, ...literal("register2"), 0x1c, 0x26],
+  [
+    ...fn(0, 0, [], [...literal("register2"), 0x1c, 0x3e], "nested"),
+    ...literal("x"),
+    ...store(2),
+    0x17,
+  ],
+  [
+    ...literal("x"),
+    ...store(2),
+    0x17,
+    ...fn(0, 0, [], [...literal("register2"), 0x1c, 0x3e], "nested"),
+  ],
+])("does not turn a name lookup into a register read %#", (...body) => {
+  expect(infer(fn(2, 0, [], body))).toMatchObject({ status: "unsupported" });
+});
+it("protects parameter bindings and preloads from synthetic names", () => {
+  const write = [...literal("x"), ...store(1), 0x17];
+  expect(infer(fn(2, 0, [[0, "register1"]], write))).toMatchObject({
+    status: "unsupported",
+  });
+  expect(infer(fn(2, 0, [[2, "register1"]], write))).toMatchObject({
+    status: "unsupported",
+  });
+  for (const flags of [1, 4, 16, 64, 128, 256])
+    expect(infer(fn(2, flags, [], write))).toMatchObject({
+      status: "unsupported",
+    });
+});
+it.each([
+  [0x87, 0, 0],
+  [0x87, 2, 0, 1, 1],
+  [...store(1)],
+  [...literal("x"), ...store(3), 0x17],
+])("rejects a malformed register write %#", (...body) => {
+  expect(infer(fn(2, 0, [], body))).toMatchObject({ status: "malformed" });
+});
+it("declines conditional initialization but keeps updates of an existing slot", () => {
+  const write = [...literal("x"), ...store(2), 0x17];
+  const branch = [0x96, 2, 0, 5, 1, 0x9d, 2, 0, write.length, 0, ...write];
+  expect(infer(fn(2, 0, [], branch))).toMatchObject({ status: "unsupported" });
+  expect(
+    infer(fn(2, 0, [], [...write, ...branch, ...read(2), 0x3e])),
+  ).toMatchObject({ status: "inferred" });
+});
+it("leaves global registers, pending operands and register zero opaque", () => {
+  const write = [...literal("x"), ...store(1), 0x17];
+  expect(infer(write)).toMatchObject({ status: "unsupported" });
+  expect(
+    infer(fn(2, 0, [], [...literal("x"), ...store(0), 0x17])),
+  ).toMatchObject({ status: "unsupported" });
+  expect(infer(fn(2, 0, [], [...literal("y"), ...write, 0x26]))).toMatchObject({
+    status: "unsupported",
+  });
 });

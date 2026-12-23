@@ -4,13 +4,13 @@ import type { Budget } from "./budget.js";
 import type { AbcPools } from "./swfAbc.js";
 import { Avm2Branches } from "./swfAvm2Branches.js";
 import { Avm2Locals } from "./swfAvm2Locals.js";
+import { classDeclaration, type ClassExport } from "./swfAbcDeclarations.js";
 import { AbcCursor } from "./swfAbcCursor.js";
 import {
   inferScript,
   ScriptExpressions,
   ScriptStop,
   scriptIdentifier,
-  stringValue,
 } from "./swfActionSource.js";
 
 const binary = new Map<number, string>([
@@ -116,6 +116,7 @@ interface MethodLimits {
   initialScope?: number;
   methodCount?: number;
   parameterNames?: readonly (string | null)[];
+  classExport?: ClassExport | null;
 }
 
 export const inferAvm2 = (
@@ -159,6 +160,15 @@ export const inferAvm2 = (
       throw new ScriptStop(status, source.offset);
     };
     const locals = new Avm2Locals(source, limits);
+    if (limits.classExport) {
+      const header = classDeclaration(
+        input,
+        source,
+        limits.classExport,
+        limits,
+      );
+      if (header !== null) return header;
+    }
     const lexical = (text: string) => locals.lexical(text);
     const property = (id = input.uint()) => {
       const name = pools.names[id];
@@ -263,8 +273,7 @@ export const inferAvm2 = (
             source.push(String((input.uint() << 16) >> 16));
             break;
           case 0x2c: {
-            const literal = stringValue(input.index(pools.strings, false));
-            source.charge(literal.text);
+            const literal = source.string(input.index(pools.strings, false));
             source.stack.push({ ...literal, known: "string" });
             break;
           }
@@ -442,6 +451,13 @@ export const inferAvm2 = (
           case 0x87:
           case 0xb3: {
             const type = source.pop();
+            if (type.known === "local") {
+              const opName = op === 0xb3 ? "istypelate" : "astypelate";
+              source.push(
+                `${lexical("AVM2")}.${opName}(${source.pop().text}, ${type.text})`,
+              );
+              break;
+            }
             if (type.known !== "lexical") return fail("unsupported");
             source.push(
               `(${source.pop().text} ${op === 0xb3 ? "is" : "as"} ${type.text})`,
@@ -454,7 +470,7 @@ export const inferAvm2 = (
           case 0xd2:
           case 0xd3: {
             const index = op === 0x62 ? input.uint() : op - 0xd0;
-            source.push(locals.read(index));
+            source.push(locals.read(index), "local");
             break;
           }
           case 0x63:

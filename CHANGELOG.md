@@ -16,6 +16,8 @@
 
 - Start REA when only the Ghidra settings are invalid. Ghidra reports the setting to correct and stays unavailable, and every other tool works. [#8821](https://github.com/morluto/rea/issues/8821).
 
+- Use the pinned Node.js headers and npm's matching `node-gyp` throughout the Nix package build.
+
 - Keep Node.js headers in the Nix development shell for offline native builds and exclude them from the installed REA runtime.
 
 - Use `nix develop` on x86_64 or aarch64 Linux to select REA’s pinned Node.js and npm. [#4096](https://github.com/morluto/rea/pull/4096). Thanks @flakesonnix.
@@ -110,7 +112,7 @@
 
 - Keep the text, data and relocations of a compressed bFLT executable when bytes follow its gzip stream, and report those bytes instead of joining a second stream or skipping zero padding. [#23338](https://github.com/morluto/rea/pull/23338). Thanks @Plastic-time.
 
-- Build and run the REA CLI and MCP server with Nix on x86_64 and aarch64 Linux. [#4096](https://github.com/morluto/rea/pull/4096). Thanks @flakesonnix.
+- Install the REA CLI and MCP server with [a Nix profile or NixOS configuration](docs/getting-started/installation.md#nixos) on x86_64 and aarch64 Linux. [#4096](https://github.com/morluto/rea/pull/4096). Thanks @flakesonnix.
 
 - Preserve spaces in YAML fields that contain only blank lines. [#22860](https://github.com/morluto/rea/pull/22860). Thanks @Plastic-time.
 
@@ -150,6 +152,8 @@
 - Inspect ActionScript 3 class hierarchies, initializers and method bodies in SWF files. Read inferred source for supported ABC 46.16 methods and extract the original bytecode even when a method cannot be translated. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Inspect ABC script traits, follow class exports and see final or overridden methods and accessors. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Read class and interface declarations from matching ActionScript 3 script initializers. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Read constructors, arrays and object literals in ActionScript 3 method listings. [#3614](https://github.com/morluto/rea/issues/3614).
 
@@ -207,13 +211,15 @@
 
 - Read named functions, conditional branches and simple loops in SWF ActionScript 1 and 2. Unsupported control flow leaves the original action list available for extraction. [#3614](https://github.com/morluto/rea/issues/3614).
 
-- Read type checks, casts, unary operators and numeric conversions in ActionScript 3 listings. [#3614](https://github.com/morluto/rea/issues/3614).
+- Read type checks, casts, unary operators and numeric conversions in ActionScript 3 listings. Preserve type operands supplied by parameters and local variables. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Preserve coercions to named types such as `Array` and application classes in ActionScript 3 methods. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Distinguish string conversions from nullable string and object coercions in ActionScript 3 method listings. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Recover anonymous ActionScript functions assigned to event handlers and prototype properties in SWF files. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Keep assignments to ActionScript 2 function registers and references to saved values in SWF listings. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Read and extract scripts from SWF sprite timelines. Each timeline script identifies its frame and owning sprite or movie. [#3614](https://github.com/morluto/rea/issues/3614).
 
@@ -259,11 +265,15 @@
 
 - Read ActionScript 3 methods with a single catch-all handler and separate return paths. [#3614](https://github.com/morluto/rea/issues/3614).
 
+- Read ActionScript 3 defaults for optional parameters, slots and constants, including declarations without method bodies. [#3614](https://github.com/morluto/rea/issues/3614).
+
 - Keep ActionScript 3 parameter and return types for interface methods and other declarations without bytecode. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Read ActionScript 3 range checks that branch on a failed comparison, preserving how they handle `NaN`. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Read ActionScript 3 loops that jump to a condition below the loop body. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Recover conditional values inside ActionScript 3 calls, assignments and expressions. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Recover ActionScript 3 conditionals, alternate branches and simple loops in SWF method listings. Preserve the original ABC when branch targets or stack state prevent reconstruction. [#3614](https://github.com/morluto/rea/issues/3614).
 
