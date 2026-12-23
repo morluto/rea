@@ -178,6 +178,8 @@ function unpackBranchHits(values) {
   for (let i = 0; i < values.length; i++) {
     const left = values[i];
     if (Array.isArray(left)) {
+      if (left.some((value) => !Number.isSafeInteger(value)))
+        throw new Error("Invalid coverage counters");
       values[written++] = left;
       continue;
     }
