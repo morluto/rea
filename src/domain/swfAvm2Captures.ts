@@ -3,6 +3,7 @@ import { AbcCursor } from "./swfAbcCursor.js";
 import type { Avm2Locals } from "./swfAvm2Locals.js";
 import type { AbcPools } from "./swfAbc.js";
 import {
+  doubleLiteral,
   integerOperations,
   integerLiteral,
   isIntegerPush,
@@ -57,8 +58,7 @@ export const capturedFunction = (
   if (limits.maxStack === 0) throw new ScriptStop("malformed", start);
   if (limits.scopeLimit === 0) throw new ScriptStop("malformed", start + 1);
   if (limits.scopeLimit < 2) throw new ScriptStop("malformed", start + 3);
-  const readOperand = () => {
-    const op = input.byte();
+  const readOperand = (op: number) => {
     if (isIntegerPush(op)) return integerLiteral(op, input, pools);
     const index = op === 0x62 ? input.uint() : op - 0xd0;
     if (op !== 0x62 && (index < 1 || index > 3))
@@ -68,15 +68,19 @@ export const capturedFunction = (
     if (!parameter) throw new ScriptStop("unsupported", source.offset);
     return { value, type: parameter.declared_type };
   };
-  const assigned = new Set<string>();
-  for (let i = 0; i < slots.size; i++) {
-    input.skipDebug(strings);
-    source.offset = input.offset;
-    expectByte(0x65);
-    expectByte(1);
-    input.skipDebug(strings);
-    if (limits.maxStack < 2) throw new ScriptStop("malformed", input.offset);
-    let { value, type } = readOperand();
+  const readInitializer = () => {
+    const op = input.byte();
+    if (op === 0x26 || op === 0x27)
+      return { value: String(op === 0x26), type: "Boolean" };
+    if (op === 0x28) return { value: "NaN", type: "Number" };
+    if (op === 0x2c)
+      return {
+        value: source.string(input.index(strings, false)).text,
+        type: "String",
+      };
+    if (op === 0x2f)
+      return { value: doubleLiteral(input, pools), type: "Number" };
+    const left = readOperand(op);
     input.skipDebug(strings);
     const next = input.reader.bytes[input.offset];
     if (
@@ -85,16 +89,29 @@ export const capturedFunction = (
       (next !== undefined && next >= 0xd1 && next <= 0xd3)
     ) {
       if (limits.maxStack < 3) throw new ScriptStop("malformed", input.offset);
-      const right = readOperand();
+      const right = readOperand(input.byte());
       input.skipDebug(strings);
       const operation = integerOperations.get(input.byte());
       if (!operation) throw new ScriptStop("unsupported", input.offset - 1);
-      value = operationCall(operation, value, right.value, (name) =>
-        locals.lexical(name),
-      );
-      type = "int";
-      input.skipDebug(strings);
+      return {
+        value: operationCall(operation, left.value, right.value, (name) =>
+          locals.lexical(name),
+        ),
+        type: "int",
+      };
     }
+    return left;
+  };
+  const assigned = new Set<string>();
+  for (let i = 0; i < slots.size; i++) {
+    input.skipDebug(strings);
+    source.offset = input.offset;
+    expectByte(0x65);
+    expectByte(1);
+    input.skipDebug(strings);
+    if (limits.maxStack < 2) throw new ScriptStop("malformed", input.offset);
+    const { value, type } = readInitializer();
+    input.skipDebug(strings);
     expectByte(0x6d);
     const slot = slots.get(input.uint());
     if (!slot || (slot.type !== null && slot.type !== type))

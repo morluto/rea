@@ -26,6 +26,11 @@ export const integerLiteral = (
   }
 };
 
+export const doubleLiteral = (input: AbcCursor, pools: AbcPools) => {
+  const n = input.index(pools.doubles, false);
+  return Object.is(n, -0) ? "-0" : String(n);
+};
+
 export const integerOperations = new Map<number, string>([
   [0xc5, "add_i"],
   [0xc6, "subtract_i"],
