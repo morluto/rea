@@ -189,6 +189,8 @@
 
 - Bound batch decompile pseudocode pages by response bytes and return a batch summary when the minimum page exceeds the allowance. [#23204](https://github.com/morluto/rea/pull/23204). Thanks @XiaoBinGan.
 
+- Read calls through ActionScript 3 function values and follow closures to their ABC method indices. [#3614](https://github.com/morluto/rea/issues/3614).
+
 - Read ActionScript 1 and 2 function, method and constructor calls with literal arguments in SWF listings. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Read nested array and object literals in ActionScript 1 and 2 listings. [#3614](https://github.com/morluto/rea/issues/3614).

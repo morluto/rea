@@ -226,6 +226,11 @@ bytecode instructions. Both operands are evaluated before the instruction
 converts them to integers. For example, in `AVM2.add_i(a, f())` the call
 to `f` happens before the conversion of `a`.
 
+For a call through a function value, `AVM2.call(fn, receiver, value)`
+preserves the receiver and argument order. `AVM2.global` denotes the global
+scope. `AVM2.newfunction(11)` creates a closure over the current scope.
+Look up method index 11 in the same ABC block to read its body.
+
 The listing also shows numeric and Boolean conversions, unary operators
 and type checks. For `is` and `as`, the type must come from a named
 reference such as `String` or `model.Item`. If a parameter hides the

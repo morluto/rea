@@ -326,6 +326,8 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
           : inferAvm2(body, pools, budget, {
               maxStack,
               locals,
+              initialScope,
+              methodCount: signatures.length,
               scopeLimit: maxScope - initialScope,
               parameterNames: signature.parameters.map(({ name }) => name),
             }),

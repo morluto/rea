@@ -106,6 +106,8 @@ interface MethodLimits {
   maxStack: number;
   locals: number;
   scopeLimit: number;
+  initialScope?: number;
+  methodCount?: number;
   parameterNames?: readonly (string | null)[];
 }
 
@@ -275,6 +277,23 @@ export const inferAvm2 = (
             else return fail("unsupported");
             break;
           }
+          case 0x40: {
+            const method = input.uint();
+            if (limits.methodCount === undefined) return fail("unsupported");
+            if (method >= limits.methodCount) return fail("malformed");
+            source.push(`${lexical("AVM2")}.newfunction(${method})`);
+            break;
+          }
+          case 0x41: {
+            const values = args();
+            const receiver = source.pop().text;
+            const callee = source.pop().text;
+            const extra = values ? `, ${values}` : "";
+            source.push(
+              `${lexical("AVM2")}.call(${callee}, ${receiver}${extra})`,
+            );
+            break;
+          }
           case 0x42: {
             const values = args();
             source.push(`new (${source.pop().text})(${values})`);
@@ -331,6 +350,10 @@ export const inferAvm2 = (
             source.emit(`${member(name)} = ${assigned};`);
             break;
           }
+          case 0x64:
+            if (!scopes && !limits.initialScope) return fail("malformed");
+            source.push(`${lexical("AVM2")}.global`);
+            break;
           case 0x66: {
             const id = input.uint();
             if (source.stack.at(-1)?.scopeName === id) {
