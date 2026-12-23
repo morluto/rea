@@ -10,6 +10,7 @@
 
 let
   manifest = builtins.fromJSON (builtins.readFile ../package.json);
+  nodeGyp = "${nodejs}/lib/node_modules/npm/node_modules/node-gyp/bin/node-gyp.js";
   runtimePath = lib.makeBinPath [
     nodejs
     procps
@@ -53,7 +54,14 @@ buildNpmPackage {
   };
 
   npmDeps = importNpmLock { npmRoot = ../.; };
-  npmConfigHook = importNpmLock.npmConfigHook;
+  npmConfigHook = importNpmLock.npmConfigHook.overrideAttrs (previous: {
+    inherit nodeGyp;
+    nodeSrc = nodejs.dev;
+    buildCommand = previous.buildCommand + ''
+      substituteInPlace "$out/nix-support/setup-hook" \
+        --replace-fail 'npm_config_nodedir=' 'npm_package_config_node_gyp_nodedir='
+    '';
+  });
   npmFlags = [
     "--ignore-scripts"
     "--no-audit"
@@ -64,6 +72,9 @@ buildNpmPackage {
   buildInputs = [ stdenv.cc.cc.lib ];
 
   preBuild = ''
+    test "$npm_package_config_node_gyp_nodedir" = "${nodejs.dev}"
+    test "$npm_config_node_gyp" = "${nodeGyp}"
+    test -f "$npm_config_node_gyp"
     node scripts/check-dependency-install.mjs
     rm -rf node_modules/frida node_modules/*-linux-*-musl node_modules/@*/*-linux-*-musl
     autoPatchelf node_modules
