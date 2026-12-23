@@ -163,7 +163,8 @@ export type LinuxDistribution = LinuxDistributionIdentity &
 
 export const supportsReaHost = (
   distribution: LinuxDistribution | undefined,
-): boolean => distribution?.packageFamily !== undefined;
+): boolean =>
+  distribution?.id === "nixos" || distribution?.packageFamily !== undefined;
 
 export interface LinuxPackageInstallFailure {
   readonly command: string;

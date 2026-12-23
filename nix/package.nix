@@ -1,0 +1,111 @@
+{
+  lib,
+  stdenv,
+  buildNpmPackage,
+  nodejs,
+  autoPatchelfHook,
+  procps,
+}:
+
+let
+  manifest = builtins.fromJSON (builtins.readFile ../package.json);
+  runtimePath = lib.makeBinPath [
+    nodejs
+    procps
+  ];
+in
+buildNpmPackage {
+  pname = manifest.name;
+  version = manifest.version;
+  inherit nodejs;
+  src = lib.fileset.toSource {
+    root = ../.;
+    fileset = lib.fileset.unions [
+      ../.agents/skills/reverse-engineer-anything
+      ../.claude-plugin
+      ../.codex-plugin
+      ../.cursor-plugin
+      ../.npmrc
+      ../.nvmrc
+      ../package.json
+      ../package-lock.json
+      ../tsconfig.json
+      ../tsconfig.build.json
+      ../src
+      ../scripts
+      ../bridge
+      ../third_party/evmole
+      ../third_party/pwntools
+      ../third_party/pwndbg
+      ../third_party/wabt
+      ../licenses
+      ../install.sh
+      ../assets/rea-plugin.png
+      ../mcp.json
+      ../website/public/assets/licenses/dinosaur.txt
+      ../README.md
+      ../DISCLAIMER.md
+      ../THIRD_PARTY_NOTICES.md
+      ../LICENSE
+    ];
+  };
+
+  npmDepsHash = "sha256-tP0so/Mm7xfygcx1b0XPD6pdWGReShKq8BtGiD9NWcs=";
+  makeCacheWritable = true;
+  npmFlags = [
+    "--ignore-scripts"
+    "--no-audit"
+    "--no-fund"
+  ];
+  npmBuildScript = "compile";
+  nativeBuildInputs = [ autoPatchelfHook ];
+  buildInputs = [ stdenv.cc.cc.lib ];
+
+  preBuild = ''
+    node scripts/check-dependency-install.mjs
+    rm -rf node_modules/frida node_modules/*-linux-*-musl node_modules/@*/*-linux-*-musl
+    autoPatchelf node_modules
+  '';
+
+  postBuild = ''
+    npm run artifacts:skills --ignore-scripts
+    node scripts/generate-skill-metadata.mjs --check
+  '';
+
+  installPhase = ''
+    runHook preInstall
+    npm prune --omit=dev --no-save --ignore-scripts --no-audit --no-fund
+    rm -rf node_modules/frida node_modules/*-linux-*-musl node_modules/@*/*-linux-*-musl
+    archive=$(npm pack --silent --ignore-scripts)
+    root="$out/lib/node_modules/rea-agents"
+    mkdir -p "$root" "$out/bin"
+    tar -xzf "$archive" --strip-components=1 -C "$root"
+    cp -r node_modules "$root/node_modules"
+    substituteInPlace "$root/scripts/rea.mjs" \
+      --replace-fail '#!/usr/bin/env node' '#!${nodejs}/bin/node
+    process.env.PATH = ["${runtimePath}", process.env.PATH].filter(Boolean).join(":");'
+    chmod +x "$root/scripts/rea.mjs"
+    ln -s "$root/scripts/rea.mjs" "$out/bin/rea"
+    ln -s "$root/scripts/rea.mjs" "$out/bin/rea-agents"
+    runHook postInstall
+  '';
+
+  doInstallCheck = true;
+  installCheckPhase = ''
+    runHook preInstallCheck
+    for command in rea rea-agents; do
+      test "$(PATH=/no-ambient-tools "$out/bin/$command" --version)" = "$version"
+    done
+    runHook postInstallCheck
+  '';
+
+  meta = {
+    inherit (manifest) description homepage;
+    license = lib.licenses.mit;
+    mainProgram = "rea";
+    platforms = [
+      "x86_64-linux"
+      "aarch64-linux"
+    ];
+  };
+}

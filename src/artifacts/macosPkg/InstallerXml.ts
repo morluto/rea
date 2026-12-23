@@ -45,7 +45,7 @@ const resolveXmlLimits = (
 const parseUtf8Xml = (
   bytes: Buffer,
   rootName: string,
-  rootElement: string,
+  rootElements: readonly string[],
   maxXmlNodes: number = MACOS_PKG_MAX_METADATA_XML_NODES,
 ): Result<Element, MacosPkgParseError> => {
   let text: string;
@@ -96,16 +96,18 @@ const parseUtf8Xml = (
         },
       ),
     );
-  if (root.tagName !== rootElement)
+  if (!rootElements.includes(root.tagName))
     return err(
       malformedInput(
         MACOS_PKG_FORMAT,
-        `${rootName} XML root is not <${rootElement}>`,
+        `${rootName} XML root is not ${rootElements.map((name) => `<${name}>`).join(" or ")}`,
         { field: rootName },
       ),
     );
   return ok(root);
 };
+
+const DISTRIBUTION_ROOT_ELEMENTS = ["installer-gui-script", "installer-script"];
 
 const UINT32_MAX = 0xffff_ffff;
 
@@ -169,7 +171,7 @@ export const parseDistributionXml = (
   const root = parseUtf8Xml(
     bytes,
     "Distribution",
-    "installer-gui-script",
+    DISTRIBUTION_ROOT_ELEMENTS,
     maxXmlNodes,
   );
   if (!root.ok) return root;
@@ -243,7 +245,7 @@ export const parsePackageInfoXml = (
   const { remainingRecords, maxXmlNodes } = budget;
   if (remainingRecords < 1)
     return metadataRecordLimit("PackageInfo", budget, 1);
-  const root = parseUtf8Xml(bytes, "PackageInfo", "pkg-info", maxXmlNodes);
+  const root = parseUtf8Xml(bytes, "PackageInfo", ["pkg-info"], maxXmlNodes);
   if (!root.ok) return root;
   const info = root.value;
   const bundleElements = childElements(info, "bundle");

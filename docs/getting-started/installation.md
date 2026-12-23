@@ -67,6 +67,33 @@ For the latest published release, use `npx rea-agents@latest setup`.
 [Package-runner and global-installation options](#package-runners-and-global-installation)
 cover explicit versions, Bun, runtime requirements, and the curl wrapper.
 
+## NixOS
+
+From a REA checkout with flakes enabled on x86_64 or aarch64 Linux, build
+the package and check the installed commands.
+
+```sh
+nix build . -L
+nix run . -- --version
+./result/bin/rea mcp doctor --json
+```
+
+For a persistent install, add REA to the profile or system configuration
+you maintain. One option from this checkout is `nix profile install .`.
+Run `rea setup` from the installation you keep. Review the proposed changes,
+then restart the clients that you selected. Keep the installation reachable
+after deleting the checkout or its `result` link.
+
+Use Nix to update this copy, then rerun `rea setup` to refresh the registered
+paths and bundled skill. Both `rea` and `rea-agents` use the packaged Node.js
+runtime and procps, including when an agent starts with a minimal search path.
+Bring your own analysis tools. The package omits the optional Frida binding.
+Hopper installation and individual providers need separate host checks.
+
+If a dependency update changes `package-lock.json`, run
+`nix develop -c prefetch-npm-deps package-lock.json` and replace
+`npmDepsHash` in `nix/package.nix`. Run `nix flake check -L` on each platform.
+
 ## Review setup changes
 
 `rea setup` first offers the supported agents in a multi-select. Existing REA
@@ -678,6 +705,12 @@ If the terminal's progress stream closes unexpectedly, the updater continues
 draining output so the package manager can finish. If you see a progress error,
 check `rea --version` before retrying. The installation may have completed.
 
+For a Linux installation in the Nix store, update the Nix profile or
+configuration that owns REA, then run `rea setup` again. In that case
+`rea update` stops before contacting a registry and reports
+`managed-installation`. Opening a Nix development shell leaves an existing
+npm or Bun installation under its original package manager.
+
 `rea update` installs the exact resolved
 release into the npm prefix or Bun global directory that owns the running
 package, then checks the new executable's version before reporting success.
@@ -937,10 +970,12 @@ The automated Hopper installer supports macOS 12+, subject to the minimum
 macOS version of the current Hopper release, and x86_64 hosts running
 Ubuntu 24.04+, Fedora 41+, Nobara 44+, Arch Linux, CachyOS, or Omarchy. The
 official Linux packages are x86_64-only, so setup does not offer Hopper on other
-Linux architectures; configure [Ghidra](#ghidra) there instead. REA itself runs on any
-Linux distribution with a recognized apt, dnf, or pacman package family, where
-an existing Hopper launcher is selected through `HOPPER_LAUNCHER_PATH`. Ghidra
-and IDA have their own provider-specific host requirements; Windows Ghidra uses
+Linux architectures. Configure [Ghidra](#ghidra) there instead. REA recognizes
+NixOS and Linux distributions with an apt, dnf, or pacman package family.
+On NixOS, `rea doctor` checks providers separately and setup skips automatic
+Hopper installation. `HOPPER_LAUNCHER_PATH` selects an existing launcher.
+On NixOS, verification still needs a matching retained signed Hopper package.
+Ghidra and IDA have their own provider-specific host requirements. Windows Ghidra uses
 the [experimental P0 boundary](../providers/windows-ghidra-p0.md).
 
 Bazzite uses RPM packages, but REA does not install Hopper automatically on it.

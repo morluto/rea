@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  traceAbc,
   swfBinaryData,
   swfMovie,
   swfTag,
@@ -11,6 +12,7 @@ import {
 } from "./artifactReaderLimits.js";
 import type { RegionDecodeFailure } from "./firmware/regionDecoder.js";
 import type { Result } from "./result.js";
+import { formatMetadataDeclaration } from "./artifactFormatMetadata.js";
 import { createSwfDecoder } from "./swfMovie.js";
 
 const END = 0;
@@ -299,6 +301,109 @@ describe("SWF decoding at the edges", () => {
     },
   );
 
+  it.each(["FWS", "CWS"])(
+    "isolates script ranges in %s without interpreting their names as paths",
+    (signature) => {
+      const actions = Buffer.from([7, 0]);
+      const abc = Buffer.from([16, 0, 46, 0]);
+      const tags = [
+        swfTag(12, actions),
+        swfTag(59, Buffer.from([0x34, 0x12, 7, 0])),
+        swfTag(72, abc),
+        swfTag(82, Buffer.concat([Buffer.from("\x01\0\0\0../Ω\0"), abc])),
+      ];
+      const normalized = swfMovie(tags);
+      const result = decode(swfMovie(tags, signature));
+      if (!result.ok) throw new Error(result.error.message);
+      const scripts = result.value.scripts;
+      expect(
+        scripts.map(({ bytes }) => Buffer.from(bytes).toString("hex")),
+      ).toEqual(["0700", "0700", "10002e00", "10002e00"]);
+      expect(scripts.map(({ metadata }) => metadata)).toMatchObject([
+        { tag_code: 12, normalized_payload_offset: 18 },
+        { tag_code: 59, init_sprite_id: 0x1234, normalized_payload_offset: 24 },
+        { tag_code: 72, abc_name: null, abc_flags: null },
+        {
+          tag_code: 82,
+          abc_name: "../Ω",
+          abc_flags: 1,
+          normalized_payload_offset: normalized.lastIndexOf(abc),
+        },
+      ]);
+    },
+  );
+
+  it.each([
+    swfTag(59, Buffer.from([1])),
+    swfTag(82, Buffer.alloc(4)),
+    swfTag(82, Buffer.from([0, 0, 0, 0, 0xff, 0])),
+    swfTag(82, Buffer.from([0, 0, 0, 0, 65])),
+  ])(
+    "refuses incomplete script framing without reading into the next tag",
+    (tag) => {
+      expect(outcome(decode(swfMovie([tag, swfTag(1)])))).toEqual({
+        ok: false,
+        error: malformed,
+      });
+    },
+  );
+
+  it("reconstructs a constant pool, variable, expression and trace from initializer bytecode", () => {
+    const actions = Buffer.from([
+      0x88, 4, 0, 1, 0, 120, 0, 0x96, 12, 0, 8, 0, 7, 2, 0, 0, 0, 7, 3, 0, 0, 0,
+      0x47, 0x3c, 0x96, 2, 0, 8, 0, 0x1c, 0x26, 0x07, 0,
+    ]);
+    const result = decode(
+      swfMovie(
+        [swfTag(59, Buffer.concat([Buffer.from([1, 0]), actions]))],
+        "CWS",
+      ),
+    );
+    if (!result.ok) throw new Error(result.error.message);
+    expect(result.value.scripts[0]?.metadata.reconstruction).toEqual({
+      status: "inferred",
+      source: "var x = (2 + 3);\ntrace(x);\nstop();",
+    });
+    expect(Buffer.from(result.value.scripts[0]!.bytes).equals(actions)).toBe(
+      true,
+    );
+  });
+
+  it.each([
+    [[7, 0x99, 2, 0, 0, 0, 0], "unsupported", 1],
+    [[0x26, 0], "malformed", 0],
+    [[0x96, 2, 0, 8, 1, 0], "malformed", 0],
+    [[0x96, 2, 0, 0, 65, 0], "malformed", 0],
+    [[0x07], "malformed", 1],
+    [[0, 0x06], "malformed", 0],
+  ] as const)(
+    "keeps raw bytes but withholds partial source for %j",
+    (input, status, offset) => {
+      const bytes = Buffer.from(input);
+      const result = decode(swfMovie([swfTag(12, bytes)]));
+      if (!result.ok) throw new Error(result.error.message);
+      expect(result.value.scripts[0]?.metadata.reconstruction).toEqual({
+        status,
+        offset,
+      });
+      expect(Buffer.from(result.value.scripts[0]!.bytes).equals(bytes)).toBe(
+        true,
+      );
+    },
+  );
+
+  it("reads word-swapped AVM1 doubles without rounding to single precision", () => {
+    const bytes = Buffer.from([
+      0x96, 9, 0, 6, 0, 0, 0xf8, 0x3f, 0, 0, 0, 0, 0x26, 0,
+    ]);
+    const result = decode(swfMovie([swfTag(12, bytes)]));
+    if (!result.ok) throw new Error(result.error.message);
+    expect(result.value.scripts[0]?.metadata.reconstruction).toEqual({
+      status: "inferred",
+      source: "trace(1.5);",
+    });
+  });
+
   it("merges a character's names across SymbolClass tags", () => {
     const result = decode(
       swfMovie([
@@ -328,6 +433,125 @@ describe("SWF decoding at the edges", () => {
           unit: "bytes",
         },
         boundary: "memory",
+      },
+    });
+  });
+});
+
+describe("AVM1 button handlers", () => {
+  const character = [1, 9, 0, 1, 0, 0];
+  const button2 = (...actions: number[]) =>
+    swfTag(34, Buffer.from([1, 0, 0, 10, 0, ...character, 0, 0, ...actions]));
+  it.each(["FWS", "CWS"])(
+    "keeps the tag offset and individual handler bytes in %s",
+    (signature) => {
+      const tags = [
+        swfTag(7, Buffer.from([5, 0, ...character, 0, 7, 0])),
+        button2(6, 0, 4, 0, 6, 0, 0, 0, 8, 26, 7, 0),
+      ];
+      const normalized = swfMovie(tags);
+      const movie = decode(swfMovie(tags, signature));
+      if (!movie.ok) throw new Error(movie.error.message);
+      const scripts = movie.value.scripts;
+      expect(scripts.map((row) => row.metadata)).toMatchObject([
+        {
+          tag_code: 7,
+          button: {
+            character_id: 5,
+            conditions: null,
+            key_code: null,
+            events: ["release"],
+          },
+          reconstruction: { source: "stop();" },
+        },
+        {
+          tag_code: 34,
+          button: {
+            character_id: 1,
+            conditions: 4,
+            key_code: null,
+            events: ["press"],
+          },
+          reconstruction: { source: "play();" },
+        },
+        {
+          tag_code: 34,
+          button: {
+            character_id: 1,
+            conditions: 6664,
+            key_code: 13,
+            events: ["release"],
+          },
+          reconstruction: { source: "stop();" },
+        },
+      ]);
+      expect(scripts[1]!.metadata.normalized_tag_offset).toBe(
+        scripts[2]!.metadata.normalized_tag_offset,
+      );
+      for (const script of scripts) {
+        const start = script.metadata.normalized_payload_offset;
+        expect(normalized.subarray(start, start + 2).equals(script.bytes)).toBe(
+          true,
+        );
+      }
+    },
+  );
+  it("compares button conditions even when handlers share their bytecode", () => {
+    const result = decode(
+      swfMovie([button2(6, 0, 4, 0, 7, 0, 0, 0, 8, 0, 7, 0)]),
+    );
+    if (!result.ok) throw new Error(result.error.message);
+    const [press, release] = result.value.scripts;
+    expect(Buffer.from(press!.bytes).equals(release!.bytes)).toBe(true);
+    expect(formatMetadataDeclaration(press!.metadata)).not.toEqual(
+      formatMetadataDeclaration(release!.metadata),
+    );
+  });
+  it("skips scale and rotate matrix bits before a legacy handler", () => {
+    const bytes = Buffer.from([1, 0, 1, 2, 0, 1, 0, 0x84, 0x84, 0, 0, 6, 0]);
+    const result = decode(swfMovie([swfTag(7, bytes)]));
+    if (!result.ok) throw new Error(result.error.message);
+    expect(result.value.scripts[0]?.metadata.reconstruction).toEqual({
+      status: "inferred",
+      source: "play();",
+    });
+  });
+  it("does not turn a button with no actions into a script", () => {
+    const result = decode(
+      swfMovie([swfTag(34, Buffer.from([2, 0, 0, 0, 0, ...character, 0, 0]))]),
+    );
+    if (!result.ok) throw new Error(result.error.message);
+    expect(result.value.scripts).toEqual([]);
+  });
+  it.each([
+    swfTag(7, Buffer.from([1, 0, 1, 2, 0, 1, 0, 0xff])),
+    swfTag(7, Buffer.from([1, 0, 1, 2])),
+    swfTag(34, Buffer.from([1, 0, 0, 6, 0, 0])),
+    button2(1, 0, 8, 0, 6, 0),
+    button2(9, 0, 8, 0, 6, 0),
+    button2(6, 0, 8, 0, 6, 0),
+    button2(0, 0, 8, 0),
+  ])("rejects inconsistent button framing %#", (tag) => {
+    expect(outcome(decode(swfMovie([tag])))).toEqual({
+      ok: false,
+      error: malformed,
+    });
+  });
+  it("caps the number of action ranges independently of the number of tags", () => {
+    const bytes = swfMovie([
+      button2(5, 0, 4, 0, 0, 5, 0, 8, 0, 0, 0, 0, 4, 0, 0),
+    ]);
+    const decoder = createSwfDecoder(bytes.length, {
+      ...DEFAULT_SWF_READER_LIMITS,
+      tag_count: 2,
+    });
+    if (!decoder.ok) throw new Error(decoder.error.message);
+    expect(decoder.value.write(bytes).ok).toBe(true);
+    expect(decoder.value.finish()).toMatchObject({
+      ok: false,
+      error: {
+        kind: "limit",
+        readerLimit: { parameter: "artifact_limits.swf.tag_count" },
       },
     });
   });
@@ -394,5 +618,127 @@ describe("SWF streaming decoder", () => {
       },
     });
     expect(createSwfDecoder(100, limits(100)).ok).toBe(true);
+  });
+});
+
+describe("embedded AVM2 bytecode", () => {
+  const inspect = (bytes: Buffer) => {
+    const result = decode(swfMovie([swfTag(72, bytes)]));
+    if (!result.ok) throw new Error(result.error.message);
+    const script = result.value.scripts[0]!;
+    expect(Buffer.from(script.bytes).equals(bytes)).toBe(true);
+    return script.metadata.abc;
+  };
+
+  it("distinguishes class and instance traits even when method names are stripped", () => {
+    const bytes = traceAbc([0x47], {
+      withClass: true,
+      instanceTraits: [2, 1, 2, 0, 0, 1, 3, 0, 1],
+      classTraits: [1, 1, 6, 1, 1, 0],
+    });
+    expect(inspect(bytes)).toMatchObject({
+      classes: [
+        {
+          instance_traits: [
+            { kind: "getter", method_index: 0, name: "trace" },
+            { kind: "setter", method_index: 1 },
+          ],
+          class_traits: [
+            { kind: "const", declared_type: "trace", method_index: null },
+          ],
+        },
+      ],
+    });
+  });
+  it.each([
+    [1, 1, 1, 0, 3],
+    [1, 1, 4, 1, 1],
+    [1, 1, 65, 1, 1, 1, 0],
+  ])("checks trait references %#", (...instanceTraits) => {
+    expect(
+      inspect(traceAbc([0x47], { withClass: true, instanceTraits })),
+    ).toMatchObject({ status: "malformed" });
+  });
+  it("maps script and class initializers and method offsets into the original ABC", () => {
+    const bytes = traceAbc([0xd0, 0x49, 0, 0x47], { withClass: true });
+    expect(inspect(bytes)).toEqual({
+      status: "decoded",
+      major: 46,
+      minor: 16,
+      method_count: 3,
+      script_initializers: [2],
+      classes: [
+        {
+          name: "trace",
+          base: null,
+          interfaces: [],
+          instance_initializer: 0,
+          class_initializer: 1,
+          instance_traits: [],
+          class_traits: [],
+        },
+      ],
+      methods: [
+        {
+          method_index: 0,
+          name: null,
+          code_offset: bytes.length - 6,
+          code_bytes: 4,
+          reconstruction: { status: "inferred", source: "super();" },
+        },
+      ],
+    });
+  });
+  it.each([
+    [[0x24, 255, 0x24, 3, 0xa0, 0x48], "return (-1 + 3);"],
+    [[0xd0, 0x2c, 2, 0x61, 1, 0x47], '(this).trace = "hello";'],
+    [[0x5e, 1, 0x2c, 2, 0x46, 1, 1, 0x48], 'return trace("hello");'],
+    [[0x60, 1, 0x66, 1, 0x48], "return (trace).trace;"],
+  ] as const)("infers straight-line instructions %j", (code, source) => {
+    expect(inspect(traceAbc(code))).toMatchObject({
+      methods: [{ reconstruction: { status: "inferred", source } }],
+    });
+  });
+  it.each([
+    [[0x47, 0x47], "unsupported"],
+    [[0x10, 0, 0, 0, 0x47], "unsupported"],
+    [[0x24, 0], "malformed"],
+    [[0x24, 0, 0x24, 1, 0x24, 2, 0x47], "malformed"],
+    [[0x5d, 1, 0x48], "unsupported"],
+    [[0x4f, 1, 0xff, 0xff, 0xff, 0xff, 3], "malformed"],
+    [[0x2c, 3, 0x48], "malformed"],
+    [[0x2c, 0x80], "malformed"],
+    [[0x48], "malformed"],
+    [[0x2c, 0, 0x48], "malformed"],
+  ] as const)("isolates method failures %j", (code, status) => {
+    expect(inspect(traceAbc(code))).toMatchObject({
+      status: "decoded",
+      methods: [{ reconstruction: { status } }],
+    });
+  });
+  it("withholds straight-line source in the presence of exception handlers", () => {
+    expect(
+      inspect(traceAbc([0x47], { exceptions: [1, 0, 1, 0, 0, 0] })),
+    ).toMatchObject({
+      methods: [{ reconstruction: { status: "unsupported", offset: 0 } }],
+    });
+    expect(
+      inspect(traceAbc([0x47], { exceptions: [1, 0, 1, 1, 0, 0] })),
+    ).toMatchObject({ status: "malformed" });
+  });
+  it("bounds constant pools, rejects trailing data and reports unknown versions", () => {
+    expect(
+      inspect(Buffer.from([16, 0, 46, 0, 255, 255, 255, 255, 4])),
+    ).toMatchObject({ status: "malformed" });
+    expect(
+      inspect(Buffer.from([16, 0, 46, 0, 255, 255, 255, 255, 3])),
+    ).toMatchObject({ status: "malformed" });
+    expect(
+      inspect(Buffer.concat([traceAbc(), Buffer.from([1])])),
+    ).toMatchObject({ status: "malformed" });
+    expect(inspect(Buffer.from([17, 0, 46, 0]))).toEqual({
+      status: "unsupported",
+      offset: 0,
+    });
   });
 });
