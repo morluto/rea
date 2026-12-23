@@ -35,6 +35,7 @@ import {
 import { lstat, stat } from "node:fs/promises";
 import { err, ok, type Result } from "../domain/result.js";
 
+import { isNixProfileLauncher } from "./InstalledReaPackage.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { CURRENT_ENTRYPOINT_PATH } from "../process/CurrentEntrypointPath.js";
 import type { McpToolTimeoutInputs } from "../config/mcpStartupPolicy.js";
@@ -199,7 +200,12 @@ export const readClientRegistrationInspections = async (
       currentCommandPath,
       options.environment ?? process.env,
       options.platform,
-    ) !== undefined;
+    ) !== undefined ||
+    isNixProfileLauncher(
+      currentCommandPath,
+      process.execPath,
+      options.platform,
+    );
   for (const client of await resolveSupportedClients(
     home,
     options.platform,
@@ -252,7 +258,13 @@ export const readClientRegistrationInspections = async (
         path = selectedConfigPath,
         scope = selectedScope,
         commandIdentity = "unknown",
-        message = remediation(client, path, scope),
+        message = remediation(
+          client,
+          path,
+          scope,
+          undefined,
+          state === "missing" ? "add" : "refresh",
+        ),
       }: {
         readonly path?: string;
         readonly scope?: ClientRegistrationScope | undefined;
@@ -718,7 +730,10 @@ export const readClientRegistrationInspections = async (
           (transientPaths.length > 0 && effectiveIdentity === "owned"
             ? `The saved launcher uses a session path (${transientPaths.join(", ")}). ${remediation(effectiveClient, launcherPath, launcherRegistrationScope)}`
             : undefined) ??
-          (commandFacts.removedNpxCache === true
+          (commandFacts.removedInstallation === "nix"
+            ? `The saved launcher points to a REA package removed from the Nix store. ${remediation(effectiveClient, launcherPath, launcherRegistrationScope)}`
+            : undefined) ??
+          (commandFacts.removedInstallation === "npx"
             ? `The saved launcher is in an npx cache entry that npm has removed. ${remediation(effectiveClient, launcherPath, launcherRegistrationScope, `npx ${PRODUCT_IDENTITY.packageSpecifier} setup`)}`
             : undefined) ??
           (commandFacts.installation === "other"
@@ -875,6 +890,7 @@ const registrationAligned = ({
     commandFacts.installation === "other"
   )
     return "stale";
+  if (commandFacts.launch === "nix_profile") return "aligned";
   if (commandFacts.launch === "managed_shim")
     return commandFacts.independentFallback === true ? "aligned" : "stale";
   return commandFacts.launch === "runtime_script" && !preferManaged
@@ -886,17 +902,22 @@ const remediation = (
   client: SetupClient,
   configPath?: string,
   scope?: ClientRegistrationScope,
-  setupCommand = `${PRODUCT_IDENTITY.cliBinary} setup`,
+  command = `${PRODUCT_IDENTITY.cliBinary} setup`,
+  action: "add" | "refresh" = "refresh",
 ): string => {
   if (scope === "project") {
     const target = configPath ?? client.configPath;
     return `REA setup writes only user-level client configuration and does not modify project-scoped configuration at ${target}. Update or remove the rea registration in ${target}, then restart the client.`;
   }
+  const setupCommand =
+    action === "add" ? `${command} --client ${client.name}` : command;
   const inline = inlineRegistrationRemediation(client);
+  const repair =
+    action === "add" ? "add the REA registration" : "refresh this registration";
   if (client.quitBeforeSetup !== true)
-    return `Run ${setupCommand} to refresh this registration, then restart the client.${inline}`;
+    return `Run ${setupCommand} to ${repair}, then restart the client.${inline}`;
   const name = client.displayName ?? client.name;
-  return `Quit ${name} fully, run ${setupCommand} to refresh this registration, then start ${name} again. A running ${name} can rewrite its configuration from memory and drop the registration.${inline}`;
+  return `Quit ${name} fully, run ${setupCommand} to ${repair}, then start ${name} again. A running ${name} can rewrite its configuration from memory and drop the registration.${inline}`;
 };
 
 const inlineRegistrationRemediation = (client: SetupClient): string => {

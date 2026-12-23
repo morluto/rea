@@ -15,7 +15,7 @@ async function command(program, args) {
 }
 
 function commit(value) {
-  if (!/^[a-f0-9]{40}$/u.test(value ?? ""))
+  if (typeof value !== "string" || !/^[a-f0-9]{40}$/u.test(value))
     throw new Error("Expected a full release commit SHA");
   return value;
 }
@@ -137,7 +137,10 @@ export async function inspectGithubRelease(api, tag, source) {
       throw new Error(
         `Annotated release tag lookup failed: HTTP ${annotated.status}`,
       );
-    object = (await annotated.json())?.object;
+    const resolved = await annotated.json();
+    if (resolved?.sha !== object.sha)
+      throw new Error("Unexpected annotated release tag identity");
+    object = resolved.object;
   }
   if (object?.type !== "commit" || commit(object.sha) !== commit(source))
     throw new Error(

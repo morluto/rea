@@ -5,6 +5,7 @@ import type { ProviderInspectionScope } from "./ProviderInspectionScope.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import type { BundleExecutableProvenance } from "../domain/apple/bundleExecutableProvenance.js";
 import type { TargetApplicability } from "../domain/targetApplicability.js";
+import type { ProviderSessionReset } from "../contracts/sessionStatusContract.js";
 import type { OfficialToolName } from "../contracts/officialToolContracts.js";
 import type { EnhancedToolName } from "../contracts/enhancedInputs.js";
 import type { NativeToolName } from "../contracts/native/nativeToolContracts.js";
@@ -93,6 +94,7 @@ export interface AnalysisExecution extends AnalysisObservation {
    */
   readonly referencesTruncated?: boolean;
   readonly requiresSourceEvidence?: true;
+  readonly imageDeclaredAddresses?: true;
   /** Known reference-discovery gaps; absent means coverage was not reported. */
   readonly referenceCoverageGaps?: readonly {
     readonly code: string;
@@ -121,6 +123,7 @@ export interface CreateAnalysisExecutionOptions {
   readonly relationshipCoverage?: RelationshipCoverage;
   readonly referencesTruncated?: boolean;
   readonly requiresSourceEvidence?: true;
+  readonly imageDeclaredAddresses?: true;
   readonly referenceClassifications?: AnalysisExecution["referenceClassifications"];
   readonly referenceCoverageGaps?: AnalysisExecution["referenceCoverageGaps"];
   readonly siblingUnavailability?: AnalysisCapabilityUnavailableError;
@@ -196,6 +199,9 @@ export function createAnalysisExecution(
     ...(options.requiresSourceEvidence === undefined
       ? {}
       : { requiresSourceEvidence: options.requiresSourceEvidence }),
+    ...(options.imageDeclaredAddresses === undefined
+      ? {}
+      : { imageDeclaredAddresses: options.imageDeclaredAddresses }),
     ...(options.referenceCoverageGaps === undefined
       ? {}
       : { referenceCoverageGaps: options.referenceCoverageGaps }),
@@ -261,6 +267,7 @@ export interface AnalysisClient extends AnalysisOperationPort {
     parameters: Readonly<Record<string, JsonValue>>,
     options?: ExecutionOptions,
   ): Promise<Result<AnalysisExecution, AnalysisError> | undefined>;
+  sessionResets?(): readonly ProviderSessionReset[];
   runtimeLineageSnapshots?(): readonly ProviderRuntimeLineageSnapshot[];
   requestActivitySnapshots?(): readonly ProviderRequestActivitySnapshot[];
   reuseReadiness?(): "ready" | "blocked" | "unknown";

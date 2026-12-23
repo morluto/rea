@@ -1,19 +1,55 @@
 # Flash SWF files
 
 Use `inspect-artifact` or `inspect_artifact` to read a local SWF container and
-list its top-level binary-data payloads. The reader recognizes FWS (stored),
-CWS (zlib), and ZWS (LZMA) by their signatures. It inventories FWS and CWS.
-An inventory request for ZWS returns an unsupported-format error. Supply an
-FWS or CWS copy to inspect it.
+list its top-level binary data and ActionScript blocks from the movie and
+its sprites. The reader inventories FWS (stored), CWS (zlib) and ZWS
+(LZMA, SWF 13 and later).
+If inspection fails, check `details.format` before interpreting
+`details.failure_kind` in the `inspect-artifact --json` error. A
+`.swf` extension cannot identify a movie from a single byte.
+
+For example, if the entire file is the ASCII letter `F`, the truncated
+header diagnostic names `ntfs-mft`. A lone `C` selects
+`android-ota-payload`, and a lone `Z` returns
+`details.constraint: "file_format_rejected"`. None of these results
+establishes what the original file contained. Recover more bytes from
+the source before choosing a reader.
+
+For `details.format: "swf"`, use the failure kind to decide what to retrieve.
+
+- `truncated` means the reader ran out of bytes. REA checks the eight-byte
+  file header before reading compression fields. Even a file containing only
+  `FW`, `CW`, or `ZW` is recognized as a short SWF file, with
+  `details.available_bytes` of 2 and `details.required_bytes` of 8.
+  Retrieve the complete file.
+- `malformed` can indicate a compression mismatch. For ZWS, the four-byte
+  compressed length excludes the five LZMA property bytes. Check that the
+  file contains exactly that many bytes after the 17-byte header.
+
+To choose a payload, list its logical path and occurrence ID together. A large
+inventory can return a summary without those IDs. Request complete output and
+use `jq` to select the inventory step and skip the movie itself.
 
 ```sh
-rea inspect-artifact ./movie.swf --json
+rea inspect-artifact ./movie.swf --detail complete --json | jq -er '
+  .normalized_result.substeps[].evidence
+  | select(.operation == "inventory_artifact")
+  | .normalized_result.occurrences[]
+  | select(.parent_occurrence_id != null)
+  | [.logical_path, .occurrence_id] | @tsv'
+```
+
+If the inspection succeeds but there are no payloads, `jq -e` produces no
+rows and exits nonzero. Otherwise, replace `occ_EXAMPLE` with the second
+column of the row you want, for example the row for `binary-data/7.swf`.
+Choose a new output directory under an existing parent.
+
+```sh
 rea extract-artifact ./movie.swf --occurrence-id occ_EXAMPLE --output-root /absolute/selected-swf --json
 ```
 
-Replace `occ_EXAMPLE` with the occurrence ID from the inventory. Through MCP,
-use `open_binary` on the file, then `inspect_artifact`. Pass the selected IDs
-as `occurrence_ids` and a fresh absolute destination as `output_root` to
+Through MCP, use `open_binary` on the file, then `inspect_artifact`. Pass the
+selected IDs as `occurrence_ids` and a fresh absolute destination as `output_root` to
 `extract_artifact`. For a large inventory, request `detail: "summary"`. Page
 the complete parent Evidence with the `inventory` view of
 `inspect_analysis_view`.
@@ -24,40 +60,362 @@ The root `format_metadata` reports the source signature, SWF version,
 stage rectangle in twips, declared frame rate and count, and counts by
 top-level tag code. The ActionScript 3 flag comes from `FileAttributes`.
 A missing tag leaves the flag unknown. Tag counts describe framing, including
-script tags, without decoding bytecode or nested sprite timelines.
+script tags at the root. A `DefineSprite` (39) contributes one top-level
+tag. Its control tags share the movie's tag allowance and do not increase
+the top-level counts.
+
+### Extract ActionScript
+
+Select an occurrence with `format_metadata.kind` equal to `swf-script` and use
+the same extraction command as above. Script paths use the one-based script
+order, including sprite actions where their definition occurs, independent
+of binary-data entries. A name embedded in the movie never becomes a file path.
+
+For timeline scripts, `format_metadata.timeline.sprite_id` names the owning
+sprite or is null on the main timeline. Each timeline starts at frame 1 and
+advances after each `ShowFrame`. For example, an action after the first
+`ShowFrame` inside sprite 23 has `{"sprite_id":23,"frame":2}`. This records
+tag order. It does not predict when a player runs an action or how often
+an instance appears. For button definitions, `timeline` is null.
+
+| Tag               | File             | Information outside the extracted bytes |
+| ----------------- | ---------------- | --------------------------------------- |
+| DoAction (12)     | `scripts/1.avm1` | None                                    |
+| DoInitAction (59) | `scripts/2.avm1` | `init_sprite_id`                        |
+| Legacy ABC (72)   | `scripts/3.abc`  | None                                    |
+| DoABC (82)        | `scripts/4.abc`  | `abc_flags` and `abc_name`              |
+| PlaceObject2 (26) | `scripts/5.avm1` | `clip` and `timeline`                   |
+| PlaceObject3 (70) | `scripts/6.avm1` | `clip` and `timeline`                   |
+| PlaceObject4 (94) | `scripts/7.avm1` | `clip` and `timeline`                   |
+
+The AVM1 bytes include any end marker. The ABC bytes exclude the flags and
+terminated name when present. The reader preserves the raw flags and checks
+name encoding. The offsets refer to the normalized FWS movie. Only stored
+FWS blocks have a direct location in the source file. A script tag does
+not establish that the player runs it or that the instructions are valid.
+
+### Inspect movie clip handlers
+
+`PlaceObject2`, `PlaceObject3` and `PlaceObject4` can attach event handlers
+to a movie clip on the main timeline or inside a sprite. The reader skips
+the placement's class name, filters and display settings. It leaves any
+`PlaceObject4` data after the event table uninterpreted and outside the
+extracted bytecode. Check `format_metadata.clip` for
+the display depth, character ID, raw `event_flags` and decoded `events`.
+A move or class-only placement can omit the character ID. The `timeline` identifies the placement
+frame, which may differ from the frame when an event fires.
+
+Each record has its own action list, even when it handles several events.
+For `keyPress`, the key byte appears in `key_code`. Extraction includes
+only the action bytes, so the key is never read as an instruction.
+
+### Inspect button handlers
+
+A top-level `DefineButton` (7) supplies a release handler.
+`DefineButton2` (34) can supply multiple handlers. Each action list has
+its own numbered `.avm1` path. The reader follows the declared action
+offset and record sizes without rendering button graphics.
+
+Look at `format_metadata.button` for the character ID and the events
+associated with a handler. A conditional record also preserves its raw
+16-bit `conditions` value and the optional `key_code`. A record can
+specify more than one event. The inferred source covers the handler body.
+The extracted bytes omit the button graphics, sizes and conditions.
+
+### Read ActionScript 1 and 2
+
+For an AVM1 action list, check `format_metadata.reconstruction`.
+An `inferred` result includes source for the whole supported instruction
+sequence. For example, a string push followed by Trace and End produces
+`trace("hello");`. This is a reconstruction, so the original spelling,
+whitespace and comments are unknown.
+
+The reader handles timeline commands, literal and constant pool pushes,
+variables, member access, common expressions and trace calls. It can also
+recover named functions with parameters, returns, forward conditionals,
+two-way branches and loops whose back edge reaches the start of the condition.
+A named function appears as an assignment where the action list defines
+it. An anonymous function stays in the expression that uses it. For
+example, a prototype assignment can appear as
+`((Widget)["prototype"])["onRelease"] = function() { ... };`.
+This shows the assignment. It does not establish that the handler ran.
+
+Function, method and constructor calls retain their arguments in call order.
+For example, a discarded method result may appear as
+`(view)["set-label"](42, "blue");`. AVM1 evaluates arguments in reverse order,
+before looking up the callee. The reader accepts literal arguments and stops
+when printing a call could reorder reads or side effects.
+
+Array and object initializers use the same argument order. For example,
+pushing `30`, `20`, `10` and the count `3` before `InitArray` produces
+`[10, 20, 30]`. Literal collections can be nested. Object keys must be
+distinct string literals. Movies before version 7 compare keys without
+regard to case. A `__proto__` key or an element with a deferred read stops
+reconstruction.
+
+The reader can show a `for` loop when an assignment immediately before the
+test and an increment or decrement at the end of the body use the same
+variable. Other supported loops appear as `while`. The original source
+may have used another loop construct. A standalone increment or decrement
+only changes the variable when the bytecode writes the result back.
+
+A `switch` can appear when each test duplicates one selector, compares a
+literal with strict equality and branches to a case that discards the saved
+selector. The default and all cases must reach the same exit. Several labels
+can share one body. The listing leaves fallthrough between bodies unsupported.
+
+For `DefineFunction2`, the reader follows parameter registers and preloaded
+`this`, `arguments`, `_root`, `_parent` and `_global` values. An unnamed
+register parameter gets a positional label such as `arg1`. In SWF 7 and
+later, the first unconditional write to a free function register gives it
+a name such as `register2`. A store leaves the saved value on the stack.
+A following read can use that name without repeating the expression.
+For stores inside a loop test, the listing puts the writes and an explicit
+exit check inside `while (true)` so they run on every pass.
+
+The reader declines untracked reads, writes to preloaded values, global
+registers and name collisions. It also stops when name-based access to a
+register-only parameter could change which binding a reference uses.
+
+SWF 7 and later can include a terminal `throw` and protected blocks.
+For a `try` with a named `catch` or a `finally`, the reader uses each
+declared byte length to locate the next block. A catch that writes to a
+register, an escaping jump or a constant pool change in a protected block
+prevents reconstruction.
+
+Blocks must have balanced operand stacks and consistent constant pools.
+The reader stops after 32 nested blocks with `limited`. Unsupported jumps,
+reserved names or deferred reads across side effects
+return `unsupported`. A broken action
+record or stack underflow returns `malformed`. The zero-based `offset` is
+relative to the extracted bytes. Both results omit partial source and leave
+the original bytes available for extraction.
+
+### Read ActionScript 3 methods
+
+For both ABC tag forms, inspect `format_metadata.abc`. A decoded
+[ABC 46.16](https://github.com/adobe-flash/avmplus/blob/master/doc/abcFormat-46-16.txt)
+block lists class names, base classes, interfaces, class and instance
+initializers and script initializers. In each `classes` entry, `kind` distinguishes
+a class from an interface. `base` gives the superclass. `interfaces` lists
+the interfaces a class implements or an interface extends. `is_sealed`
+and `is_final` preserve the declaration flags. Older records can omit
+these flags and `kind`. Look at `instance_traits` and
+`class_traits` for slots, constants, accessors, functions, methods and
+nested classes. Method, getter and setter traits preserve `is_final` and
+`is_override`. When a script declares any traits, `script_traits[i]` lists
+the traits for `script_initializers[i]`. A class trait's `class_index`
+points into `classes`. Scripts without traits keep their position with
+an empty list. Follow `method_index` to a body, even when the method
+itself has no recorded name. An unresolved name is null.
+`method_count` counts all declarations. When a method has no body, look
+up its `method_index` in `methods_without_bodies` for its name, parameters
+and return type. This includes interface methods. These entries have no
+code range or inferred source. The list is absent when all methods have
+bodies and can be absent in older results.
+
+Each entry in `methods` gives a method index and its code range in the
+extracted ABC file. `parameters` lists names and declared types in register
+order. `return_type` gives the result type. Missing names and unresolved
+types are null. Inferred source labels unnamed parameters `arg1`, `arg2` and
+so on. The first unconditional write to a local creates a name based on
+its register number, such as `local3`. Later reads, assignments and integer
+updates use the same name. A read before initialization, a first write
+inside a branch or a name collision can prevent reconstruction. When
+an integer update leaves the old value for an immediate return or local
+write, a temporary such as `saved22` preserves it. The number identifies
+the update's byte offset in the method.
+
+`reconstruction` describes that body alone. The reader
+can infer calls, property reads and writes, literal values, arithmetic,
+constructors, superclass calls and returns. It preserves the order of
+array elements and object fields. Object keys must be distinct string
+literals and cannot be `__proto__`. For example, a call to `trace` with
+a pooled string can produce `trace("hello");`. Unary integer operations
+use `int(...)` casts. For binary integer operations the listing uses
+`AVM2.add_i`, `AVM2.subtract_i` and `AVM2.multiply_i` as notation for the
+bytecode instructions. Both operands are evaluated before the instruction
+converts them to integers. For example, in `AVM2.add_i(a, f())` the call
+to `f` happens before the conversion of `a`.
+
+For a call through a function value, `AVM2.call(fn, receiver, value)`
+preserves the receiver and argument order. `AVM2.global` denotes the global
+scope. `AVM2.newfunction(11)` creates a closure over the current scope.
+Look up method index 11 in the same ABC block to read its body.
+
+The listing also shows numeric and Boolean conversions, unary operators
+and type checks. A named reference such as `String` or `model.Item` can
+appear after `is` or `as`. When the type comes from a parameter or local
+variable, `AVM2.istypelate(value, type)` and `AVM2.astypelate(value, type)`
+preserve the runtime lookup without guessing which class it selects.
+If a parameter hides the type name or the printed conversion function,
+the reader stops at that instruction.
+
+A static name with exactly one package namespace in its lookup set can
+identify a type, member or class. A set with several namespaces stays
+unresolved. A package reference can retain its full name. For example, a
+method that looks up `flash.Lib` and calls its public `trace` method can
+produce `(flash.Lib).trace("hello");`. A dot inside a single name never
+creates a package path. Calls in the built-in AS3 namespace retain their
+qualifier, as in `(text).AS3::toUpperCase()`. A parameter that shadows the
+package or qualifier, or another explicit namespace on a receiver, can
+prevent reconstruction.
+
+The reader follows forward boolean and comparison branches, paired jumps
+around an alternate arm and back edges to the start of a condition.
+It can also recover a `while` loop that begins with a jump to the test
+below the body. The conditional branch must jump back to the label
+immediately after that initial jump.
+For a branch that jumps when `x >= 5` is false, the fallthrough arm reads
+`if ((x >= 5))`. Keeping the original comparison preserves its behavior
+when either operand is `NaN`.
+
+A pair of branches that each leave one value can form a conditional
+expression, such as `trace((flag ? "ok" : "no"));`. Neither arm may emit
+statements or replace an earlier operand, such as the receiver of a call.
+The listing can also keep a boolean default when only one path replaces
+it, as in `flag ? Boolean(x) : false`. When this expression controls a
+loop, the back edge must reach the start of the full test or its label.
+A jump into either arm leaves the loop unsupported.
+Statement branches must balance the operand stack. Both forms leave the
+scope stack alone.
+
+A `return` or `throw` at the end of an arm stays inside the condition.
+The other path appears after the guard. The reader can skip an unreachable
+jump ending that arm when it leads to the end of an enclosing arm, a final
+void return or the method end. A jump can also reach the enclosing arm's
+own exit jump when that jump follows another return or throw.
+A discarded call still appears as a statement.
+Other discarded expressions appear as `void (expression);` to preserve
+observable effects such as a getter call.
+More than 32 nested branches return `limited`. For indexed reads, writes and
+calls such as `(items)[key](value)`, the runtime name must use the single
+public namespace. For `RTQName`, a literal `pushnamespace` can supply the
+public or built-in AS3 namespace. For `RTQNameL`, the key also comes from
+the stack and the namespace must be public. Computed namespaces, attribute
+lookups, unstructured jumps and exception handlers can leave a method
+unsupported.
+The failure offset inside a method is relative to `code_offset`. A failure
+for the block itself uses an offset from the start of the ABC file.
+An unsupported version, incomplete structure or exhausted allowance still
+leaves the original ABC available.
+
+A string conversion prints as `String(value)`. A coercion to a string or
+object maps both `null` and `undefined` to `null`. The listing keeps
+`AVM2.coerce_s(value)` or `AVM2.coerce_o(value)` as pseudocode when that
+distinction matters. A known string, such as `"hello " + name`, passes
+through either coercion unchanged. For other named types, a listing such
+as `AVM2.coerce(value, model.Item)` records the bytecode operation. A failed
+type check can throw, so replacing it with `value as model.Item` would change
+the behavior.
+
+A final `lookupswitch` can produce a `switch` when each arm returns or throws.
+Labels that share a target share one body. A table with more than 4,096
+cases returns `limited`. Fallthrough and nested switches remain unsupported.
+
+### Reconstruction limits
+
+Across a movie, the reader gives reconstruction a separate allowance equal
+to `symbol_bytes`, charging input blocks, ABC metadata, property name lookups and generated expression and
+statement text. If it runs out, look for `limited`. Increase
+`artifact_limits.swf.symbol_bytes` within the documented range and retry.
+Reconstruction never executes a script.
+
+### Extract binary data
 
 Each top-level `DefineBinaryData` payload has its own occurrence, with its
 character ID, matching `SymbolClass` names and normalized offsets. Logical
-paths use the character ID. A payload starting with a SWF signature gets a
-`.swf` suffix and reports the observed signature. Other payloads get `.bin`.
-Extract a selected candidate and inspect it separately to validate its
-structure. Equal payload bytes can share a digest while their occurrences
-remain distinct. Artifact comparison compares SymbolClass names at matching
-logical paths.
+paths use the character ID. Artifact comparison compares SymbolClass names
+at matching logical paths.
+
+The `.swf` suffix requires all three signature bytes. A two-byte prefix
+can still identify a truncated SWF when inspected separately. For example,
+a movie containing these two payloads can have complete inventory coverage.
+
+| Payload bytes | Logical path        | `format_metadata.nested_swf_signature` |
+| ------------- | ------------------- | -------------------------------------- |
+| `FW`          | `binary-data/1.bin` | `null`                                 |
+| `FWS`         | `binary-data/2.swf` | `"FWS"`                                |
+
+After extraction, `inspect-artifact` reports both files as truncated SWF
+headers with eight bytes required. The same distinction applies to
+`CW` and `CWS`, and to `ZW` and `ZWS`. If you are looking for incomplete
+movies, include short `.bin` members in your search.
+
+Equal payloads with different character IDs can share a digest and still
+have distinct paths such as `binary-data/7.bin` and `binary-data/8.bin`.
+Reusing ID 7 in a second top-level `DefineBinaryData` tag makes the whole
+inventory fail as malformed, even if the payloads match. For this error,
+check each tag's six-byte header inside the tag body. The first two bytes
+must give a nonzero little-endian ID unique among these tags, and the
+remaining four reserved bytes must be zero.
+
+Reusing an ID in `SymbolClass` has a different effect. Suppose one
+`DefineBinaryData` tag declares ID 7 and stores the text `data`. A
+`SymbolClass` tag before it associates ID 7 with `First`, and another
+after it associates ID 7 with `Other`. Look for one occurrence at
+`binary-data/7.bin` with `format_metadata.symbol_names` equal to
+`["First", "Other"]`.
+
+Both tags count toward `artifact_limits.swf.symbol_bytes`. Each payload
+uses two bytes for the count, two for the ID and six for the name and
+its terminating NUL. This example requires 20 bytes even though the
+names contain only ten letters.
 
 The inventory retains the SHA-256 of the original file and a separate
-`normalized_sha256` of its FWS representation. Equivalent FWS and CWS files
+`normalized_sha256` of its FWS representation. Equivalent FWS, CWS and ZWS files
 share the normalized digest. Normalized offsets include the eight-byte
 header. Only FWS payloads also have a physical `source_location` in the
 original file. Extraction writes the payload bytes as held in the tag,
 independent of the outer container's compression.
+
+## Follow a character ID into an embedded movie
+
+Character IDs are local to each movie. Suppose the outer movie lists
+`binary-data/7.swf`. Its inventory can be complete without listing the
+embedded movie's own payloads. Set `outer_id` to the occurrence ID for
+that path and extract it into a fresh directory.
+
+```sh
+rea extract-artifact ./movie.swf --occurrence-id "$outer_id" --output-root "$PWD/selected-swf" --json
+rea inspect-artifact ./selected-swf/binary-data/7.swf --detail complete --json
+```
+
+The second inventory can list `binary-data/7.bin`. Both movies use ID 7
+without a duplicate in either movie. Set `inner_id` to the occurrence ID
+from the second inventory and use the extracted movie as the input.
+
+```sh
+rea extract-artifact ./selected-swf/binary-data/7.swf --occurrence-id "$inner_id" --output-root "$PWD/inner" --json
+```
+
+The payload is now at `./inner/binary-data/7.bin`.
 
 ## Limits
 
 Pass `artifact_limits.swf` to adjust reader admission for the next call
 (CLI `--artifact-limits` with JSON). Each field accepts a positive integer.
 
-| Field               | Default | Maximum | Applies to                                |
-| ------------------- | ------: | ------: | ----------------------------------------- |
-| `movie_bytes`       |  64 MiB | 128 MiB | Source and normalized movie, individually |
-| `tag_count`         | 100,000 | 200,000 | Top-level tags, including End             |
-| `binary_data_count` |   8,192 |  16,384 | Extractable DefineBinaryData occurrences  |
-| `symbol_bytes`      |   1 MiB |   4 MiB | Total bytes in SymbolClass tag payloads   |
+| Field               | Default | Maximum | Applies to                                                             |
+| ------------------- | ------: | ------: | ---------------------------------------------------------------------- |
+| `movie_bytes`       |  64 MiB | 128 MiB | Source and normalized movie, individually                              |
+| `tag_count`         | 100,000 | 200,000 | Movie and sprite tags including End, and separately, script blocks     |
+| `binary_data_count` |   8,192 |  16,384 | Extractable DefineBinaryData occurrences                               |
+| `symbol_bytes`      |   1 MiB |   4 MiB | Combined SymbolClass payloads and DoABC name bytes without terminators |
 
-The reader checks the declared decoded length before inflation. A CWS body
-also obeys `artifact_limits.expanded_bytes`, and its zlib stream must consume
-the whole compressed body. On a limit refusal, the result reports the active
-parameter, effective value, and the amount needed at that boundary.
+The reader checks the declared decoded length before decompression. CWS and
+ZWS bodies also obey `artifact_limits.expanded_bytes`. The stream must use
+the entire compressed body and produce the declared number of bytes. Both
+known-size LZMA blocks and blocks with an end marker are supported.
+
+On a limit refusal, check `details.reader_limit` for the active parameter
+and effective value. For `movie_bytes` and compressed movies’ `expanded_bytes`,
+`required_value` gives the bytes needed at that boundary. For `tag_count`,
+`binary_data_count` and `symbol_bytes`, the reader stops before it knows
+the total and omits `required_value`. If `can_increase` is true, raise the
+named limit within its range and retry the complete file. Paging the result
+does not raise the reader limit.
+
 REA reports malformed framing and capacity refusals through the artifact
 error contract. Reading and extracting use local bytes and do not execute
 ActionScript.

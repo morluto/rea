@@ -7,6 +7,7 @@ import { readTemporaryArtifactExtraction } from "../support/cli/artifactExtracti
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import {
   inspectInventorySummary,
+  inspectRegionInventorySummary,
   inspectRetainedOccurrences,
 } from "../fixtures/artifactInventoryMcp.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
@@ -178,15 +179,12 @@ cliTest.for(cases)(
         ],
       ]);
     }
-    expect(inspection.next_probes.map((probe) => probe.operation)).toEqual([
-      "open_binary",
-    ]);
     const cliRoot = await extractCliRegions(cli, source, directory);
     const call = await cli.sharedMcpCall!();
     await callOk(call, "open_binary", { path: source });
     try {
       const { summary, parent_evidence_id } =
-        await inspectInventorySummary(call);
+        await inspectRegionInventorySummary(call, inspection);
       expect(summary.manifest.root_format).toBe(graph.manifest.root_format);
       expect(summary.root_format_metadata).toEqual(metadata);
       const mcp = evidenceResult(

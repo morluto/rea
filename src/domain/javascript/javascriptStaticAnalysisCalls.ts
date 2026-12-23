@@ -202,6 +202,31 @@ export const inspectCall = (
       kind: "service-worker",
       specifier: moduleUrlSpecifier(node, bindings),
     });
+  if (context.workletModuleLoad?.(node) === true) {
+    const argument = argumentNode(node.arguments[0]);
+    const script =
+      argument === undefined
+        ? undefined
+        : unwrapJavaScriptExpression(argument).node;
+    const url =
+      t.isNewExpression(script) &&
+      isUnmodifiedGlobalReference(
+        unwrapJavaScriptExpression(script.callee).node,
+        bindings,
+        "URL",
+      )
+        ? argumentNode(script.arguments[0])
+        : script;
+    addReference(
+      context,
+      {
+        node,
+        kind: "worklet",
+        specifier: moduleUrlSpecifier(node, bindings),
+      },
+      url ?? node,
+    );
+  }
   inspectEndpointCall(node, name, first, context, bindings);
   inspectStorageCall(node, name, first, context, bindings);
   const renderer =
@@ -809,7 +834,7 @@ const addPartialNetworkEndpoint = (
   addEndpoint(context, {
     node,
     kind: "network",
-    value: partialEndpointValue(context.source, target),
+    value: sourceWithoutTransportCredentials(context.source, target),
     mechanism: `call:${name}`,
     ...(authority === "candidate" ? { interpretation: "candidate" } : {}),
     resolution: "partial",
@@ -821,7 +846,11 @@ interface SourceEdit {
   readonly text: string;
 }
 
-const partialEndpointValue = (source: string, target: t.Node): string => {
+const sourceWithoutTransportCredentials = (
+  source: string,
+  target: t.Node,
+  joinedUrl: t.Node = target,
+): string => {
   const texts = new Map<t.StringLiteral | t.TemplateElement, string>();
   traverseJavaScriptAst(target, {
     enter: (node) => {
@@ -833,7 +862,7 @@ const partialEndpointValue = (source: string, target: t.Node): string => {
   const redacted = new Map(
     [...texts].map(([node, text]) => [node, removeTransportCredentials(text)]),
   );
-  for (const pieces of urlTextSequences(target))
+  for (const pieces of urlTextSequences(joinedUrl))
     removeSplitUserinfo(pieces, redacted);
   const edits = [...redacted].flatMap(([node, text]): SourceEdit[] => {
     const cooked = texts.get(node)!;
@@ -1250,13 +1279,26 @@ export const finishSqliteStorageCalls = (
 export const addReference = (
   context: FindingContext,
   input: ReferenceInput,
+  urlExpression?: t.Node,
 ): void => {
-  const specifier = input.specifier ?? null;
+  const specifier =
+    input.specifier === undefined
+      ? null
+      : urlExpression === undefined
+        ? input.specifier
+        : removeTransportCredentials(input.specifier);
   const reference =
     specifier === null
       ? {
           specifier: null,
-          expression: sourceSlice(context.source, input.node),
+          expression:
+            urlExpression === undefined
+              ? sourceSlice(context.source, input.node)
+              : sourceWithoutTransportCredentials(
+                  context.source,
+                  input.node,
+                  urlExpression,
+                ),
         }
       : { specifier, expression: null };
   addLocatedFinding(context, {
@@ -1373,7 +1415,9 @@ export const addSourceMapDirectives = (
     const declaredEnd =
       terminator === -1 ? commentSource.length : declaredStart + terminator;
     if (declaredEnd === declaredStart) continue;
-    const declared = commentSource.slice(declaredStart, declaredEnd);
+    const declared = removeTransportCredentials(
+      commentSource.slice(declaredStart, declaredEnd),
+    );
     const location = rangeForOffsets(source, start, start + declaredEnd);
     addFindingOnce(accumulator, `source-map\0${declared}`, () =>
       accumulator.sourceMaps.push({ declared_url: declared, location }),

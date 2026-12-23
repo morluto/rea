@@ -155,7 +155,7 @@ locators to exactly one element.
    ID, and never create a probe object to learn the next one. Write with
    `request` steps instead only when the UI cannot reach the operation (an
    API-only resource, or a UI that does not call the JSON API), or when coverage
-   withholds the UI-shaped write as `unexplained-change` or `contradicted`;
+   withholds the UI-shaped write as `unexplained-change`;
    that counts as one of the two re-recordings. A `request` step write that
    coverage withholds that way usually lacks fields the UI sends: record it
    through the UI instead. If a journey cannot be scripted, leave the write
@@ -230,12 +230,12 @@ recorded exactly as before.
 
 The capture includes every retained body after redaction. Keep the recording
 local and review it for sensitive values before sharing it or the exported
-environment. Before checking coverage, confirm that
-every entry of `normalized_result.steps` has `status: "completed"`; if the
-client saved the result to a file, search it for `"status":"failed"` and read
-that step's `error`. A failed sign-in or write cancels every step after it.
-Use the result's `evidence_id` for coverage and export; do not paste the
-Evidence back into another tool.
+environment. Before checking coverage, confirm that every step has
+`status: "completed"`. Read `normalized_result.steps` in a complete result
+and `normalized_result.summary.steps` in a summary. Read the error for any
+failed step. A failed sign-in or write cancels later steps.
+For coverage and export, use the complete capture's `evidence_id`. When the
+reply is a summary, use its `normalized_result.parent_evidence_id`.
 
 ## Check coverage
 

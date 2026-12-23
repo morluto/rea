@@ -20,10 +20,30 @@ const documentAt = (view: JsonValue | null, pointer: string) => {
   return typeof entry === "object" ? entry : view;
 };
 
+const NO_SHOWN_TEXTS: ReadonlySet<string> = new Set();
+
+const shownTextsOf = (
+  record: JsonValue | undefined,
+  cache: WeakMap<object, ReadonlySet<string>>,
+): ReadonlySet<string> => {
+  if (!isXmlElement(record)) return NO_SHOWN_TEXTS;
+  let shown = cache.get(record);
+  if (shown === undefined) {
+    shown = new Set(
+      record.children.map((field) =>
+        isXmlElement(field) ? elementText(field).trim() : "",
+      ),
+    );
+    cache.set(record, shown);
+  }
+  return shown;
+};
+
 export const mirrorsOf = (
   change: Pick<DesktopStateDifference, "changed">,
   ends: Ends,
 ) => {
+  const shownByRecord = new WeakMap<object, ReadonlySet<string>>();
   const keys = new Map<
     string,
     { pointer: string; key: string; document: ReturnType<typeof documentAt> }[]
@@ -60,11 +80,7 @@ export const mirrorsOf = (
             "xml",
           )
         : undefined;
-      const shown = new Set(
-        (isXmlElement(record) ? record.children : []).map((field) =>
-          isXmlElement(field) ? elementText(field).trim() : "",
-        ),
-      );
+      const shown = shownTextsOf(record, shownByRecord);
       return (sources ?? []).some(
         ({ pointer, key }) =>
           pointer !== mirror.pointer &&

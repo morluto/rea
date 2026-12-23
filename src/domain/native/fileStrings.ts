@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { ParameterBudget } from "../parameterBudget.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
+import { isPrintableAsciiOrTab } from "../printableAscii.js";
 
 const offsetSchema = z
   .number()
@@ -203,6 +204,7 @@ export const createFileStringScanner = (options: {
   };
 
   const lanes: { push(byte: number, offset: number): void; end(): void }[] = [];
+  let pushUtf8Chunk: ((bytes: Uint8Array, offset: number) => void) | undefined;
   if (options.encodings.includes("utf-8")) {
     let run: Run | undefined;
     let sequenceStart = 0;
@@ -253,8 +255,8 @@ export const createFileStringScanner = (options: {
       }
       sequenceStart = offset;
     };
-    lanes.push({
-      push(byte, offset) {
+    const lane = {
+      push(byte: number, offset: number) {
         if (needed === 0) return lead(byte, offset);
         if (byte < lower || byte > upper) {
           needed = 0;
@@ -282,54 +284,100 @@ export const createFileStringScanner = (options: {
         needed = 0;
         run = close(run, "utf-8", split);
       },
-    });
+    };
+    lanes.push(lane);
+    if (options.encodings.length === 1) {
+      pushUtf8Chunk = (bytes, offset) => {
+        if (overflow !== undefined) return;
+        for (let index = 0; index < bytes.length;) {
+          const active = run;
+          if (
+            needed === 0 &&
+            active !== undefined &&
+            active.characters >= options.minLength &&
+            isPrintableAsciiOrTab(bytes[index]!)
+          ) {
+            const start = index++;
+            while (index < bytes.length && isPrintableAsciiOrTab(bytes[index]!))
+              index += 1;
+            const span = index - start;
+            const visible = Math.min(
+              span,
+              MAX_FILE_STRING_VALUE_CHARACTERS - active.characters,
+            );
+            if (visible > 0)
+              active.value += Buffer.from(
+                bytes.buffer,
+                bytes.byteOffset + start,
+                visible,
+              ).toString("latin1");
+            active.characters += span;
+            active.bytes += span;
+          } else {
+            lane.push(bytes[index]!, offset + index);
+            index += 1;
+            if (overflow !== undefined) return;
+          }
+          if (strings.length + qualifyingOpenRuns <= maxStrings)
+            lastFittingEnd = offset + index;
+        }
+      };
+    }
   }
   for (const encoding of ["utf-16le", "utf-16be"] as const) {
     if (!options.encodings.includes(encoding)) continue;
-    for (const parity of [0, 1]) {
-      let run: Run | undefined;
-      let first: number | undefined;
-      lanes.push({
-        push(byte, offset) {
-          if (offset % 2 === parity) {
-            first = byte;
-            return;
-          }
-          if (first === undefined) return;
-          const unit =
-            encoding === "utf-16le" ? first | (byte << 8) : (first << 8) | byte;
-          first = undefined;
+    const runs: [Run | undefined, Run | undefined] = [undefined, undefined];
+    const pending: [number | undefined, number | undefined] = [
+      undefined,
+      undefined,
+    ];
+    const littleEndian = encoding === "utf-16le";
+    lanes.push({
+      push(byte, offset) {
+        const starts = offset % 2 === 0 ? 0 : 1;
+        const completes = starts === 0 ? 1 : 0;
+        const first = pending[completes];
+        pending[starts] = byte;
+        if (first === undefined) return;
+        pending[completes] = undefined;
+        const unit = littleEndian ? first | (byte << 8) : (first << 8) | byte;
+        const start = offset - 1;
+        if (printableUtf16Unit(unit)) {
           const cut =
-            offset - 1 === windowStart + 1 && windowStart % 2 !== parity;
-          if (printableUtf16Unit(unit))
-            append((run ??= begin(offset - 1, cut)), unit, 2);
-          else run = close(run, encoding);
-        },
-        end() {
+            start === windowStart + 1 && windowStart % 2 !== completes;
+          append((runs[completes] ??= begin(start, cut)), unit, 2);
+        } else runs[completes] = close(runs[completes], encoding);
+      },
+      end() {
+        for (const parity of [0, 1] as const) {
+          const run = runs[parity];
           const split =
-            first !== undefined &&
+            pending[parity] !== undefined &&
             run !== undefined &&
             run.start + run.bytes === windowEnd - 1;
-          first = undefined;
-          run = close(run, encoding, split);
-        },
-      });
-    }
+          pending[parity] = undefined;
+          runs[parity] = close(run, encoding, split);
+          if (overflow !== undefined) break;
+        }
+      },
+    });
   }
 
   return {
     get overflowed(): boolean {
       return overflow !== undefined;
     },
-    push(bytes: Uint8Array, offset: number): void {
-      if (overflow !== undefined) return;
-      for (let index = 0; index < bytes.length; index += 1) {
-        for (const lane of lanes) lane.push(bytes[index]!, offset + index);
+    push:
+      pushUtf8Chunk ??
+      function push(bytes: Uint8Array, offset: number): void {
         if (overflow !== undefined) return;
-        if (strings.length + qualifyingOpenRuns <= maxStrings)
-          lastFittingEnd = offset + index + 1;
-      }
-    },
+        for (let index = 0; index < bytes.length; index += 1) {
+          for (const lane of lanes) lane.push(bytes[index]!, offset + index);
+          if (overflow !== undefined) return;
+          if (strings.length + qualifyingOpenRuns <= maxStrings)
+            lastFittingEnd = offset + index + 1;
+        }
+      },
     finish():
       | {
           readonly strings: FileString[];

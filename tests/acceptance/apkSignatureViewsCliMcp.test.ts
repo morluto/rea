@@ -1,7 +1,7 @@
 import { evidenceResult } from "../support/mcp/toolResult.js";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect } from "vitest";
+import { expect, it } from "vitest";
 import type { z } from "zod";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import {
@@ -197,6 +197,60 @@ cliTest(
     });
     expect(historical.exitCode, historical.stderr).toBe(0);
     expect(pageFrom(historical.json).items).toEqual(first.items);
+  },
+);
+
+it("documents the budgeted default delivery for APK signature inspection", async () => {
+  const guide = await readFile(
+    new URL("../../docs/apk-signature.md", import.meta.url),
+    "utf8",
+  );
+  expect(guide).toContain(
+    "With `detail` omitted, the CLI returns complete Evidence inline when it fits the",
+  );
+  expect(guide).toContain("Pass `--detail complete` to require complete");
+  expect(guide).not.toContain("CLI defaults to complete delivery");
+});
+
+cliTest(
+  "retains omitted-detail APK signature Evidence when it exceeds the CLI budget",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-apk-budget-");
+    const path = await signedFixture(root);
+    const result = await cli.run({
+      delivery: "budgeted",
+      environment: { REA_AGENT_RESULT_BUDGET_BYTES: "4096" },
+      arguments: ["inspect-apk-signature", path, "--json"],
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    const reply = result.json as Record<string, unknown>;
+    expect(reply).not.toHaveProperty("normalized_result");
+    expect(reply).not.toHaveProperty("summary");
+    expect(reply).toMatchObject({
+      evidence_bundle: { path: expect.any(String) },
+      delivery: {
+        kind: "agent-budget-summary",
+        retained: "cache-file",
+        budget_bytes: 4096,
+        next: { operation: "inspect_analysis_view" },
+      },
+    });
+    const complete = await cli.run({
+      delivery: "budgeted",
+      environment: { REA_AGENT_RESULT_BUDGET_BYTES: "4096" },
+      arguments: [
+        "inspect-apk-signature",
+        path,
+        "--detail",
+        "complete",
+        "--json",
+      ],
+    });
+    expect(complete.exitCode, complete.stderr).toBe(0);
+    expect(parseEvidence(complete.json).normalized_result).toHaveProperty(
+      "schemes",
+    );
+    await rm(path);
   },
 );
 

@@ -31,6 +31,7 @@ import {
   AnalysisInputError,
   AnalysisResourceConstraintError,
   cancelledBy,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import type { JsonValue } from "../domain/jsonValue.js";
@@ -130,18 +131,18 @@ const loadServeInputs = async (
   if (!evidence.ok) return evidence;
   const { loadEnvironmentSource } =
     await import("../application/environment/environmentSource.js");
-  if (signal.aborted) return err(cancelledServe(signal));
+  if (isAborted(signal)) return err(cancelledServe(signal));
   const source = loadEnvironmentSource(manifest.value, evidence.value);
   if (!source.ok) return err(cliError(source.error));
   if (input.replayOnly)
     return ok({ source: source.value, served: REPLAY_ONLY });
   const { prepareServedState } =
     await import("../application/environment/environmentState.js");
-  if (signal.aborted) return err(cancelledServe(signal));
+  if (isAborted(signal)) return err(cancelledServe(signal));
   const served = await prepareServedState(source.value, evidence.value, {
     name: environmentName,
   });
-  if (signal.aborted) return err(cancelledServe(signal));
+  if (isAborted(signal)) return err(cancelledServe(signal));
   return ok({
     source: source.value,
     served,
@@ -154,7 +155,7 @@ const serveEnvironmentCommand = async (
   logger: Logger,
   signal: AbortSignal,
 ): Promise<JsonValue> => {
-  if (signal.aborted) return cancelledServe(signal);
+  if (isAborted(signal)) return cancelledServe(signal);
   const endpoint = parseMcpHttpEndpoint(environment, {
     ...(input.host === undefined ? {} : { host: input.host }),
     ...(input.port === undefined ? {} : { port: input.port }),
@@ -178,12 +179,12 @@ const serveEnvironmentCommand = async (
       { code: report.code, error: report.message },
       "Environment state unavailable; serving recorded replay",
     );
-  if (signal.aborted) return cancelledServe(signal);
+  if (isAborted(signal)) return cancelledServe(signal);
   const { serveEnvironment } =
     await import("../server/environment/serveEnvironment.js");
   const { StreamableHttpListenError } =
     await import("../server/http/streamableHttpListenError.js");
-  if (signal.aborted) return cancelledServe(signal);
+  if (isAborted(signal)) return cancelledServe(signal);
   let failListener: (error: StreamableHttpListenError) => void = () =>
     undefined;
   const listenerFailed = new Promise<StreamableHttpListenError>((resolve) => {
@@ -205,7 +206,7 @@ const serveEnvironmentCommand = async (
     if (!started.ok) return cliError(started.error);
     served = started.value;
   } catch (cause: unknown) {
-    if (signal.aborted && cause === signal.reason)
+    if (isAborted(signal) && cause === signal.reason)
       return cancelledServe(signal);
     if (!(cause instanceof StreamableHttpListenError)) throw cause;
     return cliError(transportError(endpoint.value, cause));
@@ -431,7 +432,7 @@ const buildEnvironmentCommand = async (
     if (!read.ok) return cliError(read.error);
     capture = read.value;
   }
-  if (signal.aborted)
+  if (isAborted(signal))
     return cliError(cancelledBy(CLI_COMMANDS.environmentBuild, signal));
   const captureInput: EnvironmentBuildCaptureInput = kind.value;
   const built = await buildEnvironment({

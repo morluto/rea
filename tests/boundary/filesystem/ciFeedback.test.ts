@@ -5,6 +5,7 @@ import {
 } from "../../support/workflowGit.js";
 import {
   conditionValue,
+  readWorkflow,
   stepConditionValue,
   stepsSchema,
 } from "../../support/workflowSteps.js";
@@ -12,7 +13,6 @@ import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
-import { parse } from "yaml";
 import { z } from "zod";
 
 import {
@@ -23,7 +23,7 @@ import { testShards } from "../../../scripts/ci/test-selection.mjs";
 import { npmInvocation } from "../../../scripts/lib/npm-invocation.mjs";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-const workflow = async (filename = "ci.yml") =>
+const workflow = async (filename?: string) =>
   z
     .object({
       jobs: z.record(
@@ -37,39 +37,29 @@ const workflow = async (filename = "ci.yml") =>
           .passthrough(),
       ),
     })
-    .parse(
-      parse(
-        await readFile(
-          new URL(`../../../.github/workflows/${filename}`, import.meta.url),
-          "utf8",
-        ),
-      ),
-    ).jobs;
+    .parse(await readWorkflow(filename)).jobs;
 
 const evaluateCondition = (
   condition: string,
   context: Record<string, unknown>,
 ): boolean => z.boolean().parse(conditionValue(condition, context));
 
-it("fetches historical durations when portable tests can use them", async () => {
+it("fetches historical durations only to balance multiple portable shards", async () => {
   const steps = (await workflow()).build!.steps!;
   const condition = z
     .string()
     .parse(steps.find((step) => step.id === "history")?.if);
-  for (const [code, tier, mode, files, expected] of [
-    ["true", "fast", "selected", ["a.test.ts"], false],
-    ["true", "fast", "selected", ["a.test.ts", "b.test.ts"], true],
-    ["true", "fast", "full", [], true],
-    ["true", "full", "full", [], true],
-    ["true", "warm", "full", [], false],
-    ["false", "fast", "full", [], false],
+  for (const [code, tier, shards, expected] of [
+    ["true", "fast", ["1/1"], false],
+    ["true", "fast", ["1/2", "2/2"], true],
+    ["true", "full", ["1/2", "2/2"], true],
+    ["true", "warm", ["1/2", "2/2"], false],
+    ["false", "fast", ["1/2", "2/2"], false],
   ] as const) {
-    const selection = mode === "selected" ? { mode, files } : { mode };
     const outputs = {
       code,
       tier,
-      test_mode: mode,
-      test_selection: JSON.stringify(selection),
+      test_shards: JSON.stringify(shards),
     };
     expect(
       evaluateCondition(condition, {
@@ -260,6 +250,33 @@ it("retains available quality diagnostics after failure without keeping canceled
   expect(options["if-no-files-found"]).toBe("warn");
 });
 
+it("skips routing after cancelled title runs and keeps the other routing events", async () => {
+  const { route } = await workflow("labeler.yml");
+  const condition = z.string().parse(route?.if);
+  const routes = (
+    eventName: string,
+    trigger?: { event: string; conclusion: string },
+  ) =>
+    evaluateCondition(condition, {
+      github: { event_name: eventName, event: { workflow_run: trigger } },
+    });
+
+  expect(routes("issues")).toBe(true);
+  expect(routes("schedule")).toBe(true);
+  expect(routes("pull_request")).toBe(false);
+  for (const conclusion of ["success", "failure", "timed_out"]) {
+    expect(routes("workflow_run", { event: "pull_request", conclusion })).toBe(
+      true,
+    );
+  }
+  expect(
+    routes("workflow_run", { event: "pull_request", conclusion: "cancelled" }),
+  ).toBe(false);
+  expect(routes("workflow_run", { event: "push", conclusion: "success" })).toBe(
+    false,
+  );
+});
+
 it("runs workflow validation inside required static checks when selected", async () => {
   const jobs = await workflow();
   expect(jobs.workflows).toBeUndefined();
@@ -304,6 +321,7 @@ it("wires changed-file typed lint into fast Static checks", async () => {
     "${{ needs.changes.outputs.typed_lint_files }}",
   );
   expect(lint?.["continue-on-error"] ?? false).toBe(false);
+  expect(lint?.env?.GOMEMLIMIT).toBeUndefined();
 
   const condition = z.string().parse(lint?.if);
   const files = '["src/file.ts"]';
@@ -369,13 +387,15 @@ it("starts source feedback before build and requires both groups without waiving
   );
   expect(contextIndex).toBeGreaterThanOrEqual(0);
   expect(checkIndex).toBeGreaterThan(contextIndex);
+  expect(deepSteps[checkIndex]).toMatchObject({ env: { GOMEMLIMIT: "3GiB" } });
   expect(uploadIndex).toBeGreaterThan(checkIndex);
   const sourceJob = jobs["test-source"];
   expect(sourceJob?.needs).toBe("changes");
   expect(jobs["test-shard"]?.needs).toEqual(["changes", "build"]);
   const sourceStep = sourceJob?.steps?.find(
     (step) =>
-      step.run === "npm run test:fast -- --reporter=default --reporter=blob",
+      step.run ===
+      "npm run test:fast -- --reporter=default --reporter=./scripts/ci/coverage-blob-reporter.mjs",
   );
   const minutes = z.number().int().positive();
   expect(minutes.parse(sourceJob?.["timeout-minutes"])).toBeGreaterThan(
@@ -537,8 +557,8 @@ it("collects basic CI telemetry independently of optional failure attribution", 
   expect(steps.indexOf(report)).toBeGreaterThan(steps.indexOf(install));
   expect(steps.indexOf(diagnostics)).toBeGreaterThan(steps.indexOf(report));
   expect(
-    steps.find((step) => step.id === "npm-cache")?.["continue-on-error"],
-  ).toBe(true);
+    steps.some((step) => step.uses === "./.github/actions/npm-cache"),
+  ).toBe(false);
   for (const step of [install, report])
     expect(step["continue-on-error"]).toBe(true);
 
@@ -606,6 +626,7 @@ it("merges source and built reports exactly once using the workflow's shard matr
         },
       }),
     );
+  expect(shards).toHaveLength(10);
   const labels = Object.fromEntries(
     ["source", "built"].map((group) => [
       group,
@@ -640,6 +661,9 @@ it("merges source and built reports exactly once using the workflow's shard matr
   const vitest = fileURLToPath(
     new URL("../../../node_modules/vitest/vitest.mjs", import.meta.url),
   );
+  const blobReporter = fileURLToPath(
+    new URL("../../../scripts/ci/coverage-blob-reporter.mjs", import.meta.url),
+  );
   const progressReporter = fileURLToPath(
     new URL("../../../scripts/ci/test-progress-reporter.mjs", import.meta.url),
   );
@@ -658,7 +682,7 @@ it("merges source and built reports exactly once using the workflow's shard matr
         config,
         "--project",
         group,
-        "--reporter=blob",
+        `--reporter=${blobReporter}`,
         ...(group === "built" ? [`--reporter=${progressReporter}`] : []),
         ...shard,
       ],

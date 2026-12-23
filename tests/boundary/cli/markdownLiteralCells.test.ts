@@ -96,6 +96,13 @@ cliTest(
       " mixed\t ": " mixed\t ",
       "\u00a0name": "\u00a0value\u00a0",
       name: "value",
+      "\vname": "\vvalue",
+      "name\v": "value\v",
+      "internal\vname": "internal\vvalue",
+      "\fname": "\fvalue",
+      "name\f": "value\f",
+      "\f \u00a0": "\u202f \f",
+      "internal\fname": "internal\fvalue",
       "\u202fname": "\u202fvalue\u202f",
       "\u2003name": "\u2003value\u2003",
       "\u2028name": "\u2028value\u2028",
@@ -275,6 +282,8 @@ cliTest(
       container: "::: details",
       trailing: "archive ",
       trailingTab: "archive\t",
+      "page\f": "\farchive\f",
+      page: "archive",
       trailingMixed: "archive \t ",
       "\u7ae0\u3000": "\u3000\u7ae0\u3000",
       "\u7ae0": "\u7ae0",
@@ -306,7 +315,6 @@ cliTest(
         (node) =>
           "tagName" in node &&
           node.tagName === "h2" &&
-          // Remove only the permalink suffix. Edge whitespace belongs to the key.
           renderedText(node)
             .replace(/ \u200b$/u, "")
             .endsWith(`.${key}`),

@@ -429,8 +429,6 @@ it.each([
     ],
     expected: "<60",
   },
-  // A selection that omits the health signal, or selects nothing (an
-  // audit-wide report has no scope_checks), must not read as success.
   {
     flags: ["--json", "--full-output", "--filter-output", "scope_checks"],
     expected: { ok: false },

@@ -175,8 +175,8 @@ describe("inspect_yara_matches with a yara stand-in", () => {
     expect(result.ok).toBe(true);
     expect(JSON.parse(await readFile(args, "utf8")).args).toContain("-f");
     if (result.ok)
-      expect(result.value.limitations).toContainEqual(
-        expect.stringContaining("lower bounds"),
+      expect(result.value.limitations).toContain(
+        "Fast scanning may omit repeated string matches, so string match counts are lower bounds.",
       );
   });
 
@@ -467,6 +467,29 @@ describe("inspect_yara_matches with a yara stand-in", () => {
     const report = yaraMatchesSchema.parse(result.value.normalized_result);
     expect(report.matches.map((match) => match.rule)).toEqual(["ColonRule"]);
     expect(report.rule_files.map((file) => file.path)).toEqual([rule]);
+  });
+
+  it("restores a rule path containing dollar patterns literally in diagnostics", async () => {
+    const { root, command, sample, args } = await fixture("match");
+    const directory = join(root, "literal$&rules");
+    await mkdir(directory);
+    const rule = join(directory, "packers.yar");
+    await writeFile(rule, RULE);
+    const service = stubService(command, {
+      ...process.env,
+      YARA_STUB_MODE: "match",
+      YARA_STUB_ARGS: args,
+    });
+    const result = await service.inspect({ path: sample, rule_paths: [rule] });
+    expect(result.ok, JSON.stringify(result)).toBe(true);
+    if (!result.ok) return;
+    const report = yaraMatchesSchema.parse(result.value.normalized_result);
+    expect(report.warnings).toEqual([
+      expect.stringContaining(
+        `in ${rule}(2): string "$a" may slow down scanning`,
+      ),
+    ]);
+    expect(report.warnings[0]).not.toContain("rule-0.yar");
   });
 
   it("never compiles another file when a colon rule path is replaced after hashing", async () => {
@@ -1715,6 +1738,10 @@ const yaraXFixture = async (
   rules: readonly (keyof typeof YARA_X_RECORDED_RULES)[],
 ) => {
   const root = await createTestTempDirectory("rea-yara-x-provider-");
+  await writeFile(
+    join(root, "package.json"),
+    JSON.stringify({ type: "module" }),
+  );
   const command = await writeYaraXStub(root);
   const sample = join(root, "sample.bin");
   await writeFile(sample, SAMPLE);

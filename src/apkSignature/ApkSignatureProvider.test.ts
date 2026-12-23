@@ -419,6 +419,41 @@ const registerSignatureInputAdmissionCases = () => {
     expect(result.error._tag).toBe("AnalysisTargetFailureError");
   });
 
+  it.each(["P", "PK", "PK\x03", "PK\x05"])(
+    "reports an APK cut inside %j as a truncated ZIP signature",
+    async (signature) => {
+      const bytes = Buffer.from(signature, "latin1");
+      const result = await provider.inspect({
+        path: await write(`cut-signature-${bytes.length}.apk`, bytes),
+      });
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.error).toMatchObject({
+        _tag: "AnalysisTargetFailureError",
+        failure: {
+          kind: "truncated",
+          format: "zip",
+          detail: "APK ends inside its four-byte ZIP signature.",
+          offset: 0,
+          field: "header",
+          extent: { availableBytes: bytes.length, requiredBytes: 4 },
+        },
+      });
+    },
+  );
+
+  it("keeps a short file that starts with a ZIP signature prefix unrecognized", async () => {
+    const result = await provider.inspect({
+      path: await write("near-signature.apk", "PK example"),
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error).toMatchObject({
+      _tag: "AnalysisTargetFailureError",
+      failure: { kind: "unrecognized", format: "zip" },
+    });
+  });
+
   it("reports a damaged supported Zip64 end record as a malformed target while accepting the intact and restored controls", async () => {
     const classic = Buffer.from(await zipOf(["entry.txt"]));
     const endOffset = classic.length - 22;
