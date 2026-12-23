@@ -111,8 +111,10 @@ REA reports each one only when the document declares a usable value:
 
 For example, an SBOM row with `subject.digest` equal to another row's `digest`
 describes that image. `present: false` means REA found no regular file for the
-subject at its blob path. A layout may leave the subject out, so a plain absence
-adds no finding; a directory or symlink at that path does.
+subject at its blob path. If REA could not examine the path because it was
+under a symlinked directory, `present` is `null`. A layout may leave the subject
+out, so a plain absence adds no finding; a directory or symlink at the subject
+blob path does.
 
 Older artifacts can lack `artifactType` and name their type only in the config
 descriptor's media type. A row without these fields is therefore not proof of

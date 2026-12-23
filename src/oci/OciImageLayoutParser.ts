@@ -1373,7 +1373,7 @@ const inventoryOciImageLayout = async (
         media_type: descriptor.media_type,
         digest: descriptor.digest,
         size: descriptor.size,
-        present: isPresentFile(lookup),
+        present: lookup.state === "unexamined" ? null : isPresentFile(lookup),
       },
     };
     if (lookup.state === "unexamined") {

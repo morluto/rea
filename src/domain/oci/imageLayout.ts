@@ -240,7 +240,12 @@ const subjectSchema = z
     media_type: z.string().min(1),
     digest: z.string().min(1),
     size: byteSize.nullable(),
-    present: z.boolean(),
+    present: z
+      .boolean()
+      .nullable()
+      .describe(
+        "Whether a regular file was observed at the subject blob path; null when the path was not examined",
+      ),
   })
   .exactOptional()
   .describe(

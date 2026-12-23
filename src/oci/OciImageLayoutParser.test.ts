@@ -1754,7 +1754,7 @@ it("keeps a declared subject whose blob directory is linked and unexamined", asy
     media_type: subject.mediaType,
     digest: subject.digest,
     size: subject.size,
-    present: false,
+    present: null,
   });
   expect(report.coverage.status).toBe("partial");
 });
