@@ -1,15 +1,19 @@
+import { coerce, integerOperations, operationCall } from "./swfAvm2Values.js";
+import type { SwfScriptSource } from "./formatMetadata/swfMetadata.js";
+import { guardedBlock, type Region } from "./swfAvm2Catch.js";
 import type { Budget } from "./budget.js";
 import type { AbcPools } from "./swfAbc.js";
 import { Avm2Branches } from "./swfAvm2Branches.js";
-import { Avm2Locals } from "./swfAvm2Locals.js";
+import { Avm2Locals, type LocalLimits } from "./swfAvm2Locals.js";
+import { classDeclaration, type ClassExport } from "./swfAbcDeclarations.js";
 import { AbcCursor } from "./swfAbcCursor.js";
+import { capturedFunction, type Captures } from "./swfAvm2Captures.js";
 import {
   inferScript,
   ScriptExpressions,
   ScriptStop,
   scriptIdentifier,
-  stringValue,
-} from "./swfActionSource.js";
+} from "./swfScriptExpressions.js";
 
 const binary = new Map<number, string>([
   [0xa0, "+"],
@@ -31,6 +35,13 @@ const binary = new Map<number, string>([
   [0xb0, ">="],
   [0xb1, "instanceof"],
   [0xb4, "in"],
+]);
+
+const binaryInstructions = new Map<number, string>([
+  [0x1e, "nextname"],
+  [0x1f, "hasnext"],
+  [0x23, "nextvalue"],
+  ...integerOperations,
 ]);
 
 const conversions = new Map<number, string>([
@@ -84,29 +95,17 @@ const collection = (
   return `[${list}]`;
 };
 
-const coerce = (
-  source: ScriptExpressions,
-  type: string,
-  lexical: (text: string) => string,
-) => {
-  const operand = source.pop();
-  if (type !== "String" && type !== "Object") {
-    source.push(`${lexical("AVM2")}.coerce(${operand.text}, ${lexical(type)})`);
-  } else if (operand.known === "null" || operand.known === "undefined") {
-    source.push("null", "null");
-  } else if (operand.known === "string") {
-    source.stack.push(operand);
-  } else {
-    const operation = type === "String" ? "coerce_s" : "coerce_o";
-    source.push(`${lexical("AVM2")}.${operation}(${operand.text})`);
-  }
-};
-
-interface MethodLimits {
+interface MethodLimits extends LocalLimits {
+  handler?: Region;
+  captures?: Captures;
+  onFallthrough?: () => void;
+  scopeAccess?: () => void;
+  catchClosure?: (method: number, offset: number) => void;
   maxStack: number;
-  locals: number;
   scopeLimit: number;
-  parameterNames?: readonly (string | null)[];
+  initialScope?: number;
+  methodCount?: number;
+  classExport?: ClassExport | null;
 }
 
 export const inferAvm2 = (
@@ -114,17 +113,61 @@ export const inferAvm2 = (
   pools: AbcPools,
   budget: Budget,
   limits: MethodLimits,
-) =>
+): SwfScriptSource =>
   inferScript(body, budget, (reader) => {
     const input = new AbcCursor(reader);
+    const handler = limits.handler;
+    const conditional =
+      handler &&
+      guardedBlock(
+        input,
+        new ScriptExpressions(budget),
+        handler,
+        limits,
+        (code, initialized, caught, onFallthrough) =>
+          inferAvm2(code, pools, budget, {
+            maxStack: limits.maxStack,
+            locals: limits.locals,
+            scopeLimit: 0,
+            initialScope:
+              (limits.initialScope ?? 0) + (handler.start === 0 ? 0 : 2),
+            ...(limits.methodCount !== undefined
+              ? { methodCount: limits.methodCount }
+              : {}),
+            parameterNames: limits.parameterNames ?? [],
+            guarded: true,
+            ...(onFallthrough ? { onFallthrough } : {}),
+            initialized,
+            ...(caught !== undefined
+              ? { caught: { index: caught, typed: handler.type !== undefined } }
+              : {}),
+            catchClosure: (method: number, offset: number) => {
+              if (!limits.catchClosure)
+                throw new ScriptStop("unsupported", offset);
+              limits.catchClosure(method, input.offset + offset);
+            },
+          }),
+      );
+    if (typeof conditional === "string") return conditional;
     const source = new ScriptExpressions(budget);
-    const branches = new Avm2Branches(source);
-    let scopes = 0;
+    const branches = new Avm2Branches(source, !!limits.onFallthrough);
+    let scopes = conditional ? 2 : 0;
     const fail = (status: "malformed" | "unsupported"): never => {
       throw new ScriptStop(status, source.offset);
     };
-    const locals = new Avm2Locals(source, limits);
+    const locals = new Avm2Locals(source, limits, conditional?.frame);
     const lexical = (text: string) => locals.lexical(text);
+    if (limits.captures) {
+      limits.scopeAccess?.();
+      return capturedFunction(input, locals, limits.captures, limits);
+    }
+    const declaration =
+      limits.classExport &&
+      classDeclaration(input, source, limits.classExport, limits, lexical);
+    if (declaration) {
+      limits.scopeAccess?.();
+      scopes = 1;
+    }
     const property = (id = input.uint()) => {
       const name = pools.names[id];
       if (!id || name === undefined) return fail("malformed");
@@ -143,18 +186,27 @@ export const inferAvm2 = (
       return { id, text: name, qualified };
     };
     const typeReference = (id = input.uint()) => {
+      limits.scopeAccess?.();
       if (id && pools.names[id] === "int") {
         source.charge("int");
         return { id, text: "int", qualified: false };
       }
       return property(id);
     };
+    const staticType = () => {
+      const id = input.uint();
+      const vector = pools.vectorTypes?.get(id);
+      if (!vector) return typeReference(id).text;
+      if (vector.element !== 0) lexical(typeReference(vector.element).text);
+      source.charge(vector.text);
+      return vector.text;
+    };
     const address = (id = input.uint()) => {
       const runtime = pools.runtimeNames?.get(id);
       if (runtime !== undefined) return { runtime };
       return pools.indexedNames?.has(id) ? null : property(id);
     };
-    const member = (name: ReturnType<typeof address>) => {
+    const member = (name: ReturnType<typeof address>, allowScope = true) => {
       if (name === null) {
         const key = source.pop();
         return `(${source.pop().text})[${key.text}]`;
@@ -175,11 +227,25 @@ export const inferAvm2 = (
         const qualifier = ns.namespace === "AS3" ? `${lexical("AS3")}::` : "";
         return `(${receiver}).${qualifier}${label}`;
       }
-      const base = source.pop(true);
-      if (base.scopeName === name.id) return lexical(name.text);
-      if (base.scopeName !== undefined || name.qualified)
+      const base = source.pop(allowScope);
+      if (base.scope?.id === name.id && !base.text) return lexical(name.text);
+      if ((base.scope && base.scope.id !== name.id) || name.qualified)
         return fail("unsupported");
       return `(${base.text}).${name.text}`;
+    };
+    const readIndex = () => {
+      if (input.byte() !== 0x66 || address() !== null)
+        return fail("unsupported");
+      source.push(member(null));
+    };
+    const writeProperty = () => {
+      const name = address();
+      const assigned = source.pop().text;
+      locals.emitPropertyWrite(
+        `${member(name)} = ${assigned};`,
+        input,
+        readIndex,
+      );
     };
     const args = () => {
       const count = input.uint();
@@ -191,8 +257,20 @@ export const inferAvm2 = (
     while (input.offset < body.length) {
       source.offset = input.offset;
       branches.beforeInstruction();
+      locals.beginInstruction();
       const op = input.byte();
+      if (conditional?.consume(op, branches, locals)) continue;
+      if (
+        declaration &&
+        (op === 0x03 ||
+          (op >= 0x0c && op <= 0x1b) ||
+          op === 0x30 ||
+          op === 0x48 ||
+          op === 0x49)
+      )
+        return fail("unsupported");
       const operator = binary.get(op);
+      const operation = binaryInstructions.get(op);
       const prefix = unary.get(op);
       const conversion = conversions.get(op);
       const value = constants.get(op);
@@ -203,7 +281,11 @@ export const inferAvm2 = (
           op === 0x20 ? "null" : op === 0x21 ? "undefined" : undefined,
         );
       else if (operator) source.binary(operator);
-      else if (prefix)
+      else if (operation) {
+        const right = source.pop().text;
+        const left = source.pop().text;
+        source.push(operationCall(operation, left, right, lexical));
+      } else if (prefix)
         source.push(
           `${prefix}(${source.pop().text})`,
           op === 0x95 ? "string" : undefined,
@@ -227,8 +309,7 @@ export const inferAvm2 = (
             source.push(String((input.uint() << 16) >> 16));
             break;
           case 0x2c: {
-            const literal = stringValue(input.index(pools.strings, false));
-            source.charge(literal.text);
+            const literal = source.string(input.index(pools.strings, false));
             source.stack.push({ ...literal, known: "string" });
             break;
           }
@@ -252,18 +333,46 @@ export const inferAvm2 = (
           case 0xc4:
             source.push(`int(-int(${source.pop().text}))`);
             break;
-          case 0xc5:
-          case 0xc6:
-          case 0xc7: {
-            const right = source.pop().text;
-            const left = source.pop().text;
-            const operation =
-              op === 0xc5 ? "add_i" : op === 0xc6 ? "subtract_i" : "multiply_i";
-            source.push(`${lexical("AVM2")}.${operation}(${left}, ${right})`);
+          case 0x29: {
+            const discarded = source.pop();
+            source.emit(
+              discarded.known === "call" || discarded.known === "delete"
+                ? `${discarded.text};`
+                : `void (${discarded.text});`,
+            );
+            break;
+          }
+          case 0x2a:
+            if (source.stack.length >= limits.maxStack)
+              return fail("malformed");
+            if (body[input.offset] === 0x66) {
+              locals.duplicateReceiver();
+              break;
+            }
+            locals.duplicateForStore(input, writeProperty, branches.active);
+            break;
+          case 0x32: {
+            const object = input.uint();
+            const index = input.uint();
+            const next = body[input.offset];
+            if (
+              !object ||
+              !index ||
+              object === index ||
+              source.stack.length ||
+              (next !== 0x11 && next !== 0x12 && next !== 0x48)
+            )
+              return fail("unsupported");
+            locals.checkCatchWrite(object);
+            locals.checkCatchWrite(index);
+            source.push(
+              `${lexical("AVM2")}.hasnext2(${locals.read(object)}, ${locals.read(index)})`,
+            );
             break;
           }
           case 0x30:
-            if (branches.active) return fail("unsupported");
+            if (branches.active || limits.guarded || conditional)
+              return fail("unsupported");
             if (++scopes > limits.scopeLimit) return fail("malformed");
             if (source.pop().text !== "this") return fail("unsupported");
             break;
@@ -273,6 +382,32 @@ export const inferAvm2 = (
             else if (ns?.kind === 22 && ns.name === "")
               source.stack.push({ text: "", namespace: "public" });
             else return fail("unsupported");
+            break;
+          }
+          case 0x40: {
+            const method = input.uint();
+            if (limits.methodCount === undefined) return fail("unsupported");
+            if (method >= limits.methodCount) return fail("malformed");
+            limits.scopeAccess?.();
+            if (
+              conditional ||
+              limits.caught !== undefined ||
+              limits.initialized?.size
+            ) {
+              if (!limits.catchClosure) return fail("unsupported");
+              limits.catchClosure(method, source.offset);
+            }
+            source.push(`${lexical("AVM2")}.newfunction(${method})`);
+            break;
+          }
+          case 0x41: {
+            const values = args();
+            const receiver = source.pop().text;
+            const callee = source.pop().text;
+            const extra = values ? `, ${values}` : "";
+            source.push(
+              `${lexical("AVM2")}.call(${callee}, ${receiver}${extra})`,
+            );
             break;
           }
           case 0x42: {
@@ -286,17 +421,26 @@ export const inferAvm2 = (
             const values = args();
             const call = `${member(name)}(${values})`;
             if (op === 0x4f) source.emit(call + ";");
-            else source.push(call);
+            else source.push(call, "call");
             break;
           }
+          case 0x03:
           case 0x47:
           case 0x48:
-            if (op === 0x48) source.emit(`return ${source.pop().text};`);
+            if (op === 0x03) source.emit(`throw ${source.pop().text};`);
+            else if (op === 0x48) source.emit(`return ${source.pop().text};`);
             else if (branches.active) source.emit("return;");
+            else if (limits.onFallthrough) return fail("unsupported");
             if (branches.active) {
               if (branches.afterReturn(input)) return source.finish();
               break;
             }
+            if (
+              (op === 0x03 || op === 0x48) &&
+              input.offset + 1 === body.length &&
+              body[input.offset] === 0x47
+            )
+              return source.finish();
             if (input.offset !== body.length) return fail("unsupported");
             return source.finish();
           case 0x49: {
@@ -311,6 +455,15 @@ export const inferAvm2 = (
             source.push(`new ${member(name)}(${values})`);
             break;
           }
+          case 0x53: {
+            const count = input.uint();
+            if (count >= source.stack.length) return fail("malformed");
+            if (count !== 1) return fail("unsupported");
+            const parameter = source.pop().text;
+            const base = source.pop().text;
+            source.push(`${lexical("AVM2")}.applytype(${base}, ${parameter})`);
+            break;
+          }
           case 0x55:
           case 0x56:
             source.push(collection(source, input.uint(), op === 0x55));
@@ -318,26 +471,34 @@ export const inferAvm2 = (
           case 0x5d:
           case 0x5e: {
             const name = typeReference();
-            source.stack.push({ text: "", scopeName: name.id });
+            source.stack.push({
+              text: "",
+              scope: { id: name.id, strict: op === 0x5d },
+            });
             break;
           }
           case 0x60:
             source.push(lexical(typeReference().text), "lexical");
             break;
           case 0x61:
-          case 0x68: {
-            const name = address();
-            const assigned = source.pop().text;
-            source.emit(`${member(name)} = ${assigned};`);
+          case 0x68:
+            writeProperty();
             break;
-          }
+          case 0x64:
+            limits.scopeAccess?.();
+            if (!scopes && !limits.initialScope) return fail("malformed");
+            source.push(`${lexical("AVM2")}.global`);
+            break;
           case 0x66: {
             const id = input.uint();
-            if (source.stack.at(-1)?.scopeName === id) {
+            if (source.stack.at(-1)?.scope?.id === id) {
               source.push(member(typeReference(id)), "lexical");
             } else source.push(member(address(id)));
             break;
           }
+          case 0x6a:
+            source.push(`delete ${member(address(), false)}`, "delete");
+            break;
           case 0x70:
             source.push(`${lexical("String")}(${source.pop().text})`, "string");
             break;
@@ -345,7 +506,7 @@ export const inferAvm2 = (
             source.stack.push(source.pop());
             break;
           case 0x80:
-            coerce(source, typeReference().text, lexical);
+            coerce(source, staticType(), lexical);
             break;
           case 0x85:
           case 0x89:
@@ -353,7 +514,7 @@ export const inferAvm2 = (
             break;
           case 0x86:
           case 0xb2: {
-            const type = lexical(typeReference().text);
+            const type = lexical(staticType());
             source.push(
               `(${source.pop().text} ${op === 0xb2 ? "is" : "as"} ${type})`,
             );
@@ -362,6 +523,13 @@ export const inferAvm2 = (
           case 0x87:
           case 0xb3: {
             const type = source.pop();
+            if (type.known === "local") {
+              const opName = op === 0xb3 ? "istypelate" : "astypelate";
+              source.push(
+                `${lexical("AVM2")}.${opName}(${source.pop().text}, ${type.text})`,
+              );
+              break;
+            }
             if (type.known !== "lexical") return fail("unsupported");
             source.push(
               `(${source.pop().text} ${op === 0xb3 ? "is" : "as"} ${type.text})`,
@@ -374,7 +542,7 @@ export const inferAvm2 = (
           case 0xd2:
           case 0xd3: {
             const index = op === 0x62 ? input.uint() : op - 0xd0;
-            source.push(locals.read(index));
+            source.push(locals.read(index), "local");
             break;
           }
           case 0x63:
@@ -389,7 +557,12 @@ export const inferAvm2 = (
             break;
           case 0xc2:
           case 0xc3:
-            locals.updateInteger(input.uint(), op === 0xc2 ? "+" : "-");
+            locals.updateInteger(
+              input.uint(),
+              op === 0xc2 ? "+" : "-",
+              input,
+              readIndex,
+            );
             break;
           case 0xf0:
             input.uint();
@@ -401,6 +574,14 @@ export const inferAvm2 = (
             return fail("unsupported");
         }
       if (source.stack.length > limits.maxStack) return fail("malformed");
+    }
+    if (limits.onFallthrough) {
+      source.offset = input.offset;
+      branches.beforeInstruction();
+      if (branches.active) return fail("unsupported");
+      const statements = source.finish();
+      limits.onFallthrough();
+      return statements;
     }
     throw new ScriptStop("malformed", input.offset);
   });

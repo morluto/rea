@@ -1,10 +1,15 @@
+import type { AbcCursor } from "./swfAbcCursor.js";
 import {
   ScriptStop,
   scriptIdentifier,
   type ScriptExpressions,
-} from "./swfActionSource.js";
+  type ScriptValue,
+} from "./swfScriptExpressions.js";
 
-interface LocalLimits {
+export interface LocalLimits {
+  guarded?: boolean;
+  initialized?: ReadonlySet<number>;
+  caught?: { index: number; typed: boolean };
   locals: number;
   parameterNames?: readonly (string | null)[];
 }
@@ -12,13 +17,16 @@ interface LocalLimits {
 const reservedGlobals = new Set(["undefined", "NaN", "Infinity"]);
 
 export class Avm2Locals {
+  readonly #inlineWrites = new Set<string>();
   readonly #names = new Map<number, string>([[0, "this"]]);
   readonly #bindings = new Set<string>();
   readonly #references = new Set<string>();
+  #savedRegister: number | undefined;
 
   constructor(
     readonly source: ScriptExpressions,
     readonly limits: LocalLimits,
+    readonly activationFrame?: number,
   ) {
     const parameters = limits.parameterNames ?? [];
     if (parameters.length >= limits.locals)
@@ -30,17 +38,33 @@ export class Avm2Locals {
       this.#names.set(i + 1, label);
       this.#bindings.add(label);
     });
+    for (const index of limits.initialized ?? []) {
+      const name = "local" + index;
+      this.#reserve(name);
+      this.#names.set(index, name);
+    }
+    if (limits.caught !== undefined) {
+      const name = "caught" + limits.caught.index;
+      this.#reserve(name);
+      this.#names.set(limits.caught.index, name);
+    }
   }
 
-  lexical(text: string) {
+  beginInstruction() {
+    if (this.#inlineWrites.size && !this.source.stack.length)
+      this.#inlineWrites.clear();
+  }
+
+  lexical(text: string, offset = this.source.offset) {
     const root = text.split(".", 1)[0]!;
-    if (this.#bindings.has(root))
-      throw new ScriptStop("unsupported", this.source.offset);
+    if (this.#bindings.has(root)) throw new ScriptStop("unsupported", offset);
     this.#references.add(root);
     return text;
   }
 
   #lookup(index: number) {
+    if (index === this.activationFrame)
+      throw new ScriptStop("unsupported", this.source.offset);
     if (index >= this.limits.locals)
       throw new ScriptStop("malformed", this.source.offset);
     return this.#names.get(index);
@@ -53,25 +77,259 @@ export class Avm2Locals {
     return name;
   }
 
+  #reserve(name: string) {
+    if (this.#bindings.has(name) || this.#references.has(name))
+      throw new ScriptStop("unsupported", this.source.offset);
+    this.#bindings.add(name);
+  }
+
+  #declare(name: string, expression: string) {
+    if (this.limits.guarded)
+      throw new ScriptStop("unsupported", this.source.offset);
+    this.#reserve(name);
+    this.source.emit(`var ${name} = ${expression};`);
+  }
+
+  #captureReceiver(text: string) {
+    const receiver = `receiver${this.source.offset}`;
+    this.#declare(receiver, text);
+    return receiver;
+  }
+
+  checkCatchWrite(index: number) {
+    const { caught } = this.limits;
+    if (caught?.typed && caught.index === index)
+      throw new ScriptStop("unsupported", this.source.offset);
+  }
+
   assign(index: number, conditional: boolean) {
     const existing = this.#lookup(index);
     const value = this.source.pop();
     if (index === 0) throw new ScriptStop("unsupported", this.source.offset);
+    this.checkCatchWrite(index);
     if (existing !== undefined) {
       this.source.emit(`${existing} = ${value.text};`);
       return;
     }
     const name = `local${index}`;
-    if (conditional || this.#bindings.has(name) || this.#references.has(name))
-      throw new ScriptStop("unsupported", this.source.offset);
+    if (conditional) throw new ScriptStop("unsupported", this.source.offset);
+    this.#declare(name, value.text);
     this.#names.set(index, name);
-    this.#bindings.add(name);
-    this.source.emit(`var ${name} = ${value.text};`);
   }
 
-  updateInteger(index: number, delta: "+" | "-") {
+  duplicateReceiver() {
+    const receiver = this.#captureReceiver(this.source.pop().text);
+    this.source.push(receiver, "local");
+    this.source.push(receiver, "local");
+  }
+
+  #register(input: AbcCursor, access: "read" | "write") {
+    const op = input.byte();
+    if (op === (access === "read" ? 0x62 : 0x63)) return input.uint();
+    const start = access === "read" ? 0xd0 : 0xd4;
+    if (op < start || op > start + 3)
+      throw new ScriptStop("unsupported", this.source.offset);
+    return op - start;
+  }
+
+  #transfer(input: AbcCursor, index: number) {
+    if (this.#register(input, "read") !== index)
+      throw new ScriptStop("unsupported", this.source.offset);
+    const convert = input.reader.bytes[input.offset] === 0x73;
+    if (convert) input.byte();
+    if (input.byte() !== 0x2a || this.#register(input, "write") !== index)
+      throw new ScriptStop("unsupported", this.source.offset);
+    const store = input.reader.bytes[input.offset];
+    if (store !== 0x61 && store !== 0x68)
+      throw new ScriptStop("unsupported", this.source.offset);
+    if (convert) {
+      this.source.push(`${this.lexical("int")}(${this.read(index)})`);
+      this.assign(index, false);
+    }
+  }
+
+  emitPropertyWrite(
+    statement: string,
+    input: AbcCursor,
+    readIndex: () => void,
+  ) {
+    const index = this.#savedRegister;
+    this.#savedRegister = undefined;
+    const source = this.source;
+    if (index === undefined || !source.stack.length)
+      return source.emit(statement);
+    const pending = source.stack.splice(0);
+    if (this.#register(input, "read") !== index)
+      throw new ScriptStop("unsupported", source.offset);
+    source.emit(statement);
+    for (const item of pending) source.stack.push(item);
+    source.push(this.read(index), "local");
+    if (pending[0]!.literal !== undefined) {
+      if (pending.length % 2 === 0) return readIndex();
+      const next = input.reader.bytes[input.offset];
+      if (next === 0x55 || next === 0x2c) return;
+    }
+    if (pending.length !== 1)
+      throw new ScriptStop("unsupported", source.offset);
+    readIndex();
+  }
+
+  #captureFields(held: ScriptValue[]) {
+    for (let i = 0; i < held.length - 1; i += 2) {
+      if (held[i]!.literal === undefined)
+        throw new ScriptStop("unsupported", this.source.offset);
+      if (i + 2 === held.length) break;
+      const value = held[i + 1]!;
+      if (value.scope || value.namespace)
+        throw new ScriptStop("unsupported", this.source.offset);
+      const name = `field${this.source.offset}_${i / 2}`;
+      this.#declare(name, value.text);
+      held[i + 1] = { text: name, known: "local" };
+    }
+  }
+
+  duplicateForStore(
+    input: AbcCursor,
+    writeProperty: () => void,
+    conditional: boolean,
+  ) {
+    const source = this.source;
+    const value = source.pop();
+    const prefix = source.stack;
+    const scoped = prefix.every((item) => item.scope !== undefined);
+    const chained = scoped && prefix.length === 2;
+    const storeTarget = prefix.at(-1);
+    const retainsValue =
+      (storeTarget?.scope !== undefined || storeTarget?.known === "local") &&
+      ((prefix.length === 2 && !prefix[0]!.scope && !prefix[0]!.namespace) ||
+        prefix[0]?.literal !== undefined);
+    if (
+      !retainsValue &&
+      (prefix.length > 2 ||
+        (!scoped && prefix.some((item) => item.known !== "local")))
+    )
+      throw new ScriptStop("unsupported", source.offset);
+    const convert = input.reader.bytes[input.offset] === 0x73;
+    if (convert) input.byte();
+    const index = this.#register(input, "write");
+    const existing = this.#lookup(index);
+    const bytes = input.reader.bytes;
+    const next = bytes[input.offset];
+    if (conditional || existing !== undefined) {
+      if (
+        existing === undefined ||
+        index <= (this.limits.parameterNames?.length ?? 0) ||
+        index === this.limits.caught?.index ||
+        !scoped ||
+        prefix.length !== 1 ||
+        convert ||
+        (next !== 0x61 && next !== 0x68)
+      )
+        throw new ScriptStop("unsupported", source.offset);
+    }
+    const store =
+      next === 0xc0 || next === 0xc1 ? bytes[input.offset + 1] : next;
+    if (prefix.length ? store !== 0x61 && store !== 0x68 : next !== 0x48)
+      throw new ScriptStop("unsupported", source.offset);
+
+    if (chained && (convert || next !== store))
+      throw new ScriptStop("unsupported", source.offset);
+    const held = prefix.splice(0);
+    if (retainsValue) {
+      this.#savedRegister = index;
+      if (held[0]!.literal !== undefined) this.#captureFields(held);
+      else if (held[0]!.known !== "local")
+        held[0] = {
+          text: this.#captureReceiver(held[0]!.text),
+          known: "local",
+        };
+    }
+    for (const [i, item] of held.entries()) {
+      if (item.known === "local" && this.#inlineWrites.has(item.text)) {
+        const operand = `operand${source.offset}_${i}`;
+        this.#declare(operand, item.text);
+        held[i] = { text: operand, known: "local" };
+        continue;
+      }
+      const scope = item.scope;
+      if (!scope) continue;
+      const target = "target" + source.offset + (chained ? "_" + i : "");
+      const operation = scope.strict ? "findpropstrict" : "findproperty";
+      this.#declare(
+        target,
+        `${this.lexical("AVM2")}.${operation}(${scope.id})`,
+      );
+      held[i] = { text: target, scope };
+    }
+    let saved: string | undefined;
+    if (convert) {
+      saved = `saved${source.offset}`;
+      this.#declare(saved, value.text);
+      source.push(`int(${saved})`);
+    } else source.stack.push(value);
+    this.assign(index, conditional);
+    if (chained) {
+      source.stack.push(held.pop()!);
+      source.push(this.read(index), "local");
+      input.byte();
+      writeProperty();
+      this.#transfer(input, index);
+    }
+    for (const item of held) source.stack.push(item);
+    source.push(saved ?? this.read(index), "local");
+  }
+
+  updateInteger(
+    index: number,
+    delta: "+" | "-",
+    input: AbcCursor,
+    readIndex: () => void,
+  ) {
+    this.checkCatchWrite(index);
     const name = this.read(index);
-    if (index === 0) throw new ScriptStop("unsupported", this.source.offset);
-    this.source.emit(`${name} = int(int(${name}) ${delta} 1);`);
+    const source = this.source;
+    if (index === 0) throw new ScriptStop("unsupported", source.offset);
+    const assignment = `${name} = int(int(${name}) ${delta} 1)`;
+    let saved: string | undefined;
+    let receiver: string | undefined;
+    if (source.stack.length) {
+      const code = input.reader.bytes;
+      const reload = code[input.offset];
+      if (
+        reload === 0x62 ||
+        (reload !== undefined && reload >= 0xd0 && reload <= 0xd3)
+      ) {
+        if (this.#register(input, "read") !== index)
+          throw new ScriptStop("unsupported", source.offset);
+        this.#inlineWrites.add(name);
+        source.push(`(${assignment})`);
+        return;
+      }
+      const next =
+        code[input.offset] === 0x73
+          ? code[input.offset + 1]
+          : code[input.offset];
+      if (source.pop().text !== name)
+        throw new ScriptStop("unsupported", source.offset);
+      if (source.stack.length === 1 && code[input.offset] === 0x66) {
+        receiver = this.#captureReceiver(source.pop().text);
+      } else if (
+        source.stack.length ||
+        !(
+          next === 0x48 ||
+          next === 0x63 ||
+          next === 0xd5 ||
+          next === 0xd6 ||
+          next === 0xd7
+        )
+      )
+        throw new ScriptStop("unsupported", source.offset);
+      saved = `saved${source.offset}`;
+      this.#declare(saved, name);
+    }
+    source.emit(`${assignment};`);
+    if (receiver) source.push(receiver, "local");
+    if (saved) source.push(saved);
+    if (receiver) readIndex();
   }
 }

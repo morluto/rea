@@ -3,6 +3,7 @@ import type {
   RetainedResourceScope,
   ProviderRuntimeLineageSnapshot,
   ProviderRequestActivitySnapshot,
+  ProviderCommandCleanup,
 } from "../ports/AnalysisProvider.js";
 import type { ProviderOperationHealth } from "../domain/providerOperationHealth.js";
 import type { EngineCloseReport } from "../domain/engineCloseReport.js";
@@ -71,6 +72,10 @@ export class DeferredAnalysisClient implements AnalysisClient {
 
   requestActivitySnapshots(): readonly ProviderRequestActivitySnapshot[] {
     return this.#creation.ownedClient?.requestActivitySnapshots?.() ?? [];
+  }
+
+  pendingCommandStops(): readonly ProviderCommandCleanup[] {
+    return this.#creation.ownedClient?.pendingCommandStops?.() ?? [];
   }
 
   reuseReadiness(): "ready" | "blocked" | "unknown" {

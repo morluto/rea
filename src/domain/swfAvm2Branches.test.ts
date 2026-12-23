@@ -118,11 +118,16 @@ it("accounts for name lookups before rendering a call", () => {
     source: "start();",
   });
 });
-it.each([true, false])(
-  "keeps both method ranges when the first body is supported = %s",
-  (supportedFirst) => {
+it.each([
+  [true, 0xff, "unsupported"],
+  [false, 0xff, "unsupported"],
+  [true, 0x03, "malformed"],
+  [false, 0x03, "malformed"],
+] as const)(
+  "keeps both method ranges when the first body is supported = %s, opcode %i is %s",
+  (supportedFirst, op, status) => {
     const good = [0x26, 0x48];
-    const bad = [0x03];
+    const bad = [op];
     const bodies = supportedFirst ? [good, bad] : [bad, good];
     const abc = traceAbc(bodies[0]!, { secondBody: bodies[1]! });
     const block = inspectAbc(abc, new Budget(4096));
@@ -142,7 +147,7 @@ it.each([true, false])(
       expect(method.reconstruction).toEqual(
         code === good
           ? { status: "inferred", source: "return true;" }
-          : { status: "unsupported", offset: 0 },
+          : { status, offset: 0 },
       );
     }
   },
@@ -172,6 +177,45 @@ it.each([[], branch(0x10, 3)])(
       status: "inferred",
       source: 'if (true) {\n  return "hello";\n}\nreturn "trace";',
     });
+  },
+);
+
+it("accepts a final void epilogue after a returned value", () => {
+  expect(inferBody([0x24, 7, 0x48, 0x47])).toEqual({
+    status: "inferred",
+    source: "return 7;",
+  });
+});
+
+it("keeps both value exits when the first skips to the final void return", () => {
+  const body = [
+    0x26,
+    ...branch(0x12, 7),
+    0x2c,
+    2,
+    0x48,
+    ...branch(0x10, 3),
+    0x2c,
+    1,
+    0x48,
+    0x47,
+  ];
+  expect(inferBody(body)).toEqual({
+    status: "inferred",
+    source: 'if (true) {\n  return "hello";\n}\nreturn "trace";',
+  });
+});
+
+it.each([
+  [[0x24, 1, 0x48, 0x02, 0x47], "unsupported"],
+  [[0x24, 1, 0x48, 0x47, 0x47], "unsupported"],
+  [[0x24, 1, 0x48, 0x48], "unsupported"],
+  [[0x48, 0x47], "malformed"],
+  [[0x26, 0x27, 0x48, 0x47], "unsupported"],
+] as const)(
+  "requires one result and an exact terminal epilogue %#",
+  (code, status) => {
+    expect(inferBody([...code])).toMatchObject({ status });
   },
 );
 
@@ -253,3 +297,64 @@ it.each([
 ] as const)("refuses a malformed negated test in case %#", (code, offset) => {
   expect(infer([...code])).toEqual({ status: "malformed", offset });
 });
+
+const choice = (n: number, delta?: number) => [
+  0x26,
+  ...branch(0x12, delta === undefined ? 3 : 7),
+  0x24,
+  n,
+  0x48,
+  ...(delta === undefined ? [] : branch(0x10, delta)),
+];
+const defaultExit = [0x24, 4, 0x48];
+it.each([choice(2), choice(2, 0)])(
+  "keeps a shared default after two guarded returns %#",
+  (...last) => {
+    expect(
+      inferBody([...choice(1, last.length), ...last, ...defaultExit]),
+    ).toEqual({
+      status: "inferred",
+      source:
+        "if (true) {\n  return 1;\n}\nif (true) {\n  return 2;\n}\nreturn 4;",
+    });
+  },
+);
+it("keeps a chain of three guards with one default", () => {
+  expect(
+    inferBody([
+      ...choice(1, 24),
+      ...choice(2, 12),
+      ...choice(3, 0),
+      ...defaultExit,
+    ]),
+  ).toEqual({
+    status: "inferred",
+    source:
+      "if (true) {\n  return 1;\n}\nif (true) {\n  return 2;\n}\nif (true) {\n  return 3;\n}\nreturn 4;",
+  });
+});
+it.each([
+  [...choice(1, 11), ...choice(2, 0), ...defaultExit],
+  [...choice(1, 13), ...choice(2, 0), ...defaultExit],
+  [...choice(1, 12), ...choice(2, 1), ...defaultExit],
+  [...choice(1, 12), ...choice(2, 3), ...defaultExit],
+  [...choice(1, 24), ...choice(2, 11), ...choice(3, 0), ...defaultExit],
+  [...choice(1, 0), ...defaultExit],
+  [...choice(1, 1), 0x02, ...defaultExit],
+  [...choice(1, 8), 0x26, ...branch(0x12, 3), 0x24, 0x48, 0x29, ...defaultExit],
+  [
+    ...choice(1, 11),
+    0x26,
+    ...branch(0x12, 6),
+    0x26,
+    ...branch(0x12, 1),
+    0x47,
+    ...defaultExit,
+  ],
+  [...choice(1, 5), ...branch(0x10, 1), 0x09, ...defaultExit],
+])(
+  "rejects a supposed default without a matching outer return %#",
+  (...body) => {
+    expect(inferBody(body)).toMatchObject({ status: "unsupported" });
+  },
+);

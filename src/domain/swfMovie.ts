@@ -19,6 +19,7 @@ import { inspectAbc } from "./swfAbc.js";
 import { inferAvm1 } from "./swfActionSource.js";
 import { readClipActions } from "./swfClipActions.js";
 import { readButton } from "./swfButton.js";
+import { addHandlerHeader } from "./swfHandlerHeader.js";
 import { Budget } from "./budget.js";
 import { decodeUtf8PreservingBomOrNull } from "./strictUtf8.js";
 import type {
@@ -377,6 +378,11 @@ class SwfTags {
       : malformed("SWF SymbolClass has bytes after its declared symbols.");
   }
 
+  addHandlerHeaders(): void {
+    for (const { metadata } of this.scripts)
+      addHandlerHeader(metadata, this.version, this.#sourceBytes);
+  }
+
   binaryData(): SwfBinaryData[] {
     return Array.from(
       this.binary,
@@ -472,7 +478,9 @@ const readTags = (
     return malformed("SWF tag stream has no End tag.");
   };
   const result = scan(start, body.length, null);
-  return result.ok ? ok(tags) : result;
+  if (!result.ok) return result;
+  tags.addHandlerHeaders();
+  return ok(tags);
 };
 
 const parseMovie = (

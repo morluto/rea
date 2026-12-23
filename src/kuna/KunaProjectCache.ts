@@ -261,6 +261,14 @@ export class KunaProjectCache {
     );
   }
 
+  unconfirmedStops(key: string): number {
+    let count = 0;
+    for (const retained of this.#retainedProcesses)
+      if (retained.key === key && !this.#ownerReleases.get(retained)?.released)
+        count++;
+    return count;
+  }
+
   pin(key: string): () => void {
     this.#pins.set(key, (this.#pins.get(key) ?? 0) + 1);
     let released = false;

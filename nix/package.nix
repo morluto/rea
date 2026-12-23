@@ -10,6 +10,12 @@
 
 let
   manifest = builtins.fromJSON (builtins.readFile ../package.json);
+  buildConfig = builtins.fromJSON (builtins.readFile ../tsconfig.build.json);
+  excludedSuffixes = builtins.filter (suffix: builtins.elem "src/**/*${suffix}" buildConfig.exclude) [
+    ".fixture.ts"
+    ".test.ts"
+  ];
+  nodeGyp = "${nodejs}/lib/node_modules/npm/node_modules/node-gyp/bin/node-gyp.js";
   runtimePath = lib.makeBinPath [
     nodejs
     procps
@@ -33,8 +39,10 @@ buildNpmPackage {
       ../package-lock.json
       ../tsconfig.json
       ../tsconfig.build.json
-      ../src
-      ../scripts
+      (lib.fileset.fileFilter (
+        file: !(lib.any (suffix: lib.hasSuffix suffix file.name) excludedSuffixes)
+      ) ../src)
+      (lib.fileset.difference ../scripts ../scripts/ci)
       ../bridge
       ../third_party/evmole
       ../third_party/pwntools
@@ -53,7 +61,14 @@ buildNpmPackage {
   };
 
   npmDeps = importNpmLock { npmRoot = ../.; };
-  npmConfigHook = importNpmLock.npmConfigHook;
+  npmConfigHook = importNpmLock.npmConfigHook.overrideAttrs (previous: {
+    inherit nodeGyp;
+    nodeSrc = nodejs.dev;
+    buildCommand = previous.buildCommand + ''
+      substituteInPlace "$out/nix-support/setup-hook" \
+        --replace-fail 'npm_config_nodedir=' 'npm_package_config_node_gyp_nodedir='
+    '';
+  });
   npmFlags = [
     "--ignore-scripts"
     "--no-audit"
@@ -64,6 +79,9 @@ buildNpmPackage {
   buildInputs = [ stdenv.cc.cc.lib ];
 
   preBuild = ''
+    test "$npm_package_config_node_gyp_nodedir" = "${nodejs.dev}"
+    test "$npm_config_node_gyp" = "${nodeGyp}"
+    test -f "$npm_config_node_gyp"
     node scripts/check-dependency-install.mjs
     rm -rf node_modules/frida node_modules/*-linux-*-musl node_modules/@*/*-linux-*-musl
     autoPatchelf node_modules
@@ -72,6 +90,7 @@ buildNpmPackage {
   postBuild = ''
     npm run artifacts:skills --ignore-scripts
     node scripts/generate-skill-metadata.mjs --check
+    node scripts/generate-cursor-plugin-skill.mjs --check
   '';
 
   installPhase = ''
@@ -95,6 +114,7 @@ buildNpmPackage {
   doInstallCheck = true;
   installCheckPhase = ''
     runHook preInstallCheck
+    node "$out/lib/node_modules/rea-agents/scripts/prepack.mjs"
     for command in rea rea-agents; do
       test "$(PATH=/no-ambient-tools "$out/bin/$command" --version)" = "$version"
     done

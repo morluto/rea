@@ -1,5 +1,5 @@
 import type { BinaryReader } from "./binaryContainer.js";
-import { ScriptStop } from "./swfActionSource.js";
+import { ScriptStop } from "./swfScriptExpressions.js";
 
 export class AbcCursor {
   offset = 0;

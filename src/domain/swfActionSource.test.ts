@@ -60,3 +60,98 @@ it("accounts for escaped pool text even when it is never pushed", () => {
     source: "",
   });
 });
+
+const deleteAction = (code: number[], version = 7, limit = 1024) =>
+  inferAvm1(Buffer.from([...code, 0]), version, new Budget(limit));
+const field = [...read, ...push(0, ...Buffer.from("a.b"), 0), 0x3a];
+const unqualified = [...push(...x), 0x3b];
+it("keeps a dotted key literal and the Boolean result of each deletion", () => {
+  expect(deleteAction([...field, 0x26, ...unqualified, 0x17], 5)).toEqual({
+    status: "inferred",
+    source: 'trace(delete (x)["a.b"]);\ndelete x;',
+  });
+});
+it("uses a computed key and keeps a discarded deletion", () => {
+  expect(deleteAction([...read, ...push(0, 121, 0), 0x1c, 0x3a, 0x17])).toEqual(
+    {
+      status: "inferred",
+      source: "delete (x)[y];",
+    },
+  );
+  expect(deleteAction([...unqualified, 0x26])).toEqual({
+    status: "inferred",
+    source: "trace(delete x);",
+  });
+});
+it.each([field, unqualified])(
+  "requires SWF 5 and a listing allowance for deletion %#",
+  (...code) => {
+    expect(deleteAction([...code, 0x17], 4)).toMatchObject({
+      status: "unsupported",
+    });
+    expect(deleteAction([...code, 0x17], 7, code.length + 2)).toMatchObject({
+      status: "limited",
+    });
+  },
+);
+it.each([[0x3a], [0x3b], [...push(...x), 0x3a]])(
+  "requires all deletion operands %#",
+  (...code) => {
+    expect(deleteAction([...code, 0x26])).toMatchObject({
+      status: "malformed",
+    });
+  },
+);
+it.each(["this", "a.b", "clip:x", "register.1", "trace", "_root"])(
+  "declines ambiguous unqualified target %s",
+  (name) => {
+    expect(
+      deleteAction([...push(0, ...Buffer.from(name), 0), 0x3b, 0x17]),
+    ).toMatchObject({ status: "unsupported" });
+  },
+);
+it("declines a computed variable path and a read deferred past deletion", () => {
+  expect(deleteAction([...read, 0x3b, 0x17])).toMatchObject({
+    status: "unsupported",
+  });
+  expect(deleteAction([...read, ...unqualified, 0x17, 0x26])).toMatchObject({
+    status: "unsupported",
+  });
+});
+
+it("keeps a declaration separate from its first assignment in SWF 5", () => {
+  const sequence = [...push(...x), 0x41, ...assign(1), ...read, 0x26, 0];
+  expect(inferAvm1(Buffer.from(sequence), 5, new Budget(1024))).toEqual({
+    status: "inferred",
+    source: "var x;\nx = 1;\ntrace(x);",
+  });
+  expect(
+    inferAvm1(Buffer.from(sequence), 5, new Budget(sequence.length + 3)),
+  ).toEqual({ status: "limited", offset: 6 });
+});
+it.each([
+  [...push(...x), 0x41],
+  [...push(...x, 7, 1, 0, 0, 0), 0x3c],
+])("rejects SWF 5 declarations in an earlier movie %#", (...code) => {
+  expect(
+    inferAvm1(Buffer.from([...code, 0]), 4, new Budget(1024)),
+  ).toMatchObject({ status: "unsupported" });
+});
+it("requires a name for an uninitialized local", () => {
+  expect(inferAvm1(Buffer.from([0x41, 0]), 7, new Budget(256))).toEqual({
+    status: "malformed",
+    offset: 0,
+  });
+});
+it.each(["clip:field", "public", "_root", "trace"])(
+  "declines the invalid or colliding local name %s",
+  (name) => {
+    expect(
+      inferAvm1(
+        Buffer.from([...push(0, ...Buffer.from(name), 0), 0x41, 0]),
+        7,
+        new Budget(256),
+      ),
+    ).toMatchObject({ status: "unsupported" });
+  },
+);

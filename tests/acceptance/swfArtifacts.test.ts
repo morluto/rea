@@ -6,6 +6,7 @@ import { artifactInventoryResultSchema } from "../../src/domain/artifactGraph.js
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import {
+  catalogAbc,
   traceAbc,
   swfBinaryData as binary,
   swfMovie as movie,
@@ -226,9 +227,11 @@ cliTest(
     const root = await createTestTempDirectory("rea-swf-zws-");
     const path = join(root, "movie.swf");
     const abc = traceAbc();
+    const catalog = catalogAbc();
     const tags = [
       tag(12, Buffer.of(7, 0)),
       tag(82, Buffer.concat([Buffer.alloc(5), abc])),
+      tag(82, Buffer.concat([Buffer.alloc(5), catalog])),
     ];
     const bytes = movie(tags, "ZWS");
     await writeFile(path, bytes);
@@ -242,8 +245,9 @@ cliTest(
       signature: "ZWS",
       normalized_sha256: sha256(movie(tags)),
     });
-    const [, action, script] = inventory.occurrences;
-    if (!action || !script) throw new Error("Expected both scripts");
+    const [, action, script, library] = inventory.occurrences;
+    if (!action || !script || !library)
+      throw new Error("Expected three scripts");
     expect(action.source_location).toBeNull();
     expect(script.source_location).toBeNull();
     expect(action.format_metadata).toMatchObject({
@@ -251,6 +255,44 @@ cliTest(
     });
     expect(script.format_metadata).toMatchObject({
       abc: { methods: [{ reconstruction: { source: 'trace("hello");' } }] },
+    });
+    expect(library).toMatchObject({
+      logical_path: "scripts/3.abc",
+      source_location: null,
+      format_metadata: {
+        kind: "swf-script",
+        normalized_payload_offset: movie(tags).indexOf(catalog),
+        abc: {
+          status: "decoded",
+          classes: [
+            {
+              name: "Catalog",
+              base: "Object",
+              instance_initializer: 0,
+              class_initializer: 1,
+              instance_traits: [
+                { name: "select", kind: "method", method_index: 3 },
+              ],
+            },
+          ],
+          script_initializers: [2],
+          script_traits: [[{ kind: "class", name: "Catalog", class_index: 0 }]],
+          methods: [
+            { method_index: 0, reconstruction: { source: "super();" } },
+            { method_index: 1, reconstruction: { status: "inferred" } },
+            {
+              method_index: 2,
+              reconstruction: { source: "class Catalog extends Object" },
+            },
+            {
+              method_index: 3,
+              parameters: [{ name: "flag", declared_type: "Boolean" }],
+              return_type: "int",
+              reconstruction: { source: "return (flag ? 1 : 2);" },
+            },
+          ],
+        },
+      },
     });
     const call = await cli.sharedMcpCall?.();
     if (!call) throw new Error("Expected a stdio MCP session");
@@ -262,7 +304,11 @@ cliTest(
     const output = join(root, "output");
     const extracted = await call("extract_artifact", {
       output_root: output,
-      occurrence_ids: [action.occurrence_id, script.occurrence_id],
+      occurrence_ids: [
+        action.occurrence_id,
+        script.occurrence_id,
+        library.occurrence_id,
+      ],
     });
     expect(extracted.isError, JSON.stringify(extracted)).not.toBe(true);
     expect(
@@ -271,6 +317,25 @@ cliTest(
     expect((await readFile(join(output, "scripts/2.abc"))).equals(abc)).toBe(
       true,
     );
+    expect(
+      (await readFile(join(output, library.logical_path))).equals(catalog),
+    ).toBe(true);
+    const cliOutput = join(root, "cli-output");
+    const selected = await cli.run({
+      arguments: [
+        "extract-artifact",
+        path,
+        "--output-root",
+        cliOutput,
+        "--occurrence-id",
+        library.occurrence_id,
+        "--json",
+      ],
+    });
+    expect(selected.exitCode, selected.stdout + selected.stderr).toBe(0);
+    expect(
+      (await readFile(join(cliOutput, library.logical_path))).equals(catalog),
+    ).toBe(true);
   },
 );
 
@@ -509,6 +574,7 @@ cliTest(
       format_metadata: {
         timeline: { sprite_id: 23, frame: 2 },
         clip: { depth: 4, key_code: 13, events: ["keyPress"] },
+        handler_header: 'on (keyPress "<Enter>")',
         reconstruction: { source: "nextFrame();" },
       },
     });
@@ -525,6 +591,7 @@ cliTest(
       source_location: null,
       format_metadata: {
         button: { character_id: 2, events: ["release"] },
+        handler_header: "on (release)",
         reconstruction: { source: "stop();" },
       },
     });

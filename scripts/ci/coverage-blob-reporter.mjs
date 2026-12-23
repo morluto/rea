@@ -29,10 +29,30 @@ function denseTables(statements, functions, branches) {
   return s && f && b ? [s, f, b] : undefined;
 }
 
-function packLocations(map) {
+function packCounters(s, f, b) {
+  const tables = denseTables(s, f, b);
+  if (!tables) return { s, f, b };
+  const branches = [];
+  for (const row of tables[2]) {
+    if (!Array.isArray(row)) return { s, f, b };
+    if (row.length !== 2) {
+      branches.push(row);
+      continue;
+    }
+    const [left, right] = row;
+    if (Number.isSafeInteger(left) && Number.isSafeInteger(right))
+      branches.push(left, right);
+    else branches.push([left, right]);
+  }
+  tables[2] = branches;
+  return tables;
+}
+
+function packLocations(name, map) {
   if (typeof map.path !== "string" || Object.keys(map).length !== 4) return map;
   const tables = denseTables(map.statementMap, map.fnMap, map.branchMap);
-  return tables && packRanges(tables) ? [map.path, ...tables] : map;
+  if (!tables || !packRanges(tables)) return map;
+  return map.path === name ? tables : [map.path, ...tables];
 }
 
 function blobProjects(projects) {
@@ -45,6 +65,29 @@ function blobProjects(projects) {
   });
 }
 
+function reportModules(modules) {
+  const copies = new Map();
+  const empty = { annotations: [], artifacts: [], benchmarks: [] };
+  const fields = Object.keys(empty);
+  function copy(task) {
+    if (copies.has(task)) return copies.get(task);
+    const row = { ...task };
+    copies.set(task, row);
+    if (task.file) row.file = copy(task.file);
+    if (task.suite) row.suite = copy(task.suite);
+    if (task.type === "suite") row.tasks = task.tasks.map(copy);
+    else
+      for (const field of fields) {
+        if (Array.isArray(task[field]) && task[field].length === 0)
+          row[field] = empty[field];
+      }
+    return row;
+  }
+  return modules.map((module) =>
+    Object.create(module, { task: { value: copy(module.task) } }),
+  );
+}
+
 export default class CoverageBlobReporter extends ReportersMap.blob {
   onInit(ctx) {
     super.onInit(
@@ -53,20 +96,23 @@ export default class CoverageBlobReporter extends ReportersMap.blob {
       }),
     );
   }
+  onTestRunEnd(modules, errors) {
+    return super.onTestRunEnd(reportModules(modules), errors);
+  }
   onCoverage(coverage) {
     const files = coverage.toJSON();
     const counters = Object.create(null);
     const locations = Object.create(null);
     for (const name of Object.keys(files)) {
       const { s, f, b, meta: _builderState, ...map } = files[name].toJSON();
-      counters[name] = denseTables(s, f, b) ?? { s, f, b };
-      locations[name] = packLocations(map);
+      counters[name] = packCounters(s, f, b);
+      locations[name] = packLocations(name, map);
     }
     const maps = Object.fromEntries(
       Object.keys(locations)
         .sort()
         .map((name) => [name, locations[name]]),
     );
-    super.onCoverage(`v11:${encode(maps)}:${encode(counters)}`);
+    super.onCoverage(`v17:${encode(maps)}:${encode(counters)}`);
   }
 }

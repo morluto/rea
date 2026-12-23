@@ -703,6 +703,103 @@ describe("ELF incomplete inputs", () => {
   });
 });
 
+describe("ELF relocation kinds this reader does not decode", () => {
+  const UNDECODED =
+    "1 initializer slot(s) have section relocations of a kind this reader does not decode.";
+  const withConstructorKind = (machine: number, kind: number): Buffer => {
+    const bytes = elfRelocatableCtors();
+    bytes.writeUInt16LE(machine, 18);
+    bytes.writeUInt32LE(1, 0x308);
+    bytes.writeUInt32LE(kind, 0x320);
+    return bytes;
+  };
+
+  it("leaves coverage unknown when a constructor's own relocation kind is unlisted", async () => {
+    const report = await read(withConstructorKind(62, 99));
+    expect(
+      report.entries.map((entry) => [entry.kind, entry.resolution]),
+    ).toEqual([
+      ["init_array", "unresolved"],
+      ["ctors", "symbol_addend"],
+    ]);
+    expect(report.status).toBe("incomplete");
+    expect(report.coverage).toMatchObject({
+      status: "unknown",
+      total_entries: null,
+    });
+    expect(report.limitations).toContain(UNDECODED);
+  });
+
+  it.each([
+    { kind: 1, status: "parsed", coverage: "complete", total: 2, warnings: 0 },
+    {
+      kind: 99,
+      status: "incomplete",
+      coverage: "unknown",
+      total: null,
+      warnings: 1,
+    },
+  ])(
+    "keeps the external constructor name and reports coverage for kind $kind",
+    async ({ kind, status, coverage, total, warnings }) => {
+      const bytes = elfRelocatableCtors();
+      bytes.writeUInt16LE(0, 0x338 + 6);
+      bytes.writeUInt32LE(kind, 0x308);
+      const report = await read(bytes);
+      expect(row(report)).toContainEqual({
+        kind: "ctors",
+        symbol: "ctor",
+        resolution: "unresolved_import",
+        value: null,
+        section: null,
+      });
+      expect(report).toMatchObject({
+        status,
+        coverage: { status: coverage, total_entries: total },
+      });
+      expect(
+        report.limitations.filter((note) => note === UNDECODED),
+      ).toHaveLength(warnings);
+    },
+  );
+
+  it("counts each slot on a machine without relocation support", async () => {
+    const report = await read(withConstructorKind(258, 2));
+    expect(report.entries.map((entry) => entry.resolution)).toEqual([
+      "unresolved",
+      "unresolved",
+    ]);
+    expect(report.coverage.status).toBe("unknown");
+    expect(report.limitations).toContain(UNDECODED.replace("1 ", "2 "));
+  });
+
+  it("counts a multiply relocated slot only in the overlap limitation", async () => {
+    const entry = Buffer.alloc(24);
+    entry.writeBigUInt64LE(8n, 0);
+    entry.writeBigUInt64LE((1n << 32n) | 1n, 8);
+    const bytes = withExtraSections(entry, (at) => [
+      sectionHeader(4, at, 24, 4, 24, 2),
+    ]);
+    bytes.writeUInt32LE(99, 0x308);
+    const report = await read(bytes);
+    expect(report.coverage.status).toBe("unknown");
+    expect(report.limitations).toContainEqual(
+      expect.stringContaining("relocated more than once"),
+    );
+    expect(report.limitations).not.toContain(UNDECODED);
+  });
+
+  it("keeps coverage complete for a decoded kind whose value is a resolver", async () => {
+    const bytes = withConstructorKind(62, 1);
+    bytes.writeUInt8(0x1a, 0x338 + 4);
+    const report = await read(bytes);
+    expect(
+      report.entries.find((entry) => entry.kind === "ctors"),
+    ).toMatchObject({ resolution: "unresolved" });
+    expect(report.coverage.status).toBe("complete");
+  });
+});
+
 describe("ELF section relocation extents", () => {
   const object = (
     machine: number,
