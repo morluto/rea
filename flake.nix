@@ -22,7 +22,14 @@
         );
     in
     {
-      nixosModules.default = import ./nix/module.nix self;
+      nixosModules.default = import ./nix/module.nix self [
+        "environment"
+        "systemPackages"
+      ];
+      homeModules.default = import ./nix/module.nix self [
+        "home"
+        "packages"
+      ];
 
       packages = withToolchain (
         pkgs: nodejs: rec {
