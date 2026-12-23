@@ -96,7 +96,7 @@ export const decodeHarCapture = (
           : []),
         ...(timingAdaptation !== null && failedRequests.has(ordinal)
           ? [
-              `This capture declares ${timingAdaptation.producer} and records a failed request with unavailable timings (-1). The original failure and timing sentinels are retained; only the validation copy substitutes nonnegative timings. Producer declarations are not authenticated.`,
+              `This capture declares ${timingAdaptation.producer} and records a failed request or minimal-mode entry with unavailable timings (-1). The original sentinels and values are retained; only the validation copy substitutes nonnegative timings. Producer declarations are not authenticated.`,
             ]
           : []),
         ...(recordsExcluded

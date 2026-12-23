@@ -36,6 +36,7 @@ interface HarProducerProfile {
   readonly bracketedIpv6?: true;
   readonly emptyServerAddress?: true;
   readonly unavailableFailedRequestTimings?: true;
+  readonly minimalMode?: true;
   readonly nullPostDataText?: true;
 }
 
@@ -50,18 +51,21 @@ const HAR_PRODUCER_PROFILES: readonly HarProducerProfile[] = [
     version: "1.64.1",
     bracketedIpv6: true,
     unavailableFailedRequestTimings: true,
+    minimalMode: true,
   },
   {
     name: "Playwright",
     version: "1.65.1",
     bracketedIpv6: true,
     unavailableFailedRequestTimings: true,
+    minimalMode: true,
   },
   {
     name: "Playwright",
     version: "1.65.2",
     bracketedIpv6: true,
     unavailableFailedRequestTimings: true,
+    minimalMode: true,
   },
   {
     name: "WebInspector",
@@ -166,19 +170,30 @@ const findProducerProfile = (
 };
 
 const adaptFailedTiming = (
+  profile: HarProducerProfile,
   candidate: Record<string, unknown>,
   ordinal: number,
   failedRequests: number[],
 ): void => {
   const response = candidate.response;
+  const request = candidate.request;
+  const content = captureObject(response) ? response.content : undefined;
   const timings = candidate.timings;
-  if (
-    !captureObject(response) ||
-    typeof response._failureText !== "string" ||
-    response._failureText.length === 0 ||
-    !captureObject(timings)
-  )
-    return;
+  if (!captureObject(response) || !captureObject(timings)) return;
+  const failed =
+    typeof response._failureText === "string" &&
+    response._failureText.length > 0;
+  const minimal =
+    profile.minimalMode === true &&
+    !Object.hasOwn(response, "_transferSize") &&
+    captureObject(request) &&
+    captureObject(content) &&
+    request.headersSize === -1 &&
+    request.bodySize === -1 &&
+    response.headersSize === -1 &&
+    response.bodySize === -1 &&
+    content.size === -1;
+  if (!failed && !minimal) return;
   let adapted = false;
   for (let i = 0; i < REQUIRED_TIMING_FIELDS.length; i += 1) {
     const field = REQUIRED_TIMING_FIELDS[i]!;
@@ -239,7 +254,7 @@ const allowObservedProducerRepresentations = (
     const candidate: unknown = entries[ordinal];
     if (!captureObject(candidate)) continue;
     if (profile.unavailableFailedRequestTimings)
-      adaptFailedTiming(candidate, ordinal, failedRequests);
+      adaptFailedTiming(profile, candidate, ordinal, failedRequests);
     adaptServerIpAddress(profile, candidate, ordinal, addressSets);
     if (!profile.nullPostDataText) continue;
     const request = candidate.request;
