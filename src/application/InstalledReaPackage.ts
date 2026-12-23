@@ -100,7 +100,7 @@ const nixBinPath = (path: string) => {
 };
 
 const nixProfile =
-  /^(?:\/nix\/store\/[0-9abcdfghijklmnpqrsvwxyz]{32})-(?:profile|user-environment|system-path)$/u;
+  /^(?:\/nix\/store\/[0-9abcdfghijklmnpqrsvwxyz]{32})-(?:home-manager-path|profile|user-environment|system-path)$/u;
 
 export const nixRegistrationLauncher = (
   path: string | undefined,
