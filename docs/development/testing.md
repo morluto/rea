@@ -139,6 +139,10 @@ TypeScript 5.9 build because TypeScript 7 has no Android binary.
 Typechecking and Frida binding verification use `scripts/run-typescript.mjs`.
 The pinned tsrs package checks Linux x64/arm64 (GNU and musl) and macOS
 x64/arm64. Windows and other hosts use the official TypeScript checker.
+On NixOS, use `nix develop` for both installation and typechecking. The shell
+sets `TSRS_BINARY` to the Linux checker from the npm lockfile, patched for
+the Nix loader. Reenter the shell after updating tsrs. Turbo includes the
+selected binary path in the typecheck cache key.
 `scripts/run-turbo.mjs` resolves the checker before cache lookup. Only the
 `typecheck` task hashes that identity. A missing binary or a raw Turbo
 typecheck with a stale identity still fails.

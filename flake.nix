@@ -43,6 +43,7 @@
       devShells = withToolchain (
         pkgs: nodejs: {
           default = pkgs.mkShell {
+            TSRS_BINARY = "${pkgs.callPackage ./nix/tsrs.nix { }}/bin/tsrs";
             packages = [
               nodejs
               pkgs.git
@@ -61,11 +62,19 @@
             inherit nodejs;
             rea = self.packages.${pkgs.stdenv.hostPlatform.system}.rea;
           };
-          toolchain = pkgs.runCommand "rea-toolchain-check" { nativeBuildInputs = [ nodejs ]; } ''
-            test "$(node --version)" = "v$(cat ${./.nvmrc})"
-            test "npm@$(npm --version)" = "$(node -p 'require("${./package.json}").packageManager')"
-            touch "$out"
-          '';
+          toolchain =
+            pkgs.runCommand "rea-toolchain-check"
+              {
+                nativeBuildInputs = [ nodejs ];
+                inherit (self.devShells.${pkgs.stdenv.hostPlatform.system}.default) TSRS_BINARY;
+              }
+              ''
+                test "$(node --version)" = "v$(cat ${./.nvmrc})"
+                test "npm@$(npm --version)" = "$(node -p 'require("${./package.json}").packageManager')"
+                echo 'const values: Array<string> = ["rea"];' > sample.ts
+                "$TSRS_BINARY" --noEmit sample.ts
+                touch "$out"
+              '';
           nixos = import ./nix/check-module.nix {
             inherit nixpkgs pkgs;
             rea = self;
