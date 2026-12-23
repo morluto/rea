@@ -307,9 +307,11 @@ so on. The first unconditional write to a local creates a name based on
 its register number, such as `local3`. Later reads, assignments and integer
 updates use the same name. A read before initialization, a first write
 inside a branch or a name collision can prevent reconstruction. When
-an integer update leaves the old value for an immediate return or local
-write, a temporary such as `saved22` preserves it. The number identifies
-the update's byte offset in the method.
+an integer update leaves the old value for an immediate return, local
+write or indexed read, a temporary such as `saved22` preserves it. The
+number identifies the update's byte offset in the method. For
+`items[i++]`, a separate temporary holds the collection before the
+increment, even when a call supplies the collection.
 
 An update such as `load().count++` can reuse a single receiver for the
 read and the write. A temporary such as `receiver4` keeps the result of
@@ -341,6 +343,12 @@ use `int(...)` casts. For binary integer operations the listing uses
 bytecode instructions. Both operands are evaluated before the instruction
 converts them to integers. For example, in `AVM2.add_i(a, f())` the call
 to `f` happens before the conversion of `a`.
+
+For property enumeration, `AVM2.hasnext(obj, pos)` returns the next index.
+`AVM2.hasnext2(obj, pos)` updates both local variables and returns a Boolean.
+The listing keeps this operation in a branch condition or a direct return.
+`AVM2.nextname(obj, pos)` reads the current key and `AVM2.nextvalue(obj, pos)`
+reads its value.
 
 For a call through a function value, `AVM2.call(fn, receiver, value)`
 preserves the receiver and argument order. `AVM2.global` denotes the global
@@ -382,7 +390,10 @@ The reader follows forward boolean and comparison branches, paired jumps
 around an alternate arm and back edges to the start of a condition.
 It can also recover a `while` loop that begins with a jump to the test
 below the body. The conditional branch must jump back to the label
-immediately after that initial jump.
+immediately after that initial jump. Inside this loop, forward branches
+can form nested conditions, alternatives and conditional expressions.
+Each branch must finish by the start of the test. A jump past the test
+or into a second loop prevents reconstruction.
 For a branch that jumps when `x >= 5` is false, the fallthrough arm reads
 `if ((x >= 5))`. Keeping the original comparison preserves its behavior
 when either operand is `NaN`.
@@ -402,7 +413,8 @@ The other path appears after the guard. The reader can skip an unreachable
 jump ending that arm when it leads to the end of an enclosing arm, a final
 void return or the method end. A jump can also reach the enclosing arm's
 own exit jump when that jump follows another return or throw.
-A discarded call still appears as a statement.
+A property deletion such as `return delete (items)[key];` keeps its
+Boolean result. A discarded call or deletion still appears as a statement.
 Other discarded expressions appear as `void (expression);` to preserve
 observable effects such as a getter call.
 More than 32 nested branches return `limited`. For indexed reads, writes and

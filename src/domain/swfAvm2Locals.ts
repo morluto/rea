@@ -80,12 +80,6 @@ export class Avm2Locals {
     return receiver;
   }
 
-  duplicateReceiver() {
-    const receiver = this.#captureReceiver(this.source.pop().text);
-    this.source.push(receiver, "local");
-    this.source.push(receiver, "local");
-  }
-
   assign(index: number, conditional: boolean) {
     const existing = this.#lookup(index);
     const value = this.source.pop();
@@ -98,6 +92,12 @@ export class Avm2Locals {
     if (conditional) throw new ScriptStop("unsupported", this.source.offset);
     this.#declare(name, value.text);
     this.#names.set(index, name);
+  }
+
+  duplicateReceiver() {
+    const receiver = this.#captureReceiver(this.source.pop().text);
+    this.source.push(receiver, "local");
+    this.source.push(receiver, "local");
   }
 
   #register(input: AbcCursor, access: "read" | "write") {
@@ -181,20 +181,32 @@ export class Avm2Locals {
     source.push(saved ?? this.read(index), "local");
   }
 
-  updateInteger(index: number, delta: "+" | "-", input: AbcCursor) {
+  updateInteger(
+    index: number,
+    delta: "+" | "-",
+    input: AbcCursor,
+    readIndex: () => void,
+  ) {
     const name = this.read(index);
     const source = this.source;
     if (index === 0) throw new ScriptStop("unsupported", source.offset);
     let saved: string | undefined;
+    let receiver: string | undefined;
     if (source.stack.length) {
       const code = input.reader.bytes;
       const next =
         code[input.offset] === 0x73
           ? code[input.offset + 1]
           : code[input.offset];
-      if (
-        source.stack.length !== 1 ||
-        source.pop().text !== name ||
+      if (source.pop().text !== name)
+        throw new ScriptStop("unsupported", source.offset);
+      if (source.stack.length === 1 && code[input.offset] === 0x66) {
+        const collection = source.pop();
+        receiver = `receiver${source.offset}`;
+        this.#reserve(receiver);
+        source.emit(`var ${receiver} = ${collection.text};`);
+      } else if (
+        source.stack.length ||
         !(
           next === 0x48 ||
           next === 0x63 ||
@@ -208,6 +220,8 @@ export class Avm2Locals {
       this.#declare(saved, name);
     }
     source.emit(`${name} = int(int(${name}) ${delta} 1);`);
+    if (receiver) source.push(receiver, "local");
     if (saved) source.push(saved);
+    if (receiver) readIndex();
   }
 }
