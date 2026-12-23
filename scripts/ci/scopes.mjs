@@ -912,6 +912,7 @@ const PATH_SCOPES = {
     "scripts/read-authored-skill-manifest.mjs",
     "README*.md",
     "docs/readme/README*.md",
+    "docs/assets/rea-showcases.svg",
     ".github/workflows/website-check.yml",
     ".github/workflows/website-contributors.yml",
     ".github/workflows/website-pages.yml",

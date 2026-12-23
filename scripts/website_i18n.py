@@ -19,7 +19,7 @@ from urllib.parse import quote, unquote, urlunsplit
 import html5lib
 import polib
 
-from website import ElementContext, HeadTitleParser, HTML_RAW_TEXT, HTML_TEXT_WITH_ENTITIES, SITE_ORIGIN, first_attributes, is_css_style, remove_publication_staging
+from website import ElementContext, HeadTitleParser, HTML_RAW_TEXT, HTML_TEXT_WITH_ENTITIES, PageMetadata, SITE_ORIGIN, first_attributes, is_css_style, remove_publication_staging
 from website_references import (
     css_references, rewrite_stylesheet_urls, SVG_URL_PRESENTATION_ATTRIBUTES, svg_presentation_urls,
     declaration_urls, local_reference, reference_attributes, refresh_target, rewrite_declaration_urls,
@@ -195,6 +195,23 @@ class Node:
         )
 
 
+class BodyStarted(Exception):
+    pass
+
+
+class TranslationHead(PageMetadata):
+    def _start_body(self):
+        raise BodyStarted
+
+    def __init__(self, source):
+        super().__init__()
+        try:
+            self.feed(source)
+            self.close()
+        except BodyStarted:
+            pass
+
+
 class Document(HTMLParser):
     """Parse structure while retaining original start tags, text and source positions."""
 
@@ -210,10 +227,7 @@ class Document(HTMLParser):
         self.stack, self.nodes = [self.root], []
         self.elements = ElementContext()
         self.element_nodes, self.dom_stack = [], [self.root]
-        head = HeadTitleParser()
-        head.feed(source)
-        head.close()
-        self.implicit_head_start_position = head.implicit_head_start_position
+        self.head = TranslationHead(source)
         self.feed(source)
         self.close()
         while (
@@ -348,7 +362,7 @@ class Document(HTMLParser):
         if tag not in HeadTitleParser.HEAD_CONTENT and (head := self._open_head()):
             self._close_implicit(head, start)
         namespace = self.elements.namespace_for(tag, attrs)
-        if self.getpos() == self.implicit_head_start_position:
+        if self.getpos() == self.head.implicit_head_start_position:
             self._start_implicit_head(start)
         if namespace == "html" and tag == "li":
             self._close_implied_list_item(start)
@@ -1203,7 +1217,7 @@ def presentation_edits(node, rewrite):
             yield attribute_edit(node, name, updated.partition(":")[2])
 
 
-def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, available=(), figures=(), resolve_target=None):
+def rewrite_edition_tags(root, source_path, source, language, *, translated=False, available=(), figures=(), resolve_target=None):
     """Rewrite start tags against the output route without changing adjacent markup."""
     from website import head_meta_keys, link_relations, page_url
     site = root / "website/public"
@@ -1221,13 +1235,14 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
         )
 
     replacements = []
-    for node in Document(source, track_attribute_spans=True).nodes:
+    document = Document(source, track_attribute_spans=True)
+    for node in document.nodes:
         if node.in_template:
             continue
         if is_language_choice(node):
             continue
         if node.tag == "html":
-            if metadata is None:
+            if not translated:
                 replacements.append((node.open_end - 1, node.open_end - 1, ' data-translation-fallback="true"'))
             else:
                 replacements.append(attribute_edit(node, "lang", code))
@@ -1247,11 +1262,11 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
             name, property_key = head_meta_keys(node.attrs)
             if property_key == "og:url" or name == "twitter:url":
                 replacements.append(attribute_edit(node, "content", canonical))
-            elif metadata is not None:
+            elif translated:
                 if property_key == "og:title" or name == "twitter:title":
-                    replacements.append(attribute_edit(node, "content", metadata.titles[0]))
+                    replacements.append(attribute_edit(node, "content", document.head.titles[0]))
                 elif property_key == "og:description" or name == "twitter:description":
-                    replacements.append(attribute_edit(node, "content", metadata.descriptions[0]))
+                    replacements.append(attribute_edit(node, "content", document.head.descriptions[0]))
         for attribute in reference_attributes(node.tag):
             if attribute not in node.attrs:
                 continue
@@ -1298,16 +1313,13 @@ def render_attributes(source, relative, messages):
 
 def render_page(root, source_path, language, messages, available, figures, page_languages, suggestions=None, *, runtime_labels, inventory=None, authored=None, resolve_target=None):
     """Create one complete translation, preserving routes, code, IDs and reference data."""
-    from website import PageMetadata
     site = root / "website/public"
     relative = source_path.relative_to(site).as_posix()
     code = language["code"]
     source = source_path.read_text(encoding="utf-8") if authored is None else authored.source
     source = render_prose(source, relative, messages, units=None if authored is None else authored.prose)
-    metadata = PageMetadata()
     source = render_attributes(source, relative, messages)
-    metadata.feed(source)
-    source = rewrite_edition_tags(root, source_path, source, language, metadata=metadata, available=available, figures=figures, resolve_target=resolve_target)
+    source = rewrite_edition_tags(root, source_path, source, language, translated=True, available=available, figures=figures, resolve_target=resolve_target)
     runtime = {text: messages[("runtime", text)] for text in runtime_labels}
     payload = json.dumps(runtime, ensure_ascii=False).replace("<", "\\u003c").replace("&", "\\u0026")
     font_stylesheet = ""

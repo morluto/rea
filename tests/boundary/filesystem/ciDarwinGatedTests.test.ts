@@ -373,6 +373,31 @@ it("recognizes Windows gates written as exclusions of the other platforms", () =
   ).toBe(false);
 });
 
+it("recognizes platform gates that call named Node OS imports", () => {
+  expect(
+    isWindowsX64GatedTestSource(
+      'import { platform as host, arch } from "node:os"; it.runIf(host() === "win32" && arch() === "x64")("win",()=>{});',
+    ),
+  ).toBe(true);
+  expect(
+    isDarwinGatedTestSource(
+      'import { platform } from "os"; it.each(platform() === "darwin" ? ["plist"] : [])("%s",()=>{});',
+    ),
+  ).toBe(true);
+});
+
+it.each([
+  'import { platform } from "./os";',
+  'import type { platform } from "node:os";',
+  'import { platform as host } from "node:os"; const platform = () => "win32";',
+])("ignores unrelated platform calls after %s", (setup) => {
+  expect(
+    isWindowsX64GatedTestSource(
+      `${setup} it.runIf(platform() === "win32")("win",()=>{});`,
+    ),
+  ).toBe(false);
+});
+
 it("recognizes Windows x64 gates using named process imports", () => {
   expect(
     isWindowsX64GatedTestSource(

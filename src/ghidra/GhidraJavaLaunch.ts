@@ -108,9 +108,14 @@ export const ghidraJavaLaunch = async (options: {
           `bin/${options.platform === "win32" ? "java.exe" : "java"}`,
           options.platform,
         );
-  const isolatedProperties = [
+  const hotSpot =
+    /^(?:OpenJDK|Java HotSpot\(TM\)) (?:64-Bit )?(?:Server|Client|Zero) VM$/u.test(
+      options.javaVmName ?? "",
+    );
+  const isolatedArguments = [
     `-Duser.home=${options.homeRoot}`,
     `-Djava.io.tmpdir=${options.tempRoot}`,
+    ...(hotSpot && options.platform !== "win32" ? ["-XX:-UsePerfData"] : []),
   ];
   const environment = {
     ...snapshotEnvironment(options.environment, options.platform),
@@ -136,7 +141,10 @@ export const ghidraJavaLaunch = async (options: {
         command,
         installRoot,
         supportRoot,
-        isolatedProperties,
+        javaArguments: [
+          ...isolatedArguments,
+          ...(hotSpot ? ["-Xlog:disable", "-Xlog:all=warning:stderr"] : []),
+        ],
         environment,
         prepared,
         options,
@@ -152,7 +160,7 @@ export const ghidraJavaLaunch = async (options: {
       vmArguments: resolved.vmArguments,
       platform: options.platform,
       configuredMaxHeap: resolved.configuredMaxHeap,
-      isolatedProperties,
+      isolatedArguments,
       installRoot,
       arguments: options.arguments,
     }),
@@ -192,14 +200,13 @@ const runLaunchSupport = async (input: {
   readonly command: string;
   readonly installRoot: string;
   readonly supportRoot: string;
-  readonly isolatedProperties: readonly string[];
+  readonly javaArguments: readonly string[];
   readonly environment: NodeJS.ProcessEnv;
   readonly prepared:
     | Awaited<ReturnType<GhidraLaunchPreparation["lookupLaunchSupport"]>>
     | undefined;
   readonly options: {
     readonly platform: NodeJS.Platform;
-    readonly javaVmName?: string;
     readonly homeRoot: string;
     readonly tempRoot: string;
     readonly signal?: AbortSignal;
@@ -213,18 +220,13 @@ const runLaunchSupport = async (input: {
     command,
     installRoot,
     supportRoot,
-    isolatedProperties,
+    javaArguments,
     environment,
     prepared,
     options,
   } = input;
   const supportArguments = [
-    ...isolatedProperties,
-    ...(/^(?:OpenJDK|Java HotSpot\(TM\)) (?:64-Bit )?(?:Server|Client|Zero) VM$/u.test(
-      options.javaVmName ?? "",
-    )
-      ? ["-Xlog:disable", "-Xlog:all=warning:stderr"]
-      : []),
+    ...javaArguments,
     "-cp",
     appendCallerPath(supportRoot, "LaunchSupport.jar", options.platform),
     "LaunchSupport",
@@ -423,7 +425,7 @@ const buildLaunchArguments = (options: {
   readonly vmArguments: readonly string[];
   readonly platform: NodeJS.Platform;
   readonly configuredMaxHeap: GhidraConfiguredMaxHeap;
-  readonly isolatedProperties: readonly string[];
+  readonly isolatedArguments: readonly string[];
   readonly installRoot: string;
   readonly arguments: readonly string[];
 }): readonly string[] => [
@@ -433,7 +435,7 @@ const buildLaunchArguments = (options: {
   "-XX:ParallelGCThreads=2",
   "-XX:CICompilerCount=2",
   "-Djava.awt.headless=true",
-  ...options.isolatedProperties,
+  ...options.isolatedArguments,
   "-showversion",
   "-cp",
   appendCallerPath(

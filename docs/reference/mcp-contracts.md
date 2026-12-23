@@ -1392,9 +1392,15 @@ Evidence bundle before referencing that imported record. Export a bundle or use
 needs it later. Exported bundles and every Evidence record carry
 `evidence_format`, the Evidence format revision (currently `2`). Import,
 comparison and every other Evidence reader refuse a bundle or record without
-it, or with another revision, as an integrity mismatch whose recovery is to
-recreate the observations with the current release; re-exporting an earlier
-bundle does not update its format or identities. Revision 2 names the subject
+it or with a different revision. For an unmarked or earlier export, recreate
+the observations with the current release. Re-exporting preserves the format
+and identities. For a later revision, keep the original and use a reader
+that supports that revision. For a malformed marker, request an unmodified copy.
+Even at the same revision, an older reader can reject a whole bundle if it
+cannot recognize a target or selection. See
+[sharing bundles with older readers](../getting-started/cli.md#import-export-and-compare-evidence).
+
+Revision 2 names the subject
 by its target identity, `subject.identity` (`kind: "file"`, `sha256`, `format`,
 `architecture` and `selection`: the raw or DOL entry point, the ESP flash
 offsets, or the universal Mach-O slice (`offset`, `size`, and the FAT
@@ -1769,6 +1775,16 @@ is `unavailable` with a reason when ownership could not be revalidated, or
 `verified` with launcher PID, parent PID, process group, and descendants observed
 at that bounded check. These are historical snapshots, not live process
 inventories, and do not claim that no short-lived descendant existed.
+
+An open target can outlive its Ghidra Program. When cancelling an active
+request forces a reset, both `binary_session` details include
+`analysis_run.provider_session_resets`. Compare `count` for the same
+`run_id`, `provider_id` and `reason` (`active_request_cancelled`). The count
+survives a provider restart. A queued cancellation or a read acknowledged
+within the grace period does not increment it. The field is absent until
+the first reset. A reset does not establish which edits were lost or
+whether cleanup finished. Follow `remediation` to check live state before
+reapplying edits. Retained Evidence still describes the earlier observation.
 
 After a failed close retires the target, `binary_session.cleanup_retry` names
 `close_binary` only while that session still retains the cleanup bound to the
@@ -2883,6 +2899,11 @@ subset of the catalog's tool-family ids (the `tools.families` entries in the
 product catalog) restricts the registration to those families. A selection
 outside the published family ids fails server startup with the complete id
 list; the setting is read at startup, so restart the server to apply changes.
+
+When a selection excludes families, the `initialize` instructions name the
+selected families and link to [workflow scopes](#choosing-families-for-common-workflows).
+Use that mapping to identify missing families even when guidance tools are
+outside the scope. A family filter says nothing about provider availability.
 
 Out-of-scope tools stay registered but disabled: `tools/list` omits their
 names and schemas entirely, and a direct call fails with the SDK's
