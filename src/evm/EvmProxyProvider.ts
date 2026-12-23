@@ -3,6 +3,7 @@ import {
   evmProxyBudgetLimit,
   deriveProxyFacts,
   followProxyChain,
+  type EvmProxyPartialObservation,
   type InspectEvmProxyInput,
 } from "../domain/evm/evmProxy.js";
 import { decodeLimit } from "../domain/parseFailure.js";
@@ -126,7 +127,7 @@ export class EvmProxyProvider implements EvmProxyPort {
             failed?.kind === "file-snapshot-hash" && failed.sha256 !== null
               ? { path, sha256: failed.sha256, bytes: failed.bytes }
               : null,
-        });
+        } satisfies EvmProxyPartialObservation);
       }
       return err(
         projectStableArtifactFailure(
