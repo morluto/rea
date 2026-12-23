@@ -551,6 +551,7 @@ const declarationsByKind: {
   "swf-script": declaredFields(
     "tag_code",
     "init_sprite_id",
+    "timeline",
     "button",
     "abc_flags",
     "abc_name",

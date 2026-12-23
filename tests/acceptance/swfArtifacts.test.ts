@@ -390,7 +390,7 @@ cliTest.for([
 );
 
 cliTest(
-  "extracts a conditional button handler without its button record",
+  "extracts action lists from a button and a sprite frame in the same compressed movie",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-swf-button-");
     const path = join(root, "button.swf");
@@ -399,12 +399,30 @@ cliTest(
       Buffer.from([2, 0, 0, 10, 0, 1, 9, 0, 1, 0, 0, 0, 0, 0, 0, 8, 0]),
       actions,
     ]);
-    await writeFile(path, movie([tag(34, button)], "CWS"));
+    const play = Buffer.of(6, 0);
+    const sprite = Buffer.concat([
+      Buffer.of(23, 0, 2, 0),
+      tag(1),
+      tag(12, play),
+      tag(1),
+      tag(0),
+    ]);
+    await writeFile(path, movie([tag(34, button), tag(39, sprite)], "CWS"));
     const inspected = await cli.run({
       arguments: ["inspect-artifact", path, "--json"],
     });
     expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-    const handler = readInventory(inspected.json).occurrences[1]!;
+    const inventory = readInventory(inspected.json);
+    const handler = inventory.occurrences[1]!;
+    const nested = inventory.occurrences[2]!;
+    expect(nested).toMatchObject({
+      logical_path: "scripts/2.avm1",
+      source_location: null,
+      format_metadata: {
+        timeline: { sprite_id: 23, frame: 2 },
+        reconstruction: { source: "play();" },
+      },
+    });
     expect(handler).toMatchObject({
       logical_path: "scripts/1.avm1",
       source_location: null,
@@ -422,12 +440,18 @@ cliTest(
         output,
         "--occurrence-id",
         handler.occurrence_id,
+        "--occurrence-id",
+        nested.occurrence_id,
         "--json",
       ],
     });
     expect(result.exitCode, result.stdout + result.stderr).toBe(0);
-    expect(
-      (await readFile(join(output, handler.logical_path))).equals(actions),
-    ).toBe(true);
+    for (const [row, data] of [
+      [handler, actions],
+      [nested, play],
+    ] as const)
+      expect(
+        (await readFile(join(output, row.logical_path))).equals(data),
+      ).toBe(true);
   },
 );

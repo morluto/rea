@@ -99,6 +99,13 @@ export type SwfAbc = z.infer<typeof abcSchema>;
 export const swfScriptMetadataSchema = z.strictObject({
   kind: z.literal("swf-script"),
   tag_code: z.literal([7, 12, 34, 59, 72, 82]),
+  timeline: z
+    .strictObject({
+      sprite_id: z.int().positive().max(0xffff).nullable(),
+      frame: z.int().positive(),
+    })
+    .nullable()
+    .default(null),
   button: z
     .strictObject({
       character_id: z.int().positive().max(0xffff),
