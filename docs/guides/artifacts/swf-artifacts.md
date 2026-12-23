@@ -325,9 +325,9 @@ A script initializer that exports one public class or interface can
 produce a declaration such as
 `final class Catalog extends Base implements NumericLabels`. The reader
 checks the export, the class record and the entire instruction sequence.
-Source file and line records between the initial scope setup and the
-global scope lookup do not change the declaration. Byte offsets still
-include those records. A file record must refer to an existing string.
+Source file, line and local debug records can appear before the global
+scope lookup and after the export. Byte offsets still include those
+records. A file record must refer to an existing string.
 Look up the class in `classes` for its members and their method indexes.
 A compiler can install functions on the class before exporting it. A line
 such as `static var trace:Function = AVM2.newfunction(12);` inside the
@@ -502,8 +502,10 @@ immediately after the branch back to the body. Other branches in the
 body must finish by the start of the test. The test itself can contain
 choices, including a short-circuit call such as
 `while (ready ? check() : false)`. These paths must each supply one
-value and rejoin before the branch back to the body. A jump across
-either boundary or into a second loop prevents reconstruction.
+value and rejoin before the branch back to the body. A nested loop
+must finish before its enclosing test and stay within its conditional
+arm. A jump between loop bodies prevents reconstruction. More than
+32 nested loops return `limited`.
 For a branch that jumps when `x >= 5` is false, the fallthrough arm reads
 `if ((x >= 5))`. Keeping the original comparison preserves its behavior
 when either operand is `NaN`.
@@ -591,7 +593,9 @@ reconstruction.
 
 The handler's assignment identifies the catch register. Its matching null
 initializer can appear before, between or after other local initializers.
-The reader decodes these initializers before looking for a conditional
+Debug records can separate these initializers or appear between scope
+restoration and the catch conversion. Each record must end within the
+same region. The reader decodes these initializers before looking for a conditional
 return. A type or register number inside an initializer cannot introduce
 a branch. A missing or repeated catch initializer keeps the method opaque. Both
 paths can refer to the remaining locals in their original order. For example, `var local4 = null;`
