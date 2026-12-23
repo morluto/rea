@@ -920,6 +920,36 @@ struct rea_after { char c; int i; };`;
       },
     );
     await phase(
+      "a parenthesized function name applies like the plain spelling",
+      async () => {
+        for (const [grouped, plain, parameters] of [
+          ["double (total)(int *a)", "double total(int *a)", "int * a"],
+          [
+            "double (__stdcall total)(int *a, char b)",
+            "double __stdcall total(int *a, char b)",
+            "int * a, char b",
+          ],
+        ]) {
+          const applied = await first.call("annotate_native_function", {
+            procedure,
+            signature: grouped,
+          });
+          assert.equal(
+            applied.annotations.signature,
+            `double ${baseline.name}(${parameters})`,
+          );
+          assert.equal(applied.annotations.signature_source, "user_defined");
+          assert.notEqual(applied.annotations.calling_convention, "unknown");
+          const expected = await first.call("annotate_native_function", {
+            procedure,
+            signature: plain,
+          });
+          assert.deepEqual(applied.annotations, expected.annotations);
+        }
+        return {};
+      },
+    );
+    await phase(
       "an applied signature is read back and changes the cached decompilation",
       async () => {
         const updated = await first.call("annotate_native_function", {
