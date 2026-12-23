@@ -121,6 +121,8 @@
 
 - Report measured durations for `rea mcp add` and honor `--timings` on registration success and failure. [#22886](https://github.com/morluto/rea/pull/22886). Thanks @Plastic-time.
 
+- Load the TOON encoder only when the CLI encodes a TOON result. [#23235](https://github.com/morluto/rea/pull/23235). Thanks @XiaoBinGan.
+
 - Preserve vertical tabs at the edges of Markdown table headers and cells. [#22678](https://github.com/morluto/rea/pull/22678). Thanks @Plastic-time.
 
 - Keep global npm updates working when the user enables workspaces in their npm configuration. [#22874](https://github.com/morluto/rea/pull/22874). Thanks @Plastic-time.
