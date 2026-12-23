@@ -38,6 +38,7 @@ const read = ({
   constantPool = namePool(),
   maxStack = 2,
   maxScope = 2,
+  initialScope = 0,
   locals = 2,
   budget = new Budget(8192),
 } = {}) => {
@@ -48,6 +49,7 @@ const read = ({
       locals,
       maxStack,
       maxScope,
+      initialScope,
       constantPool,
       scriptTable: [0],
       secondBody: [0x60, 1, 0x48],
@@ -96,6 +98,23 @@ it("uses a named parameter when the slot and parameter types agree", () => {
   ).toEqual({
     status: "inferred",
     source: "var x = y;\nreturn AVM2.newfunction(1);",
+  });
+});
+it.each([
+  { initialScope: 1, maxScope: 3 },
+  { initialScope: 3, maxScope: 5 },
+])(
+  "keeps the activation capture with initial scope $initialScope and max scope $maxScope",
+  ({ initialScope, maxScope }) => {
+    expect(read({ initialScope, maxScope })).toEqual({
+      status: "inferred",
+      source: "var x = arg1;\nreturn AVM2.newfunction(1);",
+    });
+  },
+);
+it("rejects an activation capture that leaves room for only one scope push", () => {
+  expect(read({ initialScope: 1, maxScope: 2 })).toMatchObject({
+    status: "malformed",
   });
 });
 it.each([

@@ -510,6 +510,10 @@ For a branch that jumps when `x >= 5` is false, the fallthrough arm reads
 `if ((x >= 5))`. Keeping the original comparison preserves its behavior
 when either operand is `NaN`.
 
+A test such as `while (++i < limit)` updates the counter even on the
+last comparison. When the test reloads the same integer register right
+after updating it, the listing keeps the assignment inside the condition.
+
 Some compilers turn a group of string case labels into equality tests
 that jump to one body. If the last comparison skips that body on a
 mismatch, the listing joins the tests with `||` in their original order.
@@ -527,7 +531,9 @@ Statement branches must balance the operand stack. Both forms leave the
 scope stack alone.
 
 A `return` or `throw` at the end of an arm stays inside the condition.
-The other path appears after the guard. The reader can skip an unreachable
+Inside a loop with a trailing test, the exit must end a condition in the
+body. The other path can continue through the body or reach the next
+test. Outside the loop, the reader can skip an unreachable
 jump ending that arm when it leads to the end of an enclosing arm, a final
 void return or the method end. A jump can also reach the enclosing arm's
 own exit jump when that jump follows another return or throw.

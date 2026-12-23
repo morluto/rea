@@ -196,7 +196,12 @@ Rerun uninstall after restoring the launcher, then remove the package.
 
 Nix uses the URLs and integrity hashes in `package-lock.json`. Commit the
 lockfile with dependency changes. A REA version bump alone needs no Nix
-hash update. Edits to `src` tests and fixtures excluded by
+hash update. Nix skips downloads for optional packages that exclude the
+target operating system, CPU or C library. The complete lockfile stays
+available to npm during the offline install. The installed check compares
+the selection with the platform rules in REA's pinned npm.
+
+Edits to `src` tests and fixtures excluded by
 `tsconfig.build.json` or to CI helpers under `scripts/ci` leave the package
 source unchanged. The toolchain still reads the npm integrity pin from
 `scripts/ci/npm-toolchain-integrity.json`.
