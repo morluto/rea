@@ -71,6 +71,8 @@ export class Avm2Branches {
     const source = this.source;
     if (arm.first && arm.first.kind !== "statements") {
       const other = this.#value(arm);
+      this.#testStart = arm.start;
+      this.#label = arm.label;
       const [yes, no] =
         arm.first.kind === "value"
           ? [arm.first.text, other]
@@ -106,9 +108,9 @@ export class Avm2Branches {
     let arm = this.#arms.at(-1);
     while (arm && source.offset >= arm.end) {
       if (source.offset !== arm.end) throw new ScriptStop("malformed", arm.end);
+      this.#label = undefined;
       this.#finishArm(arm);
       this.#arms.pop();
-      this.#label = undefined;
       arm = this.#arms.at(-1);
     }
     if (!source.stack.length) this.#testStart = source.offset;

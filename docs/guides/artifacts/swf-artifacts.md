@@ -243,7 +243,10 @@ A pair of branches that each leave one value can form a conditional
 expression, such as `trace((flag ? "ok" : "no"));`. Neither arm may emit
 statements or replace an earlier operand, such as the receiver of a call.
 The listing can also keep a boolean default when only one path replaces
-it, as in `flag ? Boolean(x) : false`. Statement branches must balance the
+it, as in `flag ? Boolean(x) : false`. When this expression controls a
+loop, the back edge must reach the start of the full test or its label.
+A jump into either arm leaves the loop unsupported.
+Statement branches must balance the
 operand stack. Both forms leave the
 scope stack alone.
 A return at the end of an arm stays inside the condition. A returned value

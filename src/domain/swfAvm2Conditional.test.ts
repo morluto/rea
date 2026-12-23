@@ -63,6 +63,47 @@ it("preserves a pending call receiver and a scope lookup", () => {
     ok('trace((flag ? "ok" : "no"));'),
   );
 });
+const repeating = (test: number[], target = 0) => {
+  const call = [0x5d, 1, 0xd3, 0x4f, 1, 1];
+  return [
+    ...test,
+    ...branch(0x12, call.length + 4),
+    ...call,
+    ...branch(0x10, target - test.length - call.length - 8),
+    0x47,
+  ];
+};
+it.each([0, 1])(
+  "repeats the whole choice from its label or first operand at %i",
+  (target) => {
+    const test = [0x09, 0xd1, ...choice()];
+    expect(infer(repeating(test, target))).toEqual(
+      ok("while ((flag ? x : y)) {\n  trace(y);\n}"),
+    );
+  },
+);
+it("declines a back edge to just one arm of a joined choice", () => {
+  const test = [0xd1, ...choice()];
+  expect(infer(repeating(test, test.length - 1))).toMatchObject({
+    status: "unsupported",
+  });
+});
+it("repeats the whole boolean default or leaves the loop opaque", () => {
+  const test = [0x27, 0xd1, ...branch(0x12, 3), 0x29, 0xd2, 0x76];
+  expect(infer(repeating(test))).toEqual(
+    ok("while ((flag ? Boolean(x) : false)) {\n  trace(y);\n}"),
+  );
+  expect(infer(repeating(test, 7))).toMatchObject({ status: "unsupported" });
+});
+it("restores the outermost test after nested values join", () => {
+  const test = [0xd1, ...choice([0xd3], [0xd2, ...choice()])];
+  expect(infer(repeating(test))).toEqual(
+    ok("while ((flag ? y : (x ? x : y))) {\n  trace(y);\n}"),
+  );
+  expect(infer(repeating(test, test.length - 1))).toMatchObject({
+    status: "unsupported",
+  });
+});
 it("emits a local assignment only after both arms join", () => {
   expect(infer([0xd1, ...choice(), 0x73, 0xd6, 0xd2, 0x48])).toEqual(
     ok("x = int((flag ? x : y));\nreturn x;"),
