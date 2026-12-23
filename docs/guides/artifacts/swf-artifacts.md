@@ -328,6 +328,12 @@ The same order matters with a counter stored on an object. In
 `other.pos` once and uses the saved index for the read. The register
 that supplies the index must match the one saved by the update.
 
+When a prefix update reloads the same register immediately, it can
+stay inside an argument list. For example, `sum(i, ++i, i)` can read
+`sum(i, (i = int(int(i) + 1)), i)`. The first argument sees the old
+value and the other two see the new value. The explicit conversions
+preserve AVM2 signed integer arithmetic.
+
 An update such as `load().count++` can reuse a single receiver for the
 read and the write. A temporary such as `receiver4` keeps the result of
 `load()` in the branch or loop body where the call occurs. When

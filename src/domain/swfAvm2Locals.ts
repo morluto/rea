@@ -222,10 +222,21 @@ export class Avm2Locals {
     const name = this.read(index);
     const source = this.source;
     if (index === 0) throw new ScriptStop("unsupported", source.offset);
+    const assignment = `${name} = int(int(${name}) ${delta} 1)`;
     let saved: string | undefined;
     let receiver: string | undefined;
     if (source.stack.length) {
       const code = input.reader.bytes;
+      const reload = code[input.offset];
+      if (
+        reload === 0x62 ||
+        (reload !== undefined && reload >= 0xd0 && reload <= 0xd3)
+      ) {
+        if (this.#register(input, "read") !== index)
+          throw new ScriptStop("unsupported", source.offset);
+        source.push(`(${assignment})`);
+        return;
+      }
       const next =
         code[input.offset] === 0x73
           ? code[input.offset + 1]
@@ -248,7 +259,7 @@ export class Avm2Locals {
       saved = `saved${source.offset}`;
       this.#declare(saved, name);
     }
-    source.emit(`${name} = int(int(${name}) ${delta} 1);`);
+    source.emit(`${assignment};`);
     if (receiver) source.push(receiver, "local");
     if (saved) source.push(saved);
     if (receiver) readIndex();
