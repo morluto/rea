@@ -4,6 +4,53 @@ import { JUnitReporter } from "vitest/node";
 
 const BATCH_CHARACTERS = 64 * 1024;
 
+const seconds = new Intl.NumberFormat("en-US", {
+  useGrouping: false,
+  maximumFractionDigits: 10,
+});
+
+function simpleAttribute(value) {
+  if (typeof value !== "string" || /[^ -~]|[&<"']/u.test(value)) return;
+  return value.replaceAll(">", "&gt;");
+}
+
+class MergeJUnitReporter extends JUnitReporter {
+  constructor(log) {
+    super({ stdout: true });
+    this.log = log;
+  }
+
+  async writeTasks(tasks, filename, fileAbsPath) {
+    const classname = simpleAttribute(filename);
+    for (const task of tasks) {
+      if (
+        task.type !== "test" ||
+        task.mode !== "run" ||
+        task.result?.state !== "pass" ||
+        task.annotations.length ||
+        task.benchmarks.length ||
+        task.logs?.length
+      ) {
+        await super.writeTasks([task], filename, fileAbsPath);
+        continue;
+      }
+      const time = seconds.format((task.result.duration ?? 0) / 1_000);
+      const name = simpleAttribute(task.name);
+      if (classname !== undefined && name !== undefined) {
+        this.log(
+          `        <testcase classname="${classname}" name="${name}" time="${time}">\n        </testcase>`,
+        );
+        continue;
+      }
+      await this.writeElement(
+        "testcase",
+        { classname: filename, name: task.name, time },
+        async () => {},
+      );
+    }
+  }
+}
+
 export default class BatchedJUnitReporter {
   onInit(ctx) {
     this.ctx = ctx;
@@ -22,16 +69,17 @@ export default class BatchedJUnitReporter {
         writeFileSync(file, pending);
         pending = "";
       };
-      const reporter = new JUnitReporter({ stdout: true });
+      const log = (line) => {
+        pending += line + "\n";
+        if (pending.length >= BATCH_CHARACTERS) flush();
+      };
+      const reporter = new MergeJUnitReporter(log);
       await reporter.onInit({
         config: { ...ctx.config, outputFile: undefined },
         getProjectByName: (name) => ctx.getProjectByName(name),
         logger: {
           formatError: (...args) => ctx.logger.formatError(...args),
-          log: (line) => {
-            pending += line + "\n";
-            if (pending.length >= BATCH_CHARACTERS) flush();
-          },
+          log,
         },
       });
       await reporter.onTestRunEnd(modules, errors);

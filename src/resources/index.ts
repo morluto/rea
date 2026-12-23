@@ -195,6 +195,7 @@ export {
   decodeZipEntryText,
   zipEntryNameLimitations,
   zipEntryPath,
+  checkZipPackageShortfall,
   zipDirectoryRecords,
   zipListingCoverage,
   zipLocalRecord,
