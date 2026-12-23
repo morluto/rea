@@ -4,6 +4,7 @@ import type { SwfAbc } from "./formatMetadata/swfMetadata.js";
 import { decodeUtf8PreservingBomOrNull } from "./strictUtf8.js";
 import { AbcCursor } from "./swfAbcCursor.js";
 import { ScriptStop } from "./swfActionSource.js";
+import { abcDefaultValue } from "./swfAbcDefaults.js";
 import { inferAvm2 } from "./swfAvm2.js";
 
 type Decoded = Extract<SwfAbc, { status: "decoded" }>;
@@ -130,8 +131,7 @@ const readMethod = (
 ) => {
   const count = input.uint();
   const return_type = input.index(pools.names);
-  const parameters: { name: string | null; declared_type: string | null }[] =
-    [];
+  const parameters: NonNullable<Decoded["methods"][number]["parameters"]> = [];
   reserve(32);
   input.repeat(count, () => {
     reserve(32);
@@ -141,10 +141,15 @@ const readMethod = (
   const flags = input.byte();
   if (flags & 8) {
     const defaults = input.uint();
-    if (defaults > count) throw new ScriptStop("malformed", input.offset);
-    input.repeat(defaults, () => {
-      input.uint();
-      input.byte();
+    if (!defaults || defaults > count)
+      throw new ScriptStop("malformed", input.offset);
+    input.repeat(defaults, (i) => {
+      parameters[count - defaults + i]!.default_value = abcDefaultValue(
+        input,
+        input.uint(),
+        pools,
+        reserve,
+      );
     });
   }
   if (flags & 128) {
@@ -281,9 +286,10 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
     return {
       method_index,
       name: keep(signature.name),
-      parameters: signature.parameters.map(({ name, declared_type }) => ({
-        name: keep(name),
-        declared_type: keep(declared_type),
+      parameters: signature.parameters.map((parameter) => ({
+        ...parameter,
+        name: keep(parameter.name),
+        declared_type: keep(parameter.declared_type),
       })),
       return_type: keep(signature.return_type),
     };
