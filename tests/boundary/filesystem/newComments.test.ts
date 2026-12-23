@@ -1,5 +1,6 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { expect, it } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
@@ -117,15 +118,42 @@ it("checks HTML and template comments without treating examples or data as code"
   });
 });
 
-it("audits TypeScript and YAML comments in one invocation", async () => {
+it("loads only the comment parsers needed by each invocation", async () => {
   const root = await fixture();
   await writeFile(join(root, "workflow.yml"), "name: test # note\n");
   await workflowGit(root, ["add", "workflow.yml"]);
   await workflowGit(root, ["commit", "-qm", "workflow"]);
 
-  await expect(lint(root, "--audit")).resolves.toMatchObject({
+  const trace = join(root, "parser-loads.mjs");
+  await writeFile(
+    trace,
+    `import { registerHooks } from "node:module";
+     const requested = new Set();
+     registerHooks({
+       resolve(id, context, next) {
+         if (id === "@babel/parser" || id === "yaml") requested.add(id);
+         return next(id, context);
+       }
+     });
+     process.on("exit", () => process.stderr.write([...requested].sort().join(",")));`,
+  );
+  const check = (...args: string[]) =>
+    executeWorkflowFixture(
+      process.execPath,
+      [
+        "--import",
+        pathToFileURL(trace).href,
+        resolve("scripts/lint/new-comments.mjs"),
+        ...args,
+      ],
+      { cwd: root },
+    );
+  expect((await check("--staged")).stderr).toBe("");
+  expect((await check("--audit", "old file.ts")).stderr).toBe("@babel/parser");
+  expect((await check("--audit", "workflow.yml")).stderr).toBe("yaml");
+  await expect(check("--audit")).resolves.toMatchObject({
     stdout: "old file.ts:1:1: standalone\nworkflow.yml:1:12: inline\n",
-    stderr: "",
+    stderr: "@babel/parser,yaml",
   });
 });
 
