@@ -305,6 +305,8 @@
 
 - Read ActionScript 3 methods with a single catch-all handler and separate return paths. [#3614](https://github.com/morluto/rea/issues/3614).
 
+- Report the handler offset when a parameter or an initialized local hides an ActionScript 3 catch type. [#3614](https://github.com/morluto/rea/issues/3614).
+
 - Read ActionScript 3 defaults for optional parameters, slots and constants, including declarations without method bodies. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Keep ActionScript 3 parameter and return types for interface methods and other declarations without bytecode. [#3614](https://github.com/morluto/rea/issues/3614).

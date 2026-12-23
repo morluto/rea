@@ -242,7 +242,7 @@ export const guardedBlock = (
     source.charge(type);
     const parts = type.split(".");
     for (const part of parts) scriptIdentifier(part, region.target);
-    locals.lexical(type);
+    locals.lexical(type, region.target);
     if (parts[0] === "caught" + caught)
       throw new ScriptStop("unsupported", region.target);
   }

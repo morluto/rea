@@ -115,7 +115,6 @@ it.each([
   { name: "bad.name" },
   { pkg: "bad-package" },
   { pkg: "arg1", signature: [1, 0, 0, 0, 2] },
-  { name: "Error", signature: [1, 0, 0, 0, 130, 1] },
   { namespace: 8 },
   { namespace: 5 },
   { names: [2, 17] },
@@ -123,6 +122,13 @@ it.each([
   { names: [3, 7, 1, 1, 7, 1, 1] },
 ])("withholds a mismatched or ambiguous handler in case %#", (options) => {
   expect(read(options)).toMatchObject({ status: "unsupported" });
+});
+
+it("points to the handler when a parameter hides its type", () => {
+  expect(read({ name: "Error", signature: [1, 0, 0, 0, 130, 1] })).toEqual({
+    status: "unsupported",
+    offset: 17,
+  });
 });
 
 it("checks the type reference and activation limits", () => {
