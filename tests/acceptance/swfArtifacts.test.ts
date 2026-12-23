@@ -378,3 +378,46 @@ cliTest.for([
     );
   },
 );
+
+cliTest(
+  "extracts a conditional button handler without its button record",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-swf-button-");
+    const path = join(root, "button.swf");
+    const actions = Buffer.from([7, 0]);
+    const button = Buffer.concat([
+      Buffer.from([2, 0, 0, 10, 0, 1, 9, 0, 1, 0, 0, 0, 0, 0, 0, 8, 0]),
+      actions,
+    ]);
+    await writeFile(path, movie([tag(34, button)], "CWS"));
+    const inspected = await cli.run({
+      arguments: ["inspect-artifact", path, "--json"],
+    });
+    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
+    const handler = readInventory(inspected.json).occurrences[1]!;
+    expect(handler).toMatchObject({
+      logical_path: "scripts/1.avm1",
+      source_location: null,
+      format_metadata: {
+        button: { character_id: 2, events: ["release"] },
+        reconstruction: { source: "stop();" },
+      },
+    });
+    const output = join(root, "output");
+    const result = await cli.run({
+      arguments: [
+        "extract-artifact",
+        path,
+        "--output-root",
+        output,
+        "--occurrence-id",
+        handler.occurrence_id,
+        "--json",
+      ],
+    });
+    expect(result.exitCode, result.stdout + result.stderr).toBe(0);
+    expect(
+      (await readFile(join(output, handler.logical_path))).equals(actions),
+    ).toBe(true);
+  },
+);

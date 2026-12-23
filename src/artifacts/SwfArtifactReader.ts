@@ -22,7 +22,7 @@ const swfRegions = (
       ({ metadata, bytes }, index) => ({
         path:
           metadata.kind === "swf-script"
-            ? `scripts/${String(index - movie.binaryData.length + 1)}.${metadata.tag_code === 12 || metadata.tag_code === 59 ? "avm1" : "abc"}`
+            ? `scripts/${String(index - movie.binaryData.length + 1)}.${metadata.tag_code === 72 || metadata.tag_code === 82 ? "abc" : "avm1"}`
             : `binary-data/${String(metadata.character_id)}.${metadata.nested_swf_signature === null ? "bin" : "swf"}`,
         byteOffset:
           movie.metadata.signature === "FWS"

@@ -16,6 +16,7 @@ import {
 import { artifactExpansionBudgetBytes } from "./artifactExpansionBudget.js";
 import { BinaryReader } from "./binaryContainer.js";
 import { inferAvm1 } from "./swfActionSource.js";
+import { readButton } from "./swfButton.js";
 import { Budget } from "./budget.js";
 import { decodeUtf8PreservingBomOrNull } from "./strictUtf8.js";
 import type {
@@ -201,6 +202,25 @@ class SwfTags {
   ): SwfResult<void> {
     this.counts[code]! += 1;
     switch (code) {
+      case 7:
+      case 34: {
+        const result = readButton(
+          code,
+          new BinaryReader(bytes, true, "swf"),
+          (start, end, button) =>
+            this.#readScript(
+              code,
+              tagOffset,
+              payloadOffset + start,
+              bytes.subarray(start, end),
+              button,
+            ).ok,
+        );
+        if (result === "malformed")
+          return malformed("SWF button action records have invalid bounds.");
+        if (result === "limited") return this.#scriptLimit();
+        break;
+      }
       case 12:
       case 59:
       case 72:
@@ -243,12 +263,24 @@ class SwfTags {
     return ok(undefined);
   }
 
+  #scriptLimit() {
+    return limit(
+      "artifact_limits.swf.tag_count",
+      { effective: this.limits.tag_count },
+      "capacity",
+      "count",
+    );
+  }
+
   #readScript(
     code: SwfScriptMetadata["tag_code"],
     tagOffset: number,
     payloadOffset: number,
     bytes: Buffer,
+    button: SwfScriptMetadata["button"] = null,
   ): SwfResult<void> {
+    if (this.scripts.length === this.limits.tag_count)
+      return this.#scriptLimit();
     const reader = new BinaryReader(bytes, true, "swf");
     let headerBytes = 0;
     let name: string | null = null;
@@ -275,13 +307,14 @@ class SwfTags {
       metadata: {
         kind: "swf-script",
         tag_code: code,
+        button,
         normalized_tag_offset: HEADER_BYTES + tagOffset,
         normalized_payload_offset: HEADER_BYTES + payloadOffset + headerBytes,
         init_sprite_id: code === 59 ? reader.u16(0) : null,
         abc_flags: code === 82 ? reader.u32(0) : null,
         abc_name: name,
         reconstruction:
-          code === 12 || code === 59
+          code !== 72 && code !== 82
             ? inferAvm1(payload, this.version, this.#sourceBytes)
             : null,
       },

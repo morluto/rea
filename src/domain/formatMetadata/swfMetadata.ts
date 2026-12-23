@@ -47,7 +47,28 @@ export type SwfScriptSource = z.infer<typeof swfScriptSourceSchema>;
 
 export const swfScriptMetadataSchema = z.strictObject({
   kind: z.literal("swf-script"),
-  tag_code: z.literal([12, 59, 72, 82]),
+  tag_code: z.literal([7, 12, 34, 59, 72, 82]),
+  button: z
+    .strictObject({
+      character_id: z.int().positive().max(0xffff),
+      conditions: z.int().nonnegative().max(0xffff).nullable(),
+      key_code: z.int().positive().max(127).nullable(),
+      events: z.array(
+        z.enum([
+          "rollOver",
+          "rollOut",
+          "press",
+          "release",
+          "dragOut",
+          "dragOver",
+          "releaseOutside",
+          "idleToOverDown",
+          "overDownToIdle",
+        ]),
+      ),
+    })
+    .nullable()
+    .default(null),
   normalized_tag_offset: z.int().min(8),
   normalized_payload_offset: z.int().min(8),
   init_sprite_id: z.int().min(0).max(0xffff).nullable(),
