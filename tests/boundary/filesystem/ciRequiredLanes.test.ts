@@ -94,7 +94,7 @@ it("prepares matching Windows controls before EVM portability setup", async () =
     windows_native_artifact: "windows-native-controls",
   });
   expect(ci.jobs["windows-native-build"]?.if).toBe(
-    "needs.changes.outputs.runtime == 'true' || needs.changes.outputs.evm == 'true'",
+    "needs.changes.outputs.runtime == 'true' || needs.changes.outputs.windows_test_candidates != '' || needs.changes.outputs.evm == 'true'",
   );
   const evm = await workflow("real-evm-interface.yml");
   const steps = z
@@ -1816,7 +1816,11 @@ it("binds each canonical lane to its explicit fast and full workflow jobs", asyn
       const condition = z.string().parse(job?.if);
       for (const [scenario, outputs, admitted] of [
         ["only", only, required.fast.includes(name)],
-        ["others", others, name === "static" || name === "build"],
+        [
+          "others",
+          others,
+          ["static", "build", "windows-native-build"].includes(name),
+        ],
         ["empty", empty, name === "static"],
         ["full", full, required.full.includes(name)],
       ] as const) {
