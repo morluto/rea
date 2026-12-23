@@ -101,11 +101,11 @@ the spelling and leaves the numeric base unresolved when the value alone
 cannot establish it. Banner text and configuration values are target-derived
 and untrusted.
 
-Before Linux 6.8, Kconfig
-[wrote nothing after the `=`](https://github.com/torvalds/linux/blob/v6.6/scripts/kconfig/symbol.c#L347-L353)
-for an integer or hexadecimal option that had neither a default nor a user
-value. This occurs in vendor kernels. An `empty` entry does not mean zero or
-disabled, and it does not say which of the two types the option has.
+Before Linux 6.8, Kconfig could
+[write nothing after the `=`](https://github.com/torvalds/linux/blob/v6.6/scripts/kconfig/symbol.c#L347-L353)
+of an integer or hexadecimal option when no default, user value or range
+supplied one. This occurs in vendor kernels. An `empty` entry does not mean
+zero or disabled, and it does not say which of the two types the option has.
 
 ## Identify the configuration before filtering
 
