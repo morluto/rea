@@ -9,6 +9,11 @@ export class AbcCursor {
     return this.reader.u8(this.offset++);
   }
 
+  readPosition(op: 0xf0 | 0xf1, strings: readonly string[]): void {
+    if (op === 0xf0) this.uint();
+    else this.index(strings, false);
+  }
+
   signed24(): number {
     const raw = this.byte() | (this.byte() << 8) | (this.byte() << 16);
     return (raw << 8) >> 8;
