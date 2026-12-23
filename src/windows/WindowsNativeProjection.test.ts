@@ -140,7 +140,7 @@ describe("private projection root verification", () => {
     expect(() => projectWindowsNativeArtifact(artifact, env)).toThrow(
       expect.objectContaining({ check: "output" }),
     );
-    expect(readFileSync(target)).toEqual(artifact);
+    expect(readFileSync(target).equals(artifact)).toBe(true);
   });
 
   it.each([
@@ -167,7 +167,7 @@ describe("private projection root verification", () => {
     expect(() => projectWindowsNativeArtifact(artifact, env)).toThrow(
       expect.objectContaining({ check, retryable: false }),
     );
-    expect(readFileSync(target)).toEqual(artifact);
+    expect(readFileSync(target).equals(artifact)).toBe(true);
   });
 
   it("refuses a reported user that is not an owner token", () => {
