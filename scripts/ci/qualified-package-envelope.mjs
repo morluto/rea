@@ -1,13 +1,14 @@
 import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
 import { execFile } from "node:child_process";
-import { open, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { withVerifierCleanup } from "../lib/verifier-cleanup.mjs";
 
 export const MANIFEST_NAME = "manifest.json";
 export const TARBALL_NAME = "package.tgz";
 const execFileAsync = promisify(execFile);
+const archiveReadOptions = { highWaterMark: 1024 * 1024 };
 const MANIFEST_KEYS = [
   "schemaVersion",
   "sourceSha",
@@ -130,30 +131,18 @@ function assertEqual(actual, expected, label) {
     throw new Error(`Verified package ${label} mismatch`);
 }
 
-async function archiveDigest(tarball, algorithm, encoding) {
-  const file = await open(tarball, "r");
-  return withVerifierCleanup(async () => {
-    const hash = createHash(algorithm);
-    const chunk = Buffer.alloc(1024 * 1024);
-    for (;;) {
-      const { bytesRead } = await file.read(chunk);
-      if (!bytesRead) break;
-      hash.update(chunk.subarray(0, bytesRead));
-    }
-    return hash.digest(encoding);
-  }, [() => file.close()]);
-}
-
-export function sha256File(path) {
-  return archiveDigest(path, "sha256", "hex");
-}
-
-export async function archiveIntegrity(tarball) {
-  return `sha512-${await archiveDigest(tarball, "sha512", "base64")}`;
+export async function sha256File(path) {
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(path, archiveReadOptions))
+    hash.update(chunk);
+  return hash.digest("hex");
 }
 
 export async function verifyPublishedPackageIntegrity(tarball, integrity) {
-  if (integrity !== (await archiveIntegrity(tarball)))
+  const hash = createHash("sha512");
+  for await (const chunk of createReadStream(tarball, archiveReadOptions))
+    hash.update(chunk);
+  if (integrity !== `sha512-${hash.digest("base64")}`)
     throw new Error(
       "Published npm integrity differs from the original qualified package",
     );
