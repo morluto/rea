@@ -54,10 +54,9 @@ export class Avm2Locals {
       this.#inlineWrites.clear();
   }
 
-  lexical(text: string) {
+  lexical(text: string, offset = this.source.offset) {
     const root = text.split(".", 1)[0]!;
-    if (this.#bindings.has(root))
-      throw new ScriptStop("unsupported", this.source.offset);
+    if (this.#bindings.has(root)) throw new ScriptStop("unsupported", offset);
     this.#references.add(root);
     return text;
   }
