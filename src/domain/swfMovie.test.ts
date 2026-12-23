@@ -742,3 +742,108 @@ describe("embedded AVM2 bytecode", () => {
     });
   });
 });
+
+const sprite = (id: number, ...tags: Buffer[]) =>
+  swfTag(39, Buffer.concat([Buffer.of(id, 0, 2, 0), ...tags, swfTag(0)]));
+
+describe("SWF sprite timelines", () => {
+  it.each(["FWS", "CWS"])(
+    "associates action lists with their own frame and sprite in %s",
+    (signature) => {
+      const actions = swfTag(12, Buffer.of(7, 0));
+      const tags = [
+        swfTag(1),
+        sprite(
+          23,
+          actions,
+          swfTag(1),
+          swfTag(222, Buffer.alloc(64)),
+          actions,
+          swfTag(1),
+        ),
+        actions,
+        sprite(24, swfTag(1), actions, swfTag(1)),
+        swfTag(1),
+      ];
+      const normalized = swfMovie(tags);
+      const result = decode(swfMovie(tags, signature));
+      if (!result.ok) throw new Error(result.error.message);
+      expect(result.value.metadata.top_level_tag_counts).toEqual([
+        { code: 0, count: 1 },
+        { code: 1, count: 2 },
+        { code: 12, count: 1 },
+        { code: 39, count: 2 },
+      ]);
+      const scripts = result.value.scripts;
+      expect(scripts.map(({ metadata }) => metadata.timeline)).toEqual([
+        { sprite_id: 23, frame: 1 },
+        { sprite_id: 23, frame: 2 },
+        { sprite_id: null, frame: 2 },
+        { sprite_id: 24, frame: 2 },
+      ]);
+      let offset = 0;
+      for (const { metadata, bytes } of scripts) {
+        offset = normalized.indexOf(actions, offset);
+        expect(metadata.normalized_tag_offset).toBe(offset);
+        expect(metadata.normalized_payload_offset).toBe(offset + 2);
+        expect(metadata.reconstruction).toEqual({
+          status: "inferred",
+          source: "stop();",
+        });
+        expect(Buffer.of(7, 0).equals(bytes)).toBe(true);
+        offset += actions.length;
+      }
+      expect(
+        new Set(
+          scripts.map(({ metadata }) =>
+            JSON.stringify(formatMetadataDeclaration(metadata)),
+          ),
+        ).size,
+      ).toBe(4);
+    },
+  );
+  it.each([
+    Buffer.of(0, 0, 1, 0, 0, 0),
+    Buffer.of(1, 0, 1),
+    Buffer.of(1, 0, 1, 0),
+    Buffer.of(1, 0, 1, 0, 0),
+    Buffer.of(1, 0, 1, 0, 0, 0, 0, 0),
+    Buffer.of(1, 0, 1, 0, 0x02, 3, 7),
+    Buffer.of(1, 0, 1, 0, 0x3f, 3, 8, 0),
+    Buffer.of(1, 0, 1, 0, 0x3f, 3, 6, 0, 0, 0, 7, 0),
+    Buffer.concat([Buffer.of(1, 0, 1, 0), sprite(2), swfTag(0)]),
+  ])(
+    "does not read past a sprite boundary or descend into a second definition %#",
+    (bytes) => {
+      const result = decode(
+        swfMovie([swfTag(39, bytes), swfTag(12, Buffer.of(6, 0))]),
+      );
+      expect(result).toMatchObject({ ok: false, error: { kind: "malformed" } });
+    },
+  );
+  it("charges the two tag streams against one tag allowance", () => {
+    const bytes = swfMovie([
+      sprite(2, swfTag(12, Buffer.of(6, 0)), swfTag(1), swfTag(1)),
+    ]);
+    const run = (tag_count: number) => {
+      const result = createSwfDecoder(bytes.length, {
+        ...DEFAULT_SWF_READER_LIMITS,
+        tag_count,
+      });
+      if (!result.ok) return result;
+      const written = result.value.write(bytes);
+      return written.ok ? result.value.finish() : written;
+    };
+    expect(run(6).ok).toBe(true);
+    expect(run(5)).toMatchObject({
+      ok: false,
+      error: {
+        kind: "limit",
+        readerLimit: {
+          parameter: "artifact_limits.swf.tag_count",
+          effective: 5,
+        },
+      },
+    });
+  });
+});

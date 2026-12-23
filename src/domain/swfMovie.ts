@@ -31,6 +31,8 @@ import { swfSignature, truncatedSwfSignature } from "./swfSignature.js";
 const HEADER_BYTES = 8;
 const BINARY_DATA_HEADER_BYTES = 6;
 const END = 0;
+const SHOW_FRAME = 1;
+const DEFINE_SPRITE = 39;
 const FILE_ATTRIBUTES = 69;
 const SYMBOL_CLASS = 76;
 const DEFINE_BINARY_DATA = 87;
@@ -200,8 +202,18 @@ class SwfTags {
     tagOffset: number,
     payloadOffset: number,
     bytes: Buffer,
+    timeline: NonNullable<SwfScriptMetadata["timeline"]>,
   ): SwfResult<void> {
-    this.counts[code]! += 1;
+    if (code === 12 || code === 59 || code === 72 || code === 82)
+      return this.#readScript(
+        code,
+        tagOffset,
+        payloadOffset,
+        bytes,
+        null,
+        timeline,
+      );
+    if (timeline.sprite_id !== null) return ok(undefined);
     switch (code) {
       case 7:
       case 34: {
@@ -222,11 +234,6 @@ class SwfTags {
         if (result === "limited") return this.#scriptLimit();
         break;
       }
-      case 12:
-      case 59:
-      case 72:
-      case 82:
-        return this.#readScript(code, tagOffset, payloadOffset, bytes);
       case FILE_ATTRIBUTES:
         if (bytes.length !== 4 || this.actionScript3 !== null)
           return malformed(
@@ -278,7 +285,8 @@ class SwfTags {
     tagOffset: number,
     payloadOffset: number,
     bytes: Buffer,
-    button: SwfScriptMetadata["button"] = null,
+    button: Required<SwfScriptMetadata>["button"],
+    timeline: Required<SwfScriptMetadata>["timeline"] = null,
   ): SwfResult<void> {
     if (this.scripts.length === this.limits.tag_count)
       return this.#scriptLimit();
@@ -309,6 +317,7 @@ class SwfTags {
         kind: "swf-script",
         tag_code: code,
         button,
+        timeline,
         normalized_tag_offset: HEADER_BYTES + tagOffset,
         normalized_payload_offset: HEADER_BYTES + payloadOffset + headerBytes,
         init_sprite_id: code === 59 ? reader.u16(0) : null,
@@ -384,44 +393,76 @@ const readTags = (
 ): SwfResult<SwfTags> => {
   const body = reader.bytes;
   const tags = new SwfTags(limits, version);
-  let offset = start;
-  for (let index = 0; offset < body.length; index += 1) {
-    if (index === limits.tag_count)
-      return limit(
-        "artifact_limits.swf.tag_count",
-        { effective: limits.tag_count },
-        "capacity",
-        "count",
-      );
-    const tagOffset = offset;
-    if (body.length - offset < 2)
-      return shortBody("SWF tag header ends early.", body, offset + 2);
-    const header = reader.u16(offset);
-    offset += 2;
-    const code = header >> 6;
-    let length = header & 0x3f;
-    if (length === 0x3f) {
-      if (body.length - offset < 4)
-        return shortBody("SWF long tag header ends early.", body, offset + 4);
-      length = reader.i32(offset);
-      offset += 4;
-      if (length < 0)
-        return malformed("SWF long tag has a negative payload length.");
-    }
-    const end = offset + length;
-    if (end > body.length)
-      return shortBody("SWF tag payload ends early.", body, end);
-    const read = tags.read(code, tagOffset, offset, body.subarray(offset, end));
-    if (!read.ok) return read;
-    if (code === END)
-      return length === 0 && end === body.length
-        ? ok(tags)
-        : malformed(
-            "SWF End must be empty and finish the top-level tag stream.",
+  const tagBudget = new Budget(limits.tag_count);
+  const scan = (
+    offset: number,
+    stop: number,
+    spriteId: number | null,
+  ): SwfResult<void> => {
+    const exceeds = (message: string, required: number) =>
+      spriteId === null
+        ? shortBody(message, body, required)
+        : malformed("SWF control tag crosses its DefineSprite boundary.");
+    let frame = 1;
+    while (offset < stop) {
+      if (!tagBudget.tryCharge(1))
+        return limit(
+          "artifact_limits.swf.tag_count",
+          { effective: limits.tag_count },
+          "capacity",
+          "count",
+        );
+      const tagOffset = offset;
+      if (stop - offset < 2)
+        return exceeds("SWF tag header ends early.", offset + 2);
+      const header = reader.u16(offset);
+      offset += 2;
+      const code = header >> 6;
+      let length = header & 0x3f;
+      if (length === 0x3f) {
+        if (stop - offset < 4)
+          return exceeds("SWF long tag header ends early.", offset + 4);
+        length = reader.i32(offset);
+        offset += 4;
+        if (length < 0)
+          return malformed("SWF long tag has a negative payload length.");
+      }
+      const end = offset + length;
+      if (end > stop) return exceeds("SWF tag payload ends early.", end);
+      if (spriteId === null) tags.counts[code]! += 1;
+      if (code === END)
+        return length === 0 && end === stop
+          ? ok(undefined)
+          : malformed("SWF End must be empty and finish its tag stream.");
+      if (code === DEFINE_SPRITE) {
+        if (spriteId !== null)
+          return malformed(
+            "SWF DefineSprite cannot contain another definition.",
           );
-    offset = end;
-  }
-  return malformed("SWF has no top-level End tag.");
+        if (length < 4 || reader.u16(offset) === 0)
+          return malformed(
+            "SWF DefineSprite requires a character ID and frame count.",
+          );
+        const nested = scan(offset + 4, end, reader.u16(offset));
+        if (!nested.ok) return nested;
+      } else if (code === SHOW_FRAME) {
+        frame++;
+      } else {
+        const read = tags.read(
+          code,
+          tagOffset,
+          offset,
+          body.subarray(offset, end),
+          { sprite_id: spriteId, frame },
+        );
+        if (!read.ok) return read;
+      }
+      offset = end;
+    }
+    return malformed("SWF tag stream has no End tag.");
+  };
+  const result = scan(start, body.length, null);
+  return result.ok ? ok(tags) : result;
 };
 
 const parseMovie = (
