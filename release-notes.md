@@ -90,6 +90,7 @@
 * **setup:** register Muse Code with its settings path and table rules ([#13223](https://github.com/morluto/rea/issues/13223)) ([107f7e4](https://github.com/morluto/rea/commit/107f7e46c5e94d885517b24b44278acbbed03a0f))
 * **sqlite:** project a retained summary of SQLite inspection Evidence ([9a2b179](https://github.com/morluto/rea/commit/9a2b1794c6d36281f03a6999a6d764edb778102d))
 * **swf:** inventory and extract AVM1 and ABC script blocks ([#23570](https://github.com/morluto/rea/issues/23570)) ([bd21dd9](https://github.com/morluto/rea/commit/bd21dd9587ae5a7c9b18db517764c1edb53fdbaa))
+* **swf:** reconstruct straight-line AVM1 actions with explicit coverage ([#23583](https://github.com/morluto/rea/issues/23583)) ([f64960b](https://github.com/morluto/rea/commit/f64960bad91c00527bae912257371ad1030a1ed9))
 * **website:** copy a guide section as Markdown ([#19628](https://github.com/morluto/rea/issues/19628)) ([63e3776](https://github.com/morluto/rea/commit/63e377652f9b43c2f067f421ff8d86421cf5228c))
 * **website:** improve page template UI ([32f03fd](https://github.com/morluto/rea/commit/32f03fd72180fcaaf18ee0a1a467734e77e1bf51))
 * **website:** link to filtered contributor results ([#21637](https://github.com/morluto/rea/issues/21637)) ([9eec994](https://github.com/morluto/rea/commit/9eec99466cdc941b0f915bcef52170019b4b524a))
