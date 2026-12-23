@@ -104,6 +104,10 @@ export class InvestigationRecords
     return this.#evidence.immutableBundle();
   }
 
+  checkEvidenceMerge(bundle: EvidenceBundle): Result<null, AnalysisError> {
+    return this.#evidence.checkImport(bundle);
+  }
+
   mergeEvidenceBundle(
     bundle: unknown,
   ): Result<EvidenceImportDelta, AnalysisError> {

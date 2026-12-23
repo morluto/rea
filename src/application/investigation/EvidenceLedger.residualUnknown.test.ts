@@ -97,6 +97,34 @@ const update = (
     ...overrides,
   });
 
+it.each(["records", "history"] as const)(
+  "checks an admissible %s import without committing records or accounting",
+  (kind) => {
+    const store = ledger();
+    const source = ledger();
+    expect(store.record(evidence("existing")).ok).toBe(true);
+    expect(source.record(evidence("incoming")).ok).toBe(true);
+    if (kind === "history")
+      expect(
+        source.recordUnknown(
+          input("Is the incoming record complete?"),
+          mutation("open"),
+        ).ok,
+      ).toBe(true);
+    const before = store.immutableBundle();
+    const statistics = store.statistics();
+    const incoming = source.immutableBundle();
+    expect(store.checkImport(incoming)).toEqual({ ok: true, value: null });
+    expect(store.immutableBundle()).toBe(before);
+    expect(store.export()).toEqual(before);
+    expect(store.statistics()).toEqual(statistics);
+    expect(store.import(incoming)).toMatchObject({
+      ok: true,
+      value: { changed: true, unknownsAdded: kind === "history" ? 1 : 0 },
+    });
+  },
+);
+
 it.each(["record", "atomic"] as const)(
   "reports the current head revision when %s creation collides after an update",
   (mode) => {

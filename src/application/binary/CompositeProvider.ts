@@ -287,6 +287,13 @@ export class CompositeProvider implements AnalysisProvider {
         [...clients.values()]
           .map((client) => client.unsavedCloseReport?.() ?? null)
           .find((report) => report !== null) ?? null,
+      hasObservedExit: () =>
+        clients.size > 0 &&
+        [...clients.values()].every(
+          (client) =>
+            client.hasObservedExit?.() ??
+            client.operationHealthSnapshot?.()?.state === "exited",
+        ),
       operationHealthSnapshot: () => {
         const snapshots = [...clients.values()].map((client) =>
           client.operationHealthSnapshot?.(),

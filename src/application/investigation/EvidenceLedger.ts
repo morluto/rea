@@ -184,6 +184,15 @@ export class EvidenceLedger {
   }
 
   import(input: unknown): ImportResult {
+    return this.#import(input, "commit");
+  }
+
+  checkImport(input: EvidenceBundle): Result<null, AnalysisError> {
+    const checked = this.#import(input, "check");
+    return checked.ok ? ok(null) : checked;
+  }
+
+  #import(input: unknown, mode: "check" | "commit"): ImportResult {
     if (!isImmutableEvidenceBundle(input)) {
       const headroom = admitInvestigationAuthentication(
         input,
@@ -238,9 +247,11 @@ export class EvidenceLedger {
           recordChanges,
         );
         if (!admitted.ok) return admitted;
-        for (const evidence of recordChanges.values())
-          this.#records.set(evidence.evidence_id, evidence);
-        this.#commitAccounting(admitted.value);
+        if (mode === "commit") {
+          for (const evidence of recordChanges.values())
+            this.#records.set(evidence.evidence_id, evidence);
+          this.#commitAccounting(admitted.value);
+        }
       }
       return ok({
         recordsAdded,
@@ -298,8 +309,10 @@ export class EvidenceLedger {
         }),
       );
     }
-    this.#commit(checked.value);
-    this.#commitAccounting(admitted.value, checked.value);
+    if (mode === "commit") {
+      this.#commit(checked.value);
+      this.#commitAccounting(admitted.value, checked.value);
+    }
     return ok({
       recordsAdded,
       unknownsAdded,

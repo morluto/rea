@@ -294,6 +294,12 @@ export abstract class BinarySessionRecords {
     );
   }
 
+  protected checkSnapshotEvidence(
+    snapshot: AnalysisSnapshot,
+  ): Result<null, AnalysisError> {
+    return this.#records.checkEvidenceMerge(snapshot.evidence_bundle);
+  }
+
   importAnalysisSnapshot(
     snapshot: AnalysisSnapshot,
   ): Result<number, AnalysisError> {

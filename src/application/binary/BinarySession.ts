@@ -641,6 +641,15 @@ export class BinarySession
     });
     if (replacing !== undefined) return err(replacing);
     const previous = this.#active;
+    if (previous !== undefined && options.snapshot !== undefined) {
+      const merge = this.checkSnapshotEvidence(options.snapshot);
+      if (!merge.ok) {
+        const exited =
+          previous.client.hasObservedExit?.() ??
+          previous.client.operationHealthSnapshot?.()?.state === "exited";
+        if (!exited) return merge;
+      }
+    }
     this.#active = undefined;
     if (previous !== undefined) {
       const closed = await this.#retireClient(previous);
