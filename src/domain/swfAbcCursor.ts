@@ -9,6 +9,11 @@ export class AbcCursor {
     return this.reader.u8(this.offset++);
   }
 
+  signed24(): number {
+    const raw = this.byte() | (this.byte() << 8) | (this.byte() << 16);
+    return (raw << 8) >> 8;
+  }
+
   take(length: number): Buffer {
     const data = this.reader.range(this.offset, length, "ABC field");
     this.offset += length;

@@ -234,6 +234,10 @@ object maps both `null` and `undefined` to `null`. The listing keeps
 distinction matters. A known string, such as `"hello " + name`, passes
 through either coercion unchanged.
 
+A final `lookupswitch` can produce a `switch` when each arm returns.
+Labels that share a target share one body. A table with more than 4,096
+cases returns `limited`. Fallthrough and nested switches remain unsupported.
+
 ### Reconstruction limits
 
 Across a movie, the reader gives reconstruction a separate allowance equal
