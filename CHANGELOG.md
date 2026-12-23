@@ -32,6 +32,8 @@
 
 - Print Markdown and structured `rea --llms` indexes faster using command details recorded during the build.
 
+- Report the artifact type and subject that an OCI manifest or index declares, so an attached signature or SBOM names its content and the image it belongs to. [#23528](https://github.com/morluto/rea/pull/23528). Thanks @Plastic-time.
+
 - Get faster shell completions when choosing a top-level `rea` command.
 
 - Show help faster for `rea`, `rea --help` and `rea -h` by reading the command list recorded during the build.
