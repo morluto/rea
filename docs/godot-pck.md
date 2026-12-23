@@ -253,6 +253,16 @@ the removal record. Check `limitations` for the removal count. To determine
 which files remain after applying the patch, consult the base pack and
 patch directory together.
 
+### Read a delta patch entry
+
+Godot 4.6 and later can export a patch pack that stores some files as
+[deltas](https://github.com/godotengine/godot/blob/4.7.1-stable/editor/export/editor_export_platform.cpp#L485-L542)
+against the base pack. Such a member has bit `4` set in
+`format_metadata.flags` and a limitation that says so. Its size, digests and
+extracted bytes describe the stored delta, which starts with `GDDL`, and not
+the finished file. REA does not apply deltas. Use the base pack for the
+previous version of the file.
+
 ### Resource limits
 
 Readable logical member bytes, including repeated physical ranges, share the ZIP
