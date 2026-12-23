@@ -2,6 +2,7 @@
   lib,
   stdenv,
   buildNpmPackage,
+  importNpmLock,
   nodejs,
   autoPatchelfHook,
   procps,
@@ -50,8 +51,8 @@ buildNpmPackage {
     ];
   };
 
-  npmDepsHash = "sha256-tP0so/Mm7xfygcx1b0XPD6pdWGReShKq8BtGiD9NWcs=";
-  makeCacheWritable = true;
+  npmDeps = importNpmLock { npmRoot = ../.; };
+  npmConfigHook = importNpmLock.npmConfigHook;
   npmFlags = [
     "--ignore-scripts"
     "--no-audit"

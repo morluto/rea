@@ -50,7 +50,6 @@
               pkgs.procps
               pkgs.pkg-config
               pkgs.patchelf
-              pkgs.prefetch-npm-deps
             ];
           };
         }
