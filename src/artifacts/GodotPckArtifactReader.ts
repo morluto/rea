@@ -151,6 +151,11 @@ export class GodotPckArtifactReader extends PositionalArtifactReader<GodotPckMet
           `member overlaps the directory: ${entry.sourcePath}`,
         );
     }
+    const deltaMembers = entries.filter(
+      ({ formatMetadata }) =>
+        formatMetadata?.kind === "godot-pck-entry" &&
+        (formatMetadata.flags & PACK_FILE_DELTA) !== 0,
+    ).length;
     const coverageLimitations = [
       ...(removalRecords === 0
         ? []
@@ -177,7 +182,14 @@ export class GodotPckArtifactReader extends PositionalArtifactReader<GodotPckMet
       entries,
       coverage: {
         status: coverageLimitations.length === 0 ? "complete" : "unknown",
-        limitations: coverageLimitations,
+        limitations: [
+          ...coverageLimitations,
+          ...(deltaMembers === 0
+            ? []
+            : [
+                `${String(deltaMembers)} Godot PCK member(s) store delta patches, not finished files.`,
+              ]),
+        ],
       },
     };
   }
@@ -248,7 +260,7 @@ export class GodotPckArtifactReader extends PositionalArtifactReader<GodotPckMet
         ...((flags & PACK_FILE_DELTA) === 0
           ? []
           : [
-              "Godot PCK stores a delta patch for this path, not the finished file. Applying it needs the previous version from the base pack.",
+              "Godot PCK stores a delta patch for this path, not the finished file. Applying it needs the previous version, from the base pack and any earlier patches.",
             ]),
       ],
       adapterKey: `godot-pck-entry:${String(index)}`,

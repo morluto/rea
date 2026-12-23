@@ -82,6 +82,9 @@ cliTest(
     expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
     const graph = graphFrom(inspected.json);
     expect(graph.coverage.status).toBe("complete");
+    expect(graph.limitations).toContain(
+      "1 Godot PCK member(s) store delta patches, not finished files.",
+    );
     const limitationsOf = (path: string) =>
       graph.occurrences
         .find((row) => row.logical_path === path)

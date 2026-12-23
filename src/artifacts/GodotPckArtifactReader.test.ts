@@ -635,9 +635,15 @@ describe("GodotPckArtifactReader", () => {
             expect.stringContaining("not the finished file"),
           ],
         });
-        expect(coverage[0]?.limitations.join(" ")).toContain(
-          "1 Godot PCK patch removal",
-        );
+        expect(coverage).toMatchObject([
+          {
+            status: "unknown",
+            limitations: expect.arrayContaining([
+              expect.stringContaining("1 Godot PCK patch removal"),
+              expect.stringContaining("3 Godot PCK member(s) store delta"),
+            ]),
+          },
+        ]);
       });
     },
   );
@@ -648,7 +654,14 @@ describe("GodotPckArtifactReader", () => {
     ]);
     await withReader(patch, async (reader) => {
       const { coverage } = await collectEntriesWithCoverage(reader);
-      expect(coverage).toEqual([{ status: "complete", limitations: [] }]);
+      expect(coverage).toEqual([
+        {
+          status: "complete",
+          limitations: [
+            expect.stringContaining("1 Godot PCK member(s) store delta"),
+          ],
+        },
+      ]);
     });
   });
 
