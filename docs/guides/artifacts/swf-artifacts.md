@@ -244,10 +244,12 @@ scope. `AVM2.newfunction(11)` creates a closure over the current scope.
 Look up method index 11 in the same ABC block to read its body.
 
 The listing also shows numeric and Boolean conversions, unary operators
-and type checks. For `is` and `as`, the type must come from a named
-reference such as `String` or `model.Item`. If a parameter hides the
-type name or the printed conversion function, the reader stops at that
-instruction.
+and type checks. A named reference such as `String` or `model.Item` can
+appear after `is` or `as`. When the type comes from a parameter or local
+variable, `AVM2.istypelate(value, type)` and `AVM2.astypelate(value, type)`
+preserve the runtime lookup without guessing which class it selects.
+If a parameter hides the type name or the printed conversion function,
+the reader stops at that instruction.
 
 A static name with exactly one package namespace in its lookup set can
 identify a type, member or class. A set with several namespaces stays
