@@ -667,19 +667,17 @@ export const sectionRelocations = async (
           span === word &&
           !found.has(key)
         ) {
+          if (extent === undefined) undecoded.add(key);
           const inplace =
             encoding === "rel"
               ? readInitializerWord(reader, writtenFileOffset, input.bits)
               : null;
-          const applied = relocationFromEntry(input, parsed, symbols, inplace);
-          found.set(key, applied);
-          if (applied.method === "unresolved" && extent === undefined)
-            undecoded.add(key);
+          found.set(key, relocationFromEntry(input, parsed, symbols, inplace));
           continue;
         }
         found.delete(key);
-        undecoded.delete(key);
         clobbered.add(key);
+        undecoded.delete(key);
       }
     }
     if (stopped) {
@@ -688,13 +686,13 @@ export const sectionRelocations = async (
       break;
     }
   }
+  if (undecoded.size > 0)
+    input.notes.add(
+      `${String(undecoded.size)} initializer slot(s) have section relocations of a kind this reader does not decode.`,
+    );
   if (clobbered.size > 0)
     input.notes.add(
       `${String(clobbered.size)} initializer slot(s) are partly overwritten or relocated more than once by section relocations and are listed as unresolved.`,
-    );
-  if (undecoded.size > 0)
-    input.notes.add(
-      `${String(undecoded.size)} initializer slot(s) have section relocations of a kind this reader does not decode and are listed as unresolved.`,
     );
   return { found, clobbered, complete };
 };
