@@ -79,7 +79,7 @@ nix run . -- --version
 ```
 
 For a persistent install, add REA to the profile or system configuration
-you maintain. One option from this checkout is `nix profile install .`.
+you maintain. One option from this checkout is `nix profile add .`.
 Run `rea setup` from the installation you keep. Review the proposed changes,
 then restart the clients that you selected. Keep the installation reachable
 after deleting the checkout or its `result` link.
@@ -89,6 +89,26 @@ paths and bundled skill. Both `rea` and `rea-agents` use the packaged Node.js
 runtime and procps, including when an agent starts with a minimal search path.
 Bring your own analysis tools. The package omits the optional Frida binding.
 Hopper installation and individual providers need separate host checks.
+
+### Declarative NixOS installation
+
+Add `inputs.rea.url = "github:morluto/rea";` to your system flake. Include
+`rea` in its output arguments and add the following entries to the
+`modules` list of your `nixosSystem`.
+
+```nix
+rea.nixosModules.default
+{ programs.rea.enable = true; }
+```
+
+Rebuild the system using your usual NixOS workflow. This puts both commands
+on the system path. It leaves home directories and client configuration
+alone. Each user can run `rea setup` to select their agents. Set
+`programs.rea.package` to use a different REA derivation. To update the
+default package, run `nix flake update rea` in the system flake, rebuild
+and rerun setup.
+
+### Updating the Nix package
 
 If a dependency update changes `package-lock.json`, run
 `nix develop -c prefetch-npm-deps package-lock.json` and replace

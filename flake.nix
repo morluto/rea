@@ -22,6 +22,8 @@
         );
     in
     {
+      nixosModules.default = import ./nix/module.nix self;
+
       packages = withToolchain (
         pkgs: nodejs: rec {
           rea = pkgs.callPackage ./nix/package.nix { inherit nodejs; };
@@ -62,6 +64,10 @@
             test "npm@$(npm --version)" = "$(node -p 'require("${./package.json}").packageManager')"
             touch "$out"
           '';
+          nixos = import ./nix/check-module.nix {
+            inherit nixpkgs pkgs;
+            rea = self;
+          };
         }
       );
     };
