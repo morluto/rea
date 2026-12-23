@@ -694,8 +694,12 @@ The instructions `coerce_b`, `coerce_i`, `coerce_d` and `coerce_u` print as
 their corresponding conversions. This also applies to an integer
 conversion after a counter update or before a `try` block.
 
-A string conversion prints as `String(value)`. A coercion to a string or
-object maps both `null` and `undefined` to `null`. The listing keeps
+A string conversion prints as `String(value)`. An object conversion prints
+as `AVM2.convert_o(value)`. It throws for `null` or `undefined` and leaves
+other values unchanged.
+
+A coercion to a string or object maps both `null` and `undefined` to `null`.
+The listing keeps
 `AVM2.coerce_s(value)` or `AVM2.coerce_o(value)` as pseudocode when that
 distinction matters. A known string, such as `"hello " + name`, passes
 through either coercion unchanged. For other named types, a listing such
