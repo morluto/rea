@@ -4526,6 +4526,7 @@
 * **nix:** exercise SWF inspection through the saved MCP command ([#23710](https://github.com/morluto/rea/issues/23710)) ([b1dd7a6](https://github.com/morluto/rea/commit/b1dd7a6fea0dfe40f27bbfaf135baead68216a74))
 * **nix:** follow Home Manager generations with saved MCP launchers ([#23804](https://github.com/morluto/rea/issues/23804)) ([bc39854](https://github.com/morluto/rea/commit/bc39854d158259f1d784559e5df6c03e81f5980c))
 * **nix:** verify installed ActionScript 3 inspection and extraction ([#23745](https://github.com/morluto/rea/issues/23745)) ([8202ed7](https://github.com/morluto/rea/commit/8202ed758191761d12f73e0d2bb00aaa9ab45c6d))
+* **nix:** verify native npm tools in the development shell ([#23840](https://github.com/morluto/rea/issues/23840)) ([ddf0413](https://github.com/morluto/rea/commit/ddf0413ef47998bb9861af85ae3348626b1dd327))
 * **nix:** verify system and per-user launchers in NixOS ([#23654](https://github.com/morluto/rea/issues/23654)) ([5abf9b4](https://github.com/morluto/rea/commit/5abf9b44c4f647103a9721329d6a2eeb26464a42))
 * **nix:** verify the tools supplied by the development shell ([#23812](https://github.com/morluto/rea/issues/23812)) ([9669b7d](https://github.com/morluto/rea/commit/9669b7ded132e38153688a5032e17a9c69ae0eba))
 * **nuget:** reuse package identity coverage across adapters ([#20645](https://github.com/morluto/rea/issues/20645)) ([f99327f](https://github.com/morluto/rea/commit/f99327f5d4e18da5cd0b9060d7fd838f46f9f83f))
