@@ -12,11 +12,15 @@ export const document = z
   );
 export const address = z
   .string()
+  .min(1)
   .describe(
     "A provider-normalized address; default memory uses 0x-prefixed hexadecimal",
   );
 export const optionalAddress = address.optional();
-export const procedure = z.string().describe("The procedure name or address");
+export const procedure = z
+  .string()
+  .min(1)
+  .describe("The procedure name or address");
 const exampleInputSchema = z.record(z.string(), jsonValueSchema);
 
 export const examplesFor = (

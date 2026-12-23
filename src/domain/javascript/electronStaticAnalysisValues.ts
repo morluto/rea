@@ -1,35 +1,40 @@
 import * as t from "@babel/types";
 
-import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
+import { uniqueSorted } from "../canonicalOrdering.js";
 import type { ElectronStaticValue } from "./electronStaticAnalysisTypes.js";
 import {
   readExactJavaScriptLiteral,
   semanticStaticPropertyKey,
-  semanticStaticPropertyName,
 } from "./javascriptAstValues.js";
+import { electronMemberPath } from "./javascriptElectronMemberWrites.js";
 import { sourceSlice } from "./javascriptStaticAnalysisHelpers.js";
 import type { JavaScriptFindingContext } from "./javascriptStaticAnalysisState.js";
 
-/** Resolve a callee only when its root has a proven Electron module identity. */
 export const electronCalleePath = (
   callee: t.Node,
   context: JavaScriptFindingContext,
 ): readonly string[] | undefined => {
-  const members: string[] = [];
-  let root = callee;
-  while (t.isMemberExpression(root) || t.isOptionalMemberExpression(root)) {
-    const member = semanticStaticPropertyName(root.property, root.computed);
-    if (member === "" || !t.isNode(root.object)) return undefined;
-    members.push(member);
-    root = root.object;
-  }
-  const exported = context.electronBindings?.get(root.start ?? -1);
-  return exported === undefined
-    ? undefined
-    : [...exported, ...members.toReversed()];
+  const { root, members } = electronMemberPath(callee);
+  if (!members.every((member): member is string => member !== null))
+    return undefined;
+  const exported =
+    context.electronBindings?.get(root.start ?? -1) ??
+    context.electronCandidateBindings?.get(root.start ?? -1);
+  return exported === undefined ? undefined : [...exported, ...members];
 };
 
-/** Preserve one literal value or the exact inert expression. */
+export const electronCandidateAuthority = (
+  callee: t.Node,
+  context: JavaScriptFindingContext,
+): { readonly loader_authority?: "candidate" } => {
+  const { root } = electronMemberPath(callee);
+  const offset = root.start ?? -1;
+  return context.electronBindings?.has(offset) !== true &&
+    context.electronCandidateBindings?.has(offset) === true
+    ? { loader_authority: "candidate" }
+    : {};
+};
+
 export const electronStaticValue = (
   source: string,
   node: t.Node | null | undefined,
@@ -44,7 +49,6 @@ export const electronStaticValue = (
       };
 };
 
-/** Return an actionable expression without evaluating it. */
 export const boundedExpression = (
   source: string,
   node: t.Node | null | undefined,
@@ -54,34 +58,12 @@ export const boundedExpression = (
   return expression === "" ? `[${node.type}]` : expression;
 };
 
-/** Find the effective explicit property, preserving unresolved overrides. */
-export const objectProperty = (
-  object: t.Node | undefined,
-  name: string,
-):
-  | { readonly status: "missing" | "dynamic" }
-  | { readonly status: "explicit"; readonly property: t.ObjectProperty } => {
-  if (object === undefined) return { status: "missing" };
-  if (!t.isObjectExpression(object)) return { status: "dynamic" };
-  for (const property of object.properties.toReversed()) {
-    if (t.isSpreadElement(property)) return { status: "dynamic" };
-    const key = semanticStaticPropertyKey(property.key, property.computed);
-    if (key === null) return { status: "dynamic" };
-    if (key !== name) continue;
-    return t.isObjectProperty(property)
-      ? { status: "explicit", property }
-      : { status: "dynamic" };
-  }
-  return { status: "missing" };
-};
-
 type PresentHandlerKind =
   | "inline-function"
   | "identifier"
   | "member-expression"
   | "dynamic-expression";
 
-/** Classify a handler argument while retaining its exact source range. */
 export function handlerKind(node: t.Node): PresentHandlerKind;
 export function handlerKind(node: null | undefined): "missing";
 export function handlerKind(
@@ -100,7 +82,8 @@ export function handlerKind(
   return "dynamic-expression";
 }
 
-/** Collect statically visible dotted keys from one literal contextBridge API object. */
+export const contextBridgeMemberPathDepth = 8;
+
 export const collectContextBridgeMembers = (
   node: t.Node | null | undefined,
 ): {
@@ -125,10 +108,9 @@ export const collectContextBridgeMembers = (
     unknown: 0,
   };
   collectMembersAt(node, [], state);
-  const members = [...new Set(state.members)].sort(compareUnicodeCodePoints);
   return {
     status: "object-literal",
-    members,
+    members: uniqueSorted(state.members),
     unknown: state.unknown,
   };
 };
@@ -138,7 +120,7 @@ const collectMembersAt = (
   prefix: readonly string[],
   state: { members: string[]; unknown: number },
 ): void => {
-  if (prefix.length >= 8) {
+  if (prefix.length >= contextBridgeMemberPathDepth) {
     state.unknown += 1;
     return;
   }

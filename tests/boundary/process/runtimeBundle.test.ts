@@ -7,6 +7,16 @@ import { describe, expect } from "vitest";
 import { bundleRuntime } from "../../../scripts/bundle-runtime.mjs";
 import { workspaceCliTest } from "../../support/cli/workspaceCliFixture.js";
 
+const checkSharedCliState = `
+const entries = await Promise.all([
+  import("./cli.js"),
+  import("./cliOneShot.js"),
+  import("./cliResources.js"),
+  import("./cliResultOutput.js"),
+]);
+const { facts } = entries[0];
+process.stdout.write(JSON.stringify(facts !== undefined && entries.every((entry) => entry.facts === facts)));`;
+
 describe("CLI and MCP runtime bundles", () => {
   workspaceCliTest(
     "preserves module locations, lazy side effects, package resolution and worker entrypoints",
@@ -49,7 +59,10 @@ export const lazyUrl = import.meta.url;`,
         "dist/generatedPackageMetadata.js":
           'export const generatedPackageMetadata = { version: "1.0.0" };',
         "dist/cli.js": 'export { facts, run } from "./main.js";',
-        "dist/cliOutput.js": 'export { facts } from "./provider/probe λ.js";',
+        "dist/cliBuiltinArguments.js": "export {};\n",
+        "dist/cliOneShot.js": 'export { facts } from "./provider/probe λ.js";',
+        "dist/cli/cliResources.js":
+          'export { facts } from "../provider/probe λ.js";',
         "dist/cli/cliResultOutput.js":
           'export { facts } from "../provider/probe λ.js";',
         "dist/mcpDoctor.js": 'export { run } from "./main.js";',
@@ -92,15 +105,10 @@ export const run = async () => {
       expect(await invoke("dist/cli-runtime/cli.js")).toEqual(
         await invoke("dist/cli.js"),
       );
-      const cliDirectory = join(workspace.root, "dist/cli-runtime");
       const identity = await processes.run(
         process.execPath,
-        [
-          "--input-type=module",
-          "--eval",
-          `const { facts } = await import(${JSON.stringify(pathToFileURL(join(cliDirectory, "cli.js")).href)}); const output = await import(${JSON.stringify(pathToFileURL(join(cliDirectory, "cliOutput.js")).href)}); const streamed = await import(${JSON.stringify(pathToFileURL(join(cliDirectory, "cliResultOutput.js")).href)}); process.stdout.write(JSON.stringify(facts === output.facts && facts === streamed.facts));`,
-        ],
-        { cwd: workspace.root },
+        ["--input-type=module", "--eval", checkSharedCliState],
+        { cwd: join(workspace.root, "dist/cli-runtime") },
       );
       expect(identity).toMatchObject({ exitCode: 0, stdout: "true" });
       expect(bundled).toMatchObject({
@@ -135,7 +143,9 @@ export const run = async () => {
       await workspace.mkdir("dist/cli");
       await workspace.write("package.json", '{"type":"module"}');
       for (const path of [
-        "dist/cliOutput.js",
+        "dist/cliBuiltinArguments.js",
+        "dist/cliOneShot.js",
+        "dist/cli/cliResources.js",
         "dist/cli/cliResultOutput.js",
         "dist/mcpDoctor.js",
       ])

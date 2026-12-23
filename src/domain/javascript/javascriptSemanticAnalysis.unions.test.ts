@@ -142,7 +142,6 @@ describe("conditional primitive unions", () => {
 });
 
 describe("logical primitive unions", () => {
-  // Each left-hand set can select the unresolved right-hand operand at runtime.
   const operators = [
     {
       operator: "||",
@@ -212,10 +211,13 @@ describe("logical primitive unions", () => {
     '"one" ?? missing',
   ];
 
-  it("does not introduce short-circuit evaluation", () => {
-    expect(valuesOf(unevaluatedCases)).toEqual(
-      unevaluatedCases.map(() => incompatibleValue),
-    );
+  it("selects an established branch without evaluating an unreachable operand", () => {
+    expect(valuesOf(unevaluatedCases)).toEqual([
+      { status: "literal", value: "one" },
+      { status: "literal", value: "one" },
+      { status: "literal", value: false },
+      { status: "literal", value: "one" },
+    ]);
   });
 });
 
@@ -304,8 +306,6 @@ describe("semantic primitive allocation and binding reuse", () => {
   it.each(["quoted", "template"])(
     "applies the normalized byte boundary to %s literals",
     (syntax) => {
-      // Six estimated JSON bytes per UTF-16 code unit plus two quotes:
-      // 174762 code units fit; one more exceeds the 1 MiB bound.
       for (const length of [174_762, 174_763]) {
         const text = "x".repeat(length);
         const expression =
@@ -446,15 +446,20 @@ describe("semantic primitive allocation and binding reuse", () => {
   });
 });
 
+const parseAnswerInitializer = () => {
+  const parsed = parseJavaScriptSource("const answer = true;");
+  const declaration = parsed?.program.body[0];
+  const declarator = t.isVariableDeclaration(declaration)
+    ? declaration.declarations[0]
+    : undefined;
+  if (parsed === null || !t.isVariableDeclarator(declarator))
+    throw new Error("Expected parsed binding initializer");
+  return { parsed, declarator };
+};
+
 describe("semantic expression depth bounds", () => {
   it("returns an explicit unknown for a deeply nested unary AST without throwing", () => {
-    const parsed = parseJavaScriptSource("const answer = true;");
-    const declaration = parsed?.program.body[0];
-    const declarator = t.isVariableDeclaration(declaration)
-      ? declaration.declarations[0]
-      : undefined;
-    if (parsed === null || !t.isVariableDeclarator(declarator))
-      throw new Error("Expected parsed binding initializer");
+    const { parsed, declarator } = parseAnswerInitializer();
     let expression: t.Expression = t.booleanLiteral(true);
     for (let index = 0; index < 5_000; index += 1)
       expression = t.unaryExpression("!", expression, true);
@@ -476,13 +481,7 @@ describe("semantic expression depth bounds", () => {
   });
 
   it("bounds nested conditional evaluation and provenance walks", () => {
-    const parsed = parseJavaScriptSource("const answer = true;");
-    const declaration = parsed?.program.body[0];
-    const declarator = t.isVariableDeclaration(declaration)
-      ? declaration.declarations[0]
-      : undefined;
-    if (parsed === null || !t.isVariableDeclarator(declarator))
-      throw new Error("Expected parsed binding initializer");
+    const { parsed, declarator } = parseAnswerInitializer();
     let expression: t.Expression = t.booleanLiteral(true);
     for (let index = 0; index < 5_000; index += 1)
       expression = t.conditionalExpression(
@@ -503,14 +502,39 @@ describe("semantic expression depth bounds", () => {
     });
   });
 
-  it("counts erased TypeScript wrappers against expression depth", () => {
-    const parsed = parseJavaScriptSource("const answer = true;");
+  it("counts erased TypeScript wrappers on a return against expression depth", () => {
+    const source = "function answer() { return true; }";
+    const parsed = parseJavaScriptSource(source);
     const declaration = parsed?.program.body[0];
-    const declarator = t.isVariableDeclaration(declaration)
-      ? declaration.declarations[0]
+    const statement = t.isFunctionDeclaration(declaration)
+      ? declaration.body.body[0]
       : undefined;
-    if (parsed === null || !t.isVariableDeclarator(declarator))
-      throw new Error("Expected parsed binding initializer");
+    const argument = t.isReturnStatement(statement)
+      ? statement.argument
+      : undefined;
+    if (parsed === null || !t.isReturnStatement(statement) || argument == null)
+      throw new Error("Expected a returned value");
+    let expression = argument;
+    for (let index = 0; index < 300; index += 1)
+      expression = t.tsAsExpression(expression, t.tsBooleanKeyword());
+    statement.argument = expression;
+
+    const ir = analyzeParsedJavaScriptSemantics(parsed);
+    const site = ir.callables.find((item) => item.name === "answer")
+      ?.returnSites[0];
+    expect(site?.value).toMatchObject({
+      status: "unknown",
+      resourceLimit: "expression-depth",
+    });
+    const literalStart = source.indexOf("true");
+    expect(site?.valueExpressionLocation).toEqual({
+      start: { line: 1, column: literalStart },
+      end: { line: 1, column: literalStart + "true".length },
+    });
+  });
+
+  it("counts erased TypeScript wrappers against expression depth", () => {
+    const { parsed, declarator } = parseAnswerInitializer();
     let expression: t.Expression = t.booleanLiteral(true);
     for (let index = 0; index < 300; index += 1)
       expression = t.tsAsExpression(expression, t.tsStringKeyword());

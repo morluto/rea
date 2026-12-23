@@ -10,11 +10,8 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const unsupportedHost = process.platform !== "linux" || process.arch !== "x64";
 const DEFAULT_INPUT_BYTES = 33_554_432;
-// One byte above the shipped bound, so the admission decision is the only
-// difference between the first two cases.
 const ARTIFACT_BYTES = DEFAULT_INPUT_BYTES + 1;
 
-/** Sparse regular file just larger than the shipped input bound. */
 const oversizedArtifact = async (): Promise<string> => {
   const root = await createTestTempDirectory("rea-pwntools-input-bound-");
   const path = join(root, "recorded-core");
@@ -24,8 +21,7 @@ const oversizedArtifact = async (): Promise<string> => {
   return path;
 };
 
-/** One admission attempt, reported as the projected caller-visible failure. */
-const inspect = async (override?: string) => {
+const inspect = async (override?: string, requestInputBytes?: number) => {
   const path = await oversizedArtifact();
   const provider = new PwntoolsLayoutProvider(
     {
@@ -44,7 +40,12 @@ const inspect = async (override?: string) => {
   onTestFinished(async () => {
     await provider.close();
   });
-  const result = await provider.inspect({ path });
+  const result = await provider.inspect({
+    path,
+    ...(requestInputBytes === undefined
+      ? {}
+      : { producer_limits: { input_bytes: requestInputBytes } }),
+  });
   if (result.ok) throw new Error("Expected the bounded decoder to fail");
   const projected = projectAnalysisError(result.error);
   return { projected, text: JSON.stringify(projected) };
@@ -65,8 +66,6 @@ it.runIf(!unsupportedHost)(
   "admits the same artifact once the override widens the bound",
   async () => {
     const { projected, text } = await inspect(String(ARTIFACT_BYTES));
-    // Admission passed, so the only remaining failure is that the owned decoder
-    // never wrote a reply, which also proves the process really ran.
     expect(text).not.toContain("Selected artifact exceeds");
     expect(projected.code).toBe("unreadable_output");
     expect(text).toContain("no reply");
@@ -85,5 +84,46 @@ it.runIf(!unsupportedHost)(
     });
     expect(text).toContain("REA_PWNTOOLS_MAX_INPUT_BYTES must be a decimal");
     expect(text).not.toContain("Selected artifact exceeds");
+  },
+);
+
+it.runIf(!unsupportedHost)(
+  "reports a per-call ceiling as its parameter, defaulting to the launch value",
+  async () => {
+    const { projected } = await inspect(String(ARTIFACT_BYTES), 4096);
+    expect(projected.details?.limit).toStrictEqual({
+      control_kind: "parameter",
+      parameter: "producer_limits.input_bytes",
+      effective_value: 4096,
+      unit: "bytes",
+      minimum: 1,
+      maximum: Number.MAX_SAFE_INTEGER,
+      default_value: ARTIFACT_BYTES,
+      applies_at: "next_call",
+    });
+  },
+);
+
+it.runIf(!unsupportedHost)(
+  "reports the shipped default when a per-call ceiling refuses without a launch value",
+  async () => {
+    const { projected } = await inspect(undefined, 4096);
+    expect(projected.details?.limit).toMatchObject({
+      control_kind: "parameter",
+      effective_value: 4096,
+      default_value: DEFAULT_INPUT_BYTES,
+    });
+  },
+);
+
+it.runIf(!unsupportedHost)(
+  "invents no default when omitting the per-call ceiling would fail configuration",
+  async () => {
+    const { projected } = await inspect("0", 4096);
+    expect(projected.details?.limit).not.toHaveProperty("default_value");
+    expect(projected.details?.limit).toMatchObject({
+      setting: "pwntools.max_input_bytes",
+      effective_value: 4096,
+    });
   },
 );

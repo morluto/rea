@@ -3,7 +3,6 @@ import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-/** Compile source-owned fixtures using explicitly supplied, pinned toolchains. */
 export async function buildRecoveryFixtures(root, prefix) {
   if (!prefix)
     throw new Error(
@@ -79,7 +78,6 @@ export async function buildRecoveryFixtures(root, prefix) {
     minify: true,
     logLevel: "silent",
   });
-  // One self-contained source fixture avoids unresolved imports in the oracle.
   const helperSource = await readFile(
     fileURLToPath(new URL("./helpers.mjs", import.meta.url)),
     "utf8",

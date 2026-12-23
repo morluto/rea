@@ -1,10 +1,13 @@
 import * as t from "@babel/types";
 
 import {
+  javaScriptDefinitionExpression,
   readExactJavaScriptLiteral,
   semanticStaticPropertyKey,
   unwrapJavaScriptExpression,
 } from "./javascriptAstValues.js";
+
+import { childNodes } from "./javascriptSemanticTraversal.js";
 
 const preserveGrouping = { stopAtParentheses: true } as const;
 
@@ -13,12 +16,21 @@ export type JavaScriptSemanticIterationCardinality =
   | "nonempty"
   | "unknown";
 
-/** Exact source-only cardinality for literal loop heads. */
+export const semanticMethodDefinitionExpression = (
+  parent: t.Node | undefined,
+  child: t.Node,
+): boolean =>
+  (t.isObjectMethod(parent) ||
+    t.isClassMethod(parent) ||
+    t.isClassPrivateMethod(parent)) &&
+  javaScriptDefinitionExpression(parent, child);
+
 export const semanticIterationCardinality = (
   loop: t.ForInStatement | t.ForOfStatement,
   prototypeMayAffectEnumeration: boolean | undefined,
 ): JavaScriptSemanticIterationCardinality => {
   const iterable = unwrapJavaScriptExpression(loop.right).node;
+  const literal = readExactJavaScriptLiteral(iterable);
   if (t.isForOfStatement(loop)) {
     if (prototypeMayAffectEnumeration !== false) return "unknown";
     if (t.isArrayExpression(iterable)) {
@@ -31,8 +43,8 @@ export const semanticIterationCardinality = (
         return "nonempty";
       return "unknown";
     }
-    if (t.isStringLiteral(iterable))
-      return iterable.value.length === 0 ? "empty" : "nonempty";
+    if (literal.found && typeof literal.value === "string")
+      return literal.value.length === 0 ? "empty" : "nonempty";
     return "unknown";
   }
   if (t.isObjectExpression(iterable)) {
@@ -57,15 +69,18 @@ export const semanticIterationCardinality = (
       return "unknown";
     return prototypeMayAffectEnumeration === false ? "empty" : "unknown";
   }
-  if (t.isNullLiteral(iterable)) return "empty";
-  if (t.isStringLiteral(iterable) && iterable.value.length > 0)
+  if (literal.found && literal.value === null) return "empty";
+  if (
+    literal.found &&
+    typeof literal.value === "string" &&
+    literal.value.length > 0
+  )
     return "nonempty";
-  if (readExactJavaScriptLiteral(iterable).found)
+  if (literal.found)
     return prototypeMayAffectEnumeration === false ? "empty" : "unknown";
   return "unknown";
 };
 
-/** Instance values run on construction; their computed keys run at definition. */
 export const delayedInstanceFieldValue = (
   parent: t.Node | undefined,
   child: t.Node | undefined,
@@ -76,7 +91,6 @@ export const delayedInstanceFieldValue = (
   !parent.static &&
   parent.value === child;
 
-/** Shared branch facts for binding writes and their possible execution positions. */
 export const semanticBranchMayBeSkipped = (
   parent: t.Node,
   child: t.Node,
@@ -119,8 +133,6 @@ export const semanticBranchMayBeSkipped = (
 const optionalChainMayShortCircuit = (expression: t.Node): boolean => {
   let current = expression;
   while (true) {
-    // Parentheses terminate optional-chain short-circuiting. In particular,
-    // `(foo?.bar)(arg)` evaluates arg before attempting the call.
     if (current.extra?.parenthesized === true) return false;
     const unwrapped = unwrapJavaScriptExpression(
       current,
@@ -140,4 +152,93 @@ const optionalChainMayShortCircuit = (expression: t.Node): boolean => {
     } else if (t.isCallExpression(current)) current = current.callee;
     else return false;
   }
+};
+
+interface AbruptCompletionSummary {
+  readonly breaks: ReadonlySet<string | null>;
+  readonly continues: ReadonlySet<string | null>;
+}
+const emptyAbruptLabels: ReadonlySet<string | null> = new Set();
+const emptyAbruptSummary: AbruptCompletionSummary = {
+  breaks: emptyAbruptLabels,
+  continues: emptyAbruptLabels,
+};
+const abruptSummaries = new WeakMap<t.Node, AbruptCompletionSummary>();
+const abruptPrefixes = new WeakMap<
+  t.BlockStatement | t.Program,
+  ReadonlySet<t.Node>
+>();
+
+const abruptSummary = (root: t.Node): AbruptCompletionSummary => {
+  const pending: { node: t.Node; visited: boolean }[] = [
+    { node: root, visited: false },
+  ];
+  while (pending.length > 0) {
+    const { node, visited } = pending.pop()!;
+    if (abruptSummaries.has(node)) continue;
+    const children =
+      t.isFunction(node) || t.isClass(node)
+        ? []
+        : childNodes(node).filter(
+            (child) =>
+              t.isStatement(child) ||
+              t.isSwitchCase(child) ||
+              t.isCatchClause(child),
+          );
+    if (!visited) {
+      pending.push({ node, visited: true });
+      for (const child of children)
+        if (!abruptSummaries.has(child))
+          pending.push({ node: child, visited: false });
+      continue;
+    }
+    let breaks: Set<string | null> | undefined,
+      continues: Set<string | null> | undefined;
+    if (t.isBreakStatement(node))
+      (breaks ??= new Set()).add(node.label?.name ?? null);
+    if (t.isContinueStatement(node))
+      (continues ??= new Set()).add(node.label?.name ?? null);
+    for (const child of children) {
+      const summary = abruptSummaries.get(child)!;
+      for (const label of summary.breaks) (breaks ??= new Set()).add(label);
+      for (const label of summary.continues)
+        (continues ??= new Set()).add(label);
+    }
+    if (t.isLoop(node) || t.isSwitchStatement(node)) breaks?.delete(null);
+    if (t.isLoop(node)) continues?.delete(null);
+    if (t.isLabeledStatement(node)) {
+      breaks?.delete(node.label.name);
+      continues?.delete(node.label.name);
+    }
+    abruptSummaries.set(
+      node,
+      (breaks?.size ?? 0) > 0 || (continues?.size ?? 0) > 0
+        ? {
+            breaks: breaks ?? emptyAbruptLabels,
+            continues: continues ?? emptyAbruptLabels,
+          }
+        : emptyAbruptSummary,
+    );
+  }
+  return abruptSummaries.get(root)!;
+};
+
+export const semanticPriorStatementMayExit = (
+  parent: t.Node,
+  child: t.Node,
+): boolean => {
+  if (!t.isBlockStatement(parent) && !t.isProgram(parent)) return false;
+  let skipped = abruptPrefixes.get(parent);
+  if (skipped === undefined) {
+    const prefixes = new Set<t.Node>();
+    let exits = false;
+    for (const statement of parent.body) {
+      if (exits) prefixes.add(statement);
+      const summary = abruptSummary(statement);
+      exits ||= summary.breaks.size > 0 || summary.continues.size > 0;
+    }
+    skipped = prefixes;
+    abruptPrefixes.set(parent, skipped);
+  }
+  return skipped.has(child);
 };

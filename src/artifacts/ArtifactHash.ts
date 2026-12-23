@@ -1,67 +1,93 @@
-import { createHash } from "node:crypto";
+import type { AsarHeaderAdmission } from "../config/asarHeaderAdmission.js";
+import type { FileHandle } from "node:fs/promises";
+import type { Stats } from "node:fs";
 import type { Readable } from "node:stream";
 
-import { ArtifactReaderFailure } from "./ArtifactReader.js";
-import { streamChunkToBuffer } from "./StreamBytes.js";
 import {
-  createXmlPlistSignatureProbe,
-  MAX_XML_PLIST_PROBE_BYTES,
-} from "../domain/apple/appleArchiveFormat.js";
+  abortIfNeeded,
+  digestReadableToCompletion,
+  hashStableRootArtifactHandle,
+  type StreamDigest,
+} from "../resources/index.js";
+import {
+  createArtifactClassificationProbe,
+  type ArtifactClassificationEvidence,
+} from "./ArtifactClassificationProbe.js";
 
-/** Full stream digest and byte count with bounded classification evidence. */
-export type HashResult = {
-  readonly sha256: string;
-  readonly bytes: number;
-  readonly prefix: Buffer;
+export type HashResult = ArtifactClassificationEvidence & StreamDigest;
+
+let emptyClassification: ArtifactClassificationEvidence | undefined;
+
+const classifyEmptyStream = (): ArtifactClassificationEvidence => {
+  const facts = (emptyClassification ??=
+    createArtifactClassificationProbe().finish(0));
+  return {
+    ...facts,
+    prefix: Buffer.alloc(0),
+    suffix: Buffer.alloc(0),
+    asarHeader: { ...facts.asarHeader },
+    fatHeader: { ...facts.fatHeader },
+  };
 };
 
-/** Bounded classification evidence; this is not an executable format size limit. */
-export const ARTIFACT_CLASSIFICATION_PREFIX_BYTES = 8_192;
-
-/** Preserve the inventory cancellation reason at a stream boundary. */
-export const abortIfNeeded = (signal?: AbortSignal): void => {
-  if (signal?.aborted === true)
-    throw new ArtifactReaderFailure(
-      "cancelled",
-      "Artifact inventory cancelled",
-    );
-};
-
-/** Hash every stream byte and retain its bounded classification prefix. */
 export const hashReadable = async (
   stream: Readable,
   signal?: AbortSignal,
+  integrityAlgorithm?: "sha256" | "md5",
+  asarHeaderAdmission?: AsarHeaderAdmission,
+  observeChunk?: (chunk: Buffer) => void,
 ): Promise<HashResult> => {
-  const hash = createHash("sha256");
-  const prefixes: Buffer[] = [];
-  let prefixBytes = 0;
-  const xmlProbe = createXmlPlistSignatureProbe();
-  let bytes = 0;
-  for await (const raw of stream) {
-    abortIfNeeded(signal);
-    const chunk = streamChunkToBuffer(raw);
-    bytes += chunk.length;
-    hash.update(chunk);
-    let chunkOffset = 0;
-    while (
-      chunkOffset < chunk.length &&
-      (prefixBytes < ARTIFACT_CLASSIFICATION_PREFIX_BYTES ||
-        (xmlProbe.state === "pending" &&
-          prefixBytes < MAX_XML_PLIST_PROBE_BYTES))
-    ) {
-      const limit =
-        prefixBytes < ARTIFACT_CLASSIFICATION_PREFIX_BYTES
-          ? ARTIFACT_CLASSIFICATION_PREFIX_BYTES
-          : MAX_XML_PLIST_PROBE_BYTES;
-      const selected = chunk.subarray(
-        chunkOffset,
-        Math.min(chunkOffset + limit - prefixBytes, chunk.length),
-      );
-      prefixes.push(selected);
-      prefixBytes += selected.length;
-      chunkOffset += selected.length;
-      xmlProbe.write(selected);
-    }
-  }
-  return { sha256: hash.digest("hex"), bytes, prefix: Buffer.concat(prefixes) };
+  const completed = await hashReadableToCompletion(
+    stream,
+    signal,
+    integrityAlgorithm,
+    asarHeaderAdmission,
+    observeChunk,
+  );
+  abortIfNeeded(signal);
+  return completed;
+};
+
+export const hashReadableToCompletion = async (
+  stream: Readable,
+  signal?: AbortSignal,
+  integrityAlgorithm?: "sha256" | "md5",
+  asarHeaderAdmission?: AsarHeaderAdmission,
+  observeChunk?: (chunk: Buffer) => void,
+): Promise<HashResult> => {
+  let probe: ReturnType<typeof createArtifactClassificationProbe> | undefined;
+  const digest = await digestReadableToCompletion(
+    stream,
+    signal,
+    integrityAlgorithm,
+    (chunk) => {
+      observeChunk?.(chunk);
+      if (chunk.length > 0)
+        (probe ??= createArtifactClassificationProbe(
+          asarHeaderAdmission,
+          "member",
+        )).write(chunk);
+    },
+  );
+  return {
+    ...digest,
+    ...(probe?.finish(digest.bytes) ?? classifyEmptyStream()),
+  };
+};
+
+export const classifyStableRootArtifactHandle = async (
+  path: string,
+  handle: FileHandle,
+  initial: Stats,
+  signal?: AbortSignal,
+): Promise<HashResult> => {
+  const probe = createArtifactClassificationProbe(undefined);
+  const digest = await hashStableRootArtifactHandle(
+    path,
+    handle,
+    initial,
+    signal,
+    (chunk) => probe.write(chunk),
+  );
+  return { ...digest, ...probe.finish(digest.bytes) };
 };

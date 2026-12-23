@@ -1,7 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 
-/** Engine-dependent cases require the same native limit capability as the worker. */
 export const SQLITE_NATIVE_LIMITS_AVAILABLE = (() => {
   const database = new DatabaseSync(":memory:");
   try {
@@ -11,15 +10,13 @@ export const SQLITE_NATIVE_LIMITS_AVAILABLE = (() => {
   }
 })();
 
-/** Exact selected SQLite fixture with committed rows and optional live WAL. */
-export interface SqliteDatabaseFixture {
+interface SqliteDatabaseFixture {
   readonly path: string;
   readonly walPath: string;
   readonly quotedTable: string;
   close(): void;
 }
 
-/** Produce schema and lossless SQLite values through the actual SQLite engine. */
 export const createSqliteDatabaseFixture = (
   root: string,
   wal = false,
@@ -71,4 +68,50 @@ export const createSqliteDatabaseFixture = (
     quotedTable: "strange\"'; DROP TABLE records;--",
     close: () => db.close(),
   };
+};
+
+export const createSqliteApplicationCollationFixture = (
+  root: string,
+): string => {
+  const path = join(root, "application-collation.db");
+  const producer = new DatabaseSync(path, { defensive: false });
+  try {
+    producer.exec(`
+      CREATE TABLE items(
+        name TEXT COLLATE NOCASE PRIMARY KEY,
+        value INTEGER,
+        generated_value TEXT GENERATED ALWAYS AS (upper(name)) VIRTUAL
+      ) WITHOUT ROWID;
+      INSERT INTO items(name, value) VALUES ('alpha', 1);
+      PRAGMA writable_schema = ON;
+      UPDATE sqlite_schema
+        SET sql = replace(sql, 'COLLATE NOCASE', 'COLLATE APPLICATION_COLLATION')
+        WHERE name = 'items';
+      PRAGMA writable_schema = OFF;
+    `);
+  } finally {
+    producer.close();
+  }
+  return path;
+};
+
+export const createSqliteLongNameFixture = (
+  root: string,
+  encoding: "UTF-8" | "UTF-16le" | "UTF-16be",
+): { path: string; names: string[] } => {
+  const path = join(root, `large-schema-${encoding}.db`);
+  const names = Array.from(
+    { length: 34 },
+    (_, index) => `${index}_${"x".repeat(128 * 1024)}`,
+  );
+  const producer = new DatabaseSync(path);
+  try {
+    producer.exec(`PRAGMA encoding='${encoding}'; BEGIN`);
+    for (const name of names)
+      producer.exec(`CREATE TABLE "${name}"(value TEXT)`);
+    producer.exec("COMMIT");
+  } finally {
+    producer.close();
+  }
+  return { path, names };
 };

@@ -1,4 +1,10 @@
 import { z } from "zod";
+import { javaScriptRouteInventorySchema } from "./javascriptRouteInventory.js";
+import {
+  canBorrowParsedJsonSnapshot,
+  immutableJsonSnapshotMember,
+  isImmutableJsonSnapshot,
+} from "../immutableJson.js";
 
 import {
   javascriptApplicationGraphSchema,
@@ -10,8 +16,7 @@ import {
   isValidatedImmutableJavaScriptSemanticGraph,
   type JavaScriptSemanticGraph,
 } from "./javascriptSemanticGraph.js";
-import { digestSchema } from "../digests.js";
-import { prefixedDigestSchema } from "../digests.js";
+import { digestSchema, prefixedDigestSchema } from "../digests.js";
 import { integrityContradictionSchema } from "../artifactGraph.js";
 import { artifactIntegrityPolicySchema } from "../artifactIntegrityPolicy.js";
 import { localPathStringSchema } from "../localPath.js";
@@ -21,9 +26,8 @@ import {
   javaScriptSourceSelectionSchema,
 } from "./javascriptSourceSelection.js";
 
-const countSchema = z.number().int().min(0);
+const countSchema = z.int().min(0);
 
-/** Public target-free request for static JavaScript application analysis. */
 export const analyzeJavaScriptApplicationInputSchema = z.strictObject({
   input_path: localPathStringSchema,
   format: z.enum(["auto", "asar", "directory"]).default("auto"),
@@ -32,7 +36,6 @@ export const analyzeJavaScriptApplicationInputSchema = z.strictObject({
   ...javaScriptAnalysisResourceControlsSchema.shape,
 });
 
-/** Compact counts for the high-level Electron architecture/security surface. */
 const electronBoundarySummarySchema = z.strictObject({
   browser_windows: countSchema,
   explicit_web_preferences: countSchema,
@@ -55,6 +58,9 @@ const electronBoundarySummarySchema = z.strictObject({
   resolved_utility_entrypoints: countSchema,
   native_addon_bindings: countSchema,
   resolved_native_addon_bindings: countSchema,
+  protocol_registrations: countSchema,
+  v8_cached_data_compilations: countSchema.exactOptional(),
+  electron_semantics: z.enum(["recovered", "partial", "empty"]).exactOptional(),
 });
 
 const reconstructionStatisticsSchema = z.strictObject({
@@ -63,6 +69,7 @@ const reconstructionStatisticsSchema = z.strictObject({
   text_bytes_read: countSchema,
   invalid_utf8_files: countSchema,
   parsed_javascript_files: countSchema,
+  skipped_javascript_files: countSchema,
   visited_ast_nodes: countSchema,
   findings: countSchema,
   modules: countSchema,
@@ -82,6 +89,7 @@ const applicationAnalysisResultShape = z.strictObject({
   statistics: reconstructionStatisticsSchema,
   limitations: z.array(z.string().min(1)),
   semantic_graph: javaScriptSemanticGraphSchema,
+  route_inventory: javaScriptRouteInventorySchema.exactOptional(),
 });
 
 type BindingIssue = {
@@ -113,6 +121,27 @@ function* checkApplicationBindingsSteps(
   try {
     for (const node of result.graph.nodes) {
       applicationNodeIds.add(node.node_id);
+      if (
+        node.kind === "artifact" &&
+        (node.identity.strategy !== "content-digest" ||
+          node.identity.sha256 !== result.root_artifact_sha256)
+      ) {
+        for (const observation of node.observations) {
+          if (observation.evidence.extractor.operation === "inventory-root") {
+            context.addIssue({
+              code: "custom",
+              path: ["root_artifact_sha256"],
+              message:
+                "Application artifact root must match the declared root SHA-256",
+            });
+            break;
+          }
+          if (++examined === 4096) {
+            examined = 0;
+            yield;
+          }
+        }
+      }
       if (++examined === 4096) {
         examined = 0;
         yield;
@@ -150,7 +179,6 @@ function* checkApplicationBindingsSteps(
   }
 }
 
-/** JavaScript application analysis with an authenticated semantic companion. */
 export const javascriptApplicationAnalysisResultSchema =
   applicationAnalysisResultShape.superRefine((result, context) => {
     const steps = checkApplicationBindingsSteps(result, context);
@@ -168,34 +196,102 @@ const ownedAnalysisResultShape = applicationAnalysisResultShape.extend({
   ),
 });
 
-/** Reuse exact owned graphs while validating metadata and cross-graph bindings. */
+const validatedImmutableResults = new WeakSet<object>();
+const isValidatedImmutableResult = (
+  input: unknown,
+): input is JavaScriptApplicationAnalysisResult =>
+  typeof input === "object" &&
+  input !== null &&
+  validatedImmutableResults.has(input);
+
+const ownedFastPathResults = new WeakSet<object>();
+
 export function* parseOwnedJavaScriptApplicationAnalysisSteps(
   input: unknown,
 ): Generator<void, JavaScriptApplicationAnalysisResult> {
+  if (isValidatedImmutableResult(input)) return input;
   const prepared = ownedAnalysisResultShape.safeParse(input);
-  if (!prepared.success)
-    return javascriptApplicationAnalysisResultSchema.parse(input);
-  const issues: BindingIssue[] = [];
-  yield* checkApplicationBindingsSteps(prepared.data, {
-    addIssue: (issue) => {
-      issues.push(issue);
-    },
-  });
-  if (issues.length > 0) throw new z.ZodError(issues);
-  return prepared.data;
+  if (prepared.success) {
+    const issues: BindingIssue[] = [];
+    yield* checkApplicationBindingsSteps(prepared.data, {
+      addIssue: (issue) => {
+        issues.push(issue);
+      },
+    });
+    if (issues.length > 0) throw new z.ZodError(issues);
+    ownedFastPathResults.add(prepared.data);
+    return prepared.data;
+  }
+  const result = javascriptApplicationAnalysisResultSchema.parse(input);
+  if (canBorrowParsedJsonSnapshot(input, result)) {
+    validatedImmutableResults.add(input);
+    return input;
+  }
+  return result;
 }
 
-/** Parsed public JavaScript application analysis request. */
+const OWNED_GRAPH_FIELDS: ReadonlySet<string> = new Set([
+  "graph",
+  "semantic_graph",
+]);
+
+const matchesSealedOwnedResult = (sealed: object, parsed: object): boolean => {
+  if (Object.getPrototypeOf(sealed) !== Object.getPrototypeOf(parsed))
+    return false;
+  const keys = Reflect.ownKeys(sealed);
+  if (keys.length !== Reflect.ownKeys(parsed).length) return false;
+  for (const key of keys) {
+    if (typeof key !== "string") return false;
+    const a = Object.getOwnPropertyDescriptor(sealed, key);
+    const b = Object.getOwnPropertyDescriptor(parsed, key);
+    if (
+      a === undefined ||
+      b === undefined ||
+      !Object.hasOwn(a, "value") ||
+      !Object.hasOwn(b, "value") ||
+      a.enumerable !== b.enumerable
+    )
+      return false;
+    if (
+      OWNED_GRAPH_FIELDS.has(key)
+        ? a.value !== b.value
+        : !canBorrowParsedJsonSnapshot(
+            immutableJsonSnapshotMember(sealed, key),
+            b.value,
+          )
+    )
+      return false;
+  }
+  return true;
+};
+
+export function* admitSealedOwnedJavaScriptApplicationResultSteps(
+  result: JavaScriptApplicationAnalysisResult,
+): Generator<void, boolean> {
+  if (!ownedFastPathResults.has(result) || !isImmutableJsonSnapshot(result))
+    return false;
+  const prepared = ownedAnalysisResultShape.safeParse(result);
+  if (!prepared.success || !matchesSealedOwnedResult(result, prepared.data))
+    return false;
+  let bound = true;
+  yield* checkApplicationBindingsSteps(prepared.data, {
+    addIssue: () => {
+      bound = false;
+    },
+  });
+  if (!bound) return false;
+  validatedImmutableResults.add(result);
+  return true;
+}
+
 export type AnalyzeJavaScriptApplicationInput = z.infer<
   typeof analyzeJavaScriptApplicationInputSchema
 >;
 
-/** Validated high-level JavaScript application analysis result. */
 export type JavaScriptApplicationAnalysisResult = z.infer<
   typeof javascriptApplicationAnalysisResultSchema
 >;
 
-/** Validated high-level Electron boundary counts. */
 export type ElectronBoundarySummary = z.infer<
   typeof electronBoundarySummarySchema
 >;

@@ -1,0 +1,516 @@
+import { z } from "zod";
+
+import {
+  CLI_COMPLETION_SHELLS,
+  declaredSensitiveValues,
+  type CliGlobalArguments,
+} from "../cliBuiltinArguments.js";
+import { redactExplicitText } from "../domain/explicitSensitiveValues.js";
+import {
+  CLI_DOCUMENT_OUTPUT_FORMATS,
+  readCliOutputArguments,
+  structuredOutputRequested,
+  renderCliDocument,
+  renderCliOutputArgumentError,
+  type CliOutputFormat,
+  type ParsedCliOutputArguments,
+} from "./cliOutput.js";
+import { formatCliOutput } from "./cliOutputFormatter.js";
+import { estimateTokenCount } from "tokenx";
+import { jsonLinesErrorRecord } from "./jsonLines.js";
+import { formatTokenWindow } from "./tokenWindow.js";
+import { PRODUCT_IDENTITY } from "../identity.js";
+import {
+  commandSchemaDocument,
+  llmsContent,
+  type LlmsSource,
+} from "./commandManifests.js";
+import { cliCommands } from "./commandRegistry.js";
+import { suggestCommand } from "./commandSuggestion.js";
+import { unknownCommandReply } from "./unknownCommandReply.js";
+import { cliFailurePresentation, renderFailure } from "./outputEnvelope.js";
+import {
+  availableUpdate,
+  refreshUpdateCache,
+  UPDATE_CHECK_FLAG,
+  updateNoticeCta,
+  type UpdateEnvironment,
+} from "./updateNotice.js";
+import {
+  CLI_CUSTOM_GLOBAL_OPTIONS,
+  commandGlobalOptions,
+  formatCommandHelp,
+  formatCommandListHelp,
+  formatRegisteredCommandHelp,
+  type HelpCommandRow,
+} from "./help.js";
+import { MCP_SUBCOMMANDS } from "./mcpBuiltinCommands.js";
+import {
+  recordedCliRootCommands,
+  type RecordedCliRootCommand,
+} from "../recordedCliCommandRegistrations.js";
+import type { CliInstance } from "./types.js";
+
+export const CLI_DESCRIPTION =
+  "Reverse engineer anything from your terminal or agent.";
+
+export const MCP_GROUP_DESCRIPTION = "Register as MCP server";
+export const COMPLETIONS_DESCRIPTION = "Generate shell completion script";
+
+export const CLI_UPDATE_REFUSAL = {
+  code: "UPDATE_FAILED",
+  message:
+    "Use 'rea update' to update the identified installation. The '--update' alias accepts only global output flags.",
+} as const;
+
+const HELP_SHELLS = [...CLI_COMPLETION_SHELLS].sort();
+
+const completionsHint = (name: string): string => {
+  const rows = [
+    ["bash", `eval "$(${name} completions bash)"`, "# add to ~/.bashrc"],
+    [
+      "fish",
+      `${name} completions fish | source`,
+      "# add to ~/.config/fish/config.fish",
+    ],
+    ["nushell", `see \`${name} completions nushell\``, "# add to config.nu"],
+    ["zsh", `eval "$(${name} completions zsh)"`, "# add to ~/.zshrc"],
+  ] as const;
+  const shellWidth = Math.max(...rows.map(([shell]) => shell.length));
+  const commandWidth = Math.max(...rows.map(([, command]) => command.length));
+  return `Setup:\n${rows
+    .map(
+      ([shell, command, comment]) =>
+        `  ${shell.padEnd(shellWidth)}  ${command.padEnd(commandWidth)}  ${comment}`,
+    )
+    .join("\n")}`;
+};
+
+const rootHelpCommands = (cli: CliInstance): readonly HelpCommandRow[] =>
+  cliCommands(cli).map(({ name, definition }) => ({
+    name,
+    description: definition.description,
+  }));
+
+const rootPage = (cli: CliInstance, invocation: Invocation): string =>
+  formatRootHelp(cli.name, invocation.rootCommands ?? rootHelpCommands(cli));
+
+export const recordedRootPage = (
+  global: CliGlobalArguments,
+  controls: ParsedCliOutputArguments,
+  stdoutIsTerminal: boolean,
+): string | undefined => {
+  const commands = recordedCliRootCommands();
+  if (commands === undefined) return undefined;
+  const name = PRODUCT_IDENTITY.cliBinary;
+  const page = global.flags.has("--llms")
+    ? llmsPage(name, { recorded: commands.toSorted(byCommandName) }, controls)
+    : answer(formatRootHelp(name, commands));
+  return presentDiscoveryAnswer(page, controls, stdoutIsTerminal);
+};
+
+const byCommandName = (
+  left: { readonly name: string },
+  right: { readonly name: string },
+): number => left.name.localeCompare(right.name);
+
+const formatRootHelp = (
+  name: string,
+  commands: readonly HelpCommandRow[],
+): string =>
+  formatCommandListHelp(name, {
+    version: PRODUCT_IDENTITY.packageVersion,
+    description: CLI_DESCRIPTION,
+    commands: commands.toSorted(byCommandName),
+    globalOptions: {
+      ...commandGlobalOptions,
+      root: {
+        integrations: [
+          { name: "completions", description: COMPLETIONS_DESCRIPTION },
+          {
+            name: "mcp",
+            description: `${MCP_GROUP_DESCRIPTION} (${[...MCP_SUBCOMMANDS.keys()].join(", ")})`,
+          },
+        ],
+      },
+    },
+  });
+
+const integrationIndex = (
+  command: readonly string[],
+  name: string,
+  integration: string,
+): number =>
+  command[0] === integration
+    ? 0
+    : command[0] === name && command[1] === integration
+      ? 1
+      : -1;
+
+type DiscoveryAnswer =
+  | {
+      readonly kind: "text";
+      readonly text: string;
+      readonly exitCode: number;
+    }
+  | {
+      readonly kind: "rendered";
+      readonly text: string;
+      readonly exitCode: number;
+    }
+  | { readonly kind: "markup"; readonly text: string; readonly exitCode: 0 }
+  | {
+      readonly kind: "document";
+      readonly value: unknown;
+      readonly format: CliOutputFormat;
+      readonly tokens: boolean;
+      readonly exitCode: number;
+    };
+
+const answer = (text: string, exitCode = 0): DiscoveryAnswer => ({
+  kind: "text",
+  text: text.endsWith("\n") ? text : `${text}\n`,
+  exitCode,
+});
+const renderedAnswer = (text: string, exitCode = 0): DiscoveryAnswer => ({
+  kind: "rendered",
+  text,
+  exitCode,
+});
+const failureAnswer = (
+  ...inputs: Parameters<typeof renderFailure>
+): DiscoveryAnswer => renderedAnswer(renderFailure(...inputs), 1);
+const markupAnswer = (text: string): DiscoveryAnswer => ({
+  kind: "markup",
+  text,
+  exitCode: 0,
+});
+const documentAnswer = (
+  value: unknown,
+  format: CliOutputFormat,
+  tokens = true,
+  exitCode = 0,
+): DiscoveryAnswer => ({ kind: "document", value, format, tokens, exitCode });
+
+const presentDiscoveryAnswer = (
+  result: DiscoveryAnswer,
+  controls: ParsedCliOutputArguments,
+  stdoutIsTerminal: boolean,
+): string => {
+  if (result.kind === "rendered") return result.text;
+  if (result.kind === "text")
+    return result.exitCode !== 0 && controls.format === "jsonl"
+      ? renderCliDocument(jsonLinesErrorRecord(result.text), "jsonl", false)
+      : result.text;
+  let encoded: string;
+  if (result.kind === "markup") encoded = result.text;
+  else {
+    const value =
+      result.format === "jsonl" && result.exitCode !== 0
+        ? jsonLinesErrorRecord(result.value)
+        : result.value;
+    encoded =
+      result.format === "json" || result.format === "jsonl"
+        ? renderCliDocument(value, result.format, stdoutIsTerminal)
+        : formatCliOutput(value, result.format);
+  }
+  const text = encoded.endsWith("\n") ? encoded : `${encoded}\n`;
+  if ((result.kind === "document" && !result.tokens) || result.exitCode !== 0)
+    return text;
+  if (controls.tokenCount) return `${estimateTokenCount(text)}\n`;
+  if (!controls.tokenWindow) return text;
+  const window = formatTokenWindow(text, controls);
+  return window.truncated ? `${window.text}\n` : text;
+};
+
+const llmsPage = (
+  name: string,
+  source: LlmsSource,
+  controls: ParsedCliOutputArguments,
+): DiscoveryAnswer => {
+  const content = llmsContent(
+    source,
+    { name, description: CLI_DESCRIPTION, globals: CLI_CUSTOM_GLOBAL_OPTIONS },
+    controls,
+  );
+  return typeof content === "string"
+    ? markupAnswer(content)
+    : documentAnswer(content, controls.format);
+};
+
+const llmsAnswer = (
+  cli: CliInstance,
+  global: CliGlobalArguments,
+  full: boolean,
+): DiscoveryAnswer => {
+  const controls = readCliOutputArguments(global);
+  const { validation } = controls;
+  if (!validation.ok)
+    return renderedAnswer(renderCliOutputArgumentError(validation), 1);
+  const scoped = cliCommands(cli).find(
+    ({ name }) => name === global.command[0],
+  );
+  const commands =
+    scoped === undefined ? cliCommands(cli).toSorted(byCommandName) : [scoped];
+  return llmsPage(cli.name, { commands, full }, controls);
+};
+
+const schemaAnswer = (
+  cli: CliInstance,
+  global: CliGlobalArguments,
+  { started, stdoutIsTerminal, rootCommands }: Invocation,
+): DiscoveryAnswer | undefined => {
+  const name = global.command[0]!;
+  const entry = cliCommands(cli).find((command) => command.name === name);
+  const controls = readCliOutputArguments(global);
+  const { format, formatExplicit, validation } = controls;
+  if (entry === undefined) {
+    const suggestion = suggestCommand(
+      name,
+      (rootCommands ?? cliCommands(cli)).map((command) => command.name),
+    );
+    const { command, cta, failure } = unknownCommandReply({
+      name: cli.name,
+      global,
+      commandIndex: 0,
+      suggestion,
+    });
+    if (!structuredOutputRequested(controls) || !validation.ok)
+      return answer(`Error: ${failure.message}`, 1);
+    return failureAnswer(
+      failure,
+      { command, duration: `${Math.round(performance.now() - started)}ms` },
+      cta,
+      cliFailurePresentation(controls, false),
+      stdoutIsTerminal,
+    );
+  }
+  if (!validation.ok)
+    return renderedAnswer(renderCliOutputArgumentError(validation), 1);
+  return documentAnswer(
+    commandSchemaDocument(entry, CLI_CUSTOM_GLOBAL_OPTIONS),
+    formatExplicit ? format : "toon",
+  );
+};
+
+interface Invocation {
+  readonly environment: UpdateEnvironment;
+  readonly stdoutIsTerminal: boolean;
+  readonly started: number;
+  readonly rootCommands?: readonly RecordedCliRootCommand[] | undefined;
+}
+
+const updateRefusalAnswer = (
+  global: CliGlobalArguments,
+  invocation: Invocation,
+): DiscoveryAnswer => {
+  const controls = readCliOutputArguments(global);
+  const failure = {
+    ...CLI_UPDATE_REFUSAL,
+    message: redactExplicitText(
+      CLI_UPDATE_REFUSAL.message,
+      declaredSensitiveValues(global.command),
+    ),
+  };
+  return invocation.stdoutIsTerminal && !structuredOutputRequested(controls)
+    ? answer(`Error (${failure.code}): ${failure.message}`, 1)
+    : documentAnswer(
+        failure,
+        cliFailurePresentation(controls, false).format,
+        false,
+        1,
+      );
+};
+
+const retiredMcpAnswer = (
+  cli: CliInstance,
+  global: CliGlobalArguments,
+  invocation: Invocation,
+): DiscoveryAnswer => {
+  const controls = readCliOutputArguments(global);
+  const sensitive = declaredSensitiveValues(global.command);
+  const text = (value: string): string => redactExplicitText(value, sensitive);
+  return failureAnswer(
+    {
+      code: "MCP_MODE_REMOVED",
+      message: text(
+        `Per-command --mcp has been removed. Use '${cli.name} mcp' to start REA's MCP server.`,
+      ),
+    },
+    {
+      command: text(global.command[0] ?? cli.name),
+      duration: `${Math.round(performance.now() - invocation.started)}ms`,
+    },
+    {
+      description: text("Suggested command:"),
+      commands: [{ command: text(`${cli.name} mcp`) }],
+    },
+    cliFailurePresentation(
+      controls,
+      invocation.stdoutIsTerminal && !structuredOutputRequested(controls),
+    ),
+    invocation.stdoutIsTerminal,
+  );
+};
+
+const unknownCommandAnswer = (
+  cli: CliInstance,
+  global: CliGlobalArguments,
+  { environment, stdoutIsTerminal, started, rootCommands }: Invocation,
+): DiscoveryAnswer | undefined => {
+  const controls = readCliOutputArguments(global);
+  const selectedFormat = controls.formatExplicit ? controls.format : "toon";
+  const human = stdoutIsTerminal && !structuredOutputRequested(controls);
+  const unknown = global.command[0]!;
+  const suggestion = suggestCommand(unknown, [
+    ...(rootCommands ?? cliCommands(cli)).map(({ name }) => name),
+    "completions",
+    "mcp",
+  ]);
+  const update = human
+    ? availableUpdate(cli.name, PRODUCT_IDENTITY.packageVersion, environment)
+    : undefined;
+  const notice =
+    update === undefined
+      ? []
+      : updateNoticeCta(cli.name, update, environment).commands;
+  const { command, cta, failure } = unknownCommandReply({
+    name: cli.name,
+    global,
+    commandIndex: 0,
+    suggestion,
+    additionalCommands: notice,
+  });
+  return failureAnswer(
+    failure,
+    {
+      command,
+      duration: `${Math.round(performance.now() - started)}ms`,
+    },
+    cta,
+    cliFailurePresentation(controls, human, selectedFormat),
+    stdoutIsTerminal,
+  );
+};
+
+const discoveryAnswer = (
+  cli: CliInstance,
+  global: CliGlobalArguments,
+  invocation: Invocation,
+): DiscoveryAnswer | undefined => {
+  const { command, flags } = global;
+  const help = flags.has("--help") || flags.has("-h");
+  if (flags.has("--update") && !help)
+    return updateRefusalAnswer(global, invocation);
+  if (flags.has("--mcp"))
+    return command.length === 0
+      ? undefined
+      : retiredMcpAnswer(cli, global, invocation);
+  if (flags.has("--llms") || flags.has("--llms-full"))
+    return llmsAnswer(cli, global, flags.has("--llms-full"));
+  const completions = integrationIndex(command, cli.name, "completions");
+  if (completions >= 0) {
+    const shell = command[completions + 1];
+    if (
+      !help &&
+      shell !== undefined &&
+      !HELP_SHELLS.includes(shell as (typeof HELP_SHELLS)[number])
+    )
+      return answer(
+        redactExplicitText(
+          `Error (INVALID_SHELL): Unknown shell '${shell}'. Supported: ${HELP_SHELLS.join(", ")}`,
+          declaredSensitiveValues(global.command),
+        ),
+        1,
+      );
+    if (!help && command.length > completions + 2)
+      return answer(
+        "Error (PARSE_ERROR): completions expects exactly one shell. Use 'rea completions --help' for usage.",
+        1,
+      );
+    return help || shell === undefined
+      ? answer(
+          formatCommandHelp(`${cli.name} completions`, {
+            description: COMPLETIONS_DESCRIPTION,
+            args: z.object({
+              shell: z
+                .enum(HELP_SHELLS)
+                .describe("Shell to generate completions for"),
+            }),
+            hint: completionsHint(cli.name),
+          }),
+        )
+      : undefined;
+  }
+  const mcp = integrationIndex(command, cli.name, "mcp");
+  if (mcp >= 0) {
+    const subcommand = command[mcp + 1];
+    if (!subcommand)
+      return answer(
+        formatCommandListHelp(`${cli.name} mcp`, {
+          description: MCP_GROUP_DESCRIPTION,
+          commands: [...MCP_SUBCOMMANDS].map(([name, { description }]) => ({
+            name,
+            description,
+          })),
+          globalOptions: { formats: CLI_DOCUMENT_OUTPUT_FORMATS },
+        }),
+      );
+    return help && subcommand === "doctor"
+      ? answer(
+          formatCommandHelp(`${cli.name} mcp doctor`, {
+            description: MCP_SUBCOMMANDS.get("doctor")!.description,
+          }),
+        )
+      : undefined;
+  }
+  if (flags.has("--version") && !help)
+    return answer(PRODUCT_IDENTITY.packageVersion);
+  if (command.length === 0) return answer(rootPage(cli, invocation));
+  if (help) {
+    const entry = cliCommands(cli).find(({ name }) => name === command[0]);
+    if (entry === undefined) return answer(rootPage(cli, invocation));
+    return answer(formatRegisteredCommandHelp(cli.name, entry));
+  }
+  if (flags.has("--schema")) return schemaAnswer(cli, global, invocation);
+  if (cliCommands(cli).some(({ name }) => name === command[0]))
+    return undefined;
+  return unknownCommandAnswer(cli, global, invocation);
+};
+
+type ServeOptions = NonNullable<Parameters<CliInstance["serve"]>[1]>;
+
+export const serveDiscovery = (
+  cli: CliInstance,
+  global: CliGlobalArguments,
+  options: ServeOptions,
+  environment: UpdateEnvironment,
+  stdoutIsTerminal: boolean,
+  rootCommands?: readonly RecordedCliRootCommand[],
+): Promise<void> | undefined => {
+  if (global.flags.has(UPDATE_CHECK_FLAG))
+    return refreshUpdateCache(
+      cli.name,
+      PRODUCT_IDENTITY.packageVersion,
+      environment,
+    );
+  const result = discoveryAnswer(cli, global, {
+    environment,
+    stdoutIsTerminal,
+    started: performance.now(),
+    rootCommands,
+  });
+  if (result === undefined) return undefined;
+  (options.stdout ?? ((text: string) => process.stdout.write(text)))(
+    presentDiscoveryAnswer(
+      result,
+      readCliOutputArguments(global),
+      stdoutIsTerminal,
+    ),
+  );
+  if (result.exitCode !== 0) {
+    if (options.exit !== undefined) options.exit(result.exitCode);
+    else process.exitCode = result.exitCode;
+  }
+  return Promise.resolve();
+};

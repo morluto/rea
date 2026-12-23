@@ -1,17 +1,10 @@
-import {
-  access,
-  chmod,
-  mkdir,
-  readFile,
-  rm,
-  writeFile,
-} from "node:fs/promises";
+import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, onTestFinished } from "vitest";
 import { AndroidAnalysisService } from "../../../src/application/android/AndroidAnalysisService.js";
 import { createAndroidAnalysisProvider } from "../../../src/composition/android.js";
-import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
+import { ProviderAdapterError } from "../../../src/domain/providerAdapterError.js";
 import {
   ProviderProcessSupervisor,
   spawnOwnedProviderProcess,
@@ -23,11 +16,11 @@ import { writeJadxJarInventory } from "./jadxJar.js";
 
 const fixture = fileURLToPath(new URL("./jadx-mcp.mjs", import.meta.url));
 
-/** Real owned subprocess running a synthetic MCP producer, with no module mocks. */
 export const createJadxProtocolFixture = async (
   mode = "normal",
   cleanupFailure?: () => boolean,
   inventory?: { readonly classCount?: number },
+  settings: Readonly<Record<string, string>> = {},
 ) => {
   const root = await createTestTempDirectory("rea-android-boundary-");
   const apk = join(root, "fixture.apk");
@@ -39,7 +32,7 @@ export const createJadxProtocolFixture = async (
   await mkdir(javaBin, { recursive: true });
   await writeFile(
     java,
-    `#!/usr/bin/env node\nif (process.argv[2] === "--list-modules") { require("node:fs").appendFileSync(${JSON.stringify(javaProbeLog)}, "probe\\n"); console.log("java.base@21.0.0\\njdk.compiler@21.0.0"); }\n`,
+    `#!/usr/bin/env node\nif (process.argv.slice(2).join(" ") === "--list-modules -XX:-UsePerfData") { require("node:fs").appendFileSync(${JSON.stringify(javaProbeLog)}, "probe\\n"); console.log("java.base@21.0.0\\njdk.compiler@21.0.0"); }\n`,
   );
   await chmod(java, 0o755);
   await writeOrderedZip(apk, ["AndroidManifest.xml", "classes.dex"]);
@@ -53,9 +46,14 @@ export const createJadxProtocolFixture = async (
     legacyJavaOptions: string | undefined;
   }[] = [];
   const environment: NodeJS.ProcessEnv = {
-    ...process.env,
+    ...Object.fromEntries(
+      Object.entries(process.env).filter(
+        ([name]) => !name.startsWith("REA_JADX_"),
+      ),
+    ),
     JAVA_HOME: javaHome,
     REA_JADX_MCP_JAR: jar,
+    ...settings,
   };
   const provider = createAndroidAnalysisProvider(
     environment,
@@ -85,27 +83,24 @@ export const createJadxProtocolFixture = async (
           options.env?._JAVA_OPTIONS ?? options.hostEnvironment?._JAVA_OPTIONS,
       });
       if (mode === "cleanup-failure" || cleanupFailure !== undefined) {
-        onTestFinished(async () => {
-          const supervisor = new ProviderProcessSupervisor({
+        const supervisor = new ProviderProcessSupervisor(
+          {
             ...spawned,
             ownsProcessLifetime: true,
             cleanup: () => cleanupOwnedProcessGroup(spawned.ownership),
-          });
-          // The SDK can close the child transport before process exit settles.
-          // Retry retained ownership without bypassing the supervisor's proof.
-          // Retain the entire stop result so an incomplete teardown failure reports its reason.
+          },
+          { captureStdout: false, maxDiagnosticBytes: 0 },
+        );
+        onTestFinished(async () => {
           await expect
-            .poll(
-              async () => {
-                const stopped = await supervisor.stop();
-                if (stopped.status === "incomplete")
-                  throw new Error(
-                    `Owned process cleanup incomplete: ${stopped.reason}`,
-                  );
-                return stopped.status;
-              },
-              { timeout: 5_000 },
-            )
+            .poll(async () => {
+              const stopped = await supervisor.stop();
+              if (stopped.status === "incomplete")
+                throw new Error(
+                  `Owned process cleanup incomplete: ${stopped.reason}`,
+                );
+              return stopped.status;
+            })
             .not.toBe("incomplete");
           if (options.cwd !== undefined)
             await rm(options.cwd, { recursive: true, force: true });
@@ -130,7 +125,8 @@ export const createJadxProtocolFixture = async (
     } catch (cause) {
       if (
         mode !== "cleanup-failure" ||
-        !(cause instanceof ProviderCleanupError) ||
+        !(cause instanceof ProviderAdapterError) ||
+        !cause.cleanupIncomplete ||
         cause.providerId !== "jadx"
       )
         throw cause;
@@ -148,21 +144,4 @@ export const createJadxProtocolFixture = async (
       return contents.split("\n").filter(Boolean).length;
     },
   };
-};
-
-/** Verify only this fixture's acquired group and workspace, without scanning unrelated host environments. */
-export const verifyJadxFixtureCleanup = async (
-  launches: Awaited<ReturnType<typeof createJadxProtocolFixture>>["launches"],
-): Promise<void> => {
-  for (const launch of launches) {
-    const pid = launch.pid;
-    if (pid !== undefined)
-      expect(() => process.kill(-pid, 0)).toThrowError(
-        expect.objectContaining({ code: "ESRCH" }),
-      );
-    if (launch.cwd !== undefined)
-      await expect(access(launch.cwd)).rejects.toMatchObject({
-        code: "ENOENT",
-      });
-  }
 };

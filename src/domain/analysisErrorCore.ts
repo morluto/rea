@@ -1,26 +1,94 @@
 import type { JsonValue } from "./jsonValue.js";
+import type { SelectorRecovery } from "./selectorRecovery.js";
+import type { AnalysisParameterLimit } from "./analysisSettings.js";
+import type { FixedAllowance } from "./fixedAllowanceRemediation.js";
+import type {
+  AmbiguousSelector,
+  HostCapacityAdmission,
+} from "./analysisRefusal.js";
+import type { ArtifactIntegrityCheck } from "./artifactOperationError.js";
+import {
+  TARGET_FAILURE_PROJECTIONS,
+  type TargetFailure,
+  type TargetFailureFacts,
+  type TargetFailureKind,
+  type TargetFailureOf,
+} from "./targetFailure.js";
 import {
   AnalysisError,
   type AnalysisErrorOptions,
+  type ExclusiveLimitOrRemediation,
 } from "./analysisErrorBase.js";
 
-/** A readable supplied artifact lies outside this operation's supported target formats. */
-export class AnalysisUnsupportedTargetError extends AnalysisError {
-  readonly _tag = "AnalysisUnsupportedTargetError";
-  /** Refusal-specific recovery, when the producer knows an available workflow. */
-  readonly remediationAction: string | undefined;
+export class AnalysisTargetFailureError extends AnalysisError {
+  readonly _tag = "AnalysisTargetFailureError";
+  readonly failure: TargetFailure;
   constructor(
     readonly operation: string,
     readonly path: string,
-    readonly reason: string,
-    options?: AnalysisErrorOptions & { readonly remediationAction?: string },
+    failure: TargetFailure,
+    options?: AnalysisErrorOptions,
   ) {
-    super(`Unsupported target for ${operation} at ${path}: ${reason}`, options);
-    this.remediationAction = options?.remediationAction;
+    super(
+      `${TARGET_FAILURE_PROJECTIONS[failure.kind].title} ${failure.format} target for ${operation} at ${path}: ${failure.detail}`,
+      options,
+    );
+    this.failure = Object.freeze({ ...failure });
   }
 }
 
-/** An analysis or transport resource failure, distinct from malformed input or unsupported coverage. */
+type TargetFormSite = Pick<TargetFailureFacts, "offset" | "field">;
+
+export const unsupportedTarget = (
+  operation: string,
+  path: string,
+  format: string,
+  detail: string,
+  {
+    undecodedContent = false,
+    offset,
+    field,
+    ...options
+  }: AnalysisErrorOptions &
+    TargetFormSite & { readonly undecodedContent?: boolean } = {},
+): AnalysisTargetFailureError =>
+  new AnalysisTargetFailureError(
+    operation,
+    path,
+    {
+      kind: "unsupported",
+      format,
+      detail,
+      undecodedContent,
+      ...(offset === undefined ? {} : { offset }),
+      ...(field === undefined ? {} : { field }),
+    },
+    options,
+  );
+
+export const unrecognizedTarget = (
+  operation: string,
+  path: string,
+  format: string,
+  detail: string,
+  options: AnalysisErrorOptions = {},
+): AnalysisTargetFailureError =>
+  new AnalysisTargetFailureError(
+    operation,
+    path,
+    { kind: "unrecognized", format, detail },
+    options,
+  );
+
+export const targetFailureOfKind = <Kind extends TargetFailureKind>(
+  error: unknown,
+  ...kinds: readonly Kind[]
+): TargetFailureOf<Kind> | undefined =>
+  error instanceof AnalysisTargetFailureError &&
+  (kinds as readonly TargetFailureKind[]).includes(error.failure.kind)
+    ? (error.failure as TargetFailureOf<Kind>)
+    : undefined;
+
 export const ANALYSIS_RESOURCE_KINDS = [
   "memory",
   "cpu",
@@ -29,44 +97,363 @@ export const ANALYSIS_RESOURCE_KINDS = [
   "capacity",
 ] as const;
 
-/** A measured resource constraint or bounded admission refusal. */
 export class AnalysisResourceConstraintError extends AnalysisError {
   readonly _tag = "AnalysisResourceConstraintError";
-  readonly remediationAction: string | undefined;
+  readonly recovery: ResourceConstraintRecovery;
+  readonly requestSent: boolean | undefined;
 
   constructor(
     readonly operation: string,
     readonly resource: (typeof ANALYSIS_RESOURCE_KINDS)[number],
     readonly reason: string,
     readonly reportedLimits: Readonly<Record<string, JsonValue>> | null,
-    options?: AnalysisErrorOptions & { readonly remediationAction?: string },
+    options?: ExclusiveLimitOrRemediation &
+      ResourceConstraintRecovery & { readonly requestSent?: boolean },
   ) {
     super(`Resource constraint during ${operation}: ${reason}`, options);
-    this.remediationAction = options?.remediationAction;
+    this.recovery = resourceConstraintRecoveryFrom(options);
+    this.requestSent = options?.requestSent;
+  }
+
+  get remediationAction(): string | undefined {
+    return this.recovery.remediationAction;
+  }
+
+  get fixedAllowance(): FixedAllowance | undefined {
+    return this.recovery.fixedAllowance;
+  }
+
+  get hostCapacity(): HostCapacityAdmission | undefined {
+    return this.recovery.hostCapacity;
+  }
+
+  get retryable(): boolean | undefined {
+    return this.recovery.retryable;
   }
 }
 
-/** Provider-neutral invalid analysis input or output at an application boundary. */
+export const measuredHeapConstraint = (
+  operation: string,
+  reason: string,
+  reportedLimits: Readonly<Record<string, JsonValue>>,
+  remediationAction: string,
+): AnalysisResourceConstraintError =>
+  new AnalysisResourceConstraintError(
+    operation,
+    "memory",
+    reason,
+    reportedLimits,
+    {
+      measuredExhaustion: true,
+      remediationAction,
+    },
+  );
+
+export const UNREADABLE_ANALYSIS_OUTPUT_CLASSIFICATION = {
+  code: "unreadable_output",
+  category: "execution_failure",
+  retry: "never",
+} as const;
+
+export const REVIEW_UNREADABLE_ANALYSIS_OUTPUT =
+  "Review the reported details and any captured provider output. Correct the cause before retrying.";
+
+export const ANALYSIS_CANCELLED_CLASSIFICATION = {
+  code: "cancelled",
+  category: "cancelled",
+  retry: "same_call",
+} as const;
+
+export const RESTART_CANCELLED_ANALYSIS =
+  "Start the analysis again when ready.";
+
+const resourceConstraintRecoveryFrom = (
+  options: ResourceConstraintRecovery | undefined,
+): ResourceConstraintRecovery => {
+  if (options?.hostCapacity !== undefined)
+    return {
+      hostCapacity: {
+        ...options.hostCapacity,
+        derivation: { ...options.hostCapacity.derivation },
+      },
+      retryable: false,
+    };
+  if (options?.fixedAllowance !== undefined)
+    return {
+      fixedAllowance: options.fixedAllowance,
+      ...(options.retryable === undefined
+        ? {}
+        : { retryable: options.retryable }),
+    };
+  return {
+    ...(options?.remediationAction === undefined
+      ? {}
+      : { remediationAction: options.remediationAction }),
+    ...(options?.measuredExhaustion === undefined
+      ? {}
+      : { measuredExhaustion: options.measuredExhaustion }),
+    ...(options?.retryable === undefined
+      ? {}
+      : { retryable: options.retryable }),
+  };
+};
+
+export const reattributedResourceConstraint = (
+  operation: string,
+  error: AnalysisResourceConstraintError,
+  options?: Omit<AnalysisErrorOptions, "limit">,
+): AnalysisResourceConstraintError =>
+  new AnalysisResourceConstraintError(
+    operation,
+    error.resource,
+    error.reason,
+    error.reportedLimits,
+    {
+      ...options,
+      ...resourceConstraintRecovery(error),
+      ...(error.related === undefined ? {} : { related: error.related }),
+      ...(error.requestSent === undefined
+        ? {}
+        : { requestSent: error.requestSent }),
+    },
+  );
+
+export const fixedCeilingConstraint = (
+  operation: string,
+  resource: (typeof ANALYSIS_RESOURCE_KINDS)[number],
+  reason: string,
+  ceiling: FixedAllowance,
+  options?: AnalysisErrorOptions,
+): AnalysisResourceConstraintError =>
+  new AnalysisResourceConstraintError(operation, resource, reason, null, {
+    ...options,
+    retryable: false,
+    fixedAllowance: ceiling,
+  });
+
+export const parameterFileSizeConstraint = (
+  operation: string,
+  reason: string,
+  limit: AnalysisParameterLimit,
+  observedBytes: bigint | undefined,
+  options?: AnalysisErrorOptions,
+): AnalysisResourceConstraintError => {
+  if (observedBytes !== undefined && observedBytes > BigInt(limit.maximum))
+    return fixedCeilingConstraint(
+      operation,
+      "file-size",
+      reason,
+      {
+        name: `${limit.parameter} maximum`,
+        kind: "input",
+        limit: limit.maximum,
+        unit: limit.unit,
+      },
+      options,
+    );
+  const { parameter, effective_value: effective } = limit;
+  const required =
+    observedBytes === undefined ||
+    observedBytes > BigInt(Number.MAX_SAFE_INTEGER)
+      ? undefined
+      : Number(observedBytes);
+  return new AnalysisResourceConstraintError(
+    operation,
+    "file-size",
+    reason,
+    {
+      [parameter]: effective,
+      ...(required === undefined ? {} : { observed_file_bytes: required }),
+    },
+    {
+      ...options,
+      retryable: false,
+      limit: {
+        ...limit,
+        ...(required === undefined ? {} : { required_value: required }),
+      },
+    },
+  );
+};
+
+export const occupiedHostCapacityConstraint = (
+  operation: string,
+  reason: string,
+  reportedLimits: Readonly<Record<string, JsonValue>>,
+  options: Omit<AnalysisErrorOptions, "limit"> & {
+    readonly limit?: undefined;
+    readonly remediationAction: string;
+  },
+): AnalysisResourceConstraintError =>
+  new AnalysisResourceConstraintError(
+    operation,
+    "capacity",
+    reason,
+    reportedLimits,
+    { ...options, retryable: true, measuredExhaustion: true },
+  );
+
+export const sessionSettingConstraint = (
+  operation: string,
+  resource: (typeof ANALYSIS_RESOURCE_KINDS)[number],
+  reason: string,
+  reportedLimits: Readonly<Record<string, JsonValue>> | null,
+  options: Omit<AnalysisErrorOptions, "limit"> & {
+    readonly limit: NonNullable<AnalysisErrorOptions["limit"]>;
+    readonly remediationAction?: never;
+    readonly requestSent?: boolean;
+  },
+): AnalysisResourceConstraintError =>
+  new AnalysisResourceConstraintError(
+    operation,
+    resource,
+    reason,
+    reportedLimits,
+    { ...options, retryable: false },
+  );
+
+export const resourceConstraintRecovery = (
+  error: AnalysisResourceConstraintError,
+  text: (value: string) => string = (value) => value,
+): ExclusiveLimitOrRemediation & ResourceConstraintRecovery => {
+  const recovery = error.recovery;
+  if (recovery.hostCapacity !== undefined)
+    return {
+      hostCapacity: {
+        ...recovery.hostCapacity,
+        derivation: {
+          ...recovery.hostCapacity.derivation,
+          source: text(recovery.hostCapacity.derivation.source),
+        },
+      },
+      retryable: false,
+    };
+  const mapped =
+    recovery.fixedAllowance !== undefined
+      ? {
+          fixedAllowance: {
+            ...recovery.fixedAllowance,
+            name: text(recovery.fixedAllowance.name),
+            ...(recovery.fixedAllowance.narrowing === undefined
+              ? {}
+              : { narrowing: text(recovery.fixedAllowance.narrowing) }),
+          },
+          ...(recovery.retryable === undefined
+            ? {}
+            : { retryable: recovery.retryable }),
+        }
+      : {
+          ...(recovery.remediationAction === undefined
+            ? {}
+            : { remediationAction: text(recovery.remediationAction) }),
+          ...(recovery.measuredExhaustion === undefined
+            ? {}
+            : { measuredExhaustion: recovery.measuredExhaustion }),
+          ...(recovery.retryable === undefined
+            ? {}
+            : { retryable: recovery.retryable }),
+        };
+  const limit = error.limit;
+  if (limit === undefined) return mapped;
+  if ("control_kind" in limit && limit.control_kind === "environment")
+    return { ...mapped, limit };
+  return {
+    limit,
+    ...("measuredExhaustion" in recovery &&
+    recovery.measuredExhaustion !== undefined
+      ? { measuredExhaustion: recovery.measuredExhaustion }
+      : {}),
+    ...(recovery.retryable === undefined
+      ? {}
+      : { retryable: recovery.retryable }),
+  };
+};
+
+export type ResourceConstraintRecovery =
+  | {
+      readonly remediationAction?: string;
+      readonly fixedAllowance?: never;
+      readonly hostCapacity?: never;
+      readonly measuredExhaustion?: true;
+      readonly retryable?: boolean;
+    }
+  | {
+      readonly fixedAllowance: FixedAllowance;
+      readonly hostCapacity?: never;
+      readonly remediationAction?: never;
+      readonly retryable?: boolean;
+    }
+  | {
+      readonly hostCapacity: HostCapacityAdmission;
+      readonly limit?: undefined;
+      readonly fixedAllowance?: never;
+      readonly remediationAction?: never;
+      readonly measuredExhaustion?: never;
+      readonly retryable?: false;
+    };
+
 export class AnalysisProtocolError extends AnalysisError {
   readonly _tag = "AnalysisProtocolError";
+
+  override ownPresentation() {
+    return {
+      ...UNREADABLE_ANALYSIS_OUTPUT_CLASSIFICATION,
+      remediation: REVIEW_UNREADABLE_ANALYSIS_OUTPUT,
+    };
+  }
 }
 
-/** Caller input failed provider-neutral application parsing. */
+export type AnalysisInputErrorOptions = AnalysisErrorOptions &
+  (
+    | {
+        readonly conformsToInputContract?: false;
+        readonly userMessage?: string;
+        readonly remediationAction?: string;
+        readonly ambiguousSelector?: never;
+      }
+    | {
+        readonly conformsToInputContract: true;
+        readonly userMessage: string;
+        readonly remediationAction: string;
+        readonly ambiguousSelector?: never;
+      }
+    | {
+        readonly conformsToInputContract: true;
+        readonly userMessage: string;
+        readonly selectorRecovery: SelectorRecovery;
+        readonly remediationAction?: never;
+        readonly ambiguousSelector?: never;
+      }
+    | {
+        readonly conformsToInputContract?: true;
+        readonly userMessage?: string;
+        readonly remediationAction?: string;
+        readonly ambiguousSelector: AmbiguousSelector;
+      }
+  );
+
 export class AnalysisInputError extends AnalysisError {
   readonly _tag = "AnalysisInputError";
   override readonly userMessage: string | undefined;
+  readonly remediationAction: string | undefined;
+  readonly conformsToInputContract: boolean;
+  readonly ambiguousSelector: AmbiguousSelector | undefined;
 
   constructor(
     readonly operation: string,
-    options?: AnalysisErrorOptions & { readonly userMessage?: string },
+    options?: AnalysisInputErrorOptions,
     readonly issues: readonly AnalysisInputIssue[] = [],
   ) {
     super(`Invalid analysis input for ${operation}`, options);
     this.userMessage = options?.userMessage;
+    this.remediationAction = options?.remediationAction;
+    this.ambiguousSelector = options?.ambiguousSelector;
+    this.conformsToInputContract =
+      options?.conformsToInputContract ??
+      options?.ambiguousSelector !== undefined;
   }
 }
 
-/** Secret-safe correction metadata for one rejected caller argument. */
 export interface AnalysisInputIssue {
   readonly path: readonly (string | number)[];
   readonly reason:
@@ -76,22 +463,19 @@ export interface AnalysisInputIssue {
     | "out_of_range"
     | "invalid_value"
     | "invalid_format";
-  /** Schema-authored correction guidance for cross-field or custom checks. */
   readonly message?: string;
   readonly expected?: JsonValue;
+  readonly observed?: JsonValue;
   readonly minimum?: number;
   readonly maximum?: number;
 }
 
-/** Refusal-specific context a producer projects with an output failure. */
 export interface AnalysisOutputErrorOptions extends AnalysisErrorOptions {
-  /** Caller-facing explanation for a deterministic, diagnosable refusal. */
   readonly userMessage?: string;
   readonly remediationAction?: string;
   readonly cleanupOnly?: boolean;
 }
 
-/** Provider output failed provider-neutral application parsing. */
 export class AnalysisOutputError extends AnalysisError {
   readonly _tag = "AnalysisOutputError";
   override readonly userMessage: string | undefined;
@@ -108,14 +492,30 @@ export class AnalysisOutputError extends AnalysisError {
     this.remediationAction = options?.remediationAction;
     this.cleanupOnly = options?.cleanupOnly ?? false;
   }
+
+  override ownPresentation() {
+    return {
+      ...UNREADABLE_ANALYSIS_OUTPUT_CLASSIFICATION,
+      remediation:
+        this.remediationAction ??
+        this.userMessage ??
+        REVIEW_UNREADABLE_ANALYSIS_OUTPUT,
+    };
+  }
 }
 
-/** Selected provider cannot execute a declared analysis operation. */
 export class AnalysisCapabilityUnavailableError extends AnalysisError {
   readonly _tag = "AnalysisCapabilityUnavailableError";
   override readonly userMessage: string | undefined;
-  /** Incomplete cleanup must settle before the operation can be retried. */
-  readonly retryable: boolean;
+  readonly remediationAction: string | undefined;
+  readonly fallbackRemediationAction: string | undefined;
+  readonly siblingOperations: readonly string[] | undefined;
+  readonly siblingReasons: Readonly<Record<string, string>> | undefined;
+  readonly retry: "same_call" | "change_first" | "never";
+  get retryable(): boolean {
+    return this.retry === "same_call" && !this.cleanupIncomplete;
+  }
+  readonly alternatives: readonly string[];
 
   constructor(
     readonly providerId: string,
@@ -123,7 +523,12 @@ export class AnalysisCapabilityUnavailableError extends AnalysisError {
     readonly reason: string,
     options?: AnalysisErrorOptions & {
       readonly userMessage?: string;
-      readonly retryable?: boolean;
+      readonly remediationAction?: string;
+      readonly fallbackRemediationAction?: string;
+      readonly siblingOperations?: readonly string[];
+      readonly siblingReasons?: Readonly<Record<string, string>>;
+      readonly retry?: "same_call" | "change_first" | "never";
+      readonly alternatives?: readonly string[];
     },
   ) {
     super(
@@ -131,39 +536,164 @@ export class AnalysisCapabilityUnavailableError extends AnalysisError {
       options,
     );
     this.userMessage = options?.userMessage;
-    this.retryable = options?.retryable === true && !this.cleanupIncomplete;
+    this.remediationAction = options?.remediationAction;
+    this.fallbackRemediationAction = options?.fallbackRemediationAction;
+    this.siblingOperations = options?.siblingOperations;
+    this.siblingReasons = options?.siblingReasons;
+    this.retry = options?.retry ?? "never";
+    this.alternatives = Object.freeze([...(options?.alternatives ?? [])]);
   }
 }
 
-/** Caller cancellation won before provider-neutral work completed. */
 export class AnalysisCancelledError extends AnalysisError {
   readonly _tag = "AnalysisCancelledError";
+  override readonly userMessage: string | undefined;
 
   constructor(
     readonly operation: string,
-    options?: AnalysisErrorOptions,
+    options?: AnalysisErrorOptions & {
+      readonly userMessage?: string;
+    },
   ) {
     super(`Analysis operation was cancelled: ${operation}`, options);
+    this.userMessage = options?.userMessage;
+  }
+
+  override ownPresentation() {
+    return {
+      ...ANALYSIS_CANCELLED_CLASSIFICATION,
+      remediation: this.userMessage ?? RESTART_CANCELLED_ANALYSIS,
+    };
   }
 }
 
-/** Provider-neutral operation exceeded its declared execution deadline. */
+export type OwnerCancellationKind =
+  | "owner-closed"
+  | "startup-owner-closed"
+  | "deadline-elapsed"
+  | "no-longer-needed";
+
+const OWNER_CANCELLATION_MESSAGES: Readonly<
+  Record<OwnerCancellationKind, string>
+> = {
+  "owner-closed": "REA closed the owner of this operation before it completed",
+  "startup-owner-closed":
+    "REA closed the owner of this operation before it completed",
+  "deadline-elapsed": "An internal REA bound on this operation elapsed",
+  "no-longer-needed": "REA stopped work whose result is no longer needed",
+};
+
+export class OwnerCancellation extends Error {
+  override readonly name = "OwnerCancellation";
+  private constructor(readonly kind: OwnerCancellationKind) {
+    super(OWNER_CANCELLATION_MESSAGES[kind]);
+  }
+
+  static readonly ownerClosed = new OwnerCancellation("owner-closed");
+
+  static readonly startupOwnerClosed = new OwnerCancellation(
+    "startup-owner-closed",
+  );
+
+  static readonly deadlineElapsed = new OwnerCancellation("deadline-elapsed");
+
+  static readonly noLongerNeeded = new OwnerCancellation("no-longer-needed");
+}
+
+export type CallerAbortKind =
+  | "interrupt"
+  | "terminate"
+  | "request-cancelled"
+  | "client-disconnected";
+
+const CALLER_ABORT_MESSAGES: Readonly<Record<CallerAbortKind, string>> = {
+  interrupt: "The caller interrupted this operation (SIGINT)",
+  terminate: "The caller terminated this operation (SIGTERM)",
+  "request-cancelled": "The MCP client cancelled this request",
+  "client-disconnected": "The client disconnected before this request settled",
+};
+
+export class CallerAbort extends DOMException {
+  constructor(
+    readonly kind: CallerAbortKind,
+    readonly clientReason?: unknown,
+  ) {
+    super(CALLER_ABORT_MESSAGES[kind], "AbortError");
+  }
+
+  static forProcessSignal(signal: "SIGINT" | "SIGTERM"): CallerAbort {
+    return new CallerAbort(signal === "SIGINT" ? "interrupt" : "terminate");
+  }
+}
+
+export interface CarriedCancellationReason {
+  readonly carried: unknown;
+}
+
+export const carriedReason = (reason: unknown): CarriedCancellationReason => ({
+  carried: reason,
+});
+
+export type CancellationReason =
+  | AbortSignal
+  | AnalysisCancelledError
+  | CarriedCancellationReason
+  | OwnerCancellation;
+
+export type AbortedSignal = AbortSignal & { readonly aborted: true };
+
+export const isAborted = (
+  signal: AbortSignal | undefined,
+): signal is AbortedSignal => signal?.aborted === true;
+
+export type CancelledOptions = Omit<AnalysisErrorOptions, "cause"> & {
+  readonly cause?: never;
+  readonly userMessage?: string;
+};
+
+const cancellationCause = (reason: CancellationReason): unknown => {
+  if (reason instanceof AnalysisCancelledError) return reason.cause;
+  if (reason instanceof OwnerCancellation) return reason;
+  if ("carried" in reason) return reason.carried;
+  return reason.reason;
+};
+
+export const cancelledBy = (
+  operation: string,
+  reason: CancellationReason,
+  options?: CancelledOptions,
+): AnalysisCancelledError =>
+  new AnalysisCancelledError(operation, {
+    ...options,
+    cause: cancellationCause(reason),
+  });
+
+export interface AnalysisTimeoutRecovery {
+  readonly userMessage?: string;
+  readonly remediationAction?: string;
+  readonly limit?: AnalysisErrorOptions["limit"];
+  readonly diagnostics?: AnalysisErrorOptions["diagnostics"];
+}
+
 export class AnalysisTimeoutError extends AnalysisError {
   readonly _tag = "AnalysisTimeoutError";
+  override readonly userMessage: string | undefined;
+  readonly remediationAction: string | undefined;
 
   constructor(
     readonly operation: string,
     readonly timeoutMs: number,
-    options?: AnalysisErrorOptions,
+    options?: AnalysisErrorOptions & AnalysisTimeoutRecovery,
   ) {
     super(
       `Analysis operation timed out after ${String(timeoutMs)}ms: ${operation}`,
       options,
     );
+    this.userMessage = options?.userMessage;
+    this.remediationAction = options?.remediationAction;
   }
 }
 
-/** Host filesystem permissions denied the selected read; this is not malformed caller input. */
 export class AnalysisAccessDeniedError extends AnalysisError {
   readonly _tag = "AnalysisAccessDeniedError";
   constructor(
@@ -179,15 +709,18 @@ export class AnalysisAccessDeniedError extends AnalysisError {
   }
 }
 
-/** Selected artifact acquisition observed a change, so no stable identity can be reported. */
 export class AnalysisArtifactChangedError extends AnalysisError {
   readonly _tag = "AnalysisArtifactChangedError";
+  readonly integrityCheck: ArtifactIntegrityCheck | undefined;
   constructor(
     readonly operation: string,
     readonly path: string,
     readonly reason: string,
-    options?: AnalysisErrorOptions,
+    options?: AnalysisErrorOptions & {
+      readonly integrityCheck?: ArtifactIntegrityCheck | undefined;
+    },
   ) {
     super(`Selected artifact changed during acquisition: ${reason}`, options);
+    this.integrityCheck = options?.integrityCheck;
   }
 }

@@ -3,6 +3,7 @@ import { join, resolve } from "node:path";
 
 import { fc, it } from "@fast-check/vitest";
 import { describe, expect } from "vitest";
+import { createVitest } from "vitest/node";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
@@ -10,9 +11,80 @@ import {
   allocateByDuration,
   parseTestDurations,
   readTestDurations,
+  readTestHistory,
+  scheduleWall,
+  WindowsCuratedSequencer,
 } from "../../ciTestSequencer.js";
 
+it("starts isolated Windows projects earlier without crossing sequence groups", async () => {
+  const root = await createTestTempDirectory("rea-ci-windows-order-");
+  await writeFile(join(root, "sample.test.ts"), "");
+  const vitest = await createVitest({
+    root,
+    config: false,
+    watch: false,
+    projects: [
+      { test: { name: "process-boundary", sequence: { groupOrder: 1 } } },
+      { test: { name: "cli-boundary", isolate: false } },
+      { test: { name: "process-global" } },
+      { test: { name: "boundary" } },
+    ],
+  });
+  try {
+    const files = await vitest.globTestSpecifications();
+    const ordered = await new WindowsCuratedSequencer(vitest).sort(files);
+    expect(ordered.map((file) => file.project.name)).toEqual([
+      "boundary",
+      "process-global",
+      "cli-boundary",
+      "process-boundary",
+    ]);
+  } finally {
+    await vitest.close();
+  }
+});
+
 describe("CI test history", () => {
+  it("uses median file costs across trusted reports with partial samples", async () => {
+    const root = await createTestTempDirectory("rea-ci-sequencer-");
+    expect(await readTestHistory(root, root)).toBeUndefined();
+    const sample = (name: string, durationMs: number) => ({ name, durationMs });
+    const writeReport = async (
+      slot: string,
+      files: ReturnType<typeof sample>[],
+      success = true,
+    ) => {
+      const directory = join(root, slot);
+      await mkdir(directory, { recursive: true });
+      await writeFile(
+        join(directory, "test-results.json"),
+        JSON.stringify({ version: 1, success, files }),
+      );
+    };
+    const unstable = "tests/unstable.test.ts";
+    const older = "tests/older.test.ts";
+    const newest = "tests/new.test.ts";
+    await writeReport("", [sample(unstable, 900), sample(newest, 24)]);
+    await writeReport("previous-2", [sample(unstable, 30), sample(older, 60)]);
+    await writeReport("previous-3", [sample(unstable, 20), sample(older, 40)]);
+    expect(await readTestHistory(root, root)).toEqual(
+      new Map([
+        [unstable, 30],
+        [newest, 24],
+        [older, 50],
+      ]),
+    );
+
+    await writeReport("previous-2", [sample(unstable, 50)], false);
+    expect(await readTestHistory(root, root)).toEqual(
+      new Map([
+        [unstable, 460],
+        [newest, 24],
+        [older, 40],
+      ]),
+    );
+  });
+
   it("uses only successful in-root file durations", () => {
     const root = resolve("/workspace/rea");
     const durations = parseTestDurations(
@@ -32,6 +104,11 @@ describe("CI test history", () => {
             name: resolve(root, "../outside.test.ts"),
             durationMs: 990,
           },
+          { name: "tests/sub/../slow.test.ts", durationMs: 90 },
+          { name: "./tests/slow.test.ts", durationMs: 80 },
+          { name: root, durationMs: 990 },
+          { name: root + "-sibling/tests/slow.test.ts", durationMs: 990 },
+          { name: "tests/../../outside.test.ts", durationMs: 990 },
           { name: "tests/negative.test.ts", durationMs: -1 },
           { name: "tests/zero.test.ts", durationMs: 0 },
           { name: "tests/invalid.test.ts", durationMs: "100" },
@@ -45,7 +122,6 @@ describe("CI test history", () => {
     expect(
       parseTestDurations('{"version": 1, "success": false, "files": []}', root),
     ).toBeUndefined();
-    // Legacy test-body spans must not be mixed with complete module costs.
     expect(
       parseTestDurations(
         JSON.stringify({
@@ -122,28 +198,17 @@ describe("duration shard allocation", () => {
   );
 
   it("keeps tied path, project, pool, and new-file entries deterministic", () => {
+    const timedSharedFile = (id: string, project: string, pool: string) => ({
+      id,
+      path: "tests/shared.test.ts",
+      project,
+      pool,
+      duration: 10,
+    });
     const items = [
-      {
-        id: "a",
-        path: "tests/shared.test.ts",
-        project: "alpha",
-        pool: "forks",
-        duration: 10,
-      },
-      {
-        id: "b",
-        path: "tests/shared.test.ts",
-        project: "beta",
-        pool: "forks",
-        duration: 10,
-      },
-      {
-        id: "c",
-        path: "tests/shared.test.ts",
-        project: "beta",
-        pool: "threads",
-        duration: 10,
-      },
+      timedSharedFile("a", "alpha", "forks"),
+      timedSharedFile("b", "beta", "forks"),
+      timedSharedFile("c", "beta", "threads"),
       {
         id: "new",
         path: "tests/new.test.ts",
@@ -165,4 +230,125 @@ describe("duration shard allocation", () => {
     expect(shards!.flat()).toHaveLength(items.length);
     expect(new Set(shards!.flat()).size).toBe(items.length);
   });
+
+  it("keeps each file whole and runs the serial group after the parallel group", () => {
+    const parallel = (id: string, duration: number) => ({
+      item: id,
+      key: id,
+      duration,
+      laneWidth: 2,
+      groupOrder: 0,
+    });
+    const serial = (id: string, duration: number) => ({
+      item: id,
+      key: id,
+      duration,
+      laneWidth: 1,
+      groupOrder: 1,
+    });
+    const paired = [
+      parallel("wide", 300),
+      parallel("peer", 300),
+      parallel("third", 300),
+    ];
+    expect(scheduleWall(paired.slice(0, 1), 1)).toBe(300);
+    expect(scheduleWall(paired.slice(0, 2), 1)).toBe(300);
+    expect(scheduleWall(paired, 1)).toBe(600);
+    expect(
+      scheduleWall([parallel("ordinary", 100), serial("tail", 60)], 1),
+    ).toBe(160);
+    expect(() =>
+      scheduleWall(
+        [parallel("wide", 10), { ...parallel("wide", 10), laneWidth: 1 }],
+        1,
+      ),
+    ).toThrow(RangeError);
+
+    const packed = [
+      parallel("ordinary", 100),
+      serial("tail-a", 60),
+      serial("tail-b", 60),
+    ];
+    expect(allocateByDuration(packed, 2)).toEqual([
+      ["ordinary"],
+      ["tail-a", "tail-b"],
+    ]);
+    const spread = [
+      parallel("wide", 300),
+      serial("tail-a", 100),
+      serial("tail-b", 100),
+      parallel("small", 40),
+    ];
+    const shards = allocateByDuration(spread, 2);
+    expect(shards).toEqual([["wide"], ["tail-a", "tail-b", "small"]]);
+    expect(
+      scheduleWall(
+        spread.filter((entry) => entry.item === "wide"),
+        1,
+      ),
+    ).toBe(300);
+    expect(
+      Math.max(
+        ...shards!.map((ids) =>
+          scheduleWall(
+            spread.filter((entry) => ids.includes(entry.item)),
+            1,
+          ),
+        ),
+      ),
+    ).toBe(300);
+  });
+});
+
+it("uses both shards when equal files fit into spare workers in one shard", () => {
+  const items = ["a", "b"].map((key) => ({
+    item: key,
+    key,
+    duration: 20,
+    laneWidth: 2,
+  }));
+  expect(allocateByDuration(items, 2)).toEqual([["a"], ["b"]]);
+});
+
+it("keeps a worker pair available when a serial test would extend the slowest shard", () => {
+  const items = [
+    { item: "a", key: "a", duration: 100, groupOrder: 0, laneWidth: 2 },
+    { item: "b", key: "b", duration: 100, groupOrder: 0, laneWidth: 2 },
+    { item: "c", key: "c", duration: 99, groupOrder: 1, laneWidth: 1 },
+  ];
+  const shards = allocateByDuration(items, 2)!;
+  expect(allocateByDuration(items.toReversed(), 2)).toEqual(shards);
+  expect(shards.flat().sort()).toEqual(["a", "b", "c"]);
+  const walls = shards.map((ids) =>
+    scheduleWall(
+      items.filter(({ item }) => ids.includes(item)),
+      1,
+    ),
+  );
+  expect(walls.sort((a, b) => a - b)).toEqual([99, 100]);
+});
+
+it("retains duration order when packing serial tests first only ties", () => {
+  const items = [
+    { item: "parallel", key: "parallel", duration: 100, laneWidth: 2 },
+    { item: "serial", key: "serial", duration: 99, groupOrder: 1 },
+  ];
+  expect(allocateByDuration(items, 2)).toEqual([["parallel"], ["serial"]]);
+});
+
+it("preserves shard choices across mixed groups with partially occupied lanes", () => {
+  const entries = Array.from({ length: 12 }, (_, i) => ({
+    item: i,
+    key: String(i),
+    duration: 12 - i,
+    groupOrder: i % 3,
+    laneWidth: 1 + (i % 3),
+  }));
+  const expected = [
+    [0, 4, 7],
+    [3, 1, 10],
+    [6, 9, 2, 5, 8, 11],
+  ];
+  expect(allocateByDuration(entries, 3)).toEqual(expected);
+  expect(allocateByDuration(entries.toReversed(), 3)).toEqual(expected);
 });
