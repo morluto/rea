@@ -30,7 +30,7 @@ interface Arm {
   pendingExit?: number;
 }
 
-const block = (text: string) =>
+export const block = (text: string) =>
   text ? `{\n  ${text.replaceAll("\n", "\n  ")}\n}` : "{}";
 
 const branchTarget = (input: AbcCursor) => {
@@ -46,7 +46,10 @@ export class Avm2Branches {
   #label: number | undefined;
   #loop: JumpToTest | undefined;
 
-  constructor(readonly source: ScriptExpressions) {}
+  constructor(
+    readonly source: ScriptExpressions,
+    readonly allowEnd = false,
+  ) {}
 
   get active(): boolean {
     if (this.#loop) return true;
@@ -223,7 +226,8 @@ export class Avm2Branches {
     const source = this.source;
     const target = branchTarget(input);
     const parent = this.#arms.at(-1);
-    if (target < 0 || target >= input.reader.bytes.length)
+    const end = input.reader.bytes.length;
+    if (target < 0 || target > end || (target === end && !this.allowEnd))
       throw new ScriptStop("malformed", source.offset);
     const loop = this.#loop;
     if (loop?.body !== undefined) {

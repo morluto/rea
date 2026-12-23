@@ -1,5 +1,5 @@
 import type { SwfScriptSource } from "./formatMetadata/swfMetadata.js";
-import { guardedReturn, type Region } from "./swfAvm2Catch.js";
+import { guardedBlock, type Region } from "./swfAvm2Catch.js";
 import type { Budget } from "./budget.js";
 import type { AbcPools } from "./swfAbc.js";
 import { Avm2Branches } from "./swfAvm2Branches.js";
@@ -115,6 +115,7 @@ const coerce = (
 
 interface MethodLimits extends LocalLimits {
   handler?: Region;
+  onFallthrough?: () => void;
   scopeAccess?: () => void;
   catchClosure?: (method: number, offset: number) => void;
   maxStack: number;
@@ -135,12 +136,12 @@ export const inferAvm2 = (
     const source = new ScriptExpressions(budget);
     const handler = limits.handler;
     if (handler)
-      return guardedReturn(
+      return guardedBlock(
         input,
         source,
         handler,
         limits,
-        (code, initialized, caught) =>
+        (code, initialized, caught, onFallthrough) =>
           inferAvm2(code, pools, budget, {
             maxStack: limits.maxStack,
             locals: limits.locals,
@@ -152,6 +153,7 @@ export const inferAvm2 = (
               : {}),
             parameterNames: limits.parameterNames ?? [],
             guarded: true,
+            ...(onFallthrough ? { onFallthrough } : {}),
             initialized,
             ...(caught !== undefined
               ? { caught: { index: caught, typed: handler.type !== undefined } }
@@ -163,7 +165,7 @@ export const inferAvm2 = (
             },
           }),
       );
-    const branches = new Avm2Branches(source);
+    const branches = new Avm2Branches(source, !!limits.onFallthrough);
     let scopes = 0;
     const fail = (status: "malformed" | "unsupported"): never => {
       throw new ScriptStop(status, source.offset);
@@ -434,6 +436,7 @@ export const inferAvm2 = (
             if (op === 0x03) source.emit(`throw ${source.pop().text};`);
             else if (op === 0x48) source.emit(`return ${source.pop().text};`);
             else if (branches.active) source.emit("return;");
+            else if (limits.onFallthrough) return fail("unsupported");
             if (branches.active) {
               if (branches.afterReturn(input)) return source.finish();
               break;
@@ -577,6 +580,14 @@ export const inferAvm2 = (
             return fail("unsupported");
         }
       if (source.stack.length > limits.maxStack) return fail("malformed");
+    }
+    if (limits.onFallthrough) {
+      source.offset = input.offset;
+      branches.beforeInstruction();
+      if (branches.active) return fail("unsupported");
+      const statements = source.finish();
+      limits.onFallthrough();
+      return statements;
     }
     throw new ScriptStop("malformed", input.offset);
   });

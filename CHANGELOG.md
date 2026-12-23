@@ -299,6 +299,8 @@
 
 - Preserve ActionScript 3 locals initialized before a protected range, including the registers used by catch guards and rethrows. [#3614](https://github.com/morluto/rea/issues/3614).
 
+- Keep statements after an empty ActionScript 3 catch outside the protected range, including shared returns and calls. [#3614](https://github.com/morluto/rea/issues/3614).
+
 - Read ActionScript 3 methods with a single catch-all handler and separate return paths. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Read ActionScript 3 defaults for optional parameters, slots and constants, including declarations without method bodies. [#3614](https://github.com/morluto/rea/issues/3614).
