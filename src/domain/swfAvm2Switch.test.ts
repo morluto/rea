@@ -468,3 +468,121 @@ it("preserves the last arm through a shared final void return", () => {
   });
   expect(infer(continued([], 0, [0x47]))).toMatchObject({ status: "inferred" });
 });
+
+it("ends a final assignment at the shared switch successor", () => {
+  const code = continued([0xc2, 1]);
+  expect(infer(code)).toEqual({
+    status: "inferred",
+    source: [
+      "switch (arg1) {",
+      "  default:",
+      "    break;",
+      "  case 0:",
+      "    arg1 = int(int(arg1) + 1);",
+      "}",
+      "return arg1;",
+    ].join("\n"),
+  });
+});
+
+it("leaves one shared call outside the final arm", () => {
+  const call = [0x5d, 1, 0x2c, 2, 0x4f, 1, 1];
+  expect(infer(continued(call, call.length, [...call, 0x47]))).toEqual({
+    status: "inferred",
+    source: [
+      "switch (arg1) {",
+      "  default:",
+      "    break;",
+      "  case 0:",
+      '    trace("hello");',
+      "}",
+      'trace("hello");',
+    ].join("\n"),
+  });
+});
+
+it.each([
+  continued([0xc2, 1, 0x26]),
+  continued([0xd1]),
+  [
+    0xd1,
+    ...table(11, 15, 17),
+    ...jump(8),
+    0xc2,
+    1,
+    ...jump(2),
+    0x26,
+    0x48,
+    0xd1,
+    0x48,
+  ],
+])("requires the last arm to finish with an empty stack %#", (...code) => {
+  expect(infer(code)).toMatchObject({ status: "unsupported" });
+});
+
+const whileBody = (body: number[], shift = 0) => [
+  ...jump(1 + body.length + shift),
+  0x09,
+  ...body,
+  0xd1,
+  0x11,
+  ...signed(-body.length - 6),
+  0xd1,
+  0x48,
+];
+const atTest = (last: number[], distance = last.length) =>
+  continued(last, distance, []);
+
+it("keeps a switch break inside the loop and resumes at the loop test", () => {
+  expect(infer(whileBody(atTest([0xc2, 1])))).toEqual({
+    status: "inferred",
+    source: [
+      "while (arg1) {",
+      "  switch (arg1) {",
+      "    default:",
+      "      break;",
+      "    case 0:",
+      "      arg1 = int(int(arg1) + 1);",
+      "  }",
+      "}",
+      "return arg1;",
+    ].join("\n"),
+  });
+});
+
+it("keeps a guard inside a case and a continue outside the switch", () => {
+  const last = [...condition([0x27, 0x48]), ...jump(0)];
+  const body = atTest(last);
+  const skip = condition(jump(body.length));
+  expect(infer(whileBody([...skip, ...body]))).toEqual({
+    status: "inferred",
+    source: [
+      "while (arg1) {",
+      "  if (arg1) {",
+      "    continue;",
+      "  }",
+      "  switch (arg1) {",
+      "    default:",
+      "      break;",
+      "    case 0:",
+      "      if (arg1) {",
+      "        return false;",
+      "      }",
+      "      break;",
+      "  }",
+      "}",
+      "return arg1;",
+    ].join("\n"),
+  });
+});
+
+it.each([
+  whileBody(atTest([0xc2, 1], 3)),
+  whileBody(atTest([0xd1])),
+  whileBody(atTest([0xc2, 1]), -2),
+  whileBody([0xd1, ...table(8, 13), ...jump(1), 0x02]),
+  whileBody([0xd1, ...table(8, 10), 0x26, 0x48, 0x27, 0x48]),
+  whileBody([0xd1, ...table(8, 14), 0x26, 0x48, ...jump(11), ...jump(0)]),
+])("rejects a switch that cannot rejoin its enclosing loop %#", (...code) => {
+  expect(infer(code)).toMatchObject({ status: "unsupported" });
+});

@@ -237,9 +237,24 @@ it.each([
     });
   },
 );
+it("accepts a catch QName beyond the string pool when two namespaces share a name", () => {
+  const strings = [2, 3, ...Buffer.from("err")];
+  const namespaces = [3, 0x05, 0, 0x16, 0];
+  const multinames = [3, 7, 1, 1, 7, 2, 1];
+  const constantPool = [1, 1, 1, ...strings, ...namespaces, 1, ...multinames];
+  expect(
+    read(simple, [], { constantPool, exceptions: [1, 0, 3, 3, 0, 2] }),
+  ).toMatchObject({
+    status: "unsupported",
+  });
+});
+it("rejects a catch name that identifies only a string", () => {
+  expect(read(simple, [], { exceptions: [1, 0, 3, 3, 0, 2] })).toMatchObject({
+    status: "malformed",
+  });
+});
 it.each([
   [1, 0, 3, 3, 2, 0],
-  [1, 0, 3, 3, 0, 2],
   [2, 0, 3, 3, 0, 0, 0, 3, 7, 0, 0],
 ])("validates every exception entry", (...exceptions) => {
   expect(read(simple, [], { exceptions })).toMatchObject({
