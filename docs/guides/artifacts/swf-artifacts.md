@@ -257,8 +257,14 @@ A variable path such as `clip:stale` stays unsupported.
 
 The reader can show a `for` loop when an assignment immediately before the
 test and an increment or decrement at the end of the body use the same
-variable. Other supported loops appear as `while`. The original source
-may have used another loop construct. A standalone increment or decrement
+variable. A backward `ActionIf` can produce a `do` loop when it returns to
+the start of a statement with an empty stack. For example,
+`do { i++; } while ((i < 5));` increments the counter before testing it.
+The body must be a straight sequence of statements without a constant
+pool change or register store.
+
+Other supported loops appear as `while`. The original source may have
+used another loop construct. A standalone increment or decrement
 only changes the variable when the bytecode writes the result back.
 
 A `switch` can appear when each test duplicates one selector, compares a
