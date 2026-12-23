@@ -74,6 +74,7 @@ import { projectNativeFunctionMatchingView } from "./nativeFunctionMatchingView.
 import { projectNativeInventoryView } from "./nativeInventoryView.js";
 import { z } from "zod";
 import { projectBrowserScenarioView } from "./browserScenarioView.js";
+import { projectNativeUiScenarioView } from "./nativeUiScenarioView.js";
 import { projectNativeLoadImageView } from "./nativeLoadImageView.js";
 import { projectDesktopApplicationView } from "./desktopApplicationView.js";
 
@@ -257,6 +258,7 @@ const retainedViewProjectors: {
   inspect_android_method: projectAndroidSymbolSummary,
   inspect_android_jni_bindings: projectAndroidJniView,
   capture_browser_scenario: projectBrowserScenarioView,
+  capture_native_ui_scenario: projectNativeUiScenarioView,
   inspect_dart_aot: projectDartAotView,
   inspect_il2cpp_metadata: projectIl2cppMetadataView,
   inspect_apk_signature: projectApkSignatureView,

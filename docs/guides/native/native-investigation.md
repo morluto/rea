@@ -1617,6 +1617,31 @@ without abandoning host resources. REA does not
 launch or own the selected application. UI actions may change application data
 or trigger network activity.
 
+Read a saved `capture_native_ui_scenario` Evidence record without interacting
+with the application. Pass either request to `inspect_analysis_view` over MCP
+or save it as `request.json` and run `rea inspect-analysis-view request.json --json`.
+
+```json
+{
+  "source": { "kind": "evidence-file", "path": "/absolute/scenario.json" },
+  "view": { "kind": "summary" }
+}
+```
+
+For step pages, replace `view` with
+`{"kind":"native-ui-scenario","offset":0,"limit":10}`. Follow
+`coverage.next_offset` through recorded order. Each item keeps the original
+index, recognized action (otherwise null), outcome and before/after counts.
+A null `after` means no snapshot was recorded. A zero node count describes
+only retained nodes. Check the capture flags, which are null if unrecorded.
+
+The summary separates the first failed or cancelled step from the first
+step with a missing after snapshot, truncation, a reported gap or a missing
+requested screenshot. It reports the initial snapshot separately and counts
+after snapshots once, since each can recur as the next step's before snapshot.
+Use the parent Evidence for window details, input text, images and gap reasons.
+A standalone `partial_observation` needs an Evidence envelope to be a source.
+
 ## Windows read-only process sampling
 
 `sample_windows_process` / `rea sample-windows-process <pe-executable> --pid <pid>`
