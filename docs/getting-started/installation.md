@@ -940,9 +940,9 @@ official Linux packages are x86_64-only, so setup does not offer Hopper on other
 Linux architectures. Configure [Ghidra](#ghidra) there instead. REA recognizes
 NixOS and Linux distributions with an apt, dnf, or pacman package family.
 On NixOS, `rea doctor` checks providers separately and setup skips automatic
-Hopper installation. To use an existing Hopper launcher, set
-`HOPPER_LAUNCHER_PATH`. Ghidra
-and IDA have their own provider-specific host requirements; Windows Ghidra uses
+Hopper installation. `HOPPER_LAUNCHER_PATH` selects an existing launcher.
+On NixOS, verification still needs a matching retained signed Hopper package.
+Ghidra and IDA have their own provider-specific host requirements. Windows Ghidra uses
 the [experimental P0 boundary](../providers/windows-ghidra-p0.md).
 
 Bazzite uses RPM packages, but REA does not install Hopper automatically on it.
