@@ -2123,6 +2123,7 @@
 * **ci:** reuse immutable blob reads across failure comparisons ([#20618](https://github.com/morluto/rea/issues/20618)) ([6d63005](https://github.com/morluto/rea/commit/6d6300523bacf0a43b214b8181097d9e03aa16b5))
 * **ci:** reuse mergeability from verified PR head queries ([#20726](https://github.com/morluto/rea/issues/20726)) ([d93a9a4](https://github.com/morluto/rea/commit/d93a9a462b0c976f5762bda535d5fb7d2d5462dc))
 * **ci:** reuse Node bytecode for installed CLI package checks ([#23348](https://github.com/morluto/rea/issues/23348)) ([45bfb99](https://github.com/morluto/rea/commit/45bfb99853a730715bbfc8f9fd606242dfa0d170))
+* **ci:** reuse normalized paths when loading shard timings ([#23560](https://github.com/morluto/rea/issues/23560)) ([79486b1](https://github.com/morluto/rea/commit/79486b118a0b8b2bee5636eb1090d9d884fb3154))
 * **ci:** reuse packed branch location arrays during coverage merges ([#23548](https://github.com/morluto/rea/issues/23548)) ([0102260](https://github.com/morluto/rea/commit/010226079946c3b147d4e9cb1feb7d768fc2917c))
 * **ci:** reuse the HTML coverage directory writer ([#23555](https://github.com/morluto/rea/issues/23555)) ([147574e](https://github.com/morluto/rea/commit/147574e35862c60d8f6b3bead0b3ab22e6ec5360))
 * **ci:** reuse the JUnit duration formatter for passing tests ([#23521](https://github.com/morluto/rea/issues/23521)) ([dd26fff](https://github.com/morluto/rea/commit/dd26fff0131c8d84cba3a2045a65885b864b4f04))
