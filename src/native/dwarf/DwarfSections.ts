@@ -37,10 +37,13 @@ import {
   readByteSourceSlice,
   type ByteSource,
 } from "../../domain/byteSource.js";
+import {
+  loadElfDebugRelocations,
+  type DwarfFieldRelocator,
+} from "./ElfDebugRelocations.js";
 
 const SHF_COMPRESSED = 0x800n;
 const ET_REL = 1;
-const ELF_RELOCATION_TYPES = new Set([4, 9, 20, 0x40000014]);
 const ROLES = new Set<string>(DWARF_SECTION_ROLES);
 const SHT_NOBITS = 8;
 const MACHO_DWARF_SEGMENT = "__DWARF,";
@@ -102,6 +105,7 @@ interface DwarfImageMetadata {
   readonly architecture: BinaryArchitecture | null;
   readonly gnuDebugLink: boolean;
   readonly unappliedDebugRelocations: readonly string[];
+  readonly relocateDebugField?: DwarfFieldRelocator;
 }
 
 export interface LocatedDwarfImage extends DwarfImageMetadata {
@@ -441,6 +445,9 @@ const finish = (image: ImageIdentity): LocatedDwarfImage => {
       info === undefined || info.compression !== "none" ? null : info.offset,
     infoCompressed: info !== undefined && info.compression !== "none",
     unappliedDebugRelocations: image.unappliedDebugRelocations,
+    ...(image.relocateDebugField === undefined
+      ? {}
+      : { relocateDebugField: image.relocateDebugField }),
   };
 };
 
@@ -462,7 +469,7 @@ const locateElf = async (
     );
   let gnuDebugLink = false;
   const candidates: Candidate[] = [];
-  const relocations = new Set<string>();
+  const chosen = new Map<DwarfSectionRole, number>();
   const satisfied = new Set<DwarfSectionRole>();
   const readStored = storedDwarfSections(source);
   for (const section of directory.sections) {
@@ -472,15 +479,6 @@ const locateElf = async (
         "ELF section names are incomplete",
       );
     if (section.name === ".gnu_debuglink") gnuDebugLink = true;
-    const relocationTarget = directory.sections[section.info];
-    if (
-      directory.elf_type === ET_REL &&
-      ELF_RELOCATION_TYPES.has(section.type) &&
-      relocationTarget?.name_state === "known" &&
-      relocationTarget.name !== null &&
-      normalizeObjectSectionName(relocationTarget.name).startsWith(".debug_")
-    )
-      relocations.add(section.name);
     if (normalizeObjectSectionName(section.name) === SPLIT_DEBUG_INFO) {
       candidates.push(
         unread(
@@ -518,6 +516,7 @@ const locateElf = async (
       candidates.push(
         settle(storedCandidate(name, role, offset, size, stored), satisfied),
       );
+      if (satisfied.has(role)) chosen.set(role, section.index);
       continue;
     }
     const stored = await readSourceSlice(source, offset, size);
@@ -559,7 +558,20 @@ const locateElf = async (
       } is unsupported`,
     );
     candidates.push(settle(candidate, satisfied));
+    if (satisfied.has(role)) chosen.set(role, section.index);
   }
+  const relocations =
+    directory.elf_type === ET_REL
+      ? await loadElfDebugRelocations({
+          directory,
+          machine: directory.machine,
+          fileBytes: source.size,
+          chosen,
+          normalizeName: normalizeObjectSectionName,
+          read: readStored,
+          pause: pause ?? (() => Promise.resolve()),
+        })
+      : null;
   return {
     format: "elf",
     bits: directory.bits,
@@ -568,7 +580,10 @@ const locateElf = async (
     architecture: elfArchitecture(directory.machine) ?? null,
     candidates,
     gnuDebugLink,
-    unappliedDebugRelocations: [...relocations],
+    unappliedDebugRelocations: relocations?.unapplied ?? [],
+    ...(relocations === null
+      ? {}
+      : { relocateDebugField: relocations.relocate }),
   };
 };
 

@@ -220,6 +220,8 @@ export interface ElfSectionSpec {
   readonly flags?: bigint;
   readonly type?: number;
   readonly info?: number;
+  readonly link?: number;
+  readonly entrySize?: number;
 }
 
 export const elfImage = (
@@ -270,7 +272,15 @@ export const elfImage = (
     const at = shoff + (index + 1) * shent;
     write32(bytes, at, nameOffsets[index] ?? 0, little);
     write32(bytes, at + 4, section.type ?? 1, little);
+    write32(bytes, at + (bits === 64 ? 40 : 24), section.link ?? 0, little);
     write32(bytes, at + (bits === 64 ? 44 : 28), section.info ?? 0, little);
+    writeWord(
+      bytes,
+      at + (bits === 64 ? 56 : 36),
+      section.entrySize ?? 0,
+      bits,
+      little,
+    );
     writeWord(bytes, at + 8, section.flags ?? 0n, bits, little);
     writeWord(
       bytes,

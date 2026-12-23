@@ -145,8 +145,9 @@ const buildReport = (
           infoFileOffset,
           pageOffset: input.offset,
           pageLimit: input.limit,
-          debugRelocationsUnapplied:
-            located.unappliedDebugRelocations.length > 0,
+          ...(located.relocateDebugField === undefined
+            ? {}
+            : { relocate: located.relocateDebugField }),
         });
   const coverage = withUnreadCopies(walked.coverage, located.debugInfo);
   return {
@@ -232,7 +233,7 @@ const limitationsFor = (
     );
   if (located.unappliedDebugRelocations.length > 0)
     limitations.push(
-      `Relocatable ELF (ET_REL) debug relocations were not applied (${located.unappliedDebugRelocations.join(", ")}). Relocated strings and stmt_list are unresolved, and a unit is decoded only when .debug_abbrev holds one table.`,
+      `Relocatable ELF (ET_REL) debug relocations were not applied (${located.unappliedDebugRelocations.join(", ")}). Fields that depend on them are unresolved, and a unit whose abbreviation offset depends on them is decoded only when .debug_abbrev holds one table.`,
     );
   return limitations;
 };
