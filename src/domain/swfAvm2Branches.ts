@@ -250,6 +250,7 @@ export class Avm2Branches {
     source.charge(first.condition);
     delete first.match;
     first.shared = true;
+    first.body = start;
     first.end = end;
     this.#arms.length = index + 1;
   }
