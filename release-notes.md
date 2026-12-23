@@ -2198,6 +2198,7 @@
 * **ci:** name the Windows OpenCode runtime tarball during install ([#23431](https://github.com/morluto/rea/issues/23431)) ([fd690d9](https://github.com/morluto/rea/commit/fd690d936370b75e004bb2c88f7b7731391e0a1c))
 * **ci:** narrow the portable report checkout ([#23525](https://github.com/morluto/rea/issues/23525)) ([35aa0ab](https://github.com/morluto/rea/commit/35aa0ab98c65bc537d6193633c0bd59904aa7e50))
 * **ci:** narrow Windows native build checkouts ([#20707](https://github.com/morluto/rea/issues/20707)) ([2b07685](https://github.com/morluto/rea/commit/2b076855aad93fcde52b00e22bdb5afcb89361c0))
+* **ci:** omit duplicate file paths in coverage shards ([#23765](https://github.com/morluto/rea/issues/23765)) ([927c8a0](https://github.com/morluto/rea/commit/927c8a06dcfa4515c70dda1b9ff64a0217917fbd))
 * **ci:** omit redundant anonymous names in coverage shards ([#23740](https://github.com/morluto/rea/issues/23740)) ([356597f](https://github.com/morluto/rea/commit/356597f89c85ca832c368cb914617c9d4414fb28))
 * **ci:** overlap independent installed CLI fixture checks ([#23455](https://github.com/morluto/rea/issues/23455)) ([e6bda24](https://github.com/morluto/rea/commit/e6bda24218d85e0b01b58482c833d4ca8baf35db))
 * **ci:** overlap independent installed package checks ([#23506](https://github.com/morluto/rea/issues/23506)) ([bc6a3e1](https://github.com/morluto/rea/commit/bc6a3e191739eee979cedf11bc5f39ee78efb68f))
