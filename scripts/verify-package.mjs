@@ -92,13 +92,24 @@ await withVerifierCleanup(async () => {
         throw cause;
     });
   }
-  repositorySkill = await runStage("repository skill", () =>
-    verifyRepositorySkill({ commands, root, workspace }),
+  let archive;
+  await runSettledConcurrent(
+    [
+      async () => {
+        repositorySkill = await runStage("repository skill", () =>
+          verifyRepositorySkill({ commands, root, workspace }),
+        );
+      },
+      async () => {
+        archive = await runStage("package archive", () =>
+          verifyPackagePack({ commands, root, workspace, extractPlugin: true }),
+        );
+      },
+    ],
+    process.platform === "linux" ? 2 : 1,
+    (prepare) => prepare(),
   );
-  const { tarball, installSpec, extractedCli } = await runStage(
-    "package archive",
-    () => verifyPackagePack({ commands, root, workspace, extractPlugin: true }),
-  );
+  const { tarball, installSpec, extractedCli } = archive;
   const environmentData = await runStage("package environment", () =>
     verifyPackageEnvironment({
       root,
