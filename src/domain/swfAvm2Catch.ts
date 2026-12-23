@@ -245,6 +245,7 @@ const conditionalReturn = (
   region: Region,
   limits: HandlerLimits,
   handler: ReturnType<typeof handlerStart>,
+  strings: readonly string[],
 ) => {
   const { start, end } = region;
   const { caught, frame, destination: resume } = handler;
@@ -257,12 +258,20 @@ const conditionalReturn = (
     bytes[end - 1] !== 0x48
   )
     return;
+  const afterPositions = (from: number, to: number) => {
+    const gap = new AbcCursor(input.reader);
+    gap.offset = from;
+    gap.skipDebug(strings, to);
+    return gap.offset;
+  };
+  const startAt = afterPositions(handler.startAt, resume);
   const discard =
-    handler.startAt + 3 === resume &&
-    bytes[handler.startAt] === 0x20 &&
-    bytes[handler.startAt + 1] === 0x82 &&
-    bytes[handler.startAt + 2] === 0x29;
-  if (!discard && handler.startAt !== resume) return;
+    startAt + 3 <= resume &&
+    bytes[startAt] === 0x20 &&
+    bytes[startAt + 1] === 0x82 &&
+    bytes[startAt + 2] === 0x29 &&
+    afterPositions(startAt + 3, resume) === resume;
+  if (!discard && startAt !== resume) return;
   checkHandler(limits, region, caught, frame);
   let mark: number | undefined;
   let done = false;
@@ -272,13 +281,19 @@ const conditionalReturn = (
       const { source } = locals;
       if (done) return false;
       if (op === 0x1b) throw new ScriptStop("unsupported", source.offset);
-      if (source.offset < start) return false;
       if (
-        source.offset === start &&
+        source.offset <= start &&
         branches.startsGuard(resume) &&
-        !source.stack.length
-      )
+        !source.stack.length &&
+        afterPositions(source.offset, start) === start
+      ) {
         mark = source.statements.length;
+        if (source.offset < start) {
+          input.offset = start;
+          return true;
+        }
+      }
+      if (source.offset < start) return false;
       if (
         source.offset >= end ||
         mark !== source.statements.length ||
@@ -414,7 +429,7 @@ export const guardedBlock = (
     )
       throw error;
     const conditional =
-      conditionalReturn(input, region, limits, handler) ??
+      conditionalReturn(input, region, limits, handler, strings) ??
       protectedStatements(input, region, limits, handler, (outer, resume) => {
         initialized = outer.initializedRegisters();
         let shared = false;
