@@ -2,6 +2,7 @@ import { coerce, integerOperations, operationCall } from "./swfAvm2Values.js";
 import type { SwfScriptSource } from "./formatMetadata/swfMetadata.js";
 import { AbcCursor } from "./swfAbcCursor.js";
 import { block, type Avm2Branches } from "./swfAvm2Branches.js";
+import { conversions } from "./swfAvm2Conversions.js";
 import { Avm2Locals } from "./swfAvm2Locals.js";
 import type { ClassExport, PublicName } from "./swfAbcDeclarations.js";
 import {
@@ -117,7 +118,8 @@ const initialValue = (input: AbcCursor, region: Region, locals: Avm2Locals) => {
       const right = signedByte();
       const op = integerOperations.get(input.byte());
       if (!op) throw new ScriptStop("unsupported", offset);
-      requireByte(input, 0x73);
+      if (conversions.get(input.byte()) !== "int")
+        throw new ScriptStop("unsupported", input.offset - 1);
       return source.push(
         `${lexical("int")}(${operationCall(op, left, right, lexical)})`,
       );
@@ -243,6 +245,7 @@ const conditionalReturn = (
   region: Region,
   limits: HandlerLimits,
   handler: ReturnType<typeof handlerStart>,
+  strings: readonly string[],
 ) => {
   const { start, end } = region;
   const { caught, frame, destination: resume } = handler;
@@ -255,12 +258,20 @@ const conditionalReturn = (
     bytes[end - 1] !== 0x48
   )
     return;
+  const afterPositions = (from: number, to: number) => {
+    const gap = new AbcCursor(input.reader);
+    gap.offset = from;
+    gap.skipDebug(strings, to);
+    return gap.offset;
+  };
+  const startAt = afterPositions(handler.startAt, resume);
   const discard =
-    handler.startAt + 3 === resume &&
-    bytes[handler.startAt] === 0x20 &&
-    bytes[handler.startAt + 1] === 0x82 &&
-    bytes[handler.startAt + 2] === 0x29;
-  if (!discard && handler.startAt !== resume) return;
+    startAt + 3 <= resume &&
+    bytes[startAt] === 0x20 &&
+    bytes[startAt + 1] === 0x82 &&
+    bytes[startAt + 2] === 0x29 &&
+    afterPositions(startAt + 3, resume) === resume;
+  if (!discard && startAt !== resume) return;
   checkHandler(limits, region, caught, frame);
   let mark: number | undefined;
   let done = false;
@@ -270,13 +281,19 @@ const conditionalReturn = (
       const { source } = locals;
       if (done) return false;
       if (op === 0x1b) throw new ScriptStop("unsupported", source.offset);
-      if (source.offset < start) return false;
       if (
-        source.offset === start &&
+        source.offset <= start &&
         branches.startsGuard(resume) &&
-        !source.stack.length
-      )
+        !source.stack.length &&
+        afterPositions(source.offset, start) === start
+      ) {
         mark = source.statements.length;
+        if (source.offset < start) {
+          input.offset = start;
+          return true;
+        }
+      }
+      if (source.offset < start) return false;
       if (
         source.offset >= end ||
         mark !== source.statements.length ||
@@ -366,7 +383,7 @@ const protectedStatements = (
         !bound ||
         !hasSetup ||
         source.offset !== region.start ||
-        branches.active ||
+        !branches.canProtectThrough(destination) ||
         source.stack.length
       )
         throw new ScriptStop("unsupported", source.offset);
@@ -412,7 +429,7 @@ export const guardedBlock = (
     )
       throw error;
     const conditional =
-      conditionalReturn(input, region, limits, handler) ??
+      conditionalReturn(input, region, limits, handler, strings) ??
       protectedStatements(input, region, limits, handler, (outer, resume) => {
         initialized = outer.initializedRegisters();
         let shared = false;

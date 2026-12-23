@@ -359,6 +359,55 @@ it.each([
   });
 });
 
+const earlierExit = (first: number[], last = jump(0)) => [
+  0xd1,
+  ...table(8, 8 + first.length),
+  ...first,
+  ...last,
+  0xd1,
+  0x48,
+];
+
+it.each([
+  [0x26, 0x48],
+  [0xd1, 0x03],
+])(
+  "matches a dead jump after an earlier exit to a later break %#",
+  (...exit) => {
+    const direct = infer(earlierExit(exit));
+    expect(direct?.status).toBe("inferred");
+    expect(infer(earlierExit([...exit, ...jump(4)]))).toEqual(direct);
+  },
+);
+
+const guardedExit = (delta: number) => [
+  ...condition([0x27, 0x48, ...jump(delta)]),
+  0x26,
+  0x48,
+];
+
+it("checks dead jumps after guarded returns against earlier and later breaks", () => {
+  const direct = [...condition([0x27, 0x48]), 0x26, 0x48];
+  for (const [expected, code] of [
+    [continued(direct), continued(guardedExit(2))],
+    [earlierExit(direct), earlierExit(guardedExit(6))],
+  ] as const) {
+    const base = infer(expected);
+    expect(base?.status).toBe("inferred");
+    expect(infer(code)).toEqual(base);
+  }
+});
+
+it.each([
+  earlierExit([0x26, 0x48, ...jump(3)]),
+  earlierExit([0xd1, 0x03, ...jump(1)]),
+  earlierExit([0x26, 0x48, ...jump(3)], [0x26, 0x48]),
+  earlierExit(guardedExit(5)),
+  continued(guardedExit(3)),
+])("requires a live break to confirm each dead switch exit %#", (...code) => {
+  expect(infer(code)).toMatchObject({ status: "unsupported" });
+});
+
 it("runs a shared successor once after both switch exits", () => {
   const call = [0x5d, 1, 0x2c, 2, 0x4f, 1, 1];
   const middle = [...condition([0x27, 0x48]), ...jump(2)];

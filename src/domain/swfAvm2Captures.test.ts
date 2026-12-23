@@ -185,6 +185,7 @@ it("accounts for captured names and the closure in the text allowance", () => {
         methodCount: 2,
         captures: {
           owner: 0,
+          start: 0,
           slots: new Map([[1, { name: "x", type: null }]]),
           parameters: [{ declared_type: null }],
         },
@@ -266,5 +267,149 @@ it("still requires the exact slot and a terminal closure return", () => {
   ).toMatchObject({ status: "unsupported" });
   expect(read({ body: [...one, ...positions] })).toMatchObject({
     status: "unsupported",
+  });
+});
+
+it.each([
+  [{ maxStack: 0 }, 0],
+  [{ maxScope: 0 }, 1],
+  [{ maxScope: 1 }, 3],
+  [{ maxStack: 1 }, 6],
+] as const)(
+  "reports the original byte of the activation limit after debug records %#",
+  (options, offset) => {
+    expect(read({ ...options, body: [...positions, ...one] })).toEqual({
+      status: "malformed",
+      offset: positions.length + offset,
+    });
+  },
+);
+
+it("counts debug bytes before the first captured parameter", () => {
+  const body = [
+    ...positions,
+    ...start,
+    0x65,
+    1,
+    ...positions,
+    0xd1,
+    0x6d,
+    1,
+    ...close,
+  ];
+  expect(read({ body, maxStack: 1 })).toEqual({
+    status: "malformed",
+    offset: 2 * positions.length + 6,
+  });
+});
+
+it("keeps ordinary method instructions after leading source positions", () => {
+  expect(read({ body: [...positions, 0x25, 0x81, 0x57, 0x48] })).toEqual({
+    status: "inferred",
+    source: "return 11137;",
+  });
+});
+
+it("keeps a capture when debug positions precede the activation setup", () => {
+  expect(read({ body: [...positions, ...one] })).toEqual(read());
+});
+
+it("validates debug records before the activation setup", () => {
+  expect(read({ body: [0xf1, 0, ...one] })).toMatchObject({
+    status: "malformed",
+  });
+});
+
+it.each([
+  [0xf0, 0x80],
+  [0xf1, 0, ...one],
+])("keeps a broken leading position local to its method %#", (...body) => {
+  const abc = inspectAbc(
+    traceAbc(body, {
+      signature: [1, 0, 0, 0, 2],
+      bodyTraits: [1, ...slot],
+      locals: 2,
+      maxStack: 2,
+      maxScope: 2,
+      constantPool: namePool(),
+      scriptTable: [0],
+      secondBody: [0x26, 0x48],
+    }),
+    new Budget(8192),
+  );
+  expect(abc).toMatchObject({
+    status: "decoded",
+    methods: [
+      { reconstruction: { status: "malformed" } },
+      { reconstruction: { status: "inferred", source: "return true;" } },
+    ],
+  });
+});
+
+const pair = {
+  signature: [2, 0, 0, 0, 0, 2],
+  locals: 3,
+  maxStack: 3,
+};
+const compute = (...operands: number[]) => [
+  ...start,
+  0x65,
+  1,
+  0xd1,
+  ...operands,
+  0x6d,
+  1,
+  ...close,
+];
+
+it.each([
+  [0xc5, "add_i"],
+  [0xc6, "subtract_i"],
+  [0xc7, "multiply_i"],
+] as const)(
+  "preserves the order of the operands captured by opcode %i",
+  (op, name) => {
+    expect(read({ ...pair, body: compute(0xd2, op) })).toEqual({
+      status: "inferred",
+      source: `var x = AVM2.${name}(arg1, arg2);\nreturn AVM2.newfunction(1);`,
+    });
+  },
+);
+
+it("accepts an integer result in a typed slot with intervening debug records", () => {
+  expect(
+    read({
+      ...pair,
+      constantPool: namePool("x", "int"),
+      bodyTraits: [1, 1, 0, 1, 2, 0],
+      body: compute(0xf0, 2, 0x62, 2, 0xf0, 3, 0xc5, 0xf1, 1),
+    }),
+  ).toEqual({
+    status: "inferred",
+    source: "var x = AVM2.add_i(arg1, arg2);\nreturn AVM2.newfunction(1);",
+  });
+});
+
+it.each([
+  { body: compute(0xd2, 0xa0) },
+  { body: compute(0xd0, 0xc5) },
+  { body: compute(0xd2, 0xc5, 0xc5) },
+  { body: compute(0xd2, 0xc5), bodyTraits: [1, 1, 0, 1, 2, 0] },
+  { body: compute(0xd3, 0xc6), locals: 4 },
+])("declines an unproven activation calculation %#", (options) => {
+  expect(read({ ...pair, ...options })).toMatchObject({
+    status: "unsupported",
+  });
+});
+
+it("checks the third stack entry and the second parameter register", () => {
+  expect(
+    read({ ...pair, maxStack: 2, body: compute(0xf0, 1, 0xd2, 0xc5) }),
+  ).toEqual({
+    status: "malformed",
+    offset: 9,
+  });
+  expect(read({ ...pair, body: compute(0xd3, 0xc6) })).toMatchObject({
+    status: "malformed",
   });
 });

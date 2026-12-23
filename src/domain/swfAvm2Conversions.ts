@@ -3,4 +3,8 @@ export const conversions = new Map<number, string>([
   [0x74, "uint"],
   [0x75, "Number"],
   [0x76, "Boolean"],
+  [0x81, "Boolean"],
+  [0x83, "int"],
+  [0x84, "Number"],
+  [0x88, "uint"],
 ]);
