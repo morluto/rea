@@ -17,6 +17,7 @@ const validator = fileURLToPath(
 );
 type Fixture = Awaited<ReturnType<typeof createFixture>>;
 type FixtureOptions = {
+  archive?: Buffer;
   override?: Record<string, string | number>;
   manifestContents?: string;
   writeManifest?: boolean;
@@ -34,6 +35,20 @@ it("validates a tarball against the exact checkout and current workflow attempt"
   expect(await readFile(fixture.output, "utf8")).toBe(
     `tarball=${join(fixture.artifactDirectory, "package.tgz")}\nversion=1.2.3\n`,
   );
+});
+
+it("checks the final partial block of a published package", async () => {
+  const archive = Buffer.alloc(1024 * 1024 + 17, 0x61);
+  const fixture = await createFixture({ archive });
+  await preparePublication(fixture, "true");
+  expect(await readFile(fixture.output, "utf8")).toBe(
+    "tag=latest\npublished=true\n",
+  );
+
+  archive[archive.length - 1] = 0xff;
+  await writeFile(join(fixture.artifactDirectory, "package.tgz"), archive);
+  await writeFile(fixture.output, "");
+  await expectFailure(fixture, validate(fixture), "tarball SHA-256 mismatch");
 });
 
 it("rejects a workflow SHA that differs from the checked out HEAD", async () => {
@@ -150,6 +165,7 @@ async function expectFailure(
 }
 
 async function createFixture({
+  archive = Buffer.from("verified tarball fixture"),
   override = {},
   manifestContents,
   writeManifest = true,
@@ -171,7 +187,6 @@ async function createFixture({
   const sourceSha = await workflowGit(directory, ["rev-parse", "HEAD"]);
   const artifactDirectory = join(directory, ".cache", "verified-package");
   await mkdir(artifactDirectory, { recursive: true });
-  const archive = "verified tarball fixture";
   await writeFile(join(artifactDirectory, "package.tgz"), archive);
   const manifest = {
     schemaVersion: 2,

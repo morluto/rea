@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
-import { open, readFile, writeFile, mkdir } from "node:fs/promises";
+import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { archiveIntegrity } from "./ci/qualified-package-envelope.mjs";
 import { packageVerifierHomeEnvironment } from "./verify-package-home.mjs";
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
 
@@ -21,20 +22,6 @@ const transientRegistryReply = (error) => {
       return { status: 504, body: "npm registry connection timed out" };
   }
 };
-
-async function archiveIntegrity(tarball) {
-  const file = await open(tarball, "r");
-  return withVerifierCleanup(async () => {
-    const hash = createHash("sha512");
-    const chunk = Buffer.alloc(1024 * 1024);
-    for (;;) {
-      const { bytesRead } = await file.read(chunk);
-      if (!bytesRead) break;
-      hash.update(chunk.subarray(0, bytesRead));
-    }
-    return `sha512-${hash.digest("base64")}`;
-  }, [() => file.close()]);
-}
 
 export async function verifyPackageUpdate({
   prefix,
