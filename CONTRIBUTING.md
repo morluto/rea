@@ -284,6 +284,11 @@ refresh the matching Linux archive hashes in `nix/toolchain.nix` from the
 Node.js release checksums and the npm package's `dist.integrity`. Verify both
 architectures before advertising a new toolchain.
 
+The Nix shell points `node-gyp` at the matching local headers through
+`npm_package_config_node_gyp_nodedir`. The `native-addon` flake check
+compiles and loads a small Node-API module. The installed REA package
+keeps the headers out of its runtime dependencies.
+
 Check `npm --version` against the `packageManager` pin. If the npm bundled with
 your active nvm-managed Node.js differs, install the pinned npm into that
 Node.js installation:

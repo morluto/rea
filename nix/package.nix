@@ -19,6 +19,7 @@ buildNpmPackage {
   pname = manifest.name;
   version = manifest.version;
   inherit nodejs;
+  disallowedRequisites = [ nodejs.dev ];
   src = lib.fileset.toSource {
     root = ../.;
     fileset = lib.fileset.unions [

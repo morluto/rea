@@ -51,12 +51,17 @@
               pkgs.pkg-config
               pkgs.patchelf
             ];
+            npm_package_config_node_gyp_nodedir = "${nodejs.dev}";
           };
         }
       );
 
       checks = withToolchain (
         pkgs: nodejs: {
+          native-addon = pkgs.callPackage ./nix/check-addon.nix {
+            inherit nodejs;
+            shell = self.devShells.${pkgs.stdenv.hostPlatform.system}.default;
+          };
           installed = pkgs.callPackage ./nix/installed.nix {
             inherit nodejs;
             rea = self.packages.${pkgs.stdenv.hostPlatform.system}.rea;
