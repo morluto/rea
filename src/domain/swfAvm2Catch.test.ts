@@ -1,0 +1,191 @@
+import { it, expect } from "vitest";
+import { traceAbc } from "../../tests/fixtures/swfMovie.js";
+import { Budget } from "./budget.js";
+import { inspectAbc } from "./swfAbc.js";
+
+const read = (
+  code: number[],
+  range: number[],
+  options: NonNullable<Parameters<typeof traceAbc>[1]> = {},
+) => {
+  const abc = inspectAbc(
+    traceAbc(code, {
+      maxScope: 2,
+      locals: 4,
+      exceptions: [1, ...range, 0, 0],
+      ...options,
+    }),
+    new Budget(8192),
+  );
+  if (abc.status !== "decoded") return abc;
+  return abc.methods[0]!.reconstruction;
+};
+const fallback = [0x24, 0, 0x48];
+const simple = [0x24, 4, 0x48, 0xd5, ...fallback];
+const prologue = [0xd0, 0x30, 0x57, 0x2a, 0xd6, 0x30, 0x20, 0x82, 0xd7];
+const run = [0x60, 1, 0xd1, 0x46, 1, 1, 0x73, 0x48];
+const handler = [0xd0, 0x30, 0xd2, 0x30, 0x82, 0xd7];
+const guarded = [
+  ...prologue,
+  ...run,
+  0x10,
+  9,
+  0,
+  0,
+  ...handler,
+  ...fallback,
+  0x47,
+];
+const region = [9, 17, 21];
+const signature = [1, 0, 0, 0, 2];
+const inferred = (statement: string, index = 1, other = "return 0;") => ({
+  status: "inferred",
+  source:
+    "try {\n  " +
+    statement +
+    "\n} catch (caught" +
+    index +
+    ":*) {\n  " +
+    other +
+    "\n}",
+});
+it("retains a protected return and the fallback", () => {
+  expect(read(simple, [0, 3, 3])).toEqual(inferred("return 4;"));
+});
+it("uses the caught value only in the handler", () => {
+  expect(
+    read([0x24, 4, 0x48, 0x63, 4, 0x62, 4, 0x48], [0, 3, 3], { locals: 5 }),
+  ).toEqual(inferred("return 4;", 4, "return caught4;"));
+});
+it("recognizes scoped activation setup and the unreachable jump to returnvoid", () => {
+  expect(read(guarded, region, { signature })).toEqual(
+    inferred("return int((trace).trace(arg1));", 3),
+  );
+});
+it("retains calls before a return", () => {
+  const statement = [0x5d, 1, 0x2c, 2, 0x4f, 1, 1];
+  expect(read([...statement, ...simple], [0, 10, 10])).toEqual(
+    inferred('trace("hello");\n  return 4;'),
+  );
+});
+it("preserves method-relative failure offsets", () => {
+  expect(read([0x24, 4, 0x48, 0xd5, 0xff, 0x48], [0, 3, 3])).toEqual({
+    status: "unsupported",
+    offset: 4,
+  });
+  expect(read([0x24, 4, 0x48, 0xd5, 0x48], [0, 3, 3])).toEqual({
+    status: "malformed",
+    offset: 4,
+  });
+});
+it.each([
+  [0, 3, 2],
+  [0, 3, 4],
+  [1, 3, 3],
+  [0, 2, 3],
+])(
+  "withholds source for overlapping or partial ranges %i-%i to %i",
+  (start, end, target) => {
+    expect(read(simple, [start, end, target])).toMatchObject({
+      status: "unsupported",
+    });
+  },
+);
+it.each([
+  { exceptions: [1, 0, 3, 3, 1, 0] },
+  { exceptions: [1, 0, 3, 3, 0, 1] },
+  { exceptions: [2, 0, 3, 3, 0, 0, 0, 3, 3, 0, 0] },
+  { signature: [1, 0, 0, 0, 0] },
+])(
+  "does not guess the handler type, binding or dispatch order %j",
+  (options) => {
+    expect(read(simple, [0, 3, 3], options)).toMatchObject({
+      status: "unsupported",
+    });
+  },
+);
+it.each([
+  [1, 0, 3, 3, 2, 0],
+  [1, 0, 3, 3, 0, 2],
+  [2, 0, 3, 3, 0, 0, 0, 3, 7, 0, 0],
+])("validates every exception entry", (...exceptions) => {
+  expect(read(simple, [], { exceptions })).toMatchObject({
+    status: "malformed",
+  });
+});
+it.each([
+  [2, 0x02],
+  [4, 0xd5],
+  [7, 0x02],
+  [8, 0xd5],
+  [17, 0x02],
+  [18, 8],
+  [21, 0xd1],
+  [23, 0xd3],
+  [25, 0x02],
+  [26, 0xd6],
+  [30, 0x48],
+])("rejects a different activation or control path at %i", (index, byte) => {
+  expect(
+    read(guarded.with(index!, byte!), region, { signature }),
+  ).toMatchObject({ status: "unsupported" });
+});
+it("requires the activation method flag", () => {
+  expect(read(guarded, region, { signature: [1, 0, 0, 0, 0] })).toMatchObject({
+    status: "unsupported",
+  });
+});
+it.each([{ maxStack: 1 }, { maxScope: 1 }, { locals: 3 }])(
+  "checks activation bounds %j",
+  (options) => {
+    expect(read(guarded, region, { signature, ...options })).toMatchObject({
+      status: "malformed",
+    });
+  },
+);
+it("rejects hidden state in either arm", () => {
+  expect(read([0xd1, 0x48, 0xd5, ...fallback], [0, 2, 2])).toMatchObject({
+    status: "unsupported",
+  });
+  expect(read([0x24, 1, 0xd6, ...simple], [0, 6, 6])).toMatchObject({
+    status: "unsupported",
+  });
+  expect(read([...simple.slice(0, 4), 0xd2, 0x48], [0, 3, 3])).toMatchObject({
+    status: "unsupported",
+  });
+});
+
+it("rejects a catch binding that would hide a parameter", () => {
+  const renamed = [...simple];
+  renamed[3] = 0xd6;
+  expect(
+    read(renamed, [0, 3, 3], {
+      signature: [1, 0, 0, 0, 128, 1],
+      constantPool: [1, 1, 1, 2, 7, ...Buffer.from("caught2"), 1, 1, 1],
+    }),
+  ).toMatchObject({ status: "unsupported" });
+});
+it("rejects an unresolved exception type instead of treating it as a wildcard", () => {
+  expect(
+    read(simple, [], {
+      exceptions: [1, 0, 3, 3, 1, 0],
+      constantPool: [1, 1, 1, 1, 1, 1, 2, 17],
+    }),
+  ).toMatchObject({ status: "unsupported" });
+});
+it("declines an activation with body traits", () => {
+  const bytes = traceAbc(guarded, {
+    maxScope: 2,
+    locals: 4,
+    signature,
+    exceptions: [1, ...region, 0, 0],
+  });
+  const abc = inspectAbc(
+    Buffer.concat([bytes.subarray(0, -1), Buffer.from([1, 1, 0, 1, 0, 0])]),
+    new Budget(8192),
+  );
+  expect(abc).toMatchObject({
+    status: "decoded",
+    methods: [{ reconstruction: { status: "unsupported" } }],
+  });
+});

@@ -243,6 +243,12 @@ public or built-in AS3 namespace. For `RTQNameL`, the key also comes from
 the stack and the namespace must be public. Computed namespaces, attribute
 lookups, unstructured jumps and exception handlers can leave a method
 unsupported.
+A single catch-all range can produce a `try` and `catch` when both paths
+return a value. The handler labels the caught value by its register, as in
+`catch (caught3:*)`. The reader checks the protected byte range, scope setup
+and handler entry. Typed catches, shared tails and multiple handlers stay
+opaque. The listing never runs the protected code.
+
 The failure offset inside a method is relative to `code_offset`. A failure
 for the block itself uses an offset from the start of the ABC file.
 An unsupported version, incomplete structure or exhausted allowance still

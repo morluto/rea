@@ -4,6 +4,7 @@ import type { SwfAbc } from "./formatMetadata/swfMetadata.js";
 import { decodeUtf8PreservingBomOrNull } from "./strictUtf8.js";
 import { AbcCursor } from "./swfAbcCursor.js";
 import { ScriptStop } from "./swfActionSource.js";
+import { readExceptionTable } from "./swfAvm2Catch.js";
 import { inferAvm2 } from "./swfAvm2.js";
 
 type Decoded = Extract<SwfAbc, { status: "decoded" }>;
@@ -151,7 +152,12 @@ const readMethod = (
     for (const parameter of parameters)
       parameter.name = input.index(pools.strings) || null;
   }
-  return { name: name || null, parameters, return_type };
+  return {
+    name: name || null,
+    parameters,
+    return_type,
+    activation: Boolean(flags & 2),
+  };
 };
 
 const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
@@ -185,7 +191,7 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
     "class_initializer" | "class_traits"
   >[] = [];
   const count = input.uint();
-  const traits = (record: boolean) => {
+  const traits = (record: boolean, length = input.uint()) => {
     const rows: Decoded["classes"][number]["instance_traits"] = [];
     const kinds = [
       "slot",
@@ -196,7 +202,7 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
       "function",
       "const",
     ] as const;
-    input.repeat(input.uint(), () => {
+    input.repeat(length, () => {
       const name = input.index(pools.names, false);
       const flags = input.byte();
       const kind = kinds[flags & 15];
@@ -283,17 +289,14 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
     const code_bytes = input.uint();
     const code_offset = input.offset;
     const body = input.take(code_bytes);
-    const exceptions = input.uint();
-    input.repeat(exceptions, () => {
-      const start = input.uint();
-      const end = input.uint();
-      const target = input.uint();
-      if (start >= end || end > code_bytes || target >= code_bytes)
-        throw new ScriptStop("malformed", input.offset);
-      input.index(pools.names);
-      input.index(pools.names);
-    });
-    traits(false);
+    const handler = readExceptionTable(
+      input,
+      code_bytes,
+      pools.names.length,
+      signatures[method_index]!.activation,
+    );
+    const bodyTraits = input.uint();
+    traits(false, bodyTraits);
     const signature = signatures[method_index]!;
     const parameters = signature.parameters.map(({ name, declared_type }) => ({
       name: keep(name),
@@ -307,9 +310,10 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
       code_offset,
       code_bytes,
       reconstruction:
-        exceptions > 0
+        handler === null || (handler && bodyTraits > 0)
           ? { status: "unsupported", offset: 0 }
           : inferAvm2(body, pools, budget, {
+              ...(handler ? { handler } : {}),
               maxStack,
               locals,
               scopeLimit: maxScope - initialScope,

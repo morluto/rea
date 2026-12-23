@@ -1,3 +1,5 @@
+import type { SwfScriptSource } from "./formatMetadata/swfMetadata.js";
+import { guardedReturn, type Region } from "./swfAvm2Catch.js";
 import type { Budget } from "./budget.js";
 import type { AbcPools } from "./swfAbc.js";
 import { Avm2Branches } from "./swfAvm2Branches.js";
@@ -103,6 +105,9 @@ const coerce = (
 };
 
 interface MethodLimits {
+  handler?: Region;
+  guarded?: boolean;
+  caught?: number;
   maxStack: number;
   locals: number;
   scopeLimit: number;
@@ -114,10 +119,26 @@ export const inferAvm2 = (
   pools: AbcPools,
   budget: Budget,
   limits: MethodLimits,
-) =>
+): SwfScriptSource =>
   inferScript(body, budget, (reader) => {
     const input = new AbcCursor(reader);
     const source = new ScriptExpressions(budget);
+    if (limits.handler)
+      return guardedReturn(
+        input,
+        source,
+        limits.handler,
+        limits,
+        (code, caught) =>
+          inferAvm2(code, pools, budget, {
+            maxStack: limits.maxStack,
+            locals: limits.locals,
+            scopeLimit: 0,
+            parameterNames: limits.parameterNames ?? [],
+            guarded: true,
+            ...(caught !== undefined ? { caught } : {}),
+          }),
+      );
     const branches = new Avm2Branches(source);
     let scopes = 0;
     const fail = (status: "malformed" | "unsupported"): never => {
@@ -263,7 +284,7 @@ export const inferAvm2 = (
             break;
           }
           case 0x30:
-            if (branches.active) return fail("unsupported");
+            if (branches.active || limits.guarded) return fail("unsupported");
             if (++scopes > limits.scopeLimit) return fail("malformed");
             if (source.pop().text !== "this") return fail("unsupported");
             break;

@@ -6,6 +6,8 @@ import {
 } from "./swfActionSource.js";
 
 interface LocalLimits {
+  guarded?: boolean;
+  caught?: number;
   locals: number;
   parameterNames?: readonly (string | null)[];
 }
@@ -31,6 +33,11 @@ export class Avm2Locals {
       this.#names.set(i + 1, label);
       this.#bindings.add(label);
     });
+    if (limits.caught !== undefined) {
+      const name = "caught" + limits.caught;
+      this.#reserve(name);
+      this.#names.set(limits.caught, name);
+    }
   }
 
   lexical(text: string) {
@@ -69,7 +76,8 @@ export class Avm2Locals {
       return;
     }
     const name = `local${index}`;
-    if (conditional) throw new ScriptStop("unsupported", this.source.offset);
+    if (conditional || this.limits.guarded)
+      throw new ScriptStop("unsupported", this.source.offset);
     this.#reserve(name);
     this.#names.set(index, name);
     this.source.emit(`var ${name} = ${value.text};`);
