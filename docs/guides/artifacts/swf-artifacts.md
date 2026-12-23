@@ -635,7 +635,9 @@ as `AVM2.coerce(value, model.Item)` records the bytecode operation. A failed
 type check can throw, so replacing it with `value as model.Item` would change
 the behavior.
 
-A final `lookupswitch` can produce a `switch` when each arm returns or throws.
+A final `lookupswitch` can produce a `switch` when each arm returns, throws
+or jumps to a shared final `returnvoid`. A jump appears as `break` only
+at the end of an arm with an empty operand stack.
 Labels that share a target share one body. A table with more than 4,096
 cases returns `limited`. Fallthrough and nested switches remain unsupported.
 

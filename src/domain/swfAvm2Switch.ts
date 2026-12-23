@@ -64,12 +64,35 @@ export class Avm2Switch {
       throw new ScriptStop("unsupported", jump);
   }
 
-  afterReturn(input: AbcCursor) {
+  #closeArm() {
     const source = this.source;
     const [, labels] = this.#arms[this.#index++]!;
     const body = source.statements.splice(this.#mark).join("\n");
     this.#lines.push(...labels, "    " + body.replaceAll("\n", "\n    "));
-    const next = this.#arms[this.#index]?.[0];
+    return this.#arms[this.#index]?.[0];
+  }
+
+  breakTo(input: AbcCursor, target: number) {
+    const next = this.#arms[this.#index + 1]?.[0];
+    const source = this.source;
+    if (next !== undefined && input.offset > next)
+      throw new ScriptStop("malformed", next);
+    if (
+      target !== input.reader.bytes.length - 1 ||
+      input.reader.u8(target) !== 0x47 ||
+      input.offset !== (next ?? target)
+    )
+      throw new ScriptStop("unsupported", source.offset);
+    source.emit("break;");
+    this.#closeArm();
+    if (next !== undefined) return false;
+    source.emit([...this.#lines, "}"].join("\n"));
+    return true;
+  }
+
+  afterReturn(input: AbcCursor) {
+    const source = this.source;
+    const next = this.#closeArm();
     const length = input.reader.bytes.length;
     if (next === undefined) {
       if (input.offset < length && input.reader.u8(input.offset) === 0x10)

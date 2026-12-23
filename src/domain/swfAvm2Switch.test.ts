@@ -179,3 +179,53 @@ it.each([
     status,
   });
 });
+
+const jump = (delta: number) => [0x10, ...signed(delta)];
+
+it("keeps shared labels and empty arms that break to the final return", () => {
+  const call = [0x5d, 1, 0x2c, 2, 0x4f, 1, 1];
+  const code = [
+    0xd1,
+    ...table(14, 18, 18, 29),
+    ...jump(13),
+    ...call,
+    ...jump(2),
+    0x27,
+    0x48,
+    0x47,
+  ];
+  expect(infer(code)).toEqual({
+    status: "inferred",
+    source: [
+      "switch (arg1) {",
+      "  default:",
+      "    break;",
+      "  case 0:",
+      "  case 1:",
+      '    trace("hello");',
+      "    break;",
+      "  case 2:",
+      "    return false;",
+      "}",
+    ].join("\n"),
+  });
+});
+
+it("allows the last arm to jump directly to the epilogue", () => {
+  expect(infer([0xd1, ...table(8, 12), ...jump(4), ...jump(0), 0x47])).toEqual({
+    status: "inferred",
+    source: "switch (arg1) {\n  default:\n    break;\n  case 0:\n    break;\n}",
+  });
+});
+
+it.each([
+  [[0xd1, ...table(8, 12), ...jump(0), 0x26, 0x48, 0x47], "unsupported"],
+  [[0xd1, ...table(8, 12), ...jump(3), 0x26, 0x48, 0x47], "malformed"],
+  [[0xd1, ...table(8, 12), ...jump(2), 0x26, 0x48, 0x48], "unsupported"],
+  [[0xd1, ...table(8, 13), ...jump(3), 0x02, 0x26, 0x48, 0x47], "unsupported"],
+  [[0xd1, ...table(8, 13), 0x26, ...jump(2), 0x26, 0x48, 0x47], "unsupported"],
+  [[0xd1, ...table(8, 11), ...jump(2), 0x26, 0x48, 0x47], "malformed"],
+  [[0xd1, ...table(8, 8), 0x10, 0], "malformed"],
+] as const)("rejects an unproven switch exit %#", (code, status) => {
+  expect(infer(code)).toMatchObject({ status });
+});

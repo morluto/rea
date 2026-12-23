@@ -257,13 +257,17 @@ export class Avm2Branches {
   }
 
   branch(op: number, input: AbcCursor) {
-    if (this.#switch) throw new ScriptStop("unsupported", this.source.offset);
     const source = this.source;
     const target = branchTarget(input);
     const parent = this.#arms.at(-1);
     const end = input.reader.bytes.length;
     if (target < 0 || target > end || (target === end && !this.allowEnd))
       throw new ScriptStop("malformed", source.offset);
+    if (this.#switch) {
+      if (op !== 0x10) throw new ScriptStop("unsupported", source.offset);
+      if (this.#switch.breakTo(input, target)) this.#switch = undefined;
+      return;
+    }
     const loop = this.#loop;
     if (loop?.body !== undefined) {
       if (input.offset > loop.end) throw new ScriptStop("malformed", loop.end);
