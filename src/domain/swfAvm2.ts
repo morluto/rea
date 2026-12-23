@@ -144,7 +144,7 @@ export const inferAvm2 = (
       const op = input.byte();
       const operator = binary.get(op);
       const value = constants.get(op);
-      if (op >= 0x10 && op <= 0x1a) branches.branch(op, input);
+      if (op >= 0x0c && op <= 0x1a) branches.branch(op, input);
       else if (value)
         source.push(
           value,
