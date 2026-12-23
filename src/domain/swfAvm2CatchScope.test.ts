@@ -22,6 +22,8 @@ const read = ({
   maxScope = 5,
   locals = 3,
   delta = 0,
+  signature = [0, 0, 0, 2],
+  bodyTraits = [0],
   ns = 0x16,
   typeNs = 0x16,
   type = 0,
@@ -45,14 +47,14 @@ const read = ({
     0x47,
   ];
   const strings = [
-    4,
-    ...[name, "Issue", "events"].flatMap((text) => [
+    6,
+    ...[name, "Issue", "events", "first", "second"].flatMap((text) => [
       Buffer.byteLength(text),
       ...Buffer.from(text),
     ]),
   ];
-  const namespaces = [3, ns, 0, typeNs, 3];
-  const multinames = [3, 7, 1, 1, 7, 2, 2];
+  const namespaces = [4, ns, 0, typeNs, 3, 0x17, 0];
+  const multinames = [5, 7, 1, 1, 7, 2, 2, 7, 3, 4, 7, 3, 5];
   const constantPool = [1, 1, 1, ...strings, ...namespaces, 1, ...multinames];
   const abc = inspectAbc(
     traceAbc(code, {
@@ -61,7 +63,8 @@ const read = ({
       initialScope: 2,
       maxStack,
       locals,
-      signature: [0, 0, 0, 2],
+      signature,
+      bodyTraits,
       exceptions: [1, prefix.length, end, target, type, 1],
     }),
     budget,
@@ -136,7 +139,7 @@ it.each([
   expect(read(options)).toMatchObject({ status: "unsupported" });
 });
 it("retains an out-of-range type as a malformed ABC", () => {
-  expect(read({ type: 3 })).toMatchObject({ status: "malformed" });
+  expect(read({ type: 5 })).toMatchObject({ status: "malformed" });
 });
 it("preserves a multiline catch across the jump and the last debug line", () => {
   expect(
@@ -201,5 +204,92 @@ it("charges both arms and the catch binding to the method budget", () => {
   expect(read({ budget: new Budget(budget.used) })).toEqual(expected);
   expect(read({ budget: new Budget(budget.used - 1) })).toMatchObject({
     status: "limited",
+  });
+});
+
+const copyFirst = [0x65, 1, 0xd1, 0x6d, 1];
+const copySecond = [0x65, 1, 0xd2, 0x6d, 2];
+const twoArgs = {
+  signature: [2, 0, 0, 0, 0, 2],
+  bodyTraits: [2, 3, 0, 1, 0, 0, 4, 0, 2, 0, 0],
+  locals: 5,
+  prefix: [...setup.with(4, 0xd7), ...copyFirst, ...copySecond],
+  body: [0x65, 1, 0x6c, 2, 0x48],
+  handler: [...enter.slice(0, 7).with(2, 0xd3), 0x63, 4, ...enter.slice(8)],
+  fallback: [0x65, 1, 0x6c, 1, 0x48],
+  cleanup: [0x1d, 8, 4],
+};
+it("maps activation reads in both arms to the copied arguments", () => {
+  expect(read(twoArgs)).toEqual({
+    status: "inferred",
+    source: "try {\n  return arg2;\n} catch (problem:*) {\n  return arg1;\n}",
+  });
+});
+it("keeps the names from the parameter table on both paths", () => {
+  expect(read({ ...twoArgs, signature: [2, 0, 0, 0, 0, 0x82, 4, 5] })).toEqual({
+    status: "inferred",
+    source:
+      "try {\n  return second;\n} catch (problem:*) {\n  return first;\n}",
+  });
+});
+it("does not expose package-internal slot names as lexical properties", () => {
+  expect(read({ ...twoArgs, body: [0x60, 3, 0x48] })).toMatchObject({
+    status: "unsupported",
+  });
+});
+it("distinguishes the first activation slot from the first catch slot", () => {
+  expect(
+    read({
+      ...twoArgs,
+      type: 2,
+      prefix: [
+        ...setup.with(4, 0xd7),
+        0xf0,
+        1,
+        ...copyFirst,
+        0xef,
+        1,
+        1,
+        2,
+        3,
+        ...copySecond,
+        0xf0,
+        4,
+      ],
+      body: [...twoArgs.fallback.slice(0, -1), 0x64, 0x41, 0, 0x48],
+      fallback: [...caught, 0x48],
+    }),
+  ).toEqual({
+    status: "inferred",
+    source:
+      "try {\n  return AVM2.call(arg1, AVM2.global);\n} catch (problem:events.Issue) {\n  return problem;\n}",
+  });
+});
+it.each([
+  { bodyTraits: [0] },
+  { bodyTraits: [1, 3, 0, 1, 0, 0] },
+  { bodyTraits: twoArgs.bodyTraits.with(3, 2) },
+  { bodyTraits: twoArgs.bodyTraits.with(1, 1) },
+  { bodyTraits: [2, 3, 0, 1, 0, 1, 1, 4, 0, 2, 0, 0] },
+  { bodyTraits: twoArgs.bodyTraits.with(4, 2) },
+  { bodyTraits: twoArgs.bodyTraits.with(2, 6) },
+  { signature: twoArgs.signature.with(5, 6) },
+  { prefix: twoArgs.prefix.with(7, 2) },
+  { prefix: twoArgs.prefix.with(8, 0xd2) },
+  { prefix: twoArgs.prefix.with(10, 2) },
+  { prefix: [...setup.with(4, 0xd7), ...copyFirst] },
+  { body: [0x65, 1, 0x6c, 3, 0x48] },
+  { body: [0x65, 1, 0x6c, 0, 0x48] },
+  { body: [...caught, 0x48] },
+  { body: [0x24, 4, 0xd5, ...twoArgs.body] },
+  { body: [0xc2, 1, ...twoArgs.body] },
+  { body: [0x32, 1, 2, 0x48] },
+  { body: [0x40, 0, 0x48] },
+  { fallback: [0x24, 4, 0xd6, ...twoArgs.fallback] },
+  { fallback: [0x65, 1, 0x24, 8, 0x6d, 1, ...caught, 0x48] },
+  { name: "arg1" },
+])("declines an unproven or mutable parameter copy %#", (options) => {
+  expect(read({ ...twoArgs, ...options })).toMatchObject({
+    status: "unsupported",
   });
 });
