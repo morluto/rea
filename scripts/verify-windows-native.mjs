@@ -248,17 +248,15 @@ process.stdout.write(JSON.stringify({executable:basename(process.execPath),abiVe
         .privateDacl,
       true,
     );
-    const addonDigest = createHash("sha256")
-      .update(
-        await readFile(
-          new URL(
-            "../native/windows/build/rea-windows-x64.node",
-            import.meta.url,
-          ),
-        ),
-      )
-      .digest("hex");
-    assert.ok((await readdir(projectionRoot)).includes(addonDigest));
+    const addonName = "rea-windows-x64.node";
+    const addonDigest = await sha256File(
+      join(packageRoot, "native", "windows", "build", addonName),
+    );
+    assert.equal(
+      native.imagePath,
+      join(projectionRoot, addonDigest, addonName),
+    );
+    assert.equal(await sha256File(native.imagePath), addonDigest);
     report.controls.nativeProjectionRootPrivate = true;
     const runWorker = (name, request, addonIdentity) =>
       spawnSync(process.execPath, [join(packageRoot, "scripts", name)], {

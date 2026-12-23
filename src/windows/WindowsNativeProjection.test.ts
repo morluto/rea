@@ -1,17 +1,10 @@
-import {
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import * as nodeFs from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 
+import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 import {
   WindowsNativeProjectionError,
@@ -25,12 +18,8 @@ const artifact = Buffer.from("projected image bytes");
 
 let home: string;
 
-beforeEach(() => {
-  home = mkdtempSync(join(tmpdir(), "rea-projection-test-"));
-});
-
-afterEach(() => {
-  rmSync(home, { recursive: true, force: true });
+beforeEach(async () => {
+  home = await createTestTempDirectory("rea-projection-test-");
 });
 
 const environment = (
