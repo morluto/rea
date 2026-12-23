@@ -426,7 +426,7 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
       method.activation &&
       handler === undefined &&
       bodyTraits > 0 &&
-      bodyTraits <= method.parameters.length &&
+      bodyTraits * 5 <= code_bytes &&
       !exportsByMethod.has(method_index)
         ? activationStart(body, pools.strings)
         : undefined;

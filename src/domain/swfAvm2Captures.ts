@@ -1,7 +1,13 @@
 import { BinaryFormatFailure, BinaryReader } from "./binaryContainer.js";
 import { AbcCursor } from "./swfAbcCursor.js";
 import type { Avm2Locals } from "./swfAvm2Locals.js";
-import { integerOperations, operationCall } from "./swfAvm2Values.js";
+import type { AbcPools } from "./swfAbc.js";
+import {
+  integerOperations,
+  integerLiteral,
+  isIntegerPush,
+  operationCall,
+} from "./swfAvm2Values.js";
 import { scriptIdentifier, ScriptStop } from "./swfScriptExpressions.js";
 
 export interface ActivationSlot {
@@ -38,8 +44,9 @@ export const capturedFunction = (
   locals: Avm2Locals,
   { owner, start, slots, parameters }: Captures,
   limits: { maxStack: number; scopeLimit: number; methodCount?: number },
-  strings: readonly string[],
+  pools: AbcPools,
 ) => {
+  const { strings } = pools;
   const { source } = locals;
   const expectByte = (value: number) => {
     if (input.byte() !== value)
@@ -50,15 +57,15 @@ export const capturedFunction = (
   if (limits.maxStack === 0) throw new ScriptStop("malformed", start);
   if (limits.scopeLimit === 0) throw new ScriptStop("malformed", start + 1);
   if (limits.scopeLimit < 2) throw new ScriptStop("malformed", start + 3);
-  const readParameter = () => {
+  const readOperand = () => {
     const op = input.byte();
+    if (isIntegerPush(op)) return integerLiteral(op, input, pools);
     const index = op === 0x62 ? input.uint() : op - 0xd0;
     if (op !== 0x62 && (index < 1 || index > 3))
       throw new ScriptStop("unsupported", source.offset);
     const value = locals.read(index);
     const parameter = parameters[index - 1];
     if (!parameter) throw new ScriptStop("unsupported", source.offset);
-    input.skipDebug(strings);
     return { value, type: parameter.declared_type };
   };
   const assigned = new Set<string>();
@@ -69,11 +76,17 @@ export const capturedFunction = (
     expectByte(1);
     input.skipDebug(strings);
     if (limits.maxStack < 2) throw new ScriptStop("malformed", input.offset);
-    let { value, type } = readParameter();
+    let { value, type } = readOperand();
+    input.skipDebug(strings);
     const next = input.reader.bytes[input.offset];
-    if (next === 0x62 || (next !== undefined && next >= 0xd1 && next <= 0xd3)) {
+    if (
+      isIntegerPush(next) ||
+      next === 0x62 ||
+      (next !== undefined && next >= 0xd1 && next <= 0xd3)
+    ) {
       if (limits.maxStack < 3) throw new ScriptStop("malformed", input.offset);
-      const right = readParameter();
+      const right = readOperand();
+      input.skipDebug(strings);
       const operation = integerOperations.get(input.byte());
       if (!operation) throw new ScriptStop("unsupported", input.offset - 1);
       value = operationCall(operation, value, right.value, (name) =>
