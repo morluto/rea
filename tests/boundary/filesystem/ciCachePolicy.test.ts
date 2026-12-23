@@ -699,7 +699,7 @@ printf '%s\n' 'C:\Users\runner with spaces\AppData\Local\npm-cache'
   });
 });
 
-it("limits npm workers to one only on warm Linux ARM64 test shards", async () => {
+it("limits npm workers to one only on exact Linux ARM64 cache hits", async () => {
   const action = await readAction();
   const hit = z.string().parse(action.outputs["cache-hit"]?.value);
   const caches = action.runs.steps.filter((step) =>
@@ -718,7 +718,17 @@ it("limits npm workers to one only on warm Linux ARM64 test shards", async () =>
   }
 
   const jobs = workflows.find(({ file }) => file === "ci.yml")?.workflow.jobs;
-  for (const name of ["test-shard", "test-shard-broad"]) {
+  for (const name of [
+    "static",
+    "static-deep",
+    "test-source",
+    "test-shard",
+    "test-shard-broad",
+    "reverse-tools-quality",
+    "build",
+    "reconstruction-readiness",
+    "docs",
+  ]) {
     const job = jobs?.[name];
     const cache = job?.steps?.find(
       (step) => step.uses === "./.github/actions/npm-cache",
@@ -728,13 +738,18 @@ it("limits npm workers to one only on warm Linux ARM64 test shards", async () =>
     const { UV_THREADPOOL_SIZE: workers } = z
       .object({ UV_THREADPOOL_SIZE: z.string() })
       .parse(install?.env);
-    const pool = (arch: string, value: string) =>
+    expect(install).not.toHaveProperty("env.npm_config_ignore_scripts");
+    if (name !== "test-shard" && name !== "test-shard-broad") {
+      expect(install).not.toHaveProperty("env.npm_config_audit");
+    }
+    const pool = (arch: string, value: string, os = "Linux") =>
       evaluatePolicy(workers, {
-        runner: { os: "Linux", arch },
+        runner: { os, arch },
         steps: { [id]: { outputs: { "cache-hit": value } } },
       });
     expect(pool("ARM64", "true")).toBe("1");
     expect(pool("X64", "true")).toBe("4");
+    expect(pool("ARM64", "true", "macOS")).toBe("4");
     expect(pool("ARM64", "false")).toBe("4");
     expect(pool("ARM64", "")).toBe("4");
     expect(job).not.toHaveProperty("env.UV_THREADPOOL_SIZE");
