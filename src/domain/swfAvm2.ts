@@ -28,6 +28,21 @@ const binary = new Map<number, string>([
   [0xae, "<="],
   [0xaf, ">"],
   [0xb0, ">="],
+  [0xb1, "instanceof"],
+  [0xb4, "in"],
+]);
+
+const conversions = new Map<number, string>([
+  [0x73, "int"],
+  [0x74, "uint"],
+  [0x75, "Number"],
+  [0x76, "Boolean"],
+]);
+const unary = new Map<number, string>([
+  [0x90, "-"],
+  [0x95, "typeof "],
+  [0x96, "!"],
+  [0x97, "~"],
 ]);
 
 const constants = new Map<number, string>([
@@ -109,6 +124,11 @@ export const inferAvm2 = (
       if (!id || name === undefined) return fail("malformed");
       if (name === null) return fail("unsupported");
       source.charge(name);
+      const builtin = pools.builtinNames?.get(id);
+      if (builtin !== undefined) {
+        const text = `${lexical("AS3")}::${scriptIdentifier(builtin, source.offset)}`;
+        return { id, text, qualified: false };
+      }
       const qualified = pools.qualifiedNames.has(id);
       if (qualified) {
         for (const part of name.split("."))
@@ -116,8 +136,14 @@ export const inferAvm2 = (
       } else scriptIdentifier(name, source.offset);
       return { id, text: name, qualified };
     };
-    const address = () => {
-      const id = input.uint();
+    const typeReference = (id = input.uint()) => {
+      if (id && pools.names[id] === "int") {
+        source.charge("int");
+        return { id, text: "int", qualified: false };
+      }
+      return property(id);
+    };
+    const address = (id = input.uint()) => {
       return pools.indexedNames?.has(id) ? null : property(id);
     };
     const member = (name: ReturnType<typeof address>) => {
@@ -143,6 +169,8 @@ export const inferAvm2 = (
       branches.beforeInstruction();
       const op = input.byte();
       const operator = binary.get(op);
+      const prefix = unary.get(op);
+      const conversion = conversions.get(op);
       const value = constants.get(op);
       if (op >= 0x0c && op <= 0x1a) branches.branch(op, input);
       else if (value)
@@ -151,6 +179,13 @@ export const inferAvm2 = (
           op === 0x20 ? "null" : op === 0x21 ? "undefined" : undefined,
         );
       else if (operator) source.binary(operator);
+      else if (prefix)
+        source.push(
+          `${prefix}(${source.pop().text})`,
+          op === 0x95 ? "string" : undefined,
+        );
+      else if (conversion)
+        source.push(`${lexical(conversion)}(${source.pop().text})`);
       else
         switch (op) {
           case 0x02:
@@ -181,9 +216,6 @@ export const inferAvm2 = (
             source.push(Object.is(n, -0) ? "-0" : String(n));
             break;
           }
-          case 0x73:
-            source.push(`int(${source.pop().text})`);
-            break;
           case 0xc0:
           case 0xc1:
             source.push(
@@ -200,7 +232,7 @@ export const inferAvm2 = (
             const left = source.pop().text;
             const operation =
               op === 0xc5 ? "add_i" : op === 0xc6 ? "subtract_i" : "multiply_i";
-            source.push(`AVM2.${operation}(${left}, ${right})`);
+            source.push(`${lexical("AVM2")}.${operation}(${left}, ${right})`);
             break;
           }
           case 0x30:
@@ -250,12 +282,12 @@ export const inferAvm2 = (
             break;
           case 0x5d:
           case 0x5e: {
-            const name = property();
+            const name = typeReference();
             source.stack.push({ text: "", scopeName: name.id });
             break;
           }
           case 0x60:
-            source.push(lexical(property().text));
+            source.push(lexical(typeReference().text), "lexical");
             break;
           case 0x61:
           case 0x68: {
@@ -264,9 +296,13 @@ export const inferAvm2 = (
             source.emit(`${member(name)} = ${assigned};`);
             break;
           }
-          case 0x66:
-            source.push(member(address()));
+          case 0x66: {
+            const id = input.uint();
+            if (source.stack.at(-1)?.scopeName === id) {
+              source.push(member(typeReference(id)), "lexical");
+            } else source.push(member(address(id)));
             break;
+          }
           case 0x70:
             source.push(`${lexical("String")}(${source.pop().text})`, "string");
             break;
@@ -295,9 +331,23 @@ export const inferAvm2 = (
               );
             break;
           }
-          case 0x96:
-            source.push(`!(${source.pop().text})`);
+          case 0x86:
+          case 0xb2: {
+            const type = lexical(typeReference().text);
+            source.push(
+              `(${source.pop().text} ${op === 0xb2 ? "is" : "as"} ${type})`,
+            );
             break;
+          }
+          case 0x87:
+          case 0xb3: {
+            const type = source.pop();
+            if (type.known !== "lexical") return fail("unsupported");
+            source.push(
+              `(${source.pop().text} ${op === 0xb3 ? "is" : "as"} ${type.text})`,
+            );
+            break;
+          }
           case 0x62:
           case 0xd0:
           case 0xd1:

@@ -36,11 +36,13 @@ export const inferScript = (
 type Avm1Operand = "constant" | "undefined" | "reference" | "call" | number;
 
 interface ScriptValue {
+  readonly update?: { name: string; operator: "++" | "--" };
+  readonly negated?: string;
   readonly operand?: Avm1Operand;
   readonly text: string;
   readonly literal?: string;
   readonly scopeName?: number;
-  readonly known?: "string" | "null" | "undefined";
+  readonly known?: "string" | "null" | "undefined" | "lexical";
 }
 
 export const stringValue = (literal: string): ScriptValue => ({
@@ -321,18 +323,42 @@ const readCall = (
   pushOperand(source, `${prefix}${callee}(${args.join(", ")})`, "call");
 };
 
+interface VariableWrite {
+  name: string;
+  line: string;
+  count: number;
+  update: boolean;
+}
+
+const numericStep = (source: ScriptExpressions, op: number) => {
+  const value = source.pop();
+  const operator = op === 0x50 ? "++" : "--";
+  const text = `(+(${value.text}) ${operator[0]} 1)`;
+  source.charge(text);
+  source.stack.push(
+    value.operand === "reference"
+      ? { text, update: { name: value.text, operator } }
+      : { text },
+  );
+};
+
 const readAction = (
   code: number,
   source: ScriptExpressions,
   bindings: FunctionBindings | undefined,
-): void => {
+): VariableWrite | undefined => {
   const offset = source.offset;
   const action = timeline.get(code);
   const operator = operators.get(code);
   if (action) source.emit(`${action}();`);
   else if (operator) source.binary(operator);
   else if (code === 0x26) source.emit(`trace(${source.pop().text});`);
-  else if (code === 0x12) source.push(`!(${source.pop().text})`);
+  else if (code === 0x12) {
+    const negated = source.pop().text;
+    const text = `!(${negated})`;
+    source.charge(text);
+    source.stack.push({ text, negated });
+  } else if (code === 0x50 || code === 0x51) numericStep(source, code);
   else if (code === 0x3d || code === 0x40 || code === 0x52 || code === 0x53)
     readCall(code, source, bindings);
   else if (code === 0x17) {
@@ -356,7 +382,18 @@ const readAction = (
       variable(identifier(source.pop(), offset), bindings, offset),
       offset,
     );
-    source.emit(`${code === 0x3c ? "var " : ""}${name} = ${value.text};`);
+    const update =
+      code === 0x1d && value.update?.name === name ? value.update : undefined;
+    const line = update
+      ? name + update.operator
+      : `${code === 0x3c ? "var " : ""}${name} = ${value.text}`;
+    source.emit(line + ";");
+    return {
+      name,
+      line,
+      count: source.statements.length,
+      update: update !== undefined,
+    };
   } else if (code === 0x4e) {
     const key = source.pop();
     source.push(`(${source.pop().text})[${key.text}]`);
@@ -365,6 +402,7 @@ const readAction = (
     const key = source.pop();
     source.emit(`(${source.pop().text})[${key.text}] = ${value.text};`);
   } else throw new ScriptStop("unsupported", offset);
+  return undefined;
 };
 
 const preloads = [
@@ -455,6 +493,7 @@ const braced = (body: string) =>
 interface Block {
   source: string;
   jump?: number;
+  step?: { name: string; line: string; body: string };
 }
 
 export const inferAvm1 = (
@@ -475,6 +514,7 @@ export const inferAvm1 = (
       const source = new ScriptExpressions(budget);
       let cursor = start;
       let testStart = start;
+      let write: VariableWrite | undefined;
       while (cursor < end) {
         const offset = cursor;
         source.offset = offset;
@@ -495,7 +535,10 @@ export const inferAvm1 = (
           continue;
         }
         if (code < 0x80) {
-          readAction(code, source, bindings);
+          if (version < 5 && (code === 0x50 || code === 0x51))
+            throw new ScriptStop("unsupported", offset);
+          const assignment = readAction(code, source, bindings);
+          if (assignment) write = assignment;
           continue;
         }
         if (cursor + 2 > end) throw new ScriptStop("malformed", offset);
@@ -538,11 +581,19 @@ export const inferAvm1 = (
           if (code === 0x99) {
             if (kind !== "branch" || cursor !== end)
               throw new ScriptStop("unsupported", offset);
-            return { source: source.finish(), jump: target };
+            const block: Block = { source: source.finish(), jump: target };
+            if (write?.update && write.count === source.statements.length) {
+              block.step = {
+                name: write.name,
+                line: write.line,
+                body: source.statements.slice(0, -1).join("\n"),
+              };
+            }
+            return block;
           }
           if (target > end) throw new ScriptStop("malformed", offset);
           if (target <= cursor) throw new ScriptStop("unsupported", offset);
-          const condition = source.pop().text;
+          const condition = source.pop();
           if (source.stack.length) throw new ScriptStop("unsupported", offset);
           const skipped = translate(
             cursor,
@@ -554,10 +605,24 @@ export const inferAvm1 = (
           );
           cursor = target;
           if (skipped.jump === undefined || skipped.jump === testStart) {
-            const keyword = skipped.jump === undefined ? "if" : "while";
-            source.emit(
-              `${keyword} (!(${condition})) ${braced(skipped.source)}`,
-            );
+            const test = condition.negated ?? `!(${condition.text})`;
+            if (
+              skipped.jump === testStart &&
+              skipped.step &&
+              write &&
+              !write.update &&
+              write.name === skipped.step.name &&
+              write.count === source.statements.length
+            ) {
+              source.statements.pop();
+              source.emit(
+                `for (${write.line}; ${test}; ${skipped.step.line}) ${braced(skipped.step.body)}`,
+              );
+              write = undefined;
+            } else {
+              const keyword = skipped.jump === undefined ? "if" : "while";
+              source.emit(`${keyword} (${test}) ${braced(skipped.source)}`);
+            }
           } else {
             if (skipped.jump <= target)
               throw new ScriptStop("unsupported", offset);
@@ -571,7 +636,7 @@ export const inferAvm1 = (
               bindings,
             );
             source.emit(
-              `if (${condition}) ${braced(taken.source)} else ${braced(skipped.source)}`,
+              `if (${condition.text}) ${braced(taken.source)} else ${braced(skipped.source)}`,
             );
             cursor = skipped.jump;
           }

@@ -146,7 +146,11 @@ For example, a discarded method result may appear as
 before looking up the callee. The reader accepts literal arguments and stops
 when printing a call could reorder reads or side effects.
 
-A recovered `while` loop may have originated as a different loop construct.
+The reader can show a `for` loop when an assignment immediately before the
+test and an increment or decrement at the end of the body use the same
+variable. Other supported loops appear as `while`. The original source
+may have used another loop construct. A standalone increment or decrement
+only changes the variable when the bytecode writes the result back.
 
 For `DefineFunction2`, the reader follows parameter registers and preloaded
 `this`, `arguments`, `_root`, `_parent` and `_global` values. An unnamed
@@ -192,13 +196,21 @@ bytecode instructions. Both operands are evaluated before the instruction
 converts them to integers. For example, in `AVM2.add_i(a, f())` the call
 to `f` happens before the conversion of `a`.
 
+The listing also shows numeric and Boolean conversions, unary operators
+and type checks. For `is` and `as`, the type must come from a named
+reference such as `String` or `model.Item`. If a parameter hides the
+type name or the printed conversion function, the reader stops at that
+instruction.
+
 A static name with exactly one package namespace in its lookup set can
 identify a type, member or class. A set with several namespaces stays
 unresolved. A package reference can retain its full name. For example, a
 method that looks up `flash.Lib` and calls its public `trace` method can
 produce `(flash.Lib).trace("hello");`. A dot inside a single name never
-creates a package path. A parameter that shadows the package name or an
-explicit namespace on a receiver can prevent reconstruction.
+creates a package path. Calls in the built-in AS3 namespace retain their
+qualifier, as in `(text).AS3::toUpperCase()`. A parameter that shadows the
+package or qualifier, or another explicit namespace on a receiver, can
+prevent reconstruction.
 
 The reader follows forward boolean and comparison branches, paired jumps
 around an alternate arm and back edges to the start of a condition.
