@@ -937,9 +937,11 @@ The automated Hopper installer supports macOS 12+, subject to the minimum
 macOS version of the current Hopper release, and x86_64 hosts running
 Ubuntu 24.04+, Fedora 41+, Nobara 44+, Arch Linux, CachyOS, or Omarchy. The
 official Linux packages are x86_64-only, so setup does not offer Hopper on other
-Linux architectures; configure [Ghidra](#ghidra) there instead. REA itself runs on any
-Linux distribution with a recognized apt, dnf, or pacman package family, where
-an existing Hopper launcher is selected through `HOPPER_LAUNCHER_PATH`. Ghidra
+Linux architectures. Configure [Ghidra](#ghidra) there instead. REA recognizes
+NixOS and Linux distributions with an apt, dnf, or pacman package family.
+On NixOS, `rea doctor` checks providers separately and setup skips automatic
+Hopper installation. To use an existing Hopper launcher, set
+`HOPPER_LAUNCHER_PATH`. Ghidra
 and IDA have their own provider-specific host requirements; Windows Ghidra uses
 the [experimental P0 boundary](../providers/windows-ghidra-p0.md).
 
