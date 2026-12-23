@@ -240,15 +240,24 @@ const verifySetupApply = async (options) => {
     verifyPostApplyPlans({ ...options, firstExecution, first });
   if (!options.supportedSetupHost) return verifyPlans();
 
+  let doctorExecution;
   await runSettledConcurrent(
     [
       verifyPlans,
       () => verifyAbsentClaudeCodeSetup(options),
       () => verifyAbsentOpenCodeSetup(options),
+      async () => {
+        doctorExecution = await commands.runWithStatus(
+          cli,
+          ["doctor", "--json"],
+          environment,
+        );
+      },
     ],
     2,
     (verify) => verify(),
   );
+  return doctorExecution;
 };
 
 const verifyPostApplyPlans = async ({
@@ -403,12 +412,7 @@ const assertSkill = async ({ skillPath, siblingSkillPath, root }) => {
     throw new Error("packaged skill installation modified a sibling skill");
 };
 
-const assertAlignedDoctor = async (commands, cli, environment) => {
-  const alignedDoctorExecution = await commands.runWithStatus(
-    cli,
-    ["doctor", "--json"],
-    environment,
-  );
+const assertAlignedDoctor = (alignedDoctorExecution) => {
   const alignedDoctor = JSON.parse(alignedDoctorExecution.stdout);
   if (
     alignedDoctorExecution.status !== (alignedDoctor.healthy ? 0 : 1) ||
@@ -423,9 +427,7 @@ const assertAlignedDoctor = async (commands, cli, environment) => {
 };
 
 const verifyConfigReadback = async ({
-  commands,
   cli,
-  environment,
   claudeConfig,
   cursorConfig,
   codexConfig,
@@ -459,7 +461,6 @@ const verifyConfigReadback = async ({
     throw new Error(
       "packaged OpenCode backup did not preserve the original JSONC",
     );
-  await assertAlignedDoctor(commands, cli, environment);
 };
 
 const verifySetupFailureRecovery = async ({
@@ -661,7 +662,7 @@ export async function verifyPackageSetup({
     opencodeOriginal: OPENCODE_ORIGINAL,
     supportedSetupHost,
   });
-  await verifySetupApply({
+  const doctorExecution = await verifySetupApply({
     ...cliOptions,
     home,
     supportedSetupHost,
@@ -682,6 +683,7 @@ export async function verifyPackageSetup({
       claudeOriginal,
       cursorOriginal,
     });
+    assertAlignedDoctor(doctorExecution);
     await verifySetupFailureRecovery({
       ...cliOptions,
       claudeConfig,
