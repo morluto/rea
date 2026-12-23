@@ -93,9 +93,16 @@ function branchRow(row, convert, format) {
   const loc = convert(packed ? row[2] : row?.loc);
   const entries = packed ? row[1] : row?.locations;
   if (!loc || !Array.isArray(entries)) return;
+  if (packed) {
+    for (let i = 0; i < entries.length; i++) {
+      const value = convert(entries[i]);
+      if (!value) return;
+      entries[i] = value;
+    }
+    return { loc, type: row[0], locations: entries, line: loc.start.line };
+  }
   const locations = entries.map(convert);
   if (locations.includes(undefined)) return;
-  if (packed) return { loc, type: row[0], locations, line: loc.start.line };
   if (
     format === "pack" &&
     typeof row.type === "string" &&
