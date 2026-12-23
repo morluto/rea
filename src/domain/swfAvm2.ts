@@ -1,6 +1,10 @@
 import { coerce, integerOperations, operationCall } from "./swfAvm2Values.js";
 import type { SwfScriptSource } from "./formatMetadata/swfMetadata.js";
-import { guardedBlock, type Region } from "./swfAvm2Catch.js";
+import {
+  conditionalReturn,
+  guardedBlock,
+  type Region,
+} from "./swfAvm2Catch.js";
 import type { Budget } from "./budget.js";
 import type { AbcPools } from "./swfAbc.js";
 import { Avm2Branches } from "./swfAvm2Branches.js";
@@ -116,7 +120,11 @@ export const inferAvm2 = (
     const input = new AbcCursor(reader);
     const source = new ScriptExpressions(budget);
     const handler = limits.handler;
-    if (handler)
+    const conditional =
+      handler && !limits.classExport
+        ? conditionalReturn(input, handler, limits)
+        : undefined;
+    if (handler && !conditional)
       return guardedBlock(
         input,
         source,
@@ -147,11 +155,11 @@ export const inferAvm2 = (
           }),
       );
     const branches = new Avm2Branches(source, !!limits.onFallthrough);
-    let scopes = 0;
+    let scopes = conditional ? 2 : 0;
     const fail = (status: "malformed" | "unsupported"): never => {
       throw new ScriptStop(status, source.offset);
     };
-    const locals = new Avm2Locals(source, limits);
+    const locals = new Avm2Locals(source, limits, conditional?.frame);
     const lexical = (text: string) => locals.lexical(text);
     const declaration =
       limits.classExport &&
@@ -251,6 +259,7 @@ export const inferAvm2 = (
       branches.beforeInstruction();
       locals.beginInstruction();
       const op = input.byte();
+      if (conditional?.consume(op, branches, locals)) continue;
       if (
         declaration &&
         (op === 0x03 ||
@@ -362,7 +371,8 @@ export const inferAvm2 = (
             break;
           }
           case 0x30:
-            if (branches.active || limits.guarded) return fail("unsupported");
+            if (branches.active || limits.guarded || conditional)
+              return fail("unsupported");
             if (++scopes > limits.scopeLimit) return fail("malformed");
             if (source.pop().text !== "this") return fail("unsupported");
             break;
@@ -379,7 +389,11 @@ export const inferAvm2 = (
             if (limits.methodCount === undefined) return fail("unsupported");
             if (method >= limits.methodCount) return fail("malformed");
             limits.scopeAccess?.();
-            if (limits.caught !== undefined || limits.initialized?.size) {
+            if (
+              conditional ||
+              limits.caught !== undefined ||
+              limits.initialized?.size
+            ) {
               if (!limits.catchClosure) return fail("unsupported");
               limits.catchClosure(method, source.offset);
             }
