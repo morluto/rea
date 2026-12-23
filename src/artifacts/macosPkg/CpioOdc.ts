@@ -410,6 +410,14 @@ export const parseCpioOdcPrefix = (
         );
       return finish(null);
     }
+    if (nul !== nameBytes.length - 1)
+      return finish(
+        malformedInput(
+          MACOS_PKG_FORMAT,
+          `cpio odc member name at offset ${String(nameOffset)} is not exactly NUL-terminated`,
+          { field: "name", offset: nameOffset },
+        ),
+      );
     if (cursor + filesize.value > bytes.length)
       return finish(
         truncatedInput(
