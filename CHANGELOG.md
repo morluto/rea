@@ -16,6 +16,8 @@
 
 - Start REA when only the Ghidra settings are invalid. Ghidra reports the setting to correct and stays unavailable, and every other tool works. [#8821](https://github.com/morluto/rea/issues/8821).
 
+- Keep Node.js headers in the Nix development shell for offline native builds and exclude them from the installed REA runtime.
+
 - Use `nix develop` on x86_64 or aarch64 Linux to select REA’s pinned Node.js and npm. [#4096](https://github.com/morluto/rea/pull/4096). Thanks @flakesonnix.
 
 - Run the pinned TypeScript checker in `nix develop` on Linux hosts without the standard glibc loader path.
@@ -127,7 +129,11 @@
 
 - Retain package names on ActionScript 3 class references and static calls. [#3614](https://github.com/morluto/rea/issues/3614).
 
+- Read indexed properties and calls such as `items[key](value)` in ActionScript 3 methods. [#3614](https://github.com/morluto/rea/issues/3614).
+
 - Inspect ActionScript 3 class hierarchies, initializers and method bodies in SWF files. Read inferred source for supported ABC 46.16 methods and extract the original bytecode even when a method cannot be translated. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Read constructors, arrays and object literals in ActionScript 3 method listings. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Distinguish signed integer operations from general arithmetic in ActionScript 3 method listings. [#3614](https://github.com/morluto/rea/issues/3614).
 
@@ -142,6 +148,8 @@
 - Refresh the CLI update notice when the selected npm registry changes. [#22870](https://github.com/morluto/rea/pull/22870). Thanks @Plastic-time.
 
 - Reject unsupported report formats before `rea config`, `evidence-export`, `setup` or `update` changes files. [#22735](https://github.com/morluto/rea/pull/22735). Thanks @Plastic-time.
+
+- Extract ActionScript handlers from SWF `PlaceObject3` and `PlaceObject4` tags, including placements with filters. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Inspect and extract individual movie clip handlers from SWF `PlaceObject2` tags, including key events and placements inside sprites. [#3614](https://github.com/morluto/rea/issues/3614).
 
@@ -189,6 +197,8 @@
 
 - Build the Nix package from the npm lockfile so a REA version bump no longer breaks dependency verification.
 
+- Run `nix build .#nixos-test --no-link -L` to check the NixOS module, per-user setup and saved MCP launcher inside a disposable guest.
+
 - Keep recorded list membership in simulated environments when `hasNextPage: true` or `isLastPage: false` indicates more results. [#22454](https://github.com/morluto/rea/pull/22454). Thanks @Plastic-time.
 
 - Keep simulated list pages that use `maxSize`, `maxResults` or `max_results` when later items add optional fields. [#22491](https://github.com/morluto/rea/pull/22491). Thanks @Plastic-time.
@@ -214,6 +224,8 @@
 - Check for cancellation while scanning an Evidence record for its first JSON page. A retry can read the same record.
 
 - Stop a cancelled jump to a distant JSON page in oversized Evidence. Subsequent pages still return the exact record text.
+
+- Read ActionScript 3 range checks that branch on a failed comparison, preserving how they handle `NaN`. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Recover ActionScript 3 conditionals, alternate branches and simple loops in SWF method listings. Preserve the original ABC when branch targets or stack state prevent reconstruction. [#3614](https://github.com/morluto/rea/issues/3614).
 

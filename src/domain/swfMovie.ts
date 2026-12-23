@@ -204,8 +204,9 @@ class SwfTags {
       return this.#readScript(code, tagOffset, payloadOffset, bytes, {
         timeline,
       });
-    if (code === 26) {
+    if (code === 26 || code === 70 || code === 94) {
       const result = readClipActions(
+        code,
         new BinaryReader(bytes, true, "swf"),
         this.version,
         (start, end, clip) =>

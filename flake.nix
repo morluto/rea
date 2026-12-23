@@ -28,6 +28,10 @@
         pkgs: nodejs: rec {
           rea = pkgs.callPackage ./nix/package.nix { inherit nodejs; };
           default = rea;
+          nixos-test = import ./nix/test-vm.nix {
+            inherit pkgs;
+            rea = self;
+          };
         }
       );
 
@@ -52,12 +56,17 @@
               pkgs.pkg-config
               pkgs.patchelf
             ];
+            npm_package_config_node_gyp_nodedir = "${nodejs.dev}";
           };
         }
       );
 
       checks = withToolchain (
         pkgs: nodejs: {
+          native-addon = pkgs.callPackage ./nix/check-addon.nix {
+            inherit nodejs;
+            shell = self.devShells.${pkgs.stdenv.hostPlatform.system}.default;
+          };
           installed = pkgs.callPackage ./nix/installed.nix {
             inherit nodejs;
             rea = self.packages.${pkgs.stdenv.hostPlatform.system}.rea;

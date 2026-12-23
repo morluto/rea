@@ -85,6 +85,8 @@ an instance appears. For button definitions, `timeline` is null.
 | Legacy ABC (72)   | `scripts/3.abc`  | None                                    |
 | DoABC (82)        | `scripts/4.abc`  | `abc_flags` and `abc_name`              |
 | PlaceObject2 (26) | `scripts/5.avm1` | `clip` and `timeline`                   |
+| PlaceObject3 (70) | `scripts/6.avm1` | `clip` and `timeline`                   |
+| PlaceObject4 (94) | `scripts/7.avm1` | `clip` and `timeline`                   |
 
 The AVM1 bytes include any end marker. The ABC bytes exclude the flags and
 terminated name when present. The reader preserves the raw flags and checks
@@ -94,10 +96,13 @@ not establish that the player runs it or that the instructions are valid.
 
 ### Inspect movie clip handlers
 
-A `PlaceObject2` (26) tag can attach event handlers to a movie clip on
-the main timeline or inside a sprite. Check `format_metadata.clip` for
+`PlaceObject2`, `PlaceObject3` and `PlaceObject4` can attach event handlers
+to a movie clip on the main timeline or inside a sprite. The reader skips
+the placement's class name, filters and display settings. It leaves any
+`PlaceObject4` data after the event table uninterpreted and outside the
+extracted bytecode. Check `format_metadata.clip` for
 the display depth, character ID, raw `event_flags` and decoded `events`.
-A move can omit the character ID. The `timeline` identifies the placement
+A move or class-only placement can omit the character ID. The `timeline` identifies the placement
 frame, which may differ from the frame when an event fires.
 
 Each record has its own action list, even when it handles several events.
@@ -177,7 +182,9 @@ so on. It leaves ambiguous bindings and untracked locals unsupported.
 
 `reconstruction` describes that body alone. The reader
 can infer calls, property reads and writes, literal values, arithmetic,
-superclass construction and returns. For example, a call to `trace` with
+constructors, superclass calls and returns. It preserves the order of
+array elements and object fields. Object keys must be distinct string
+literals and cannot be `__proto__`. For example, a call to `trace` with
 a pooled string can produce `trace("hello");`. Unary integer operations
 use `int(...)` casts. For binary integer operations the listing uses
 `AVM2.add_i`, `AVM2.subtract_i` and `AVM2.multiply_i` as notation for the
@@ -199,12 +206,17 @@ explicit namespace on a receiver can prevent reconstruction.
 
 The reader follows forward boolean and comparison branches, paired jumps
 around an alternate arm and back edges to the start of a condition.
+For a branch that jumps when `x >= 5` is false, the fallthrough arm reads
+`if ((x >= 5))`. Keeping the original comparison preserves its behavior
+when either operand is `NaN`.
 Each arm must balance its operand stack and leave the scope stack alone.
 A return at the end of an arm stays inside the condition. A returned value
 on the other path appears after the guard. The reader skips an unreachable
 jump after a return only when it ends the arm and points to the method end.
-More than 32 nested branches return `limited`. Unstructured jumps, runtime
-names and exception handlers can leave a method unsupported.
+More than 32 nested branches return `limited`. For indexed reads, writes and
+calls such as `(items)[key](value)`, the runtime name must use the single
+public namespace. Unstructured jumps, other runtime names and exception
+handlers can leave a method unsupported.
 The failure offset inside a method is relative to `code_offset`. A failure
 for the block itself uses an offset from the start of the ABC file.
 An unsupported version, incomplete structure or exhausted allowance still
