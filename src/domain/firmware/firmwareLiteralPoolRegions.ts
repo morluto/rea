@@ -1009,6 +1009,8 @@ const registerFactsIntervals = (facts: ResolvedRegFacts | null): bigint => {
   return inc === singleBytes ? 1n : BigInt(dim);
 };
 
+const EMPTY_TRAIL: ReadonlySet<SvdRegItemTemplate> = new Set();
+
 function* measureTemplateIntervalsSteps(
   item: SvdRegItemTemplate,
   env: {
@@ -1019,7 +1021,11 @@ function* measureTemplateIntervalsSteps(
     readonly resolverCtx: SvdDerivedItemResolverContext;
   },
   cursor: SvdCooperativeCursor,
+  trail: ReadonlySet<SvdRegItemTemplate> = EMPTY_TRAIL,
 ): Generator<"step", bigint, void> {
+  // A derived cluster can reach itself through its parent's children; the
+  // trail holds the clusters already being expanded on this path.
+  if (trail.has(item)) return 0n;
   if (item.kind === "register") {
     return registerFactsIntervals(
       resolveRegisterItemFacts(
@@ -1097,6 +1103,9 @@ function* measureTemplateIntervalsSteps(
       for (let i = children.length - 1; i >= 0; i -= 1) {
         const ch = children[i]!;
         if (ch.kind === "cluster") {
+          // A derived cluster's children can include an ancestor of itself, so
+          // never re-enter a cluster that is already on the stack.
+          if (stack.some((frame) => frame.cluster === ch)) continue;
           const chKey = effBits ?? 0;
           if (ch.hasDerivedRef || env.cache.get(ch)?.has(chKey) !== true) {
             stack.push({
@@ -1147,6 +1156,7 @@ function* measureTemplateIntervalsSteps(
             resolverCtx: env.resolverCtx,
           },
           cursor,
+          new Set(trail).add(top.cluster),
         );
       }
     }
@@ -1176,6 +1186,7 @@ function* measureRegTreeIntervalsSteps(
     readonly resolverCtx: SvdDerivedItemResolverContext;
   },
   cursor: SvdCooperativeCursor,
+  trail: ReadonlySet<SvdRegItemTemplate> = EMPTY_TRAIL,
 ): Generator<"step", bigint, void> {
   const root = peripheral.regTree;
   const defaultBits = peripheral.effectiveDefaultBits;
@@ -1233,6 +1244,7 @@ function* measureRegTreeIntervalsSteps(
         resolverCtx: caches.resolverCtx,
       },
       cursor,
+      trail,
     );
     const leftIntervals =
       top.node.left === null
@@ -1293,6 +1305,8 @@ interface TemplateExpandFrame {
   readonly isRootScope: boolean;
   readonly baseOffset: number;
   readonly defaultBits: number | null;
+  /** The clusters already being expanded on this path, so a derived self-reference cannot re-enter. */
+  readonly ancestors: ReadonlySet<SvdRegItemTemplate>;
 }
 
 function* materializeRegTemplatesSteps(
@@ -1309,6 +1323,7 @@ function* materializeRegTemplatesSteps(
       isRootScope: true,
       baseOffset: 0,
       defaultBits: peripheral.effectiveDefaultBits,
+      ancestors: EMPTY_TRAIL,
     },
   ];
 
@@ -1387,11 +1402,13 @@ function* materializeRegTemplatesSteps(
         const instBase =
           frame.baseOffset + item.relOffset + idx * item.dimIncrement;
         if (instBase <= 0xffff_ffff) {
+          if (frame.ancestors.has(item)) continue;
           stack.push({
             items: clusterFacts.children,
             isRootScope: false,
             baseOffset: instBase,
             defaultBits: clusterFacts.clusterBits,
+            ancestors: new Set(frame.ancestors).add(item),
           });
         }
       }

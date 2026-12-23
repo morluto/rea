@@ -3,6 +3,7 @@ import {
   classifyLoadedConstant,
   EMPTY_SVD_PERIPHERAL_PROFILE,
   parseSvdPeripheralSpans,
+  parseSvdPeripheralSpansSteps,
   type SvdPeripheralProfile,
 } from "./firmwareLiteralPoolRegions.js";
 import { scanFirmwareLiteralPools } from "./firmwareLiteralPoolScanner.js";
@@ -1227,5 +1228,17 @@ describe("firmwareLiteralPools domain scanner", () => {
         distinct_addresses: ["0x40000004"],
       },
     ]);
+  });
+
+  it("terminates a cluster that derives from its own parent", () => {
+    const xml = `<device><peripherals><peripheral><name>P</name><baseAddress>0x40000000</baseAddress><registers><cluster><name>A</name><addressOffset>0x0</addressOffset><cluster derivedFrom="A"><name>C</name><addressOffset>0x0</addressOffset></cluster></cluster></registers></peripheral></peripherals></device>`;
+    const steps = parseSvdPeripheralSpansSteps(xml);
+    let pulled = 0;
+    let next = steps.next();
+    while (!next.done && pulled < 200) {
+      pulled += 1;
+      next = steps.next();
+    }
+    expect(next.done).toBe(true);
   });
 });
