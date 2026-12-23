@@ -84,7 +84,12 @@ drop the segment.
 
 Bytes after the fixed NSO header and the last non-empty stored segment leave
 coverage `unknown`, including NUL bytes. The limitation gives their count and
-starting file offset; segments remain available. [`elf2nso`](https://github.com/switchbrew/switch-tools/blob/16fcc678e27208ec631c9a95e85466a243cc47ae/src/elf2nso.c) writes its header
+starting file offset; segments remain available. Bytes between the header and
+the first stored segment, or between stored segments, also leave coverage
+`unknown` unless the header's declared module-name range covers them; that
+limitation gives their count, the number of ranges and the first file offset.
+Only bytes inside the file are counted when a declared segment starts past
+its end. [`elf2nso`](https://github.com/switchbrew/switch-tools/blob/16fcc678e27208ec631c9a95e85466a243cc47ae/src/elf2nso.c) writes its header
 and three compressed segments without final padding. Qualifying unexplained
 bytes is REA's coverage policy, not a rule enforced by that producer.
 
@@ -111,7 +116,12 @@ assets. Such bytes leave coverage `unknown`, and the limitation gives their
 count, the number of ranges and the first file offset. Only bytes inside the
 file are counted when a declared asset starts past its end. A non-empty asset
 whose start falls inside the ASET header is omitted and named in a
-limitation. Other assets and executable segments remain available.
+limitation. Other assets and executable segments remain available. Bytes
+inside the declared NRO image but outside its segment ranges, whether between
+the header and the first segment, between segments, or after the last
+segment, likewise leave coverage `unknown`, with their count, the number of
+ranges and the first file offset. Only bytes inside the file are counted when
+a declared segment starts past its end.
 
 For a compressed NSO segment, `source_location.length` gives the stored
 length from the header, even if the file ends inside the segment.

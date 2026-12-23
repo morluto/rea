@@ -28,6 +28,7 @@ import {
   type NroHeader,
   type NsoHeader,
   type NsoSegment,
+  type SwitchExtent,
 } from "../domain/switchExecutable.js";
 import { unaccountedBytes } from "../domain/unaccountedBytes.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
@@ -311,6 +312,20 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
         .filter((segment) => segment.fileSize > 0)
         .map((segment) => segment.fileOffset + segment.fileSize),
     );
+    const segmentGap = segmentGapLimitation(
+      "NSO",
+      NSO_HEADER_SIZE,
+      imageEnd,
+      fileSize,
+      [
+        ...header.segments.map((segment) => ({
+          offset: segment.fileOffset,
+          size: segment.fileSize,
+        })),
+        header.moduleName,
+      ],
+    );
+    if (segmentGap !== undefined) limitations.push(segmentGap);
     if (fileSize > imageEnd)
       limitations.push(
         `${String(fileSize - imageEnd)} byte(s) starting at offset ${String(imageEnd)} after the NSO stored segments were not explained or exposed as entries.`,
@@ -458,6 +473,17 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
         segment.truncated,
         segment.fileOffset,
       );
+    const segmentGap = segmentGapLimitation(
+      "NRO",
+      NRO_HEADER_SIZE,
+      header.size,
+      fileSize,
+      header.segments.map((segment) => ({
+        offset: segment.fileOffset,
+        size: segment.size,
+      })),
+    );
+    if (segmentGap !== undefined) limitations.push(segmentGap);
     let assets: NroAssetSection | undefined;
     const trailing = fileSize - header.size;
     if (trailing < 0)
@@ -506,13 +532,13 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
       const gaps = unaccountedBytes(
         assetStart,
         examinedEnd,
-        assets.assets.map((asset) => {
-          const offset = Math.min(asset.fileOffset, examinedEnd);
-          return {
-            offset,
-            size: Math.min(asset.fileOffset + asset.size, examinedEnd) - offset,
-          };
-        }),
+        clampedExtents(
+          examinedEnd,
+          assets.assets.map((asset) => ({
+            offset: asset.fileOffset,
+            size: asset.size,
+          })),
+        ),
       );
       if (gaps.firstOffset !== null)
         limitations.push(
@@ -571,6 +597,36 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
     return undefined;
   }
 }
+
+const clampedExtents = (
+  examinedEnd: number,
+  ranges: readonly SwitchExtent[],
+): SwitchExtent[] =>
+  ranges.map((range) => {
+    const offset = Math.min(range.offset, examinedEnd);
+    return {
+      offset,
+      size: Math.min(range.offset + range.size, examinedEnd) - offset,
+    };
+  });
+
+const segmentGapLimitation = (
+  label: "NSO" | "NRO",
+  headerSize: number,
+  imageEnd: number,
+  fileSize: number,
+  ranges: readonly SwitchExtent[],
+): string | undefined => {
+  const examinedEnd = Math.min(imageEnd, fileSize);
+  const gaps = unaccountedBytes(
+    headerSize,
+    examinedEnd,
+    clampedExtents(examinedEnd, ranges),
+  );
+  if (gaps.firstOffset === null) return undefined;
+  const claimed = label === "NSO" ? "module-name and segment" : "segment";
+  return `${label} has ${String(gaps.bytes)} byte(s) in ${String(gaps.ranges)} range(s) inside the ${label} image outside its header and declared ${claimed} ranges, the first at offset ${String(gaps.firstOffset)}; they are not interpreted.`;
+};
 
 const executableReport = (
   header: NsoHeader | NroHeader,

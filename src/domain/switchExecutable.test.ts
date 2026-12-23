@@ -23,6 +23,7 @@ it("parses NSO segment headers, flags and the module id", () => {
     format: "nso",
     flags: 0b111101,
     unknownFlags: 0,
+    moduleName: { offset: 0, size: 0 },
     moduleId: MODULE_ID.toString("hex"),
     bssSize: 0x40,
   });
