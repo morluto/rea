@@ -5,6 +5,7 @@ import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import {
   finalizeTsharkWithDns,
+  isWiresharkWholeFileType,
   parseCapinfosOutput,
   prepareTsharkBaseOutput,
 } from "./PcapOutput.js";
@@ -232,6 +233,13 @@ it("preserves all DNS addresses and their exact examined count", async () => {
   expect(result.dnsQueries[0]?.response_address_count).toBe(101);
   expect(result.partial).toBe(false);
 });
+
+it.each(["ber", "m_module"])(
+  "recognizes the Wireshark whole-file %s type",
+  (fileType) => {
+    expect(isWiresharkWholeFileType(fileType)).toBe(true);
+  },
+);
 
 it("accepts exact machine packet counts and rejects scaled human counts", () => {
   const prefix =
