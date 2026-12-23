@@ -1,6 +1,7 @@
 import { it, expect } from "vitest";
 import { traceAbc } from "../../tests/fixtures/swfMovie.js";
 import { Budget } from "./budget.js";
+import { inferAvm2 } from "./swfAvm2.js";
 import { inspectAbc } from "./swfAbc.js";
 
 const call = [0x5d, 1, 0x2c, 2, 0x4f, 1, 1];
@@ -75,3 +76,54 @@ it.each([
 ] as const)("does not invent an arm for %j", (bytes, status) => {
   expect(infer([...bytes])).toMatchObject({ status });
 });
+
+it("accounts for name lookups before rendering a call", () => {
+  const bytes = Buffer.from([0x5d, 1, 0x4f, 1, 0, 0x47]);
+  const pools = {
+    integers: [0],
+    unsigned: [0],
+    doubles: [Number.NaN],
+    strings: ["", "start"],
+    names: [null, "start"],
+  };
+  const limits = { maxStack: 1, locals: 1, scopeLimit: 0 };
+  expect(inferAvm2(bytes, pools, new Budget(bytes.length + 4), limits)).toEqual(
+    { status: "limited", offset: 0 },
+  );
+  expect(inferAvm2(bytes, pools, new Budget(bytes.length + 5), limits)).toEqual(
+    { status: "limited", offset: 2 },
+  );
+  expect(inferAvm2(bytes, pools, new Budget(128), limits)).toEqual({
+    status: "inferred",
+    source: "start();",
+  });
+});
+it.each([true, false])(
+  "keeps both method ranges when the first body is supported = %s",
+  (supportedFirst) => {
+    const good = [0x26, 0x48];
+    const bad = [0x03];
+    const bodies = supportedFirst ? [good, bad] : [bad, good];
+    const abc = traceAbc(bodies[0]!, { secondBody: bodies[1]! });
+    const block = inspectAbc(abc, new Budget(4096));
+    if (block.status !== "decoded") throw new Error(block.status);
+    expect(block.methods).toHaveLength(2);
+    for (const [index, method] of block.methods.entries()) {
+      const code = bodies[index]!;
+      expect(method.method_index).toBe(index);
+      expect(
+        Array.from(
+          abc.subarray(
+            method.code_offset,
+            method.code_offset + method.code_bytes,
+          ),
+        ),
+      ).toEqual(code);
+      expect(method.reconstruction).toEqual(
+        code === good
+          ? { status: "inferred", source: "return true;" }
+          : { status: "unsupported", offset: 0 },
+      );
+    }
+  },
+);

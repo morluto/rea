@@ -62,7 +62,9 @@ export const inferAvm2 = (
       const id = input.uint();
       const name = pools.names[id];
       if (!id || name === undefined) return fail("malformed");
-      return { id, text: scriptIdentifier(name ?? undefined, source.offset) };
+      if (name === null) return fail("unsupported");
+      source.charge(name);
+      return { id, text: scriptIdentifier(name, source.offset) };
     };
     const member = (name: ReturnType<typeof property>) => {
       const base = source.pop(true);

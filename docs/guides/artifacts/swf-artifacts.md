@@ -139,7 +139,7 @@ leaves the original ABC available.
 ### Reconstruction limits
 
 Across a movie, the reader gives reconstruction a separate allowance equal
-to `symbol_bytes`, charging input blocks, ABC metadata and generated expression and
+to `symbol_bytes`, charging input blocks, ABC metadata, property name lookups and generated expression and
 statement text. If it runs out, look for `limited`. Increase
 `artifact_limits.swf.symbol_bytes` within the documented range and retry.
 Reconstruction never executes a script.
