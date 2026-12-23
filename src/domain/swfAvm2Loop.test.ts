@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { traceAbc } from "../../tests/fixtures/swfMovie.js";
 import { Budget } from "./budget.js";
 import { inspectAbc } from "./swfAbc.js";
+import { inferAvm2 } from "./swfAvm2.js";
 
 const branch = (op: number, delta: number) => [
   op,
@@ -107,4 +108,92 @@ it("keeps a Haxe counter initialized before the jump and returned after the test
       "return local2;",
     ].join("\n"),
   });
+});
+
+const guarded = (body: number[]) => [
+  0xd1,
+  ...branch(0x12, body.length),
+  ...body,
+];
+const twoArms = (first: number[], second: number[]) => [
+  0xd1,
+  ...branch(0x12, first.length + 4),
+  ...first,
+  ...branch(0x10, second.length),
+  ...second,
+];
+it("closes both nested conditions on the loop test boundary", () => {
+  expect(infer(loop(guarded(guarded(trace)), [0xd1], 0x11))).toEqual({
+    status: "inferred",
+    source: [
+      "while (arg1) {",
+      "  if (arg1) {",
+      "    if (arg1) {",
+      '      trace("hello");',
+      "    }",
+      "  }",
+      "}",
+    ].join("\n"),
+  });
+});
+it("keeps both sides of an if and the update inside the loop", () => {
+  const body = [...twoArms(trace, [0xc2, 1]), 0xc3, 1];
+  expect(infer(loop(body, [0xd1], 0x11))).toEqual({
+    status: "inferred",
+    source: [
+      "while (arg1) {",
+      "  if (arg1) {",
+      '    trace("hello");',
+      "  } else {",
+      "    arg1 = int(int(arg1) + 1);",
+      "  }",
+      "  arg1 = int(int(arg1) - 1);",
+      "}",
+    ].join("\n"),
+  });
+});
+it("consumes a conditional value before testing the loop", () => {
+  const body = [...twoArms([0x24, 3], [0x24, 7]), 0xd5];
+  expect(infer(loop(body, [0xd1], 0x11))).toEqual({
+    status: "inferred",
+    source: "while (arg1) {\n  arg1 = (arg1 ? 3 : 7);\n}",
+  });
+});
+it.each([
+  [[0xd1, ...branch(0x12, 3), 0xc3, 1], "unsupported"],
+  [[0xd1, ...branch(0x12, 1), 0xc3, 1], "malformed"],
+  [[0xd1, ...branch(0x12, -6)], "unsupported"],
+  [
+    [0xd1, ...branch(0x12, 6), 0xc2, 1, ...branch(0x10, 3), 0xc3, 1],
+    "unsupported",
+  ],
+  [guarded([0x47]), "unsupported"],
+  [guarded([0xd1]), "unsupported"],
+  [twoArms([0x24, 3], [0x24, 7]), "unsupported"],
+  [guarded(loop(trace, [0xd1], 0x11)), "unsupported"],
+] as const)(
+  "declines an unbalanced arm or a jump across a loop boundary %#",
+  (body, status) => {
+    expect(infer(loop(body, [0xd1], 0x11))).toMatchObject({ status });
+  },
+);
+it("enforces the same arm limit inside a rotated loop", () => {
+  const inferNested = (body: number[]) =>
+    inferAvm2(
+      Buffer.from([...loop(body, [0xd1], 0x11), 0x47]),
+      {
+        integers: [0],
+        unsigned: [0],
+        doubles: [NaN],
+        strings: [""],
+        names: [null],
+        qualifiedNames: new Set<number>(),
+      },
+      new Budget(100000),
+      { locals: 2, maxStack: 1, scopeLimit: 0, parameterNames: ["n"] },
+    );
+  let body = [0xc2, 1];
+  for (let i = 0; i < 32; i++) body = guarded(body);
+  expect(inferNested(body)).toMatchObject({ status: "inferred" });
+  expect(inferNested(guarded(body))).toMatchObject({ status: "limited" });
 });
