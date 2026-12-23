@@ -193,14 +193,12 @@ const handlerStart = (
   const caught = register(input, true);
   if (slots && (slots.caught !== caught || caught === slots.frame))
     throw new ScriptStop("unsupported", target);
-  let stop = bytes.length;
-  const shared = !!slots && destination === input.offset;
-  if (destination !== undefined && !shared) {
-    if (destination !== stop - 1 || bytes.at(-1) !== 0x47)
-      throw new ScriptStop("unsupported", end);
-    stop--;
-  }
-  return { caught, frame: slots?.frame, startAt: input.offset, stop, shared };
+  if (
+    destination !== undefined &&
+    (destination < input.offset || destination >= bytes.length)
+  )
+    throw new ScriptStop("unsupported", end);
+  return { caught, frame: slots?.frame, startAt: input.offset, destination };
 };
 
 export const guardedBlock = (
@@ -224,37 +222,45 @@ export const guardedBlock = (
   const locals = new Avm2Locals(source, limits);
   const initialized = initialRegisters(input, region, slots, locals);
   const handler = slots ? handlerStart(input, region, slots) : undefined;
-  let shared = false;
   const segment = (
     start: number,
     end: number,
-    kind: "protected" | "tail" | { caught: number },
+    options: { caught?: number; onFallthrough?: () => void; tail?: boolean },
   ) => {
     input.offset = start;
     const code = input.reader.bytes.subarray(start, end);
-    const mayContinue = kind === "protected" && handler?.shared;
     const exit = code.at(-1);
     if (
       !code.length ||
-      (!mayContinue && kind !== "tail" && exit !== 0x48 && exit !== 0x03)
+      (!options.onFallthrough &&
+        !options.tail &&
+        exit !== 0x48 &&
+        exit !== 0x03)
     )
       throw new ScriptStop("unsupported", start);
     const result = translate(
       code,
       initialized,
-      typeof kind === "object" ? kind.caught : undefined,
-      mayContinue
-        ? () => {
-            shared = true;
-          }
-        : undefined,
+      options.caught,
+      options.onFallthrough,
     );
     if (result.status !== "inferred")
       throw new ScriptStop(result.status, start + result.offset);
     return result.source;
   };
-  const main = segment(region.start, region.end, "protected");
-  const { caught, frame, startAt, stop } =
+  let shared = false;
+  const main = segment(
+    region.start,
+    region.end,
+    handler?.destination === undefined
+      ? {}
+      : {
+          onFallthrough: () => {
+            shared = true;
+          },
+        },
+  );
+  const { caught, frame, startAt, destination } =
     handler ?? handlerStart(input, region, slots);
   const parameters = limits.parameterNames?.length ?? 0;
   if (caught <= parameters || (frame !== undefined && frame <= parameters))
@@ -275,10 +281,27 @@ export const guardedBlock = (
     if (parts[0] === "caught" + caught)
       throw new ScriptStop("unsupported", region.target);
   }
-  const rest = segment(startAt, stop, shared ? "tail" : { caught });
-  source.emit(
-    `try ${block(main)} catch (caught${caught}:${type ?? "*"}) ${shared ? "{}" : block(rest)}`,
-  );
-  if (shared && rest) source.emit(rest);
+  const bytes = input.reader.bytes;
+  const prefix = `try ${block(main)} catch (caught${caught}:${type ?? "*"})`;
+  if (shared && destination !== undefined) {
+    const fallback =
+      destination === startAt
+        ? ""
+        : segment(startAt, destination, {
+            caught,
+            onFallthrough: () => undefined,
+          });
+    source.emit(`${prefix} ${block(fallback)}`);
+    const tail = segment(destination, bytes.length, { tail: true });
+    if (tail) source.emit(tail);
+  } else {
+    let stop = bytes.length;
+    if (destination !== undefined && !(slots && destination === startAt)) {
+      if (destination !== stop - 1 || bytes.at(-1) !== 0x47)
+        throw new ScriptStop("unsupported", region.end);
+      stop--;
+    }
+    source.emit(`${prefix} ${block(segment(startAt, stop, { caught }))}`);
+  }
   return source.finish();
 };

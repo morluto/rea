@@ -12,6 +12,7 @@ const read = ({
   body = call,
   adjustment = 0,
   handlerSlot = 0xd7,
+  fallback = [] as number[],
   tail = [0x24, 4, 0x48],
   budget = new Budget(8192),
 } = {}) => {
@@ -34,6 +35,7 @@ const read = ({
     0x30,
     ...(typed ? [0x80, 1] : [0x82]),
     handlerSlot,
+    ...fallback,
   ];
   const end = head.length + body.length;
   const abc = inspectAbc(
@@ -111,9 +113,8 @@ it("retains an initialized variable in the common return", () => {
 });
 it.each([
   { adjustment: -1 },
-  { adjustment: 1 },
   { adjustment: 2 },
-  { adjustment: call.length, tail: [...call, 0x47] },
+  { adjustment: call.length + 1, tail: [...call, 0x47] },
   { handlerSlot: 0xd6 },
   { tail: [0xd3, 0x48] },
   { tail: [0xd2, 0x48] },
@@ -168,4 +169,93 @@ it("preserves an early return while letting the other path reach the common retu
   expect(read({ body })).toEqual(
     joined("\nreturn 4;", "if (arg1) {\n    return 7;\n  }"),
   );
+});
+
+const caughtCall = [0xd3, ...call.slice(1)];
+const catchStatement = "void (AVM2.call(caught3, AVM2.global));";
+const recovered = (handler: string, tail = "\nreturn 4;", type = "*") => ({
+  status: "inferred",
+  source: `try {\n  ${statement}\n} catch (caught3:${type}) {\n  ${handler}\n}${tail}`,
+});
+it("places the handler and the shared call on opposite sides of the boundary", () => {
+  expect(read({ fallback: caughtCall, tail: [...call, 0x47] })).toEqual(
+    recovered(catchStatement, "\n" + statement),
+  );
+  expect(read({ fallback: call, tail: [0x47] })).toEqual(
+    recovered(statement, ""),
+  );
+});
+it("binds the typed value only inside the handler", () => {
+  expect(read({ typed: true, fallback: caughtCall })).toEqual(
+    recovered(catchStatement, "\nreturn 4;", "Error"),
+  );
+  expect(read({ typed: true, fallback: [0x20, 0xd7] })).toMatchObject({
+    status: "unsupported",
+  });
+  expect(
+    read({ typed: true, fallback: caughtCall, tail: [0xd3, 0x48] }),
+  ).toMatchObject({ status: "unsupported" });
+});
+it("keeps a handler return or rethrow distinct from the successful return", () => {
+  expect(read({ fallback: [0x24, 5, 0x48] })).toEqual(recovered("return 5;"));
+  expect(read({ fallback: [0xd3, 3] })).toEqual(recovered("throw caught3;"));
+});
+it("closes a handler conditional before the common code", () => {
+  const branch = [0xd1, 0x12, caughtCall.length, 0, 0, ...caughtCall];
+  expect(read({ fallback: branch })).toEqual(
+    recovered("if (arg1) {\n    " + catchStatement + "\n  }"),
+  );
+});
+it("keeps one result slot in try, catch and the shared return", () => {
+  expect(
+    read({
+      prefix: [0xd1, 0x24, 1, 0xc5, 0x73, 0x63, 4],
+      body: [0x24, 7, 0x63, 4],
+      fallback: [0x24, 0, 0x63, 4],
+      tail: [0x62, 4, 0x48],
+    }),
+  ).toEqual({
+    status: "inferred",
+    source:
+      "var local4 = int(AVM2.add_i(arg1, 1));\ntry {\n  local4 = 7;\n} catch (caught3:*) {\n  local4 = 0;\n}\nreturn local4;",
+  });
+});
+it("does not treat a jump into an operand as a valid join", () => {
+  expect(read({ adjustment: 1 })).toEqual({ status: "malformed", offset: 26 });
+});
+it.each([
+  [0xd3],
+  [0x47],
+  [0xd2, 0x29],
+  [0x24, 8, 0x63, 4],
+  [0x24, 8, 0x48, 0x02],
+])("declines an invalid statement handler %#", (...fallback) => {
+  expect(read({ fallback })).toMatchObject({ status: "unsupported" });
+});
+it("does not allow a branch inside catch to enter the tail", () => {
+  expect(
+    read({
+      fallback: [0xd1, 0x12, caughtCall.length + 1, 0, 0, ...caughtCall],
+    }),
+  ).toMatchObject({ status: "malformed", offset: 26 });
+});
+it("keeps handler and common offsets relative to the original method", () => {
+  expect(read({ fallback: [0x02, 0xff] })).toEqual({
+    status: "unsupported",
+    offset: 26,
+  });
+  expect(read({ fallback: caughtCall, tail: [0x02, 0xff] })).toEqual({
+    status: "unsupported",
+    offset: 32,
+  });
+});
+it("charges all three segments to one allowance", () => {
+  const budget = new Budget(8192);
+  const options = { fallback: caughtCall };
+  const result = read({ ...options, budget });
+  expect(result).toEqual(recovered(catchStatement));
+  expect(read({ ...options, budget: new Budget(budget.used) })).toEqual(result);
+  expect(
+    read({ ...options, budget: new Budget(budget.used - 1) }),
+  ).toMatchObject({ status: "limited" });
 });
