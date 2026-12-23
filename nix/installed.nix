@@ -2,6 +2,7 @@
   runCommand,
   jq,
   nodejs,
+  procps,
   rea,
 }:
 
@@ -12,6 +13,13 @@ runCommand "rea-installed-check" { nativeBuildInputs = [ jq ]; } ''
   fromClient() {
     env -i HOME="$HOME" TMPDIR="$TMPDIR" PATH=/no-ambient-tools "$@"
   }
+
+  if fromClient "$cli" update --json > update.json; then
+    echo "The Nix installation must decline in-place updates" >&2
+    exit 1
+  fi
+  jq -e '.reason == "managed-installation" and .latestVersion == null' update.json
+  test -z "$(ls -A "$HOME")"
 
   fromClient "$cli" setup --client claude_code --dry-run --json > plan.json
   jq -e '
@@ -40,6 +48,11 @@ runCommand "rea-installed-check" { nativeBuildInputs = [ jq ]; } ''
     and .inventory.tools.observed > 0
     and .inventory.tools.expected == .inventory.tools.observed
   ' doctor.json
+  fromClient "$cli" inspect-artifact ${procps}/bin/ps --json > elf.json
+  jq -e '
+    .normalized_result.substeps[0].evidence.normalized_result
+    | .manifest.root_format == "elf" and .coverage.status == "complete"
+  ' elf.json
   fromClient ${nodejs}/bin/node ${./terminal.mjs} ${rea}
   touch "$out"
 ''
