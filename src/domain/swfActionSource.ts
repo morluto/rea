@@ -1,5 +1,6 @@
 import { BinaryFormatFailure, BinaryReader } from "./binaryContainer.js";
 import type { Budget } from "./budget.js";
+import { jsonStringCharacterByteLength } from "./jsonStringByteLength.js";
 import type { SwfScriptSource } from "./formatMetadata/swfMetadata.js";
 import { readAvm1Try } from "./swfAvm1Try.js";
 import { readAvm1Switch } from "./swfAvm1Switch.js";
@@ -54,12 +55,29 @@ interface ScriptValue {
     | "local";
 }
 
-export const stringValue = (literal: string): ScriptValue => ({
-  text: JSON.stringify(literal)
-    .replaceAll("\u2028", "\\u2028")
-    .replaceAll("\u2029", "\\u2029"),
-  literal,
-});
+export const stringValue = (
+  literal: string,
+  reserve: (bytes: number) => void,
+): ScriptValue => {
+  reserve(literal.length + 2);
+  let extra = 0;
+  for (let i = 0; i < literal.length; i++) {
+    const unit = literal.charCodeAt(i);
+    const size =
+      unit === 0x2028 || unit === 0x2029
+        ? 6
+        : jsonStringCharacterByteLength(literal, i);
+    if (size === 4) i++;
+    extra += size - (size === 4 ? 2 : 1);
+  }
+  if (extra) reserve(extra);
+  return {
+    text: JSON.stringify(literal)
+      .replaceAll("\u2028", "\\u2028")
+      .replaceAll("\u2029", "\\u2029"),
+    literal,
+  };
+};
 
 const operators = new Map<number, string>([
   [0x0b, "-"],
@@ -109,6 +127,12 @@ export class ScriptExpressions {
   push(text: string, known?: ScriptValue["known"]): void {
     this.charge(text);
     this.stack.push(known ? { text, known } : { text });
+  }
+
+  string(literal: string): ScriptValue {
+    return stringValue(literal, (bytes) =>
+      this.budget.charge(bytes, () => new ScriptStop("limited", this.offset)),
+    );
   }
 
   charge(text: string): void {
@@ -228,15 +252,13 @@ const readOperands = (
     const literal = decodeUtf8PreservingBomOrNull(raw);
     if (literal === null) return invalid();
     at = end + 1;
-    return stringValue(literal);
+    return source.string(literal);
   };
 
   const readValue = () => {
     const kind = data.u8(at++);
     if (kind === 0) {
-      const literal = string();
-      source.charge(literal.text);
-      source.stack.push(literal);
+      source.stack.push(string());
     } else if (kind === 2 || kind === 3) {
       pushOperand(
         source,
@@ -282,9 +304,7 @@ const readOperands = (
     at = 2;
     pool = [];
     for (let i = 0; i < count; i++) {
-      const value = string();
-      source.charge(value.text);
-      pool.push(value);
+      pool.push(string());
     }
   } else if (code === 0x96) {
     while (at < size) {

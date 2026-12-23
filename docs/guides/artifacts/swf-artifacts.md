@@ -217,7 +217,16 @@ bodies and can be absent in older results.
 Each entry in `methods` gives a method index and its code range in the
 extracted ABC file. `parameters` lists names and declared types in register
 order. `return_type` gives the result type. Missing names and unresolved
-types are null. Inferred source labels unnamed parameters `arg1`, `arg2` and
+types are null. A trailing optional parameter can have a `default_value`
+with the recorded `kind` byte and `index`. Its `source` shows the literal
+when the reader can resolve it, including quotes around strings. The
+literal `null` appears as the string `"null"`. A JSON null leaves the
+value unresolved, for example when the index is zero or refers to a
+namespace. Slots and constants with explicit values use the same field.
+A slot with no recorded value omits it. Check the initializer for later
+assignments. Older results can omit defaults.
+
+Inferred source labels unnamed parameters `arg1`, `arg2` and
 so on. The first unconditional write to a local creates a name based on
 its register number, such as `local3`. Later reads, assignments and integer
 updates use the same name. A read before initialization, a first write
