@@ -1,4 +1,5 @@
 import {
+  ABI_PAYLOAD_ROLE_RULES,
   decodeSolidityAbiPayloadInputSchema,
   solidityAbiPayloadSchema,
 } from "../../domain/evm/solidityAbiPayload.js";
@@ -12,8 +13,7 @@ export const DECODE_SOLIDITY_ABI_PAYLOAD_CONTRACT = {
   cli: true,
   ...toolContractMetadata("decode_solidity_abi_payload", evidenceEffects),
   kind: "artifact-provider",
-  description:
-    "Decode local EVM calldata, return data, revert data or one event log with a caller-selected Solidity ABI. Returns every matching ABI entry (match none, unique or ambiguous) with exact integers, raw bytes and payload byte ranges; malformed values, unknown selectors and custom errors stay explicit. Error(string) and Panic(uint256) need no ABI entry. Offline: no signature database, RPC, wallet or execution, and the ABI is not checked against bytecode.",
+  description: `Decode local EVM calldata, return data, revert data or one event log with a caller-selected Solidity ABI. Returns every matching ABI entry (match none, unique or ambiguous) with exact integers, raw bytes and payload byte ranges; malformed values, unknown selectors and custom errors stay explicit. Error(string) and Panic(uint256) need no ABI entry. ${ABI_PAYLOAD_ROLE_RULES} Offline: no signature database, RPC, wallet or execution, and the ABI is not checked against bytecode.`,
   inputSchema: decodeSolidityAbiPayloadInputSchema,
   outputSchema: evidenceResultOf(solidityAbiPayloadSchema),
   examples: [

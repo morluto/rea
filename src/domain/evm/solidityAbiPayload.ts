@@ -44,6 +44,12 @@ const roleSchema = z.enum([
 ]);
 const encodingSchema = z.enum(["raw", "hex"]);
 
+const FUNCTION_ROLE_RULE =
+  "role return_data requires function; every other role rejects function.";
+const TOPICS_ROLE_RULE =
+  "role event_log accepts topics; every other role rejects topics.";
+export const ABI_PAYLOAD_ROLE_RULES = `${FUNCTION_ROLE_RULE} ${TOPICS_ROLE_RULE}`;
+
 export const decodeSolidityAbiPayloadInputSchema = z
   .strictObject({
     abi_path: absoluteLocalPathStringSchema.describe(
@@ -85,12 +91,10 @@ export const decodeSolidityAbiPayloadInputSchema = z
   .superRefine((input, context) => {
     const issue = (path: "function" | "topics", message: string) =>
       context.addIssue({ code: "custom", path: [path], message });
-    if (input.role === "return_data" && input.function === undefined)
-      issue("function", "function is required when role is return_data");
-    if (input.role !== "return_data" && input.function !== undefined)
-      issue("function", "function is only valid when role is return_data");
-    if (input.role !== "event_log" && input.topics !== undefined)
-      issue("topics", "topics is only valid when role is event_log");
+    if ((input.function !== undefined) !== (input.role === "return_data"))
+      issue("function", FUNCTION_ROLE_RULE);
+    if (input.topics !== undefined && input.role !== "event_log")
+      issue("topics", TOPICS_ROLE_RULE);
   });
 export type DecodeSolidityAbiPayloadInput = z.output<
   typeof decodeSolidityAbiPayloadInputSchema
