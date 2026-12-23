@@ -135,29 +135,33 @@ export const inferAvm2 = (
     const source = new ScriptExpressions(budget);
     const handler = limits.handler;
     if (handler)
-      return guardedReturn(input, source, handler, limits, (code, caught) =>
-        inferAvm2(code, pools, budget, {
-          maxStack: limits.maxStack,
-          locals: limits.locals,
-          scopeLimit: 0,
-          initialScope:
-            (limits.initialScope ?? 0) + (handler.start === 0 ? 0 : 2),
-          ...(limits.methodCount !== undefined
-            ? { methodCount: limits.methodCount }
-            : {}),
-          parameterNames: limits.parameterNames ?? [],
-          guarded: true,
-          ...(caught !== undefined
-            ? {
-                caught: { index: caught, typed: handler.type !== undefined },
-                catchClosure: (method: number, offset: number) => {
-                  if (!limits.catchClosure)
-                    throw new ScriptStop("unsupported", offset);
-                  limits.catchClosure(method, input.offset + offset);
-                },
-              }
-            : {}),
-        }),
+      return guardedReturn(
+        input,
+        source,
+        handler,
+        limits,
+        (code, initialized, caught) =>
+          inferAvm2(code, pools, budget, {
+            maxStack: limits.maxStack,
+            locals: limits.locals,
+            scopeLimit: 0,
+            initialScope:
+              (limits.initialScope ?? 0) + (handler.start === 0 ? 0 : 2),
+            ...(limits.methodCount !== undefined
+              ? { methodCount: limits.methodCount }
+              : {}),
+            parameterNames: limits.parameterNames ?? [],
+            guarded: true,
+            initialized,
+            ...(caught !== undefined
+              ? { caught: { index: caught, typed: handler.type !== undefined } }
+              : {}),
+            catchClosure: (method: number, offset: number) => {
+              if (!limits.catchClosure)
+                throw new ScriptStop("unsupported", offset);
+              limits.catchClosure(method, input.offset + offset);
+            },
+          }),
       );
     const branches = new Avm2Branches(source);
     let scopes = 0;
@@ -389,7 +393,7 @@ export const inferAvm2 = (
             if (limits.methodCount === undefined) return fail("unsupported");
             if (method >= limits.methodCount) return fail("malformed");
             limits.scopeAccess?.();
-            if (limits.caught !== undefined) {
+            if (limits.caught !== undefined || limits.initialized?.size) {
               if (!limits.catchClosure) return fail("unsupported");
               limits.catchClosure(method, source.offset);
             }
