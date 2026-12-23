@@ -1,4 +1,4 @@
-import { uniqueSorted } from "./canonicalOrdering.js";
+import { sameOrderedStrings, uniqueSorted } from "./canonicalOrdering.js";
 import { z } from "zod";
 import { NON_BLANK_MESSAGE, NON_BLANK_PATTERN } from "./stringPatterns.js";
 import { digestCanonicalValue } from "./canonicalDigest.js";
@@ -7,7 +7,10 @@ import {
   compositeKey,
 } from "./unicodeCodePointOrder.js";
 import { prefixedDigestSchema } from "./../domain/digests.js";
-import { functionComparisonDimensionNameSchema } from "./functionComparisonSchemas.js";
+import {
+  functionComparisonDimensionNameSchema,
+  NORMALIZED_VIEW_DIMENSIONS,
+} from "./functionComparisonSchemas.js";
 
 const evidenceIdSchema = prefixedDigestSchema("ev");
 const unknownIdSchema = prefixedDigestSchema("unk");
@@ -47,13 +50,17 @@ const comparisonConclusionScopeSchema = z
     comparison_evidence_id: evidenceIdSchema,
     dimensions: z
       .array(
-        z.union([z.literal("overall"), functionComparisonDimensionNameSchema]),
+        z.union([
+          z.literal("overall"),
+          functionComparisonDimensionNameSchema,
+          z.enum(NORMALIZED_VIEW_DIMENSIONS),
+        ]),
       )
       .min(1),
   })
   .strict()
   .superRefine(({ dimensions }, context) => {
-    if (!sameOrderedValues(dimensions, uniqueSorted(dimensions)))
+    if (!sameOrderedStrings(dimensions, uniqueSorted(dimensions)))
       context.addIssue({
         code: "custom",
         message: "Comparison dimensions must be sorted and unique",
@@ -76,7 +83,6 @@ const resolutionSchema = z.discriminatedUnion("disposition", [
   }),
 ]);
 
-/** Strict durable record for one unresolved or evidence-qualified question. */
 const residualUnknownObjectSchema = z.strictObject({
   unknown_id: unknownIdSchema,
   revision: z.int().min(1),
@@ -224,7 +230,6 @@ const generatedRevisionSchema = residualUnknownObjectSchema
 
 export type UnknownStatus = ResidualUnknown["status"];
 
-/** Input for deterministic creation of one residual unknown. */
 export const recordUnknownInputSchema = residualUnknownObjectSchema
   .omit({
     unknown_id: true,
@@ -237,16 +242,27 @@ export const recordUnknownInputSchema = residualUnknownObjectSchema
     contradicting_evidence_ids: true,
     resolution: true,
     mutation_evidence_ids: true,
+    required_authority: true,
+    required_confidence: true,
+    required_environment: true,
+    recommended_probes: true,
+    relationships: true,
   })
   .extend({
     supporting_evidence_ids: z.array(evidenceIdSchema).default([]),
     contradicting_evidence_ids: z.array(evidenceIdSchema).default([]),
+    required_authority:
+      residualUnknownObjectSchema.shape.required_authority.default(null),
+    required_confidence:
+      residualUnknownObjectSchema.shape.required_confidence.default("inferred"),
+    required_environment: environmentRequirementSchema.nullable().default(null),
+    recommended_probes: z.array(probeSchema).default([]),
+    relationships: z.array(relationshipSchema).default([]),
   })
   .strict();
 
 export type RecordUnknownInput = z.infer<typeof recordUnknownInputSchema>;
 
-/** Explicit optimistic-concurrency update command for one unknown. */
 export const updateUnknownInputSchema = z.strictObject({
   unknown_id: unknownIdSchema,
   expected_revision: z.int().min(1),
@@ -264,7 +280,6 @@ export const updateUnknownInputSchema = z.strictObject({
 
 export type UpdateUnknownInput = z.infer<typeof updateUnknownInputSchema>;
 
-/** Create stable identity from immutable question and domain fields. */
 export const createResidualUnknown = (
   input: RecordUnknownInput,
   mutationEvidenceId: string,
@@ -304,7 +319,6 @@ export const createResidualUnknown = (
   return createRevision(revision);
 };
 
-/** Apply a complete, revision-guarded replacement while preserving identity. */
 export const updateResidualUnknown = (
   current: ResidualUnknown,
   input: UpdateUnknownInput,
@@ -331,7 +345,6 @@ export const updateResidualUnknown = (
   return createRevision(revision);
 };
 
-/** Validate and normalize owned revision fields before computing their digest. */
 const createRevision = (value: UnknownRevision): ResidualUnknown => {
   const revision = generatedRevisionSchema.parse(value);
   return { ...revision, revision_digest: computeRevisionDigest(revision) };
@@ -368,13 +381,6 @@ const computeRevisionDigest = (
   void _revisionDigest;
   return digestCanonicalValue(semantic, "Unknown identity");
 };
-
-const sameOrderedValues = (
-  left: readonly string[],
-  right: readonly string[],
-): boolean =>
-  left.length === right.length &&
-  left.every((value, index) => value === right[index]);
 
 const sortedRelationships = (
   values: readonly z.infer<typeof relationshipSchema>[],

@@ -2,21 +2,13 @@ import {
   WPF_BAML_KNOWN_PROPERTIES,
   WPF_BAML_KNOWN_TYPES,
 } from "../../src/domain/managed/wpfBamlKnownTypes.js";
-import { encodeUleb, int32LE } from "../../src/native/BinaryInteger.fixture.js";
-
-/**
- * A BAML 0.96 writer for tests, following dotnet/wpf BamlRecords.cs: fixed
- * records are a type byte and their fields; variable records follow the type
- * byte with a 7-bit size that counts its own bytes. Strings are a 7-bit byte
- * length and UTF-8.
- */
+import {
+  encodeUleb,
+  int16LE as i16,
+  int32LE,
+} from "../../src/native/BinaryInteger.fixture.js";
 
 const int7 = (value: number): Buffer => encodeUleb(value >>> 0);
-const i16 = (value: number): Buffer => {
-  const bytes = Buffer.alloc(2);
-  bytes.writeInt16LE(value);
-  return bytes;
-};
 const u8 = (value: number): Buffer => Buffer.of(value);
 const text = (value: string): Buffer => {
   const bytes = Buffer.from(value, "utf8");
@@ -32,7 +24,6 @@ const variable = (type: number, ...fields: Buffer[]): Buffer => {
   return Buffer.concat([u8(type), int7(data.length + sizeBytes), data]);
 };
 
-/** The FormatVersion header: "MSBAML" and reader, updater, writer 0.96. */
 export const bamlHeader = (readerMinor = 96): Buffer =>
   Buffer.concat([
     int32LE(12),
@@ -86,7 +77,6 @@ export const baml = {
     value: string,
     converterId: number,
   ) => variable(36, i16(attributeId), text(value), i16(converterId)),
-  /** DeferableContentStart and the content it covers. */
   deferable: (...content: Buffer[]) => {
     const body = Buffer.concat(content);
     return Buffer.concat([fixed(37, int32LE(body.length)), body]);
@@ -105,7 +95,6 @@ export const baml = {
   raw: (bytes: Buffer) => bytes,
 };
 
-/** A complete document: header, DocumentStart, the records and DocumentEnd. */
 export const bamlDocument = (...records: Buffer[]): Buffer =>
   Buffer.concat([
     bamlHeader(),
@@ -114,14 +103,12 @@ export const bamlDocument = (...records: Buffer[]): Buffer =>
     baml.documentEnd(),
   ]);
 
-/** A WPF known type as BAML stores it: the negative of its table position. */
 export const knownType = (fullName: string): number => {
   const index = WPF_BAML_KNOWN_TYPES.findIndex(([name]) => name === fullName);
   if (index < 0) throw new Error(`no known type ${fullName}`);
   return -(index + 1);
 };
 
-/** A WPF known property, as `Owner.Name` with the owner's short name. */
 export const knownProperty = (ownerAndName: string): number => {
   const index = WPF_BAML_KNOWN_PROPERTIES.findIndex((property) => {
     if (property === null) return false;
@@ -135,6 +122,5 @@ export const knownProperty = (ownerAndName: string): number => {
   return -(index + 1);
 };
 
-/** A known type's positive ID, as PropertyCustom serializers and extensions store it. */
 export const knownSerializer = (fullName: string): number =>
   -knownType(fullName);

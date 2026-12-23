@@ -1,3 +1,4 @@
+import { compareBigInt as compareBigints } from "../compareBigInt.js";
 import { boundedList } from "../boundedList.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import {
@@ -31,11 +32,6 @@ interface GroupAccumulator {
   readonly samples: string[];
 }
 
-/**
- * Grouping identity of one MMIO access: SVD peripheral, architectural block,
- * or 4 KiB page of one region kind, since a page can hold SVD-covered and
- * convention-classified addresses.
- */
 export type MmioGroupIdentity =
   | {
       readonly kind: "svd" | "block";
@@ -68,10 +64,6 @@ export const mmioGroupIdentity = (access: {
     : { kind: "block", name: access.architecturalBlock, base: page };
 };
 
-/**
- * Groups keyed by identity without building a string key per access, so a
- * long peripheral name is hashed once per string rather than copied per access.
- */
 export class MmioGroupIndex<T> {
   readonly #named = { svd: new Map<string, T>(), block: new Map<string, T>() };
   readonly #pages = new Map<FirmwareMmioRegionKind, Map<bigint, T>>();
@@ -102,7 +94,6 @@ export class MmioGroupIndex<T> {
   }
 }
 
-/** UTF-8 bytes of the identifying name a group repeats in its row. */
 export const mmioGroupNameBytes = (identity: MmioGroupIdentity): number =>
   identity.kind === "page" ? 0 : Buffer.byteLength(identity.name, "utf8");
 
@@ -130,7 +121,6 @@ const groupBytes = (
   return bytes;
 };
 
-/** Upper bound of one group's representation bytes when no register names are bound. */
 export const maxUnnamedGroupBytes = (nameBytes: number): number =>
   groupBytes(
     nameBytes,
@@ -139,13 +129,6 @@ export const maxUnnamedGroupBytes = (nameBytes: number): number =>
     [],
   );
 
-const compareBigints = (a: bigint, b: bigint): number =>
-  a < b ? -1 : a > b ? 1 : 0;
-
-/**
- * Group MMIO accesses by CMSIS-SVD peripheral, architectural block, or 4 KiB
- * page. `charge` receives each group's estimated UTF-8 representation bytes.
- */
 export const buildMmioPeripheralGroups = (
   accesses: readonly FirmwareMmioAccess[],
   charge: (bytes: number) => void,

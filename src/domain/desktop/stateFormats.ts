@@ -29,24 +29,20 @@ import type { DesktopStatePath } from "./desktopState.js";
 import { decodeStateUtf16 } from "./stateTextEncoding.js";
 import { decodeStrictUtf8 } from "../strictUtf8.js";
 
-/** Formats the state view reads into JSON. */
 export type DesktopStateFormat = NonNullable<DesktopStatePath["format"]>;
 
-/** Files beside a SQLite database that hold or undo its committed changes. */
 export const SQLITE_SIDECARS = [
   { suffix: "-wal", label: "write-ahead log" },
   { suffix: "-journal", label: "rollback journal" },
 ] as const;
 const GVDB_HEADER = "GVariant";
 const XML_EXTENSIONS = /\.(?:xml|xbel|plist|svg|ui)$/iu;
-/** A DOCTYPE that only names its DTD reads as XML; one with an internal subset, which can declare entities, does not. */
 export const XML_POLICY = {
   doctype: "external",
   lineEndings: "normalize",
   nameSupported: expatXmlName,
 } as const;
 
-/** Decode UTF-8 and BOM-marked UTF-16, or return undefined for binary content. */
 export const decodeStateText = (bytes: Uint8Array): string | undefined => {
   const utf16 = decodeStateUtf16(bytes);
   if (utf16 !== undefined)
@@ -63,7 +59,6 @@ const JSON_NUMBER = /-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/uy;
 const JSON_HEX4 = /[0-9a-fA-F]{4}/uy;
 const JSON_ESCAPES = new Set(['"', "\\", "/", "b", "f", "n", "r", "t"]);
 
-/** Where the JSON string opening at `start` ends, past its closing quote, or -1 when it is malformed. */
 const jsonStringEnd = (text: string, start: number): number => {
   for (let at = start + 1; at < text.length; at += 1) {
     const code = text.charCodeAt(at);
@@ -80,7 +75,6 @@ const jsonStringEnd = (text: string, start: number): number => {
   return -1;
 };
 
-/** Where the JSON string, number or literal starting at `start` ends, or -1 when none does. */
 const jsonScalarEnd = (text: string, start: number): number => {
   if (text.charCodeAt(start) === 0x22) return jsonStringEnd(text, start);
   for (const literal of ["true", "false", "null"])
@@ -89,17 +83,13 @@ const jsonScalarEnd = (text: string, start: number): number => {
   return JSON_NUMBER.test(text) ? JSON_NUMBER.lastIndex : -1;
 };
 
-/** How far a JSON text has been read: what may come next, and the containers still open. */
 interface JsonScan {
   expect: "value" | "key" | "colon" | "after";
-  /** The innermost container was just opened, so it may close at once. */
   empty: boolean;
-  /** Each open container's opening bracket, innermost at `depth - 1`. */
   open: Uint8Array;
   depth: number;
 }
 
-/** Open a container, growing the brackets held as it nests deeper. */
 const openJson = (scan: JsonScan, bracket: number): void => {
   if (scan.depth === scan.open.length) {
     const grown = new Uint8Array(scan.open.length * 2);
@@ -112,7 +102,6 @@ const openJson = (scan: JsonScan, bracket: number): void => {
   scan.empty = true;
 };
 
-/** Read one bracket, comma or colon into the scan; false when the text cannot hold it there. */
 const jsonPunctuation = (scan: JsonScan, char: string): boolean => {
   const code = char.charCodeAt(0);
   const inner = scan.depth > 0 ? scan.open[scan.depth - 1] : undefined;
@@ -124,7 +113,6 @@ const jsonPunctuation = (scan: JsonScan, char: string): boolean => {
       return true;
     case "]":
     case "}":
-      // A closing bracket's code is its opening's plus two.
       if ((scan.expect !== "after" && !scan.empty) || inner !== code - 2)
         return false;
       scan.depth -= 1;
@@ -143,7 +131,6 @@ const jsonPunctuation = (scan: JsonScan, char: string): boolean => {
   return true;
 };
 
-/** Read a string, number or literal into the scan; false when the text cannot hold it there. */
 const jsonScalar = (scan: JsonScan, string: boolean): boolean => {
   if (scan.expect === "value") scan.expect = "after";
   else if (string && scan.expect === "key") scan.expect = "colon";
@@ -152,11 +139,6 @@ const jsonScalar = (scan: JsonScan, string: boolean): boolean => {
   return true;
 };
 
-/**
- * Whether text is one JSON value as `JSON.parse` reads it, checked a token at
- * a time without building the value: it holds a byte per open container, so
- * text too large to parse into a view is still told apart from other text.
- */
 const isJsonText = (text: string): boolean => {
   const scan: JsonScan = {
     expect: "value",
@@ -178,7 +160,6 @@ const isJsonText = (text: string): boolean => {
   return scan.expect === "after" && scan.depth === 0;
 };
 
-/** Decode JSON string tokens in bounded chunks without constructing the document. */
 export function* jsonStringChunks(
   text: string,
   chunkSize = 8192,
@@ -211,72 +192,41 @@ export function* jsonStringChunks(
   }
 }
 
-/** Whether a file's name or leading text marks it as JSON, which it is if it parses. */
 const namedJson = (path: string, trimmed: string): boolean =>
   path.toLowerCase().endsWith(".json") || /^[[{]/u.test(trimmed);
 
-/** Whether a file's name or XML declaration marks it as XML, which it is if it parses. */
 const namedXml = (path: string, trimmed: string): boolean =>
   XML_EXTENSIONS.test(path) || trimmed.startsWith("<?xml");
 
-/**
- * Whether text opens with an element, as a Freeplane map's `<map version=…>`
- * without a declaration, or with a DOCTYPE that has no internal subset and
- * then an element, as KmPlot's `<!DOCTYPE kmpdoc><kmpdoc …>`, so it is XML
- * if it is well formed, whatever the file is called. A DOCTYPE with an
- * internal subset, which may declare entities, never opens one.
- */
-/**
- * Whether a DOCTYPE before `>` opens an internal subset. A `[` inside a
- * quoted system or public id, as `state[1].dtd`, does not.
- */
-const doctypeOpensSubset = (text: string, from: number): boolean => {
+const doctypeBoundary = (text: string): number | "subset" | undefined => {
+  const declared = /^(?:<\?xml[^>]*>\s*)?<!DOCTYPE\b/u.exec(text);
+  if (declared === null) return undefined;
   let quote = "";
-  for (let index = from; index < text.length; index += 1) {
+  for (let index = declared[0].length; index < text.length; index += 1) {
     const character = text[index] ?? "";
     if (quote !== "") {
       if (character === quote) quote = "";
       continue;
     }
     if (character === '"' || character === "'") quote = character;
-    else if (character === "[") return true;
-    else if (character === ">") return false;
+    else if (character === "[") return "subset";
+    else if (character === ">") return index;
   }
-  return false;
+  return undefined;
 };
 
 const opensElement = (trimmed: string): boolean => {
   if (!trimmed.startsWith("<!DOCTYPE") && opensLikeXml(trimmed)) return true;
-  const declared = /^(?:<\?xml[^>]*>\s*)?<!DOCTYPE\b/u.exec(trimmed);
-  if (declared === null) return false;
-  let quote = "";
-  for (let index = declared[0].length; index < trimmed.length; index += 1) {
-    const character = trimmed[index] ?? "";
-    if (quote !== "") {
-      if (character === quote) quote = "";
-      continue;
-    }
-    if (character === '"' || character === "'") quote = character;
-    else if (character === "[") return false;
-    else if (character === ">") {
-      const rest = trimmed.slice(index + 1).trimStart();
-      return opensLikeXml(rest);
-    }
-  }
-  return false;
+  const boundary = doctypeBoundary(trimmed);
+  return (
+    typeof boundary === "number" &&
+    opensLikeXml(trimmed.slice(boundary + 1).trimStart())
+  );
 };
 
-/** Whether `opening` has a DOCTYPE whose internal subset starts outside quotes. */
-export const doctypeHasInternalSubset = (opening: string): boolean => {
-  const declared = /^(?:<\?xml[^>]*>\s*)?<!DOCTYPE\b/u.exec(opening);
-  return declared !== null && doctypeOpensSubset(opening, declared[0].length);
-};
+export const doctypeHasInternalSubset = (opening: string): boolean =>
+  doctypeBoundary(opening) === "subset";
 
-/**
- * Whether decoded text is JSON or XML as `detectStateFormat` reads it, told
- * by syntax alone so no value or document is built: JSON a token at a time
- * and XML by its well-formedness pass, each holding only what is open.
- */
 export const textSyntaxFormat = (
   path: string,
   text: string,
@@ -293,7 +243,6 @@ export const textSyntaxFormat = (
 
 const LATIN1_DECODER = new TextDecoder("latin1");
 
-/** Pick the reader for one retained file from its leading bytes and name. */
 export const detectStateFormat = (
   path: string,
   bytes: Uint8Array,
@@ -312,20 +261,16 @@ export const detectStateFormat = (
   const trimmed = text.trimStart();
   if (
     namedJson(path, trimmed) &&
-    // JSON too large for a view is told apart without building its value.
     (bytes.length > policy.parsed_bytes
       ? isJsonText(text)
       : safeParseJson(text).ok)
   )
     return "json";
-  // Check syntax without constructing a document for format detection.
   if (namedXml(path, trimmed) || opensElement(trimmed))
     return isWellFormedXml(text, XML_POLICY) ? "xml" : "text";
   return isKeyfile(text) ? "keyfile" : "text";
 };
 
-/** An object's own values one at a time, without copying them into an array. */
-/** A JSON file's value, refused when a number would be rounded or it nests too deeply. */
 const jsonView = (
   text: string,
   policy: DesktopViewPolicy,
@@ -338,8 +283,6 @@ const jsonView = (
     return value;
   });
   if (!parsed.ok) {
-    // The native reviver walks recursively and can exhaust the stack before
-    // the view checks depth. Parse without it only to verify the depth refusal.
     if (hostRangeErrorKind(parsed.cause) === "stack-overflow") {
       const structure = safeParseJson(text);
       if (
@@ -360,7 +303,6 @@ const jsonView = (
     : ok(value);
 };
 
-/** A text file as lines, bounded. */
 export const textView = (
   text: string,
   policy: DesktopViewPolicy = DESKTOP_VIEW_DEFAULTS,
@@ -385,14 +327,9 @@ export const textView = (
   };
 };
 
-/** A dictionary without inherited properties, so captured keys such as `__proto__` stay plain data. */
 export const plainRecord = <Value>(): Record<string, Value> =>
   Object.create(null) as Record<string, Value>;
 
-/**
- * An INI-style key file (desktop entries, GLib key files, `dconf dump`) as
- * groups of string values. Keys before the first group sit in group "".
- */
 export const keyfileView = (
   text: string,
 ): Record<string, Record<string, string>> => {
@@ -413,24 +350,16 @@ interface XmlBudget {
   truncated: boolean;
 }
 
-/** What a node's parent establishes about whitespace, computed once per element. */
 interface XmlScope {
-  /** `xml:space="preserve"` applies. */
   readonly preserve: boolean;
-  /**
-   * The parent holds child elements and no text but whitespace, so whitespace-only
-   * text between them is formatting; in mixed content, text beside elements, it is text.
-   */
   readonly elementContent: boolean;
 }
 
-/** XML's whitespace: space, tab, carriage return and line feed, not Unicode's wider set. */
 const XML_WHITESPACE = /^[ \t\r\n]*$/u;
 
 const isTextNode = (node: Node): boolean =>
   node.nodeType === node.TEXT_NODE || node.nodeType === node.CDATA_SECTION_NODE;
 
-/** Whether an element holds child elements and no text but whitespace beside them. */
 const holdsElementContent = (element: Element): boolean => {
   let elements = false;
   for (
@@ -527,10 +456,8 @@ export const xmlView = (
   };
 };
 
-/** Formats read from a file's bytes alone, without a tool or worker. */
 export type TextualStateFormat = "text" | "json" | "keyfile" | "xml";
 
-/** Whether a format is one of the text formats. */
 export const isTextualFormat = (
   format: string | null,
 ): format is TextualStateFormat =>
@@ -539,7 +466,6 @@ export const isTextualFormat = (
   format === "keyfile" ||
   format === "xml";
 
-/** A text, JSON, key file or XML file's view, or why it has none. */
 export const textualView = (
   format: TextualStateFormat,
   bytes: Uint8Array,

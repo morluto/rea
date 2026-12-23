@@ -23,19 +23,17 @@ interface VerifierCommandContext {
   readonly env?: NodeJS.ProcessEnv | undefined;
   readonly timeout?: number | undefined;
   readonly windowsHide?: boolean | undefined;
-  /** Acquire a real owned stdin pipe; closed-pipe sends EOF before awaiting output. */
+  readonly windowsVerbatimArguments?: boolean | undefined;
   readonly stdin?: "pipe" | "closed-pipe";
 }
 
 export type VerifierCommandOptions = VerifierCommandContext &
   (
     | {
-        /** execFile-compatible capacity for each output stream. */
         readonly maxBuffer?: number | undefined;
         readonly diagnosticBytes?: never;
       }
     | {
-        /** Canonical command capacity across both streams. */
         readonly diagnosticBytes: number;
         readonly maxBuffer?: never;
       }
@@ -51,26 +49,24 @@ export interface VerifierCleanupOwner {
   readonly cleanupResources?: readonly string[] | undefined;
 }
 
-/** Command and adopted-resource ownership without filesystem removal authority. */
 export interface VerifierCommands {
   exec(
     command: string,
     arguments_: readonly string[],
     options?: VerifierCommandOptions,
   ): Promise<VerifierCommandOutput>;
-  /** Retain a live resource until close, independently of ordinary command execution. */
   adopt(owner: VerifierCleanupOwner, resource: string): void;
   readonly cleanupResources: readonly string[];
   close(): Promise<void>;
 }
 
 export interface VerifierCommandsOptions {
+  readonly windowsNativeExecutable?: string;
   readonly launcher?: (
     input: OwnedProviderProcessSpawnOptions,
   ) => Promise<SpawnedOwnedProviderProcess>;
 }
 
-/** An ordinary nonzero exit whose process and output cleanup both completed. */
 export class VerifierCommandExitError extends Error {
   constructor(
     readonly command: string,
@@ -87,8 +83,10 @@ export class VerifierCommandExitError extends Error {
 
 const launchVerifierCommand = async (
   input: OwnedProviderProcessSpawnOptions,
+  windowsNativeExecutable?: string,
 ): Promise<SpawnedOwnedProviderProcess> => {
-  if (process.platform !== "win32") return spawnOwnedProviderProcess(input);
+  if (process.platform !== "win32" || input.command === windowsNativeExecutable)
+    return spawnOwnedProviderProcess(input);
   input.signal?.throwIfAborted();
   const child = createWindowsOwnedCommand({
     WindowsOwnedProcess,
@@ -100,8 +98,9 @@ const launchVerifierCommand = async (
       ...input.env,
       REA_PROCESS_RUN_ID: input.runId,
     },
+    verbatimArguments: input.windowsVerbatimArguments === true,
+    ...(input.stdin === undefined ? {} : { stdin: input.stdin }),
   });
-  // These labels describe the launch; cleanup authority is the exact native job.
   return {
     process: child,
     ownership: {
@@ -138,6 +137,10 @@ const commandLimits = (options: VerifierCommandOptions) => {
   if (process.platform === "win32" && options.windowsHide === false)
     throw new Error(
       "Owned verifier commands require hidden Windows process launch",
+    );
+  if (options.windowsVerbatimArguments === true && process.platform !== "win32")
+    throw new Error(
+      "Verbatim Windows arguments are only supported on Windows hosts",
     );
   return {
     timeoutMs: timeout === 0 ? null : timeout,
@@ -203,8 +206,6 @@ class VerifierCommandOwner implements VerifierCommands {
           options.signal === undefined
             ? this.#controller.signal
             : AbortSignal.any([this.#controller.signal, options.signal]);
-        // Independently bounded native preparation stays outside the command's
-        // deadline and inside this admitted resource lifetime.
         await prepareOwnedCommand(signal);
         const snapshot = await runOwnedCommand(
           {
@@ -215,6 +216,9 @@ class VerifierCommandOwner implements VerifierCommands {
             expectedCommand: null,
             runId: `rea-verifier-command-${randomUUID()}`,
             sweepTokenOwnedProcesses: true,
+            ...(options.windowsVerbatimArguments === true
+              ? { windowsVerbatimArguments: true }
+              : {}),
           },
           limits,
           { signal, launcher: this.launcher },
@@ -270,9 +274,6 @@ class VerifierCommandOwner implements VerifierCommands {
     this.#closed = true;
     this.#controller.abort(new Error("Verifier command owner closed"));
     if (this.#closing !== undefined) return this.#closing;
-    // Live adoption owns a lifetime, not a failed cleanup. Only closure moves
-    // these leases into the retry scope; command failures enter it immediately.
-    // Late transfers during admitted work still join that same close below.
     for (const owner of this.#liveAdopted) this.#resources.retain(owner);
     this.#liveAdopted.clear();
     let attempt: Promise<void>;
@@ -290,9 +291,9 @@ class VerifierCommandOwner implements VerifierCommands {
   }
 }
 
-/** Allocate command ownership without acquiring or deleting an evidence root. */
 export async function createVerifierCommands({
-  launcher = launchVerifierCommand,
+  windowsNativeExecutable,
+  launcher = (input) => launchVerifierCommand(input, windowsNativeExecutable),
 }: VerifierCommandsOptions = {}): Promise<VerifierCommands> {
   return new VerifierCommandOwner(launcher);
 }

@@ -1,22 +1,16 @@
-import type { Readable } from "node:stream";
+import { readerCoverageFromLimitations } from "./ArtifactTraversalObservation.js";
 
-import type { ArtifactFormatMetadata } from "../domain/artifactFormatMetadata.js";
 import { systemdJournalMetadataSchema } from "../domain/formatMetadata/androidAndSystemMetadata.js";
 import type { RegionDecodeFailure } from "../domain/firmware/regionDecoder.js";
 import {
   createJournalDecoder,
-  hasSystemdJournalHeader,
   type JournalInventory,
 } from "../domain/linux/systemdJournal.js";
 import {
   ArtifactReaderFailure,
+  readArtifactFileChunks,
   type ArtifactEntry,
-  type ArtifactReader,
-  type ArtifactReaderTraversal,
   type ArtifactTraversalOptions,
-  ArtifactResourceScope,
-  assertArtifactReadActive,
-  ArtifactFileSource,
   artifactParseFailure,
 } from "../resources/index.js";
 import {
@@ -24,31 +18,14 @@ import {
   truncatedInput,
   unsupportedInput,
 } from "../domain/parseFailure.js";
-import { ArtifactPreparation } from "./ArtifactPreparation.js";
-import { readFileHandleChunks } from "../filesystem/readFileHandleChunks.js";
+import { RootObservationArtifactReader } from "./RootObservationArtifactReader.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 
-/**
- * A journal file is its own content: entries and fields describe the source
- * system, not members inside the file, so header facts are attached to the
- * root occurrence.
- */
-export class SystemdJournalArtifactReader implements ArtifactReader {
+export class SystemdJournalArtifactReader extends RootObservationArtifactReader {
   readonly format = "systemd-journal" as const;
-  readonly #scope = new ArtifactResourceScope();
-  readonly #source: ArtifactFileSource;
-  readonly #preparation = new ArtifactPreparation();
-  #metadata: ArtifactFormatMetadata | undefined;
-  #limitations: readonly string[] = [];
-  #closing = false;
-  /** First object header the inventory window retains. */
   readonly #objectHeaderStart: number;
   readonly #pageSha256: string | undefined;
 
-  /**
-   * `objectHeaderStart` selects the object-header window; a page of the
-   * `format_record_headers` view reads from the page's offset.
-   */
   constructor(
     path: string,
     admitted?: StableRegularFileDescriptor,
@@ -57,128 +34,51 @@ export class SystemdJournalArtifactReader implements ArtifactReader {
       readonly pageSha256?: string;
     } = {},
   ) {
-    this.#source = new ArtifactFileSource(
-      path,
-      "systemd journal file",
-      admitted,
-    );
+    super(path, "systemd journal file", admitted, "systemd journal");
     this.#objectHeaderStart = options.objectHeaderStart ?? 0;
     this.#pageSha256 = options.pageSha256;
-  }
-
-  formatMetadata(): ArtifactFormatMetadata | undefined {
-    return this.#metadata === undefined
-      ? undefined
-      : structuredClone(this.#metadata);
-  }
-
-  async prepareContainer(
-    expectedSha256: string,
-    signal?: AbortSignal,
-  ): Promise<void> {
-    await this.#scope.run(async () => {
-      this.#assertOpen(signal);
-      await this.#source.bindSha256(expectedSha256, signal);
-    });
   }
 
   async *entries(
     signal?: AbortSignal,
     options?: ArtifactTraversalOptions,
   ): AsyncIterable<ArtifactEntry> {
-    await this.#scope.run(async () => {
-      this.#assertOpen(signal);
-      await this.#preparation.run(
-        signal,
-        () => this.#prepare(signal),
-        () => this.#assertOpen(signal),
-      );
-      this.#assertOpen(signal);
-      await this.#source.read(signal);
-    });
-    // A journal declares no members, so the root occurrence is the whole
-    // inventory; the coverage callback reports what its parse did not establish.
-    options?.onCoverage?.(coverageOf(this.#limitations));
+    await this.prepareEntries(signal);
+    options?.onCoverage?.(readerCoverageFromLimitations(this.limitations));
   }
 
-  async open(entry: ArtifactEntry, _signal?: AbortSignal): Promise<Readable> {
-    return this.#scope.run(async () => {
-      throw new ArtifactReaderFailure(
-        "unavailable",
-        `systemd journal file declares no member to open for ${entry.path}`,
-      );
-    });
-  }
-
-  async close(): Promise<void> {
-    this.#closing = true;
-    await this.#scope.close();
-    await this.#source.close();
-    this.#metadata = undefined;
-  }
-
-  provenance(): readonly [] {
-    return [];
-  }
-
-  #assertOpen(signal?: AbortSignal): void {
-    assertArtifactReadActive(signal);
-    if (this.#closing)
-      throw new ArtifactReaderFailure(
-        "unavailable",
-        "systemd journal reader is closed",
-      );
-  }
-
-  async #prepare(signal?: AbortSignal): Promise<void> {
+  protected async prepareObservation(signal?: AbortSignal): Promise<void> {
     const image = await this.#decode(signal);
-    await this.#source.read(signal);
-    this.#metadata = systemdJournalMetadataSchema.parse(image.metadata);
-    this.#limitations = image.limitations;
+    await this.source.read(signal);
+    this.publishObservation(
+      systemdJournalMetadataSchema.parse(image.metadata),
+      image.limitations,
+    );
   }
 
   async #decode(signal?: AbortSignal): Promise<JournalInventory> {
-    const { handle, initial } = await this.#source.read(signal);
+    const { handle, initial } = await this.source.read(signal);
     const decoder = createJournalDecoder(initial.size, this.#objectHeaderStart);
-    const prefix = Buffer.alloc(8);
-    let prefixBytes = 0;
     let failure = decoder.ok ? undefined : decoder.error;
     const write = (chunk: Buffer): void => {
-      if (prefixBytes < prefix.length)
-        prefixBytes += chunk.copy(
-          prefix,
-          prefixBytes,
-          0,
-          prefix.length - prefixBytes,
-        );
       if (decoder.ok && failure === undefined) {
         const written = decoder.value.write(chunk);
         if (!written.ok) failure = written.error;
       }
     };
     const parserFailure = async (cause: RegionDecodeFailure) => {
-      // A changing file must surface as an identity failure, not parse damage.
-      await this.#source.read(signal);
-      return this.#failure(
-        cause,
-        hasSystemdJournalHeader(prefix.subarray(0, prefixBytes)),
-      );
+      await this.source.read(signal);
+      return this.#failure(cause);
     };
     if (this.#pageSha256 !== undefined) {
-      // Compare the complete digest before exposing any rows or parse failure.
-      await this.#source.bindSha256(this.#pageSha256, signal, write);
+      await this.source.bindSha256(this.#pageSha256, signal, write);
     } else if (initial.size > 0) {
-      for await (const chunk of readFileHandleChunks(handle, {
-        end: initial.size - 1,
-        signal,
-        cancellationFailure: (reason) =>
-          new ArtifactReaderFailure(
-            "cancelled",
-            "systemd journal read cancelled",
-            { cause: reason },
-          ),
-      }) as AsyncIterable<Buffer>) {
-        this.#assertOpen(signal);
+      for await (const chunk of readArtifactFileChunks(
+        handle,
+        { end: initial.size - 1, signal },
+        () => "systemd journal read cancelled",
+      ) as AsyncIterable<Buffer>) {
+        this.assertOpen(signal);
         write(chunk);
         if (failure !== undefined) throw await parserFailure(failure);
       }
@@ -190,27 +90,23 @@ export class SystemdJournalArtifactReader implements ArtifactReader {
     return image.value;
   }
 
-  #failure(
-    failure: RegionDecodeFailure,
-    signatureSeen: boolean,
-  ): ArtifactReaderFailure {
-    // A recognized journal with a short structure is truncated. An unknown
-    // signature is malformed, and a known unsupported layout is unsupported.
+  #failure(failure: RegionDecodeFailure): ArtifactReaderFailure {
     const cause =
       failure.kind === "unsupported"
         ? unsupportedInput("systemd-journal", failure.message, {
             undecodedContent: true,
           })
-        : signatureSeen
-          ? truncatedInput("systemd-journal", failure.message)
+        : failure.kind === "truncated"
+          ? truncatedInput("systemd-journal", failure.message, {
+              offset: 0,
+              field: "header",
+              ...(failure.extent === undefined
+                ? {}
+                : { extent: failure.extent }),
+            })
           : malformedInput("systemd-journal", failure.message);
     const mapped = artifactParseFailure(cause, undefined);
     if (mapped instanceof ArtifactReaderFailure) return mapped;
     throw mapped;
   }
 }
-
-const coverageOf = (limitations: readonly string[]): ArtifactReaderTraversal =>
-  limitations.length === 0
-    ? { status: "complete", limitations: [] }
-    : { status: "unknown", limitations };

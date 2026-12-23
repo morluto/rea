@@ -29,7 +29,6 @@ import {
   type InvestigationRetentionPolicy,
 } from "./InvestigationRetention.js";
 
-/** One investigation's validated record owner, independent of binary execution. */
 export class InvestigationRecords
   implements
     EvidenceReader,
@@ -39,19 +38,16 @@ export class InvestigationRecords
 {
   readonly #evidence: EvidenceLedger;
 
-  /** Snapshot a heap-derived representation allowance for this investigation. */
   constructor(
     private readonly retentionPolicy: InvestigationRetentionPolicy = {},
   ) {
     this.#evidence = new EvidenceLedger(retentionPolicy);
   }
 
-  /** O(1) committed state; no bundle construction, cloning or hashing. */
   statistics(): InvestigationStatistics {
     return this.#evidence.statistics();
   }
 
-  /** Check live headroom before constructing a recovery representation. */
   admitRecoveryObservation(
     input: unknown,
     operation: string,
@@ -68,67 +64,56 @@ export class InvestigationRecords
     );
   }
 
-  /** Record immutable Evidence idempotently; reject conflicting content. */
   recordEvidence(
     evidence: Evidence,
   ): Result<"added" | "duplicate", AnalysisError> {
     return this.#evidence.record(evidence);
   }
 
-  /** Return the ledger's actual metadata delta without inventing provenance. */
   recordEvidenceWithMetadata(
     evidence: Evidence,
   ): Result<EvidenceRecordDelta, AnalysisError> {
     return this.#evidence.recordWithMetadata(evidence);
   }
 
-  /** Check one semantic Evidence ID without exposing stored values. */
   hasEvidence(evidenceId: string): boolean {
     return this.#evidence.has(evidenceId);
   }
 
-  /** Return a detached Evidence value for one semantic ID. */
   evidenceById(evidenceId: string): Evidence | undefined {
     return this.#evidence.get(evidenceId);
   }
 
-  /** Borrow an immutable authenticated record for a read-only application workflow. */
   evidenceForAnalysis(evidenceId: string): Evidence | undefined {
     return this.#evidence.forAnalysis(evidenceId);
   }
 
-  /** Borrow the current immutable records without constructing a bundle. */
   recordsForAnalysis(): readonly Evidence[] {
     return this.#evidence.recordsForAnalysis();
   }
 
-  /** Export a detached deterministic bundle of Evidence and Unknown revisions. */
   exportEvidenceBundle(): EvidenceBundle {
     return this.#evidence.export();
   }
 
-  evidenceInspectionRecords(): EvidenceInspectionRecords {
-    return this.#evidence.evidenceInspectionRecords();
+  evidenceInspectionRecords(operation?: string): EvidenceInspectionRecords {
+    return this.#evidence.evidenceInspectionRecords(operation);
   }
 
-  /** Borrow an authenticated immutable bundle snapshot without copying its records. */
   immutableEvidenceBundle(): EvidenceBundle {
     return this.#evidence.immutableBundle();
   }
 
-  /** Atomically merge a bundle and report changes for the owner's post-commit observers. */
   mergeEvidenceBundle(
     bundle: unknown,
   ): Result<EvidenceImportDelta, AnalysisError> {
     return this.#evidence.import(bundle);
   }
 
-  /** Explicit reset/disposal releases the investigation's durable records. */
   clear(): void {
     this.#evidence.clear();
   }
 
-  /** Record an Unknown with an explicitly supplied Evidence subject, if any. */
   recordUnknown(
     input: RecordUnknownInput,
     target?: BinaryTarget,
@@ -145,7 +130,6 @@ export class InvestigationRecords
     );
   }
 
-  /** Commit derived Evidence and its Unknown atomically without an implicit subject. */
   recordEvidenceWithUnknown(
     evidence: Evidence,
     input: RecordUnknownInput,
@@ -166,7 +150,6 @@ export class InvestigationRecords
     );
   }
 
-  /** Update an optimistic revision with an explicitly supplied Evidence subject. */
   updateUnknown(
     input: UpdateUnknownInput,
     target?: BinaryTarget,
@@ -184,7 +167,6 @@ export class InvestigationRecords
     return this.#evidence.updateUnknown(input, evidence);
   }
 
-  /** Return detached current Unknown revisions matching the selected filters. */
   listUnknowns(
     filters: Parameters<UnknownRegistryPort["listUnknowns"]>[0] = {},
   ): ResidualUnknown[] {
@@ -195,7 +177,10 @@ export class InvestigationRecords
     return this.#evidence.listUnknownsPage(query);
   }
 
-  /** Verify registry consistency without asserting the answer is true. */
+  listUnresolvedUnknownIds(prefix: string): string[] {
+    return this.#evidence.listUnresolvedUnknownIds(prefix);
+  }
+
   verifyUnknownResolution(unknownId: string) {
     return this.#evidence.verifyUnknownResolution(unknownId);
   }

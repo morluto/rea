@@ -7,7 +7,6 @@ import {
   runEvidenceInputCommand,
 } from "./evidenceInputCommand.js";
 
-/** The reference file path exactly as the caller spelled it, if any. */
 const spelledReferencePath = (document: unknown): string | undefined => {
   if (typeof document !== "object" || document === null) return undefined;
   const reference = (document as { readonly reference?: unknown }).reference;
@@ -16,7 +15,6 @@ const spelledReferencePath = (document: unknown): string | undefined => {
   return typeof path === "string" ? path : undefined;
 };
 
-/** CLI file transport delegates graph authentication and comparison to the same owners as MCP. */
 export const registerSourceToBundleCommand = (
   cli: CliInstance,
   logger: Logger,

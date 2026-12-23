@@ -17,13 +17,11 @@ import { runDirectOnTarget } from "./contractCommandRunners.js";
 const executable = nativeTarget("Local executable path");
 const nativeApplication = nativeTarget("Local native executable or app path");
 
-/** The CLI has no Hopper document selection; it opens one target per call. */
 const noDocument = {
   document:
     "The CLI opens one target per invocation and selects no Hopper document",
 } as const;
 
-/** Register native load-image, memory, and annotation CLI commands. */
 export const registerCoreNativeCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -105,6 +103,45 @@ export const registerCoreNativeCommands = (
   registerContractCommand(
     cli,
     logger,
+    contractNamed(OFFICIAL_TOOL_CONTRACTS, "search_instructions"),
+    {
+      description:
+        "Find analyzed instructions by mnemonic, operand text or immediate value; only disassembled instructions are searched",
+      sessionTarget: executable,
+      omit: noDocument,
+      fields: {
+        mnemonic: {
+          description: "Instruction mnemonic; literal compares it whole",
+        },
+        operand: { description: "Text inside one operand" },
+        mode: {
+          description: "Match mnemonic and operand as literal text or a regex",
+        },
+        scalar: {
+          description: "Immediate value, decimal or 0x hexadecimal",
+        },
+        scalar_mask: {
+          description: "0x hexadecimal mask applied before comparing scalar",
+        },
+        case_sensitive: {
+          description: "Match mnemonic and operand case",
+        },
+        procedure: {
+          description: "Search only this procedure's body; excludes bounds",
+        },
+        start: { description: "Inclusive start address" },
+        end: { description: "Inclusive end address" },
+        cursor: {
+          description: "Continuation from the same query's next_cursor",
+        },
+        limit: { description: "Maximum matches on this page" },
+      },
+    },
+    run,
+  );
+  registerContractCommand(
+    cli,
+    logger,
     contractNamed(OFFICIAL_TOOL_CONTRACTS, "inspect_native_load_image"),
     {
       description:
@@ -124,6 +161,7 @@ export const registerCoreNativeCommands = (
         "Read provider memory bytes; Ghidra memory may include loader fixups and differ from file bytes",
       sessionTarget: executable,
       positionals: ["address"],
+      evidenceDelivery: true,
       omit: noDocument,
       fields: {
         address: { description: "Exact provider memory address" },
@@ -200,7 +238,7 @@ export const registerCoreNativeCommands = (
     [
       cliCommandFor("resolve_native_call_targets"),
       "resolve_native_call_targets",
-      "Resolve one static native call site",
+      "Resolve one site from static call references. Check the opcode with inspect-native-instruction",
     ],
   ] as const)
     registerContractCommand(
@@ -266,10 +304,6 @@ export const registerCoreNativeCommands = (
   );
 };
 
-/**
- * Register the native commands whose procedure is given positionally or,
- * for symbols beginning with a dash, as `--procedure`.
- */
 const registerProcedureSelectorCommands = (
   cli: CliInstance,
   logger: Logger,

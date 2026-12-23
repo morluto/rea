@@ -12,12 +12,6 @@ import { waitFor } from "../../../support/testWait.js";
 
 const posix = test.skipIf(process.platform === "win32");
 
-/**
- * A Node adb stand-in. `start-server` forks a detached server, as adb forks
- * its daemon into a new session, and records its PID. Device commands log
- * their argv, and `shell spawn-child` leaves a detached descendant behind;
- * `shell hold` waits until stopped, recording the signal that stopped it.
- */
 const adbFixture = async (root: string): Promise<string> => {
   const adb = join(root, "adb");
   await writeFile(
@@ -96,8 +90,6 @@ posix(
       (await readFile(join(root, "argv.log"), "utf8")).split("\n"),
     ).toEqual(["version", "start-server", "devices -l", ""]);
     const server = Number(await readFile(join(root, "server.pid"), "utf8"));
-    // The device command's owned cleanup has finished; the server REA
-    // started is an external shared service and keeps running.
     await expectProcessRunning(server);
     await provider.close();
     await expectProcessRunning(server);

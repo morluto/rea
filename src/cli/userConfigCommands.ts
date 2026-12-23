@@ -2,17 +2,18 @@ import type { Logger } from "pino";
 import { z } from "zod";
 import { logCliCommand } from "../cliLogging.js";
 import { CLI_COMMANDS } from "../contracts/cliCommandNames.js";
-import { ConfigurationError } from "../domain/configurationErrors.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import {
   PERSISTED_SETTINGS,
   type PersistedSetting,
 } from "../config/userConfig.js";
 import {
+  invalidUserConfigRequest,
   loadUserConfiguration,
   updateUserConfig,
 } from "../application/UserConfigurationStore.js";
 import { userConfigFilePath } from "../application/UserConfigurationLocation.js";
+import { CLI_SINGLE_REPORT_FORMATS } from "./cliOutput.js";
 import { registerCliCommand } from "./commandRegistry.js";
 import type { CliInstance } from "./types.js";
 
@@ -40,14 +41,16 @@ export const registerUserConfigCommands = (
         .optional()
         .describe("Show the value and source for one provider setting"),
     }),
+    reportFormats: ({ set, unset }) =>
+      set.length > 0 || unset.length > 0
+        ? CLI_SINGLE_REPORT_FORMATS
+        : undefined,
     run: async ({ options }) =>
       logCliCommand(logger, CLI_COMMANDS.config, async () => {
         const persistable = PERSISTED_SETTINGS as readonly string[];
         const supported = `is not a persistable REA setting; supported: ${persistable.join(", ")}`;
         const rejectSetting = (setting: string, constraint: string): never => {
-          throw new ConfigurationError("Invalid rea config request", {
-            settings: [{ setting, constraint }],
-          });
+          throw invalidUserConfigRequest([{ setting, constraint }]);
         };
         if (
           options.get !== undefined &&
@@ -85,7 +88,11 @@ export const registerUserConfigCommands = (
                   await import("../hopperPaths/HopperLauncherDiscovery.js")
                 ).selectedHopperLauncherPath(undefined, platform, environment)
               : null;
-          return { setting: options.get, value, source: "auto-detect" };
+          return {
+            setting: options.get,
+            value,
+            source: value === null ? "none" : "auto-detect",
+          };
         }
         if (options.set.length > 0 || options.unset.length > 0) {
           const settings: Partial<Record<PersistedSetting, string>> = {};

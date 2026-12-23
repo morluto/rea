@@ -17,6 +17,7 @@ import {
 } from "../domain/analysisErrorPresentation.js";
 import type { AnalysisRefusalSpelling } from "../domain/analysisRefusalSpelling.js";
 import type { Result } from "../domain/result.js";
+import { isRecord } from "../kernel/isRecord.js";
 import {
   cliCommandForOperation,
   type CliCommandEntry,
@@ -26,14 +27,7 @@ import {
 interface CliInputFieldBinding {
   readonly operation: string;
   readonly fields: Readonly<Record<string, string>>;
-  /** Each contract field, or `field.member`, the command takes as a flag. */
   readonly flags: Readonly<Record<string, string>>;
-  /**
-   * Operations the selected command route runs, including its session-target
-   * opener and Evidence-target source. When supplied, recovery flags fall back
-   * across these operations when an error omits `details.operation` or names
-   * its opener.
-   */
   readonly operations?: readonly CliCommandOperation[] | undefined;
 }
 
@@ -55,15 +49,9 @@ const projectedCommand = (
     context.recordedCommands,
   );
 
-/** Flatten a finalized outcome only when returning the command's JSON output. */
 export const projectCliAnalysisResult = <Value>(
   result: Result<Value, JsonValue>,
 ): Value | JsonValue => (result.ok ? result.value : result.error);
-
-export const isObject = (
-  value: JsonValue | undefined,
-): value is Record<string, JsonValue> =>
-  value !== null && typeof value === "object" && !Array.isArray(value);
 
 const orderedOperations = (
   operations: readonly CliCommandOperation[],
@@ -79,25 +67,35 @@ const orderedOperations = (
   ];
 };
 
-/**
- * Name a contract command's input fields by their CLI spelling in its
- * output: a direct failure, a delivered failure or a refused publication.
- * Issue paths owned by this operation take the CLI key, and a per-call
- * control a failure reports (`details.limit.parameter`, which services name
- * by contract field) gains `cli_flag`, the option that sets it on this
- * command, and the fields its recovery names (`details.related_parameters`)
- * gain `related_cli_flags`, each field's option. Any other output is returned
- * unchanged.
- */
+const withProjectedErrorDetails = (
+  error: Record<string, JsonValue>,
+  fields: Record<string, JsonValue | undefined>,
+  remediation: Record<string, JsonValue> | undefined,
+  details?: Record<string, JsonValue>,
+): Record<string, JsonValue> => {
+  let patch: Record<string, JsonValue> | undefined;
+  for (const [name, value] of Object.entries(fields))
+    if (value !== undefined) (patch ??= {})[name] = value;
+  if (patch === undefined && remediation === undefined) return error;
+  return {
+    ...error,
+    ...(remediation === undefined ? {} : { remediation }),
+    details: {
+      ...(details ?? (error.details as Record<string, JsonValue>)),
+      ...patch,
+    },
+  };
+};
+
 export const projectCliInputFields = <Output>(
   output: Output,
   binding: CliInputFieldBinding,
 ): Output => {
   const error = output as JsonValue;
   if (
-    !isObject(error) ||
+    !isRecord(error) ||
     typeof error.code !== "string" ||
-    !isObject(error.details)
+    !isRecord(error.details)
   )
     return output;
   const operations =
@@ -113,50 +111,25 @@ export const projectCliInputFields = <Output>(
     error.details.operation !== binding.operation
       ? undefined
       : relatedCliFlagsFromOperations(error.details, operations);
-  if (
-    issues === undefined &&
-    remediation === undefined &&
-    inputs === undefined &&
-    limit === undefined &&
-    relatedFlags === undefined
-  )
-    return output;
-  return {
-    ...error,
-    ...(remediation === undefined ? {} : { remediation }),
-    details: {
-      ...error.details,
-      ...(issues === undefined ? {} : { issues }),
-      ...(inputs === undefined ? {} : { inputs }),
-      ...(limit === undefined ? {} : { limit }),
-      ...(relatedFlags === undefined
-        ? {}
-        : { related_cli_flags: relatedFlags }),
-    },
-  } as Output;
+  return withProjectedErrorDetails(
+    error,
+    { issues, inputs, limit, related_cli_flags: relatedFlags },
+    remediation,
+  ) as Output;
 };
 
-/**
- * Render `cli_flag`, `related_cli_flags`, and `related_cli_commands` on any
- * CLI command's error output from its registered operations and the CLI's
- * command registry. Preserves existing route-specific bindings and untouched
- * references.
- */
 export const projectCliCommandOutput = <Output>(
   output: Output,
   context: CliCommandOutputProjectionContext,
 ): Output => {
   const candidate = output as JsonValue;
-  if (!isObject(candidate)) return output;
-  if (typeof candidate.code === "string" && isObject(candidate.details))
+  if (!isRecord(candidate)) return output;
+  if (typeof candidate.code === "string" && isRecord(candidate.details))
     return projectErrorRecord(candidate, context) as Output;
-  if (
-    isObject(candidate.error) &&
-    typeof candidate.error.code === "string" &&
-    isObject(candidate.error.details)
-  ) {
-    const nested = projectErrorRecord(candidate.error, context);
-    return nested === candidate.error
+  const { error } = candidate;
+  if (isRecord(error) && typeof error.code === "string") {
+    const nested = projectErrorRecord(error, context);
+    return nested === error
       ? output
       : ({ ...candidate, error: nested } as Output);
   }
@@ -168,10 +141,10 @@ const projectErrorRecord = (
   context: CliCommandOutputProjectionContext,
 ): Record<string, JsonValue> => {
   const { details } = error;
-  if (!isObject(details)) return error;
+  if (!isRecord(details)) return error;
   const operations = orderedOperations(context.operations, details.operation);
   const limit =
-    isObject(details.limit) && Object.hasOwn(details.limit, "cli_flag")
+    isRecord(details.limit) && Object.hasOwn(details.limit, "cli_flag")
       ? undefined
       : flaggedLimit(details.limit, operations);
   const relatedFlags = Object.hasOwn(details, "related_cli_flags")
@@ -187,31 +160,17 @@ const projectErrorRecord = (
   const remediation =
     cliTargetFailureRemediation(error, details, context) ??
     cliInputSchemaRemediation(error, details, context);
-  if (
-    limit === undefined &&
-    relatedFlags === undefined &&
-    relatedCommands === undefined &&
-    secondaryFailures === undefined &&
-    remediation === undefined
-  )
-    return error;
-  return {
-    ...error,
-    ...(remediation === undefined ? {} : { remediation }),
-    details: {
-      ...details,
-      ...(limit === undefined ? {} : { limit }),
-      ...(relatedFlags === undefined
-        ? {}
-        : { related_cli_flags: relatedFlags }),
-      ...(relatedCommands === undefined
-        ? {}
-        : { related_cli_commands: relatedCommands }),
-      ...(secondaryFailures === undefined
-        ? {}
-        : { secondary_failures: secondaryFailures }),
+  return withProjectedErrorDetails(
+    error,
+    {
+      limit,
+      related_cli_flags: relatedFlags,
+      related_cli_commands: relatedCommands,
+      secondary_failures: secondaryFailures,
     },
-  };
+    remediation,
+    details,
+  );
 };
 
 const stringList = (value: JsonValue | undefined): string[] =>
@@ -228,14 +187,10 @@ const isTargetFailureKind = (
 const targetInputFields = (details: Record<string, JsonValue>): string[] =>
   Array.isArray(details.inputs)
     ? details.inputs.flatMap((input) =>
-        isObject(input) && typeof input.field === "string" ? [input.field] : [],
+        isRecord(input) && typeof input.field === "string" ? [input.field] : [],
       )
     : [];
 
-/**
- * Rewrite a conflict failure's recovery text with CLI input spellings before
- * `renamedTargetInputs` replaces the source field names in `details.inputs`.
- */
 const cliConflictRemediation = (
   error: Record<string, JsonValue>,
   details: Record<string, JsonValue>,
@@ -246,7 +201,7 @@ const cliConflictRemediation = (
     details.operation !== binding.operation ||
     details.failure_kind !== "conflict" ||
     typeof details.format !== "string" ||
-    !isObject(remediation) ||
+    !isRecord(remediation) ||
     typeof remediation.action !== "string"
   )
     return undefined;
@@ -282,23 +237,14 @@ const cliConflictRemediation = (
       };
 };
 
-/**
- * A target failure's recovery in CLI spelling: the projection table renders
- * the same facts with commands and options in place of MCP tool names. Only
- * the table's own MCP text is replaced, so appended guidance survives.
- */
 const cliTargetFailureRemediation = (
   error: Record<string, JsonValue>,
   details: Record<string, JsonValue>,
   context: CliCommandOutputProjectionContext,
 ): Record<string, JsonValue> | undefined => {
   const { remediation, retry_class: retryClass } = error;
-  // `io` is the only kind whose table text depends on the retry class. A
-  // cleanup_incomplete error keeps the target recovery but its retry class
-  // is the cleanup's, so its `io` text is left as produced; the other kinds
-  // still rewrite when the action starts with that table text.
   if (
-    !isObject(remediation) ||
+    !isRecord(remediation) ||
     typeof remediation.action !== "string" ||
     !isTargetFailureKind(details.failure_kind) ||
     typeof details.format !== "string" ||
@@ -350,12 +296,6 @@ const cliTargetFailureRemediation = (
       };
 };
 
-/**
- * An input refusal's recovery in CLI spelling. Presentation renders the MCP
- * sentence from the same facts; this replaces that rendering with the command
- * and drops the catalog-refresh clause. A prefixed argument hint stays ahead
- * of the sentence.
- */
 const cliInputSchemaRemediation = (
   error: Record<string, JsonValue>,
   details: Record<string, JsonValue>,
@@ -364,7 +304,7 @@ const cliInputSchemaRemediation = (
   const { remediation } = error;
   if (
     typeof details.operation !== "string" ||
-    !isObject(remediation) ||
+    !isRecord(remediation) ||
     typeof remediation.action !== "string"
   )
     return undefined;
@@ -397,7 +337,7 @@ const projectedSecondaryFailures = (
   if (!Array.isArray(secondary) || secondary.length === 0) return undefined;
   let changed = false;
   const mapped = secondary.map((item) => {
-    if (!isObject(item) || typeof item.code !== "string") return item;
+    if (!isRecord(item) || typeof item.code !== "string") return item;
     const next = projectErrorRecord(item, context);
     if (next !== item) changed = true;
     return next;
@@ -405,10 +345,6 @@ const projectedSecondaryFailures = (
   return changed ? mapped : undefined;
 };
 
-/**
- * The option of each field a failure names for its recovery, keyed by contract
- * field, or undefined when the command takes none of them.
- */
 const relatedCliFlagsFromOperations = (
   details: Record<string, JsonValue>,
   operations: readonly CliCommandOperation[],
@@ -438,7 +374,6 @@ const relatedCliCommands = (
   return Object.keys(commands).length === 0 ? undefined : commands;
 };
 
-/** Issue paths renamed to CLI keys, or undefined when none changes. */
 const renamedIssues = (
   error: Record<string, JsonValue>,
   details: Record<string, JsonValue>,
@@ -456,7 +391,7 @@ const renamedIssues = (
     return undefined;
   let changed = false;
   const issues = details.issues.map((issue) => {
-    if (!isObject(issue) || !Array.isArray(issue.path)) return issue;
+    if (!isRecord(issue) || !Array.isArray(issue.path)) return issue;
     const field = issue.path[0];
     if (typeof field !== "string" || !Object.hasOwn(binding.fields, field))
       return issue;
@@ -465,15 +400,9 @@ const renamedIssues = (
     changed = true;
     return { ...issue, path: [alias, ...issue.path.slice(1)] };
   });
-  // Keep retained output, partial Evidence and cleanup history by reference;
-  // their source fields are not CLI parameter names.
   return changed ? issues : undefined;
 };
 
-/**
- * A target conflict's inputs, each named by the request field that selected
- * it, take this command's CLI spelling of that field.
- */
 const renamedTargetInputs = (
   details: Record<string, JsonValue>,
   binding: CliInputFieldBinding,
@@ -482,7 +411,7 @@ const renamedTargetInputs = (
     return undefined;
   let changed = false;
   const inputs = details.inputs.map((input) => {
-    if (!isObject(input) || typeof input.field !== "string") return input;
+    if (!isRecord(input) || typeof input.field !== "string") return input;
     const alias = Object.hasOwn(binding.fields, input.field)
       ? binding.fields[input.field]
       : undefined;
@@ -493,24 +422,13 @@ const renamedTargetInputs = (
   return changed ? inputs : undefined;
 };
 
-/**
- * The request parameter a limit names, when a caller selects it per call: a
- * parameter control, or a registered setting a request argument can also
- * select.
- */
 const limitParameter = (limit: JsonValue | undefined): string | undefined =>
-  isObject(limit) &&
+  isRecord(limit) &&
   typeof limit.parameter === "string" &&
   (limit.control_kind === "parameter" || typeof limit.setting === "string")
     ? limit.parameter
     : undefined;
 
-/**
- * The option that sets a contract field or member on this command, or
- * undefined when it takes no flag for it. The longest bound prefix of the
- * parameter path names the flag: a flattened member option, else the option
- * of the whole field (such as `--producer-limits` JSON).
- */
 const cliFlagFor = (
   parameter: string,
   { flags }: Pick<CliInputFieldBinding, "flags">,
@@ -534,33 +452,40 @@ const cliFlagForOperations = (
   return undefined;
 };
 
-/**
- * How this command names a refusal's per-call control and next request: the
- * option that sets the control, or the whole field's JSON option that carries
- * a member, and the command that runs the operation. A CLI caller's runtime
- * ends with the invocation, so a setting's route is its launch environment.
- */
 export const cliRefusalSpelling = (
   context: CliCommandOutputProjectionContext,
-): AnalysisRefusalSpelling => ({
-  callerLifetime: "invocation",
-  control: (parameter, operation) => {
-    const operations = orderedOperations(context.operations, operation);
-    const flag = cliFlagForOperations(parameter, operations);
-    if (flag === undefined) return parameter;
-    return operations.some(({ flags }) => flags[parameter] === flag)
-      ? flag
-      : `${parameter} (in ${flag})`;
-  },
-  call: (operation) => {
-    const command = projectedCommand(context, operation);
-    return command === undefined
-      ? `the next ${operation} call`
-      : `the next ${command} run`;
-  },
-});
+  selectedCommand?: string,
+): AnalysisRefusalSpelling => {
+  const controls = orderedOperations(context.operations, undefined);
+  return {
+    operationLabel: (operation) => projectedCommand(context, operation),
+    callerLifetime: "invocation",
+    control: (parameter, operation) => {
+      const operations = orderedOperations(context.operations, operation);
+      const flag = cliFlagForOperations(parameter, operations);
+      if (flag === undefined) return parameter;
+      return operations.some(({ flags }) => flags[parameter] === flag)
+        ? flag
+        : `${parameter} (in ${flag})`;
+    },
+    call: (operation) => {
+      const selected = controls.find(({ name }) => name === operation);
+      const command =
+        selectedCommand !== undefined && selected !== undefined
+          ? `${context.cliName ?? "rea"} ${selectedCommand}${selected.selector === undefined ? "" : ` ${selected.selector}`}`
+          : projectedCommand(context, operation);
+      return command === undefined
+        ? `the next ${operation} call`
+        : `the next ${command} run`;
+    },
+    providerSelection: (providerId) => {
+      const provider = cliFlagForOperations("provider_id", controls);
+      if (provider === undefined) return undefined;
+      return `${provider} ${providerId}`;
+    },
+  };
+};
 
-/** The reported per-call control with the flag that sets it. */
 const flaggedLimit = (
   limit: JsonValue | undefined,
   operations: readonly CliCommandOperation[],
@@ -570,12 +495,11 @@ const flaggedLimit = (
     parameter === undefined
       ? undefined
       : cliFlagForOperations(parameter, operations);
-  return flag === undefined || !isObject(limit)
+  return flag === undefined || !isRecord(limit)
     ? undefined
     : { ...limit, cli_flag: flag };
 };
 
-/** Wrappers whose value is their inner schema's value. */
 const WRAPPER_TYPES = new Set([
   "optional",
   "nonoptional",
@@ -591,7 +515,6 @@ type SchemaDef = Record<string, unknown> & { readonly type: string };
 const schemaDef = (node: z.ZodType): SchemaDef =>
   node._zod.def as unknown as SchemaDef;
 
-/** The schemas the walk enters below a node, for each type it enters. */
 const enteredChildren = (def: SchemaDef): readonly z.ZodType[] => {
   if (WRAPPER_TYPES.has(def.type)) return [def.innerType as z.ZodType];
   if (def.type === "pipe") return [def.out as z.ZodType];
@@ -602,16 +525,8 @@ const enteredChildren = (def: SchemaDef): readonly z.ZodType[] => {
   return [];
 };
 
-// Output schemas are fixed module-level values, so whether a node can reach
-// a recorded control is computed once per node.
 const controlReach = new WeakMap<z.ZodType, boolean>();
 
-/**
- * Whether a control lies at or below `node`, and the shallowest node still
- * being visited that its subtree refers back to. A result that depends on an
- * unfinished ancestor of a recursive schema is not cached until that
- * ancestor finishes.
- */
 const visitControlReach = (
   node: z.ZodType,
   visiting: Map<z.ZodType, number>,
@@ -641,16 +556,9 @@ const visitControlReach = (
   return { reaches, lowest: reaches ? Infinity : lowest };
 };
 
-/** Whether a recorded control position lies at or below this schema node. */
 const reachesRecordedControl = (node: z.ZodType): boolean =>
   visitControlReach(node, new Map()).reaches;
 
-/**
- * Whether a value cannot satisfy an option, judged without parsing it: an
- * object option rejects a non-object, a missing required key, a key a strict
- * object does not declare, or a key whose literal values exclude the value's;
- * a union rejects what every option rejects. Anything else may satisfy it.
- */
 const cannotSatisfy = (value: unknown, option: z.ZodType): boolean => {
   const def = schemaDef(option);
   if (def.type === "union")
@@ -658,9 +566,7 @@ const cannotSatisfy = (value: unknown, option: z.ZodType): boolean => {
       cannotSatisfy(value, nested),
     );
   if (def.type !== "object") return false;
-  if (value === null || typeof value !== "object" || Array.isArray(value))
-    return true;
-  const record = value as Record<string, unknown>;
+  if (!isRecord(value)) return true;
   const shape = def.shape as Record<string, z.ZodType>;
   const strict =
     (def.catchall as z.ZodType | undefined)?._zod.def.type === "never";
@@ -668,20 +574,13 @@ const cannotSatisfy = (value: unknown, option: z.ZodType): boolean => {
   return (
     Object.entries(shape).some(
       ([key, field]) =>
-        field._zod.optin === undefined && !Object.hasOwn(record, key),
+        field._zod.optin === undefined && !Object.hasOwn(value, key),
     ) ||
-    (strict && Object.keys(record).some((key) => !Object.hasOwn(shape, key))) ||
-    literals.some(([key, values]) => !values.has(record[key] as never))
+    (strict && Object.keys(value).some((key) => !Object.hasOwn(shape, key))) ||
+    literals.some(([key, values]) => !values.has(value[key] as never))
   );
 };
 
-/**
- * The option a union value was produced with, when it can hold a control:
- * the first option the value satisfies. Options the value's keys and literal
- * values rule out are not parsed; when one option remains, it is the only
- * shape the value can have and is followed without parsing it. Options after
- * the last one that can hold a control are never parsed.
- */
 const producedUnionOption = (
   value: unknown,
   options: readonly z.ZodType[],
@@ -696,13 +595,6 @@ const producedUnionOption = (
   return undefined;
 };
 
-/**
- * The schema nodes of a value, following the result schema: each position
- * the schema declares a recorded control yields that value. Positions the
- * schema leaves open (records, unknown JSON, lazy or custom types) are not
- * entered, so captured content cannot supply a control, and subtrees whose
- * schema declares no control are skipped without reading them.
- */
 const recordedControlValues = (
   output: unknown,
   schema: z.ZodType,
@@ -726,46 +618,27 @@ const recordedControlValues = (
       if (option !== undefined) pending.push([value, option]);
     } else if (def.type === "array" && Array.isArray(value)) {
       for (const item of value) pending.push([item, def.element as z.ZodType]);
-    } else if (
-      def.type === "object" &&
-      value !== null &&
-      typeof value === "object" &&
-      !Array.isArray(value)
-    ) {
+    } else if (def.type === "object" && isRecord(value)) {
       const shape = def.shape as Record<string, z.ZodType>;
-      const record = value as Record<string, unknown>;
       for (const [key, field] of Object.entries(shape))
-        if (Object.hasOwn(record, key)) pending.push([record[key], field]);
+        if (Object.hasOwn(value, key)) pending.push([value[key], field]);
     }
   }
   return found;
 };
 
-/**
- * A failure's partial observation, when it is Evidence of the command's own
- * operation. The command's output schema describes that Evidence, so its
- * declared control positions are read as a success result's are. A retained
- * reference, or Evidence of a source step or another operation, is not read.
- */
 export const failurePartialObservation = (
   output: unknown,
   operation: string,
 ): Record<string, JsonValue> | undefined => {
   const failure = output as JsonValue;
-  if (!isObject(failure) || !isObject(failure.details)) return undefined;
+  if (!isRecord(failure) || !isRecord(failure.details)) return undefined;
   const partial = failure.details.partial_observation;
-  return isObject(partial) && partial.operation === operation
+  return isRecord(partial) && partial.operation === operation
     ? partial
     : undefined;
 };
 
-/**
- * Each per-call control a result records by contract field (a `limit` in a
- * partial result's unknowns, coverage or retained Evidence), with the option
- * that sets it on this command. Only positions the command's output schema
- * declares as recorded controls count. The result is read, never changed:
- * the CLI renders these flags in its own envelope.
- */
 export const cliResultControlsIn = (
   output: unknown,
   schema: z.ZodType,

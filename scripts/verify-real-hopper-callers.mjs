@@ -1,5 +1,3 @@
-// Run from the repository root after `npm run build:cached` on macOS arm64,
-// with Hopper and the Xcode command-line tools installed. No target is executed.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
@@ -14,8 +12,7 @@ import { snapshotHopperRuntime } from "./lib/real-hopper-cleanup.mjs";
 import { closeVerifierResources } from "./lib/verifier-cleanup.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import {
-  assertVerifierCleanupComplete,
-  completeVerifierRun,
+  finalizeVerifierFixtureRun,
   createVerifierRun,
 } from "./lib/verifier-run.mjs";
 import { HOPPER_TARGET_LEASE_DIRECTORY } from "../dist/process/HopperLease.js";
@@ -26,8 +23,6 @@ import {
 } from "./lib/complete-evidence.mjs";
 
 const verifierRun = createVerifierRun();
-// xcrun resolves the compiler before a workspace exists. A failed probe must
-// not allocate a root, so it uses the same short-lived owner as requireLaneToolchain.
 const probeOwnedCommand = async (command, arguments_) => {
   const snapshot = await runOwnedCommand(
     {
@@ -78,10 +73,7 @@ const clang = (await probeOwnedCommand("xcrun", ["--find", "clang"])).trim();
 const sdk = (
   await probeOwnedCommand("xcrun", ["--sdk", "macosx", "--show-sdk-path"])
 ).trim();
-// The command owner is created before the workspace. If allocation fails,
-// the owner is still closed and no root is left behind.
 const commands = await createVerifierCommands();
-// A plain root under /tmp, where this verifier has always built its fixtures.
 const workspace = await VerifierFixture.open({
   prefix: "rea-hopper-callers-verifier-",
   parent: "/tmp",
@@ -404,45 +396,10 @@ if (hopperCleanupFailure !== undefined)
           [primaryFailure, hopperCleanupFailure],
           "Hopper caller verification and Hopper cleanup both failed",
         );
-let commandCleanupFailure;
-try {
-  await workspace.closeEarly([() => commands.close()]);
-} catch (cause) {
-  commandCleanupFailure = cause;
-}
-if (commandCleanupFailure !== undefined)
-  throw workspace.retainedError(
-    `Hopper caller command cleanup failed; retained diagnostic workspace: ${directory}`,
-    {
-      cause:
-        primaryFailure === undefined
-          ? commandCleanupFailure
-          : new AggregateError(
-              [primaryFailure, commandCleanupFailure],
-              "Hopper caller verification and command cleanup both failed",
-            ),
-    },
-  );
-const completedVerifierRun = await completeVerifierRun(verifierRun);
-try {
-  assertVerifierCleanupComplete(completedVerifierRun.process_lineage);
-} catch (cause) {
-  throw workspace.retainedError(
-    `Cleanup unverified; retained diagnostic workspace: ${directory}`,
-    {
-      cause:
-        primaryFailure === undefined
-          ? cause
-          : new AggregateError(
-              [primaryFailure, cause],
-              "Hopper caller verification failed and cleanup was unverified",
-            ),
-    },
-  );
-}
-if (primaryFailure !== undefined)
-  throw workspace.retainedError(
-    `Hopper caller verification failed; retained workspace: ${directory}`,
-    { cause: primaryFailure },
-  );
-await workspace.release();
+await finalizeVerifierFixtureRun({
+  run: verifierRun,
+  workspaceFixture: workspace,
+  closeCommands: () => commands.close(),
+  primaryFailure,
+  label: "Hopper caller",
+});

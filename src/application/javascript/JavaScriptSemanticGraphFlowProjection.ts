@@ -10,6 +10,7 @@ import { sourceRangesEqual } from "../../domain/javascript/javascriptStaticAnaly
 import type { JavaScriptSourceRange } from "../../domain/javascript/javascriptStaticAnalysisTypes.js";
 import type { JavaScriptArtifactFile } from "../../domain/javascript/javascriptArtifactFiles.js";
 import {
+  indexRetainedSemanticNodes,
   retainSemanticGraphNode,
   addSemanticGraphRelation,
   addSemanticGraphUnknown,
@@ -20,7 +21,6 @@ import {
   unknownSemanticEvidence,
 } from "./JavaScriptSemanticGraphEvidence.js";
 
-/** File-local graph state needed by return, capture, and frontier projection. */
 export interface SemanticFlowProjectionContext {
   readonly file: JavaScriptArtifactFile;
   readonly ir: JavaScriptSemanticIr;
@@ -42,7 +42,6 @@ export interface SemanticFlowProjectionContext {
   ) => JavaScriptSemanticGraphNode | undefined;
 }
 
-/** Project result destructuring consistently for timers, child processes, and requests. */
 export const projectSemanticResultBindings = (
   context: Pick<SemanticFlowProjectionContext, "state" | "bindingNodes">,
   source: JavaScriptSemanticGraphNode | undefined,
@@ -68,13 +67,13 @@ export const projectSemanticResultBindings = (
     });
 };
 
-/** Project explicit static Promise/task ownership without runtime claims. */
 export const projectSemanticPromises = (
   context: SemanticFlowProjectionContext,
 ): void => {
-  const promiseNodes = new Map(
-    context.ir.promiseOperations.flatMap((operation) => {
-      const node = retainSemanticGraphNode(context.state, context.file, {
+  const promiseNodes = indexRetainedSemanticNodes(
+    context.ir.promiseOperations,
+    (operation) =>
+      retainSemanticGraphNode(context.state, context.file, {
         kind: operation.kind === "awaited-expression" ? "task" : "promise",
         roleKey: operation.promiseId,
         location: operation.location,
@@ -86,9 +85,7 @@ export const projectSemanticPromises = (
           ownership: operation.ownership,
           source_resolution: operation.sourceResolution,
         },
-      });
-      return node === null ? [] : [[operation.promiseId, node] as const];
-    }),
+      }),
   );
   for (const operation of context.ir.promiseOperations) {
     const promise = promiseNodes.get(operation.promiseId);
@@ -207,11 +204,6 @@ interface ObjectReadIndex {
 
 const objectReadIndexes = new WeakMap<JavaScriptSemanticIr, ObjectReadIndex>();
 
-/**
- * The object projection owns a member read's occurrence. Index it once per
- * file so return and argument flow can connect that expression without
- * scanning every property read again.
- */
 const objectReadOccurrences = (
   context: SemanticFlowProjectionContext,
 ): ReadonlyMap<string, JavaScriptSemanticGraphNode> => {
@@ -239,7 +231,6 @@ const objectReadOccurrences = (
   return nodes;
 };
 
-/** Return the retained read occurrence for one unwrapped member expression. */
 export const semanticObjectReadOccurrence = (
   context: SemanticFlowProjectionContext,
   location: JavaScriptSourceRange | null,
@@ -248,7 +239,6 @@ export const semanticObjectReadOccurrence = (
     ? undefined
     : objectReadOccurrences(context).get(javascriptSourceRangeKey(location));
 
-/** Link direct return expressions to their retained semantic references. */
 export const projectSemanticReturnValues = (
   context: SemanticFlowProjectionContext,
 ): void => {
@@ -297,7 +287,6 @@ export const projectSemanticReturnValues = (
     }
 };
 
-/** Link each captured binding to the callable at the exact reference site. */
 export const projectSemanticClosureCaptures = (
   context: SemanticFlowProjectionContext,
 ): void => {
@@ -314,13 +303,11 @@ export const projectSemanticClosureCaptures = (
     });
 };
 
-/** Retain bounded unresolved dynamic-call, dynamic-property and dynamic-scope frontiers. */
 export function* projectSemanticFrontiers(
   context: SemanticFlowProjectionContext,
 ): Generator<void, void> {
   for (const [index, frontier] of context.ir.frontiers.entries()) {
     if (index % 64 === 0) yield;
-    // Dynamic environments leave identifier reads and writes unresolved.
     const family =
       frontier.kind === "dynamic-call"
         ? "call-flow"

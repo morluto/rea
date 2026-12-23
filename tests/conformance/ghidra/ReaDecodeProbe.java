@@ -7,13 +7,6 @@ import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
 
-/**
- * Decodes source-owned bytes in the imported language's default context; no
- * context register is set. Arguments are the expected language ID, then one
- * mnemonic/length[/operand] expectation per instruction from the first byte.
- * An operand expectation must equal one complete operand, so "msp" does not
- * accept "msplim".
- */
 public class ReaDecodeProbe extends GhidraScript {
     @Override
     public void run() throws Exception {

@@ -20,6 +20,7 @@ import {
 } from "./managedMetadataLayout.js";
 import {
   metadataRowCursor,
+  type MetadataRowCursor,
   readManagedCompressedUnsigned,
   decodeMetadataCodedIndex,
   type ManagedCodedIndex,
@@ -37,7 +38,11 @@ import {
 } from "./managedReaderFailure.js";
 import type { ManagedTypeReferenceLookup } from "./managedTypeReferences.js";
 import type { ManagedResourceDirectory } from "./managedMetadataInventory.js";
-import type { ManagedType, parseTypes } from "./managedMemberInspectorCore.js";
+import {
+  typeSpecSignatureFacts,
+  type ManagedType,
+  type parseTypes,
+} from "./managedMemberInspectorCore.js";
 
 import type { ManagedModuleRow } from "./managedModuleIdentity.js";
 type AssemblyIdentity = NonNullable<ManagedArtifactInspection["assembly"]>;
@@ -77,8 +82,6 @@ export const readModule = (
   const table = layout.table(0);
   if (table === undefined || table.rowCount === 0) return null;
   const ambiguousNames = layout.strings.kind === "ambiguous";
-  // String index zero establishes a local empty value, but it cannot make
-  // one of several Module rows authoritative for this ambiguous profile.
   if (ambiguousNames && table.rowCount !== 1) return null;
   const cursor = metadataRowCursor(bytes, layout, 0, 1);
   const generation = cursor.u16();
@@ -88,7 +91,6 @@ export const readModule = (
   const encBaseIndex = cursor.readIndex(layout.guidIndexSize);
 
   const readName = () => readMetadataString(bytes, layout, nameIndex);
-  // A unique row establishes its coordinates even when the name heap read fails.
   const name =
     table.rowCount === 1 ? readManagedValue(readName, issues) : readName();
   const readGuid = (index: number) => {
@@ -110,6 +112,9 @@ export const readModule = (
     : { ...facts, name };
 };
 
+const readAssemblyVersion = (row: MetadataRowCursor) =>
+  [row.u16(), row.u16(), row.u16(), row.u16()].join(".");
+
 export const readAssembly = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
@@ -118,9 +123,7 @@ export const readAssembly = (
   if (table === undefined || table.rowCount === 0) return null;
   const cursor = metadataRowCursor(bytes, layout, 32, 1);
   const hashAlgorithm = cursor.u32();
-  const version = [cursor.u16(), cursor.u16(), cursor.u16(), cursor.u16()].join(
-    ".",
-  );
+  const version = readAssemblyVersion(cursor);
   const flags = cursor.u32();
   const key = readMetadataBlob(
     bytes,
@@ -141,19 +144,15 @@ export const readAssembly = (
   };
 };
 
-/** One owner for the shared AssemblyRef prefix and column indexes. */
 const assemblyRefHeader = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
   row: number,
 ) => {
   const cursor = metadataRowCursor(bytes, layout, 35, row);
-  const version = [cursor.u16(), cursor.u16(), cursor.u16(), cursor.u16()].join(
-    ".",
-  );
   return {
     cursor,
-    version,
+    version: readAssemblyVersion(cursor),
     flags: cursor.u32(),
     keyIndex: cursor.readIndex(layout.blobIndexSize),
     name: cursor.readString(layout),
@@ -162,7 +161,6 @@ const assemblyRefHeader = (
   };
 };
 
-/** Name/token facts do not require decoding or hashing unrelated key/hash payloads. */
 export const readAssemblyReferenceName = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
@@ -203,7 +201,6 @@ export const readAssemblyReference = (
     };
     return { name, reference };
   } catch (cause: unknown) {
-    // The name comes from #Strings and is independent of key and hash bytes.
     if (cause instanceof ManagedHeapAmbiguityFailure)
       return { name, reference: null };
     throw cause;
@@ -221,7 +218,6 @@ interface ResolvedTypeName {
   readonly utf8Bytes: number;
 }
 
-/** Resolve the display name from the same validated nesting facts used by member parsing. */
 export const managedMetadataTypeNames = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
@@ -239,6 +235,10 @@ export const managedMetadataTypeNames = (
     for (const { row, type } of parsedTypes.types) definitions.set(row, type);
   }
   const cache = new Map<string, ResolvedTypeName | null>();
+  const cacheUnresolved = (key: string): null => {
+    cache.set(key, null);
+    return null;
+  };
   const depthLimit = Symbol("type-name-depth-limit");
   const resolve = (
     table: 1 | 2,
@@ -250,10 +250,7 @@ export const managedMetadataTypeNames = (
     const descriptor = layout.table(table);
     if (descriptor === undefined || row < 1 || row > descriptor.rowCount)
       return null;
-    if (active.has(key)) {
-      cache.set(key, null);
-      return null;
-    }
+    if (active.has(key)) return cacheUnresolved(key);
     if (active.size >= MAX_TYPE_NESTING_DEPTH) return depthLimit;
     managedDecodeBudget(layout).reserve(128, null);
     let name: string;
@@ -261,21 +258,14 @@ export const managedMetadataTypeNames = (
     let parentRow: number | null;
     if (table === 1) {
       const reference = references(row);
-      if (reference === null || !reference.scopeValid) {
-        cache.set(key, null);
-        return null;
-      }
+      if (reference === null || !reference.scopeValid)
+        return cacheUnresolved(key);
       ({ name, namespace, enclosingRow: parentRow } = reference);
     } else {
-      if (!nesting.complete) {
-        cache.set(key, null);
-        return null;
-      }
+      if (!nesting.complete) return cacheUnresolved(key);
       const parsed = definitions.get(row);
-      if (parsedTypes !== undefined && parsed === undefined) {
-        cache.set(key, null);
-        return null;
-      }
+      if (parsedTypes !== undefined && parsed === undefined)
+        return cacheUnresolved(key);
       let flags: number;
       if (parsed !== undefined) {
         name = parsed.name;
@@ -295,10 +285,7 @@ export const managedMetadataTypeNames = (
       }
       parentRow = nesting.enclosing.get(row) ?? null;
       const isNested = (flags & 0x7) >= 2;
-      if (isNested !== (parentRow !== null)) {
-        cache.set(key, null);
-        return null;
-      }
+      if (isNested !== (parentRow !== null)) return cacheUnresolved(key);
     }
     let fullName: string | null;
     let depth = 1;
@@ -360,29 +347,51 @@ const declaringTypeForMethod = (
   return typeName(2, owner);
 };
 
-const attributeTypeName = (
+type AttributeTypeNameLookup = (
+  constructor: Extract<ManagedCodedIndex, { readonly kind: "valid" }>,
+) => string | null;
+
+export const managedAttributeTypeNames = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
-  constructor: Extract<ManagedCodedIndex, { readonly kind: "valid" }>,
+  issues: ManagedParseIssue[],
   memberLists: TypeMemberListFacts,
   typeName: ManagedMetadataTypeNameLookup,
-): string | null => {
-  const { table, row } = constructor;
-  if (table === 6)
-    return declaringTypeForMethod(bytes, layout, row, memberLists, typeName);
-  const { parent } = readMemberReferenceRowFacts(bytes, layout, row);
-  if (parent.kind === "null") return null;
-  if (parent.table === 2 || parent.table === 1)
-    return typeName(parent.table, parent.row);
-  if (parent.table === 6)
-    return declaringTypeForMethod(
-      bytes,
-      layout,
-      parent.row,
-      memberLists,
-      typeName,
-    );
-  return null;
+): AttributeTypeNameLookup => {
+  const typeSpecNames = new Map<number, string | null>();
+  return ({ table, row }) => {
+    if (table === 6)
+      return declaringTypeForMethod(bytes, layout, row, memberLists, typeName);
+    const { parent } = readMemberReferenceRowFacts(bytes, layout, row);
+    if (parent.kind === "null") return null;
+    if (parent.table === 2 || parent.table === 1)
+      return typeName(parent.table, parent.row);
+    if (parent.table === 6)
+      return declaringTypeForMethod(
+        bytes,
+        layout,
+        parent.row,
+        memberLists,
+        typeName,
+      );
+    if (parent.table !== 27) return null;
+    const cached = typeSpecNames.get(parent.row);
+    if (cached !== undefined) return cached;
+    managedDecodeBudget(layout).reserve(128, null);
+    const name =
+      readManagedValue(() => {
+        const { nominalGenericType } = typeSpecSignatureFacts(
+          bytes,
+          layout,
+          parent.row,
+        );
+        return nominalGenericType === null
+          ? null
+          : typeName(nominalGenericType.table, nominalGenericType.row);
+      }, issues) ?? null;
+    typeSpecNames.set(parent.row, name);
+    return name;
+  };
 };
 
 const decodeFixedString = (
@@ -409,8 +418,7 @@ export const readCustomAttribute = (
   layout: ManagedMetadataLayout,
   row: number,
   issues: ManagedParseIssue[],
-  memberLists: TypeMemberListFacts,
-  typeNames: ManagedMetadataTypeNameLookup,
+  attributeTypeName: AttributeTypeNameLookup,
 ): CustomAttribute => {
   const cursor = metadataRowCursor(bytes, layout, 12, row);
   const parentRaw = cursor.readIndex(
@@ -459,11 +467,7 @@ export const readCustomAttribute = (
   let typeName: string | null = null;
   if (constructor.kind === "valid")
     typeName =
-      readManagedValue(
-        () =>
-          attributeTypeName(bytes, layout, constructor, memberLists, typeNames),
-        issues,
-      ) ?? null;
+      readManagedValue(() => attributeTypeName(constructor), issues) ?? null;
   return {
     parent_token: parent.token,
     constructor_token: constructor.kind === "valid" ? constructor.token : null,
@@ -487,20 +491,16 @@ interface ReadResourceContext {
   readonly issues: ManagedParseIssue[];
 }
 
-/** One ManifestResource row's columns, without its data. */
 export interface ManifestResourceRow {
   readonly token: string;
   readonly rowOffset: number;
-  /** Offset of an embedded resource's length prefix in the Resources directory. */
   readonly declaredOffset: number;
   readonly flags: number;
   readonly name: string;
   readonly visibility: "public" | "private" | "unknown";
-  /** Null for a resource embedded in this module; invalid indexes add an issue. */
   readonly implementation: ReturnType<typeof decodeMetadataCodedIndex>;
 }
 
-/** Read ManifestResource row `row`; an invalid implementation index adds an issue. */
 export const readManifestResourceRow = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,

@@ -20,7 +20,6 @@ import {
   unknownSemanticEvidence,
 } from "./JavaScriptSemanticGraphEvidence.js";
 
-/** Project bounded literal values and object slots for exact query seeds. */
 export const projectSemanticValues = (
   context: SemanticFlowProjectionContext,
 ): void => {
@@ -45,7 +44,6 @@ export const projectSemanticValues = (
   }
 };
 
-/** Preserve possible initializer flow when later effects make a slot unknown. */
 const projectInitializerCandidates = (
   context: SemanticFlowProjectionContext,
   binding: JavaScriptSemanticBinding,
@@ -96,7 +94,6 @@ const projectInitializerCandidates = (
   }
 };
 
-/** Retain initializer descendants as candidates without asserting the unknown receiver still exists. */
 const projectUnknownInitializer = (input: {
   context: SemanticFlowProjectionContext;
   binding: JavaScriptSemanticBinding;
@@ -136,21 +133,10 @@ const projectUnknownInitializer = (input: {
   for (const property of container.slots) {
     if (property.presence !== "present") continue;
     const propertyPath = [...path, property.name];
-    const slot = semanticPropertySlot(
-      context,
-      binding.bindingId,
-      propertyPath,
-      {
-        name: property.name,
-        presence: "unknown-coverage",
-        value: unknown,
-      },
-    );
-    addSemanticGraphRelation(context.state, {
-      source: target,
-      target: slot,
-      relation: "writes-property",
-      resolution: "candidate",
+    const slot = writePropertySlot(input, propertyPath, {
+      name: property.name,
+      presence: "unknown-coverage",
+      value: unknown,
     });
     projectUnknownInitializer({
       context,
@@ -185,19 +171,7 @@ const projectValue = (input: ValueProjectionInput): void => {
     const container = semanticContainer(value);
     for (const property of container.slots) {
       const propertyPath = [...path, property.name];
-      const slot = semanticPropertySlot(
-        context,
-        binding.bindingId,
-        propertyPath,
-        property,
-      );
-      if (property.presence === "absent") continue;
-      addSemanticGraphRelation(context.state, {
-        source: target,
-        target: slot,
-        relation: "writes-property",
-        resolution: property.presence === "present" ? "resolved" : "candidate",
-      });
+      const slot = writePropertySlot(input, propertyPath, property);
       if (property.presence === "present")
         projectValue({
           context,
@@ -248,6 +222,26 @@ const projectValue = (input: ValueProjectionInput): void => {
   }
 };
 
+const writePropertySlot = (
+  {
+    context,
+    binding,
+    target,
+  }: Pick<ValueProjectionInput, "context" | "binding" | "target">,
+  path: readonly string[],
+  property: JavaScriptSemanticProperty,
+) => {
+  const slot = semanticPropertySlot(context, binding.bindingId, path, property);
+  if (property.presence !== "absent")
+    addSemanticGraphRelation(context.state, {
+      source: target,
+      target: slot,
+      relation: "writes-property",
+      resolution: property.presence === "present" ? "resolved" : "candidate",
+    });
+  return slot;
+};
+
 const addLiteralDefinition = (
   {
     context,
@@ -265,8 +259,6 @@ const addLiteralDefinition = (
   const stringLabel = "string literal";
   const literal = retainSemanticGraphNode(context.state, context.file, {
     kind: "literal",
-    // Identity needs an exact value commitment, not another payload copy.
-    // Keep the complete literal in properties for queries and Evidence export.
     roleKey: `literal:${binding.bindingId}:${role}:${valueKey}`,
     location: binding.definitions[0]?.location ?? null,
     label:
@@ -286,7 +278,6 @@ const addLiteralDefinition = (
   return literal;
 };
 
-/** Create one canonical slot for a root binding and exact static property path. */
 export const semanticPropertySlot = (
   context: SemanticFlowProjectionContext,
   objectBindingId: string,

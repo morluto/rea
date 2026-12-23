@@ -4,7 +4,10 @@ import { expect, it, vi } from "vitest";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 
 import { AnalysisOutputError } from "../domain/analysisErrorCore.js";
-import { ProcessOwnershipInspectionCancelled } from "./ProcessInspectionCancellation.js";
+import {
+  ProcessOwnershipInspectionCancelled,
+  waitForProcessOwnershipInspection,
+} from "./ProcessInspectionCancellation.js";
 import { systemProcessOwnershipHost } from "./ProcessOwnershipObservation.js";
 import { spawnOwnedProviderProcess } from "./ProviderProcess.js";
 
@@ -42,4 +45,18 @@ it("wraps an opaque non-cancellation analysis error at already-aborted spawn adm
   } finally {
     prepare.mockRestore();
   }
+});
+
+it("cancels an active inspection backoff on a shared signal", async () => {
+  const caller = new AbortController();
+  const reason = new Error("cancelled");
+  caller.signal.addEventListener("abort", (event) =>
+    event.stopImmediatePropagation(),
+  );
+  const pending = waitForProcessOwnershipInspection(10, caller.signal);
+  caller.abort(reason);
+  await expect(pending).rejects.toMatchObject({
+    _tag: "ProcessOwnershipInspectionCancelled",
+    reason,
+  });
 });

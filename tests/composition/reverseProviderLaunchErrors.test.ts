@@ -40,7 +40,6 @@ it.each(["ENOENT", "EACCES", "EPERM", "ENOTDIR", "EIO"] as const)(
   async (code) => {
     const { directory, path } = await createArtifact();
     const command = resolve(directory, "configured-objdump");
-    // The owned supervisor rethrows the launcher's spawn error unchanged.
     const hostFailure = spawnFailure(code, command);
     const service = new TestReverseEngineeringService({
       environment: { REA_OBJDUMP_COMMAND: command },
@@ -92,7 +91,6 @@ it.each(["EAGAIN", "EMFILE", "ENFILE", "ENOMEM"] as const)(
   async (code) => {
     const { directory, path } = await createArtifact();
     const command = resolve(directory, "configured-objdump");
-    // The owned supervisor rethrows the launcher's spawn error unchanged.
     const hostFailure = spawnFailure(code, command);
     const service = new TestReverseEngineeringService({
       environment: { REA_OBJDUMP_COMMAND: command },
@@ -144,7 +142,6 @@ it.each(["EAGAIN", "EMFILE", "ENFILE", "ENOMEM"] as const)(
   async (code) => {
     const { directory, path } = await createArtifact();
     const command = resolve(directory, "configured-rizin");
-    // The owned supervisor rethrows the launcher's spawn error unchanged.
     const hostFailure = spawnFailure(code, command);
     const service = new TestReverseEngineeringService({
       environment: { REA_RIZIN_COMMAND: command },
@@ -418,6 +415,20 @@ it("preserves Darwin process ownership inspection error with cleanup state witho
   }
 });
 
+const timeoutDuringPreparation =
+  (darwinError: DarwinProcessOwnershipInspectionError) => async () => {
+    throw new OwnedCommandFailure(
+      "timeout",
+      "Command deadline elapsed during ownership preparation.",
+      null,
+      null,
+      {
+        cause: darwinError,
+        preparationFailure: darwinError,
+      },
+    );
+  };
+
 it("preserves command deadline timeout when macOS helper preparation aborts and cleanup fails", async () => {
   const { directory, path } = await createArtifact();
   const command = resolve(directory, "configured-objdump");
@@ -436,18 +447,7 @@ it("preserves command deadline timeout when macOS helper preparation aborts and 
   );
   const service = new TestReverseEngineeringService({
     environment: { REA_OBJDUMP_COMMAND: command },
-    runOwned: async () => {
-      throw new OwnedCommandFailure(
-        "timeout",
-        "Command deadline elapsed during ownership preparation.",
-        null,
-        null,
-        {
-          cause: darwinError,
-          preparationFailure: darwinError,
-        },
-      );
-    },
+    runOwned: timeoutDuringPreparation(darwinError),
   });
   try {
     const result = await service.inspectWithObjdump({
@@ -484,18 +484,7 @@ it("preserves command deadline timeout when macOS helper preparation aborts with
   );
   const service = new TestReverseEngineeringService({
     environment: { REA_OBJDUMP_COMMAND: command },
-    runOwned: async () => {
-      throw new OwnedCommandFailure(
-        "timeout",
-        "Command deadline elapsed during ownership preparation.",
-        null,
-        null,
-        {
-          cause: darwinError,
-          preparationFailure: darwinError,
-        },
-      );
-    },
+    runOwned: timeoutDuringPreparation(darwinError),
   });
   try {
     const result = await service.inspectWithObjdump({
@@ -1105,7 +1094,6 @@ it("preserves newer launch failure when older successful launch completes out of
     const call1Result = await call1Promise;
     expect(call1Result.ok).toBe(true);
 
-    // Call 1 succeeded with an older dispatch than call 2's failure; failure must not be cleared
     expect(service.observedLaunchFailures()).toMatchObject({
       inspect_with_objdump: {
         reason: expect.stringContaining(command),
@@ -1181,7 +1169,6 @@ it("ignores older launch failure when newer successful launch completes first an
     const call1Result = await call1Promise;
     expect(call1Result.ok).toBe(false);
 
-    // Older failure must not clobber newer success
     expect(service.observedLaunchFailures()).toEqual({});
 
     const call3Result = await service.inspectWithObjdump({

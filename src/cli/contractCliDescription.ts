@@ -16,13 +16,6 @@ import { safeParseJson } from "../domain/safeJson.js";
 import { selectCliAnalysisSelector } from "./analysisSelector.js";
 import { optionFlagName } from "./optionFields.js";
 
-/**
- * Framework-neutral CLI description of a tool contract. This module owns
- * which contract fields become positionals and options, their spellings,
- * help and argv admission, and the mapping back to contract input. A CLI
- * framework adapter (today `contractCommand.ts` for Incur) only renders it.
- */
-
 import type {
   ProjectedContract,
   ContractField,
@@ -63,8 +56,30 @@ import {
   viewOptionHelp,
   withoutDefault,
 } from "./contractCliSchemaProjection.js";
+import { isNumericCore } from "./options.js";
 
-/** One contract from a contract group, keeping its exact schema types. */
+export const singleCallerPath = {
+  positionals: ["path"],
+  callerPaths: ["path"],
+} as const;
+
+export const pathWithEvidence = {
+  ...singleCallerPath,
+  evidenceDelivery: true,
+} as const;
+
+const describePath =
+  <Projection extends typeof singleCallerPath>(projection: Projection) =>
+  (description: string, pathDescription: string) => ({
+    description,
+    ...projection,
+    fields: { path: { description: pathDescription } },
+  });
+
+export const callerPathHelp = describePath(singleCallerPath);
+
+export const evidencePath = describePath(pathWithEvidence);
+
 export const contractNamed = <
   Contracts extends readonly { readonly name: string }[],
   Name extends Contracts[number]["name"],
@@ -82,7 +97,6 @@ export const contractNamed = <
   return contract;
 };
 
-/** Derive the CLI parameters of one contract from its input schema and projection. */
 export const describeContractCommand = <
   Contract extends ProjectedContract,
   CliOptions extends CliOptionShape = CliOptionShape,
@@ -116,9 +130,6 @@ export const describeContractCommand = <
   const fixedFields: ReadonlyMap<string, string> = new Map(
     branches.fixed === undefined ? [] : [branches.fixed],
   );
-  // Fields argv never supplies: the delivery's, the omitted ones, those the
-  // handler supplies with each target's source Evidence, those it fills
-  // from CLI-only values, and the one the selected branch fixes.
   const unprojectedFields: ReadonlySet<string> = new Set([
     ...deliveryFields,
     ...Object.keys(projection.omit ?? {}),
@@ -202,7 +213,6 @@ export const describeContractCommand = <
         throw new Error(`${contract.name} has no input field ${field}`);
       if (projectedFields.has(field) || groupedFields.has(field))
         throw new Error(`${contract.name}.${field} is projected twice`);
-      // The option may be omitted, so each member may be.
       if (!admitsOmission(shape[field]!))
         throw new Error(`${contract.name}.${field} is a required group member`);
       groupedFields.add(field);
@@ -233,10 +243,6 @@ export const describeContractCommand = <
     const key = projected?.name ?? camelCase(field);
     let schema: z.ZodType;
     if (runtimeJson !== undefined) {
-      // Argv requires the text of a required field; the contract admits
-      // what it decodes to. Help and `--schema` show a contract default as
-      // the JSON text that decodes to it. Empty text is neither JSON nor a
-      // file path, so a JSON input refuses it before any input is read.
       const text = jsonInput ? z.string().min(1) : z.string();
       schema =
         declared instanceof z.ZodDefault
@@ -247,7 +253,6 @@ export const describeContractCommand = <
       if (viewSelection && viewDelivery !== undefined)
         schema = schema.describe(viewOptionHelp(viewDelivery));
     } else if (nullFlag !== undefined) {
-      // The flag spells null, so the option itself takes only a value.
       if (!declared.safeParse(null).success)
         throw new Error(`${contract.name}.${field} does not admit null`);
       assertArgvField(contract.name, field, declared);
@@ -299,11 +304,8 @@ export const describeContractCommand = <
     if (selector !== undefined) {
       if (!(value instanceof z.ZodString))
         throw new Error(`${contract.name}.${field} is not a text selector`);
-      // A selector names one object. Its contract refuses an empty one, so
-      // the CLI and MCP agree without a CLI-only rule.
       if (value.safeParse("").success)
         throw new Error(`${contract.name}.${field} admits an empty selector`);
-      // Either spelling may supply the selector.
       schema = schema.optional();
       if (description !== undefined) schema = schema.describe(description);
       selectorOption = {
@@ -337,7 +339,7 @@ export const describeContractCommand = <
       booleanFlag: value instanceof z.ZodBoolean,
       cliDefault: projected?.default,
       repeatable: value instanceof z.ZodArray,
-      decimal: value instanceof z.ZodNumber,
+      decimal: isNumericCore(value),
       callerPath,
       delivery,
       jsonText,
@@ -364,10 +366,7 @@ export const describeContractCommand = <
     const name = [field, ...path].join(".");
     if (!(object instanceof z.ZodObject))
       throw new Error(`${contract.name}.${name} is not an object`);
-    // A member is required when it and every enclosing object are.
     const required = enclosingRequired && !admitsOmission(declared);
-    // A flattened positional field takes each member as a positional, in
-    // member order, so every member must be required.
     const positional = path.length === 0 && positionals.includes(field);
     if (positional && !required)
       throw new Error(
@@ -412,7 +411,6 @@ export const describeContractCommand = <
           schema = omittable(localPathStringSchema);
         } else {
           assertArgvField(contract.name, memberName, memberDeclared);
-          // An omitted member stays omitted; the contract applies its default.
           schema = argvDecimal(omittable(withoutDefault(memberDeclared)));
         }
         const description =
@@ -431,7 +429,7 @@ export const describeContractCommand = <
             booleanFlag: value instanceof z.ZodBoolean,
             cliDefault: undefined,
             repeatable: value instanceof z.ZodArray,
-            decimal: value instanceof z.ZodNumber,
+            decimal: isNumericCore(value),
             callerPath,
             delivery: false,
             jsonText: false,
@@ -447,8 +445,6 @@ export const describeContractCommand = <
         ];
       },
     );
-    // Argv supplies an object only through its given members, so a required
-    // object needs a required member; otherwise omitting them all drops it.
     if (
       required &&
       memberParameterList.every(
@@ -536,7 +532,6 @@ export const describeContractCommand = <
     shape,
     projection.evidenceTargets,
   );
-  // Keys the command adds beside the contract parameters.
   const sessionTargetKeys = [
     ...(sessionTarget === undefined
       ? []
@@ -558,7 +553,6 @@ export const describeContractCommand = <
             : [selectorOption.alternative.key]),
         ],
   );
-  // A selector option may share its positional's key: argv keeps them apart.
   const keys = new Set([
     ...sessionTargetKeys,
     ...parameters.map(({ key }) => key),
@@ -613,14 +607,12 @@ export const describeContractCommand = <
       selectorOption,
       group,
     } of parameters) {
-      // The named spelling is preserved when both agree.
       const value =
         (selectorOption === undefined
           ? undefined
           : values[selectorOption.valueKey]) ?? values[key];
       if (value === undefined || delivery || member !== undefined) continue;
       if (group !== undefined) {
-        // A decoded group supplies each member it names as that field.
         if (isRecord(value))
           for (const grouped of group)
             if (Object.hasOwn(value, grouped)) input[grouped] = value[grouped];
@@ -632,8 +624,6 @@ export const describeContractCommand = <
           ? value.map((path: string) => absoluteCallerPath(path))
           : absoluteCallerPath(value as string);
     }
-    // Any member given supplies each enclosing object, so the contract names
-    // a missing companion; an omitted member stays omitted, not undefined.
     for (const { field, key, member, callerPath } of parameters) {
       const value = values[key];
       if (member === undefined || value === undefined) continue;
@@ -653,10 +643,6 @@ export const describeContractCommand = <
     nullFlag === undefined ? [] : [[nullFlag, key] as const],
   );
 
-  // Cross-field rules belong to the contract: run its own object checks on
-  // the options mapped to contract names, then name CLI keys. Positional
-  // values are not visible here; the service's contract parse still
-  // enforces every rule.
   const checks =
     projection.crossFieldRules === "argv"
       ? (contract.inputSchema._zod.def.checks ?? [])
@@ -688,10 +674,6 @@ export const describeContractCommand = <
             };
             return [{ path: [flag], message, issue }];
           });
-          // Checks observe execution defaults, while the command retains the
-          // caller's raw selections. Resolve only omitted fields: supplied
-          // options have already passed argv admission, and JSON text is not
-          // decoded until the command runs.
           const checkInput = toContractInput(options);
           if (checks.length > 0)
             for (const [field, declared] of Object.entries(shape)) {
@@ -732,8 +714,6 @@ export const describeContractCommand = <
     fields: shape,
     optionConstraints: projectObjectConstraints(
       contract,
-      // A grouped field is a JSON member, not an option, so an object rule
-      // naming it has no CLI projection.
       (field) => {
         if (groupedFields.has(field))
           throw new Error(
@@ -768,8 +748,6 @@ export const describeContractCommand = <
       operation: contract.name,
       fields: Object.fromEntries(
         [
-          // A selector field is named by its own option: its positional may
-          // share another key, and selection issues already use the option.
           ...parameters.flatMap(({ field, key, member, selectorOption }) =>
             member === undefined
               ? [{ field, key: selectorOption?.key ?? key }]
@@ -790,13 +768,11 @@ export const describeContractCommand = <
             selectorOption,
           }) => {
             if (delivery) return [];
-            // A positional selector is also set by its named option.
             if (positional)
               return selectorOption === undefined
                 ? []
                 : [[field, `--${optionFlagName(selectorOption.key)}`] as const];
             const flag = `--${optionFlagName(key)}`;
-            // A field group's option supplies each of its contract fields.
             if (group !== undefined)
               return group.map((grouped) => [grouped, flag] as const);
             return [
@@ -849,8 +825,6 @@ export const describeContractCommand = <
         viewDelivery === undefined
           ? undefined
           : (decoded.value[rename("view")] as AnalysisViewRequest | undefined);
-      // The view's own refusal comes first, as in full admission, where the
-      // contract admits the view before the delivery rules apply.
       if (view !== undefined) {
         const checked = shape.view!.safeParse(view);
         if (!checked.success)
@@ -880,10 +854,6 @@ export const describeContractCommand = <
   };
 };
 
-/**
- * Decode each inline run-time JSON option. JSON inputs, which may name a
- * file, are read and decoded by the command before admission.
- */
 const decodeInlineJson = (
   operation: string,
   parameters: readonly ContractCliParameter[],
@@ -914,7 +884,6 @@ const decodeInlineJson = (
   return ok(decoded);
 };
 
-/** A group is a JSON object whose members are its own fields. */
 const admitGroupMembers = (
   operation: string,
   key: string,
@@ -951,12 +920,6 @@ const admitGroupMembers = (
       );
 };
 
-/**
- * Select one selector from its positional, its named option and any
- * alternative option. The named option and the alternative agree only as
- * text; the positional then agrees with either as the selector's kind, and
- * a conflict names the option the caller used.
- */
 const selectSpelledSelector = (
   operation: string,
   selector: ContractCliSelectorOption,
@@ -986,18 +949,9 @@ const selectSpelledSelector = (
     kind: selector.kind,
     required: selector.required,
   });
-  // The named spelling is preserved when both agree.
   return selected.ok ? ok(named ?? positional) : selected;
 };
 
-/**
- * Map decoded values to the contract input and selected delivery.
- * When the projection decodes JSON at run time, the
- * decoded input, delivery and view are admitted together by the contract
- * input schema, so the contract's own rules and messages apply. When argv
- * supplies the whole contract input, it is parsed once the same way and the
- * handler receives the parse or the refusal.
- */
 const admitInvocation = (
   contract: ProjectedContract,
   command: {
@@ -1005,15 +959,7 @@ const admitInvocation = (
     readonly viewDelivery: CliViewDelivery | undefined;
     readonly parameters: readonly ContractCliParameter[];
     readonly shape: Readonly<Record<string, z.ZodType>>;
-    /**
-     * Argv supplies every contract field: no session target, Evidence
-     * target or handler fills one.
-     */
     readonly wholeInput: boolean;
-    /**
-     * `jsonInputChecks` fields. Their checks already admitted the decoded
-     * documents, so the whole-input parse does not walk and copy them again.
-     */
     readonly checkedFields: readonly string[];
   },
   values: Readonly<Record<string, unknown>>,
@@ -1089,8 +1035,6 @@ const admitInvocation = (
         );
   };
   if (runtimeJson || (wholeInput && viewDelivery !== undefined)) {
-    // The delivery needs the admitted view, and run-time JSON is refused
-    // here, so these parse now.
     const admitted = parseCandidate();
     if (admitted.ok) {
       parsed = admitted.value;
@@ -1099,7 +1043,6 @@ const admitInvocation = (
     } else if (runtimeJson) return admitted;
     else parseWholeInput = () => admitted;
   } else if (wholeInput) {
-    // Only a handler that reads the parse pays for it, once.
     let memo: Result<unknown, AnalysisInputError> | undefined;
     parseWholeInput = () => (memo ??= parseCandidate());
   }
@@ -1126,12 +1069,6 @@ const admitInvocation = (
     : err(refused);
 };
 
-/**
- * Describe each contract an operation option selects. Each must project to
- * the registered command's exact arguments, options and object-level option
- * rules, so the help and schema the registered contract advertises hold for
- * every choice.
- */
 export const describeOperationChoices = (
   description: ContractCliDescription,
   projection: CliContractProjection<string, CliOptionShape>,

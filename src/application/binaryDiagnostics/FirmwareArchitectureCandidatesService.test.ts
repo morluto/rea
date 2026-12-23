@@ -15,8 +15,8 @@ import { buildUImage } from "../../../tests/fixtures/uimage.js";
 describe("FirmwareArchitectureCandidatesService", () => {
   it("produces digest-bound Evidence with file-offset locations and partial scan coverage", async () => {
     const uimage = buildUImage({
-      arch: 22, // arm64
-      compression: 1, // gzip
+      arch: 22,
+      compression: 1,
       loadAddress: 0x40080000,
       entryPoint: 0x40080000,
       payload: Buffer.alloc(256, 0xaa),
@@ -69,7 +69,7 @@ describe("FirmwareArchitectureCandidatesService", () => {
 
   it("retains completed Evidence and caller selections on late cancellation", async () => {
     const uimage = buildUImage({
-      arch: 2, // arm
+      arch: 2,
       compression: 0,
       loadAddress: 0x80008000,
       entryPoint: 0x80008000,
@@ -125,7 +125,6 @@ describe("FirmwareArchitectureCandidatesService", () => {
                 "max_file_bytes",
                 input.max_file_bytes,
               ),
-              remediationAction: "Raise max_file_bytes.",
             },
           ),
         ),

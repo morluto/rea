@@ -1,4 +1,8 @@
-/** Merge explicit layers by platform identity while retaining the winning spelling/value. */
+export const environmentKey = (
+  name: string,
+  platform: NodeJS.Platform,
+): string => (platform === "win32" ? name.toUpperCase() : name);
+
 export const mergeEnvironmentOverrides = <T>(
   existing: Readonly<Record<string, T>>,
   overrides: Readonly<Record<string, T>>,
@@ -7,14 +11,10 @@ export const mergeEnvironmentOverrides = <T>(
   const selected = new Map<string, readonly [string, T]>();
   for (const layer of [existing, overrides])
     for (const [key, value] of Object.entries(layer))
-      selected.set(platform === "win32" ? key.toUpperCase() : key, [
-        key,
-        value,
-      ]);
+      selected.set(environmentKey(key, platform), [key, value]);
   return Object.freeze(Object.fromEntries(selected.values()));
 };
 
-/** Drop settings a downstream client should inherit from its own defaults. */
 export const omitEnvironmentSettings = <T>(
   environment: Readonly<Record<string, T>>,
   settings: ReadonlySet<string> | undefined,
@@ -25,19 +25,16 @@ export const omitEnvironmentSettings = <T>(
         Object.entries(environment).filter(([name]) => !settings.has(name)),
       );
 
-/** Snapshot selected variables while preserving platform and caller precedence. */
 export const snapshotEnvironment = <T extends string | undefined>(
   environment: Readonly<Record<string, T>>,
   platform: NodeJS.Platform,
 ): Readonly<Record<string, T>> => {
   const selected = mergeEnvironmentOverrides({}, environment, platform);
   if (platform !== "win32") return selected;
-  // Fold aliases in caller order so an explicit later override wins before
-  // this canonical environment crosses a Windows process boundary.
   return Object.freeze(
     Object.fromEntries(
       Object.entries(selected)
-        .map(([key, value]) => [key.toUpperCase(), value] as const)
+        .map(([key, value]) => [environmentKey(key, platform), value] as const)
         .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0)),
     ),
   );

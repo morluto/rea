@@ -120,8 +120,6 @@ it.each([undefined, true, false])(
 );
 
 it("accepts JSON reads up to the per-document budget for every manifest and config", async () => {
-  // oci-layout, index.json, then a manifest and a config for each of three
-  // images, every document at max_json_bytes.
   const jsonBytes = 1024;
   const images: OciImageLayout["images"] = [1, 2, 3].map((n) => ({
     digest: "sha256:" + String(n).repeat(64),
@@ -152,8 +150,6 @@ it("accepts JSON reads up to the per-document budget for every manifest and conf
       coverage: { ...report.coverage, json_bytes_read: jsonBytes * 8 },
     }),
   );
-  // The root index, its three entries and three manifests decode seven
-  // descriptors.
   const result = await service.inspect({
     path: report.artifact.path,
     max_json_bytes: jsonBytes,

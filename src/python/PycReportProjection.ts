@@ -30,7 +30,6 @@ export type MarshalValue =
   | { readonly kind: "complex"; readonly real: number; readonly imag: number }
   | { readonly kind: "set"; readonly items: MarshalValue[] }
   | { readonly kind: "frozenset"; readonly items: MarshalValue[] }
-  /** CPython 3.14+ slice constant: start, stop, and step. */
   | { readonly kind: "slice"; readonly items: MarshalValue[] }
   | {
       readonly kind: "dict";
@@ -38,11 +37,6 @@ export type MarshalValue =
     }
   | { readonly kind: "code"; readonly value: CodeNode };
 
-/**
- * A decoded code object. `consts` and `nested` stay empty until the marshal
- * graph is complete: a container can refer to itself before its items exist.
- * TYPE_REF children are the same node, not copies.
- */
 export type CodeNode = Omit<PythonPycCodeObject, "nested_code" | "consts"> & {
   consts: PythonPycConst[];
   nested: CodeNode[];
@@ -56,25 +50,13 @@ export const unsupported = (message: string): never => {
   throw unsupportedInput(PYTHON_PYC_FORMAT, message);
 };
 
-/**
- * Work one parse performs, counted where it happens, so a caller can bound an
- * algorithm by exact counts rather than elapsed time. Counts accumulate until
- * the parse returns or throws.
- */
 export type PythonPycWork = {
-  /** Bytes hashed with SHA-256. */
   digestedBytes: number;
-  /** Constant summaries built; every TYPE_REF copy reuses one. */
   constSummaries: number;
-  /** Container child slots listed for the nested code walk. */
   listedChildren: number;
-  /** Nested code walk steps. */
   nestedSteps: number;
-  /** Equality-key walk steps. */
   keySteps: number;
-  /** Bytes of joined equality keys. */
   keyBytes: number;
-  /** Code objects the report flattening visits, including repeat references. */
   codeVisits: number;
 };
 
@@ -98,7 +80,6 @@ export const sha256 = (bytes: Buffer, work: PythonPycWork): string => {
   return digest;
 };
 
-/** Keep values whose identity JSON numbers cannot preserve as Python repr. */
 export const jsonFloat = (
   value: number,
 ): number | "inf" | "-inf" | "nan" | "-0.0" =>
@@ -112,26 +93,19 @@ export const jsonFloat = (
           ? "-0.0"
           : value;
 
-/**
- * Emit each distinct code object once, the top-level object first. A child
- * shared through TYPE_REF is listed once and referenced by index, so the
- * report never repeats a subtree.
- */
 export const flattenCode = (
   root: CodeNode,
   work: PythonPycWork,
 ): PythonPycCodeObject[] => {
   const indexes = new Map<CodeNode, number>();
-  const order: CodeNode[] = [];
   const visit = (node: CodeNode): void => {
     work.codeVisits += 1;
     if (indexes.has(node)) return;
-    indexes.set(node, order.length);
-    order.push(node);
+    indexes.set(node, indexes.size);
     for (const child of node.nested) visit(child);
   };
   visit(root);
-  return order.map(({ nested, ...code }) => ({
+  return Array.from(indexes.keys(), ({ nested, ...code }) => ({
     ...code,
     nested_code: nested.map(
       (child) =>
@@ -166,7 +140,6 @@ export const asTuple = (
 
 const constSummaries = new WeakMap<MarshalValue, PythonPycConst>();
 
-/** One summary per decoded object, so TYPE_REF does not repeat the work. */
 export const summarizeConst = (
   value: MarshalValue,
   work: PythonPycWork,
@@ -239,11 +212,6 @@ const buildConstSummary = (
   }
 };
 
-/**
- * CPython's `PyOS_string_to_double` grammar for marshal version 0: an optional
- * sign, then `inf`/`infinity`, `nan`, or a decimal literal. No hex floats and
- * no surrounding whitespace.
- */
 const MARSHAL_FLOAT =
   /^([+-]?)(?:(inf(?:inity)?)|(nan)|((?:\d+\.\d*|\.\d+|\d+)(?:[eE][+-]?\d+)?))$/i;
 

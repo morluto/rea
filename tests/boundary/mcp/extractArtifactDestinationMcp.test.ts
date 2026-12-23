@@ -7,7 +7,6 @@ import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-/** An archive whose inventory alone is far larger than a refusal needs. */
 const ENTRIES = Array.from(
   { length: 2000 },
   (_, index) => `res/raw/item${String(index)}.txt`,
@@ -32,8 +31,6 @@ it("refuses an unusable output_root before scanning, without inlining an invento
 
   const refused = await call("extract_artifact", { output_root: existing });
   const { error } = parseMcpToolError(refused);
-  // The caller's output_root is refused, not the archive. The path satisfies
-  // the input schema, so the recovery is the named fix, not the schema.
   expect(error).toMatchObject({
     code: "invalid_request",
     category: "invalid_input",
@@ -53,8 +50,6 @@ it("refuses an unusable output_root before scanning, without inlining an invento
   expect(error.remediation.action).toContain(
     "Choose a different destination path",
   );
-  // The destination is refused before the archive is read, so the refusal
-  // carries no inventory of it.
   expect(error.details).not.toHaveProperty("partial_observation");
   const text = (refused.content as { type: string; text: string }[])[0]!.text;
   expect(Buffer.byteLength(text)).toBeLessThan(8 * 1024);

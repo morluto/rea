@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { windowsInspectionDefaults } from "../../tests/fixtures/windowsNativeObservation.js";
 import { windowsNativeArtifactFixture } from "../../tests/fixtures/windowsNativeArtifact.js";
 import { inspectWindowsNativeReadiness } from "../process/WindowsAuthority.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
@@ -17,6 +18,9 @@ const fixture = (
     protocolStdin?: boolean;
     jobMemoryLimit?: unknown;
     runtimeWriteTransient?: unknown;
+    processSample?: unknown;
+    configPathOwnership?: unknown;
+    nativeUi?: unknown;
     privateBridgeDescriptorAccess?: unknown;
   } = {},
 ) => {
@@ -43,14 +47,8 @@ const fixture = (
       loads++;
       return {
         call: () => ({
-          abiVersion: 1,
-          nodeApiVersion: 8,
-          architecture: "x64",
+          ...windowsInspectionDefaults,
           filesystem: identity,
-          privateDacl: true,
-          privateBridgeDescriptorAccess: true,
-          atomicJobAssignment: true,
-          killOnOwnerClose: true,
           ...inspectionCapabilities,
         }),
       };
@@ -97,7 +95,6 @@ describe("packaged Windows native compatibility", () => {
       available: true,
       authority: { inspection: { jobMemoryLimit: true } },
     });
-    // Earlier artifacts omit the control; callers must refuse a limit then.
     const earlier = loadWindowsNativeAuthority(fixture().host);
     if (!earlier.available) throw new Error(earlier.reason);
     expect(earlier.authority.inspection.jobMemoryLimit).toBeUndefined();
@@ -153,6 +150,69 @@ describe("packaged Windows native compatibility", () => {
       });
     },
   );
+  it("admits nativeUi when reported as true and refuses nonaffirmative values", () => {
+    const supported = loadWindowsNativeAuthority(
+      fixture({ nativeUi: true }).host,
+    );
+    expect(supported).toMatchObject({
+      available: true,
+      authority: { inspection: { nativeUi: true } },
+    });
+    const earlier = loadWindowsNativeAuthority(fixture().host);
+    if (!earlier.available) throw new Error(earlier.reason);
+    expect(earlier.authority.inspection.nativeUi).toBeUndefined();
+    for (const nativeUi of [false, "true", 1, null]) {
+      expect(
+        loadWindowsNativeAuthority(fixture({ nativeUi }).host),
+      ).toMatchObject({
+        available: false,
+        failureStage: "inspection",
+        reason: expect.stringContaining("nativeUi"),
+      });
+    }
+  });
+  it("admits processSample when reported as true and refuses nonaffirmative values", () => {
+    const supported = loadWindowsNativeAuthority(
+      fixture({ processSample: true }).host,
+    );
+    expect(supported).toMatchObject({
+      available: true,
+      authority: { inspection: { processSample: true } },
+    });
+    const earlier = loadWindowsNativeAuthority(fixture().host);
+    if (!earlier.available) throw new Error(earlier.reason);
+    expect(earlier.authority.inspection.processSample).toBeUndefined();
+    for (const processSample of [false, "true", 1, null]) {
+      expect(
+        loadWindowsNativeAuthority(fixture({ processSample }).host),
+      ).toMatchObject({
+        available: false,
+        failureStage: "inspection",
+        reason: expect.stringContaining("processSample"),
+      });
+    }
+  });
+  it("admits configPathOwnership when reported as true and refuses nonaffirmative values", () => {
+    const supported = loadWindowsNativeAuthority(
+      fixture({ configPathOwnership: true }).host,
+    );
+    expect(supported).toMatchObject({
+      available: true,
+      authority: { inspection: { configPathOwnership: true } },
+    });
+    const earlier = loadWindowsNativeAuthority(fixture().host);
+    if (!earlier.available) throw new Error(earlier.reason);
+    expect(earlier.authority.inspection.configPathOwnership).toBeUndefined();
+    for (const configPathOwnership of [false, "true", 1, null]) {
+      expect(
+        loadWindowsNativeAuthority(fixture({ configPathOwnership }).host),
+      ).toMatchObject({
+        available: false,
+        failureStage: "inspection",
+        reason: expect.stringContaining("configPathOwnership"),
+      });
+    }
+  });
   it("loads only after compatibility and digest checks, preserving producer identity", () => {
     const value = fixture();
     expect(loadWindowsNativeAuthority(value.host)).toMatchObject({
@@ -438,7 +498,6 @@ describe("packaged Windows native artifact validation", () => {
 });
 
 describe("system authority cache", () => {
-  // Each case starts from an empty module-level cache.
   beforeEach(() => {
     vi.resetModules();
   });

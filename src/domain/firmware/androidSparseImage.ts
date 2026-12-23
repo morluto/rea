@@ -6,14 +6,12 @@ import {
   type ParseFailureError,
 } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
-import { BinaryReader } from "../binaryContainer.js";
+import { BinaryReader, matchesMagic } from "../binaryContainer.js";
 
-/** Little-endian magic `0xED26FF3A` from AOSP `sparse_format.h`. */
 export const ANDROID_SPARSE_MAGIC = 0xed26ff3a;
 export const ANDROID_SPARSE_MAJOR_VERSION = 1;
 export const ANDROID_SPARSE_FILE_HEADER_BYTES = 28;
 export const ANDROID_SPARSE_CHUNK_HEADER_BYTES = 12;
-/** FILL patterns and CRC32 values retained in metadata. */
 export const ANDROID_SPARSE_LISTED_CHUNKS = 16;
 const UNDECODED_HEX_BYTES = 64;
 
@@ -27,7 +25,6 @@ const EXPANDED_LIMIT = {
   maximum: Number.MAX_SAFE_INTEGER,
 } as const;
 
-/** Parser-owned fixed ceilings and their units for artifact recovery. */
 export const ANDROID_SPARSE_FIXED_LIMITS: ReadonlyMap<
   string,
   { readonly name: string; readonly unit: string }
@@ -48,12 +45,6 @@ export const ANDROID_SPARSE_IMAGE_LIMITATIONS = {
 
 const FORMAT = "android-sparse-image";
 
-/**
- * How parsing a sparse image failed: a short header or chunk is `truncated`,
- * an unknown chunk or a size that does not add up is `malformed`, a major
- * version other than 1 is `unsupported`, and the safe-integer byte ceiling is
- * `limit`.
- */
 export type AndroidSparseImageParseError =
   | ParseFailureError<"malformed">
   | ParseFailureError<"truncated">
@@ -73,7 +64,6 @@ export interface AndroidSparseHeader {
   readonly blockSize: number;
   readonly totalBlocks: number;
   readonly totalChunks: number;
-  /** Stored CRC32 of the expanded image. This reader does not check it. */
   readonly imageChecksum: number;
 }
 
@@ -96,7 +86,6 @@ export type AndroidSparseChunk = AndroidSparseChunkRange &
       }
   );
 
-/** One ordered expansion step. Zero-length chunks are omitted. */
 export type AndroidSparseRun =
   | { readonly kind: "raw"; readonly offset: number; readonly length: number }
   | {
@@ -117,11 +106,8 @@ export interface AndroidSparseImage {
   readonly header: AndroidSparseHeader;
   readonly expandedBytes: number;
   readonly counts: AndroidSparseChunkCounts;
-  /** Expanded output bytes covered by each chunk type. CRC32 covers none. */
   readonly coveredBytes: Omit<AndroidSparseChunkCounts, "crc32">;
-  /** The first 16 distinct FILL patterns as hex; `counts.fill` counts every FILL chunk. */
   readonly fillPatterns: readonly string[];
-  /** The first 16 CRC32 chunks; `counts.crc32` counts them all. */
   readonly crc32Chunks: readonly {
     readonly fileOffset: number;
     readonly value: number;
@@ -134,60 +120,65 @@ export interface AndroidSparseImage {
   readonly limitations: readonly string[];
 }
 
-const malformed = (
-  detail: string,
-  offset?: number,
-  field?: string,
-): Result<never, AndroidSparseImageParseError> =>
-  err(
-    malformedInput(FORMAT, detail, {
-      ...(offset === undefined ? {} : { offset }),
-      ...(field === undefined ? {} : { field }),
-    }),
-  );
+const malformed = (detail: string, offset: number, field: string) =>
+  err(malformedInput(FORMAT, detail, { offset, field }));
 
 const truncated = (
   detail: string,
-  offset?: number,
-  field?: string,
-): Result<never, AndroidSparseImageParseError> =>
+  offset: number,
+  field: string,
+  availableBytes: number,
+  requiredBytes: number,
+) =>
   err(
     truncatedInput(FORMAT, detail, {
-      ...(offset === undefined ? {} : { offset }),
-      ...(field === undefined ? {} : { field }),
+      offset,
+      field,
+      extent: { availableBytes, requiredBytes },
     }),
   );
 
 export const androidSparseUnsupportedMajor = (major: number): string =>
   `Android sparse image major version ${String(major)} is unsupported; this reader supports version 1 only`;
 
-/** Little-endian field reader; callers check each structure's length first. */
 const fields = (bytes: Uint8Array): BinaryReader =>
-  new BinaryReader(
-    Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-    true,
-    FORMAT,
-  );
+  BinaryReader.fromView(bytes, true, FORMAT);
 
 const hexBytes = (bytes: Uint8Array): string =>
   Buffer.from(bytes.subarray(0, UNDECODED_HEX_BYTES)).toString("hex");
 
-export const hasAndroidSparseImageMagic = (prefix: Uint8Array): boolean =>
-  prefix.length >= 4 && fields(prefix).u32(0) === ANDROID_SPARSE_MAGIC;
+const ANDROID_SPARSE_SIGNATURE = Buffer.alloc(4);
+ANDROID_SPARSE_SIGNATURE.writeUInt32LE(ANDROID_SPARSE_MAGIC);
+const CUT_ANDROID_SPARSE_SIGNATURE = ANDROID_SPARSE_SIGNATURE.subarray(0, -1);
 
-/** Recognize magic `0xED26FF3A`. Major version 1 is supported; any other readable major is refused. */
+export const hasAndroidSparseImageMagic = (prefix: Uint8Array): boolean =>
+  matchesMagic(prefix, ANDROID_SPARSE_SIGNATURE);
+
+export const hasTruncatedAndroidSparseImageMagic = (
+  prefix: Uint8Array,
+  fileSize: number,
+): boolean =>
+  fileSize === CUT_ANDROID_SPARSE_SIGNATURE.length &&
+  prefix.byteLength === fileSize &&
+  matchesMagic(prefix, CUT_ANDROID_SPARSE_SIGNATURE);
+
 export const recognizeAndroidSparseImage = (
   prefix: Uint8Array,
+  fileSize = prefix.length,
 ): AndroidSparseImageRecognition | undefined => {
-  if (!hasAndroidSparseImageMagic(prefix)) return undefined;
-  if (prefix.length < 6) return { state: "recognized" };
-  const major = fields(prefix).u16(4);
-  return major === ANDROID_SPARSE_MAJOR_VERSION
+  if (hasAndroidSparseImageMagic(prefix)) {
+    if (prefix.length < 6) return { state: "recognized" };
+    const major = fields(prefix).u16(4);
+    return major === ANDROID_SPARSE_MAJOR_VERSION
+      ? { state: "recognized" }
+      : {
+          state: "refused",
+          reason: androidSparseUnsupportedMajor(major),
+        };
+  }
+  return hasTruncatedAndroidSparseImageMagic(prefix, fileSize)
     ? { state: "recognized" }
-    : {
-        state: "refused",
-        reason: androidSparseUnsupportedMajor(major),
-      };
+    : undefined;
 };
 
 const expandedCeiling = (required: bigint): AndroidSparseImageParseError =>
@@ -211,15 +202,14 @@ const outputBytesFor = (
   return ok(Number(output));
 };
 
-/**
- * Parse the fixed 28-byte sparse header. `bytes` needs only those 28 bytes;
- * the `file_hdr_sz` extension that follows is read and kept separately.
- */
 export const parseAndroidSparseFileHeader = (
   bytes: Uint8Array,
   fileSize: number,
 ): Result<AndroidSparseHeader, AndroidSparseImageParseError> => {
-  const recognition = recognizeAndroidSparseImage(bytes.subarray(0, fileSize));
+  const recognition = recognizeAndroidSparseImage(
+    bytes.subarray(0, fileSize),
+    fileSize,
+  );
   if (recognition === undefined)
     return malformed("magic is not 0xed26ff3a", 0, "magic");
   if (recognition.state === "refused")
@@ -233,7 +223,13 @@ export const parseAndroidSparseFileHeader = (
     fileSize < ANDROID_SPARSE_FILE_HEADER_BYTES ||
     bytes.length < ANDROID_SPARSE_FILE_HEADER_BYTES
   )
-    return truncated("sparse header is truncated", 0, "sparse_header");
+    return truncated(
+      "sparse header is truncated",
+      0,
+      "sparse_header",
+      Math.min(fileSize, bytes.length),
+      ANDROID_SPARSE_FILE_HEADER_BYTES,
+    );
   const reader = fields(bytes);
   const minorVersion = reader.u16(6);
   const fileHeaderSize = reader.u16(8);
@@ -266,15 +262,17 @@ export const parseAndroidSparseFileHeader = (
       `sparse header declares file_hdr_sz ${String(fileHeaderSize)} but the file has ${String(fileSize)} bytes`,
       8,
       "file_hdr_sz",
+      fileSize,
+      fileHeaderSize,
     );
-  // Every chunk spans at least its header inside the file, so a table that
-  // cannot fit is truncated input, not a reason to raise a chunk budget.
   const chunkTableBytes = totalChunks * chunkHeaderSize;
   if (chunkTableBytes > fileSize - fileHeaderSize)
     return truncated(
       `total_chunks ${String(totalChunks)} needs at least ${String(chunkTableBytes)} chunk-header bytes but ${String(fileSize - fileHeaderSize)} follow the sparse header`,
       20,
       "total_chunks",
+      fileSize - fileHeaderSize,
+      chunkTableBytes,
     );
   return ok({
     magic: ANDROID_SPARSE_MAGIC,
@@ -289,7 +287,6 @@ export const parseAndroidSparseFileHeader = (
   });
 };
 
-/** Parse the sparse header from bytes that include the whole `file_hdr_sz` extension. */
 export const parseAndroidSparseHeader = (
   bytes: Uint8Array,
   fileSize: number,
@@ -305,6 +302,8 @@ export const parseAndroidSparseHeader = (
       `sparse header declares file_hdr_sz ${String(header.fileHeaderSize)} but ${String(bytes.length)} header bytes were supplied`,
       8,
       "file_hdr_sz",
+      bytes.length,
+      header.fileHeaderSize,
     );
   return ok({
     header,
@@ -315,17 +314,11 @@ export const parseAndroidSparseHeader = (
   });
 };
 
-/** Expanded byte count the header declares, before any chunk is walked. */
 export const androidSparseDeclaredExpandedBytes = (
   header: AndroidSparseHeader,
 ): Result<number, AndroidSparseImageParseError> =>
   outputBytesFor(header, header.totalBlocks);
 
-/**
- * Parse one chunk header at `fileOffset`.
- * `bytes` starts at the chunk and includes the chunk header. FILL and CRC32
- * also include their 4-byte value. RAW payload bytes are not required.
- */
 export const parseAndroidSparseChunk = (
   header: AndroidSparseHeader,
   bytes: Uint8Array,
@@ -338,6 +331,8 @@ export const parseAndroidSparseChunk = (
       `chunk ${String(index)} header is truncated`,
       fileOffset,
       "chunk_header",
+      Math.max(0, Math.min(fileSize - fileOffset, bytes.length)),
+      header.chunkHeaderSize,
     );
   const reader = fields(bytes);
   const type = reader.u16(0);
@@ -367,12 +362,16 @@ export const parseAndroidSparseChunk = (
         : `chunk ${String(index)} is truncated`,
       fileOffset,
       "total_sz",
+      fileSize - fileOffset,
+      totalSize,
     );
   if (bytes.length < header.chunkHeaderSize)
     return truncated(
       `chunk ${String(index)} header is truncated`,
       fileOffset,
       "chunk_header",
+      bytes.length,
+      header.chunkHeaderSize,
     );
   if (type === ANDROID_SPARSE_CHUNK_CRC32 && chunkBlocks !== 0)
     return malformed(
@@ -433,6 +432,8 @@ export const parseAndroidSparseChunk = (
       `chunk ${String(index)} is truncated`,
       fileOffset + header.chunkHeaderSize,
       "chunk_data",
+      Math.max(0, bytes.length - header.chunkHeaderSize),
+      4,
     );
   if (type === ANDROID_SPARSE_CHUNK_FILL)
     return ok({
@@ -451,7 +452,6 @@ export const parseAndroidSparseChunk = (
   });
 };
 
-/** Walk every chunk in `bytes` and require the output block count to equal `total_blks`. */
 export const parseAndroidSparseImage = (
   bytes: Uint8Array,
 ): Result<AndroidSparseImage, AndroidSparseImageParseError> => {
@@ -474,10 +474,6 @@ export const parseAndroidSparseImage = (
   return accumulator.finish(fileSize);
 };
 
-/**
- * Collect sparse-image facts one walked chunk at a time. Only the expansion
- * runs, counts, the first distinct FILL patterns and the first CRC32 values are kept.
- */
 export class AndroidSparseImageAccumulator {
   readonly #header: AndroidSparseHeader;
   readonly #undecodedFileHeader: Uint8Array;
@@ -497,7 +493,6 @@ export class AndroidSparseImageAccumulator {
     this.#end = header.fileHeaderSize;
   }
 
-  /** File offset of the next chunk header. */
   get nextOffset(): number {
     return this.#end;
   }
@@ -535,7 +530,6 @@ export class AndroidSparseImageAccumulator {
     else this.#runs.push({ kind: "dont-care", length });
   }
 
-  /** Check the walked chunks against the header and build the image. */
   finish(
     fileSize: number,
   ): Result<AndroidSparseImage, AndroidSparseImageParseError> {
@@ -544,10 +538,12 @@ export class AndroidSparseImageAccumulator {
     const fillPatterns = [...this.#fillPatterns];
     const crc32Chunks = [...this.#crc32Chunks];
     if (this.#walked !== header.totalChunks)
-      return malformed(
-        `walked ${String(this.#walked)} chunks but total_chunks is ${String(header.totalChunks)}`,
-        undefined,
-        "total_chunks",
+      return err(
+        malformedInput(
+          FORMAT,
+          `walked ${String(this.#walked)} chunks but total_chunks is ${String(header.totalChunks)}`,
+          { field: "total_chunks" },
+        ),
       );
     if (this.#blocks !== BigInt(header.totalBlocks))
       return malformed(

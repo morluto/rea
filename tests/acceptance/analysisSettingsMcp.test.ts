@@ -15,7 +15,7 @@ import { asarHeaderBytes } from "../fixtures/asarHeader.js";
 import { nativeMatchingNamedInventory } from "../fixtures/nativeFunctionMatching.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
-import { callOk } from "../support/mcp/toolResult.js";
+import { callOk, evidenceResult } from "../support/mcp/toolResult.js";
 
 const answerAsar = () => {
   const payload = Buffer.from("answer");
@@ -58,10 +58,7 @@ it("recovers expanded ASAR listing admission on the same MCP connection independ
       ],
     });
     const recovered = await call("inspect_artifact", {});
-    expect(recovered.isError, JSON.stringify(recovered)).not.toBe(true);
-    const inspected = artifactInspectionResultSchema.parse(
-      parseEvidence(recovered.structuredContent).normalized_result,
-    );
+    const inspected = evidenceResult(recovered, artifactInspectionResultSchema);
     const inventory = inspected.substeps.find(
       (step) => step.operation === "inventory_artifact",
     );
@@ -79,7 +76,6 @@ it("recovers expanded ASAR listing admission on the same MCP connection independ
 it("advertises exact contracts and recovers a full large-index archive over one MCP connection", async () => {
   const root = await createTestTempDirectory("rea-runtime-settings-");
   const archive = join(root, "application.asar");
-  // Large header, small payload: tests index admission independently of input/member size.
   const first = Buffer.from("export const answer = 42;\n");
   const second = Buffer.from(
     "import { answer } from './main.js'; export const result = answer;\n",
@@ -359,8 +355,6 @@ it("lowers, restores and seeds the native matching allowance over MCP", async ()
   } finally {
     await seeded.client.close();
   }
-  // An invalid seed is refused by matching alone; MCP stays available and a
-  // runtime override repairs the effective allowance.
   const invalid = await connectLocalToolsMcp({
     ...INLINE_EVIDENCE_MCP_ENVIRONMENT,
     REA_NATIVE_MATCHING_REPRESENTATION_BYTES: "0",

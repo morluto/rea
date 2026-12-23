@@ -38,11 +38,9 @@ interface ProcessCaptureErrorOptions extends AnalysisErrorOptions {
   readonly executionFailure?: string;
   readonly partialObservation?: PartialProcessCaptureObservation;
   readonly cleanupReport?: ProcessCaptureCleanupReport;
-  /** Whether the producer identified a transient failure that can be retried. */
   readonly retryable?: boolean;
 }
 
-/** Typed application failure produced by controlled process capture. */
 export class ProcessCaptureError extends AnalysisError {
   readonly _tag = "ProcessCaptureError";
 
@@ -54,10 +52,6 @@ export class ProcessCaptureError extends AnalysisError {
     | PartialProcessCaptureObservation
     | undefined;
   override readonly cleanupReport: ProcessCaptureCleanupReport | undefined;
-  /**
-   * The producer's retry choice. Pending cleanup does not change it: the
-   * projection applies the cleanup rule once (`analysisErrorRetry`).
-   */
   readonly retryable: boolean;
 
   constructor(message: string, options?: ProcessCaptureErrorOptions) {
@@ -74,7 +68,6 @@ export class ProcessCaptureError extends AnalysisError {
     this.retryable = options?.retryable === true;
   }
 
-  /** Add final capture observations while preserving primary facts and cleanup ownership. */
   withFinalization(
     options: Pick<
       ProcessCaptureErrorOptions,
@@ -93,18 +86,8 @@ export class ProcessCaptureError extends AnalysisError {
       this.partialObservation ?? options.partialObservation;
     const cleanupReport = this.cleanupReport ?? options.cleanupReport;
     const finalized = new ProcessCaptureError(this.message, {
-      cleanupPrimary: this,
+      ...processCaptureFollowerFacts(this),
       ...(Object.hasOwn(this, "cause") ? { cause: this.cause } : {}),
-      ...(this.userMessage === undefined
-        ? {}
-        : { userMessage: this.userMessage }),
-      ...(this.userCategory === undefined
-        ? {}
-        : { userCategory: this.userCategory }),
-      reason: this.reason,
-      ...(this.capturedOutput === undefined
-        ? {}
-        : { capturedOutput: this.capturedOutput }),
       ...(secondary === undefined
         ? this.cleanup === undefined
           ? {}
@@ -113,7 +96,6 @@ export class ProcessCaptureError extends AnalysisError {
       ...(executionFailure === undefined ? {} : { executionFailure }),
       ...(partialObservation === undefined ? {} : { partialObservation }),
       ...(cleanupReport === undefined ? {} : { cleanupReport }),
-      ...(this.retryable ? { retryable: true } : {}),
     }).bindCleanupDependencies([
       this,
       ...(secondary === undefined ? [] : [secondary]),
@@ -123,26 +105,30 @@ export class ProcessCaptureError extends AnalysisError {
   }
 }
 
-/**
- * One `retryCleanup` promise rejects with one error, so overlapping closes
- * observe that same instance. A close's completed facts have to live on a
- * follower: writing them onto the shared error makes every close report them.
- * The follower stays incomplete while this error's cleanup does.
- */
+const processCaptureFollowerFacts = (
+  error: ProcessCaptureError,
+): ProcessCaptureErrorOptions => ({
+  cleanupPrimary: error,
+  ...(error.userMessage === undefined
+    ? {}
+    : { userMessage: error.userMessage }),
+  ...(error.userCategory === undefined
+    ? {}
+    : { userCategory: error.userCategory }),
+  reason: error.reason,
+  ...(error.capturedOutput === undefined
+    ? {}
+    : { capturedOutput: error.capturedOutput }),
+  ...(error.retryable ? { retryable: true } : {}),
+});
+
 export const processCaptureFailureForClose = (
   error: AnalysisError,
 ): AnalysisError => {
   if (!(error instanceof ProcessCaptureError)) return error;
   const reported = new ProcessCaptureError(error.message, {
-    cleanupPrimary: error,
+    ...processCaptureFollowerFacts(error),
     ...(error.cause === undefined ? {} : { cause: error.cause }),
-    ...(error.userMessage === undefined
-      ? {}
-      : { userMessage: error.userMessage }),
-    ...(error.userCategory === undefined
-      ? {}
-      : { userCategory: error.userCategory }),
-    reason: error.reason,
     ...(error.executionFailure === undefined
       ? {}
       : { executionFailure: error.executionFailure }),
@@ -153,13 +139,7 @@ export const processCaptureFailureForClose = (
     ...(error.partialObservation === undefined
       ? {}
       : { partialObservation: error.partialObservation }),
-    ...(error.capturedOutput === undefined
-      ? {}
-      : { capturedOutput: error.capturedOutput }),
-    ...(error.retryable ? { retryable: true } : {}),
   });
-  // The follower completes when this cleanup does. It is not either source,
-  // so composition records that dependency on the follower.
   return analysisErrorWithCleanupDependencies(
     error,
     error,
@@ -168,7 +148,6 @@ export const processCaptureFailureForClose = (
   );
 };
 
-/** Return one non-recursive, domain-neutral summary of an execution failure. */
 export const describeProcessCaptureExecutionFailure = (
   failure: unknown,
 ): string | undefined => {
@@ -184,7 +163,6 @@ const captureCancellationPresentation = {
   userMessage: "Process capture was cancelled. Start it again when ready.",
 } as const;
 
-/** Caller-visible cancellation without exposing capture implementation state. */
 export const processCaptureCancelled = (
   reason?: unknown,
 ): ProcessCaptureError =>
@@ -193,7 +171,6 @@ export const processCaptureCancelled = (
     ...captureCancellationPresentation,
   });
 
-/** Keep the exact inspection record and close capabilities through capture finalization. */
 export class ProcessCaptureInspectionFailure extends ProcessCaptureError {
   readonly #cleanupLeases: readonly AnalysisCleanupLease[];
 
@@ -293,7 +270,6 @@ export class ProcessCaptureInspectionFailure extends ProcessCaptureError {
   }
 }
 
-/** Capture presentation and cleanup leases for a neutral, fully settled sampling batch. */
 export class ProcessCaptureSamplingFailure extends ProcessCaptureError {
   readonly #inspectionFailures: readonly ProcessCaptureInspectionFailure[];
   readonly #samplingFailure: SamplingReadBatchFailure;
@@ -338,7 +314,6 @@ export class ProcessCaptureSamplingFailure extends ProcessCaptureError {
   }
 }
 
-/** Only capture-owned normalized records transfer capture lease capabilities. */
 export const captureInspectionFailures = (
   cause: unknown,
 ): readonly ProcessCaptureInspectionFailure[] =>
@@ -348,7 +323,6 @@ export const captureInspectionFailures = (
       ? [cause]
       : [];
 
-/** Interpret only facts emitted by the inspection owner; caller values remain opaque. */
 export const normalizeCaptureFailure = (cause: unknown): unknown => {
   if (cause instanceof ProcessCaptureError) return cause;
   if (cause instanceof SamplingReadBatchFailure)
@@ -358,7 +332,6 @@ export const normalizeCaptureFailure = (cause: unknown): unknown => {
   return cause;
 };
 
-/** Keep normalized inspection cancellation visible when its failure becomes a cleanup child. */
 export const retainCaptureInspectionCancellations = (
   failure: AnalysisError,
   inspection: ProcessCaptureInspectionFailure,

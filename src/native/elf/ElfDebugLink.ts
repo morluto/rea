@@ -1,5 +1,7 @@
 import { crc32 } from "node:zlib";
 
+import { groupByNonNullKey } from "../../domain/appendToMapList.js";
+import { hex32Digits } from "../../domain/hex32Literal.js";
 import { isParseLimit } from "../../domain/parseFailureAnalysisError.js";
 import { ParseFailureError } from "../../domain/parseFailure.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -54,6 +56,7 @@ import {
 import { err, ok, type Result } from "../../domain/result.js";
 import {
   bufferByteSource,
+  readByteSourceSlice,
   type ByteSource,
   type PrefixedByteSource,
 } from "../../domain/byteSource.js";
@@ -84,10 +87,6 @@ const untrustedName = (
   trust: "observed-untrusted",
 });
 
-const crc32Hex = (value: number): string =>
-  (value >>> 0).toString(16).padStart(8, "0");
-
-/** Continue a GNU debuglink CRC32 over the next streamed chunk. */
 export const continueGnuDebuglinkCrc32 = (
   value: number,
   chunk: Buffer,
@@ -98,7 +97,6 @@ const isRethrownBudget = (cause: unknown): boolean =>
   isParseLimit(cause, "elf-notes") ||
   cause instanceof BinaryResourceFailure;
 
-/** The caller's directory budgets: decoded section names count against max_file_bytes. */
 const directoryBudgets = (
   input: InspectElfDebugLinkInput,
 ): NativeDirectoryBudgets => ({
@@ -166,17 +164,6 @@ const sectionRefusalReason = <
 ): `${Kind}_${NonNullable<LocatedSection["reason"]>}` | null =>
   reason === null ? null : `${kind}_${reason}`;
 
-const readSourceSlice = async (
-  source: ByteSource,
-  offset: number,
-  length: number,
-): Promise<Buffer> =>
-  length === 0
-    ? Buffer.alloc(0)
-    : source.prefix !== undefined && offset + length <= source.prefix.length
-      ? source.prefix.subarray(offset, offset + length)
-      : source.readRange(offset, length);
-
 const readLinkName = async (
   source: ByteSource,
   location: NonNullable<LocatedSection["location"]>,
@@ -186,18 +173,20 @@ const readLinkName = async (
     location.bytes,
     MAX_ELF_DEBUG_LINK_NAME_BYTES + 1 + tailBytes,
   );
-  const prefix = await readSourceSlice(source, location.offset, prefixLength);
+  const prefix = await readByteSourceSlice(
+    source,
+    location.offset,
+    prefixLength,
+  );
   const found = prefix.indexOf(0);
   if (found >= 0 || prefix.length < prefixLength) return { prefix, nul: found };
 
-  // An overlong name can still have a usable CRC or build ID. Find its
-  // actual terminator without retaining the unreportable name.
   for (let offset = prefix.length; offset < location.bytes;) {
     const length = Math.min(
       LINK_NAME_SCAN_CHUNK_BYTES,
       location.bytes - offset,
     );
-    const chunk = await readSourceSlice(
+    const chunk = await readByteSourceSlice(
       source,
       location.offset + offset,
       length,
@@ -219,7 +208,7 @@ const readLinkTail = (
 ): Promise<Buffer> =>
   offset + length <= prefix.length
     ? Promise.resolve(prefix.subarray(offset, offset + length))
-    : readSourceSlice(source, sectionOffset + offset, length);
+    : readByteSourceSlice(source, sectionOffset + offset, length);
 
 const closedDebuglink = (
   status: SectionStatus,
@@ -248,7 +237,7 @@ const parseDebuglink = async (
   const { prefix, nul } = await readLinkName(
     source,
     location,
-    3 + DEBUGLINK_CRC_BYTES, // At most three bytes of alignment before the CRC.
+    3 + DEBUGLINK_CRC_BYTES,
   );
   if (nul < 0)
     return closedDebuglink(
@@ -278,7 +267,7 @@ const parseDebuglink = async (
     location,
     filename:
       reason === null ? untrustedName(prefix.toString("latin1", 0, nul)) : null,
-    crc32_hex: crc32Hex(crc),
+    crc32_hex: hex32Digits(crc),
     reason,
   };
 };
@@ -358,7 +347,7 @@ const parseDebugdata = async (
       xz_magic: null,
       reason: sectionRefusalReason("debugdata", located.reason),
     };
-  const magicBytes = await readSourceSlice(
+  const magicBytes = await readByteSourceSlice(
     source,
     location.offset,
     Math.min(location.bytes, XZ_MAGIC.length),
@@ -426,7 +415,6 @@ const observeBuildId = (
   }
   const { sources, oversized, unreadableStorage } = notes;
   const ids = [...new Set(sources.map(({ hex }) => hex))];
-  // Retain readable ids and their note locations when identity is incomplete.
   if (unreadableStorage !== null || oversized)
     return {
       buildId: {
@@ -466,16 +454,11 @@ const observeBuildId = (
   };
 };
 
-const sectionsNamed = (
-  sections: readonly ElfSection[],
-  name: string,
-): readonly ElfSection[] => sections.filter((section) => section.name === name);
-
 const ELF_DEBUG_LINK_OPERATION = "inspect_elf_debug_link";
 
 const finalizeElfDebugLinkReport = (
   image: ReturnType<typeof readElfImage>,
-  sections: readonly ElfSection[],
+  examinedSections: number,
   namesComplete: boolean,
   artifact: Report["artifact"],
   debuglink: Report["debuglink"],
@@ -502,11 +485,6 @@ const finalizeElfDebugLinkReport = (
       observed.buildId.status === "observed" ? observed.buildId.hex : null,
     altBuildIdHex: debugaltlink.build_id_hex,
   });
-  const examined_sections = sections.filter(
-    (section) =>
-      section.name !== null &&
-      DEBUG_SECTION_NAMES.some((name) => name === section.name),
-  ).length;
   const coverageIncomplete =
     !namesComplete || observed.buildId.status === "unknown";
   return {
@@ -525,7 +503,7 @@ const finalizeElfDebugLinkReport = (
     verification: null,
     coverage: {
       status: coverageIncomplete ? "partial" : "complete",
-      examined_sections,
+      examined_sections: examinedSections,
     },
     limitation_codes: limitationCodes,
     limitations,
@@ -555,13 +533,10 @@ const candidateSections = (
     const named = sections.filter((section) =>
       names.some((name) => name === section.name),
     );
-    // A declaration whose range is not inside the file does not supply that
-    // content, so its presence stays unknown rather than present.
     if (named.some((section) => section.file_backed)) return "present";
     if (named.length > 0) return "unknown";
     return namesComplete ? "absent" : "unknown";
   };
-  // `.zdebug_info` is the zlib-gnu name for compressed `.debug_info`.
   return {
     debug_info: status([".debug_info", ".zdebug_info"]),
     symtab: status([".symtab"]),
@@ -588,7 +563,6 @@ const readCandidateIdentity = (
   const complete = content.length === totalBytes;
   const header = readElfFixedHeader(content, totalBytes);
   if (!header.ok && hasElfMagic(content))
-    // ELF magic with an unusable fixed header is a malformed ELF, not another format.
     return {
       format: null,
       byte_order: null,
@@ -615,7 +589,6 @@ const readCandidateIdentity = (
       budgetExceeded: false,
     };
   if (!complete)
-    // Only a bounded prefix was retained, so sections and notes stay unread.
     return {
       format: header.value.elfClass === 64 ? "elf64" : "elf32",
       byte_order: header.value.byteOrder,
@@ -646,9 +619,6 @@ const readCandidateIdentity = (
       else imageMalformed = true;
     }
   }
-  // The candidate may lose named evidence without losing its file identity
-  // or CRC. If its section names already exceeded the frame allowance, the
-  // note reader cannot decode that same table either.
   let observed: ObservedBuildId | null = null;
   if (frameAllowance === undefined) {
     try {
@@ -681,7 +651,7 @@ const crcCheck = (
   expected: string | null,
   candidateCrc32: number,
 ): NonNullable<Report["verification"]>["crc32"] => {
-  const observed = crc32Hex(candidateCrc32);
+  const observed = hex32Digits(candidateCrc32);
   if (expected === null)
     return {
       status: "unavailable",
@@ -792,18 +762,14 @@ const verificationOf = (
   };
 };
 
-/** One streamed candidate: whole-file identity plus a bounded retained prefix. */
 export interface ElfDebugCandidateFile {
   readonly path: string;
   readonly sha256: string;
   readonly bytes: number;
-  /** GNU debuglink CRC32 over all `bytes`, accumulated while streaming. */
   readonly crc32: number;
-  /** The whole file when it fit the parse budget, otherwise its ELF header. */
   readonly prefix: Buffer;
 }
 
-/** Compare one caller-selected file with an already decoded debug-link report. */
 export const verifyElfDebugCandidate = (
   report: Report,
   candidate: ElfDebugCandidateFile,
@@ -881,6 +847,7 @@ const prepareBuildIdNotes = async (
         input,
         MAX_ELF_DEBUG_ALT_BUILD_ID_BYTES,
         decode,
+        debugLinkPause(signal),
       ),
     );
   } catch (cause) {
@@ -889,7 +856,6 @@ const prepareBuildIdNotes = async (
   }
 };
 
-/** Decode separate-debug linkage positionally over a bounded file handle. */
 export const parseElfDebugLinkFromHandle = async (
   source: PrefixedByteSource,
   artifact: Report["artifact"],
@@ -909,8 +875,6 @@ export const parseElfDebugLinkFromHandle = async (
       return decode(request);
     },
   );
-  // Both readers borrow the same stable file. Reuse only the exact extent
-  // admitted by the image reader so the decoder can share its result.
   const noteSource: PrefixedByteSource = {
     size: source.size,
     prefix: source.prefix,
@@ -927,36 +891,31 @@ export const parseElfDebugLinkFromHandle = async (
   const namesComplete =
     image.section_names_limitation === undefined &&
     sections.every((section) => section.name !== null);
-  const little = image.byte_order === "little";
+  const debugSections = groupByNonNullKey(
+    sections,
+    ({ name }) =>
+      DEBUG_SECTION_NAMES.find((candidate) => candidate === name) ?? null,
+  );
+  const locate = (name: (typeof DEBUG_SECTION_NAMES)[number]): LocatedSection =>
+    locateSection(source.size, debugSections.get(name) ?? [], namesComplete);
   const debuglink = await parseDebuglink(
     source,
-    locateSection(
-      source.size,
-      sectionsNamed(sections, ".gnu_debuglink"),
-      namesComplete,
-    ),
-    little,
+    locate(".gnu_debuglink"),
+    image.byte_order === "little",
   );
   const debugaltlink = await parseDebugaltlink(
     source,
-    locateSection(
-      source.size,
-      sectionsNamed(sections, ".gnu_debugaltlink"),
-      namesComplete,
-    ),
+    locate(".gnu_debugaltlink"),
   );
-  const debugdata = await parseDebugdata(
-    source,
-    locateSection(
-      source.size,
-      sectionsNamed(sections, ".gnu_debugdata"),
-      namesComplete,
-    ),
+  const debugdata = await parseDebugdata(source, locate(".gnu_debugdata"));
+  const examinedSections = DEBUG_SECTION_NAMES.reduce(
+    (count, name) => count + (debugSections.get(name)?.length ?? 0),
+    0,
   );
   const observed = observeBuildId(Buffer.alloc(0), input, notes);
   return finalizeElfDebugLinkReport(
     image,
-    sections,
+    examinedSections,
     namesComplete,
     artifact,
     debuglink,
@@ -966,7 +925,6 @@ export const parseElfDebugLinkFromHandle = async (
   );
 };
 
-/** Same comparison as {@link verifyElfDebugCandidate}. Section names yield for `signal`. */
 export const verifyElfDebugCandidateCooperative = async (
   report: Report,
   candidate: ElfDebugCandidateFile,
@@ -996,7 +954,6 @@ export const verifyElfDebugCandidateCooperative = async (
     assertArtifactReadActive(signal);
     preparedImage = err(cause);
   }
-  // A typed image error already determines the candidate outcome.
   if (
     !preparedImage.ok &&
     (preparedImage.error instanceof AnalysisError ||
@@ -1019,7 +976,6 @@ export const verifyElfDebugCandidateCooperative = async (
   );
 };
 
-/** Keep the decoded image linkage when the selected candidate cannot be read. */
 export const unreadableElfDebugCandidate = (report: Report): Report => ({
   ...report,
   candidate: null,

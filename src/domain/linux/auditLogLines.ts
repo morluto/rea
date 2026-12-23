@@ -1,11 +1,24 @@
-import { ok, type Result } from "../result.js";
+import type { RegionDecodeFailure } from "../firmware/regionDecoder.js";
+import { err, ok, type Result } from "../result.js";
 
-/** Frame LF-delimited records without decoding or retaining an oversized line. */
+export const auditLogFileSizeLimit = (size: number, maxBytes: number) =>
+  Number.isSafeInteger(size) && size >= 0 && size <= maxBytes
+    ? undefined
+    : err<RegionDecodeFailure>({
+        kind: "limit",
+        message: `file is ${String(size)} bytes, exceeding the fixed ${String(maxBytes)}-byte (${String(maxBytes / 1024 ** 3)} GiB) ceiling`,
+        boundary: "file-size",
+      });
+
+export const malformedAuditLog = (message: string) =>
+  err<RegionDecodeFailure>({ kind: "malformed", message });
+
 export abstract class AuditLogLines {
   readonly #segments: Buffer[] = [];
   // not-an-allowance: the observed line length includes bytes discarded after overflow.
   #pendingBytes = 0;
   #lineNumber = 0;
+  #nextLineOffset = 0;
   // not-an-allowance: observed length of the final unterminated record.
   #trailingBytes = 0;
 
@@ -19,8 +32,7 @@ export abstract class AuditLogLines {
     return this.#trailingBytes;
   }
 
-  /** Consume the line synchronously; it can borrow bytes from the current chunk. */
-  protected abstract acceptLine(line: Buffer): void;
+  protected abstract acceptLine(line: Buffer, offset: number): void;
   protected abstract skipOversizedLine(length: number): void;
 
   write(chunk: Uint8Array): Result<void, never> {
@@ -55,18 +67,20 @@ export abstract class AuditLogLines {
     this.#lineNumber += 1;
     const length = this.#pendingBytes + (lastSegment?.length ?? 0);
     this.#pendingBytes = 0;
+    const offset = this.#nextLineOffset;
+    this.#nextLineOffset += length + (lastSegment === undefined ? 0 : 1);
     if (length > this.maxLineBytes) {
       this.#segments.length = 0;
       this.skipOversizedLine(length);
       return;
     }
     if (this.#segments.length === 0 && lastSegment !== undefined) {
-      this.acceptLine(lastSegment);
+      this.acceptLine(lastSegment, offset);
       return;
     }
     if (lastSegment !== undefined) this.#segments.push(lastSegment);
     const line = Buffer.concat(this.#segments, length);
     this.#segments.length = 0;
-    this.acceptLine(line);
+    this.acceptLine(line, offset);
   }
 }

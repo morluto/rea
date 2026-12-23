@@ -22,7 +22,6 @@ const expectedLibrary = (soname: string, path: string) => ({
   resolvedPath: path,
 });
 
-/** `ldconfig -p` lines from Ubuntu 24.04 arm64, plus an amd64 libc as a multiarch host lists it. */
 const LINKER_CACHE = [
   "427 libs found in cache `/etc/ld.so.cache'",
   "\tlibnss3.so (libc6,AArch64) => /lib/aarch64-linux-gnu/libnss3.so",
@@ -52,7 +51,6 @@ const app = (dependencies: ElfDependencies) => ({
   dependencies,
 });
 
-/** Typora's start: libffmpeg.so from its own folder through RPATH $ORIGIN, the rest from the cache. */
 const host = (
   images: Readonly<
     Record<
@@ -760,4 +758,20 @@ describe("absolute dependency lookup reuse", () => {
     expect(result.unreadable).toHaveLength(1);
     expect(result.unreadable[0]?.path).toBe("/native/shared.so");
   });
+});
+
+it("resolves the first matching library even with a large expanded RPATH", async () => {
+  const directories = Array.from(
+    { length: 150_000 },
+    (_, index) => "/lib/" + String(index),
+  );
+  const closure = await libraryClosure(
+    app(elf(["libfirst.so"], directories)),
+    [],
+    host({ "/lib/0/libfirst.so": elf([]), "/lib/1/libfirst.so": elf([]) }),
+    10,
+  );
+  expect(closure.libraries).toEqual([
+    expectedLibrary("libfirst.so", "/lib/0/libfirst.so"),
+  ]);
 });

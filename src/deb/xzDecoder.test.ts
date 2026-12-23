@@ -1,3 +1,4 @@
+import { abortXzDecodeOnPull } from "./xzDecoder.fixture.js";
 import { crc32 } from "node:zlib";
 import { afterEach, expect, it } from "vitest";
 
@@ -47,16 +48,10 @@ const encodeMbInt = (value: number): Buffer => {
   return Buffer.from(bytes);
 };
 
-/**
- * Rewrite the LZMA2 dictionary property byte in the first block header of a
- * real XZ stream and recompute the block header CRC32.
- */
 const withLzma2DictionaryProp = (xz: Buffer, propByte: number): Buffer => {
   const copy = Buffer.from(xz);
   const blockStart = 12;
   const headerSize = (copy[blockStart]! + 1) * 4;
-  // Default single-filter LZMA2 block header:
-  // [0]=size, [1]=flags(0x00), [2]=filterId(0x21), [3]=propsSize(0x01), [4]=props
   expect(copy[blockStart + 2]).toBe(0x21);
   expect(copy[blockStart + 3]).toBe(0x01);
   copy[blockStart + 4] = propByte;
@@ -68,10 +63,6 @@ const withLzma2DictionaryProp = (xz: Buffer, propByte: number): Buffer => {
   return copy;
 };
 
-/**
- * Rewrite a single-block XZ stream's Index so it falsely declares a tiny
- * uncompressed size while keeping all CRCs valid.
- */
 const withSpoofedIndexUncompressedSize = (
   xz: Buffer,
   claimedSize: number,
@@ -79,7 +70,6 @@ const withSpoofedIndexUncompressedSize = (
   const footerStart = xz.length - 12;
   const oldBackwardSize = (xz.readUInt32LE(footerStart + 4) + 1) * 4;
   const oldIndexStart = footerStart - oldBackwardSize;
-  // Read original unpadded size from the single-record index (skip 0x00 + count=1).
   let unpadded = 0;
   let shift = 0;
   for (let i = oldIndexStart + 2; i < footerStart - 4; i++) {
@@ -177,7 +167,6 @@ it("refuses xz output past the selected limit before expanding", async () => {
 
 it("refuses an xz stream declaring an oversized LZMA2 dictionary before decoding", async () => {
   const base = compressXz(Buffer.from("small payload"));
-  // prop=32 -> 256 MiB, prop=40 -> 4 GiB - 1 (both above 128 MiB ceiling)
   expect(lzma2DictionaryBytes(32)).toBe(256 * 1024 * 1024);
   expect(lzma2DictionaryBytes(40)).toBe(0xffffffff);
   const hugeDict = withLzma2DictionaryProp(base, 40);
@@ -195,7 +184,6 @@ it("refuses an xz stream declaring an oversized LZMA2 dictionary before decoding
 });
 
 it("stops streaming decode when a spoofed xz index under-reports expanded size", async () => {
-  // Real stream expands to 2 MiB, but its rewritten index claims only 16 bytes.
   const realCompressed = compressXz(Buffer.alloc(2 * 1024 * 1024, 0x41));
   const spoofed = withSpoofedIndexUncompressedSize(realCompressed, 16);
   expect(xzUncompressedSize(spoofed)).toBe(16);
@@ -224,20 +212,7 @@ it("wraps a raw mid-stream abort reason as a typed AnalysisCancelledError", asyn
   const controller = new AbortController();
   const reason = new Error("caller cancelled mid-stream xz decode");
   const compressed = compressXz(Buffer.from("hello"));
-  replaceXzBindingForTests({
-    status: "ready",
-    api: {
-      compressSync: (input) =>
-        compressXz(typeof input === "string" ? Buffer.from(input) : input),
-      decompressStream: () =>
-        new ReadableStream<Buffer>({
-          pull() {
-            controller.abort(reason);
-            throw reason;
-          },
-        }),
-    },
-  });
+  abortXzDecodeOnPull(controller, reason);
   const error = await decodeXz(compressed, 4096, controller.signal).catch(
     (caught: unknown) => caught,
   );
@@ -251,18 +226,15 @@ it("wraps a raw mid-stream abort reason as a typed AnalysisCancelledError", asyn
 
 it("rejects a crafted high-record-count xz index upfront without retaining block objects", async () => {
   const recordCount = 1_000_000;
-  // Valid 12-byte XZ Stream Header (CRC64 check type 0x04).
   const header = Buffer.alloc(12);
   Buffer.from([0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00, 0x00, 0x04]).copy(header);
   writeU32LE(header, 8, crc32(header.subarray(6, 8)));
 
-  // Crafted XZ Index with 1,000,000 two-byte (unpadded=8, uncompressed=0) records
-  // and no physical blocks before it (~2 MiB index, valid CRC32).
   const countBytes = encodeMbInt(recordCount);
   const recordsBytes = Buffer.alloc(recordCount * 2);
   for (let i = 0; i < recordCount; i++) {
-    recordsBytes[i * 2] = 0x08; // unpadded = 8
-    recordsBytes[i * 2 + 1] = 0x00; // uncompressed = 0
+    recordsBytes[i * 2] = 0x08;
+    recordsBytes[i * 2 + 1] = 0x00;
   }
   const bodyLen = 1 + countBytes.length + recordsBytes.length;
   const padLen = (4 - (bodyLen % 4)) % 4;
@@ -276,7 +248,6 @@ it("rejects a crafted high-record-count xz index upfront without retaining block
     crc32(index.subarray(0, bodyLen + padLen)),
   );
 
-  // Valid 12-byte XZ Stream Footer pointing to the crafted index.
   const footer = Buffer.alloc(12);
   writeU32LE(footer, 4, index.length / 4 - 1);
   footer[8] = 0x00;
@@ -308,7 +279,6 @@ it("refuses xz when the native binding cannot load", async () => {
 
 it("refuses an xz stream whose index cannot be read before decoding it", async () => {
   const compressed = Buffer.from(compressXz(Buffer.alloc(1024, 0x61)));
-  // Corrupt the footer's backward size so the index cannot be located.
   compressed[compressed.length - 8] = 0xff;
   compressed[compressed.length - 7] = 0xff;
   const decodeCalls = trackNativeDecodes();
@@ -417,8 +387,6 @@ it("refuses a forged xz index record that spans two blocks to hide an oversized 
     40,
   );
   const second = extractSingleBlock(hugeSecondXz);
-  // Forge a single index record whose unpadded size spans block 1 (padded) +
-  // block 2, hiding block 2's 4 GiB LZMA2 dictionary from index-only jumps.
   const forged = assembleXzStream(
     first.header,
     first.flags1,
@@ -466,4 +434,33 @@ it("refuses an oversized LZMA2 dictionary in a later block of a multi-block xz s
     },
   });
   expect(decodeCalls()).toBe(0);
+});
+
+it("cancels a stalled decoder even when an earlier listener stops propagation", async () => {
+  const compressed = compressXz(Buffer.from("hello"));
+  const controller = new AbortController();
+  controller.signal.addEventListener("abort", (event) => {
+    event.stopImmediatePropagation();
+  });
+  let cancelled = false;
+  replaceXzBindingForTests({
+    status: "ready",
+    api: {
+      compressSync: () => compressed,
+      decompressStream: () =>
+        new ReadableStream<Buffer>({
+          cancel() {
+            cancelled = true;
+          },
+        }),
+    },
+  });
+  const reason = new Error("stop pending decode");
+  const pending = decodeXz(compressed, 4096, controller.signal);
+  controller.abort(reason);
+  await expect(pending).rejects.toMatchObject({
+    _tag: "AnalysisCancelledError",
+    cause: reason,
+  });
+  expect(cancelled).toBe(true);
 });

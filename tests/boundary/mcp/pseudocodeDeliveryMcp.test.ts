@@ -2,6 +2,8 @@ import { closeVerifierResources } from "../../../scripts/lib/verifier-cleanup.mj
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it, onTestFinished } from "vitest";
 
+import { ANALYSIS_VIEW_PAGE_BYTES } from "../../../src/domain/analysisView/analysisViewErrors.js";
+import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
 import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
 import { OFFICIAL_TOOL_CONTRACTS } from "../../../src/contracts/officialToolContracts.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
@@ -72,7 +74,6 @@ it("retains a complete pseudocode observation once and pages its exact text thro
   if (parent === undefined)
     throw new Error("Complete observation was not retained");
   expect(parent.normalized_result).toBe(text);
-  // The normalized result is the provider observation; no raw copy repeats it.
   expect(parent.raw_result).toBeNull();
   expect(parent.parameters).toEqual({ procedure: "fixture_main" });
   expect(parent.limitations).toContain("Fixture decompiler limitation");
@@ -112,7 +113,6 @@ it("retains a complete pseudocode observation once and pages its exact text thro
   }
   expect(restored).toBe(text);
   expect(calls).toEqual(executions);
-  // Omitted detail is budgeted; complete delivery is requested explicitly.
   for (const detail of ["complete"] as const) {
     const complete = await mcp.callTool({
       name: "procedure_pseudo_code",
@@ -288,7 +288,6 @@ it("refuses summary delivery before calling a fixed provider without retention",
 });
 
 it("keeps transport-overflow recovery usable for the original pseudocode observation", async () => {
-  // Exceeds the default 10 MiB stdio response budget on its own.
   const text = "x".repeat(11 * 1024 * 1024);
   const { mcp, session, calls } = await connectPseudocode(text);
   const response = await mcp.callTool({
@@ -321,4 +320,65 @@ it("keeps transport-overflow recovery usable for the original pseudocode observa
   ).toBe(text);
   expect(calls).toEqual(["procedure_pseudo_code"]);
   await mcp.ping();
+});
+
+it("splits oversized pseudocode requests across byte-bounded inspect_analysis_view MCP pages", async () => {
+  const text = `${"a".repeat(1_047_990)}😀${"b".repeat(252_008)}`;
+  const { mcp, calls } = await connectPseudocode(text);
+  const summaryReply = await mcp.callTool({
+    name: "procedure_pseudo_code",
+    arguments: { procedure: "fixture_main", detail: "summary" },
+  });
+  expect(summaryReply.isError).not.toBe(true);
+  const summaryView = jsonObjectSchema.parse(
+    parseEvidence(summaryReply.structuredContent).normalized_result,
+  );
+  if (typeof summaryView.parent_evidence_id !== "string")
+    throw new Error("Missing parent reference");
+
+  let offset: number | null = 0;
+  let restored = "";
+  const pageSizes: number[] = [];
+  while (offset !== null) {
+    const pageReply = await mcp.callTool({
+      name: "inspect_analysis_view",
+      arguments: {
+        source: {
+          kind: "retained-evidence",
+          evidence_id: summaryView.parent_evidence_id,
+        },
+        view: {
+          kind: "native",
+          facet: "pseudocode",
+          offset,
+          limit: 2_000_000,
+        },
+      },
+    });
+    expect(pageReply.isError).not.toBe(true);
+    const view = analysisViewResultSchema.parse(
+      parseEvidence(pageReply.structuredContent).normalized_result,
+    );
+    if (
+      view.kind !== "native" ||
+      typeof view.item !== "object" ||
+      view.item === null ||
+      Array.isArray(view.item) ||
+      !("text" in view.item) ||
+      typeof view.item.text !== "string"
+    )
+      throw new Error("Expected native pseudocode page");
+    expect(Buffer.byteLength(JSON.stringify(view), "utf8")).toBeLessThanOrEqual(
+      ANALYSIS_VIEW_PAGE_BYTES,
+    );
+    restored += view.item.text;
+    pageSizes.push(view.item.text.length);
+    const nextOffset = view.coverage.next_offset;
+    if (nextOffset !== null) expect(nextOffset).toBeGreaterThan(offset);
+    offset = nextOffset;
+    expect(pageSizes.length).toBeLessThanOrEqual(4);
+  }
+  expect(pageSizes.length).toBeGreaterThanOrEqual(2);
+  expect(restored).toBe(text);
+  expect(calls).toEqual(["procedure_pseudo_code"]);
 });

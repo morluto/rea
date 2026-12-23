@@ -6,12 +6,12 @@ import { lstat, readlink } from "node:fs/promises";
 import { basename, dirname, isAbsolute, sep } from "node:path";
 
 import { isPathWithinRoot } from "../domain/localPath.js";
+import { isMissingPathError } from "../filesystem/isMissingPathError.js";
 
 const FRAMEWORK_NAME = "Electron Framework.framework";
 const BINARY_NAME = "Electron Framework";
 const MAX_SYMLINK_HOPS = 32;
 
-/** Filesystem facts owned by path admission and consumed unchanged by the reader. */
 export interface ElectronFusePathNode {
   readonly path: string;
   readonly metadata: BigIntStats;
@@ -26,7 +26,6 @@ export interface ResolvedElectronFuseTarget {
   readonly file: ResolvedElectronFuseFile;
 }
 
-/** A selected path is not an admitted Electron bundle or regular file. */
 export class ElectronFusePathFailure extends Error {
   constructor(
     readonly reason: "invalid_value" | "invalid_format",
@@ -41,10 +40,6 @@ type WalkResult =
   | ({ readonly kind: "file" } & ResolvedElectronFuseFile)
   | { readonly kind: "absent" | "escapes" | "not-file" | "loop" };
 
-/**
- * Admit a regular executable, a macOS app bundle, or an Electron Framework
- * binary reached through `Versions/Current` without leaving the framework.
- */
 export const resolveElectronFuseTarget = async (
   selectedPath: string,
   signal?: AbortSignal,
@@ -120,7 +115,6 @@ const resolveBundleBinary = async (
   return { ...file, nodes: [...directory.nodes, ...file.nodes] };
 };
 
-/** Reduce directory suffixes only when doing so preserves filesystem selection. */
 const resolveDirectorySuffix = async (
   selectedPath: string,
   signal?: AbortSignal,
@@ -134,7 +128,6 @@ const resolveDirectorySuffix = async (
   while (true) {
     assertArtifactReadActive(signal);
     const name = basename(path);
-    // lstat("link/") follows a link; inspect the named component itself.
     if (name !== "") while (path.endsWith(sep)) path = path.slice(0, -1);
     if (name === "." || name === "..") {
       pending.push(name);
@@ -155,7 +148,6 @@ const resolveDirectorySuffix = async (
   }
 };
 
-/** `root` is the framework directory for both an `.app` and a framework selection. */
 const resolveKnownBinary = async (
   root: string,
   bundle: string,
@@ -205,7 +197,7 @@ const resolveInside = async (
     try {
       metadata = await lstat(absolute, { bigint: true });
     } catch (cause: unknown) {
-      if (isMissing(cause)) return { kind: "absent" };
+      if (isMissingPathError(cause)) return { kind: "absent" };
       throw cause;
     }
     if (metadata.isSymbolicLink()) {
@@ -215,8 +207,6 @@ const resolveInside = async (
       const rawTarget = await readlink(absolute, { encoding: "buffer" });
       let target: string;
       try {
-        // A replacement character can alias a different, valid sibling name.
-        // Preserve a literal UTF-8 BOM too: it is part of a filesystem name.
         target = decodeStrictUtf8(rawTarget, "preserve");
       } catch {
         throw new ElectronFusePathFailure(
@@ -224,8 +214,6 @@ const resolveInside = async (
           `Framework symlink target is not valid UTF-8 (raw target bytes: ${rawTarget.toString("hex")}): ${absolute}`,
         );
       }
-      // Lexical only: another alias of this root (/tmp vs /private/tmp)
-      // is still an escape. Later hops stay lstat- and containment-checked.
       const absoluteTarget = isAbsolute(target);
       const relativeTarget = absoluteTarget
         ? relativeInside(root, target)
@@ -254,7 +242,6 @@ const resolveInside = async (
     : { kind: "escapes" };
 };
 
-/** Validate the app-parent chain equally for app, framework, and binary selection. */
 const requireFrameworkRoot = async (
   root: string,
   selectedPath: string,
@@ -280,10 +267,6 @@ const requireFrameworkRoot = async (
     );
 };
 
-/**
- * Each named directory below `anchor` must be a real directory, so the
- * framework root cannot redirect the walk outside the selected bundle.
- */
 const requireRealDirectories = async (
   anchor: string,
   segments: readonly string[],
@@ -297,7 +280,7 @@ const requireRealDirectories = async (
     try {
       metadata = await lstat(current, { bigint: true });
     } catch (cause: unknown) {
-      if (isMissing(cause))
+      if (isMissingPathError(cause))
         throw new ElectronFusePathFailure(
           "invalid_value",
           `Electron Framework binary was not found inside ${selectedPath}.`,
@@ -356,27 +339,19 @@ const frameworkRootOf = (path: string): string | null => {
 };
 
 const relativeInside = (root: string, path: string): string | null => {
-  // Keep dot segments until resolveInside has followed preceding symlinks.
-  // Lexical normalization would select a different file for link/../ paths.
-  const prefix = root.endsWith(sep) ? root : `${root}${sep}`;
-  if (!path.startsWith(prefix)) return null;
-  const value = path.slice(prefix.length);
+  const platformRoot = root.split("/").join(sep);
+  const platformPath = path.split("/").join(sep);
+  const prefix = platformRoot.endsWith(sep)
+    ? platformRoot
+    : `${platformRoot}${sep}`;
+  if (!platformPath.startsWith(prefix)) return null;
+  const value = platformPath.slice(prefix.length);
   return value === "" ? null : value.split(sep).join("/");
 };
 
-/** Append known components without normalizing a caller-selected parent path. */
 const appendPath = (parent: string, ...segments: readonly string[]): string =>
   `${parent}${parent.endsWith(sep) ? "" : sep}${segments.join(sep)}`;
 
-const isMissing = (cause: unknown): boolean =>
-  cause instanceof Error &&
-  "code" in cause &&
-  ["ENOENT", "ENOTDIR"].includes(String(cause.code));
-
-/**
- * Preserve a link target's terminal separator as a directory requirement.
- * The target came from this host's readlink, so this host's separators apply.
- */
 const symlinkTargetSegments = (target: string): readonly string[] => {
   const separator = HOST_PLATFORM.platform === "win32" ? /[\\/]/u : /\//u;
   const parts = target.split(separator).filter((part) => part !== "");

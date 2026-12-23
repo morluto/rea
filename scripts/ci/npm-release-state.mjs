@@ -10,7 +10,6 @@ function readRegistry(request, path, signal, accept = "application/json") {
   });
 }
 
-/** Parse fresh registry state using the channel already owned by qualification. */
 export async function readQualifiedNpmRelease(version, tag, request = fetch) {
   if (!["latest", "next"].includes(tag))
     throw new Error("Invalid qualified npm channel");
@@ -21,6 +20,7 @@ export async function readQualifiedNpmRelease(version, tag, request = fetch) {
     signal,
     "application/vnd.npm.install-v1+json",
   );
+  let referenced = false;
   if (response.status !== 404) {
     if (!response.ok)
       throw new Error(`npm registry lookup failed: HTTP ${response.status}`);
@@ -29,6 +29,7 @@ export async function readQualifiedNpmRelease(version, tag, request = fetch) {
       throw new Error("Unexpected npm package name");
     const versions = requireRecord(metadata.versions);
     const tags = requireTags(metadata["dist-tags"]);
+    referenced = Object.values(tags).includes(version);
     if (Object.hasOwn(versions, version))
       return publishedState(
         version,
@@ -38,14 +39,16 @@ export async function readQualifiedNpmRelease(version, tag, request = fetch) {
       );
   }
 
-  // The cacheable package index can omit a version that the registry serves
-  // directly. Confirm absence independently before authorizing publication.
   const exact = await readRegistry(
     request,
     `${packageName}/${encodeURIComponent(version)}`,
     signal,
   );
-  if (exact.status === 404) return { status: "absent" };
+  if (exact.status === 404) {
+    if (referenced)
+      throw new Error("npm dist-tag still references the missing version");
+    return { status: "absent" };
+  }
   if (!exact.ok)
     throw new Error(`npm version lookup failed: HTTP ${exact.status}`);
   const published = requireRecord(await exact.json());
@@ -95,7 +98,6 @@ function requireRecord(value) {
   return value;
 }
 
-/** Validate content before accepting a previously published or newly visible version. */
 export async function requireMatchingNpmRelease(tarball, version, published) {
   if (published.status !== "published")
     throw new Error(`rea-agents@${version} is not published`);

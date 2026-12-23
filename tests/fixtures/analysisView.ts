@@ -13,6 +13,7 @@ import {
 } from "./binaryDiagnostics/layout.js";
 import { JAVASCRIPT_APPLICATION_EVIDENCE_EXAMPLE } from "../../src/contracts/javascript/javascriptRuntimeReconciliationExample.js";
 import { createEvidence, type Evidence } from "../../src/domain/evidence.js";
+import { JAVASCRIPT_APPLICATION_PROVIDER } from "../../src/domain/investigationProviders.js";
 import type { JavaScriptApplicationAnalysisResult } from "../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import { javascriptApplicationAnalysisResultSchema } from "../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import {
@@ -26,7 +27,6 @@ import { ghidraFunctionDossier } from "../../src/domain/ghidraValues.fixture.js"
 import { functionDossierSchema } from "../../src/domain/native/functionDossier.js";
 import type { RelationshipCoverage } from "../../src/domain/relationshipCoverage.js";
 
-/** Canonical portable Evidence; no native provider is started by this fixture. */
 export const analysisViewNativeEvidence = (
   relationshipCoverage?: RelationshipCoverage,
 ): Evidence =>
@@ -94,7 +94,6 @@ const layoutSymbol = (
   section_index: 1,
 });
 
-/** Layout fixture with duplicate section/symbol names for selected-view tests. */
 export const analysisViewLayoutFixture = (): BinaryLayout =>
   binaryLayoutSchema.parse({
     ...binaryLayoutFixture("/artifacts/view-source.elf"),
@@ -115,7 +114,6 @@ export const analysisViewLayoutFixture = (): BinaryLayout =>
     ],
   });
 
-/** Wrap a layout observation as inspect_binary_layout Evidence. */
 export const analysisViewLayoutEvidence = (
   layout: BinaryLayout = analysisViewLayoutFixture(),
 ): Evidence =>
@@ -138,14 +136,12 @@ export const analysisViewLayoutEvidence = (
     },
   );
 
-/** Minimal authenticated JavaScript application analysis used by view tests. */
 export const analysisViewJavaScriptAnalysis =
   (): JavaScriptApplicationAnalysisResult =>
     javascriptApplicationAnalysisResultSchema.parse(
       JAVASCRIPT_APPLICATION_EVIDENCE_EXAMPLE.normalized_result,
     );
 
-/** Application analysis whose module observations include source text. */
 export const analysisViewJavaScriptAnalysisWithSource =
   (): JavaScriptApplicationAnalysisResult => {
     const analysis = analysisViewJavaScriptAnalysis();
@@ -176,7 +172,6 @@ export const analysisViewJavaScriptAnalysisWithSource =
     return analysisViewBindJavaScriptGraphs(analysis, graph);
   };
 
-/** Rebind a companion semantic graph after replacing the application graph. */
 export const analysisViewBindJavaScriptGraphs = (
   analysis: JavaScriptApplicationAnalysisResult,
   graph: ReturnType<typeof createJavaScriptApplicationGraph>,
@@ -192,7 +187,6 @@ export const analysisViewBindJavaScriptGraphs = (
   });
 };
 
-/** Wrap JavaScript application analysis as producer Evidence. */
 export const analysisViewJavaScriptEvidence = (
   analysis: JavaScriptApplicationAnalysisResult = analysisViewJavaScriptAnalysis(),
 ): Evidence =>
@@ -202,11 +196,7 @@ export const analysisViewJavaScriptEvidence = (
       format: analysis.format,
       sha256: analysis.root_artifact_sha256,
     },
-    {
-      id: "rea-javascript-application",
-      name: "REA JavaScript application analyzer",
-      version: "1",
-    },
+    { ...JAVASCRIPT_APPLICATION_PROVIDER },
     {
       predicateType: "rea.javascript-application-analysis",
       operation: "analyze_javascript_application",
@@ -218,7 +208,6 @@ export const analysisViewJavaScriptEvidence = (
     },
   );
 
-/** Capture parent with explicit producer ordinals, including excluded URL values. */
 export const analysisViewCaptureFixture = () =>
   webNetworkCaptureSchema.parse({
     artifact: {
@@ -273,7 +262,6 @@ export const analysisViewCaptureEvidence = (
     },
   );
 
-/** A small encoded capture whose many short objects expand during validation. */
 export const analysisViewObjectDenseCapture = (headerCount = 100_000) => {
   const capture = analysisViewCaptureFixture();
   capture.records = capture.records.slice(0, 1);
@@ -291,7 +279,6 @@ export const analysisViewObjectDenseCapture = (headerCount = 100_000) => {
   return capture;
 };
 
-/** Capture parent decoded from the Grafana-shaped HAR with producer ordinals intact. */
 export const environmentManifestCaptureFixture = (
   entries: readonly JsonValue[] = environmentManifestHar().log.entries,
 ) => {
@@ -322,11 +309,9 @@ export const environmentStateStartOrderCases = [
   },
 ] as const;
 
-/** Three exchanges whose recorded start order differs from their file order. */
 export const environmentStatePreWriteEntries = (starts: readonly string[]) =>
   starts.map((startedDateTime, ordinal) => ({
     startedDateTime,
-    // Zero-duration requests isolate start ordering from interval precision.
     time: 0,
     request: {
       method: ordinal === 2 ? "PATCH" : "GET",
@@ -349,7 +334,6 @@ export const environmentStatePreWriteEntries = (starts: readonly string[]) =>
     },
   }));
 
-/** The Grafana-shaped capture with every recorded URL moved to a loopback origin. */
 export const loopbackCapture = (): Evidence =>
   analysisViewCaptureEvidence(
     JSON.parse(
@@ -360,11 +344,9 @@ export const loopbackCapture = (): Evidence =>
     ) as ReturnType<typeof environmentManifestCaptureFixture>,
   );
 
-/** The same capture with distinct start times, as the environment-state view orders it. */
 export const environmentStateCaptureFixture = () =>
   environmentManifestCaptureFixture(environmentStateHar().log.entries);
 
-/** Parent facts passed to a view of captured traffic. */
 export const captureParent = (
   evidence: Evidence = analysisViewCaptureEvidence(
     environmentStateCaptureFixture(),
@@ -379,7 +361,6 @@ export const captureParent = (
   parameters: evidence.parameters,
 });
 
-/** One synthetic exchange. A string response body is recorded as written. */
 export type TimedCaptureRow = readonly [
   method: string,
   path: string,
@@ -390,7 +371,6 @@ export type TimedCaptureRow = readonly [
   startOffsetSeconds?: number | undefined,
 ];
 
-/** Capture Evidence of HAR entries on one origin, one second apart by default. */
 export const timedCaptureEvidence = (
   rows: readonly TimedCaptureRow[],
 ): Evidence =>
@@ -408,34 +388,32 @@ export const timedCaptureEvidence = (
             startOffsetSeconds,
           ],
           index,
-        ) => ({
-          startedDateTime: new Date(
+        ) => {
+          const startedDateTime = new Date(
             Date.parse("2026-10-17T18:00:00.000Z") +
               (startOffsetSeconds ?? index) * 1000,
-          ).toISOString(),
-          time: durationMs,
-          request: {
-            method,
-            url: `http://app.example${path}`,
-            bodySize:
-              sent === undefined ? 0 : Buffer.byteLength(JSON.stringify(sent)),
-            ...(sent === undefined
-              ? {}
-              : {
-                  postData: {
-                    mimeType: "application/json",
-                    text: JSON.stringify(sent),
-                  },
-                }),
-          },
-          response: {
-            status,
-            content: {
-              mimeType: "application/json",
-              text: typeof body === "string" ? body : JSON.stringify(body),
+          ).toISOString();
+          const text = sent === undefined ? undefined : JSON.stringify(sent);
+          return {
+            startedDateTime,
+            time: durationMs,
+            request: {
+              method,
+              url: `http://app.example${path}`,
+              bodySize: text === undefined ? 0 : Buffer.byteLength(text),
+              ...(text === undefined
+                ? {}
+                : { postData: { mimeType: "application/json", text } }),
             },
-          },
-        }),
+            response: {
+              status,
+              content: {
+                mimeType: "application/json",
+                text: typeof body === "string" ? body : JSON.stringify(body),
+              },
+            },
+          };
+        },
       ),
     ),
   );

@@ -4,7 +4,6 @@ import type { WasmInterface } from "../../../src/domain/wasm/wasmInterface.js";
 import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
 import type { WasmArtifactExecution } from "../../../src/ports/wasm/WasmArtifactPort.js";
 import type { WasmArtifact } from "../../../src/domain/wasm/wasmArtifact.js";
-/** Source-owned transport seam; upstream binaries are verified in a separate lane. */
 export const wasmArtifactFixture = (
   path = "/artifacts/module.wasm",
 ): WasmArtifact => ({

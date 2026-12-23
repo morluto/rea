@@ -1,8 +1,11 @@
+import { writeElfFixturePrefix } from "./ElfHeader.fixture.js";
+import { alignTo } from "../../domain/elfRecords.fixture.js";
 import {
   write16,
+  writeSleb,
   writeWrapped32 as write32,
+  writeWrappedWord as writeWord,
 } from "../BinaryInteger.fixture.js";
-/** Hand-assembled ELF images with .eh_frame CIE/FDE records and .eh_frame_hdr. */
 
 export const UNWIND_FN_A = 0x400100;
 export const UNWIND_FN_A_SIZE = 0x20;
@@ -18,22 +21,14 @@ export const UNWIND_MISMATCH_START = 0x400300;
 export const UNWIND_DEBUG_VA = 0x403000;
 export const UNWIND_GOT_VA = 0x404000;
 export const UNWIND_DUPLICATE_VA = 0x405000;
-/** Leading `.symtab` entries in the combined symbol-cap fixture. */
 export const UNWIND_CAP_SYMTAB_ENTRIES = 40000;
-/** `.dynsym` entries in the combined symbol-cap fixture; `alpha` is last. */
 export const UNWIND_CAP_DYNSYM_ENTRIES = 30000;
-/** First start of the `suffixNames` FDEs, 4 bytes apart. */
 export const UNWIND_SUFFIX_VA = 0x410000;
 
 export interface ElfUnwindFixtureOptions {
   readonly bits?: 32 | 64;
   readonly little?: boolean;
   readonly machine?: number;
-  /**
-   * Default `mismatch` stores a search-table start that is not an FDE.
-   * `duplicate-row` repeats the second row; `shared-fde` points both rows at
-   * the first FDE while naming both starts.
-   */
   readonly header?:
     | "mismatch"
     | "match"
@@ -42,9 +37,7 @@ export interface ElfUnwindFixtureOptions {
     | "shared-fde";
   readonly debugFrame?: boolean;
   readonly symbolSource?: "symtab" | "dynsym" | "none";
-  /** First CIE uses version 3 and a ULEB return-address register. */
   readonly version3?: boolean;
-  /** Raw LEB128 operands for boundary tests; omitted operands keep their normal encoding. */
   readonly leb128?: {
     readonly dataAlignment?: readonly number[];
     readonly pointers?: {
@@ -53,106 +46,41 @@ export interface ElfUnwindFixtureOptions {
       readonly size: readonly number[];
     };
   };
-  /** Cut the second FDE after its length word. */
   readonly truncate?: boolean;
-  /** Non-zero byte after a real terminator, still inside .eh_frame. */
   readonly trailingByte?: boolean;
   readonly type?: number;
-  /** When false, the image has no `.eh_frame` or `.eh_frame_hdr`. */
   readonly unwind?: boolean;
-  /** Declare one unwind section as SHT_NOBITS or extending past end of file. */
   readonly backing?: {
     readonly section: ".eh_frame" | ".eh_frame_hdr" | ".debug_frame";
     readonly kind: "nobits" | "past-eof";
   };
-  /**
-   * First CIE uses `datarel|sdata4`. `got` encodes the first FDE start
-   * against a `.got.plt` section; `none` has no GOT and encodes it against the
-   * `.eh_frame_hdr` address instead. `dynamic` declares the GOT only through
-   * a `.dynamic` DT_PLTGOT entry.
-   */
   readonly datarel?: "got" | "none" | "dynamic";
-  /** With `datarel: "dynamic"`, also declare `.got.plt` at the same GOT address. */
   readonly gotPlt?: boolean;
-  /**
-   * First CIE and first FDE use the 0xffffffff extended (64-bit) length
-   * escape; their CIE ID / CIE pointer stays 4 bytes, as `.eh_frame` requires.
-   */
   readonly extendedLength?: boolean;
-  /**
-   * Declared `.eh_frame_hdr` fde_count, overriding the real row count. A
-   * bigint is written as `DW_EH_PE_udata8`. `"omit"` writes the
-   * `DW_EH_PE_omit` count and table encodings GNU ld uses for a header with
-   * no search table.
-   */
   readonly headerCount?: number | bigint | "omit";
-  /** Declare a second section with this name, at another address. */
   readonly duplicate?: ".eh_frame" | ".eh_frame_hdr" | ".dynamic" | ".got.plt";
-  /**
-   * Declare this many PT_DYNAMIC program headers, each naming the `.dynamic`
-   * section's bytes (with `datarel: "dynamic"`).
-   */
   readonly dynamicPrograms?: number;
-  /**
-   * When false, `.dynamic` is SHT_PROGBITS, so only PT_DYNAMIC headers
-   * declare the dynamic table.
-   */
   readonly dynamicSection?: boolean;
-  /**
-   * `.dynamic` rows as `[d_tag, d_un]` pairs, written in order with no
-   * implied DT_NULL. Without it, `.dynamic` is DT_PLTGOT then DT_NULL.
-   */
   readonly dynamicEntries?: readonly (readonly [tag: number, value: number])[];
-  /** `.symtab` and `.dynsym` each under 65536 entries, together over it. */
   readonly symbolCap?: boolean;
-  /** Second FDE stores a raw zero pcrel LSDA pointer (no LSDA). */
   readonly zeroLsda?: boolean;
-  /**
-   * Insert an FDE with a raw zero pcrel initial location after the first,
-   * as a linker leaves for a discarded function. It has no header row.
-   */
   readonly discardedFde?: boolean;
-  /**
-   * First CIE is `zXR`: an unrecognized `X` (one data byte) precedes the `R`
-   * pointer encoding.
-   */
   readonly unknownAugmentation?: boolean;
-  /**
-   * First CIE uses `pcrel|udata4` (ELF32) or `pcrel|udata8` (ELF64), so the
-   * first FDE start stores the unsigned two's-complement distance and only
-   * resolves after wrapping at the address width. `size` overrides that FDE's
-   * unsigned address range.
-   */
   readonly unsignedPcrel?: { readonly size?: number };
-  /** Append this many `zR` CIEs that no FDE references, before the terminator. */
   readonly extraCies?: number;
-  /**
-   * First CIE uses `indirect|pcrel|sdata4`, so the first FDE initial location
-   * names a pointer slot rather than its function.
-   */
   readonly indirectStart?: boolean;
-  /** Second CIE stores a raw zero `indirect|pcrel|sdata4` personality. */
   readonly nullPersonality?: boolean;
-  /**
-   * `.symtab` holds `symbols` entries at distinct addresses, the first at
-   * `UNWIND_FN_A`, all naming one `bytes`-byte string.
-   */
   readonly sharedName?: { readonly symbols: number; readonly bytes: number };
-  /**
-   * Append this many 4-byte FDEs from `UNWIND_SUFFIX_VA`, each named by a
-   * distinct suffix of one 65535-byte string, so the names are long and
-   * pairwise different.
-   */
   readonly suffixNames?: number;
-  /** `alpha` at `UNWIND_FN_A` is a global `STT_GNU_IFUNC` resolver symbol. */
   readonly ifunc?: boolean;
-  /**
-   * Function symbols set bit 0, as ARM Thumb code does, and a local `$t`
-   * mapping symbol marks `UNWIND_FN_A` at the even address.
-   */
   readonly thumb?: boolean;
-  /** Append this many `S` letters to the first CIE's augmentation. */
   readonly longAugmentation?: number;
+  readonly allocatedSections?: readonly {
+    readonly name: string;
+    readonly address: number;
+    readonly size: number;
+    readonly executable?: boolean;
+  }[];
 }
 
 class Writer {
@@ -238,16 +166,7 @@ class Writer {
   }
 
   sleb(value: number): void {
-    let rest = value;
-    let more = true;
-    while (more) {
-      let byte = rest & 0x7f;
-      rest >>= 7;
-      const sign = (byte & 0x40) !== 0;
-      if ((rest === 0 && !sign) || (rest === -1 && sign)) more = false;
-      else byte |= 0x80;
-      this.u8(byte);
-    }
+    writeSleb(value, (byte) => this.u8(byte));
   }
 
   finish(): Buffer {
@@ -255,30 +174,11 @@ class Writer {
   }
 }
 
-const alignTo = (value: number, alignment: number): number =>
-  Math.ceil(value / alignment) * alignment;
-
-const writeWord = (
-  bytes: Buffer,
-  offset: number,
-  value: number,
-  bits: 32 | 64,
-  little: boolean,
-): void => {
-  if (bits === 64) {
-    if (little) bytes.writeBigUInt64LE(BigInt(value), offset);
-    else bytes.writeBigUInt64BE(BigInt(value), offset);
-    return;
-  }
-  write32(bytes, offset, value, little);
-};
-
 interface BuiltFrame {
   readonly bytes: Buffer;
   readonly fdeOffsets: readonly number[];
 }
 
-/** The first CIE's `R` encoding for the selected frame options. */
 const firstPointerEncoding = (options: {
   readonly leb128?: ElfUnwindFixtureOptions["leb128"];
   readonly datarelBase?: number;
@@ -293,7 +193,6 @@ const firstPointerEncoding = (options: {
   return options.indirectStart === true ? 0x9b : 0x1b;
 };
 
-/** Two CIEs (`zRS` and `zPLRB`) and two pcrel/sdata4 FDEs, then a terminator. */
 const buildUnwindFrame = (
   ehVa: number,
   little: boolean,
@@ -447,7 +346,6 @@ const buildUnwindFrame = (
   return { bytes, fdeOffsets };
 };
 
-/** 4-byte FDEs from `UNWIND_SUFFIX_VA` under the CIE at `cie`. */
 const writeSuffixFdes = (
   w: Writer,
   cie: number,
@@ -466,7 +364,6 @@ const writeSuffixFdes = (
   }
 };
 
-/** Search-table rows as `[initial location, FDE index]`. */
 type HeaderRows = ReadonlyArray<readonly [number, number]>;
 
 const buildHeader = (
@@ -531,7 +428,6 @@ interface SectionSpec {
   readonly link: number;
   readonly entsize: number;
   readonly align: number;
-  /** Extra declared `sh_size` beyond the written bytes. */
   readonly overhang?: number;
 }
 
@@ -581,7 +477,6 @@ const buildSymbolTable = (
   return { symbols, strings };
 };
 
-/** Function symbols at distinct addresses from `UNWIND_FN_A`, all one name. */
 const buildSharedNameSymbolTable = (
   bits: 32 | 64,
   little: boolean,
@@ -611,7 +506,6 @@ const buildSharedNameSymbolTable = (
   return { symbols, strings };
 };
 
-/** One function symbol per `suffixNames` FDE, each at its own name suffix. */
 const buildSuffixNameSymbolTable = (
   bits: 32 | 64,
   little: boolean,
@@ -641,7 +535,6 @@ const buildSuffixNameSymbolTable = (
   return { symbols, strings };
 };
 
-/** Zeroed (skipped) entries, then `alpha` at the last `.dynsym` slot. */
 const buildCapSymbolTables = (
   bits: 32 | 64,
   little: boolean,
@@ -697,7 +590,6 @@ const writeSectionHeader = (
   writeWord(bytes, offset + 36, section.entsize, bits, little);
 };
 
-/** Option-driven GOT, duplicate, and combined-cap symbol sections. */
 const addOptionalSections = (
   sections: SectionSpec[],
   options: ElfUnwindFixtureOptions,
@@ -774,7 +666,6 @@ const addOptionalSections = (
   }
 };
 
-/** Redeclare one unwind section as SHT_NOBITS or running past end of file. */
 const applyBacking = (
   sections: SectionSpec[],
   backing: ElfUnwindFixtureOptions["backing"],
@@ -792,7 +683,6 @@ const applyBacking = (
   }
 };
 
-/** ELF32/ELF64 image whose unwind tables are assembled in this file. */
 export const elfUnwindFixture = (
   options: ElfUnwindFixtureOptions = {},
 ): Buffer => {
@@ -900,6 +790,17 @@ export const elfUnwindFixture = (
       align: 4,
     });
   addOptionalSections(sections, options, bits, little);
+  for (const section of options.allocatedSections ?? [])
+    sections.push({
+      name: section.name,
+      type: 1,
+      flags: section.executable === false ? 2 : 6,
+      address: section.address,
+      bytes: Buffer.alloc(section.size),
+      link: 0,
+      entsize: 0,
+      align: 1,
+    });
   const stringIndex = symbols === null ? 0 : sections.length + 2;
   if (symbols !== null) {
     sections.push({
@@ -943,7 +844,6 @@ export const elfUnwindFixture = (
   });
 };
 
-/** Lay out sections after the ELF header, then append the section header table. */
 const writeSectionedElf = (
   sections: SectionSpec[],
   {
@@ -957,7 +857,6 @@ const writeSectionedElf = (
     readonly little: boolean;
     readonly type: number;
     readonly machine: number;
-    /** PT_DYNAMIC headers naming the first `.dynamic` section, after the section table. */
     readonly dynamicPrograms?: number;
   },
 ): Buffer => {
@@ -986,13 +885,7 @@ const writeSectionedElf = (
   const phoff = shoff + shnum * shentsize;
   const phentsize = bits === 64 ? 56 : 32;
   const bytes = Buffer.alloc(phoff + dynamicPrograms * phentsize);
-  bytes.writeUInt32LE(0x464c457f, 0);
-  bytes[4] = bits === 64 ? 2 : 1;
-  bytes[5] = little ? 1 : 2;
-  bytes[6] = 1;
-  write16(bytes, 16, type, little);
-  write16(bytes, 18, machine, little);
-  write32(bytes, 20, 1, little);
+  writeElfFixturePrefix(bytes, bits, little, type, machine);
   write16(bytes, bits === 64 ? 52 : 40, headerSize, little);
   write16(bytes, bits === 64 ? 54 : 42, bits === 64 ? 56 : 32, little);
   writeWord(bytes, bits === 64 ? 40 : 32, shoff, bits, little);
@@ -1004,8 +897,6 @@ const writeSectionedElf = (
     const dynamic = sections[index]!;
     writeWord(bytes, bits === 64 ? 32 : 28, phoff, bits, little);
     write16(bytes, bits === 64 ? 56 : 44, dynamicPrograms, little);
-    // Elf64_Phdr: type, flags, offset, vaddr, paddr, filesz, memsz;
-    // Elf32_Phdr: type, offset, vaddr, paddr, filesz, memsz, flags.
     const word = bits === 64 ? 8 : 4;
     for (let program = 0; program < dynamicPrograms; program += 1) {
       const at = phoff + program * phentsize;
@@ -1042,7 +933,6 @@ interface SectionlessNamedSection {
   readonly flags?: number;
 }
 
-/** Section headers the sectionless fixture declares for its `sections` option. */
 const sectionlessNamedSections = (
   options: {
     readonly sections?: ".eh_frame" | ".eh_frame_hdr";
@@ -1083,22 +973,6 @@ const sectionlessNamedSections = (
   return named;
 };
 
-/**
- * ELF64 image with PT_LOAD plus PT_GNU_EH_FRAME and one agreeing FDE. By
- * default it has no section headers. `sections: ".eh_frame"` adds section
- * headers naming only `.eh_frame`, so the header comes from PT_GNU_EH_FRAME.
- * `".eh_frame_hdr"` also names `.eh_frame_hdr` while PT_GNU_EH_FRAME declares
- * four fewer bytes than that section. `nonAllocOverlay` puts a non-ALLOC
- * `.comment` section first, whose sh_addr covers `.eh_frame` and the function
- * start but whose sh_offset is 8 bytes off the PT_LOAD mapping.
- * `unterminated` drops the `.eh_frame` terminator and appends bytes that are
- * not in the search table: a well-formed FDE for `UNWIND_FN_B`
- * (`"decodable"`), or an FDE whose CIE pointer names the first FDE followed
- * by that well-formed FDE (`"undecodable"`), or a CIE with an unrecognized
- * augmentation letter followed by that well-formed FDE (`"rejected-cie"`).
- * `emptyTable` declares no search-table rows. `duplicateProgramHeader`
- * declares a second PT_GNU_EH_FRAME naming the same bytes.
- */
 export const elfUnwindSectionlessFixture = (
   options: {
     readonly sections?: ".eh_frame" | ".eh_frame_hdr";
@@ -1164,13 +1038,7 @@ export const elfUnwindSectionlessFixture = (
   const bytes = Buffer.alloc(
     options.sections === undefined ? fileSize : shoff + shnum * 64,
   );
-  bytes.writeUInt32LE(0x464c457f, 0);
-  bytes[4] = 2;
-  bytes[5] = 1;
-  bytes[6] = 1;
-  write16(bytes, 16, 3, little);
-  write16(bytes, 18, 62, little);
-  write32(bytes, 20, 1, little);
+  writeElfFixturePrefix(bytes, bits, little, 3, 62);
   writeWord(bytes, 32, 64, bits, little);
   write16(bytes, 52, 64, little);
   write16(bytes, 54, 56, little);
@@ -1246,11 +1114,6 @@ export const elfUnwindSectionlessFixture = (
   return bytes;
 };
 
-/**
- * Replace a frame's zero terminator with FDE-shaped bytes the search table
- * does not name, as other data following an unterminated table would look.
- * Every appended FDE uses the frame's first CIE, at offset 0.
- */
 const unterminatedFrame = (
   terminated: Buffer,
   firstFde: number,
@@ -1288,7 +1151,6 @@ const unterminatedFrame = (
   return w.finish();
 };
 
-/** Named sections and no unwind tables. Absence is observable. */
 export const elfUnwindAbsentFixture = (): Buffer =>
   elfUnwindFixture({
     unwind: false,

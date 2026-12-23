@@ -16,6 +16,7 @@ import { reconstructionVerificationInputSchema } from "../../domain/reconstructi
 import { analysisInputErrorFromIssues } from "../../domain/inputIssueProjection.js";
 import {
   createEvidence,
+  indexEvidenceById,
   type Evidence,
   type EvidenceObservationInput,
   type EvidenceProvider,
@@ -139,7 +140,6 @@ const finish = (
     : unknown;
 };
 
-/** Compose exact existing dossiers without starting a provider or resending payloads. */
 export const buildCallPathEvidence = retainedEvidenceWorkflow(
   "build_call_path",
   callPathRequestSchema,
@@ -159,9 +159,6 @@ export const buildCallPathEvidence = retainedEvidenceWorkflow(
         parameters: {
           start: input.start.address,
           goal: input.goal.address,
-          // Omission and an explicit count preference are different requests, so
-          // record one only when the caller selected it. The effective default is
-          // applied by buildCallPath, where the count is consumed.
           ...(input.max_paths === undefined
             ? {}
             : { max_paths: input.max_paths }),
@@ -188,7 +185,6 @@ export const buildCallPathEvidence = retainedEvidenceWorkflow(
   },
 );
 
-/** Aggregate caller-selected comparisons and preserve their exact source closure. */
 export const findChangedBehaviorEvidence = retainedEvidenceWorkflow(
   "find_changed_behavior",
   changedBehaviorInputSchema,
@@ -227,15 +223,12 @@ export const findChangedBehaviorEvidence = retainedEvidenceWorkflow(
   },
 );
 
-/** Keep correlation hypotheses explicit while resolving record transport centrally. */
 export const correlateStaticAndRuntimeEvidence = retainedEvidenceWorkflow(
   "correlate_static_and_runtime",
   staticRuntimeCorrelationRequestSchema,
   (input, reader) => {
     const sources = [...input.static_comparisons, ...input.runtime_comparisons];
-    const supplied = new Map(
-      sources.map((source) => [source.evidence_id, source]),
-    );
+    const supplied = indexEvidenceById(sources);
     const result = correlateStaticAndRuntime(input, {
       sourceEvidence: (id) =>
         supplied.get(id) ?? reader.evidenceForAnalysis(id),
@@ -270,11 +263,6 @@ export const correlateStaticAndRuntimeEvidence = retainedEvidenceWorkflow(
   },
 );
 
-/**
- * Verify a reconstruction specification against the session's immutable
- * Evidence bundle. The verification reads the bundle in place, so it retains
- * no sources; its links name the exact session records it relied on.
- */
 export const verifyReconstructionEvidence = (
   input: unknown,
   reader: Pick<

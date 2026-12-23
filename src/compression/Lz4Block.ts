@@ -1,16 +1,9 @@
 import { scheduler } from "node:timers/promises";
 import { assertArtifactReadActive } from "../resources/index.js";
 import {
-  BinaryFormatFailure,
   BinaryResourceFailure,
+  rejectMalformedBinary as rejectLz4,
 } from "../domain/binaryContainer.js";
-const rejectLz4 = (message: string): never => {
-  throw new BinaryFormatFailure("malformed", message);
-};
-/**
- * Raw LZ4 blocks (CUDA's 0x2000 mode, UnityFS blocks); not an LZ4 frame
- * decoder. `maximumBytes` is the caller's decoded-output budget.
- */
 export const decodeLz4Block = async (
   input: Buffer,
   expected: number,
@@ -27,6 +20,7 @@ export const decodeLz4Block = async (
       maximumBytes,
       "LZ4 decoded length exceeds the object budget",
     );
+  assertArtifactReadActive(signal);
   const output = Buffer.alloc(expected);
   let read = 0,
     write = 0,
@@ -69,7 +63,6 @@ export const decodeLz4Block = async (
     const match = length(token & 15, expected - write - 4) + 4;
     let copied = Math.min(distance, match);
     output.copy(output, write, write - distance, write - distance + copied);
-    // Grow the already decoded pattern; Buffer.copy alone has memmove rather than LZ4 overlap semantics.
     while (copied < match) {
       const count = Math.min(copied, match - copied);
       output.copy(output, write + copied, write, write + count);

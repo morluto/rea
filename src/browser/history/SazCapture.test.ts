@@ -64,8 +64,6 @@ it("preserves mixed source spellings and session ordering within one SAZ", async
       limitations: [],
     },
   ]);
-  // Each member keeps its recorded name in path beside its logical path, so
-  // omitting the prefix is not a per-member limitation.
   expect(capture.records[0]?.limitations ?? []).not.toContainEqual(
     expect.stringContaining("leading current-directory prefix"),
   );

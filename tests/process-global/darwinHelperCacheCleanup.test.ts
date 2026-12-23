@@ -55,10 +55,8 @@ it.skipIf(process.platform === "win32")(
     });
     const lookup = await cache.lookup();
     if (lookup.kind !== "miss") throw new Error("Expected a cache miss");
-    // An occupied, invalid entry makes this publication lose its rename.
     await mkdir(join(root, lookup.key), { mode: 0o700 });
     await writeFile(join(root, lookup.key, "unrelated"), "occupied");
-    // Publication, then two close attempts, fail to remove the staging copy.
     fault.removals = 3;
     expect(await cache.publish(lookup.key, compiled)).toBeUndefined();
     const staging = (await readdir(root)).filter((name) =>
@@ -81,12 +79,10 @@ it.skipIf(process.platform === "win32")(
     });
     expect(await readdir(root)).toContain(staging[0]);
     expect(failed).toMatchObject({ cleanupIncomplete: true });
-    // A second failed attempt depends on the first returned error.
     const again: unknown = await cache.close().catch((cause: unknown) => cause);
     expect(again).toMatchObject({ cleanupIncomplete: true });
     await cache.close();
     expect(await readdir(root)).toEqual([lookup.key]);
-    // Every error returned while cleanup was pending now reports release.
     expect(failed).toMatchObject({ cleanupIncomplete: false });
     expect(again).toMatchObject({ cleanupIncomplete: false });
   },
@@ -102,8 +98,6 @@ it.skipIf(process.platform === "win32")(
       compiler: { kind: "xcrun", executable: xcrun.executable },
       helperCacheDirectory,
     });
-    // Publication loses its rename; publication and two closes cannot remove
-    // its staging copy, while the helper root fails only the first close.
     fault.renames = 1;
     fault.removals = 3;
     expect(await reader.prepare()).toContain("rea-process-token-");
@@ -118,7 +112,6 @@ it.skipIf(process.platform === "win32")(
       true,
     );
     expect(resources.some((path) => path.includes("/.publish-"))).toBe(true);
-    // The root recovers first; the error must still wait for the cache.
     const again: unknown = await reader
       .close()
       .catch((cause: unknown) => cause);

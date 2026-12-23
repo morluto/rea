@@ -8,7 +8,6 @@ import { deflateSync } from "node:zlib";
 import { riscvInitializers } from "./RiscvInitializers.fixture.js";
 import { readNativeInitializers } from "./NativeInitializersProvider.js";
 
-/** Pass-through spies on the shared mapping module, so tests can count lookups made from other modules. */
 const mapping = vi.hoisted(() => ({
   scans: vi.fn(),
   indexes: vi.fn(),
@@ -40,7 +39,6 @@ vi.mock("../../domain/binaryContainer.js", async (importOriginal) => {
     },
   };
 });
-/** Element reads of every parsed ELF section table, so tests can count section walks. */
 const sectionReads = vi.hoisted(() => ({
   count: 0,
   budget: Infinity,
@@ -62,7 +60,6 @@ vi.mock(
           ...directory,
           sections: new Proxy(directory.sections, {
             get(target, key, receiver) {
-              // Past the budget a walk fails at once instead of finishing.
               if (
                 typeof key === "string" &&
                 /^\d+$/u.test(key) &&
@@ -171,7 +168,6 @@ it("does not use metadata to back a target in a load segment's zero-fill tail", 
   });
 });
 
-/** One ELF64 section header for {@link withExtraSections}. */
 const sectionHeader = (
   type: number,
   offset: number,
@@ -190,11 +186,6 @@ const sectionHeader = (
   return header;
 };
 
-/**
- * The relocatable fixture with `payload` appended and a moved section-header
- * table that keeps its nine headers and adds `extra`. Extra offsets are
- * relative to the payload.
- */
 const withExtraSections = (
   payload: Buffer,
   extra: (payloadAt: number) => readonly Buffer[],
@@ -241,6 +232,38 @@ describe("ELF", () => {
       ),
     ).toBe(false);
   });
+
+  it.each([
+    {
+      tag: 12n,
+      length: 21 * 16,
+      limitation: "Duplicate dynamic tag 12 was ignored after the first value.",
+    },
+    {
+      tag: 1n,
+      length: 20 * 16,
+      limitation:
+        "PT_DYNAMIC has no DT_NULL terminator. Tags seen before the end were used.",
+    },
+  ])(
+    "keeps the first DT_INIT when a dynamic table records $limitation",
+    async ({ tag, length, limitation }) => {
+      const bytes = elf64PieInitializers();
+      bytes.writeBigUInt64LE(tag, 0x300 + 19 * 16);
+      bytes.writeBigUInt64LE(0x110n, 0x300 + 19 * 16 + 8);
+      bytes.writeBigUInt64LE(BigInt(length), 120 + 32);
+      bytes.writeBigUInt64LE(BigInt(length), 120 + 40);
+      const report = await read(bytes);
+      expect(report.coverage.status).toBe("unknown");
+      expect(report.limitations).toContain(limitation);
+      expect(report.entries.filter(({ kind }) => kind === "init")).toEqual([
+        expect.objectContaining({
+          slot_file_offset: 0x308,
+          value_va: "0x100",
+        }),
+      ]);
+    },
+  );
 
   it("lists PIE slots in declaration order through RELA, RELR and imports", async () => {
     const report = await read(elf64PieInitializers());
@@ -329,7 +352,6 @@ describe("ELF", () => {
       ]),
     );
     expect(report.status).toBe("parsed");
-    // Three .ctors slots, including both sentinels, and one .init_array slot.
     expect(report.coverage).toMatchObject({
       examined_entries: 4,
       total_entries: 2,
@@ -340,7 +362,6 @@ describe("ELF", () => {
 describe("ELF slot semantics", () => {
   it("keeps a 32-bit all-ones word in a 64-bit .ctors as a listed value", async () => {
     const bytes = elfRelocatableCtors();
-    // The leading .ctors sentinel becomes 0x00000000ffffffff, which is not -1 in ELF64.
     bytes.writeBigUInt64LE(0xffffffffn, 0x200);
     const report = await read(bytes);
     expect(row(report).filter((entry) => entry.kind === "ctors")).toEqual([
@@ -527,7 +548,6 @@ describe("ELF section content admission", () => {
           value_va: null,
         });
     }
-    // The uncompressed fixture remains the working comparison.
     expect((await read(base)).status).toBe("parsed");
   });
 
@@ -549,7 +569,6 @@ describe("ELF section content admission", () => {
     "retains later symbol tables when an earlier name source is %s",
     async (source) => {
       const bytes = elf64PieInitializers();
-      // The first (dynamic) symbol table links section 8; its bytes still contain imp_init.
       if (source === "compressed")
         bytes.writeBigUInt64LE(0x802n, 0x800 + 8 * 64 + 8);
       else bytes.writeUInt32LE(1, 0x800 + 8 * 64 + 4);
@@ -592,12 +611,9 @@ describe("ELF incomplete inputs", () => {
 
   it("bounds a huge declared DT_INIT_ARRAYSZ by the slot budget", async () => {
     const bytes = elf64PieInitializers();
-    // DT_INIT_ARRAYSZ is the fourth dynamic entry; 2^50 slots is still a safe integer.
     bytes.writeBigUInt64LE(8n << 50n, 0x300 + 3 * 16 + 8);
     mapping.lookups.count = 0;
     const report = await read(bytes);
-    // Each admitted slot is located once; the rest of the image adds a few
-    // hundred lookups (66194 here). An unclamped slot loop locates every slot.
     expect(mapping.lookups.count).toBeLessThan(
       MAX_NATIVE_INITIALIZER_ENTRIES + 1024,
     );
@@ -618,7 +634,6 @@ describe("ELF incomplete inputs", () => {
     const base = elfRelocatableCtors();
     const slots = MAX_NATIVE_INITIALIZER_ENTRIES + 4096;
     const bytes = Buffer.concat([base, Buffer.alloc(slots * 8)]);
-    // .init_array is section 7 of the relocatable fixture: sh_offset at +24, sh_size at +32.
     bytes.writeBigUInt64LE(BigInt(base.length), 0x500 + 7 * 64 + 24);
     bytes.writeBigUInt64LE(BigInt(slots * 8), 0x500 + 7 * 64 + 32);
     const report = await read(bytes);
@@ -641,10 +656,8 @@ describe("ELF incomplete inputs", () => {
     const bytes = Buffer.concat([base, tail]);
     const sectionAt = base.length;
     const symbolAt = base.length + longSection.length + 1;
-    // .shstrtab (section 11) at 0x680 and .strtab (section 10) at 0x600 grow to cover the tail.
     bytes.writeBigUInt64LE(BigInt(bytes.length - 0x680), 0x800 + 11 * 64 + 32);
     bytes.writeBigUInt64LE(BigInt(bytes.length - 0x600), 0x800 + 10 * 64 + 32);
-    // Rename .init_array (section 3) and ctor_a (first .symtab entry after the null symbol).
     bytes.writeUInt32LE(sectionAt - 0x680, 0x800 + 3 * 64);
     bytes.writeUInt32LE(symbolAt - 0x600, 0x598);
     const report = await read(bytes);
@@ -667,7 +680,6 @@ describe("ELF incomplete inputs", () => {
     const base = elfRelocatableCtors();
     const longSection = `.init_array.${"s".repeat(1100)}`;
     const bytes = Buffer.concat([base, Buffer.from(`${longSection}\0`)]);
-    // .shstrtab (section 6) at 0x400 grows to cover the tail; rename .init_array (section 7).
     bytes.writeBigUInt64LE(BigInt(bytes.length - 0x400), 0x500 + 6 * 64 + 32);
     bytes.writeUInt32LE(base.length - 0x400, 0x500 + 7 * 64);
     const report = await read(bytes);
@@ -692,11 +704,6 @@ describe("ELF incomplete inputs", () => {
 });
 
 describe("ELF section relocation extents", () => {
-  /**
-   * The relocatable fixture for `machine`, whose two slot relocations use its
-   * word-sized absolute kind, optionally with one `.rela.text` record of
-   * `type` at `offset` of the 16-byte `.text`.
-   */
   const object = (
     machine: number,
     absolute: number,
@@ -735,7 +742,6 @@ describe("ELF section relocation extents", () => {
         object(machine, absolute, { type, offset: 12n }),
       );
       expect(report.limitations).not.toContain(OVERRUN);
-      // The object without that record is the working comparison.
       expect(facts(report)).toEqual(
         facts(await read(object(machine, absolute))),
       );
@@ -749,11 +755,8 @@ describe("ELF section relocation extents", () => {
   });
 
   it.each([
-    // R_X86_64_64 writes eight bytes, four of them beyond .text.
     { name: "an eight-byte R_X86_64_64 at offset 12", type: 1, offset: 12n },
-    // The four-byte field starts two bytes before the end of .text.
     { name: "a four-byte R_X86_64_PLT32 at offset 14", type: 4, offset: 14n },
-    // No width is known for kind 99, so the assumed word still counts.
     { name: "an unlisted kind at offset 12", type: 99, offset: 12n },
   ])("reports $name as running past its section", async (record) => {
     const report = await read(object(62, 1, record));
@@ -765,7 +768,6 @@ describe("ELF section relocation extents", () => {
 describe("ELF table budgets", () => {
   it("caps symbols in total across every symbol table, not per table", async () => {
     const perTable = 40_000;
-    // Two zeroed SHT_SYMTAB tables, each under the cap, that exceed it together.
     const bytes = withExtraSections(Buffer.alloc(perTable * 24), (at) => [
       sectionHeader(2, at, perTable * 24, 5, 24),
       sectionHeader(2, at, perTable * 24, 5, 24),
@@ -779,7 +781,6 @@ describe("ELF table budgets", () => {
   });
 
   it("reports an unreadable symbol table as incomplete rather than absent", async () => {
-    // An SHT_SYMTAB whose size is not a whole number of 24-byte entries.
     const bytes = withExtraSections(Buffer.alloc(32), (at) => [
       sectionHeader(2, at, 25, 5, 24),
     ]);
@@ -792,7 +793,6 @@ describe("ELF table budgets", () => {
 
   const repeatedRelocations = (): Buffer => {
     const records = 65_536;
-    // Seventeen SHT_RELA headers over one zeroed range targeting .text, where no slot lives.
     return withExtraSections(Buffer.alloc(records * 24), (at) =>
       Array.from({ length: 17 }, () =>
         sectionHeader(4, at, records * 24, 4, 24, 1),
@@ -811,12 +811,10 @@ describe("ELF table budgets", () => {
         ),
       ),
     ).toHaveLength(1);
-    // Records past the budget were not applied, but earlier slot results stand.
     expect(row(report)).toEqual(row(await read(elfRelocatableCtors())));
   });
 
   it("reports a relocation section reached after the record budget is spent", async () => {
-    // Sixteen full headers spend the budget exactly; the seventeenth is not read.
     const records = 65_536;
     const bytes = withExtraSections(Buffer.alloc(records * 24), (at) => [
       ...Array.from({ length: 16 }, () =>
@@ -891,7 +889,6 @@ describe("Mach-O", () => {
 
   it("marks the report incomplete when a chained-fixup slot cannot be decoded", async () => {
     const bytes = machoArm64Initializers();
-    // A DYLD_CHAINED_PTR_64_OFFSET bind with ordinal 5, but the image has no imports.
     bytes.writeBigUInt64LE((1n << 63n) | 5n, 0x4000);
     const report = await read(bytes);
     expect(report.entries[0]).toMatchObject({
@@ -947,7 +944,6 @@ describe("ELF repeated observations", () => {
       Buffer.alloc(symbolsAt - strings.length),
       symbols,
     ]);
-    // Section 9 is the string table, section 10 a symbol table whose every row names it.
     const bytes = withExtraSections(payload, (at) => [
       sectionHeader(3, at, strings.length, 0, 0),
       sectionHeader(2, at + symbolsAt, rows * 24, 9, 24),
@@ -1001,10 +997,8 @@ describe("ELF repeated observations", () => {
     expect(lines.slice(MAX_NATIVE_INITIALIZER_NOTES)).toEqual([
       "100 symbol name(s) exceeded the 1024-byte name budget and were not used.",
       "100 relocation section(s) had an unexpected entry size and were not applied.",
-      // Repeats of an unlisted message cannot be told apart once the budget is full.
       `${String(2 * (100 - MAX_NATIVE_INITIALIZER_NOTES))} further observation(s), repeats included, were not listed after the 24-note budget.`,
     ]);
-    // Standing limitations, the full note list and the withheld-name line fit the schema.
     expect(
       NATIVE_INITIALIZER_LIMITATIONS.length + lines.length + 1,
     ).toBeLessThanOrEqual(40);
@@ -1064,7 +1058,6 @@ describe("ELF section lookups", () => {
       const payload = Buffer.alloc(slots * 8);
       for (let slot = 0; slot < slots; slot += 1)
         payload.writeBigUInt64LE(0x100n, slot * 8);
-      // Allocated, unnamed sections that cover every slot and target address.
       const extra = Buffer.alloc((sectionCount - 12) * 64);
       for (let at = 0; at < extra.length; at += 64) {
         extra.writeUInt32LE(1, at + 4);
@@ -1079,16 +1072,12 @@ describe("ELF section lookups", () => {
       ]);
       const sectionTable = base.length + payload.length;
       bytes.writeBigUInt64LE(BigInt(sectionTable), 40);
-      // Extended section numbering stores the count in section zero's sh_size.
       bytes.writeUInt16LE(0, 60);
       bytes.writeBigUInt64LE(BigInt(sectionCount), sectionTable + 32);
-      // The single PT_LOAD maps the whole file; DT_INIT_ARRAY moves to the payload.
       bytes.writeBigUInt64LE(BigInt(bytes.length), 64 + 32);
       bytes.writeBigUInt64LE(BigInt(bytes.length), 64 + 40);
       bytes.writeBigUInt64LE(BigInt(base.length), 0x300 + 2 * 16 + 8);
       bytes.writeBigUInt64LE(BigInt(slots * 8), 0x300 + 3 * 16 + 8);
-      // Each consumer walks the table once (about 6 x 65535 reads); a
-      // per-lookup walk would read it once per slot.
       sectionReads.count = 0;
       sectionReads.budget = 12 * 65535;
       onTestFinished(() => {
@@ -1110,7 +1099,6 @@ describe("ELF section lookups", () => {
 
 describe("Mach-O symbol tables", () => {
   const SYMTAB_COMMAND = 24;
-  /** The arm64 fixture with `extra` LC_SYMTAB commands after its own and `payload` appended. */
   const withSymtabs = (
     payload: Buffer,
     extra: (payloadAt: number, original: Buffer) => readonly Buffer[],
@@ -1175,12 +1163,10 @@ describe("ELF relocation coverage", () => {
 
   it("keeps slots unresolved when a section relocation table that reaches them is skipped", async () => {
     const bytes = elfRelocatableCtors();
-    // .rela.ctors (section 3) and .rela.init_array (section 8) get a 16-byte entry size.
     bytes.writeBigUInt64LE(16n, 0x500 + 3 * 64 + 56);
     bytes.writeBigUInt64LE(16n, 0x500 + 8 * 64 + 56);
     const report = await read(bytes);
     expect(report.status).toBe("incomplete");
-    // No stored zero becomes a raw value, and no .ctors slot is dropped as a sentinel.
     expect(
       report.entries.map((entry) => [entry.kind, entry.resolution]),
     ).toEqual([
@@ -1196,7 +1182,6 @@ describe("ELF relocation coverage", () => {
     "keeps raw object slots unresolved when skipped relocation target %s is unknown",
     async (target) => {
       const bytes = elfRelocatableCtors();
-      // This invalid target makes it unknown whether the skipped table affects .ctors.
       bytes.writeUInt32LE(target, 0x500 + 3 * 64 + 44);
       bytes.writeBigUInt64LE(16n, 0x500 + 3 * 64 + 56);
       const report = await read(bytes);
@@ -1214,7 +1199,6 @@ describe("ELF relocation coverage", () => {
 
   it("does not treat a dynamic write that overlaps half a slot as leaving it untouched", async () => {
     const bytes = elf64PieInitializers();
-    // The leading null RELA record becomes R_X86_64_32 at 0x204, the upper half of slot 0x200.
     bytes.writeBigUInt64LE(0x204n, 0x480);
     bytes.writeBigUInt64LE(10n, 0x488);
     const report = await read(bytes);
@@ -1234,9 +1218,7 @@ describe("ELF relocation coverage", () => {
     const base = elf32RelativeInitializers();
     const bytes = Buffer.from(base);
     bytes.writeUInt16LE(2, 16);
-    // Move the loader RELATIVE record off the slot so only the retained record reaches it.
     bytes.writeUInt32LE(0x104, 0x180);
-    // A non-SHF_ALLOC SHT_REL with R_386_32 against `ctor` at slot 0x100, which already holds 0x80.
     bytes.writeUInt32LE(0x100, 0x190);
     bytes.writeUInt32LE((1 << 8) | 1, 0x194);
     const header = Buffer.alloc(40);
@@ -1257,7 +1239,6 @@ describe("ELF relocation coverage", () => {
 
   it("maps a resolved target whose first byte ends a load segment", async () => {
     const bytes = elf64PieInitializers();
-    // The first init_array RELATIVE addend points at the last mapped byte.
     bytes.writeBigInt64LE(BigInt(bytes.length - 1), 0x498 + 16);
     const report = await read(bytes);
     const slot = report.entries.find((entry) => entry.kind === "init_array");
@@ -1271,14 +1252,12 @@ describe("ELF relocation coverage", () => {
     const base = elf64PieInitializers();
     const words = 64 * 1024;
     const relr = Buffer.alloc(words * 8);
-    // One address entry for the fini slot, then empty bitmaps that only advance the cursor.
     relr.writeBigUInt64LE(0x220n, 0);
     for (let word = 1; word < words; word += 1)
       relr.writeBigUInt64LE(1n, word * 8);
     const bytes = Buffer.concat([base, relr]);
     bytes.writeBigUInt64LE(BigInt(bytes.length), 64 + 32);
     bytes.writeBigUInt64LE(BigInt(bytes.length), 64 + 40);
-    // DT_RELR and DT_RELRSZ are the twelfth and thirteenth dynamic entries.
     bytes.writeBigUInt64LE(BigInt(base.length), 0x300 + 11 * 16 + 8);
     bytes.writeBigUInt64LE(BigInt(relr.length), 0x300 + 12 * 16 + 8);
     expect(row(await read(bytes))).toEqual(row(await read(base)));
@@ -1301,12 +1280,6 @@ describe("ELF relocation coverage", () => {
   });
 });
 
-/**
- * elf64PieInitializers whose leading RELA record is read only as a section
- * record: DT_RELA starts at the second one. With `fileEnd`, the load is also
- * split at the preinit_array slot (0x240), so memory from `fileEnd` up to that
- * slot is zero-fill.
- */
 const sectionOnlyRecord = (
   offset: bigint,
   info: bigint,
@@ -1330,7 +1303,6 @@ const sectionOnlyRecord = (
   return bytes;
 };
 
-/** R_X86_64_COPY of dynamic symbol 1, whose `st_size` is at 0x548. */
 const COPY_OF_SYMBOL_1 = (1n << 32n) | 5n;
 const SYMBOL_1_SIZE = 0x538 + 16;
 
@@ -1343,10 +1315,7 @@ describe("ELF COPY relocations and writes without file bytes", () => {
     async (_where, destination) => {
       const base = elf64PieInitializers();
       const bytes = Buffer.from(base);
-      // The load segment gains a zero-fill tail from 0xc00, as .bss does.
       bytes.writeBigUInt64LE(0xd00n, 64 + 40);
-      // The leading null RELA record becomes R_X86_64_COPY of dynamic symbol
-      // 1, which now records an 8-byte object.
       bytes.writeBigUInt64LE(destination, 0x480);
       bytes.writeBigUInt64LE((1n << 32n) | 5n, 0x488);
       bytes.writeBigUInt64LE(8n, 0x538 + 16);
@@ -1359,7 +1328,6 @@ describe("ELF COPY relocations and writes without file bytes", () => {
 
   it("keeps a slot inside the bytes a COPY relocation writes unresolved", async () => {
     const bytes = elf64PieInitializers();
-    // A 16-byte COPY at 0x238 runs through the preinit_array slot at 0x240.
     bytes.writeBigUInt64LE(0x238n, 0x480);
     bytes.writeBigUInt64LE((1n << 32n) | 5n, 0x488);
     bytes.writeBigUInt64LE(16n, 0x538 + 16);
@@ -1386,7 +1354,6 @@ describe("ELF COPY relocations and writes without file bytes", () => {
     bytes.writeBigUInt64LE(0x700n, 0x480);
     bytes.writeBigUInt64LE((1n << 32n) | 5n, 0x488);
     bytes.writeBigUInt64LE(8n, 0x538 + 16);
-    // DT_SYMENT is the eighteenth dynamic entry; 16 is not an ELF64 symbol size.
     bytes.writeBigUInt64LE(16n, 0x300 + 17 * 16 + 8);
     const report = await read(bytes);
     expect(report.entries[0]).toMatchObject({
@@ -1403,7 +1370,6 @@ describe("ELF COPY relocations and writes without file bytes", () => {
   it("keeps stored words unresolved when a COPY symbol index exceeds DT_HASH nchain", async () => {
     const bytes = elf64PieInitializers();
     bytes.writeBigUInt64LE(0x700n, 0x480);
-    // Symbol index 3 is past DT_HASH nchain (2); mapped st_size bytes at 0x578 are zero.
     bytes.writeBigUInt64LE((3n << 32n) | 5n, 0x488);
     const report = await read(bytes);
     expect(report.entries[0]).toMatchObject({
@@ -1423,8 +1389,6 @@ describe("ELF COPY relocations and writes without file bytes", () => {
   ] as const)(
     "judges a section record without file bytes by the memory it overlaps: %s",
     async (_case, kind, resolution, status) => {
-      // The first segment ends in four zero-fill bytes at 0x23c, where the
-      // record writes, just below the slot at 0x240.
       const report = await read(
         sectionOnlyRecord(0x23cn, (1n << 32n) | kind, 0x23cn),
       );
@@ -1447,7 +1411,6 @@ describe("ELF COPY relocations read as section records", () => {
   ] as const)(
     "sizes a COPY into zero-fill memory by its symbol: %s",
     async (_case, size, resolution, status) => {
-      // Zero-fill runs from the record at 0x230 up to the slot at 0x240.
       const bytes = sectionOnlyRecord(0x230n, COPY_OF_SYMBOL_1, 0x230n);
       bytes.writeBigUInt64LE(size, SYMBOL_1_SIZE);
       const report = await read(bytes);
@@ -1493,14 +1456,11 @@ describe("ELF COPY relocations read as section records", () => {
     ],
     [
       "links to a section that is not a symbol table",
-      // .rela.dyn is section 6; .dynstr is section 8.
       (bytes: Buffer) => bytes.writeUInt32LE(8, 0x800 + 6 * 64 + 40),
     ],
   ])(
     "keeps stored words unresolved when a section COPY %s",
     async (_case, change) => {
-      // Neither destination is within a word of a slot: file bytes at 0x700
-      // and zero-fill memory at 0xc10.
       for (const destination of [0x700n, 0xc10n]) {
         const bytes = sectionOnlyRecord(destination, COPY_OF_SYMBOL_1);
         bytes.writeBigUInt64LE(0xd00n, 64 + 40);
@@ -1521,15 +1481,11 @@ describe("ELF COPY relocations read as section records", () => {
   );
 
   it("limits section COPY sizes together to the file byte count", async () => {
-    // One or two section-only COPY records of dynamic symbol 1 write zero-fill
-    // memory far above every slot of this 0xc00-byte file.
     const sized = (size: bigint, records: 1 | 2) => {
       const bytes = sectionOnlyRecord(0xc10n, COPY_OF_SYMBOL_1);
       bytes.writeBigUInt64LE(0x4000n, 64 + 40);
       bytes.writeBigUInt64LE(size, SYMBOL_1_SIZE);
       if (records === 2) {
-        // DT_RELA starts at the third record, so the second one is read only
-        // as a section record too.
         bytes.writeBigUInt64LE(0x4b0n, 0x300 + 8 * 16 + 8);
         bytes.writeBigUInt64LE(48n, 0x300 + 9 * 16 + 8);
         bytes.writeBigUInt64LE(0x2000n, 0x498);
@@ -1559,7 +1515,6 @@ describe("ELF COPY relocations read as section records", () => {
   });
 
   it("takes the one word of a RELATIVE record as an established extent", async () => {
-    // R_X86_64_RELATIVE into zero-fill memory, ending a word below the slot.
     const report = await read(sectionOnlyRecord(0x230n, 8n, 0x230n));
     expect(report.entries[0]).toMatchObject({
       kind: "preinit_array",
@@ -1571,7 +1526,6 @@ describe("ELF COPY relocations read as section records", () => {
   });
 
   it("does not take the word assumed for an unknown kind as proof that a slot beside zero-fill memory is untouched", async () => {
-    // Kind 99 has no known width. Its record sits 16 bytes below the slot.
     const report = await read(
       sectionOnlyRecord(0x230n, (1n << 32n) | 99n, 0x230n),
     );
@@ -1586,7 +1540,6 @@ describe("ELF COPY relocations read as section records", () => {
 
   it("keeps the one-word assumption for a COPY kind in a relocatable object", async () => {
     const bytes = elfRelocatableCtors();
-    // The .ctors record against `ctor`, a symbol of size 0, becomes kind 5.
     bytes.writeBigUInt64LE(COPY_OF_SYMBOL_1, 0x308);
     const report = await read(bytes);
     expect(
@@ -1604,7 +1557,6 @@ describe("Indexed initializer name coverage", () => {
     const name = "w".repeat(MAX_NATIVE_INITIALIZER_NAME_BYTES + 76);
     const strings = Buffer.from("\0" + name + "\0init_b\0");
     const bytes = Buffer.concat([file, strings]);
-    // Redirect .strtab and make the first .ctors relocation symbol undefined.
     const strtab = 0x500 + 5 * 64;
     bytes.writeBigUInt64LE(BigInt(file.length), strtab + 24);
     bytes.writeBigUInt64LE(BigInt(strings.length), strtab + 32);
@@ -1639,7 +1591,6 @@ describe("Indexed initializer name coverage", () => {
       const name = "w".repeat(MAX_NATIVE_INITIALIZER_NAME_BYTES + 76);
       const strings = Buffer.from("\0" + name + "\0_term\0");
       const bytes = Buffer.concat([file, strings]);
-      // Redirect LC_SYMTAB's string range and change where the first nlist points.
       bytes.writeUInt32LE(file.length, 528);
       bytes.writeUInt32LE(strings.length, 532);
       bytes.writeBigUInt64LE(address, 0x3008);
@@ -1707,7 +1658,6 @@ describe("Indexed initializer name coverage", () => {
 
   it("keeps an unterminated short name at the end of the table unknown", async () => {
     const bytes = machoArm64Initializers();
-    // End the table at the last byte of _init, before its terminator.
     bytes.writeUInt32LE(6, 532);
     bytes.writeUInt32LE(0, 0x3010);
     const report = await read(bytes);
@@ -1721,7 +1671,6 @@ describe("Indexed initializer name coverage", () => {
 describe("Unreadable symbol names", () => {
   it("reports an ELF name offset outside its string table as incomplete", async () => {
     const bytes = elf64PieInitializers();
-    // ctor_a, the first .symtab entry after the null symbol.
     bytes.writeUInt32LE(0x7fff, 0x598);
     const report = await read(bytes);
     expect(report.status).toBe("incomplete");
@@ -1746,8 +1695,6 @@ describe("Unreadable symbol names", () => {
 describe("Mach-O fixup sources", () => {
   it("yields and cancels while expanding legacy rebase runs", async () => {
     const bytes = machoArm64LegacyRebaseInitializers();
-    // Clear the three initializer section type flags so later slot scanning
-    // cannot deliver the abort if rebase expansion fails to yield.
     for (const flags of [256 + 64, 336 + 64, 416 + 64])
       bytes.writeUInt32LE(0, flags);
     const run = Buffer.from([0x11, 0x21, 0, 0x60, 0x80, 0x10]);
@@ -1891,7 +1838,6 @@ describe("Mach-O fixup sources", () => {
 
   it("keeps an object-file slot unresolved under a relocation it does not apply", async () => {
     const bytes = machoX8664ObjectInitializers();
-    // The first entry becomes X86_64_RELOC_SUBTRACTOR (type 5).
     bytes.writeUInt32LE(1 | (3 << 25) | (1 << 27) | (5 << 28), 0x244);
     const report = await read(bytes);
     expect(report.entries[0]).toMatchObject({
@@ -1907,7 +1853,6 @@ describe("Mach-O fixup sources", () => {
 
 it("reports an object-file import name over the name budget as partial coverage", async () => {
   const fixture = machoX8664ObjectInitializers();
-  // `_startup` (nlist 2) becomes an undefined external with a 1101-byte name.
   const strings = Buffer.from(`\0_before\0_${"s".repeat(1100)}\0`, "utf8");
   const image = Buffer.alloc(0x270 + strings.length);
   fixture.copy(image, 0, 0, 0x270);
@@ -1921,7 +1866,6 @@ it("reports an object-file import name over the name budget as partial coverage"
     symbol: null,
   });
   expect(report.status).toBe("incomplete");
-  // The withheld name is this entry's own: a known gap, not unknown coverage.
   expect(report.coverage).toMatchObject({
     status: "partial",
     total_entries: null,
@@ -1934,12 +1878,12 @@ it("reports an object-file import name over the name budget as partial coverage"
 it("resolves the same high nlist value by address and by relocation index", async () => {
   const image = machoX8664ObjectInitializers();
   const base = 0x8000_0001_0000_0000n;
-  image.writeBigUInt64LE(base, 32 + 24); // segment vmaddr
-  image.writeBigUInt64LE(base, 104 + 32); // __text
-  image.writeBigUInt64LE(base + 0x20n, 184 + 32); // __mod_init_func
-  image.writeBigUInt64LE(base, 0x258); // _before
-  image.writeBigUInt64LE(base + 0x10n, 0x268); // _startup
-  image.writeBigUInt64LE(base + 0x10n, 0x228); // local section relocation
+  image.writeBigUInt64LE(base, 32 + 24);
+  image.writeBigUInt64LE(base, 104 + 32);
+  image.writeBigUInt64LE(base + 0x20n, 184 + 32);
+  image.writeBigUInt64LE(base, 0x258);
+  image.writeBigUInt64LE(base + 0x10n, 0x268);
+  image.writeBigUInt64LE(base + 0x10n, 0x228);
   const resolved = await read(image);
   expect(row(resolved)).toMatchObject([
     {
@@ -1950,7 +1894,7 @@ it("resolves the same high nlist value by address and by relocation index", asyn
     { value: "0x8000000100000010", symbol: "_startup", resolution: "raw" },
   ]);
 
-  image[0x264] = 0xe0; // A debugger record at the same address.
+  image[0x264] = 0xe0;
   const debug = await read(image);
   expect(row(debug)).toMatchObject([
     { value: null, symbol: null, resolution: "unresolved" },
@@ -1984,7 +1928,6 @@ describe("Initializer target semantics", () => {
 
   it("keeps an absolute relocation against an IFUNC symbol unresolved", async () => {
     const bytes = elfRelocatableCtors();
-    // `ctor` becomes a global STT_GNU_IFUNC, whose value is its resolver.
     bytes.writeUInt8(0x1a, 0x338 + 4);
     const report = await read(bytes);
     const ctor = report.entries.find((entry) => entry.kind === "ctors");
@@ -1997,7 +1940,6 @@ describe("Initializer target semantics", () => {
 
   it("keeps a slot a narrower section relocation partly overwrites unresolved", async () => {
     const bytes = elfRelocatableCtors();
-    // The .ctors record becomes R_X86_64_32 at byte 4 of slot 0x8.
     bytes.writeBigUInt64LE(0xcn, 0x300);
     bytes.writeBigUInt64LE((1n << 32n) | 10n, 0x308);
     const report = await read(bytes);
@@ -2014,7 +1956,6 @@ describe("Initializer target semantics", () => {
   it("clears the ELF ARM Thumb bit when locating a target but keeps the callable value", async () => {
     const bytes = elf32RelativeInitializers();
     bytes.writeUInt16LE(40, 18);
-    // R_ARM_RELATIVE with in-place addend 0x81, and a Thumb `ctor` at 0x81.
     bytes.writeUInt32LE(23, 0x184);
     bytes.writeUInt32LE(0x81, 0x100);
     bytes.writeUInt32LE(0x81, 0x1b4);
@@ -2077,7 +2018,6 @@ describe("ELF initializer relocation identity", () => {
     bytes.writeUInt32LE(6, alias + 24);
     bytes.writeUInt32LE(1, alias + 28);
     bytes.writeUInt32LE(0x1100, 0x124);
-    // Only the section declaration still names the REL table.
     for (let index = 2; index <= 4; index++)
       bytes.writeInt32LE(0x70000000 + index, 0x120 + index * 8);
     const unrelocated = await read(bytes);
@@ -2086,7 +2026,6 @@ describe("ELF initializer relocation identity", () => {
       value_va: "0x80",
       resolution: "raw",
     });
-    // Moving the same REL to that address uses its own stored in-place word.
     bytes.writeUInt32LE(0x1100, 0x180);
     expect((await read(bytes)).entries[0]).toMatchObject({
       slot_va: "0x1100",
@@ -2118,7 +2057,7 @@ describe("ELF initializer relocation identity", () => {
   it("keeps a partial relocation on one alias from clobbering the other", async () => {
     const bytes = elf64AliasedInitializers();
     bytes.writeBigUInt64LE(0x1204n, 0x4b0);
-    bytes.writeBigUInt64LE(10n, 0x4b8); // R_X86_64_32, overlapping the alias's last four bytes.
+    bytes.writeBigUInt64LE(10n, 0x4b8);
     const report = await read(bytes);
     expect(report.status).toBe("incomplete");
     expect(
@@ -2137,7 +2076,6 @@ describe("ELF initializer relocation identity", () => {
 
   it("keeps relocatable section identities distinct when their source bytes alias", async () => {
     const bytes = elfRelocatableCtors();
-    // The .init_array bytes now alias .ctors's relocated middle slot.
     bytes.writeBigUInt64LE(0x208n, 0x500 + 7 * 64 + 24);
     const report = await read(bytes);
     expect(report.status).toBe("parsed");
@@ -2158,7 +2096,6 @@ describe("ELF initializer relocation identity", () => {
 describe("Initializer address mapping", () => {
   it("reports no target file offset when load segments map it ambiguously", async () => {
     const bytes = elf64PieInitializers();
-    // A third PT_LOAD maps 0x100..0x140 from file offset 0x200, conflicting with the identity load.
     bytes.writeUInt16LE(3, 56);
     bytes.writeUInt32LE(1, 176);
     bytes.writeUInt32LE(5, 180);
@@ -2182,7 +2119,6 @@ describe("Initializer address mapping", () => {
     );
   });
 
-  /** ELF64 ET_EXEC with `loads` identical identity PT_LOADs and an `.init_array` of `slots` slots, each pointing at 0x40. */
   const manyLoads = (loads: number, slots: number): Buffer => {
     const arrayAt = 0x1000;
     const shstr = Buffer.from("\0.init_array\0.shstrtab\0", "utf8");
@@ -2235,7 +2171,6 @@ describe("Initializer address mapping", () => {
   };
 
   it("builds one mapping index per image instead of scanning every load per slot", async () => {
-    // Calls into the mapping module made from other modules, per inspection.
     const mappingCalls = async (slots: number) => {
       mapping.scans.mockClear();
       mapping.indexes.mockClear();
@@ -2252,7 +2187,6 @@ describe("Initializer address mapping", () => {
     };
     const few = await mappingCalls(8);
     const many = await mappingCalls(64);
-    // A per-slot linear scan grows with the slot count; indexed lookups do not.
     expect(many).toEqual(few);
     expect(many.indexes).toBeGreaterThan(0);
   });
@@ -2260,7 +2194,6 @@ describe("Initializer address mapping", () => {
   it("reports a Mach-O bind name over the name budget as partial coverage", async () => {
     const bytes = machoArm64Initializers();
     const name = `_${"b".repeat(1100)}`;
-    // Rebuild the chained-fixups payload with one DYLD_CHAINED_IMPORT bound by flat lookup.
     const starts = Buffer.from(bytes.subarray(0x3200 + 28, 0x3200 + 64));
     const header = Buffer.alloc(28);
     header.writeUInt32LE(28, 4);
@@ -2286,7 +2219,6 @@ describe("Initializer address mapping", () => {
       symbol: null,
     });
     expect(report.status).toBe("incomplete");
-    // The withheld import name is a known gap, not undetermined coverage.
     expect(report.coverage).toMatchObject({
       status: "partial",
       total_entries: null,

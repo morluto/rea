@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { createEvidence } from "../../../src/domain/evidence.js";
 import type { JsonValue } from "../../../src/domain/jsonValue.js";
 import { evaluateCodexEvents } from "./CodexAgentEval.js";
+import { completedMessage } from "./AgentEvaluationFixtures.js";
 
 const observation = (
   operation = "inspect_managed_artifact",
@@ -20,11 +21,6 @@ const observation = (
       authority: "shipped-artifact",
     },
   );
-
-const completedMessage = (text: string) => ({
-  type: "item.completed",
-  item: { type: "agent_message", text },
-});
 
 const citationMetrics = (
   result: unknown,

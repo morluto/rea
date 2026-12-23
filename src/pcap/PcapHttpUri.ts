@@ -3,7 +3,6 @@ import {
   type RecordedTransportUrl,
 } from "../domain/recordedTransportUrl.js";
 
-/** Wireshark URI facts. HTTP/2 :path is a path, not an absolute URI. */
 export const PCAP_HTTP_URI_FIELDS = {
   "http.request.full_uri": "full-uri",
   "http.request.uri": "request-target",
@@ -13,7 +12,6 @@ export const PCAP_HTTP_URI_FIELDS = {
 export type PcapHttpUriRole =
   (typeof PCAP_HTTP_URI_FIELDS)[keyof typeof PCAP_HTTP_URI_FIELDS];
 
-/** Origin-form targets retain path semantics, including a leading double slash. */
 export const parsePcapHttpUri = (
   value: string,
   role: PcapHttpUriRole,

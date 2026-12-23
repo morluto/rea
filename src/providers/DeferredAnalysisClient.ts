@@ -14,7 +14,6 @@ import {
 import { err } from "../domain/result.js";
 import { AnalysisClientCreation } from "./AnalysisClientCreation.js";
 
-/** Expose a closeable client before deferred prerequisite work starts. */
 export class DeferredAnalysisClient implements AnalysisClient {
   readonly #creation: AnalysisClientCreation;
   readonly #providerId: string;
@@ -61,6 +60,10 @@ export class DeferredAnalysisClient implements AnalysisClient {
       );
     }
   };
+
+  sessionResets() {
+    return this.#creation.ownedClient?.sessionResets?.() ?? [];
+  }
 
   runtimeLineageSnapshots(): readonly ProviderRuntimeLineageSnapshot[] {
     return this.#creation.ownedClient?.runtimeLineageSnapshots?.() ?? [];

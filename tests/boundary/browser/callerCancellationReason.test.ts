@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { WebRuntimeService } from "../../../src/application/WebRuntimeService.js";
 import { CdpWebRuntimeProvider } from "../../../src/browser/execution/CdpWebRuntimeProvider.js";
 import { AnalysisOutputError } from "../../../src/domain/analysisErrorCore.js";
+import { observeWebExecutionInputSchema } from "../../../src/domain/webExecution.js";
 import { startRuntimeBrowser } from "../../fixtures/webRuntime.js";
 import { waitFor } from "../../support/testWait.js";
 
@@ -15,11 +16,11 @@ it.each([
     const browser = await startRuntimeBrowser();
     const provider = new CdpWebRuntimeProvider();
     const service = new WebRuntimeService(provider);
-    const input = {
+    const input = observeWebExecutionInputSchema.parse({
       cdp_endpoint: browser.endpoint,
       target_id: "allowed-page",
       observation_ms: 5,
-    };
+    });
     try {
       const before = await service.observe(input);
       if (!before.ok) throw before.error;

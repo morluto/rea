@@ -6,11 +6,9 @@ import { promisify } from "node:util";
 import { expect } from "vitest";
 import { z } from "zod";
 
-import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
 import { applicationVersionComparisonResultSchema } from "../../../src/domain/javascript/javascriptApplicationVersionComparisonSchemas.js";
 import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
-import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { writeFixtureFiles } from "../workspace/writeFixtureFiles.js";
 import { INLINE_EVIDENCE_MCP_ENVIRONMENT } from "../../../scripts/lib/mcp-verification-environment.mjs";
@@ -40,18 +38,21 @@ export const runNodeJsonControl = async (
   return JSON.parse(stdout) as unknown;
 };
 
-/**
- * Use an explicit caller when the test owns the server. Otherwise reuse the
- * file-scoped session from `cliTest`, and start a fresh server only for
- * drivers created outside that fixture.
- */
+const connectApplicationMcp = async (
+  environment?: Readonly<Record<string, string>>,
+) => {
+  const { connectLocalToolsMcp } =
+    await import("../../fixtures/localToolsMcp.js");
+  return connectLocalToolsMcp(environment);
+};
+
 export const resolveJavaScriptApplicationMcpCall = async (
   cli: TestCli,
   mcpCall: SharedMcpCall | undefined,
 ): Promise<SharedMcpCall> => {
   if (mcpCall !== undefined) return mcpCall;
   if (cli.sharedMcpCall !== undefined) return cli.sharedMcpCall();
-  return (await connectLocalToolsMcp(INLINE_EVIDENCE_MCP_ENVIRONMENT)).call;
+  return (await connectApplicationMcp(INLINE_EVIDENCE_MCP_ENVIRONMENT)).call;
 };
 
 const analysisEnvelopeSchema = z.object({
@@ -61,7 +62,14 @@ const analysisEnvelopeSchema = z.object({
 export const parseApplicationResult = (document: unknown) =>
   analysisEnvelopeSchema.parse(document).normalized_result;
 
-/** Analyze a path through the default CLI or MCP format detection. */
+export const javascriptDirectoryCliArguments = (root: string): string[] => [
+  "analyze-javascript-application",
+  root,
+  "--artifact-format",
+  "directory",
+  "--json",
+];
+
 export const analyzeJavaScriptPath = async (
   surface: "CLI" | "stdio MCP",
   cli: TestCli,
@@ -74,7 +82,7 @@ export const analyzeJavaScriptPath = async (
     expect(response.exitCode, response.stderr).toBe(0);
     return parseApplicationResult(response.json);
   }
-  const { call } = await connectLocalToolsMcp();
+  const { call } = await connectApplicationMcp();
   const response = await call("analyze_javascript_application", {
     input_path: path,
   });
@@ -82,11 +90,6 @@ export const analyzeJavaScriptPath = async (
   return parseApplicationResult(response.structuredContent);
 };
 
-/**
- * Analyze a directory. A supplied MCP caller reuses its test-owned connection.
- * CLI uses the driver's file-scoped process when present, and a fresh process
- * otherwise.
- */
 export const analyzeJavaScriptDirectory = async (
   surface: "CLI" | "stdio MCP",
   cli: TestCli,
@@ -143,24 +146,19 @@ export const compareJavaScriptApplicationVersions = async (
   );
 };
 
-/** Compare the CLI and default stdio MCP Evidence before querying the same server. */
 export const analyzeJavaScriptDirectoryWithMcpEvidence = async (
   cli: TestCli,
   root: string,
 ) => {
+  const { toolContract } =
+    await import("../../../src/contracts/toolContracts.js");
   const output = toolContract("analyze_javascript_application").outputSchema;
   const cliResponse = await cli.run({
-    arguments: [
-      "analyze-javascript-application",
-      root,
-      "--artifact-format",
-      "directory",
-      "--json",
-    ],
+    arguments: javascriptDirectoryCliArguments(root),
   });
   expect(cliResponse.exitCode).toBe(0);
   const cliEvidence = output.parse(cliResponse.json);
-  const { client } = await connectLocalToolsMcp();
+  const { client } = await connectApplicationMcp();
   const response = await client.callTool({
     name: "analyze_javascript_application",
     arguments: { input_path: root, format: "directory" },

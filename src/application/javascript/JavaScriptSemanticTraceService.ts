@@ -8,6 +8,7 @@ import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
   applicationGraphSubjectTarget,
+  applicationGraphSummaryProducers,
   readApplicationGraph,
 } from "./JavaScriptApplicationEvidenceGraph.js";
 import { queryJavaScriptSemanticGraph } from "../../domain/javascript/javascriptSemanticQuery.js";
@@ -18,7 +19,6 @@ import type { ApplicationWorkflowExecution } from "./JavaScriptApplicationWorkfl
 
 const OPERATION = "trace_javascript_semantics" as const;
 
-/** Resolve and authenticate one application source before tracing semantic relations. */
 export const traceJavaScriptSemanticsEvidence = (
   rawInput: unknown,
   lookup?: EvidenceLookup,
@@ -32,7 +32,7 @@ export const traceJavaScriptSemanticsEvidence = (
     rawInput,
     traceJavaScriptSemanticsRequestSchema,
     lookup,
-    options,
+    { ...options, completeProducers: applicationGraphSummaryProducers },
   );
   if (!request.ok) return request;
   const input = request.value.input;

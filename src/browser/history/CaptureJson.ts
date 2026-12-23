@@ -1,4 +1,5 @@
 import { hexDigitValue } from "../../kernel/hexDigitValue.js";
+import { setJsonProperty } from "../../kernel/setJsonProperty.js";
 import { Budget } from "../../domain/budget.js";
 import { escapeJsonPointerToken } from "../../domain/jsonPointer.js";
 import { captureBudgets } from "./CaptureBudgets.js";
@@ -14,7 +15,6 @@ export type SelectiveCaptureJsonResult =
 
 export interface SelectiveCaptureJsonOptions {
   readonly maximumNodes?: number;
-  /** The caller's nesting control; omitted, the capture budget's depth applies. */
   readonly maximumDepth?: number;
   readonly beforeMaterialize?: () => void;
 }
@@ -32,30 +32,6 @@ const detachSlice = (
   if (length < 13) return text.slice(start, end);
   const encoding = latin1 ? "latin1" : "utf16le";
   return Buffer.from(text.slice(start, end), encoding).toString(encoding);
-};
-
-const detachAsciiSlice = (text: string, start: number, end: number): string => {
-  const length = end - start;
-  if (length === 0) return "";
-  if (length < 13) return text.slice(start, end);
-  return Buffer.from(text.slice(start, end), "latin1").toString("latin1");
-};
-
-const setOwnProperty = (
-  target: Record<string, unknown>,
-  key: string,
-  value: unknown,
-): void => {
-  if (key === "__proto__") {
-    Object.defineProperty(target, key, {
-      value,
-      enumerable: true,
-      writable: true,
-      configurable: true,
-    });
-  } else {
-    target[key] = value;
-  }
 };
 
 class StrictCaptureJsonParser {
@@ -278,7 +254,7 @@ class StrictCaptureJsonParser {
       this.#readDigits();
     }
     if (skip) return;
-    return new LosslessNumber(detachAsciiSlice(text, start, this.#pos));
+    return new LosslessNumber(detachSlice(text, start, this.#pos, true));
   }
 
   expectKeyword(word: "true" | "false" | "null"): void {
@@ -321,7 +297,6 @@ class StrictCaptureJsonParser {
     }
   }
 
-  /** Consume the comma or closing delimiter after a container value. */
   private consumeContainerDelimiter(closing: 0x5d | 0x7d): boolean {
     this.skipWhitespace();
     const separator = this.peek();
@@ -351,7 +326,7 @@ class StrictCaptureJsonParser {
       this.#pos++;
       this.#path[depth] = key;
       const value = this.readValue(childDepth);
-      setOwnProperty(result, key, value);
+      setJsonProperty(result, key, value);
       if (this.consumeContainerDelimiter(0x7d)) return result;
     }
   }
@@ -482,7 +457,7 @@ class StrictCaptureJsonParser {
           const typeValue = this.readString(false);
           if (retainedTypes.has(typeValue)) {
             admitMaterialization();
-            setOwnProperty(retainedRoot!, key, typeValue);
+            setJsonProperty(retainedRoot!, key, typeValue);
           } else {
             seenKeys = new Set(Object.keys(retainedRoot!));
             seenKeys.add(key);
@@ -491,11 +466,11 @@ class StrictCaptureJsonParser {
           }
         } else {
           admitMaterialization();
-          setOwnProperty(retainedRoot!, key, this.readValue(1));
+          setJsonProperty(retainedRoot!, key, this.readValue(1));
         }
       } else {
         admitMaterialization();
-        setOwnProperty(retainedRoot!, key, this.readValue(1));
+        setJsonProperty(retainedRoot!, key, this.readValue(1));
       }
       if (this.consumeContainerDelimiter(0x7d)) {
         this.expectEnd();
@@ -507,7 +482,6 @@ class StrictCaptureJsonParser {
   }
 }
 
-/** Materialize upstream JSON events without duplicate folding, prototype setters or numeric rounding. */
 export const parseCaptureJson = (
   text: string,
   format: CaptureJsonFormat,
@@ -515,12 +489,6 @@ export const parseCaptureJson = (
 ): unknown =>
   new StrictCaptureJsonParser(text, format, maximumNodes).parseRoot();
 
-/**
- * Validate a root JSON object while materializing full values only for selected
- * `type` strings. Omitted objects still enforce strict JSON syntax, duplicate
- * member rejection, nesting depth, and parser node limits without retaining DOM
- * or snapshot allocations.
- */
 export const parseCaptureJsonForRetainedTypes = (
   text: string,
   format: CaptureJsonFormat,
@@ -534,7 +502,6 @@ export const parseCaptureJsonForRetainedTypes = (
     options?.maximumDepth,
   ).parseRootSelective(retainedTypes, options?.beforeMaterialize);
 
-/** UTF-8 JSON decoding skips one permitted BOM and rejects malformed bytes. */
 export const decodeCaptureText = (
   bytes: Uint8Array,
   format: "HAR" | "qlog",

@@ -11,6 +11,7 @@ import {
 } from "@zip.js/zip.js";
 import { describe, expect, it } from "vitest";
 
+import { appleLaunchdPlistCases } from "../../fixtures/appleLaunchdPlists.js";
 import { fragmentInventoryEvidence } from "../../fixtures/artifactEvidence.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { minimalMachoImage } from "../../fixtures/nativeHeaders.js";
@@ -24,7 +25,6 @@ import { projectAppleApplicationEvidence } from "../../../src/application/Invent
 import { thinMach } from "../../../src/domain/binaryTarget.fixture.js";
 import { appleApplicationProjectionResultSchema } from "../../../src/domain/apple/appleApplication.js";
 
-// Real ZIP entries cross the former component and bridge-candidate limits.
 const FRAMEWORK_COUNT = 250;
 const SCRIPT_COUNT = 40;
 const NATIVE_COUNT = 40;
@@ -213,7 +213,6 @@ describe("Apple application projection", () => {
 });
 
 const ENCRYPTED = { password: "fixture-only" };
-// A Unix symlink entry, which ZIP inventory reports without content identity.
 const SYMLINK = {
   msDosCompatible: false,
   versionMadeBy: 0x0314,
@@ -307,24 +306,7 @@ describe("macOS application projection", () => {
   it("classifies launchd plists by their owning directory instead of unrelated ancestors", async () => {
     const root = await createTestTempDirectory("rea-apple-launchd-domain-");
     const path = join(root, "Launchd.zip");
-    const expected = [
-      [
-        "LaunchDaemons/Sample.app/Contents/Library/LaunchAgents/agent.plist",
-        "agent",
-      ],
-      [
-        "LaunchDaemons/Sample.app/Contents/Resources/LaunchDaemons/Nested.app/Contents/Library/LaunchAgents/nested.plist",
-        "agent",
-      ],
-      [
-        "LaunchAgents/Other.app/Contents/Library/LaunchDaemons/daemon.plist",
-        "daemon",
-      ],
-      [
-        "launchdaemons/Case.app/contents/library/launchagents/mixed.plist",
-        "agent",
-      ],
-    ] as const;
+    const expected = appleLaunchdPlistCases();
     const writer = new ZipWriter(new Uint8ArrayWriter());
     for (const [entry] of expected)
       await writer.add(entry, new TextReader("<plist><dict/></plist>"));
@@ -356,7 +338,6 @@ describe("macOS application projection", () => {
   it("projects a macOS .app directory inventory with nested bundle roles", async () => {
     const root = await createTestTempDirectory("rea-apple-macos-");
     const app = join(root, "Fixture.app");
-    // A complete thin arm64 header, as target admission requires.
     const machO = thinMach(0xcffaedfe, 0x0100000c);
     const files: [string, string | Uint8Array][] = [
       [
@@ -390,7 +371,6 @@ describe("macOS application projection", () => {
     const projection = appleApplicationProjectionResultSchema.parse(
       requireSuccessfulProjection(result).normalized_result,
     );
-    // The selected .app directory is named by its complete tree digest.
     expect(requireSuccessfulProjection(result).subject.identity).toEqual({
       kind: "directory",
       algorithm: "rea-directory-tree",
@@ -435,8 +415,6 @@ describe("Apple application projection completeness", () => {
     expect(projection.components.native_libraries).toHaveLength(NATIVE_COUNT);
     expect(projection.source_evidence_ids).toHaveLength(3);
     expect(new Set(projection.source_evidence_ids).size).toBe(3);
-    // One candidate per script/native pair. Deriving this catches a pairing
-    // regression, which the previous literal 10_201 could not.
     expect(projection.bridge_candidates).toHaveLength(
       SCRIPT_COUNT * NATIVE_COUNT,
     );

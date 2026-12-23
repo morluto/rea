@@ -58,13 +58,11 @@ import { compareUnicodeCodePoints } from "../../domain/unicodeCodePointOrder.js"
 import { ownedProcessPrerequisiteAvailability } from "../../providers/ownedProcessAvailability.js";
 import { targetFailureRecovery } from "../../domain/targetFailure.js";
 
-/** Where a selected provider's choice came from; never a priority or fallback. */
 export type AnalysisProviderSelectionSource =
   | "request"
   | "environment"
   | "auto-single-candidate";
 
-/** Deterministic discovery truth for one configured deep provider. */
 export interface AnalysisProviderCandidateStatus {
   readonly provider: ProviderIdentity;
   readonly availability:
@@ -78,7 +76,6 @@ export interface AnalysisProviderCandidateStatus {
   readonly targetSupport:
     | ProviderTargetSupport
     | {
-        /** No target has been parsed, so support has not been evaluated. */
         readonly status: "unknown";
         readonly code: null;
         readonly reason: string;
@@ -86,13 +83,10 @@ export interface AnalysisProviderCandidateStatus {
       };
   readonly selected: boolean;
   readonly capabilities: readonly CapabilityDescriptor[];
-  /** How this candidate became selected; null when it was not selected. */
   readonly selectionSource: AnalysisProviderSelectionSource | null;
-  /** Stable availability and target-support reasons that excluded this candidate. */
   readonly rejections: readonly ProviderSelectionRejection[];
 }
 
-/** One immutable deep-provider binding selected before client startup. */
 export interface AnalysisProviderBinding {
   readonly provider: AnalysisProviderCandidate;
   readonly identity: ProviderIdentity & { readonly version: string };
@@ -102,11 +96,9 @@ export interface AnalysisProviderBinding {
 
   readonly refreshAfterRetirement?: true;
   readonly createClient?: AnalysisProviderBoundClientFactory;
-  /** The provider's capabilities, attributed to its resolved identity. */
   readonly capabilities: readonly CapabilityDescriptor[];
 }
 
-/** Complete result used for both a bound and intentionally unbound target. */
 export interface AnalysisProviderSelection {
   readonly requestedProviderId: string;
   readonly binding: AnalysisProviderBinding | null;
@@ -122,10 +114,6 @@ interface TargetSelectionContext {
 
 type SelectionResult = Result<AnalysisProviderSelection, AnalysisError>;
 
-/**
- * Discover and select overlapping deep providers without starting their clients.
- * Registration order never affects selection or caller-visible output.
- */
 export class AnalysisProviderRegistry {
   readonly #providers: readonly AnalysisProviderCandidate[];
   readonly #byId: ReadonlyMap<string, AnalysisProviderCandidate>;
@@ -139,7 +127,6 @@ export class AnalysisProviderRegistry {
     >
   >();
   readonly #selectionCleanup = new Set<AnalysisError>();
-  /** Each candidate's unconfirmed resource close; its failures read it. */
   readonly #candidateCleanup = new Map<
     AnalysisProviderCandidate,
     AnalysisCleanupRelease
@@ -197,19 +184,16 @@ export class AnalysisProviderRegistry {
     );
   }
 
-  /** Return the configured default without interpreting it as priority. */
   defaultSelector(): AnalysisProviderSelector {
     return this.#defaultSelector;
   }
 
-  /** List configured candidate identities in canonical provider-ID order. */
   identities(): readonly ProviderIdentity[] {
     return this.#providers.map((provider) =>
       structuredClone(provider.identity()),
     );
   }
 
-  /** Report retained candidate resources without retrying cleanup. */
   hasPendingOwnedResources(): boolean {
     return (
       this.#selections.size > 0 ||
@@ -222,7 +206,6 @@ export class AnalysisProviderRegistry {
     );
   }
 
-  /** Wait until no close is in progress, including closes that start meanwhile. */
   async #settleClosing(): Promise<Result<null, AnalysisError>> {
     while (this.#closing !== undefined) {
       const closed = await this.#closing;
@@ -231,7 +214,6 @@ export class AnalysisProviderRegistry {
     return ok(null);
   }
 
-  /** Close candidate-owned resources even when no target client was opened. */
   closeOwnedResources(): Promise<Result<null, AnalysisError>> {
     this.#closing ??= Promise.resolve()
       .then(() => this.#closeOwnedResources())
@@ -323,12 +305,10 @@ export class AnalysisProviderRegistry {
     return err(failure);
   }
 
-  /** List the unique deep-operation declarations without probing candidates. */
   declaredOperations(): readonly string[] {
     return [...this.#declaredOperations];
   }
 
-  /** Discover candidates for status without resolving profiles or starting clients. */
   async candidates(
     target?: BinaryTarget,
     options: { readonly signal?: AbortSignal } = {},
@@ -450,7 +430,6 @@ export class AnalysisProviderRegistry {
     return ok(statuses);
   }
 
-  /** Select one whole deep-operation family for a parsed target. */
   async select(
     target: BinaryTarget,
     requestedSelector?: AnalysisProviderSelector,
@@ -467,8 +446,6 @@ export class AnalysisProviderRegistry {
     if (
       [...this.#selectionCleanup].some((failure) => failure.cleanupIncomplete)
     ) {
-      // A retry may release retained owners; never stop another live selection
-      // merely because a new caller wants admission.
       if (this.#selections.size > 0 || this.#discoveries.size > 0)
         return err(
           [...this.#selectionCleanup].find(
@@ -480,8 +457,6 @@ export class AnalysisProviderRegistry {
     }
     if (isAborted(options.signal))
       return err(cancelledBy("open_binary", options.signal));
-    // Admission must follow the last close synchronously: a close that began
-    // while this caller awaited cleanup would not see this selection.
     if (this.#closing !== undefined) {
       const admitted = await this.#settleClosing();
       if (!admitted.ok) return admitted;
@@ -589,7 +564,6 @@ export class AnalysisProviderRegistry {
     }
   }
 
-  /** Explain why a deep operation is unavailable on an unbound target. */
   unboundOperationError(
     operation: string,
     selection: AnalysisProviderSelection,
@@ -646,8 +620,6 @@ export class AnalysisProviderRegistry {
       withCandidateRejections(evaluated.status),
     );
     const refusal = evaluated.profileError;
-    // A selected provider refusing the target is a selection outcome that keeps the
-    // refusal's reason, recovery and evidence; unconfirmed cleanup stays with the refusal.
     if (
       refusal instanceof AnalysisTargetFailureError &&
       targetFailureOfKind(refusal, "unsupported", "unrecognized") !==
@@ -803,7 +775,6 @@ const candidateStatus = async (
             resourceScope,
           });
   } catch (cause: unknown) {
-    // Status reports the gap per provider; execution keeps the prerequisite's owner.
     const availability =
       operation === "binary_session"
         ? ownedProcessPrerequisiteAvailability(cause)
@@ -829,7 +800,7 @@ const projectCandidateStatus = async (
 ): Promise<AnalysisProviderCandidateStatus> => {
   return withCandidateRejections({
     provider: structuredClone(provider.identity()),
-    availability: cloneAvailability(readiness.availability),
+    availability: cloneCandidateObservation(readiness.availability),
     targetSupport:
       target === undefined
         ? {
@@ -838,7 +809,7 @@ const projectCandidateStatus = async (
             reason: "No target is open.",
             diagnostics: {},
           }
-        : cloneTargetSupport(
+        : cloneCandidateObservation(
             await (provider.inspectTargetSupportWithOptions?.(
               target,
               options,
@@ -941,21 +912,17 @@ const selectionRejections = (
 ): readonly ProviderSelectionRejection[] =>
   candidates.flatMap(({ rejections }) => rejections);
 
-const cloneAvailability = (
-  availability: AnalysisProviderCandidateStatus["availability"],
-): AnalysisProviderCandidateStatus["availability"] => ({
-  ...availability,
-  diagnostics: jsonObjectSchema.parse(availability.diagnostics),
+const cloneCandidateObservation = <
+  Observation extends
+    | AnalysisProviderCandidateStatus["availability"]
+    | ProviderTargetSupport,
+>(
+  observation: Observation,
+): Observation => ({
+  ...observation,
+  diagnostics: jsonObjectSchema.parse(observation.diagnostics),
 });
 
-const cloneTargetSupport = (
-  support: ProviderTargetSupport,
-): ProviderTargetSupport => ({
-  ...support,
-  diagnostics: jsonObjectSchema.parse(support.diagnostics),
-});
-
-/** Every terminal child remains attributed; cleanup is conjunctive across owners. */
 const providerInspectionFailure = (
   failures: readonly {
     readonly providerId: string;
@@ -972,7 +939,6 @@ const providerInspectionFailure = (
   const primary =
     failures.find(({ error }) => !(error instanceof AnalysisCancelledError)) ??
     failures[0];
-  // No child failed, so only the caller's abort ended inspection.
   if (primary === undefined)
     return cancelledBy(
       context.operation === "resolve_analysis_profile"

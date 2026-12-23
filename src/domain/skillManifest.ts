@@ -1,3 +1,4 @@
+import { isSafeNonNegativeInteger as isToolCount } from "./safeNonNegativeInteger.js";
 import { isMap, parseDocument, type Document } from "yaml";
 import { err, ok, type Result } from "./result.js";
 
@@ -28,16 +29,7 @@ const emptyMetadata = (): SkillManifestMetadata => ({
 const invalidManifest = (message: string, metadata = emptyMetadata()) =>
   err(new SkillManifestMetadataError(message, metadata));
 
-/** The frontmatter range owns YAML; body examples never supply metadata. */
-const readFrontmatter = (
-  content: string,
-): Result<
-  {
-    document: Document;
-    body: string;
-  },
-  SkillManifestMetadataError
-> => {
+const readFrontmatter = (content: string) => {
   const opening = /^---\r?\n/u.exec(content);
   if (opening === null)
     return invalidManifest("Skill manifest has no YAML frontmatter");
@@ -58,10 +50,10 @@ const readFrontmatter = (
     );
   if (!isMap(document.contents))
     return invalidManifest("Skill YAML frontmatter must be a mapping");
-  return ok({
-    document,
-    body: remainder.slice(closing.index + closing[0].length),
-  });
+  const body = remainder.slice(closing.index + closing[0].length);
+  const metadata = metadataOf(document);
+  if (!metadata.ok) return metadata;
+  return ok({ document, body, metadata: metadata.value });
 };
 
 const metadataOf = (
@@ -75,12 +67,7 @@ const metadataOf = (
   const toolCount = document.getIn(["metadata", "tool_count"]);
   const facts: SkillManifestMetadata = {
     version: typeof version === "string" && version.length > 0 ? version : null,
-    toolCount:
-      typeof toolCount === "number" &&
-      Number.isSafeInteger(toolCount) &&
-      toolCount >= 0
-        ? toolCount
-        : null,
+    toolCount: isToolCount(toolCount) ? toolCount : null,
     hasToolCount: metadata.has("tool_count"),
     hasCatalogDigest: metadata.has("catalog_digest"),
   };
@@ -98,22 +85,20 @@ export const parseSkillManifestMetadata = (
   content: string,
 ): Result<SkillManifestMetadata, SkillManifestMetadataError> => {
   const frontmatter = readFrontmatter(content);
-  return frontmatter.ok ? metadataOf(frontmatter.value.document) : frontmatter;
+  return frontmatter.ok ? ok(frontmatter.value.metadata) : frontmatter;
 };
 
 const readAuthoredSkillManifest = (content: string) => {
   const frontmatter = readFrontmatter(content);
   if (!frontmatter.ok) return frontmatter;
-  const { document, body } = frontmatter.value;
-  const metadata = metadataOf(document);
-  if (!metadata.ok) return metadata;
-  const { version, hasToolCount, hasCatalogDigest } = metadata.value;
+  const { document, body, metadata } = frontmatter.value;
+  const { version, hasToolCount, hasCatalogDigest } = metadata;
   if (version === null)
-    return invalidManifest("Missing authored skill version", metadata.value);
+    return invalidManifest("Missing authored skill version", metadata);
   if (hasToolCount || hasCatalogDigest)
     return invalidManifest(
       "Catalog metadata belongs in the generated skill, not the authored source",
-      metadata.value,
+      metadata,
     );
   const name = document.get("name");
   const description = document.get("description");
@@ -125,23 +110,21 @@ const readAuthoredSkillManifest = (content: string) => {
   )
     return invalidManifest(
       "An authored skill needs a nonempty name and description",
-      metadata.value,
+      metadata,
     );
   return ok({
     document,
     body,
-    metadata: metadata.value,
+    metadata,
     fields: { name, description, version },
   });
 };
 
-/** Read the validated fields shared by authored skill publishers. */
 export const parseAuthoredSkillManifest = (content: string) => {
   const manifest = readAuthoredSkillManifest(content);
   return manifest.ok ? ok(manifest.value.fields) : manifest;
 };
 
-/** Update only authored YAML frontmatter, retaining the instruction body. */
 export const addSkillManifestToolCount = (
   content: string,
   toolCount: number,
@@ -149,7 +132,7 @@ export const addSkillManifestToolCount = (
   const manifest = readAuthoredSkillManifest(content);
   if (!manifest.ok) return manifest;
   const { document, body, metadata } = manifest.value;
-  if (!Number.isSafeInteger(toolCount) || toolCount < 0)
+  if (!isToolCount(toolCount))
     return invalidManifest(
       "Generated tool_count must be a safe nonnegative integer",
       metadata,

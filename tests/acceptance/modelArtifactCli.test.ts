@@ -9,14 +9,16 @@ import {
   modelArtifactSchema,
   type ModelArtifact,
 } from "../../src/domain/model/modelArtifact.js";
-import {
-  modelArtifactSummaryViewResultSchema,
-  analysisViewResultSchema,
-} from "../../src/domain/analysisView/analysisViewResult.js";
+import { analysisViewResultSchema } from "../../src/domain/analysisView/analysisViewResult.js";
+import { modelArtifactSummaryViewResultSchema } from "../../src/domain/analysisView/summarySchemas/modelArtifactSummarySchemas.js";
 import { createEvidence, parseEvidence } from "../../src/domain/evidence.js";
+import { evidenceResult } from "../support/mcp/toolResult.js";
 import { readEvidenceBundle } from "../../src/application/EvidenceBundleFiles.js";
 import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
-import { parseMcpToolError } from "../fixtures/mcpToolError.js";
+import {
+  expectAdapterErrorParity,
+  parseMcpToolError,
+} from "../fixtures/mcpToolError.js";
 import {
   ggufFixture,
   ggufKLayouts,
@@ -26,12 +28,13 @@ import {
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import {
   SAMPLE_TENSORS,
+  legacyCheckpointFixture,
+  python2StateDictPickle,
   stateDictPickle,
   storedZip,
 } from "../fixtures/model/pytorch.js";
 import { cliTest, createSharedMcpSession } from "../support/cli/cliFixture.js";
 
-/** A malformed model header is a target refusal on both adapters. */
 const MALFORMED_MODEL = {
   code: "unsupported_target",
   category: "unsupported_target",
@@ -41,8 +44,6 @@ const MALFORMED_MODEL = {
   },
 } as const;
 
-// Model queries are target-free; share immutable registration and schema setup.
-// Portable export keeps its separate post-CLI connection below.
 const modelMcp = createSharedMcpSession(async (registerCleanup) => {
   const { call } = await connectLocalToolsMcp({}, registerCleanup);
   return call;
@@ -60,6 +61,33 @@ const completeModelArguments = (
   ...options,
   "--json",
 ];
+
+cliTest(
+  "preserves Python 2 OrderedDict names through the model CLI",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-python2-state-dict-");
+    const path = join(root, "legacy.pth");
+    await writeFile(
+      path,
+      legacyCheckpointFixture({
+        dataPickle: python2StateDictPickle(SAMPLE_TENSORS),
+      }).bytes,
+    );
+    const result = await cli.run({ arguments: completeModelArguments(path) });
+    expect(result.exitCode, result.stderr).toBe(0);
+    const report = modelArtifactSchema.parse(
+      INSPECT_MODEL_ARTIFACT_CONTRACT.outputSchema.parse(result.json)
+        .normalized_result,
+    );
+    expect(report.format).toBe("pytorch-legacy");
+    expect(
+      report.tensors.map(({ name, json_pointer }) => ({ name, json_pointer })),
+    ).toEqual([
+      { name: "encoder.weight", json_pointer: "/encoder.weight" },
+      { name: "encoder.bias", json_pointer: "/encoder.bias" },
+    ]);
+  },
+);
 
 const parseModelView = (
   response: {
@@ -86,7 +114,6 @@ cliTest(
       code: "unsupported_target",
       details: {
         operation: "inspect_model_artifact",
-        // Bytes of another format are unrecognized, not a damaged model.
         failure_kind: "unrecognized",
         reason: "File does not contain a GGUF or safetensors header",
       },
@@ -100,6 +127,139 @@ cliTest(
     expect(
       parseMcpToolError(await call("inspect_model_artifact", { path })).error,
     ).toMatchObject(expected);
+  },
+);
+
+cliTest(
+  "reports a short GGUF header as truncated through the CLI and MCP",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-model-short-gguf-");
+    const path = join(root, "short.gguf");
+    const bytes = Buffer.concat([
+      Buffer.from("GGUF"),
+      Buffer.from([3, 0, 0, 0]),
+      Buffer.alloc(8),
+    ]);
+    await writeFile(path, bytes);
+    const result = await cli.run({
+      arguments: ["inspect-model-artifact", path, "--json"],
+    });
+    expect(result.exitCode, result.stderr).toBe(1);
+    const call = await modelMcp.session.call();
+    const { error } = parseMcpToolError(
+      await call("inspect_model_artifact", { path }),
+    );
+    expectAdapterErrorParity(error, result.json, "inspect_model_artifact");
+    expect(error).toMatchObject({
+      code: "unsupported_target",
+      category: "unsupported_target",
+      retry_class: "never",
+      details: {
+        operation: "inspect_model_artifact",
+        path,
+        failure_kind: "truncated",
+        format: "model",
+        offset: 0,
+        field: "header",
+        available_bytes: bytes.length,
+        required_bytes: 24,
+      },
+    });
+  },
+);
+
+cliTest(
+  "reports truncated GGUF directories and tensor ranges through the CLI and MCP",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-model-gguf-truncated-");
+    const call = await modelMcp.session.call();
+    const directoryHeader = Buffer.alloc(24);
+    directoryHeader.write("GGUF");
+    directoryHeader.writeUInt32LE(3, 4);
+    directoryHeader.writeBigUInt64LE(1n, 8);
+    const directoryPath = join(root, "directory.gguf");
+    await writeFile(directoryPath, directoryHeader);
+    const directoryResult = await cli.run({
+      arguments: ["inspect-model-artifact", directoryPath, "--json"],
+    });
+    expect(directoryResult.exitCode, directoryResult.stderr).toBe(1);
+    const directoryError = parseMcpToolError(
+      await call("inspect_model_artifact", { path: directoryPath }),
+    ).error;
+    expectAdapterErrorParity(
+      directoryError,
+      directoryResult.json,
+      "inspect_model_artifact",
+    );
+    expect(directoryError).toMatchObject({
+      code: "unsupported_target",
+      category: "unsupported_target",
+      retry_class: "never",
+      details: {
+        operation: "inspect_model_artifact",
+        path: directoryPath,
+        failure_kind: "truncated",
+        format: "model",
+        offset: 24,
+        field: "directory",
+        available_bytes: 0,
+        required_bytes: 24,
+      },
+    });
+
+    const fixture = ggufFixture({
+      metadata: [],
+      tensors: [{ name: "w", type: 0, shape: [4n], offset: 0n, bytes: 16 }],
+    });
+    const tensorPath = join(root, "tensor-data.gguf");
+    const tensorBytes = fixture.bytes.subarray(0, fixture.dataOffset + 8);
+    await writeFile(tensorPath, tensorBytes);
+    const tensorResult = await cli.run({
+      arguments: ["inspect-model-artifact", tensorPath, "--json"],
+    });
+    expect(tensorResult.exitCode, tensorResult.stderr).toBe(1);
+    const expectedDetails = {
+      operation: "inspect_model_artifact",
+      path: tensorPath,
+      failure_kind: "truncated",
+      format: "model",
+      offset: fixture.dataOffset,
+      field: "tensors.w.data_offset",
+      available_bytes: 8,
+      required_bytes: 16,
+    };
+    expect(tensorResult.json).toMatchObject({
+      code: "unsupported_target",
+      category: "unsupported_target",
+      retry_class: "never",
+      details: {
+        ...expectedDetails,
+        partial_observation: {
+          normalized_result: {
+            declared_tensor_count: 1,
+            tensor_declarations: [{ name: "w", file_offset: null }],
+          },
+        },
+      },
+    });
+    const tensorError = parseMcpToolError(
+      await call("inspect_model_artifact", { path: tensorPath }),
+    ).error;
+    const cliDetails = (
+      tensorResult.json as { details: Record<string, unknown> }
+    ).details;
+    const { partial_observation: _cliPartial, ...cliFactsWithoutPartial } =
+      cliDetails;
+    expect(tensorError.details).toMatchObject({
+      ...cliFactsWithoutPartial,
+      partial_observation: {
+        kind: "retained-evidence",
+        evidence_id: expect.any(String),
+      },
+    });
+    expect(tensorError.remediation).toEqual(
+      (tensorResult.json as { remediation: unknown }).remediation,
+    );
   },
 );
 
@@ -155,8 +315,6 @@ cliTest(
     for (const blockBytes of [36, 40]) {
       const path = join(root, `blocks-${String(blockBytes)}.gguf`);
       const base = ggufFixture();
-      // Released layouts share GGUF v3/type 9/quantization version 2.
-      // Trailing alignment space is not a storage-layout declaration.
       const fixture = ggufFixture({
         metadata: [
           { key: "general.quantization_version", type: 4, value: base.u32(2) },
@@ -218,9 +376,9 @@ cliTest(
         path,
         hash: "full",
       });
-      expect(response.isError, JSON.stringify(response)).not.toBe(true);
-      const summary = modelArtifactSummaryViewResultSchema.parse(
-        parseEvidence(response.structuredContent).normalized_result,
+      const summary = evidenceResult(
+        response,
+        modelArtifactSummaryViewResultSchema,
       );
       expect(summary.summary).toMatchObject({
         artifact: { path, sha256 },
@@ -356,8 +514,6 @@ cliTest(
     for (const layout of ["legacy", "modern"] as const) {
       const path = join(root, `${layout}.gguf`);
       const base = ggufFixture();
-      // Authored bodies follow released source sizes; historical producers are
-      // not executed. Both files carry the same version and global file type.
       const declarations = [
         { name: "control", type: 0, shape: [4n], bytes: 16, label: "F32" },
         {
@@ -445,9 +601,9 @@ cliTest(
         path,
         hash: "full",
       });
-      expect(mcpResponse.isError, JSON.stringify(mcpResponse)).not.toBe(true);
-      const summary = modelArtifactSummaryViewResultSchema.parse(
-        parseEvidence(mcpResponse.structuredContent).normalized_result,
+      const summary = evidenceResult(
+        mcpResponse,
+        modelArtifactSummaryViewResultSchema,
       );
       const sha256 = createHash("sha256").update(fixture.bytes).digest("hex");
       expect(summary.summary).toMatchObject({
@@ -542,9 +698,6 @@ cliTest(
     const offsetFailure = parseMcpToolError(
       await call("inspect_model_artifact", { path }),
     );
-    // The raw extent is outside this empty file, and that check runs before
-    // the offset is converted to a host number.
-    // The bytes, not the arguments, are at fault, so this is a target refusal.
     expect(offsetFailure.error).toMatchObject({
       code: "unsupported_target",
       category: "unsupported_target",
@@ -556,6 +709,46 @@ cliTest(
       },
     });
     expect(offsetFailure.error).not.toHaveProperty("recovery");
+  },
+);
+
+cliTest(
+  "reports a truncated safetensors header as truncated through the CLI and MCP",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-model-short-safetensors-");
+    const path = join(root, "short.safetensors");
+    const fixture = safetensorsFixture(
+      JSON.stringify({
+        weight: { dtype: "F32", shape: [1], data_offsets: [0, 4] },
+      }).padEnd(64, " "),
+      Buffer.alloc(4),
+    );
+    const bytes = fixture.bytes.subarray(0, 20);
+    await writeFile(path, bytes);
+    const result = await cli.run({
+      arguments: ["inspect-model-artifact", path, "--json"],
+    });
+    expect(result.exitCode, result.stderr).toBe(1);
+    const call = await modelMcp.session.call();
+    const { error } = parseMcpToolError(
+      await call("inspect_model_artifact", { path }),
+    );
+    expectAdapterErrorParity(error, result.json, "inspect_model_artifact");
+    expect(error).toMatchObject({
+      code: "unsupported_target",
+      category: "unsupported_target",
+      retry_class: "never",
+      details: {
+        operation: "inspect_model_artifact",
+        path,
+        failure_kind: "truncated",
+        format: "model",
+        offset: 0,
+        field: "header",
+        available_bytes: 20,
+        required_bytes: 72,
+      },
+    });
   },
 );
 
@@ -587,9 +780,9 @@ it.each(["named", "default", "inventory-only"] as const)(
     await writeFile(path, ggufFixture({ metadata }).bytes);
     const call = await modelMcp.session.call();
     const response = await call("inspect_model_artifact", { path });
-    expect(response.isError, JSON.stringify(response)).not.toBe(true);
-    const summary = modelArtifactSummaryViewResultSchema.parse(
-      parseEvidence(response.structuredContent).normalized_result,
+    const summary = evidenceResult(
+      response,
+      modelArtifactSummaryViewResultSchema,
     );
     const present = kind === "named" || kind === "default";
     expect(summary.summary.chat_template_present).toBe(present);
@@ -629,10 +822,7 @@ it("keeps generated headline keys and imported compound metadata out of compact 
   );
   const call = await modelMcp.session.call();
   const compact = await call("inspect_model_artifact", { path });
-  expect(compact.isError, JSON.stringify(compact)).not.toBe(true);
-  const summary = modelArtifactSummaryViewResultSchema.parse(
-    parseEvidence(compact.structuredContent).normalized_result,
-  );
+  const summary = evidenceResult(compact, modelArtifactSummaryViewResultSchema);
   expect(summary.summary.headlines).toEqual([]);
   const full = parseEvidence(
     (await call("inspect_model_artifact", { path, detail: "complete" }))
@@ -657,9 +847,9 @@ it("keeps generated headline keys and imported compound metadata out of compact 
     source: { kind: "inline", evidence: imported },
     view: { kind: "summary" },
   });
-  expect(page.isError, JSON.stringify(page)).not.toBe(true);
-  const importedSummary = modelArtifactSummaryViewResultSchema.parse(
-    parseEvidence(page.structuredContent).normalized_result,
+  const importedSummary = evidenceResult(
+    page,
+    modelArtifactSummaryViewResultSchema,
   );
   expect(importedSummary.summary.headlines).toEqual([]);
 });
@@ -769,10 +959,7 @@ it("bounds compact model warnings and omits unselected long labels while retaini
     path,
     detail: "complete",
   });
-  expect(full.isError, JSON.stringify(full)).not.toBe(true);
-  const report = modelArtifactSchema.parse(
-    parseEvidence(full.structuredContent).normalized_result,
-  );
+  const report = evidenceResult(full, modelArtifactSchema);
   expect(report.tensors[0]).toMatchObject({ name, type });
   expect(report.metadata[0]).toMatchObject({ key, value: "kept" });
   expect(report.limitations.join(" ")).toContain(type);
@@ -846,10 +1033,7 @@ const assertHistoricalModelPages = async (
       offset: 100,
     },
   });
-  expect(empty.isError, JSON.stringify(empty)).not.toBe(true);
-  const emptyView = analysisViewResultSchema.parse(
-    parseEvidence(empty.structuredContent).normalized_result,
-  );
+  const emptyView = evidenceResult(empty, analysisViewResultSchema);
   expect(emptyView.coverage).toMatchObject({ total: 0, exhausted: true });
   const unverified = await call("inspect_analysis_view", {
     source: {
@@ -944,9 +1128,9 @@ cliTest(
         fileIdentity(parseEvidence(hashed.structuredContent).subject).sha256,
       ).toBe(createHash("sha256").update(fixture.bytes).digest("hex"));
       const summary = await call("inspect_model_artifact", { path });
-      expect(summary.isError, JSON.stringify(summary)).not.toBe(true);
-      const retained = modelArtifactSummaryViewResultSchema.parse(
-        parseEvidence(summary.structuredContent).normalized_result,
+      const retained = evidenceResult(
+        summary,
+        modelArtifactSummaryViewResultSchema,
       );
       expect(retained.summary.counts.tensors).toBe(report.tensors.length);
       const direct = await call("inspect_model_artifact", {
@@ -1307,9 +1491,9 @@ it("previews PyTorch archive records in the MCP summary and counts the rest", as
   );
   const call = await modelMcp.session.call();
   const response = await call("inspect_model_artifact", { path });
-  expect(response.isError, JSON.stringify(response)).not.toBe(true);
-  const { summary } = modelArtifactSummaryViewResultSchema.parse(
-    parseEvidence(response.structuredContent).normalized_result,
+  const { summary } = evidenceResult(
+    response,
+    modelArtifactSummaryViewResultSchema,
   );
   expect(summary.pytorch).toMatchObject({
     record_count: 31,

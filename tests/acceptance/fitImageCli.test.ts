@@ -1,7 +1,13 @@
 import { createHash } from "node:crypto";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect } from "vitest";
+import { expect, onTestFinished } from "vitest";
+import {
+  inspectInventorySummary,
+  inspectRetainedOccurrences,
+} from "../fixtures/artifactInventoryMcp.js";
+import { parseMcpToolError } from "../fixtures/mcpToolError.js";
+import { callOk, evidenceResult } from "../support/mcp/toolResult.js";
 import { readArtifactInspection } from "../support/cli/artifactInspection.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 import { readTemporaryArtifactExtraction } from "../support/cli/artifactExtraction.js";
@@ -21,7 +27,10 @@ import {
 } from "../../src/domain/firmware/devicetree.fixture.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
-import { artifactInventoryResultSchema } from "../../src/domain/artifactGraph.js";
+import {
+  artifactInventoryResultSchema,
+  artifactExtractionResultSchema,
+} from "../../src/domain/artifactGraph.js";
 
 const cases = [
   { mode: "embedded", bytes: FIT_EMBEDDED },
@@ -29,7 +38,7 @@ const cases = [
 ] as const;
 
 cliTest.for(cases)(
-  "inventories and extracts $mode FIT images through the compiled CLI",
+  "compares $mode FIT inventories and extracted bytes across CLI and MCP",
   async ({ bytes }, { cli }) => {
     const directory = await createTestTempDirectory("rea-fit-cli-");
     const source = join(directory, "boot.itb");
@@ -39,10 +48,10 @@ cliTest.for(cases)(
     });
     const { inspection, graph } = readArtifactInspection(inspected);
     expect(graph.manifest.root_format).toBe("fit");
-    expect(
-      graph.occurrences.find((row) => row.logical_path === ".")
-        ?.format_metadata,
-    ).toMatchObject({
+    const root = graph.occurrences.find(
+      (row) => row.logical_path === ".",
+    )?.format_metadata;
+    expect(root).toMatchObject({
       kind: "fit",
       description: "Test FIT",
       default_configuration: "conf-1",
@@ -63,13 +72,53 @@ cliTest.for(cases)(
     });
     const result = readTemporaryArtifactExtraction(extracted);
     expect(result.containment_verified).toBe(true);
-    for (const [path, data] of [
-      ["images/kernel.bin", FIT_KERNEL],
-      ["images/fdt-1.bin", FIT_DEVICETREE],
-    ] as const)
-      expect(
-        Buffer.compare(await readFile(join(result.output_root, path)), data),
-      ).toBe(0);
+    const kernelPath = "images/kernel.bin";
+    const kernel = graph.occurrences.find(
+      (row) => row.logical_path === kernelPath,
+    )?.format_metadata;
+    expect(kernel).toMatchObject({
+      kind: "fit-image",
+      name: "kernel",
+      type: "kernel",
+      arch: "arm64",
+    });
+    const call = await cli.sharedMcpCall!();
+    await callOk(call, "open_binary", { path: source });
+    try {
+      const summary = await inspectInventorySummary(call);
+      expect(summary.summary.root_format_metadata).toEqual(root);
+      const view = await inspectRetainedOccurrences(
+        call,
+        summary.parent_evidence_id,
+        {
+          logical_paths: [kernelPath],
+          fields: ["logical_path", "format_metadata"],
+        },
+      );
+      expect(view).toMatchObject({
+        kind: "inventory",
+        items: [{ logical_path: kernelPath, format_metadata: kernel }],
+      });
+      const mcp = evidenceResult(
+        await call("extract_artifact", {}),
+        artifactExtractionResultSchema,
+      );
+      onTestFinished(() =>
+        rm(mcp.output_root, { recursive: true, force: true }),
+      );
+      expect(mcp.containment_verified).toBe(true);
+      for (const [path, data] of [
+        [kernelPath, FIT_KERNEL],
+        ["images/fdt-1.bin", FIT_DEVICETREE],
+      ] as const) {
+        const cliBytes = await readFile(join(result.output_root, path));
+        expect(cliBytes.equals(data)).toBe(true);
+        const mcpBytes = await readFile(join(mcp.output_root, path));
+        expect(mcpBytes.equals(cliBytes)).toBe(true);
+      }
+    } finally {
+      await callOk(call, "close_binary");
+    }
   },
 );
 
@@ -113,21 +162,37 @@ cliTest("reports the fixed FIT devicetree depth limit", async ({ cli }) => {
   });
 });
 
-cliTest("rejects a FIT hash mismatch through the CLI", async ({ cli }) => {
-  const directory = await createTestTempDirectory("rea-fit-invalid-cli-");
-  const source = join(directory, "boot.itb");
-  const bytes = Buffer.from(FIT_EXTERNAL);
-  const kernel = bytes.indexOf(FIT_KERNEL);
-  bytes[kernel] = (bytes[kernel] ?? 0) ^ 1;
-  await writeFile(source, bytes);
-  const result = await cli.run({
-    arguments: ["inspect-artifact", source, "--json"],
-  });
-  expect(result.exitCode).not.toBe(0);
-  expect(result.stdout + result.stderr).toContain(
-    "FIT image kernel hash-1 crc32 does not match",
-  );
-});
+cliTest(
+  "reports the same FIT kernel CRC failure through CLI and MCP",
+  async ({ cli }) => {
+    const directory = await createTestTempDirectory("rea-fit-invalid-cli-");
+    const source = join(directory, "boot.itb");
+    const bytes = Buffer.from(FIT_EXTERNAL);
+    const kernel = bytes.indexOf(FIT_KERNEL);
+    bytes[kernel] = (bytes[kernel] ?? 0) ^ 1;
+    await writeFile(source, bytes);
+    const result = await cli.run({
+      arguments: ["inspect-artifact", source, "--json"],
+    });
+    expect(result.exitCode).not.toBe(0);
+    const detail = "FIT image kernel hash-1 crc32 does not match";
+    expect(result.stdout + result.stderr).toContain(detail);
+    const call = await cli.sharedMcpCall!();
+    await callOk(call, "open_binary", { path: source });
+    try {
+      const invalid = await call("inspect_artifact", {});
+      expect(parseMcpToolError(invalid).error).toMatchObject({
+        category: "integrity_mismatch",
+        details: {
+          reason: "integrity",
+          detail: expect.stringContaining(detail),
+        },
+      });
+    } finally {
+      await callOk(call, "close_binary");
+    }
+  },
+);
 
 cliTest.for([
   { label: "known", properties: { algo: dtString("aes256") } },

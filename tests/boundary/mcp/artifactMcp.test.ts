@@ -1,3 +1,4 @@
+import { javaClassFile } from "../../fixtures/javaClassFile.js";
 import {
   fileIdentity,
   fileSubjectDisplay,
@@ -76,9 +77,10 @@ it("refuses an artifact parent and summary when its actual inventory source cann
     "rea-artifact-source-refusal-mcp-",
   );
   const archive = join(root, "fixture.zip");
-  const zip = new ZipWriter(new Uint8ArrayWriter());
-  await zip.add("main.js", new TextReader("console.log('source');\n"));
-  await writeFile(archive, await zip.close());
+  await writeFile(
+    archive,
+    await createSingleEntryZip("main.js", "console.log('source');\n"),
+  );
   const session = await createArtifactBinarySession({});
   ownArtifactSession(session, onTestFinished);
   const client = await connect(mcp, session, "artifact-source-refusal");
@@ -211,9 +213,10 @@ it("extracts an active archive through MCP when requested", async ({
 }) => {
   const root = await createTestTempDirectory("rea-artifact-extract-mcp-");
   const archive = join(root, "fixture.zip");
-  const zip = new ZipWriter(new Uint8ArrayWriter());
-  await zip.add("main.js", new TextReader("console.log('extract');\n"));
-  await writeFile(archive, await zip.close());
+  await writeFile(
+    archive,
+    await createSingleEntryZip("main.js", "console.log('extract');\n"),
+  );
 
   const session = createTestBinarySession(new ArtifactProvider(process.env));
   ownArtifactSession(session, onTestFinished);
@@ -562,15 +565,14 @@ it("returns full artifact graphs inline and compares changed inventories", async
   const directory = await createTestTempDirectory("rea-artifact-mcp-");
   const archive = join(directory, "fixture.ipa");
   const changedArchive = join(directory, "changed.ipa");
-  const writer = new ZipWriter(new Uint8ArrayWriter());
-  await writer.add("Payload/Fixture.app/main.js", new TextReader("main();"));
-  await writeFile(archive, await writer.close());
-  const changedWriter = new ZipWriter(new Uint8ArrayWriter());
-  await changedWriter.add(
-    "Payload/Fixture.app/main.js",
-    new TextReader("changed();"),
+  await writeFile(
+    archive,
+    await createSingleEntryZip("Payload/Fixture.app/main.js", "main();"),
   );
-  await writeFile(changedArchive, await changedWriter.close());
+  await writeFile(
+    changedArchive,
+    await createSingleEntryZip("Payload/Fixture.app/main.js", "changed();"),
+  );
   const session = createTestBinarySession(new ArtifactProvider(process.env));
   ownArtifactSession(session, onTestFinished);
   const client = await connect(mcp, session, "artifact-mcp-test");
@@ -696,9 +698,7 @@ it("compares summary Evidence through retained complete inspection parents", asy
   const directory = await createTestTempDirectory("rea-artifact-summary-mcp-");
   const archive = join(directory, "one.zip");
   const changedArchive = join(directory, "two.zip");
-  const writer = new ZipWriter(new Uint8ArrayWriter());
-  await writer.add("a.txt", new TextReader("same"));
-  await writeFile(archive, await writer.close());
+  await writeFile(archive, await createSingleEntryZip("a.txt", "same"));
   const changedWriter = new ZipWriter(new Uint8ArrayWriter());
   await changedWriter.add("a.txt", new TextReader("same"));
   await changedWriter.add("b.txt", new TextReader("new"));
@@ -956,8 +956,6 @@ const verifyComparableDeclarations = async (
   declarationsPath: string,
   declarationsCopyPath: string,
 ) => {
-  // Complete PyInstaller declarations can prove equality even when their
-  // payloads were not hashed. Verification must reuse that producer rule.
   const manifest = artifactInventoryResultSchema.parse(
     clean.normalized_result,
   ).manifest;
@@ -1163,9 +1161,10 @@ it("discovers artifact target prerequisites and preserves typed MCP refusals", a
   onTestFinished,
 }) => {
   const root = await createTestTempDirectory("rea-artifact-availability-mcp-");
-  const zip = new ZipWriter(new Uint8ArrayWriter());
-  await zip.add("a.txt", new TextReader("hello"));
-  await writeFile(join(root, "sample.zip"), await zip.close());
+  await writeFile(
+    join(root, "sample.zip"),
+    await createSingleEntryZip("a.txt", "hello"),
+  );
   await writeFile(
     join(root, "plain.plist"),
     "<plist><dict><key>hello</key><string>world</string></dict></plist>",
@@ -1174,6 +1173,7 @@ it("discovers artifact target prerequisites and preserves typed MCP refusals", a
     join(root, "keyed.plist"),
     "<plist><dict><key>$archiver</key><string>NSKeyedArchiver</string><key>$objects</key><array><string>$null</string><string>hello</string></array><key>$top</key><dict><key>root</key><dict><key>CF$UID</key><integer>1</integer></dict></dict></dict></plist>",
   );
+  await writeFile(join(root, "Hello.class"), javaClassFile());
   const header = Buffer.alloc(32);
   header.writeUInt32LE(0xfeedfacf, 0);
   header.writeUInt32LE(0x01000007, 4);
@@ -1197,6 +1197,7 @@ it("discovers artifact target prerequisites and preserves typed MCP refusals", a
     "decode_interface_builder",
     "inspect_asset_catalog",
     "inspect_keyed_archive",
+    "inspect_jvm_members",
     "trace_dylib_resolution",
   ];
   const availability = async () => {
@@ -1218,6 +1219,7 @@ it("discovers artifact target prerequisites and preserves typed MCP refusals", a
       });
     for (const filename of [
       "sample.zip",
+      "Hello.class",
       "plain.plist",
       "keyed.plist",
       "standalone",
@@ -1235,7 +1237,8 @@ it("discovers artifact target prerequisites and preserves typed MCP refusals", a
       const groups = await availability();
       for (const name of operations) {
         const supported =
-          filename === "Fixture.app" ||
+          (filename === "Fixture.app" && name !== "inspect_jvm_members") ||
+          (filename === "Hello.class" && name === "inspect_jvm_members") ||
           (filename.endsWith(".plist") && name === "inspect_keyed_archive") ||
           (["standalone", "Tool.app"].includes(filename) &&
             name === "trace_dylib_resolution");
@@ -1246,7 +1249,11 @@ it("discovers artifact target prerequisites and preserves typed MCP refusals", a
         });
         if (!supported) {
           expect(group?.remediation).toMatch(/requires an active/);
-          const refused = await client.callTool({ name, arguments: {} });
+          const refused = await client.callTool({
+            name,
+            arguments:
+              name === "inspect_jvm_members" ? { table: "methods" } : {},
+          });
           expect(parseMcpToolError(refused)).toMatchObject({
             error: { code: "unsupported_target" },
           });
@@ -1289,7 +1296,7 @@ it("discovers artifact target prerequisites and preserves typed MCP refusals", a
         expect(
           groups.find((group) => group.names.includes(name)),
           `${format} ${name}`,
-        ).toMatchObject({ available: true });
+        ).toMatchObject({ available: name !== "inspect_jvm_members" });
       const inspected = await client.callTool({
         name: "inspect_keyed_archive",
         arguments: { path: "Contents/state.plist" },
@@ -1602,7 +1609,6 @@ it("evaluates hypotheses for an unchanged artifact member the comparison omits f
       status: "correlated",
       correlations: { items: [{ static: { status: "changed" } }] },
     });
-    // A path neither inventory observed is still a malformed selector.
     const absent = await correlate("lib/missing.js", "both_unchanged");
     expect(absent.isError).toBe(true);
     expect(parseMcpToolError(absent).error).toMatchObject({
