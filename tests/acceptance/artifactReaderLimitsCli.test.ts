@@ -21,6 +21,7 @@ import {
   androidVbmetaDescriptorCountOverflow,
 } from "../../src/domain/firmware/androidVbmeta.fixture.js";
 import type { ArtifactReaderLimitsInput } from "../../src/domain/artifactReaderLimits.js";
+import { buildIso9660Image } from "../../src/domain/iso9660/iso9660.fixture.js";
 import {
   artifactExtractionResultSchema,
   artifactInventoryResultSchema,
@@ -167,6 +168,22 @@ const readers: readonly ReaderCase[] = [
     lower: { wxapkg: { table_bytes: 1 } },
     raised: { wxapkg: { table_bytes: 4096 } },
     parameter: "artifact_limits.wxapkg.table_bytes",
+    value: 1,
+  },
+  {
+    format: "iso9660",
+    expansion: { bytes: 25, boundary: "capacity" },
+    create: () =>
+      buildIso9660Image({
+        files: [
+          { path: "first.bin", bytes: Buffer.alloc(5) },
+          { path: "second.bin", bytes: Buffer.alloc(7) },
+          { path: "dir/last.bin", bytes: Buffer.alloc(13) },
+        ],
+      }).bytes,
+    lower: { iso9660: { directory_bytes: 1 } },
+    raised: { iso9660: { directory_bytes: 4096 } },
+    parameter: "artifact_limits.iso9660.directory_bytes",
     value: 1,
   },
   {

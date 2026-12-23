@@ -1015,11 +1015,13 @@ file. Omission retains each archive's encoded-size-derived default. The
 .NET bundle group's own `expanded_bytes` controls its independently enforced
 bundle expansion.
 
-For Bun standalone, Node.js SEA, Deno standalone, and wxapkg files, the reader
-counts all declared member bytes in a valid listing before returning entries.
-If the total exceeds the budget, `reader_limit.required_value` gives the
-byte count needed to retry the listing. Two entries that share a stored range
-both count. Other limits, including path and metadata limits, still apply.
+The Bun standalone, Node.js SEA, Deno standalone, wxapkg and ISO 9660 readers
+count the declared bytes of readable members before returning entries. ISO 9660
+counts files in every directory of the selected tree and skips interleaved
+contents it cannot read. Two entries that share a stored range both count.
+If the total exceeds the budget, `reader_limit.required_value` gives the byte
+count needed to retry the listing. Directory, path and metadata limits can
+stop the listing before the total is known.
 
 Mega Drive and Genesis ROM inventory admits a linear image of at most 8 MiB
 (`The Mega Drive ROM byte ceiling`, 8388608 bytes) and an SMD copier dump of
