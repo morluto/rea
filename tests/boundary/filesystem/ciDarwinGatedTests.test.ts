@@ -386,6 +386,36 @@ it("recognizes platform gates that call named Node OS imports", () => {
   ).toBe(true);
 });
 
+it("recognizes platform gates that call default or namespace Node OS imports", () => {
+  expect(
+    isWindowsX64GatedTestSource(
+      'import os from "node:os"; it.runIf(os.platform() === "win32")("win", () => {});',
+    ),
+  ).toBe(true);
+  expect(
+    isWindowsX64GatedTestSource(
+      'import * as host from "os"; it.runIf(host.platform() === "win32" && host.arch() === "x64")("win", () => {});',
+    ),
+  ).toBe(true);
+  expect(
+    isDarwinGatedTestSource(
+      'import os from "node:os"; it.runIf(os.platform() === "darwin")("mac", () => {});',
+    ),
+  ).toBe(true);
+});
+
+it.each([
+  'import os from "./os";',
+  'const os = { platform: () => "win32" };',
+  'import type os from "node:os";',
+])("ignores unrelated or type-only default OS imports after %s", (setup) => {
+  expect(
+    isWindowsX64GatedTestSource(
+      `${setup} it.runIf(os.platform() === "win32")("win", () => {});`,
+    ),
+  ).toBe(false);
+});
+
 it.each([
   'import { platform } from "./os";',
   'import type { platform } from "node:os";',

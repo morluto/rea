@@ -160,6 +160,22 @@ const namedNodeImport = (path, moduleName) => {
   return imported.type === "Identifier" ? imported.name : imported.value;
 };
 
+const defaultNodeImport = (path, moduleName) => {
+  if (!path.isIdentifier()) return false;
+  const binding = path.scope.getBinding(path.node.name);
+  if (
+    !binding?.path.isImportDefaultSpecifier() &&
+    !binding?.path.isImportNamespaceSpecifier()
+  )
+    return false;
+  const declaration = binding.path.parentPath.node;
+  return (
+    declaration.type === "ImportDeclaration" &&
+    declaration.importKind !== "type" &&
+    [`node:${moduleName}`, moduleName].includes(declaration.source.value)
+  );
+};
+
 const readsNodeProcess = (path) => {
   const binding = path.scope.getBinding("process");
   if (binding === undefined) return true;
@@ -251,11 +267,18 @@ const evaluate = (path, platform, values = new Map()) => {
         : UNKNOWN;
     }
     case "CallExpression": {
+      const { callee } = node;
       if (node.arguments.length === 0) {
         const imported = namedNodeImport(path.get("callee"), "os");
-        return hostValue(imported, platform);
+        if (imported !== undefined) return hostValue(imported, platform);
+        const member = directMemberName(callee);
+        if (
+          member !== undefined &&
+          defaultNodeImport(path.get("callee").get("object"), "os")
+        )
+          return hostValue(member, platform);
+        return UNKNOWN;
       }
-      const { callee } = node;
       if (
         directMemberName(callee) !== "includes" ||
         node.arguments.length !== 1
