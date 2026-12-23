@@ -2,7 +2,6 @@ import { buildManagedPeFixture } from "../../src/dotnet/ManagedPe.fixture.js";
 import { readManagedFixtureMetadataLayout } from "../../src/dotnet/ManagedPeMetadata.fixture.js";
 import { readTypeDefinitionRowFacts } from "../../src/domain/managed/managedTypeDefinitionRows.js";
 
-/** Select TypeDef list coordinates while retaining the fixture's readable member rows. */
 export const managedMemberListStartsFixture = (
   fields: readonly number[],
   methods: readonly number[],

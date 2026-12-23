@@ -1,4 +1,9 @@
-import { binaryPlistObjectTable } from "../../../tests/fixtures/binaryPlistObjectTable.js";
+import {
+  binaryPlistFromObjects,
+  binaryPlistInt64 as int64,
+  binaryPlistObjectTable,
+  binaryPlistUid,
+} from "../../../tests/fixtures/binaryPlistObjectTable.js";
 import { describe, expect, it } from "vitest";
 import { parseBinary } from "plist";
 
@@ -15,14 +20,17 @@ import {
   isPlistDecodeBudgetFailure,
 } from "./propertyListDecodeBudget.js";
 
+const numberProjectionPlan = (bytes: Buffer, budget = 1024 * 1024) =>
+  estimateBinaryPlistExpansion(bytes, budget, { numberProjection: true });
+
 const dataObjectWithUnusedOverlappingInteger = (): Buffer => {
   const bytes = Buffer.alloc(66);
-  bytes[8] = 0xa1; // One-element array referencing data object 1.
+  bytes[8] = 0xa1;
   bytes[9] = 1;
-  bytes[10] = 0x4f; // Data object with an extended length of 18 bytes.
+  bytes[10] = 0x4f;
   bytes[11] = 0x10;
   bytes[12] = 18;
-  bytes[13] = 0x14; // An unused object-table entry points into this data.
+  bytes[13] = 0x14;
   bytes.fill(0xff, 14, 30);
   bytes[30] = 0;
   return binaryPlistObjectTable(bytes, [8, 10, 13], 31);
@@ -32,7 +40,7 @@ const integerPayloadContainingDate = (): Buffer => {
   const bytes = Buffer.alloc(63);
   bytes.set([0xa2, 1, 2, 0x14], 8);
   bytes.fill(0, 12, 28);
-  bytes[18] = 0x33; // Reachable date marker aliases the 128-bit integer payload.
+  bytes[18] = 0x33;
   bytes.writeDoubleBE(0.1005, 19);
   return binaryPlistObjectTable(bytes, [8, 11, 18], 28);
 };
@@ -40,7 +48,7 @@ const integerPayloadContainingDate = (): Buffer => {
 const integerPayloadContainingReal = (): Buffer => {
   const bytes = Buffer.alloc(57);
   bytes.set([0xa2, 1, 2, 0x13], 8);
-  bytes[12] = 0x23; // Reachable real marker aliases the int64 payload.
+  bytes[12] = 0x23;
   bytes.writeDoubleBE(1, 13);
   return binaryPlistObjectTable(bytes, [8, 11, 12], 22);
 };
@@ -120,9 +128,7 @@ describe("binary plist date precision", () => {
       bytes[8] = 0x33;
       bytes.writeDoubleBE(seconds, 9);
       binaryPlistObjectTable(bytes, [8], 17);
-      const plan = estimateBinaryPlistExpansion(bytes, 1024 * 1024, {
-        numberProjection: true,
-      });
+      const plan = numberProjectionPlan(bytes);
       const metadata = scanBinaryPlistScalars(bytes, plan);
       expect(binaryDateRequiresExactSeconds(seconds)).toBe(false);
       const decoded = parseBinary(
@@ -201,19 +207,8 @@ describe("binary plist scalar bounds", () => {
   );
 });
 
-const binaryPlistWithUid = (width: number, inputValue: bigint): Buffer => {
-  let value = inputValue;
-  const record = Buffer.alloc(width + 1);
-  record[0] = 0x80 | (width - 1);
-  for (let byte = width - 1; byte >= 0; byte -= 1) {
-    record[byte + 1] = Number(value & 0xffn);
-    value >>= 8n;
-  }
-  const offsetTable = 8 + record.length;
-  const bytes = Buffer.alloc(offsetTable + 1 + 32);
-  record.copy(bytes, 8);
-  return binaryPlistObjectTable(bytes, [8], offsetTable);
-};
+const binaryPlistWithUid = (width: number, value: bigint): Buffer =>
+  binaryPlistFromObjects([binaryPlistUid(width, value)]);
 
 describe("binary plist UID widths", () => {
   it.each([
@@ -289,7 +284,6 @@ describe("binary plist UID widths", () => {
       }),
     );
 
-    // An eight-byte string length with only two bytes before the table.
     const cutLength = Buffer.alloc(50);
     cutLength.set([0x5f, 0x13, 0, 0], 8);
     binaryPlistObjectTable(cutLength, [8], 12);
@@ -343,9 +337,7 @@ describe("binary plist number rewriting", () => {
   it("does not rewrite a wide integer when a date aliases its payload", () => {
     const bytes = integerPayloadContainingDate();
     const original = Buffer.from(bytes);
-    const plan = estimateBinaryPlistExpansion(bytes, 1024 * 1024, {
-      numberProjection: true,
-    });
+    const plan = numberProjectionPlan(bytes);
     const metadata = scanBinaryPlistScalars(bytes, plan);
 
     expect(metadata.literals.incomplete).toBe(false);
@@ -358,11 +350,9 @@ describe("binary plist number rewriting", () => {
     expect(plan.reachableWideIntegerOffsets).toEqual([11]);
     expect(plan.overlappingWideIntegerOffsets).toEqual([11]);
     expect(plan.overlappingDateOffsets).toEqual([18]);
-    expect(() =>
-      estimateBinaryPlistExpansion(bytes, plan.estimatedBytes - 1, {
-        numberProjection: true,
-      }),
-    ).toThrow(/budget/u);
+    expect(() => numberProjectionPlan(bytes, plan.estimatedBytes - 1)).toThrow(
+      /budget/u,
+    );
     const decoded = decodeBinaryPlistScalars(bytes, metadata, plan);
     expect(decoded).not.toBe(bytes);
     const layout = readBinaryPlistLayout(decoded);
@@ -385,11 +375,6 @@ describe("binary plist number rewriting", () => {
   });
 });
 
-/**
- * Three-element array whose last two entries share one scalar record, beside
- * an unrelated Int64 sibling. Objects: array, shared scalar, duplicate entry,
- * sibling.
- */
 const sharedScalarEntries = (scalar: Buffer): Buffer => {
   const sibling = Buffer.alloc(9);
   sibling[0] = 0x13;
@@ -408,27 +393,14 @@ const sharedScalarEntries = (scalar: Buffer): Buffer => {
   );
 };
 
-const int64 = (value: bigint): Buffer => {
-  const bytes = Buffer.alloc(9);
-  bytes[0] = 0x13;
-  bytes.writeBigInt64BE(value, 1);
-  return bytes;
-};
-
 describe("binary plist shared object-table entries", () => {
-  const plan = (bytes: Buffer) =>
-    estimateBinaryPlistExpansion(bytes, 1024 * 1024, {
-      numberProjection: true,
-    });
-
   it("keeps every exact integer when two entries share one Int64 record", () => {
     const bytes = sharedScalarEntries(int64(9007199254740993n));
     const original = Buffer.from(bytes);
-    const scalarPlan = plan(bytes);
+    const scalarPlan = numberProjectionPlan(bytes);
     const metadata = scanBinaryPlistScalars(bytes, scalarPlan);
 
     expect(metadata.literals.incomplete).toBe(false);
-    // The shared record is one source literal, not two.
     expect(metadata.literals.unsafeIntegerLiterals).toBe(2);
     const decoded = decodeBinaryPlistScalars(bytes, metadata, scalarPlan);
     const parsed = projectPlistValue(parseBinary(decoded));
@@ -451,7 +423,7 @@ describe("binary plist shared object-table entries", () => {
     wide.writeBigUInt64BE(2n, 9);
     const bytes = sharedScalarEntries(wide);
     const original = Buffer.from(bytes);
-    const scalarPlan = plan(bytes);
+    const scalarPlan = numberProjectionPlan(bytes);
     const metadata = scanBinaryPlistScalars(bytes, scalarPlan);
 
     expect(metadata.literals.incomplete).toBe(false);
@@ -475,7 +447,7 @@ describe("binary plist shared object-table entries", () => {
     date[0] = 0x33;
     date.writeDoubleBE(0.1005, 1);
     const bytes = sharedScalarEntries(date);
-    const scalarPlan = plan(bytes);
+    const scalarPlan = numberProjectionPlan(bytes);
     const metadata = scanBinaryPlistScalars(bytes, scalarPlan);
 
     expect(metadata.literals.incomplete).toBe(false);
@@ -498,7 +470,6 @@ describe("binary plist shared object-table entries", () => {
   it("still reports metadata incomplete for an out-of-range entry", () => {
     const bytes = sharedScalarEntries(int64(9007199254740993n));
     expect(scanBinaryPlistScalars(bytes).literals.incomplete).toBe(false);
-    // Repoint the duplicate into the header, before the object region.
     const table = Number(bytes.readBigUInt64BE(bytes.length - 8));
     bytes[table + 2] = 7;
     expect(bytes.subarray(0, 8).toString("ascii")).toBe("bplist00");
@@ -517,9 +488,7 @@ describe("binary plist shared object-table entries", () => {
 describe("binary plist numeric association", () => {
   it("keeps an overlapping int64 exact without rewriting either object", () => {
     const bytes = integerPayloadContainingReal();
-    const plan = estimateBinaryPlistExpansion(bytes, 1024 * 1024, {
-      numberProjection: true,
-    });
+    const plan = numberProjectionPlan(bytes);
     const metadata = scanBinaryPlistScalars(bytes, plan);
 
     expect(metadata.literals.incomplete).toBe(false);
@@ -556,9 +525,7 @@ describe("binary plist numeric association", () => {
 
   it("does not associate unreachable overlapping integers with a reachable real", () => {
     const bytes = unreachableOverlappingIntegerAndReal();
-    const plan = estimateBinaryPlistExpansion(bytes, 1024 * 1024, {
-      numberProjection: true,
-    });
+    const plan = numberProjectionPlan(bytes);
     const sourceMetadata = scanBinaryPlistScalars(bytes);
     const metadata = scanBinaryPlistScalars(bytes, plan);
 
@@ -585,20 +552,14 @@ describe("binary plist numeric association", () => {
 describe("binary plist scalar clone budgeting", () => {
   it("widens offset entries and budgets isolated date clones before allocation", () => {
     const bytes = dateInsideDataWithLargeOffsetTable();
-    const plan = estimateBinaryPlistExpansion(bytes, 1024 * 1024, {
-      numberProjection: true,
-    });
+    const plan = numberProjectionPlan(bytes);
     expect(plan.overlappingDateOffsets).toEqual([13]);
     expect(plan.datePrecisionOverlapCount).toBe(1);
-    expect(() =>
-      estimateBinaryPlistExpansion(bytes, plan.estimatedBytes - 1, {
-        numberProjection: true,
-      }),
-    ).toThrow(/budget/u);
+    expect(() => numberProjectionPlan(bytes, plan.estimatedBytes - 1)).toThrow(
+      /budget/u,
+    );
     expect(
-      estimateBinaryPlistExpansion(bytes, plan.estimatedBytes, {
-        numberProjection: true,
-      }).estimatedBytes,
+      numberProjectionPlan(bytes, plan.estimatedBytes).estimatedBytes,
     ).toBe(plan.estimatedBytes);
 
     const metadata = scanBinaryPlistScalars(bytes);
@@ -622,11 +583,9 @@ it.each([4n, 0xffffffffffffffffn])(
     expect(scanBinaryPlistScalars(bytes)).toEqual(expected);
     expect(expected.literals.incomplete).toBe(false);
     expect(expected.literals.unsafeIntegerLiterals).toBe(2);
-    expect(() =>
-      estimateBinaryPlistExpansion(bytes, 1024 * 1024, {
-        numberProjection: true,
-      }),
-    ).toThrow("binary plist trailer or object table is invalid");
+    expect(() => numberProjectionPlan(bytes)).toThrow(
+      "binary plist trailer or object table is invalid",
+    );
   },
 );
 

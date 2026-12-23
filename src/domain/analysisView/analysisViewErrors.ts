@@ -23,7 +23,6 @@ const withParentNote = (narrowing: string): string =>
     ? narrowing
     : `${ANALYSIS_VIEW_REFUSAL_PARENT_NOTE} ${narrowing}`;
 
-/** Recovery belongs to the view projection, not to the MCP transport. */
 export const ANALYSIS_VIEW_PAGE_BUDGET_RECOVERY = fixedAllowanceOptions(
   ANALYSIS_VIEW_PAGE_ALLOWANCE,
   "bytes",
@@ -34,7 +33,6 @@ export const ANALYSIS_VIEW_PAGE_BUDGET_RECOVERY = fixedAllowanceOptions(
   },
 );
 
-/** Refuse an oversized page while retaining the view's selection and recovery. */
 export const analysisViewPageTooLarge = (
   parentEvidenceId: string,
   reason: string,
@@ -65,29 +63,29 @@ export const analysisViewPageTooLarge = (
     ),
   );
 
-/** Construct a typed input failure for one selected-view constraint. */
 export const analysisViewInputError = (
   issues: readonly AnalysisInputIssue[],
 ): AnalysisInputError =>
   new AnalysisInputError(INSPECT_ANALYSIS_VIEW_OPERATION, undefined, issues);
 
-/** An invalid selection or field within the requested view. */
+const invalidViewInput = (
+  path: AnalysisInputIssue["path"],
+  message: string,
+): Result<never, AnalysisInputError> =>
+  err(analysisViewInputError([{ path, reason: "invalid_value", message }]));
+
 export const invalidAnalysisView = (
   message: string,
   ...fields: string[]
 ): Result<never, AnalysisInputError> =>
-  err(
-    analysisViewInputError([
-      { path: ["view", ...fields], reason: "invalid_value", message },
-    ]),
-  );
+  invalidViewInput(["view", ...fields], message);
 
-/** The parent Evidence subject does not identify the artifact required by the view. */
+export const invalidAnalysisViewOperation = (
+  message: string,
+): Result<never, AnalysisInputError> =>
+  invalidViewInput(["source", "operation"], message);
+
 export const invalidAnalysisViewSubject = (
   message: string,
 ): Result<never, AnalysisInputError> =>
-  err(
-    analysisViewInputError([
-      { path: ["source", "subject"], reason: "invalid_value", message },
-    ]),
-  );
+  invalidViewInput(["source", "subject"], message);

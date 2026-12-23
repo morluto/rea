@@ -1,5 +1,6 @@
 import { dirname, join, posix, win32 } from "node:path";
 import {
+  joinClientPath,
   vscodeUserDirectory,
   type ClientRootContext,
 } from "./ClientConfigRoots.js";
@@ -11,7 +12,6 @@ import {
   type ClientInlineConfiguration,
 } from "./ClientConfigurationDocument.js";
 
-/** Names from Kilo v7.8.27 loadGlobal and config-directory merge order. */
 export const KILO_GLOBAL_FILES = [
   "config.json",
   "kilo.json",
@@ -35,11 +35,6 @@ export interface KiloConfigDirectory {
   readonly authority: KiloFileLayer["authority"];
 }
 
-/**
- * How one caller turns a configured path into the path Kilo reads. `rea mcp
- * add` resolves it against its working directory; the client table refuses a
- * relative one because Kilo's own working directory is unknown.
- */
 export interface KiloLocationContext {
   readonly root: ClientRootContext;
   readonly path: (path: string) => string;
@@ -60,11 +55,9 @@ export const observedFiles = async (
   return ok(files);
 };
 
-/** Kilo's Global.Path.config: xdg-basedir's config home joined with "kilo". */
 export const kiloRoot = ({ root, path }: KiloLocationContext): string => {
   const joinPath = root.platform === "win32" ? win32.join : posix.join;
   const xdg = root.env.XDG_CONFIG_HOME;
-  // Appending a child first can turn an incomplete Windows root into a share.
   return xdg
     ? joinPath(path(xdg), "kilo")
     : joinPath(path(root.home), ".config", "kilo");
@@ -79,7 +72,6 @@ const kiloHomePaths = ({
   return [joinPath(home, ".kilocode"), joinPath(home, ".kilo")];
 };
 
-/** Kilo's legacy and current home folders, when present. */
 export const kiloHomeDirectories = async (
   context: KiloLocationContext,
 ): Promise<Result<KiloConfigDirectory[], ConfigurationError>> => {
@@ -134,10 +126,6 @@ export const kiloExplicitDirectory = ({
 }: KiloLocationContext): string | undefined =>
   root.env.KILO_CONFIG_DIR ? path(root.env.KILO_CONFIG_DIR) : undefined;
 
-/**
- * KILO_CONFIG_CONTENT, which Kilo merges over every file layer. A value Kilo
- * would read but REA cannot parse is refused rather than ignored.
- */
 export const kiloInlineConfiguration = (
   root: ClientRootContext,
 ): Result<ClientInlineConfiguration | undefined, ConfigurationError> => {
@@ -154,7 +142,6 @@ export const kiloInlineConfiguration = (
       );
 };
 
-/** Kilo's user-scope write target, its file layers in load order, and evidence. */
 export interface KiloGlobalLocation {
   readonly configPath: string;
   readonly configPaths: readonly string[];
@@ -163,14 +150,14 @@ export interface KiloGlobalLocation {
   readonly discoveryPaths: readonly string[];
 }
 
-/** Evidence that Kilo's VS Code extension is installed. */
 const kiloExtensionStorage = (root: ClientRootContext): string =>
-  join(vscodeUserDirectory(root), "globalStorage", "kilocode.kilo-code");
+  joinClientPath(
+    vscodeUserDirectory(root),
+    root.platform,
+    "globalStorage",
+    "kilocode.kilo-code",
+  );
 
-/**
- * The location before any probe: `kilo.json` in Kilo's config root, with
- * every candidate layer. Only `kiloGlobalLocation` decides the write target.
- */
 export const kiloDefaultLocation = (
   context: KiloLocationContext,
 ): KiloGlobalLocation => {
@@ -178,7 +165,6 @@ export const kiloDefaultLocation = (
   const explicit = kiloExplicitFile(context);
   const custom = kiloExplicitDirectory(context);
   const homes = kiloHomePaths(context);
-  // The row is planned for its platform, which tests choose apart from the host.
   const pathApi = context.root.platform === "win32" ? win32 : posix;
   return {
     configPath: pathApi.join(root, "kilo.json"),
@@ -191,8 +177,6 @@ export const kiloDefaultLocation = (
       ),
     ],
     markerPath: root,
-    // Evidence replaces the default probe of every candidate layer, so it
-    // names each folder Kilo reads besides its extension storage.
     discoveryPaths: [
       root,
       ...homes,
@@ -203,11 +187,6 @@ export const kiloDefaultLocation = (
   };
 };
 
-/**
- * Kilo's user-scope layers as Kilo v7.8.27 loads them, and the file it writes:
- * the last present layer, or `kilo.json` in KILO_CONFIG_DIR when that folder
- * holds none yet.
- */
 export const kiloGlobalLocation = async (
   context: KiloLocationContext,
 ): Promise<Result<KiloGlobalLocation, ConfigurationError>> => {

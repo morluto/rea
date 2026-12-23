@@ -5,6 +5,7 @@ import {
 } from "node:http";
 
 import type { Duplex } from "node:stream";
+import { promisify } from "node:util";
 
 import { WebSocket, WebSocketServer } from "ws";
 
@@ -18,7 +19,6 @@ import type {
 } from "./fakeCdpBrowserTypes.js";
 
 export type { FakeCdpBrowser, FakeOptions } from "./fakeCdpBrowserTypes.js";
-/** Start a real HTTP/WebSocket fake at the same seams as a user-owned browser. */
 export const startFakeCdpBrowser = async (
   options: FakeOptions = {},
 ): Promise<FakeCdpBrowser> => {
@@ -30,7 +30,6 @@ export const startFakeCdpBrowser = async (
     referer: string | undefined;
   }[] = [];
   const sockets = new Set<WebSocket>();
-  // Upgrades a handshake gate holds; close() destroys them.
   const heldUpgrades = new Set<Duplex>();
   let openedConnections = 0;
   let frameTreeReads = 0;
@@ -56,7 +55,6 @@ export const startFakeCdpBrowser = async (
       );
     };
     if (options.handshakeGate !== undefined) {
-      // Flowing, so a client that abandons the handshake is observed.
       socket.resume();
       socket.once("end", () => socket.destroy());
       heldUpgrades.add(socket);
@@ -134,6 +132,7 @@ export const startFakeCdpBrowser = async (
     browserWebSocketUrl: `ws://127.0.0.1:${String(port)}/devtools/browser/fake`,
     allowedOrigin: endpoint,
     commands,
+    isListening: () => http.listening,
     activeConnectionCount: () => sockets.size,
     openedConnectionCount: () => openedConnections,
     emitRawMessage(message) {
@@ -150,11 +149,7 @@ export const startFakeCdpBrowser = async (
       for (const socket of heldUpgrades) socket.destroy();
       for (const socket of sockets) socket.terminate();
       await new Promise<void>((resolve) => webSockets.close(() => resolve()));
-      await new Promise<void>((resolve, reject) =>
-        http.close((error) =>
-          error === undefined ? resolve() : reject(error),
-        ),
-      );
+      await promisify(http.close).call(http);
     },
   };
 };
@@ -230,7 +225,6 @@ const boundPort = (
   return address.port;
 };
 
-/** Every ordinary reply uses the request's flattened target session. */
 const sendCommandReply = (
   socket: WebSocket,
   command: FakeCdpCommand,
@@ -311,7 +305,6 @@ const handleSimulatedWireFault = (
   return false;
 };
 
-/** Emit a configured producer reply and its associated events. */
 const replyToCommand = (
   socket: WebSocket,
   command: FakeCdpCommand,

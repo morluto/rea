@@ -68,7 +68,6 @@ describe("rankCatalogToolMatches", () => {
         "import_managed_reconstruction",
       ],
     );
-    // Equal nameScore > 0 matches stay alphabetically ordered even when the later name starts with the query verb.
     expect(
       rankCatalogToolMatches(
         [
@@ -86,7 +85,6 @@ describe("rankCatalogToolMatches", () => {
         true,
       ),
     ).toEqual(["decompile_all", "decompile_jeb_item"]);
-    // Name match must still outrank a lead-sentence description match that sorts earlier alphabetically.
     expect(
       rankCatalogToolMatches(
         [
@@ -125,7 +123,6 @@ describe("suggestAdvertisedTools", () => {
     expect(suggestAdvertisedTools("xrefs_name", SAMPLE_CATALOG)).toEqual([
       "find_xrefs_to_name",
     ]);
-    // Falls back to any-word matching when no tool matches all words (e.g. "open" matches even when "binry" does not).
     expect(
       suggestAdvertisedTools("decompile_unknown_suffix", SAMPLE_CATALOG),
     ).toEqual([
@@ -137,7 +134,6 @@ describe("suggestAdvertisedTools", () => {
     expect(suggestAdvertisedTools("open_binry", SAMPLE_CATALOG)).toEqual([
       "open_binary",
     ]);
-    // Single-word typos (even 1 edit away) return no matches because edit distance is not used.
     expect(suggestAdvertisedTools("decomplie", SAMPLE_CATALOG)).toEqual([]);
     expect(suggestAdvertisedTools("opne", SAMPLE_CATALOG)).toEqual([]);
     expect(suggestAdvertisedTools("zzzzzz", SAMPLE_CATALOG)).toEqual([]);
@@ -148,7 +144,7 @@ describe("suggestAdvertisedTools", () => {
     expect(suggestAdvertisedTools("___---", SAMPLE_CATALOG)).toEqual([]);
     expect(suggestAdvertisedTools("decompile", SAMPLE_CATALOG, 0)).toEqual([]);
     expect(suggestAdvertisedTools("decompile", SAMPLE_CATALOG, -1)).toEqual([]);
-    const oversized = `decompile_${"a".repeat(120)}`; // 130 > 128
+    const oversized = `decompile_${"a".repeat(120)}`;
     expect(suggestAdvertisedTools(oversized, [{ name: oversized }])).toEqual(
       [],
     );
@@ -167,45 +163,26 @@ describe("suggestAdvertisedTools", () => {
 });
 
 describe("formatUnknownMcpToolMessage", () => {
+  const message = (name: string, discoveryAvailable: boolean) =>
+    formatUnknownMcpToolMessage(name, {
+      tools: SAMPLE_CATALOG,
+      discoveryAvailable,
+    });
+
   it("formats full-catalog and progressive-catalog messages for zero, one, and multiple matches", () => {
-    expect(
-      formatUnknownMcpToolMessage("zzzzzz", {
-        tools: SAMPLE_CATALOG,
-        discoveryAvailable: false,
-      }),
-    ).toBe(
+    expect(message("zzzzzz", false)).toBe(
       "The requested MCP tool is not advertised by this REA server. Call tools/list, select an advertised tool, and retry; do not repeat the unknown tool name.",
     );
-    expect(
-      formatUnknownMcpToolMessage("open-binary", {
-        tools: SAMPLE_CATALOG,
-        discoveryAvailable: false,
-      }),
-    ).toBe(
+    expect(message("open-binary", false)).toBe(
       "The requested MCP tool is not advertised by this REA server. Closest advertised tool: open_binary. Select an advertised tool or call tools/list, and retry; do not repeat the unknown tool name.",
     );
-    expect(
-      formatUnknownMcpToolMessage("decompile", {
-        tools: SAMPLE_CATALOG,
-        discoveryAvailable: false,
-      }),
-    ).toBe(
+    expect(message("decompile", false)).toBe(
       "The requested MCP tool is not advertised by this REA server. Closest advertised tools: batch_decompile, decompile_all, procedure_pseudo_code, import_managed_reconstruction. Select an advertised tool or call tools/list, and retry; do not repeat the unknown tool name.",
     );
-    expect(
-      formatUnknownMcpToolMessage("zzzzzz", {
-        tools: SAMPLE_CATALOG,
-        discoveryAvailable: true,
-      }),
-    ).toBe(
+    expect(message("zzzzzz", true)).toBe(
       "The requested MCP tool is not advertised by this REA server. Call discover_tools to find and load an in-scope tool, then retry; do not repeat the unknown tool name.",
     );
-    expect(
-      formatUnknownMcpToolMessage("open-binary", {
-        tools: SAMPLE_CATALOG,
-        discoveryAvailable: true,
-      }),
-    ).toBe(
+    expect(message("open-binary", true)).toBe(
       "The requested MCP tool is not advertised by this REA server. Closest advertised tool: open_binary. Select an advertised tool or call discover_tools to find and load other in-scope tools, then retry; do not repeat the unknown tool name.",
     );
   });

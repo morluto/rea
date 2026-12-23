@@ -1,16 +1,12 @@
+import type { StateRecordFacts } from "../environment/StateRecordChronology.js";
 import { describe, expect, it } from "vitest";
 import {
   checkItemPlan,
   type StateGateContext,
 } from "./environmentStateGate.js";
 import { locateItem, locateItems } from "./environmentStateRules.js";
-import type {
-  JsonObject,
-  StateEntity,
-  StateRecordFacts,
-} from "./environmentStateRules.js";
+import type { JsonObject, StateEntity } from "./environmentStateRules.js";
 
-/** Exercise the production gate's retention contract independently of capture/body allocation. */
 const check = (
   clocks: readonly (readonly [string, string])[],
   limit = Infinity,

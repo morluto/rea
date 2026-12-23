@@ -2,8 +2,6 @@ import { analyzeParsedJavaScriptSemantics } from "../../src/domain/javascript/ja
 import { analyzeParsedJavaScriptStaticSource } from "./javascriptStaticAnalysis.js";
 import { parseJavaScriptSource } from "../../src/domain/javascript/javascriptSourceParser.js";
 
-// These fixtures model CommonJS TypeScript assets. The filename establishes
-// wrapper authority while retaining type syntax and inert module declarations.
 const parseCommonJsFixture = (source: string) => {
   const parsed = parseJavaScriptSource(source, "fixture.cts");
   if (parsed === null) throw new Error("CommonJS fixture could not be parsed");

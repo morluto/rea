@@ -5,7 +5,6 @@ import { CdpExecutionWindow } from "./CdpExecutionWindow.js";
 import { CdpRuntimeRequests } from "./CdpRuntimeRequests.js";
 import type { CdpRuntimeSources } from "./CdpRuntimeSources.js";
 
-/** Own source/request collection and failure subscriptions through a precise-sample cutoff. */
 export class CdpExecutionCollection {
   readonly window: CdpExecutionWindow;
   readonly requests: CdpRuntimeRequests;
@@ -52,13 +51,11 @@ export class CdpExecutionCollection {
     ];
   }
 
-  /** Freeze metadata after receiving the final sample so source joins use one fixed inventory. */
   freezeMetadata(): void {
     this.#metadataOpen = false;
     this.sources.check();
   }
 
-  /** Remove every owned subscription and local timer on success, cancellation or failure. */
   close(): void {
     this.#metadataOpen = false;
     this.window.dispose();

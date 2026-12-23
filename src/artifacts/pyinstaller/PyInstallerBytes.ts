@@ -6,7 +6,6 @@ import {
   type PyInstallerFailure,
 } from "./PyInstallerFailure.js";
 
-/** Fill one already-budgeted format range; only zero bytes establish EOF. */
 export const readPyInstallerBytes = async (
   handle: Pick<FileHandle, "read">,
   input: {
@@ -14,11 +13,6 @@ export const readPyInstallerBytes = async (
     readonly length: number;
     readonly label: string;
     readonly signal?: AbortSignal | undefined;
-    /**
-     * The end the caller measured for this range's file. A zero-byte read
-     * before it means the file changed during the read; without it, EOF is
-     * the format's truncation.
-     */
     readonly measuredEnd?: number;
   },
 ): Promise<Result<Buffer, PyInstallerFailure>> => {

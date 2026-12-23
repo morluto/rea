@@ -36,3 +36,9 @@ export const readProjectRegistration = (
       ...(mode === undefined ? {} : { mode }),
     },
   );
+
+export const stdioServer = (command: string, env?: Record<string, string>) => ({
+  command,
+  args: ["mcp"],
+  ...(env === undefined ? {} : { env }),
+});

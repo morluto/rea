@@ -17,18 +17,12 @@ import {
   type DesktopViewPolicy,
 } from "../../domain/desktop/desktopViewPolicy.js";
 
-/** A database's ordinary tables as JSON rows, or why it could not be read. */
 export type SqliteStateView =
   | { readonly ok: true; readonly view: JsonValue }
   | { readonly ok: false; readonly error: string };
 
 type Cell = z.infer<typeof sqliteValueSchema>;
 
-/**
- * SQLite cells as JSON. Values that plain JSON would conflate keep a tagged
- * form: integers beyond the safe range, text whose bytes did not decode
- * cleanly, special REAL values, and blobs.
- */
 const cellValue = (cell: Cell): JsonValue => {
   switch (cell.type) {
     case "null":
@@ -50,7 +44,6 @@ const cellValue = (cell: Cell): JsonValue => {
 
 type SqliteReader = Pick<SqliteDatabaseService, "inspect">;
 
-/** One report, or why it failed; cancellation and unfinished cleanup propagate. */
 const report = async (
   service: SqliteReader,
   input: Record<string, unknown>,
@@ -74,11 +67,6 @@ const report = async (
   return parsed.success ? parsed.data : "unexpected SQLite report";
 };
 
-/**
- * Read every ordinary table of a staged database, with its write-ahead log
- * beside it when one was retained. A table that fails keeps its error in place
- * of its rows. The SQLite service selects one table per call.
- */
 export const readSqliteStateView = async (
   service: SqliteReader,
   database: string,

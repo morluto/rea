@@ -4,11 +4,6 @@ import { workspaceCliTest } from "../../support/cli/workspaceCliFixture.js";
 
 import { elf } from "../../../src/domain/binaryTarget.fixture.js";
 
-/**
- * A headless IDA supervisor that completes the MCP handshake and then leaves
- * every tool call unanswered, as an `idb_open` still running auto-analysis
- * would. It exits when REA closes its input.
- */
 const UNRESPONSIVE_SUPERVISOR = `import { createInterface } from "node:readline";
 const tools = ["idb_open", "idb_list", "idb_close", "server_health", "list_funcs",
   "lookup_funcs", "find_regex", "decompile", "disasm", "callees", "xrefs_to"];
@@ -95,7 +90,6 @@ describe("headless IDA timeout through the one-shot CLI", () => {
           },
         },
       });
-      // The one-shot CLI exits after its close, so no close_binary retry exists.
       expect(JSON.stringify(result.json)).not.toContain("retry_cleanup");
     },
   );

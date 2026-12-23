@@ -1,4 +1,3 @@
-/** Loading an optional native module does not establish target or device readiness. */
 export type OptionalProviderReadiness = {
   readonly provider: string;
   readonly scope: "native-module";

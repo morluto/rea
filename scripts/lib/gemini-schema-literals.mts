@@ -6,7 +6,6 @@ export interface GeminiUnsupportedLiteral {
   readonly reason: "boolean" | "empty-string";
 }
 
-/** Gemini's declaration policy, including schemas selected by resolved local references. */
 export const geminiUnsupportedLiteral = (
   schema: unknown,
 ): GeminiUnsupportedLiteral | undefined => {

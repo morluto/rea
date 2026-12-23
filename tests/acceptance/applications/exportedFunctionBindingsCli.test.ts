@@ -193,8 +193,6 @@ describe("exported function binding resolution through stdio MCP and CLI", () =>
       "app.cjs",
     );
 
-    // This is a test-owned fixture, so Node's actual CommonJS loader is the
-    // oracle for what the application exports.
     expect(requireFixture(fixture.leftPath)).toEqual({});
     expect(requireFixture(fixture.rightPath)).toEqual({});
 
@@ -1108,7 +1106,6 @@ const expectRuntimeExports = async (
   fixture: Awaited<ReturnType<typeof analyzeVersions>>,
   expected: (count: number) => unknown,
 ): Promise<void> => {
-  // Execute only source-owned fixtures as an independent runtime oracle.
   const entries = [
     [fixture.leftPath, fixture.input.left_export_name, 1],
     [fixture.rightPath, fixture.input.right_export_name, 2],
@@ -1314,7 +1311,6 @@ const analyzeVersionFixtures = async (
       writeFile(join(rightRoot, fileName), source(2)),
     ]),
   );
-  // The same parked worker analyzes the two versions of the directory.
   const left = await analyzeThroughMcp(leftRoot);
   const right = await analyzeThroughMcp(rightRoot);
   return specs.map(({ exportName, fileName }) => ({

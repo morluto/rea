@@ -62,8 +62,6 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
-// POSIX parent traversal and symlink creation require host filesystem support;
-// Windows does not guarantee either traversal semantics or symlink privileges.
 it.skipIf(process.platform === "win32").each(["parent", "final"] as const)(
   "snapshots the filesystem-selected %s symlink target and preserves its selected path",
   async (kind) => {

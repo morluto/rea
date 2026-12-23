@@ -5,11 +5,6 @@ import type {
   TransportSendOptions,
 } from "@modelcontextprotocol/server";
 
-/**
- * A Transport that wraps another and forwards every member of the SDK
- * contract. Subclasses override only the hooks they observe, so a wrapper can
- * never silently drop session, protocol-version or stream facts.
- */
 export abstract class ForwardingTransport implements Transport {
   onclose: Transport["onclose"];
   onerror: Transport["onerror"];
@@ -24,12 +19,10 @@ export abstract class ForwardingTransport implements Transport {
     transport.onclose = () => this.closed();
   }
 
-  /** A message the wrapped transport received; forwarded unchanged by default. */
   protected receive(message: JSONRPCMessage, extra?: MessageExtraInfo): void {
     this.onmessage?.(message, extra);
   }
 
-  /** The wrapped transport closed; forwarded unchanged by default. */
   protected closed(): void {
     this.onclose?.();
   }

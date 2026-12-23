@@ -17,7 +17,6 @@ import type {
   StartFridaSessionInput,
 } from "../../ports/frida/FridaInstrumentationPort.js";
 
-/** A Frida contract's `remote` member, as its input schema admits it. */
 export interface FridaRemoteInput {
   readonly address: string;
   readonly token?: string | undefined;
@@ -26,13 +25,11 @@ export interface FridaRemoteInput {
   readonly keepalive_interval?: number | undefined;
 }
 
-/** The device fields a Frida contract input selects. */
 export interface FridaDeviceInput {
   readonly device_id?: string | undefined;
   readonly remote?: FridaRemoteInput | undefined;
 }
 
-/** The target fields of a session-starting Frida contract input. */
 export interface FridaSessionStartInput extends FridaDeviceInput {
   readonly mode: "attach" | "spawn";
   readonly capture_limits?: FridaCapturePolicyInput | undefined;
@@ -41,14 +38,12 @@ export interface FridaSessionStartInput extends FridaDeviceInput {
   readonly argv?: readonly string[] | undefined;
 }
 
-/** The script fields of a Frida contract input. */
 export interface FridaScriptInput {
   readonly source_kind: "inline" | "file";
   readonly source?: string | undefined;
   readonly path?: string | undefined;
 }
 
-/** The remote connection a contract `remote` member selects. */
 export const fridaRemoteConnection = (
   input: FridaRemoteInput | undefined,
 ): FridaRemoteConnection | undefined =>
@@ -66,7 +61,6 @@ export const fridaRemoteConnection = (
           : { keepaliveInterval: input.keepalive_interval }),
       };
 
-/** The device a contract input selects; the provider defaults to `local`. */
 export const fridaDeviceSelection = (
   input: FridaDeviceInput,
 ): FridaDeviceSelector => {
@@ -77,10 +71,6 @@ export const fridaDeviceSelection = (
   };
 };
 
-/**
- * The session a contract input starts, or undefined when its target fields
- * do not match its mode. The contract's own rules refuse that combination.
- */
 export const fridaSessionStart = (
   input: FridaSessionStartInput,
 ): StartFridaSessionInput | undefined => {
@@ -104,7 +94,6 @@ export const fridaSessionStart = (
       };
 };
 
-/** The script a contract input loads, or undefined when its fields disagree. */
 export const fridaScriptSource = (
   input: FridaScriptInput,
 ): FridaScriptSource | undefined =>
@@ -116,17 +105,11 @@ export const fridaScriptSource = (
       ? undefined
       : { sourceKind: "file", path: input.path };
 
-/** A parsed `instrument_with_frida` input. */
 export interface FridaInstrumentInput
   extends FridaSessionStartInput, FridaScriptInput {
   readonly duration_ms: number;
 }
 
-/**
- * Run one instrument_with_frida request through the service. A target or
- * script that does not match its mode or source kind is refused before any
- * device is selected.
- */
 export const instrumentWithFrida = (
   service: Pick<FridaInstrumentationService, "instrument">,
   input: FridaInstrumentInput,
@@ -142,7 +125,6 @@ export const instrumentWithFrida = (
       );
 };
 
-/** The session start_frida_session reports. */
 export interface FridaSessionOutput {
   readonly session_id: string;
   readonly capture_limits?: FridaCapturePolicy;
@@ -154,11 +136,6 @@ export interface FridaSessionOutput {
   readonly detachment?: FridaDetachmentOutput;
 }
 
-/**
- * Run one start_frida_session request and report the session it started. A
- * target that does not match its mode is refused before any device is
- * selected.
- */
 export const startFridaSession = async (
   service: Pick<FridaInstrumentationService, "startSession">,
   input: FridaSessionStartInput,
@@ -184,7 +161,6 @@ export const startFridaSession = async (
   });
 };
 
-/** Run one load_frida_script request against its session. */
 export const loadFridaScript = (
   service: Pick<FridaInstrumentationService, "loadScript">,
   input: FridaScriptInput & { readonly session_id: string },

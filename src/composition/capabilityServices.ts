@@ -1,4 +1,6 @@
 import type { RequestAnalysisPort } from "../ports/AnalysisProvider.js";
+import type { HostPlatform } from "../platform/HostPlatform.js";
+import type { JvmRequest } from "../domain/jvm/jvmAnalysis.js";
 import type { ApktoolRequest } from "../domain/apktool/apktoolResourceAnalysis.js";
 import type { FlutterRequest } from "../domain/flutter/flutterBuildAnalysis.js";
 import type { PcapRequest } from "../domain/pcap/pcapAnalysis.js";
@@ -30,6 +32,7 @@ import { sigrokHostSupported } from "../signals/SigrokRecordingProvider.js";
 import { wasmArtifactModule } from "./wasm.js";
 import { apkSignatureModule } from "./apkSignature.js";
 import { evmInterfaceModule } from "./evm.js";
+import { createSolidityMetadataBindingService } from "./solidityMetadata.js";
 import {
   evmHostSupported,
   evmLimiterAvailability,
@@ -49,8 +52,12 @@ import { createLabviewArtifactService } from "./labview.js";
 import { createElectronFuseService } from "./electronFuses.js";
 import { createReleaseExposureService } from "./releaseExposure.js";
 import { createPythonPycService } from "./pythonPyc.js";
+import { createBamlService } from "./baml.js";
+import { createProtobufDescriptorsService } from "./protobufDescriptors.js";
+import { createManagedFeatureInventoryService } from "./managedFeatureInventory.js";
 import { createDebPackageService } from "./debPackage.js";
 import { createNugetNupkgService } from "./nugetNupkg.js";
+import { createPythonWheelService } from "./pythonWheel.js";
 import { createVsixPackageService } from "./vsixPackage.js";
 import { createOciImageLayoutService } from "./ociImageLayout.js";
 import { createYaraMatchesService } from "./yara.js";
@@ -61,6 +68,11 @@ import { createWebRuntimeService } from "./webRuntime.js";
 import { createJavaScriptRecoveryProvider } from "./javascriptRecovery.js";
 import { wakaruHostSupported } from "../javascript/recovery/WakaruCommand.js";
 import { ArtifactResourceScope } from "../resources/index.js";
+import { inspectOwnedProcessPrerequisites } from "../providers/ownedProcessAvailability.js";
+import {
+  loadProcessCapturePty,
+  processCaptureHostRefusal,
+} from "../process/capture/ProcessCaptureCapability.js";
 import { createReverseEngineeringService } from "./reverseEngineering.js";
 import type {
   ReverseEngineeringService,
@@ -73,6 +85,7 @@ import { createAndroidAnalysisProvider } from "./android.js";
 import { createPcapAnalysisProvider } from "./pcap.js";
 import { createFlutterBuildAnalysisProvider } from "./flutter.js";
 import { createApktoolResourceAnalysisProvider } from "./apktool.js";
+import { createJvmAnalysisProvider } from "./jvm.js";
 import { createJebAnalysisProvider } from "./jeb.js";
 import { createAdbDeviceAnalysisProvider } from "./adb.js";
 import { createFridaInstrumentationProvider } from "./frida.js";
@@ -92,14 +105,18 @@ import { createPeCertificatesService } from "./binaryDiagnostics/peCertificates.
 import { createPeImportsService } from "./binaryDiagnostics/peImports.js";
 import { createNativeExportsService } from "./binaryDiagnostics/nativeExports.js";
 import { createPeResourcesService } from "./binaryDiagnostics/peResources.js";
+import { createUniffiLibraryService } from "./binaryDiagnostics/uniffiLibrary.js";
 import { createWindowsShortcutService } from "./binaryDiagnostics/windowsShortcut.js";
+import { createFirmwareArchitectureCandidatesService } from "./binaryDiagnostics/firmwareArchitectureCandidates.js";
 import { createRecordedCrashService } from "./binaryDiagnostics/recordedCrash.js";
 import { createBinaryLayoutService } from "./binaryDiagnostics/binaryLayout.js";
 import { createDevicetreeService } from "./binaryDiagnostics/devicetree.js";
 import { createEspNvsService } from "./binaryDiagnostics/espNvs.js";
+import { createFirmwareMmioService } from "./binaryDiagnostics/firmwareMmio.js";
 import { createFirmwareVectorTableService } from "./binaryDiagnostics/firmwareVectorTable.js";
 import { createElfNotesService } from "./binaryDiagnostics/elfNotes.js";
 import { createDwarfUnitsService } from "./binaryDiagnostics/dwarfUnits.js";
+import { createNativeToolchainService } from "./binaryDiagnostics/nativeToolchain.js";
 import { createElfDebugLinkService } from "./binaryDiagnostics/elfDebugLink.js";
 import { createNativeInitializersService } from "./binaryDiagnostics/nativeInitializers.js";
 import { createElfUnwindRangesService } from "./binaryDiagnostics/elfUnwindRanges.js";
@@ -120,8 +137,12 @@ import type { GoBinaryService } from "../application/go/GoBinaryService.js";
 import type { ElectronFuseService } from "../application/electron/ElectronFuseService.js";
 import type { RustBinaryService } from "../application/rust/RustBinaryService.js";
 import type { PythonPycService } from "../application/python/PythonPycService.js";
+import type { BamlService } from "../application/managed/BamlService.js";
+import type { ProtobufDescriptorsService } from "../application/managed/ProtobufDescriptorsService.js";
+import type { ManagedFeatureInventoryService } from "../application/managed/ManagedFeatureInventoryService.js";
 import type { DebPackageService } from "../application/deb/DebPackageService.js";
 import type { NugetNupkgService } from "../application/nuget/NugetNupkgService.js";
+import type { PythonWheelService } from "../application/python/PythonWheelService.js";
 import type { VsixPackageService } from "../application/vsix/VsixPackageService.js";
 import type { OciImageLayoutService } from "../application/oci/OciImageLayoutService.js";
 import type { YaraMatchesService } from "../application/yara/YaraMatchesService.js";
@@ -148,7 +169,6 @@ import type { BuildSettle } from "../application/desktop/DesktopBuildSettle.js";
 import type { BuildComputerDefaults } from "../desktop/BuildComputerEnvironment.js";
 import type { ComputerStartTiming } from "../desktop/AgentEnvComputer.js";
 
-/** Typed injection inputs shared by a capability host, independent of transport. */
 export interface CapabilityServiceOptions {
   readonly packetCapture?: PacketCaptureService;
   readonly signalRecording?: SignalRecordingService;
@@ -161,8 +181,12 @@ export interface CapabilityServiceOptions {
   readonly il2cppMetadata?: Il2cppMetadataService;
   readonly rustBinary?: RustBinaryService;
   readonly pythonPyc?: PythonPycService;
+  readonly baml?: BamlService;
+  readonly protobufDescriptors?: ProtobufDescriptorsService;
+  readonly managedFeatureInventory?: ManagedFeatureInventoryService;
   readonly debPackage?: DebPackageService;
   readonly nugetNupkg?: NugetNupkgService;
+  readonly pythonWheel?: PythonWheelService;
   readonly vsixPackage?: VsixPackageService;
   readonly ociImageLayout?: OciImageLayoutService;
   readonly yaraMatches?: YaraMatchesService;
@@ -182,6 +206,7 @@ export interface CapabilityServiceOptions {
   readonly apktoolAnalysis?: RequestAnalysisPort<ApktoolRequest>;
   readonly pcapAnalysis?: RequestAnalysisPort<PcapRequest>;
   readonly flutterAnalysis?: RequestAnalysisPort<FlutterRequest>;
+  readonly jvmAnalysis?: RequestAnalysisPort<JvmRequest>;
   readonly jebAnalysis?: JebAnalysisPort;
   readonly adbDeviceAnalysis?: RequestAnalysisPort<AdbRequest>;
   readonly browserObservation?: BrowserObservationPort;
@@ -192,16 +217,12 @@ export interface CapabilityServiceOptions {
   readonly electronActiveObservation?: ElectronActiveObservationPort;
   readonly javascriptRuntimeObservation?: JavaScriptRuntimeObservationPort;
   readonly fridaInstrumentation?: FridaInstrumentationPort;
-  /** How build computers read an app until its files settle; the shipped timing on real time unless a test shortens or clocks it. */
   readonly desktopBuildSettle?: BuildSettle;
-  /** Where build computers look for unset settings; the host's PATH and REA cache unless a test isolates them. */
   readonly desktopBuildDefaults?: BuildComputerDefaults;
-  /** How long a build computer waits for its desktop to draw and how often its start reports progress; the shipped timing unless a test shortens it. */
   readonly desktopBuildStartTiming?: ComputerStartTiming;
   readonly reverseEngineering?: ReverseEngineeringService;
 }
 
-// Reuse a PATH probe for bursts of status calls and recheck installs/removals.
 const TSHARK_AVAILABILITY_CACHE_MS = 1_000;
 
 const tsharkLocatable = (environment: Readonly<NodeJS.ProcessEnv>): boolean => {
@@ -213,7 +234,6 @@ const tsharkLocatable = (environment: Readonly<NodeJS.ProcessEnv>): boolean => {
       ) !== undefined
     );
   } catch {
-    // A relative REA_TSHARK_COMMAND is configuration the tool reports at execution.
     return false;
   }
 };
@@ -223,6 +243,7 @@ export interface CapabilityHostContext {
   readonly providerEnvironment: Readonly<NodeJS.ProcessEnv>;
   readonly settings: AnalysisSettingsReader;
   readonly options: CapabilityServiceOptions;
+  readonly host: HostPlatform;
   readonly platform: NodeJS.Platform;
   readonly arch: NodeJS.Architecture;
 }
@@ -277,7 +298,6 @@ const sharedObservationOwnership = (context: CapabilityHostContext) =>
 const closeObservation = (value: { close?: () => Promise<void> } | undefined) =>
   value?.close?.() ?? Promise.resolve();
 
-/** Each entry binds construction, ownership and observed availability once. */
 const modules = {
   wasmArtifact: service(
     ({ environment, options, settings }) =>
@@ -293,6 +313,7 @@ const modules = {
   apkSignature: service(({ environment, options }) =>
     apkSignatureModule.create(environment, options.apkSignature),
   ),
+  solidityMetadata: service(() => createSolidityMetadataBindingService()),
   evmInterface: service(
     ({ environment, options, platform, arch }) =>
       options.evmInterface ??
@@ -365,7 +386,8 @@ const modules = {
   ),
   webSourceLocation: service(
     ({ environment, options }) =>
-      options.webSourceLocation ?? createWebSourceLocationService(environment),
+      options.webSourceLocation ??
+      createWebSourceLocationService(environment, true),
   ),
   webModuleTrace: service(
     ({ environment, options }) =>
@@ -412,13 +434,16 @@ const modules = {
     ({ options }) => options.il2cppMetadata ?? createIl2cppMetadataService(),
   ),
   peResources: service(() => createPeResourcesService()),
+  uniffiLibrary: service(() => createUniffiLibraryService()),
   labviewArtifact: service(() => createLabviewArtifactService()),
   nativeExports: service(() => createNativeExportsService()),
   devicetree: service(() => createDevicetreeService()),
   espNvs: service(() => createEspNvsService()),
+  firmwareMmio: service(() => createFirmwareMmioService()),
   firmwareVectorTable: service(() => createFirmwareVectorTableService()),
   elfNotes: service(() => createElfNotesService()),
   dwarfUnits: service(() => createDwarfUnitsService()),
+  nativeToolchain: service(() => createNativeToolchainService()),
   elfDebugLink: service(() => createElfDebugLinkService()),
   nativeInitializers: service(() => createNativeInitializersService()),
   elfUnwindRanges: service(() => createElfUnwindRangesService()),
@@ -434,6 +459,9 @@ const modules = {
   peCertificates: service(() => createPeCertificatesService()),
   peImports: service(() => createPeImportsService()),
   windowsShortcut: service(() => createWindowsShortcutService()),
+  firmwareArchitectureCandidates: service(() =>
+    createFirmwareArchitectureCandidatesService(),
+  ),
   electronFuses: service(
     ({ options }) => options.electronFuses ?? createElectronFuseService(),
   ),
@@ -443,11 +471,23 @@ const modules = {
   pythonPyc: service(
     ({ options }) => options.pythonPyc ?? createPythonPycService(),
   ),
+  baml: service(({ options }) => options.baml ?? createBamlService()),
+  protobufDescriptors: service(
+    ({ options }) =>
+      options.protobufDescriptors ?? createProtobufDescriptorsService(),
+  ),
+  managedFeatureInventory: service(
+    ({ options }) =>
+      options.managedFeatureInventory ?? createManagedFeatureInventoryService(),
+  ),
   debPackage: service(
     ({ options }) => options.debPackage ?? createDebPackageService(),
   ),
   nugetNupkg: service(
     ({ options }) => options.nugetNupkg ?? createNugetNupkgService(),
+  ),
+  pythonWheel: service(
+    ({ options }) => options.pythonWheel ?? createPythonWheelService(),
   ),
   vsixPackage: service(
     ({ options }) => options.vsixPackage ?? createVsixPackageService(),
@@ -488,7 +528,36 @@ const modules = {
       },
     }),
   ),
-  artifactResources: service(() => new ArtifactResourceScope()),
+  artifactResources: service(
+    () => new ArtifactResourceScope(),
+    ({ host }, resources) => ({
+      probes: {
+        processPrerequisites: async (signal, tools) => {
+          const capture =
+            tools.capture &&
+            processCaptureHostRefusal(host.platform) === undefined;
+          if (!capture && !tools.javascript) return {};
+          const ownedProcessAvailability =
+            await inspectOwnedProcessPrerequisites(
+              host,
+              resources,
+              signal,
+              "binary_session",
+            );
+          if (ownedProcessAvailability !== undefined)
+            return { ownedProcessAvailability };
+          if (!capture) return {};
+          const pty = await loadProcessCapturePty();
+          return pty.ok
+            ? {}
+            : {
+                processCapturePtyFailure:
+                  pty.error.remediationAction ?? pty.error.reason,
+              };
+        },
+      },
+    }),
+  ),
   reverseEngineering: service(
     ({ providerEnvironment, options }) =>
       options.reverseEngineering ??
@@ -633,7 +702,6 @@ const modules = {
             tsharkHostSupported(platform),
           ),
         },
-        // Probe PATH only when `binary_session` queries default availability.
         observeOptionalFeatures: () => ({
           packetCaptureEnabled:
             options.packetCapture !== undefined ||
@@ -672,6 +740,16 @@ const modules = {
     (_context, value) => ({
       probes: {
         apktoolAnalysisAvailability: (signal: AbortSignal) =>
+          value.inspectAvailability(signal),
+      },
+    }),
+  ),
+  jvm: service(
+    ({ environment, options }) =>
+      options.jvmAnalysis ?? createJvmAnalysisProvider(environment),
+    (_context, value) => ({
+      probes: {
+        jvmAnalysisAvailability: (signal: AbortSignal) =>
           value.inspectAvailability(signal),
       },
     }),
@@ -765,8 +843,14 @@ export type CapabilityServices = {
   >["value"];
 };
 
-/** Compose every service and its cleanup together, retaining precise typed ports. */
-export const createCapabilityServices = (context: CapabilityHostContext) => {
+export const createCapabilityServices = (
+  hostContext: Omit<CapabilityHostContext, "platform" | "arch">,
+) => {
+  const context: CapabilityHostContext = {
+    ...hostContext,
+    platform: hostContext.host.platform,
+    arch: hostContext.host.architecture,
+  };
   const scope = new CapabilityScope();
   const hostUnsupported: NonNullable<
     CapabilityAvailabilityFacts["hostUnsupported"]
@@ -780,8 +864,6 @@ export const createCapabilityServices = (context: CapabilityHostContext) => {
   const optionalFeatureObservers: (() => Partial<OptionalAvailabilityFeatures>)[] =
     [];
   const availability = { hostUnsupported, optionalFeatures };
-  // This is a key-preserving map of a source-owned typed declaration, not an
-  // external value parser or a generic operation dispatcher.
   const services = Object.fromEntries(
     Object.entries(modules).map(([id, create]) => {
       const instance = create(context);

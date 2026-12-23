@@ -5,12 +5,6 @@
 
 namespace rea {
 
-// A failed CloseHandle and a later liveness probe are not one atomic fact.
-// Another thread can reuse the numeric value before GetHandleInformation
-// runs, so an Open result does not prove the probed object is still ours.
-// After a failed close, drop the value only when the probe says it is gone.
-// Otherwise keep it and do not call CloseHandle again.
-
 enum class HandleLiveness { Open, NotInTable, Unavailable };
 
 enum class HandleCloseDisposition {
@@ -55,8 +49,6 @@ inline HandleCloseDecision decideOwnedHandleClose(bool closeSucceeded,
           evidence.error};
 }
 
-// One current value plus at most one parked replacement. Close and liveness
-// are injected so this gate can be tested without a kernel handle table.
 template <class T>
 class OwnedHandle {
  public:
@@ -83,7 +75,6 @@ class OwnedHandle {
   }
   bool closeBlocked() const noexcept { return blockValue_; }
 
-  // Install a value into an empty slot. A live owner uses reset.
   bool park(T value, bool blockClose) noexcept {
     if (value == invalid_) return true;
     if (value_ == invalid_) {
@@ -131,9 +122,6 @@ class OwnedHandle {
     }
   }
 
-  // Close the current owner. On an unconfirmed close, keep it and park `next`
-  // instead of overwriting the numeric value. `sink` receives a value that
-  // does not fit in the parked slot; it must retain that exact value.
   template <class Close, class Probe, class Sink>
   void reset(T next, Close&& close, Probe&& probe, Sink&& sink) noexcept {
     release(close, probe);
@@ -146,8 +134,6 @@ class OwnedHandle {
     blockValue_ = false;
   }
 
-  // Last-resort detach. Release once, then hand any surviving values to `sink`
-  // without a second close of a value whose liveness is not Open.
   template <class Close, class Probe, class Sink>
   void abandon(Close&& close, Probe&& probe, Sink&& sink) noexcept {
     release(close, probe);
@@ -179,8 +165,6 @@ class OwnedHandle {
         return {HandleCloseDisposition::TerminalInvalid, true, false, 0,
                 evidence.error};
       }
-      // Open or unreadable: the number stays close-blocked. Closing it could
-      // release an object that reused the value.
       return {HandleCloseDisposition::Unconfirmed, false, false, 0,
               evidence.error};
     }
@@ -203,4 +187,4 @@ class OwnedHandle {
   }
 };
 
-}  // namespace rea
+}

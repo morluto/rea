@@ -1,3 +1,4 @@
+import { buildFeatureTraceReport } from "../../fixtures/featureTraceReport.js";
 import { fileIdentity } from "../../fixtures/evidenceSubject.js";
 import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { writeFile } from "node:fs/promises";
@@ -7,8 +8,13 @@ import { afterAll, expect, it, onTestFinished } from "vitest";
 import { z } from "zod";
 import { JAVASCRIPT_FEATURE_TRACE_EXAMPLE } from "../../../src/contracts/javascript/javascriptApplicationWorkflowExamples.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { ANALYSIS_VIEW_PAGE_BYTES } from "../../../src/domain/analysisView/analysisViewErrors.js";
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
-import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
+import {
+  createEvidence,
+  parseEvidence,
+  type Evidence,
+} from "../../../src/domain/evidence.js";
 import { applicationFeatureTraceResultSchema } from "../../../src/domain/javascript/javascriptFeatureTraceSchemas.js";
 import { jsonObjectSchema } from "../../../src/domain/jsonValue.js";
 import { createServer } from "../../../src/server/createServer.js";
@@ -22,6 +28,7 @@ import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { analyzeJavaScriptApplication } from "../../support/javascriptApplicationScope.js";
+import { structuredEvidence } from "../../support/mcp/toolResult.js";
 
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
@@ -31,7 +38,6 @@ type Row = Record<string, unknown>;
 
 const CHANNELS = ["save-0", "save-1", "save-2"];
 
-/** A small Electron application whose IPC handlers reach storage and network endpoints. */
 const writeApplication = async (): Promise<string> => {
   const root = await createTestTempDirectory("rea-feature-trace-view-");
   await Promise.all([
@@ -62,7 +68,6 @@ contextBridge.exposeInMainWorld("api",{${CHANNELS.map(
       ).join(",")}});`,
     ),
     writeFile(join(root, "index.html"), "<!doctype html><html></html>\n"),
-    // Distinct opaque addon bytes give two content-identified native handoffs.
     writeFile(join(root, "audio.node"), Buffer.from("rea-audio-addon")),
     writeFile(join(root, "crypto.node"), Buffer.from("rea-crypto-addon")),
   ]);
@@ -101,8 +106,7 @@ const connect = async (profile: "compact", maximumResponseBytes?: number) => {
     client.callTool({ name, arguments: args });
   const call = async (name: string, args: Record<string, unknown>) => {
     const result = await reply(name, args);
-    expect(result.isError, JSON.stringify(result)).not.toBe(true);
-    return { evidence: parseEvidence(result.structuredContent), result };
+    return { evidence: structuredEvidence(result), result };
   };
   return { client, session, inputs, reply, call };
 };
@@ -120,7 +124,6 @@ it.each(["compact"] as const)(
   async (profile) => {
     const harness = await connect(profile);
     const { client, session, inputs, call } = harness;
-    // Select first: the view call alone must retain the complete parent.
     const summary = await call("trace_application_feature", {
       ...inputs,
       view: { kind: "summary" },
@@ -195,7 +198,6 @@ it.each(["compact"] as const)(
       items: endpointPaths.slice(0, 2),
       coverage: { total: endpointPaths.length, next_offset: 2 },
     });
-    // The advertised page contract binds each collection to its own rows.
     const mixed = {
       ...jsonObjectSchema.parse(selected.evidence.normalized_result),
       items: graph.edges.slice(0, 1),
@@ -211,7 +213,6 @@ it.each(["compact"] as const)(
   },
 );
 
-/** Page the retained parent through inspect_analysis_view without re-running the trace. */
 const assertRetainedTracePages = async (
   { call, reply }: Harness,
   parentId: string,
@@ -227,7 +228,6 @@ const assertRetainedTracePages = async (
     if (page.kind !== "feature-trace") throw new Error("Expected trace page");
     return page;
   };
-  // Successive small pages reproduce each complete collection in retained order.
   const collect = async (selection: Record<string, unknown>) => {
     const rows: Row[] = [];
     let offset: number | null = 0;
@@ -320,7 +320,6 @@ const assertRetainedTracePages = async (
       trace_coverage: full.coverage,
     });
 
-  // Views owned by other parents, and unknown filter values, are rejected rather than reinterpreted.
   for (const selection of [
     { kind: "page", collection: "modules", offset: 0, limit: 1 },
     {
@@ -448,7 +447,6 @@ it("recovers an oversized completed trace through its retained paths page", asyn
     coverage: { total: full.paths.length, exhausted: true },
   });
   expect(bytes(first.result)).toBeLessThan(budget);
-  // A selected initial view also fits where the complete reply cannot.
   const summary = await call("trace_application_feature", {
     ...inputs,
     view: { kind: "summary" },
@@ -477,7 +475,6 @@ it("names the retained trace and a smaller page when a selected page is oversize
   const reference = z
     .object({ kind: z.literal("retained-evidence"), evidence_id: z.string() })
     .parse(limits.evidence_reference);
-  // The reference names the retained trace, not the page record that did not fit.
   const parent = parseEvidence(session.evidenceById(reference.evidence_id));
   expect(parent.operation).toBe("trace_application_feature");
   const nodes = traced(parent).graph!.nodes;
@@ -491,7 +488,6 @@ it("names the retained trace and a smaller page when a selected page is oversize
     source: reference,
     view: { ...selection, offset: 0, limit: 32 },
   });
-  // The retained parent pages the same selection once the page fits.
   const page = await reply(continuation.name, {
     ...continuation.arguments,
     view: { ...continuation.arguments.view, limit: 2 },
@@ -519,8 +515,6 @@ it("commits no session facts when cancelled after the trace completes", async ()
   for (const view of [undefined, { kind: "summary" } as const]) {
     const cancelled = new AbortController();
     cancelled.abort(new Error("client cancelled"));
-    // Cancellation can only arrive between completion and commit through this
-    // staging step, which the public workflow cannot schedule deterministically.
     const delivered = await deliverApplicationExecution(
       createToolResultDelivery(undefined),
       {
@@ -532,10 +526,135 @@ it("commits no session facts when cancelled after the trace completes", async ()
       view,
       cancelled.signal,
     );
-    // Same contract as compare_source_to_bundle: a cancelled request leaves the session unchanged.
     expect(parseMcpToolError(delivered)).toMatchObject({
       error: { code: "cancelled" },
     });
     expect(session.exportEvidenceBundle()).toEqual(before);
   }
 });
+
+it.each(["ordinary", "oversized-singleton"] as const)(
+  "preserves feature-trace rows across %s byte-bounded MCP pages",
+  async (mode) => {
+    const payloads =
+      mode === "ordinary"
+        ? Array.from(
+            { length: 16 },
+            (_, idx) => `p_${String(idx)}_${"a".repeat(150_000)}`,
+          )
+        : ["head", `big_${"x".repeat(1_200_000)}`, "tail"];
+    const filterEdges = mode === "ordinary";
+    const report = buildFeatureTraceReport(payloads, {
+      includeHandoffs: true,
+      sortNodesByDigest: mode === "oversized-singleton",
+    });
+    const graph = report.graph!;
+    const oversizedEdgeIndex = graph.edges.findIndex((edge) =>
+      edge.evidence.limitations.some((line) => line.length > 1_000_000),
+    );
+    const expectedRows = {
+      paths: report.paths,
+      nodes: graph.nodes.map(({ node_id, observations }) =>
+        expect.objectContaining({ node_id, observations }),
+      ),
+      edges: graph.edges.filter(
+        ({ relation }) => !filterEdges || relation === "calls",
+      ),
+      native_handoffs: report.native_handoffs,
+    };
+    const parent = createEvidence(
+      { kind: "unknown", reason: "not-observed" },
+      { id: "feature-trace-mcp-test", name: "Feature Trace MCP", version: "1" },
+      {
+        predicateType: "rea.analysis",
+        operation: "trace_application_feature",
+        parameters: {},
+        result: report,
+      },
+    );
+    const session = createTestBinarySession(() => {
+      throw new Error("selected views must not start a deep provider");
+    });
+    const { client } = await createApplicationMcpHarness({
+      session,
+      schemaValidator: schemaValidation,
+    });
+    expect(session.recordEvidence(parent).ok).toBe(true);
+
+    for (const collection of [
+      "paths",
+      "nodes",
+      "edges",
+      "native_handoffs",
+    ] as const) {
+      const total =
+        collection === "edges" && filterEdges
+          ? payloads.length / 2
+          : payloads.length;
+      const rows: unknown[] = [];
+      const offsets: Array<number | null> = [];
+      const pageSizes: number[] = [];
+      const pageBytes: number[] = [];
+      let next: number | null = 0;
+      while (next !== null) {
+        const reply = await client.callTool({
+          name: "inspect_analysis_view",
+          arguments: {
+            source: {
+              kind: "retained-evidence",
+              evidence_id: parent.evidence_id,
+            },
+            view: {
+              kind: "feature-trace",
+              collection,
+              ...(collection === "nodes" ? { include_observations: true } : {}),
+              ...(collection === "edges" && filterEdges
+                ? { where: { relations: ["calls"] } }
+                : {}),
+              offset: next,
+              limit: payloads.length,
+            },
+          },
+        });
+        expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
+        const page = analysisViewResultSchema.parse(
+          parseEvidence(reply.structuredContent).normalized_result,
+        );
+        if (
+          page.kind !== "feature-trace" ||
+          page.view.collection !== collection
+        )
+          throw new Error("Expected feature-trace page");
+        const bytes = Buffer.byteLength(JSON.stringify(page));
+        if (mode === "ordinary")
+          expect(bytes).toBeLessThanOrEqual(ANALYSIS_VIEW_PAGE_BYTES);
+        expect(page.coverage.total).toBe(total);
+        expect(page.items.length).toBeGreaterThan(0);
+        rows.push(...page.items);
+        pageSizes.push(page.items.length);
+        pageBytes.push(bytes);
+        next = page.coverage.next_offset;
+        offsets.push(next);
+        expect(offsets.length).toBeLessThanOrEqual(total);
+      }
+      if (mode === "oversized-singleton") {
+        const bigIndex = collection === "edges" ? oversizedEdgeIndex : 1;
+        const expectedOffsets =
+          bigIndex === 0
+            ? [1, null]
+            : bigIndex === payloads.length - 1
+              ? [bigIndex, null]
+              : [bigIndex, bigIndex + 1, null];
+        expect(offsets).toEqual(expectedOffsets);
+        const oversizedPages = pageBytes.flatMap((bytes, pageIndex) =>
+          bytes > ANALYSIS_VIEW_PAGE_BYTES ? [pageIndex] : [],
+        );
+        expect(oversizedPages).toHaveLength(1);
+        expect(pageSizes[oversizedPages[0]!]).toBe(1);
+      } else {
+        expect(offsets.length).toBeGreaterThan(1);
+      }
+      expect(rows).toEqual(expectedRows[collection]);
+    }
+  },
+);

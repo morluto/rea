@@ -1,3 +1,4 @@
+import { addToMapSet } from "../addToMapSet.js";
 import * as t from "@babel/types";
 
 import {
@@ -27,7 +28,6 @@ import {
 } from "./javascriptSemanticMutationInitializers.js";
 import { javaScriptRuntimeContext } from "./javascriptSourceParser.js";
 
-/** Share the intrinsic owner's positional and capture proofs across CJS consumers. */
 const commonJsExportInvocation = (
   node: t.CallExpression,
   state: JavaScriptSemanticAnalysisState,
@@ -39,7 +39,6 @@ export interface CommonJsExportReceiverEffect {
   readonly fields?: ReadonlyMap<string, ReceiverStatus>;
 }
 
-/** Publication is selected per field; one assign site can publish many fields. */
 export const commonJsExportApplicability = (
   effect: CommonJsExportReceiverEffect | undefined,
   name: string,
@@ -48,7 +47,6 @@ export const commonJsExportApplicability = (
     ? "detached"
     : (effect?.fields?.get(name) ?? effect?.receiver ?? "connected");
 
-/** A CommonJS export assignment or `Object.defineProperty` export call. */
 export type CommonJsExportSite = t.AssignmentExpression | t.CallExpression;
 
 interface CopiedOwnFields {
@@ -56,7 +54,6 @@ interface CopiedOwnFields {
   readonly complete: boolean;
 }
 
-/** Definite own fields survive aliases, but not a possible prior shape change. */
 const copiedOwnFields = (
   source: t.Node,
   state: JavaScriptSemanticAnalysisState,
@@ -102,8 +99,6 @@ const copiedOwnFields = (
       for (const value of selected) pending.push(value.node);
       continue;
     }
-    // A getter can remove a later own slot while Object.assign is copying.
-    // Its initial presence cannot prove an earlier source was overwritten.
     if (
       t.isObjectExpression(node) &&
       node.properties.some(
@@ -141,7 +136,6 @@ const copiedOwnFields = (
   return { definite: common ?? new Set(), complete };
 };
 
-/** A possible wrapper export remains a candidate when its host is unknown. */
 const isCommonJsExportReference = (
   node: t.Node,
   state: JavaScriptSemanticAnalysisState,
@@ -179,7 +173,6 @@ const isCommonJsModuleExports = (
   );
 };
 
-/** One syntax owner for CJS export names and their receiver identities. */
 export const commonJsExportName = (
   node: t.Node,
   state: JavaScriptSemanticAnalysisState,
@@ -196,10 +189,6 @@ export const commonJsExportName = (
   return isCommonJsModuleExports(node, state) ? "default" : undefined;
 };
 
-/**
- * `Object.defineProperty(exports, key, descriptor)`, as tsc and Babel emit
- * for CommonJS re-exports, defines the same export as an assignment.
- */
 export const commonJsDefinedExport = (
   node: t.Node,
   state: JavaScriptSemanticAnalysisState,
@@ -241,7 +230,6 @@ export const commonJsDefinedExport = (
   };
 };
 
-/** Native Object.assign publishes source values only through a CJS receiver. */
 const commonJsAssignedExports = (
   node: t.Node,
   state: JavaScriptSemanticAnalysisState,
@@ -275,8 +263,6 @@ const commonJsAssignedExports = (
   return {
     receiver,
     sources: sources.map((source) => ({
-      // The invocation owner expands only proven argument positions. An
-      // unresolved spread is a sequence of sources, not one array source.
       value: t.isExpression(source) ? source : null,
       ...(t.isSpreadElement(source)
         ? { iterationSource: source.argument }
@@ -289,14 +275,11 @@ interface CommonJsRuntimeExportValue {
   readonly loaderAuthority?: "candidate";
   readonly exportedName: string;
   readonly value: t.Node | null;
-  /** Retained input to unresolved iteration; never a selected yielded value. */
   readonly iterationSource?: t.Node;
-  /** Own enumerable fields copied at this source, after later-source overwrites. */
   readonly projection?: JavaScriptSemanticPropertyPath;
   readonly ownEnumerable?: true;
 }
 
-/** Runtime values published by the CommonJS syntax owner, before receiver applicability. */
 const commonJsExportValues = (
   node: t.Node,
   state: JavaScriptSemanticAnalysisState,
@@ -338,8 +321,6 @@ const commonJsExportValues = (
           projection: [{ excludedKeys: [...overwritten] }],
           ownEnumerable: true,
         });
-      // Copy applicability belongs to the shared own-slot inventory. Unknown
-      // later fields cannot prove that an earlier native field was replaced.
       for (const field of fields.definite) overwritten.add(field);
     }
     return exported;
@@ -357,7 +338,6 @@ const commonJsExportValues = (
   ];
 };
 
-/** Preserve potential exports without asserting an unobserved CommonJS wrapper. */
 export const commonJsRuntimeExportValues = (
   node: t.Node,
   state: JavaScriptSemanticAnalysisState,
@@ -374,7 +354,6 @@ export const commonJsRuntimeExportValues = (
 type Identity = t.Node | null;
 type Execution = "ordered" | "conditional" | "deferred";
 
-/** Pattern evaluation follows the RHS, unlike Babel's child visit order. */
 const hasDestructuringEvaluationOrder = (node: t.Node): boolean => {
   const pattern = t.isAssignmentExpression(node)
     ? unwrapJavaScriptExpression(node.left).node
@@ -384,13 +363,6 @@ const hasDestructuringEvaluationOrder = (node: t.Node): boolean => {
   return t.isObjectPattern(pattern) || t.isArrayPattern(pattern);
 };
 
-/**
- * Capture receivers before their RHS, then compare with the final public
- * identity. Fresh allocations prove distinctness; explicit wrapper reads
- * preserve even opaque identities. Branches and deferred execution remain
- * uncertain, as do local aliases. Facts live for one analysis and the
- * cooperative traversal bounds work to the source tree size.
- */
 export function* indexCommonJsExportReceiversSteps(
   state: JavaScriptSemanticAnalysisState,
 ): Generator<
@@ -412,8 +384,6 @@ export function* indexCommonJsExportReceiversSteps(
   >();
   const execution: Execution[] = [];
   const publicCallWrites = new WeakSet<t.Node>();
-  // Consume the shared write owner's resolved aliases, intrinsic invocation
-  // and keyed mutator facts instead of reinterpreting call names here.
   for (const node of ambientPathWriteSites(state, [
     "commonjs-module",
     "exports",
@@ -422,8 +392,6 @@ export function* indexCommonJsExportReceiversSteps(
       publicCallWrites.add(node);
   const valueOf = (node: t.Node): Identity => {
     const value = unwrapJavaScriptExpression(node).node;
-    // An opaque result may alias another object, but reading the current
-    // module.exports and explicitly reconnecting exports preserves that result.
     return values.has(value) ? (values.get(value) ?? null) : value;
   };
 
@@ -439,7 +407,6 @@ export function* indexCommonJsExportReceiversSteps(
     const moduleWrite = isCommonJsExportReference(target, state, "module");
     if (!publicWrite && !exportsWrite && !moduleWrite) return;
     if (mode === "deferred") {
-      // A source offset cannot order an invocation against module completion.
       deferredReplacement = true;
       return;
     }
@@ -511,9 +478,7 @@ export function* indexCommonJsExportReceiversSteps(
           )
             ? exportsIdentity
             : publicIdentity;
-          const names = describedFields.get(receiver) ?? new Set<string>();
-          names.add(descriptor.exportedName);
-          describedFields.set(receiver, names);
+          addToMapSet(describedFields, receiver, descriptor.exportedName);
         }
         const defined = descriptor ?? commonJsAssignedExports(node, state);
         if (defined !== undefined && t.isCallExpression(node))
@@ -630,8 +595,6 @@ export function* indexCommonJsExportReceiversSteps(
             (deletion.node.start ?? -1) > (node.start ?? -1)),
       );
       if (removed.length === 0) continue;
-      // An ordinary publication creates configurable data slots. Descriptor
-      // definitions do not establish deletion success without their flags.
       const configurable =
         (t.isAssignmentExpression(node) ||
           commonJsAssignedExports(node, state) !== undefined) &&

@@ -13,6 +13,7 @@ import {
   type Evidence,
 } from "../../../src/domain/evidence.js";
 import { ok } from "../../../src/domain/result.js";
+import { ANALYSIS_VIEW_PAGE_BYTES } from "../../../src/domain/analysisView/analysisViewErrors.js";
 import { inspectAnalysisView } from "../../../src/application/analysisView/AnalysisViewService.js";
 import { TestReverseEngineeringService } from "../../support/reverseEngineeringService.js";
 import { ownedOutput } from "../../support/reverseEngineeringCompositionFixtures.js";
@@ -55,7 +56,7 @@ const gdbEvidence = (
     },
   );
 
-const connect = async (retain = true) => {
+const connect = async (retain = true, profile?: "compact" | "off") => {
   const ledger = new Map<string, Evidence>();
   const record = (evidence: Evidence) => {
     ledger.set(evidence.evidence_id, evidence);
@@ -68,6 +69,8 @@ const connect = async (retain = true) => {
     {},
     retain ? record : undefined,
     delivery,
+    undefined,
+    profile,
   );
   const execute = vi.fn(async () =>
     ok({ result: capture, evidence: gdbEvidence() }),
@@ -113,9 +116,22 @@ const connect = async (retain = true) => {
   return { client, ledger, execute, run };
 };
 
+const expectCommandDetail = (schema: Record<string, unknown>) => {
+  const description = z
+    .object({
+      properties: z.object({ detail: z.object({ description: z.string() }) }),
+    })
+    .parse(schema).properties.detail.description;
+  expect(description).toContain("available_counts");
+  expect(description).toContain("evidence-json");
+  expect(description).toContain("details.reported_limits.agent_budget.next");
+  expect(description).not.toContain("returns command output once");
+};
+
 it("delivers ordered GDB records once and queries their retained parent after close through advertised SDK schemas", async () => {
   const { client, ledger } = await connect();
   const schemas = await advertisedMcpToolSchemas(client, "gdb_console");
+  expectCommandDetail(schemas.inputSchema);
   const viewSchemas = await advertisedMcpToolSchemas(
     client,
     "inspect_analysis_view",
@@ -142,8 +158,6 @@ it("delivers ordered GDB records once and queries their retained parent after cl
     source_provider: gdbEvidence().provider,
     source_parameters: gdbEvidence().parameters,
     summary: {
-      // The console stream record is reported by size; asynchronous,
-      // unrecognized and result records keep their order.
       records: ['=thread-created,id="1"', "unrecognized 🧪 record", "7^done"],
       mi: capture.mi,
       completion_status: "unknown",
@@ -186,6 +200,7 @@ it("keeps pathless objdump observations subjectless and preserves the default co
     client,
     "inspect_with_objdump",
   );
+  expectCommandDetail(schemas.inputSchema);
   expect(
     schemas.ajv.validate(schemas.inputSchema, {
       operation: "architectures",
@@ -222,44 +237,75 @@ it("keeps pathless objdump observations subjectless and preserves the default co
     },
   });
   expect(summary.normalized_result).not.toHaveProperty("summary.stdout");
+  expect(summary.normalized_result).not.toHaveProperty("summary.stderr");
   expect(summary.raw_result).toBeNull();
   expect(summary.subject.identity.kind).toBe("unknown");
   expect(ledger.get(parent.evidence_id)).toEqual(parent);
 });
 
-it("pages a retained objdump stream through its advertised schemas without rerunning it", async () => {
-  const { client, run } = await connect();
-  const reply = await client.callTool({
-    name: "inspect_with_objdump",
-    arguments: { operation: "architectures" },
+it.each(["off", "compact"] as const)(
+  "pages a retained objdump stream from its summary without rerunning it (schemas %s)",
+  async (profile) => {
+    const { client, run, ledger } = await connect(true, profile);
+    const reply = await client.callTool({
+      name: "inspect_with_objdump",
+      arguments: { operation: "architectures", detail: "summary" },
+    });
+    const { parent_evidence_id: id } = z
+      .object({ parent_evidence_id: z.string() })
+      .parse(parseEvidence(reply.structuredContent).normalized_result);
+    expect(ledger.get(id)?.operation).toBe("inspect_with_objdump");
+    const schemas = await advertisedMcpToolSchemas(
+      client,
+      "inspect_analysis_view",
+    );
+    const arguments_ = {
+      source: { kind: "retained-evidence", evidence_id: id },
+      view: { kind: "objdump-output", stream: "stderr", offset: 0, limit: 4 },
+    };
+    expect(schemas.ajv.validate(schemas.inputSchema, arguments_)).toBe(true);
+    expect(schemas.ajv.validate(schemas.canonicalInputSchema, arguments_)).toBe(
+      true,
+    );
+    expect(
+      schemas.ajv.validate(schemas.canonicalInputSchema, {
+        ...arguments_,
+        view: { kind: "objdump-output" },
+      }),
+    ).toBe(false);
+    const page = await client.callTool({
+      name: "inspect_analysis_view",
+      arguments: arguments_,
+    });
+    expect(
+      schemas.ajv.validate(schemas.outputSchema, page.structuredContent),
+      JSON.stringify(schemas.ajv.errors),
+    ).toBe(true);
+    expect(parseEvidence(page.structuredContent)).toMatchObject({
+      evidence_links: [id],
+      normalized_result: {
+        parent_operation: "inspect_with_objdump",
+        parent_evidence_id: id,
+        artifact: null,
+        source_parameters: { operation: "architectures" },
+        item: { text: "diag", unit: "utf16-code-units" },
+        capture: { output_truncated: false, completion_status: "complete" },
+        coverage: { total: 11, next_offset: 4, exhausted: false },
+      },
+    });
+    expect(run).toHaveBeenCalledOnce();
+  },
+);
+
+it("rejects an objdump stream request on a GDB parent", async () => {
+  const result = await inspectAnalysisView({
+    source: { kind: "inline", evidence: gdbEvidence() },
+    view: { kind: "objdump-output", stream: "stdout" },
   });
-  const parent = parseEvidence(reply.structuredContent);
-  const schemas = await advertisedMcpToolSchemas(
-    client,
-    "inspect_analysis_view",
-  );
-  const arguments_ = {
-    source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
-    view: { kind: "objdump-output", stream: "stderr", offset: 0, limit: 4 },
-  };
-  expect(schemas.ajv.validate(schemas.inputSchema, arguments_)).toBe(true);
-  const page = await client.callTool({
-    name: "inspect_analysis_view",
-    arguments: arguments_,
+  expect(result).toMatchObject({
+    ok: false,
+    error: { issues: [expect.objectContaining({ path: ["view"] })] },
   });
-  expect(
-    schemas.ajv.validate(schemas.outputSchema, page.structuredContent),
-    JSON.stringify(schemas.ajv.errors),
-  ).toBe(true);
-  expect(parseEvidence(page.structuredContent)).toMatchObject({
-    evidence_links: [parent.evidence_id],
-    normalized_result: {
-      item: { text: "diag", unit: "utf16-code-units" },
-      capture: { output_truncated: false, completion_status: "complete" },
-      coverage: { total: 11, next_offset: 4, exhausted: false },
-    },
-  });
-  expect(run).toHaveBeenCalledOnce();
 });
 
 it("rejects summary without retention before executing either native command", async () => {
@@ -319,8 +365,6 @@ it.each([true, false, null])(
   "summarizes opaque objdump capture by its size and keeps unknown/change facts (%s)",
   async (changed) => {
     const report = {
-      // A whole-binary disassembly can be megabytes; its summary reports only
-      // the output size.
       stdout: "opaque output 🧪\n".repeat(64 * 1024),
       stderr: "diagnostic",
       exit_code: "ETIMEDOUT",
@@ -377,14 +421,25 @@ it.each([true, false, null])(
           result: { ...report, artifact_changed: !changed },
         },
       );
-      expect(
-        (
-          await inspectAnalysisView({
-            source: { kind: "inline", evidence: conflicting },
-            view: { kind: "summary" },
-          })
-        ).ok,
-      ).toBe(false);
+      for (const view of [
+        { kind: "summary" },
+        { kind: "objdump-output", stream: "stdout" },
+      ]) {
+        const result = await inspectAnalysisView({
+          source: { kind: "inline", evidence: conflicting },
+          view,
+        });
+        expect(result).toMatchObject({
+          ok: false,
+          error: {
+            issues: [
+              expect.objectContaining({
+                path: ["source", "normalized_result", "artifact_changed"],
+              }),
+            ],
+          },
+        });
+      }
     }
   },
 );
@@ -441,40 +496,75 @@ it("reassembles exact Unicode text while preserving incomplete producer coverage
   await expect(query("stdout", 3)).rejects.toMatchObject({
     issues: [
       expect.objectContaining({
-        path: ["view"],
+        path: ["view", "offset"],
         message: expect.stringContaining("surrogate pair"),
       }),
     ],
   });
 });
 
-it("honors a larger caller-selected objdump text page that fits delivery", async () => {
-  const stdout = "x".repeat(65_536);
-  const parent = createEvidence(
-    unknownTarget("not-observed"),
-    { id: "fixture", name: "Fixture", version: null },
-    {
-      operation: "inspect_with_objdump",
-      parameters: { operation: "architectures" },
-      result: {
-        stdout,
-        stderr: "",
-        exit_code: 0,
-        signal: null,
-        output_truncated: false,
-        completion_status: "complete",
-        artifact_sha256_after: null,
-        artifact_changed: null,
+it.each([
+  ["plain", "x".repeat(65_536), true],
+  ["escaped", "\u0001".repeat(200_000) + "🧪", false],
+] as const)(
+  "fits %s objdump text to the encoded page budget and resumes without gaps",
+  async (_kind, stdout, fits) => {
+    const parent = createEvidence(
+      unknownTarget("not-observed"),
+      { id: "fixture", name: "Fixture", version: null },
+      {
+        operation: "inspect_with_objdump",
+        parameters: { operation: "architectures" },
+        result: {
+          stdout,
+          stderr: "",
+          exit_code: 0,
+          signal: null,
+          output_truncated: false,
+          completion_status: "complete",
+          artifact_sha256_after: null,
+          artifact_changed: null,
+        },
       },
-    },
-  );
-  const page = await inspectAnalysisView({
-    source: { kind: "inline", evidence: parent },
-    view: { kind: "objdump-output", stream: "stdout", limit: stdout.length },
-  });
-  if (!page.ok) throw page.error;
-  expect(page.value.normalized_result).toMatchObject({
-    item: { text: stdout },
-    coverage: { total: stdout.length, exhausted: true },
-  });
-});
+    );
+    const read = async (offset: number) => {
+      const page = await inspectAnalysisView({
+        source: { kind: "inline", evidence: parent },
+        view: {
+          kind: "objdump-output",
+          stream: "stdout",
+          offset,
+          limit: stdout.length,
+        },
+      });
+      if (!page.ok) throw page.error;
+      const value = page.value.normalized_result;
+      expect(Buffer.byteLength(JSON.stringify(value))).toBeLessThanOrEqual(
+        ANALYSIS_VIEW_PAGE_BYTES,
+      );
+      return z
+        .object({
+          item: z.object({ text: z.string() }),
+          coverage: z.object({
+            next_offset: z.int().nullable(),
+            exhausted: z.boolean(),
+            total: z.int(),
+          }),
+        })
+        .parse(value);
+    };
+    const first = await read(0);
+    expect(first.coverage).toMatchObject({
+      total: stdout.length,
+      exhausted: fits,
+    });
+    if (fits) {
+      expect(first.item.text).toBe(stdout);
+      return;
+    }
+    expect(first.coverage.next_offset).toBe(first.item.text.length);
+    const rest = await read(first.item.text.length);
+    expect(rest.coverage).toMatchObject({ next_offset: null, exhausted: true });
+    expect(first.item.text + rest.item.text).toBe(stdout);
+  },
+);

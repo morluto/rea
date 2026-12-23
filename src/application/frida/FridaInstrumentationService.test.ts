@@ -984,7 +984,6 @@ it.each([false, true])(
           return { ok: false, error: failure };
         },
         async closeSession() {
-          // The parent provider owns the script and confirms its release.
           if (released) {
             scriptOwner.cleanupResources = [];
             releaseOwnedCleanup(failure);

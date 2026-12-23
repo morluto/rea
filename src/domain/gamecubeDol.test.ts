@@ -15,7 +15,6 @@ interface DolSpec {
   readonly entry: number;
 }
 
-/** Build a DOL header with big-endian fields in a zero-filled file. */
 const dol = (spec: DolSpec, fileLength: number): Uint8Array => {
   const bytes = new Uint8Array(fileLength);
   const view = new DataView(bytes.buffer);
@@ -38,7 +37,16 @@ const dol = (spec: DolSpec, fileLength: number): Uint8Array => {
   return bytes;
 };
 
-/** Parse and return the refusal message, failing the test if it is accepted. */
+const dolWithBss = (bss: NonNullable<DolSpec["bss"]>): Uint8Array =>
+  dol(
+    {
+      text: [{ offset: 0x100, address: 0x8000_3100, size: 0x40 }],
+      bss,
+      entry: 0x8000_3100,
+    },
+    0x140,
+  );
+
 const refusal = (bytes: Uint8Array): string => {
   const result = parseDolHeader(bytes);
   if (result.ok) throw new Error("expected DOL refusal");
@@ -408,70 +416,35 @@ describe("DOL entry point and BSS (rules 7 and 8)", () => {
   });
 
   it("accepts zero-size BSS with an address outside the memory window (rule 8)", () => {
-    const bytes = dol(
-      {
-        text: [{ offset: 0x100, address: 0x8000_3100, size: 0x40 }],
-        bss: { address: 0x1234_5678, size: 0 },
-        entry: 0x8000_3100,
-      },
-      0x140,
-    );
+    const bytes = dolWithBss({ address: 0x1234_5678, size: 0 });
     const result = parseDolHeader(bytes);
     if (!result.ok) throw new Error(result.error);
     expect(result.value.bss.size).toBe(0);
   });
 
   it("refuses non-zero BSS below the memory window (rule 8)", () => {
-    const bytes = dol(
-      {
-        text: [{ offset: 0x100, address: 0x8000_3100, size: 0x40 }],
-        bss: { address: 0x7000_0000, size: 0x10 },
-        entry: 0x8000_3100,
-      },
-      0x140,
-    );
+    const bytes = dolWithBss({ address: 0x7000_0000, size: 0x10 });
     expect(refusal(bytes)).toBe(
       "bss: load address 0x70000000 is below 0x80000000",
     );
   });
 
   it("refuses non-zero BSS whose range passes the memory end (rule 8)", () => {
-    const bytes = dol(
-      {
-        text: [{ offset: 0x100, address: 0x8000_3100, size: 0x40 }],
-        bss: { address: 0x817f_fff0, size: 0x20 },
-        entry: 0x8000_3100,
-      },
-      0x140,
-    );
+    const bytes = dolWithBss({ address: 0x817f_fff0, size: 0x20 });
     expect(refusal(bytes)).toBe(
       "bss: load range 0x817ffff0..0x81800010 exceeds 0x81800000",
     );
   });
 
   it("refuses BSS whose address + size wraps past 32 bits (rule 8)", () => {
-    const bytes = dol(
-      {
-        text: [{ offset: 0x100, address: 0x8000_3100, size: 0x40 }],
-        bss: { address: 0xffff_fff0, size: 0x100 },
-        entry: 0x8000_3100,
-      },
-      0x140,
-    );
+    const bytes = dolWithBss({ address: 0xffff_fff0, size: 0x100 });
     expect(refusal(bytes)).toBe(
       "bss: load range 0xfffffff0..0x1000000f0 exceeds 0x81800000",
     );
   });
 
   it("refuses BSS overlapping a text section (rule 8)", () => {
-    const bytes = dol(
-      {
-        text: [{ offset: 0x100, address: 0x8000_3100, size: 0x40 }],
-        bss: { address: 0x8000_3120, size: 0x10 },
-        entry: 0x8000_3100,
-      },
-      0x140,
-    );
+    const bytes = dolWithBss({ address: 0x8000_3120, size: 0x10 });
     expect(refusal(bytes)).toBe("bss and text 0 overlap in load address range");
   });
 

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
-import { open } from "node:fs/promises";
-import { basename, extname, join } from "node:path";
+import { mkdir, open, rm, stat } from "node:fs/promises";
+import { basename, dirname, extname, join } from "node:path";
 import {
   withArtifactRegularFile,
   withArtifactFileHandle,
@@ -13,9 +13,11 @@ import {
 } from "../resources/index.js";
 import {
   NonRegularFileReadError,
+  RegularFileChangedError,
   sameRegularFileState,
 } from "../filesystem/RegularFile.js";
 
+import type { UniversalMachOSlice } from "../domain/binaryTargetTypes.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import {
   AnalysisArtifactChangedError,
@@ -25,15 +27,21 @@ import {
   WindowsSnapshotCancelledError,
   windowsPrivateRuntime,
 } from "../windows/WindowsPrivateRuntime.js";
+import {
+  companionCancelled,
+  companionCleanupFailure,
+  companionDwarfPath,
+  selectCompanionDwarfRange,
+} from "./GhidraCompanionDsym.js";
 
-/** Immutable target copy admitted to one ephemeral Ghidra import. */
 export interface GhidraTargetSnapshot {
   readonly path: string;
   readonly sha256: string;
+  readonly sourceSha256?: string;
+  readonly companionDsymSha256: string | null;
   readonly admission?: JsonValue;
 }
 
-/** Copy one target and require its bytes to match the parsed target identity. */
 export const createGhidraTargetSnapshot = async (
   sourcePath: string,
   runtimeRoot: string,
@@ -42,13 +50,19 @@ export const createGhidraTargetSnapshot = async (
     readonly signal?: AbortSignal;
     readonly platform?: NodeJS.Platform;
     readonly resourceScope?: ArtifactResourceScope;
+    readonly slice?: UniversalMachOSlice;
+    readonly keepContainer?: boolean;
+    readonly skipCompanionDsym?: boolean;
   } = {},
 ): Promise<GhidraTargetSnapshot> => {
   if (!/^[a-f0-9]{64}$/u.test(expectedSha256))
     throw new TypeError("Ghidra target SHA-256 commitment is invalid");
   const snapshotFileName = ghidraSnapshotFileName(sourcePath, expectedSha256);
   const snapshotPath = join(runtimeRoot, snapshotFileName);
+  const slice = options.slice;
   if ((options.platform ?? HOST_PLATFORM.platform) === "win32") {
+    if (slice !== undefined)
+      throw new TypeError("Windows Ghidra snapshots cannot thin a slice");
     const observed = await windowsPrivateRuntime(runtimeRoot)
       .snapshot(sourcePath, snapshotFileName, options.signal)
       .catch((cause: unknown) => {
@@ -68,12 +82,13 @@ export const createGhidraTargetSnapshot = async (
     return {
       path: snapshotPath,
       sha256: observed.sha256,
+      companionDsymSha256: null,
       admission: { source: observed.source, snapshot: observed.snapshot },
     };
   }
   const resources = options.resourceScope ?? new ArtifactResourceScope();
   try {
-    return await resources.run(() =>
+    const snapshot = await resources.run(() =>
       withArtifactRegularFile(
         sourcePath,
         resources,
@@ -89,16 +104,37 @@ export const createGhidraTargetSnapshot = async (
             async (destination) => {
               await destination.chmod(0o600);
               const hash = createHash("sha256");
+              const sliceHash =
+                slice === undefined ? undefined : createHash("sha256");
+              let position = 0;
+              let written = 0;
               const input = readArtifactFileChunks(source, {
                 end: initial.size,
                 signal: options.signal,
               });
               for await (const chunk of input) {
                 assertArtifactReadActive(options.signal);
-                // writeFile completes the entire supplied chunk at the current
-                // descriptor offset. Only this owner closes either descriptor.
-                await destination.writeFile(chunk);
                 hash.update(chunk);
+                const start =
+                  slice === undefined
+                    ? 0
+                    : Math.max(0, slice.offset - position);
+                const end =
+                  slice === undefined
+                    ? chunk.length
+                    : Math.min(
+                        chunk.length,
+                        slice.offset + slice.size - position,
+                      );
+                position += chunk.length;
+                const bytes =
+                  end <= start ? undefined : chunk.subarray(start, end);
+                const output = options.keepContainer === true ? chunk : bytes;
+                if (output !== undefined) await destination.writeFile(output);
+                if (bytes !== undefined) {
+                  sliceHash?.update(bytes);
+                  written += bytes.length;
+                }
                 assertArtifactReadActive(options.signal);
               }
               const coverage = input.readCoverage();
@@ -108,7 +144,8 @@ export const createGhidraTargetSnapshot = async (
                 coverage.kind !== "complete" ||
                 coverage.bytes !== initial.size ||
                 !sameRegularFileState(initial, after) ||
-                observed !== expectedSha256
+                observed !== expectedSha256 ||
+                (slice !== undefined && written !== slice.size)
               )
                 throw new AnalysisArtifactChangedError(
                   "open_binary",
@@ -116,17 +153,128 @@ export const createGhidraTargetSnapshot = async (
                   `Ghidra target snapshot digest or source identity changed: expected ${expectedSha256}, observed ${observed}`,
                 );
               assertArtifactReadActive(options.signal);
-              return { path: snapshotPath, sha256: observed };
+              const sliceSha256 = sliceHash?.digest("hex");
+              return options.keepContainer === true && sliceSha256 !== undefined
+                ? {
+                    path: snapshotPath,
+                    sha256: observed,
+                    sourceSha256: sliceSha256,
+                  }
+                : { path: snapshotPath, sha256: sliceSha256 ?? observed };
             },
           );
         },
         "follow",
       ),
     );
+    const companionDsymSha256 =
+      options.skipCompanionDsym === true
+        ? null
+        : await stageCompanionDsym(
+            sourcePath,
+            snapshotPath,
+            resources,
+            options.signal,
+            slice,
+          );
+    return { ...snapshot, companionDsymSha256 };
   } catch (cause: unknown) {
-    // The private runtime owns partial snapshot entries. Its owner removes the
-    // tree after every retained descriptor settles; do not unlink a raw name.
     throw mapArtifactFileFailure(cause, classifySnapshotFailure);
+  }
+};
+
+const stageCompanionDsym = async (
+  sourcePath: string,
+  snapshotPath: string,
+  resources: ArtifactResourceScope,
+  signal?: AbortSignal,
+  slice?: UniversalMachOSlice,
+): Promise<string | null> => {
+  const sourceDwarf = companionDwarfPath(sourcePath);
+  const stagedBundle = `${snapshotPath}.dSYM`;
+  const stagedDwarf = join(
+    stagedBundle,
+    "Contents",
+    "Resources",
+    "DWARF",
+    basename(snapshotPath),
+  );
+  try {
+    if (!(await stat(sourceDwarf)).isFile()) return null;
+    return await withArtifactRegularFile(
+      sourceDwarf,
+      resources,
+      signal,
+      async ({ handle: source }) => {
+        const initial = await source.stat({ bigint: true });
+        assertArtifactReadActive(signal);
+        const range =
+          slice === undefined
+            ? undefined
+            : await withArtifactRegularFile(
+                sourcePath,
+                resources,
+                signal,
+                async ({ handle: target }) =>
+                  selectCompanionDwarfRange(target, source, slice, signal),
+              );
+        if (slice !== undefined && range === null) return null;
+        const expected = range?.size ?? Number(initial.size);
+        if (expected === 0) return null;
+        await mkdir(dirname(stagedDwarf), { recursive: true });
+        return await withArtifactFileHandle(
+          stagedDwarf,
+          await open(stagedDwarf, "wx", 0o600),
+          resources,
+          signal,
+          async (destination) => {
+            await destination.chmod(0o600);
+            const hash = createHash("sha256");
+            const start = range?.offset ?? 0;
+            const input = readArtifactFileChunks(source, {
+              start,
+              end: start + Math.max(expected, 1) - 1,
+              signal,
+            });
+            for await (const chunk of input) {
+              assertArtifactReadActive(signal);
+              await destination.writeFile(chunk);
+              hash.update(chunk);
+              assertArtifactReadActive(signal);
+            }
+            const coverage = input.readCoverage();
+            if (
+              coverage.kind !== "complete" ||
+              coverage.bytes !== BigInt(expected) ||
+              !sameRegularFileState(
+                initial,
+                await source.stat({ bigint: true }),
+              )
+            )
+              throw new RegularFileChangedError(sourceDwarf);
+            return hash.digest("hex");
+          },
+        );
+      },
+      "follow",
+    );
+  } catch (cause: unknown) {
+    if (companionCancelled(cause)) {
+      // Cancellation stops the session whose runtime owner removes the whole
+      // tree, so this removal stays advisory and must not mask the reason.
+      await rm(stagedBundle, { recursive: true, force: true }).catch(
+        () => undefined,
+      );
+      throw cause;
+    }
+    try {
+      await rm(stagedBundle, { recursive: true, force: true });
+    } catch (removalCause: unknown) {
+      if (removalCause instanceof Error) removalCause.cause ??= cause;
+      throw removalCause;
+    }
+    if (companionCleanupFailure(cause)) throw cause;
+    return null;
   }
 };
 
@@ -161,13 +309,6 @@ const classifySnapshotFailure = (cause: unknown): unknown => {
   return cause;
 };
 
-/**
- * Filename Ghidra's loader receives for one immutable snapshot.
- *
- * ComLoader accepts a provider name only when it ends in `.com`. Node's
- * `extname` treats a basename of `.com` as a dotfile with no extension, so
- * that name is preserved explicitly. Selection uses this same filename.
- */
 export const ghidraSnapshotFileName = (
   sourcePath: string,
   sha256: string,

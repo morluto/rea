@@ -1,11 +1,11 @@
 import { z } from "zod";
+import { nativeReferenceMmioSchema } from "./nativeReferenceMmio.js";
 
-/** Exact code or data location within the active analysis program. */
 export const nativeInstructionInputSchema = z.strictObject({
   address: z.string().min(1),
   document: z.string().optional(),
 });
-const reference = z.strictObject({
+const baseReference = z.strictObject({
   target_address: z.string(),
   type: z.string(),
   call: z.boolean(),
@@ -41,7 +41,9 @@ const reference = z.strictObject({
       "Provider reference origin, such as analysis, default, imported or user_defined; null or omission means unavailable.",
     ),
 });
-/** Provider-decoded facts for one instruction; operand tokens preserve their native ordering. */
+const instructionReference = baseReference.extend({
+  mmio: nativeReferenceMmioSchema.optional(),
+});
 export const nativeInstructionSchema = z.strictObject({
   address: z.string(),
   status: z
@@ -146,9 +148,9 @@ export const nativeInstructionSchema = z.strictObject({
         "Observed provider facts used to classify flow; a provider that does not expose them omits the field.",
       ),
   }),
-  references: z.array(reference),
+  references: z.array(instructionReference),
   incoming_references: z
-    .array(reference)
+    .array(instructionReference)
     .nullable()
     .optional()
     .describe(
@@ -157,7 +159,6 @@ export const nativeInstructionSchema = z.strictObject({
   limitations: z.array(z.string()),
 });
 
-/** Static target resolution preserves provider references as evidence, never runtime certainty. */
 export const nativeCallTargetsSchema = z.strictObject({
   call_site: z.string(),
   procedure: z.string().nullable(),
@@ -176,7 +177,7 @@ export const nativeCallTargetsSchema = z.strictObject({
       procedure: z.string().nullable(),
       status: z.enum(["direct", "resolved-indirect", "candidate"]),
       basis: z.literal("provider-reference"),
-      references: z.array(reference),
+      references: z.array(baseReference),
     }),
   ),
   limitations: z.array(z.string()),

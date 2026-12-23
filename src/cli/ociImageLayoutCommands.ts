@@ -2,12 +2,11 @@ import type { Logger } from "pino";
 
 import { createOciImageLayoutService } from "../composition/ociImageLayout.js";
 import { OCI_IMAGE_LAYOUT_TOOL_CONTRACTS } from "../contracts/oci/ociImageLayoutToolContracts.js";
-import { contractNamed } from "./contractCliDescription.js";
+import { contractNamed, pathWithEvidence } from "./contractCliDescription.js";
 import { registerContractCommand } from "./contractCommand.js";
 import { deliverWithService } from "./contractCommandRunners.js";
 import type { CliInstance } from "./types.js";
 
-/** Inspect operator-selected OCI image layouts through the same shared workflow as MCP. */
 export const registerOciImageLayoutCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -19,9 +18,7 @@ export const registerOciImageLayoutCommands = (
     {
       description:
         "Inspect an OCI image-layout directory: indexes, manifests, config, layers and blob digests, without decompressing layers or contacting a registry",
-      positionals: ["path"],
-      callerPaths: ["path"],
-      evidenceDelivery: true,
+      ...pathWithEvidence,
       fields: {
         path: { description: "Local OCI image-layout directory" },
         include_env_values: {

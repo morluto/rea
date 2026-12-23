@@ -9,7 +9,6 @@ import { analysisErrorProjectionSchema } from "./analysisErrorProjectionSchema.j
 import { releaseOwnedCleanup } from "../../tests/support/cleanupRelease.js";
 
 const CLOSE_RETRY = { operation: "close_binary" } as const;
-// Guidance comes from its owning formatters; tests check composition, not prose.
 const RETRY_ACTION = cleanupRetryRemediation(CLOSE_RETRY);
 it("preserves the binary cleanup default and an explicitly owned nonbinary operation", () => {
   expect(new ProviderCleanupError("ghidra", ["database"], {}).operation).toBe(
@@ -149,10 +148,8 @@ it("keeps a retry offer with the owner of the composed resources", () => {
     primary,
     retained,
   ).bindCleanupDependencies([primary, retained]);
-  // A peer's offer cannot cover resources the composition adds.
   const unbound = projectAnalysisError(composed);
   expect(unbound).not.toHaveProperty("recovery");
-  // The composition keeps the cleanup owner's remediation, not its retry offer.
   expect(unbound.remediation.action).toBe(
     analysisErrorRemediationAction(retained),
   );

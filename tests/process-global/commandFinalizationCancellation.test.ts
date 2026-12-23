@@ -363,7 +363,9 @@ const expectRetainedProjection = (
     throw new Error("Expected a completed page and reference Evidence");
   const partial = parseEvidence(observation);
   expect(partial).toEqual(reference);
-  expect(partial.normalized_result).toEqual(projected.value);
+  expect(partial.normalized_result).toEqual(
+    analysisView.sealAnalysisView(projected.value),
+  );
   expect(partial).toMatchObject({
     operation: "inspect_analysis_view",
     evidence_links: [parent.evidence_id],
@@ -444,8 +446,6 @@ it.each([
       path,
       phase,
     );
-    // Intercept the prepared owner, whose project method keeps its admission
-    // budget and calls the domain projector lexically rather than by export.
     const originalPrepare = analysisView.prepareAnalysisViewProjection;
     let projected: ReturnType<PreparedView["project"]> | undefined;
     const project = vi
@@ -511,8 +511,6 @@ it.each([
         signal === "control"
           ? { operation: "inspect_analysis_view" }
           : {
-              // A missing source is the caller's selection; a failed
-              // authentication is altered Evidence.
               code:
                 phase === "source-resolution-failure"
                   ? "invalid_request"

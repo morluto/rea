@@ -59,6 +59,24 @@ const report = (): Devicetree => ({
   limitations: [],
 });
 
+it("rejects provider output whose trailing byte count contradicts the artifact", async () => {
+  const invalid = report();
+  invalid.artifact.bytes = invalid.header.totalsize + 16;
+  invalid.coverage = {
+    status: "partial",
+    examined_nodes: invalid.coverage.examined_nodes,
+    examined_properties: invalid.coverage.examined_properties,
+    trailing_bytes: 4,
+  };
+  const service = new DevicetreeService({
+    identity: DEVICETREE_PROVIDER,
+    inspect: async () => ok(invalid),
+  });
+  const result = await service.inspect({ path: "/board.dtb" });
+  if (result.ok) throw new Error("Expected invalid provider output");
+  expect(result.error).toBeInstanceOf(AnalysisOutputError);
+});
+
 it("validates caller paths before invoking the provider", async () => {
   let calls = 0;
   const service = new DevicetreeService({

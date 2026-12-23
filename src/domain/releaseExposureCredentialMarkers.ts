@@ -1,15 +1,8 @@
-/** High-precision credential markers for an owner-side release audit. */
-
-/*
- * A token alphabet that includes "-" cannot end on `\b`: a final hyphen before
- * a quote, whitespace, or end of input has no word boundary after it. Open-ended
- * rules consume the whole token, and fixed-length rules check the full alphabet.
- */
 const MARKER_RULES = [
   {
     id: "pem.private_key",
     pattern:
-      /-----BEGIN (?:RSA |EC |OPENSSH |PGP )?PRIVATE KEY(?: BLOCK)?-----/u,
+      /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----/u,
   },
   { id: "aws.access_key_id", pattern: /\bAKIA[0-9A-Z]{16}\b/u },
   { id: "github.token", pattern: /\bgh[opus]_[A-Za-z0-9]{36}\b/u },
@@ -28,10 +21,8 @@ const MARKER_RULES = [
   { id: "npm.token", pattern: /\bnpm_[A-Za-z0-9]{36}\b/u },
 ] as const;
 
-/** Rule ids this scanner can report. Matched bytes are never returned. */
 export const CREDENTIAL_MARKER_RULE_IDS = MARKER_RULES.map((rule) => rule.id);
 
-/** A hit records the rule and where it matched. It does not record the bytes. */
 export interface CredentialMarkerHit {
   readonly rule_id: (typeof CREDENTIAL_MARKER_RULE_IDS)[number];
   readonly path: string;
@@ -45,10 +36,6 @@ export interface CredentialMarkerScan {
 
 const HIT_LIMIT = 32;
 
-/**
- * Scan one text member line by line.
- * The returned value contains rule ids, paths, and 1-based line numbers only.
- */
 export const scanCredentialMarkers = (
   text: string,
   path: string,

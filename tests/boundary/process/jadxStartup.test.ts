@@ -47,7 +47,6 @@ it.each(["exit", "process", "stdout", "protocol"])(
           : "AnalysisCapabilityUnavailableError",
       capturedOutput: {
         stderr: "late startup diagnostic",
-        // stdout carries the failed protocol; the retained stderr closes completely.
         truncated: false,
         exit_code: 17,
       },
@@ -468,7 +467,6 @@ it("keeps a foreign file-cleanup abort reason opaque at the session checkpoint",
       cleanupIncomplete: false,
     });
     expect(result.error.cause).toBe(reason);
-    // The foreign owner is still open and under this test's authority.
     expect((await handle.stat()).isFile()).toBe(true);
   } finally {
     checkpoint.mockRestore();

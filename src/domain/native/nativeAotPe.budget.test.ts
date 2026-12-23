@@ -21,7 +21,6 @@ describe("NativeAOT work budget scaling", () => {
     const small = nativeAotParserLimitsFor(1024);
     const large = nativeAotParserLimitsFor(26_180_096);
     expect(small.workUnits).toBeGreaterThan(NATIVE_AOT_BASE_WORK_UNITS);
-    // bflat 8.0.2's 26,180,096-byte image needs 71,645,819 units to complete.
     expect(large.workUnits).toBeGreaterThan(71_645_819);
     expect(nativeAotParserLimitsFor(Number.MAX_SAFE_INTEGER)).toEqual(
       DEFAULT_NATIVE_AOT_PARSER_LIMITS,
@@ -88,7 +87,7 @@ it.each([8, 1024, 1272])(
     nativeAotPeFixture().copy(bytes);
     bytes.writeUInt16LE(4, 0x86);
     bytes.writeUInt32LE(0x5000, 0x98 + 56);
-    bytes.writeUInt32LE(0, 0x600); // Scan every candidate rather than stop at a header.
+    bytes.writeUInt32LE(0, 0x600);
     for (let index = 0; index < 2; index += 1) {
       const row = 0x98 + 0xf0 + (index + 2) * 40;
       bytes.writeUInt32LE(0x100, row + 8);
@@ -104,7 +103,6 @@ it.each([8, 1024, 1272])(
       undefined,
       { sourceBytes: bytes.length, workingMemoryBytes: 64 * 1024, workUnits },
     ).summary;
-    // 127 aligned candidates in .rdata, then 31 in each authored extra section.
     expect(summary.coverage.rtr_signature_scan_bytes_examined).toBe(workUnits);
     expect(summary.coverage.rtr_signature_scan_bytes_omitted).toBe(
       1512 - workUnits,
@@ -198,7 +196,6 @@ describe("NativeAOT parser report admission", () => {
 describe("NativeAOT hydration resource budgets", () => {
   it("explains a hydration work budget on the partial report", () => {
     const bytes = nativeAotPeFixture();
-    // A 100-byte zero-fill fits the 128 mapped bytes at RVA 0x2380.
     bytes.writeBigUInt64LE(0x140002106n, 0x620);
     bytes[0x704] = 0xe9;
     bytes[0x705] = 72;
@@ -250,8 +247,6 @@ describe("NativeAOT hydration resource budgets", () => {
     "reports hydration memory exhaustion independently of valid section capacity (%i bytes)",
     (workingMemoryBytes) => {
       const bytes = nativeAotPeFixture();
-      // This is the same valid 100-byte overlay as the normal-budget control
-      // above: RVA0x2380 has128 mapped bytes, independently of this limit.
       bytes.writeBigUInt64LE(0x140002106n, 0x620);
       bytes[0x704] = 0xe9;
       bytes[0x705] = 72;
@@ -288,8 +283,6 @@ describe("NativeAOT detail and summary byte accounting", () => {
       },
     );
     expect(parsed.summary.status).toBe("complete");
-    // Fixture RVA 0x2280 maps to .rdata file offset 0x880; this is the
-    // independently authored 32-byte MethodTable, including its one slot.
     const expectedMemory = {
       size_bytes: 32,
       sha256: nativeAotPeDigest(bytes.subarray(0x880, 0x8a0)),
@@ -357,7 +350,6 @@ describe("NativeAOT detail and summary byte accounting", () => {
           break;
         }
       } catch (cause: unknown) {
-        // Budgets below the fixed report header cannot carry an honest summary.
         expect(cause).toBeInstanceOf(AnalysisResourceConstraintError);
         expect(cause).toMatchObject({
           diagnostics: { code: "summary_exceeds_budget" },
@@ -450,8 +442,6 @@ it.each([
   ({ value, equivalent, prefixUnit }) => {
     const parse = (text: string) => {
       const bytes = nativeAotPeFixture();
-      // DOS field outside the string. For the unpaired high case this is an
-      // unrelated low surrogate at the offset a base-less lookahead would read.
       bytes.writeUInt16LE(prefixUnit, 2);
       const frozenObject = 0x900;
       const data = Buffer.from(text, "utf16le");
@@ -464,8 +454,6 @@ it.each([
     expect(Buffer.byteLength(JSON.stringify(value))).toBe(
       Buffer.byteLength(JSON.stringify(equivalent)),
     );
-    // The control has the same JSON width and number of code units without
-    // needing surrogate lookahead. Find its exact admission boundary.
     const control = parse(equivalent);
     let low = 0;
     let high = REPORT_BUDGET;

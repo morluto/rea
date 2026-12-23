@@ -25,7 +25,6 @@ const SOURCE = [
   "",
 ].join("\n");
 
-/** Feed the text in fixed-size pieces so headers straddle chunk boundaries. */
 async function* chunked(
   text: string | Buffer,
   size: number,
@@ -36,7 +35,6 @@ async function* chunked(
 }
 
 it("splits Kuna's .c into function blocks at any chunk size", async () => {
-  // SOURCE is ASCII, so string offsets are byte offsets.
   const starts = [
     SOURCE.indexOf("// Function: main"),
     SOURCE.indexOf("// Function: operator new"),
@@ -225,7 +223,6 @@ it("indexes code listings and data labels in Kuna's .asm", async () => {
   const scanned = await scanKunaAssembly(chunked(asm, 5));
   if (!scanned.ok) throw new Error(scanned.error);
   const main = scanned.value.code.get("0x1000");
-  // Offsets are bytes; the header's em dash is three of them.
   expect(
     Buffer.from(asm)
       .subarray(main?.offset, (main?.offset ?? 0) + (main?.length ?? 0))
@@ -327,7 +324,6 @@ describe("Kuna streaming line-scanner chunk boundary parity", () => {
     const padding = "x".repeat(70_000);
     const body = `  ${padding}`;
     const header = "entry:  ; 0x1000";
-    // An overlong indented body line must be skipped without triggering MAX_KEPT_LINE_BYTES.
     const asm = [
       "",
       header,
@@ -351,7 +347,6 @@ describe("Kuna streaming line-scanner chunk boundary parity", () => {
       ]);
       expect([...scanned.value.data]).toEqual([["0x2000", "g_val"]]);
     }
-    // Cross-chunk overlong kept header still refuses with exact starting byte offset.
     const overlongHeader = `${header}\n// kept_${padding}\n`;
     expect(await scanKunaAssembly(chunked(overlongHeader, 16))).toEqual({
       ok: false,

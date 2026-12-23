@@ -6,7 +6,6 @@ import type {
 import { webScriptExportManifestSchema } from "../../src/domain/webScriptExport.js";
 import { ok } from "../../src/domain/result.js";
 
-/** Pure source-owned artifact fixture; no runtime loading is asserted. */
 export const webModuleArtifactsFixture = (
   source = 'import "./dep.js"; import(name);',
 ): WebModuleArtifacts => {
@@ -64,7 +63,6 @@ export const webModuleArtifactsFixture = (
   };
 };
 
-/** Deterministic port seam for orchestration/schema tests, not native engine proof. */
 export const webModuleResolverFixture: WebModuleResolutionPort = {
   resolve: (input) =>
     Promise.resolve(
@@ -80,7 +78,6 @@ export const webModuleResolverFixture: WebModuleResolutionPort = {
     ),
 };
 
-/** Controlled SDK seam for provider finalization, not real Chromium qualification. */
 export const completedModuleResolverLauncher =
   (
     request: Parameters<WebModuleResolutionPort["resolve"]>[0],

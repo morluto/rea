@@ -103,7 +103,6 @@ it("keeps the complete session unchanged after SDK import cancellation and permi
     result: { retained: "雪😀" },
   });
   const bundle = createEvidenceBundle([imported]);
-  // Valid whitespace crosses the streaming threshold without a large JSON tree.
   await writeFile(path, " ".repeat(9 * 1024 * 1024) + JSON.stringify(bundle));
   const server = createServer({ kind: "session", session });
   const client = new Client(
@@ -154,7 +153,6 @@ it("keeps the complete session unchanged after SDK import cancellation and permi
   const completed = new Promise<void>((resolve) => {
     resolveCompleted = resolve;
   });
-  // Only the import fails while this spy is installed.
   let settledFailure: unknown;
   const deliver = ToolResultDelivery.prototype.toPartialErrorToolResult;
   vi.spyOn(
@@ -181,13 +179,11 @@ it("keeps the complete session unchanged after SDK import cancellation and permi
       (error: unknown) => error,
     );
   await dispatch.reached(cancellation, "import_evidence_bundle dispatch");
-  // The real SDK ping completes while the dispatched file reader awaits I/O.
   await client.ping();
   controller.abort(new Error("SDK import cancellation verification"));
   expect(await cancellation).toMatchObject({
     message: expect.stringContaining("SDK import cancellation verification"),
   });
-  // Observe handler settlement, not just the client's local rejection.
   await completed;
   expect(session.exportEvidenceBundle()).toEqual(before);
   expect(settledFailure).toBeInstanceOf(AnalysisCancelledError);

@@ -37,7 +37,6 @@ const activeExample = {
   actions: [{ step_id: "exercise-ipc", kind: "click", selector: "#run" }],
 };
 
-/** Endpoint-scoped Electron file-page discovery and inspection contracts. */
 export const ELECTRON_TOOL_CONTRACTS = [
   {
     name: "list_electron_targets",

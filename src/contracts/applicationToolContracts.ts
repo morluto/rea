@@ -1,5 +1,6 @@
 import { PLAYWRIGHT_TRACE_TOOL_CONTRACTS } from "./playwrightTraceToolContracts.js";
 import { API_CONTRACT_TOOL_CONTRACTS } from "./apiContractToolContracts.js";
+import { CARGO_MANIFEST_TOOL_CONTRACTS } from "./cargoManifestToolContracts.js";
 import { EVTX_ARCHIVE_TOOL_CONTRACTS } from "./evtxArchiveToolContracts.js";
 import { NTFS_JOURNAL_TOOL_CONTRACTS } from "./ntfsJournalToolContracts.js";
 import { applicationInventoryProjectionInputSchema } from "../domain/mobileApplicationGraphProjection.js";
@@ -28,7 +29,7 @@ import {
 import { androidApplicationProjectionResultSchema } from "../domain/android/androidApplication.js";
 import { appleApplicationProjectionResultSchema } from "../domain/apple/appleApplication.js";
 import { harmonyApplicationProjectionResultSchema } from "../domain/harmony/harmonyApplication.js";
-import type { ToolContract } from "./toolContractTypes.js";
+import type { ToolContract, ToolExample } from "./toolContractTypes.js";
 import {
   toolContractMetadata,
   evidenceEffects,
@@ -76,14 +77,43 @@ const reconstructionObligationLedgerOutputSchema = evidenceResultOf(
   reconstructionObligationLedgerSchema,
 );
 const HASH = "0".repeat(64);
-const retained = (evidence_id: string) => ({
+const retained = ({ evidence_id }: { readonly evidence_id: string }) => ({
   kind: "retained-evidence" as const,
   evidence_id,
 });
 
-/** Provider-neutral graph workflow contracts shared by MCP and CLI adapters. */
+const withRetainedExample = <
+  const Title extends string,
+  const Input extends ToolExample["input"],
+  const Retained extends ToolExample["input"],
+>(
+  title: Title,
+  input: Input,
+  toRetained: (input: Input) => Retained,
+) =>
+  [
+    { title, input },
+    {
+      title: "Use exact Evidence already retained in this session",
+      input: toRetained(input),
+    },
+  ] as const;
+
+const emptyEvidenceBundleExample = () =>
+  ({
+    evidence_format: EVIDENCE_FORMAT_REVISION,
+    artifacts: [],
+    providers: [],
+    environments: [],
+    scenarios: [],
+    captures: [],
+    unknowns: [],
+    records: [],
+  }) as const satisfies ToolExample["input"];
+
 export const APPLICATION_TOOL_CONTRACTS = [
   ...API_CONTRACT_TOOL_CONTRACTS,
+  ...CARGO_MANIFEST_TOOL_CONTRACTS,
   ...EVTX_ARCHIVE_TOOL_CONTRACTS,
   ...NTFS_JOURNAL_TOOL_CONTRACTS,
   ...PLAYWRIGHT_TRACE_TOOL_CONTRACTS,
@@ -122,32 +152,35 @@ export const APPLICATION_TOOL_CONTRACTS = [
     kind: "application",
     inputSchema: traceApplicationFeatureToolRequestSchema,
     outputSchema: traceOutputSchema,
-    examples: [
-      {
-        title: "Trace one module seed through a retained application graph",
-        input: JAVASCRIPT_FEATURE_TRACE_EXAMPLE,
-      },
-      {
-        title: "Use exact Evidence already retained in this session",
-        input: {
-          ...JAVASCRIPT_FEATURE_TRACE_EXAMPLE,
-          application: retained(
-            JAVASCRIPT_FEATURE_TRACE_EXAMPLE.application.evidence_id,
-          ),
-        },
-      },
-    ],
+    examples: withRetainedExample(
+      "Trace one module seed through a retained application graph",
+      JAVASCRIPT_FEATURE_TRACE_EXAMPLE,
+      (input) => ({
+        ...input,
+        application: retained(input.application),
+      }),
+    ),
   },
   {
     name: "trace_javascript_semantics",
     cli: true,
     ...toolContractMetadata("trace_javascript_semantics", evidenceEffects),
     description:
-      "Trace static JavaScript data-flow, direct call/return, and closure relations from inline application Evidence or an exact same-session retained reference. Dynamic or unsupported semantics remain explicit unknowns; static reachability never claims runtime execution.",
+      'Trace static JavaScript data-flow, direct call/return, and closure relations from inline application Evidence or an exact same-session retained reference. Dynamic or unsupported semantics remain explicit unknowns; static reachability never claims runtime execution. query.seed.kind is semantic-node {node_id}, application-node {node_id}, literal {value}, function {fingerprint_sha256}, property {name}, endpoint {value}, event {name} or boundary-field {field}; a numeric literal value matches by number, so 30000 matches 3e4 and "30000" does not. query.direction is backward-provenance, forward-influence, callers or ownership.',
     kind: "application",
     inputSchema: traceJavaScriptSemanticsRequestSchema,
     outputSchema: semanticTraceOutputSchema,
     examples: [
+      {
+        title: "Trace forward influence from one property name",
+        input: {
+          application: JAVASCRIPT_FEATURE_TRACE_EXAMPLE.application,
+          query: {
+            seed: { kind: "property", name: "lineWidth" },
+            direction: "forward-influence",
+          },
+        },
+      },
       {
         title: "Trace backward provenance from one semantic node",
         input: {
@@ -169,24 +202,15 @@ export const APPLICATION_TOOL_CONTRACTS = [
     kind: "application",
     inputSchema: compareApplicationVersionsRequestSchema,
     outputSchema: comparisonOutputSchema,
-    examples: [
-      {
-        title: "Compare authenticated static and reconciled application graphs",
-        input: JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE,
-      },
-      {
-        title: "Use exact Evidence already retained in this session",
-        input: {
-          ...JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE,
-          left: retained(
-            JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE.left.evidence_id,
-          ),
-          right: retained(
-            JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE.right.evidence_id,
-          ),
-        },
-      },
-    ],
+    examples: withRetainedExample(
+      "Compare authenticated static and reconciled application graphs",
+      JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE,
+      (input) => ({
+        ...input,
+        left: retained(input.left),
+        right: retained(input.right),
+      }),
+    ),
   },
   COMPARE_STATIC_AND_OBSERVED_ENDPOINTS_TOOL_CONTRACT,
   COMPARE_SOURCE_TO_BUNDLE_TOOL_CONTRACT,
@@ -202,25 +226,15 @@ export const APPLICATION_TOOL_CONTRACTS = [
     kind: "application",
     inputSchema: compareJavaScriptExportShapesRequestSchema,
     outputSchema: exportShapeComparisonOutputSchema,
-    examples: [
-      {
-        title:
-          "Report observed return-property presence when static values stay unknown",
-        input: JAVASCRIPT_EXPORT_SHAPE_COMPARISON_EXAMPLE,
-      },
-      {
-        title: "Use exact Evidence already retained in this session",
-        input: {
-          ...JAVASCRIPT_EXPORT_SHAPE_COMPARISON_EXAMPLE,
-          left: retained(
-            JAVASCRIPT_EXPORT_SHAPE_COMPARISON_EXAMPLE.left.evidence_id,
-          ),
-          right: retained(
-            JAVASCRIPT_EXPORT_SHAPE_COMPARISON_EXAMPLE.right.evidence_id,
-          ),
-        },
-      },
-    ],
+    examples: withRetainedExample(
+      "Report observed return-property presence when static values stay unknown",
+      JAVASCRIPT_EXPORT_SHAPE_COMPARISON_EXAMPLE,
+      (input) => ({
+        ...input,
+        left: retained(input.left),
+        right: retained(input.right),
+      }),
+    ),
   },
   {
     name: "build_reconstruction_obligation_ledger",
@@ -238,16 +252,7 @@ export const APPLICATION_TOOL_CONTRACTS = [
       {
         title: "Generate the complete obligation ledger",
         input: {
-          evidence_bundle: {
-            evidence_format: EVIDENCE_FORMAT_REVISION,
-            artifacts: [],
-            providers: [],
-            environments: [],
-            scenarios: [],
-            captures: [],
-            unknowns: [],
-            records: [],
-          },
+          evidence_bundle: emptyEvidenceBundleExample(),
           reviewed_obligations: [],
           manifest: {
             bindings: [],
@@ -271,16 +276,7 @@ export const APPLICATION_TOOL_CONTRACTS = [
         title: "Evaluate one replacement boundary",
         input: {
           coverage: {
-            evidence_bundle: {
-              evidence_format: EVIDENCE_FORMAT_REVISION,
-              artifacts: [],
-              providers: [],
-              environments: [],
-              scenarios: [],
-              captures: [],
-              unknowns: [],
-              records: [],
-            },
+            evidence_bundle: emptyEvidenceBundleExample(),
             artifacts: [],
             surfaces: [],
             owners: [],

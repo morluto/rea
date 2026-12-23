@@ -9,7 +9,7 @@ import {
   CAPTURE_DECODER_HAS_MEMORY_BOUND as hasMemoryBound,
   CAPTURE_RUNTIME_SUPPORTED as runtimeSupported,
 } from "../../fixtures/captureDecoderLimits.js";
-import { webNetworkCaptureSummaryViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
+import { webNetworkCaptureSummaryViewResultSchema } from "../../../src/domain/analysisView/summarySchemas/webNetworkCaptureSummarySchema.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { PACKAGE_METADATA } from "../../../src/generatedPackageMetadata.js";
 import { evidenceRecordSelectionSchema } from "../../../src/domain/evidenceRecordSummary.js";
@@ -24,28 +24,14 @@ import {
 } from "../../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { createCliCommandSession } from "../../support/cli/cliCommandSession.js";
-import {
-  cliProcessEnvironment,
-  definedCliEnvironment,
-} from "../../support/cli/cliFixture.js";
+import { createSharedCliRunner } from "../../support/cli/cliFixture.js";
 import { issuesByContractField } from "../../support/cli/cliIssueFields.js";
 
 const execute = promisify(execFile);
 const it = runtimeTest.skipIf(!hasMemoryBound || !runtimeSupported);
 const cli = fileURLToPath(new URL("../../../scripts/rea.mjs", import.meta.url));
 const sharedMcp = lazyLocalToolsMcp();
-const cliSession = createCliCommandSession();
-afterAll(() => cliSession.close());
-const cliSessionEnvironment = definedCliEnvironment(
-  cliProcessEnvironment(undefined),
-);
-const runSharedCli = (arguments_: readonly string[]) =>
-  cliSession.run({
-    arguments: arguments_,
-    cwd: process.cwd(),
-    environment: cliSessionEnvironment,
-  });
+const runSharedCli = createSharedCliRunner(afterAll);
 it("preserves aioquic recovery packet-number spaces and their source records", async () => {
   const source = await readFile(
     new URL("../../fixtures/qlog-packet-spaces/recovery.qlog", import.meta.url),
@@ -421,7 +407,6 @@ it("runs built CLI and real stdio SDK with exact evidence parity, selection, ret
     covered_ranges: [{ start: "10", end: "15" }],
   });
   expect(decoded.qlog.traces[0]?.incomplete_fact_records).toEqual([]);
-  // An unsupported view over an existing retained parent proves lookup without pretending qlog is HAR.
   for (const kind of [
     "api-surface",
     "environment-manifest",
