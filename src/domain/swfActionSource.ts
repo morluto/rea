@@ -37,6 +37,7 @@ interface ScriptValue {
   readonly text: string;
   readonly literal?: string;
   readonly scopeName?: number;
+  readonly known?: "string" | "null" | "undefined";
 }
 
 export const stringValue = (literal: string): ScriptValue => ({
@@ -88,9 +89,9 @@ export class ScriptExpressions {
     return value;
   }
 
-  push(text: string): void {
+  push(text: string, known?: ScriptValue["known"]): void {
     this.charge(text);
-    this.stack.push({ text });
+    this.stack.push(known ? { text, known } : { text });
   }
 
   charge(text: string): void {
@@ -110,7 +111,13 @@ export class ScriptExpressions {
 
   binary(op: string): void {
     const right = this.pop();
-    this.push(`(${this.pop().text} ${op} ${right.text})`);
+    const left = this.pop();
+    const concat =
+      op === "+" && (left.known === "string" || right.known === "string");
+    this.push(
+      `(${left.text} ${op} ${right.text})`,
+      concat ? "string" : undefined,
+    );
   }
 
   finish(): string {

@@ -102,7 +102,11 @@ export const inferAvm2 = (
       const operator = binary.get(op);
       const value = constants.get(op);
       if (op >= 0x10 && op <= 0x1a) branches.branch(op, input);
-      else if (value) source.push(value);
+      else if (value)
+        source.push(
+          value,
+          op === 0x20 ? "null" : op === 0x21 ? "undefined" : undefined,
+        );
       else if (operator) source.binary(operator);
       else
         switch (op) {
@@ -118,7 +122,10 @@ export const inferAvm2 = (
             source.push(String((input.uint() << 16) >> 16));
             break;
           case 0x2c:
-            source.push(stringValue(input.index(pools.strings, false)).text);
+            source.push(
+              stringValue(input.index(pools.strings, false)).text,
+              "string",
+            );
             break;
           case 0x2d:
             source.push(String(input.index(pools.integers, false)));
@@ -180,6 +187,34 @@ export const inferAvm2 = (
           case 0x66:
             source.push(member(property()));
             break;
+          case 0x70:
+            source.push(`${lexical("String")}(${source.pop().text})`, "string");
+            break;
+          case 0x82:
+            source.stack.push(source.pop());
+            break;
+          case 0x80:
+          case 0x85:
+          case 0x89: {
+            let string = op === 0x85;
+            if (op === 0x80) {
+              const id = input.uint();
+              const type = pools.names[id];
+              if (!id || type === undefined) return fail("malformed");
+              if (type !== "String" && type !== "Object")
+                return fail("unsupported");
+              string = type === "String";
+            }
+            const operand = source.pop();
+            if (operand.known === "null" || operand.known === "undefined")
+              source.push("null", "null");
+            else if (operand.known === "string") source.stack.push(operand);
+            else
+              source.push(
+                `${lexical("AVM2")}.${string ? "coerce_s" : "coerce_o"}(${operand.text})`,
+              );
+            break;
+          }
           case 0x96:
             source.push(`!(${source.pop().text})`);
             break;
