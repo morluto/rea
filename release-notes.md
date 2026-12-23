@@ -1389,6 +1389,7 @@
 * **swf:** preserve protected returns across AVM2 debug positions ([#23825](https://github.com/morluto/rea/issues/23825)) ([ae88cfc](https://github.com/morluto/rea/commit/ae88cfc11352017f86e6dbd777a95dbd73879289))
 * **swf:** read AVM2 captures after leading debug positions ([#23839](https://github.com/morluto/rea/issues/23839)) ([49b7b64](https://github.com/morluto/rea/commit/49b7b64fd596fac3be6ee734ece6f819925dcdfe))
 * **swf:** read AVM2 coercion aliases as their numeric conversions ([#23813](https://github.com/morluto/rea/issues/23813)) ([2b2f932](https://github.com/morluto/rea/commit/2b2f9327db3376fd1f1c2e0375771686e552169b))
+* **swf:** read AVM2 object conversions ([#23862](https://github.com/morluto/rea/issues/23862)) ([259f1dd](https://github.com/morluto/rea/commit/259f1dd80fd2196317bbe688cfce922577725799))
 * **swf:** read debug records around class exports and catch setup ([#23801](https://github.com/morluto/rea/issues/23801)) ([591ba28](https://github.com/morluto/rea/commit/591ba28e7037c9bf6d0953e950ff0ad803df02e7))
 * **swf:** reconstruct AVM1 constructors with undefined method names ([#23831](https://github.com/morluto/rea/issues/23831)) ([75653b9](https://github.com/morluto/rea/commit/75653b945c32258f188c58bd6da7c183b216076e))
 * **swf:** report a CWS body cut before its zlib stream ends as truncated ([#20870](https://github.com/morluto/rea/issues/20870)) ([d9e5698](https://github.com/morluto/rea/commit/d9e56987acc3b12d18bffd0a638a9f9feefb1b2f))
