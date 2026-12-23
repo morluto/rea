@@ -36,7 +36,13 @@ export const inferScript = (
   }
 };
 
-type Avm1Operand = "constant" | "undefined" | "reference" | "call" | number;
+type Avm1Operand =
+  | "constant"
+  | "undefined"
+  | "reference"
+  | "call"
+  | "delete"
+  | number;
 
 interface ScriptValue {
   readonly update?: { name: string; operator: "++" | "--" };
@@ -413,9 +419,20 @@ const readAction = (
   } else if (code === 0x50 || code === 0x51) numericStep(source, code);
   else if (code === 0x3d || code === 0x40 || code === 0x52 || code === 0x53)
     readCall(code, source, bindings);
-  else if (code === 0x17) {
+  else if (code === 0x3a || code === 0x3b) {
+    const key = source.pop();
+    const target =
+      code === 0x3a
+        ? `(${source.pop().text})[${key.text}]`
+        : bindingName(
+            variable(identifier(key, offset), bindings, offset),
+            offset,
+          );
+    pushOperand(source, `delete ${target}`, "delete");
+  } else if (code === 0x17) {
     const result = source.pop();
-    if (result.operand !== "call") throw new ScriptStop("unsupported", offset);
+    if (result.operand !== "call" && result.operand !== "delete")
+      throw new ScriptStop("unsupported", offset);
     source.emit(result.text + ";");
   } else if (code === 0x1c) {
     const name = source.pop();
@@ -662,7 +679,10 @@ export const inferAvm1 = (
           continue;
         }
         if (code < 0x80) {
-          if (version < 5 && (code === 0x50 || code === 0x51))
+          if (
+            version < 5 &&
+            (code === 0x3a || code === 0x3b || code === 0x50 || code === 0x51)
+          )
             throw new ScriptStop("unsupported", offset);
           const assignment = readAction(code, source, bindings);
           if (assignment) write = assignment;
