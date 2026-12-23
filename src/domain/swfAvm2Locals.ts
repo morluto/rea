@@ -74,6 +74,11 @@ export class Avm2Locals {
     return text;
   }
 
+  scopeExpression(scope: NonNullable<ScriptValue["scope"]>) {
+    const operation = scope.strict ? "findpropstrict" : "findproperty";
+    return `${this.lexical("AVM2")}.${operation}(${scope.id})`;
+  }
+
   hideCatch(index: number) {
     if (this.#hidden !== undefined || this.#lookup(index) !== undefined)
       throw new ScriptStop("unsupported", this.source.offset);
@@ -302,11 +307,7 @@ export class Avm2Locals {
       const scope = item.scope;
       if (!scope) continue;
       const target = "target" + source.offset + (chained ? "_" + i : "");
-      const operation = scope.strict ? "findpropstrict" : "findproperty";
-      this.#declare(
-        target,
-        `${this.lexical("AVM2")}.${operation}(${scope.id})`,
-      );
+      this.#declare(target, item.text || this.scopeExpression(scope));
       held[i] = { text: target, scope };
     }
     let saved: string | undefined;

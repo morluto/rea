@@ -15,6 +15,7 @@ const read = (
     nameIndex = 2,
     parameter = "",
     second = false,
+    locals = 2,
     budget = new Budget(4096),
   } = {},
 ) => {
@@ -44,7 +45,7 @@ const read = (
       constantPool: pool,
       maxStack: 3,
       signature: parameter ? [1, 1, 1, 0, 0x80, 3] : [1, 1, 1, 0, 0],
-      locals: 2,
+      locals,
     }),
     budget,
   );
@@ -153,15 +154,74 @@ it.each([
   });
 });
 
-it("requires a receiver and leaves lexical scope lookups unresolved", () => {
+it("requires a receiver on a namespace-set read", () => {
   expect(method([0x66, 1, 0x48], lookup).reconstruction).toEqual({
     status: "malformed",
     offset: 0,
   });
-  expect(method([0x5d, 1, 0x66, 1, 0x48], lookup).reconstruction).toEqual({
-    status: "unsupported",
-    offset: 0,
+});
+
+it.each([
+  [
+    [0x5d, 1, 0x66, 1, 0x48],
+    'return AVM2.getproperty(AVM2.findpropstrict(1), 1, "draw");',
+  ],
+  [
+    [0x5e, 1, 0xd1, 0x61, 1, 0x47],
+    'AVM2.setproperty(AVM2.findproperty(1), 1, "draw", arg1);',
+  ],
+  [
+    [0x5e, 1, 0x20, 0x68, 1, 0x47],
+    'AVM2.initproperty(AVM2.findproperty(1), 1, "draw", null);',
+  ],
+  [
+    [0x5d, 1, 0xd1, 0x46, 1, 1, 0x48],
+    'return AVM2.callproperty(AVM2.findpropstrict(1), 1, "draw", arg1);',
+  ],
+  [
+    [0x5d, 1, 0x4f, 1, 0, 0x47],
+    'AVM2.callpropvoid(AVM2.findpropstrict(1), 1, "draw");',
+  ],
+  [
+    [0x5d, 1, 0x4a, 1, 0, 0x48],
+    'return AVM2.constructprop(AVM2.findpropstrict(1), 1, "draw");',
+  ],
+] as const)(
+  "preserves the scope search as the property receiver %#",
+  (code, source) => {
+    expect(method([...code], lookup)).toMatchObject({
+      return_type: null,
+      reconstruction: { status: "inferred", source },
+    });
+    expect(
+      method([...code], { ...lookup, parameter: "AVM2" }).reconstruction,
+    ).toMatchObject({ status: "unsupported" });
+  },
+);
+
+it("keeps nested lookups distinct from a built-in conversion", () => {
+  const code = [0x5d, 2, 0x5d, 2, 0xd1, 0x46, 2, 1, 0x46, 2, 1, 0x48];
+  expect(
+    method(code, { ...lookup, second: true, name: "Number" }).reconstruction,
+  ).toEqual({
+    status: "inferred",
+    source:
+      'return AVM2.callproperty(AVM2.findpropstrict(2), 2, "Number", AVM2.callproperty(AVM2.findpropstrict(2), 2, "Number", arg1));',
   });
+});
+
+it.each([
+  [0x5d, 2, 0x66, 1, 0x48],
+  [0x5d, 1, 0x46, 2, 0, 0x48],
+  [0x5e, 2, 0x20, 0x61, 1, 0x47],
+  [0x5d, 2, 0x48],
+  [0x5d, 2, 0x6a, 2, 0x48],
+  [0xd1, 0x5d, 2, 0x66, 2, 0xb3, 0x48],
+  [0x60, 2, 0x48],
+])("declines a mismatched or unresolved use of a scope %#", (...code) => {
+  expect(
+    method(code, { ...lookup, second: true }).reconstruction,
+  ).toMatchObject({ status: "unsupported" });
 });
 
 it("charges the lookup and escaped label against the reconstruction budget", () => {
@@ -229,4 +289,31 @@ it("keeps the receiver call before the argument read and uses it only once", () 
     source:
       'return AVM2.callproperty(AVM2.callproperty(arg1, 1, "draw"), 1, "draw", AVM2.getproperty(arg1, 1, "draw"));',
   });
+});
+
+it("saves the found receiver exactly once before copying an assignment", () => {
+  const code = [0x5e, 1, 0xd1, 0x2a, 0xd6, 0x61, 1, 0xd2, 0x48];
+  expect(
+    method([...code.slice(0, -2), 0x48], { ...lookup, locals: 3 })
+      .reconstruction,
+  ).toEqual({ status: "malformed", offset: 7 });
+  expect(method(code, { ...lookup, locals: 3 }).reconstruction).toEqual({
+    status: "inferred",
+    source:
+      'var target3 = AVM2.findproperty(1);\nvar local2 = arg1;\nAVM2.setproperty(target3, 1, "draw", local2);\nreturn local2;',
+  });
+});
+
+it("charges the rendered scope search and the quoted name", () => {
+  const budget = new Budget(4096);
+  const code = [0x5d, 1, 0x66, 1, 0x48];
+  const options = { ...lookup, name: 'a."b' };
+  expect(method(code, { ...options, budget }).reconstruction).toEqual({
+    status: "inferred",
+    source: 'return AVM2.getproperty(AVM2.findpropstrict(1), 1, "a.\\"b");',
+  });
+  expect(
+    method(code, { ...options, budget: new Budget(budget.used - 1) })
+      .reconstruction,
+  ).toMatchObject({ status: "limited" });
 });
