@@ -14,6 +14,12 @@ const fileSchema = z.object({
   durationMs: z.number().finite().positive(),
 });
 
+function testPath(root: string, name: string): string {
+  const absolute = resolve(root, name);
+  if (sep === "/" && absolute === root + "/" + name) return name;
+  return relative(root, absolute).replaceAll(sep, "/");
+}
+
 export function parseTestDurations(
   contents: string,
   root: string,
@@ -33,16 +39,15 @@ export function parseTestDurations(
     const result = fileSchema.safeParse(value);
     if (!result.success) continue;
     const { name, durationMs } = result.data;
-    const path = relative(root, resolve(root, name));
+    const path = testPath(root, name);
     if (
       path === "" ||
       path === ".." ||
-      path.startsWith(".." + sep) ||
+      path.startsWith("../") ||
       isAbsolute(path)
     )
       continue;
-    const key = path.split(sep).join("/");
-    durations.set(key, Math.max(durations.get(key) ?? 0, durationMs));
+    durations.set(path, Math.max(durations.get(path) ?? 0, durationMs));
   }
   return durations.size ? durations : undefined;
 }
@@ -290,9 +295,7 @@ export class CiTestSequencer extends BaseSequencer {
     if (!durations) return super.shard(files);
 
     const weighted = files.map((item) => {
-      const path = relative(root, resolve(root, item.moduleId))
-        .split(sep)
-        .join("/");
+      const path = testPath(root, item.moduleId);
       const projectWorkers = item.project.config.maxWorkers;
       const laneWidth =
         typeof projectWorkers === "number" &&

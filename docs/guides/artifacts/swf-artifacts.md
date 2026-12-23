@@ -1,7 +1,7 @@
 # Flash SWF files
 
 Use `inspect-artifact` or `inspect_artifact` to read a local SWF container and
-list its top-level binary-data payloads. The reader recognizes FWS (stored),
+list its top-level binary data and ActionScript blocks. The reader recognizes FWS (stored),
 CWS (zlib), and ZWS (LZMA) by their signatures. It inventories FWS and CWS.
 If inspection fails, check `details.format` before interpreting
 `details.failure_kind` in the `inspect-artifact --json` error. A
@@ -58,7 +58,104 @@ The root `format_metadata` reports the source signature, SWF version,
 stage rectangle in twips, declared frame rate and count, and counts by
 top-level tag code. The ActionScript 3 flag comes from `FileAttributes`.
 A missing tag leaves the flag unknown. Tag counts describe framing, including
-script tags, without decoding bytecode or nested sprite timelines.
+script tags. The reader does not descend into nested sprite timelines.
+
+### Extract ActionScript
+
+Select an occurrence with `format_metadata.kind` equal to `swf-script` and use
+the same extraction command as above. Script paths use the one-based script
+order, independent of binary-data entries. A name embedded in the movie
+never becomes a file path.
+
+| Tag               | File             | Information outside the extracted bytes |
+| ----------------- | ---------------- | --------------------------------------- |
+| DoAction (12)     | `scripts/1.avm1` | None                                    |
+| DoInitAction (59) | `scripts/2.avm1` | `init_sprite_id`                        |
+| Legacy ABC (72)   | `scripts/3.abc`  | None                                    |
+| DoABC (82)        | `scripts/4.abc`  | `abc_flags` and `abc_name`              |
+
+The AVM1 bytes include any end marker. The ABC bytes exclude the flags and
+terminated name when present. The reader preserves the raw flags and checks
+name encoding. The offsets refer to the normalized FWS movie. Only stored
+FWS blocks have a direct location in the source file. A script tag does
+not establish that the player runs it or that the instructions are valid.
+
+### Inspect button handlers
+
+A top-level `DefineButton` (7) supplies a release handler.
+`DefineButton2` (34) can supply multiple handlers. Each action list has
+its own numbered `.avm1` path. The reader follows the declared action
+offset and record sizes without rendering button graphics.
+
+Look at `format_metadata.button` for the character ID and the events
+associated with a handler. A conditional record also preserves its raw
+16-bit `conditions` value and the optional `key_code`. A record can
+specify more than one event. The inferred source covers the handler body.
+The extracted bytes omit the button graphics, sizes and conditions.
+
+### Read ActionScript 1 and 2
+
+For a top-level AVM1 action list, check `format_metadata.reconstruction`.
+An `inferred` result includes source for the whole supported instruction
+sequence. For example, a string push followed by Trace and End produces
+`trace("hello");`. This is a reconstruction, so the original spelling,
+whitespace and comments are unknown.
+
+The reader handles timeline commands, literal and constant pool pushes,
+variables, member access, common expressions and trace calls. It can also
+recover named functions with plain parameters, returns, forward conditionals,
+two-way branches and loops whose back edge reaches the start of the condition.
+A named function appears as an assignment where the action list defines
+it. An anonymous function stays in the expression that uses it. For
+example, a prototype assignment can appear as
+`((Widget)["prototype"])["onRelease"] = function() { ... };`.
+This shows the assignment. It does not establish that the handler ran.
+A recovered `while` loop may have originated as a different loop construct.
+
+Blocks must have balanced operand stacks and consistent constant pools.
+The reader stops after 32 nested blocks with `limited`. Unsupported jumps,
+register mappings, reserved names or deferred reads across side effects
+return `unsupported`. A broken action
+record or stack underflow returns `malformed`. The zero-based `offset` is
+relative to the extracted bytes. Both results omit partial source and leave
+the original bytes available for extraction.
+
+### Read ActionScript 3 methods
+
+For both ABC tag forms, inspect `format_metadata.abc`. A decoded
+[ABC 46.16](https://github.com/adobe-flash/avmplus/blob/master/doc/abcFormat-46-16.txt)
+block lists class names, base classes, interfaces, class and instance
+initializers and script initializers. Look at `instance_traits` and
+`class_traits` for slots, constants, accessors, functions, methods and
+nested classes. Follow `method_index` to a body, even when the method
+itself has no recorded name. An unresolved name is null.
+`method_count` counts declarations, including methods without a body.
+
+Each entry in `methods` gives a method index and its code range in the
+extracted ABC file. `reconstruction` describes that body alone. The reader
+can infer calls, property reads and writes, literal values, arithmetic,
+superclass construction and returns. For example, a call to `trace` with
+a pooled string can produce `trace("hello");`.
+
+The reader follows forward boolean and comparison branches, paired jumps
+around an alternate arm and back edges to the start of a condition.
+Each arm must balance its operand stack and leave the scope stack alone.
+More than 32 nested branches return `limited`. Unstructured jumps, runtime
+names and exception handlers can leave a method unsupported.
+The failure offset inside a method is relative to `code_offset`. A failure
+for the block itself uses an offset from the start of the ABC file.
+An unsupported version, incomplete structure or exhausted allowance still
+leaves the original ABC available.
+
+### Reconstruction limits
+
+Across a movie, the reader gives reconstruction a separate allowance equal
+to `symbol_bytes`, charging input blocks, ABC metadata, property name lookups and generated expression and
+statement text. If it runs out, look for `limited`. Increase
+`artifact_limits.swf.symbol_bytes` within the documented range and retry.
+Reconstruction never executes a script.
+
+### Extract binary data
 
 Each top-level `DefineBinaryData` payload has its own occurrence, with its
 character ID, matching `SymbolClass` names and normalized offsets. Logical
@@ -133,12 +230,12 @@ The payload is now at `./inner/binary-data/7.bin`.
 Pass `artifact_limits.swf` to adjust reader admission for the next call
 (CLI `--artifact-limits` with JSON). Each field accepts a positive integer.
 
-| Field               | Default | Maximum | Applies to                                |
-| ------------------- | ------: | ------: | ----------------------------------------- |
-| `movie_bytes`       |  64 MiB | 128 MiB | Source and normalized movie, individually |
-| `tag_count`         | 100,000 | 200,000 | Top-level tags, including End             |
-| `binary_data_count` |   8,192 |  16,384 | Extractable DefineBinaryData occurrences  |
-| `symbol_bytes`      |   1 MiB |   4 MiB | Total bytes in SymbolClass tag payloads   |
+| Field               | Default | Maximum | Applies to                                                             |
+| ------------------- | ------: | ------: | ---------------------------------------------------------------------- |
+| `movie_bytes`       |  64 MiB | 128 MiB | Source and normalized movie, individually                              |
+| `tag_count`         | 100,000 | 200,000 | Top-level tags including End, and separately, script blocks            |
+| `binary_data_count` |   8,192 |  16,384 | Extractable DefineBinaryData occurrences                               |
+| `symbol_bytes`      |   1 MiB |   4 MiB | Combined SymbolClass payloads and DoABC name bytes without terminators |
 
 The reader checks the declared decoded length before inflation. A CWS body
 also obeys `artifact_limits.expanded_bytes`, and its zlib stream must consume

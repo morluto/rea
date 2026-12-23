@@ -17,22 +17,59 @@ const hitMaps = [
 
 function matchingCounts(left, right, branch) {
   if (!branch) return Number.isSafeInteger(left) && Number.isSafeInteger(right);
-  return (
-    Array.isArray(left) &&
-    Array.isArray(right) &&
-    left.length === right.length &&
-    left.every(Number.isSafeInteger) &&
-    right.every(Number.isSafeInteger)
-  );
+  if (
+    !Array.isArray(left) ||
+    !Array.isArray(right) ||
+    left.length !== right.length
+  )
+    return false;
+  for (let i = 0; i < left.length; i++) {
+    if (
+      (!Number.isSafeInteger(left[i]) && i in left) ||
+      (!Number.isSafeInteger(right[i]) && i in right)
+    )
+      return false;
+  }
+  return true;
 }
 
-function hasCanonicalLocations(hits, map, keys) {
-  if (Array.isArray(map) || Object.keys(map).length !== keys.length)
+function recordRange(range, firstByLine, additionalRanges) {
+  const { start, end } = range ?? {};
+  if (
+    !Number.isSafeInteger(start?.line) ||
+    !Number.isSafeInteger(start?.column) ||
+    !Number.isSafeInteger(end?.line) ||
+    (end.column !== null && !Number.isSafeInteger(end.column))
+  )
     return false;
-  const ranges = new Set();
+  const first = firstByLine.get(start.line);
+  if (first === undefined) {
+    firstByLine.set(start.line, range);
+    return true;
+  }
+  if (
+    first.start.column === start.column &&
+    first.end.line === end.line &&
+    first.end.column === end.column
+  )
+    return false;
+  const key = `${start.line}:${start.column}-${end.line}:${end.column}`;
+  if (additionalRanges.has(key)) return false;
+  additionalRanges.add(key);
+  return true;
+}
+
+function counterId(table, index) {
+  return table.sparse?.[index] ?? index;
+}
+
+function hasCanonicalLocations(hits, map, { size, sparse }) {
+  if (sparse || Array.isArray(map) || Object.keys(map).length !== size)
+    return false;
+  const firstByLine = new Map();
+  const additionalRanges = new Set();
   const names = new Set();
-  for (const [index, id] of keys.entries()) {
-    if (id !== index) return false;
+  for (let id = 0; id < size; id++) {
     const entry = map[id];
     let range = entry;
     if (hits === "f") {
@@ -42,17 +79,7 @@ function hasCanonicalLocations(hits, map, keys) {
     } else if (hits === "b") {
       range = entry.locations?.[0];
     }
-    const { start, end } = range ?? {};
-    if (
-      !Number.isSafeInteger(start?.line) ||
-      !Number.isSafeInteger(start?.column) ||
-      !Number.isSafeInteger(end?.line) ||
-      (end.column !== null && !Number.isSafeInteger(end.column))
-    )
-      return false;
-    const key = `${start.line}:${start.column}-${end.line}:${end.column}`;
-    if (ranges.has(key)) return false;
-    ranges.add(key);
+    if (!recordRange(range, firstByLine, additionalRanges)) return false;
   }
   return true;
 }
@@ -65,34 +92,42 @@ function alignedIds(merged, map, counters, { firstPair, packed, counterIds }) {
     const current = merged[hits];
     const previousLocations = merged[locations];
     const nextLocations = map[locations];
-    const keys = counterIds(current);
-    if (keys.length !== (packed ? next.length : Object.keys(next).length))
-      return;
-    ids[hits] = keys;
-    for (const key of keys) {
-      if (
-        !nextLocations[key] ||
-        previousLocations[key] !== nextLocations[key] ||
-        !matchingCounts(current[key], next[key], hits === "b")
-      )
-        return;
+    const table = counterIds(
+      current,
+      previousLocations,
+      nextLocations,
+      packed ? next.length : Object.keys(next).length,
+    );
+    if (!table) return;
+    ids[hits] = table;
+    for (let i = 0; i < table.size; i++) {
+      const key = counterId(table, i);
+      if (!matchingCounts(current[key], next[key], hits === "b")) return;
     }
     if (
       firstPair &&
       (previousLocations !== nextLocations ||
         Array.isArray(current) ||
         (!packed && Array.isArray(next)) ||
-        !hasCanonicalLocations(hits, nextLocations, keys))
+        !hasCanonicalLocations(hits, nextLocations, table))
     )
       return;
   }
   return ids;
 }
 
+function addCounts(target, source, ids) {
+  for (let i = 0; i < ids.size; i++) {
+    const key = counterId(ids, i);
+    target[key] += source[key];
+  }
+}
+
 function addHits(merged, file, ids) {
-  for (const key of ids.s) merged.s[key] += file.s[key];
-  for (const key of ids.f) merged.f[key] += file.f[key];
-  for (const key of ids.b) {
+  addCounts(merged.s, file.s, ids.s);
+  addCounts(merged.f, file.f, ids.f);
+  for (let j = 0; j < ids.b.size; j++) {
+    const key = counterId(ids.b, j);
     const counts = file.b[key];
     for (let i = 0; i < counts.length; i++) merged.b[key][i] += counts[i];
   }
@@ -101,6 +136,7 @@ function addHits(merged, file, ids) {
 function decode(encoded, maxOutputLength = constants.MAX_STRING_LENGTH) {
   return zstdDecompressSync(Buffer.from(encoded, "base64"), {
     maxOutputLength,
+    chunkSize: 128 * 1024,
   });
 }
 
@@ -177,18 +213,32 @@ const locationPacking = new Map([
   ["v5:", "tables"],
   ["v6:", "ranges"],
   ["v7:", "deltas"],
+  ["v8:", "rows"],
+  ["v9:", "short-ranges"],
 ]);
 
 function createCoverageMerger(coverage) {
-  const idsByTable = new WeakMap();
-  const counterIds = (table) => {
-    const cached = idsByTable.get(table);
-    if (cached) return cached;
-    const keys = Object.keys(table).map((key, index) =>
-      key === String(index) ? index : key,
-    );
-    if (typeof table === "object") idsByTable.set(table, keys);
-    return keys;
+  const alignmentByTable = new WeakMap();
+  const counterIds = (table, current, next, size) => {
+    const cached = alignmentByTable.get(table);
+    if (cached && current === next && cached.locations === current)
+      return cached.size === size ? cached : undefined;
+    const keys = Object.keys(table);
+    if (keys.length !== size) return;
+    let dense = true;
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i];
+      if (!next[key] || current[key] !== next[key]) return;
+      if (key !== String(i)) dense = false;
+    }
+    const alignment = {
+      locations: current,
+      size,
+      sparse: dense ? undefined : keys,
+    };
+    if (current === next && typeof table === "object")
+      alignmentByTable.set(table, alignment);
+    return alignment;
   };
   let previous;
   return (report) => {

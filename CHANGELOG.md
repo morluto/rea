@@ -2,27 +2,53 @@
 
 ## Unreleased
 
+- Locate nonzero block padding in plain and gzip tar archives and report unknown inventory coverage while retaining readable members. [#23551](https://github.com/morluto/rea/issues/23551).
+
+- Preserve line breaks in long indented values when exporting CLI results as YAML.
+
 - Report non-NUL bytes hidden in MQL resource slot padding as unknown inventory coverage instead of complete. [#23409](https://github.com/morluto/rea/issues/23409).
+
+- Report the first nonzero padding byte before an ESP image checksum and mark inventory coverage unknown. [#23549](https://github.com/morluto/rea/issues/23549).
+
+- Start REA when `REA_IDA_MCP_CONFIG` is invalid. IDA reports the setting to correct and stays unavailable, and every other tool works. [#8821](https://github.com/morluto/rea/issues/8821).
+
+- Start REA when only the Ghidra settings are invalid. Ghidra reports the setting to correct and stays unavailable, and every other tool works. [#8821](https://github.com/morluto/rea/issues/8821).
+
+- Use `nix develop` on x86_64 or aarch64 Linux to select REA’s pinned Node.js and npm. [#4096](https://github.com/morluto/rea/pull/4096). Thanks @flakesonnix.
 
 - Give a slow Java 15 seconds to answer the Ghidra readiness check, and suggest trying again instead of replacing the JDK when it does not answer in time.
 
+- Read macOS installer packages whose `Distribution` uses the older `<installer-script>` root instead of reporting them as component packages with unknown coverage. [#23530](https://github.com/morluto/rea/pull/23530). Thanks @Plastic-time.
+
 - Report ISO 9660 bytes after the declared volume space, and a declared volume larger than the image, as unknown coverage instead of complete. [#23411](https://github.com/morluto/rea/issues/23411).
+
+- Check every Mach-O slice range before listing the first slice, so a later out-of-bounds range cannot leave a partial listing.
+
+- Inspect and extract top-level ActionScript bytecode from stored and compressed SWF movies through the CLI and MCP. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Report nonzero bytes hidden in universal Mach-O slice alignment padding instead of claiming complete coverage. [#23405](https://github.com/morluto/rea/issues/23405).
 
 - Report bytes after an Android super template's metadata as unknown coverage while keeping the listed partitions. [#23406](https://github.com/morluto/rea/issues/23406). Thanks @PCTEJA.
 
+- List Android super images whose metadata names a Virtual A/B `-cow` partition instead of refusing the image or losing that slot. [#23532](https://github.com/morluto/rea/pull/23532). Thanks @Plastic-time.
+
 - Show suggestions and help faster when you mistype a top-level `rea` command.
 
 - Match Greek guide searches across accents and forms of sigma, leave closed sections out of breadcrumb metadata, and leave the Notes demo unchanged when you cancel an export. [#23410](https://github.com/morluto/rea/pull/23410). Thanks @XiaoBinGan and @RAJ-IITROORKEE.
 
+- Direct Linux Nix store installations to update through Nix before running any npm or Bun probes. [#4096](https://github.com/morluto/rea/pull/4096).
+
 - Print Markdown and structured `rea --llms` indexes faster using command details recorded during the build.
+
+- Report the artifact type and subject that an OCI manifest or index declares, so an attached signature or SBOM names its content and the image it belongs to. [#23528](https://github.com/morluto/rea/pull/23528). Thanks @Plastic-time.
 
 - Get faster shell completions when choosing a top-level `rea` command.
 
 - Show help faster for `rea`, `rea --help` and `rea -h` by reading the command list recorded during the build.
 
 - Decode inline `data:` source maps in web bundle analysis without fetching them, and report only `data:` for them in passive script inventory. [#23275](https://github.com/morluto/rea/pull/23275). Thanks @sx4im.
+
+- Accept Playwright 1.65.2 HAR captures that contain a failed request or an IPv6 server address. [#23531](https://github.com/morluto/rea/pull/23531). Thanks @Plastic-time.
 
 - Link IL2CPP metadata past a false MetadataRegistration candidate whose count fields are imported ELF relocations. [#23332](https://github.com/morluto/rea/issues/23332). Thanks @thiagonaalmeida.
 
@@ -40,6 +66,8 @@
 
 - Suggest static WebAssembly inspection for regular `.wasm` files in a directory. [#22056](https://github.com/morluto/rea/issues/22056).
 
+- Recognize NixOS in `rea doctor` while keeping automatic Hopper installation disabled. [#4096](https://github.com/morluto/rea/pull/4096). Thanks @flakesonnix.
+
 - Suggest the existing JVM class, SQLite, EVTX and Python bytecode readers when artifact inspection finds those files in a directory. [#22057](https://github.com/morluto/rea/issues/22057). Thanks @Zarl-prog.
 
 - Avoid adding leading zeros when a list count or query total loses a digit. [#22902](https://github.com/morluto/rea/pull/22902). Thanks @Plastic-time.
@@ -52,11 +80,17 @@
 
 - Compare Python wheel compatibility tags without regard to case while preserving their original spelling. [#23308](https://github.com/morluto/rea/pull/23308). Thanks @2SinceJuly.
 
+- Explain when Python wheel inspection cannot compare compatibility tags because the decoded WHEEL file has no nonempty Tag field. [#23424](https://github.com/morluto/rea/pull/23424). Thanks @2SinceJuly.
+
 - Require a numeric response member to track different item IDs before replaying it as the ID of an update or delete. [#22873](https://github.com/morluto/rea/pull/22873). Thanks @Plastic-time.
+
+- Read inferred ActionScript for supported AVM1 timeline, variable and expression sequences while keeping the original script extractable. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Keep the next page cursor, continuation flag and match count in CSV and TSV export metadata. [#23129](https://github.com/morluto/rea/pull/23129). Thanks @Plastic-time.
 
 - Keep the text, data and relocations of a compressed bFLT executable when bytes follow its gzip stream, and report those bytes instead of joining a second stream or skipping zero padding. [#23338](https://github.com/morluto/rea/pull/23338). Thanks @Plastic-time.
+
+- Build and run the REA CLI and MCP server with Nix on x86_64 and aarch64 Linux. [#4096](https://github.com/morluto/rea/pull/4096). Thanks @flakesonnix.
 
 - Preserve spaces in YAML fields that contain only blank lines. [#22860](https://github.com/morluto/rea/pull/22860). Thanks @Plastic-time.
 
@@ -79,15 +113,21 @@
 
 - Reject URLs and port-qualified values in `MCP_HOST` and `rea mcp --http --host` before binding the listener. [#22898](https://github.com/morluto/rea/pull/22898). Thanks @MalikAhed.
 
+- Inspect ActionScript 3 class hierarchies, initializers and method bodies in SWF files. Read inferred source for supported ABC 46.16 methods and extract the original bytecode even when a method cannot be translated. [#3614](https://github.com/morluto/rea/issues/3614).
+
 - Report one validation error for an empty or whitespace-only HTTP listener host.
 
 - Reject JSON Lines before `rea mcp add` writes client settings. [#22602](https://github.com/morluto/rea/pull/22602). Thanks @Plastic-time.
 
 - Report cut MCUboot, Ogg, Android super, Deno, JVM class and UEFI volume signatures as truncated when inspection recognizes the incomplete header. [#22107](https://github.com/morluto/rea/pull/22107). Thanks @XiaoBinGan.
 
+- Report a non-ZIP Playwright trace as unrecognized and an incomplete ZIP signature as truncated. [#23438](https://github.com/morluto/rea/pull/23438). Thanks @Ali-Raza-Arain.
+
 - Refresh the CLI update notice when the selected npm registry changes. [#22870](https://github.com/morluto/rea/pull/22870). Thanks @Plastic-time.
 
 - Reject unsupported report formats before `rea config`, `evidence-export`, `setup` or `update` changes files. [#22735](https://github.com/morluto/rea/pull/22735). Thanks @Plastic-time.
+
+- Inspect and extract AVM1 button handlers with their event and key conditions, including multiple handlers on a single SWF button. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Have `rea doctor` name the client or shared skill in setup commands for missing registrations or a missing skill. [#22570](https://github.com/morluto/rea/pull/22570). Thanks @Plastic-time.
 
@@ -105,6 +145,10 @@
 
 - Bound batch decompile pseudocode pages by response bytes and return a batch summary when the minimum page exceeds the allowance. [#23204](https://github.com/morluto/rea/pull/23204). Thanks @XiaoBinGan.
 
+- Read named functions, conditional branches and simple loops in SWF ActionScript 1 and 2. Unsupported control flow leaves the original action list available for extraction. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Recover anonymous ActionScript functions assigned to event handlers and prototype properties in SWF files. [#3614](https://github.com/morluto/rea/issues/3614).
+
 - Match equivalent percent-encoded collection names in simulated environments. [#22518](https://github.com/morluto/rea/pull/22518). Thanks @Plastic-time.
 
 - Sort mixed numeric and text values consistently across simulated list pages. [#22481](https://github.com/morluto/rea/pull/22481). Thanks @Plastic-time.
@@ -112,6 +156,8 @@
 - Reject simulated bulk writes that would replay a response keyed by the original target ids. [#22587](https://github.com/morluto/rea/pull/22587). Thanks @Plastic-time.
 
 - Recognize bracketed directions such as `sorters[0][dir]` in simulated list queries. [#22502](https://github.com/morluto/rea/pull/22502). Thanks @Plastic-time.
+
+- Enable the REA CLI and MCP server system-wide with `programs.rea.enable` in the NixOS flake module. Client setup stays per user.
 
 - Keep recorded list membership in simulated environments when `hasNextPage: true` or `isLastPage: false` indicates more results. [#22454](https://github.com/morluto/rea/pull/22454). Thanks @Plastic-time.
 
@@ -138,6 +184,8 @@
 - Check for cancellation while scanning an Evidence record for its first JSON page. A retry can read the same record.
 
 - Stop a cancelled jump to a distant JSON page in oversized Evidence. Subsequent pages still return the exact record text.
+
+- Recover ActionScript 3 conditionals, alternate branches and simple loops in SWF method listings. Preserve the original ABC when branch targets or stack state prevent reconstruction. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Check 1-to-15-byte Godot PCK alignment gaps and tails for nonzero bytes before reporting complete coverage. Thanks @Plastic-time.
 
@@ -167,6 +215,8 @@
 
 - Preserve SystemRoot in isolated client verification environments so Node.js can start on Windows. [#22879](https://github.com/morluto/rea/pull/22879). Thanks @Plastic-time.
 
+- Skip Microsoft Store app execution aliases during Windows command lookup so a regular executable later on PATH can be selected; when an alias is the only match, explain that REA cannot launch it and ask for a non-Store install or full path. [#23491](https://github.com/morluto/rea/issues/23491). Thanks @sx4im and @Plyxen.
+
 - Skip MCP tool input validation when the caller cancels while the runtime is starting. Other requests can keep using the same startup.
 
 - Share one shutdown attempt when cancellation triggers another close call, and allow a retry if cleanup fails. [#22964](https://github.com/morluto/rea/pull/22964). Thanks @MalikAhed.
@@ -192,6 +242,8 @@
 - Run the signal-recording verifier when its MCP tool bindings change.
 
 - Include tests that reference a changed file through a module URL with a query or fragment in CI test selection. [#22368](https://github.com/morluto/rea/pull/22368). Thanks @Plastic-time.
+
+- Resolve fully qualified Windows paths even when the working directory is unavailable. [#23456](https://github.com/morluto/rea/pull/23456). Thanks @Unknown420-alt.
 
 - Run changed Windows-only tests on Windows when a pull request needs the full portable suite.
 
@@ -597,6 +649,8 @@
 - Report a model artifact that ends inside the four-byte ZIP local header signature as truncated. Thanks @Plastic-time.
 
 - Report ZIP archives cut inside a declared entry or central directory record as truncated, with the available and required byte counts. [#23265](https://github.com/morluto/rea/pull/23265). Thanks @Febrianggi.
+
+- Report truncated ZIP records in Python wheels, NuGet packages and VS Code extensions with the available and required byte counts. [#23502](https://github.com/morluto/rea/issues/23502). Thanks @2SinceJuly.
 
 - Update the reading-page contents highlight when a section link is copied. [#21491](https://github.com/morluto/rea/pull/21491). Thanks @XiaoBinGan.
 
@@ -1408,6 +1462,8 @@
 - Describe rejected MCP arguments against the tool's input contract when the compact schema omits nested rules.
 
 - Report invalid MCP arguments under their exact field names, including names with whitespace, and preserve tool errors after execution starts. [#19722](https://github.com/morluto/rea/pull/19722). Thanks @WoWHellgarve-HolyDeeW.
+
+- Preserve the error code, reason, and recovery action when an MCP tool fails after admission. [#23490](https://github.com/morluto/rea/pull/23490). Thanks @Unknown420-alt.
 
 - Return an MCP Invalid Params error for malformed percent-encoding in retained Evidence resource URIs. [#20320](https://github.com/morluto/rea/pull/20320). Thanks @2SinceJuly.
 
@@ -2324,6 +2380,8 @@
 - Bound IL2CPP metadata pages by their serialized size while preserving oversized selected literals and their continuation. [#18567](https://github.com/morluto/rea/pull/18567). Thanks @ShuaixinHuang.
 
 - Bound ranking and distinct value counting in managed feature summaries.
+
+- Report generic custom attribute type names in managed assembly inspection. [#23276](https://github.com/morluto/rea/pull/23276). Thanks @pedrocormann.
 
 - Report enums and their argument sites when a managed assembly defines its own `System.Enum`. [#19415](https://github.com/morluto/rea/pull/19415). Thanks @pedrocormann.
 

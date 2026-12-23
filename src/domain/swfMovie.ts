@@ -6,6 +6,7 @@ import { systemCodeFromError } from "../kernel/reportedSystemCode.js";
 import type {
   SwfBinaryDataMetadata,
   SwfMetadata,
+  SwfScriptMetadata,
 } from "./formatMetadata/swfMetadata.js";
 import {
   createBufferedRegionDecoder,
@@ -14,6 +15,9 @@ import {
 } from "./firmware/regionDecoder.js";
 import { artifactExpansionBudgetBytes } from "./artifactExpansionBudget.js";
 import { BinaryReader } from "./binaryContainer.js";
+import { inspectAbc } from "./swfAbc.js";
+import { inferAvm1 } from "./swfActionSource.js";
+import { readButton } from "./swfButton.js";
 import { Budget } from "./budget.js";
 import { decodeUtf8PreservingBomOrNull } from "./strictUtf8.js";
 import type {
@@ -31,6 +35,11 @@ const FILE_ATTRIBUTES = 69;
 const SYMBOL_CLASS = 76;
 const DEFINE_BINARY_DATA = 87;
 
+interface SwfScript {
+  readonly metadata: SwfScriptMetadata;
+  readonly bytes: Uint8Array;
+}
+
 interface SwfBinaryData {
   readonly metadata: SwfBinaryDataMetadata;
   readonly bytes: Uint8Array;
@@ -39,6 +48,7 @@ interface SwfBinaryData {
 export interface SwfMovie {
   readonly metadata: SwfMetadata;
   readonly binaryData: readonly SwfBinaryData[];
+  readonly scripts: readonly SwfScript[];
 }
 
 type SwfResult<T> = Result<T, RegionDecodeFailure>;
@@ -166,6 +176,7 @@ const readStage = (body: Buffer, width: number): SwfMetadata["stage_twips"] => {
 };
 
 class SwfTags {
+  readonly scripts: SwfScript[] = [];
   readonly counts = new Uint32Array(1024);
   readonly binary = new Map<
     number,
@@ -173,9 +184,14 @@ class SwfTags {
   >();
   readonly #symbols = new Map<number, string[]>();
   readonly #symbolBytes: Budget;
+  readonly #sourceBytes: Budget;
   actionScript3: boolean | null = null;
 
-  constructor(private readonly limits: SwfReaderLimits) {
+  constructor(
+    private readonly limits: SwfReaderLimits,
+    private readonly version: number,
+  ) {
+    this.#sourceBytes = new Budget(limits.symbol_bytes);
     this.#symbolBytes = new Budget(limits.symbol_bytes);
   }
 
@@ -187,6 +203,30 @@ class SwfTags {
   ): SwfResult<void> {
     this.counts[code]! += 1;
     switch (code) {
+      case 7:
+      case 34: {
+        const result = readButton(
+          code,
+          new BinaryReader(bytes, true, "swf"),
+          (start, end, button) =>
+            this.#readScript(
+              code,
+              tagOffset,
+              payloadOffset + start,
+              bytes.subarray(start, end),
+              button,
+            ).ok,
+        );
+        if (result === "malformed")
+          return malformed("SWF button action records have invalid bounds.");
+        if (result === "limited") return this.#scriptLimit();
+        break;
+      }
+      case 12:
+      case 59:
+      case 72:
+      case 82:
+        return this.#readScript(code, tagOffset, payloadOffset, bytes);
       case FILE_ATTRIBUTES:
         if (bytes.length !== 4 || this.actionScript3 !== null)
           return malformed(
@@ -221,6 +261,70 @@ class SwfTags {
       case SYMBOL_CLASS:
         return this.#readSymbols(bytes);
     }
+    return ok(undefined);
+  }
+
+  #scriptLimit() {
+    return limit(
+      "artifact_limits.swf.tag_count",
+      { effective: this.limits.tag_count },
+      "capacity",
+      "count",
+    );
+  }
+
+  #readScript(
+    code: SwfScriptMetadata["tag_code"],
+    tagOffset: number,
+    payloadOffset: number,
+    bytes: Buffer,
+    button: SwfScriptMetadata["button"] = null,
+  ): SwfResult<void> {
+    if (this.scripts.length === this.limits.tag_count)
+      return this.#scriptLimit();
+    const reader = new BinaryReader(bytes, true, "swf");
+    let headerBytes = 0;
+    let name: string | null = null;
+    if (code === 59) {
+      if (bytes.length < 2)
+        return malformed("SWF DoInitAction has no sprite ID.");
+      headerBytes = 2;
+    } else if (code === 82) {
+      const end = bytes.indexOf(0, 4);
+      if (end < 0)
+        return malformed("SWF DoABC requires flags and a terminated name.");
+      if (!this.#symbolBytes.tryCharge(end - 4))
+        return limit(
+          "artifact_limits.swf.symbol_bytes",
+          { effective: this.#symbolBytes.maximum },
+          "memory",
+        );
+      name = decodeUtf8PreservingBomOrNull(bytes.subarray(4, end));
+      if (name === null) return malformed("SWF DoABC name is not UTF-8.");
+      headerBytes = end + 1;
+    }
+    const payload = bytes.subarray(headerBytes);
+    this.scripts.push({
+      metadata: {
+        kind: "swf-script",
+        tag_code: code,
+        button,
+        normalized_tag_offset: HEADER_BYTES + tagOffset,
+        normalized_payload_offset: HEADER_BYTES + payloadOffset + headerBytes,
+        init_sprite_id: code === 59 ? reader.u16(0) : null,
+        abc_flags: code === 82 ? reader.u32(0) : null,
+        abc_name: name,
+        abc:
+          code === 72 || code === 82
+            ? inspectAbc(payload, this.#sourceBytes)
+            : null,
+        reconstruction:
+          code !== 72 && code !== 82
+            ? inferAvm1(payload, this.version, this.#sourceBytes)
+            : null,
+      },
+      bytes: payload,
+    });
     return ok(undefined);
   }
 
@@ -275,10 +379,11 @@ class SwfTags {
 const readTags = (
   reader: BinaryReader,
   start: number,
+  version: number,
   limits: SwfReaderLimits,
 ): SwfResult<SwfTags> => {
   const body = reader.bytes;
-  const tags = new SwfTags(limits);
+  const tags = new SwfTags(limits, version);
   let offset = start;
   for (let index = 0; offset < body.length; index += 1) {
     if (index === limits.tag_count)
@@ -356,7 +461,7 @@ const parseMovie = (
   if (firstTag > body.length)
     return shortBody("SWF stage or frame header ends early.", body, firstTag);
   const reader = new BinaryReader(body, true, "swf");
-  const tags = readTags(reader, firstTag, limits);
+  const tags = readTags(reader, firstTag, version, limits);
   if (!tags.ok) return tags;
   const frameRate = reader.u16(stageBytes);
   const normalizedSha = createHash("sha256")
@@ -381,5 +486,6 @@ const parseMovie = (
       ),
     },
     binaryData: tags.value.binaryData(),
+    scripts: tags.value.scripts,
   });
 };

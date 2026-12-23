@@ -47,13 +47,16 @@ These version numbers describe what the programs need to run.
   glibc 2.28 as the baseline for the standard x64 and arm64 builds.
   REA checks the distribution separately. `rea doctor` recognizes the
   apt, dnf and pacman families.
+- The [Nix package](../getting-started/installation.md#nixos) targets x86_64
+  and aarch64 Linux. Package checks cover the installed REA commands.
+  Full NixOS host and provider verification remains separate.
 - Alpine uses musl. [Node.js 26 has a separate Linux x64 musl build](https://github.com/nodejs/node/blob/v26.12.1/BUILDING.md#official-binary-platforms-and-toolchains).
   [Alpine 3.24 checks](https://github.com/morluto/rea/actions/runs/50081800227)
   exercised package startup and built-in ELF inspection on x64 and arm64 with
   REA 7.1.0 and Node.js 26.12.1. MCP doctor passed with `procps-ng`.
   To use MCP on Alpine, run `apk add procps-ng` as an administrator.
   Live terminal capture needs a glibc-based Node.js runtime on Linux.
-  NixOS, Android/Termux and FreeBSD lack full REA host verification.
+  Android/Termux and FreeBSD lack full REA host verification.
   Some built-in readers may still work on these systems.
 
 A package test checks that REA can start and perform selected tasks.
@@ -100,7 +103,7 @@ damaged or trying a smaller method page.
 | Model artifacts         | GGUF / safetensors / PyTorch / pickle declarations, tensors, pickle references and totals                                          | Built-in header inspection and static pickle walk, never unpickled; optional full-file hash; [model files](../model-artifacts.md)                                |
 | IL2CPP metadata         | Unity global-metadata.dat assembly images, type and method names and index ranges                                                  | Built-in static decoding of versions 24, 27, 29, 31 and 39; version 108 gets partial header and bounded string observation only; no Unity required               |
 | Godot PCK               | Archive inventory and extraction, original header/directory facts and selected content identities                                  | Built-in static formats 1, 2, 3 and 4; no Godot required                                                                                                         |
-| Flash SWF files         | Header facts, tag counts and top-level binary-data payloads from FWS/CWS; ZWS refused                                              | Built-in static reader; [Flash SWF files](../guides/artifacts/swf-artifacts.md)                                                                                  |
+| Flash SWF files         | Header facts, tag counts, top-level binary data and ActionScript blocks from FWS/CWS. ZWS refused                                  | Built-in static reader; [Flash SWF files](../guides/artifacts/swf-artifacts.md)                                                                                  |
 | Amiga Hunk executables  | Hunk list, memory flags, relocation counts, symbols and stored code and data ranges                                                | Built-in static Hunk parsing; [Amiga Hunk executables](../guides/native/amiga-hunk-executables.md)                                                               |
 | JAR, WAR and EAR        | List and extract stored entries by occurrence, including nested archives                                                           | Built-in ZIP reader. No JDK required.                                                                                                                            |
 | tar archives            | Member inventory and extraction for stored and gzip tar, including `.unitypackage`                                                 | Built-in static ustar, pax and GNU headers; [tar archives](../tar-archives.md)                                                                                   |

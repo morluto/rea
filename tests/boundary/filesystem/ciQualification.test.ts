@@ -71,25 +71,30 @@ async function admissionFixture(
   const directory = await createTestTempDirectory("rea-ci-qualification-");
   const bin = join(directory, "bin");
   await mkdir(bin);
-  const fixturePath = join(directory, "api.json");
-  await writeFile(
-    fixturePath,
-    options.malformed
-      ? "not-json"
-      : JSON.stringify({
-          artifacts: options.missingFirstRun
-            ? [
-                {
-                  ...artifact(),
-                  workflow_run: { ...artifact().workflow_run, id: 8 },
-                },
-                candidate,
-              ]
-            : [candidate],
-          artifactPages: options.artifactPages,
-          run: candidateRun,
-        }),
-  );
+  if (options.malformed) {
+    await writeFile(join(directory, "artifacts.json"), "not-json");
+  } else if (options.artifactPages) {
+    for (const [index, page] of options.artifactPages.entries())
+      await writeFile(
+        join(directory, `artifacts-${index + 1}.json`),
+        JSON.stringify(page),
+      );
+  } else {
+    const artifacts = options.missingFirstRun
+      ? [
+          {
+            ...artifact(),
+            workflow_run: { ...artifact().workflow_run, id: 8 },
+          },
+          candidate,
+        ]
+      : [candidate];
+    await writeFile(
+      join(directory, "artifacts.json"),
+      JSON.stringify({ artifacts, run: candidateRun }),
+    );
+  }
+  await writeFile(join(directory, "run.json"), JSON.stringify(candidateRun));
   const gh = join(bin, "gh");
   await writeFile(
     gh,
@@ -98,8 +103,14 @@ async function admissionFixture(
       'echo "$4" >> requests.log',
       'if [ "$GH_API_ERROR" = "true" ]; then exit 1; fi',
       'case "$*" in',
-      '  *actions/artifacts*) if [ "$GH_ARTIFACT_PAGES" = "true" ]; then page=1; for argument in "$@"; do case "$argument" in page=*) page="${argument#page=}";; esac; done; node -e \'const x=require(process.env.GH_FIXTURE_RESPONSE); const out=x.artifactPages ? x.artifactPages[Number(process.argv[1])-1] : {artifacts:x.artifacts,total_count:x.artifacts.length}; process.stdout.write(JSON.stringify(out));\' "$page"; else cat "$GH_FIXTURE_RESPONSE"; fi ;;',
-      "  *actions/runs/7*) node -e 'const x=require(process.env.GH_FIXTURE_RESPONSE); process.stdout.write(JSON.stringify(x.run))' ;;",
+      "  *actions/artifacts*)",
+      "    if [ -f artifacts.json ]; then exec cat artifacts.json; fi",
+      "    page=1",
+      '    for argument in "$@"; do',
+      '      case "$argument" in page=*) page="${argument#page=}" ;; esac',
+      "    done",
+      '    cat "artifacts-$page.json" ;;',
+      "  *actions/runs/7*) cat run.json ;;",
       '  *actions/runs/8*) echo "$GH_FIRST_RUN_ERROR" >&2; exit 1 ;;',
       "  *) exit 2 ;;",
       "esac",
@@ -112,9 +123,7 @@ async function admissionFixture(
   const env = {
     ...workflowFixtureEnvironment(),
     PATH: `${bin}:${process.env.PATH ?? ""}`,
-    GH_FIXTURE_RESPONSE: fixturePath,
     GH_API_ERROR: String(options.apiError ?? false),
-    GH_ARTIFACT_PAGES: String(options.artifactPages !== undefined),
     CI_REPOSITORY: repository,
     CI_REPOSITORY_ID: "1",
     CI_DEFAULT_BRANCH: "main",
@@ -448,7 +457,13 @@ it("keeps the forced daily qualification out of the routine pending slot", async
   });
 });
 
-async function workflowContract() {
+let workflow: ReturnType<typeof readWorkflowContract> | undefined;
+
+function workflowContract() {
+  return (workflow ??= readWorkflowContract());
+}
+
+async function readWorkflowContract() {
   const workflowPath = new URL(
     "../../../.github/workflows/ci.yml",
     import.meta.url,

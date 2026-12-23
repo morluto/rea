@@ -36,5 +36,99 @@ export const swfBinaryDataMetadataSchema = z.strictObject({
   nested_swf_signature: swfSignatureSchema.nullable(),
 });
 
+const swfScriptSourceSchema = z.union([
+  z.strictObject({ status: z.literal("inferred"), source: z.string() }),
+  z.strictObject({
+    status: z.enum(["limited", "unsupported", "malformed"]),
+    offset: z.int().nonnegative(),
+  }),
+]);
+export type SwfScriptSource = z.infer<typeof swfScriptSourceSchema>;
+
+const abcTraitSchema = z.strictObject({
+  name: z.string().nullable(),
+  kind: z.enum([
+    "slot",
+    "method",
+    "getter",
+    "setter",
+    "class",
+    "function",
+    "const",
+  ]),
+  method_index: z.int().nonnegative().nullable(),
+  class_index: z.int().nonnegative().nullable(),
+  declared_type: z.string().nullable(),
+});
+
+const abcSchema = z.union([
+  z.strictObject({
+    status: z.literal("decoded"),
+    major: z.literal(46),
+    minor: z.literal(16),
+    method_count: z.int().nonnegative(),
+    script_initializers: z.array(z.int().nonnegative()),
+    classes: z.array(
+      z.strictObject({
+        name: z.string().nullable(),
+        base: z.string().nullable(),
+        interfaces: z.array(z.string().nullable()),
+        instance_initializer: z.int().nonnegative(),
+        class_initializer: z.int().nonnegative(),
+        instance_traits: z.array(abcTraitSchema),
+        class_traits: z.array(abcTraitSchema),
+      }),
+    ),
+    methods: z.array(
+      z.strictObject({
+        method_index: z.int().nonnegative(),
+        name: z.string().nullable(),
+        code_offset: z.int().nonnegative(),
+        code_bytes: z.int().nonnegative(),
+        reconstruction: swfScriptSourceSchema,
+      }),
+    ),
+  }),
+  z.strictObject({
+    status: z.enum(["unsupported", "malformed", "limited"]),
+    offset: z.int().nonnegative(),
+  }),
+]);
+export type SwfAbc = z.infer<typeof abcSchema>;
+
+export const swfScriptMetadataSchema = z.strictObject({
+  kind: z.literal("swf-script"),
+  tag_code: z.literal([7, 12, 34, 59, 72, 82]),
+  button: z
+    .strictObject({
+      character_id: z.int().positive().max(0xffff),
+      conditions: z.int().nonnegative().max(0xffff).nullable(),
+      key_code: z.int().positive().max(127).nullable(),
+      events: z.array(
+        z.enum([
+          "rollOver",
+          "rollOut",
+          "press",
+          "release",
+          "dragOut",
+          "dragOver",
+          "releaseOutside",
+          "idleToOverDown",
+          "overDownToIdle",
+        ]),
+      ),
+    })
+    .nullable()
+    .default(null),
+  normalized_tag_offset: z.int().min(8),
+  normalized_payload_offset: z.int().min(8),
+  init_sprite_id: z.int().min(0).max(0xffff).nullable(),
+  abc_flags: z.int().min(0).max(0xffff_ffff).nullable(),
+  abc_name: z.string().nullable(),
+  reconstruction: swfScriptSourceSchema.nullable().default(null),
+  abc: abcSchema.nullable().default(null),
+});
+
+export type SwfScriptMetadata = z.infer<typeof swfScriptMetadataSchema>;
 export type SwfMetadata = z.infer<typeof swfMetadataSchema>;
 export type SwfBinaryDataMetadata = z.infer<typeof swfBinaryDataMetadataSchema>;

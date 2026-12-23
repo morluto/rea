@@ -302,6 +302,79 @@ it("checks build and fixture sources while preserving directives, literals and a
   ]);
 });
 
+it("checks Makefiles and fixture languages without treating literals or indices as prose", async () => {
+  const root = await fixture();
+  const samples = {
+    "App.csproj": [
+      "<Project><![CDATA[<!-- data -->]]>",
+      "<!-- note -->",
+      "</Project>",
+    ],
+    "Main.smali": [
+      'const-string v0, "a\\"#data" # note',
+      "const/16 v0, '#'",
+      "# note",
+    ],
+    Makefile: [
+      "VALUE := literal\\#value # note",
+      "all:",
+      "\t@echo '# data' # note",
+    ],
+    "arm.s": [
+      "movz x0, #0x20 // note",
+      "movk x0, #0x40, lsl #16",
+      '.ascii "; # // data"',
+      "/* note */",
+      "svc # 0",
+      "mov x0, # 4",
+    ],
+    "gnu.s": [
+      "nop; ret",
+      ".type marker, @function",
+      ".byte 97 # note",
+      ".byte 'a # note",
+      ".byte '#",
+      ".byte '\\n # note",
+    ],
+    "module.wat": [
+      '(module (func (;0;) (export ";; data (; data ;)"))',
+      "  (; outer (; inner ;) end ;)",
+      "  ;; note",
+      ")",
+    ],
+    "other.cfg": ["# unrelated syntax"],
+    "probe.s": ['.setcpu "6502"', "lda #7 ; note", "; note"],
+    "proguard.cfg": ["-repackageclasses 'a#b' # note", "# note"],
+  };
+  for (const [file, lines] of Object.entries(samples))
+    await writeFile(join(root, file), lines.join("\n"));
+  await workflowGit(root, ["add", "."]);
+  await expect(lint(root, "--staged")).rejects.toMatchObject({
+    code: 1,
+    stderr: expect.stringContaining("module.wat:2:3: new standalone"),
+  });
+  await workflowGit(root, ["commit", "-qm", "record fixture comments"]);
+  const { stdout } = await lint(root, "--audit", ...Object.keys(samples));
+  expect(stdout.trim().split("\n")).toEqual([
+    "App.csproj:2:1: standalone",
+    "Main.smali:1:29: inline",
+    "Main.smali:3:1: standalone",
+    "Makefile:1:25: inline",
+    "Makefile:3:17: inline",
+    "arm.s:1:16: inline",
+    "arm.s:4:1: standalone",
+    "gnu.s:3:10: inline",
+    "gnu.s:4:10: inline",
+    "gnu.s:6:11: inline",
+    "module.wat:2:3: standalone",
+    "module.wat:3:3: standalone",
+    "probe.s:2:8: inline",
+    "probe.s:3:1: standalone",
+    "proguard.cfg:1:25: inline",
+    "proguard.cfg:2:1: standalone",
+  ]);
+});
+
 it("checks shell, hook and CSS notes without treating script or stylesheet data as prose", async () => {
   const root = await fixture();
   await mkdir(join(root, ".husky"));

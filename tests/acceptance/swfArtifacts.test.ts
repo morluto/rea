@@ -6,6 +6,7 @@ import { artifactInventoryResultSchema } from "../../src/domain/artifactGraph.js
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import {
+  traceAbc,
   swfBinaryData as binary,
   swfMovie as movie,
   swfTag as tag,
@@ -27,12 +28,14 @@ const readInventory = (response: unknown) => {
 };
 
 cliTest(
-  "inventories distinct embedded occurrences and extracts only the selected SWF through CLI and MCP",
+  "inventories distinct SWF payloads and extracts selected scripts and movies through CLI and MCP",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-swf-");
     const child = movie([tag(222, Buffer.alloc(64, 0x63))]);
+    const abc = traceAbc();
     const tags = [
       tag(69, Buffer.from([8, 0, 0, 0])),
+      tag(82, Buffer.concat([Buffer.from("\x01\0\0\0../unsafe\0"), abc])),
       binary(3, child),
       binary(4, Buffer.from("plain data")),
       binary(7, child),
@@ -81,6 +84,7 @@ cliTest(
           { code: 0, count: 1 },
           { code: 69, count: 1 },
           { code: 76, count: 1 },
+          { code: 82, count: 1 },
           { code: 87, count: 3 },
         ],
       });
@@ -90,9 +94,41 @@ cliTest(
         "binary-data/3.swf",
         "binary-data/4.bin",
         "binary-data/7.swf",
+        "scripts/1.abc",
       ]);
     }
-    const [, first, opaque, selected] = packed.occurrences;
+    const [, first, opaque, selected, script] = packed.occurrences;
+    if (script === undefined) throw new Error("Missing ABC block");
+    expect(script.format_metadata).toMatchObject({
+      kind: "swf-script",
+      tag_code: 82,
+      abc_name: "../unsafe",
+      abc_flags: 1,
+      abc: {
+        status: "decoded",
+        methods: [
+          {
+            method_index: 0,
+            reconstruction: { status: "inferred", source: 'trace("hello");' },
+          },
+        ],
+      },
+      normalized_payload_offset: fws.indexOf(abc),
+    });
+    expect(plain.occurrences[4]?.source_location).toEqual({
+      offset: fws.indexOf(abc),
+      length: abc.length,
+    });
+    expect(script.source_location).toBeNull();
+    const scriptRoot = join(root, "script-output");
+    const exported = await call("extract_artifact", {
+      output_root: scriptRoot,
+      occurrence_ids: [script.occurrence_id],
+    });
+    expect(exported.isError, JSON.stringify(exported)).not.toBe(true);
+    expect(
+      (await readFile(join(scriptRoot, "scripts/1.abc"))).equals(abc),
+    ).toBe(true);
     if (first === undefined || selected === undefined)
       throw new Error("Missing embedded movie");
     expect(first.artifact_id).toBe(selected.artifact_id);
@@ -144,6 +180,40 @@ cliTest(
       expect((await cliInspect(extractedPath)).manifest.root_sha256).toBe(
         sha256(child),
       );
+    }
+  },
+);
+
+cliTest(
+  "returns inferred AVM1 source and preserves the action block when reconstruction reaches its budget",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-swf-actions-");
+    const path = join(root, "actions.swf");
+    const actions = Buffer.from([0x96, 5, 0, 0, 65, 34, 10, 0, 0x26, 0]);
+    await writeFile(path, movie([tag(12, actions)]));
+    for (const [limit, expected] of [
+      [128, { status: "inferred", source: 'trace("A\\"\\n");' }],
+      [1, { status: "limited", offset: 0 }],
+    ] as const) {
+      const result = await cli.run({
+        arguments: [
+          "inspect-artifact",
+          path,
+          "--json",
+          "--artifact-limits",
+          JSON.stringify({ swf: { symbol_bytes: limit } }),
+        ],
+      });
+      expect(result.exitCode, result.stdout + result.stderr).toBe(0);
+      const script = readInventory(result.json).occurrences[1];
+      expect(script?.format_metadata).toMatchObject({
+        kind: "swf-script",
+        reconstruction: expected,
+      });
+      expect(script?.source_location).toEqual({
+        offset: 18,
+        length: actions.length,
+      });
     }
   },
 );
@@ -266,6 +336,14 @@ cliTest.for([
     field: "symbol_bytes",
     tags: [
       tag(76, Buffer.from("\x01\0\x01\0A\0")),
+      tag(82, Buffer.from("\0\0\0\0Ω\0\x10\0.\0")),
+    ],
+    exact: 8,
+  },
+  {
+    field: "symbol_bytes",
+    tags: [
+      tag(76, Buffer.from("\x01\0\x01\0A\0")),
       tag(76, Buffer.from("\x01\0\x02\0B\0")),
     ],
     exact: 12,
@@ -308,5 +386,48 @@ cliTest.for([
     expect(readInventory(recovered.json).effective_limits?.swf?.[field]).toBe(
       exact,
     );
+  },
+);
+
+cliTest(
+  "extracts a conditional button handler without its button record",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-swf-button-");
+    const path = join(root, "button.swf");
+    const actions = Buffer.from([7, 0]);
+    const button = Buffer.concat([
+      Buffer.from([2, 0, 0, 10, 0, 1, 9, 0, 1, 0, 0, 0, 0, 0, 0, 8, 0]),
+      actions,
+    ]);
+    await writeFile(path, movie([tag(34, button)], "CWS"));
+    const inspected = await cli.run({
+      arguments: ["inspect-artifact", path, "--json"],
+    });
+    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
+    const handler = readInventory(inspected.json).occurrences[1]!;
+    expect(handler).toMatchObject({
+      logical_path: "scripts/1.avm1",
+      source_location: null,
+      format_metadata: {
+        button: { character_id: 2, events: ["release"] },
+        reconstruction: { source: "stop();" },
+      },
+    });
+    const output = join(root, "output");
+    const result = await cli.run({
+      arguments: [
+        "extract-artifact",
+        path,
+        "--output-root",
+        output,
+        "--occurrence-id",
+        handler.occurrence_id,
+        "--json",
+      ],
+    });
+    expect(result.exitCode, result.stdout + result.stderr).toBe(0);
+    expect(
+      (await readFile(join(output, handler.logical_path))).equals(actions),
+    ).toBe(true);
   },
 );

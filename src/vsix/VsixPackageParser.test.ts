@@ -1,3 +1,4 @@
+import { expectZipPackageShortfall } from "../../tests/support/expectZipPackageShortfall.js";
 import { expectZipEnumerationEntryLimit } from "../../tests/support/expectZipEnumerationEntryLimit.js";
 import { expectXmlElementDepthRefusal } from "../../tests/support/expectXmlElementDepthRefusal.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
@@ -864,6 +865,10 @@ it("refuses a non-ZIP file without claiming a package inventory", async () => {
       detail: "Selected file is not a ZIP archive (VS Code .vsix).",
     },
   });
+});
+
+it("distinguishes incomplete ZIP records from a missing directory at an entry boundary", async () => {
+  await expectZipPackageShortfall("vsix-package", parseFixtureReport);
 });
 
 it.each(["P", "PK", "PK\x03", "PK\x05"])(

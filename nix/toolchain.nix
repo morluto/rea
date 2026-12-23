@@ -1,0 +1,50 @@
+{
+  lib,
+  stdenvNoCC,
+  stdenv,
+  fetchurl,
+  python3,
+  autoPatchelfHook,
+}:
+
+let
+  version = lib.removeSuffix "\n" (builtins.readFile ../.nvmrc);
+  manifest = builtins.fromJSON (builtins.readFile ../package.json);
+  npmVersion = lib.removePrefix "npm@" manifest.packageManager;
+  arch = stdenv.hostPlatform.node.arch;
+  hashes = {
+    x64 = "sha256-4Y9iXFkJZ3OgjqvIieQam0SiZUeMo602RBtm+CFt3hc=";
+    arm64 = "sha256-HXK2wPlL7TAPRVr3pXw3OxuJnPZ2jFEXazNqIA213jE=";
+  };
+  npm = fetchurl {
+    url = "https://registry.npmjs.org/npm/-/npm-${npmVersion}.tgz";
+    hash = "sha512-5Cf+jE+XctbhH/zjOOqXC+ity7eec/Tkk4Ql38tf6w+1htp2wYPHmE4c1R1Es3DY227Ac14+SLrlYJwkBicbTg==";
+  };
+in
+stdenvNoCC.mkDerivation {
+  pname = "rea-nodejs";
+  inherit version;
+  src = fetchurl {
+    url = "https://nodejs.org/dist/v${version}/node-v${version}-linux-${arch}.tar.xz";
+    hash = hashes.${arch};
+  };
+  nativeBuildInputs = [ autoPatchelfHook ];
+  buildInputs = [ stdenv.cc.cc.lib ];
+  passthru.python = python3;
+  installPhase = ''
+    runHook preInstall
+    install -Dm755 bin/node "$out/bin/node"
+    install -Dm644 LICENSE "$out/share/doc/node/LICENSE"
+    cp -r include "$out/"
+    mkdir -p "$out/lib/node_modules/npm"
+    tar -xzf ${npm} --strip-components=1 -C "$out/lib/node_modules/npm"
+    for tool in npm npx; do
+      ln -s "../lib/node_modules/npm/bin/$tool-cli.js" "$out/bin/$tool"
+    done
+    runHook postInstall
+  '';
+  meta.platforms = [
+    "x86_64-linux"
+    "aarch64-linux"
+  ];
+}
