@@ -20,10 +20,7 @@ export const abcDefaultValue = (
     switch (kind) {
       case 1: {
         const text = entry(pools.strings);
-        const bytes = Buffer.byteLength(text);
-        reserve(bytes);
-        source = stringValue(text).text;
-        reserve(Buffer.byteLength(source) - bytes);
+        source = stringValue(text, reserve).text;
         break;
       }
       case 3:

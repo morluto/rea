@@ -1,7 +1,8 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { traceAbc } from "../../tests/fixtures/swfMovie.js";
 import { Budget } from "./budget.js";
 import { inspectAbc } from "./swfAbc.js";
+import { stringValue } from "./swfActionSource.js";
 import { swfScriptMetadataSchema } from "./formatMetadata/swfMetadata.js";
 
 const doubles = Buffer.alloc(24);
@@ -98,6 +99,35 @@ it.each([
   ...[1, 3, 4, 6, 22].map((kind) => [1, 0, 0, 0, 8, 1, 8, kind]),
 ])("rejects an invalid default table or reference %#", (...signature) => {
   expect(read(signature)).toMatchObject({ status: "malformed" });
+});
+it.each([
+  "",
+  "plain",
+  "é",
+  "🐾",
+  "\r\n\t\u0000",
+  'a"b\\c',
+  "\u2028\u2029",
+  "文🐾\n",
+])("reserves exactly the emitted UTF-8 bytes for %j", (literal) => {
+  let charged = 0;
+  const { text } = stringValue(literal, (amount) => {
+    charged += amount;
+  });
+  expect(charged).toBe(Buffer.byteLength(text));
+  expect(JSON.parse(text)).toBe(literal);
+});
+it("reserves the escaped literal before quoting a default", () => {
+  const text = "\0".repeat(100);
+  const constantPool = [1, 1, 1, 2, text.length, ...Buffer.from(text), 1, 1, 1];
+  const stringify = vi.spyOn(JSON, "stringify");
+  try {
+    const result = read([1, 0, 0, 0, 8, 1, 1, 1], { constantPool }, 540);
+    expect(result).toMatchObject({ status: "limited" });
+    expect(stringify).not.toHaveBeenCalledWith(text);
+  } finally {
+    stringify.mockRestore();
+  }
 });
 it("charges each use of the escaped value to the metadata budget", () => {
   const long = [1, 1, 1, 2, 100, ...Array<number>(100).fill(10), 1, 1, 1];
