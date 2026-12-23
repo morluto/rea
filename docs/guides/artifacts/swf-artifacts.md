@@ -159,10 +159,14 @@ can share one body. The listing leaves fallthrough between bodies unsupported.
 
 For `DefineFunction2`, the reader follows parameter registers and preloaded
 `this`, `arguments`, `_root`, `_parent` and `_global` values. An unnamed
-register parameter gets a positional label such as `arg1`. Untracked register
-reads, register writes and name-based access to a register-only parameter
-stop reconstruction for the block. The same applies when a binding could
-make a preloaded value look like a reference to an outer parameter.
+register parameter gets a positional label such as `arg1`. In SWF 7 and
+later, the first unconditional write to a free function register gives it
+a name such as `register2`. A store leaves the saved value on the stack.
+A following read can use that name without repeating the expression.
+
+The reader declines untracked reads, writes to preloaded values, global
+registers and name collisions. It also stops when name-based access to a
+register-only parameter could change which binding a reference uses.
 
 Blocks must have balanced operand stacks and consistent constant pools.
 The reader stops after 32 nested blocks with `limited`. Unsupported jumps,
