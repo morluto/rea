@@ -2,6 +2,7 @@ import type { Budget } from "./budget.js";
 import type { AbcPools } from "./swfAbc.js";
 import { Avm2Branches } from "./swfAvm2Branches.js";
 import { Avm2Locals } from "./swfAvm2Locals.js";
+import { classDeclaration, type ClassExport } from "./swfAbcDeclarations.js";
 import { AbcCursor } from "./swfAbcCursor.js";
 import {
   inferScript,
@@ -108,6 +109,7 @@ interface MethodLimits {
   initialScope?: number;
   methodCount?: number;
   parameterNames?: readonly (string | null)[];
+  classExport?: ClassExport | null;
 }
 
 export const inferAvm2 = (
@@ -125,6 +127,15 @@ export const inferAvm2 = (
       throw new ScriptStop(status, source.offset);
     };
     const locals = new Avm2Locals(source, limits);
+    if (limits.classExport) {
+      const header = classDeclaration(
+        input,
+        source,
+        limits.classExport,
+        limits,
+      );
+      if (header !== null) return header;
+    }
     const lexical = (text: string) => locals.lexical(text);
     const property = (id = input.uint()) => {
       const name = pools.names[id];
