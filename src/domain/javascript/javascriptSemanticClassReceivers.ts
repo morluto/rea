@@ -17,7 +17,6 @@ import { semanticClassCandidates } from "./javascriptSemanticObjectReferences.js
 import { semanticCallableResultExpressions } from "./javascriptSemanticCallableResults.js";
 import { traverseJavaScriptAst } from "./javascriptSemanticTraversal.js";
 
-/** One instance method definition retained for member-call lookup. */
 export interface ClassMethodEntry {
   readonly methodNode: t.ClassMethod;
   readonly callableId: string;
@@ -25,7 +24,6 @@ export interface ClassMethodEntry {
   readonly owner: t.ClassDeclaration | t.ClassExpression;
 }
 
-/** Class identity knowledge owned by one module per program. */
 export interface ClassRegistry {
   readonly methodsByClass: ReadonlyMap<
     t.Node,
@@ -51,16 +49,12 @@ export interface ClassRegistry {
   readonly unresolvedSupers: ReadonlySet<t.Node>;
 }
 
-/** Single-constructor field writes; multiple or unknown writes never prove exact. */
 export interface ClassFieldInfo {
   readonly classes: readonly (t.ClassDeclaration | t.ClassExpression)[];
-  /** Exactly one known write; false forces candidate or unknown downstream. */
   readonly single: boolean;
-  /** True when no single class can be proven (unknown right-hand side). */
   readonly unknown: boolean;
 }
 
-/** Proven receiver classes or a fail-closed unknown reason. */
 export type ReceiverProof =
   | {
       readonly status: "proven";
@@ -68,7 +62,6 @@ export type ReceiverProof =
     }
   | { readonly status: "unknown"; readonly reason: string };
 
-/** Per-site candidate cap with overflow to unresolved. */
 export const MAX_CLASS_CANDIDATES = 8;
 
 const registries = new WeakMap<
@@ -76,7 +69,6 @@ const registries = new WeakMap<
   ClassRegistry
 >();
 
-/** Return the cached per-program registry, building it once. */
 export const getClassRegistry = (
   state: JavaScriptSemanticAnalysisState,
 ): ClassRegistry => {
@@ -146,8 +138,6 @@ const buildClassMethodRegistry = (
         grouped.push(entry);
         methodsByKey.set(key, grouped);
       }
-      // A computed class property with an unknown key may install any method.
-      // A concrete instance field or accessor hides the prototype method.
       for (const member of node.body.body) {
         if (!t.isClassProperty(member) || member.static) continue;
         if (t.isPrivateName(member.key)) continue;
@@ -185,7 +175,6 @@ const buildClassMethodRegistry = (
     readonly classes: readonly (t.ClassDeclaration | t.ClassExpression)[];
     readonly unknown: boolean;
   }[] = [];
-  // Constructor field initializers read as single writes (`f = new C()`).
   for (const klass of classes) {
     for (const member of klass.body.body) {
       if (!t.isClassProperty(member) || member.static || member.value == null)
@@ -616,7 +605,6 @@ const indexFieldMap = (
   return output;
 };
 
-/** Find the enclosing instance class for a `this` receiver, if any. */
 export const enclosingInstanceClass = (
   site: t.Node,
   state: JavaScriptSemanticAnalysisState,
@@ -640,7 +628,6 @@ export const enclosingInstanceClass = (
   return null;
 };
 
-/** Prove `this` or `const x = new LocalClass()` receivers (Unit 1 shapes). */
 export const proveUnitOneReceiver = (
   object: t.Node,
   site: t.Node,
@@ -736,7 +723,6 @@ const proveNewExpressionReceiver = (
   return { status: "proven", classes: [classes[0]] };
 };
 
-/** Whether another hierarchy-related class defines the same key. */
 const hasHierarchyOverride = (
   proven: t.ClassDeclaration | t.ClassExpression,
   key: string,
@@ -848,7 +834,6 @@ const methodIsHidden = (
   );
 };
 
-/** Prove `this.f` single-constructor field receivers alongside Unit 1 shapes. */
 export const proveUnitTwoReceiver = (
   object: t.Node,
   site: t.Node,
@@ -891,7 +876,6 @@ export const proveUnitTwoReceiver = (
   return { status: "proven", classes: info.classes };
 };
 
-/** Whether a field proof came from exactly one known write. */
 export const fieldProofIsSingle = (
   object: t.Node,
   site: t.Node,
@@ -915,7 +899,6 @@ export const fieldProofIsSingle = (
   return fieldInfoFor(owner, field, registry)?.single !== false;
 };
 
-/** Lookup one method key for proven classes (exact or fail-closed). */
 export const lookupUnitOneMethod = (
   proven: readonly (t.ClassDeclaration | t.ClassExpression)[],
   key: string,
@@ -978,7 +961,6 @@ export const lookupUnitOneMethod = (
   const table = registry.methodsByClass.get(owner);
   const own = table?.get(key) ?? [];
   if (own.length === 0) {
-    // Inherited methods resolve as candidates, never exact.
     const baseIds = collectBaseIds(owner, key, registry);
     if (baseIds.length === 0)
       return {
@@ -1086,7 +1068,6 @@ const collectBaseIds = (
   return [...new Set(ids)].sort();
 };
 
-/** Lookup `super.m()` through base candidates only, always ambiguous. */
 export const lookupSuperMethod = (
   site: t.Node,
   key: string,
@@ -1128,7 +1109,6 @@ export const lookupSuperMethod = (
       complete: false,
       reason: `Super method ${key} exceeds the per-site candidate cap.`,
     };
-  // Super dispatch stays a candidate even for one base definition.
   return {
     callableIds: [...ids],
     complete: false,
@@ -1136,7 +1116,6 @@ export const lookupSuperMethod = (
   };
 };
 
-/** Prove one `this.g()` getter hop with depth-one return chaining. */
 export const proveGetterReceiver = (
   call: t.CallExpression | t.OptionalCallExpression,
   site: t.Node,
@@ -1233,8 +1212,6 @@ export const proveGetterReceiver = (
   return { status: "proven", classes };
 };
 
-// Depth-one return values: no further getter chaining, seen-set cycle guards
-// come from the identifier and class-candidate helpers.
 const proveGetterReturn = (
   value: t.Node,
   owner: t.ClassDeclaration | t.ClassExpression,

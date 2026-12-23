@@ -168,7 +168,6 @@ const resolveMemberCall = (
   context: CallResolutionContext,
 ): LocalCallableResolution => {
   const key = semanticStaticPropertyKey(node.property, node.computed);
-  // Never read a noncomputed method-key Identifier as a lexical value.
   if (key === null || t.isPrivateName(node.property))
     return {
       callableIds: [],
@@ -244,7 +243,6 @@ const resolveMemberCall = (
       complete: false,
       reason: lookup.reason,
     };
-  // A repeated field write keeps the target ambiguous even for one class.
   const single = fieldProofIsSingle(node.object, node, context.state, registry);
   return {
     callableIds: [...lookup.callableIds],

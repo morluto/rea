@@ -11,9 +11,6 @@ import {
 import { parseJavaScriptSource } from "./javascriptSourceParser.js";
 import { traverseJavaScriptAst } from "./javascriptSemanticTraversal.js";
 
-// 4437 repro: exact this.sink at line 3, exact this.load at line 9,
-// candidate outer plus inner exact at line 10, exact field load at line 13.
-// Callers of load are lines 9, 10, 13; caller of sink is line 3.
 const REPRO_4437 = [
   "class Backend {",
   "  load() { return 1; }",
@@ -297,7 +294,6 @@ const checkNegative = (
 ): void => {
   const ir = analyzeJavaScriptSemantics(source);
   const named = memberCallSites(source, ir, "load");
-  // Computed calls have no static name; they are the only call in that fixture.
   const intended =
     named.length > 0
       ? named
