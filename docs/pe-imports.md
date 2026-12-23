@@ -179,8 +179,11 @@ Unreadable DLL names, hint/name entries, thunks, or descriptors are reported as
 partial coverage with `issues`. A descriptor whose required table RVA is zero (a
 standard `FirstThunk`, or a delay-load import address or name table) is
 reported as `malformed_entry` with no functions, never as a complete empty
-inventory. Delay-load descriptors that store virtual addresses rather than RVAs
-are recorded as `unsupported_form` and are not decoded.
+inventory. A descriptor whose DLL name RVA is zero is reported as
+`malformed_entry` with a `null` name rather than reading the image headers at
+RVA 0 as the name; its functions are still listed. Delay-load descriptors that
+store virtual addresses rather than RVAs are recorded as `unsupported_form` and
+are not decoded.
 
 This workflow does not resolve bound imports, loaded IAT contents, or
 export-forward names in another DLL.

@@ -20,7 +20,7 @@ import {
 } from "../parseFailure.js";
 import { type Result, err, ok } from "../result.js";
 import type { PrefixedByteSource } from "../byteSource.js";
-import { zipSignatureShortfall } from "../zipPackageFormat.js";
+import { zipPackageTruncation } from "../zipPackageFormat.js";
 
 const BLOCK_MAGIC = "APK Sig Block 42";
 const BLOCK_FOOTER_BYTES = 8 + BLOCK_MAGIC.length;
@@ -199,13 +199,13 @@ export const parseZipTailFromReader = async (
     ApkSigningBlockError
   >
 > => {
-  const extent = zipSignatureShortfall(source.prefix, source.size);
-  if (extent !== undefined)
+  const cut = await zipPackageTruncation(source.prefix, source.size);
+  if (cut !== undefined)
     return err(
-      truncatedInput("zip", "APK ends inside its four-byte ZIP signature.", {
+      truncatedInput("zip", `APK ${cut.reason}.`, {
         offset: 0,
         field: "header",
-        extent,
+        extent: cut.extent,
       }),
     );
   if (source.size < ZIP_EOCD_BYTES)

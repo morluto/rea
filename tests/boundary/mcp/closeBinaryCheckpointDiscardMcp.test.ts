@@ -143,6 +143,43 @@ const connected = async (provider: AnalysisProvider) => {
   };
 };
 
+it("reports active command stops without suggesting a close that would discard edits", async () => {
+  const provider = discardingProvider();
+  const { targets, call, dispose } = await connected({
+    ...provider,
+    createClient: (...args) => ({
+      ...provider.createClient(...args),
+      pendingCommandStops: () => [
+        { providerId: "second", unconfirmedStops: 1 },
+        { providerId: "first", unconfirmedStops: 2 },
+      ],
+    }),
+  });
+  try {
+    expect((await call("open_binary", { path: targets[0] })).isError).not.toBe(
+      true,
+    );
+    expect(
+      (await call("address_name", { address: "0x1000" })).isError,
+    ).not.toBe(true);
+    const status = await call("binary_session", {});
+    const { result } = toolContract("binary_session").outputSchema.parse(
+      status.structuredContent,
+    );
+    expect(result).toMatchObject({ open: true, cleanup_pending: true });
+    expect(result.active_command_cleanup).toEqual({
+      providers: [
+        { provider_id: "first", unconfirmed_stops: 2 },
+        { provider_id: "second", unconfirmed_stops: 1 },
+      ],
+    });
+    expect(result).not.toHaveProperty("cleanup_retry");
+    expect((await call("close_binary", {})).isError).not.toBe(true);
+  } finally {
+    await dispose();
+  }
+});
+
 it("does not offer a cleanup retry that would discard unsaved edits", async () => {
   const { targets, call, dispose } = await connected(
     discardingProvider(

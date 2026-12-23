@@ -255,13 +255,10 @@ it("decides an ESP flash layout before the bootloader image it begins with", () 
   });
   const input = { prefix: bytes, fileSize: bytes.length };
   expect(
-    recognizeArtifactFormat({ ...input, espFlashLayout: true }, pending?.index),
+    recognizeArtifactFormat({ ...input, espFlashLayout: true }, pending),
   ).toMatchObject(recognizedFormat("esp-flash-image"));
   expect(
-    recognizeArtifactFormat(
-      { ...input, espFlashLayout: false },
-      pending?.index,
-    ),
+    recognizeArtifactFormat({ ...input, espFlashLayout: false }, pending),
   ).toMatchObject(recognizedFormat("esp-image"));
 });
 
@@ -725,6 +722,9 @@ it("keeps a Godot pack whose content holds ustar at 257 without a valid tar head
 });
 
 it.each([
+  "PK\u0003\u0004notes",
+  "NES\u001a",
+  "PS-X EXE",
   "EX-report.txt",
   "EX5notes.txt",
   "GDPC.txt",
@@ -732,7 +732,7 @@ it.each([
   "-rom1fs-",
   "XBEH-notes.txt",
 ])(
-  "recognizes a tar whose first member name %s spells another format's magic",
+  "recognizes a tar whose first member name %j spells another format's magic",
   (name) => {
     const block = tarHeader({ name, zeroMetadata: true }, 0);
     expect(recognize(Buffer.concat([block, Buffer.alloc(1024)]))).toMatchObject(
@@ -740,6 +740,37 @@ it.each([
     );
   },
 );
+
+it("keeps a refused cartridge claim until a pending ISO descriptor is resolved", () => {
+  const { bytes } = buildIso9660Image();
+  bytes.set(headerOnlyInes());
+  bytes[4] = 255;
+  const input = {
+    prefix: bytes.subarray(0, 4096),
+    fileSize: bytes.length,
+    espFlashLayout: false,
+  };
+  const pending = recognizeArtifactFormat(input);
+  expect(pending).toMatchObject({ state: "needs-input", format: "iso9660" });
+  const resume = (descriptor: Uint8Array) =>
+    recognizeArtifactFormat(
+      {
+        ...input,
+        iso9660Descriptor: descriptor,
+      },
+      pending,
+    );
+  expect(
+    resume(
+      bytes.subarray(ISO9660_DESCRIPTOR_OFFSET, ISO9660_DESCRIPTOR_OFFSET + 7),
+    ),
+  ).toMatchObject(recognizedFormat("iso9660"));
+  expect(resume(Buffer.alloc(7))).toMatchObject({
+    state: "refused",
+    format: "ines",
+    reason: expect.stringContaining("iNES"),
+  });
+});
 
 it("recognizes the descriptor signature at sector 16 or asks for it", () => {
   const { bytes } = buildIso9660Image();
@@ -762,7 +793,7 @@ it("recognizes the descriptor signature at sector 16 or asks for it", () => {
           ISO9660_DESCRIPTOR_OFFSET + 7,
         ),
       },
-      pending?.index,
+      pending,
     ),
   ).toMatchObject(recognizedFormat("iso9660"));
   expect(recognize(Buffer.alloc(40_000))).toBeUndefined();
