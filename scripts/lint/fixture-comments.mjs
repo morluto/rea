@@ -1,5 +1,9 @@
-function stringEnd(source, start) {
+function stringEnd(source, start, language) {
   const quote = source[start];
+  if (language === "assembly" && quote === "'") {
+    const end = start + (source[start + 1] === "\\" ? 3 : 2);
+    return source[end] === "'" ? end + 1 : end;
+  }
   for (let i = start + 1; i < source.length; i++) {
     if (source[i] === "\\") i++;
     else if (source[i] === quote || source[i] === "\n") return i + 1;
@@ -24,7 +28,9 @@ function assemblyLineComment(source, start, ca65) {
     .trim();
   if (!before) return true;
   if (source[start] === ";") return ca65;
-  return !ca65 && !before.endsWith(",") && /\s/u.test(source[start + 1] ?? "");
+  if (ca65 || before.endsWith(",")) return false;
+  const operand = source.slice(start + 1);
+  return /^[ \t]/u.test(operand) && !/^[ \t]*[+\-~(]?\d/u.test(operand);
 }
 
 export function* fixtureComments(language, source) {
@@ -39,7 +45,7 @@ export function* fixtureComments(language, source) {
     const { index: start } = match;
     const marker = match[0];
     if (marker === '"' || marker === "'" || marker === "`") {
-      markers.lastIndex = stringEnd(source, start);
+      markers.lastIndex = stringEnd(source, start, language);
       continue;
     }
     if (

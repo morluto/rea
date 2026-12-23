@@ -48,7 +48,7 @@ When removing a note, check its claim against the owner and callers. If it descr
 
 Run `npm run lint:comments -- --audit [path]` to locate existing prose in JavaScript, TypeScript, YAML, TOML, Python, Ruby, Go, Solidity, C, C++, Objective-C, C#, Java, Swift, shell scripts, Husky hooks, PowerShell, Windows batch files and CSS. It also checks Makefiles and shell recipes, C# project files, Smali, WebAssembly text and ProGuard rules in `proguard.cfg` and `proguard-rules.pro`. Keep numeric WebAssembly indices such as `(;0;)` intact.
 
-The guard checks C-style comments in preprocessed assembly (`.S`) and linker scripts (`.ld`). For plain assembly (`.s`), check the source dialect. The guard recognizes C-style comments, standalone `;` and `#` comments, ca65 trailing `;` comments with `.setcpu` and spaced trailing `#` comments outside ca65. Preserve immediate operands and instruction separators.
+The guard checks C-style comments in preprocessed assembly (`.S`) and linker scripts (`.ld`). For plain assembly (`.s`), check the source dialect. The guard recognizes C-style comments, standalone `;` and `#` comments, ca65 trailing `;` comments with `.setcpu` and spaced trailing `#` notes outside ca65. It treats numeric `#` operands and `#` operands after a comma as data. Preserve character constants and instruction separators.
 
 The guard checks HTML pages and `.html.tmpl` templates, including inline JavaScript and CSS. Preserve website region markers, formatter directives and visible code samples. Edit shared markup in `website/templates/` and run `python3 scripts/website.py sync`.
 

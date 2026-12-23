@@ -242,6 +242,24 @@ function batchCommentStart(line, tokens) {
   }
 }
 
+function opensBlock(marker) {
+  return (
+    marker.startsWith("/*") ||
+    marker.startsWith("<#") ||
+    marker === "<!--" ||
+    marker === "=begin"
+  );
+}
+
+function closesBlock(marker) {
+  return (
+    marker.endsWith("*/") ||
+    marker.endsWith("#>") ||
+    marker === "-->" ||
+    marker === "=end"
+  );
+}
+
 function* grammarComments(grammar, source, language, shell) {
   let state = null;
   let recipeState = null;
@@ -287,10 +305,10 @@ function* grammarComments(grammar, source, language, shell) {
           };
           break;
         }
-        if (!/^(?:\/\*|<#|<!--$|=begin$)/u.test(marker)) continue;
+        if (!opensBlock(marker)) continue;
         block = start;
       }
-      if (/(?:\*\/|#>|^-->|^=end)$/u.test(marker)) {
+      if (closesBlock(marker)) {
         yield { start: block, end: offset + endIndex };
         block = undefined;
       }
