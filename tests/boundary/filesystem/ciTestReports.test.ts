@@ -1545,7 +1545,7 @@ it("shares coverage locations across file orders and refreshes changed locations
     reporter.onCoverage(map);
     const report = z.string().parse(reporter.coverage);
     const [, locations, hits] = z
-      .tuple([z.literal("v10"), z.string(), z.string()])
+      .tuple([z.literal("v11"), z.string(), z.string()])
       .parse(report.split(":"));
     const decode = (value: string) =>
       zstdDecompressSync(Buffer.from(value, "base64")).toString();
@@ -1599,27 +1599,20 @@ it("shares coverage locations across file orders and refreshes changed locations
     const v3 =
       "v3:" + encoded + ":" + zstdCompressSync(json).toString("base64");
     const v4 = "v4:" + encoded + ":" + hits;
-    const v5 =
-      "v5:" +
-      zstdCompressSync(JSON.stringify(tables)).toString("base64") +
-      ":" +
-      hits;
-    const v6 =
-      "v6:" +
-      zstdCompressSync(JSON.stringify(absolute)).toString("base64") +
-      ":" +
-      hits;
+    const encodedTables = (value: Record<string, unknown>) =>
+      zstdCompressSync(JSON.stringify(value)).toString("base64") + ":" + hits;
     return {
       report,
       locations,
       v2: "v2:" + v2.toString("base64"),
       v3,
       v4,
-      v5,
-      v6,
+      v5: "v5:" + encodedTables(tables),
+      v6: "v6:" + encodedTables(absolute),
       v7: "v7:" + locations + ":" + hits,
       v8: "v8:" + locations + ":" + hits,
       v9: "v9:" + locations + ":" + hits,
+      v10: "v10:" + locations + ":" + hits,
     };
   };
   const first = files(1, 2);
@@ -1646,7 +1639,8 @@ it("shares coverage locations across file orders and refreshes changed locations
     );
   };
   await provider.mergeReports([backward.report, forward.report, moved.report]);
-  for (const version of ["v9", "v8", "v7", "v6", "v5", "v4", "v3"] as const)
+  const versions = ["v10", "v9", "v8", "v7", "v6", "v5", "v4", "v3"] as const;
+  for (const version of versions)
     await provider.mergeReports([
       backward[version],
       forward.report,
@@ -1656,7 +1650,7 @@ it("shares coverage locations across file orders and refreshes changed locations
   const legacy = zstdCompressSync(JSON.stringify(second)).toString("base64");
   await provider.mergeReports([first, legacy, moved.report]);
   expect(results).toEqual([
-    ...Array(9).fill([{ 9: 33 }, { 1: 5, 2: 7 }]),
+    ...Array(versions.length + 2).fill([{ 9: 33 }, { 1: 5, 2: 7 }]),
     [{ 1: 5, 2: 7 }, { 9: 33 }],
   ]);
 });
@@ -1757,8 +1751,27 @@ it("preserves open-ended, omitted and annotated positions across the coverage JS
     expect(unpackRanges(previous, format)).toBe(true);
     expect(JSON.stringify(previous)).toBe(expected);
   }
-  expect(unpackRanges(packed, "numeric")).toBe(true);
+  expect(packed[2][0].locations[0]).toBe(-1);
+  expect(unpackRanges(packed, "omitted")).toBe(true);
   expect(JSON.stringify(packed)).toBe(expected);
+});
+
+it("packs missing branch positions without advancing the line delta", async () => {
+  const { packRanges, unpackRanges } =
+    await import("../../../scripts/ci/coverage-ranges.mjs");
+  const missing = { line: undefined, column: undefined };
+  const loc = { start: { line: 7, column: 2 }, end: { line: 7, column: null } };
+  const partial = { start: { line: 7 }, end: {} };
+  const annotated = { start: {}, end: {}, skip: true };
+  const locations = [{ start: missing, end: missing }, partial, annotated, loc];
+  const tables = [[], [], [{ loc, type: "if", locations, line: 7 }]];
+  const expected = JSON.stringify(tables);
+  expect(packRanges(tables)).toBe(true);
+  expect(tables[2]).toEqual([["if", [-1, partial, annotated, 3], 703]]);
+  expect(unpackRanges(structuredClone(tables), "numeric")).toBe(false);
+  expect(unpackRanges(tables, "omitted")).toBe(true);
+  expect(JSON.stringify(tables)).toBe(expected);
+  expect(unpackRanges([[-2], [], []], "omitted")).toBe(false);
 });
 
 it("keeps open single-line ranges distinct from finite zero columns", async () => {
