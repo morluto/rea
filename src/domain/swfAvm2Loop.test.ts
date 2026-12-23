@@ -202,6 +202,52 @@ it("enforces the same arm limit inside a rotated loop", () => {
   expect(inferNested(guarded(body))).toMatchObject({ status: "limited" });
 });
 
+it("closes an inner loop exactly at the outer test", () => {
+  const inner = loop(trace, [0xd1, 0x24, 3], 0x15);
+  expect(infer(loop(inner, [0xd1], 0x12))).toEqual({
+    status: "inferred",
+    source: [
+      "while (!(arg1)) {",
+      "  while ((arg1 < 3)) {",
+      '    trace("hello");',
+      "  }",
+      "}",
+    ].join("\n"),
+  });
+});
+it("keeps a nested loop inside its guard and continues the enclosing body", () => {
+  const nested = guarded(loop([0xc2, 1], [0xd1], 0x11));
+  expect(infer(loop([...nested, ...trace], [0xd1], 0x11))).toEqual({
+    status: "inferred",
+    source: [
+      "while (arg1) {",
+      "  if (arg1) {",
+      "    while (arg1) {",
+      "      arg1 = int(int(arg1) + 1);",
+      "    }",
+      "  }",
+      '  trace("hello");',
+      "}",
+    ].join("\n"),
+  });
+});
+
+it("rejects an inner loop whose test consumes the enclosing test", () => {
+  const broken = loop(trace, [0xd1], 0x11).slice(0, -4);
+  expect(infer(loop(broken, [0xd1], 0x11))).toMatchObject({
+    status: "unsupported",
+  });
+});
+
+it("bounds nested loop depth independently of conditional arms", () => {
+  let code: number[] = [];
+  for (let depth = 1; depth < 32; depth++) code = loop(code, [0xd1], 0x11);
+  expect(inferNested(code)).toMatchObject({ status: "inferred" });
+  expect(inferNested(loop(code, [0xd1], 0x11))).toMatchObject({
+    status: "limited",
+  });
+});
+
 const countDown = loop([0xc3, 1], [0xd1, 0x24, 0], 0x17);
 
 it("keeps a loop and its neighbors in the right conditional arm", () => {
@@ -342,51 +388,5 @@ it("rejects a condition arm that ends inside an operand", () => {
   expect(infer(loop([], test, 0x11))).toEqual({
     status: "malformed",
     offset: 13,
-  });
-});
-
-it("closes an inner loop exactly at the outer test", () => {
-  const inner = loop(trace, [0xd1, 0x24, 3], 0x15);
-  expect(infer(loop(inner, [0xd1], 0x12))).toEqual({
-    status: "inferred",
-    source: [
-      "while (!(arg1)) {",
-      "  while ((arg1 < 3)) {",
-      '    trace("hello");',
-      "  }",
-      "}",
-    ].join("\n"),
-  });
-});
-it("keeps a nested loop inside its guard and continues the enclosing body", () => {
-  const nested = guarded(loop([0xc2, 1], [0xd1], 0x11));
-  expect(infer(loop([...nested, ...trace], [0xd1], 0x11))).toEqual({
-    status: "inferred",
-    source: [
-      "while (arg1) {",
-      "  if (arg1) {",
-      "    while (arg1) {",
-      "      arg1 = int(int(arg1) + 1);",
-      "    }",
-      "  }",
-      '  trace("hello");',
-      "}",
-    ].join("\n"),
-  });
-});
-
-it("rejects an inner loop whose test consumes the enclosing test", () => {
-  const broken = loop(trace, [0xd1], 0x11).slice(0, -4);
-  expect(infer(loop(broken, [0xd1], 0x11))).toMatchObject({
-    status: "unsupported",
-  });
-});
-
-it("bounds nested loop depth independently of conditional arms", () => {
-  let code: number[] = [];
-  for (let depth = 1; depth < 32; depth++) code = loop(code, [0xd1], 0x11);
-  expect(inferNested(code)).toMatchObject({ status: "inferred" });
-  expect(inferNested(loop(code, [0xd1], 0x11))).toMatchObject({
-    status: "limited",
   });
 });

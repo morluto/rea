@@ -165,7 +165,14 @@ export const inferAvm2 = (
     }
     const declaration =
       limits.classExport &&
-      classDeclaration(input, source, limits.classExport, limits, lexical);
+      classDeclaration(
+        input,
+        source,
+        limits.classExport,
+        limits,
+        lexical,
+        pools.strings,
+      );
     if (declaration) {
       limits.scopeAccess?.();
       scopes = 1;
@@ -583,10 +590,8 @@ export const inferAvm2 = (
             input.uint();
             break;
           case 0xf0:
-            input.uint();
-            break;
           case 0xf1:
-            input.index(pools.strings, false);
+            input.readPosition(op, pools.strings);
             break;
           default:
             return fail("unsupported");
