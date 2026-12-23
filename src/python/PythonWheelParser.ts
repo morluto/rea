@@ -87,6 +87,8 @@ export const WHEEL_LIMITATIONS = {
     `${String(omitted)} further RECORD row(s) name no member; rows_without_member lists the first ${String(kept)}, bounded by max_entries.`,
   duplicatePath: (path: string): string =>
     `More than one ZIP member has the logical path ${JSON.stringify(path)}; each was compared with the RECORD row for that path.`,
+  noTags:
+    "No nonempty Tag field was read from WHEEL. The file name's compatibility tags could not be checked.",
   tagMismatch:
     "The compatibility tags in the file name differ from the Tag fields in WHEEL.",
   noRecord:
@@ -428,7 +430,8 @@ export const parsePythonWheel = async (
         tags: pythonWheelHeaderValues(fields, "tag"),
       };
       noteRepeated(wheelText.path, repeated);
-      if (filename !== null && wheel.tags.length > 0) {
+      if (wheel.tags.length === 0) limitations.push(WHEEL_LIMITATIONS.noTags);
+      else if (filename !== null) {
         const named = compatibilityTagSet(
           expandPythonWheelFilenameTags(filename),
         );

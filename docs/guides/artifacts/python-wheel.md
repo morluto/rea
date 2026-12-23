@@ -70,7 +70,9 @@ The summary now ends at `first`. REA reports two omitted lines in
 `false` without regard to case, otherwise `null`), `Build`, and every `Tag`
 from `WHEEL`. REA preserves the spelling on both sides and ignores case when
 comparing the file name's expanded tag set with the declared `Tag` fields.
-A limitation reports differences between the two sets.
+A limitation reports differences between the two sets. If REA decodes
+`WHEEL` but finds no nonempty `Tag` field, it returns `wheel.tags: []` and
+reports that it could not check the file name's tags.
 
 To investigate a mismatch, compare complete triples. Each Python tag
 combines with every ABI and platform tag in the file name. For example,
