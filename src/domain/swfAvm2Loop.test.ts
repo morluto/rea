@@ -344,3 +344,50 @@ it("rejects a condition arm that ends inside an operand", () => {
     offset: 13,
   });
 });
+
+it.each([
+  [0, "continue"],
+  [5, "break"],
+] as const)("follows an exact %s target for a guarded %s", (delta, keyword) => {
+  const body = [...guarded(branch(0x10, trace.length + delta)), ...trace];
+  expect(infer(loop(body, [0xd1], 0x11))).toEqual({
+    status: "inferred",
+    source: [
+      "while (arg1) {",
+      "  if (arg1) {",
+      "    " + keyword + ";",
+      "  }",
+      '  trace("hello");',
+      "}",
+    ].join("\n"),
+  });
+});
+
+it("keeps two breaks with a shared destination inside the loop", () => {
+  const exit = guarded(branch(0x10, 5));
+  const body = [...guarded(branch(0x10, exit.length + 5)), ...exit];
+  expect(infer(loop(body, [0xd1], 0x11))).toEqual({
+    status: "inferred",
+    source:
+      "while (arg1) {\n  if (arg1) {\n    break;\n  }\n  if (arg1) {\n    break;\n  }\n}",
+  });
+});
+
+it.each([1, 4, 6])(
+  "rejects an exit %i bytes past the start of the test",
+  (delta) => {
+    const code = loop(guarded(branch(0x10, delta)), [0xd1], 0x11);
+    expect(infer([...code, ...trace])).toMatchObject({ status: "unsupported" });
+  },
+);
+
+it("rejects competing destinations and transfers with pending operands", () => {
+  const exit = guarded(branch(0x10, 5));
+  const body = [...guarded(branch(0x10, exit.length + 6)), ...exit];
+  expect(infer([...loop(body, [0xd1], 0x11), ...trace])).toMatchObject({
+    status: "unsupported",
+  });
+  expect(
+    infer(loop(guarded([0xd1, ...branch(0x10, 5)]), [0xd1], 0x11)),
+  ).toMatchObject({ status: "unsupported" });
+});
