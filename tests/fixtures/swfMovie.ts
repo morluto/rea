@@ -49,6 +49,7 @@ export const traceAbc = (
     instanceTraits = [0],
     classTraits = [0],
     exceptions = [0],
+    bodyTraits = [0],
     secondBody,
     constantPool,
     signature = [0, 0, 0, 0],
@@ -61,6 +62,7 @@ export const traceAbc = (
     instanceHeader?: readonly number[];
     scriptTable?: readonly number[];
     exceptions?: number[];
+    bodyTraits?: readonly number[];
     secondBody?: readonly number[];
     constantPool?: readonly number[];
     signature?: readonly number[];
@@ -110,7 +112,7 @@ export const traceAbc = (
     code.length,
     ...code,
     ...exceptions,
-    0,
+    ...bodyTraits,
   ];
   if (secondBody)
     body.push(1, 2, 1, 0, 1, secondBody.length, ...secondBody, 0, 0);

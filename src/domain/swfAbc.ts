@@ -13,6 +13,7 @@ import { ScriptStop } from "./swfScriptExpressions.js";
 import { readExceptionTable } from "./swfAvm2Catch.js";
 import { abcDefaultValue } from "./swfAbcDefaults.js";
 import { inferAvm2 } from "./swfAvm2.js";
+import { hasActivationPrefix, type ActivationSlot } from "./swfAvm2Captures.js";
 
 type Decoded = Extract<SwfAbc, { status: "decoded" }>;
 
@@ -156,8 +157,7 @@ const readPools = (
 
 export type AbcPools = ReturnType<typeof readPools>;
 
-const declaredType = (input: AbcCursor, pools: AbcPools) => {
-  const id = input.uint();
+const declaredType = (input: AbcCursor, pools: AbcPools, id = input.uint()) => {
   const name = pools.names[id];
   if (name === undefined) throw new ScriptStop("malformed", input.offset);
   return pools.vectorTypes?.get(id)?.text ?? name;
@@ -243,7 +243,11 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
     "class_initializer" | "class_traits"
   >[] = [];
   const count = input.uint();
-  const traits = (record: boolean, length = input.uint()) => {
+  const traits = (
+    record: boolean,
+    length = input.uint(),
+    slots?: Map<number, ActivationSlot>,
+  ) => {
     const rows: Decoded["classes"][number]["instance_traits"] = [];
     const kinds = [
       "slot",
@@ -255,18 +259,36 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
       "const",
     ] as const;
     input.repeat(length, () => {
-      const name = input.index(pools.names, false);
+      const nameIndex = input.uint();
+      const name = pools.names[nameIndex];
+      if (!nameIndex || name === undefined)
+        throw new ScriptStop("malformed", input.offset);
       const flags = input.byte();
       const kind = kinds[flags & 15];
       if (!kind) throw new ScriptStop("unsupported", input.offset - 1);
-      input.uint();
+      const id = input.uint();
       let method_index: number | null = null;
       let class_index: number | null = null;
       let declared_type: string | null = null;
       let default_value: ReturnType<typeof abcDefaultValue> | undefined;
       if (kind === "slot" || kind === "const") {
-        declared_type = declaredType(input, pools);
+        const typeIndex = input.uint();
+        declared_type = declaredType(input, pools, typeIndex);
         const index = input.uint();
+        if (
+          slots &&
+          flags === 0 &&
+          id > 0 &&
+          id <= length &&
+          !index &&
+          name &&
+          publicNames.get(name) === nameIndex &&
+          (!typeIndex ||
+            (declared_type && publicNames.get(declared_type) === typeIndex))
+        ) {
+          reserve(32);
+          slots.set(id, { name, type: declared_type });
+        }
         if (index !== 0) {
           if (record)
             default_value = abcDefaultValue(input, index, pools, reserve);
@@ -397,7 +419,17 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
       signatures[method_index]!.activation,
     );
     const bodyTraits = input.uint();
-    traits(false, bodyTraits);
+    const method = signatures[method_index]!;
+    const slots =
+      method.activation &&
+      handler === undefined &&
+      bodyTraits > 0 &&
+      bodyTraits <= method.parameters.length &&
+      !exportsByMethod.has(method_index) &&
+      hasActivationPrefix(body)
+        ? new Map<number, ActivationSlot>()
+        : undefined;
+    traits(false, bodyTraits, slots);
     const signature = describe(method_index);
     const parameterNames = signature.parameters.map(({ name }) => name);
     if (signature.argument_array) parameterNames.push(signature.argument_array);
@@ -412,6 +444,15 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
           ? { status: "unsupported", offset: 0 }
           : inferAvm2(body, pools, budget, {
               ...(handler ? { handler } : {}),
+              ...(slots && slots.size === bodyTraits
+                ? {
+                    captures: {
+                      owner: method_index,
+                      slots,
+                      parameters: method.parameters,
+                    },
+                  }
+                : {}),
               scopeAccess: () => {
                 readsScope = true;
               },

@@ -227,6 +227,8 @@
 
 - Read calls through ActionScript 3 function values and follow closures to their ABC method indices. [#3614](https://github.com/morluto/rea/issues/3614).
 
+- Show ActionScript 3 parameters captured by returned closures when the activation slot declarations match the writes. [#3614](https://github.com/morluto/rea/issues/3614).
+
 - Read ActionScript 1 and 2 function, method and constructor calls with literal arguments in SWF listings. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Read nested array and object literals in ActionScript 1 and 2 listings. [#3614](https://github.com/morluto/rea/issues/3614).

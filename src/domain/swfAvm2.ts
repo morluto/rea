@@ -7,6 +7,7 @@ import { Avm2Branches } from "./swfAvm2Branches.js";
 import { Avm2Locals, type LocalLimits } from "./swfAvm2Locals.js";
 import { classDeclaration, type ClassExport } from "./swfAbcDeclarations.js";
 import { AbcCursor } from "./swfAbcCursor.js";
+import { capturedFunction, type Captures } from "./swfAvm2Captures.js";
 import {
   inferScript,
   ScriptExpressions,
@@ -96,6 +97,7 @@ const collection = (
 
 interface MethodLimits extends LocalLimits {
   handler?: Region;
+  captures?: Captures;
   onFallthrough?: () => void;
   scopeAccess?: () => void;
   catchClosure?: (method: number, offset: number) => void;
@@ -153,6 +155,10 @@ export const inferAvm2 = (
     };
     const locals = new Avm2Locals(source, limits);
     const lexical = (text: string) => locals.lexical(text);
+    if (limits.captures) {
+      limits.scopeAccess?.();
+      return capturedFunction(input, locals, limits.captures, limits);
+    }
     const declaration =
       limits.classExport &&
       classDeclaration(input, source, limits.classExport, limits, lexical);
