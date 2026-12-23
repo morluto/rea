@@ -45,7 +45,6 @@ export const nativeRuntimeBridgeBasis = (path: string) => {
   return convention === null ? null : (`${convention}-convention` as const);
 };
 
-/** Swift runtime libraries are `libswift*.dylib` files, not ancestor directories. */
 export const isSwiftRuntimeLibrary = (path: string): boolean =>
   /^libswift.+\.dylib$/u.test(
     foldSegment(path.slice(path.lastIndexOf("/") + 1)),
