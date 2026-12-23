@@ -45,6 +45,31 @@ const clip = (all: number, ...actions: number[]) => [
 ];
 const handler = clip(3, ...record(3, [7, 0]));
 const movie = (bytes: number[]) => swfMovie([swfTag(26, Buffer.from(bytes))]);
+const placement3 = (cache: number) =>
+  swfMovie([swfTag(70, Buffer.from([0x81, 0x04, 4, 0, cache, ...handler]))]);
+
+it.each([0, 1])("accepts a %i cache-as-bitmap flag", (cache) => {
+  expect(decode(placement3(cache))).toMatchObject({
+    ok: true,
+    value: {
+      scripts: [
+        {
+          metadata: {
+            clip: { character_id: null, events: ["load", "enterFrame"] },
+            reconstruction: { source: "stop();" },
+          },
+        },
+      ],
+    },
+  });
+});
+
+it.each([2, 255])("rejects a %i cache-as-bitmap flag", (cache) => {
+  expect(decode(placement3(cache))).toMatchObject({
+    ok: false,
+    error: { kind: "malformed" },
+  });
+});
 
 it.each(["FWS", "CWS"])(
   "extracts separate load and key handlers from a sprite placement in %s",

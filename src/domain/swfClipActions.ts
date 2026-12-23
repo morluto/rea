@@ -52,7 +52,7 @@ const actionsOffset = (
     if (at < 0) return -1;
   }
   if (extra & 2 && reader.u8(at++) > 14) return -1;
-  if (extra & 4) at++;
+  if (extra & 4 && reader.u8(at++) > 1) return -1;
   if (extra & 32 && reader.u8(at++) > 1) return -1;
   if (extra & 64) at += 4;
   return at;
