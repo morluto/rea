@@ -419,3 +419,54 @@ it("preserves the last arm through a shared final void return", () => {
   });
   expect(infer(continued([], 0, [0x47]))).toMatchObject({ status: "inferred" });
 });
+
+it("ends a final assignment at the shared switch successor", () => {
+  const code = continued([0xc2, 1]);
+  expect(infer(code)).toEqual({
+    status: "inferred",
+    source: [
+      "switch (arg1) {",
+      "  default:",
+      "    break;",
+      "  case 0:",
+      "    arg1 = int(int(arg1) + 1);",
+      "}",
+      "return arg1;",
+    ].join("\n"),
+  });
+});
+
+it("leaves one shared call outside the final arm", () => {
+  const call = [0x5d, 1, 0x2c, 2, 0x4f, 1, 1];
+  expect(infer(continued(call, call.length, [...call, 0x47]))).toEqual({
+    status: "inferred",
+    source: [
+      "switch (arg1) {",
+      "  default:",
+      "    break;",
+      "  case 0:",
+      '    trace("hello");',
+      "}",
+      'trace("hello");',
+    ].join("\n"),
+  });
+});
+
+it.each([
+  continued([0xc2, 1, 0x26]),
+  continued([0xd1]),
+  [
+    0xd1,
+    ...table(11, 15, 17),
+    ...jump(8),
+    0xc2,
+    1,
+    ...jump(2),
+    0x26,
+    0x48,
+    0xd1,
+    0x48,
+  ],
+])("requires the last arm to finish with an empty stack %#", (...code) => {
+  expect(infer(code)).toMatchObject({ status: "unsupported" });
+});

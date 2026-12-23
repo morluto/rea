@@ -126,7 +126,7 @@ export class Avm2Branches {
   }
 
   beforeInstruction() {
-    this.#switch?.beforeInstruction();
+    if (this.#switch?.beforeInstruction()) this.#switch = undefined;
     const source = this.source;
     if (this.#guardJoin && source.offset >= this.#guardJoin.target)
       throw new ScriptStop("unsupported", this.#guardJoin.jump);
