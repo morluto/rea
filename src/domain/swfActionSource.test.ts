@@ -60,3 +60,61 @@ it("accounts for escaped pool text even when it is never pushed", () => {
     source: "",
   });
 });
+
+const deleteAction = (code: number[], version = 7, limit = 1024) =>
+  inferAvm1(Buffer.from([...code, 0]), version, new Budget(limit));
+const field = [...read, ...push(0, ...Buffer.from("a.b"), 0), 0x3a];
+const unqualified = [...push(...x), 0x3b];
+it("keeps a dotted key literal and the Boolean result of each deletion", () => {
+  expect(deleteAction([...field, 0x26, ...unqualified, 0x17], 5)).toEqual({
+    status: "inferred",
+    source: 'trace(delete (x)["a.b"]);\ndelete x;',
+  });
+});
+it("uses a computed key and keeps a discarded deletion", () => {
+  expect(deleteAction([...read, ...push(0, 121, 0), 0x1c, 0x3a, 0x17])).toEqual(
+    {
+      status: "inferred",
+      source: "delete (x)[y];",
+    },
+  );
+  expect(deleteAction([...unqualified, 0x26])).toEqual({
+    status: "inferred",
+    source: "trace(delete x);",
+  });
+});
+it.each([field, unqualified])(
+  "requires SWF 5 and a listing allowance for deletion %#",
+  (...code) => {
+    expect(deleteAction([...code, 0x17], 4)).toMatchObject({
+      status: "unsupported",
+    });
+    expect(deleteAction([...code, 0x17], 7, code.length + 2)).toMatchObject({
+      status: "limited",
+    });
+  },
+);
+it.each([[0x3a], [0x3b], [...push(...x), 0x3a]])(
+  "requires all deletion operands %#",
+  (...code) => {
+    expect(deleteAction([...code, 0x26])).toMatchObject({
+      status: "malformed",
+    });
+  },
+);
+it.each(["this", "a.b", "clip:x", "register.1", "trace", "_root"])(
+  "declines ambiguous unqualified target %s",
+  (name) => {
+    expect(
+      deleteAction([...push(0, ...Buffer.from(name), 0), 0x3b, 0x17]),
+    ).toMatchObject({ status: "unsupported" });
+  },
+);
+it("declines a computed variable path and a read deferred past deletion", () => {
+  expect(deleteAction([...read, 0x3b, 0x17])).toMatchObject({
+    status: "unsupported",
+  });
+  expect(deleteAction([...read, ...unqualified, 0x17, 0x26])).toMatchObject({
+    status: "unsupported",
+  });
+});

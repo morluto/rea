@@ -217,6 +217,11 @@ distinct string literals. Movies before version 7 compare keys without
 regard to case. A `__proto__` key or an element with a deferred read stops
 reconstruction.
 
+From SWF 5 onward, `ActionDelete` can remove a member with a computed
+key. For example, `trace(delete (cache)["entry"]);` shows the result.
+`ActionDelete2` needs a plain name such as `stale` in `delete stale;`.
+A variable path such as `clip:stale` stays unsupported.
+
 The reader can show a `for` loop when an assignment immediately before the
 test and an increment or decrement at the end of the body use the same
 variable. Other supported loops appear as `while`. The original source

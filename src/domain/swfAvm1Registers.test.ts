@@ -381,3 +381,9 @@ it("leaves global registers, pending operands and register zero opaque", () => {
     status: "unsupported",
   });
 });
+
+it("declines deletion through the name of a register-only argument", () => {
+  expect(
+    infer(fn(1, 0, [[1, "key"]], [...literal("key"), 0x3b, 0x3e])),
+  ).toMatchObject({ status: "unsupported" });
+});
