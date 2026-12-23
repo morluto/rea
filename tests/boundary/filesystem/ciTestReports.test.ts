@@ -2102,13 +2102,21 @@ it("closes HTML and LCOV outputs and retains both failures", async () => {
       if (name === "lcov.info") throw closeFailure;
     },
   });
+  const directories: string[] = [];
   Object.defineProperty(context, "writer", {
-    value: { writeFile, writerForDir: () => ({ writeFile, copyFile() {} }) },
+    value: {
+      writeFile,
+      writerForDir(dir: string) {
+        directories.push(dir);
+        return { writeFile, copyFile() {} };
+      },
+    },
   });
 
   expect(() => new Reporter({}).execute(context)).toThrow(
     expect.objectContaining({ errors: [writeFailure, closeFailure] }),
   );
+  expect(directories).toEqual(["lcov-report"]);
   expect(closed.toSorted()).toEqual([
     "coverage-summary.json",
     "index.html",
