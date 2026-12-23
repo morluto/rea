@@ -28,9 +28,7 @@
 
 ## REA 能做什麼
 
-在某個應用裡看到想加入自己產品的功能？讓你的 AI 代理用 REA 去調查。即使沒有原始碼，它也能檢查這個應用、解釋功能如何運作、展示證據，並為你的專案實作一個類似的版本。
-
-REA 把你的 AI 代理連接到分析工具，用來檢查原生二進位檔案、JavaScript 和 Electron 應用、.NET 程式集以及網站。你也可以在終端機裡使用同樣的工具。分析在你自己的電腦上執行，結果會附上支撐每個結論的證據和限制。
+只要手上有建置完成的軟體檔案或錄製內容，REA 就能讓你的程式開發 AI 代理在本機檢查軟體。它會回傳函式、模組關係或網路請求等證據，並說明檢查範圍有哪些限制。你可以透過 MCP 使用 REA，也可以在終端機中單獨執行某項分析。
 
 ## 快速開始
 
@@ -48,7 +46,7 @@ npx rea-agents setup
 
 之後要更新時，再次執行 `npx rea-agents@latest setup`，或者直接請 AI 代理幫你更新 REA。請只從本儲存庫、[rea.tools](https://rea.tools/zh-TW/) 或 [rea-agents npm 套件](https://www.npmjs.com/package/rea-agents)取得 REA。
 
-設定流程支援[這些 AI 代理](../getting-started/installation.md#supported-agents)；其他支援本機 MCP 服務的 AI 代理可以使用[手動註冊](../getting-started/installation.md#mcp-registry)。[安裝指南](../getting-started/installation.md)也介紹了更新和疑難排解。
+設定流程支援[這些 AI 代理](../getting-started/installation.md#supported-agents)；其他支援本機 MCP 服務的 AI 代理可以使用[手動註冊](../getting-started/installation.md#mcp-registry)。[安裝指南](../getting-started/installation.md)也介紹了 NixOS、更新和疑難排解。Nix 套件已包含 Node.js。
 
 ## 案例展示
 
@@ -63,7 +61,7 @@ npx rea-agents setup
 
 ### Notion：追蹤一次複製，從頁面到剪貼簿
 
-<a href="https://rea.tools/zh-TW/showcase/notion/"><img src="../assets/readme/notion.jpg" alt="Notion 複製操作的路徑：從頁面經過 preload 和主程序到達 Electron 的剪貼簿，由 notion:clipboard:write 通道連接。" width="800" /></a>
+<a href="https://rea.tools/zh-TW/showcase/notion/"><img src="../assets/readme/notion.jpg" alt="Notion 複製操作的路徑：從頁面經過 preload 和主行程到達 Electron 的剪貼簿，由 notion:clipboard:write 通道連接。" width="800" /></a>
 
 一步步追蹤 Notion 桌面應用如何複製文字和 HTML，並附上每一步的程式碼。[閱讀案例](https://rea.tools/zh-TW/showcase/notion/)
 
@@ -102,18 +100,13 @@ npx rea-agents setup
 
 ## REA 的運作原理
 
-1. **你提問**：向 AI 代理詢問你電腦上的某個應用、遊戲或網站。
-2. **REA 深入查看**：替 AI 代理檢查它，借助 Hopper、Ghidra 或 IDA 等工具，找到功能背後的程式碼。
-3. **AI 代理閱讀證據**：包括程式碼、它在哪裡被使用，以及哪些地方仍然未知。它還可以繼續向 REA 追問。
-4. **AI 代理運用所學**：解釋這個功能，或者為你的專案實作並測試一個類似的版本。
-
-AI 代理透過 MCP 連接 REA，命令列工具也執行同樣的步驟。
+給 AI 代理一個明確的目標和問題，例如某個請求是由哪個模組送出的。AI 代理會選擇工具、閱讀結果，再決定接下來要檢查什麼。請它註明所依據的觀察結果，並指出哪些部分仍然未知。每次呼叫 CLI 只會執行一個命令；儲存這次輸出的 Evidence，就能在之後的命令中使用。
 
 <a id="current-status"></a>
 
 ## 可以分析什麼
 
-REA 支援原生二進位檔案、JavaScript 和 Electron 應用、網站、.NET 程式集、Android 應用、韌體，以及錄製下來的執行階段和網路活動。請見[支援的目標與執行需求](../reference/supported-targets.md)和[指南](https://rea.tools/zh-TW/guides/)。
+REA 支援原生二進位檔案、JavaScript 和 Electron 應用、網站、.NET 組件、Android 應用、韌體，以及錄製下來的執行階段和網路活動。請見[支援的目標與執行需求](../reference/supported-targets.md)和[指南](https://rea.tools/zh-TW/guides/)。
 
 AI 代理還可以在程式執行時查看它的內部，例如讀取它的記憶體：可以用 Frida，在 Linux 上也可以用 GDB 或 Rizin。
 
@@ -170,7 +163,7 @@ AI 代理還可以在程式執行時查看它的內部，例如讀取它的記�
 
 負責任使用的相關指引請見 [DISCLAIMER.md](../../DISCLAIMER.md)。
 
-本專案對非法或未經授權使用的立場涵蓋所有 REA 版本、分發管道和執行平台；
+本專案對非法或未經授權使用的立場涵蓋所有 REA 版本、散布管道和執行平台；
 每份副本仍適用其隨附的授權。
 
 REA 用於合法的研究、教育、互通性、軟體保存，以及分析你擁有或獲准檢查的軟體。
@@ -180,7 +173,7 @@ REA 用於合法的研究、教育、互通性、軟體保存，以及分析你�
 [MIT](../../LICENSE)
 
 REA 自行編寫的程式碼採用 MIT 授權；第三方內容保留各自的授權和著作權聲明。
-依賴清單、授權原文及外部工具條款見[第三方聲明](../../THIRD_PARTY_NOTICES.md)。
+相依套件清單、授權原文及外部工具條款見[第三方聲明](../../THIRD_PARTY_NOTICES.md)。
 
 **使用者須自行合法取得商用工具及所需使用權**，包括 IDA Pro / Hex-Rays 反編譯器、
 Hopper 和 JEB，並遵守各自授權。REA 不提供工具授權、金鑰或啟用權利；試用版和
