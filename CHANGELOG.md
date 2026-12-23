@@ -52,6 +52,8 @@
 
 - Keep calls and completed conditions that precede an ActionScript 3 `try` outside the protected block. Preserve the old value of a counter updated inside either path when the temporary name is free throughout the method.
 
+- Read clip handlers on images placed by class name without a character ID in `PlaceObject3` and `PlaceObject4`. [#23866](https://github.com/morluto/rea/pull/23866). Thanks @XiaoBinGan.
+
 - Follow scripts through sprite timelines and [button and movie clip events](docs/guides/artifacts/swf-artifacts.md#read-handler-declarations), including initialization actions, key conditions and multiple handlers.
 
 - Preserve captures in ActionScript 3 methods with source positions before the activation setup. [#23839](https://github.com/morluto/rea/pull/23839). Thanks @XiaoBinGan.

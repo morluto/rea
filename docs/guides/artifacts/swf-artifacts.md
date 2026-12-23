@@ -174,7 +174,9 @@ the placement's class name, filters and display settings. It leaves any
 `PlaceObject4` data after the event table uninterpreted and outside the
 extracted bytecode. Check `format_metadata.clip` for
 the display depth, character ID, raw `event_flags` and decoded `events`.
-A move or class-only placement can omit the character ID. The `timeline` identifies the placement
+A move or class-only placement can omit the character ID. For an image
+without a character ID, the reader skips the class name even when the
+separate class-name flag is clear. The `timeline` identifies the placement
 frame, which may differ from the frame when an event fires.
 
 Each record has its own action list, even when it handles several events.
