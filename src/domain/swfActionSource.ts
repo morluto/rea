@@ -232,34 +232,172 @@ const readAction = (code: number, source: ScriptExpressions): void => {
   } else throw new ScriptStop("unsupported", offset);
 };
 
+const functionHeader = (code: number, header: Buffer, offset: number) => {
+  const reader = new BinaryReader(header, true, "swf");
+  let at = 0;
+  const name = () => {
+    const end = header.indexOf(0, at);
+    if (end < 0) throw new ScriptStop("malformed", offset);
+    const word = decodeUtf8PreservingBomOrNull(header.subarray(at, end));
+    if (word === null) throw new ScriptStop("malformed", offset);
+    at = end + 1;
+    return identifier(stringValue(word), offset);
+  };
+  const functionName = name();
+  const count = reader.u16(at);
+  at += 2;
+  if (code === 0x8e) {
+    if (reader.u8(at) !== 0 || reader.u16(at + 1) !== 0)
+      throw new ScriptStop("unsupported", offset);
+    at += 3;
+  }
+  if (at + count * (code === 0x8e ? 2 : 1) + 2 > header.length)
+    throw new ScriptStop("malformed", offset);
+  const params: string[] = [];
+  for (let i = 0; i < count; i++) {
+    if (code === 0x8e && reader.u8(at++) !== 0)
+      throw new ScriptStop("unsupported", offset);
+    params.push(name());
+  }
+  if (at + 2 !== header.length) throw new ScriptStop("malformed", offset);
+  if (new Set(params).size !== params.length)
+    throw new ScriptStop("unsupported", offset);
+  return {
+    length: reader.u16(at),
+    signature: `function ${functionName}(${params.join(", ")})`,
+  };
+};
+
+const braced = (body: string) =>
+  body ? `{\n  ${body.replaceAll("\n", "\n  ")}\n}` : "{}";
+
+interface Block {
+  source: string;
+  jump?: number;
+}
+
 export const inferAvm1 = (
   bytes: Buffer,
   version: number,
   budget: Budget,
 ): SwfScriptSource =>
   inferScript(bytes, budget, (reader) => {
-    const source = new ScriptExpressions(budget);
-    let pool: ScriptValue[] = [];
-    let cursor = 0;
-    while (cursor < bytes.length) {
-      const offset = cursor;
-      source.offset = offset;
-      const code = reader.u8(cursor++);
-      if (code === 0) {
-        if (cursor !== bytes.length) throw new ScriptStop("malformed", offset);
-        return source.finish();
-      }
-
-      if (code >= 0x80) {
+    const translate = (
+      start: number,
+      end: number,
+      depth: number,
+      pool: ScriptValue[],
+      kind: "script" | "function" | "branch" | "alternate",
+      inFunction: boolean,
+    ): Block => {
+      if (depth > 32) throw new ScriptStop("limited", start);
+      const source = new ScriptExpressions(budget);
+      let cursor = start;
+      let testStart = start;
+      while (cursor < end) {
+        const offset = cursor;
+        source.offset = offset;
+        if (source.stack.length === 0) testStart = offset;
+        const code = reader.u8(cursor++);
+        if (code === 0) {
+          if (cursor !== end || kind === "branch" || kind === "alternate")
+            throw new ScriptStop("malformed", offset);
+          return { source: source.finish() };
+        }
+        if (code === 0x3e && inFunction) {
+          if (
+            cursor !== end &&
+            !(cursor + 1 === end && reader.u8(cursor) === 0)
+          )
+            throw new ScriptStop("unsupported", offset);
+          source.emit(`return ${source.pop().text};`);
+          continue;
+        }
+        if (code < 0x80) {
+          readAction(code, source);
+          continue;
+        }
+        if (cursor + 2 > end) throw new ScriptStop("malformed", offset);
         const size = reader.u16(cursor);
         cursor += 2;
+        if (cursor + size > end) throw new ScriptStop("malformed", offset);
         const body = reader.range(cursor, size, "action");
-        pool = readOperands(code, body, version, source, pool);
         cursor += size;
-        continue;
+        if (code === 0x9b || code === 0x8e) {
+          if (source.stack.length) throw new ScriptStop("unsupported", offset);
+          let fn: ReturnType<typeof functionHeader>;
+          try {
+            fn = functionHeader(code, body, offset);
+          } catch (cause) {
+            if (cause instanceof BinaryFormatFailure)
+              throw new ScriptStop("malformed", offset);
+            throw cause;
+          }
+          if (cursor + fn.length > end)
+            throw new ScriptStop("malformed", offset);
+          const block = translate(
+            cursor,
+            cursor + fn.length,
+            depth + 1,
+            pool,
+            "function",
+            true,
+          );
+          source.emit(`${fn.signature} ${braced(block.source)}`);
+          cursor += fn.length;
+          continue;
+        }
+        if (code === 0x99 || code === 0x9d) {
+          if (size !== 2) throw new ScriptStop("malformed", offset);
+          const target = cursor + reader.i16(cursor - 2);
+          if (code === 0x99) {
+            if (kind !== "branch" || cursor !== end)
+              throw new ScriptStop("unsupported", offset);
+            return { source: source.finish(), jump: target };
+          }
+          if (target > end) throw new ScriptStop("malformed", offset);
+          if (target <= cursor) throw new ScriptStop("unsupported", offset);
+          const condition = source.pop().text;
+          if (source.stack.length) throw new ScriptStop("unsupported", offset);
+          const skipped = translate(
+            cursor,
+            target,
+            depth + 1,
+            pool,
+            "branch",
+            inFunction,
+          );
+          cursor = target;
+          if (skipped.jump === undefined || skipped.jump === testStart) {
+            const keyword = skipped.jump === undefined ? "if" : "while";
+            source.emit(
+              `${keyword} (!(${condition})) ${braced(skipped.source)}`,
+            );
+          } else {
+            if (skipped.jump <= target)
+              throw new ScriptStop("unsupported", offset);
+            if (skipped.jump > end) throw new ScriptStop("malformed", offset);
+            const taken = translate(
+              target,
+              skipped.jump,
+              depth + 1,
+              pool,
+              "alternate",
+              inFunction,
+            );
+            source.emit(
+              `if (${condition}) ${braced(taken.source)} else ${braced(skipped.source)}`,
+            );
+            cursor = skipped.jump;
+          }
+          continue;
+        }
+        if (code === 0x88 && (kind === "branch" || kind === "alternate"))
+          throw new ScriptStop("unsupported", offset);
+        pool = readOperands(code, body, version, source, pool);
       }
-
-      readAction(code, source);
-    }
-    throw new ScriptStop("malformed", cursor);
+      if (kind === "script") throw new ScriptStop("malformed", end);
+      return { source: source.finish() };
+    };
+    return translate(0, bytes.length, 0, [], "script", false).source;
   });

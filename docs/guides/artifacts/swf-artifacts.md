@@ -88,10 +88,16 @@ sequence. For example, a string push followed by Trace and End produces
 `trace("hello");`. This is a reconstruction, so the original spelling,
 whitespace and comments are unknown.
 
-The reader handles straight-line timeline commands, literal and constant
-pool pushes, variables, member access, common expressions and trace calls.
-A branch, a reserved identifier or a statement that would move a saved
-read past a side effect returns `unsupported`. A broken action
+The reader handles timeline commands, literal and constant pool pushes,
+variables, member access, common expressions and trace calls. It can also
+recover named functions with plain parameters, returns, forward conditionals,
+two-way branches and loops whose back edge reaches the start of the condition.
+A recovered `while` loop may have originated as a different loop construct.
+
+Blocks must have balanced operand stacks and consistent constant pools.
+The reader stops after 32 nested blocks with `limited`. Unsupported jumps,
+register mappings, reserved names or deferred reads across side effects
+return `unsupported`. A broken action
 record or stack underflow returns `malformed`. The zero-based `offset` is
 relative to the extracted bytes. Both results omit partial source and leave
 the original bytes available for extraction.
