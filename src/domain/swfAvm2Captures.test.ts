@@ -268,3 +268,13 @@ it("still requires the exact slot and a terminal closure return", () => {
     status: "unsupported",
   });
 });
+
+it("keeps a capture when debug positions precede the activation setup", () => {
+  expect(read({ body: [...positions, ...one] })).toEqual(read());
+});
+
+it("validates debug records before the activation setup", () => {
+  expect(read({ body: [0xf1, 0, ...one] })).toMatchObject({
+    status: "malformed",
+  });
+});
