@@ -1470,7 +1470,11 @@ it("preserves Vitest JUnit diagnostics across buffered writes", async () => {
       await new Promise(resolve => setImmediate(resolve));
     });`,
   );
-  await writeFile(join(root, "a&b.test.js"), `it("plain name", () => {});`);
+  await writeFile(
+    join(root, "a&b.test.js"),
+    `it("plain name", () => {});
+    it("already &amp; <tag> && 'quotes'", () => {});`,
+  );
   const vitest = fileURLToPath(
     new URL("../../../node_modules/vitest/vitest.mjs", import.meta.url),
   );
@@ -1496,6 +1500,7 @@ it("preserves Vitest JUnit diagnostics across buffered writes", async () => {
     "x&gt;y",
     "removes color",
     'classname="a&amp;b.test.js"',
+    "already &amp;amp; &lt;tag&gt; &amp;&amp; &apos;quotes&apos;",
     "passes &lt;&amp;&gt;",
     "passing stdout",
     "passing stderr",
