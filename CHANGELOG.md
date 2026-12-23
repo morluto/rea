@@ -58,7 +58,7 @@
 
 - Distinguish [an unnamed AVM1 constructor](https://github.com/morluto/rea/pull/23831) from a property named `"undefined"`. When both argument array flags are set, [read the AVM2 rest array](https://github.com/morluto/rea/pull/23828). Thanks @XiaoBinGan.
 
-- Read [inferred ActionScript 1 and 2](docs/guides/artifacts/swf-artifacts.md#read-actionscript-1-and-2) with functions, registers, prototype assignments, calls, collections and deletions. Follow frame and label navigation, branches, counted loops, switches and exception handlers with named or register bindings.
+- Read [inferred ActionScript 1 and 2](docs/guides/artifacts/swf-artifacts.md#read-actionscript-1-and-2) with functions, registers, prototype assignments, calls, collections and deletions. Follow frame and label navigation, branches, counted loops, `do` loops, switches and exception handlers with named or register bindings.
 
 - Read nested ActionScript 3 loops when each loop starts by jumping to its own test. A `do` loop runs its body before the first test and can break out of either arm of a condition. A switch inside a `while` loop can break back to the loop test.
 
