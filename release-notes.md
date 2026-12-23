@@ -2266,6 +2266,7 @@
 * **ci:** focus fast checks for PR health reporting ([#21355](https://github.com/morluto/rea/issues/21355)) ([a63b99f](https://github.com/morluto/rea/commit/a63b99f18cf636c93f4af59e215fda6df3c32ba3))
 * **ci:** give full typed lint more room before garbage collection ([#23359](https://github.com/morluto/rea/issues/23359)) ([ab4ad15](https://github.com/morluto/rea/commit/ab4ad15bbe3c5a366b9538a3f425067c53d5dddc))
 * **ci:** give the Windows application typecheck four CPUs ([#20640](https://github.com/morluto/rea/issues/20640)) ([49a9f0a](https://github.com/morluto/rea/commit/49a9f0ac201e35fa95264fc425f3e8299709c794))
+* **ci:** group coverage locations by table across shard files ([#23924](https://github.com/morluto/rea/issues/23924)) ([fc3b132](https://github.com/morluto/rea/commit/fc3b1323b469446a36baa75474adaddb51c47dbf))
 * **ci:** hash the update fixture archive once per verification ([#21648](https://github.com/morluto/rea/issues/21648)) ([5b475fd](https://github.com/morluto/rea/commit/5b475fdabe452afb633b74165ce2b5f34f84dd8e))
 * **ci:** index workflow runs before classifying PR health ([#20854](https://github.com/morluto/rea/issues/20854)) ([fe91ec5](https://github.com/morluto/rea/commit/fe91ec5c94bdd74b66f787316d7410dfdf179fca))
 * **ci:** inline paired branch hits in coverage shards ([#23769](https://github.com/morluto/rea/issues/23769)) ([6f7db65](https://github.com/morluto/rea/commit/6f7db65e4cf362e228affce6543fecc6314765a7))
