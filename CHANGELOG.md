@@ -42,7 +42,7 @@
 
 - Inspect [ActionScript 3 classes and methods](docs/guides/artifacts/swf-artifacts.md#read-actionscript-3-methods) in ABC 46.16 blocks. Follow inheritance, interfaces, traits and static assignments before and after export. Read typed signatures, defaults, namespaces, nested Vector types, rest or arguments arrays and parameters captured by closures.
 
-- Trace ActionScript 3 calls, constructors, field and indexed updates, enumeration, casts, nested conditions and loops, switches with shared labels, typed catches, rethrows and fallback returns. Listings use temporary variables and explicit AVM2 operations to show when expressions are evaluated and converted.
+- Trace ActionScript 3 calls, constructors, field and indexed updates, enumeration, casts, default XML namespace assignments, nested conditions and loops, switches with shared labels, typed catches, rethrows and fallback returns. Listings use temporary variables and explicit AVM2 operations to show when expressions are evaluated and converted.
 
 - Report nonzero bytes hidden in universal Mach-O slice alignment padding instead of claiming complete coverage. [#23405](https://github.com/morluto/rea/issues/23405).
 

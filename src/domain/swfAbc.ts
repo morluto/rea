@@ -208,6 +208,7 @@ const readMethod = (
     return_type,
     argument_array,
     activation: Boolean(flags & 2),
+    setsDxns: Boolean(flags & 0x40),
   };
 };
 
@@ -460,6 +461,7 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
                 closures.push({ owner, target, offset }),
               maxStack,
               locals,
+              setsDxns: method.setsDxns,
               classExport: exportsByMethod.get(method_index) ?? null,
               initialScope,
               methodCount: signatures.length,
