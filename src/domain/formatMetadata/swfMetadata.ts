@@ -58,6 +58,8 @@ const abcTraitSchema = z.strictObject({
   ]),
   method_index: z.int().nonnegative().nullable(),
   class_index: z.int().nonnegative().nullable(),
+  is_final: z.boolean().exactOptional(),
+  is_override: z.boolean().exactOptional(),
   declared_type: z.string().nullable(),
 });
 
@@ -80,6 +82,7 @@ const abcSchema = z.union([
     minor: z.literal(16),
     method_count: z.int().nonnegative(),
     script_initializers: z.array(z.int().nonnegative()),
+    script_traits: z.array(z.array(abcTraitSchema)).exactOptional(),
     classes: z.array(
       z.strictObject({
         name: z.string().nullable(),
