@@ -33,7 +33,10 @@ export const inferScript = (
   }
 };
 
+type Avm1Operand = "constant" | "undefined" | "reference" | "call" | number;
+
 interface ScriptValue {
+  readonly operand?: Avm1Operand;
   readonly text: string;
   readonly literal?: string;
   readonly scopeName?: number;
@@ -175,6 +178,15 @@ const variable = (
   return name;
 };
 
+const pushOperand = (
+  source: ScriptExpressions,
+  text: string,
+  operand: Avm1Operand,
+) => {
+  source.charge(text);
+  source.stack.push({ text, operand });
+};
+
 const readOperands = (
   code: number,
   body: Buffer,
@@ -209,20 +221,24 @@ const readOperands = (
       source.charge(literal.text);
       source.stack.push(literal);
     } else if (kind === 2 || kind === 3) {
-      source.push(kind === 2 ? "null" : "undefined");
+      pushOperand(
+        source,
+        kind === 2 ? "null" : "undefined",
+        kind === 2 ? "constant" : "undefined",
+      );
     } else if (kind === 4) {
       if (at === size) return invalid();
       const name = bindings?.registers.get(data.u8(at++));
       if (!name || name === "super")
         throw new ScriptStop("unsupported", offset);
-      source.push(name);
+      pushOperand(source, name, "reference");
     } else if (kind === 5) {
       if (at === size) return invalid();
-      source.push(data.u8(at++) === 0 ? "false" : "true");
+      pushOperand(source, data.u8(at++) === 0 ? "false" : "true", "constant");
     } else if (kind === 1 || kind === 7) {
       if (size - at < 4) return invalid();
       const value = kind === 1 ? data.f32(at) : data.i32(at);
-      source.push(Object.is(value, -0) ? "-0" : String(value));
+      pushOperand(source, Object.is(value, -0) ? "-0" : String(value), value);
       at += 4;
     } else if (kind === 6) {
       if (size - at < 8) return invalid();
@@ -231,7 +247,7 @@ const readOperands = (
         body.subarray(at, at + 4),
       ]);
       const value = new BinaryReader(words, true, "swf").f64(0);
-      source.push(Object.is(value, -0) ? "-0" : String(value));
+      pushOperand(source, Object.is(value, -0) ? "-0" : String(value), value);
       at += 8;
     } else if (kind === 8 || kind === 9) {
       if (size - at < (kind === 8 ? 1 : 2)) return invalid();
@@ -262,6 +278,49 @@ const readOperands = (
   return pool;
 };
 
+const readCall = (
+  code: number,
+  source: ScriptExpressions,
+  bindings: FunctionBindings | undefined,
+) => {
+  const offset = source.offset;
+  const name = source.pop();
+  let callee: string;
+  if (code === 0x52 || code === 0x53) {
+    const receiver = source.pop();
+    if (
+      name.literal === "" ||
+      (code === 0x52 && name.operand === "undefined")
+    ) {
+      if (receiver.operand !== "reference")
+        throw new ScriptStop("unsupported", offset);
+      callee = `(${receiver.text})`;
+    } else {
+      if (name.literal === undefined)
+        throw new ScriptStop("unsupported", offset);
+      callee = `(${receiver.text})[${name.text}]`;
+    }
+  } else callee = variable(identifier(name, offset), bindings, offset);
+  const count = source.pop().operand;
+  if (typeof count !== "number" || !Number.isInteger(count) || count < 0)
+    throw new ScriptStop("unsupported", offset);
+  if (count > source.stack.length) throw new ScriptStop("malformed", offset);
+  const args: string[] = [];
+  for (let i = 0; i < count; i++) {
+    const arg = source.pop();
+    if (
+      arg.literal === undefined &&
+      typeof arg.operand !== "number" &&
+      arg.operand !== "constant" &&
+      arg.operand !== "undefined"
+    )
+      throw new ScriptStop("unsupported", offset);
+    args.push(arg.text);
+  }
+  const prefix = code === 0x40 || code === 0x53 ? "new " : "";
+  pushOperand(source, `${prefix}${callee}(${args.join(", ")})`, "call");
+};
+
 const readAction = (
   code: number,
   source: ScriptExpressions,
@@ -274,14 +333,22 @@ const readAction = (
   else if (operator) source.binary(operator);
   else if (code === 0x26) source.emit(`trace(${source.pop().text});`);
   else if (code === 0x12) source.push(`!(${source.pop().text})`);
-  else if (code === 0x1c) {
+  else if (code === 0x3d || code === 0x40 || code === 0x52 || code === 0x53)
+    readCall(code, source, bindings);
+  else if (code === 0x17) {
+    const result = source.pop();
+    if (result.operand !== "call") throw new ScriptStop("unsupported", offset);
+    source.emit(result.text + ";");
+  } else if (code === 0x1c) {
     const name = source.pop();
-    source.push(
+    pushOperand(
+      source,
       variable(
         name.literal === "this" ? "this" : identifier(name, offset),
         bindings,
         offset,
       ),
+      "reference",
     );
   } else if (code === 0x1d || code === 0x3c) {
     const value = source.pop();
