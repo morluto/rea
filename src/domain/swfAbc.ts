@@ -285,7 +285,7 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
             (declared_type && publicNames.get(declared_type) === typeIndex))
         ) {
           reserve(32);
-          slots.set(id, { name, type: declared_type });
+          slots.set(id, { name, type: declared_type, typeIndex });
         }
         if (index !== 0) {
           if (record)

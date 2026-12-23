@@ -424,7 +424,7 @@ const initializer = (...value: number[]) => [
   ...close,
 ];
 const noArgs = { signature: [0, 0, 0, 2], locals: 1 };
-const integerPools = [
+const numericPools = (type: string) => [
   2,
   0xac,
   2,
@@ -434,8 +434,9 @@ const integerPools = [
   0xff,
   0xff,
   15,
-  ...namePool("x", "int").slice(2),
+  ...namePool("x", type).slice(2),
 ];
+const integerPools = numericPools("int");
 
 it.each([
   [[0x24, 0xff], "-1"],
@@ -671,3 +672,91 @@ it.each([
     ).toMatchObject({ status: "unsupported" });
   },
 );
+
+it.each([
+  [[0x20], null, "null"],
+  [[0x20, 0x82], null, "null"],
+  [[0x20, ...positions, 0x80, 2], "String", "null"],
+  [[0x20, 0x80, 2], "Object", "null"],
+  [[0x20, 0x80, 2], "Array", "null"],
+  [[0x20, 0x85], "String", "null"],
+  [[0x20, 0x89], "Object", "null"],
+  [[0x56, 0], "Array", "[]"],
+  [[0x55, 0], "Object", "{}"],
+  [[0x24, 0], "Number", "0"],
+  [[0x25, 0xff, 0xff, 3], "Number", "-1"],
+] as const)(
+  "keeps closure defaults without parameters %#",
+  (ops, type, value) => {
+    expect(
+      read({
+        ...noArgs,
+        body: initializer(...ops),
+        constantPool: namePool("x", type ?? "y"),
+        bodyTraits: type ? typedSlot : [1, ...slot],
+      }),
+    ).toEqual({
+      status: "inferred",
+      source: "var x = " + value + ";\nreturn AVM2.newfunction(1);",
+    });
+  },
+);
+
+it.each([
+  [[0x20, 0x80, 2], "int"],
+  [[0x20, 0x80, 2], "Number"],
+  [[0x20, 0x80, 1], "String"],
+  [[0x20, 0x85], "Boolean"],
+  [[0x20, 0x82], "int"],
+  [[0x55, 0], "Array"],
+  [[0x56, 0], "Object"],
+  [[0x56, 1], "Array"],
+  [[0x55, 1], "Object"],
+] as const)(
+  "declines an unverified default or nonempty collection %#",
+  (ops, type) => {
+    expect(
+      read({
+        ...noArgs,
+        body: initializer(...ops),
+        constantPool: namePool("x", type),
+        bodyTraits: typedSlot,
+      }),
+    ).toMatchObject({ status: "unsupported" });
+  },
+);
+
+it.each([0, 3])("checks the coercion name at index %i", (id) => {
+  expect(
+    read({
+      ...noArgs,
+      body: initializer(0x20, 0x80, id),
+      constantPool: namePool("x", "String"),
+      bodyTraits: typedSlot,
+    }),
+  ).toEqual({ status: "malformed", offset: 9 });
+});
+
+it("requires the exact declared name for an explicit null coercion", () => {
+  expect(
+    read({
+      ...noArgs,
+      body: initializer(0x20, 0x80, 2),
+      constantPool: namePool("x", "String"),
+    }),
+  ).toMatchObject({ status: "unsupported" });
+});
+
+it("widens the maximum unsigned constant to a Number without rounding", () => {
+  expect(
+    read({
+      ...noArgs,
+      body: initializer(0x2e, 1),
+      bodyTraits: typedSlot,
+      constantPool: numericPools("Number"),
+    }),
+  ).toEqual({
+    status: "inferred",
+    source: "var x = 4294967295;\nreturn AVM2.newfunction(1);",
+  });
+});
