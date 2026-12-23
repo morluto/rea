@@ -239,7 +239,11 @@ immediately after that initial jump.
 For a branch that jumps when `x >= 5` is false, the fallthrough arm reads
 `if ((x >= 5))`. Keeping the original comparison preserves its behavior
 when either operand is `NaN`.
-Each arm must balance its operand stack and leave the scope stack alone.
+A pair of branches that each leave one value can form a conditional
+expression, such as `trace((flag ? "ok" : "no"));`. Neither arm may emit
+statements or replace an earlier operand, such as the receiver of a call.
+Statement branches must balance the operand stack. Both forms leave the
+scope stack alone.
 A return at the end of an arm stays inside the condition. A returned value
 on the other path appears after the guard. The reader skips an unreachable
 jump after a return only when it ends the arm and points to the method end.

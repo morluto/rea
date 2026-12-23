@@ -18,7 +18,9 @@ interface Arm {
   end: number;
   condition: string;
   mark: number;
-  first?: string;
+  depth: number;
+  saved: ScriptExpressions["stack"][number] | undefined;
+  first?: { kind: "statements" | "value"; text: string };
   loop?: boolean;
 }
 
@@ -54,6 +56,34 @@ export class Avm2Branches {
       throw new ScriptStop("unsupported", this.source.offset);
   }
 
+  #value(arm: Arm) {
+    const { stack, statements, offset } = this.source;
+    if (
+      statements.length !== arm.mark ||
+      stack.length !== arm.depth + 1 ||
+      stack[arm.depth - 1] !== arm.saved
+    )
+      throw new ScriptStop("unsupported", offset);
+    return this.source.pop().text;
+  }
+
+  #finishArm(arm: Arm) {
+    const source = this.source;
+    if (arm.first?.kind === "value") {
+      const alternate = this.#value(arm);
+      source.push(`(${arm.condition} ? ${arm.first.text} : ${alternate})`);
+      return;
+    }
+    if (arm.depth !== 0) throw new ScriptStop("unsupported", source.offset);
+    this.#requireEmpty();
+    const statements = block(source.statements.splice(arm.mark).join("\n"));
+    const arms =
+      arm.first === undefined
+        ? statements
+        : `${arm.first.text} else ${statements}`;
+    source.emit(`${arm.loop ? "while" : "if"} (${arm.condition}) ${arms}`);
+  }
+
   beforeInstruction() {
     if (this.#switch) return this.#switch.beforeInstruction();
     const source = this.source;
@@ -72,13 +102,7 @@ export class Avm2Branches {
     let arm = this.#arms.at(-1);
     while (arm && source.offset >= arm.end) {
       if (source.offset !== arm.end) throw new ScriptStop("malformed", arm.end);
-      this.#requireEmpty();
-      const statements = block(source.statements.splice(arm.mark).join("\n"));
-      const arms =
-        arm.first === undefined
-          ? statements
-          : `${arm.first} else ${statements}`;
-      source.emit(`${arm.loop ? "while" : "if"} (${arm.condition}) ${arms}`);
+      this.#finishArm(arm);
       this.#arms.pop();
       this.#label = undefined;
       arm = this.#arms.at(-1);
@@ -113,7 +137,7 @@ export class Avm2Branches {
     const operator = negated ?? comparisons[op - 0x13];
     if (operator) this.source.binary(operator);
     const test = this.source.pop().text;
-    this.#requireEmpty();
+    if (whenTaken) this.#requireEmpty();
     const jumpOnFalse = negated !== undefined || op === 0x12;
     const invert = whenTaken ? jumpOnFalse : !jumpOnFalse;
     return invert ? `!(${test})` : test;
@@ -151,26 +175,35 @@ export class Avm2Branches {
       }
       if (!parent || parent.end !== input.offset || parent.first !== undefined)
         throw new ScriptStop("unsupported", source.offset);
-      this.#requireEmpty();
       if (target === parent.start || target === parent.label) {
+        this.#requireEmpty();
         parent.loop = true;
         return;
       }
       const outer = this.#arms.at(-2);
       if (target <= input.offset || (outer && target > outer.end))
         throw new ScriptStop("unsupported", source.offset);
-      parent.first = block(source.statements.splice(parent.mark).join("\n"));
+      parent.first =
+        source.stack.length || parent.depth
+          ? { kind: "value", text: this.#value(parent) }
+          : {
+              kind: "statements",
+              text: block(source.statements.splice(parent.mark).join("\n")),
+            };
       parent.end = target;
       return;
     }
     if (target <= input.offset || (parent && target > parent.end))
       throw new ScriptStop("unsupported", source.offset);
     if (this.#arms.length >= 32) throw new ScriptStop("limited", source.offset);
+    const condition = this.#condition(op, false);
     this.#arms.push({
       start: this.#testStart,
       label: this.#label === this.#testStart - 1 ? this.#label : undefined,
       end: target,
-      condition: this.#condition(op, false),
+      condition,
+      depth: source.stack.length,
+      saved: source.stack.at(-1),
       mark: source.statements.length,
     });
   }

@@ -1,0 +1,112 @@
+import { expect, it } from "vitest";
+import { Budget } from "./budget.js";
+import { inferAvm2 } from "./swfAvm2.js";
+
+const pools = {
+  integers: [0],
+  unsigned: [0],
+  doubles: [NaN],
+  strings: ["", "ok", "no"],
+  names: [null, "trace", "Widget"],
+  qualifiedNames: new Set<number>(),
+};
+const infer = (code: number[], stack = 4, budget = 4096) =>
+  inferAvm2(Buffer.from(code), pools, new Budget(budget), {
+    maxStack: stack,
+    locals: 4,
+    parameterNames: ["flag", "x", "y"],
+    scopeLimit: 1,
+  });
+const branch = (op: number, n: number) => [
+  op,
+  n & 255,
+  (n >> 8) & 255,
+  (n >> 16) & 255,
+];
+const choice = (first = [0xd2], second = [0xd3], op = 0x12) => [
+  ...branch(op, first.length + 4),
+  ...first,
+  ...branch(0x10, second.length),
+  ...second,
+];
+const ok = (source: string) => ({ status: "inferred", source });
+it("joins one value per arm before the return", () => {
+  expect(infer([0xd1, ...choice(), 0x48])).toEqual(
+    ok("return (flag ? x : y);"),
+  );
+  expect(infer([0xd1, ...choice([0xd3], [0xd2], 0x11), 0x48])).toEqual(
+    ok("return (!(flag) ? y : x);"),
+  );
+});
+it("keeps pending operands and evaluation order around the whole choice", () => {
+  expect(
+    infer([0x24, 1, 0xd1, ...choice([0xd2], [0x24, 2]), 0xc5, 0x48]),
+  ).toEqual(ok("return AVM2.add_i(1, (flag ? x : 2));"));
+  expect(
+    infer([
+      0xd2,
+      0xd2,
+      0x24,
+      0,
+      ...choice([0x24, 1], [0x24, 0], 0x0e),
+      0xc5,
+      0x48,
+    ]),
+  ).toEqual(ok("return AVM2.add_i(x, ((x > 0) ? 1 : 0));"));
+});
+it("preserves a pending call receiver and a scope lookup", () => {
+  const strings = choice([0x2c, 1, 0x82], [0x2c, 2, 0x82]);
+  expect(infer([0x60, 2, 0xd1, ...strings, 0x4f, 1, 1, 0x47])).toEqual(
+    ok('(Widget).trace((flag ? "ok" : "no"));'),
+  );
+  expect(infer([0x5d, 1, 0xd1, ...strings, 0x4f, 1, 1, 0x47])).toEqual(
+    ok('trace((flag ? "ok" : "no"));'),
+  );
+});
+it("emits a local assignment only after both arms join", () => {
+  expect(infer([0xd1, ...choice(), 0x73, 0xd6, 0xd2, 0x48])).toEqual(
+    ok("x = int((flag ? x : y));\nreturn x;"),
+  );
+});
+it("preserves calls inside the selected arm", () => {
+  expect(
+    infer([0xd1, ...choice([0xd2, 0x46, 1, 0], [0xd3, 0x46, 1, 0]), 0x48]),
+  ).toEqual(ok("return (flag ? (x).trace() : (y).trace());"));
+});
+it("nests choices in either arm without flattening them", () => {
+  const inner = [0xd2, ...choice([0x24, 1], [0x24, 0])];
+  expect(infer([0xd1, ...choice(inner, [0xd3]), 0x48])).toEqual(
+    ok("return (flag ? (x ? 1 : 0) : y);"),
+  );
+  expect(infer([0xd1, ...choice([0xd3], inner), 0x48])).toEqual(
+    ok("return (flag ? y : (x ? 1 : 0));"),
+  );
+});
+it.each([
+  [0xd1, ...choice([0xd2, 0xd3], [0xd2]), 0x48],
+  [0xd1, ...choice([0xd2], [0xd3, 0xd2]), 0x48],
+  [0xd1, ...choice([0xd2], [2]), 0x48],
+  [0xd1, ...choice([2], [0xd3]), 0x48],
+  [0xd1, ...choice([0xd2, 0xd7, 0xd2], [0xd3]), 0x48],
+  [0xd1, ...choice([0xd2], [0xd3, 0xd6, 0xd3]), 0x48],
+  [0xd2, 0xd1, ...choice([0x73, 0xd3], [0xd2]), 0xc5, 0x48],
+  [0xd2, 0xd1, ...choice([0xd3], [0x73, 0xd2]), 0xc5, 0x48],
+  [0xd1, ...choice([0x5d, 1], [0x5d, 1]), 0x48],
+  [0xd1, ...choice([0xd0, 0x30, 0xd2], [0xd3]), 0x48],
+  [0xd1, ...choice([0xd2], [0xd3, 0x48]), 0x47],
+])(
+  "declines uneven stacks, replaced operands and mixed statements %#",
+  (...code) => {
+    expect(infer(code)).toMatchObject({ status: "unsupported" });
+  },
+);
+it("limits the combined expression and keeps counting saved operands", () => {
+  const code = [0xd2, 0xd1, ...choice(), 0xc5, 0x48];
+  expect(infer(code, 1)).toMatchObject({ status: "malformed" });
+  expect(infer(code, 2, code.length + 10)).toMatchObject({ status: "limited" });
+});
+it("checks the join against instruction boundaries", () => {
+  expect(
+    infer([0xd1, ...branch(0x12, 5), 0xd2, ...branch(0x10, 1), 0x24, 0, 0x48]),
+  ).toEqual({ status: "malformed", offset: 11 });
+});
