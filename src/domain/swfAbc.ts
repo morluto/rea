@@ -178,6 +178,13 @@ const readMethod = (
   });
   const name = input.index(pools.strings);
   const flags = input.byte();
+  let argument_array: Decoded["methods"][number]["argument_array"];
+  if (flags & 1) argument_array = "arguments";
+  if (flags & 4) {
+    if (argument_array) throw new ScriptStop("malformed", input.offset - 1);
+    argument_array = "rest";
+  }
+  if (argument_array) reserve(32);
   if (flags & 8) {
     const defaults = input.uint();
     if (!defaults || defaults > count)
@@ -199,6 +206,7 @@ const readMethod = (
     name: name || null,
     parameters,
     return_type,
+    argument_array,
     activation: Boolean(flags & 2),
   };
 };
@@ -358,6 +366,9 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
         declared_type: keep(parameter.declared_type),
       })),
       return_type: keep(signature.return_type),
+      ...(signature.argument_array
+        ? { argument_array: signature.argument_array }
+        : {}),
     };
   };
   const methods: Decoded["methods"] = [];
@@ -388,6 +399,8 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
     const bodyTraits = input.uint();
     traits(false, bodyTraits);
     const signature = describe(method_index);
+    const parameterNames = signature.parameters.map(({ name }) => name);
+    if (signature.argument_array) parameterNames.push(signature.argument_array);
     const owner = methods.length;
     let readsScope = handler !== undefined;
     methods.push({
@@ -410,7 +423,7 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
               initialScope,
               methodCount: signatures.length,
               scopeLimit: maxScope - initialScope,
-              parameterNames: signature.parameters.map(({ name }) => name),
+              parameterNames,
             }),
     });
     if (!readsScope && methods[owner]!.reconstruction.status === "inferred")

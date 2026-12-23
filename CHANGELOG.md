@@ -337,6 +337,8 @@
 
 - Inspect ActionScript 3 parameter names, declared types and return types. Method listings can now read arguments by name or position. [#3614](https://github.com/morluto/rea/issues/3614).
 
+- Distinguish all supplied arguments from rest arguments in ActionScript 3 signatures and listings, including declarations without bodies. [#3614](https://github.com/morluto/rea/issues/3614).
+
 - Check 1-to-15-byte Godot PCK alignment gaps and tails for nonzero bytes before reporting complete coverage. Thanks @Plastic-time.
 
 - Stop a cancelled JavaScript application package-scope scan before starting a source worker.

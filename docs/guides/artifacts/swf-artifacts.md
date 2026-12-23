@@ -318,6 +318,15 @@ namespace. Slots and constants with explicit values use the same field.
 A slot with no recorded value omits it. Check the initializer for later
 assignments. Older results can omit defaults.
 
+When `argument_array` is present, the method reserves one register after
+the declared parameters. With `"arguments"`, the listing uses
+`arguments` for the array of all supplied arguments. With `"rest"`, it
+uses `rest` for the extra arguments only. For example, a method with
+one declared parameter can read `(rest)[0]` for the next argument.
+The array does not add an entry to `parameters`. These names come from
+the reader. A collision with a parameter name prevents reconstruction.
+Older results can omit `argument_array`.
+
 Inferred source labels unnamed parameters `arg1`, `arg2` and
 so on. The first unconditional write to a local creates a name based on
 its register number, such as `local3`. Later reads, assignments and integer
