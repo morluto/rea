@@ -91,6 +91,18 @@ it.each([
   },
 );
 
+it.each([
+  [0x81, "Boolean(name)"],
+  [0x83, "int(name)"],
+  [0x84, "Number(name)"],
+  [0x88, "uint(name)"],
+] as const)("reads the %# conversion alias", (opcode, expression) => {
+  expect(infer([0xd1, opcode])).toEqual({
+    status: "inferred",
+    source: `return ${expression};`,
+  });
+});
+
 it("refuses a conversion if a parameter shadows the printed helper", () => {
   expect(infer([0xd1, 0x70], "String")).toEqual({
     status: "unsupported",
