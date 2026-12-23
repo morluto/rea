@@ -10,12 +10,10 @@ import {
   MAX_RETAINED_ELF_TALLIES,
   MAX_RETAINED_UIMAGE_HEADERS,
   MAX_RETAINED_VECTOR_TABLES,
+  scanCortexMVectorTableCandidates,
   scanUImageHeaders,
 } from "./firmwareArchitectureHeaderDetectors.js";
-import {
-  checkBaseWithFunctionPointers,
-  MAX_POINTER_CHECK_ENTRIES,
-} from "./firmwareFunctionPointerBase.js";
+import { MAX_POINTER_CHECK_ENTRIES } from "./firmwareFunctionPointerBase.js";
 import { admitRawBinary } from "../rawBinary.js";
 import { scanFirmwareArchitectureCandidates } from "./firmwareArchitectureScanner.js";
 
@@ -379,9 +377,7 @@ describe("scanFirmwareArchitectureCandidates load address after a bootloader", (
       },
       note: expect.not.stringContaining("guess"),
     });
-    expect(candidate?.rationale).toContain(
-      "48 of the program's 48 possible code pointers",
-    );
+    expect(candidate?.rationale).toContain("48 of 48 possible code pointers");
   });
 
   it("keeps a vector table whose HardFault handler runs from RAM", async () => {
@@ -446,32 +442,113 @@ describe("scanFirmwareArchitectureCandidates load address after a bootloader", (
     expect(flash?.rationale).toContain("do not confirm it");
   });
 
-  it("judges a bootloader and an application by their own pointers", async () => {
-    const bootloader = buildLinkedImage({ base: 0x08000000, functions: 24 });
-    const application = buildLinkedImage({ base: 0x08001000 });
-    const dump = Buffer.alloc(0x2000 + application.length);
-    bootloader.copy(dump);
-    application.copy(dump, 0x2000);
-    const report = await scanFixture("/tmp/dump.bin", "8", dump);
-    const candidate = report.candidates.find(
-      (c) => c.detector === "cortex-m-vector-table",
-    );
-    expect(candidate?.raw_binary_support).toMatchObject({
-      admitted_today: false,
-      open_binary_arguments: null,
-      note: expect.stringContaining("several vector tables"),
+  it.each([
+    [0x2000, 0x08001000, "0x7fff000"],
+    [0x2020, 0x08001000, "0x7ffefe0"],
+    [0x10020, 0x0800f000, "0x7ffefe0"],
+  ])(
+    "places a bootloader and an application at offset %i by their own handlers",
+    async (at, linkedAt, applicationBase) => {
+      const bootloader = buildLinkedImage({ base: 0x08000000, functions: 24 });
+      const application = buildLinkedImage({
+        base: linkedAt,
+        functionBytes: (index) => 8 + ((index * index * 10 + index * 4) % 70),
+      });
+      const dump = Buffer.alloc(at + application.length, 0x5a);
+      bootloader.copy(dump);
+      application.copy(dump, at);
+      const candidate = await vectorTableCandidate(dump);
+      expect(candidate?.raw_binary_support).toMatchObject({
+        admitted_today: false,
+        open_binary_arguments: null,
+        note: expect.stringContaining("several vector tables"),
+      });
+      expect(
+        candidate?.load_base_candidates?.map((item) => [
+          item.table_file_offset,
+          item.base_address,
+          item.vector_table_address,
+          item.function_pointers?.at_function_start,
+        ]),
+      ).toEqual([
+        [0, "0x8000000", "0x8000000", 24],
+        [at, applicationBase, `0x${linkedAt.toString(16)}`, 48],
+      ]);
+    },
+  );
+
+  it("keeps a table when a later record cannot belong to any program", async () => {
+    const image = buildLinkedImage({ base: 0x1c000 });
+    for (const [slot, word] of [0x20008000, 0x0800f001, 0x08000301].entries())
+      image.writeUInt32LE(word, 0x100 + slot * 4);
+    image.fill(0, 0x10c, 0x140);
+    const candidate = await vectorTableCandidate(image);
+    expect(candidate?.load_base_candidates).toEqual([
+      expect.objectContaining({
+        table_file_offset: 0,
+        base_address: "0x1c000",
+        basis: "function-pointers",
+      }),
+    ]);
+  });
+
+  it("lists a confirmed table before guesses that fill the retained list", async () => {
+    const program = buildLinkedImage({ base: 0x08000400 });
+    const image = Buffer.alloc(0x400 + program.length, 0x5a);
+    image.fill(0, 0, 0x400);
+    for (let record = 0; record < 8; record += 1)
+      for (const [slot, word] of [0x20008000, 0x08000601, 0x08000601].entries())
+        image.writeUInt32LE(word, record * 128 + slot * 4);
+    program.copy(image, 0x400);
+    const candidate = await vectorTableCandidate(image);
+    expect(candidate?.load_base_candidates?.[0]).toMatchObject({
+      table_file_offset: 0x400,
+      base_address: "0x8000000",
+      basis: "function-pointers",
+    });
+  });
+
+  it("offers no address that puts Reset on blank bytes, and confirms none it did not read", async () => {
+    const image = buildLinkedImage({ base: 0x08000000 });
+    const reset = (image.readUInt32LE(4) & ~1) - 0x08000000;
+    const blank = Buffer.from(image);
+    blank.fill(0, reset, reset + 4);
+    expect(await vectorTableCandidate(blank)).toBeUndefined();
+
+    image.writeUInt32LE(0x08001201, 4);
+    const file = Buffer.concat([image, Buffer.alloc(8192 - image.length)]);
+    const partial = await scanFirmwareArchitectureCandidates({
+      artifact: {
+        path: "/tmp/partial.bin",
+        sha256: "6".repeat(64),
+        bytes: file.length,
+      },
+      prefixBytes: image,
     });
     expect(
-      candidate?.load_base_candidates?.map((item) => [
-        item.table_file_offset,
-        item.base_address,
-        item.vector_table_address,
-        item.function_pointers?.examined,
-      ]),
+      partial.candidates.find((c) => c.detector === "cortex-m-vector-table")
+        ?.load_base_candidates,
     ).toEqual([
-      [0, "0x8000000", "0x8000000", 24],
-      [0x2000, "0x7fff000", "0x8001000", 48],
+      expect.objectContaining({
+        basis: "standard-flash-window",
+        function_pointers: null,
+      }),
     ]);
+  });
+
+  it("does not choose between two addresses whose code both fit the handlers", async () => {
+    const image = buildLinkedImage({ base: 0x08004000 });
+    const copies = Buffer.concat([
+      image,
+      Buffer.alloc(0x1000 - image.length, 0x5a),
+      image.subarray(0x200),
+    ]);
+    const candidate = await vectorTableCandidate(copies);
+    expect(
+      candidate?.load_base_candidates?.some(
+        ({ basis }) => basis === "function-pointers",
+      ) ?? false,
+    ).toBe(false);
   });
 
   it("places a table behind a header that is not a multiple of 128 bytes", async () => {
@@ -511,54 +588,6 @@ describe("scanFirmwareArchitectureCandidates load address after a bootloader", (
     ]);
   });
 
-  const checkProgram = (
-    image: Buffer,
-    resetCode: number,
-    checkActive?: () => void,
-  ) =>
-    checkBaseWithFunctionPointers(
-      image,
-      { tableOffset: 0, lowestHandler: 0x20200, resetCode },
-      { start: 0, examinedEnd: image.length, end: image.length },
-      checkActive,
-    );
-
-  it("does not settle between two bases that match equally often", async () => {
-    const image = Buffer.alloc(0x10000);
-    for (let index = 0; index < 16; index += 1) {
-      const offset = 0x200 + index * index * 32;
-      image.writeUInt16LE(0xb510, offset);
-      image.writeUInt32LE((0x20000 + offset) | 1, 0x8000 + index * 8);
-      image.writeUInt32LE((0x18000 + offset) | 1, 0x8004 + index * 8);
-    }
-    expect(await checkProgram(image, 0x20200)).toEqual({ status: "unsettled" });
-    image.fill(0, 0x8004, 0x8008);
-    for (let index = 0; index < 16; index += 2)
-      image.fill(0, 0x8004 + index * 8, 0x8008 + index * 8);
-    expect(await checkProgram(image, 0x20200)).toEqual({
-      status: "placed",
-      evidence: {
-        base: 0x20000,
-        examined: 24,
-        atFunctionStart: 16,
-        nextBestBase: 8,
-      },
-    });
-  });
-
-  it("rejects a base that puts Reset on blank bytes", async () => {
-    const image = Buffer.alloc(0x10000);
-    for (let index = 0; index < 16; index += 1) {
-      const offset = 0x200 + index * index * 32;
-      image.writeUInt16LE(0xb510, offset);
-      image.writeUInt32LE((0x20000 + offset) | 1, 0x8000 + index * 4);
-    }
-    expect(await checkProgram(image, 0x20200)).toMatchObject({
-      status: "placed",
-    });
-    expect(await checkProgram(image, 0x20210)).toEqual({ status: "unsettled" });
-  });
-
   it("says when a program has too many possible pointers to check", async () => {
     const program = buildLinkedImage({ base: 0x08000000 });
     const image = Buffer.alloc(program.length + MAX_POINTER_CHECK_ENTRIES * 2);
@@ -580,16 +609,27 @@ describe("scanFirmwareArchitectureCandidates load address after a bootloader", (
     ]);
   });
 
-  it("stops the pointer check when the caller cancels", async () => {
+  it("lets the caller cancel at each stage of the table search", async () => {
+    const image = Buffer.alloc(64 * 1024);
+    for (let record = 0; record < 512; record += 1)
+      for (const [slot, word] of [0x20008000, 0x08010201, 0x08010201].entries())
+        image.writeUInt32LE(word, record * 128 + 32 + slot * 4);
+    let calls = 0;
+    await scanCortexMVectorTableCandidates(image, 128 * 1024, () => {
+      calls += 1;
+    });
+    expect(calls).toBeGreaterThan(4);
     const cancelled = new Error("cancelled");
-    let checks = 0;
-    await expect(
-      checkProgram(Buffer.alloc(0x10000), 0x20200, () => {
-        checks += 1;
-        throw cancelled;
-      }),
-    ).rejects.toBe(cancelled);
-    expect(checks).toBe(1);
+    for (let stopAt = 1; stopAt <= calls; stopAt += 1) {
+      let seen = 0;
+      await expect(
+        scanCortexMVectorTableCandidates(image, 128 * 1024, () => {
+          seen += 1;
+          if (seen === stopAt) throw cancelled;
+        }),
+      ).rejects.toBe(cancelled);
+      expect(seen).toBe(stopAt);
+    }
   });
 });
 
@@ -981,6 +1021,7 @@ describe("scanFirmwareArchitectureCandidates bounded window and sampling invaria
 
     const totalTables = MAX_RETAINED_VECTOR_TABLES + 2;
     const vtImage = Buffer.alloc(4096, 0);
+    vtImage.fill(Buffer.from([0x00, 0xbf]), 2048);
     for (let t = 0; t < totalTables; t += 1) {
       const vt = t * 128;
       vtImage.writeUInt32LE(0x20020000, vt + 0);

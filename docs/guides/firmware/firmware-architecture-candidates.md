@@ -49,26 +49,28 @@ Every call runs six static byte detectors over the examined prefix
   exists, `consensus` stays `mixed` with a bounded limitation rather than
   picking a winner. ILP32 64-bit ABIs such as x32 (`ELFCLASS32` + `EM_X86_64`)
   keep `elf_class: 32` in `tallies` while deriving a 64-bit instruction decoder.
-- **Cortex-M load-base candidates**: When a qualifying M-profile vector table is
-  present in the leading 64 KiB (including offset tables such as `0x100` boot2
-  prefixes or `0x200` MCUboot headers), `load_base_candidates` reports the
-  candidate `base_address`, `vector_table_address`, `initial_sp`, and
-  `reset_code_address`. A table at an offset that is not a multiple of 128 counts
-  only when function pointers place it, such as the one behind the 576-byte
-  header of a Prusa printer's `.bbf` update. `basis` says how REA chose the base:
-  - `function-pointers`: a program names its own functions by address. REA takes
-    the bytes from this table to the next one, tries every 32-byte step that fits
-    the table, and counts the possible code pointers that land on a function start
-    (`push` with `lr`). It reports a base only when at least 8 pointers match, no
-    other base gets more than half as many, and Reset does not land on blank
-    bytes. `function_pointers` gives the counts. This finds firmware that starts
-    after a bootloader or a SoftDevice, such as `0x8004000` or `0x26000`. The
-    counts come from the examined bytes, so raise `max_scan_bytes` when the file
-    is longer.
-  - `standard-flash-window` or `page-aligned-minimum-handler`: the pointers do
-    not single out a base, so REA reports the first common address that fits.
-    `function_pointers` is `null` and the note calls the address a guess. Confirm
-    it from device or build information before relying on absolute references.
+- **Cortex-M load-base candidates**: `load_base_candidates` lists each M-profile
+  vector table with its candidate `base_address`, `vector_table_address`,
+  `initial_sp`, and `reset_code_address`. `basis` says how REA chose the base:
+  - `function-pointers`: a program names its own functions by address. REA counts,
+    for every 32-byte step, how many possible code pointers in the examined bytes
+    land on a function start (`push` with `lr`). A base stands out when at least 8
+    pointers match and the next best base gets no more than half as many. A file
+    with several programs can have several such bases. REA gives a table the one
+    base where Reset and at least 80% of the table's handlers land on code. If
+    none or more than one fits, REA does not choose. `function_pointers` gives the
+    counts. This finds firmware that starts after a bootloader or a SoftDevice,
+    such as `0x8004000` or `0x26000`, or behind an update header.
+  - `standard-flash-window` or `page-aligned-minimum-handler`: the pointers and
+    the handlers do not agree on one base, so REA reports the first common address
+    that fits. `function_pointers` is `null` and the note calls the address a
+    guess. Confirm it from device or build information before relying on absolute
+    references. Only tables in the first 64 KiB, at an offset that is a multiple
+    of 128, get a guess, and never one that puts Reset on blank bytes.
+
+  Confirmed tables come first. All counts come from the examined bytes, so raise
+  `max_scan_bytes` when the file is longer.
+
 - **Opening the candidate**: Because the vector table does not identify a specific
   M profile (`armv6-m` vs. `armv7-m` vs. `armv8-m.main`), `open_binary_arguments`
   leaves `architecture_variant` unresolved (`architecture_variant_required: true`)

@@ -170,7 +170,7 @@ export const cortexMLoadBaseCandidateSchema = z.strictObject({
     })
     .nullable()
     .describe(
-      "Counts for this table's own program, from the examined bytes: distinct words that could be code pointers, and how many land on a function start at base_address and at the next best base; null when they do not single out one base",
+      "Counts from the examined bytes: distinct words that could point to code in this memory region, how many land on a function start at base_address, and the most that do at any base that no program explains; null when the pointers and the table's own handlers do not agree on one base",
     ),
 });
 export type CortexMLoadBaseCandidate = z.infer<
@@ -451,7 +451,7 @@ export const cortexMBaseRationale = ({
 }: CortexMLoadBaseCandidate): string =>
   function_pointers === null
     ? `${base_address} is the first common address that fits, and the image's own function pointers do not confirm it`
-    : `base ${base_address} places ${String(function_pointers.at_function_start)} of the program's ${String(function_pointers.examined)} possible code pointers on a function start, against ${String(function_pointers.next_best_base)} at the next best base`;
+    : `base ${base_address} places ${String(function_pointers.at_function_start)} of ${String(function_pointers.examined)} possible code pointers on a function start, against ${String(function_pointers.next_best_base)} at the next best base, and the table's own handlers land on code`;
 
 const isVectorTableAligned = (candidate: CortexMLoadBaseCandidate): boolean =>
   BigInt(candidate.vector_table_address) % VECTOR_TABLE_ALIGNMENT === 0n;

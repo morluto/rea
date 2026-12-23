@@ -14,7 +14,6 @@ import {
   scanEmbeddedElfHeaders,
   scanEspImageHeaders,
   scanUImageHeaders,
-  MAX_VECTOR_SCAN_OFFSET,
   type CortexMVectorScanResult,
   ESP_IMAGE_PROBE_END,
   type EspImageHeaderMatch,
@@ -192,7 +191,7 @@ const appendInferredCodeCandidates = (
     const tableCountNote =
       vectorScan.total === 1
         ? ""
-        : ` (${String(vectorScan.total)} matching aligned tables in prefix)`;
+        : `; ${String(vectorScan.total)} tables found, and file order does not say which one to open`;
     unranked.push({
       cpu_family: "arm",
       isa_mode: "thumb",
@@ -310,7 +309,7 @@ const summarizeDetectors = (options: {
           status: vectorScan.total > 0 ? "matched" : "no_match",
           detail:
             vectorScan.total > 0
-              ? `Found ${String(vectorScan.total)} candidate ARM M-profile vector table(s) in the first ${String(Math.min(vectorScan.examined_bytes, MAX_VECTOR_SCAN_OFFSET))} bytes${vectorScan.omitted > 0 ? ` (${String(vectorScan.items.length)} retained, ${String(vectorScan.omitted)} omitted)` : ""}.`
+              ? `Found ${String(vectorScan.total)} candidate ARM M-profile vector table(s)${vectorScan.omitted > 0 ? ` (${String(vectorScan.items.length)} retained, ${String(vectorScan.omitted)} omitted)` : ""}.`
               : "No qualifying Cortex-M vector table found.",
         },
     census === undefined
@@ -361,7 +360,7 @@ const EMPTY_VECTOR_SCAN: CortexMVectorScanResult = {
   total: 0,
   omitted: 0,
   items: [],
-  unchecked_bases: 0,
+  pointers_unchecked: false,
 };
 
 const EMPTY_INSTRUCTION_CENSUS: InstructionCensusOutcome = {
@@ -410,9 +409,9 @@ const buildCandidateSnapshot = (options: {
     examined,
   );
   const candidates = unranked.map((item, idx) => ({ rank: idx + 1, ...item }));
-  if (vectorScan !== undefined && vectorScan.unchecked_bases > 0)
+  if (vectorScan?.pointers_unchecked === true && vectorScan.total > 0)
     limitations.push(
-      `${String(vectorScan.unchecked_bases)} vector table(s) belong to a program with too many possible function pointers to check a load address against. Confirm base_address from device or build information.`,
+      "The file holds too many possible function pointers to check a load address against. Confirm base_address from device or build information.",
     );
   const allDetectorsCompleted =
     elf !== undefined &&
@@ -541,7 +540,6 @@ export const scanFirmwareArchitectureCandidates = async (
   checkActive?.();
   const vectorScan = await scanCortexMVectorTableCandidates(
     prefixBytes,
-    examined,
     artifact.bytes,
     checkActive,
   );
