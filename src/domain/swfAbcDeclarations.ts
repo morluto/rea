@@ -4,7 +4,7 @@ import {
   ScriptStop,
   scriptIdentifier,
   type ScriptExpressions,
-} from "./swfActionSource.js";
+} from "./swfScriptExpressions.js";
 
 type Decoded = Extract<SwfAbc, { status: "decoded" }>;
 

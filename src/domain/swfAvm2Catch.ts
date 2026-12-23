@@ -1,6 +1,6 @@
 import type { SwfScriptSource } from "./formatMetadata/swfMetadata.js";
 import type { AbcCursor } from "./swfAbcCursor.js";
-import { ScriptStop, type ScriptExpressions } from "./swfActionSource.js";
+import { ScriptStop, type ScriptExpressions } from "./swfScriptExpressions.js";
 
 export interface Region {
   start: number;
