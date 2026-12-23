@@ -3,7 +3,7 @@ import type { Budget } from "./budget.js";
 import type { SwfScriptSource } from "./formatMetadata/swfMetadata.js";
 import { decodeUtf8PreservingBomOrNull } from "./strictUtf8.js";
 
-class ScriptStop extends Error {
+export class ScriptStop extends Error {
   constructor(
     readonly status: "unsupported" | "malformed" | "limited",
     readonly offset: number,
@@ -12,7 +12,7 @@ class ScriptStop extends Error {
   }
 }
 
-const inferScript = (
+export const inferScript = (
   bytes: Buffer,
   budget: Budget,
   translate: (reader: BinaryReader) => string,
@@ -36,9 +36,10 @@ const inferScript = (
 interface ScriptValue {
   readonly text: string;
   readonly literal?: string;
+  readonly scopeName?: number;
 }
 
-const stringValue = (literal: string): ScriptValue => ({
+export const stringValue = (literal: string): ScriptValue => ({
   text: JSON.stringify(literal)
     .replaceAll("\u2028", "\\u2028")
     .replaceAll("\u2029", "\\u2029"),
@@ -72,16 +73,18 @@ const timeline = new Map<number, string>([
   [0x09, "stopAllSounds"],
 ]);
 
-class ScriptExpressions {
+export class ScriptExpressions {
   readonly stack: ScriptValue[] = [];
   readonly statements: string[] = [];
   offset = 0;
 
   constructor(readonly budget: Budget) {}
 
-  pop(): ScriptValue {
+  pop(allowScope = false): ScriptValue {
     const value = this.stack.pop();
     if (!value) throw new ScriptStop("malformed", this.offset);
+    if (value.scopeName !== undefined && !allowScope)
+      throw new ScriptStop("unsupported", this.offset);
     return value;
   }
 
@@ -117,17 +120,23 @@ class ScriptExpressions {
   }
 }
 
-const identifier = (name: ScriptValue, offset: number): string => {
+export const scriptIdentifier = (
+  name: string | undefined,
+  offset: number,
+): string => {
   if (
-    name.literal === undefined ||
-    !/^[A-Za-z_$][\w$]*$/u.test(name.literal) ||
+    name === undefined ||
+    !/^[A-Za-z_$][\w$]*$/u.test(name) ||
     /^(?:abstract|as|boolean|break|byte|case|cast|catch|char|class|const|continue|debugger|default|delete|do|double|dynamic|each|else|enum|export|extends|false|final|finally|float|for|function|get|goto|if|implements|import|in|include|instanceof|int|interface|internal|is|long|namespace|native|new|null|override|package|private|protected|public|return|set|short|static|super|switch|synchronized|this|throw|throws|to|transient|true|try|typeof|use|var|virtual|void|volatile|while|with|yield)$/u.test(
-      name.literal,
+      name,
     )
   )
     throw new ScriptStop("unsupported", offset);
-  return name.literal;
+  return name;
 };
+
+const identifier = (name: ScriptValue, offset: number) =>
+  scriptIdentifier(name.literal, offset);
 
 const readOperands = (
   code: number,
