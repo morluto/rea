@@ -333,6 +333,7 @@ it.each([
             status: "unknown",
             limitations: [
               `4 byte(s) in 1 range(s), the first at offset ${String(header.length + 4)}, lie after the ASAR header outside every readable packed member and were not exposed as entries.`,
+              "1 packed ASAR member(s) have an unreadable size or missing, invalid, or out-of-range offset and could not be accounted for.",
             ],
           }
         : { status: "complete", limitations: [] },

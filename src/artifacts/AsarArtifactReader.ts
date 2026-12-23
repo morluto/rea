@@ -142,6 +142,24 @@ export class AsarArtifactReader implements ArtifactReader {
       this.#assertInventoryActive(generation, signal);
       const { path, kind } = facts;
       const providerPath = path.split("/").join(sep);
+      const outOfRangeLimitation =
+        facts.kind === "file" &&
+        !facts.unpacked &&
+        facts.packedOffset !== undefined &&
+        extents !== undefined &&
+        (() => {
+          const offset = packedStart(facts, extents);
+          return (
+            offset === undefined ||
+            !Number.isSafeInteger(offset) ||
+            offset > extents.archiveBytes ||
+            (facts.size !== null && facts.size > extents.archiveBytes - offset)
+          );
+        })()
+          ? [
+              `ASAR packed entry declares an offset outside the archive bounds (offset ${String(facts.packedOffset)}); its contents cannot be read.`,
+            ]
+          : [];
       const entry: ArtifactEntry = {
         path,
         kind,
@@ -154,6 +172,7 @@ export class AsarArtifactReader implements ArtifactReader {
         unpacked: facts.unpacked,
         limitations: [
           ...facts.limitations,
+          ...outOfRangeLimitation,
           ...(kind === "symlink"
             ? ["ASAR symlink target was not followed or disclosed."]
             : []),
@@ -859,16 +878,23 @@ const asarCoverage = (
       limitations: ["ASAR header extents were not established."],
     };
   const dataStart = 8 + extents.headerBytes;
+  let unreadablePackedMembers = 0;
   const members = listed.flatMap((facts) => {
-    if (facts.kind !== "file" || facts.unpacked || facts.size === null)
+    if (facts.kind !== "file" || facts.unpacked) return [];
+    if (facts.size === null) {
+      unreadablePackedMembers += 1;
       return [];
+    }
     const offset = packedStart(facts, extents);
-    return offset !== undefined &&
+    if (
+      offset !== undefined &&
       Number.isSafeInteger(offset) &&
       offset <= extents.archiveBytes &&
       facts.size <= extents.archiveBytes - offset
-      ? [{ offset, size: facts.size }]
-      : [];
+    )
+      return [{ offset, size: facts.size }];
+    unreadablePackedMembers += 1;
+    return [];
   });
   const unaccounted = unaccountedBytes(
     dataStart,
@@ -891,6 +917,11 @@ const asarCoverage = (
       ? []
       : [
           `${String(unaccounted.bytes)} byte(s) in ${String(unaccounted.ranges)} range(s), the first at offset ${String(unaccounted.firstOffset)}, lie after the ASAR header outside every readable packed member and were not exposed as entries.`,
+        ]),
+    ...(unreadablePackedMembers === 0
+      ? []
+      : [
+          `${String(unreadablePackedMembers)} packed ASAR member(s) have an unreadable size or missing, invalid, or out-of-range offset and could not be accounted for.`,
         ]),
   ];
   return {

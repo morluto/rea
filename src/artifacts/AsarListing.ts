@@ -216,6 +216,22 @@ export const readAsarListing = async (
         `ASAR integrity declaration ${reason}; no declaration comparison was performed: ${JSON.stringify({ algorithm: declaration.algorithm, hash: declaration.hash })}.`,
       );
     }
+    const isPackedFile =
+      metadata.files === undefined &&
+      metadata.link === undefined &&
+      metadata.size !== undefined &&
+      metadata.unpacked !== true;
+    const packedOffset = isPackedFile
+      ? parseArchiveOffset(metadata.offset)
+      : undefined;
+    if (isPackedFile && packedOffset === undefined) {
+      const offsetLimitation =
+        metadata.offset === undefined
+          ? "ASAR packed entry does not declare an offset; its contents cannot be read."
+          : `ASAR packed entry declares an invalid offset ${quoteSource(metadata.offset)}; its contents cannot be read.`;
+      admitRetainedBytes(offsetLimitation.length * 2 + 64);
+      limitations.push(offsetLimitation);
+    }
     const facts: AsarListedFacts = {
       path,
       executable: metadata.executable === true,
@@ -236,7 +252,7 @@ export const readAsarListing = async (
         ...facts,
         kind: "file",
         size,
-        packedOffset: parseArchiveOffset(metadata.offset),
+        packedOffset,
       });
     if (metadata.files !== undefined)
       pending.push({
