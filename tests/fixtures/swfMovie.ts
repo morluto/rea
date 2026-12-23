@@ -45,6 +45,7 @@ export const traceAbc = (
   {
     withClass = false,
     instanceHeader = [1, 0, 0, 0],
+    scriptTable,
     instanceTraits = [0],
     classTraits = [0],
     exceptions = [0],
@@ -58,6 +59,7 @@ export const traceAbc = (
   }: {
     withClass?: boolean;
     instanceHeader?: readonly number[];
+    scriptTable?: readonly number[];
     exceptions?: number[];
     secondBody?: readonly number[];
     constantPool?: readonly number[];
@@ -97,7 +99,7 @@ export const traceAbc = (
   const instances = withClass
     ? [1, ...instanceHeader, 0, ...instanceTraits, 1, ...classTraits]
     : [0];
-  const script = [1, withClass ? 2 : 0, 0];
+  const script = scriptTable ?? [1, withClass ? 2 : 0, 0];
   const body = [
     secondBody ? 2 : 1,
     bodyIndex,

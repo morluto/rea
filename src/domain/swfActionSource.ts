@@ -1,6 +1,7 @@
 import { BinaryFormatFailure, BinaryReader } from "./binaryContainer.js";
 import type { Budget } from "./budget.js";
 import type { SwfScriptSource } from "./formatMetadata/swfMetadata.js";
+import { readAvm1Try } from "./swfAvm1Try.js";
 import { readAvm1Switch } from "./swfAvm1Switch.js";
 import { decodeUtf8PreservingBomOrNull } from "./strictUtf8.js";
 
@@ -44,7 +45,7 @@ interface ScriptValue {
   readonly literal?: string;
   readonly scopeName?: number;
   readonly namespace?: "public" | "AS3";
-  readonly known?: "string" | "null" | "undefined" | "lexical";
+  readonly known?: "string" | "null" | "undefined" | "lexical" | "call";
 }
 
 export const stringValue = (literal: string): ScriptValue => ({
@@ -285,6 +286,38 @@ const readOperands = (
   return pool;
 };
 
+const literalList = (source: ScriptExpressions, objectVersion?: number) => {
+  const offset = source.offset;
+  const count = source.pop().operand;
+  if (typeof count !== "number" || !Number.isInteger(count) || count < 0)
+    throw new ScriptStop("unsupported", offset);
+  const keys = objectVersion === undefined ? undefined : new Set<string>();
+  if (count * (keys ? 2 : 1) > source.stack.length)
+    throw new ScriptStop("malformed", offset);
+  const args: string[] = [];
+  for (let i = 0; i < count; i++) {
+    const arg = source.pop();
+    if (
+      arg.literal === undefined &&
+      typeof arg.operand !== "number" &&
+      arg.operand !== "constant" &&
+      arg.operand !== "undefined"
+    )
+      throw new ScriptStop("unsupported", offset);
+    if (keys && objectVersion !== undefined) {
+      const key = source.pop();
+      if (key.literal === undefined)
+        throw new ScriptStop("unsupported", offset);
+      const name = objectVersion < 7 ? key.literal.toLowerCase() : key.literal;
+      if (name === "__proto__" || keys.has(name))
+        throw new ScriptStop("unsupported", offset);
+      keys.add(name);
+      args.push(key.text + ": " + arg.text);
+    } else args.push(arg.text);
+  }
+  return args.join(", ");
+};
+
 const readCall = (
   code: number,
   source: ScriptExpressions,
@@ -308,24 +341,9 @@ const readCall = (
       callee = `(${receiver.text})[${name.text}]`;
     }
   } else callee = variable(identifier(name, offset), bindings, offset);
-  const count = source.pop().operand;
-  if (typeof count !== "number" || !Number.isInteger(count) || count < 0)
-    throw new ScriptStop("unsupported", offset);
-  if (count > source.stack.length) throw new ScriptStop("malformed", offset);
-  const args: string[] = [];
-  for (let i = 0; i < count; i++) {
-    const arg = source.pop();
-    if (
-      arg.literal === undefined &&
-      typeof arg.operand !== "number" &&
-      arg.operand !== "constant" &&
-      arg.operand !== "undefined"
-    )
-      throw new ScriptStop("unsupported", offset);
-    args.push(arg.text);
-  }
+  const args = literalList(source);
   const prefix = code === 0x40 || code === 0x53 ? "new " : "";
-  pushOperand(source, `${prefix}${callee}(${args.join(", ")})`, "call");
+  pushOperand(source, `${prefix}${callee}(${args})`, "call");
 };
 
 interface VariableWrite {
@@ -556,13 +574,21 @@ export const inferAvm1 = (
           cursor = result.join;
           continue;
         }
-        if (code === 0x3e && bindings) {
+        if ((code === 0x3e && bindings) || (code === 0x2a && version >= 7)) {
           if (
             cursor !== end &&
             !(cursor + 1 === end && reader.u8(cursor) === 0)
           )
             throw new ScriptStop("unsupported", offset);
-          source.emit(`return ${source.pop().text};`);
+          const keyword = code === 0x2a ? "throw" : "return";
+          source.emit(`${keyword} ${source.pop().text};`);
+          continue;
+        }
+        if (version >= 5 && (code === 0x42 || code === 0x43)) {
+          const list = literalList(source, code === 0x43 ? version : undefined);
+          const text =
+            code === 0x42 ? "[" + list + "]" : list ? "{ " + list + " }" : "{}";
+          pushOperand(source, text, "constant");
           continue;
         }
         if (code < 0x80) {
@@ -604,6 +630,34 @@ export const inferAvm1 = (
               `var ${variable(fn.functionName, bindings, offset)} = ${value};`,
             );
           cursor += fn.length;
+          continue;
+        }
+        if (code === 0x8f && version >= 7) {
+          if (source.stack.length) throw new ScriptStop("unsupported", offset);
+          const { tryEnd, catchEnd, next, binding, hasFinally } = readAvm1Try(
+            body,
+            cursor,
+            end,
+            (status) => {
+              throw new ScriptStop(status, offset);
+            },
+          );
+          const arm = (from: number, to: number) =>
+            braced(
+              translate(from, to, depth + 1, pool, "alternate", bindings)
+                .source,
+            );
+          let text = "try " + arm(cursor, tryEnd);
+          if (binding !== undefined) {
+            const name = bindingName(
+              variable(scriptIdentifier(binding, offset), bindings, offset),
+              offset,
+            );
+            text += ` catch (${name}) ${arm(tryEnd, catchEnd)}`;
+          }
+          if (hasFinally) text += " finally " + arm(catchEnd, next);
+          source.emit(text);
+          cursor = next;
           continue;
         }
         if (code === 0x99 || code === 0x9d) {

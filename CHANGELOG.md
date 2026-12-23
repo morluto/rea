@@ -149,6 +149,8 @@
 
 - Inspect ActionScript 3 class hierarchies, initializers and method bodies in SWF files. Read inferred source for supported ABC 46.16 methods and extract the original bytecode even when a method cannot be translated. [#3614](https://github.com/morluto/rea/issues/3614).
 
+- Inspect ABC script traits, follow class exports and see final or overridden methods and accessors. [#3614](https://github.com/morluto/rea/issues/3614).
+
 - Read constructors, arrays and object literals in ActionScript 3 method listings. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Distinguish signed integer operations from general arithmetic in ActionScript 3 method listings. [#3614](https://github.com/morluto/rea/issues/3614).
@@ -187,13 +189,21 @@
 
 - Bound batch decompile pseudocode pages by response bytes and return a batch summary when the minimum page exceeds the allowance. [#23204](https://github.com/morluto/rea/pull/23204). Thanks @XiaoBinGan.
 
+- Read calls through ActionScript 3 function values and follow closures to their ABC method indices. [#3614](https://github.com/morluto/rea/issues/3614).
+
 - Read ActionScript 1 and 2 function, method and constructor calls with literal arguments in SWF listings. [#3614](https://github.com/morluto/rea/issues/3614).
 
+- Read nested array and object literals in ActionScript 1 and 2 listings. [#3614](https://github.com/morluto/rea/issues/3614).
+
 - Recover ActionScript 3 switch tables with returning arms, including shared case labels. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Keep explicit throws, nested exits and discarded calls in ActionScript 3 method listings. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Recover early returns and paired return values in conditional ActionScript 3 methods. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Recover switches with strict comparisons, shared labels and a common exit in ActionScript 1 and 2. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Recover throws, named catch handlers and cleanup blocks in ActionScript 2 listings. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Read named functions, conditional branches and simple loops in SWF ActionScript 1 and 2. Unsupported control flow leaves the original action list available for extraction. [#3614](https://github.com/morluto/rea/issues/3614).
 
@@ -252,6 +262,8 @@
 - Keep ActionScript 3 parameter and return types for interface methods and other declarations without bytecode. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Read ActionScript 3 range checks that branch on a failed comparison, preserving how they handle `NaN`. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Read ActionScript 3 loops that jump to a condition below the loop body. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Recover ActionScript 3 conditionals, alternate branches and simple loops in SWF method listings. Preserve the original ABC when branch targets or stack state prevent reconstruction. [#3614](https://github.com/morluto/rea/issues/3614).
 

@@ -146,6 +146,13 @@ For example, a discarded method result may appear as
 before looking up the callee. The reader accepts literal arguments and stops
 when printing a call could reorder reads or side effects.
 
+Array and object initializers use the same argument order. For example,
+pushing `30`, `20`, `10` and the count `3` before `InitArray` produces
+`[10, 20, 30]`. Literal collections can be nested. Object keys must be
+distinct string literals. Movies before version 7 compare keys without
+regard to case. A `__proto__` key or an element with a deferred read stops
+reconstruction.
+
 The reader can show a `for` loop when an assignment immediately before the
 test and an increment or decrement at the end of the body use the same
 variable. Other supported loops appear as `while`. The original source
@@ -163,6 +170,12 @@ register parameter gets a positional label such as `arg1`. Untracked register
 reads, register writes and name-based access to a register-only parameter
 stop reconstruction for the block. The same applies when a binding could
 make a preloaded value look like a reference to an outer parameter.
+
+SWF 7 and later can include a terminal `throw` and protected blocks.
+For a `try` with a named `catch` or a `finally`, the reader uses each
+declared byte length to locate the next block. A catch that writes to a
+register, an escaping jump or a constant pool change in a protected block
+prevents reconstruction.
 
 Blocks must have balanced operand stacks and consistent constant pools.
 The reader stops after 32 nested blocks with `limited`. Unsupported jumps,
@@ -183,7 +196,11 @@ the interfaces a class implements or an interface extends. `is_sealed`
 and `is_final` preserve the declaration flags. Older records can omit
 these flags and `kind`. Look at `instance_traits` and
 `class_traits` for slots, constants, accessors, functions, methods and
-nested classes. Follow `method_index` to a body, even when the method
+nested classes. Method, getter and setter traits preserve `is_final` and
+`is_override`. When a script declares any traits, `script_traits[i]` lists
+the traits for `script_initializers[i]`. A class trait's `class_index`
+points into `classes`. Scripts without traits keep their position with
+an empty list. Follow `method_index` to a body, even when the method
 itself has no recorded name. An unresolved name is null.
 `method_count` counts all declarations. When a method has no body, look
 up its `method_index` in `methods_without_bodies` for its name, parameters
@@ -215,6 +232,11 @@ bytecode instructions. Both operands are evaluated before the instruction
 converts them to integers. For example, in `AVM2.add_i(a, f())` the call
 to `f` happens before the conversion of `a`.
 
+For a call through a function value, `AVM2.call(fn, receiver, value)`
+preserves the receiver and argument order. `AVM2.global` denotes the global
+scope. `AVM2.newfunction(11)` creates a closure over the current scope.
+Look up method index 11 in the same ABC block to read its body.
+
 The listing also shows numeric and Boolean conversions, unary operators
 and type checks. For `is` and `as`, the type must come from a named
 reference such as `String` or `model.Item`. If a parameter hides the
@@ -233,13 +255,19 @@ prevent reconstruction.
 
 The reader follows forward boolean and comparison branches, paired jumps
 around an alternate arm and back edges to the start of a condition.
+It can also recover a `while` loop that begins with a jump to the test
+below the body. The conditional branch must jump back to the label
+immediately after that initial jump.
 For a branch that jumps when `x >= 5` is false, the fallthrough arm reads
 `if ((x >= 5))`. Keeping the original comparison preserves its behavior
 when either operand is `NaN`.
 Each arm must balance its operand stack and leave the scope stack alone.
-A return at the end of an arm stays inside the condition. A returned value
-on the other path appears after the guard. The reader skips an unreachable
-jump after a return only when it ends the arm and points to the method end.
+A `return` or `throw` at the end of an arm stays inside the condition.
+The other path appears after the guard. The reader can skip an unreachable
+jump ending that arm when it leads to the end of an enclosing arm, a final
+void return or the method end. A discarded call still appears as a statement.
+Other discarded expressions appear as `void (expression);` to preserve
+observable effects such as a getter call.
 More than 32 nested branches return `limited`. For indexed reads, writes and
 calls such as `(items)[key](value)`, the runtime name must use the single
 public namespace. For `RTQName`, a literal `pushnamespace` can supply the
@@ -270,7 +298,7 @@ as `AVM2.coerce(value, model.Item)` records the bytecode operation. A failed
 type check can throw, so replacing it with `value as model.Item` would change
 the behavior.
 
-A final `lookupswitch` can produce a `switch` when each arm returns.
+A final `lookupswitch` can produce a `switch` when each arm returns or throws.
 Labels that share a target share one body. A table with more than 4,096
 cases returns `limited`. Fallthrough and nested switches remain unsupported.
 
