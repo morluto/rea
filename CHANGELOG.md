@@ -38,6 +38,8 @@
 
 - Check every Mach-O slice range before listing the first slice, so a later out-of-bounds range cannot leave a partial listing.
 
+- Read ActionScript 3 stack swaps while keeping calls and getter reads in their original order. [#23871](https://github.com/morluto/rea/pull/23871). Thanks @XiaoBinGan.
+
 - Accept the [last available AVM1 register](https://github.com/morluto/rea/pull/23845) as a catch binding. Thanks @XiaoBinGan.
 
 - Preserve evaluation order when the final argument of an ActionScript 3 call updates a register.
@@ -49,6 +51,8 @@
 - Read ActionScript 3 `Number` increments and decrements without narrowing the result to a 32-bit integer. [#23870](https://github.com/morluto/rea/pull/23870). Thanks @XiaoBinGan.
 
 - Show the null check in ActionScript 3 object conversions as `AVM2.convert_o(value)`. [#23862](https://github.com/morluto/rea/pull/23862). Thanks @XiaoBinGan.
+
+- Keep the lookup index and local name when ActionScript 3 searches several namespaces to read, assign, initialize, delete, call or construct a property. Show strict and non-strict scope searches that supply the receiver.
 
 - Keep prefix counter updates inside ActionScript 3 loop tests, including the final comparison and tests that start with debug records.
 
@@ -72,7 +76,7 @@
 
 - Use brackets for ActionScript 3 public member names such as `each` that would otherwise read as keywords.
 
-- Recover named ActionScript 3 catch bindings and rethrows from `newcatch` scopes.
+- Recover named ActionScript 3 catch bindings, public exception types and rethrows from `newcatch` scopes. Follow read-only parameter copies in the protected code and the handler, including slots with the same public type as their parameter.
 
 - Distinguish [an unnamed AVM1 constructor](https://github.com/morluto/rea/pull/23831) from a property named `"undefined"`. When both argument array flags are set, [read the AVM2 rest array](https://github.com/morluto/rea/pull/23828). Thanks @XiaoBinGan.
 

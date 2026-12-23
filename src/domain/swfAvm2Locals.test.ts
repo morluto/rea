@@ -172,3 +172,31 @@ it.each([
     expect(infer(code)).toEqual({ status, offset });
   },
 );
+
+it.each([
+  [
+    [
+      0xd1, 0xd7, 0x09, 0xd3, 0x08, 3, 0x12, 4, 0, 0, 0x10, 0xf4, 0xff, 0xff,
+      0x47,
+    ],
+    4,
+  ],
+  [[0xd1, 0xd7, 0xd3, 0x08, 3, 0x12, 4, 0, 0, 0x10, 0xf5, 0xff, 0xff, 0x47], 3],
+] as const)(
+  "declines a loop test that clears its own register %#",
+  (code, offset) => {
+    expect(infer(code)).toEqual({ status: "unsupported", offset });
+  },
+);
+
+it("allows a loop after the temporary has been cleared", () => {
+  expect(
+    infer([
+      0xd1, 0xd7, 0x08, 3, 0x09, 0xd2, 0x12, 4, 0, 0, 0x10, 0xf6, 0xff, 0xff,
+      0x47,
+    ]),
+  ).toEqual({
+    status: "inferred",
+    source: "var local3 = x;\nwhile (y) {}",
+  });
+});

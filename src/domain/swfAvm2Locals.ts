@@ -13,6 +13,7 @@ import {
 
 export interface LocalLimits {
   guarded?: { start: number; outer?: Avm2Locals; binding?: string };
+  parameterSlots?: number;
   initialized?: ReadonlySet<number>;
   caught?: { index: number; typed: boolean };
   locals: number;
@@ -77,6 +78,11 @@ export class Avm2Locals {
     return text;
   }
 
+  scopeExpression(scope: NonNullable<ScriptValue["scope"]>) {
+    const operation = scope.strict ? "findpropstrict" : "findproperty";
+    return `${this.lexical("AVM2")}.${operation}(${scope.id})`;
+  }
+
   hideCatch(index: number) {
     if (this.#hidden !== undefined || this.#lookup(index) !== undefined)
       throw new ScriptStop("unsupported", this.source.offset);
@@ -98,14 +104,16 @@ export class Avm2Locals {
 
   scopeSlot(input: AbcCursor) {
     const binding = this.limits.guarded?.binding;
-    if (
-      !binding ||
-      input.byte() !== 2 ||
-      input.byte() !== 0x6c ||
-      input.uint() !== 1
-    )
-      throw new ScriptStop("unsupported", this.source.offset);
-    return binding;
+    const count = this.limits.parameterSlots ?? 0;
+    if (binding || count) {
+      const scope = input.byte();
+      if (input.byte() === 0x6c) {
+        const slot = input.uint();
+        if (scope === 2 && slot === 1 && binding) return binding;
+        if (scope === 1 && slot > 0 && slot <= count) return this.read(slot);
+      }
+    }
+    throw new ScriptStop("unsupported", this.source.offset);
   }
 
   read(index: number) {
@@ -142,8 +150,11 @@ export class Avm2Locals {
   }
 
   checkCatchWrite(index: number) {
-    const { caught } = this.limits;
-    if (caught?.typed && caught.index === index)
+    const { caught, parameterSlots = 0 } = this.limits;
+    if (
+      (caught?.typed && caught.index === index) ||
+      (index > 0 && index <= parameterSlots)
+    )
       throw new ScriptStop("unsupported", this.source.offset);
   }
 
@@ -174,6 +185,33 @@ export class Avm2Locals {
       throw new ScriptStop("unsupported", this.source.offset);
     this.#declare(name, value.text);
     this.#names.set(index, name);
+  }
+
+  swap(conditional: boolean) {
+    const { stack, offset } = this.source;
+    const left = stack.at(-2);
+    const right = stack.at(-1);
+    if (!left || !right) throw new ScriptStop("malformed", offset);
+    if (
+      left.namespace ||
+      right.namespace ||
+      left.literal !== undefined ||
+      right.literal !== undefined ||
+      (left.known === "local" && right.known === "local")
+    ) {
+      stack[stack.length - 2] = right;
+      stack[stack.length - 1] = left;
+      return;
+    }
+    if (conditional || stack.length !== 2 || left.scope || right.scope)
+      throw new ScriptStop("unsupported", offset);
+    const first = `operand${this.#methodOffset}_0`;
+    const second = `operand${this.#methodOffset}_1`;
+    stack.length = 0;
+    this.#declare(first, left.text);
+    this.#declare(second, right.text);
+    this.source.push(second, "local");
+    this.source.push(first, "local");
   }
 
   duplicateReceiver() {
@@ -284,7 +322,7 @@ export class Avm2Locals {
 
   duplicateForStore(
     input: AbcCursor,
-    writeProperty: () => void,
+    writeProperty: (op: number) => void,
     conditional: boolean,
   ) {
     const source = this.source;
@@ -374,11 +412,7 @@ export class Avm2Locals {
       const scope = item.scope;
       if (!scope) continue;
       const target = "target" + source.offset + (chained ? "_" + i : "");
-      const operation = scope.strict ? "findpropstrict" : "findproperty";
-      this.#declare(
-        target,
-        `${this.lexical("AVM2")}.${operation}(${scope.id})`,
-      );
+      this.#declare(target, item.text || this.scopeExpression(scope));
       held[i] = { text: target, scope };
     }
     const result = this.#assignCopy(
@@ -391,8 +425,7 @@ export class Avm2Locals {
     if (chained) {
       source.stack.push(held.pop()!);
       source.push(this.read(index), "local");
-      input.byte();
-      writeProperty();
+      writeProperty(input.byte());
       this.#transfer(input, index);
     }
     for (const item of held) source.stack.push(item);

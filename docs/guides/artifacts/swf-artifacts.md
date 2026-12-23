@@ -354,6 +354,11 @@ that may be missing from the slot record. The sequence must reach a
 void return without branching or changing the scope. If any instruction
 cannot be reconstructed, the reader withholds the entire listing.
 
+A `swap` exchanges the two top values on the stack. When two calls or
+getters supply those values, the listing saves their results in evaluation
+order before using them in reverse order. If a branch or an earlier
+operand prevents a safe rewrite, the method stays unsupported.
+
 Each entry in `methods` gives a method index and its code range in the
 extracted ABC file. `parameters` lists names and declared types in register
 order. `return_type` gives the result type. Missing names and unresolved
@@ -422,7 +427,8 @@ The compiler can save a receiver before reading a field or save the
 result of an assignment before writing it back. A `kill` instruction
 retires that temporary register. A value already on the stack can still
 be returned. Reading the register again or reusing its name leaves the
-method unsupported.
+method unsupported. The reader also stops if a jump back to a loop test
+would repeat the `kill` on the next pass.
 
 A field or indexed update can also duplicate a value before copying it to
 a fresh register. For example, a getter in `return item.n++` must run only
@@ -526,8 +532,27 @@ operation explicit. For example,
 the constructor runs. The reader leaves the runtime result unknown.
 
 A static name with exactly one package namespace in its lookup set can
-identify a type, member or class. A set with several namespaces stays
-unresolved. A package reference can retain its full name. For example, a
+identify a type, member or class. For a read on an explicit receiver with
+several possible namespaces, the listing can show
+`AVM2.getproperty(value, 1, "label")`. The number is the original ABC
+multiname index and the string is the local name. The listing leaves the
+selected namespace, type names and direct `getlex` lookups unresolved.
+
+When the receiver comes from a scope search, both operations must use
+the same multiname index. For example,
+`AVM2.callproperty(AVM2.findpropstrict(1), 1, "Number", value)` keeps
+the strict lookup visible. The name alone cannot establish that the
+call used the built-in conversion. A non-strict lookup uses
+`AVM2.findproperty(1)`.
+
+The same notation keeps the original operation on that receiver. For
+example, `AVM2.callproperty(value, 1, "paint", 1, 2)` passes two arguments,
+and `AVM2.setproperty(value, 1, "label", "ok")` writes a value. The other
+operations are `callpropvoid`, `constructprop`, `initproperty` and
+`deleteproperty`. A parameter or local binding named `AVM2` prevents the
+reader from using this notation.
+
+A package reference can retain its full name. For example, a
 method that looks up `flash.Lib` and calls its public `trace` method can
 produce `(flash.Lib).trace("hello");`. A public member with a reserved
 name uses brackets, as in `(items)["each"](callback);` or
@@ -640,13 +665,23 @@ handler overwrites a typed catch register, the new value may have a
 different type. The reader leaves that handler opaque. A hidden
 type name or multiple handlers can prevent reconstruction.
 
-For a catch-all handler built with `newcatch`, the ABC exception table can
-supply the original name. For example, the listing can show
-`catch (problem:*) { return problem; }`. The reader checks that the handler
+For a handler built with `newcatch`, the ABC exception table can supply
+both the original binding and a public exception type. For example, a
+listing can show `catch (problem:*) { return problem; }` or
+`catch (problem:events.Issue) { throw problem; }`. The binding cannot hide
+the type or its package. The reader checks that the handler
 stores the exception in the first slot of the catch object, then reads that
 slot from the same scope. It also checks the scope cleanup and the register
 that held the object. A private or ambiguous name, a different slot or an
 unverified jump leaves the handler unsupported.
+
+A compiler may copy parameters into the activation object before `try`.
+When each parameter has one matching slot, the listing uses the parameter
+name or its `arg1`, `arg2`, … label in either arm. The slot can be untyped
+or refer to the same unique public type entry as the parameter. Its ID
+determines the parameter position even if the traits appear in another
+order. The first slot of the catch object still refers to the exception.
+A write to a copied register or slot leaves the method unsupported.
 
 If the protected range falls through, the jump over the handler identifies
 where the paths meet. Instructions between the catch register assignment
