@@ -83,9 +83,10 @@ export function buildSyntheticAndroidDtbo(
 ): Buffer {
   const magic = options.magic ?? ANDROID_DTBO_MAGIC;
   const headerSize = options.headerSize ?? ANDROID_DTBO_HEADER_MIN_SIZE;
-  const dtEntrySize = options.dtEntrySize ?? ANDROID_DTBO_ENTRY_MIN_SIZE;
-  const pageSize = options.pageSize ?? 2048;
   const version = options.version ?? 0;
+  const dtEntrySize =
+    options.dtEntrySize ?? (version === 2 ? 64 : ANDROID_DTBO_ENTRY_MIN_SIZE);
+  const pageSize = options.pageSize ?? 2048;
   const entryInputs: readonly AndroidDtboFixtureEntryInput[] =
     options.entries ?? [
       {
@@ -157,16 +158,10 @@ export function buildSyntheticAndroidDtbo(
     image.writeUInt32BE((entry.rev ?? 0) >>> 0, rowOffset + 12);
 
     const custom = entry.custom ?? [];
-    if (version === 1) {
-      image.writeUInt32BE((entry.flags ?? 0) >>> 0, rowOffset + 16);
-      image.writeUInt32BE((custom[0] ?? 0) >>> 0, rowOffset + 20);
-      image.writeUInt32BE((custom[1] ?? 0) >>> 0, rowOffset + 24);
-      image.writeUInt32BE((custom[2] ?? 0) >>> 0, rowOffset + 28);
-    } else {
-      image.writeUInt32BE((custom[0] ?? 0) >>> 0, rowOffset + 16);
-      image.writeUInt32BE((custom[1] ?? 0) >>> 0, rowOffset + 20);
-      image.writeUInt32BE((custom[2] ?? 0) >>> 0, rowOffset + 24);
-      image.writeUInt32BE((custom[3] ?? 0) >>> 0, rowOffset + 28);
+    const words =
+      version === 1 || version === 2 ? [entry.flags ?? 0, ...custom] : custom;
+    for (let word = 0; word < (version === 2 ? 12 : 4); word++) {
+      image.writeUInt32BE((words[word] ?? 0) >>> 0, rowOffset + 16 + word * 4);
     }
 
     if (
