@@ -103,6 +103,7 @@
 * **swf:** infer AVM2 type checks and numeric conversions ([#23639](https://github.com/morluto/rea/issues/23639)) ([7f43842](https://github.com/morluto/rea/commit/7f43842d0b4fd348335b8dd01842dc17ac20766b))
 * **swf:** inventory and extract AVM1 and ABC script blocks ([#23570](https://github.com/morluto/rea/issues/23570)) ([bd21dd9](https://github.com/morluto/rea/commit/bd21dd9587ae5a7c9b18db517764c1edb53fdbaa))
 * **swf:** inventory and extract scripts from LZMA movies ([#23622](https://github.com/morluto/rea/issues/23622)) ([911d329](https://github.com/morluto/rea/commit/911d3291350ebf8d76981b55220689d8462c5e6f))
+* **swf:** keep AVM2 prefix updates in argument order ([#23724](https://github.com/morluto/rea/issues/23724)) ([2f29fe8](https://github.com/morluto/rea/commit/2f29fe841c02481c2ee293a4cc528694b73ac947))
 * **swf:** keep field updates in AVM2 collection indexes ([#23715](https://github.com/morluto/rea/issues/23715)) ([895f34f](https://github.com/morluto/rea/commit/895f34fc25d0fe5f59b58e533e607f0d739eae20))
 * **swf:** keep runtime type operands in AVM2 listings ([#23689](https://github.com/morluto/rea/issues/23689)) ([aa0b338](https://github.com/morluto/rea/commit/aa0b338efc7d5b1c648733bd713a5eace0f0bf48))
 * **swf:** keep the old local index in AVM2 collection reads ([#23703](https://github.com/morluto/rea/issues/23703)) ([4d96b61](https://github.com/morluto/rea/commit/4d96b61aa09b8bd993314726e6bde8af34b02469))
