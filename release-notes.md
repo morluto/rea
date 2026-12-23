@@ -1990,6 +1990,7 @@
 * **yara:** restore caller paths literally in diagnostics ([#20252](https://github.com/morluto/rea/issues/20252)) ([dc9e8a4](https://github.com/morluto/rea/commit/dc9e8a4bc2cd28046b9a2beae7bcb52b19787e65))
 * **yara:** retain long unclassified yr diagnostics without spreading lines ([#20087](https://github.com/morluto/rea/issues/20087)) ([6ec7c46](https://github.com/morluto/rea/commit/6ec7c46960692904117301eaa05303d7bd45ac2c))
 * **zip:** read consistent optional ZIP64 tails ([#19148](https://github.com/morluto/rea/issues/19148)) ([b7377db](https://github.com/morluto/rea/commit/b7377dbdc1341fc0c0ba3d28c4793b7fd51f1046))
+* **zip:** report a cut ZIP as truncated when entry sizes follow the data ([#23477](https://github.com/morluto/rea/issues/23477)) ([6795f02](https://github.com/morluto/rea/commit/6795f02d5a3777d2e544040f2a5e33198f17f469))
 * **zip:** report a fixed record cut after its signature as truncated ([#21302](https://github.com/morluto/rea/issues/21302)) ([00204dc](https://github.com/morluto/rea/commit/00204dce1ebe6a1296f59daf9ff30ca6150e7714))
 * **zip:** report a ZIP cut inside a declared entry or its central dir… ([#23265](https://github.com/morluto/rea/issues/23265)) ([11737f1](https://github.com/morluto/rea/commit/11737f1259a795d86b8a855202a2822debefa9cc))
 * **zip:** report package files cut inside a fixed ZIP record as truncated ([#22067](https://github.com/morluto/rea/issues/22067)) ([89434b6](https://github.com/morluto/rea/commit/89434b6ba923a4951d39168b734498ddb1e1372c))
