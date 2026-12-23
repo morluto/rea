@@ -146,3 +146,63 @@ it.each([true, false])(
     }
   },
 );
+
+const inferBody = (code: number[]) => {
+  const abc = inspectAbc(traceAbc(code), new Budget(4096));
+  if (abc.status !== "decoded") throw new Error(abc.status);
+  return abc.methods[0]?.reconstruction;
+};
+
+it.each([[], branch(0x10, 3)])(
+  "recovers a pair of value returns with an optional unreachable jump %#",
+  (...skip) => {
+    const body = [
+      0x26,
+      ...branch(0x12, 3 + skip.length),
+      0x2c,
+      2,
+      0x48,
+      ...skip,
+      0x2c,
+      1,
+      0x48,
+    ];
+    expect(inferBody(body)).toEqual({
+      status: "inferred",
+      source: 'if (true) {\n  return "hello";\n}\nreturn "trace";',
+    });
+  },
+);
+
+it("emits a guard return before the next statement", () => {
+  expect(infer([0x27, ...branch(0x11, 1), 0x47, ...call])).toEqual({
+    status: "inferred",
+    source: 'if (!(false)) {\n  return;\n}\ntrace("hello");',
+  });
+});
+
+it("closes nested guards without discarding the outer continuation", () => {
+  expect(
+    infer([0x26, ...branch(0x12, 13), 0x27, ...branch(0x12, 1), 0x47, ...call]),
+  ).toEqual({
+    status: "inferred",
+    source:
+      'if (true) {\n  if (false) {\n    return;\n  }\n  trace("hello");\n}',
+  });
+});
+
+it.each([
+  [[0x26, ...branch(0x12, 1), 0x48, 0x47], "malformed"],
+  [[0x26, ...branch(0x12, 2), 0x47, 0x02, 0x47], "unsupported"],
+  [[0x26, ...branch(0x12, 5), 0x47, ...branch(0x10, 2), 0x47], "malformed"],
+  [[0x26, ...branch(0x12, 5), 0x47, ...branch(0x10, -10), 0x47], "unsupported"],
+  [[0x26, ...branch(0x12, 5), 0x47, ...branch(0x10, 0), 0x47], "unsupported"],
+  [[0x26, ...branch(0x12, 2), 0x27, 0x47, 0x47], "unsupported"],
+  [[0x26, ...branch(0x12, 1), 0x47, 0x02], "malformed"],
+  [[0x47, 0x02, 0x47], "unsupported"],
+] as const)(
+  "rejects incomplete or ambiguous return paths %#",
+  (body, status) => {
+    expect(inferBody([...body])).toMatchObject({ status });
+  },
+);

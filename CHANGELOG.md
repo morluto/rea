@@ -149,6 +149,8 @@
 
 - Bound batch decompile pseudocode pages by response bytes and return a batch summary when the minimum page exceeds the allowance. [#23204](https://github.com/morluto/rea/pull/23204). Thanks @XiaoBinGan.
 
+- Recover early returns and paired return values in conditional ActionScript 3 methods. [#3614](https://github.com/morluto/rea/issues/3614).
+
 - Read named functions, conditional branches and simple loops in SWF ActionScript 1 and 2. Unsupported control flow leaves the original action list available for extraction. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Recover anonymous ActionScript functions assigned to event handlers and prototype properties in SWF files. [#3614](https://github.com/morluto/rea/issues/3614).

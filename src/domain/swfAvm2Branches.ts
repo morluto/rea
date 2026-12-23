@@ -16,6 +16,11 @@ interface Arm {
 const block = (text: string) =>
   text ? `{\n  ${text.replaceAll("\n", "\n  ")}\n}` : "{}";
 
+const branchTarget = (input: AbcCursor) => {
+  const raw = input.byte() | (input.byte() << 8) | (input.byte() << 16);
+  return input.offset + ((raw << 8) >> 8);
+};
+
 export class Avm2Branches {
   readonly #arms: Arm[] = [];
   #testStart = 0;
@@ -55,10 +60,22 @@ export class Avm2Branches {
     if (!this.source.stack.length) this.#label = this.source.offset;
   }
 
+  afterReturn(input: AbcCursor) {
+    const arm = this.#arms.at(-1);
+    if (!arm || input.offset === arm.end) return;
+    if (input.offset > arm.end) throw new ScriptStop("malformed", arm.end);
+    if (input.offset + 4 !== arm.end || input.byte() !== 0x10)
+      throw new ScriptStop("unsupported", this.source.offset);
+    const target = branchTarget(input);
+    const end = input.reader.bytes.length;
+    if (target < 0 || target > end)
+      throw new ScriptStop("malformed", input.offset - 4);
+    if (target !== end) throw new ScriptStop("unsupported", input.offset - 4);
+  }
+
   branch(op: number, input: AbcCursor) {
     const source = this.source;
-    const raw = input.byte() | (input.byte() << 8) | (input.byte() << 16);
-    const target = input.offset + ((raw << 8) >> 8);
+    const target = branchTarget(input);
     const parent = this.#arms.at(-1);
     if (target < 0 || target >= input.reader.bytes.length)
       throw new ScriptStop("malformed", source.offset);

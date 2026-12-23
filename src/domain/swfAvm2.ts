@@ -131,9 +131,13 @@ export const inferAvm2 = (
           }
           case 0x47:
           case 0x48:
-            if (branches.active || input.offset !== body.length)
-              return fail("unsupported");
             if (op === 0x48) source.emit(`return ${source.pop().text};`);
+            else if (branches.active) source.emit("return;");
+            if (branches.active) {
+              branches.afterReturn(input);
+              break;
+            }
+            if (input.offset !== body.length) return fail("unsupported");
             return source.finish();
           case 0x49: {
             const values = args();
