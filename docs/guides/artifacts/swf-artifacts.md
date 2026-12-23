@@ -239,6 +239,11 @@ For example, a discarded method result may appear as
 before looking up the callee. The reader accepts literal arguments and stops
 when printing a call could reorder reads or side effects.
 
+With `ActionNewMethod`, an empty name or the value `undefined` selects
+the receiver itself as the constructor. For example, `new (view)();`
+constructs `view` directly. The string `"undefined"` names a property,
+so that call appears as `new (view)["undefined"]();`.
+
 Array and object initializers use the same argument order. For example,
 pushing `30`, `20`, `10` and the count `3` before `InitArray` produces
 `[10, 20, 30]`. Literal collections can be nested. Object keys must be
@@ -357,8 +362,10 @@ the declared parameters. With `"arguments"`, the listing uses
 `arguments` for the array of all supplied arguments. With `"rest"`, it
 uses `rest` for the extra arguments only. For example, a method with
 one declared parameter can read `(rest)[0]` for the next argument.
-The array does not add an entry to `parameters`. These names come from
-the reader. A collision with a parameter name prevents reconstruction.
+If a method sets both `NEED_ARGUMENTS` and `NEED_REST`, the single
+register holds `rest`. The array does not add an entry to `parameters`.
+These names come from the reader. A collision with a parameter name
+prevents reconstruction.
 Older results can omit `argument_array`.
 
 Inferred source labels unnamed parameters `arg1`, `arg2` and
