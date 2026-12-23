@@ -7,6 +7,8 @@ const first = [0x20, 0x82, 0x63, 4];
 const defaults = [...first, 0x24, 0, 0x63, 5];
 const call = [0xd1, 0x64, 0x41, 0, 0x73, 0x48];
 const read = ({
+  before = [] as number[],
+  binding = [0x20, 0x82, 0xd7],
   init = defaults,
   main = call,
   fallback = [0xd3, 0x63, 4, 0x62, 4, 3],
@@ -26,9 +28,8 @@ const read = ({
     0x2a,
     0xd6,
     0x30,
-    0x20,
-    0x82,
-    0xd7,
+    ...before,
+    ...binding,
     ...init,
   ];
   const end = prefix.length + main.length;
@@ -270,3 +271,40 @@ it("checks public property indices and charges the entire expression", () => {
     read({ init: value, budget: new Budget(budget.used - 1) }),
   ).toMatchObject({ status: "limited" });
 });
+
+it("keeps initialized locals on either side of the catch slot", () => {
+  const before = [0x20, 0x86, 1, 0x63, 4];
+  expect(
+    read({ before, init: [0x24, 0, 0x63, 5], main: [0x62, 4, 0x48] }),
+  ).toEqual({
+    status: "inferred",
+    source:
+      "var local4 = (null as String);\nvar local5 = 0;\ntry {\n  return local4;\n} catch (caught3:*) {\n  local4 = caught3;\n  throw local4;\n}",
+  });
+});
+it("finds the catch variable from the restored handler when two slots have the same null initializer", () => {
+  expect(read({ before: first, init: [], main: [0x62, 4, 0x48] })).toEqual({
+    status: "inferred",
+    source:
+      "var local4 = null;\ntry {\n  return local4;\n} catch (caught3:*) {\n  local4 = caught3;\n  throw local4;\n}",
+  });
+});
+it.each([
+  { binding: [] },
+  { binding: [0x20, 0x86, 1, 0xd7] },
+  { binding: [0x26, 0xd7] },
+  { binding: [0x24, 0, 0xd7] },
+  { binding: [0xd1, 0x24, 1, 0xc5, 0x73, 0xd7] },
+  { before: [0x20, 0x82, 0xd7] },
+  { before: [0x20, 0x82, 0xd6] },
+  { before: [0x20, 0x82, 0xd5] },
+  { before: [0xd3, 0x24, 1, 0xc5, 0x73, 0x63, 5] },
+  { before: [0x24, 0, 0x63, 4], init: [0x24, 1, 0x63, 4] },
+])(
+  "rejects a missing, duplicate or incompatible initializer in case %#",
+  (options) => {
+    expect(read({ init: [], fallback: [0xd3, 3], ...options })).toMatchObject({
+      status: "unsupported",
+    });
+  },
+);

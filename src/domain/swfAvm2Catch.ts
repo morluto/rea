@@ -62,23 +62,11 @@ const register = (input: AbcCursor, write: boolean, op = input.byte()) => {
     throw new ScriptStop("unsupported", input.offset - 1);
   return index;
 };
-const catchConversion = (
-  input: AbcCursor,
-  type: Region["type"],
-  opcode: 0x86 | 0x80,
-) => {
-  if (!type) return requireByte(input, 0x82);
-  requireByte(input, opcode);
-  const offset = input.offset;
-  if (input.uint() !== type.index) throw new ScriptStop("unsupported", offset);
-};
-const activationSlots = (input: AbcCursor, { type }: Region) => {
+const activationFrame = (input: AbcCursor) => {
   for (const op of [0xd0, 0x30, 0x57, 0x2a]) requireByte(input, op);
   const frame = register(input, true);
-  for (const op of [0x30, 0x20]) requireByte(input, op);
-  catchConversion(input, type, 0x86);
-  const caught = register(input, true);
-  return { frame, caught };
+  requireByte(input, 0x30);
+  return frame;
 };
 
 const initialValue = (input: AbcCursor, region: Region, locals: Avm2Locals) => {
@@ -97,9 +85,9 @@ const initialValue = (input: AbcCursor, region: Region, locals: Avm2Locals) => {
   switch (opcode) {
     case 0x20: {
       const op = input.byte();
-      if (op === 0x82) return source.push("null");
+      if (op === 0x82) return { type: null };
       if (op !== 0x86) throw new ScriptStop("unsupported", offset);
-      return source.push("(null as " + lexical(publicName()) + ")");
+      return { type: publicName() };
     }
     case 0x24:
       return source.push(signedByte());
@@ -140,37 +128,45 @@ const initialValue = (input: AbcCursor, region: Region, locals: Avm2Locals) => {
 const initialRegisters = (
   input: AbcCursor,
   region: Region,
-  slots: ReturnType<typeof activationSlots> | undefined,
+  handler: ReturnType<typeof handlerStart> | undefined,
   locals: Avm2Locals,
 ) => {
   const initialized = new Set<number>();
+  let hasCatch = false;
   const parameters = locals.limits.parameterNames?.length ?? 0;
   while (input.offset < region.start) {
     const offset = input.offset;
     locals.source.offset = offset;
-    initialValue(input, region, locals);
+    const nullable = initialValue(input, region, locals);
     const index = register(input, true);
+    if (index === handler?.caught) {
+      if (hasCatch || nullable?.type !== (region.type?.text ?? null))
+        throw new ScriptStop("unsupported", offset);
+      hasCatch = true;
+      continue;
+    }
+    if (nullable) {
+      const type = nullable.type;
+      locals.source.push(
+        type === null ? "null" : "(null as " + locals.lexical(type) + ")",
+      );
+    }
     if (
       index <= parameters ||
-      index === slots?.frame ||
-      index === slots?.caught ||
+      index === handler?.frame ||
       initialized.has(index)
     )
       throw new ScriptStop("unsupported", offset);
     locals.assign(index, false);
     initialized.add(index);
   }
-  if (input.offset !== region.start)
+  if (input.offset !== region.start || (handler && !hasCatch))
     throw new ScriptStop("unsupported", region.start);
   locals.source.offset = 0;
   return initialized;
 };
 
-const handlerStart = (
-  input: AbcCursor,
-  region: Region,
-  slots: ReturnType<typeof activationSlots> | undefined,
-) => {
+const handlerStart = (input: AbcCursor, region: Region, frame?: number) => {
   const { start, end, target, type } = region;
   const bytes = input.reader.bytes;
   if (target !== end && target !== end + 4)
@@ -182,23 +178,27 @@ const handlerStart = (
     destination = target + input.signed24();
   }
   input.offset = target;
-  if (slots) {
+  if (frame !== undefined) {
     requireByte(input, 0xd0);
     requireByte(input, 0x30);
-    if (register(input, false) !== slots.frame)
+    if (register(input, false) !== frame)
       throw new ScriptStop("unsupported", target);
     requireByte(input, 0x30);
-    catchConversion(input, type, 0x80);
+    if (type) {
+      requireByte(input, 0x80);
+      const offset = input.offset;
+      if (input.uint() !== type.index)
+        throw new ScriptStop("unsupported", offset);
+    } else requireByte(input, 0x82);
   }
   const caught = register(input, true);
-  if (slots && (slots.caught !== caught || caught === slots.frame))
-    throw new ScriptStop("unsupported", target);
+  if (frame === caught) throw new ScriptStop("unsupported", target);
   if (
     destination !== undefined &&
     (destination < input.offset || destination >= bytes.length)
   )
     throw new ScriptStop("unsupported", end);
-  return { caught, frame: slots?.frame, startAt: input.offset, destination };
+  return { caught, frame, startAt: input.offset, destination };
 };
 
 export const guardedBlock = (
@@ -218,10 +218,15 @@ export const guardedBlock = (
     onFallthrough?: () => void,
   ) => SwfScriptSource,
 ) => {
-  const slots = region.start ? activationSlots(input, region) : undefined;
+  const activation = region.start ? activationFrame(input) : undefined;
+  const setup = input.offset;
+  const handler =
+    activation === undefined
+      ? undefined
+      : handlerStart(input, region, activation);
+  input.offset = setup;
   const locals = new Avm2Locals(source, limits);
-  const initialized = initialRegisters(input, region, slots, locals);
-  const handler = slots ? handlerStart(input, region, slots) : undefined;
+  const initialized = initialRegisters(input, region, handler, locals);
   const segment = (
     start: number,
     end: number,
@@ -261,7 +266,7 @@ export const guardedBlock = (
         },
   );
   const { caught, frame, startAt, destination } =
-    handler ?? handlerStart(input, region, slots);
+    handler ?? handlerStart(input, region);
   const parameters = limits.parameterNames?.length ?? 0;
   if (caught <= parameters || (frame !== undefined && frame <= parameters))
     throw new ScriptStop("unsupported", region.target);
@@ -296,7 +301,7 @@ export const guardedBlock = (
     if (tail) source.emit(tail);
   } else {
     let stop = bytes.length;
-    if (destination !== undefined && !(slots && destination === startAt)) {
+    if (destination !== undefined && !(handler && destination === startAt)) {
       if (destination !== stop - 1 || bytes.at(-1) !== 0x47)
         throw new ScriptStop("unsupported", region.end);
       stop--;
