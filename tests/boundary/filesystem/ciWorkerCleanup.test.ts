@@ -1,31 +1,57 @@
+import { resolve } from "node:path";
 import { expect, it, vi } from "vitest";
 import { createVitest } from "vitest/node";
 
-import { systemProcessOwnershipHost } from "../../../src/process/ProcessOwnershipObservation.js";
-import { closeShellStubDispatcher } from "../../fixtures/shellStub.js";
-import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import ProcessOwnershipRunner from "../../processOwnershipRunner.js";
-
-it("registers each available worker cleanup once across file batches", async () => {
-  const root = await createTestTempDirectory("rea-worker-cleanup-");
-  const vitest = await createVitest({ root, config: false, watch: false });
-  const close = systemProcessOwnershipHost.close
-    ? vi.spyOn(systemProcessOwnershipHost, "close").mockResolvedValue(undefined)
-    : undefined;
+it("loads the host only for cleanup and registers each callback once", async () => {
+  const hostLoaded = vi.fn();
+  const vitest = await createVitest(
+    { config: false, watch: false, fsModuleCache: false },
+    {
+      plugins: [
+        {
+          name: "observe-worker-cleanup",
+          load(id) {
+            if (id.endsWith("/src/process/ProcessOwnershipObservation.ts"))
+              hostLoaded();
+          },
+        },
+      ],
+    },
+  );
   try {
-    const runner = new ProcessOwnershipRunner(
-      vitest.getRootProject().serializedConfig,
-    );
+    const { default: Runner } = await vitest.import<
+      typeof import("../../processOwnershipRunner.js")
+    >(resolve("tests/processOwnershipRunner.ts"));
+    const runner = new Runner(vitest.getRootProject().serializedConfig);
     const listeners: (() => unknown)[] = [];
     runner.onCleanupWorkerContext = (listener) => listeners.push(listener);
     await runner.onBeforeRunFiles();
     await runner.onBeforeRunFiles();
-    expect(listeners).toHaveLength(close ? 2 : 1);
-    expect(listeners).toContain(closeShellStubDispatcher);
-    for (const listener of listeners) await listener();
-    if (close) expect(close).toHaveBeenCalledOnce();
+    expect(hostLoaded).toHaveBeenCalledTimes(
+      process.platform === "darwin" ? 1 : 0,
+    );
+
+    const { systemProcessOwnershipHost } = await vitest.import<
+      typeof import("../../../src/process/ProcessOwnershipObservation.js")
+    >(resolve("src/process/ProcessOwnershipObservation.ts"));
+    expect(hostLoaded).toHaveBeenCalledOnce();
+    const { closeShellStubDispatcher } = await vitest.import<
+      typeof import("../../fixtures/shellStub.js")
+    >(resolve("tests/fixtures/shellStub.ts"));
+    const close = systemProcessOwnershipHost.close
+      ? vi
+          .spyOn(systemProcessOwnershipHost, "close")
+          .mockResolvedValue(undefined)
+      : undefined;
+    try {
+      expect(listeners).toHaveLength(close ? 2 : 1);
+      expect(listeners).toContain(closeShellStubDispatcher);
+      for (const listener of listeners) await listener();
+      if (close) expect(close).toHaveBeenCalledOnce();
+    } finally {
+      close?.mockRestore();
+    }
   } finally {
-    close?.mockRestore();
     await vitest.close();
   }
 });
