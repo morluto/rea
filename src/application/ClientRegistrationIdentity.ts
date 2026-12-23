@@ -47,7 +47,7 @@ import {
 } from "./MsixPackageStorage.js";
 import {
   installedReaPackageEvidence,
-  isNixProfileLauncher,
+  nixRegistrationLauncher,
   removedReaInstallation,
 } from "./InstalledReaPackage.js";
 
@@ -173,9 +173,10 @@ export const currentClientRegistrationCommand = (
     platform,
   );
   if (runtime === undefined || script === undefined) return [];
-  return isNixProfileLauncher(script, process.execPath, platform)
-    ? [script, "mcp"]
-    : [runtime, script, "mcp"];
+  const nix = nixRegistrationLauncher(script, process.execPath, platform);
+  if (nix?.kind === "profile") return [nix.path, "mcp"];
+  if (nix?.kind === "result") return [process.execPath, nix.path, "mcp"];
+  return [runtime, script, "mcp"];
 };
 
 const commandFileName = (path: string): string =>
@@ -651,6 +652,7 @@ export interface ClientRegistrationCommandFacts {
     | "runtime_script"
     | "managed_shim"
     | "nix_profile"
+    | "nix_result"
     | "direct"
     | "package_runner"
     | "unknown";
@@ -805,7 +807,14 @@ const inspectDirectRegistrationCommand = (
     }
     const selectedEntrypoint = normalizeEntrypointPath(entrypoint);
     return {
-      launch: "runtime_script",
+      launch:
+        nixRegistrationLauncher(
+          entrypoint,
+          process.execPath,
+          HOST_PLATFORM.platform,
+        )?.kind === "result"
+          ? "nix_result"
+          : "runtime_script",
       ...(selectedEntrypoint === undefined || !currentPathAvailable
         ? { identity: "unknown" }
         : entrypointOwnership(
@@ -873,13 +882,14 @@ const inspectDirectRegistrationCommand = (
         };
       }
       return {
-        launch: isNixProfileLauncher(
-          executable,
-          process.execPath,
-          HOST_PLATFORM.platform,
-        )
-          ? "nix_profile"
-          : "direct",
+        launch:
+          nixRegistrationLauncher(
+            executable,
+            process.execPath,
+            HOST_PLATFORM.platform,
+          )?.kind === "profile"
+            ? "nix_profile"
+            : "direct",
         ...(currentPathAvailable
           ? entrypointOwnership(
               directEntrypointIdentity(executable, currentCommandPath),

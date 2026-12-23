@@ -163,8 +163,12 @@ nix run . -- --version
 ```
 
 To keep this checkout's version, run `nix profile add .` and then run
-`rea setup` from the profile. A local `result` link can disappear when
-you delete the checkout.
+`rea setup` from the profile. When you run `./result/bin/rea setup`
+directly, REA records the verified package and runtime in the Nix store.
+Removing the build link no longer breaks that command while both store
+paths exist. To follow profile upgrades, run setup from the profile
+instead. If a saved command still mentions `result`, rerun setup before
+removing the link.
 
 ### Updating the Nix package
 

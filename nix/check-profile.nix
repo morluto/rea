@@ -123,6 +123,26 @@ runCommand "rea-profile-check" { nativeBuildInputs = [ jq ]; } ''
   ln -s ${rea} result
   cli="$HOME/result/bin/rea"
   setup --yes > local.json
+  jq -e --arg node "${nodejs}/bin/node" --arg cli "${rea}/bin/rea" '
+    .mcpServers.rea | .command == $node and .args == [$cli, "mcp"]
+  ' .claude.json
+  unlink result
+  export HOME="$TMPDIR/numbered"
+  mkdir "$HOME"
+  cd "$HOME"
+  ln -s ${rea} selected
+  ln -s selected result-2
+  cli="$HOME/result-2/bin/rea-agents"
+  setup --yes > numbered.json
+  jq -e --arg node "${nodejs}/bin/node" --arg cli "${rea}/bin/rea-agents" '
+    .mcpServers.rea | .command == $node and .args == [$cli, "mcp"]
+  ' .claude.json
+  export HOME="$TMPDIR/custom"
+  mkdir "$HOME"
+  cd "$HOME"
+  ln -s ${rea} result-local
+  cli="$HOME/result-local/bin/rea"
+  setup --yes > custom.json
   jq -e --arg node "${nodejs}/bin/node" --arg cli "$cli" '
     .mcpServers.rea | .command == $node and .args == [$cli, "mcp"]
   ' .claude.json
