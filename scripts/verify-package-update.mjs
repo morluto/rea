@@ -161,7 +161,7 @@ if (result.status === "failed") process.exitCode = 1;
       const result = JSON.parse(
         (
           await commands.exec(process.execPath, [harness], {
-            env: runtimeEnvironment,
+            env: { ...runtimeEnvironment, npm_config_update_notifier: "false" },
             cwd: workspace,
             signal: fixture.signal,
             diagnosticBytes: 16 * 1024 * 1024,
