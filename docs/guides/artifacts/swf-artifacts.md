@@ -513,6 +513,8 @@ when either operand is `NaN`.
 A test such as `while (++i < limit)` updates the counter even on the
 last comparison. When the test reloads the same integer register right
 after updating it, the listing keeps the assignment inside the condition.
+A test can start with debug records. A `continue` still targets the
+original start of the test, before those records.
 
 Some compilers turn a group of string case labels into equality tests
 that jump to one body. If the last comparison skips that body on a

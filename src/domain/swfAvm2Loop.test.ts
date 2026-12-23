@@ -67,6 +67,27 @@ it.each([
 );
 
 it.each([
+  [0xf0, 23],
+  [0xf1, 1, 0xef, 1, 2, 0, 23, 0xf0, 0x80, 1],
+])("keeps the update after leading loop test positions %#", (...positions) => {
+  const test = [0xc2, 1, 0xd1, 0x24, 5];
+  const body = guarded(branch(0x10, 0));
+  const plain = infer(loop(body, test, 0x15));
+  expect(plain).toMatchObject({ status: "inferred" });
+  expect(infer(loop(body, [...positions, ...test], 0x15))).toEqual(plain);
+});
+
+it("keeps debug records from hiding a real instruction or invalid file", () => {
+  const test = [0xc2, 1, 0xd1];
+  expect(infer(loop(trace, [0x02, 0xf0, 1, ...test], 0x11))).toMatchObject({
+    status: "unsupported",
+  });
+  expect(infer(loop(trace, [0xf1, 99, ...test], 0x11))).toMatchObject({
+    status: "malformed",
+  });
+});
+
+it.each([
   [0xc2, 1, 0xd0],
   [0xc2, 1, 0x62, 0],
   [0xc3, 1, 0x24, 7],

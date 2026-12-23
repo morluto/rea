@@ -9,6 +9,7 @@ interface JumpToTest {
   depth: number;
   label: number;
   test: number;
+  testOp: number;
   end: number;
   mark: number;
   body?: string;
@@ -64,7 +65,12 @@ export class Avm2Branches {
   }
 
   get startsLoopTest() {
-    return this.#loop?.test === this.source.offset;
+    return this.#loop?.testOp === this.source.offset;
+  }
+
+  afterDebug(input: AbcCursor) {
+    const loop = this.#loop;
+    if (loop && this.startsLoopTest) loop.testOp = input.offset;
   }
 
   startSwitch(input: AbcCursor) {
@@ -339,6 +345,7 @@ export class Avm2Branches {
           depth: this.#arms.length,
           label: input.offset,
           test: target,
+          testOp: target,
           end: boundary,
           mark: source.statements.length,
         });
