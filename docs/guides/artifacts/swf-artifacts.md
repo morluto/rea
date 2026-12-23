@@ -178,7 +178,10 @@ Each entry in `methods` gives a method index and its code range in the
 extracted ABC file. `parameters` lists names and declared types in register
 order. `return_type` gives the result type. Missing names and unresolved
 types are null. Inferred source labels unnamed parameters `arg1`, `arg2` and
-so on. It leaves ambiguous bindings and untracked locals unsupported.
+so on. The first unconditional write to a local creates a name based on
+its register number, such as `local3`. Later reads, assignments and integer
+updates use the same name. A read before initialization, a first write
+inside a branch or a name collision can prevent reconstruction.
 
 `reconstruction` describes that body alone. The reader
 can infer calls, property reads and writes, literal values, arithmetic,

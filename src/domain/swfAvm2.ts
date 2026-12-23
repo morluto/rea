@@ -1,6 +1,7 @@
 import type { Budget } from "./budget.js";
 import type { AbcPools } from "./swfAbc.js";
 import { Avm2Branches } from "./swfAvm2Branches.js";
+import { Avm2Locals } from "./swfAvm2Locals.js";
 import { AbcCursor } from "./swfAbcCursor.js";
 import {
   inferScript,
@@ -89,21 +90,8 @@ export const inferAvm2 = (
     const fail = (status: "malformed" | "unsupported"): never => {
       throw new ScriptStop(status, source.offset);
     };
-    const parameters = (limits.parameterNames ?? []).map(
-      (name, i) => name ?? `arg${i + 1}`,
-    );
-    if (parameters.length >= limits.locals) return fail("malformed");
-    const bindings = new Set(parameters);
-    if (
-      bindings.size !== parameters.length ||
-      ["undefined", "NaN", "Infinity"].some((name) => bindings.has(name))
-    )
-      return fail("unsupported");
-    for (const name of bindings) scriptIdentifier(name, 0);
-    const lexical = (text: string) => {
-      if (bindings.has(text.split(".", 1)[0]!)) return fail("unsupported");
-      return text;
-    };
+    const locals = new Avm2Locals(source, limits);
+    const lexical = (text: string) => locals.lexical(text);
     const property = (id = input.uint()) => {
       const name = pools.names[id];
       if (!id || name === undefined) return fail("malformed");
@@ -304,12 +292,23 @@ export const inferAvm2 = (
           case 0xd2:
           case 0xd3: {
             const index = op === 0x62 ? input.uint() : op - 0xd0;
-            if (index >= limits.locals) return fail("malformed");
-            const name = index === 0 ? "this" : parameters[index - 1];
-            if (name === undefined) return fail("unsupported");
-            source.push(name);
+            source.push(locals.read(index));
             break;
           }
+          case 0x63:
+          case 0xd4:
+          case 0xd5:
+          case 0xd6:
+          case 0xd7:
+            locals.assign(
+              op === 0x63 ? input.uint() : op - 0xd4,
+              branches.active,
+            );
+            break;
+          case 0xc2:
+          case 0xc3:
+            locals.updateInteger(input.uint(), op === 0xc2 ? "+" : "-");
+            break;
           case 0xf0:
             input.uint();
             break;
