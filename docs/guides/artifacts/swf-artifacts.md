@@ -306,6 +306,19 @@ an integer update leaves the old value for an immediate return or local
 write, a temporary such as `saved22` preserves it. The number identifies
 the update's byte offset in the method.
 
+A field or indexed update can also duplicate a value before copying it to
+a fresh register. For example, a getter in `return item.n++` must run only
+once. A temporary holds the original value when the copy needs an integer
+conversion. The write can then use the original value and the method can
+return the converted copy. This pattern requires a direct return or store
+and a receiver and key that can stay on the stack without repeating work.
+When the target comes from a scope lookup, the listing saves it before
+evaluating the right side. In `AVM2.findproperty(1)` and `AVM2.findpropstrict(1)`,
+the number is the original ABC multiname index. For a chain such as
+`return m = n = read()`, the listing can save both targets left to right,
+evaluate the call once, then write `n` before `m`. This requires the same
+temporary register on both writes.
+
 `reconstruction` describes that body alone. The reader
 can infer calls, property reads and writes, literal values, arithmetic,
 constructors, superclass calls and returns. It preserves the order of

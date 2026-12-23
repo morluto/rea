@@ -188,10 +188,15 @@ export const inferAvm2 = (
         return `(${receiver}).${qualifier}${label}`;
       }
       const base = source.pop(true);
-      if (base.scopeName === name.id) return lexical(name.text);
-      if (base.scopeName !== undefined || name.qualified)
+      if (base.scope?.id === name.id && !base.text) return lexical(name.text);
+      if ((base.scope && base.scope.id !== name.id) || name.qualified)
         return fail("unsupported");
       return `(${base.text}).${name.text}`;
+    };
+    const writeProperty = () => {
+      const name = address();
+      const assigned = source.pop().text;
+      source.emit(`${member(name)} = ${assigned};`);
     };
     const args = () => {
       const count = input.uint();
@@ -282,6 +287,12 @@ export const inferAvm2 = (
             );
             break;
           }
+          case 0x2a:
+            if (source.stack.length >= limits.maxStack)
+              return fail("malformed");
+            if (branches.active) return fail("unsupported");
+            locals.duplicateForStore(input, writeProperty);
+            break;
           case 0x30:
             if (branches.active) return fail("unsupported");
             if (++scopes > limits.scopeLimit) return fail("malformed");
@@ -363,26 +374,26 @@ export const inferAvm2 = (
           case 0x5d:
           case 0x5e: {
             const name = typeReference();
-            source.stack.push({ text: "", scopeName: name.id });
+            source.stack.push({
+              text: "",
+              scope: { id: name.id, strict: op === 0x5d },
+            });
             break;
           }
           case 0x60:
             source.push(lexical(typeReference().text), "lexical");
             break;
           case 0x61:
-          case 0x68: {
-            const name = address();
-            const assigned = source.pop().text;
-            source.emit(`${member(name)} = ${assigned};`);
+          case 0x68:
+            writeProperty();
             break;
-          }
           case 0x64:
             if (!scopes && !limits.initialScope) return fail("malformed");
             source.push(`${lexical("AVM2")}.global`);
             break;
           case 0x66: {
             const id = input.uint();
-            if (source.stack.at(-1)?.scopeName === id) {
+            if (source.stack.at(-1)?.scope?.id === id) {
               source.push(member(typeReference(id)), "lexical");
             } else source.push(member(address(id)));
             break;
