@@ -2229,6 +2229,7 @@
 * **ci:** add matching coverage counters after Istanbul normalizes locations ([#23326](https://github.com/morluto/rea/issues/23326)) ([ac8568a](https://github.com/morluto/rea/commit/ac8568a296a42458950f87c1e0b192f5bcf13458))
 * **ci:** avoid exponential evaluation of shared platform gate constants ([#21671](https://github.com/morluto/rea/issues/21671)) ([7182ee7](https://github.com/morluto/rea/commit/7182ee7e50a4bba2722c421c654b8a8f486375b9))
 * **ci:** avoid exponential expansion of shared empty test case arrays ([#21727](https://github.com/morluto/rea/issues/21727)) ([7560202](https://github.com/morluto/rea/commit/7560202be980fecd9c06936ecaaa79b6779efbc1))
+* **ci:** avoid loading Zod for Vitest timing history ([#23930](https://github.com/morluto/rea/issues/23930)) ([811eee9](https://github.com/morluto/rea/commit/811eee97f08456041d06f4cfd20dd22caa6937d0))
 * **ci:** avoid rewinding the package for Python bridge checks ([#20841](https://github.com/morluto/rea/issues/20841)) ([29c3255](https://github.com/morluto/rea/commit/29c3255b13e566d21fc9d3528798fbd17328fdcd))
 * **ci:** balance complete fast runs with median file timings ([#23281](https://github.com/morluto/rea/issues/23281)) ([5e53a77](https://github.com/morluto/rea/commit/5e53a776683fa9d82f6abbffd0ab56ab008afd17))
 * **ci:** balance full test shards using median timings ([#20111](https://github.com/morluto/rea/issues/20111)) ([71ea219](https://github.com/morluto/rea/commit/71ea219f8ac2e386c519b3e68aeb7b473b30d577))
