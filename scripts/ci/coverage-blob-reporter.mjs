@@ -65,7 +65,7 @@ function blobProjects(projects) {
   });
 }
 
-function fastReportModules(modules) {
+function reportModules(modules) {
   const copies = new Map();
   const empty = { annotations: [], artifacts: [], benchmarks: [] };
   const fields = Object.keys(empty);
@@ -97,10 +97,7 @@ export default class CoverageBlobReporter extends ReportersMap.blob {
     );
   }
   onTestRunEnd(modules, errors) {
-    return super.onTestRunEnd(
-      this.coverage ? modules : fastReportModules(modules),
-      errors,
-    );
+    return super.onTestRunEnd(reportModules(modules), errors);
   }
   onCoverage(coverage) {
     const files = coverage.toJSON();
