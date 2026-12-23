@@ -172,6 +172,20 @@ associated with a handler. A conditional record also preserves its raw
 specify more than one event. The inferred source covers the handler body.
 The extracted bytes omit the button graphics, sizes and conditions.
 
+### Read handler declarations
+
+When the recorded conditions have an ActionScript spelling,
+`format_metadata.handler_header` shows the declaration. For example, a
+button with the release flag and key code 13 has the header
+`on (release, keyPress "<Enter>")`. A clip that listens for each frame has
+`onClipEvent (enterFrame)`. Read the body separately in
+`reconstruction.source` when available.
+
+The reader omits the header for unrecognized keys, transitions without
+a matching event name and combined clip events that require different
+declarations. It gives script bodies priority if the shared allowance
+runs low. The original event flags and action bytes remain available.
+
 ### Read ActionScript 1 and 2
 
 For an AVM1 action list, check `format_metadata.reconstruction`.
@@ -292,6 +306,19 @@ an integer update leaves the old value for an immediate return or local
 write, a temporary such as `saved22` preserves it. The number identifies
 the update's byte offset in the method.
 
+A field or indexed update can also duplicate a value before copying it to
+a fresh register. For example, a getter in `return item.n++` must run only
+once. A temporary holds the original value when the copy needs an integer
+conversion. The write can then use the original value and the method can
+return the converted copy. This pattern requires a direct return or store
+and a receiver and key that can stay on the stack without repeating work.
+When the target comes from a scope lookup, the listing saves it before
+evaluating the right side. In `AVM2.findproperty(1)` and `AVM2.findpropstrict(1)`,
+the number is the original ABC multiname index. For a chain such as
+`return m = n = read()`, the listing can save both targets left to right,
+evaluate the call once, then write `n` before `m`. This requires the same
+temporary register on both writes.
+
 `reconstruction` describes that body alone. The reader
 can infer calls, property reads and writes, literal values, arithmetic,
 constructors, superclass calls and returns. It preserves the order of
@@ -316,6 +343,19 @@ variable, `AVM2.istypelate(value, type)` and `AVM2.astypelate(value, type)`
 preserve the runtime lookup without guessing which class it selects.
 If a parameter hides the type name or the printed conversion function,
 the reader stops at that instruction.
+
+Fields and method signatures retain the qualified Vector type from the
+ABC pool, including nested elements and a wildcard such as
+`__AS3__.vec.Vector.<*>`. The reader follows both earlier and later
+references. An ambiguous element or an unknown generic base leaves
+the type unresolved. A cycle or an invalid pool index makes the block
+malformed. You can still extract the original bytes.
+
+Type tests, casts and coercions can use these same static types. For
+a runtime application of one type argument, the listing keeps the
+operation explicit. For example,
+`AVM2.applytype(__AS3__.vec.Vector, int)` applies the argument before
+the constructor runs. The reader leaves the runtime result unknown.
 
 A static name with exactly one package namespace in its lookup set can
 identify a type, member or class. A set with several namespaces stays
