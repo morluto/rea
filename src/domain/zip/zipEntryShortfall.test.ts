@@ -132,6 +132,17 @@ const descriptorEntry = (
   return Buffer.concat([local, data, descriptor.subarray(signed ? 0 : 4)]);
 };
 
+it.each([12, 20])(
+  "keeps the entry boundary undetermined after %i zero bytes of stored data",
+  async (length) => {
+    const file = descriptorEntry(Buffer.alloc(80), length === 20, false);
+    expect(await shortfallAt(file, 31 + length)).toMatchObject({
+      offset: 0,
+      field: "data",
+    });
+  },
+);
+
 it.each([
   [false, true],
   [true, true],

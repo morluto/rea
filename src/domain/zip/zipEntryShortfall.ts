@@ -142,15 +142,16 @@ const unsignedDescriptorBefore = (
   window: BinaryReader,
   at: number,
   entryBytes: number,
+  minimumDataBytes = 0,
 ): boolean => {
   const narrow = entryBytes - UNSIGNED_DESCRIPTOR_BYTES;
   const wide = entryBytes - ZIP64_UNSIGNED_DESCRIPTOR_BYTES;
   return (
-    (narrow >= 0 &&
+    (narrow >= minimumDataBytes &&
       at >= UNSIGNED_DESCRIPTOR_BYTES &&
       window.u32(at - 12) !== DATA_DESCRIPTOR_SIGNATURE &&
       window.u32(at - 8) === narrow) ||
-    (wide >= 0 &&
+    (wide >= minimumDataBytes &&
       at >= ZIP64_UNSIGNED_DESCRIPTOR_BYTES &&
       window.u32(at - 20) !== DATA_DESCRIPTOR_SIGNATURE &&
       window.u32(at - 16) === wide % 2 ** 32 &&
@@ -197,6 +198,7 @@ const deferredEntryEnd = async (
         window,
         bytes.length,
         fileSize - dataOffset,
+        1,
       )
         ? fileSize
         : unfollowed;

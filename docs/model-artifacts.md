@@ -429,7 +429,9 @@ available and 317 required bytes.
 data. For these entries REA searches the data for a descriptor whose compressed
 size matches its position and that is followed by another ZIP record or the end
 of the file. It recognizes 32-bit and ZIP64 descriptors, with or without the
-optional signature. If it finds none and the end record is missing, the result
+optional signature. At the end of the file, an unsigned descriptor must
+describe a nonempty entry to establish its boundary. If the scan finds no
+descriptor and the end record is missing, the result
 is `truncated` with field `data` and no byte counts. The reason states that
 where the entry ends is undetermined. This search reads the file up to its end.
 A file that ends exactly at an entry boundary, or whose local headers defer
