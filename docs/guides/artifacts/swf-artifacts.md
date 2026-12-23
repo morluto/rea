@@ -506,6 +506,10 @@ value and rejoin before the branch back to the body. A nested loop
 must finish before its enclosing test and stay within its conditional
 arm. A jump between loop bodies prevents reconstruction. More than
 32 nested loops return `limited`.
+If the initial jump skips only the label, the first iteration begins
+before the test. When the loop has statements, the listing shows
+`do { ... } while (condition);` so those statements run at least once.
+
 For a branch that jumps when `x >= 5` is false, the fallthrough arm reads
 `if ((x >= 5))`. Keeping the original comparison preserves its behavior
 when either operand is `NaN`.
