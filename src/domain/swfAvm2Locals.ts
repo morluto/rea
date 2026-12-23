@@ -18,6 +18,7 @@ export class Avm2Locals {
   readonly #names = new Map<number, string>([[0, "this"]]);
   readonly #bindings = new Set<string>();
   readonly #references = new Set<string>();
+  #indexRegister: number | undefined;
 
   constructor(
     readonly source: ScriptExpressions,
@@ -74,6 +75,12 @@ export class Avm2Locals {
     this.source.emit(`var ${name} = ${expression};`);
   }
 
+  #captureReceiver(text: string) {
+    const receiver = `receiver${this.source.offset}`;
+    this.#declare(receiver, text);
+    return receiver;
+  }
+
   assign(index: number, conditional: boolean) {
     const existing = this.#lookup(index);
     const value = this.source.pop();
@@ -113,15 +120,39 @@ export class Avm2Locals {
     }
   }
 
+  emitPropertyWrite(
+    statement: string,
+    input: AbcCursor,
+    readIndex: () => void,
+  ) {
+    const index = this.#indexRegister;
+    this.#indexRegister = undefined;
+    const source = this.source;
+    if (index === undefined || !source.stack.length)
+      return source.emit(statement);
+    const collection = source.pop();
+    if (this.#register(input, "read") !== index)
+      throw new ScriptStop("unsupported", source.offset);
+    source.emit(statement);
+    source.stack.push(collection);
+    source.push(this.read(index), "local");
+    readIndex();
+  }
+
   duplicateForStore(input: AbcCursor, writeProperty: () => void) {
     const source = this.source;
     const value = source.pop();
     const prefix = source.stack;
     const scoped = prefix.every((item) => item.scope !== undefined);
     const chained = scoped && prefix.length === 2;
+    const indexed =
+      prefix.length === 2 &&
+      !prefix[0]!.scope &&
+      !prefix[0]!.namespace &&
+      (prefix[1]!.scope !== undefined || prefix[1]!.known === "local");
     if (
       prefix.length > 2 ||
-      (!scoped && prefix.some((item) => item.known !== "local"))
+      (!scoped && !indexed && prefix.some((item) => item.known !== "local"))
     )
       throw new ScriptStop("unsupported", source.offset);
     const convert = input.reader.bytes[input.offset] === 0x73;
@@ -139,22 +170,29 @@ export class Avm2Locals {
     if (chained && (convert || next !== store))
       throw new ScriptStop("unsupported", source.offset);
     const held = prefix.splice(0);
+    if (indexed) {
+      this.#indexRegister = index;
+      if (held[0]!.known !== "local")
+        held[0] = {
+          text: this.#captureReceiver(held[0]!.text),
+          known: "local",
+        };
+    }
     for (const [i, item] of held.entries()) {
       const scope = item.scope;
       if (!scope) continue;
       const target = "target" + source.offset + (chained ? "_" + i : "");
-      this.#reserve(target);
       const operation = scope.strict ? "findpropstrict" : "findproperty";
-      source.emit(
-        `var ${target} = ${this.lexical("AVM2")}.${operation}(${scope.id});`,
+      this.#declare(
+        target,
+        `${this.lexical("AVM2")}.${operation}(${scope.id})`,
       );
       held[i] = { text: target, scope };
     }
     let saved: string | undefined;
     if (convert) {
       saved = `saved${source.offset}`;
-      this.#reserve(saved);
-      source.emit(`var ${saved} = ${value.text};`);
+      this.#declare(saved, value.text);
       source.push(`int(${saved})`);
     } else source.stack.push(value);
     this.assign(index, false);
@@ -189,10 +227,7 @@ export class Avm2Locals {
       if (source.pop().text !== name)
         throw new ScriptStop("unsupported", source.offset);
       if (source.stack.length === 1 && code[input.offset] === 0x66) {
-        const collection = source.pop();
-        receiver = `receiver${source.offset}`;
-        this.#reserve(receiver);
-        source.emit(`var ${receiver} = ${collection.text};`);
+        receiver = this.#captureReceiver(source.pop().text);
       } else if (
         source.stack.length ||
         !(

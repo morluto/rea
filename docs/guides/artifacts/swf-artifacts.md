@@ -323,6 +323,10 @@ write or indexed read, a temporary such as `saved22` preserves it. The
 number identifies the update's byte offset in the method. For
 `items[i++]`, a separate temporary holds the collection before the
 increment, even when a call supplies the collection.
+The same order matters with a counter stored on an object. In
+`items[other.pos++]`, the listing evaluates `items` first, updates
+`other.pos` once and uses the saved index for the read. The register
+that supplies the index must match the one saved by the update.
 
 A field or indexed update can also duplicate a value before copying it to
 a fresh register. For example, a getter in `return item.n++` must run only
