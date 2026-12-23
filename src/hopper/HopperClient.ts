@@ -111,9 +111,9 @@ import {
   DEFAULT_BRIDGE_MAX_REPLY,
   type BridgeMaxReplyBytes,
 } from "../config/bridgeMaxReplyBytes.js";
+import type { BridgeRequestActivity } from "../providers/BridgeRequestActivity.js";
 import {
   HopperRequestQueue,
-  type HopperRequestActivity,
   type HopperRequestFailure,
 } from "./HopperRequestQueue.js";
 import {
@@ -348,7 +348,7 @@ export class HopperClient<
     return this.#lineage.snapshot();
   }
 
-  requestActivity(): HopperRequestActivity | null {
+  requestActivity(): BridgeRequestActivity | null {
     return this.#requests.activity();
   }
 

@@ -1,3 +1,4 @@
+import { bridgeRequestActivitySnapshots } from "../providers/BridgeRequestActivity.js";
 import { retainCloseOutcome } from "../domain/engineCloseReport.js";
 import {
   projectSessionError,
@@ -205,6 +206,7 @@ export type GhidraProviderClientFactory = (
       | "operationHealthSnapshot"
       | "unsavedCloseReport"
       | "runtimeLineage"
+      | "requestActivity"
       | "readTargetSnapshot"
       | "readTargetSnapshotRanges"
       | "hashTargetSnapshot"
@@ -1606,6 +1608,11 @@ export const createGhidraProviderClient = (input: {
             },
           ];
     },
+    requestActivitySnapshots: () =>
+      bridgeRequestActivitySnapshots(
+        committedProfile.provider,
+        client.requestActivity?.(),
+      ),
     runtimeLineageSnapshots: () => {
       const observation = client.runtimeLineage?.() ?? null;
       return observation === null

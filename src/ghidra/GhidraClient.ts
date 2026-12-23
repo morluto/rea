@@ -1125,6 +1125,10 @@ export class GhidraClient {
     return structuredClone(this.#diagnostics());
   }
 
+  requestActivity() {
+    return this.#requestQueue.activity();
+  }
+
   runtimeLineage() {
     return this.#lineage.snapshot();
   }

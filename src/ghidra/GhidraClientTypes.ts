@@ -25,7 +25,7 @@ export interface GhidraRequestOptions {
   readonly interrupt?: AbortSignal;
   readonly timeoutMs?: number;
   readonly limits?: GhidraAdmittedLimits;
-  readonly onAdmitted?: () => void;
+  readonly onAdmitted?: (requestId: number) => void;
 }
 
 export interface GhidraAdmittedLimits {
