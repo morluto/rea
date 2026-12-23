@@ -91,11 +91,15 @@ export const DEFAULT_VPK_READER_LIMITS = {
   tree_bytes: 64 * 1024 * 1024,
   entry_count: DEFAULT_ARTIFACT_MEMBER_COUNT,
   path_bytes: 64 * 1024 * 1024,
+  path_parts: 256,
+  path_nodes: 250_000,
 };
 export const vpkReaderLimitsSchema = z.strictObject({
   tree_bytes: representedBytes,
   entry_count: count,
   path_bytes: bytes,
+  path_parts: count,
+  path_nodes: count,
 });
 export type VpkReaderLimits = z.output<typeof vpkReaderLimitsSchema>;
 
@@ -373,10 +377,12 @@ export const artifactReaderLimitsInputSchema = z.strictObject({
       tree_bytes: vpkReaderLimitsSchema.shape.tree_bytes.exactOptional(),
       entry_count: vpkReaderLimitsSchema.shape.entry_count.exactOptional(),
       path_bytes: vpkReaderLimitsSchema.shape.path_bytes.exactOptional(),
+      path_parts: vpkReaderLimitsSchema.shape.path_parts.exactOptional(),
+      path_nodes: vpkReaderLimitsSchema.shape.path_nodes.exactOptional(),
     })
     .exactOptional()
     .describe(
-      `Valve VPK admission; omitted fields use ${JSON.stringify(DEFAULT_VPK_READER_LIMITS)}. Tree bytes bound the directory tree before it is read; the entry count bounds listed members; path bytes bound the full member paths, which repeat shared directory names, before they are built.`,
+      `Valve VPK admission; omitted fields use ${JSON.stringify(DEFAULT_VPK_READER_LIMITS)}. Tree bytes bound the directory tree before it is read; the entry count bounds listed members; path bytes bound the full member paths, which repeat shared directory names, before they are built; path parts bound the depth of one path and path nodes the distinct files and directories in the path tree.`,
     ),
   android_vbmeta: z
     .strictObject({

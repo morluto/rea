@@ -268,6 +268,66 @@ describe("VPK reader", () => {
     });
   });
 
+  it("keeps the members read before a path deeper than the depth limit", async () => {
+    const image = vpk([
+      {
+        extension: "txt",
+        directory: " ",
+        name: "first",
+        data: Buffer.from("first"),
+      },
+      {
+        extension: "txt",
+        directory: Array(DEFAULT_VPK_READER_LIMITS.path_parts)
+          .fill("a")
+          .join("/"),
+        name: "deep",
+      },
+    ]);
+    const causes: unknown[] = [];
+    const { contents } = await readArtifactEntries(
+      new VpkArtifactReader(await write(image)),
+      (cause) => causes.push(cause),
+    );
+    expect([...contents.keys()]).toEqual(["first.txt"]);
+    expect(causes).toEqual([
+      expect.objectContaining({
+        reason: "limit",
+        readerLimit: expect.objectContaining({
+          parameter: "artifact_limits.vpk.path_parts",
+          effective_value: DEFAULT_VPK_READER_LIMITS.path_parts,
+        }),
+      }),
+    ]);
+  });
+
+  it("refuses a small tree whose nested directories expand past the node limit", async () => {
+    const nested = Array(253).fill("a").join("/");
+    const image = vpk(
+      Array.from({ length: 1000 }, (_, index) => ({
+        extension: "txt",
+        directory: `${String(index)}/${nested}`,
+        name: "f",
+      })),
+    );
+    expect(image.length).toBeLessThan(600 * 1024);
+    const causes: unknown[] = [];
+    const { entries } = await readArtifactEntries(
+      new VpkArtifactReader(await write(image)),
+      (cause) => causes.push(cause),
+    );
+    expect(entries).toHaveLength(980);
+    expect(causes).toEqual([
+      expect.objectContaining({
+        reason: "limit",
+        readerLimit: expect.objectContaining({
+          parameter: "artifact_limits.vpk.path_nodes",
+          effective_value: DEFAULT_VPK_READER_LIMITS.path_nodes,
+        }),
+      }),
+    ]);
+  });
+
   it("reports size and tree disagreements", async () => {
     const image = Buffer.concat([
       vpk(LOCAL, { trailingTreeBytes: 5 }),
@@ -302,6 +362,16 @@ describe("VPK reader", () => {
       { ...DEFAULT_VPK_READER_LIMITS, path_bytes: 30 },
       undefined,
       "artifact_limits.vpk.path_bytes",
+    ],
+    [
+      { ...DEFAULT_VPK_READER_LIMITS, path_parts: 2 },
+      undefined,
+      "artifact_limits.vpk.path_parts",
+    ],
+    [
+      { ...DEFAULT_VPK_READER_LIMITS, path_nodes: 2 },
+      undefined,
+      "artifact_limits.vpk.path_nodes",
     ],
     [DEFAULT_VPK_READER_LIMITS, 8, "artifact_limits.expanded_bytes"],
   ] as const)(

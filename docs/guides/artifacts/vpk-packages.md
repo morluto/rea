@@ -41,6 +41,9 @@ listed members and follows the `artifact.member_count` setting when omitted.
 `artifact_limits.vpk.path_bytes` (default 64 MiB) bounds the UTF-8 bytes of all
 full member paths. The tree stores a directory name once, but each member's path
 repeats it, so a small tree can expand to far more path text.
+`artifact_limits.vpk.path_parts` (default 256) bounds the depth of one path.
+`artifact_limits.vpk.path_nodes` (default 250000) bounds the distinct files and
+directories in the package's path tree.
 Members stored in this file count toward `artifact_limits.expanded_bytes`.
 
 ## Limitations
@@ -51,8 +54,8 @@ Members stored in this file count toward `artifact_limits.expanded_bytes`.
   version 2 header declares, is listed without bytes.
 - A version 2 size that disagrees with the file, or a tree that ends before its
   declared size, is reported as a limitation.
-- A damaged tree record, `entry_count` or `path_bytes` stops the read. The
-  failure keeps the members before that point as partial Evidence with
+- A damaged tree record, `entry_count`, `path_bytes`, `path_parts` or
+  `path_nodes` stops the read. The failure keeps the members before that point as partial Evidence with
   `unknown` coverage.
 - Maps, materials, models and compiled resources inside a package are not
   decoded.

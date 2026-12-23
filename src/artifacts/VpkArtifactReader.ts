@@ -22,6 +22,7 @@ import type { VpkMetadata } from "../domain/formatMetadata/vpkMetadata.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import {
   ArtifactEntryContentUnavailable,
+  ArtifactPathRegistry,
   ArtifactReaderFailure,
   artifactParseFailure,
   artifactReaderLimitFailure,
@@ -127,6 +128,11 @@ export class VpkArtifactReader extends PositionalArtifactReader<
       const entries: VpkArtifactEntry[] = [];
       const archives = new Set<number>();
       let archiveEntries = 0;
+      const paths = new ArtifactPathRegistry({
+        group: "vpk",
+        maxParts: this.limits.path_parts,
+        maxNodes: this.limits.path_nodes,
+      });
       const pathBytes = new Budget(this.limits.path_bytes);
       const parsed = vpkEntries(tree, header, (bytes) => {
         pathBytes.charge(bytes, () =>
@@ -157,6 +163,7 @@ export class VpkArtifactReader extends PositionalArtifactReader<
               entries.length + 1,
               "memory",
             );
+          paths.reservePath(next.value.path);
           const { metadata } = next.value;
           if (
             metadata.storage === "archive" &&

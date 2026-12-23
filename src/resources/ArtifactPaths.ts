@@ -97,7 +97,7 @@ export class ArtifactPathRegistry {
 
   constructor(
     private readonly budget?: {
-      readonly group: "bun" | "dotnet_bundle" | "deno";
+      readonly group: "bun" | "dotnet_bundle" | "deno" | "vpk";
       readonly maxParts: number;
       readonly maxNodes: number;
     },
@@ -127,8 +127,11 @@ export class ArtifactPathRegistry {
   }
 
   #visit(path: string, kind?: DestinationEntryKind): void {
-    const parts = path.split("/");
     const budget = this.budget;
+    const parts = path.split(
+      "/",
+      budget === undefined ? undefined : budget.maxParts + 1,
+    );
     if (budget !== undefined && parts.length > budget.maxParts)
       throw artifactReaderLimitFailure(
         `artifact_limits.${budget.group}.path_parts`,
