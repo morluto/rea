@@ -146,6 +146,13 @@ For example, a discarded method result may appear as
 before looking up the callee. The reader accepts literal arguments and stops
 when printing a call could reorder reads or side effects.
 
+Array and object initializers use the same argument order. For example,
+pushing `30`, `20`, `10` and the count `3` before `InitArray` produces
+`[10, 20, 30]`. Literal collections can be nested. Object keys must be
+distinct string literals. Movies before version 7 compare keys without
+regard to case. A `__proto__` key or an element with a deferred read stops
+reconstruction.
+
 The reader can show a `for` loop when an assignment immediately before the
 test and an increment or decrement at the end of the body use the same
 variable. Other supported loops appear as `while`. The original source
@@ -183,7 +190,11 @@ the interfaces a class implements or an interface extends. `is_sealed`
 and `is_final` preserve the declaration flags. Older records can omit
 these flags and `kind`. Look at `instance_traits` and
 `class_traits` for slots, constants, accessors, functions, methods and
-nested classes. Follow `method_index` to a body, even when the method
+nested classes. Method, getter and setter traits preserve `is_final` and
+`is_override`. When a script declares any traits, `script_traits[i]` lists
+the traits for `script_initializers[i]`. A class trait's `class_index`
+points into `classes`. Scripts without traits keep their position with
+an empty list. Follow `method_index` to a body, even when the method
 itself has no recorded name. An unresolved name is null.
 `method_count` counts all declarations. When a method has no body, look
 up its `method_index` in `methods_without_bodies` for its name, parameters
@@ -215,6 +226,11 @@ bytecode instructions. Both operands are evaluated before the instruction
 converts them to integers. For example, in `AVM2.add_i(a, f())` the call
 to `f` happens before the conversion of `a`.
 
+For a call through a function value, `AVM2.call(fn, receiver, value)`
+preserves the receiver and argument order. `AVM2.global` denotes the global
+scope. `AVM2.newfunction(11)` creates a closure over the current scope.
+Look up method index 11 in the same ABC block to read its body.
+
 The listing also shows numeric and Boolean conversions, unary operators
 and type checks. For `is` and `as`, the type must come from a named
 reference such as `String` or `model.Item`. If a parameter hides the
@@ -239,6 +255,7 @@ immediately after that initial jump.
 For a branch that jumps when `x >= 5` is false, the fallthrough arm reads
 `if ((x >= 5))`. Keeping the original comparison preserves its behavior
 when either operand is `NaN`.
+
 A pair of branches that each leave one value can form a conditional
 expression, such as `trace((flag ? "ok" : "no"));`. Neither arm may emit
 statements or replace an earlier operand, such as the receiver of a call.
@@ -246,12 +263,15 @@ The listing can also keep a boolean default when only one path replaces
 it, as in `flag ? Boolean(x) : false`. When this expression controls a
 loop, the back edge must reach the start of the full test or its label.
 A jump into either arm leaves the loop unsupported.
-Statement branches must balance the
-operand stack. Both forms leave the
+Statement branches must balance the operand stack. Both forms leave the
 scope stack alone.
-A return at the end of an arm stays inside the condition. A returned value
-on the other path appears after the guard. The reader skips an unreachable
-jump after a return only when it ends the arm and points to the method end.
+
+A `return` or `throw` at the end of an arm stays inside the condition.
+The other path appears after the guard. The reader can skip an unreachable
+jump ending that arm when it leads to the end of an enclosing arm, a final
+void return or the method end. A discarded call still appears as a statement.
+Other discarded expressions appear as `void (expression);` to preserve
+observable effects such as a getter call.
 More than 32 nested branches return `limited`. For indexed reads, writes and
 calls such as `(items)[key](value)`, the runtime name must use the single
 public namespace. For `RTQName`, a literal `pushnamespace` can supply the
@@ -273,7 +293,7 @@ as `AVM2.coerce(value, model.Item)` records the bytecode operation. A failed
 type check can throw, so replacing it with `value as model.Item` would change
 the behavior.
 
-A final `lookupswitch` can produce a `switch` when each arm returns.
+A final `lookupswitch` can produce a `switch` when each arm returns or throws.
 Labels that share a target share one body. A table with more than 4,096
 cases returns `limited`. Fallthrough and nested switches remain unsupported.
 

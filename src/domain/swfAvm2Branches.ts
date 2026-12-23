@@ -134,7 +134,13 @@ export class Avm2Branches {
     const end = input.reader.bytes.length;
     if (target < 0 || target > end)
       throw new ScriptStop("malformed", input.offset - 4);
-    if (target !== end) throw new ScriptStop("unsupported", input.offset - 4);
+    const finalVoid = target === end - 1 && input.reader.u8(target) === 0x47;
+    const enclosingEnd = this.#arms.at(-2)?.end;
+    if (
+      target <= input.offset ||
+      (target !== end && !finalVoid && target !== enclosingEnd)
+    )
+      throw new ScriptStop("unsupported", input.offset - 4);
     return false;
   }
 

@@ -219,12 +219,20 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
             throw new ScriptStop("malformed", input.offset);
         });
       if (record) {
-        reserve(96);
+        const member =
+          kind === "method" || kind === "getter" || kind === "setter";
+        reserve(member ? 136 : 96);
         rows.push({
           name: keep(name),
           kind,
           method_index,
           class_index,
+          ...(member
+            ? {
+                is_final: Boolean(flags & 16),
+                is_override: Boolean(flags & 32),
+              }
+            : {}),
           declared_type: keep(declared_type),
         });
       }
@@ -262,10 +270,11 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
     });
   }
   const script_initializers: number[] = [];
+  const script_traits: ReturnType<typeof traits>[] = [];
   input.repeat(input.uint(), () => {
-    reserve(10);
+    reserve(14);
     script_initializers.push(methodIndex());
-    traits(false);
+    script_traits.push(traits(true));
   });
   const describe = (method_index: number) => {
     const signature = signatures[method_index]!;
@@ -317,6 +326,8 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
           : inferAvm2(body, pools, budget, {
               maxStack,
               locals,
+              initialScope,
+              methodCount: signatures.length,
               scopeLimit: maxScope - initialScope,
               parameterNames: signature.parameters.map(({ name }) => name),
             }),
@@ -339,6 +350,7 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
     method_count: signatures.length,
     ...(methods_without_bodies.length ? { methods_without_bodies } : {}),
     script_initializers,
+    ...(script_traits.some((rows) => rows.length > 0) ? { script_traits } : {}),
     classes,
     methods,
   };
