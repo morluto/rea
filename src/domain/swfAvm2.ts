@@ -213,12 +213,16 @@ export const inferAvm2 = (
       source.charge(vector.text);
       return vector.text;
     };
-    const address = (id = input.uint()) => {
+    const staticAddress = (id: number) => {
       const keyword = pools.publicKeywords?.get(id);
-      if (keyword !== undefined) return { key: source.string(keyword).text };
+      return keyword === undefined
+        ? property(id)
+        : { key: source.string(keyword).text };
+    };
+    const address = (id = input.uint()) => {
       const runtime = pools.runtimeNames?.get(id);
       if (runtime !== undefined) return { runtime };
-      return pools.indexedNames?.has(id) ? null : property(id);
+      return pools.indexedNames?.has(id) ? null : staticAddress(id);
     };
     const member = (name: ReturnType<typeof address>, allowScope = true) => {
       if (name === null) {
@@ -475,7 +479,7 @@ export const inferAvm2 = (
             break;
           }
           case 0x4a: {
-            const name = property();
+            const name = staticAddress(input.uint());
             const values = args();
             source.push(`new ${member(name)}(${values})`);
             break;

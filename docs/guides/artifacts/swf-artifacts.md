@@ -478,7 +478,8 @@ identify a type, member or class. A set with several namespaces stays
 unresolved. A package reference can retain its full name. For example, a
 method that looks up `flash.Lib` and calls its public `trace` method can
 produce `(flash.Lib).trace("hello");`. A public member with a reserved
-name uses brackets, as in `(items)["each"](callback);`. This requires an
+name uses brackets, as in `(items)["each"](callback);` or
+`new (items)["class"]();`. This requires an
 explicit receiver and the empty package namespace. A dot inside a single
 name never creates a package path. Calls in the built-in AS3 namespace retain their
 qualifier, as in `(text).AS3::toUpperCase()`. A parameter that shadows the

@@ -95,6 +95,8 @@ it.each([
   [[0xd0, 0x66, 1, 0x48], 'return (this)["each"];'],
   [[0xd0, 0x2c, 4, 0x4f, 1, 1, 0x47], '(this)["each"]("hello");'],
   [[0xd0, 0x46, 1, 0, 0x48], 'return (this)["each"]();'],
+  [[0xd0, 0x4a, 1, 0, 0x48], 'return new (this)["each"]();'],
+  [[0xd0, 0x27, 0x4a, 1, 1, 0x48], 'return new (this)["each"](false);'],
   [[0xd0, 0x27, 0x61, 1, 0x47], '(this)["each"] = false;'],
   [[0xd0, 0x6a, 1, 0x48], 'return delete (this)["each"];'],
 ] as const)(
@@ -122,6 +124,7 @@ it.each([
 it.each([
   [0x60, 1, 0x48],
   [0x5d, 1, 0x66, 1, 0x48],
+  [0x5d, 1, 0x4a, 1, 0, 0x48],
   [0x5e, 2, 0x66, 1, 0x48],
 ])("requires an explicit receiver for a keyword member %#", (...code) => {
   expect(infer(code, { ns: "", name: "each" })).toMatchObject({
