@@ -1,7 +1,5 @@
 {
-  lib,
   runCommand,
-  xz,
   jq,
   nodejs,
   procps,
@@ -81,6 +79,17 @@ runCommand "rea-installed-check" { nativeBuildInputs = [ jq ]; } ''
     | .manifest.root_format == "elf" and .coverage.status == "complete"
   ' elf.json
   fromClient ${nodejs}/bin/node ${./terminal.mjs} ${rea}
-  fromClient ${nodejs}/bin/node ${./swf.mjs} "$cli" ${lib.getExe' xz "xz"}
+  echo 'WldTDR8AAAAhAAAAXQAAgAAAGzKLioQgZhpCdWWh2npUPQGXJWTy2tlLiGb///5HoAA=' | base64 --decode > sample.swf
+  printf '\x96\x04\x00\x00ok\x00\x26\x00' > expected.avm1
+  fromClient "$cli" inspect-artifact sample.swf --detail complete --json > swf.json
+  jq -e '
+    .normalized_result.substeps[0].evidence.normalized_result.occurrences
+    | .[0].format_metadata.signature == "ZWS"
+      and .[1].format_metadata.reconstruction == {status:"inferred", source:"trace(\"ok\");"}
+    ' swf.json
+  jq -e '.normalized_result.substeps[0].evidence.normalized_result.occurrences[1]' swf.json > script.json
+  fromClient "$cli" extract-artifact sample.swf --occurrence-id "$(jq -er .occurrence_id script.json)" \
+    --output-root "$PWD/extracted" --json > extraction.json
+  cmp expected.avm1 "extracted/$(jq -er .logical_path script.json)"
   touch "$out"
 ''
