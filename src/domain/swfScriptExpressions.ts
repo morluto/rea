@@ -55,6 +55,7 @@ export interface ScriptValue {
     | "undefined"
     | "lexical"
     | "call"
+    | "delete"
     | "local";
 }
 

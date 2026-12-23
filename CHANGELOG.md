@@ -211,6 +211,8 @@
 
 - Recover ActionScript 3 switch tables with returning arms, including shared case labels. [#3614](https://github.com/morluto/rea/issues/3614).
 
+- Read ActionScript 3 property deletions, including computed keys and the returned Boolean. [#3614](https://github.com/morluto/rea/issues/3614).
+
 - Keep explicit throws, nested exits and discarded calls in ActionScript 3 method listings. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Recover early returns and paired return values in conditional ActionScript 3 methods. [#3614](https://github.com/morluto/rea/issues/3614).
@@ -244,6 +246,8 @@
 - Enable the REA CLI and MCP server system-wide with `programs.rea.enable` in the NixOS flake module. Client setup stays per user.
 
 - Build the Nix package from the npm lockfile so a REA version bump no longer breaks dependency verification.
+
+- Check the bundled Cursor skill and required CLI and MCP files during the Nix package build.
 
 - Run `nix build .#nixos-test --no-link -L` to check the NixOS module, per-user setup and saved MCP launcher inside a disposable guest.
 
