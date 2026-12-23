@@ -56,24 +56,26 @@ const readPools = (
       const name = input.index(strings);
       const builtin =
         kind === 8 && name === "http://adobe.com/AS3/2006/builtin";
-      return kind === 22 || kind === 23 || kind === 8
-        ? { kind, name, builtin }
-        : null;
+      return { kind, name, builtin };
     },
   );
-  const packageSets = readPool(
+  const namespaceSets = readPool(
     input,
-    null as (typeof namespaces)[number],
+    null as (typeof namespaces)[number] | "multiple",
     () => {
       const count = input.uint();
-      let packageName: (typeof namespaces)[number] = null;
-      input.repeat(count, () => {
+      if (count === 1) {
         const ns = input.index(namespaces);
-        if (count === 1 && ns?.kind === 22) packageName = ns;
+        return ns?.kind === 22 ? ns : null;
+      }
+      let valid = count > 1;
+      input.repeat(count, () => {
+        if (!input.index(namespaces)) valid = false;
       });
-      return packageName;
+      return valid ? "multiple" : null;
     },
   );
+  const multinameKeys = new Map<number, string>();
   const internalNames = new Map<number, string>();
   const indexedNames = new Set<number>();
   const qualifiedNames = new Set<number>();
@@ -92,14 +94,16 @@ const readPools = (
         const set = kind === 9 || kind === 14;
         const single = set ? null : input.index(namespaces);
         const name = input.index(strings);
-        const ns = set ? input.index(packageSets) : single;
+        const ns = set ? input.index(namespaceSets) : single;
         if (ns === null || !name || kind === 13 || kind === 14) return null;
-        if (ns.kind === 23) {
+        if (ns === "multiple" || ns.kind === 23) {
           if (!budget.tryCharge(16))
             throw new ScriptStop("limited", input.offset);
-          internalNames.set(id, name);
+          const keys = ns === "multiple" ? multinameKeys : internalNames;
+          keys.set(id, name);
           return null;
         }
+        if (ns.kind !== 22 && ns.kind !== 8) return null;
         if (!budget.tryCharge(ns.name.length + name.length + 1))
           throw new ScriptStop("limited", input.offset);
         if (ns.builtin) builtinNames.set(id, name);
@@ -131,10 +135,12 @@ const readPools = (
       case 18:
         break;
       case 27:
-      case 28:
-        if (input.index(packageSets)?.name === "" && kind === 27)
+      case 28: {
+        const ns = input.index(namespaceSets);
+        if (kind === 27 && ns !== "multiple" && ns?.name === "")
           indexedNames.add(id);
         break;
+      }
       case 29:
         types.set(id, readTypeName(input, budget));
         break;
@@ -164,6 +170,7 @@ const readPools = (
     qualifiedNames,
     ...(builtinNames.size ? { builtinNames } : {}),
     ...(publicKeywords.size ? { publicKeywords } : {}),
+    ...(multinameKeys.size ? { multinameKeys } : {}),
     ...(runtimeNames.size ? { runtimeNames } : {}),
     ...(indexedNames.size ? { indexedNames } : {}),
   };

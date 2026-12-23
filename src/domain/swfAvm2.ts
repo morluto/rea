@@ -521,7 +521,14 @@ export const inferAvm2 = (
             break;
           case 0x66: {
             const id = input.uint();
-            if (source.stack.at(-1)?.scope?.id === id) {
+            const key = pools.multinameKeys?.get(id);
+            if (key !== undefined) {
+              const receiver = source.pop().text;
+              const label = source.string(key).text;
+              source.push(
+                `${lexical("AVM2")}.getproperty(${receiver}, ${id}, ${label})`,
+              );
+            } else if (source.stack.at(-1)?.scope?.id === id) {
               source.push(member(typeReference(id)), "lexical");
             } else source.push(member(address(id)));
             break;

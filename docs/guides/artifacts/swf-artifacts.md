@@ -504,8 +504,13 @@ operation explicit. For example,
 the constructor runs. The reader leaves the runtime result unknown.
 
 A static name with exactly one package namespace in its lookup set can
-identify a type, member or class. A set with several namespaces stays
-unresolved. A package reference can retain its full name. For example, a
+identify a type, member or class. For a read on an explicit receiver with
+several possible namespaces, the listing can show
+`AVM2.getproperty(value, 1, "label")`. The number is the original ABC
+multiname index and the string is the local name. The listing leaves the
+selected namespace, type names and lexical lookups unresolved.
+
+A package reference can retain its full name. For example, a
 method that looks up `flash.Lib` and calls its public `trace` method can
 produce `(flash.Lib).trace("hello");`. A public member with a reserved
 name uses brackets, as in `(items)["each"](callback);` or
