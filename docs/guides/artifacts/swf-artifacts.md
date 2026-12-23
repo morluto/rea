@@ -140,6 +140,9 @@ a pooled string can produce `trace("hello");`.
 The reader follows forward boolean and comparison branches, paired jumps
 around an alternate arm and back edges to the start of a condition.
 Each arm must balance its operand stack and leave the scope stack alone.
+A return at the end of an arm stays inside the condition. A returned value
+on the other path appears after the guard. The reader skips an unreachable
+jump after a return only when it ends the arm and points to the method end.
 More than 32 nested branches return `limited`. Unstructured jumps, runtime
 names and exception handlers can leave a method unsupported.
 The failure offset inside a method is relative to `code_offset`. A failure
