@@ -484,8 +484,24 @@ handler must refer to that same type when they prepare and store the
 caught value. The reader keeps the package name where present. If a
 handler overwrites a typed catch register, the new value may have a
 different type. The reader leaves that handler opaque. A hidden
-type name, a named exception slot, a shared tail or multiple handlers
-can prevent reconstruction.
+type name, a named exception slot or multiple handlers can prevent
+reconstruction.
+
+If the protected range falls through, a jump can skip the scope restoration
+and catch register assignment. When both paths meet immediately after
+that assignment, the catch body is empty. REA prints the shared statements
+once, outside the protected range. For example, the return in this listing
+can run even if the call throws a matching error.
+
+```actionscript
+try {
+  void (AVM2.call(arg1, AVM2.global));
+} catch (caught3:Error) {}
+return 11;
+```
+
+A jump into the handler, a value left on the stack or a shared statement
+that reads the caught value prevents this reconstruction.
 
 If the activation initializes other registers before the protected range,
 both paths can refer to those locals. For example, `var local4 = null;`

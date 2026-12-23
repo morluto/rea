@@ -96,8 +96,10 @@ it.each([handler.length - 1, handler.length + 1, handler.length + 2])(
   },
 );
 it("does not turn a fallthrough to common code into a protected return", () => {
-  expect(read(joined.with(16, 0x29), region, { signature })).toMatchObject({
-    status: "unsupported",
+  expect(read(joined.with(16, 0x29), region, { signature })).toEqual({
+    status: "inferred",
+    source:
+      "try {\n  void (int((trace).trace(arg1)));\n} catch (caught3:*) {}\nreturn 0;",
   });
 });
 it("retains the restored global scope for calls on both paths", () => {

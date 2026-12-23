@@ -1,5 +1,6 @@
 import type { SwfScriptSource } from "./formatMetadata/swfMetadata.js";
 import type { AbcCursor } from "./swfAbcCursor.js";
+import { block } from "./swfAvm2Branches.js";
 import { Avm2Locals } from "./swfAvm2Locals.js";
 import type { PublicName } from "./swfAbcDeclarations.js";
 import {
@@ -164,15 +165,16 @@ const handlerStart = (
   if (slots && (slots.caught !== caught || caught === slots.frame))
     throw new ScriptStop("unsupported", target);
   let stop = bytes.length;
-  if (destination !== undefined && !(slots && destination === input.offset)) {
+  const shared = !!slots && destination === input.offset;
+  if (destination !== undefined && !shared) {
     if (destination !== stop - 1 || bytes.at(-1) !== 0x47)
       throw new ScriptStop("unsupported", end);
     stop--;
   }
-  return { caught, frame: slots?.frame, stop };
+  return { caught, frame: slots?.frame, startAt: input.offset, stop, shared };
 };
 
-export const guardedReturn = (
+export const guardedBlock = (
   input: AbcCursor,
   source: ScriptExpressions,
   region: Region,
@@ -186,23 +188,45 @@ export const guardedReturn = (
     code: Buffer,
     initialized: ReadonlySet<number>,
     caught?: number,
+    onFallthrough?: () => void,
   ) => SwfScriptSource,
 ) => {
   const slots = region.start ? activationSlots(input, region) : undefined;
   const locals = new Avm2Locals(source, limits);
   const initialized = initialRegisters(input, region, slots, locals);
-  const arm = (start: number, end: number, binding?: number) => {
+  const handler = slots ? handlerStart(input, region, slots) : undefined;
+  let shared = false;
+  const segment = (
+    start: number,
+    end: number,
+    kind: "protected" | "tail" | { caught: number },
+  ) => {
+    input.offset = start;
     const code = input.reader.bytes.subarray(start, end);
+    const mayContinue = kind === "protected" && handler?.shared;
     const exit = code.at(-1);
-    if (exit !== 0x48 && exit !== 0x03)
+    if (
+      !code.length ||
+      (!mayContinue && kind !== "tail" && exit !== 0x48 && exit !== 0x03)
+    )
       throw new ScriptStop("unsupported", start);
-    const result = translate(code, initialized, binding);
+    const result = translate(
+      code,
+      initialized,
+      typeof kind === "object" ? kind.caught : undefined,
+      mayContinue
+        ? () => {
+            shared = true;
+          }
+        : undefined,
+    );
     if (result.status !== "inferred")
       throw new ScriptStop(result.status, start + result.offset);
-    return "{\n  " + result.source.replaceAll("\n", "\n  ") + "\n}";
+    return result.source;
   };
-  const main = arm(region.start, region.end);
-  const { caught, frame, stop } = handlerStart(input, region, slots);
+  const main = segment(region.start, region.end, "protected");
+  const { caught, frame, startAt, stop } =
+    handler ?? handlerStart(input, region, slots);
   const parameters = limits.parameterNames?.length ?? 0;
   if (caught <= parameters || (frame !== undefined && frame <= parameters))
     throw new ScriptStop("unsupported", region.target);
@@ -222,7 +246,10 @@ export const guardedReturn = (
     if (parts[0] === "caught" + caught)
       throw new ScriptStop("unsupported", region.target);
   }
-  const fallback = arm(input.offset, stop, caught);
-  source.emit(`try ${main} catch (caught${caught}:${type ?? "*"}) ${fallback}`);
+  const rest = segment(startAt, stop, shared ? "tail" : { caught });
+  source.emit(
+    `try ${block(main)} catch (caught${caught}:${type ?? "*"}) ${shared ? "{}" : block(rest)}`,
+  );
+  if (shared && rest) source.emit(rest);
   return source.finish();
 };
