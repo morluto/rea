@@ -240,10 +240,7 @@ const readCall = (
   let callee: string;
   if (code === 0x52 || code === 0x53) {
     const receiver = source.pop();
-    if (
-      name.literal === "" ||
-      (code === 0x52 && name.operand === "undefined")
-    ) {
+    if (name.literal === "" || name.operand === "undefined") {
       if (receiver.operand !== "reference")
         throw new ScriptStop("unsupported", offset);
       callee = `(${receiver.text})`;
