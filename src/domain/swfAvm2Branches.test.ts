@@ -103,6 +103,7 @@ it("accounts for name lookups before rendering a call", () => {
     unsigned: [0],
     doubles: [Number.NaN],
     strings: ["", "start"],
+    qualifiedNames: new Set<number>(),
     names: [null, "start"],
   };
   const limits = { maxStack: 1, locals: 1, scopeLimit: 0 };

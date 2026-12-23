@@ -8,9 +8,15 @@ import { inferAvm2 } from "./swfAvm2.js";
 
 type Decoded = Extract<SwfAbc, { status: "decoded" }>;
 
-const readPool = <T>(input: AbcCursor, zero: T, read: () => T): T[] => {
+const readPool = <T>(
+  input: AbcCursor,
+  zero: T,
+  read: (id: number) => T,
+): T[] => {
   const rows = [zero];
-  input.repeat(Math.max(0, input.uint() - 1), () => rows.push(read()));
+  input.repeat(Math.max(0, input.uint() - 1), () =>
+    rows.push(read(rows.length)),
+  );
   return rows;
 };
 
@@ -27,19 +33,24 @@ const readPools = (input: AbcCursor, budget: Budget) => {
     if (text === null) throw new ScriptStop("malformed", input.offset);
     return text;
   });
-  const namespaces = readPool(input, null as string | null, () => {
-    const kind = input.byte();
-    if (![5, 8, 22, 23, 24, 25, 26].includes(kind))
-      throw new ScriptStop("malformed", input.offset - 1);
-    const name = input.index(strings);
-    return kind === 22 || kind === 8 ? name : null;
-  });
+  const namespaces = readPool(
+    input,
+    null as { kind: number; name: string } | null,
+    () => {
+      const kind = input.byte();
+      if (![5, 8, 22, 23, 24, 25, 26].includes(kind))
+        throw new ScriptStop("malformed", input.offset - 1);
+      const name = input.index(strings);
+      return kind === 22 || kind === 8 ? { kind, name } : null;
+    },
+  );
   const sets = readPool(input, 0, () => {
     const count = input.uint();
     input.repeat(count, () => input.index(namespaces));
     return count;
   });
-  const names = readPool(input, null as string | null, () => {
+  const qualifiedNames = new Set<number>();
+  const names = readPool(input, null as string | null, (id) => {
     const kind = input.byte();
     switch (kind) {
       case 7:
@@ -47,9 +58,11 @@ const readPools = (input: AbcCursor, budget: Budget) => {
         const ns = input.index(namespaces);
         const name = input.index(strings);
         if (ns === null || !name || kind !== 7) return null;
-        if (!budget.tryCharge(ns.length + name.length + 1))
+        if (!budget.tryCharge(ns.name.length + name.length + 1))
           throw new ScriptStop("limited", input.offset);
-        return ns ? ns + "." + name : name;
+        if (ns.kind === 22 && ns.name && !name.includes("."))
+          qualifiedNames.add(id);
+        return ns.name ? ns.name + "." + name : name;
       }
       case 9:
       case 14:
@@ -76,7 +89,7 @@ const readPools = (input: AbcCursor, budget: Budget) => {
     }
     return null;
   });
-  return { integers, unsigned, doubles, strings, names };
+  return { integers, unsigned, doubles, strings, names, qualifiedNames };
 };
 
 export type AbcPools = ReturnType<typeof readPools>;

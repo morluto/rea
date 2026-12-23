@@ -94,6 +94,7 @@ it.each([
       unsigned: [0],
       doubles: [NaN, Infinity, -Infinity],
       strings: [""],
+      qualifiedNames: new Set<number>(),
       names: [null],
     },
     new Budget(4096),
