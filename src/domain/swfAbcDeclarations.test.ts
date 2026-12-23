@@ -91,6 +91,19 @@ it.each([
   },
 );
 
+it.each([
+  [create, { maxScope: 2 }],
+  [extend, { maxScope: 1, instanceHeader: [1, 0, 5, 0] }],
+] as const)(
+  "keeps a class or interface export after a full debug record %#",
+  (code, options) => {
+    const debug = [0xef, 1, 2, 3, 0xac, 0x02];
+    expect(
+      read([...code.slice(0, 2), ...debug, ...code.slice(2)], options),
+    ).toEqual(read(code, options));
+  },
+);
+
 it("keeps the byte position of class setup after debug records", () => {
   expect(
     read(create.toSpliced(2, 0, 0xf1, 2, 0xf0, 1), { maxScope: 1 }),

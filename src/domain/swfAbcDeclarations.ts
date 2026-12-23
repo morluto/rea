@@ -124,8 +124,13 @@ export const classDeclaration = (
   const cursor = new AbcCursor(input.reader);
   cursor.offset = 2;
   let op = cursor.byte();
-  while (op === 0xf0 || op === 0xf1) {
-    cursor.readPosition(op, strings);
+  while (op === 0xef || op === 0xf0 || op === 0xf1) {
+    if (op === 0xef) {
+      cursor.byte();
+      cursor.uint();
+      cursor.byte();
+      cursor.uint();
+    } else cursor.readPosition(op, strings);
     op = cursor.byte();
   }
   if (op !== 0x64) return false;
