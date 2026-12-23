@@ -1,10 +1,4 @@
-import {
-  lstatSync,
-  readFileSync,
-  readlinkSync,
-  realpathSync,
-  statSync,
-} from "node:fs";
+import { lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { valid } from "semver";
 import { z } from "zod";
@@ -156,7 +150,7 @@ export const nixRegistrationLauncher = (
     )
       return undefined;
     if (profile) return { kind: "profile", path };
-    if (target === root && readlinkSync(directory) === root)
+    if (target === launcher.root && resolvedScript(installed) === script)
       return { kind: "result", path: installed };
     return undefined;
   } catch {
