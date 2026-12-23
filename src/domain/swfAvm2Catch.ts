@@ -132,11 +132,14 @@ const initialRegisters = (
   region: Region,
   handler: ReturnType<typeof handlerStart> | undefined,
   locals: Avm2Locals,
+  strings: readonly string[],
 ) => {
   const initialized = new Set<number>();
   let hasCatch = false;
   const parameters = locals.limits.parameterNames?.length ?? 0;
   while (input.offset < region.start) {
+    input.skipDebug(strings, region.start);
+    if (input.offset === region.start) break;
     const offset = input.offset;
     locals.source.offset = offset;
     const nullable = initialValue(input, region, locals);
@@ -168,7 +171,12 @@ const initialRegisters = (
   return initialized;
 };
 
-const handlerStart = (input: AbcCursor, region: Region, frame?: number) => {
+const handlerStart = (
+  input: AbcCursor,
+  region: Region,
+  strings: readonly string[],
+  frame?: number,
+) => {
   const { start, end, target, type } = region;
   const bytes = input.reader.bytes;
   if (target !== end && target !== end + 4)
@@ -186,6 +194,7 @@ const handlerStart = (input: AbcCursor, region: Region, frame?: number) => {
     if (register(input, false) !== frame)
       throw new ScriptStop("unsupported", target);
     requireByte(input, 0x30);
+    input.skipDebug(strings, destination);
     if (type) {
       requireByte(input, 0x80);
       const offset = input.offset;
@@ -298,6 +307,7 @@ export const guardedBlock = (
   source: ScriptExpressions,
   region: Region,
   limits: HandlerLimits,
+  strings: readonly string[],
   translate: (
     code: Buffer,
     initialized: ReadonlySet<number>,
@@ -310,13 +320,13 @@ export const guardedBlock = (
   const handler =
     activation === undefined
       ? undefined
-      : handlerStart(input, region, activation);
+      : handlerStart(input, region, strings, activation);
   input.offset = setup;
   const locals = new Avm2Locals(source, limits);
   const mark = source.budget.used;
   let initialized: Set<number>;
   try {
-    initialized = initialRegisters(input, region, handler, locals);
+    initialized = initialRegisters(input, region, handler, locals, strings);
   } catch (error) {
     if (
       !handler ||
@@ -369,7 +379,7 @@ export const guardedBlock = (
         },
   );
   const { caught, frame, startAt, destination } =
-    handler ?? handlerStart(input, region);
+    handler ?? handlerStart(input, region, strings);
   checkHandler(limits, region, caught, frame);
   const type = region.type?.text;
   if (type) {

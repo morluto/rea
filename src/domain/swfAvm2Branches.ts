@@ -47,7 +47,11 @@ export class Avm2Branches {
   #testStart = 0;
   #testMark = 0;
   #label: number | undefined;
-  #loop: JumpToTest | undefined;
+  readonly #loops: JumpToTest[] = [];
+
+  get #loop() {
+    return this.#loops.at(-1);
+  }
 
   constructor(
     readonly source: ScriptExpressions,
@@ -57,6 +61,10 @@ export class Avm2Branches {
   get active(): boolean {
     if (this.#loop) return true;
     return this.#switch !== undefined || this.#arms.length !== 0;
+  }
+
+  get startsLoopTest() {
+    return this.#loop?.test === this.source.offset;
   }
 
   startSwitch(input: AbcCursor) {
@@ -181,8 +189,18 @@ export class Avm2Branches {
       }
       return this.#switch.afterReturn(input);
     }
-    if (this.#loop) throw new ScriptStop("unsupported", this.source.offset);
     const arm = this.#arms.at(-1);
+    const loop = this.#loop;
+    if (loop) {
+      if (
+        loop.body !== undefined ||
+        this.#arms.length <= loop.depth ||
+        arm?.end !== input.offset ||
+        arm.depth
+      )
+        throw new ScriptStop("unsupported", this.source.offset);
+      return false;
+    }
     if (!arm) return false;
     const outer = this.#arms.at(-2);
     if (input.offset === arm.end) {
@@ -296,7 +314,7 @@ export class Avm2Branches {
         const { taken } = this.#condition(op);
         this.#requireEmpty();
         source.emit(`while (${taken}) ${loop.body}`);
-        this.#loop = undefined;
+        this.#loops.pop();
         this.#label = undefined;
         return;
       }
@@ -322,21 +340,24 @@ export class Avm2Branches {
         throw new ScriptStop("unsupported", source.offset);
     }
     if (op === 0x10) {
+      const boundary = Math.min(parent?.end ?? end, loop?.test ?? end);
       if (
         !this.#switch &&
-        !loop &&
-        (!parent || target < parent.end) &&
+        loop?.body === undefined &&
+        target < boundary &&
         target > input.offset &&
         input.reader.u8(input.offset) === 0x09
       ) {
         this.#requireEmpty();
-        this.#loop = {
+        if (this.#loops.length >= 32)
+          throw new ScriptStop("limited", source.offset);
+        this.#loops.push({
           depth: this.#arms.length,
           label: input.offset,
           test: target,
-          end: parent?.end ?? input.reader.bytes.length,
+          end: boundary,
           mark: source.statements.length,
-        };
+        });
         return;
       }
       if (!parent || parent.end !== input.offset || parent.first !== undefined)

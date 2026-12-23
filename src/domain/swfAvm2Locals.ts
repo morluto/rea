@@ -288,6 +288,7 @@ export class Avm2Locals {
     delta: "+" | "-",
     input: AbcCursor,
     readIndex: () => void,
+    startsLoopTest: boolean,
   ) {
     this.checkCatchWrite(index);
     const name = this.read(index);
@@ -297,7 +298,7 @@ export class Avm2Locals {
     let saved: string | undefined;
     let receiver: string | undefined;
     let left: string | undefined;
-    if (source.stack.length) {
+    if (source.stack.length || startsLoopTest) {
       const code = input.reader.bytes;
       const reload = code[input.offset];
       if (
@@ -314,7 +315,7 @@ export class Avm2Locals {
         code[input.offset] === 0x73
           ? code[input.offset + 1]
           : code[input.offset];
-      if (source.pop().text !== name)
+      if (!source.stack.length || source.pop().text !== name)
         throw new ScriptStop("unsupported", source.offset);
       if (source.stack.length === 1 && code[input.offset] === 0x66) {
         receiver = this.#captureReceiver(source.pop().text);
