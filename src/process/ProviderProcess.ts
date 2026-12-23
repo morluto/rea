@@ -50,6 +50,16 @@ const DEFAULT_KILL_GRACE_MS = 1_000;
 const OUTPUT_CLOSE_GRACE_MS = 1_000;
 const MAX_LATE_OUTPUT_BYTES = 64 * 1024;
 
+const updateStreamReference = (
+  stream:
+    | ((Readable | Writable) & { ref?(): void; unref?(): void })
+    | null
+    | undefined,
+  action: "ref" | "unref",
+): void => {
+  if (stream && !stream.destroyed && !stream.closed) stream[action]?.();
+};
+
 export interface OwnedProviderProcessSpawnOptions {
   readonly command: string;
   readonly arguments: readonly string[];
@@ -681,14 +691,8 @@ export class ProviderProcessSupervisor {
   }
 
   unrefOutputStreams(): void {
-    for (const stream of [
-      this.launch.process.stdout,
-      this.launch.process.stderr,
-    ]) {
-      const unref = (stream as (Readable & { unref?: () => void }) | null)
-        ?.unref;
-      unref?.call(stream);
-    }
+    updateStreamReference(this.launch.process.stdout, "unref");
+    updateStreamReference(this.launch.process.stderr, "unref");
   }
 
   retainInspectionFailure(cause: unknown): void {
@@ -794,17 +798,16 @@ export class ProviderProcessSupervisor {
   unref(): void {
     const process = this.launch.process;
     process.unref?.();
-    (process.stdin as { unref?: () => void } | null | undefined)?.unref?.();
-    (process.stdout as { unref?: () => void } | null | undefined)?.unref?.();
-    (process.stderr as { unref?: () => void } | null | undefined)?.unref?.();
+    updateStreamReference(process.stdin, "unref");
+    this.unrefOutputStreams();
   }
 
   ref(): void {
     const process = this.launch.process;
     process.ref?.();
-    (process.stdin as { ref?: () => void } | null | undefined)?.ref?.();
-    (process.stdout as { ref?: () => void } | null | undefined)?.ref?.();
-    (process.stderr as { ref?: () => void } | null | undefined)?.ref?.();
+    updateStreamReference(process.stdin, "ref");
+    updateStreamReference(process.stdout, "ref");
+    updateStreamReference(process.stderr, "ref");
   }
 
   async #stop(
