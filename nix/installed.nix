@@ -66,6 +66,18 @@ runCommand "rea-installed-check" { nativeBuildInputs = [ jq ]; } ''
   cmp foreign.json "$config"
   cp before.json "$config"
 
+  ln -s ${rea} result-1
+  link="$PWD/result-1/bin/rea"
+  jq --arg link "$link" '.mcpServers.rea.args[0] = $link' before.json > "$config"
+  cp "$config" linked.json
+  fromClient "$link" setup --client claude_code --dry-run --json > relink.json
+  cmp linked.json "$config"
+  jq -e '.status == "planned" and any(.plannedActions[]; .kind == "configure_client")' relink.json
+  fromClient "$link" setup --client claude_code --yes --json > relinked.json
+  jq -e '.status == "ready"' relinked.json
+  jq -e --slurp '.[0].mcpServers.rea == .[1].mcpServers.rea' before.json "$config"
+  unlink result-1
+
   mapfile -t command < <(jq -r '.mcpServers.rea | .command, .args[]' "$config")
   fromClient "''${command[@]}" doctor --json > doctor.json
   jq -e '

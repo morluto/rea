@@ -35,7 +35,7 @@ import {
 import { lstat, stat } from "node:fs/promises";
 import { err, ok, type Result } from "../domain/result.js";
 
-import { isNixProfileLauncher } from "./InstalledReaPackage.js";
+import { nixRegistrationLauncher } from "./InstalledReaPackage.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { CURRENT_ENTRYPOINT_PATH } from "../process/CurrentEntrypointPath.js";
 import type { McpToolTimeoutInputs } from "../config/mcpStartupPolicy.js";
@@ -201,11 +201,11 @@ export const readClientRegistrationInspections = async (
       options.environment ?? process.env,
       options.platform,
     ) !== undefined ||
-    isNixProfileLauncher(
+    nixRegistrationLauncher(
       currentCommandPath,
       process.execPath,
       options.platform,
-    );
+    )?.kind === "profile";
   for (const client of await resolveSupportedClients(
     home,
     options.platform,
