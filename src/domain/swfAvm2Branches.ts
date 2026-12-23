@@ -1,0 +1,95 @@
+import type { AbcCursor } from "./swfAbcCursor.js";
+import { ScriptStop, type ScriptExpressions } from "./swfActionSource.js";
+
+const comparisons = ["==", "!=", "<", "<=", ">", ">=", "===", "!=="] as const;
+
+interface Arm {
+  start: number;
+  label: number | undefined;
+  end: number;
+  condition: string;
+  mark: number;
+  first?: string;
+  loop?: boolean;
+}
+
+const block = (text: string) =>
+  text ? `{\n  ${text.replaceAll("\n", "\n  ")}\n}` : "{}";
+
+export class Avm2Branches {
+  readonly #arms: Arm[] = [];
+  #testStart = 0;
+  #label: number | undefined;
+
+  constructor(readonly source: ScriptExpressions) {}
+
+  get active(): boolean {
+    return this.#arms.length !== 0;
+  }
+
+  #requireEmpty() {
+    if (this.source.stack.length)
+      throw new ScriptStop("unsupported", this.source.offset);
+  }
+
+  beforeInstruction() {
+    const source = this.source;
+    let arm = this.#arms.at(-1);
+    while (arm && source.offset >= arm.end) {
+      if (source.offset !== arm.end) throw new ScriptStop("malformed", arm.end);
+      this.#requireEmpty();
+      const statements = block(source.statements.splice(arm.mark).join("\n"));
+      const arms =
+        arm.first === undefined
+          ? statements
+          : `${arm.first} else ${statements}`;
+      source.emit(`${arm.loop ? "while" : "if"} (${arm.condition}) ${arms}`);
+      this.#arms.pop();
+      this.#label = undefined;
+      arm = this.#arms.at(-1);
+    }
+    if (!source.stack.length) this.#testStart = source.offset;
+  }
+
+  markLabel() {
+    if (!this.source.stack.length) this.#label = this.source.offset;
+  }
+
+  branch(op: number, input: AbcCursor) {
+    const source = this.source;
+    const raw = input.byte() | (input.byte() << 8) | (input.byte() << 16);
+    const target = input.offset + ((raw << 8) >> 8);
+    const parent = this.#arms.at(-1);
+    if (target < 0 || target >= input.reader.bytes.length)
+      throw new ScriptStop("malformed", source.offset);
+    if (op === 0x10) {
+      if (!parent || parent.end !== input.offset || parent.first !== undefined)
+        throw new ScriptStop("unsupported", source.offset);
+      this.#requireEmpty();
+      if (target === parent.start || target === parent.label) {
+        parent.loop = true;
+        return;
+      }
+      const outer = this.#arms.at(-2);
+      if (target <= input.offset || (outer && target > outer.end))
+        throw new ScriptStop("unsupported", source.offset);
+      parent.first = block(source.statements.splice(parent.mark).join("\n"));
+      parent.end = target;
+      return;
+    }
+    if (target <= input.offset || (parent && target > parent.end))
+      throw new ScriptStop("unsupported", source.offset);
+    if (this.#arms.length >= 32) throw new ScriptStop("limited", source.offset);
+    const operator = comparisons[op - 0x13];
+    if (operator) source.binary(operator);
+    const test = source.pop().text;
+    this.#requireEmpty();
+    this.#arms.push({
+      start: this.#testStart,
+      label: this.#label === this.#testStart - 1 ? this.#label : undefined,
+      end: target,
+      condition: op === 0x12 ? test : `!(${test})`,
+      mark: source.statements.length,
+    });
+  }
+}

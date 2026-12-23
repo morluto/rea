@@ -1,5 +1,6 @@
 import type { Budget } from "./budget.js";
 import type { AbcPools } from "./swfAbc.js";
+import { Avm2Branches } from "./swfAvm2Branches.js";
 import { AbcCursor } from "./swfAbcCursor.js";
 import {
   inferScript,
@@ -52,6 +53,7 @@ export const inferAvm2 = (
   inferScript(body, budget, (reader) => {
     const input = new AbcCursor(reader);
     const source = new ScriptExpressions(budget);
+    const branches = new Avm2Branches(source);
     let scopes = 0;
     const fail = (status: "malformed" | "unsupported"): never => {
       throw new ScriptStop(status, source.offset);
@@ -60,7 +62,9 @@ export const inferAvm2 = (
       const id = input.uint();
       const name = pools.names[id];
       if (!id || name === undefined) return fail("malformed");
-      return { id, text: scriptIdentifier(name ?? undefined, source.offset) };
+      if (name === null) return fail("unsupported");
+      source.charge(name);
+      return { id, text: scriptIdentifier(name, source.offset) };
     };
     const member = (name: ReturnType<typeof property>) => {
       const base = source.pop(true);
@@ -77,14 +81,19 @@ export const inferAvm2 = (
     };
     while (input.offset < body.length) {
       source.offset = input.offset;
+      branches.beforeInstruction();
       const op = input.byte();
       const operator = binary.get(op);
       const value = constants.get(op);
-      if (value) source.push(value);
+      if (op >= 0x10 && op <= 0x1a) branches.branch(op, input);
+      else if (value) source.push(value);
       else if (operator) source.binary(operator);
       else
         switch (op) {
           case 0x02:
+            break;
+          case 0x09:
+            branches.markLabel();
             break;
           case 0x24:
             source.push(String((input.byte() << 24) >> 24));
@@ -107,6 +116,7 @@ export const inferAvm2 = (
             break;
           }
           case 0x30:
+            if (branches.active) return fail("unsupported");
             if (++scopes > limits.scopeLimit) return fail("malformed");
             if (source.pop().text !== "this") return fail("unsupported");
             break;
@@ -121,7 +131,8 @@ export const inferAvm2 = (
           }
           case 0x47:
           case 0x48:
-            if (input.offset !== body.length) return fail("unsupported");
+            if (branches.active || input.offset !== body.length)
+              return fail("unsupported");
             if (op === 0x48) source.emit(`return ${source.pop().text};`);
             return source.finish();
           case 0x49: {

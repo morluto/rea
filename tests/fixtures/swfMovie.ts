@@ -40,9 +40,11 @@ export const traceAbc = (
     instanceTraits = [0],
     classTraits = [0],
     exceptions = [0],
+    secondBody,
   }: {
     withClass?: boolean;
     exceptions?: number[];
+    secondBody?: readonly number[];
     instanceTraits?: number[];
     classTraits?: number[];
   } = {},
@@ -68,12 +70,27 @@ export const traceAbc = (
   const method = [0, 0, 0, 0];
   const methods = withClass
     ? [3, ...method, ...method, ...method]
-    : [1, ...method];
+    : secondBody
+      ? [2, ...method, ...method]
+      : [1, ...method];
   const instances = withClass
     ? [1, 1, 0, 0, 0, 0, ...instanceTraits, 1, ...classTraits]
     : [0];
   const script = [1, withClass ? 2 : 0, 0];
-  const body = [1, 0, 2, 1, 0, 1, code.length, ...code, ...exceptions, 0];
+  const body = [
+    secondBody ? 2 : 1,
+    0,
+    2,
+    1,
+    0,
+    1,
+    code.length,
+    ...code,
+    ...exceptions,
+    0,
+  ];
+  if (secondBody)
+    body.push(1, 2, 1, 0, 1, secondBody.length, ...secondBody, 0, 0);
   return Buffer.from([
     16,
     0,
