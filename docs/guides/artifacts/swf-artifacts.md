@@ -709,6 +709,10 @@ continuation, a reachable break must confirm the target, even in a later arm.
 Labels that share a target share one body. A table with more than 4,096
 cases returns `limited`. Nested switches remain unsupported.
 
+A loop body can end in a switch. When the cases jump to the loop test,
+`break` ends the switch. A `continue` before the switch skips all the cases.
+Every label must precede the test and the switch must close by that point.
+
 ### Reconstruction limits
 
 Across a movie, the reader gives reconstruction a separate allowance equal
