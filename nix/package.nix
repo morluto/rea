@@ -77,7 +77,7 @@ buildNpmPackage {
     npm prune --omit=dev --no-save --ignore-scripts --no-audit --no-fund
     rm -rf node_modules/frida node_modules/*-linux-*-musl node_modules/@*/*-linux-*-musl
     archive=$(npm pack --silent --ignore-scripts)
-    root="$out/lib/rea-agents"
+    root="$out/lib/node_modules/rea-agents"
     mkdir -p "$root" "$out/bin"
     tar -xzf "$archive" --strip-components=1 -C "$root"
     cp -r node_modules "$root/node_modules"
