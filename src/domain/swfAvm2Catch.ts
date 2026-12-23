@@ -23,6 +23,7 @@ export const readExceptionTable = (
   input: AbcCursor,
   size: number,
   names: readonly (string | null)[],
+  strings: readonly string[],
   publicNames: ReadonlyMap<string, PublicName>,
   activation: boolean,
 ): Region | null | undefined => {
@@ -43,7 +44,7 @@ export const readExceptionTable = (
     const index = input.uint();
     const text = publicType(index, input.offset);
     const name = input.uint();
-    if (name >= names.length) throw new ScriptStop("malformed", input.offset);
+    if (name >= strings.length) throw new ScriptStop("malformed", input.offset);
     if (count !== 1 || name || (start !== 0 && !activation)) return;
     if (!index) region = { start, end, target, publicType };
     else if (start && text)

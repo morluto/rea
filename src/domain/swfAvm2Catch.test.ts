@@ -227,6 +227,7 @@ it.each([
 it.each([
   { exceptions: [1, 0, 3, 3, 1, 0] },
   { exceptions: [1, 0, 3, 3, 0, 1] },
+  { exceptions: [1, 0, 3, 3, 0, 2] },
   { exceptions: [2, 0, 3, 3, 0, 0, 0, 3, 3, 0, 0] },
   { signature: [1, 0, 0, 0, 0] },
 ])(
@@ -239,7 +240,7 @@ it.each([
 );
 it.each([
   [1, 0, 3, 3, 2, 0],
-  [1, 0, 3, 3, 0, 2],
+  [1, 0, 3, 3, 0, 3],
   [2, 0, 3, 3, 0, 0, 0, 3, 7, 0, 0],
 ])("validates every exception entry", (...exceptions) => {
   expect(read(simple, [], { exceptions })).toMatchObject({

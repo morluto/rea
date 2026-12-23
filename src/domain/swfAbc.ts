@@ -417,6 +417,7 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
       input,
       code_bytes,
       pools.names,
+      pools.strings,
       publicNames,
       signatures[method_index]!.activation,
     );
