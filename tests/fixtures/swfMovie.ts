@@ -44,6 +44,7 @@ export const traceAbc = (
   code: readonly number[] = [0xd0, 0x30, 0x5d, 1, 0x2c, 2, 0x4f, 1, 1, 0x47],
   {
     withClass = false,
+    instanceHeader = [1, 0, 0, 0],
     instanceTraits = [0],
     classTraits = [0],
     exceptions = [0],
@@ -54,6 +55,7 @@ export const traceAbc = (
     maxStack = 2,
   }: {
     withClass?: boolean;
+    instanceHeader?: readonly number[];
     exceptions?: number[];
     secondBody?: readonly number[];
     constantPool?: readonly number[];
@@ -89,7 +91,7 @@ export const traceAbc = (
       ? [2, ...signature, ...method]
       : [1, ...signature];
   const instances = withClass
-    ? [1, 1, 0, 0, 0, 0, ...instanceTraits, 1, ...classTraits]
+    ? [1, ...instanceHeader, 0, ...instanceTraits, 1, ...classTraits]
     : [0];
   const script = [1, withClass ? 2 : 0, 0];
   const body = [
