@@ -12,6 +12,7 @@ let
 
     rea setup --client claude_code --yes --json > setup.json
     jq -e '.status == "ready"' setup.json
+    jq -e '.mcpServers.rea | .command == "/run/current-system/sw/bin/rea" and .args == ["mcp"]' .claude.json
     cp .claude.json before.json
     rea setup --client claude_code --yes --json > again.json
     jq -e '.status == "ready" and .appliedActions == []' again.json
@@ -32,6 +33,15 @@ let
     if rea update --json > update.json; then exit 1; fi
     jq -e '.reason == "managed-installation"' update.json
   '';
+  userSmoke = pkgs.writeShellScript "rea-profile-check" ''
+    set -euo pipefail
+    test ! -e "$HOME/.claude.json"
+    test "$(command -v rea)" = /etc/profiles/per-user/profileuser/bin/rea
+    rea setup --client claude_code --yes --json > setup.json
+    jq -e '.status == "ready"' setup.json
+    jq -e '.mcpServers.rea | .command == "/etc/profiles/per-user/profileuser/bin/rea" and .args == ["mcp"]' .claude.json
+    test -s "$HOME/.claude/skills/reverse-engineer-anything/SKILL.md"
+  '';
 in
 pkgs.testers.runNixOSTest {
   name = "rea";
@@ -41,10 +51,17 @@ pkgs.testers.runNixOSTest {
     imports = [ rea.nixosModules.default ];
     programs.rea.enable = true;
     users.users.tester.isNormalUser = true;
+    users.users.profileuser = {
+      isNormalUser = true;
+      packages = [ rea.packages.${pkgs.stdenv.hostPlatform.system}.default ];
+    };
     networking.useDHCP = false;
     environment.systemPackages = [ pkgs.jq ];
     virtualisation = {
-      additionalPaths = [ smoke ];
+      additionalPaths = [
+        smoke
+        userSmoke
+      ];
       cores = 3;
       memorySize = 3072;
       useNixStoreImage = true;
@@ -59,6 +76,7 @@ pkgs.testers.runNixOSTest {
 
     machine.wait_for_unit("multi-user.target")
     machine.succeed("su - tester -c ${smoke}", timeout=timedelta(minutes=15))
+    machine.succeed("su - profileuser -c ${userSmoke}", timeout=timedelta(minutes=3))
     machine.succeed("test ! -e /root/.claude.json")
   '';
 }
