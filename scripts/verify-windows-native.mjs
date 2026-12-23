@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import assert from "node:assert/strict";
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import {
@@ -258,14 +258,28 @@ process.stdout.write(JSON.stringify({executable:basename(process.execPath),abiVe
     );
     assert.equal(await sha256File(native.imagePath), addonDigest);
     report.controls.nativeProjectionRootPrivate = true;
-    const runWorker = (name, request, addonIdentity) =>
-      spawnSync(process.execPath, [join(packageRoot, "scripts", name)], {
-        input: `${JSON.stringify({ addonPath: native.imagePath, addonIdentity, request })}\n`,
-        encoding: "utf8",
+    const commands = await createVerifierCommands();
+    fixture.releaseAfter(() => commands.close());
+    const runWorker = (name, request, addonIdentity) => {
+      const worker = join(packageRoot, "scripts", name);
+      const payload = { addonPath: native.imagePath, addonIdentity, request };
+      return commands.exec(process.execPath, [worker], {
+        stdin: Buffer.from(`${JSON.stringify(payload)}\n`),
         timeout: 60_000,
         windowsHide: true,
       });
-    const sampled = runWorker(
+    };
+    const workerRefusal = async (name, addonIdentity) => {
+      try {
+        await runWorker(name, {}, addonIdentity);
+      } catch (cause) {
+        if (cause?.name !== "VerifierCommandExitError" || cause.code !== 1)
+          throw cause;
+        return cause.snapshot.stderr.text;
+      }
+      assert.fail(`${name} unexpectedly accepted the request`);
+    };
+    const sampled = await runWorker(
       "windows-process-sample-worker.mjs",
       {
         pid: process.pid,
@@ -278,15 +292,12 @@ process.stdout.write(JSON.stringify({executable:basename(process.execPath),abiVe
       },
       native.imageIdentity,
     );
-    assert.equal(sampled.status, 0, sampled.stderr);
     assert.equal(JSON.parse(sampled.stdout).ok, true);
-    const observed = runWorker(
+    const observed = await workerRefusal(
       "windows-native-ui-worker.mjs",
-      {},
       native.imageIdentity,
     );
-    assert.equal(observed.status, 1);
-    assert.doesNotMatch(observed.stderr, /other than the verified one/u);
+    assert.doesNotMatch(observed, /other than the verified one/u);
     report.controls.workersRetainVerifiedImageIdentity = true;
     const foreignIdentity = {
       ...native.imageIdentity,
@@ -299,9 +310,8 @@ process.stdout.write(JSON.stringify({executable:basename(process.execPath),abiVe
       "windows-process-sample-worker.mjs",
       "windows-native-ui-worker.mjs",
     ]) {
-      const refused = runWorker(worker, {}, foreignIdentity);
-      assert.equal(refused.status, 1);
-      assert.match(refused.stderr, /other than the verified one/u);
+      const refused = await workerRefusal(worker, foreignIdentity);
+      assert.match(refused, /other than the verified one/u);
     }
     report.controls.workersRefuseForeignImageIdentity = true;
     const junctionHome = join(workspace, "projection-junction-home");
@@ -309,7 +319,7 @@ process.stdout.write(JSON.stringify({executable:basename(process.execPath),abiVe
     await mkdir(junctionHome);
     await mkdir(junctionTarget);
     await symlink(junctionTarget, join(junctionHome, ".rea"), "junction");
-    const refusedLoad = spawnSync(
+    const refusedLoad = await commands.exec(
       process.execPath,
       [
         "--input-type=module",
@@ -320,7 +330,6 @@ catch (cause) { process.stdout.write(cause.failureStage + " " + cause.retryable)
       ],
       {
         env: { ...process.env, USERPROFILE: junctionHome, HOME: junctionHome },
-        encoding: "utf8",
         timeout: 60_000,
         windowsHide: true,
       },
@@ -375,8 +384,6 @@ catch (cause) { process.stdout.write(cause.failureStage + " " + cause.retryable)
     assert(client);
     const targetConfig = join(configHome, "settings.json");
     const originalConfig = '{ "theme": "keep" }';
-    const commands = await createVerifierCommands();
-    fixture.releaseAfter(() => commands.close());
     const createLinkedConfig = `
       import { mkdir, symlink, writeFile } from "node:fs/promises";
       import { dirname } from "node:path";
