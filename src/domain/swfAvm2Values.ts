@@ -31,6 +31,14 @@ export const doubleLiteral = (input: AbcCursor, pools: AbcPools) => {
   return Object.is(n, -0) ? "-0" : String(n);
 };
 
+export const numberOperations = new Map<number, string>([
+  [0xa0, "+"],
+  [0xa1, "-"],
+  [0xa2, "*"],
+  [0xa3, "/"],
+  [0xa4, "%"],
+]);
+
 export const integerOperations = new Map<number, string>([
   [0xc5, "add_i"],
   [0xc6, "subtract_i"],

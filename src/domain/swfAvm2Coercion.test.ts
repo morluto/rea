@@ -40,6 +40,8 @@ it.each([
   [[0x20, 0x85], "null"],
   [[0x21, 0x80, 1], "null"],
   [[0x21, 0x89], "null"],
+  [[0x20, 0x77], "AVM2.convert_o(null)"],
+  [[0x21, 0x77], "AVM2.convert_o(undefined)"],
   [[0x21, 0x82], "undefined"],
   [[0x21, 0x70], "String(undefined)"],
   [[0xd1, 0x80, 1], "AVM2.coerce_s(name)"],
@@ -74,6 +76,7 @@ it.each([
   [[0x85], "malformed", 0],
   [[0x89], "malformed", 0],
   [[0x70], "malformed", 0],
+  [[0x77], "malformed", 0],
   [[0xd1, 0x80, 0], "malformed", 1],
   [[0xd1, 0x80, 14], "malformed", 1],
   [[0x80, 4], "malformed", 0],
@@ -100,6 +103,17 @@ it.each([
   expect(infer([0xd1, opcode])).toEqual({
     status: "inferred",
     source: `return ${expression};`,
+  });
+});
+
+it("retains an object conversion while rejecting a shadowed helper", () => {
+  expect(infer([0xd1, 0x77])).toEqual({
+    status: "inferred",
+    source: "return AVM2.convert_o(name);",
+  });
+  expect(infer([0xd1, 0x77], "AVM2")).toEqual({
+    status: "unsupported",
+    offset: 1,
   });
 });
 
