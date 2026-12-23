@@ -6,6 +6,7 @@ import { artifactInventoryResultSchema } from "../../src/domain/artifactGraph.js
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import {
+  traceAbc,
   swfBinaryData as binary,
   swfMovie as movie,
   swfTag as tag,
@@ -31,7 +32,7 @@ cliTest(
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-swf-");
     const child = movie([tag(222, Buffer.alloc(64, 0x63))]);
-    const abc = Buffer.from([16, 0, 46, 0, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0]);
+    const abc = traceAbc();
     const tags = [
       tag(69, Buffer.from([8, 0, 0, 0])),
       tag(82, Buffer.concat([Buffer.from("\x01\0\0\0../unsafe\0"), abc])),
@@ -103,6 +104,15 @@ cliTest(
       tag_code: 82,
       abc_name: "../unsafe",
       abc_flags: 1,
+      abc: {
+        status: "decoded",
+        methods: [
+          {
+            method_index: 0,
+            reconstruction: { status: "inferred", source: 'trace("hello");' },
+          },
+        ],
+      },
       normalized_payload_offset: fws.indexOf(abc),
     });
     expect(plain.occurrences[4]?.source_location).toEqual({

@@ -15,6 +15,7 @@ import {
 } from "./firmware/regionDecoder.js";
 import { artifactExpansionBudgetBytes } from "./artifactExpansionBudget.js";
 import { BinaryReader } from "./binaryContainer.js";
+import { inspectAbc } from "./swfAbc.js";
 import { inferAvm1 } from "./swfActionSource.js";
 import { Budget } from "./budget.js";
 import { decodeUtf8PreservingBomOrNull } from "./strictUtf8.js";
@@ -280,6 +281,10 @@ class SwfTags {
         init_sprite_id: code === 59 ? reader.u16(0) : null,
         abc_flags: code === 82 ? reader.u32(0) : null,
         abc_name: name,
+        abc:
+          code === 72 || code === 82
+            ? inspectAbc(payload, this.#sourceBytes)
+            : null,
         reconstruction:
           code === 12 || code === 59
             ? inferAvm1(payload, this.version, this.#sourceBytes)

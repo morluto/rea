@@ -1,0 +1,173 @@
+import type { Budget } from "./budget.js";
+import type { AbcPools } from "./swfAbc.js";
+import { AbcCursor } from "./swfAbcCursor.js";
+import {
+  inferScript,
+  ScriptExpressions,
+  ScriptStop,
+  scriptIdentifier,
+  stringValue,
+} from "./swfActionSource.js";
+
+const binary = new Map<number, string>([
+  [0xa0, "+"],
+  [0xa1, "-"],
+  [0xa2, "*"],
+  [0xa3, "/"],
+  [0xa4, "%"],
+  [0xa5, "<<"],
+  [0xa6, ">>"],
+  [0xa7, ">>>"],
+  [0xa8, "&"],
+  [0xa9, "|"],
+  [0xaa, "^"],
+  [0xab, "=="],
+  [0xac, "==="],
+  [0xad, "<"],
+  [0xae, "<="],
+  [0xaf, ">"],
+  [0xb0, ">="],
+]);
+
+const constants = new Map<number, string>([
+  [0x20, "null"],
+  [0x21, "undefined"],
+  [0x26, "true"],
+  [0x27, "false"],
+  [0x28, "NaN"],
+]);
+
+interface MethodLimits {
+  maxStack: number;
+  locals: number;
+  scopeLimit: number;
+}
+
+export const inferAvm2 = (
+  body: Buffer,
+  pools: AbcPools,
+  budget: Budget,
+  limits: MethodLimits,
+) =>
+  inferScript(body, budget, (reader) => {
+    const input = new AbcCursor(reader);
+    const source = new ScriptExpressions(budget);
+    let scopes = 0;
+    const fail = (status: "malformed" | "unsupported"): never => {
+      throw new ScriptStop(status, source.offset);
+    };
+    const property = () => {
+      const id = input.uint();
+      const name = pools.names[id];
+      if (!id || name === undefined) return fail("malformed");
+      return { id, text: scriptIdentifier(name ?? undefined, source.offset) };
+    };
+    const member = (name: ReturnType<typeof property>) => {
+      const base = source.pop(true);
+      if (base.scopeName === name.id) return name.text;
+      if (base.scopeName !== undefined) return fail("unsupported");
+      return `(${base.text}).${name.text}`;
+    };
+    const args = () => {
+      const count = input.uint();
+      if (count >= source.stack.length) return fail("malformed");
+      const values: string[] = [];
+      for (let i = 0; i < count; i++) values.push(source.pop().text);
+      return values.reverse().join(", ");
+    };
+    while (input.offset < body.length) {
+      source.offset = input.offset;
+      const op = input.byte();
+      const operator = binary.get(op);
+      const value = constants.get(op);
+      if (value) source.push(value);
+      else if (operator) source.binary(operator);
+      else
+        switch (op) {
+          case 0x02:
+            break;
+          case 0x24:
+            source.push(String((input.byte() << 24) >> 24));
+            break;
+          case 0x25:
+            source.push(String((input.uint() << 16) >> 16));
+            break;
+          case 0x2c:
+            source.push(stringValue(input.index(pools.strings, false)).text);
+            break;
+          case 0x2d:
+            source.push(String(input.index(pools.integers, false)));
+            break;
+          case 0x2e:
+            source.push(String(input.index(pools.unsigned, false)));
+            break;
+          case 0x2f: {
+            const n = input.index(pools.doubles, false);
+            source.push(Object.is(n, -0) ? "-0" : String(n));
+            break;
+          }
+          case 0x30:
+            if (++scopes > limits.scopeLimit) return fail("malformed");
+            if (source.pop().text !== "this") return fail("unsupported");
+            break;
+          case 0x46:
+          case 0x4f: {
+            const name = property();
+            const values = args();
+            const call = `${member(name)}(${values})`;
+            if (op === 0x4f) source.emit(call + ";");
+            else source.push(call);
+            break;
+          }
+          case 0x47:
+          case 0x48:
+            if (input.offset !== body.length) return fail("unsupported");
+            if (op === 0x48) source.emit(`return ${source.pop().text};`);
+            return source.finish();
+          case 0x49: {
+            const values = args();
+            if (source.pop().text !== "this") return fail("unsupported");
+            source.emit(`super(${values});`);
+            break;
+          }
+          case 0x5d:
+          case 0x5e: {
+            const name = property();
+            source.stack.push({ text: "", scopeName: name.id });
+            break;
+          }
+          case 0x60:
+            source.push(property().text);
+            break;
+          case 0x61:
+          case 0x68: {
+            const name = property();
+            const assigned = source.pop().text;
+            source.emit(`${member(name)} = ${assigned};`);
+            break;
+          }
+          case 0x66:
+            source.push(member(property()));
+            break;
+          case 0x96:
+            source.push(`!(${source.pop().text})`);
+            break;
+          case 0x62:
+          case 0xd0:
+            if (op === 0x62 && input.uint() !== 0) return fail("unsupported");
+            if (!limits.locals) return fail("malformed");
+            source.push("this");
+            break;
+          case 0xf0:
+            input.uint();
+            break;
+          case 0xf1:
+            input.index(pools.strings, false);
+            break;
+          default:
+            return fail("unsupported");
+        }
+      if (source.stack.length > limits.maxStack) return fail("malformed");
+    }
+    throw new ScriptStop("malformed", input.offset);
+  });

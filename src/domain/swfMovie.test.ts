@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  traceAbc,
   swfBinaryData,
   swfMovie,
   swfTag,
@@ -497,5 +498,96 @@ describe("SWF streaming decoder", () => {
       },
     });
     expect(createSwfDecoder(100, limits(100)).ok).toBe(true);
+  });
+});
+
+describe("embedded AVM2 bytecode", () => {
+  const inspect = (bytes: Buffer) => {
+    const result = decode(swfMovie([swfTag(72, bytes)]));
+    if (!result.ok) throw new Error(result.error.message);
+    const script = result.value.scripts[0]!;
+    expect(Buffer.from(script.bytes).equals(bytes)).toBe(true);
+    return script.metadata.abc;
+  };
+
+  it("maps script and class initializers and method offsets into the original ABC", () => {
+    const bytes = traceAbc([0xd0, 0x49, 0, 0x47], { withClass: true });
+    expect(inspect(bytes)).toEqual({
+      status: "decoded",
+      major: 46,
+      minor: 16,
+      method_count: 3,
+      script_initializers: [2],
+      classes: [
+        {
+          name: "trace",
+          base: null,
+          interfaces: [],
+          instance_initializer: 0,
+          class_initializer: 1,
+        },
+      ],
+      methods: [
+        {
+          method_index: 0,
+          name: null,
+          code_offset: bytes.length - 6,
+          code_bytes: 4,
+          reconstruction: { status: "inferred", source: "super();" },
+        },
+      ],
+    });
+  });
+  it.each([
+    [[0x24, 255, 0x24, 3, 0xa0, 0x48], "return (-1 + 3);"],
+    [[0xd0, 0x2c, 2, 0x61, 1, 0x47], '(this).trace = "hello";'],
+    [[0x5e, 1, 0x2c, 2, 0x46, 1, 1, 0x48], 'return trace("hello");'],
+    [[0x60, 1, 0x66, 1, 0x48], "return (trace).trace;"],
+  ] as const)("infers straight-line instructions %j", (code, source) => {
+    expect(inspect(traceAbc(code))).toMatchObject({
+      methods: [{ reconstruction: { status: "inferred", source } }],
+    });
+  });
+  it.each([
+    [[0x47, 0x47], "unsupported"],
+    [[0x10, 0, 0, 0, 0x47], "unsupported"],
+    [[0x24, 0], "malformed"],
+    [[0x24, 0, 0x24, 1, 0x24, 2, 0x47], "malformed"],
+    [[0x5d, 1, 0x48], "unsupported"],
+    [[0x4f, 1, 0xff, 0xff, 0xff, 0xff, 3], "malformed"],
+    [[0x2c, 3, 0x48], "malformed"],
+    [[0x2c, 0x80], "malformed"],
+    [[0x48], "malformed"],
+    [[0x2c, 0, 0x48], "malformed"],
+  ] as const)("isolates method failures %j", (code, status) => {
+    expect(inspect(traceAbc(code))).toMatchObject({
+      status: "decoded",
+      methods: [{ reconstruction: { status } }],
+    });
+  });
+  it("withholds straight-line source in the presence of exception handlers", () => {
+    expect(
+      inspect(traceAbc([0x47], { exceptions: [1, 0, 1, 0, 0, 0] })),
+    ).toMatchObject({
+      methods: [{ reconstruction: { status: "unsupported", offset: 0 } }],
+    });
+    expect(
+      inspect(traceAbc([0x47], { exceptions: [1, 0, 1, 1, 0, 0] })),
+    ).toMatchObject({ status: "malformed" });
+  });
+  it("bounds constant pools, rejects trailing data and reports unknown versions", () => {
+    expect(
+      inspect(Buffer.from([16, 0, 46, 0, 255, 255, 255, 255, 4])),
+    ).toMatchObject({ status: "malformed" });
+    expect(
+      inspect(Buffer.from([16, 0, 46, 0, 255, 255, 255, 255, 3])),
+    ).toMatchObject({ status: "malformed" });
+    expect(
+      inspect(Buffer.concat([traceAbc(), Buffer.from([1])])),
+    ).toMatchObject({ status: "malformed" });
+    expect(inspect(Buffer.from([17, 0, 46, 0]))).toEqual({
+      status: "unsupported",
+      offset: 0,
+    });
   });
 });

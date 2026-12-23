@@ -96,8 +96,29 @@ record or stack underflow returns `malformed`. The zero-based `offset` is
 relative to the extracted bytes. Both results omit partial source and leave
 the original bytes available for extraction.
 
+### Read ActionScript 3 methods
+
+For both ABC tag forms, inspect `format_metadata.abc`. A decoded
+[ABC 46.16](https://github.com/adobe-flash/avmplus/blob/master/doc/abcFormat-46-16.txt)
+block lists class names, base classes, interfaces, class and instance
+initializers and script initializers. An unresolved name is null.
+`method_count` counts declarations, including methods without a body.
+
+Each entry in `methods` gives a method index and its code range in the
+extracted ABC file. `reconstruction` describes that body alone. The reader
+can infer straight-line calls, property reads and writes, literal values,
+arithmetic, superclass construction and returns. For example, a call to
+`trace` with a pooled string can produce `trace("hello");`. Branches,
+runtime names and exception handlers can leave a method unsupported.
+The failure offset inside a method is relative to `code_offset`. A failure
+for the block itself uses an offset from the start of the ABC file.
+An unsupported version, incomplete structure or exhausted allowance still
+leaves the original ABC available.
+
+### Reconstruction limits
+
 Across a movie, the reader gives reconstruction a separate allowance equal
-to `symbol_bytes`, charging input blocks and generated expression and
+to `symbol_bytes`, charging input blocks, ABC metadata and generated expression and
 statement text. If it runs out, look for `limited`. Increase
 `artifact_limits.swf.symbol_bytes` within the documented range and retry.
 Reconstruction never executes a script.

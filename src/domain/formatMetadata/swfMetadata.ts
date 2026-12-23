@@ -45,6 +45,39 @@ const swfScriptSourceSchema = z.union([
 ]);
 export type SwfScriptSource = z.infer<typeof swfScriptSourceSchema>;
 
+const abcSchema = z.union([
+  z.strictObject({
+    status: z.literal("decoded"),
+    major: z.literal(46),
+    minor: z.literal(16),
+    method_count: z.int().nonnegative(),
+    script_initializers: z.array(z.int().nonnegative()),
+    classes: z.array(
+      z.strictObject({
+        name: z.string().nullable(),
+        base: z.string().nullable(),
+        interfaces: z.array(z.string().nullable()),
+        instance_initializer: z.int().nonnegative(),
+        class_initializer: z.int().nonnegative(),
+      }),
+    ),
+    methods: z.array(
+      z.strictObject({
+        method_index: z.int().nonnegative(),
+        name: z.string().nullable(),
+        code_offset: z.int().nonnegative(),
+        code_bytes: z.int().nonnegative(),
+        reconstruction: swfScriptSourceSchema,
+      }),
+    ),
+  }),
+  z.strictObject({
+    status: z.enum(["unsupported", "malformed", "limited"]),
+    offset: z.int().nonnegative(),
+  }),
+]);
+export type SwfAbc = z.infer<typeof abcSchema>;
+
 export const swfScriptMetadataSchema = z.strictObject({
   kind: z.literal("swf-script"),
   tag_code: z.literal([12, 59, 72, 82]),
@@ -54,6 +87,7 @@ export const swfScriptMetadataSchema = z.strictObject({
   abc_flags: z.int().min(0).max(0xffff_ffff).nullable(),
   abc_name: z.string().nullable(),
   reconstruction: swfScriptSourceSchema.nullable().default(null),
+  abc: abcSchema.nullable().default(null),
 });
 
 export type SwfScriptMetadata = z.infer<typeof swfScriptMetadataSchema>;
