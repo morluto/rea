@@ -173,7 +173,7 @@ function decodeLocations(raw, packed) {
   return maps;
 }
 
-function unpackBranchHits(values) {
+function unpackBranchHits(values, branchPairs) {
   let written = 0;
   for (let i = 0; i < values.length; i++) {
     const left = values[i];
@@ -186,7 +186,10 @@ function unpackBranchHits(values) {
     const right = values[++i];
     if (!Number.isSafeInteger(left) || !Number.isSafeInteger(right))
       throw new Error("Invalid coverage counters");
-    values[written++] = [left, right];
+    const pair = (branchPairs[written] ??= [0, 0]);
+    pair[0] = left;
+    pair[1] = right;
+    values[written++] = pair;
   }
   values.length = written;
 }
@@ -195,13 +198,13 @@ function mergeFile(
   target,
   map,
   counts,
-  { compact, pairs, firstPair, counterIds },
+  { compact, pairs, firstPair, counterIds, branchPairs },
 ) {
   const packed = compact && Array.isArray(counts);
   if (packed && (counts.length !== 3 || !counts.every(Array.isArray)))
     throw new Error("Invalid coverage counters");
   const hits = packed ? { s: counts[0], f: counts[1], b: counts[2] } : counts;
-  if (packed && pairs) unpackBranchHits(hits.b);
+  if (packed && pairs) unpackBranchHits(hits.b, branchPairs);
   if (target && !target.all && !map.all && !target.bT && !map.bT) {
     const ids = alignedIds(target, map, hits, {
       firstPair,
@@ -213,6 +216,7 @@ function mergeFile(
       return;
     }
   }
+  if (packed && pairs) branchPairs.length = 0;
   const { meta, ...locations } = map;
   const { s, f, b } = hits;
   return packed
@@ -313,6 +317,7 @@ function createCoverageMerger(coverage) {
     const pending = Object.create(null);
     const options = {
       compact,
+      branchPairs: [],
       pairs: prefix === "v16:" || prefix === "v17:",
       firstPair: previous.merged === 1,
       counterIds,

@@ -2156,6 +2156,7 @@ it("matches Istanbul for repeated hits and files that need location merging", as
       path: "duplicate.ts",
       statementMap: { 0: loc, 1: loc },
       s: { 0: 100, 1: hits },
+      b: { 0: [hits + 10, 2] },
     });
     map.addFileCoverage({
       ...file,
@@ -2256,6 +2257,7 @@ it("matches Istanbul for repeated hits and files that need location merging", as
       f: { 0: 19 },
       b: { 0: [15, 4] },
     });
+    expect(map.fileCoverageFor("duplicate.ts").b).toEqual({ 0: [55, 8] });
     results.push(map.toJSON());
   };
   await provider.mergeReports(shards);
