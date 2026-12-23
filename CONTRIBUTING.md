@@ -277,6 +277,13 @@ Use the development toolchain pinned in `.nvmrc` and
 checkout root to install and select the Node.js version in `.nvmrc`. If that
 version is already installed, `nvm use` is enough.
 
+On x86_64 and aarch64 Linux with Nix flakes enabled, run `nix develop` in
+the checkout to select both pinned versions. Check the shell without changing
+your system packages with `nix flake check -L`. When updating the pins,
+refresh the matching Linux archive hashes in `nix/toolchain.nix` from the
+Node.js release checksums and the npm package's `dist.integrity`. Verify both
+architectures before advertising a new toolchain.
+
 Check `npm --version` against the `packageManager` pin. If the npm bundled with
 your active nvm-managed Node.js differs, install the pinned npm into that
 Node.js installation:
