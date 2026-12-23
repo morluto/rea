@@ -760,3 +760,85 @@ it("widens the maximum unsigned constant to a Number without rounding", () => {
     source: "var x = 4294967295;\nreturn AVM2.newfunction(1);",
   });
 });
+
+const fractional = (ops: readonly number[], type = "Number", maxStack = 3) => {
+  const bytes = Buffer.alloc(8);
+  bytes.writeDoubleLE(0.5);
+  return read({
+    body: initializer(...ops),
+    bodyTraits: typedSlot,
+    maxStack,
+    signature: [1, 0, 2, 0, 2],
+    constantPool: [1, 1, 2, ...bytes, ...namePool("x", type).slice(3)],
+  });
+};
+
+it.each([
+  [[0xd1, 0x2f, 1, 0xa0], "(arg1 + 0.5)"],
+  [[0x2f, 1, 0xd1, 0xa1], "(0.5 - arg1)"],
+  [[0xd1, ...positions, 0x2f, 1, ...positions, 0xa2], "(arg1 * 0.5)"],
+  [[0xd1, 0x24, 2, 0xa3], "(arg1 / 2)"],
+  [[0x24, 7, 0x2f, 1, 0xa4], "(7 % 0.5)"],
+] as const)(
+  "keeps numeric captured operands in bytecode order %#",
+  (ops, value) => {
+    expect(fractional(ops)).toEqual({
+      status: "inferred",
+      source: "var x = " + value + ";\nreturn AVM2.newfunction(1);",
+    });
+  },
+);
+
+it("preserves the integer opcode for an explicitly integer computation", () => {
+  expect(fractional([0xd1, 0x24, 2, 0xc7])).toEqual({
+    status: "inferred",
+    source: "var x = AVM2.multiply_i(arg1, 2);\nreturn AVM2.newfunction(1);",
+  });
+});
+it.each(["String", "Boolean", "Array"])(
+  "declines a %s parameter in a numeric capture",
+  (type) => {
+    expect(fractional([0xd1, 0x2f, 1, 0xa0], type)).toMatchObject({
+      status: "unsupported",
+    });
+  },
+);
+it("does not assume an untyped addition is numeric", () => {
+  expect(
+    read({ body: initializer(0xd1, 0x24, 1, 0xa0), maxStack: 3 }),
+  ).toMatchObject({ status: "unsupported" });
+});
+it("checks the second operand before showing a floating-point operation", () => {
+  expect(fractional([0xd1, 0x2f, 1, 0xa2], "Number", 2)).toEqual({
+    status: "malformed",
+    offset: 7,
+  });
+  expect(fractional([0xd1, 0x2f, 2, 0xa2])).toEqual({
+    status: "malformed",
+    offset: 9,
+  });
+  expect(fractional([0x2f, 1, ...positions, 0xd1, 0xa2], "Number", 2)).toEqual({
+    status: "malformed",
+    offset: 8 + positions.length,
+  });
+});
+it("keeps the result distinct from a narrowed integer", () => {
+  expect(fractional([0xd1, 0x2f, 1, 0xa2], "int")).toMatchObject({
+    status: "unsupported",
+  });
+  expect(fractional([0xd1, 0x2f, 1, 0xa5])).toMatchObject({
+    status: "unsupported",
+  });
+});
+it("distinguishes integer multiplication of a double from ordinary multiplication", () => {
+  expect(fractional([0xd1, 0x2f, 1, 0xc7])).toEqual({
+    status: "inferred",
+    source: "var x = AVM2.multiply_i(arg1, 0.5);\nreturn AVM2.newfunction(1);",
+  });
+});
+it("preserves NaN in a subtraction", () => {
+  expect(fractional([0x28, 0xd1, 0xa1])).toEqual({
+    status: "inferred",
+    source: "var x = (NaN - arg1);\nreturn AVM2.newfunction(1);",
+  });
+});
