@@ -2290,6 +2290,7 @@
 * **ci:** select CodeQL languages on Linux ARM64 ([#20203](https://github.com/morluto/rea/issues/20203)) ([7630ef0](https://github.com/morluto/rea/commit/7630ef0aeaf9600bda016acce38eab5b5e70fd39))
 * **ci:** select workflow-policy tests for title changes ([#20607](https://github.com/morluto/rea/issues/20607)) ([2fc7144](https://github.com/morluto/rea/commit/2fc7144a8570d378e5820b7fda0e206aded97e17))
 * **ci:** serialize shared Vite graphs once per test shard ([#23416](https://github.com/morluto/rea/issues/23416)) ([c79168b](https://github.com/morluto/rea/commit/c79168be72eb2c8b28d3749fc8ce753ffd26a21f))
+* **ci:** share empty diagnostic lists in fast Vitest reports ([#23762](https://github.com/morluto/rea/issues/23762)) ([5e78429](https://github.com/morluto/rea/commit/5e78429a0343e5e65c976b29b710d1bf32065756))
 * **ci:** shorten open-ended coverage ranges in shard reports ([#23563](https://github.com/morluto/rea/issues/23563)) ([12cbd0e](https://github.com/morluto/rea/commit/12cbd0e2b7361a39524b5a377ba9303f1a486e7d))
 * **ci:** skip class parsing when a source has no extends keyword ([#22233](https://github.com/morluto/rea/issues/22233)) ([8cfed61](https://github.com/morluto/rea/commit/8cfed617f4962106d771c590cb5386784655be35))
 * **ci:** skip comment scanning when source has no comment openers ([#22104](https://github.com/morluto/rea/issues/22104)) ([2fcd42e](https://github.com/morluto/rea/commit/2fcd42eee8d824dab38afd2c0e9ac3d20b35231a))
