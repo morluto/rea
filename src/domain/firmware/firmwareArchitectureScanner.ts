@@ -200,7 +200,7 @@ const appendInferredCodeCandidates = (
       byte_order: "little",
       detector: "cortex-m-vector-table",
       confidence: "inferred",
-      rationale: `128-byte aligned M-profile vector table at file offset 0x${firstVt.table_file_offset.toString(16)} with initial SP ${firstVt.initial_sp}, odd Thumb Reset ${firstVt.reset_vector}, and ${String(firstVt.valid_exception_vectors)} consistent exception vectors; ${cortexMBaseRationale(firstVt)}${tableCountNote}.`,
+      rationale: `M-profile vector table at file offset 0x${firstVt.table_file_offset.toString(16)} with initial SP ${firstVt.initial_sp}, odd Thumb Reset ${firstVt.reset_vector}, and ${String(firstVt.valid_exception_vectors)} consistent exception vectors; ${cortexMBaseRationale(firstVt)}${tableCountNote}.`,
       locations: vectorScan.items.map((v) => ({
         start: v.table_file_offset,
         end: v.table_file_offset + 64,
@@ -311,7 +311,7 @@ const summarizeDetectors = (options: {
           detail:
             vectorScan.total > 0
               ? `Found ${String(vectorScan.total)} candidate ARM M-profile vector table(s) in the first ${String(Math.min(vectorScan.examined_bytes, MAX_VECTOR_SCAN_OFFSET))} bytes${vectorScan.omitted > 0 ? ` (${String(vectorScan.items.length)} retained, ${String(vectorScan.omitted)} omitted)` : ""}.`
-              : "No qualifying 128-byte aligned Cortex-M vector table found.",
+              : "No qualifying Cortex-M vector table found.",
         },
     census === undefined
       ? {

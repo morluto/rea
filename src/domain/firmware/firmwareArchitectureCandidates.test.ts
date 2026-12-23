@@ -469,6 +469,26 @@ describe("scanFirmwareArchitectureCandidates load address after a bootloader", (
     ]);
   });
 
+  it("places a table behind a header that is not a multiple of 128 bytes", async () => {
+    const program = buildLinkedImage({ base: 0x08020200 });
+    const update = Buffer.concat([Buffer.alloc(0x240, 0x5a), program]);
+    const candidate = await vectorTableCandidate(update);
+    expect(candidate?.raw_binary_support.open_binary_arguments).toMatchObject({
+      base_address: "0x801ffc0",
+      vector_table_address: "0x8020200",
+      entry_point_required: false,
+    });
+    const evenlySpaced = buildLinkedImage({
+      base: 0x08000240,
+      functionBytes: () => 32,
+    });
+    expect(
+      await vectorTableCandidate(
+        Buffer.concat([Buffer.alloc(0x240, 0x5a), evenlySpaced]),
+      ),
+    ).toBeUndefined();
+  });
+
   it("places a table that follows records which cannot start a program", async () => {
     const program = buildLinkedImage({ base: 0x1c400 });
     const image = Buffer.alloc(0x400 + program.length);

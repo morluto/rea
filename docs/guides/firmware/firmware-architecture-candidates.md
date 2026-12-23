@@ -27,14 +27,14 @@ Every call runs six static byte detectors over the examined prefix
 (`min(file_size, max_scan_bytes)`) and records each detector's coverage in
 `detectors`:
 
-| Detector                       | Confidence | What it establishes                                                                                                                                                                                      |
-| ------------------------------ | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `embedded-elf-census`          | `observed` | Validates `0x7f 'E' 'L' 'F'` fixed headers (`EI_CLASS`, `EI_DATA`, `EI_VERSION`, `e_type`, `e_machine`) and tallies CPU families                                                                         |
-| `uimage-header`                | `derived`  | Validates U-Boot `0x27051956` headers and header CRC32 (`image_check_hcrc`), retaining raw `ih_arch` beside its U-Boot `include/image.h` name                                                            |
-| `esp-image-header`             | `derived`  | Recognizes an ESP-IDF image header at offset 0 or a ROM bootloader offset and maps its `chip_id` to Xtensa or RISC-V through the ESP-IDF chip table                                                      |
-| `cortex-m-vector-table`        | `inferred` | Checks 128-byte aligned M-profile vector tables (`initial_sp` in SRAM, odd Thumb Reset and exception handlers in the Reset region or in RAM, reserved slots zero or a Thumb handler in the Reset region) |
-| `instruction-signature-census` | `inferred` | Counts aligned prologue and return encodings across `arm64`, `arm` (A32 and Thumb), `mips` (LE/BE), `powerpc` (BE), `riscv`, `x86_64`, and `x86`                                                         |
-| `elf-dynamic-table`            | `derived`  | Finds an ELF dynamic table left in a headerless image and the load base under which its symbol and string tables decode; it does not name a CPU                                                          |
+| Detector                       | Confidence | What it establishes                                                                                                                                                                                       |
+| ------------------------------ | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `embedded-elf-census`          | `observed` | Validates `0x7f 'E' 'L' 'F'` fixed headers (`EI_CLASS`, `EI_DATA`, `EI_VERSION`, `e_type`, `e_machine`) and tallies CPU families                                                                          |
+| `uimage-header`                | `derived`  | Validates U-Boot `0x27051956` headers and header CRC32 (`image_check_hcrc`), retaining raw `ih_arch` beside its U-Boot `include/image.h` name                                                             |
+| `esp-image-header`             | `derived`  | Recognizes an ESP-IDF image header at offset 0 or a ROM bootloader offset and maps its `chip_id` to Xtensa or RISC-V through the ESP-IDF chip table                                                       |
+| `cortex-m-vector-table`        | `inferred` | Checks M-profile vector tables at every 32 bytes (`initial_sp` in SRAM, odd Thumb Reset and exception handlers in the Reset region or in RAM, reserved slots zero or a Thumb handler in the Reset region) |
+| `instruction-signature-census` | `inferred` | Counts aligned prologue and return encodings across `arm64`, `arm` (A32 and Thumb), `mips` (LE/BE), `powerpc` (BE), `riscv`, `x86_64`, and `x86`                                                          |
+| `elf-dynamic-table`            | `derived`  | Finds an ELF dynamic table left in a headerless image and the load base under which its symbol and string tables decode; it does not name a CPU                                                           |
 
 - **ESP-IDF images**: the header names the chip and entry point. Segments
   load at their own addresses, so the candidate proposes no single base;
@@ -53,7 +53,9 @@ Every call runs six static byte detectors over the examined prefix
   present in the leading 64 KiB (including offset tables such as `0x100` boot2
   prefixes or `0x200` MCUboot headers), `load_base_candidates` reports the
   candidate `base_address`, `vector_table_address`, `initial_sp`, and
-  `reset_code_address`. `basis` says how REA chose the base:
+  `reset_code_address`. A table at an offset that is not a multiple of 128 counts
+  only when function pointers place it, such as the one behind the 576-byte
+  header of a Prusa printer's `.bbf` update. `basis` says how REA chose the base:
   - `function-pointers`: a program names its own functions by address. REA takes
     the bytes from this table to the next one, tries every 32-byte step that fits
     the table, and counts the possible code pointers that land on a function start

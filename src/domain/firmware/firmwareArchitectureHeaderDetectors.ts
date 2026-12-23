@@ -46,6 +46,8 @@ export const MAX_RETAINED_ELF_TALLIES = 32;
 export const MAX_RETAINED_VECTOR_TABLES = 8;
 export const MAX_SAMPLE_LOCATIONS = 16;
 export const MAX_VECTOR_SCAN_OFFSET = 65536;
+const VECTOR_TABLE_STEP_BYTES = 32;
+const PROGRAM_START_STEP_BYTES = 128;
 
 export interface UImageArchTraits {
   readonly cpuFamily: FirmwareCpuFamily;
@@ -540,7 +542,9 @@ const placeVectorTable = (
   const placed =
     check.status === "placed"
       ? { base: check.evidence.base, basis: "function-pointers" as const }
-      : guessCortexMBase(table, totalBytes);
+      : table.tableOffset % PROGRAM_START_STEP_BYTES === 0
+        ? guessCortexMBase(table, totalBytes)
+        : null;
   if (placed === null) return null;
   return {
     table_file_offset: table.tableOffset,
@@ -563,10 +567,15 @@ const placeVectorTable = (
 };
 
 const startsProgram = (table: VectorTable): boolean =>
+  table.tableOffset % PROGRAM_START_STEP_BYTES === 0 &&
   highestVectorTableBase(table) >= 0;
 
 const nextProgramStart = (bytes: Buffer, after: number): number => {
-  for (let offset = after; offset + 64 <= bytes.length; offset += 128) {
+  for (
+    let offset = after;
+    offset + 64 <= bytes.length;
+    offset += PROGRAM_START_STEP_BYTES
+  ) {
     const table = readVectorTable(bytes, offset);
     if (table !== null && startsProgram(table)) return offset;
   }
@@ -589,14 +598,17 @@ export const scanCortexMVectorTableCandidates = async (
 ): Promise<CortexMVectorScanResult> => {
   const cap = Math.min(limit, MAX_VECTOR_SCAN_OFFSET);
   const tables: VectorTable[] = [];
-  for (let offset = 0; offset + 64 <= cap; offset += 128) {
+  for (let offset = 0; offset + 64 <= cap; offset += VECTOR_TABLE_STEP_BYTES) {
     const table = readVectorTable(bytes, offset);
     if (table !== null) tables.push(table);
   }
   const programAfterTables =
     tables.length === 0
       ? bytes.length
-      : nextProgramStart(bytes, Math.ceil(cap / 128) * 128);
+      : nextProgramStart(
+          bytes,
+          Math.ceil(cap / PROGRAM_START_STEP_BYTES) * PROGRAM_START_STEP_BYTES,
+        );
   const collector = new BoundedListCollector<CortexMLoadBaseCandidate>(
     MAX_RETAINED_VECTOR_TABLES,
   );
