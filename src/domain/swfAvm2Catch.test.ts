@@ -164,6 +164,16 @@ it.each([
     });
   },
 );
+it("declines a catch closure that aliases an interface export with a global lookup", () => {
+  expect(
+    read([...simple.slice(0, 4), 0x40, 1, 0x48], [0, 3, 3], {
+      withClass: true,
+      instanceHeader: [1, 0, 5, 0],
+      scriptTable: [1, 1, 1, 1, 4, 1, 0],
+      secondBody: [0xd0, 0x30, 0x64, 0x20, 0x58, 0, 0x68, 1, 0x47],
+    }),
+  ).toEqual({ status: "unsupported", offset: 4 });
+});
 it("keeps the closure in the protected arm outside the catch binding", () => {
   const code = [0x40, 1, 0x48, 0xd5, ...fallback];
   expect(read(code, [0, 3, 3], { secondBody: [0x60, 1, 0x48] })).toEqual(

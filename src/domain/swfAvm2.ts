@@ -167,7 +167,10 @@ export const inferAvm2 = (
         limits.classExport,
         limits,
       );
-      if (header !== null) return header;
+      if (header !== null) {
+        limits.scopeAccess?.();
+        return header;
+      }
     }
     const lexical = (text: string) => locals.lexical(text);
     const property = (id = input.uint()) => {
