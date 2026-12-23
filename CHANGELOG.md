@@ -42,11 +42,11 @@
 
 - Follow scripts through sprite timelines and [button and movie clip events](docs/guides/artifacts/swf-artifacts.md#read-handler-declarations), including initialization actions, key conditions and multiple handlers.
 
-- Show ActionScript 3 `do` loops that run their body before the first test.
+- Read ActionScript 3 methods with local debug records, including class exports and catch setup. [#23768](https://github.com/morluto/rea/pull/23768). Thanks @XiaoBinGan.
 
 - Read [inferred ActionScript 1 and 2](docs/guides/artifacts/swf-artifacts.md#read-actionscript-1-and-2) with functions, registers, prototype assignments, calls, collections and deletions. Follow frame and label navigation, branches, counted loops, switches and exception handlers with named or register bindings.
 
-- Read nested ActionScript 3 loops when each loop starts by jumping to its own test.
+- Read nested ActionScript 3 loops when each loop starts by jumping to its own test. A `do` loop runs its body before the first test.
 
 - Inspect [ActionScript 3 classes and methods](docs/guides/artifacts/swf-artifacts.md#read-actionscript-3-methods) in ABC 46.16 blocks. Follow inheritance, interfaces, traits and static assignments before and after export. Class and interface declarations can include source position records in their initializers. Read typed signatures, defaults, namespaces, nested Vector types, rest or arguments arrays and parameters captured by closures.
 

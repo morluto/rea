@@ -120,6 +120,7 @@ export const inferAvm2 = (
         new ScriptExpressions(budget),
         handler,
         limits,
+        pools.strings,
         (code, initialized, caught, onFallthrough) =>
           inferAvm2(code, pools, budget, {
             maxStack: limits.maxStack,
@@ -579,14 +580,9 @@ export const inferAvm2 = (
             );
             break;
           case 0xef:
-            input.byte();
-            input.uint();
-            input.byte();
-            input.uint();
-            break;
           case 0xf0:
           case 0xf1:
-            input.readPosition(op, pools.strings);
+            input.readDebug(op, pools.strings);
             break;
           default:
             return fail("unsupported");

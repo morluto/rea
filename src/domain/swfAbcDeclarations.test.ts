@@ -91,6 +91,12 @@ it.each([
   },
 );
 
+it("recognizes a local debug record before the exported class", () => {
+  expect(read(create.toSpliced(2, 0, 0xef, 1, 2, 0, 0xac, 2))).toEqual(
+    read(create),
+  );
+});
+
 it("keeps the byte position of class setup after debug records", () => {
   expect(
     read(create.toSpliced(2, 0, 0xf1, 2, 0xf0, 1), { maxScope: 1 }),
@@ -286,6 +292,38 @@ const declaration = create.slice(0, -1);
 const fieldNames = ["", "Catalog", "Base", "label", "ready"];
 const ordinary = { instanceHeader: [1, 2, 1, 0] };
 const initialize = [0x60, 1, 0x2c, 5, 0x68, 3];
+
+it("continues past debug records between the class export and the first assignment", () => {
+  const withDebug = [
+    ...declaration,
+    0xf0,
+    0x80,
+    2,
+    0xef,
+    1,
+    2,
+    0,
+    0xac,
+    2,
+    ...initialize,
+    0x47,
+  ];
+  const expected = read(
+    [...declaration, ...initialize, 0x47],
+    ordinary,
+    fieldNames,
+  );
+  expect(expected.status).toBe("inferred");
+  expect(read(withDebug, ordinary, fieldNames)).toEqual(expected);
+});
+
+it("checks a debug file index after the class export", () => {
+  const code = [...declaration, 0xf1, 0, ...initialize, 0x47];
+  expect(read(code, ordinary, fieldNames)).toEqual({
+    status: "malformed",
+    offset: declaration.length + 2,
+  });
+});
 
 it("keeps class initialization statements after a public export in bytecode order", () => {
   expect(
