@@ -102,6 +102,7 @@ const readPools = (input: AbcCursor, budget: Budget) => {
     unsigned,
     doubles,
     strings,
+    ...(namespaces.length > 1 ? { namespaces } : {}),
     names,
     qualifiedNames,
     ...(builtinNames.size ? { builtinNames } : {}),
@@ -220,10 +221,11 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
     return rows;
   };
   input.repeat(count, () => {
-    reserve(132);
+    reserve(194);
     const name = keep(input.index(pools.names, false));
     const base = keep(input.index(pools.names));
-    if (input.byte() & 8) input.uint();
+    const flags = input.byte();
+    if (flags & 8) input.index(pools.namespaces ?? [null]);
     const interfaces: (string | null)[] = [];
     input.repeat(input.uint(), () =>
       interfaces.push(keep(input.index(pools.names))),
@@ -231,6 +233,9 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
     const instance_initializer = methodIndex();
     instances.push({
       name,
+      kind: flags & 4 ? "interface" : "class",
+      is_sealed: Boolean(flags & 1),
+      is_final: Boolean(flags & 2),
       base,
       interfaces,
       instance_initializer,

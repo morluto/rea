@@ -71,6 +71,9 @@ const abcSchema = z.union([
     classes: z.array(
       z.strictObject({
         name: z.string().nullable(),
+        kind: z.enum(["class", "interface"]).exactOptional(),
+        is_sealed: z.boolean().exactOptional(),
+        is_final: z.boolean().exactOptional(),
         base: z.string().nullable(),
         interfaces: z.array(z.string().nullable()),
         instance_initializer: z.int().nonnegative(),

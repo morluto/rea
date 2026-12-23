@@ -674,6 +674,9 @@ describe("embedded AVM2 bytecode", () => {
       classes: [
         {
           name: "trace",
+          kind: "class",
+          is_sealed: false,
+          is_final: false,
           base: null,
           interfaces: [],
           instance_initializer: 0,

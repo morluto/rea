@@ -177,7 +177,11 @@ the original bytes available for extraction.
 For both ABC tag forms, inspect `format_metadata.abc`. A decoded
 [ABC 46.16](https://github.com/adobe-flash/avmplus/blob/master/doc/abcFormat-46-16.txt)
 block lists class names, base classes, interfaces, class and instance
-initializers and script initializers. Look at `instance_traits` and
+initializers and script initializers. In each `classes` entry, `kind` distinguishes
+a class from an interface. `base` gives the superclass. `interfaces` lists
+the interfaces a class implements or an interface extends. `is_sealed`
+and `is_final` preserve the declaration flags. Older records can omit
+these flags and `kind`. Look at `instance_traits` and
 `class_traits` for slots, constants, accessors, functions, methods and
 nested classes. Follow `method_index` to a body, even when the method
 itself has no recorded name. An unresolved name is null.
