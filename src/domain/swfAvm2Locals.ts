@@ -75,6 +75,54 @@ export class Avm2Locals {
     this.source.emit(`var ${name} = ${value.text};`);
   }
 
+  duplicateForStore(input: AbcCursor) {
+    const source = this.source;
+    const value = source.pop();
+    const prefix = source.stack;
+    if (
+      prefix.length > 2 ||
+      (!(prefix.length === 1 && prefix[0]!.scope !== undefined) &&
+        prefix.some((item) => item.known !== "local"))
+    )
+      throw new ScriptStop("unsupported", source.offset);
+    let op = input.byte();
+    const convert = op === 0x73;
+    if (convert) op = input.byte();
+    if (op !== 0x63 && (op < 0xd4 || op > 0xd7))
+      throw new ScriptStop("unsupported", source.offset);
+    const index = op === 0x63 ? input.uint() : op - 0xd4;
+    if (this.#lookup(index) !== undefined)
+      throw new ScriptStop("unsupported", source.offset);
+    const bytes = input.reader.bytes;
+    const next = bytes[input.offset];
+    const store =
+      next === 0xc0 || next === 0xc1 ? bytes[input.offset + 1] : next;
+    if (prefix.length ? store !== 0x61 && store !== 0x68 : next !== 0x48)
+      throw new ScriptStop("unsupported", source.offset);
+
+    const held = prefix.splice(0);
+    const scope = held[0]?.scope;
+    if (scope) {
+      const target = "target" + source.offset;
+      this.#reserve(target);
+      const operation = scope.strict ? "findpropstrict" : "findproperty";
+      source.emit(
+        `var ${target} = ${this.lexical("AVM2")}.${operation}(${scope.id});`,
+      );
+      held[0] = { text: target, scope };
+    }
+    let saved: string | undefined;
+    if (convert) {
+      saved = `saved${source.offset}`;
+      this.#reserve(saved);
+      source.emit(`var ${saved} = ${value.text};`);
+      source.push(`int(${saved})`);
+    } else source.stack.push(value);
+    this.assign(index, false);
+    source.stack.push(...held);
+    source.push(saved ?? this.read(index), "local");
+  }
+
   updateInteger(index: number, delta: "+" | "-", input: AbcCursor) {
     const name = this.read(index);
     const source = this.source;

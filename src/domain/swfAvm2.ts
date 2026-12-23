@@ -178,8 +178,8 @@ export const inferAvm2 = (
         return `(${receiver}).${qualifier}${label}`;
       }
       const base = source.pop(true);
-      if (base.scopeName === name.id) return lexical(name.text);
-      if (base.scopeName !== undefined || name.qualified)
+      if (base.scope?.id === name.id && !base.text) return lexical(name.text);
+      if ((base.scope && base.scope.id !== name.id) || name.qualified)
         return fail("unsupported");
       return `(${base.text}).${name.text}`;
     };
@@ -273,6 +273,12 @@ export const inferAvm2 = (
             );
             break;
           }
+          case 0x2a:
+            if (source.stack.length >= limits.maxStack)
+              return fail("malformed");
+            if (branches.active) return fail("unsupported");
+            locals.duplicateForStore(input);
+            break;
           case 0x30:
             if (branches.active) return fail("unsupported");
             if (++scopes > limits.scopeLimit) return fail("malformed");
@@ -354,7 +360,10 @@ export const inferAvm2 = (
           case 0x5d:
           case 0x5e: {
             const name = typeReference();
-            source.stack.push({ text: "", scopeName: name.id });
+            source.stack.push({
+              text: "",
+              scope: { id: name.id, strict: op === 0x5d },
+            });
             break;
           }
           case 0x60:
@@ -373,7 +382,7 @@ export const inferAvm2 = (
             break;
           case 0x66: {
             const id = input.uint();
-            if (source.stack.at(-1)?.scopeName === id) {
+            if (source.stack.at(-1)?.scope?.id === id) {
               source.push(member(typeReference(id)), "lexical");
             } else source.push(member(address(id)));
             break;
