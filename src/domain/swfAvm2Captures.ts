@@ -24,6 +24,7 @@ export const capturedFunction = (
   locals: Avm2Locals,
   { owner, slots, parameters }: Captures,
   limits: { maxStack: number; scopeLimit: number; methodCount?: number },
+  strings: readonly string[],
 ) => {
   const { source } = locals;
   const expectByte = (value: number) => {
@@ -37,9 +38,11 @@ export const capturedFunction = (
   if (limits.maxStack < 2) throw new ScriptStop("malformed", 6);
   const assigned = new Set<string>();
   for (let i = 0; i < slots.size; i++) {
+    input.skipDebug(strings);
     source.offset = input.offset;
     expectByte(0x65);
     expectByte(1);
+    input.skipDebug(strings);
     const op = input.byte();
     const index = op === 0x62 ? input.uint() : op - 0xd0;
     if (op !== 0x62 && (index < 1 || index > 3))
@@ -47,6 +50,7 @@ export const capturedFunction = (
     const value = locals.read(index);
     const parameter = parameters[index - 1];
     if (!parameter) throw new ScriptStop("unsupported", source.offset);
+    input.skipDebug(strings);
     expectByte(0x6d);
     const slot = slots.get(input.uint());
     if (!slot || (slot.type !== null && slot.type !== parameter.declared_type))
@@ -57,6 +61,7 @@ export const capturedFunction = (
     assigned.add(name);
     source.emit(`var ${locals.lexical(name)} = ${value};`);
   }
+  input.skipDebug(strings);
   source.offset = input.offset;
   expectByte(0x40);
   const target = input.uint();
@@ -64,6 +69,7 @@ export const capturedFunction = (
     throw new ScriptStop("unsupported", source.offset);
   if (target >= limits.methodCount)
     throw new ScriptStop("malformed", source.offset);
+  input.skipDebug(strings);
   expectByte(0x48);
   if (input.offset !== input.reader.bytes.length)
     throw new ScriptStop("unsupported", input.offset);

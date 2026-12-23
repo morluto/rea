@@ -216,3 +216,55 @@ it.each([
     expect(read(options)).toEqual({ status: "malformed", offset });
   },
 );
+
+const positions = [0xf1, 2, 0xf0, 0xc1, 1, 0xef, 1, 1, 0, 0xc1, 1];
+
+it("reads debug positions between activation setup and a captured parameter", () => {
+  expect(read({ body: [...start, ...positions, ...assign, ...close] })).toEqual(
+    read(),
+  );
+});
+
+it("reads positions between capture instructions without consuming operands", () => {
+  const body = [
+    ...start,
+    0x65,
+    1,
+    ...positions,
+    0xd1,
+    ...positions,
+    0x6d,
+    1,
+    ...positions,
+    0x40,
+    1,
+    ...positions,
+    0x48,
+  ];
+  expect(read({ body })).toEqual(read());
+  expect(
+    read({
+      body: [...start, 0x65, ...positions, 1, ...assign.slice(2), ...close],
+    }),
+  ).toMatchObject({ status: "unsupported" });
+});
+
+it.each([
+  [0xf1, 3],
+  [0xf1, 0],
+  [0xf0, 0x80],
+  [0xef, 1, 1, 0, 0x80],
+])("validates debug records in the capture sequence %#", (...debug) => {
+  expect(read({ body: [...start, ...debug] })).toMatchObject({
+    status: "malformed",
+  });
+});
+
+it("still requires the exact slot and a terminal closure return", () => {
+  expect(
+    read({ body: [...start, ...positions, ...assign.with(1, 0), ...close] }),
+  ).toMatchObject({ status: "unsupported" });
+  expect(read({ body: [...one, ...positions] })).toMatchObject({
+    status: "unsupported",
+  });
+});

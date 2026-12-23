@@ -158,7 +158,13 @@ export const inferAvm2 = (
     const lexical = (text: string) => locals.lexical(text);
     if (limits.captures) {
       limits.scopeAccess?.();
-      return capturedFunction(input, locals, limits.captures, limits);
+      return capturedFunction(
+        input,
+        locals,
+        limits.captures,
+        limits,
+        pools.strings,
+      );
     }
     const declaration =
       limits.classExport &&
