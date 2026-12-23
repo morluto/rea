@@ -4,6 +4,7 @@ import {
   integerOperations,
   integerLiteral,
   isIntegerPush,
+  numberOperations,
   operationCall,
 } from "./swfAvm2Values.js";
 import type { SwfScriptSource } from "./formatMetadata/swfMetadata.js";
@@ -24,11 +25,7 @@ import {
 } from "./swfScriptExpressions.js";
 
 const binary = new Map<number, string>([
-  [0xa0, "+"],
-  [0xa1, "-"],
-  [0xa2, "*"],
-  [0xa3, "/"],
-  [0xa4, "%"],
+  ...numberOperations,
   [0xa5, "<<"],
   [0xa6, ">>"],
   [0xa7, ">>>"],
