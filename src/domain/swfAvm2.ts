@@ -271,6 +271,7 @@ export const inferAvm2 = (
     while (input.offset < body.length) {
       source.offset = input.offset;
       branches.beforeInstruction();
+      locals.beginInstruction();
       const op = input.byte();
       const operator = binary.get(op);
       const operation = binaryInstructions.get(op);
