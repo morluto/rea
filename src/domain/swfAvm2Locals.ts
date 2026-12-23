@@ -8,8 +8,7 @@ import {
 } from "./swfScriptExpressions.js";
 
 export interface LocalLimits {
-  guarded?: boolean;
-  outer?: Avm2Locals;
+  guarded?: { start: number; outer?: Avm2Locals };
   initialized?: ReadonlySet<number>;
   caught?: { index: number; typed: boolean };
   locals: number;
@@ -64,7 +63,7 @@ export class Avm2Locals {
   lexical(text: string, offset = this.source.offset) {
     const root = text.split(".", 1)[0]!;
     if (this.#bindings.has(root)) throw new ScriptStop("unsupported", offset);
-    this.limits.outer?.lexical(text, offset);
+    this.limits.guarded?.outer?.lexical(text, offset);
     this.#references.add(root);
     return text;
   }
@@ -95,21 +94,28 @@ export class Avm2Locals {
     return name;
   }
 
-  #reserve(name: string) {
+  #reserve(name: string, offset = this.source.offset) {
     if (this.#bindings.has(name) || this.#references.has(name))
-      throw new ScriptStop("unsupported", this.source.offset);
+      throw new ScriptStop("unsupported", offset);
     this.#bindings.add(name);
   }
 
   #declare(name: string, expression: string) {
-    if (this.limits.guarded)
-      throw new ScriptStop("unsupported", this.source.offset);
+    if (this.limits.guarded) {
+      const { outer } = this.limits.guarded;
+      if (!outer) throw new ScriptStop("unsupported", this.source.offset);
+      outer.#reserve(name, this.source.offset);
+    }
     this.#reserve(name);
     this.source.emit(`var ${name} = ${expression};`);
   }
 
+  get #methodOffset() {
+    return (this.limits.guarded?.start ?? 0) + this.source.offset;
+  }
+
   #captureReceiver(text: string) {
-    const receiver = `receiver${this.source.offset}`;
+    const receiver = `receiver${this.#methodOffset}`;
     this.#declare(receiver, text);
     return receiver;
   }
@@ -130,7 +136,8 @@ export class Avm2Locals {
       return;
     }
     const name = `local${index}`;
-    if (conditional) throw new ScriptStop("unsupported", this.source.offset);
+    if (conditional || this.limits.guarded)
+      throw new ScriptStop("unsupported", this.source.offset);
     this.#declare(name, value.text);
     this.#names.set(index, name);
   }
@@ -200,7 +207,7 @@ export class Avm2Locals {
       const value = held[i + 1]!;
       if (value.scope || value.namespace)
         throw new ScriptStop("unsupported", this.source.offset);
-      const name = `field${this.source.offset}_${i / 2}`;
+      const name = `field${this.#methodOffset}_${i / 2}`;
       this.#declare(name, value.text);
       held[i + 1] = { text: name, known: "local" };
     }
@@ -264,7 +271,7 @@ export class Avm2Locals {
     }
     for (const [i, item] of held.entries()) {
       if (item.known === "local" && this.#inlineWrites.has(item.text)) {
-        const operand = `operand${source.offset}_${i}`;
+        const operand = `operand${this.#methodOffset}_${i}`;
         this.#declare(operand, item.text);
         held[i] = { text: operand, known: "local" };
         continue;
@@ -281,7 +288,7 @@ export class Avm2Locals {
     }
     let saved: string | undefined;
     if (converted !== undefined) {
-      saved = `saved${source.offset}`;
+      saved = `saved${this.#methodOffset}`;
       this.#declare(saved, value.text);
       source.push(`${this.lexical(converted)}(${saved})`);
     } else source.stack.push(value);
@@ -337,7 +344,7 @@ export class Avm2Locals {
         ((reload >= 0x0c && reload <= 0x0f) ||
           (reload >= 0x13 && reload <= 0x1a))
       ) {
-        left = `left${source.offset}`;
+        left = `left${this.#methodOffset}`;
         this.#declare(left, source.pop().text);
       } else if (
         source.stack.length ||
@@ -350,7 +357,7 @@ export class Avm2Locals {
         )
       )
         throw new ScriptStop("unsupported", source.offset);
-      saved = `saved${source.offset}`;
+      saved = `saved${this.#methodOffset}`;
       this.#declare(saved, name);
     }
     source.emit(`${assignment};`);

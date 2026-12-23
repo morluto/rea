@@ -132,8 +132,7 @@ export const inferAvm2 = (
               ? { methodCount: limits.methodCount }
               : {}),
             parameterNames: limits.parameterNames ?? [],
-            guarded: true,
-            ...(outer ? { outer } : {}),
+            guarded: { start: input.offset, ...(outer ? { outer } : {}) },
             setsDxns: !!limits.setsDxns,
             ...(onFallthrough ? { onFallthrough } : {}),
             initialized,
@@ -413,6 +412,7 @@ export const inferAvm2 = (
             limits.scopeAccess?.();
             if (
               conditional ||
+              limits.guarded?.outer ||
               limits.caught !== undefined ||
               limits.initialized?.size
             ) {
