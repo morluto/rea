@@ -113,6 +113,6 @@ export default class CoverageBlobReporter extends ReportersMap.blob {
         .sort()
         .map((name) => [name, locations[name]]),
     );
-    super.onCoverage(`v17:${encode(maps)}:${encode(counters)}`);
+    super.onCoverage(`v18:${encode(maps)}:${encode(counters)}`);
   }
 }

@@ -1550,7 +1550,7 @@ it("shares coverage locations across file orders and refreshes changed locations
     reporter.onCoverage(map);
     const report = z.string().parse(reporter.coverage);
     const [, locations, hits] = z
-      .tuple([z.literal("v17"), z.string(), z.string()])
+      .tuple([z.literal("v18"), z.string(), z.string()])
       .parse(report.split(":"));
     const decode = (value: string) =>
       zstdDecompressSync(Buffer.from(value, "base64")).toString();
@@ -1623,6 +1623,7 @@ it("shares coverage locations across file orders and refreshes changed locations
         ),
         `v15:${locations}:${hits}`,
         `v16:${locations}:${hits}`,
+        `v17:${locations}:${hits}`,
       ],
     };
   };
@@ -2002,6 +2003,53 @@ it("stores an if location once only for an identical first arm and absent second
     expect(unpackRanges([[], [], [invalid]], "implicit-if")).toBe(false);
 });
 
+it("derives binary branch bounds only from matching outer operands", async () => {
+  const { packRanges, unpackRanges } =
+    await import("../../../scripts/ci/coverage-ranges.mjs");
+  const left = { start: { line: 3, column: 2 }, end: { line: 3, column: 5 } };
+  const right = {
+    start: { line: 5, column: 4 },
+    end: { line: 5, column: null },
+  };
+  const loc = { start: { ...left.start }, end: { ...right.end } };
+  const pair = { loc, type: "binary-expr", locations: [left, right], line: 3 };
+  const rows = [
+    pair,
+    { ...pair, locations: [left, left, right] },
+    { ...pair, loc: { ...loc, start: { line: 3, column: 1 } } },
+    { ...pair, loc: { ...loc, end: { line: 5, column: 9 } } },
+    { ...pair, loc: { ...loc, skip: true } },
+    { ...pair, loc: { ...loc, start: { ...loc.start, skip: true } } },
+    { ...pair, line: 4 },
+    { ...pair, skip: true },
+    { ...pair, type: "cond-expr" },
+  ];
+  const expected = structuredClone(rows);
+  const tables = [[], [], rows];
+  expect(packRanges(tables)).toBe(true);
+  expect(rows[0]).toEqual([-30207, 205]);
+  expect(rows[1]).toEqual([[[-2, 2, 0, 5], -207, 205]]);
+  expect(pair.locations).toEqual([left, right]);
+  expect(
+    rows.slice(2).every((row) => !Array.isArray(row) || row.length > 2),
+  ).toBe(true);
+  expect(unpackRanges(structuredClone(tables), "implicit-if")).toBe(false);
+  expect(unpackRanges(tables, "binary-span")).toBe(true);
+  expect(rows).toEqual(expected);
+  expect(rows[0]!.loc.start).not.toBe(rows[0]!.locations[0]!.start);
+  expect(rows[0]!.loc.end).not.toBe(rows[0]!.locations[1]!.end);
+  for (const invalid of [
+    [null],
+    [[]],
+    [[1]],
+    [[1, 1]],
+    [-1, 1],
+    [1, -1],
+    [[1, 0, 1]],
+  ])
+    expect(unpackRanges([[], [], [invalid]], "binary-span")).toBe(false);
+});
+
 it("omits only redundant function and branch lines in coverage rows", async () => {
   const { packRanges, unpackRanges } =
     await import("../../../scripts/ci/coverage-ranges.mjs");
@@ -2101,7 +2149,7 @@ it("packs branch hit pairs without changing mixed rows or older shards", async (
   ).toEqual({
     "mixed.ts": [[], [], [0, 4, [2], 3, 0, [5, 6, 7], 8, 9]],
   });
-  expect(version).toBe("v17");
+  expect(version).toBe("v18");
   const withRows = (prefix: string, values: unknown[]) => {
     const counters = JSON.stringify({ "mixed.ts": [[], [], values] });
     return `${prefix}:${locations}:${zstdCompressSync(counters).toString("base64")}`;
@@ -2125,9 +2173,10 @@ it("packs branch hit pairs without changing mixed rows or older shards", async (
   };
   expect(totals).toEqual([expected, expected, expected, expected]);
   for (const invalid of [[1], [2, [3]], [null, 4], [5, 1.5]])
-    await expect(
-      provider.mergeReports([withRows("v17", invalid)]),
-    ).rejects.toThrow("Invalid coverage counters");
+    for (const prefix of ["v17", version])
+      await expect(
+        provider.mergeReports([withRows(prefix, invalid)]),
+      ).rejects.toThrow("Invalid coverage counters");
 });
 
 it("matches Istanbul for repeated hits and files that need location merging", async () => {
