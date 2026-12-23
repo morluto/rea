@@ -157,3 +157,42 @@ it("keeps an immediate handler store after a guarded setup", () => {
       .replace("  void (null);\n", ""),
   });
 });
+
+const update = [0xd1, 0xc2, 1, 0x73, 0x63, 4];
+const previous = [
+  "var saved1 = arg1;",
+  "  arg1 = int(int(arg1) + 1);",
+  "  local4 = int(saved1);",
+].join("\n");
+
+it("saves the previous value before updating a register in either path", () => {
+  expect(read({ body: update })).toEqual({
+    status: "inferred",
+    source: listing.replace("local4 = 1;", previous),
+  });
+  expect(read({ fallback: update, discard: false })).toEqual({
+    status: "inferred",
+    source: listing.replace("void (null);\n  local4 = caught3;", previous),
+  });
+});
+
+it("reserves generated temporaries across setup, paths and continuation", () => {
+  const access = [0x60, 1, 0x29];
+  const globalName = "saved1";
+  for (const options of [
+    { prefix: [...access, ...setup], body: update },
+    { body: update, fallback: access },
+    { body: access, fallback: update, discard: false },
+    { body: update, tail: [...access, 0x47] },
+    { body: update, fallback: update, discard: false },
+  ])
+    expect(read({ ...options, globalName })).toMatchObject({
+      status: "unsupported",
+    });
+  expect(
+    read({ prefix: [...access, ...setup], globalName, body: update }),
+  ).toEqual({
+    status: "unsupported",
+    offset: 19,
+  });
+});

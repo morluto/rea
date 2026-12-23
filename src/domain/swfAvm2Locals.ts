@@ -95,15 +95,18 @@ export class Avm2Locals {
     return name;
   }
 
-  #reserve(name: string) {
+  #reserve(name: string, offset = this.source.offset) {
     if (this.#bindings.has(name) || this.#references.has(name))
-      throw new ScriptStop("unsupported", this.source.offset);
+      throw new ScriptStop("unsupported", offset);
     this.#bindings.add(name);
   }
 
   #declare(name: string, expression: string) {
-    if (this.limits.guarded)
-      throw new ScriptStop("unsupported", this.source.offset);
+    if (this.limits.guarded) {
+      const { outer } = this.limits;
+      if (!outer) throw new ScriptStop("unsupported", this.source.offset);
+      outer.#reserve(name, this.source.offset);
+    }
     this.#reserve(name);
     this.source.emit(`var ${name} = ${expression};`);
   }
@@ -130,7 +133,8 @@ export class Avm2Locals {
       return;
     }
     const name = `local${index}`;
-    if (conditional) throw new ScriptStop("unsupported", this.source.offset);
+    if (conditional || this.limits.guarded)
+      throw new ScriptStop("unsupported", this.source.offset);
     this.#declare(name, value.text);
     this.#names.set(index, name);
   }

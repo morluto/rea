@@ -407,6 +407,7 @@ export const inferAvm2 = (
             limits.scopeAccess?.();
             if (
               conditional ||
+              limits.outer ||
               limits.caught !== undefined ||
               limits.initialized?.size
             ) {
