@@ -1,3 +1,4 @@
+import { isRecord } from "../../kernel/isRecord.js";
 import { completeSummaryView } from "./analysisViewBase.js";
 import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
@@ -6,345 +7,47 @@ import {
   committedProviderSchema,
   type CommittedProviderIdentity,
 } from "../analysisProfile.js";
-import type { AnalysisErrorProjection } from "../analysisErrorProjection.js";
-import { analysisErrorRecoverySchema } from "../analysisErrorRecovery.js";
-import {
-  analysisErrorCategorySchema,
-  analysisErrorCodeSchema,
-  analysisErrorProjectionSchema,
-  analysisErrorRemediationSchema,
-  analysisErrorRetryClassSchema,
-} from "../analysisErrorProjectionSchema.js";
-import { serializeCanonicalValue } from "../canonicalDigest.js";
-import { digestSchema } from "../digests.js";
-import { jsonValueSchema, type JsonValue } from "../jsonValue.js";
-import { isRecord } from "../../kernel/isRecord.js";
-import { pseudocodeAbsenceSchema } from "../native/pseudocodeAbsence.js";
-import { providerSchema } from "../evidence.js";
 import {
   batchDecompileResultSchema,
-  batchItemLimitationsSchema,
   batchProcedureIdentitySchema,
   type BatchDecompileItem,
   type BatchDecompileResult,
   type BatchProcedureIdentity,
 } from "../native/batchDecompile.js";
+import {
+  compactStandaloneProcedure,
+  compactBatchRow,
+  shorterCompactSelection,
+  COMPACT_ERROR_NOTICE,
+} from "./batchDecompileDiagnostics.js";
+import {
+  batchDecompileViewRequestSchema,
+  type BatchDecompileViewRequest,
+  type standaloneCompactProcedureSchema,
+  batchDecompileRowSchema,
+} from "./batchDecompileViewSchemas.js";
 import { ok } from "../result.js";
 import {
   boundedViewLimitations,
   boundedViewMessages,
 } from "./analysisViewCoverage.js";
-import { invalidAnalysisView } from "./analysisViewErrors.js";
+import {
+  ANALYSIS_VIEW_PAGE_BYTES,
+  invalidAnalysisView,
+} from "./analysisViewErrors.js";
 import {
   createReportProjector,
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
 import type { SummaryAnalysisView } from "./analysisViewShape.js";
 import {
-  analysisTextPage,
-  analysisTextPageItemSchema,
-} from "./analysisViewText.js";
+  viewPageBytesWithDigest,
+  WIDEST_VIEW_PAGE_COVERAGE,
+} from "./analysisViewPageBudget.js";
+import { byteBoundedAnalysisTextPage } from "./analysisViewText.js";
 import { filterSet } from "./selectViewRows.js";
 
 const OPERATION = "batch_decompile" as const;
-
-const offset = z.int().nonnegative().default(0);
-
-const itemsRequestBaseShape = {
-  kind: z.literal("batch-decompile"),
-  collection: z.literal("items"),
-  offset,
-  limit: z.int().positive().default(64),
-  where: z
-    .strictObject({
-      indices: z
-        .array(z.int().nonnegative())
-        .optional()
-        .describe(
-          "Exact zero-based positions in the original batch, which keep duplicate selectors distinct. Omitted selects all; [] selects none.",
-        ),
-      addresses: z
-        .array(z.string())
-        .optional()
-        .describe(
-          "Exact caller-selected symbols or addresses as submitted. Omitted selects all; [] selects none.",
-        ),
-      procedure_addresses: z
-        .array(z.string())
-        .optional()
-        .describe(
-          "Exact observed canonical entries. An item with unknown procedure identity never matches. Omitted selects all; [] selects none.",
-        ),
-      statuses: z
-        .array(z.enum(["ok", "unavailable", "error"]))
-        .optional()
-        .describe("Item outcomes. Omitted selects all; [] selects none."),
-    })
-    .default({}),
-  include_pseudocode: z
-    .boolean()
-    .default(false)
-    .describe(
-      "Opt into each selected successful item's complete pseudocode. Otherwise rows report pseudocode_code_units only.",
-    ),
-};
-
-// detail-level: how much of each retained error object the caller asks to see, not what was examined.
-const errorDetailSchema = z.enum(["complete", "compact"]).exactOptional();
-
-const itemsRequestSchema = z.strictObject({
-  ...itemsRequestBaseShape,
-  error_detail: errorDetailSchema.describe(
-    'Diagnostic detail for failed identity lookups and item errors. Omitted or "complete" returns exact retained error objects. "compact" keeps actionable error fields and operation provenance, omits verbose provider diagnostics, and references the item error when identity-lookup and decompile errors both record details.operation and match on every structured field except details.operation (and a matching details.refusal.operation); complete retained errors remain in the parent Evidence.',
-  ),
-});
-
-const completeItemsRequestSchema = z.strictObject({
-  ...itemsRequestBaseShape,
-  error_detail: z.literal("complete").exactOptional(),
-});
-
-const compactItemsRequestSchema = z.strictObject({
-  ...itemsRequestBaseShape,
-  error_detail: z.literal("compact"),
-});
-
-const pseudocodeRequestBaseShape = {
-  kind: z.literal("batch-decompile"),
-  collection: z.literal("pseudocode"),
-  index: z.int().nonnegative().describe("Exact item position from a row."),
-  offset: offset.describe("UTF-16 code-unit offset into this item's text."),
-  limit: z
-    .int()
-    .positive()
-    .default(16_384)
-    .describe(
-      "UTF-16 code units in this page. A page size only: coverage reports the complete body and the next offset.",
-    ),
-};
-
-const pseudocodeRequestSchema = z.strictObject({
-  ...pseudocodeRequestBaseShape,
-  error_detail: errorDetailSchema.describe(
-    'Diagnostic detail for failed identity or label lookups on this item\'s procedure field. Omitted or "complete" returns exact retained error objects; "compact" omits verbose provider diagnostics while keeping actionable error fields and operation provenance.',
-  ),
-});
-
-const completePseudocodeRequestSchema = z.strictObject({
-  ...pseudocodeRequestBaseShape,
-  error_detail: z.literal("complete").exactOptional(),
-});
-
-const compactPseudocodeRequestSchema = z.strictObject({
-  ...pseudocodeRequestBaseShape,
-  error_detail: z.literal("compact"),
-});
-
-export const batchDecompileViewRequestSchema = z.discriminatedUnion(
-  "collection",
-  [itemsRequestSchema, pseudocodeRequestSchema],
-);
-
-type BatchDecompileViewRequest = z.output<
-  typeof batchDecompileViewRequestSchema
->;
-
-const itemPosition = {
-  index: z.int().nonnegative().describe("Position in the original batch."),
-  address: z.string().describe("Original caller-selected symbol or address."),
-};
-
-const itemIdentity = {
-  ...itemPosition,
-  procedure: batchProcedureIdentitySchema,
-};
-
-const compactBatchErrorSchema = z.strictObject({
-  projection: z.literal("compact"),
-  code: analysisErrorCodeSchema,
-  category: analysisErrorCategorySchema,
-  message: z.string().min(1),
-  retryable: z.boolean(),
-  retry_class: analysisErrorRetryClassSchema.exactOptional(),
-  remediation: analysisErrorRemediationSchema,
-  recovery: analysisErrorRecoverySchema.exactOptional(),
-  details: z.record(z.string(), jsonValueSchema).exactOptional(),
-  omitted_detail_keys: z
-    .array(z.string().min(1))
-    .min(1)
-    .exactOptional()
-    .describe(
-      "Diagnostic detail keys omitted from this compact view; complete retained error details stay in parent_evidence_id or items with error_detail complete.",
-    ),
-  complete_error_in_parent: z
-    .literal(true)
-    .exactOptional()
-    .describe(
-      "Present when diagnostic detail keys were omitted; read the complete retained error from parent_evidence_id or items with error_detail complete.",
-    ),
-});
-
-const matchingProcedureErrorSchema = z.strictObject({
-  projection: z.literal("matches-item-error-except-operation"),
-  code: analysisErrorCodeSchema,
-  category: analysisErrorCategorySchema,
-  operation: z
-    .string()
-    .min(1)
-    .describe(
-      "Operation recorded on the retained procedure lookup error, kept separate from the item error's operation.",
-    ),
-  provider_id: z
-    .string()
-    .min(1)
-    .exactOptional()
-    .describe("Provider ID recorded on the retained procedure lookup error."),
-  complete_error_in_parent: z
-    .literal(true)
-    .describe(
-      "Every structured field of the retained procedure lookup error matched the item error except details.operation (and a matching details.refusal.operation). Both independent error objects remain in parent_evidence_id and in items with error_detail complete.",
-    ),
-});
-
-const compactResolvedProcedureSchema = z.strictObject({
-  status: z.literal("resolved"),
-  address: z.string().min(1).describe("Observed canonical procedure entry."),
-  name: z
-    .string()
-    .nullable()
-    .describe("Provider's entry label, or null when unavailable."),
-  name_error: compactBatchErrorSchema.exactOptional(),
-});
-
-const standaloneCompactProcedureSchema = z.discriminatedUnion("status", [
-  compactResolvedProcedureSchema,
-  z.strictObject({
-    status: z.literal("unknown"),
-    error: compactBatchErrorSchema,
-  }),
-]);
-
-const errorItemCompactProcedureSchema = z.discriminatedUnion("status", [
-  compactResolvedProcedureSchema,
-  z.strictObject({
-    status: z.literal("unknown"),
-    error: z.discriminatedUnion("projection", [
-      compactBatchErrorSchema,
-      matchingProcedureErrorSchema,
-    ]),
-  }),
-]);
-
-const batchDecompileRowSchema = z.discriminatedUnion("status", [
-  z.strictObject({
-    ...itemIdentity,
-    status: z.literal("ok"),
-    pseudocode_code_units: z.int().positive(),
-    pseudocode: z.string().min(1).exactOptional(),
-    limitations: batchItemLimitationsSchema,
-  }),
-  z.strictObject({
-    ...itemIdentity,
-    status: z.literal("unavailable"),
-    reason: z.literal("no_pseudocode"),
-    pseudocode_absence: pseudocodeAbsenceSchema.exactOptional(),
-    limitations: batchItemLimitationsSchema,
-  }),
-  z.strictObject({
-    ...itemIdentity,
-    status: z.literal("error"),
-    error: analysisErrorProjectionSchema,
-    limitations: batchItemLimitationsSchema,
-  }),
-]);
-
-const compactBatchDecompileRowSchema = z.discriminatedUnion("status", [
-  z.strictObject({
-    ...itemPosition,
-    procedure: standaloneCompactProcedureSchema,
-    status: z.literal("ok"),
-    pseudocode_code_units: z.int().positive(),
-    pseudocode: z.string().min(1).exactOptional(),
-    limitations: batchItemLimitationsSchema,
-  }),
-  z.strictObject({
-    ...itemPosition,
-    procedure: standaloneCompactProcedureSchema,
-    status: z.literal("unavailable"),
-    reason: z.literal("no_pseudocode"),
-    pseudocode_absence: pseudocodeAbsenceSchema.exactOptional(),
-    limitations: batchItemLimitationsSchema,
-  }),
-  z.strictObject({
-    ...itemPosition,
-    procedure: errorItemCompactProcedureSchema,
-    status: z.literal("error"),
-    error: compactBatchErrorSchema,
-    limitations: batchItemLimitationsSchema,
-  }),
-]);
-export const batchDecompileViewContextSchema = z.strictObject({
-  batch: z.strictObject({
-    total: z.int().nonnegative(),
-    succeeded: z.int().nonnegative(),
-    failed: z.int().nonnegative(),
-  }),
-  source_provider: providerSchema.nullable(),
-  source_analysis_profile_digest: digestSchema.nullable(),
-  decompiling_provider: committedProviderSchema
-    .nullable()
-    .describe(
-      "Provider committed by the batch's upstream analysis profile, or null when the parent records none.",
-    ),
-});
-
-export const batchDecompileSummarySchema =
-  batchDecompileViewContextSchema.extend({
-    procedures: z.strictObject({
-      distinct_resolved: z.int().nonnegative(),
-      unknown_identity: z.int().nonnegative(),
-      label_unavailable: z
-        .int()
-        .nonnegative()
-        .describe(
-          "Resolved items whose entry label is null, whether the provider had none or its lookup failed.",
-        ),
-    }),
-    pseudocode: z.strictObject({
-      code_units: z.int().nonnegative(),
-      largest: z
-        .strictObject({
-          index: z.int().nonnegative(),
-          code_units: z.int().positive(),
-        })
-        .nullable(),
-    }),
-    limitation_count: z.int().nonnegative(),
-  });
-
-export const batchDecompileViewCollections = {
-  items: {
-    request: completeItemsRequestSchema,
-    rows: z.array(batchDecompileRowSchema),
-    compactRequest: compactItemsRequestSchema,
-    compactRows: z.array(compactBatchDecompileRowSchema),
-  },
-  pseudocode: {
-    request: completePseudocodeRequestSchema,
-    item: z.strictObject({
-      ...itemIdentity,
-      ...analysisTextPageItemSchema.shape,
-      pseudocode_code_units: z.int().positive(),
-    }),
-    compactRequest: compactPseudocodeRequestSchema,
-    compactItem: z.strictObject({
-      ...itemPosition,
-      procedure: standaloneCompactProcedureSchema,
-      ...analysisTextPageItemSchema.shape,
-      pseudocode_code_units: z.int().positive(),
-    }),
-  },
-} as const;
 
 const upstreamProfileSchema = z.object({
   upstream_analysis_profile: z.object({ provider: committedProviderSchema }),
@@ -361,9 +64,9 @@ const decompilingProvider = (
 
 const batchContext = (
   parent: AnalysisViewParent,
-  { total, succeeded, failed }: BatchDecompileResult,
+  { total, succeeded, failed, remaining }: BatchDecompileResult,
 ) => ({
-  batch: { total, succeeded, failed },
+  batch: { total, succeeded, failed, remaining },
   source_provider: parent.provider ?? null,
   source_analysis_profile_digest: parent.analysisProfile?.digest ?? null,
   decompiling_provider: decompilingProvider(parent),
@@ -396,170 +99,6 @@ const summarizeBatch = (items: readonly BatchDecompileItem[]) => {
   };
 };
 
-const COMPACT_OMITTED_DETAIL_KEYS = new Set<string>([
-  "diagnostics",
-  "provider_diagnostics",
-  "captured_output",
-  "cleanup_history",
-  "cleanup_report",
-  "secondary_failures",
-  "partial_observation",
-  "completed_observation",
-  "argument_observations",
-]);
-
-const nonEmptyDetailString = (
-  error: AnalysisErrorProjection,
-  key: "operation" | "provider_id",
-): string | undefined => {
-  const value = error.details?.[key];
-  return typeof value === "string" && value.length > 0 ? value : undefined;
-};
-
-const errorWithoutOperation = (
-  error: AnalysisErrorProjection,
-  operation: string,
-): Readonly<Record<string, JsonValue>> | undefined => {
-  if (error.details === undefined) return undefined;
-  const { operation: _operation, ...restDetails } = error.details;
-  let normalizedDetails: Readonly<Record<string, JsonValue>> = restDetails;
-  if (isRecord(restDetails.refusal) && "operation" in restDetails.refusal) {
-    if (restDetails.refusal.operation !== operation) return undefined;
-    const { operation: _refusalOperation, ...restRefusal } =
-      restDetails.refusal;
-    normalizedDetails = { ...restDetails, refusal: restRefusal };
-  }
-  const { details: _details, ...topLevel } = error;
-  return Object.keys(normalizedDetails).length === 0
-    ? topLevel
-    : { ...topLevel, details: normalizedDetails };
-};
-
-const matchingLookupOperation = (
-  lookupError: AnalysisErrorProjection,
-  decompileError: AnalysisErrorProjection,
-): string | undefined => {
-  const lookupOperation = nonEmptyDetailString(lookupError, "operation");
-  const decompileOperation = nonEmptyDetailString(decompileError, "operation");
-  if (lookupOperation === undefined || decompileOperation === undefined)
-    return undefined;
-  const normalizedLookup = errorWithoutOperation(lookupError, lookupOperation);
-  const normalizedDecompile = errorWithoutOperation(
-    decompileError,
-    decompileOperation,
-  );
-  if (normalizedLookup === undefined || normalizedDecompile === undefined)
-    return undefined;
-  const lookupCanonical = serializeCanonicalValue(normalizedLookup);
-  const decompileCanonical = serializeCanonicalValue(normalizedDecompile);
-  return lookupCanonical !== undefined && lookupCanonical === decompileCanonical
-    ? lookupOperation
-    : undefined;
-};
-
-const compactBatchError = (
-  error: AnalysisErrorProjection,
-): z.output<typeof compactBatchErrorSchema> => {
-  const retainedDetails: Record<string, JsonValue> = {};
-  const omittedDetailKeys: string[] = [];
-  if (error.details !== undefined) {
-    for (const [key, value] of Object.entries(error.details)) {
-      if (COMPACT_OMITTED_DETAIL_KEYS.has(key)) {
-        omittedDetailKeys.push(key);
-        continue;
-      }
-      retainedDetails[key] = value;
-    }
-  }
-  omittedDetailKeys.sort();
-  return {
-    projection: "compact",
-    code: error.code,
-    category: error.category,
-    message: error.message,
-    retryable: error.retryable,
-    ...(error.retry_class === undefined
-      ? {}
-      : { retry_class: error.retry_class }),
-    remediation: error.remediation,
-    ...(error.recovery === undefined ? {} : { recovery: error.recovery }),
-    ...(Object.keys(retainedDetails).length === 0
-      ? {}
-      : { details: retainedDetails }),
-    ...(omittedDetailKeys.length === 0
-      ? {}
-      : {
-          omitted_detail_keys: omittedDetailKeys,
-          complete_error_in_parent: true as const,
-        }),
-  };
-};
-
-const matchingProcedureError = (
-  lookupError: AnalysisErrorProjection,
-  operation: string,
-): z.output<typeof matchingProcedureErrorSchema> => {
-  const providerId = nonEmptyDetailString(lookupError, "provider_id");
-  return {
-    projection: "matches-item-error-except-operation",
-    code: lookupError.code,
-    category: lookupError.category,
-    operation,
-    ...(providerId === undefined ? {} : { provider_id: providerId }),
-    complete_error_in_parent: true,
-  };
-};
-
-const compactResolvedProcedure = (
-  procedure: Extract<BatchProcedureIdentity, { readonly status: "resolved" }>,
-): z.output<typeof compactResolvedProcedureSchema> => ({
-  status: "resolved",
-  address: procedure.address,
-  name: procedure.name,
-  ...(procedure.name_error === undefined
-    ? {}
-    : { name_error: compactBatchError(procedure.name_error) }),
-});
-
-const compactStandaloneProcedure = (
-  procedure: BatchProcedureIdentity,
-): z.output<typeof standaloneCompactProcedureSchema> =>
-  procedure.status === "resolved"
-    ? compactResolvedProcedure(procedure)
-    : { status: "unknown", error: compactBatchError(procedure.error) };
-
-const compactErrorItemProcedure = (
-  procedure: BatchProcedureIdentity,
-  itemError: AnalysisErrorProjection,
-): z.output<typeof errorItemCompactProcedureSchema> => {
-  if (procedure.status === "resolved")
-    return compactResolvedProcedure(procedure);
-  const matchedOperation = matchingLookupOperation(procedure.error, itemError);
-  return {
-    status: "unknown",
-    error:
-      matchedOperation === undefined
-        ? compactBatchError(procedure.error)
-        : matchingProcedureError(procedure.error, matchedOperation),
-  };
-};
-
-const batchUnknowns = (
-  unknownIdentity: number,
-  compactErrors: boolean,
-): string[] => [
-  ...(unknownIdentity === 0
-    ? []
-    : [
-        `${String(unknownIdentity)} items have unknown procedure identity; their address is the caller's selector, not an observed entry.`,
-      ]),
-  "Evidence limitations aggregate every item's provider observations; each item row also carries its own observation's limitations. A batch covers only its selected procedures, and exhausting a page establishes nothing outside it.",
-  ...(compactErrors
-    ? [
-        "Compact error projections omit verbose provider diagnostic detail keys and reference the item error only when every structured field of the retained procedure lookup error matched the item error except details.operation (and a matching details.refusal.operation). Matching fields reflect two independent provider calls, not one observation; complete error objects remain in parent Evidence and in items with error_detail complete.",
-      ]
-    : []),
-];
 const itemRow = (
   item: BatchDecompileItem,
   index: number,
@@ -595,143 +134,182 @@ const compactItemRow = (
   item: BatchDecompileItem,
   index: number,
   includePseudocode: boolean,
-): z.output<typeof compactBatchDecompileRowSchema> => {
-  const position = {
-    index,
-    address: item.address,
-  };
-  if (item.status === "ok")
-    return {
-      ...position,
-      procedure: compactStandaloneProcedure(item.procedure),
-      status: "ok",
-      pseudocode_code_units: item.pseudocode.length,
-      ...(includePseudocode ? { pseudocode: item.pseudocode } : {}),
-      ...(item.limitations === undefined
-        ? {}
-        : { limitations: item.limitations }),
-    };
-  if (item.status === "unavailable")
-    return {
-      ...position,
-      procedure: compactStandaloneProcedure(item.procedure),
-      status: "unavailable",
-      reason: item.reason,
-      ...(item.pseudocode_absence === undefined
-        ? {}
-        : { pseudocode_absence: item.pseudocode_absence }),
-      ...(item.limitations === undefined
-        ? {}
-        : { limitations: item.limitations }),
-    };
-  return {
-    ...position,
-    procedure: compactErrorItemProcedure(item.procedure, item.error),
-    status: "error",
-    error: compactBatchError(item.error),
-    ...(item.limitations === undefined
-      ? {}
-      : { limitations: item.limitations }),
-  };
-};
+) => compactBatchRow(itemRow(item, index, includePseudocode));
 
 const pseudocodeRefusal = (message: string) =>
   invalidAnalysisView(message, "index");
 
+const batchViewMetadata = (
+  parent: AnalysisViewParent,
+  batch: BatchDecompileResult,
+  unknownIdentity: number,
+  {
+    pageOmission,
+    compactErrors,
+  }: { pageOmission?: string | undefined; compactErrors?: boolean },
+) => ({
+  ...viewParentIdentity(parent, OPERATION),
+  artifact: parent.artifact ?? null,
+  limitations: boundedViewLimitations(parent),
+  unknowns: boundedViewMessages([], parent.evidenceId, "unknowns", [
+    ...(pageOmission === undefined ? [] : [pageOmission]),
+    ...(unknownIdentity === 0
+      ? []
+      : [
+          `${String(unknownIdentity)} items have unknown procedure identity; their address is the caller's selector, not an observed entry.`,
+        ]),
+    ...(batch.remaining === null
+      ? [
+          "Older batch Evidence does not record how many requested addresses remained; total is the stored count.",
+        ]
+      : batch.remaining === 0
+        ? []
+        : [
+            `${String(batch.remaining)} of ${String(batch.total)} requested addresses have no retained item result because the batch stopped; this Evidence covers only the ${String(batch.items.length)} retained items.`,
+          ]),
+    "Evidence limitations aggregate every item's provider observations; each item row also carries its own observation's limitations. A batch covers only its selected procedures, and exhausting a page establishes nothing outside it.",
+    ...(compactErrors && pageOmission === undefined
+      ? [COMPACT_ERROR_NOTICE]
+      : []),
+  ]),
+});
+const batchSummary = (
+  parent: AnalysisViewParent,
+  batch: BatchDecompileResult,
+  pageOmission?: string,
+) => {
+  const context = batchContext(parent, batch);
+  const summary = summarizeBatch(batch.items);
+  const shared = batchViewMetadata(
+    parent,
+    batch,
+    summary.procedures.unknown_identity,
+    { pageOmission },
+  );
+  const response = completeSummaryView(
+    shared,
+    { kind: "summary" },
+    {
+      ...context,
+      ...summary,
+      limitation_count: new Set(parent.limitations).size,
+    },
+  );
+  if (
+    !response.ok ||
+    pageOmission === undefined ||
+    viewPageBytesWithDigest(response.value) <= ANALYSIS_VIEW_PAGE_BYTES
+  )
+    return response;
+  const requiredNotes = [
+    pageOmission,
+    "Provider details are omitted from this summary. The parent Evidence preserves these values.",
+  ];
+  const fallback = {
+    ...response.value,
+    summary: {
+      ...response.value.summary,
+      source_provider: null,
+      decompiling_provider: null,
+    },
+    unknowns: boundedViewMessages(
+      response.value.unknowns,
+      parent.evidenceId,
+      "unknowns",
+      requiredNotes,
+    ),
+  };
+  if (
+    fallback.artifact === null ||
+    viewPageBytesWithDigest(fallback) <= ANALYSIS_VIEW_PAGE_BYTES
+  )
+    return ok(fallback);
+  return ok({
+    ...fallback,
+    artifact: { path: "", sha256: fallback.artifact.sha256 },
+    unknowns: boundedViewMessages(
+      fallback.unknowns,
+      parent.evidenceId,
+      "unknowns",
+      [
+        ...requiredNotes,
+        "The artifact path is omitted from this summary and remains in the parent Evidence.",
+      ],
+    ),
+  });
+};
+const projectItemPage = (
+  batch: BatchDecompileResult,
+  view: Extract<BatchDecompileViewRequest, { collection: "items" }>,
+  shared: ReturnType<typeof batchViewMetadata>,
+  context: ReturnType<typeof batchContext>,
+) => {
+  const indices = filterSet(view.where.indices);
+  const addresses = filterSet(view.where.addresses);
+  const entries = filterSet(view.where.procedure_addresses);
+  const statuses = filterSet<string>(view.where.statuses);
+  const matches = (item: (typeof batch.items)[number]) =>
+    (addresses === undefined || addresses.has(item.address)) &&
+    (statuses === undefined || statuses.has(item.status)) &&
+    (entries === undefined ||
+      (item.procedure.status === "resolved" &&
+        entries.has(item.procedure.address)));
+  const { error_detail, ...restView } = view;
+  const pageFor = <Request extends typeof view, Row>(
+    request: Request,
+    rowFor: (
+      item: BatchDecompileItem,
+      index: number,
+      includePseudocode: boolean,
+    ) => Row,
+  ) => {
+    const envelope = {
+      kind: "batch-decompile" as const,
+      view: request,
+      ...shared,
+      ...context,
+    };
+    return ok({
+      ...envelope,
+      ...selectViewPageWithSingleRowFallback(
+        batch.items,
+        request,
+        {
+          matches,
+          project: (item, index) =>
+            rowFor(item, index, request.include_pseudocode),
+          candidateIndices: indices,
+        },
+        envelope,
+        "batch decompile item",
+      ),
+    });
+  };
+  return error_detail === "compact"
+    ? pageFor({ ...restView, error_detail: "compact" as const }, compactItemRow)
+    : pageFor(
+        error_detail === undefined
+          ? restView
+          : { ...restView, error_detail: "complete" as const },
+        itemRow,
+      );
+};
 export const projectBatchDecompileView = createReportProjector(
   batchDecompileResultSchema,
   ["summary", "batch-decompile"],
   "batch_decompile Evidence supports summary and batch-decompile views of items or pseudocode.",
   (parent, view: SummaryAnalysisView | BatchDecompileViewRequest, batch) => {
-    const compactErrors =
-      view.kind === "batch-decompile" && view.error_detail === "compact";
-    const sharedFor = (unknownIdentity: number) => ({
-      ...viewParentIdentity(parent, OPERATION),
-      artifact: parent.artifact ?? null,
-      limitations: boundedViewLimitations(parent),
-      unknowns: boundedViewMessages(
-        [],
-        parent.evidenceId,
-        "unknowns",
-        batchUnknowns(unknownIdentity, compactErrors),
-      ),
-    });
+    if (view.kind === "summary") return batchSummary(parent, batch);
     const context = batchContext(parent, batch);
-    if (view.kind === "summary") {
-      const summary = summarizeBatch(batch.items);
-      const shared = sharedFor(summary.procedures.unknown_identity);
-      return completeSummaryView(shared, view, {
-        ...context,
-        ...summary,
-        limitation_count: new Set(parent.limitations).size,
-      });
-    }
     let unknownIdentity = 0;
     for (const { procedure } of batch.items)
       if (procedure.status === "unknown") unknownIdentity++;
-    const shared = sharedFor(unknownIdentity);
-    if (view.collection === "items") {
-      const indices = filterSet(view.where.indices);
-      const addresses = filterSet(view.where.addresses);
-      const entries = filterSet(view.where.procedure_addresses);
-      const statuses = filterSet<string>(view.where.statuses);
-      const matches = (item: (typeof batch.items)[number]) =>
-        (addresses === undefined || addresses.has(item.address)) &&
-        (statuses === undefined || statuses.has(item.status)) &&
-        (entries === undefined ||
-          (item.procedure.status === "resolved" &&
-            entries.has(item.procedure.address)));
-      const { error_detail, ...restView } = view;
-      if (error_detail === "compact") {
-        const compactView = { ...restView, error_detail: "compact" as const };
-        const envelope = {
-          kind: "batch-decompile" as const,
-          view: compactView,
-          ...shared,
-          ...context,
-        };
-        return ok({
-          ...envelope,
-          ...selectViewPageWithSingleRowFallback(
-            batch.items,
-            view,
-            {
-              matches,
-              project: (item, index) =>
-                compactItemRow(item, index, view.include_pseudocode),
-              candidateIndices: indices,
-            },
-            envelope,
-            "batch decompile item",
-          ),
-        });
-      }
-      const completeView =
-        error_detail === undefined
-          ? restView
-          : { ...restView, error_detail: "complete" as const };
-      const envelope = {
-        kind: "batch-decompile" as const,
-        view: completeView,
-        ...shared,
-        ...context,
-      };
-      return ok({
-        ...envelope,
-        ...selectViewPageWithSingleRowFallback(
-          batch.items,
-          view,
-          {
-            matches,
-            project: (item, index) =>
-              itemRow(item, index, view.include_pseudocode),
-            candidateIndices: indices,
-          },
-          envelope,
-          "batch decompile item",
-        ),
-      });
-    }
+
+    const shared = batchViewMetadata(parent, batch, unknownIdentity, {
+      compactErrors: view.error_detail === "compact",
+    });
+    if (view.collection === "items")
+      return projectItemPage(batch, view, shared, context);
     const item = batch.items[view.index];
     if (item === undefined)
       return pseudocodeRefusal(
@@ -741,86 +319,101 @@ export const projectBatchDecompileView = createReportProjector(
       return pseudocodeRefusal(
         `Item ${String(view.index)} has status ${item.status} and no pseudocode; read its reason or error and limitations through the items collection.`,
       );
-    const page = analysisTextPage(item.pseudocode, view.offset, view.limit);
-    if (!page.ok) return page;
     const { error_detail, ...restView } = view;
-    if (error_detail === "compact")
-      return ok({
+    const pageFor = <
+      Request extends typeof view,
+      Procedure extends
+        | BatchProcedureIdentity
+        | z.output<typeof standaloneCompactProcedureSchema>,
+    >(
+      request: Request,
+      procedure: Procedure,
+    ) => {
+      const base = {
         kind: "batch-decompile" as const,
-        view: { ...restView, error_detail: "compact" as const },
+        view: request,
         ...shared,
         ...context,
-        item: {
-          index: view.index,
-          address: item.address,
-          procedure: compactStandaloneProcedure(item.procedure),
-          pseudocode_code_units: item.pseudocode.length,
-          ...page.value.item,
-        },
-        coverage: page.value.coverage,
-      });
-    return ok({
-      kind: "batch-decompile" as const,
-      view:
-        error_detail === undefined
-          ? restView
-          : { ...restView, error_detail: "complete" as const },
-      ...shared,
-      ...context,
-      item: {
+      };
+      const identity = {
         index: view.index,
         address: item.address,
-        procedure: item.procedure,
+        procedure,
         pseudocode_code_units: item.pseudocode.length,
-        ...page.value.item,
-      },
-      coverage: page.value.coverage,
-    });
+      };
+      const page = byteBoundedAnalysisTextPage(
+        item.pseudocode,
+        view,
+        {
+          ...base,
+          item: {
+            ...identity,
+            text: "",
+            unit: "utf16-code-units" as const,
+          },
+          coverage: WIDEST_VIEW_PAGE_COVERAGE,
+        },
+        "Pseudocode",
+      );
+      if (!page.ok) return page;
+      const result = {
+        ...base,
+        item: { ...identity, ...page.value.item },
+        coverage: page.value.coverage,
+      };
+      if (
+        result.item.text.length <= 2 &&
+        viewPageBytesWithDigest(result) > ANALYSIS_VIEW_PAGE_BYTES
+      )
+        return batchSummary(
+          parent,
+          batch,
+          `This batch summary replaces the pseudocode page for item ${String(view.index)} because its metadata fills the analysis-view byte allowance. Read or export the parent Evidence to recover the complete pseudocode and procedure identity. To page Evidence JSON, use the same source with view kind evidence-json.`,
+        );
+      return ok(result);
+    };
+    return error_detail === "compact"
+      ? pageFor(
+          { ...restView, error_detail: "compact" as const },
+          compactStandaloneProcedure(item.procedure),
+        )
+      : pageFor(
+          error_detail === undefined
+            ? restView
+            : { ...restView, error_detail: "complete" as const },
+          item.procedure,
+        );
   },
 );
 
-const deliveredProcedureSchema = z.looseObject({
-  status: z.string(),
-  name_error: z.unknown().optional(),
-});
-const deliveredPageSchema = z.looseObject({
+const deliveredPageSchema = z.object({
   view: batchDecompileViewRequestSchema,
   items: z
-    .array(
-      z.looseObject({
-        index: z.int(),
-        status: z.string(),
-        procedure: deliveredProcedureSchema.optional(),
-      }),
-    )
+    .array(z.looseObject({ index: z.int(), status: z.string() }))
     .optional(),
-  item: z
-    .looseObject({
-      procedure: deliveredProcedureSchema.optional(),
-    })
-    .optional(),
+  item: z.object({ procedure: z.unknown() }).optional(),
 });
 
-const procedureHasError = (
-  procedure: z.output<typeof deliveredProcedureSchema> | undefined,
-): boolean =>
-  procedure?.status === "unknown" || procedure?.name_error !== undefined;
 export const smallerBatchDecompileSelection = (
   delivered: unknown,
 ): z.input<typeof batchDecompileViewRequestSchema> | undefined => {
-  if (
-    typeof delivered !== "object" ||
-    delivered === null ||
-    !("kind" in delivered) ||
-    delivered.kind !== "batch-decompile"
-  )
+  if (!isRecord(delivered) || delivered.kind !== "batch-decompile")
     return undefined;
   const page = deliveredPageSchema.safeParse(delivered);
   if (!page.success) return undefined;
   const { view, items = [], item } = page.data;
   if (view.collection === "pseudocode") {
-    if (view.error_detail !== "compact" && procedureHasError(item?.procedure))
-      return { ...view, error_detail: "compact" };
+    if (view.error_detail !== "compact") {
+      const identity = batchProcedureIdentitySchema.safeParse(item?.procedure);
+      if (identity.success) {
+        const compact = shorterCompactSelection(
+          view,
+          identity.data,
+          compactStandaloneProcedure(identity.data),
+        );
+        if (compact !== undefined) return compact;
+      }
+    }
     return view.limit > 1
       ? { ...view, limit: Math.floor(view.limit / 2) }
       : undefined;
@@ -836,11 +429,13 @@ export const smallerBatchDecompileSelection = (
         ? { error_detail: "compact" as const }
         : {}),
     };
-  if (
-    row !== undefined &&
-    view.error_detail !== "compact" &&
-    (row.status === "error" || procedureHasError(row.procedure))
-  )
-    return { ...view, error_detail: "compact" };
-  return undefined;
+  if (row === undefined || view.error_detail === "compact") return undefined;
+  const complete = batchDecompileRowSchema.safeParse(row);
+  return complete.success
+    ? shorterCompactSelection(
+        view,
+        complete.data,
+        compactBatchRow(complete.data),
+      )
+    : undefined;
 };

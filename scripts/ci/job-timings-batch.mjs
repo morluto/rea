@@ -210,6 +210,7 @@ export async function collectJobTimingsBatch({
           previous.run.runAttempt < entry.run.runAttempt
         )
           recent.set(id, entry);
+        else if (previous.run.event === null) previous.run.event = event;
         attempts.add(`${id}-${entry.run.runAttempt}`);
       }
       selectedByWorkflow.set(CI.name, recent);
@@ -398,7 +399,10 @@ async function appendBatchSummary(summaryPath, manifest, manifestPath) {
 }
 
 function errorMessage(cause) {
-  return cause instanceof Error ? cause.message : String(cause);
+  const message = cause instanceof Error ? cause.message : String(cause);
+  const half = 512;
+  if (message.length <= 2 * half) return message;
+  return `${message.slice(0, half)} [truncated] ${message.slice(-half)}`;
 }
 
 if (

@@ -17,6 +17,7 @@ import {
   resourceTimeSpan,
   resourceUInt64,
 } from "../../../tests/fixtures/dotnetResources.js";
+import { recognizeArtifactFormat } from "../artifactFormatRecognition.js";
 import { BinaryReader } from "../binaryContainer.js";
 import { ParseFailureError } from "../parseFailure.js";
 import {
@@ -104,18 +105,47 @@ describe("readInt7", () => {
 describe("hasDotnetResourcesHeader", () => {
   it("claims the magic and checks ResourceManager fields when they are present", () => {
     const set = dotnetResourcesFile({ a: resourceString("x") });
-    expect(hasDotnetResourcesHeader(set)).toBe(true);
-    expect(hasDotnetResourcesHeader(set.subarray(0, 4))).toBe(true);
-    expect(hasDotnetResourcesHeader(set.subarray(0, 8))).toBe(true);
-    expect(hasDotnetResourcesHeader(set.subarray(0, 11))).toBe(true);
-    expect(hasDotnetResourcesHeader(set.subarray(0, 3))).toBe(false);
+    const claims = (bytes: Buffer, fileSize = bytes.length) =>
+      hasDotnetResourcesHeader(bytes, fileSize);
+    expect(claims(set)).toBe(true);
+    expect(claims(set.subarray(0, 4))).toBe(true);
+    expect(claims(set.subarray(0, 8))).toBe(true);
+    expect(claims(set.subarray(0, 11))).toBe(true);
+    expect(claims(set.subarray(0, 3))).toBe(true);
+    expect(claims(set.subarray(0, 2))).toBe(true);
+    expect(claims(set.subarray(0, 1))).toBe(false);
+    expect(claims(Buffer.of(0xce, 0xfa))).toBe(false);
+    expect(claims(set.subarray(0, 3), 64)).toBe(false);
+    expect(claims(set.subarray(0, 2), 64)).toBe(false);
+    expect(claims(set.subarray(0, 2), 3)).toBe(false);
     const zeroVersion = Buffer.from(set);
     zeroVersion.writeInt32LE(0, 4);
-    expect(hasDotnetResourcesHeader(zeroVersion)).toBe(false);
+    expect(claims(zeroVersion)).toBe(false);
     const otherMagic = Buffer.from(set);
     otherMagic[0] = 0;
-    expect(hasDotnetResourcesHeader(otherMagic)).toBe(false);
+    expect(claims(otherMagic)).toBe(false);
   });
+});
+
+describe("dotnet-resources recognition of a cut magic", () => {
+  const magic = Buffer.of(0xce, 0xca, 0xef, 0xbe);
+  const recognized = (length: number, fileSize: number) =>
+    recognizeArtifactFormat({
+      prefix: magic.subarray(0, length),
+      fileSize,
+      espFlashLayout: false,
+    })?.format;
+
+  it.each([2, 3])("claims a %i-byte file that is a cut magic", (length) => {
+    expect(recognized(length, length)).toBe("dotnet-resources");
+  });
+
+  it.each([2, 3])(
+    "does not claim a %i-byte magic prefix of a 64-byte file",
+    (length) => {
+      expect(recognized(length, 64)).not.toBe("dotnet-resources");
+    },
+  );
 });
 
 const headerFailure = (
@@ -198,6 +228,22 @@ describe("readDotnetResourceSetHeader", () => {
       resourceSetType: null,
     });
   });
+
+  it.each([0, 0x7fff_ffff])(
+    "ignores the declared ResourceManager header length for version 1 (skip %i)",
+    (skip) => {
+      const bytes = dotnetResourcesFile({ a: resourceInt32(1) });
+      bytes.writeInt32LE(skip, 8);
+      expect(header(bytes)).toMatchObject({
+        managerHeaderVersion: 1,
+        readerType: expect.stringContaining("System.Resources.ResourceReader"),
+        resourceSetType: "System.Resources.RuntimeResourceSet",
+        version: 2,
+        resourceCount: 1,
+        typeNames: [],
+      });
+    },
+  );
 
   it("reports an unsupported set version as unsupported", () => {
     const bytes = dotnetResourcesFile({ a: resourceInt32(1) });

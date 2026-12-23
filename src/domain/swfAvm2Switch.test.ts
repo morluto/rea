@@ -1,0 +1,181 @@
+import { expect, it } from "vitest";
+import { traceAbc } from "../../tests/fixtures/swfMovie.js";
+import { Budget } from "./budget.js";
+import { inspectAbc } from "./swfAbc.js";
+import { inferAvm2 } from "./swfAvm2.js";
+
+const signed = (n: number) => [n & 255, (n >> 8) & 255, (n >> 16) & 255];
+const table = (fallback: number, ...cases: number[]) => [
+  0x1b,
+  ...signed(fallback),
+  cases.length - 1,
+  ...cases.flatMap(signed),
+];
+const infer = (code: readonly number[]) => {
+  const abc = inspectAbc(
+    traceAbc(code, { signature: [1, 0, 0, 0, 0], locals: 2 }),
+    new Budget(4096),
+  );
+  if (abc.status !== "decoded") throw new Error(abc.status);
+  return abc.methods[0]!.reconstruction;
+};
+
+it("resolves lookupswitch offsets from the opcode and skips only dead jumps to the epilogue", () => {
+  const code = [
+    0xd1,
+    ...table(11, 18, 25),
+    0x2c,
+    2,
+    0x48,
+    0x10,
+    ...signed(10),
+    0x24,
+    0,
+    0x48,
+    0x10,
+    ...signed(3),
+    0x24,
+    1,
+    0x48,
+    0x47,
+  ];
+  expect(infer(code)).toEqual({
+    status: "inferred",
+    source: [
+      "switch (arg1) {",
+      "  default:",
+      '    return "hello";',
+      "  case 0:",
+      "    return 0;",
+      "  case 1:",
+      "    return 1;",
+      "}",
+    ].join("\n"),
+  });
+});
+it("groups shared targets and keeps the physical order of case bodies", () => {
+  expect(
+    infer([0xd1, ...table(16, 14, 16, 14), 0x26, 0x48, 0x27, 0x48]),
+  ).toEqual({
+    status: "inferred",
+    source: [
+      "switch (arg1) {",
+      "  case 0:",
+      "  case 2:",
+      "    return true;",
+      "  case 1:",
+      "  default:",
+      "    return false;",
+      "}",
+    ].join("\n"),
+  });
+});
+it("preserves statements on both sides of the table and evaluates a selector once", () => {
+  const call = [0x5d, 1, 0x2c, 2, 0x4f, 1, 1];
+  expect(
+    infer([...call, 0xd1, 0x46, 1, 0, ...table(16, 8), ...call, 0x47, 0x47]),
+  ).toEqual({
+    status: "inferred",
+    source: [
+      'trace("hello");',
+      "switch ((arg1).trace()) {",
+      "  case 0:",
+      '    trace("hello");',
+      "    return;",
+      "  default:",
+      "    return;",
+      "}",
+    ].join("\n"),
+  });
+});
+it.each([
+  [[...table(8, 8), 0x47], "malformed"],
+  [[0xd1, ...table(-2, 8), 0x47], "malformed"],
+  [[0xd1, ...table(9, 8), 0x47], "malformed"],
+  [[0xd1, ...table(7, 8), 0x47], "malformed"],
+  [[0xd1, ...table(8, 9), 0x24, 4, 0x48], "malformed"],
+  [[0xd1, ...table(8, 9), 0x26, 0x48], "unsupported"],
+  [[0xd1, ...table(9, 9), 0x02, 0x47], "unsupported"],
+  [
+    [0xd1, ...table(8, 14), 0x26, 0x48, 0x10, ...signed(0), 0x27, 0x48],
+    "unsupported",
+  ],
+  [
+    [0xd1, ...table(8, 14), 0x26, 0x48, 0x10, ...signed(-100), 0x27, 0x48],
+    "malformed",
+  ],
+  [[0xd1, ...table(8, 8), 0x26, 0x48, 0x02, 0x47], "unsupported"],
+  [[0xd1, ...table(8, 8), 0x27, 0x12, ...signed(1), 0x02, 0x47], "unsupported"],
+  [[0xd1, ...table(8, 8), 0xd1, ...table(8, 8), 0x47], "unsupported"],
+  [[0xd1, ...table(8, 8), 0xd0, 0x30, 0x47], "unsupported"],
+  [[0xd0, 0xd1, ...table(8, 8), 0x47], "unsupported"],
+  [[0x5d, 1, ...table(8, 8), 0x47], "unsupported"],
+  [[0xd1, 0x1b, 8, 0, 0, 0, 8], "malformed"],
+  [[0xd1, 0x1b, 8, 0, 0, 255, 255, 255, 255, 3, 8, 0, 0, 0x47], "malformed"],
+] as const)(
+  "rejects an incomplete or ambiguous table in case %#",
+  (code, status) => {
+    expect(infer(code)).toMatchObject({ status });
+  },
+);
+const direct = (code: number[], bytes: number) =>
+  inferAvm2(
+    Buffer.from(code),
+    {
+      integers: [0],
+      unsigned: [0],
+      doubles: [NaN],
+      strings: [""],
+      names: [null],
+      qualifiedNames: new Set<number>(),
+    },
+    new Budget(bytes),
+    { maxStack: 1, locals: 1, scopeLimit: 0 },
+  );
+it("checks the number of targets before expanding a large table", () => {
+  const size = 4097;
+  const target = 6 + size * 3;
+  expect(
+    direct(
+      [
+        0xd0,
+        0x1b,
+        ...signed(target),
+        0x80,
+        0x20,
+        ...Array.from({ length: size }, () => signed(target)).flat(),
+        0x47,
+      ],
+      1000000,
+    ),
+  ).toEqual({ status: "limited", offset: 1 });
+});
+it("charges the text of case labels even with a shared return", () => {
+  expect(direct([0xd0, ...table(8, 8), 0x47], 24)).toMatchObject({
+    status: "limited",
+  });
+});
+
+it.each([
+  [0x10, ...signed(0), 0x47],
+  [0x10, ...signed(1), 0x47],
+  [0x10, ...signed(0)],
+])("allows a final dead jump to the epilogue in case %#", (...tail) => {
+  expect(
+    infer([0xd1, ...table(8, 10), 0x27, 0x48, 0x26, 0x48, ...tail]),
+  ).toEqual({
+    status: "inferred",
+    source:
+      "switch (arg1) {\n  default:\n    return false;\n  case 0:\n    return true;\n}",
+  });
+});
+it.each([
+  [[0x10, ...signed(-8), 0x47], "unsupported"],
+  [[0x10, ...signed(0), 0x02, 0x47], "unsupported"],
+  [[0x10, ...signed(2), 0x47], "malformed"],
+  [[0x10, 0, 0], "malformed"],
+] as const)("validates the last dead jump in case %#", (tail, status) => {
+  expect(infer([0xd1, ...table(8, 8), 0x26, 0x48, ...tail])).toMatchObject({
+    status,
+  });
+});

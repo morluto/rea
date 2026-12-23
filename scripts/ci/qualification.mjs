@@ -94,15 +94,22 @@ function admit() {
       reason: "Forced daily runner and dependency refresh",
     };
   const repository = process.env.CI_REPOSITORY;
-  const repositoryId = Number(process.env.CI_REPOSITORY_ID);
+  const rawRepositoryId = process.env.CI_REPOSITORY_ID;
   const branch = process.env.CI_DEFAULT_BRANCH;
   const head = process.env.HEAD_SHA;
-  if (!repository || !isGitHubId(repositoryId) || !branch || !commitSha(head))
+  if (
+    !repository ||
+    !isGitHubId(process.env.GITHUB_RUN_ID) ||
+    !isGitHubId(rawRepositoryId) ||
+    !branch ||
+    !commitSha(head)
+  )
     return {
       run_full: true,
       reason: "Qualification lookup identity is incomplete",
     };
 
+  const repositoryId = Number(rawRepositoryId);
   const now = Date.now();
   const deadline = now + 20_000;
   const api = (...arguments_) => {

@@ -420,7 +420,7 @@ checkCounted(
   "local limit class (use decodeLimit from src/domain/parseFailure, a named BinaryResourceFailure allowance, or an AnalysisRefusal)",
   "local-limit-error-class",
   files,
-  localLimitErrorClassCount,
+  (_content, { source }) => localLimitErrorClassCount(source),
   ["src/domain/analysisView/EnvironmentStateExtraction.ts"],
 );
 

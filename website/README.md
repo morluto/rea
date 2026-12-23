@@ -19,13 +19,6 @@ Each catalog's `View this page in English` and `Dismiss` messages supply the off
 in its own language; without them the offer shows the language name, and the
 page's translation status is unaffected.
 
-Korean editions load the variable Noto Sans KR webfont through Google Fonts
-(`fonts.googleapis.com` and `fonts.gstatic.com`) so the preferred Korean font
-does not depend on fonts installed on the reader's PC. Other editions keep
-system fonts. The Korean font stylesheet loads at low priority. Text remains visible while the font loads (`display=swap`), and
-local Korean fonts are used if Google Fonts is unavailable. The stylesheet is
-added during translation rendering; generated `_site/` pages are not authored.
-
 [style-guide.md](style-guide.md) explains the writing, page structure, figures,
 visual system and review process. Read it before adding or revising a page.
 
@@ -41,6 +34,14 @@ source website/.venv/bin/activate
 python3 -m pip install -r website/requirements.txt
 npm ci --omit=dev --ignore-scripts
 python3 scripts/website.py serve
+```
+
+When changing a Python dependency, edit `website/requirements.in` and regenerate
+the hash-pinned lockfile used by the website workflows.
+
+```sh
+uv pip compile --python-version 3.12 --universal --generate-hashes \
+  --only-binary :all: website/requirements.in -o website/requirements.txt
 ```
 
 Open <http://127.0.0.1:4173/>. Refresh the browser after editing a file.
@@ -158,8 +159,8 @@ all language editions and generated assets, and
 checks page links, copied-text targets, repository documentation links, SEO
 metadata and the publishing configuration. It also runs the maintenance
 regressions. A stale shared region fails with the command needed to fix it.
-PR checks and the manual publisher run this same command. The checks work
-offline after the Python dependencies are installed.
+PR checks and the manual publisher run this same command. The checks can run
+offline after you install the [local preview prerequisites](#local-preview).
 
 For an optional external-link audit, with GitHub CLI available:
 
@@ -168,9 +169,21 @@ python3 scripts/website.py links --report /tmp/rea-website-links.json
 ```
 
 GitHub source links are checked through `gh`, including pinned commits and
-branch names containing slashes. Other external links use HTTP. Missing targets
-fail the command; access denials, timeouts and GitHub UI routes are reported as
-unknown and need manual verification. External fragment IDs are not checked.
+branch names containing slashes. Other external links use HTTP. External
+fragment IDs are not checked.
+
+A missing target fails the audit. If the command fails with zero broken links,
+look for `Skipped source files`. The JSON report distinguishes two kinds of
+`unknown` results.
+
+- A row with `url` and `sources` identifies a link that needs manual verification,
+  for example after an access denial or timeout, or for a GitHub UI route.
+  These rows alone do not fail the command.
+- A row with `source` identifies a file the audit could not scan. This fails
+  the command because links in that file may be missing from the report.
+  Use `reason` to correct the source, such as an HTML file with invalid UTF-8,
+  then rerun the audit.
+
 This network audit runs separately so third-party uptime does not block every PR.
 Keep its report outside public assets.
 
@@ -206,6 +219,14 @@ describe its recorded investigation; update them only when repeating that work.
 
 Navigation and assets use relative paths, so the same files work at the local
 root and a GitHub Pages project path such as `/rea/`.
+
+### Link to a filtered contributor directory
+
+Add `?contributor=USERNAME` to a Contributors page URL to open the directory
+with that search applied. For example, use
+<https://rea.tools/contributors/?contributor=vincentkoc>. The shared filter is kept when switching the page language.
+Visitors can edit or clear the filter without changing the link. The query
+works on localized editions and when previewing under `/rea/`.
 
 ### Update contributors
 
@@ -678,11 +699,10 @@ match that commit. A failed publication remains failed; fix its cause and rerun 
 workflow to complete both deployments. The two hosts can update at different
 times while a run is in progress.
 
-Website checks run only for pull requests that change `website/`, the website
-scripts or workflow definitions. They check local links, HTML fragments, SVG XML,
-search/sharing metadata and the single Pages publisher without installing npm
-dependencies. The same asset preparation and verification run before each manual
-deployment. With the preview environment active, run them locally:
+The [website check workflow](../.github/workflows/website-check.yml) verifies
+links, HTML fragments, SVG, and sharing metadata. It installs production npm
+dependencies and checks browser behavior in Chromium. With the preview
+environment active, run the site checks locally:
 
 ```sh
 python3 scripts/website.py check

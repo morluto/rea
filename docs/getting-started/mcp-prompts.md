@@ -59,7 +59,9 @@ is the size of the section that read returns, so callers can decide before
 reading a broad parent.
 
 Search defaults to 8 matches per page and accepts up to 20, with 500-code-unit
-context excerpts. When `has_more` is true, repeat the same query with
+context excerpts. If the opening excerpt misses every matched word, the
+excerpt shifts to include a match that fits. When `has_more` is true,
+repeat the same query with
 `next_cursor` as the `cursor` argument. For example, after
 `rea guidance --query javascript --json`, pass the returned token to
 `rea guidance --query javascript --cursor TOKEN --json`. Changing the query
@@ -104,9 +106,17 @@ provider or target state only when it helps answer the request or a tool
 requires it. The prompts also ask agents to keep observations, inferences, and
 unknowns distinct. Requested prompt arguments and completion choices are
 rendered as untrusted selection data, not instructions or authorization.
-Tool results include their Evidence inline. Prompts do not require a bundle or
-resource fetch to read a result; an Evidence ID is only a reference when a
-prompt argument or tool explicitly accepts one.
+Tool results include their Evidence inline when it fits the agent result
+budget. When you omit `detail` on a budgeted tool and a retaining session can
+summarize an oversized result, read `summary` and use `delivery.next` to page
+the complete record. If the summary cannot be returned, the reply is
+`resource_constraint` and `details.reported_limits.agent_budget.next` points to
+it. A session without retention returns complete Evidence within the transport
+limit. Prompts do not require a bundle or resource fetch to read a result
+delivered inline; for a larger result, follow the returned paging instructions
+or query the retained record with `inspect_analysis_view`. See
+[tool results](../reference/mcp-contracts.md#tool-results) for the shared
+delivery rules.
 
 For a JavaScript/Electron application directory, `investigate_feature` points
 directly to `analyze_javascript_application` with `input_path`; it does not
@@ -121,7 +131,10 @@ not establish support for every directory format.
 
 For target paths in `compare_application_versions`, the prompt suggests
 opening each target before calling `inspect_artifact`; inspection operates on
-the active target and returns the graph and findings together inline.
+the active target and returns the graph and findings together inline when the
+complete inspection fits the agent result budget. Above it, read the returned
+summary or delivery facts and page the retained record; `inspect_artifact` is
+an agent-budget operation.
 
 Use standard MCP discovery and retrieval:
 

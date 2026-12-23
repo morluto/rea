@@ -1,7 +1,8 @@
 # Evidence, comparison, and verification workflows
 
-Evidence-producing tools return the complete Evidence record directly in MCP
-`structuredContent` and CLI JSON. Read `normalized_result` for operation data,
+Evidence-producing tools return an Evidence record in MCP `structuredContent`
+and CLI JSON. A summary or view can link to the complete producer record.
+Read `normalized_result` for operation data,
 and cite `evidence_id` when another tool or your explanation needs a stable
 reference. Preserve authority, limitations, coverage, and residual unknowns. If a result
 is incomplete or paginated, continue only when the remaining data matters to
@@ -85,16 +86,14 @@ exhausting retained rows does not establish complete program discovery.
 `batch_decompile` returns every body unless you select `detail: "summary"` when
 the connected tool advertises it. Use its parent Evidence ID with
 `view: {kind: "batch-decompile", collection: "items"}` for body-free rows and
-exact `where.indices`, `addresses`, `procedure_addresses` or `statuses`. Add
-`error_detail: "compact"` to inspect failed rows without repeating verbose
-provider diagnostics or structurally matching lookup/decompile errors while
-keeping both outcomes, operation provenance, and actionable recovery (complete
-errors stay in the parent Evidence and in `error_detail: "complete"`). Add
-`include_pseudocode: true` for several chosen bodies, or use
-`collection: "pseudocode"` with one row's `index` (and optional
-`error_detail: "compact"` when that item has a procedure lookup error) to page a
-large body. Batch
-limitations aggregate every item, so do not attribute them to one successful row.
+exact `where.indices`, `addresses`, `procedure_addresses` or `statuses`.
+Use `error_detail: "compact"` to triage repeated failures. A matching error
+reference represents a separate lookup. Read the parent Evidence or use
+`error_detail: "complete"` before comparing the full diagnostics.
+Use `include_pseudocode: true` for several chosen bodies or page one large body
+with `collection: "pseudocode"` and its `index`. Both collections accept
+`error_detail`. Batch limitations aggregate every item. Check the row's own
+limitations before attributing a caveat to one result.
 
 Use `record_unknown` to track unresolved questions in the user's investigation
 and name the authority or environment still required. Supply supporting and
@@ -123,7 +122,15 @@ or absence:
 - `compare_functions` compares explicit function Evidence, not fuzzy
   whole-binary matches. It rejects an `analyze_function` summary reply; pass
   the summary's `parent_evidence_id` as a `retained-evidence` reference or
-  the complete dossier.
+  the complete dossier. Its eight exact dimensions always keep their current
+  meaning; set `include_normalized_views` to also read separate
+  address-normalized pseudocode and assembly views when two builds only shift
+  addresses. Those views preserve exact function-relative instruction and branch
+  offsets, mask external numeric operands only when callee identity or
+  source-site and operand facts support the address use, and leave ambiguous
+  constants, literals, and comments visible. Their rules and limitations are
+  declared in the result; equal projected text does not prove stable target
+  identity or call order.
 - `compare_bundles` compares canonical bundle membership and unknown history.
 - `find_changed_behavior` combines existing comparisons; static differences
   remain candidates, not causal proof. Its `comparisons` accept exact references.

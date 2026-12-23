@@ -706,11 +706,22 @@ const decodeVolumeName = (
   };
 };
 
+const storedVolumeName = (
+  record: Uint8Array,
+  nameLength: number,
+): Uint8Array | null =>
+  nameLength === 0 ||
+  nameLength > UBI_VOLUME_NAME_MAX ||
+  record.subarray(16, 17 + nameLength).indexOf(0) !== nameLength
+    ? null
+    : record.subarray(16, 16 + nameLength);
+
 const parseVolumeTableCopy = (
   bytes: Uint8Array,
   geometry: UbiGeometry,
 ): VolumeTableCopy => {
   const records: UbiVolumeRecord[] = [];
+  const namedIds = new Map<string, number>();
   const empty = new Uint8Array(VTBL_CRC_BYTES);
   const emptyCrc = ubiCrc(empty);
   for (let id = 0; id < geometry.volumeTableSlots; id += 1) {
@@ -739,20 +750,30 @@ const parseVolumeTableCopy = (
     const dataPad = readUint32At(record, 8, false);
     const volType = record[12] ?? 0;
     const updateMarker = record[13] ?? 0;
-    const nameLength = ((record[14] ?? 0) << 8) | (record[15] ?? 0);
+    const name = storedVolumeName(
+      record,
+      ((record[14] ?? 0) << 8) | (record[15] ?? 0),
+    );
     if (
       (volType !== VOLUME_TYPE_DYNAMIC && volType !== VOLUME_TYPE_STATIC) ||
       updateMarker > 1 ||
       alignment === 0 ||
       alignment > geometry.lebSize ||
       dataPad !== geometry.lebSize % alignment ||
-      nameLength === 0 ||
-      nameLength > UBI_VOLUME_NAME_MAX
+      name === null
     )
       return {
         valid: false,
         reason: `record ${String(id)} declares fields outside the UBI layout`,
       };
+    const nameKey = Buffer.from(name).toString("hex");
+    const sameNameId = namedIds.get(nameKey);
+    if (sameNameId !== undefined)
+      return {
+        valid: false,
+        reason: `records ${String(sameNameId)} and ${String(id)} have the same name`,
+      };
+    namedIds.set(nameKey, id);
     records.push({
       id,
       reservedPebs,
@@ -760,7 +781,7 @@ const parseVolumeTableCopy = (
       dataPad,
       type: volType === VOLUME_TYPE_STATIC ? "static" : "dynamic",
       updateMarker: updateMarker === 1,
-      ...decodeVolumeName(record.subarray(16, 16 + nameLength)),
+      ...decodeVolumeName(name),
       flags: record[144] ?? 0,
     });
   }

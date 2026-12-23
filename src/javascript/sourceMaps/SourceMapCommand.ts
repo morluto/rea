@@ -10,6 +10,7 @@ import {
   type SourceMapLimits,
 } from "../../domain/sourceMapLimits.js";
 import { randomUUID } from "node:crypto";
+import { addAbortListener } from "node:events";
 import { unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -310,7 +311,7 @@ class OwnedCodec implements SourceMapCleanupOwner {
   #outcome: CodecOutcome | undefined;
   #drainStop: CodecPhysicalObservation | undefined;
   readonly #wakeController = new AbortController();
-  readonly #onInterruption: () => void;
+  #abortSubscription: Disposable | undefined;
   constructor(
     readonly path: string,
     readonly dependencies: SourceMapDecoderDependencies,
@@ -319,16 +320,16 @@ class OwnedCodec implements SourceMapCleanupOwner {
     readonly limits: SourceMapLimits,
     readonly persistent: boolean,
   ) {
-    this.#onInterruption = () => this.#observeInterruption();
     if (deadline.signal.aborted) this.#observeInterruption();
     else
-      deadline.signal.addEventListener("abort", this.#onInterruption, {
-        once: true,
-      });
+      this.#abortSubscription = addAbortListener(deadline.signal, () =>
+        this.#observeInterruption(),
+      );
   }
 
   dispose(): void {
-    this.deadline.signal.removeEventListener("abort", this.#onInterruption);
+    this.#abortSubscription?.[Symbol.dispose]();
+    this.#abortSubscription = undefined;
   }
 
   canReuse(limits: SourceMapLimits): boolean {

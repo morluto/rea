@@ -39,6 +39,16 @@ it.each([
   });
 });
 
+it.each(["rows[[0]", "rows[[-1].name", "rows[[]"])(
+  "rejects a doubled opening bracket in a single index (%s)",
+  (expression) => {
+    expect(parseOutputFilter(expression)).toEqual({
+      ok: false,
+      error: { kind: "invalid_array_index" },
+    });
+  },
+);
+
 it("keeps literal and separator interpretations of subsequent paths", () => {
   expect(parseOutputFilter(" a, b.c,\t[0].name,. note")).toEqual({
     ok: true,

@@ -496,6 +496,45 @@ it.each([
   },
 );
 
+it("keeps oversized collection errors inside the failure report input budget", async () => {
+  const fixture = await createFixture([
+    {
+      workflow_runs: [
+        {
+          id: 42,
+          run_attempt: 1,
+          status: "completed",
+          created_at: new Date().toISOString(),
+        },
+      ],
+    },
+    { workflow_runs: [] },
+  ]);
+  const { collectJobTimingsBatch } = await import(
+    pathToFileURL(batchScript).href
+  );
+  const { manifestPath } = await collectJobTimingsBatch({
+    repository: "example/rea",
+    outputDirectory: fixture.outputDirectory,
+    env: fixtureEnvironment(fixture),
+    collect: async () => {
+      throw new Error(
+        "command failed " + "x".repeat(5 * 1024 * 1024) + " HTTP 503",
+      );
+    },
+  });
+  const data = await readFile(manifestPath);
+  expect(data.byteLength).toBeLessThan(8 * 1024 * 1024);
+  const manifest = JSON.parse(data.toString("utf8"));
+  expect(manifest.runs[0].error).toMatch(
+    /^command failed .*\[truncated\].*HTTP 503$/u,
+  );
+  expect(manifest.errors[0].message).toBe(manifest.runs[0].error);
+  expect(
+    (await readFile(join(fixture.directory, "summary.md"))).byteLength,
+  ).toBeLessThan(1024 * 1024);
+});
+
 it("publishes a partial timing manifest when run inventory is throttled", async () => {
   const fixture = await createFixture([
     { error: "gh: You have exceeded a secondary rate limit. (HTTP 403)" },
@@ -788,7 +827,18 @@ it("admits scheduled CI evidence before newer PRs exhaust the deadline", async (
     created_at: new Date(start - id * 1000).toISOString(),
   });
   const fixture = await createFixture([
-    { workflow_runs: [1, 2, 3, 4, 5].map((id) => run(id, "pull_request")) },
+    {
+      workflow_runs: [
+        ...[1, 2, 3, 4, 5].map((id) => run(id, "pull_request")),
+        {
+          ...run(6, "schedule"),
+          event: null,
+          run_attempt: 2,
+          head_branch: "main",
+          conclusion: "success",
+        },
+      ],
+    },
     { workflow_runs: [] },
     ["schedule", { workflow_runs: [run(7, "schedule"), run(6, "schedule")] }],
   ]);
@@ -802,12 +852,29 @@ it("admits scheduled CI evidence before newer PRs exhaust the deadline", async (
     outputDirectory: fixture.outputDirectory,
     env: fixtureEnvironment(fixture),
     now: () => clock,
-    collect: async ({ runId }: { runId: string }) => {
-      started.push(runId);
+    collect: async ({
+      runId,
+      runAttempt,
+    }: {
+      runId: string;
+      runAttempt: string;
+    }) => {
+      started.push(`${runId}-${runAttempt}`);
       await Promise.resolve();
       clock = start + 240001;
       return { report: { jobs: [] }, rawPath: "raw", reportPath: "report" };
     },
   });
-  expect(started).toEqual(["1", "2", "3", "6"]);
+  expect(started).toEqual(["1-1", "2-1", "3-1", "6-2"]);
+  const manifest = await readBatchManifest(fixture.outputDirectory);
+  expect(manifest.runs).toContainEqual(
+    expect.objectContaining({
+      id: 6,
+      runAttempt: 2,
+      event: "schedule",
+      headBranch: "main",
+      conclusion: "success",
+      status: "collected",
+    }),
+  );
 });

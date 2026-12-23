@@ -14,6 +14,7 @@ import {
   type StandardToolRegistration,
 } from "./EvidenceMcpServerCore.js";
 import { currentMcpRequestSignal } from "./ErrorEvidenceTransport.js";
+import { currentMcpToolRequest } from "./McpToolRequest.js";
 import type { McpToolsListPageBudget } from "../config/mcpToolsListPageBudget.js";
 import { promptArgumentsSchema } from "./promptArguments.js";
 import { SERVER_START_FAILED } from "./serverStartFailure.js";
@@ -55,7 +56,6 @@ export class DeferredEvidenceMcpServer extends EvidenceMcpServerCore {
   private runtimeClosed = false;
   private runtimeCleanup: (() => Promise<void>) | undefined;
   private materializing = false;
-  private readonly canAdvertise: (tool: string) => boolean;
 
   constructor(
     catalog: RecordedMcpCatalog,
@@ -78,8 +78,9 @@ export class DeferredEvidenceMcpServer extends EvidenceMcpServerCore {
       options.outputProfile === "compact"
         ? new Set(Object.keys(catalog.compactOutputSchemas ?? {}))
         : undefined;
+    const familyForTool = (tool: string) => catalog.toolFamilies[tool];
     const advertisesTool = (tool: string) =>
-      isToolFamilyAdvertised(families, catalog.toolFamilies[tool]);
+      isToolFamilyAdvertised(families, familyForTool(tool));
     super(
       catalog.info,
       {
@@ -87,7 +88,7 @@ export class DeferredEvidenceMcpServer extends EvidenceMcpServerCore {
         instructions:
           families === undefined
             ? catalog.instructions
-            : serverInstructions(true, advertisesTool),
+            : serverInstructions(true, families, advertisesTool),
         ...(options.maximumInputElements === undefined
           ? {}
           : { maxToolInputElements: options.maximumInputElements }),
@@ -99,11 +100,10 @@ export class DeferredEvidenceMcpServer extends EvidenceMcpServerCore {
       families === undefined
         ? (options.identity ?? catalog.identity)
         : undefined,
-      families,
+      { families, familyForTool },
       recordedCompactTools,
       options.toolsListPageBudget,
     );
-    this.canAdvertise = advertisesTool;
     this.serveRetainedEvidence(undefined);
     for (const name of catalog.evidenceReferenceAlternatives)
       this.registerEvidenceReferenceAlternative(name);
@@ -116,7 +116,10 @@ export class DeferredEvidenceMcpServer extends EvidenceMcpServerCore {
           vendor: "rea",
           jsonSchema: { input: () => inputSchema, output: () => inputSchema },
           validate: async (value) => {
+            const signal = currentMcpToolRequest()?.cancellation.signal;
+            signal?.throwIfAborted();
             await this.ensureRuntime();
+            signal?.throwIfAborted();
             const canonical = binding.registered.inputSchema;
             if (canonical === undefined || canonical === input)
               throw new Error(SERVER_START_FAILED);
@@ -214,10 +217,6 @@ export class DeferredEvidenceMcpServer extends EvidenceMcpServerCore {
       binding = { registered };
       this.prompts.set(name, binding);
     }
-  }
-
-  override advertisesTool(name: string): boolean {
-    return this.canAdvertise(name);
   }
 
   ensureRuntime(): Promise<void> {

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { recognizeArtifactFormat } from "../artifactFormatRecognition.js";
 import {
   createMftDecoder,
+  endsInsideMftFileRecordMagic,
   hasMftFileRecordHeader,
   parseMftIndex,
   selectMftMetadata,
@@ -216,7 +217,9 @@ describe("MFT header facts", () => {
     const carrier = Buffer.alloc(stream.length + 7, 0xcc);
     carrier.set(stream, 7);
     const bytes = carrier.subarray(7);
-    expect(hasMftFileRecordHeader(bytes.subarray(0, 42))).toBe(true);
+    expect(hasMftFileRecordHeader(bytes.subarray(0, 42), bytes.length)).toBe(
+      true,
+    );
     const parsed = parseMftIndex(bytes);
     if (!parsed.ok) throw new Error(parsed.error.message);
     expect(parsed.value.records).toMatchObject([
@@ -559,6 +562,29 @@ describe("parseMftIndex refusals and limits", () => {
     expect(parsed.error.message).toMatch(
       /does not begin with the FILE signature/u,
     );
+  });
+
+  it("recognizes a file that ends inside the FILE magic", () => {
+    const cutMagic = Buffer.from("FIL", "latin1");
+    expect(endsInsideMftFileRecordMagic(cutMagic, 3)).toBe(true);
+    expect(endsInsideMftFileRecordMagic(cutMagic, 64)).toBe(false);
+    expect(endsInsideMftFileRecordMagic(Buffer.from("FIX", "latin1"), 3)).toBe(
+      false,
+    );
+    expect(
+      recognizeArtifactFormat({
+        prefix: cutMagic,
+        fileSize: cutMagic.length,
+        espFlashLayout: false,
+      }),
+    ).toMatchObject({ state: "recognized", format: "ntfs-mft" });
+    const parsed = parseMftIndex(cutMagic);
+    expect(parsed.ok).toBe(false);
+    if (parsed.ok) return;
+    expect(parsed.error).toMatchObject({
+      kind: "truncated",
+      extent: { availableBytes: 3, requiredBytes: 42 },
+    });
   });
 
   it("refuses a file above the fixed ceiling", () => {

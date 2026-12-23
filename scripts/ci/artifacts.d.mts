@@ -60,8 +60,14 @@ export function classifyFailure(input: {
   reason: string;
 };
 
+type Comparison = Omit<Parameters<typeof classifyFailure>[0], "blobs">;
+type SourceProof = Pick<Comparison, "executionSourcesVerified" | "ancestry">;
 export function classifyFailureWithBlobLookup(
-  input: Omit<Parameters<typeof classifyFailure>[0], "blobs">,
+  input:
+    | Comparison
+    | (Omit<Comparison, keyof SourceProof> & {
+        verifySource: () => Promise<SourceProof>;
+      }),
   lookup: () => Promise<Readonly<Record<string, boolean>>>,
 ): Promise<ReturnType<typeof classifyFailure>>;
 

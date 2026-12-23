@@ -1590,3 +1590,36 @@ it("routes shared run evidence once per PR without scanning unrelated associatio
   expect(report.pullRequests[1]?.ci.runs).toHaveLength(1);
   expect(reads).toBeLessThan(10);
 });
+
+it("recovers the oldest PR run in a dense burst within the page budget", async () => {
+  const rows = Array.from({ length: 1050 }, (_, index) =>
+    run({
+      id: index + 1,
+      head_branch: index === 1049 ? "feature-62" : "unrelated",
+      created_at: new Date(observedAt - (index + 1) * 1000).toISOString(),
+      pull_requests:
+        index === 1049
+          ? [{ number: 62, head: { sha: headSha, repo: { id: 73 } } }]
+          : [],
+    }),
+  );
+  const report = await collectFixtureHealth(async (_method, endpoint) => {
+    if (endpoint.includes("/pulls?")) return [rawPull(62, { mergeable: true })];
+    const query = new URL(endpoint, "https://fixture.invalid").searchParams;
+    const [start, end] = query.get("created")!.split("..");
+    const matching = end
+      ? rows.filter((row) => {
+          const time = Date.parse(row.created_at!);
+          return time >= Date.parse(start!) && time <= Date.parse(end);
+        })
+      : rows;
+    const offset = (Number(query.get("page")) - 1) * 100;
+    return {
+      total_count: matching.length,
+      workflow_runs: matching.slice(offset, offset + 100),
+    };
+  });
+  expect(report.scan.workflowRunInventoryComplete).toBe(true);
+  expect(report.scan.workflowRunPages).toBe(12);
+  expect(report.pullRequests[0]?.ci.category).toBe("completed_success");
+});

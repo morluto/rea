@@ -248,12 +248,20 @@ cliTest(
         index: 1,
       }),
     ).toMatchObject({ item: { index: 1, text: body } });
+  },
+);
 
+cliTest(
+  "keeps full batch errors in the bundle when compact diagnostics are requested",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-batch-diagnostics-");
+    const path = join(root, "bundle.json");
     const errorFor = (operation: string) => ({
       code: "invalid_request" as const,
       category: "invalid_input" as const,
       message: "Ghidra procedure name is ambiguous: dup",
       retryable: false,
+      retry_class: "change_first" as const,
       remediation: { action: "Select an explicit address from candidates." },
       details: {
         operation,
@@ -291,25 +299,19 @@ cliTest(
         authority: "shipped-artifact",
       },
     );
-    await writeFile(
-      path,
-      JSON.stringify(createEvidenceBundle([parent, failedParent])),
-    );
+    await writeFile(path, JSON.stringify(createEvidenceBundle([failedParent])));
     const inspectFailed = async (view: JsonValue) => {
       const result = await cli.run({
-        arguments: [
-          "inspect-analysis-view",
-          JSON.stringify({
+        arguments: inspectViewBundleArgs(
+          {
             source: {
               kind: "retained-evidence",
               evidence_id: failedParent.evidence_id,
             },
             view,
-          }),
-          "--evidence-bundle",
+          },
           path,
-          "--json",
-        ],
+        ),
       });
       expect(result.exitCode).toBe(0);
       return parseEvidence(result.json).normalized_result;
@@ -336,6 +338,7 @@ cliTest(
           status: "error",
           error: {
             projection: "compact",
+            retry_class: "change_first",
             details: {
               operation: "procedure_pseudo_code",
               refusal: { candidates: ["0x401000", "0x402000"] },

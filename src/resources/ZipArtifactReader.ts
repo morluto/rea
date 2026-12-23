@@ -1,10 +1,16 @@
 import {
   malformedInput,
   ParseFailureError,
+  truncatedInput,
   unsupportedInput,
 } from "../domain/parseFailure.js";
 import { OwnerCancellation } from "../domain/analysisErrorCore.js";
+import type { ArtifactIntegrityPolicyName } from "../domain/artifactIntegrityPolicy.js";
 import { zipRecordShortfall } from "../domain/zipPackageFormat.js";
+import {
+  zipEntryShortfall,
+  type ZipEntryScan,
+} from "../domain/zip/zipEntryShortfall.js";
 import { assertArtifactReadActive } from "./ArtifactFileOperation.js";
 import {
   ArtifactEntryContentUnavailable,
@@ -22,6 +28,12 @@ import {
 } from "./ArtifactReader.js";
 import { Zip64TailReader } from "./Zip64TailReader.js";
 import { zipMemberSize } from "./boundedZipMember.js";
+import type { JarManifestMetadata } from "../domain/formatMetadata/jarMetadata.js";
+import { isJarManifestName } from "../domain/java/jarManifest.js";
+import {
+  observeZipJarManifest,
+  type ZipJarManifest,
+} from "./zipJarManifest.js";
 import { ArtifactFileSource } from "./ArtifactFileSource.js";
 import { DEFAULT_ZIP_READER_LIMITS } from "../domain/artifactReaderLimits.js";
 import { artifactReaderLimitFailure } from "./ArtifactReaderLimits.js";
@@ -71,7 +83,10 @@ import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.
 import { Budget } from "../domain/budget.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
-import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
+import {
+  decodeStrictUtf8,
+  decodeUtf8PreservingBomOrNull,
+} from "../domain/strictUtf8.js";
 import { decodeZipCp437 } from "../domain/zip/zipEntryText.js";
 import { invariantViolation } from "../domain/internalInvariant.js";
 import {
@@ -130,6 +145,7 @@ export const ZIP_READER_OPTIONS = {
 
 const ZIP_READ_AHEAD_BYTES = 4096;
 const ZIP_SMALL_READ_BYTES = 256;
+const ZIP_CUT_SCAN_WINDOW_BYTES = 1024 * 1024;
 
 class NodeFileReader extends Reader<string> {
   #readAhead: { readonly start: number; readonly bytes: Buffer } | undefined;
@@ -139,7 +155,7 @@ class NodeFileReader extends Reader<string> {
 
   constructor(
     private readonly path: string,
-    private readonly maximumReadBytes?: number,
+    readonly maximumReadBytes?: number,
     admitted?: StableRegularFileDescriptor,
   ) {
     super(path);
@@ -261,9 +277,19 @@ export class ZipArtifactReader implements ArtifactReader {
   #closePromise: Promise<void> | undefined;
   readonly #entries = new Map<
     string,
-    { readonly source: Entry; readonly metadata: ArtifactEntry }
+    {
+      readonly source: Entry;
+      readonly metadata: ArtifactEntry;
+      readonly manifest?: ZipJarManifest;
+    }
   >();
   readonly #memberCount: number;
+  #jarManifest: JarManifestMetadata | undefined;
+
+  formatMetadata(): JarManifestMetadata | undefined {
+    return this.#jarManifest;
+  }
+
   constructor(
     path: string,
     format: ZipPackageFormat,
@@ -271,6 +297,7 @@ export class ZipArtifactReader implements ArtifactReader {
     admitted?: StableRegularFileDescriptor,
     private readonly expandedBytes?: number,
     memberCount?: number,
+    private readonly integrity: ArtifactIntegrityPolicyName = "fail",
   ) {
     this.format = format;
     this.#memberCount = memberCount ?? DEFAULT_ZIP_READER_LIMITS.member_count;
@@ -312,7 +339,8 @@ export class ZipArtifactReader implements ArtifactReader {
     let expansionBudget: Budget | undefined;
     let prefixedMembers = 0;
     const records: ZipLocalRecord[] = [];
-    const enumeration = typedZipFailures(zipDirectoryRecords(this.#reader));
+    let manifest: ZipJarManifest | null | undefined;
+    const enumeration = this.#directoryRecords(signal);
     this.#enumerations.add(enumeration);
     try {
       for await (const { entry, declaredEntries } of enumeration) {
@@ -326,7 +354,13 @@ export class ZipArtifactReader implements ArtifactReader {
             declaredEntries,
           );
         records.push(zipLocalRecord(entry));
-        const metadata = projectZipEntry(entry, index++);
+        const metadata = projectZipEntry(entry, index++, this.format);
+        const stored = metadata && this.#entries.get(metadata.adapterKey);
+        const candidate =
+          this.format === "jar" && isJarManifestName(entry.rawFilename)
+            ? (stored?.manifest ?? { entry, integrity: this.integrity })
+            : undefined;
+        if (candidate) manifest = manifest === undefined ? candidate : null;
         if (metadata === undefined) continue;
         if (metadata.sourcePath !== undefined) prefixedMembers += 1;
         if (
@@ -348,7 +382,6 @@ export class ZipArtifactReader implements ArtifactReader {
               BigInt(budget.used) + BigInt(metadata.declaredSize),
             );
         }
-        const stored = this.#entries.get(metadata.adapterKey);
         if (
           stored !== undefined &&
           !sameArtifactEntry(metadata, stored.metadata)
@@ -362,6 +395,7 @@ export class ZipArtifactReader implements ArtifactReader {
           this.#entries.set(metadata.adapterKey, {
             source: entry,
             metadata: copyArtifactEntry(metadata),
+            ...(candidate && { manifest: candidate }),
           });
         yield metadata;
       }
@@ -378,7 +412,18 @@ export class ZipArtifactReader implements ArtifactReader {
       this.#assertOpen(signal);
       await this.#source.verify();
       this.#assertOpen(signal);
-      options?.onCoverage?.(zipListingCoverage(account, prefixedMembers));
+      const coverage = zipListingCoverage(account, prefixedMembers);
+      if (this.format === "jar") {
+        const observed = await observeZipJarManifest(
+          manifest,
+          coverage,
+          signal,
+        );
+        this.#assertOpen(signal);
+        await this.#source.verify();
+        this.#jarManifest = { ...observed, stored_name_overrides: "recorded" };
+      }
+      options?.onCoverage?.(coverage);
     } finally {
       this.#enumerations.delete(enumeration);
       await enumeration.return();
@@ -415,6 +460,7 @@ export class ZipArtifactReader implements ArtifactReader {
       source,
       () => this.#source.verify(),
       signal,
+      stored.manifest,
     );
     this.#streams.set(output, completion);
     output.once("close", () => {
@@ -460,6 +506,36 @@ export class ZipArtifactReader implements ArtifactReader {
     if (failures.length === 1) throw failures[0];
     if (failures.length > 1)
       throw new AggregateError(failures, "ZIP reader cleanup failed");
+  }
+
+  #directoryRecords(
+    signal?: AbortSignal,
+  ): AsyncGenerator<ZipDirectoryRecord, void> {
+    return typedZipFailures(zipDirectoryRecords(this.#reader), (cause) =>
+      this.#cutArchive(cause, signal),
+    );
+  }
+
+  async #cutArchive(cause: unknown, signal?: AbortSignal): Promise<unknown> {
+    const cut = await zipDirectoryShortfall(
+      cause,
+      this.#source,
+      {
+        maximumEntries: this.#memberCount,
+        checkpoint: () => {
+          this.#assertOpen(signal);
+        },
+      },
+      this.#source.maximumReadBytes,
+    );
+    return cut === undefined
+      ? typedZipFailure(cause)
+      : truncatedArtifact("zip", cut.detail, {
+          offset: cut.offset,
+          field: cut.field,
+          ...cut.extent,
+          cause,
+        });
   }
 
   #assertOpen(signal?: AbortSignal): void {
@@ -524,6 +600,7 @@ export const zipListingCoverage = (
 const projectZipEntry = (
   entry: Entry,
   index: number,
+  format: ZipPackageFormat,
 ): ArtifactEntry | undefined => {
   const kind = entry.symlink
     ? "symlink"
@@ -531,12 +608,22 @@ const projectZipEntry = (
       ? "directory"
       : "file";
   const sourcePath = zipEntryPath(entry);
+  const storedName =
+    format === "jar" &&
+    (entry.extraFieldUnicodePath?.valid === true || !entry.filenameUTF8)
+      ? decodeUtf8PreservingBomOrNull(entry.rawFilename)
+      : sourcePath;
   const path = withoutCurrentDirectoryPrefix(sourcePath);
   if (kind === "directory" && (path === "" || path === "." || path === "/"))
     return undefined;
   return {
     path,
     ...(path === sourcePath ? {} : { sourcePath }),
+    ...(storedName === sourcePath
+      ? {}
+      : {
+          formatMetadata: { kind: "jar-entry", stored_name: storedName },
+        }),
     kind,
     declaredSize: kind === "directory" ? null : entry.uncompressedSize,
     compressedSize: kind === "directory" ? null : entry.compressedSize,
@@ -619,6 +706,7 @@ const extractStream = (
   entry: FileEntry,
   verifySource: () => Promise<StableRegularFileDescriptor>,
   signal?: AbortSignal,
+  manifest?: ZipJarManifest,
 ): { readonly output: Readable; readonly completion: Promise<void> } => {
   const output = new PassThrough();
   output.on("error", () => undefined);
@@ -637,6 +725,11 @@ const extractStream = (
     listener?.[Symbol.dispose]();
     controller.abort(OwnerCancellation.noLongerNeeded);
   });
+  const fail = (cause: unknown): void => {
+    output.destroy(
+      toError(typedZipFailure(cause, entry.compressionMethod, manifest)),
+    );
+  };
   const writable = new WritableStream<Uint8Array>({
     write: (chunk) => {
       assertArtifactReadActive(signal);
@@ -646,9 +739,7 @@ const extractStream = (
             () => undefined,
           );
     },
-    abort: (reason) => {
-      output.destroy(toError(typedZipFailure(reason, entry.compressionMethod)));
-    },
+    abort: fail,
   });
   const inlineDeflate =
     entry.compressionMethod === ZIP_DEFLATE_METHOD &&
@@ -673,9 +764,7 @@ const extractStream = (
       assertArtifactReadActive(signal);
       output.end();
     })
-    .catch((cause: unknown) => {
-      output.destroy(toError(typedZipFailure(cause, entry.compressionMethod)));
-    });
+    .catch(fail);
   return { output, completion };
 };
 
@@ -707,9 +796,24 @@ const ZIP_FAILURE_REASONS: ReadonlyMap<string, "malformed" | "unavailable"> =
 const typedZipFailure = (
   cause: unknown,
   compressionMethod?: number,
+  manifest?: ZipJarManifest,
 ): unknown => {
   if (!(cause instanceof Error) || cause instanceof ArtifactReaderFailure)
     return cause;
+  if (manifest && cause.message === ERR_INVALID_CRC32) {
+    if (manifest.integrity === "fail")
+      return malformedArtifact(
+        "zip",
+        "JAR manifest failed its CRC32 check. To inspect other entries, set integrity_policy to record-and-continue.",
+        { cause },
+      );
+    manifest.crcFailed = true;
+    return new ArtifactEntryContentUnavailable(
+      "JAR manifest failed its CRC32 check",
+      "JAR manifest CRC32 did not match. Its contents and multi-release declaration are unavailable.",
+      { cause },
+    );
+  }
   if (
     compressionMethod !== undefined &&
     cause.message === ERR_UNSUPPORTED_COMPRESSION
@@ -768,6 +872,50 @@ const typedZipFailure = (
       );
 };
 
+const zipDirectoryShortfall = (
+  cause: unknown,
+  source: Reader<unknown>,
+  scan: Omit<ZipEntryScan, "windowBytes">,
+  maximumReadBytes = Infinity,
+) => {
+  if (
+    !(cause instanceof Error) ||
+    cause.message !== ERR_EOCDR_NOT_FOUND ||
+    source.size === undefined
+  )
+    return undefined;
+  return zipEntryShortfall(
+    source.size,
+    (offset, length) => Promise.resolve(source.readUint8Array(offset, length)),
+    {
+      ...scan,
+      windowBytes: Math.min(ZIP_CUT_SCAN_WINDOW_BYTES, maximumReadBytes),
+    },
+  );
+};
+
+export const checkZipPackageShortfall = async (
+  cause: unknown,
+  source: Reader<unknown>,
+  format: string,
+  maximumEntries: number,
+  signal?: AbortSignal,
+): Promise<void> => {
+  if (signal?.aborted === true) return;
+  const cut = await zipDirectoryShortfall(cause, source, {
+    maximumEntries,
+    checkpoint: () => assertArtifactReadActive(signal),
+  });
+  if (cut === undefined) return;
+  assertArtifactReadActive(signal);
+  throw truncatedInput(format, cut.detail, {
+    offset: cut.offset,
+    field: cut.field,
+    ...(cut.extent === undefined ? {} : { extent: cut.extent }),
+    cause,
+  });
+};
+
 export const throwZipPackageFailure = (
   cause: unknown,
   format: string,
@@ -795,11 +943,12 @@ export const throwZipPackageFailure = (
 
 async function* typedZipFailures<T>(
   source: AsyncIterable<T>,
+  refine: (cause: unknown) => unknown = typedZipFailure,
 ): AsyncGenerator<T, void> {
   try {
     yield* source;
   } catch (cause: unknown) {
-    throw typedZipFailure(cause);
+    throw await refine(cause);
   }
 }
 

@@ -341,3 +341,197 @@ it("finds conflicts beyond the REST detail cap with a complete PR inventory", as
   expect(batches.map((batch) => batch.length)).toEqual([16, 16, 13]);
   expect(details).toEqual(["repos/owner/rea/pulls/2"]);
 });
+
+it.each([true, false])(
+  "checks pending REST mergeability against the exact head (moved=%s)",
+  async (moved) => {
+    const refsRead: string[][] = [];
+    const result = await collectPrCiHealth({
+      repository: "owner/rea",
+      repositoryId,
+      defaultBranch: "main",
+      now: observedAt,
+      apiRequest: async (_method, endpoint) => {
+        if (endpoint.includes("/pulls?"))
+          return ["first", "second", "known", "draft"].map((ref, i) => ({
+            ...pull(i + 1, ref),
+            mergeable: null,
+          }));
+        if (endpoint.includes("/runs?"))
+          return { total_count: 0, workflow_runs: [] };
+        const n = Number(endpoint.split("/").at(-1));
+        return {
+          ...pull(n, ["first", "second", "known", "draft"][n - 1]!, n === 4),
+          mergeable: n === 3 ? true : null,
+        };
+      },
+      apiHeadLookup: async (_repository, refs) => {
+        refsRead.push([...refs]);
+        return {
+          data: {
+            repository: {
+              databaseId: repositoryId,
+              head0: connection([
+                {
+                  ...graphHead(1, "first"),
+                  headRefOid: moved ? otherSha : sha,
+                  mergeable: "CONFLICTING",
+                },
+              ]),
+              head1: connection([
+                { ...graphHead(2, "second"), mergeable: "MERGEABLE" },
+              ]),
+            },
+          },
+        };
+      },
+    });
+    expect(refsRead).toEqual([["first", "second"]]);
+    expect(result.pullRequests.map(({ ci }) => ci.category)).toEqual([
+      moved ? "unknown" : "merge_conflict",
+      "missing",
+      "missing",
+      "unknown",
+    ]);
+    expect(
+      result.scan.errors.includes("pull_request_mergeability_unknown"),
+    ).toBe(moved);
+  },
+);
+
+it("recovers conflicts beyond 40 details when the open PR listing is partial and runs are absent", async () => {
+  const pulls = Array.from({ length: 100 }, (_, index) => ({
+    ...pull(index + 1, "topic-" + String(index + 1), index >= 45),
+    mergeable: null,
+  }));
+  const details: string[] = [];
+  const batches: number[] = [];
+  const report = await collectPrCiHealth({
+    repository: "owner/rea",
+    repositoryId,
+    defaultBranch: "main",
+    now: observedAt,
+    apiRequest: async (_method, endpoint) => {
+      if (endpoint.includes("/pulls?")) {
+        if (!endpoint.endsWith("&page=1")) throw new Error("page unavailable");
+        return pulls;
+      }
+      if (endpoint.includes("/runs?"))
+        return { total_count: 0, workflow_runs: [] };
+      details.push(endpoint);
+      const n = Number(endpoint.split("/").at(-1));
+      return pull(n, "topic-" + String(n));
+    },
+    apiHeadLookup: async (_repository, refs) => {
+      batches.push(refs.length);
+      return {
+        data: {
+          repository: {
+            databaseId: repositoryId,
+            ...Object.fromEntries(
+              refs.map((ref, index) => {
+                const n = Number(ref.slice(6));
+                return [
+                  "head" + String(index),
+                  connection([
+                    {
+                      ...graphHead(n, ref),
+                      mergeable: n === 45 ? "CONFLICTING" : "MERGEABLE",
+                    },
+                  ]),
+                ];
+              }),
+            ),
+          },
+        },
+      };
+    },
+  });
+  expect(report.counts.merge_conflict).toBe(1);
+  expect(report.scan.pullRequestInventoryComplete).toBe(false);
+  expect(report.counts.missing).toBe(0);
+  expect(batches).toEqual([16, 16, 13]);
+  expect(details).toEqual([]);
+});
+
+it("prioritizes exact run proof within four head batches during a partial PR listing", async () => {
+  const pulls = Array.from({ length: 100 }, (_, i) => ({
+    ...pull(i + 1, "topic-" + String(i + 1), i >= 66),
+    mergeable: null,
+  }));
+  const runs = [
+    { id: 1001, ref: "topic-1", headSha: otherSha },
+    { id: 1002, ref: "topic-66", headSha: sha },
+  ].map(({ id, ref, headSha }) => ({
+    id,
+    event: "pull_request",
+    head_branch: ref,
+    head_repository: { id: forkId },
+    head_sha: headSha,
+    status: "completed",
+    conclusion: "success",
+    created_at: createdAt,
+    pull_requests: [],
+  }));
+  const batches: string[][] = [];
+  const details: number[] = [];
+  const report = await collectPrCiHealth({
+    repository: "owner/rea",
+    repositoryId,
+    defaultBranch: "main",
+    now: observedAt,
+    apiRequest: async (_method, endpoint) => {
+      if (endpoint.includes("/pulls?")) {
+        if (!endpoint.endsWith("&page=1")) throw new Error("page unavailable");
+        return pulls;
+      }
+      if (endpoint.includes("/runs?"))
+        return { total_count: runs.length, workflow_runs: runs };
+      const number = Number(endpoint.split("/").at(-1));
+      details.push(number);
+      return pull(number, "topic-" + String(number));
+    },
+    apiHeadLookup: async (_repository, refs) => {
+      batches.push([...refs]);
+      return {
+        data: {
+          repository: {
+            databaseId: repositoryId,
+            ...Object.fromEntries(
+              refs.map((ref, index) => [
+                "head" + String(index),
+                connection([
+                  {
+                    ...graphHead(Number(ref.slice("topic-".length)), ref),
+                    mergeable: "MERGEABLE",
+                  },
+                ]),
+              ]),
+            ),
+          },
+        },
+      };
+    },
+  });
+
+  expect(batches.map((batch) => batch.length)).toEqual([16, 16, 16, 16]);
+  expect(batches[0]?.[0]).toBe("topic-66");
+  expect(details).toEqual([64, 65]);
+  expect(report.scan.pullRequestInventoryComplete).toBe(false);
+  expect(report.counts.missing).toBe(0);
+  expect(
+    report.pullRequests.find(({ number }) => number === 66)?.ci,
+  ).toMatchObject({
+    category: "completed_success",
+    runs: [
+      { id: 1002, identityBasis: "event_unique_head_ref_and_repository_id" },
+    ],
+  });
+  expect(
+    report.pullRequests.find(({ number }) => number === 1)?.ci,
+  ).toMatchObject({
+    category: "unknown",
+    reason: "workflow_run_identity_ambiguous",
+    runs: [{ id: 1001, identityBasis: "ambiguous_head_identity" }],
+  });
+});

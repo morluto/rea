@@ -152,8 +152,17 @@ const isUsableHeaderSize = (declared: bigint, fileBytes: number): boolean =>
   declared % BigInt(JOURNAL_OBJECT_ALIGNMENT) === 0n &&
   declared <= BigInt(fileBytes);
 
-export const hasSystemdJournalHeader = (prefix: Uint8Array): boolean =>
-  hasJournalSignature(prefix);
+const isCutJournalSignature = (bytes: Uint8Array, fileSize: number): boolean =>
+  bytes.length > 0 &&
+  bytes.length === fileSize &&
+  fileSize < JOURNAL_SIGNATURE_BYTES &&
+  JOURNAL_SIGNATURE.startsWith(Buffer.from(bytes).toString("latin1"));
+
+export const hasSystemdJournalHeader = (
+  prefix: Uint8Array,
+  fileSize: number,
+): boolean =>
+  hasJournalSignature(prefix) || isCutJournalSignature(prefix, fileSize);
 
 const journalFields = (bytes: Uint8Array, length = bytes.byteLength) =>
   new BinaryReader(
@@ -449,6 +458,11 @@ class JournalScanner {
       this.#emptyChainDeclared || rawTailObjectOffset === 0n
         ? null
         : rawTailObjectOffset;
+    const unmodeledHeaderBytes = declared - JOURNAL_HEADER_BYTES;
+    if (unmodeledHeaderBytes > 0)
+      this.#limitations.push(
+        `the header declares ${String(declared)} bytes; ${String(unmodeledHeaderBytes)} byte(s) after the modeled ${String(JOURNAL_HEADER_BYTES)}-byte header were not interpreted`,
+      );
     const unknownFlags = header.incompatible_flags & ~INCOMPATIBLE_FLAGS_KNOWN;
     if (unknownFlags !== 0) {
       this.#refusal = unsupported(
@@ -552,7 +566,17 @@ class JournalScanner {
   }
 
   finish(): Result<JournalInventory, RegionDecodeFailure> {
-    if (!hasJournalSignature(this.#headerBytes.subarray(0, this.#headerFilled)))
+    const observed = this.#headerBytes.subarray(0, this.#headerFilled);
+    if (isCutJournalSignature(observed, this.#fileBytes))
+      return err({
+        kind: "truncated",
+        message: `journal ends inside its 8-byte "LPKSHHRH" signature after ${String(observed.length)} bytes`,
+        extent: {
+          availableBytes: observed.length,
+          requiredBytes: JOURNAL_SIGNATURE_BYTES,
+        },
+      });
+    if (!hasJournalSignature(observed))
       return err(failure('file does not begin with the "LPKSHHRH" signature'));
     if (this.#refusal !== null) return err(this.#refusal);
     const header = this.#header;

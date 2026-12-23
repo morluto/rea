@@ -12,3 +12,11 @@ it("scores lowercased names but keeps the original input threshold", () => {
   expect(suggestCommand("İ", ["ix", "İz"])).toBe("İz");
   expect(suggestCommand("İİİİ", ["İİi"])).toBeUndefined();
 });
+
+it.each([
+  ["inspect-macho", "inspect-macho-function-starts"],
+  ["inspect-desktop-application", "inspect-desktop-application-state"],
+])("prefers a case correction for %s to a longer command", (name, longer) => {
+  expect(suggestCommand(name.toUpperCase(), [name, longer])).toBe(name);
+  expect(suggestCommand(name.toUpperCase(), [longer, name])).toBe(name);
+});

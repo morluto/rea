@@ -24,6 +24,7 @@ import { prefetchFixture } from "../../../../src/artifacts/windows/Prefetch.fixt
 import { baml, bamlDocument, knownType } from "../../../fixtures/baml.js";
 import { createSqliteDatabaseFixture } from "../../../fixtures/sqlite/database.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
+import { evtxLog } from "../../../fixtures/evtxLog.js";
 import { buildFv } from "../../../fixtures/uefiImage.js";
 import { createDirectAnalysis } from "../../../../src/composition/directAnalysis.js";
 import { debPackageFixture } from "../../../../src/deb/DebPackage.fixture.js";
@@ -116,7 +117,7 @@ const writeBytes =
 it.each([
   {
     name: "an EVTX log under a misleading extension",
-    create: writeBytes("capture.data", () => Buffer.from("ElfFile\0")),
+    create: writeBytes("capture.data", () => evtxLog(1)),
     format: "evtx",
     operation: "inspect_evtx_archive",
   },

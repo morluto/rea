@@ -511,11 +511,29 @@ it("keeps a sampled Android sparse magic prefix out of the format", () => {
   ).toBeUndefined();
 });
 
-it("recognizes Hermes bytecode by its full eight-byte magic only", () => {
+it("recognizes Hermes bytecode by its eight-byte magic or a file cut inside it", () => {
   const hermes = hermesBytecodeFixture();
   expect(recognize(hermes)).toMatchObject(recognizedFormat("hermes-bytecode"));
-  expect(recognize(hermes.subarray(0, 7))).toBeUndefined();
+  expect(recognize(hermes.subarray(0, 7))).toMatchObject(
+    recognizedFormat("hermes-bytecode"),
+  );
+  expect(
+    recognize(Buffer.concat([hermes.subarray(0, 7), Buffer.from([0])])),
+  ).toBeUndefined();
 });
+
+it.each([1, 2, 3, 4, 5, 6, 7])(
+  "keeps a %i-byte Hermes magic prefix of a larger file out of the format",
+  (length) => {
+    expect(
+      recognizeArtifactFormat({
+        prefix: hermesBytecodeFixture().subarray(0, length),
+        fileSize: 64,
+        espFlashLayout: false,
+      }),
+    ).toBeUndefined();
+  },
+);
 
 it("recognizes Android super geometry in raw images and templates", () => {
   for (const bytes of [
@@ -578,6 +596,47 @@ it.each([16, 17, 18])(
     ).toMatchObject(recognizedFormat("fit"));
   },
 );
+
+it.each([1, 2, 3, 4])(
+  "recognizes a whole-file FDT magic cut after %i bytes",
+  (length) => {
+    const magic = Buffer.from([0xd0, 0x0d, 0xfe, 0xed]);
+    expect(recognize(magic.subarray(0, length))).toMatchObject(
+      recognizedFormat("devicetree"),
+    );
+  },
+);
+
+it.each([
+  [4, 64],
+  [5, 5],
+])(
+  "keeps the FDT header refusal with %i available and %i file bytes",
+  (available, fileSize) => {
+    const prefix = Buffer.from([0xd0, 0x0d, 0xfe, 0xed, 0]).subarray(
+      0,
+      available,
+    );
+    expect(
+      recognizeArtifactFormat({ prefix, fileSize, espFlashLayout: false }),
+    ).toMatchObject({
+      state: "refused",
+      format: "devicetree",
+      reason: `FDT header is truncated: ${available} bytes, expected 28`,
+    });
+  },
+);
+
+it("does not claim an FDT magic prefix of a longer file", () => {
+  const magic = Buffer.from([0xd0, 0x0d, 0xfe, 0xed]);
+  expect(
+    recognizeArtifactFormat({
+      prefix: magic.subarray(0, 3),
+      fileSize: 64,
+      espFlashLayout: false,
+    }),
+  ).toBeUndefined();
+});
 
 it("keeps FIT recognition within the v16 structure block before the strings block", () => {
   const bytes = devicetreeFixture(
@@ -875,15 +934,15 @@ it("recognizes a Linux romfs image from its -rom1fs- prefix", () => {
   expect(recognize(romfs.subarray(0, 8))).toMatchObject(
     recognizedFormat("romfs"),
   );
-  expect(recognize(romfs.subarray(0, 7))).toBeUndefined();
+  expect(recognize(romfs.subarray(0, 7))).toMatchObject(
+    recognizedFormat("romfs"),
+  );
 });
 
-it("recognizes EVTX by its complete signature, independently of structural validity", () => {
-  expect(recognize(Buffer.from("ElfFile\0"))).toMatchObject(
-    recognizedFormat("evtx"),
-  );
+it("recognizes EVTX by its signature or a file cut inside it, independently of structural validity", () => {
+  for (const bytes of [Buffer.from("ElfFile\0"), Buffer.from("ElfFile")])
+    expect(recognize(bytes)).toMatchObject(recognizedFormat("evtx"));
   for (const bytes of [
-    Buffer.from("ElfFile"),
     Buffer.from("ElfFIle\0"),
     Buffer.from("ElfFileX"),
     Buffer.from("ElfChnk\0"),

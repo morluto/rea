@@ -9,6 +9,7 @@ import { afterAll, expect, it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
 import { ANALYSIS_VIEW_TOOL_CONTRACTS } from "../../../src/contracts/analysisViewToolContracts.js";
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
+import { ANALYSIS_VIEW_PAGE_BYTES } from "../../../src/domain/analysisView/analysisViewErrors.js";
 import { AnalysisOutputError } from "../../../src/domain/analysisErrorCore.js";
 import {
   createEvidence,
@@ -69,7 +70,7 @@ const provider = (calls: { count: number }, bodies: typeof BODIES) =>
       return Promise.resolve(
         entry === undefined
           ? err(
-              new GhidraSessionError(
+              GhidraSessionError.create(
                 "remote",
                 `no function: ${selector}`,
                 {},
@@ -82,7 +83,7 @@ const provider = (calls: { count: number }, bodies: typeof BODIES) =>
     if (operation === "address_name")
       return Promise.resolve(
         input.address === "0x405000"
-          ? err(new GhidraSessionError("remote", "label lookup failed"))
+          ? err(GhidraSessionError.create("remote", "label lookup failed"))
           : ok(LABELS[String(input.address)] ?? null),
       );
     if (operation === "procedure_pseudo_code") {
@@ -253,7 +254,7 @@ it.each(["compact"] as const)(
       kind: "summary",
       parent_operation: "batch_decompile",
       summary: {
-        batch: { total: 6, succeeded: 4, failed: 2 },
+        batch: { total: 6, succeeded: 4, failed: 2, remaining: 0 },
         source_provider: parent.provider,
         source_analysis_profile_digest: parent.analysis_profile?.digest,
         decompiling_provider: {
@@ -292,7 +293,7 @@ it.each(["compact"] as const)(
     expect(JSON.stringify(index.items)).not.toContain("int main");
     expect(index).toMatchObject({
       unknowns: summary.unknowns,
-      batch: { total: 6, succeeded: 4, failed: 2 },
+      batch: { total: 6, succeeded: 4, failed: 2, remaining: 0 },
       coverage: { total: 6, exhausted: true },
     });
     expect(index.items).toMatchObject([
@@ -586,6 +587,94 @@ it("reads the same rows from a bundle and an Evidence file without a provider", 
   }
 });
 
+it.each(["procedure name", "provider name"])(
+  "returns a bounded file summary when the %s fills the pseudocode page",
+  async (oversized) => {
+    const artifact = { path: "/fixtures/batch.bin", sha256: "a".repeat(64) };
+    const providerName =
+      oversized === "provider name"
+        ? "x".repeat(ANALYSIS_VIEW_PAGE_BYTES)
+        : "Fixture";
+    const parent = createEvidence(
+      { ...artifact, format: "raw-binary" },
+      { id: "fixture", name: providerName, version: "1" },
+      {
+        operation: "batch_decompile",
+        parameters: { addresses: ["main"] },
+        result: {
+          items: [
+            {
+              address: "main",
+              procedure: {
+                status: "resolved",
+                address: "0x401000",
+                name:
+                  oversized === "procedure name"
+                    ? "x".repeat(ANALYSIS_VIEW_PAGE_BYTES)
+                    : "main",
+              },
+              status: "ok",
+              pseudocode: MAIN_BODY,
+              limitations: [],
+            },
+          ],
+          total: 1,
+          succeeded: 1,
+          failed: 0,
+          remaining: 0,
+        },
+        confidence: "derived",
+      },
+    );
+    const root = await createTestTempDirectory("rea-batch-decompile-view-");
+    const path = join(root, "batch.json");
+    await writeFile(path, JSON.stringify(parent));
+    const { client, close } = await createApplicationMcpHarness({
+      session: createTestBinarySession(() => {
+        throw new Error("Retained batch views must not open a provider");
+      }),
+      clientIdentity: {
+        name: "batch-decompile-summary-fallback",
+        version: "1.0.0",
+      },
+      schemaValidator: schemaValidation,
+    });
+    onTestFinished(close);
+    const view = {
+      kind: "batch-decompile",
+      collection: "pseudocode",
+      index: 0,
+      offset: 0,
+      limit: 1,
+    };
+    const reply = await client.callTool({
+      name: "inspect_analysis_view",
+      arguments: { source: { kind: "evidence-file", path }, view },
+    });
+    if (reply.isError) throw new Error(parseMcpToolError(reply).error.message);
+    const evidence = parseEvidence(reply.structuredContent);
+    expect(evidence.parameters).toMatchObject({ view });
+    expect(evidence.evidence_links).toContain(parent.evidence_id);
+    const summary = analysisViewResultSchema.parse(evidence.normalized_result);
+    expect(summary).toMatchObject({
+      kind: "summary",
+      parent_evidence_id: parent.evidence_id,
+      artifact,
+      summary: {
+        source_provider: oversized === "provider name" ? null : parent.provider,
+      },
+      coverage: { status: "complete-within-view", next_offset: null },
+      unknowns: expect.arrayContaining([
+        expect.stringContaining("Read or export the parent Evidence"),
+      ]),
+    });
+    expect(summary).not.toHaveProperty("item");
+    expect(
+      Buffer.byteLength(JSON.stringify(evidence.normalized_result)),
+    ).toBeLessThanOrEqual(ANALYSIS_VIEW_PAGE_BYTES);
+  },
+);
+
 it("reads historical batch Evidence with the prior null-pseudocode error", async () => {
   const harness = await connect("compact");
   const savedItem = {
@@ -855,7 +944,7 @@ it("delivers no summary without retention, on a ledger failure or after cancella
     execute: (operation, input) =>
       Promise.resolve(
         operation === "procedure_pseudo_code"
-          ? err(new GhidraSessionError("cancelled", "Decompile cancelled"))
+          ? err(GhidraSessionError.create("cancelled", "Decompile cancelled"))
           : ok(ghidraFixtureResult(operation, input)),
       ),
   });
@@ -882,7 +971,7 @@ it("binds views to their parent and each page to its own collection", async () =
     ).evidence,
   );
   expect(summary.summary).toMatchObject({
-    batch: { total: 1, succeeded: 1, failed: 0 },
+    batch: { total: 1, succeeded: 1, failed: 0, remaining: 0 },
     procedures: { distinct_resolved: 1, unknown_identity: 0 },
   });
   expect(
@@ -971,6 +1060,10 @@ it("binds views to their parent and each page to its own collection", async () =
     artifact: null,
     decompiling_provider: null,
     source_analysis_profile_digest: null,
+    batch: { total: 1, succeeded: 1, failed: 0, remaining: null },
+    unknowns: expect.arrayContaining([
+      "Older batch Evidence does not record how many requested addresses remained; total is the stored count.",
+    ]),
   });
   const historicalEmpty = createEvidence(
     unknownTarget("not-observed"),
@@ -978,7 +1071,7 @@ it("binds views to their parent and each page to its own collection", async () =
     {
       operation: "batch_decompile",
       parameters: {},
-      result: { items: [], total: 0, succeeded: 0, failed: 0 },
+      result: { items: [], total: 0, succeeded: 0, failed: 0, remaining: 0 },
       predicateType: "rea.analysis",
       confidence: "derived",
       authority: "shipped-artifact",
@@ -990,10 +1083,21 @@ it("binds views to their parent and each page to its own collection", async () =
   );
   expect(viewOf(parseEvidence(emptySummary.structuredContent))).toMatchObject({
     summary: {
-      batch: { total: 0, succeeded: 0, failed: 0 },
+      batch: { total: 0, succeeded: 0, failed: 0, remaining: 0 },
       procedures: { distinct_resolved: 0, unknown_identity: 0 },
       pseudocode: { code_units: 0, largest: null },
     },
+  });
+  const partialItems = await inline("rea.analysis", {
+    ...valid,
+    total: 3,
+    remaining: 2,
+  });
+  expect(viewOf(parseEvidence(partialItems.structuredContent))).toMatchObject({
+    batch: { total: 3, succeeded: 1, failed: 0, remaining: 2 },
+    unknowns: expect.arrayContaining([
+      "2 of 3 requested addresses have no retained item result because the batch stopped; this Evidence covers only the 1 retained items.",
+    ]),
   });
   const emptyItems = await inline("rea.analysis", {
     items: [],
@@ -1015,7 +1119,7 @@ it("binds views to their parent and each page to its own collection", async () =
     expect(parseMcpToolError(rejected).error.code).toBe("invalid_request");
 });
 
-it("projects compact batch failure diagnostics through MCP without losing observations or parent fidelity", async () => {
+const connectBatchFailures = () => {
   const sharedDiagnostics = {
     diagnostic_scope: "request",
     target_path: "/fixtures/program",
@@ -1029,7 +1133,7 @@ it("projects compact batch failure diagnostics through MCP without losing observ
     candidates: readonly string[],
     diagnostics: Record<string, string>,
   ) =>
-    new GhidraSessionError(
+    GhidraSessionError.create(
       "remote",
       `Ghidra procedure name is ambiguous: ${selector}`,
       diagnostics,
@@ -1043,7 +1147,7 @@ it("projects compact batch failure diagnostics through MCP without losing observ
       },
     );
 
-  const harness = await connect("compact", {
+  return connect("compact", {
     execute: (operation, input) => {
       if (operation === "procedure_address") {
         const selector = String(input.procedure);
@@ -1055,7 +1159,7 @@ it("projects compact batch failure diagnostics through MCP without losing observ
         if (selector === "lookup_only_fail")
           return Promise.resolve(
             err(
-              new GhidraSessionError(
+              GhidraSessionError.create(
                 "remote",
                 "no function: lookup_only_fail",
                 sharedDiagnostics,
@@ -1104,7 +1208,10 @@ it("projects compact batch failure diagnostics through MCP without losing observ
       return Promise.resolve(ok(ghidraFixtureResult(operation, input)));
     },
   });
+};
 
+it("projects compact batch failure diagnostics through MCP without losing observations or parent fidelity", async () => {
+  const harness = await connectBatchFailures();
   const selectors = [
     "dup",
     "lookup_only_fail",
@@ -1249,6 +1356,99 @@ it("projects compact batch failure diagnostics through MCP without losing observ
   expect(harness.session.evidenceById(parentId)).toEqual(parentBefore);
 });
 
+it("does not offer compact diagnostics when both retained errors would grow", async () => {
+  const budget = 128 * 1024;
+  const errorFor = (operation: string) => ({
+    code: "invalid_request",
+    category: "invalid_input",
+    message: "Ambiguous selector",
+    retryable: false,
+    retry_class: "change_first",
+    remediation: { action: "Choose a single candidate." },
+    details: {
+      operation,
+      reason: "ambiguous ".repeat(budget / 16),
+      candidates: [operation],
+    },
+  });
+  const parent = createEvidence(
+    unknownTarget("not-observed"),
+    { id: "fixture", name: "Fixture", version: "1" },
+    {
+      operation: "batch_decompile",
+      parameters: { addresses: ["dup"] },
+      result: {
+        items: [
+          {
+            address: "dup",
+            status: "error",
+            error: errorFor("procedure_pseudo_code"),
+            procedure: {
+              status: "unknown",
+              error: errorFor("procedure_address"),
+            },
+          },
+        ],
+        total: 1,
+        succeeded: 0,
+        failed: 1,
+        remaining: 0,
+      },
+      confidence: "derived",
+      authority: "shipped-artifact",
+    },
+  );
+  const session = createTestBinarySession(() => {
+    throw new Error("Saved views require no provider");
+  });
+  expect(session.recordEvidence(parent).ok).toBe(true);
+  const { client, close } = await createApplicationMcpHarness({
+    session,
+    serverOptions: { delivery: createToolResultDelivery(budget) },
+  });
+  onTestFinished(close);
+  const reply = await client.callTool({
+    name: "inspect_analysis_view",
+    arguments: {
+      source: retained(parent.evidence_id),
+      view: { kind: "batch-decompile", collection: "items", limit: 1 },
+    },
+  });
+  const { error } = parseMcpToolError(reply);
+  expect(error.code).toBe("resource_constraint");
+  const limits = z
+    .object({ details: z.object({ reported_limits: jsonObjectSchema }) })
+    .parse(error).details.reported_limits;
+  const continuation = z
+    .object({
+      name: z.literal("inspect_analysis_view"),
+      arguments: jsonObjectSchema,
+    })
+    .parse(limits.continuation);
+  expect(continuation.arguments).toMatchObject({
+    view: { kind: "evidence-json", offset: 0 },
+    retain_page: false,
+  });
+  const resumed = await client.callTool(continuation);
+  expect(
+    resumed.isError,
+    JSON.stringify(resumed.content).slice(0, 400),
+  ).not.toBe(true);
+  const page = analysisViewResultSchema.parse(
+    parseEvidence(resumed.structuredContent).normalized_result,
+  );
+  if (page.kind !== "evidence-json")
+    throw new Error("Expected an Evidence JSON page");
+  const recorded = parseEvidence(session.evidenceById(page.parent_evidence_id));
+  expect(viewOf(recorded)).toMatchObject({
+    parent_evidence_id: parent.evidence_id,
+    items: [{ index: 0, status: "error" }],
+  });
+  expect(page.text.length).toBeGreaterThan(0);
+  expect(page.text).toBe(JSON.stringify(recorded).slice(0, page.text.length));
+  expect(session.evidenceById(parent.evidence_id)).toEqual(parent);
+});
+
 it("recovers an oversized single failed batch row by offering compact error_detail", async () => {
   const budget = 64 * 1024;
   const hugeDiagnostics = {
@@ -1264,7 +1464,7 @@ it("recovers an oversized single failed batch row by offering compact error_deta
       )
         return Promise.resolve(
           err(
-            new GhidraSessionError(
+            GhidraSessionError.create(
               "remote",
               "Ghidra procedure name is ambiguous: dup",
               hugeDiagnostics,
@@ -1353,7 +1553,7 @@ it("preserves compact error_detail when paging an oversized body with oversized 
       if (operation === "procedure_address")
         return Promise.resolve(
           err(
-            new GhidraSessionError(
+            GhidraSessionError.create(
               "remote",
               "no function: fallback",
               hugeDiagnostics,
@@ -1447,7 +1647,7 @@ it.each([
       {
         operation: "batch_decompile",
         parameters: {},
-        result: { items, total: 3, succeeded: 3, failed: 0 },
+        result: { items, total: 3, succeeded: 3, failed: 0, remaining: 0 },
         predicateType: "rea.analysis",
         confidence: "derived",
         authority: "shipped-artifact",
@@ -1540,7 +1740,7 @@ it("visits only selected indices while continuing byte-limited batch pages", asy
     {
       operation: "batch_decompile",
       parameters: {},
-      result: { items, total: 100, succeeded: 100, failed: 0 },
+      result: { items, total: 100, succeeded: 100, failed: 0, remaining: 0 },
       predicateType: "rea.analysis",
       confidence: "derived",
       authority: "shipped-artifact",

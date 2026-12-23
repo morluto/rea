@@ -26,8 +26,6 @@ import { hasUnpairedSurrogate } from "../kernel/hasUnpairedSurrogate.js";
 import { createRequire } from "node:module";
 import { edgeSpan } from "../kernel/trimEdges.js";
 
-import { encode as encodeToon } from "@toon-format/toon";
-
 import type { CliOutputFormat } from "./cliOutput.js";
 import type { AnalysisInputError } from "../domain/analysisErrorCore.js";
 import { invalidAnalysisInputValue } from "../domain/inputIssueProjection.js";
@@ -36,6 +34,7 @@ import { err, ok, type Result } from "../domain/result.js";
 import { isRecord } from "../kernel/isRecord.js";
 
 type Yaml = typeof import("yaml");
+type Toon = typeof import("@toon-format/toon");
 
 export interface CliDelimitedOutputOptions {
   readonly fields: readonly string[];
@@ -122,6 +121,11 @@ export const formatCliOutput = (
     : formatDocument(value, format);
 };
 
+export const terminateCliOutput = (
+  text: string,
+  format: CliOutputFormat,
+): string => (format === "yaml" ? text : `${text}\n`);
+
 const stringifyJson = (value: unknown, indent?: number): string =>
   JSON.stringify(
     value,
@@ -134,6 +138,35 @@ let yaml: Yaml | undefined;
 const loadYaml = (): Yaml =>
   (yaml ??= createRequire(import.meta.url)("yaml") as Yaml);
 
+let toon: Toon | undefined;
+export const loadToonEncoder = (): Toon =>
+  (toon ??= createRequire(import.meta.url)("@toon-format/toon") as Toon);
+
+const formatYaml = (value: unknown): string => {
+  const { Document, isMap, isScalar, Scalar } = loadYaml();
+  const document = new Document(value, (_key: unknown, item: unknown) => {
+    if (
+      typeof item !== "string" ||
+      !item.endsWith("\n") ||
+      !item.includes(" ") ||
+      /[^ \t\n]/u.test(item)
+    )
+      return item;
+    const scalar = new Scalar(item);
+    scalar.type = Scalar.QUOTE_DOUBLE;
+    return scalar;
+  });
+  const root = document.contents;
+  const first = isMap(root) ? root.items[0]?.key : root;
+  if (
+    isScalar(first) &&
+    typeof first.value === "string" &&
+    (first.value.startsWith("\ufeff") || first.value.includes("\n"))
+  )
+    first.type = Scalar.QUOTE_DOUBLE;
+  return document.toString({ blockQuote: "literal", doubleQuotedAsJSON: true });
+};
+
 const formatDocument = (
   value: unknown,
   format: "toon" | "json" | "yaml" | "jsonl",
@@ -143,13 +176,15 @@ const formatDocument = (
     case "json":
       return stringifyJson(value, 2);
     case "yaml":
-      return loadYaml().stringify(value);
+      return formatYaml(value);
     case "jsonl":
       return Array.isArray(value)
         ? value.map((item) => stringifyJson(item)).join("\n")
         : stringifyJson(value);
     case "toon":
-      return isScalar(value) ? String(value) : encodeToon(value);
+      return typeof value !== "string" && isScalar(value)
+        ? String(value)
+        : loadToonEncoder().encode(value);
   }
 };
 
@@ -342,10 +377,15 @@ const escapeMarkdownText = (value: string): string =>
       .replace(/^(\s*\d{1,9})([.)])(?=\s|$)/, "$1\\$2"),
   );
 
+const markdownHeadingKey = (key: string): string =>
+  key === "" || key.includes(".") || key.startsWith('"')
+    ? JSON.stringify(key)
+    : key;
+
 const markdownHeading = (path: readonly string[]): string =>
   `## ${escapeMarkdownText(path.join("."))}\n\n`;
 
-const markdownEdgeWhitespace = /[\t\f \p{Z}\ufeff]/u;
+const markdownEdgeWhitespace = /\s/u;
 
 const encodeMarkdownTableCell = (value: string): string =>
   encodeMarkdownEdges(escapeTableCell(value));
@@ -463,7 +503,7 @@ const formatMarkdown = (value: unknown): string => {
     }
     const [key, child] = next.value;
     path.length = frames.length - 1;
-    path.push(key);
+    path.push(markdownHeadingKey(key));
     visit(child);
   }
   return sections.join("\n\n");

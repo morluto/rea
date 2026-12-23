@@ -1186,6 +1186,15 @@ export const inspectApplePef = async (
     });
   }
 
+  const describedEnd = entries.reduce(
+    (end, entry) => Math.max(end, entry.offset + entry.length),
+    0,
+  );
+  if (describedEnd < source.length)
+    notes.add(
+      `${String(source.length - describedEnd)} byte(s) after the PEF header and section data, starting at offset ${String(describedEnd)}, were not exposed as entries.`,
+    );
+
   return {
     kind: "apple-pef",
     facts: {

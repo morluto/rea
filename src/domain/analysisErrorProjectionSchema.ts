@@ -5,31 +5,6 @@ import { signedAfterPackingExplanationSchema } from "./artifactIntegrity.js";
 import { jsonValueSchema } from "./jsonValue.js";
 import type { AnalysisErrorProjection } from "./analysisErrorProjection.js";
 
-export const analysisErrorCodeSchema = z.enum([
-  "invalid_request",
-  "access_denied",
-  "artifact_changed",
-  "unreadable_output",
-  "capability_unavailable",
-  "unsupported_target",
-  "provider_unavailable",
-  "provider_timeout",
-  "resource_constraint",
-  "cancelled",
-  "artifact_integrity_mismatch",
-  "artifact_operation_failed",
-  "evidence_integrity_mismatch",
-  "partial",
-  "target_integrity_mismatch",
-  "input_conflict",
-  "host_io_failed",
-  "process_capture_failed",
-  "cleanup_incomplete",
-  "revision_conflict",
-  "configuration_invalid",
-  "target_unavailable",
-  "execution_failure",
-]);
 export const analysisErrorCategorySchema = z.enum([
   "invalid_input",
   "unsupported_provider",
@@ -141,6 +116,10 @@ const projectedErrors = z.discriminatedUnion("code", [
   generic("target_unavailable"),
   generic("execution_failure"),
 ]);
+
+export const analysisErrorCodeSchema = z.enum(
+  projectedErrors.options.map(({ shape }) => shape.code.value),
+);
 
 export type AnalysisErrorProjectionTags = Pick<
   z.output<typeof projectedErrors>,

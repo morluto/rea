@@ -22,14 +22,34 @@ const TASK_HASH = /^[a-f0-9]{16}$/u;
 
 export function classifyFailure(input) {
   return (
-    comparisonFailure(input) ?? classifyBlobs(input.diagnostics, input.blobs)
+    comparisonFailure(input) ??
+    sourceFailure(input.mainRun, input) ??
+    classifyBlobs(input.diagnostics, input.blobs)
   );
 }
 
 export async function classifyFailureWithBlobLookup(input, lookup) {
   return (
-    comparisonFailure(input) ?? classifyBlobs(input.diagnostics, await lookup())
+    comparisonFailure(input) ??
+    sourceFailure(
+      input.mainRun,
+      input.verifySource ? await input.verifySource() : input,
+    ) ??
+    classifyBlobs(input.diagnostics, await lookup())
   );
+}
+
+function sourceFailure(mainRun, { executionSourcesVerified, ancestry }) {
+  if (executionSourcesVerified !== true)
+    return outcome(
+      "unknown",
+      "checkout_sources_not_verified_against_api_commits",
+    );
+  if (ancestry?.status !== "ahead" && ancestry?.status !== "identical")
+    return outcome("unknown", "main_head_not_proven_ancestor_of_tested_base");
+  if (ancestry?.mergeBaseSha !== mainRun?.head_sha)
+    return outcome("unknown", "main_head_is_not_the_verified_merge_base");
+  return null;
 }
 
 function comparisonFailure({
@@ -43,8 +63,6 @@ function comparisonFailure({
   mainJob,
   mainDiagnostics,
   mainContext,
-  executionSourcesVerified,
-  ancestry,
 }) {
   const gates = {
     run_or_job_not_a_completed_failure: () =>
@@ -63,14 +81,8 @@ function comparisonFailure({
       !Array.isArray(mainDiagnostics),
     static_task_context_missing_or_invalid: () =>
       !validContext(context) || !validContext(mainContext),
-    checkout_sources_not_verified_against_api_commits: () =>
-      executionSourcesVerified !== true,
     task_or_toolchain_identity_differs: () =>
       !sameExecutionContext(context, mainContext),
-    main_head_not_proven_ancestor_of_tested_base: () =>
-      ancestry?.status !== "ahead" && ancestry?.status !== "identical",
-    main_head_is_not_the_verified_merge_base: () =>
-      ancestry?.mergeBaseSha !== mainRun?.head_sha,
     owning_task_hash_differs: () =>
       !sameTaskHashes(diagnostics, context, mainContext),
   };
@@ -232,6 +244,7 @@ export async function readStaticCheckArtifact({
     redirect: "manual",
   });
   if ([301, 302, 303, 307, 308].includes(response.status)) {
+    await discardBody(response);
     const location = response.headers.get("location");
     if (!location || new URL(location).protocol !== "https:")
       throw new Error("static_artifact_redirect_invalid");
@@ -240,7 +253,10 @@ export async function readStaticCheckArtifact({
       redirect: "error",
     });
   }
-  if (!response.ok) throw new Error(`github_http_${response.status}`);
+  if (!response.ok) {
+    await discardBody(response);
+    throw new Error(`github_http_${response.status}`);
+  }
   const bytes = await readLimitedBytes(response, MAX_ARCHIVE_BYTES);
   const directory = await mkdtemp(join(tmpdir(), "rea-ci-static-artifact-"));
   const archive = join(directory, "artifact.zip");
@@ -335,6 +351,10 @@ function normalizeDuplicates(report) {
       throw new Error("jscpd duplicate paths are malformed");
     return { kind: "jscpd", paths };
   });
+}
+
+async function discardBody(response) {
+  await response.body?.cancel().catch(() => undefined);
 }
 
 async function readLimitedBytes(response, limit) {

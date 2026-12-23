@@ -9,7 +9,15 @@ const GPT_HEADER_SIGNATURE = Buffer.from("EFI PART");
 const APPLE_PARTITION_MAP_DRIVER_SIGNATURE = Buffer.from("ER");
 const APPLE_PARTITION_MAP_ENTRY_SIGNATURE = Buffer.from("PM");
 const GPT_REVISION_1_0 = 0x0001_0000;
-const HFS_PLUS_HEADER_END = 1028;
+const HFS_PLUS_HEADER_OFFSET = 1024;
+const HFS_PLUS_HEADER_BYTES = 4;
+const HFS_SIGNATURE_BYTES = 2;
+const HFS_PLUS_VERSION_OFFSET = HFS_PLUS_HEADER_OFFSET + HFS_SIGNATURE_BYTES;
+const HFS_VERSION_BY_SIGNATURE = new Map([
+  ["H+", 4],
+  ["HX", 5],
+]);
+const HFS_PLUS_HEADER_END = HFS_PLUS_HEADER_OFFSET + HFS_PLUS_HEADER_BYTES;
 const RAW_SIGNATURE_PREFIX_BYTES = HFS_PLUS_HEADER_END;
 
 const gptHeaderTruncation = (prefix: Buffer, fileSize: number) => {
@@ -36,6 +44,35 @@ const gptHeaderTruncation = (prefix: Buffer, fileSize: number) => {
   };
 };
 
+const expectedHfsVersion = (prefix: Buffer) =>
+  HFS_VERSION_BY_SIGNATURE.get(
+    prefix.toString("latin1", HFS_PLUS_HEADER_OFFSET, HFS_PLUS_VERSION_OFFSET),
+  );
+
+const hfsPlusHeaderTruncation = (prefix: Buffer, fileSize: number) => {
+  const start = HFS_PLUS_HEADER_OFFSET;
+  if (
+    !Number.isSafeInteger(fileSize) ||
+    fileSize < HFS_PLUS_VERSION_OFFSET ||
+    fileSize >= HFS_PLUS_HEADER_END
+  )
+    return undefined;
+  const expectedVersion = expectedHfsVersion(prefix);
+  const versionHighByte = prefix[HFS_PLUS_VERSION_OFFSET];
+  if (
+    expectedVersion === undefined ||
+    (versionHighByte !== undefined && versionHighByte !== expectedVersion >>> 8)
+  )
+    return undefined;
+  return {
+    offset: start,
+    field: "header" as const,
+    label: "HFS+ volume header",
+    availableBytes: fileSize - start,
+    requiredBytes: HFS_PLUS_HEADER_BYTES,
+  };
+};
+
 const hasApplePartitionMapDriver = (prefix: Buffer): boolean =>
   prefix
     .subarray(0, APPLE_PARTITION_MAP_DRIVER_SIGNATURE.length)
@@ -58,7 +95,10 @@ export const rawDiskImageHeaderTruncation = (
       availableBytes: 1,
       requiredBytes: APPLE_PARTITION_MAP_ENTRY_SIGNATURE.length,
     };
-  return gptHeaderTruncation(prefix, fileSize);
+  return (
+    gptHeaderTruncation(prefix, fileSize) ??
+    hfsPlusHeaderTruncation(prefix, fileSize)
+  );
 };
 
 export const hasDiskImageSignature = async (
@@ -121,11 +161,9 @@ const hasMbrPartitionTable = (prefix: Buffer): boolean => {
 };
 
 const hasHfsPlusVolumeHeader = (prefix: Buffer): boolean => {
-  if (prefix.length < HFS_PLUS_HEADER_END || prefix[1024] !== 0x48)
-    return false;
-  const version = new BinaryReader(prefix, false, "HFS").u16(1026);
-  return (
-    (prefix[1025] === 0x2b && version === 4) ||
-    (prefix[1025] === 0x58 && version === 5)
+  if (prefix.length < HFS_PLUS_HEADER_END) return false;
+  const version = new BinaryReader(prefix, false, "HFS").u16(
+    HFS_PLUS_VERSION_OFFSET,
   );
+  return expectedHfsVersion(prefix) === version;
 };
