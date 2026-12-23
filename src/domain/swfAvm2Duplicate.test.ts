@@ -36,6 +36,18 @@ it("reads a field once and converts the saved result independently", () => {
   );
 });
 
+it.each([
+  [0x74, "uint"],
+  [0x75, "Number"],
+  [0x76, "Boolean"],
+])("keeps a field update whose saved copy is converted with %i", (op, type) => {
+  expect(read(field.with(5, op))).toEqual(
+    ok(
+      `var saved4 = (item).n;\nvar local3 = ${type}(saved4);\n(item).n = int(int(saved4) + 1);\nreturn local3;`,
+    ),
+  );
+});
+
 it("keeps an indexed receiver and key across a postfix decrement", () => {
   expect(
     read([
@@ -99,6 +111,13 @@ it("captures both targets before evaluating one call in a chained assignment", (
   });
 });
 
+it("retains a chain converted to an unsigned value before the second store", () => {
+  expect(read(chain.with(14, 0x74), 4)).toEqual(
+    ok(
+      "var target9_0 = AVM2.findproperty(6);\nvar target9_1 = AVM2.findpropstrict(1);\nvar local3 = int((idx).read());\n(target9_1).n = local3;\nlocal3 = uint(local3);\n(target9_0).m = local3;\nreturn local3;",
+    ),
+  );
+});
 it("uses the long local operands for each link even without a conversion", () => {
   expect(
     read([
@@ -116,7 +135,7 @@ it.each([
   [11, 0xc0],
   [12, 6],
   [13, 0xd2],
-  [14, 0x74],
+  [14, 0x77],
   [15, 0x29],
   [16, 0xd6],
   [17, 0x48],

@@ -4,6 +4,7 @@ import { guardedBlock, type Region } from "./swfAvm2Catch.js";
 import type { Budget } from "./budget.js";
 import type { AbcPools } from "./swfAbc.js";
 import { Avm2Branches } from "./swfAvm2Branches.js";
+import { conversions } from "./swfAvm2Conversions.js";
 import { Avm2Locals, type LocalLimits } from "./swfAvm2Locals.js";
 import { classDeclaration, type ClassExport } from "./swfAbcDeclarations.js";
 import { AbcCursor } from "./swfAbcCursor.js";
@@ -44,12 +45,6 @@ const binaryInstructions = new Map<number, string>([
   ...integerOperations,
 ]);
 
-const conversions = new Map<number, string>([
-  [0x73, "int"],
-  [0x74, "uint"],
-  [0x75, "Number"],
-  [0x76, "Boolean"],
-]);
 const unary = new Map<number, string>([
   [0x90, "-"],
   [0x95, "typeof "],

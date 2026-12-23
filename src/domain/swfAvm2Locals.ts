@@ -1,4 +1,5 @@
 import type { AbcCursor } from "./swfAbcCursor.js";
+import { conversions } from "./swfAvm2Conversions.js";
 import {
   ScriptStop,
   scriptIdentifier,
@@ -15,6 +16,9 @@ export interface LocalLimits {
 }
 
 const reservedGlobals = new Set(["undefined", "NaN", "Infinity"]);
+
+const conversion = (input: AbcCursor) =>
+  conversions.get(input.reader.bytes[input.offset]!);
 
 export class Avm2Locals {
   readonly #inlineWrites = new Set<string>();
@@ -135,15 +139,15 @@ export class Avm2Locals {
   #transfer(input: AbcCursor, index: number) {
     if (this.#register(input, "read") !== index)
       throw new ScriptStop("unsupported", this.source.offset);
-    const convert = input.reader.bytes[input.offset] === 0x73;
-    if (convert) input.byte();
+    const converted = conversion(input);
+    if (converted !== undefined) input.byte();
     if (input.byte() !== 0x2a || this.#register(input, "write") !== index)
       throw new ScriptStop("unsupported", this.source.offset);
     const store = input.reader.bytes[input.offset];
     if (store !== 0x61 && store !== 0x68)
       throw new ScriptStop("unsupported", this.source.offset);
-    if (convert) {
-      this.source.push(`${this.lexical("int")}(${this.read(index)})`);
+    if (converted !== undefined) {
+      this.source.push(`${this.lexical(converted)}(${this.read(index)})`);
       this.assign(index, false);
     }
   }
@@ -209,8 +213,8 @@ export class Avm2Locals {
         (!scoped && prefix.some((item) => item.known !== "local")))
     )
       throw new ScriptStop("unsupported", source.offset);
-    const convert = input.reader.bytes[input.offset] === 0x73;
-    if (convert) input.byte();
+    const converted = conversion(input);
+    if (converted !== undefined) input.byte();
     const index = this.#register(input, "write");
     const existing = this.#lookup(index);
     const bytes = input.reader.bytes;
@@ -222,7 +226,7 @@ export class Avm2Locals {
         index === this.limits.caught?.index ||
         !scoped ||
         prefix.length !== 1 ||
-        convert ||
+        converted !== undefined ||
         (next !== 0x61 && next !== 0x68)
       )
         throw new ScriptStop("unsupported", source.offset);
@@ -232,7 +236,7 @@ export class Avm2Locals {
     if (prefix.length ? store !== 0x61 && store !== 0x68 : next !== 0x48)
       throw new ScriptStop("unsupported", source.offset);
 
-    if (chained && (convert || next !== store))
+    if (chained && (converted !== undefined || next !== store))
       throw new ScriptStop("unsupported", source.offset);
     const held = prefix.splice(0);
     if (retainsValue) {
@@ -262,10 +266,10 @@ export class Avm2Locals {
       held[i] = { text: target, scope };
     }
     let saved: string | undefined;
-    if (convert) {
+    if (converted !== undefined) {
       saved = `saved${source.offset}`;
       this.#declare(saved, value.text);
-      source.push(`int(${saved})`);
+      source.push(`${this.lexical(converted)}(${saved})`);
     } else source.stack.push(value);
     this.assign(index, conditional);
     if (chained) {
