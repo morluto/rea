@@ -1066,7 +1066,7 @@ it("runs only a shard the plan defines", async () => {
   const environment = selectedEnvironment(
     1,
     "tests/evaluation/reasonMarker.test.ts",
-    "tests/evaluation/recordPredicateGuard.test.ts",
+    "tests/boundary/recordPredicateGuard.test.ts",
   );
   for (const [shard, selection, diagnostic] of [
     [
@@ -1123,7 +1123,7 @@ it("runs each selected file on one shard and still permits developer case filter
     new URL("../../scripts/run-exact-tests.mjs", import.meta.url),
   );
   const file = "tests/evaluation/reasonMarker.test.ts";
-  const files = [file, "tests/evaluation/recordPredicateGuard.test.ts"];
+  const files = [file, "tests/boundary/recordPredicateGuard.test.ts"];
   const root = await createTestTempDirectory("rea-selected-cases-");
   const passedByFile = new Map<string, number>();
   for (const index of [1, 2]) {
