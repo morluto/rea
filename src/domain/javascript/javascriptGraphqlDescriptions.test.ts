@@ -15,6 +15,10 @@ it.each([
     "block string",
     `\n"""\nLoads one user, "by id".\n# not a comment\n"""\nquery GetUser($id: ID!) ${selection}`,
   ],
+  [
+    "string with Unicode escapes",
+    `"\\u00e9 \\u{1F600} \\uD83D\\uDE00" query GetUser($id: ID!) ${selection}`,
+  ],
   ["empty block string", `"""""" query GetUser($id: ID!) ${selection}`],
   [
     "block string with an escaped delimiter",
@@ -74,6 +78,13 @@ it.each([
     "escaped line break in a string",
     '"Loads one\\\nuser." query GetUser { user }',
   ],
+  ["unknown escape", '"\\q" query GetUser { user }'],
+  ["invalid Unicode escape", '"\\uZZZZ" query GetUser { user }'],
+  ["unpaired surrogate escape", '"\\uD83D" query GetUser { user }'],
+  ["surrogate code point", '"\\u{D83D}" query GetUser { user }'],
+  ["code point out of range", '"\\u{110000}" query GetUser { user }'],
+  ["unpaired surrogate", '"\uD83D" query GetUser { user }'],
+  ["unpaired block surrogate", '"""\uD83D""" query GetUser { user }'],
   ["unterminated block string", '"""Loads one user. query GetUser { user }'],
   [
     "block string closed only by an escaped delimiter",
