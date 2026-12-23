@@ -134,6 +134,8 @@
 
 - Report a missing DLL name when a PE import descriptor has a zero Name RVA, and keep the functions and later descriptors visible. [#20776](https://github.com/morluto/rea/pull/20776). Thanks @Lew1sWong.
 
+- Report bytes that a PyInstaller PYZ table of contents does not account for as unknown inventory coverage, because an unlisted module may be stored there. Thanks @Plastic-time.
+
 - Suggest static WebAssembly inspection for regular `.wasm` files in a directory. [#22056](https://github.com/morluto/rea/issues/22056).
 
 - Read Mach-O files with zero-size virtual segments, including macOS kernels with a file-backed `__CTF` segment, without assigning unmapped bytes a virtual address. [#23488](https://github.com/morluto/rea/issues/23488).
