@@ -97,3 +97,92 @@ it.each([
     expect(infer(code)).toMatchObject({ status: "unsupported" });
   },
 );
+
+const compare = [0xd0, 0x46, 1, 0, 0x2a, 0x66, 2, 0xac];
+it.each([0, 1])(
+  "repeats a receiver lookup when the loop jumps to byte %s",
+  (target) => {
+    const code = [
+      0x09,
+      ...compare,
+      0x12,
+      6,
+      0,
+      0,
+      0xd1,
+      0x29,
+      0x10,
+      0xed + target,
+      0xff,
+      0xff,
+      0x47,
+    ];
+    expect(infer(code)).toEqual({
+      status: "inferred",
+      source: [
+        "while (true) {",
+        "  var receiver5 = (this).load();",
+        "  if (!((receiver5 === (receiver5).count))) { break; }",
+        "  void (x);",
+        "}",
+      ].join("\n"),
+    });
+  },
+);
+it("retains setup before a conditional loop test and reevaluates the call inside it", () => {
+  const ternary = [0x12, 5, 0, 0, 0x26, 0x10, 1, 0, 0, 0x27];
+  const code = [
+    0xd1,
+    0x29,
+    0x09,
+    ...compare,
+    ...ternary,
+    0x12,
+    6,
+    0,
+    0,
+    0xd1,
+    0x29,
+    0x10,
+    0xe3,
+    0xff,
+    0xff,
+    0x47,
+  ];
+  expect(infer(code)).toEqual({
+    status: "inferred",
+    source: [
+      "void (x);",
+      "while (true) {",
+      "  var receiver7 = (this).load();",
+      "  if (!(((receiver7 === (receiver7).count) ? true : false))) { break; }",
+      "  void (x);",
+      "}",
+    ].join("\n"),
+  });
+});
+it("keeps an ordinary one-shot test outside its conditional body", () => {
+  expect(infer([...compare, 0x12, 2, 0, 0, 0xd1, 0x29, 0x47])).toEqual({
+    status: "inferred",
+    source:
+      "var receiver4 = (this).load();\nif ((receiver4 === (receiver4).count)) {\n  void (x);\n}",
+  });
+});
+it("does not hoist a declaration out of a trailing test", () => {
+  const code = [
+    0x10,
+    3,
+    0,
+    0,
+    0x09,
+    0xd1,
+    0x29,
+    ...compare,
+    0x11,
+    0xf1,
+    0xff,
+    0xff,
+    0x47,
+  ];
+  expect(infer(code)).toMatchObject({ status: "unsupported" });
+});
