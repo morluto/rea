@@ -140,19 +140,23 @@ it.each([
   },
 ])("isolates the archive when validation rejects $name", checkPackIsolation);
 
-it("retains both runtime copy and dependency install failures", async () => {
+it("scopes macOS staging workers to npm and retains both preparation failures", async () => {
   const workspace = await createTestTempDirectory("rea-pack-failure-");
   const harness = `
 import assert from "node:assert/strict";
 import { verifyPackagePack } from ${JSON.stringify(packerUrl)};
 const installError = new Error("install failed");
+let installWorkers;
 const files = [{ path: "dist/missing-runtime-fixture.js" }];
 await assert.rejects(verifyPackagePack({
   root: process.cwd(),
   workspace: ${JSON.stringify(workspace)},
   commands: {
     execNpm: async () => ({ stdout: JSON.stringify([{ files }]) }),
-    installWithoutScripts: async () => { throw installError; },
+    installWithoutScripts: async (_operation, _args, options) => {
+      installWorkers = (options.env ?? process.env).UV_THREADPOOL_SIZE;
+      throw installError;
+    },
   },
 }), (error) => {
   assert(error instanceof AggregateError);
@@ -161,10 +165,19 @@ await assert.rejects(verifyPackagePack({
   assert(error.errors.some((cause) => cause.code === "ENOENT" && cause.syscall === "copyfile"));
   return true;
 });
+assert.equal(installWorkers, "4");
+assert.equal(process.env.UV_THREADPOOL_SIZE, "2");
 `;
-  await execFileAsync(process.execPath, [
-    "--input-type=module",
-    "--eval",
-    harness,
-  ]);
+  await execFileAsync(
+    process.execPath,
+    ["--input-type=module", "--eval", harness],
+    {
+      env: {
+        ...process.env,
+        GITHUB_ACTIONS: "true",
+        RUNNER_OS: "macOS",
+        UV_THREADPOOL_SIZE: "2",
+      },
+    },
+  );
 });

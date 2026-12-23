@@ -28,6 +28,10 @@ let
     ln -s "$root/scripts/rea.mjs" "$out/bin/rea"
     ln -s "$root/scripts/rea.mjs" "$out/bin/rea-agents"
   '';
+  homePath = buildEnv {
+    name = "home-manager-path";
+    paths = [ nextRea ];
+  };
   systemPath = buildEnv {
     name = "system-path";
     paths = [ nextRea ];
@@ -98,6 +102,12 @@ runCommand "rea-profile-check" { nativeBuildInputs = [ jq ]; } ''
   cmp before.json .claude.json
 
   checkGeneration ${nodejs} ${rea}
+  ln -s ${homePath} home-path
+  ln -sfn home-path .nix-profile
+  checkGeneration ${nextNode} ${nextRea}
+  setup --yes > home-manager.json
+  jq -e '.status == "ready" and .appliedActions == []' home-manager.json
+  cmp before.json .claude.json
   ln -sfn ${systemPath} .nix-profile
   checkGeneration ${nextNode} ${nextRea}
   ln -sfn ${profile} .nix-profile

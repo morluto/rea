@@ -157,6 +157,25 @@ and checks that updates stay with Nix. A second user checks the per-user
 launcher. The first run can download the NixOS system and QEMU. Software
 emulation works when KVM is unavailable.
 
+### Home Manager
+
+To install REA with Home Manager, add the same `rea` flake input and
+pass it to your home module with `extraSpecialArgs = { inherit rea; };`.
+Add the package to `home.packages` in that module.
+
+```nix
+{ pkgs, rea, ... }:
+
+{
+  home.packages = [ rea.packages.${pkgs.stdenv.hostPlatform.system}.default ];
+}
+```
+
+Apply the configuration, check `command -v rea` and run `rea setup` as
+your user. When you use the Home Manager profile launcher, the saved MCP
+command follows the profile across generations. Rerun setup after an
+update to refresh the bundled skill.
+
 ### Build from a checkout
 
 From the repository root, build the package and check the installed commands.
