@@ -19,7 +19,10 @@ function readTasks(source) {
       tasks: z
         .array(
           z.object({
-            taskId: z.string().min(1),
+            taskId: z
+              .string()
+              .min(1)
+              .regex(/^[^\r\n]+$/u),
             hash: z.string().regex(/^[0-9a-f]{16}$/u),
           }),
         )
