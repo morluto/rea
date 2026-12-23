@@ -112,6 +112,7 @@
 * **swf:** preserve AVM2 coercions to named types ([#23656](https://github.com/morluto/rea/issues/23656)) ([9c3df4a](https://github.com/morluto/rea/commit/9c3df4a2aa7c6b905ce9e5a1e90347c6c5ba9156))
 * **swf:** preserve AVM2 throws and discarded results ([#23675](https://github.com/morluto/rea/issues/23675)) ([cfc9a30](https://github.com/morluto/rea/commit/cfc9a3014292edd35e02425459a746a113861271))
 * **swf:** preserve both targets of chained ActionScript assignments ([#23699](https://github.com/morluto/rea/issues/23699)) ([b3b3825](https://github.com/morluto/rea/commit/b3b3825a18207410ca4ec97270422bea0384fb5b))
+* **swf:** preserve common code after empty AVM2 catches ([#23741](https://github.com/morluto/rea/issues/23741)) ([0c2fccb](https://github.com/morluto/rea/commit/0c2fccb1aa6accc64a6630798e58b4dac57df25b))
 * **swf:** preserve field updates in AVM2 object literals ([#23727](https://github.com/morluto/rea/issues/23727)) ([3791ac8](https://github.com/morluto/rea/commit/3791ac88b97c9f5c3180dd95a6705120f787a144))
 * **swf:** preserve package names in ActionScript 3 lookups ([#23623](https://github.com/morluto/rea/issues/23623)) ([ba9c4f2](https://github.com/morluto/rea/commit/ba9c4f2f5936c89b0a94d01ce33e19484b72ea7c))
 * **swf:** read ActionScript 2 function registers ([#23612](https://github.com/morluto/rea/issues/23612)) ([b71bad2](https://github.com/morluto/rea/commit/b71bad2a6b048daf5bc881a3fa42facc76a8c6bb))
