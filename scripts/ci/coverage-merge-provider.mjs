@@ -215,6 +215,7 @@ const locationPacking = new Map([
   ["v7:", "deltas"],
   ["v8:", "rows"],
   ["v9:", "short-ranges"],
+  ["v10:", "numeric"],
 ]);
 
 function createCoverageMerger(coverage) {
@@ -244,13 +245,13 @@ function createCoverageMerger(coverage) {
   return (report) => {
     if (typeof report !== "string") return coverage.merge(report);
     let files;
-    const prefix = report.slice(0, 3);
+    const prefix = report.slice(0, report.indexOf(":") + 1);
     const packedMaps = locationPacking.get(prefix);
     const compact = packedMaps !== undefined || prefix === "v4:";
     if (compact || prefix === "v3:") {
-      const end = report.indexOf(":", 3);
+      const end = report.indexOf(":", prefix.length);
       if (end < 0) throw new Error("Missing coverage counters");
-      const encoded = report.slice(3, end);
+      const encoded = report.slice(prefix.length, end);
       previous = readLocations(previous, encoded, packedMaps);
       files = JSON.parse(
         decode(report.slice(end + 1), previous.remaining).toString(),
