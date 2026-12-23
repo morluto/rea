@@ -396,7 +396,8 @@ The other path appears after the guard. The reader can skip an unreachable
 jump ending that arm when it leads to the end of an enclosing arm, a final
 void return or the method end. A jump can also reach the enclosing arm's
 own exit jump when that jump follows another return or throw.
-A discarded call still appears as a statement.
+A property deletion such as `return delete (items)[key];` keeps its
+Boolean result. A discarded call or deletion still appears as a statement.
 Other discarded expressions appear as `void (expression);` to preserve
 observable effects such as a getter call.
 More than 32 nested branches return `limited`. For indexed reads, writes and
