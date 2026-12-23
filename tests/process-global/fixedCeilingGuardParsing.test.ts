@@ -23,6 +23,9 @@ it("skips the parser for source without fixed-ceiling facts", () => {
     declarations: new Map(),
     authoredOnlyRefusals: 0,
   });
+  expect(
+    fixedCeilingFacts(String.raw`const digits = /\d+\s*/u;`, PATH),
+  ).toEqual({ declarations: new Map(), authoredOnlyRefusals: 0 });
   expect(parse).not.toHaveBeenCalled();
 
   expect([
