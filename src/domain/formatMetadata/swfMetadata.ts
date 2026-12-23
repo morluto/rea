@@ -66,6 +66,7 @@ const abcTraitSchema = z.strictObject({
   class_index: z.int().nonnegative().nullable(),
   is_final: z.boolean().exactOptional(),
   is_override: z.boolean().exactOptional(),
+  default_value: abcDefaultSchema.exactOptional(),
   declared_type: z.string().nullable(),
 });
 

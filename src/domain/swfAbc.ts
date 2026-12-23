@@ -210,9 +210,15 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
       let method_index: number | null = null;
       let class_index: number | null = null;
       let declared_type: string | null = null;
+      let default_value: ReturnType<typeof abcDefaultValue> | undefined;
       if (kind === "slot" || kind === "const") {
         declared_type = input.index(pools.names);
-        if (input.uint() !== 0) input.byte();
+        const index = input.uint();
+        if (index !== 0) {
+          if (record)
+            default_value = abcDefaultValue(input, index, pools, reserve);
+          else input.byte();
+        }
       } else if (kind === "class") {
         class_index = input.uint();
         if (class_index >= count)
@@ -239,6 +245,7 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
               }
             : {}),
           declared_type: keep(declared_type),
+          ...(default_value ? { default_value } : {}),
         });
       }
     });

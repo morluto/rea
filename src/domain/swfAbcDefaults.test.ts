@@ -144,3 +144,51 @@ it("reads old records and verifies the shape of new defaults", () => {
     }),
   ).toBe(false);
 });
+
+it("keeps slot and constant values on instances, classes and script exports", () => {
+  const abc = read([0, 0, 0, 0], {
+    withClass: true,
+    instanceTraits: [1, 1, 0, 1, 0, 1, 3],
+    classTraits: [1, 1, 6, 1, 0, 1, 1],
+    scriptTable: [1, 2, 1, 1, 0, 1, 0, 12, 12],
+  });
+  expect(abc).toMatchObject({
+    status: "decoded",
+    classes: [
+      {
+        instance_traits: [
+          { kind: "slot", default_value: { index: 1, kind: 3, source: "-1" } },
+        ],
+        class_traits: [
+          {
+            kind: "const",
+            default_value: { index: 1, kind: 1, source: '"count"' },
+          },
+        ],
+      },
+    ],
+    script_traits: [
+      [
+        {
+          kind: "slot",
+          default_value: { index: 12, kind: 12, source: "null" },
+        },
+      ],
+    ],
+  });
+});
+it("omits uninitialized slots and does not read the following trait as their kind", () => {
+  const abc = read([0, 0, 0, 0], {
+    withClass: true,
+    instanceTraits: [2, 1, 0, 1, 0, 0, 1, 6, 2, 0, 11, 11],
+  });
+  if (abc.status !== "decoded") throw new Error(abc.status);
+  const traits = abc.classes[0]!.instance_traits;
+  expect(traits[0]).not.toHaveProperty("default_value");
+  expect(traits[1]?.default_value?.source).toBe("true");
+});
+it("rejects a constant that points outside the string pool", () => {
+  expect(
+    read([0, 0, 0, 0], { withClass: true, classTraits: [1, 1, 6, 1, 0, 5, 1] }),
+  ).toMatchObject({ status: "malformed" });
+});

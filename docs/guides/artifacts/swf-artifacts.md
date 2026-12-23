@@ -216,7 +216,9 @@ with the recorded `kind` byte and `index`. Its `source` shows the literal
 when the reader can resolve it, including quotes around strings. The
 literal `null` appears as the string `"null"`. A JSON null leaves the
 value unresolved, for example when the index is zero or refers to a
-namespace. Older results can omit defaults.
+namespace. Slots and constants with explicit values use the same field.
+A slot with no recorded value omits it. Check the initializer for later
+assignments. Older results can omit defaults.
 
 Inferred source labels unnamed parameters `arg1`, `arg2` and
 so on. The first unconditional write to a local creates a name based on
