@@ -1,3 +1,4 @@
+import { coerce, integerOperations, operationCall } from "./swfAvm2Values.js";
 import type { SwfScriptSource } from "./formatMetadata/swfMetadata.js";
 import type { AbcCursor } from "./swfAbcCursor.js";
 import { block } from "./swfAvm2Branches.js";
@@ -54,8 +55,7 @@ const requireByte = (input: AbcCursor, expected: number) => {
   if (input.byte() !== expected)
     throw new ScriptStop("unsupported", input.offset - 1);
 };
-const register = (input: AbcCursor, write: boolean) => {
-  const op = input.byte();
+const register = (input: AbcCursor, write: boolean, op = input.byte()) => {
   if (op === (write ? 0x63 : 0x62)) return input.uint();
   const index = op - (write ? 0xd4 : 0xd0);
   if (index < 0 || index > 3)
@@ -83,25 +83,55 @@ const activationSlots = (input: AbcCursor, { type }: Region) => {
 
 const initialValue = (input: AbcCursor, region: Region, locals: Avm2Locals) => {
   const offset = input.offset;
-  switch (input.byte()) {
+  const source = locals.source;
+  const lexical = (text: string) => locals.lexical(text);
+  const publicName = () => {
+    const name = region.publicType(input.uint(), offset);
+    if (!name) throw new ScriptStop("unsupported", offset);
+    source.charge(name);
+    for (const part of name.split(".")) scriptIdentifier(part, offset);
+    return name;
+  };
+  const signedByte = () => String((input.byte() << 24) >> 24);
+  const opcode = input.byte();
+  switch (opcode) {
     case 0x20: {
       const op = input.byte();
-      if (op === 0x82) return "null";
+      if (op === 0x82) return source.push("null");
       if (op !== 0x86) throw new ScriptStop("unsupported", offset);
-      const type = region.publicType(input.uint(), offset);
-      if (!type) throw new ScriptStop("unsupported", offset);
-      locals.source.charge(type);
-      for (const part of type.split(".")) scriptIdentifier(part, offset);
-      return "(null as " + locals.lexical(type) + ")";
+      return source.push("(null as " + lexical(publicName()) + ")");
     }
     case 0x24:
-      return String((input.byte() << 24) >> 24);
+      return source.push(signedByte());
     case 0x26:
-      return "true";
+      return source.push("true");
     case 0x27:
-      return "false";
+      return source.push("false");
     case 0x28:
-      return "NaN";
+      return source.push("NaN");
+    case 0x60: {
+      const owner = lexical(publicName());
+      requireByte(input, 0x66);
+      const field = scriptIdentifier(publicName(), offset);
+      requireByte(input, 0x80);
+      source.push(`(${owner}).${field}`);
+      return coerce(source, publicName(), lexical);
+    }
+    case 0x62:
+    case 0xd0:
+    case 0xd1:
+    case 0xd2:
+    case 0xd3: {
+      const left = locals.read(register(input, false, opcode));
+      requireByte(input, 0x24);
+      const right = signedByte();
+      const op = integerOperations.get(input.byte());
+      if (!op) throw new ScriptStop("unsupported", offset);
+      requireByte(input, 0x73);
+      return source.push(
+        `${lexical("int")}(${operationCall(op, left, right, lexical)})`,
+      );
+    }
     default:
       throw new ScriptStop("unsupported", offset);
   }
@@ -118,7 +148,7 @@ const initialRegisters = (
   while (input.offset < region.start) {
     const offset = input.offset;
     locals.source.offset = offset;
-    const value = initialValue(input, region, locals);
+    initialValue(input, region, locals);
     const index = register(input, true);
     if (
       index <= parameters ||
@@ -127,7 +157,6 @@ const initialRegisters = (
       initialized.has(index)
     )
       throw new ScriptStop("unsupported", offset);
-    locals.source.push(value);
     locals.assign(index, false);
     initialized.add(index);
   }

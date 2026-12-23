@@ -12,6 +12,7 @@ const read = ({
   fallback = [0xd3, 0x63, 4, 0x62, 4, 3],
   locals = 6,
   name = "String",
+  property = "current",
   namespace = 22,
   named = false,
   startDelta = 0,
@@ -52,17 +53,27 @@ const read = ({
         1,
         1,
         1,
-        2,
+        4,
         Buffer.byteLength(name),
         ...Buffer.from(name),
+        Buffer.byteLength(property),
+        ...Buffer.from(property),
+        3,
+        ...Buffer.from("Lib"),
         2,
         namespace,
         0,
         1,
-        2,
+        4,
         7,
         1,
         1,
+        7,
+        1,
+        2,
+        7,
+        1,
+        3,
       ],
       exceptions: [1, prefix.length + startDelta, end, end + 4, 0, 0],
     }),
@@ -141,7 +152,7 @@ it.each([
 });
 
 it("checks an initializer type index against the ABC pool", () => {
-  expect(read({ init: [0x20, 0x86, 2, 0x63, 4] })).toEqual({
+  expect(read({ init: [0x20, 0x86, 4, 0x63, 4] })).toEqual({
     status: "malformed",
     offset: 9,
   });
@@ -173,4 +184,89 @@ it("charges declarations to the same allowance as the protected code", () => {
   expect(read({ budget: new Budget(budget.used - 1) })).toMatchObject({
     status: "limited",
   });
+});
+
+const value = [0x60, 3, 0x66, 2, 0x80, 1, 0x63, 4];
+const computed = [0xd1, 0x24, 1, 0xc5, 0x73, 0x63, 4];
+it("reads a public static property and coerces it before try", () => {
+  expect(
+    read({ init: value, name: "MovieClip", main: [0x62, 4, 0x48] }),
+  ).toEqual({
+    status: "inferred",
+    source:
+      "var local4 = AVM2.coerce((Lib).current, MovieClip);\ntry {\n  return local4;\n} catch (caught3:*) {\n  local4 = caught3;\n  throw local4;\n}",
+  });
+});
+it.each([
+  ["String", "coerce_s"],
+  ["Object", "coerce_o"],
+])("uses the dedicated %s coercion before a protected range", (name, op) => {
+  expect(read({ init: value, name })).toMatchObject({
+    status: "inferred",
+    source: expect.stringContaining(
+      "var local4 = AVM2." + op + "((Lib).current);\ntry {",
+    ),
+  });
+});
+it.each([
+  [0xc5, "add_i"],
+  [0xc6, "subtract_i"],
+  [0xc7, "multiply_i"],
+] as const)(
+  "keeps the signed integer operation %# and its conversion before try",
+  (opcode, name) => {
+    expect(read({ init: computed.with(3, opcode).with(2, 255) })).toMatchObject(
+      {
+        status: "inferred",
+        source: expect.stringContaining(
+          "var local4 = int(AVM2." + name + "(arg1, -1));\ntry {",
+        ),
+      },
+    );
+  },
+);
+it("uses a previous local and checks its numbered register", () => {
+  expect(
+    read({ init: [...first, 0x62, 4, 0x24, 2, 0xc7, 0x73, 0x63, 5] }),
+  ).toMatchObject({
+    status: "inferred",
+    source: expect.stringContaining(
+      "var local4 = null;\nvar local5 = int(AVM2.multiply_i(local4, 2));\ntry {",
+    ),
+  });
+});
+it.each([
+  { init: value, namespace: 8 },
+  { init: value, name: "local4" },
+  { init: value, property: "bad.key" },
+  { init: value, property: "invalid-key" },
+  { init: value, name: "Lib" },
+  { init: value, name: "AVM2", named: true },
+  { init: value.with(2, 0x61) },
+  { init: value.with(4, 0x86) },
+  { init: computed.with(0, 0xd2) },
+  { init: computed.with(0, 0xd3) },
+  { init: computed.with(3, 0x1e) },
+  { init: computed.with(3, 0xa0) },
+  { init: computed.with(4, 0x75) },
+  { init: computed, name: "int", named: true },
+  { init: computed, name: "AVM2", named: true },
+  { init: computed, startDelta: -1 },
+  { init: [0x62, 4, ...computed.slice(1)] },
+])("rejects ambiguous or incomplete computed initializers %#", (options) => {
+  expect(read(options)).toMatchObject({ status: "unsupported" });
+});
+it("checks public property indices and charges the entire expression", () => {
+  expect(read({ init: value.with(3, 4) })).toMatchObject({
+    status: "malformed",
+  });
+  const budget = new Budget(8192);
+  const result = read({ init: value, budget });
+  expect(result).toMatchObject({ status: "inferred" });
+  expect(read({ init: value, budget: new Budget(budget.used) })).toEqual(
+    result,
+  );
+  expect(
+    read({ init: value, budget: new Budget(budget.used - 1) }),
+  ).toMatchObject({ status: "limited" });
 });

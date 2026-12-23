@@ -507,8 +507,13 @@ If the activation initializes other registers before the protected range,
 both paths can refer to those locals. For example, `var local4 = null;`
 before `try` and `local4 = caught3;` inside `catch` name the same register.
 The reader accepts signed bytes, booleans, `NaN` and null initializers
-with a matching conversion. A path that needs a new function-scoped
-variable stays opaque because it could shadow a name on the other path.
+with a matching conversion. A local can also start with a public property
+read followed by a coercion, or an integer calculation on a known register
+and a signed byte. The calculation must use `add_i`, `subtract_i` or
+`multiply_i` followed by conversion to `int`. The listing keeps these
+expressions before `try` so a property read that throws stays outside
+the protected range. A path that needs a new function-scoped variable
+stays opaque because it could shadow a name on the other path.
 
 A closure in the handler could capture the generated catch binding.
 With initialized locals, a closure on either path could capture one of
