@@ -64,8 +64,8 @@ it.each([
           leading_bytes: hex,
         },
       });
-      expect(refused.error.remediation?.action, name).not.toContain(
-        "No supported format recognizes this file",
+      expect(refused.error.remediation?.action, name).toBe(
+        "Review the reported file-format reason and select a supported, well-formed target.",
       );
     }
   },
