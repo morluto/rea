@@ -45,6 +45,7 @@ it("delivers a tagged AnalysisError thrown by admitted work as its structured pr
           throw new AnalysisOutputError(
             "admitted_throw",
             "the provider returned unreadable output",
+            { remediationAction: "Choose a complete provider report." },
           );
         },
       ),
@@ -66,7 +67,16 @@ it("delivers a tagged AnalysisError thrown by admitted work as its structured pr
     const text = result.content.find((block) => block.type === "text");
     expect(
       text?.type === "text" ? JSON.parse(text.text) : undefined,
-    ).toMatchObject({ error: { code: expect.any(String) } });
+    ).toMatchObject({
+      error: {
+        code: "unreadable_output",
+        details: {
+          operation: "admitted_throw",
+          reason: "the provider returned unreadable output",
+        },
+        remediation: { action: "Choose a complete provider report." },
+      },
+    });
   } finally {
     await Promise.all([client.close(), serving.close()]);
   }
@@ -77,14 +87,14 @@ it("returns a tagged AnalysisError from a fixed analysis source as a Result", as
     kind: "fixed",
     analysis: {} as AnalysisOperationPort,
   });
+  const failure = new AnalysisOutputError(
+    "fixed_tool",
+    "the provider returned unreadable output",
+  );
   const outcome = await admission("fixed_tool", undefined, async () => {
-    throw new AnalysisOutputError(
-      "fixed_tool",
-      "the provider returned unreadable output",
-    );
+    throw failure;
   });
-  expect(outcome.ok).toBe(false);
-  if (!outcome.ok) expect(outcome.error).toBeInstanceOf(AnalysisOutputError);
+  expect(outcome.ok ? undefined : outcome.error).toBe(failure);
 });
 
 it("still propagates an untagged exception from admitted work", async () => {
