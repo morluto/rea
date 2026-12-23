@@ -353,6 +353,11 @@ once. A temporary holds the original value when the copy needs an integer
 conversion. The write can then use the original value and the method can
 return the converted copy. This pattern requires a direct return or store
 and a receiver and key that can stay on the stack without repeating work.
+A conditional field assignment such as `if (empty) return value = load();`
+can also reuse a local declared before the branch. The listing keeps the
+lookup, call and write inside the condition. It will not introduce a new
+local for the copy on only one path or overwrite a parameter.
+
 When the target comes from a scope lookup, the listing saves it before
 evaluating the right side. In `AVM2.findproperty(1)` and `AVM2.findpropstrict(1)`,
 the number is the original ABC multiname index. For a chain such as
