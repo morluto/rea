@@ -2,8 +2,8 @@ import * as t from "@babel/types";
 import { describe, expect, it } from "vitest";
 
 import { analyzeJavaScriptSemantics } from "./javascriptSemanticAnalysis.js";
+import { indexJavaScriptBindingsSteps } from "../../../tests/fixtures/javascriptSemanticIndex.js";
 import { onlyCallable } from "./javascriptSemanticAnalysis.fixture.js";
-import { indexJavaScriptBindingsSteps } from "./javascriptSemanticAnalysis.js";
 import {
   resolveLocalCallables,
   type LocalCallableResolution,
@@ -700,5 +700,173 @@ describe("JavaScript semantic analysis: fail-closed review edges", () => {
         calleeCallableIds.includes(load.callableId),
       ),
     ).toBe(false);
+  });
+
+  it("resolves a shared constructor alias used in both conditional arms", () => {
+    const ir = analyzeJavaScriptSemantics(
+      [
+        "class Backend { load() { return 1; } }",
+        "const flag = true;",
+        "const Alias = Backend;",
+        "const K = flag ? Alias : Alias;",
+        "const x = new K();",
+        "x.load();",
+      ].join("\n"),
+    );
+    const load = onlyCallable(ir, "load");
+    const site = callSitesOnLine(ir, 6);
+    expect(site).toHaveLength(1);
+    expect(site[0]).toMatchObject({
+      resolution: "exact",
+      calleeCallableIds: [load.callableId],
+    });
+  });
+
+  it("resolves a derived method overriding a base getter", () => {
+    const ir = analyzeJavaScriptSemantics(
+      [
+        "class Base { get load() { return 0; } }",
+        "class Derived extends Base { load() { return 1; } }",
+        "const x = new Derived();",
+        "x.load();",
+      ].join("\n"),
+    );
+    const derivedLoad = ir.callables.find(
+      ({ name, location }) => name === "load" && location.start.line === 2,
+    );
+    expect(derivedLoad).toBeDefined();
+    const site = callSitesOnLine(ir, 4);
+    expect(site).toHaveLength(1);
+    expect(site[0]).toMatchObject({
+      resolution: "exact",
+      calleeCallableIds: [derivedLoad?.callableId],
+    });
+  });
+
+  it("keeps a helper edge after a nested metadata property write", () => {
+    const ir = analyzeJavaScriptSemantics(
+      [
+        "class Backend { load() { return 1; } }",
+        "class Consumer {",
+        "  helper() { return new Backend(); }",
+        "  run() { this.helper().load(); }",
+        "}",
+        "Consumer.prototype.helper.tag = 1;",
+      ].join("\n"),
+    );
+    const load = onlyCallable(ir, "load");
+    const outer = callSitesOnLine(ir, 4).find(({ calleeCallableIds }) =>
+      calleeCallableIds.includes(load.callableId),
+    );
+    expect(outer).toMatchObject({
+      resolution: "ambiguous",
+      calleeCallableIds: [load.callableId],
+    });
+  });
+
+  it("does not mark a base field read exact when a subclass writes another class", () => {
+    const ir = analyzeJavaScriptSemantics(
+      [
+        "class A { load() { return 1; } }",
+        "class B { load() { return 2; } }",
+        "class Base {",
+        "  store = new A();",
+        "  run() { this.store.load(); }",
+        "}",
+        "class Derived extends Base {",
+        "  constructor() { super(); this.store = new B(); }",
+        "}",
+      ].join("\n"),
+    );
+    const expected = ir.callables
+      .filter(({ name }) => name === "load")
+      .map(({ callableId }) => callableId)
+      .sort();
+    const site = callSitesOnLine(ir, 5);
+    expect(site).toHaveLength(1);
+    expect(site[0]?.resolution).toBe("ambiguous");
+    expect([...(site[0]?.calleeCallableIds ?? [])].sort()).toEqual(expected);
+    expect(ir.frontiers).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          reason: expect.stringMatching(/multiple field writes/iu),
+        }),
+      ]),
+    );
+  });
+
+  it("resolves a base field read written in a subclass constructor", () => {
+    const ir = analyzeJavaScriptSemantics(
+      [
+        "class Backend { load() { return 1; } }",
+        "class Base {",
+        "  run() { this.store.load(); }",
+        "}",
+        "class Derived extends Base {",
+        "  constructor() { super(); this.store = new Backend(); }",
+        "}",
+      ].join("\n"),
+    );
+    const load = onlyCallable(ir, "load");
+    const site = callSitesOnLine(ir, 3);
+    expect(site).toHaveLength(1);
+    expect(site[0]).toMatchObject({
+      resolution: "exact",
+      calleeCallableIds: [load.callableId],
+    });
+  });
+
+  it("resolves a base field initializer from a derived method", () => {
+    const ir = analyzeJavaScriptSemantics(
+      [
+        "class Backend { load() { return 1; } }",
+        "class Base { store = new Backend(); }",
+        "class Derived extends Base { run() { this.store.load(); } }",
+      ].join("\n"),
+    );
+    const load = onlyCallable(ir, "load");
+    const site = callSitesOnLine(ir, 3);
+    expect(site).toHaveLength(1);
+    expect(site[0]).toMatchObject({
+      resolution: "exact",
+      calleeCallableIds: [load.callableId],
+    });
+  });
+
+  it("poisons a constructor field write that follows a this call", () => {
+    const ir = analyzeJavaScriptSemantics(
+      [
+        "class Backend { load() { return 1; } }",
+        "class Consumer {",
+        "  constructor() { this.setup(); this.store = new Backend(); }",
+        "  setup() {}",
+        "  run() { this.store.load(); }",
+        "}",
+      ].join("\n"),
+    );
+    const site = callSitesOnLine(ir, 5);
+    expect(site).toHaveLength(1);
+    expect(site[0]?.resolution).toBe("unresolved");
+    expect(site[0]?.calleeCallableIds).toEqual([]);
+  });
+
+  it("ignores nested function returns in constructor replacement checks", () => {
+    const ir = analyzeJavaScriptSemantics(
+      [
+        "class Backend {",
+        "  constructor() { const make = () => { return {}; }; }",
+        "  load() { return 1; }",
+        "}",
+        "const x = new Backend();",
+        "x.load();",
+      ].join("\n"),
+    );
+    const load = onlyCallable(ir, "load");
+    const site = callSitesOnLine(ir, 6);
+    expect(site).toHaveLength(1);
+    expect(site[0]).toMatchObject({
+      resolution: "exact",
+      calleeCallableIds: [load.callableId],
+    });
   });
 });

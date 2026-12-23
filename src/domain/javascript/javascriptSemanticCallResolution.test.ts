@@ -773,7 +773,7 @@ it("unwraps pure sequence around member calls to preserve MemberExpression behav
     expect.objectContaining({
       kind: "dynamic-call",
       location: ir.callSites[0]?.calleeLocation,
-      reason: "Unsupported MemberExpression call target.",
+      reason: "Member receiver obj is not constructed with new.",
     }),
   ]);
   expect(ir.expressionFlows).toEqual([]);

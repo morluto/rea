@@ -2,6 +2,7 @@ import * as t from "@babel/types";
 
 import {
   semanticStaticPropertyKey,
+  semanticWriteTargets,
   unwrapJavaScriptExpression,
 } from "./javascriptAstValues.js";
 import { semanticCallableIdForNode } from "./javascriptSemanticProjection.js";
@@ -14,7 +15,6 @@ import {
 import { semanticBindingAtRead } from "./javascriptSemanticMutationInitializers.js";
 import { semanticClassCandidates } from "./javascriptSemanticObjectReferences.js";
 import { semanticCallableResultExpressions } from "./javascriptSemanticCallableResults.js";
-import { SEMANTIC_GETTER_EXPANSION_LIMIT } from "./javascriptSemanticResourceLimits.js";
 import { traverseJavaScriptAst } from "./javascriptSemanticTraversal.js";
 
 /** One instance method definition retained for member-call lookup. */
@@ -43,6 +43,7 @@ export interface ClassRegistry {
   readonly mixinSeen: boolean;
   readonly fieldMap: ReadonlyMap<t.Node, ReadonlyMap<string, ClassFieldInfo>>;
   readonly hiddenKeys: ReadonlyMap<t.Node, ReadonlySet<string>>;
+  readonly instanceFieldKeys: ReadonlyMap<t.Node, ReadonlySet<string>>;
   readonly poisonedFields: ReadonlySet<string>;
   readonly replacementIds: ReadonlyMap<string, readonly string[]>;
   readonly decoratedClasses: ReadonlySet<t.Node>;
@@ -93,6 +94,7 @@ const buildClassMethodRegistry = (
   const methodsByClass = new Map<t.Node, Map<string, ClassMethodEntry[]>>();
   const methodsByKey = new Map<string, ClassMethodEntry[]>();
   const hiddenKeys = new Map<t.Node, Set<string>>();
+  const instanceFieldKeys = new Map<t.Node, Set<string>>();
   const decoratedClasses = new Set<t.Node>();
   const decoratedMethods = new Set<t.Node>();
   let computedMethodSeen = false;
@@ -103,8 +105,10 @@ const buildClassMethodRegistry = (
       if ((node.decorators?.length ?? 0) > 0) decoratedClasses.add(node);
       const table = new Map<string, ClassMethodEntry[]>();
       const hidden = new Set<string>();
+      const instanceFields = new Set<string>();
       methodsByClass.set(node, table);
       hiddenKeys.set(node, hidden);
+      instanceFieldKeys.set(node, instanceFields);
       for (const member of node.body.body) {
         if (!t.isClassMethod(member)) continue;
         const key = semanticStaticPropertyKey(member.key, member.computed);
@@ -149,7 +153,10 @@ const buildClassMethodRegistry = (
         if (t.isPrivateName(member.key)) continue;
         const key = semanticStaticPropertyKey(member.key, member.computed);
         if (key === null) computedMethodSeen = true;
-        else hidden.add(key);
+        else {
+          hidden.add(key);
+          instanceFields.add(key);
+        }
       }
     },
   });
@@ -266,16 +273,23 @@ const buildClassMethodRegistry = (
           else reassignedKeys.add(key);
         }
       }
-      if (t.isAssignmentExpression(node))
-        for (const member of memberWritesInPattern(node.left))
-          if (member !== unwrapJavaScriptExpression(node.left).node) {
-            const key = semanticStaticPropertyKey(
-              member.property,
-              member.computed,
-            );
-            if (key === null) dynamicMemberWriteSeen = true;
-            else reassignedKeys.add(key);
-          }
+      if (t.isAssignmentExpression(node)) {
+        const direct = unwrapJavaScriptExpression(node.left).node;
+        for (const member of semanticWriteTargets(node.left)) {
+          if (
+            member === direct ||
+            (!t.isMemberExpression(member) &&
+              !t.isOptionalMemberExpression(member))
+          )
+            continue;
+          const key = semanticStaticPropertyKey(
+            member.property,
+            member.computed,
+          );
+          if (key === null) dynamicMemberWriteSeen = true;
+          else reassignedKeys.add(key);
+        }
+      }
       if (
         t.isCallExpression(node) &&
         t.isMemberExpression(node.callee) &&
@@ -302,6 +316,7 @@ const buildClassMethodRegistry = (
     mixinSeen,
     fieldMap: indexFieldMap(fieldWrites),
     hiddenKeys,
+    instanceFieldKeys,
     poisonedFields,
     replacementIds,
     decoratedClasses,
@@ -344,11 +359,12 @@ const classesForNewValue = (
 const newCalleeIsFullyLocal = (
   callee: t.Node,
   state: JavaScriptSemanticAnalysisState,
-  seen: Set<t.Node> = new Set(),
+  seen: ReadonlySet<t.Node> = new Set(),
 ): boolean => {
   const expression = unwrapJavaScriptExpression(callee).node;
   if (seen.has(expression)) return false;
-  seen.add(expression);
+  const path = new Set(seen);
+  path.add(expression);
   if (
     t.isConditionalExpression(expression) ||
     t.isLogicalExpression(expression)
@@ -358,7 +374,7 @@ const newCalleeIsFullyLocal = (
       : [expression.left, expression.right];
     return arms.every((arm) => {
       const local = semanticClassCandidates(arm, state);
-      return local.length > 0 && newCalleeIsFullyLocal(arm, state, seen);
+      return local.length > 0 && newCalleeIsFullyLocal(arm, state, path);
     });
   }
   if (t.isClass(expression)) return true;
@@ -377,7 +393,7 @@ const newCalleeIsFullyLocal = (
   const only = binding.initializers[0];
   return only === undefined
     ? false
-    : newCalleeIsFullyLocal(only.node, state, seen);
+    : newCalleeIsFullyLocal(only.node, state, path);
 };
 
 const constructorMayReplaceInstance = (
@@ -408,30 +424,22 @@ const constructorMayReplaceInstance = (
 };
 
 const constructorReturnsObject = (body: t.BlockStatement): boolean => {
-  const pending: t.Node[] = [...body.body];
-  for (let cursor = 0; cursor < pending.length; cursor++) {
-    const node = pending[cursor];
-    if (node === undefined || t.isFunction(node) || t.isClass(node)) continue;
-    if (t.isReturnStatement(node)) {
-      if (node.argument == null) continue;
+  let returnsObject = false;
+  traverseJavaScriptAst(body, {
+    skip: (node) => t.isFunction(node) || t.isClass(node),
+    enter: (node) => {
+      if (returnsObject || !t.isReturnStatement(node) || node.argument == null)
+        return;
       const value = unwrapJavaScriptExpression(node.argument).node;
       const keepsInstance =
         t.isThisExpression(value) ||
         t.isLiteral(value) ||
         t.isTemplateLiteral(value) ||
         (t.isIdentifier(value) && value.name === "undefined");
-      if (!keepsInstance) return true;
-      continue;
-    }
-    const keys = t.VISITOR_KEYS[node.type] ?? [];
-    for (const key of keys) {
-      const child = (node as unknown as Record<string, unknown>)[key];
-      if (Array.isArray(child)) {
-        for (const entry of child) if (t.isNode(entry)) pending.push(entry);
-      } else if (t.isNode(child)) pending.push(child);
-    }
-  }
-  return false;
+      if (!keepsInstance) returnsObject = true;
+    },
+  });
+  return returnsObject;
 };
 
 const callableIdForValue = (value: t.Node): string | null => {
@@ -460,49 +468,25 @@ const constructorCallsThisBefore = (
   }
   if (constructor === undefined) return false;
   let called = false;
-  const walk = (node: t.Node): boolean => {
-    if (node === assignment) return true;
-    if (
-      t.isCallExpression(node) &&
-      (t.isMemberExpression(node.callee) ||
-        t.isOptionalMemberExpression(node.callee)) &&
-      t.isThisExpression(unwrapJavaScriptExpression(node.callee.object).node)
-    )
-      called = true;
-    if ((t.isFunction(node) || t.isClass(node)) && node !== constructor)
-      return false;
-    const keys = t.VISITOR_KEYS[node.type] ?? [];
-    for (const key of keys) {
-      const child = (node as unknown as Record<string, unknown>)[key];
-      if (Array.isArray(child)) {
-        for (const entry of child)
-          if (t.isNode(entry) && walk(entry)) return true;
-      } else if (t.isNode(child) && walk(child)) return true;
-    }
-    return false;
-  };
-  walk(constructor.body);
+  let reachedAssignment = false;
+  traverseJavaScriptAst(constructor.body, {
+    skip: (node) => reachedAssignment || t.isFunction(node) || t.isClass(node),
+    enter: (node) => {
+      if (reachedAssignment) return;
+      if (node === assignment) {
+        reachedAssignment = true;
+        return;
+      }
+      if (
+        t.isCallExpression(node) &&
+        (t.isMemberExpression(node.callee) ||
+          t.isOptionalMemberExpression(node.callee)) &&
+        t.isThisExpression(unwrapJavaScriptExpression(node.callee.object).node)
+      )
+        called = true;
+    },
+  });
   return called;
-};
-
-const memberWritesInPattern = (
-  node: t.Node,
-): (t.MemberExpression | t.OptionalMemberExpression)[] => {
-  const found: (t.MemberExpression | t.OptionalMemberExpression)[] = [];
-  const walk = (current: t.Node) => {
-    if (t.isMemberExpression(current) || t.isOptionalMemberExpression(current))
-      found.push(current);
-    if (t.isFunction(current) || t.isClass(current)) return;
-    const keys = t.VISITOR_KEYS[current.type] ?? [];
-    for (const key of keys) {
-      const child = (current as unknown as Record<string, unknown>)[key];
-      if (Array.isArray(child)) {
-        for (const entry of child) if (t.isNode(entry)) walk(entry);
-      } else if (t.isNode(child)) walk(child);
-    }
-  };
-  walk(node);
-  return found;
 };
 
 const isConstructedInstance = (
@@ -794,6 +778,51 @@ const descendantClasses = (
   return found;
 };
 
+const hierarchyClasses = (
+  owner: t.ClassDeclaration | t.ClassExpression,
+  registry: ClassRegistry,
+): (t.ClassDeclaration | t.ClassExpression)[] => {
+  const classes: (t.ClassDeclaration | t.ClassExpression)[] = [owner];
+  const seen = new Set<t.Node>([owner]);
+  const pending = [...(registry.superClasses.get(owner) ?? [])];
+  for (let cursor = 0; cursor < pending.length; cursor++) {
+    const base = pending[cursor];
+    if (base === undefined || seen.has(base)) continue;
+    seen.add(base);
+    classes.push(base);
+    for (const next of registry.superClasses.get(base) ?? [])
+      pending.push(next);
+  }
+  for (const child of descendantClasses(owner, registry))
+    if (!seen.has(child)) {
+      seen.add(child);
+      classes.push(child);
+    }
+  return classes;
+};
+
+const fieldInfoFor = (
+  owner: t.ClassDeclaration | t.ClassExpression,
+  field: string,
+  registry: ClassRegistry,
+): ClassFieldInfo | undefined => {
+  const classes: (t.ClassDeclaration | t.ClassExpression)[] = [];
+  let unknown = false;
+  let single = true;
+  let entries = 0;
+  for (const candidate of hierarchyClasses(owner, registry)) {
+    const info = registry.fieldMap.get(candidate)?.get(field);
+    if (info === undefined) continue;
+    entries += 1;
+    if (!info.single) single = false;
+    if (info.unknown) unknown = true;
+    for (const klass of info.classes)
+      if (!classes.includes(klass)) classes.push(klass);
+  }
+  if (entries === 0) return undefined;
+  return { classes, single: single && entries === 1, unknown };
+};
+
 const methodIsHidden = (
   owner: t.ClassDeclaration | t.ClassExpression,
   key: string,
@@ -810,7 +839,7 @@ const methodIsHidden = (
     const base = pending[cursor];
     if (base === undefined || ancestors.has(base)) continue;
     ancestors.add(base);
-    if (registry.hiddenKeys.get(base)?.has(key) === true) return true;
+    if (registry.instanceFieldKeys.get(base)?.has(key) === true) return true;
     for (const next of registry.superClasses.get(base) ?? [])
       pending.push(next);
   }
@@ -853,7 +882,7 @@ export const proveUnitTwoReceiver = (
       status: "unknown",
       reason: `Member receiver this.${field} may be replaced before the read.`,
     };
-  const info = registry.fieldMap.get(owner)?.get(field);
+  const info = fieldInfoFor(owner, field, registry);
   if (info === undefined || info.unknown || info.classes.length === 0)
     return {
       status: "unknown",
@@ -883,7 +912,7 @@ export const fieldProofIsSingle = (
   if (!t.isThisExpression(holder) || field === null) return true;
   const owner = enclosingInstanceClass(site, state);
   if (owner === null) return true;
-  return registry.fieldMap.get(owner)?.get(field)?.single !== false;
+  return fieldInfoFor(owner, field, registry)?.single !== false;
 };
 
 /** Lookup one method key for proven classes (exact or fail-closed). */
@@ -1171,8 +1200,8 @@ export const proveGetterReceiver = (
       status: "unknown",
       reason: `Getter ${innerKey} has no return value.`,
     };
-  if (returns.length > SEMANTIC_GETTER_EXPANSION_LIMIT) {
-    state.getterResourceLimits.add("getter-expansion");
+  if (returns.length > state.precision.getter_expansions) {
+    state.observations.getterResourceLimits.add("getter-expansion");
     return {
       status: "unknown",
       reason: `Getter ${innerKey} exceeds the getter expansion budget.`,
@@ -1253,7 +1282,7 @@ const proveGetterReturn = (
         status: "unknown",
         reason: `Getter return this.${field} may be replaced before the read.`,
       };
-    const info = registry.fieldMap.get(owner)?.get(field);
+    const info = fieldInfoFor(owner, field, registry);
     return info === undefined || info.unknown || info.classes.length === 0
       ? {
           status: "unknown",
