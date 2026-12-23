@@ -1,5 +1,6 @@
 import {
   coerce,
+  doubleLiteral,
   integerOperations,
   integerLiteral,
   isIntegerPush,
@@ -337,11 +338,9 @@ export const inferAvm2 = (
             source.stack.push({ ...literal, known: "string" });
             break;
           }
-          case 0x2f: {
-            const n = input.index(pools.doubles, false);
-            source.push(Object.is(n, -0) ? "-0" : String(n));
+          case 0x2f:
+            source.push(doubleLiteral(input, pools));
             break;
-          }
           case 0xc0:
           case 0xc1:
             source.push(

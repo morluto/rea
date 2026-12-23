@@ -10,15 +10,15 @@ const close = [0x40, 1, 0x48];
 const one = [...start, ...assign, ...close];
 const slot = [1, 0, 1, 0, 0];
 const second = [2, 0, 2, 0, 0];
-const namePool = (a = "x", b = "y", ns = 22) => [
+const namePool = (a = "x", b = "y", ns = 22, extra: string[] = []) => [
   1,
   1,
   1,
-  3,
-  a.length,
-  ...Buffer.from(a),
-  b.length,
-  ...Buffer.from(b),
+  3 + extra.length,
+  ...[a, b, ...extra].flatMap((name) => [
+    Buffer.byteLength(name),
+    ...Buffer.from(name),
+  ]),
   2,
   ns,
   0,
@@ -133,7 +133,7 @@ it.each([
   { constantPool: namePool("this") },
   { body: one.with(5, 0) },
   { body: one.with(6, 0xd0) },
-  { body: one.with(6, 0x26) },
+  { body: one.with(6, 0x21) },
   { body: one.with(7, 0x61) },
   { body: one.with(8, 2) },
   { body: one.with(8, 2), bodyTraits: [1, ...second] },
@@ -525,3 +525,149 @@ it.each([
     read({ ...noArgs, constantPool: integerPools, body: initializer(...ops) }),
   ).toMatchObject({ status: "malformed" });
 });
+
+const typedSlot = [1, 1, 0, 1, 2, 0];
+
+it.each([
+  [0x26, "true"],
+  [0x27, "false"],
+] as const)("shows the captured Boolean %i", (op, value) => {
+  expect(
+    read({
+      ...noArgs,
+      body: initializer(op),
+      constantPool: namePool("x", "Boolean"),
+      bodyTraits: typedSlot,
+    }),
+  ).toEqual({
+    status: "inferred",
+    source: "var x = " + value + ";\nreturn AVM2.newfunction(1);",
+  });
+});
+
+it.each([1.5, -0, Infinity, -Infinity, NaN])(
+  "preserves the captured Number %s",
+  (value) => {
+    const bytes = Buffer.alloc(8);
+    bytes.writeDoubleLE(value);
+    const constantPool = [
+      1,
+      1,
+      2,
+      ...bytes,
+      ...namePool("x", "Number").slice(3),
+    ];
+    expect(
+      read({
+        ...noArgs,
+        body: initializer(0x2f, 1),
+        constantPool,
+        bodyTraits: typedSlot,
+      }),
+    ).toEqual({
+      status: "inferred",
+      source:
+        "var x = " +
+        (Object.is(value, -0) ? "-0" : String(value)) +
+        ";\nreturn AVM2.newfunction(1);",
+    });
+  },
+);
+
+it("accepts pushnan before writing a Number slot", () => {
+  expect(
+    read({
+      ...noArgs,
+      body: initializer(0x28),
+      constantPool: namePool("x", "Number"),
+      bodyTraits: typedSlot,
+    }),
+  ).toEqual({
+    status: "inferred",
+    source: "var x = NaN;\nreturn AVM2.newfunction(1);",
+  });
+});
+
+it("quotes captured text between debug records", () => {
+  expect(
+    read({
+      ...noArgs,
+      body: initializer(...positions, 0x2c, 3, ...positions),
+      constantPool: namePool("x", "String", 22, ['a"\n猫\u2028b']),
+      bodyTraits: typedSlot,
+    }),
+  ).toEqual({
+    status: "inferred",
+    source: 'var x = "a\\"\\n猫\\u2028b";\nreturn AVM2.newfunction(1);',
+  });
+});
+
+it("charges escaped initializer bytes before emitting a captured string", () => {
+  const budget = new Budget(8192);
+  const infer = (limit: Budget) =>
+    inferAvm2(
+      Buffer.from(initializer(0x2c, 1)),
+      {
+        integers: [0],
+        unsigned: [0],
+        doubles: [NaN],
+        strings: ["", "\u2028".repeat(32)],
+        names: [null],
+        qualifiedNames: new Set(),
+      },
+      limit,
+      {
+        maxStack: 2,
+        scopeLimit: 2,
+        locals: 1,
+        parameterNames: [],
+        methodCount: 2,
+        captures: {
+          owner: 0,
+          start: 0,
+          slots: new Map([[1, { name: "x", type: "String" }]]),
+          parameters: [],
+        },
+      },
+    );
+  const listing = infer(budget);
+  expect(listing.status).toBe("inferred");
+  expect(infer(new Budget(130))).toEqual({ status: "limited", offset: 4 });
+  expect(infer(new Budget(budget.used))).toEqual(listing);
+  expect(infer(new Budget(budget.used - 1))).toMatchObject({
+    status: "limited",
+  });
+});
+
+it.each([
+  [0x2c, 0],
+  [0x2c, 3],
+  [0x2f, 0],
+  [0x2f, 1],
+])("rejects an invalid literal index %#", (...ops) => {
+  expect(read({ ...noArgs, body: initializer(...ops) })).toEqual({
+    status: "malformed",
+    offset: 8,
+  });
+});
+
+it.each([
+  [[0x26], "Number"],
+  [[0x28], "int"],
+  [[0x2c, 1], "Boolean"],
+  [[0x27, 0x24, 1, 0xc5], "int"],
+  [[0x24, 1, 0x26, 0xc5], "int"],
+] as const)(
+  "declines an incompatible captured value or operation %#",
+  (ops, type) => {
+    expect(
+      read({
+        ...noArgs,
+        body: initializer(...ops),
+        maxStack: 3,
+        constantPool: namePool("x", type),
+        bodyTraits: typedSlot,
+      }),
+    ).toMatchObject({ status: "unsupported" });
+  },
+);
