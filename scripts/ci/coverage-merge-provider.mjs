@@ -149,7 +149,8 @@ function expand(values) {
 function decodeLocations(raw, packed) {
   const maps = JSON.parse(raw.toString());
   if (!packed) return maps;
-  const keyed = packed === "keyed" || packed === "implicit-if";
+  const keyed =
+    packed === "keyed" || packed === "implicit-if" || packed === "binary-span";
   const format = packed === "keyed" ? "pairs" : packed;
   for (const name of Object.keys(maps)) {
     const map = maps[name];
@@ -251,6 +252,7 @@ const locationPacking = new Map([
   ["v15:", "keyed"],
   ["v16:", "keyed"],
   ["v17:", "implicit-if"],
+  ["v18:", "binary-span"],
 ]);
 
 function createCoverageMerger(coverage) {
@@ -318,7 +320,7 @@ function createCoverageMerger(coverage) {
     const options = {
       compact,
       branchPairs: [],
-      pairs: prefix === "v16:" || prefix === "v17:",
+      pairs: ["v16:", "v17:", "v18:"].includes(prefix),
       firstPair: previous.merged === 1,
       counterIds,
     };

@@ -2096,8 +2096,8 @@ it("tries setup-node only when downloading the official pinned Node release fail
 
 it
   .skipIf(process.platform === "win32")
-  .each(["verified", "transport", "checksum"] as const)(
-  "admits the final gate Node runtime with a %s archive",
+  .each(["verified", "transport", "checksum", "missing-binary"] as const)(
+  "handles the %s case when provisioning Node for the final gate",
   async (scenario) => {
     const root = await createTestTempDirectory("rea-required-node-");
     const version = (await readRepoFile("../../../.nvmrc")).trim();
@@ -2111,7 +2111,7 @@ it
       await mkdir(directory, { recursive: true });
     await writeFile(join(root, ".nvmrc"), version + "\n");
     await writeFile(
-      join(expectedBin, "node"),
+      join(expectedBin, scenario === "missing-binary" ? "npm" : "node"),
       '#!/bin/sh\nprintf "invoked\\n" >> "$fixture_execution"\n' +
         "printf 'v" +
         version +
@@ -2170,6 +2170,11 @@ it
       await expect(verified).rejects.toHaveProperty(
         "stderr",
         expect.stringContaining("did not match its SHA-256 checksum"),
+      );
+    } else if (scenario === "missing-binary") {
+      await expect(verified).rejects.toHaveProperty(
+        "stderr",
+        expect.stringContaining(release + "/bin/node"),
       );
     } else {
       await verified;
