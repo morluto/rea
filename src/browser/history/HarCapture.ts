@@ -98,7 +98,7 @@ export const decodeHarCapture = (
           : []),
         ...(emptyExpiryAdaptation !== null && emptyExpiryEntries.has(ordinal)
           ? [
-              `This capture declares ${emptyExpiryAdaptation.producer} and reports a response cookie with an empty expires, which its HAR writer emits when it has no expiry date for the cookie. The empty value is retained; only the validation copy omits the optional field. The Set-Cookie header can still declare Max-Age. Producer declarations are not authenticated.`,
+              `This capture declares ${emptyExpiryAdaptation.producer} and reports a response cookie with an empty expires, which its HAR writer emits when it has no expiry date for the cookie. The empty value is retained; only the validation copy omits the optional field. Whether the cookie ends with the session is unknown: some WebKit versions also write an empty value for Max-Age, and REA excludes the Set-Cookie value that would tell. Producer declarations are not authenticated.`,
             ]
           : []),
         ...(timingAdaptation !== null && failedRequests.has(ordinal)

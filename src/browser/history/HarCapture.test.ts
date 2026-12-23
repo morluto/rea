@@ -1095,6 +1095,7 @@ const cookieHar = (version: string, side: "request" | "response") => {
     cookies: [
       { name: "kept", value: "a", expires: "2026-12-23T00:00:00.000Z" },
       { name: "session", value: "b", path: "/blog/", expires: "" },
+      { name: "second", value: "c", expires: "" },
     ],
   });
   return JSON.stringify(document);
@@ -1176,13 +1177,16 @@ it.each([
   },
 );
 
-it("still refuses a malformed cookie expires from WebKit Web Inspector", () => {
-  const text = cookieHar("1.0", "response").replace(
-    '"expires":""',
-    '"expires":"never"',
-  );
-  expect(() => decodeHarCapture(text, [])).toThrow("date-time");
-});
+it.each(["never", " "])(
+  "still refuses the cookie expires %j from WebKit Web Inspector",
+  (expires) => {
+    const text = cookieHar("1.0", "response").replace(
+      '"expires":""',
+      `"expires":${JSON.stringify(expires)}`,
+    );
+    expect(() => decodeHarCapture(text, [])).toThrow("date-time");
+  },
+);
 
 it("reuses the compiled HAR validator across failing and valid calls without error leakage", () => {
   const validate = createHarValidator();
