@@ -57,7 +57,11 @@ import {
   asarCancellationFailure,
   asarFailure,
 } from "./AsarFailure.js";
-import { readAsarListing, type AsarListedEntry } from "./AsarListing.js";
+import {
+  readAsarListing,
+  resolvePackedRange,
+  type AsarListedEntry,
+} from "./AsarListing.js";
 import { unaccountedBytes } from "../domain/unaccountedBytes.js";
 
 const SNAPSHOT_CHUNK_BYTES = 256 * 1024;
@@ -114,6 +118,7 @@ export class AsarArtifactReader implements ArtifactReader {
             admitted.header,
             signal,
             this.options.headerAdmission?.listing,
+            extents,
           );
         } catch (cause: unknown) {
           if (!(cause instanceof ArtifactReaderFailure)) throw cause;
@@ -142,24 +147,6 @@ export class AsarArtifactReader implements ArtifactReader {
       this.#assertInventoryActive(generation, signal);
       const { path, kind } = facts;
       const providerPath = path.split("/").join(sep);
-      const outOfRangeLimitation =
-        facts.kind === "file" &&
-        !facts.unpacked &&
-        facts.packedOffset !== undefined &&
-        extents !== undefined &&
-        (() => {
-          const offset = packedStart(facts, extents);
-          return (
-            offset === undefined ||
-            !Number.isSafeInteger(offset) ||
-            offset > extents.archiveBytes ||
-            (facts.size !== null && facts.size > extents.archiveBytes - offset)
-          );
-        })()
-          ? [
-              `ASAR packed entry declares an offset outside the archive bounds (offset ${String(facts.packedOffset)}); its contents cannot be read.`,
-            ]
-          : [];
       const entry: ArtifactEntry = {
         path,
         kind,
@@ -172,7 +159,6 @@ export class AsarArtifactReader implements ArtifactReader {
         unpacked: facts.unpacked,
         limitations: [
           ...facts.limitations,
-          ...outOfRangeLimitation,
           ...(kind === "symlink"
             ? ["ASAR symlink target was not followed or disclosed."]
             : []),
@@ -281,11 +267,6 @@ export class AsarArtifactReader implements ArtifactReader {
     signal?: AbortSignal,
   ): Promise<Readable> {
     const { facts, entry: producedEntry } = state;
-    const archiveSize = this.#extents?.archiveBytes;
-    const start =
-      this.#extents === undefined
-        ? undefined
-        : packedStart(facts, this.#extents);
     if (facts.size === null)
       throw new ArtifactEntryContentUnavailable(
         `ASAR entry declares no readable size: ${producedEntry.path}`,
@@ -298,17 +279,16 @@ export class AsarArtifactReader implements ArtifactReader {
           false,
         ),
       );
-    if (
-      archiveSize === undefined ||
-      start === undefined ||
-      !Number.isSafeInteger(start)
-    )
+    if (this.#extents === undefined)
       throw malformedArtifact(
         "asar",
         `ASAR entry declares an invalid offset: ${producedEntry.path}`,
         { field: "offset" },
       );
-    if (start > archiveSize || facts.size > archiveSize - start)
+    const range = resolvePackedRange(facts, this.#extents);
+    if (!range.ok && range.reason === "out-of-bounds") {
+      const archiveSize = this.#extents.archiveBytes;
+      const start = 8 + this.#extents.headerBytes + (facts.packedOffset ?? 0);
       throw truncatedArtifact(
         "asar",
         `ASAR entry range is outside its container: ${producedEntry.path}`,
@@ -319,6 +299,14 @@ export class AsarArtifactReader implements ArtifactReader {
           requiredBytes: facts.size,
         },
       );
+    }
+    if (!range.ok)
+      throw malformedArtifact(
+        "asar",
+        `ASAR entry declares an invalid offset: ${producedEntry.path}`,
+        { field: "offset" },
+      );
+    const start = range.offset;
     const snapshotPath = this.#snapshotPath();
     if (facts.size === 0) return Readable.from([]);
     let openedNew = false;
@@ -859,14 +847,6 @@ export interface AsarAdmission {
 
 type AsarFileFacts = Extract<AsarListedEntry, { readonly kind: "file" }>;
 
-const packedStart = (
-  facts: AsarFileFacts,
-  extents: AsarHeaderExtents,
-): number | undefined =>
-  facts.packedOffset === undefined
-    ? undefined
-    : 8 + extents.headerBytes + facts.packedOffset;
-
 const asarCoverage = (
   listed: readonly AsarListedEntry[],
   extents: AsarHeaderExtents | undefined,
@@ -881,18 +861,8 @@ const asarCoverage = (
   let unreadablePackedMembers = 0;
   const members = listed.flatMap((facts) => {
     if (facts.kind !== "file" || facts.unpacked) return [];
-    if (facts.size === null) {
-      unreadablePackedMembers += 1;
-      return [];
-    }
-    const offset = packedStart(facts, extents);
-    if (
-      offset !== undefined &&
-      Number.isSafeInteger(offset) &&
-      offset <= extents.archiveBytes &&
-      facts.size <= extents.archiveBytes - offset
-    )
-      return [{ offset, size: facts.size }];
+    const range = resolvePackedRange(facts, extents);
+    if (range.ok) return [{ offset: range.offset, size: range.size }];
     unreadablePackedMembers += 1;
     return [];
   });

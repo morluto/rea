@@ -77,3 +77,32 @@ it("keeps unpacked members without a packed offset complete", async () => {
   expect(unpacked?.limitations).toEqual([]);
   expect(coverage).toEqual([{ status: "complete", limitations: [] }]);
 });
+
+it("charges out-of-range offset warnings against the listing byte budget", async () => {
+  const root = await createTestTempDirectory("rea-asar-offset-budget-");
+  const path = join(root, "budget.asar");
+  await writeFile(
+    path,
+    Buffer.concat([
+      asarHeaderBytes(JSON.stringify({ files: { x: { size: 1, offset: "999" } } })),
+      Buffer.from("X"),
+    ]),
+  );
+  const reader = new AsarArtifactReader(path, {
+    headerAdmission: {
+      maximumBytes: 1024,
+      source: "test",
+      listing: { maximumBytes: 300, source: "test" },
+    },
+  });
+  try {
+    const consume = async () => {
+      for await (const _entry of reader.entries()) {
+        void _entry;
+      }
+    };
+    await expect(consume()).rejects.toMatchObject({ reason: "limit" });
+  } finally {
+    await reader.close();
+  }
+});

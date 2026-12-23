@@ -110,10 +110,49 @@ function* ownChildren(files: Record<string, unknown>) {
     if (Object.hasOwn(files, name)) yield [name, files[name]] as const;
 }
 
+export type AsarArchiveBounds = {
+  readonly headerBytes: number;
+  readonly archiveBytes: number;
+};
+
+export type AsarPackedRange =
+  | { readonly ok: true; readonly offset: number; readonly size: number }
+  | {
+      readonly ok: false;
+      readonly reason:
+        | "missing-offset"
+        | "invalid-offset"
+        | "unreadable-size"
+        | "out-of-bounds";
+    };
+
+export const resolvePackedRange = (
+  entry: {
+    readonly packedOffset: number | undefined;
+    readonly size: number | null;
+  },
+  bounds: AsarArchiveBounds,
+  hasDeclaredOffset = entry.packedOffset !== undefined,
+): AsarPackedRange => {
+  if (entry.packedOffset === undefined)
+    return {
+      ok: false,
+      reason: hasDeclaredOffset ? "invalid-offset" : "missing-offset",
+    };
+  const offset = 8 + bounds.headerBytes + entry.packedOffset;
+  if (!Number.isSafeInteger(offset))
+    return { ok: false, reason: "invalid-offset" };
+  if (entry.size === null) return { ok: false, reason: "unreadable-size" };
+  if (offset > bounds.archiveBytes || entry.size > bounds.archiveBytes - offset)
+    return { ok: false, reason: "out-of-bounds" };
+  return { ok: true, offset, size: entry.size };
+};
+
 export const readAsarListing = async (
   header: unknown,
   signal?: AbortSignal,
   admission: AsarListingAdmission = DEFAULT_ASAR_LISTING_ADMISSION,
+  archiveBounds?: AsarArchiveBounds,
 ): Promise<AsarListedEntry[]> => {
   const parsedRoot = asarListingNodeSchema.safeParse(header);
   if (!parsedRoot.success)
@@ -224,13 +263,28 @@ export const readAsarListing = async (
     const packedOffset = isPackedFile
       ? parseArchiveOffset(metadata.offset)
       : undefined;
-    if (isPackedFile && packedOffset === undefined) {
-      const offsetLimitation =
-        metadata.offset === undefined
-          ? "ASAR packed entry does not declare an offset; its contents cannot be read."
-          : `ASAR packed entry declares an invalid offset ${quoteSource(metadata.offset)}; its contents cannot be read.`;
-      admitRetainedBytes(offsetLimitation.length * 2 + 64);
-      limitations.push(offsetLimitation);
+    if (isPackedFile) {
+      let offsetLimitation: string | undefined;
+      if (packedOffset === undefined) {
+        offsetLimitation =
+          metadata.offset === undefined
+            ? "ASAR packed entry does not declare an offset; its contents cannot be read."
+            : `ASAR packed entry declares an invalid offset ${quoteSource(metadata.offset)}; its contents cannot be read.`;
+      } else if (archiveBounds !== undefined) {
+        const range = resolvePackedRange(
+          { packedOffset, size },
+          archiveBounds,
+          true,
+        );
+        if (!range.ok && range.reason === "invalid-offset")
+          offsetLimitation = `ASAR packed entry declares an invalid offset ${quoteSource(String(metadata.offset))}; its contents cannot be read.`;
+        else if (!range.ok && range.reason === "out-of-bounds")
+          offsetLimitation = `ASAR packed entry declares an offset outside the archive bounds (offset ${String(packedOffset)}); its contents cannot be read.`;
+      }
+      if (offsetLimitation !== undefined) {
+        admitRetainedBytes(offsetLimitation.length * 2 + 64);
+        limitations.push(offsetLimitation);
+      }
     }
     const facts: AsarListedFacts = {
       path,
