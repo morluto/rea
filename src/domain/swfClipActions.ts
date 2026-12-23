@@ -7,7 +7,31 @@ import { afterMatrix } from "./swfDisplayFields.js";
 
 type Clip = NonNullable<SwfScriptMetadata["clip"]>;
 
-const actionsOffset = (reader: BinaryReader, flags: number, start: number) => {
+const fixedFilterBytes = [23, 9, 15, 27, undefined, undefined, 80];
+
+const afterFilters = (reader: BinaryReader, start: number) => {
+  let at = start;
+  const count = reader.u8(at++);
+  for (let i = 0; i < count; i++) {
+    const type = reader.u8(at++);
+    if (type === 4 || type === 7) at += 20 + 5 * reader.u8(at);
+    else if (type === 5) at += 15 + 4 * reader.u8(at) * reader.u8(at + 1);
+    else {
+      const size = fixedFilterBytes[type];
+      if (size === undefined) return -1;
+      at += size;
+    }
+    if (at > reader.bytes.length) return -1;
+  }
+  return at;
+};
+
+const actionsOffset = (
+  reader: BinaryReader,
+  flags: number,
+  extra: number,
+  start: number,
+) => {
   let at = start;
   if (flags & 4) at = afterMatrix(reader.bytes, at);
   if (flags & 8) {
@@ -23,22 +47,48 @@ const actionsOffset = (reader: BinaryReader, flags: number, start: number) => {
     at = end + 1;
   }
   if (flags & 64) at += 2;
+  if (extra & 1) {
+    at = afterFilters(reader, at);
+    if (at < 0) return -1;
+  }
+  if (extra & 2 && reader.u8(at++) > 14) return -1;
+  if (extra & 4) at++;
+  if (extra & 32 && reader.u8(at++) > 1) return -1;
+  if (extra & 64) at += 4;
   return at;
 };
 
 export const readClipActions = (
+  code: 26 | 70 | 94,
   reader: BinaryReader,
   version: number,
   visit: (start: number, end: number, clip: Clip) => boolean,
 ): "ok" | "malformed" | "limited" => {
   const flags = reader.bytes[0];
   if (!flags || !(flags & 0x80)) return "ok";
-  if (version < 5 || !(flags & 3)) return "malformed";
+  if (version < (code === 26 ? 5 : code === 70 ? 8 : 19)) return "malformed";
   try {
-    const depth = reader.u16(1);
-    const character_id = flags & 2 ? reader.u16(3) : null;
+    const extra = code === 26 ? 0 : reader.u8(1);
+    const hasClass = (extra & 8) !== 0;
+    if (
+      extra & 128 ||
+      (version < 11 && extra & 96) ||
+      (!(flags & 3) && !hasClass) ||
+      (extra & 16 && !hasClass && !(flags & 2))
+    )
+      return "malformed";
+    let at = code === 26 ? 1 : 2;
+    const depth = reader.u16(at);
+    at += 2;
+    if (hasClass) {
+      const end = reader.bytes.indexOf(0, at);
+      if (end < 0) return "malformed";
+      at = end + 1;
+    }
+    const character_id = flags & 2 ? reader.u16(at) : null;
     if (!depth || character_id === 0) return "malformed";
-    let at = actionsOffset(reader, flags, character_id === null ? 3 : 5);
+    if (character_id !== null) at += 2;
+    at = actionsOffset(reader, flags, extra, at);
     if (at < 0 || reader.u16(at) !== 0) return "malformed";
     at += 2;
     const eventFlags = () => {
@@ -53,7 +103,9 @@ export const readClipActions = (
     while (at < reader.bytes.length) {
       const event_flags = eventFlags();
       if (!event_flags)
-        return at === reader.bytes.length && seen === all ? "ok" : "malformed";
+        return (code === 94 || at === reader.bytes.length) && seen === all
+          ? "ok"
+          : "malformed";
       if (event_flags & ~all) return "malformed";
       seen |= event_flags;
       const size = reader.u32(at);

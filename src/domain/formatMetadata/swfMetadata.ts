@@ -129,7 +129,7 @@ export const SWF_CLIP_EVENTS = [
 
 export const swfScriptMetadataSchema = z.strictObject({
   kind: z.literal("swf-script"),
-  tag_code: z.literal([7, 12, 26, 34, 59, 72, 82]),
+  tag_code: z.literal([7, 12, 26, 34, 59, 70, 72, 82, 94]),
   timeline: z
     .strictObject({
       sprite_id: z.int().positive().max(0xffff).nullable(),
