@@ -14,6 +14,7 @@ interface JumpToTest {
 
 interface Arm {
   start: number;
+  testMark: number;
   label: number | undefined;
   end: number;
   condition: string;
@@ -37,6 +38,7 @@ export class Avm2Branches {
   readonly #arms: Arm[] = [];
   #switch: Avm2Switch | undefined;
   #testStart = 0;
+  #testMark = 0;
   #label: number | undefined;
   #loop: JumpToTest | undefined;
 
@@ -75,6 +77,7 @@ export class Avm2Branches {
     if (arm.first && arm.first.kind !== "statements") {
       const other = this.#value(arm);
       this.#testStart = arm.start;
+      this.#testMark = arm.testMark;
       this.#label = arm.label;
       const [yes, no] =
         arm.first.kind === "value"
@@ -85,6 +88,16 @@ export class Avm2Branches {
     }
     if (arm.depth !== 0) throw new ScriptStop("unsupported", source.offset);
     this.#requireEmpty();
+    if (arm.loop && arm.testMark < arm.mark) {
+      const lines = source.statements.splice(arm.testMark);
+      lines.splice(
+        arm.mark - arm.testMark,
+        0,
+        `if (!(${arm.condition})) { break; }`,
+      );
+      source.emit(`while (true) ${block(lines.join("\n"))}`);
+      return;
+    }
     const statements = block(source.statements.splice(arm.mark).join("\n"));
     const arms =
       arm.first === undefined
@@ -116,7 +129,10 @@ export class Avm2Branches {
         throw new ScriptStop("unsupported", source.offset);
       if (loop.body !== undefined) return;
     }
-    if (!source.stack.length) this.#testStart = source.offset;
+    if (!source.stack.length) {
+      this.#testStart = source.offset;
+      this.#testMark = source.statements.length;
+    }
   }
 
   markLabel() {
@@ -233,6 +249,7 @@ export class Avm2Branches {
     this.#arms.push({
       ...(fallback ? { first: { kind: "default" as const, text: prior } } : {}),
       start: this.#testStart,
+      testMark: this.#testMark,
       label: this.#label === this.#testStart - 1 ? this.#label : undefined,
       end: target,
       condition,

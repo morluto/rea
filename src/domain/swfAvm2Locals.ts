@@ -95,6 +95,12 @@ export class Avm2Locals {
     this.#names.set(index, name);
   }
 
+  duplicateReceiver() {
+    const receiver = this.#captureReceiver(this.source.pop().text);
+    this.source.push(receiver, "local");
+    this.source.push(receiver, "local");
+  }
+
   #register(input: AbcCursor, access: "read" | "write") {
     const op = input.byte();
     if (op === (access === "read" ? 0x62 : 0x63)) return input.uint();

@@ -328,6 +328,12 @@ The same order matters with a counter stored on an object. In
 `other.pos` once and uses the saved index for the read. The register
 that supplies the index must match the one saved by the update.
 
+An update such as `load().count++` can reuse a single receiver for the
+read and the write. A temporary such as `receiver4` keeps the result of
+`load()` in the branch or loop body where the call occurs. When
+the loop test needs the receiver on every pass, the listing places the
+lookup and exit check inside `while (true)`.
+
 A field or indexed update can also duplicate a value before copying it to
 a fresh register. For example, a getter in `return item.n++` must run only
 once. A temporary holds the original value when the copy needs an integer
