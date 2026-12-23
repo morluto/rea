@@ -5,6 +5,7 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { expect, it, onTestFinished, vi } from "vitest";
 
 import { createProviderEnvironmentMcpHarness } from "../../support/reverseDebuggerMcpTestHelpers.js";
+import { failureLeaves } from "../../support/lifecycleHarness.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const providerSource = `#!${process.execPath}\nprocess.stdout.write("selected provider\\n");\n`;
@@ -36,11 +37,6 @@ const providerOptions = (provider: string, close: () => Promise<void>) => ({
     close,
   },
 });
-
-const failureLeaves = (reason: unknown): unknown[] =>
-  reason instanceof AggregateError
-    ? reason.errors.flatMap(failureLeaves)
-    : [reason];
 
 it("retains selected provider files after failed close and removes them after owner recovery", async () => {
   const files = await selectedProviderFiles();

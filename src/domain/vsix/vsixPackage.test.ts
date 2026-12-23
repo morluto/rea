@@ -146,36 +146,30 @@ it("admits a ZIP64 interesting member larger than 4 GiB without a digest", () =>
 });
 
 it("derives member kinds from ZIP names", () => {
-  expect(vsixPackagePathKind("extension.vsixmanifest")).toBe("vsixmanifest");
-  expect(vsixPackagePathKind("extension/package.json")).toBe("package_json");
-  expect(vsixPackagePathKind("[Content_Types].xml")).toBe("content_types");
-  expect(vsixPackagePathKind("_rels/.rels")).toBe("opc");
-  expect(vsixPackagePathKind("extension.signature.p7s")).toBe("signature");
-  expect(vsixPackagePathKind(".signature.manifest")).toBe("signature");
-  expect(vsixPackagePathKind("extension/out/extension.js")).toBe("javascript");
-  expect(vsixPackagePathKind("extension/native/addon.node")).toBe(
-    "native_addon",
-  );
-  expect(vsixPackagePathKind("extension/mod.wasm")).toBe("wasm");
-  expect(vsixPackagePathKind("extension/tools/run.sh")).toBe("shell_script");
-  expect(vsixPackagePathKind("extension/bin/helper.exe")).toBe("executable");
-  expect(vsixPackagePathKind("extension/bin/native.DLL")).toBe("executable");
-  expect(vsixPackagePathKind("extension/lib/libnative.so")).toBe("executable");
-  expect(vsixPackagePathKind("extension/lib/libnative.so.1.2")).toBe(
-    "executable",
-  );
-  expect(vsixPackagePathKind("extension/lib/libnative.dylib")).toBe(
-    "executable",
-  );
-  expect(vsixPackagePathKind("extension/lib/also.sol")).toBe("unknown");
-  expect(vsixPackagePathKind("extension/vendor/payload.zip")).toBe(
-    "nested_archive",
-  );
-  expect(vsixPackagePathKind("extension/server/server.jar")).toBe(
-    "nested_archive",
-  );
-  expect(vsixPackagePathKind("extension/lib/App.WAR")).toBe("nested_archive");
-  expect(vsixPackagePathKind("extension/readme.md")).toBe("unknown");
+  const cases = [
+    ["extension.vsixmanifest", "vsixmanifest"],
+    ["extension/package.json", "package_json"],
+    ["[Content_Types].xml", "content_types"],
+    ["_rels/.rels", "opc"],
+    ["extension.signature.p7s", "signature"],
+    [".signature.manifest", "signature"],
+    ["extension/out/extension.js", "javascript"],
+    ["extension/native/addon.node", "native_addon"],
+    ["extension/mod.wasm", "wasm"],
+    ["extension/tools/run.sh", "shell_script"],
+    ["extension/bin/helper.exe", "executable"],
+    ["extension/bin/native.DLL", "executable"],
+    ["extension/lib/libnative.so", "executable"],
+    ["extension/lib/libnative.so.1.2", "executable"],
+    ["extension/lib/libnative.dylib", "executable"],
+    ["extension/lib/also.sol", "unknown"],
+    ["extension/vendor/payload.zip", "nested_archive"],
+    ["extension/server/server.jar", "nested_archive"],
+    ["extension/lib/App.WAR", "nested_archive"],
+    ["extension/readme.md", "unknown"],
+  ] as const;
+  for (const [memberPath, kind] of cases)
+    expect(vsixPackagePathKind(memberPath)).toBe(kind);
 });
 
 it("detects path traversal and eager activation events", () => {

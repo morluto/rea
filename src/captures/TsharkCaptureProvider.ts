@@ -1,9 +1,7 @@
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
+import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
 import { capturedProviderOutput } from "../process/capturedProviderOutput.js";
-import {
-  readerIntegrityFailure,
-  readStableArtifact,
-} from "../resources/index.js";
+import { readStableArtifact } from "../resources/index.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 import {
   recordingProducerFailureDialect,
@@ -26,10 +24,20 @@ import {
 } from "../domain/captures/packetFields.js";
 import {
   parseFieldDiscovery,
+  parseFieldGlossary,
+  selectFieldRecords,
   FIELD_RECORD_BUDGET,
+  type FieldGlossaryParseLimits,
 } from "./parseFieldDiscovery.js";
 import {
-  prlimitArgumentVector,
+  createFieldGlossaryCache,
+  pluginListDigest,
+  FIELD_GLOSSARY_CACHE_BUDGET,
+  FIELD_GLOSSARY_CACHE_MAX_RECORDS,
+  type FieldGlossaryCache,
+  type FieldGlossaryIdentity,
+} from "./fieldGlossaryCache.js";
+import {
   readLinuxResourceLimits,
   type LinuxResourceLimits,
 } from "../process/LinuxResourceLimits.js";
@@ -41,7 +49,7 @@ import {
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { access, mkdir, writeFile } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
+import { join } from "node:path";
 import {
   createAnalysisExecution,
   type AnalysisExecution,
@@ -53,7 +61,10 @@ import {
   ArtifactAnalysisResources,
   type ArtifactAnalysisRuntime,
 } from "../process/ArtifactAnalysisResources.js";
-import { createArtifactAnalysisResources } from "../providers/artifactResourceFailure.js";
+import {
+  createArtifactAnalysisResources,
+  finishArtifactRun,
+} from "../providers/artifactResourceFailure.js";
 import {
   assertArtifactCommandPath,
   selectArtifactCommandPath,
@@ -66,15 +77,16 @@ import {
   AnalysisArtifactChangedError,
   AnalysisOutputError,
   cancelledBy,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
-import { createAnalysisExecutionEvidence } from "../domain/analysisObservation.js";
+import { observedExecutionEvidence } from "../domain/analysisObservation.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import {
   type InspectPacketCaptureInput,
   packetCaptureSchema,
 } from "../domain/captures/packetCapture.js";
 import { err, ok, type Result } from "../domain/result.js";
-import { finalizedResult, runOwned } from "../providers/runOwned.js";
+import { ParseFailureError } from "../domain/parseFailure.js";
 import { runOwnedCommand } from "../process/OwnedCommand.js";
 import { PrivateRuntimeRoot } from "../process/PrivateRuntimeRoot.js";
 import {
@@ -85,18 +97,21 @@ import {
   parseWiresharkVersion,
   selectWiresharkTool,
 } from "../pcap/PcapConfiguration.js";
+import {
+  createOwnedLimiterProbe,
+  prepareLinuxLimiter,
+  PRLIMIT_COMMAND_ENV,
+} from "../process/LinuxLimiterAdmission.js";
 
 const OPERATION = "inspect_packet_capture";
-
 type Launcher = NonNullable<Parameters<typeof runOwnedCommand>[2]>["launcher"];
 
-/** Packet inspection runs only on Linux; discovery and execution share this check. */
 export const tsharkHostSupported = (platform: NodeJS.Platform): boolean =>
   platform === "linux";
 
-/** Inspect selected capture files only, retaining cleanup ownership across failures. */
 export class TsharkCaptureProvider implements PacketCapturePort {
   readonly #resources: ArtifactAnalysisResources;
+  readonly #fieldGlossaryCache: FieldGlossaryCache;
   constructor(
     readonly environment: Readonly<NodeJS.ProcessEnv> = process.env,
     readonly launcher?: Launcher,
@@ -105,7 +120,13 @@ export class TsharkCaptureProvider implements PacketCapturePort {
     readonly platform: NodeJS.Platform = HOST_PLATFORM.platform,
     readonly readArtifact: typeof readStableArtifact = readStableArtifact,
     readonly readLimits: typeof readLinuxResourceLimits = readLinuxResourceLimits,
+    readonly fieldGlossaryCache: FieldGlossaryCache = createFieldGlossaryCache(),
+    readonly fieldGlossaryLimits: FieldGlossaryParseLimits = {
+      maxSourceBytes: FIELD_GLOSSARY_CACHE_BUDGET,
+      maxRecords: FIELD_GLOSSARY_CACHE_MAX_RECORDS,
+    },
   ) {
+    this.#fieldGlossaryCache = fieldGlossaryCache;
     this.#resources = createArtifactAnalysisResources(
       TSHARK_PROVIDER_IDENTITY.id,
       OPERATION,
@@ -137,8 +158,13 @@ export class TsharkCaptureProvider implements PacketCapturePort {
       "inspect_packet_fields",
     );
   }
-  close(): Promise<void> {
-    return this.#resources.close();
+  async close(): Promise<void> {
+    this.#fieldGlossaryCache.clear();
+    try {
+      await this.#resources.close();
+    } finally {
+      this.#fieldGlossaryCache.clear();
+    }
   }
   async #executeRequest(
     input: InspectPacketCaptureInput | InspectPacketFieldsInput,
@@ -146,8 +172,6 @@ export class TsharkCaptureProvider implements PacketCapturePort {
   ): Promise<Result<AnalysisExecution, AnalysisError>> {
     const operation = "path" in input ? OPERATION : "inspect_packet_fields";
     const defaults = "path" in input ? LIMITS : PACKET_FIELD_PRODUCER_LIMITS;
-    // Capture shares the session-adjustable bounded-producer output budget;
-    // the larger glossary default of field discovery stays per call.
     const output =
       "path" in input
         ? resolveProducerOutputBytes(
@@ -155,8 +179,6 @@ export class TsharkCaptureProvider implements PacketCapturePort {
             this.environment,
           )
         : undefined;
-    // An invalid launch seed is refused inside the cleanup boundary below,
-    // after retained cleanup is retried.
     const limits = resolveProducerLimits(defaults, {
       ...input.producer_limits,
       ...(output?.ok === true ? { output_bytes: output.value.value } : {}),
@@ -176,19 +198,19 @@ export class TsharkCaptureProvider implements PacketCapturePort {
     let root: ArtifactAnalysisRuntime | undefined;
     let result: Result<AnalysisExecution, AnalysisError>;
     try {
-      if (options?.signal?.aborted)
+      if (isAborted(options?.signal))
         throw cancelledBy(operation, options.signal);
       await this.#resources.release();
       if (output?.ok === false) throw output.error;
       if (!tsharkHostSupported(this.platform))
         throw new Error(
-          "Packet inspection requires Linux with util-linux prlimit and TShark 4.x (on PATH or through absolute REA_TSHARK_COMMAND) so expanded captures are processed under an enforced address-space limit.",
+          "Packet inspection requires Linux with util-linux prlimit and TShark 4.x or 5.x (on PATH or through absolute REA_TSHARK_COMMAND) so expanded captures are processed under an enforced address-space limit.",
         );
       const selection = selectWiresharkTool(this.environment, "tshark");
       const configured = locateWiresharkTool(selection, this.environment);
       if (configured === undefined)
         throw new Error(
-          `TShark 4.x was not found on PATH; add it to PATH or set absolute ${TSHARK_COMMAND_ENV}.`,
+          `TShark 4.x or 5.x was not found on PATH; add it to PATH or set absolute ${TSHARK_COMMAND_ENV}.`,
         );
       const selectedCommand = await selectArtifactCommandPath(
         configured,
@@ -202,32 +224,50 @@ export class TsharkCaptureProvider implements PacketCapturePort {
         options?.signal,
       );
       const tool = wiresharkExecutableIdentity(toolSnapshot);
-      const configuredLimiter =
-        this.environment.REA_TSHARK_PRLIMIT_COMMAND ?? "/usr/bin/prlimit";
-      if (!isAbsolute(configuredLimiter))
-        throw new Error("REA_TSHARK_PRLIMIT_COMMAND must be absolute.");
-      const selectedLimiter = await selectArtifactCommandPath(
-        configuredLimiter,
-        options?.signal,
-      );
-      const limiter = selectedLimiter.resolvedPath;
-      await access(limiter, constants.X_OK);
+      phase = "workspace";
+      const runtime = await this.createRuntime();
+      root = runtime;
+      this.#resources.retain(runtime, undefined);
+      const snapshotPath = join(runtime.path, "capture");
+      const configurationPath = join(runtime.path, "configuration");
+      await mkdir(configurationPath, { mode: 0o700 });
+      phase = "configuration";
+      const limiter = await prepareLinuxLimiter({
+        environment: this.environment,
+        configurationKey: PRLIMIT_COMMAND_ENV,
+        subject: "processing capture bytes",
+        resources: this.#resources,
+        probe: createOwnedLimiterProbe({
+          resources: this.#resources,
+          runtime,
+          environment: this.environment,
+          launcher: this.launcher,
+          signal: options?.signal,
+          operation,
+          runIdPrefix: "rea-tshark",
+          configurationKey: PRLIMIT_COMMAND_ENV,
+        }),
+        signal: options?.signal,
+        operation,
+        ceilings: {
+          address_space_bytes: limits.address_space_bytes,
+          file_bytes: limits.file_bytes,
+          cpu_seconds: limits.cpu_seconds,
+        },
+        provider: TSHARK_PROVIDER_IDENTITY.id,
+      });
+      const selectedLimiter = limiter.command;
+      const limiterPath = selectedLimiter.resolvedPath;
       const limiterIdentity = await this.#resources.hash(
-        limiter,
+        limiterPath,
         64 * 1024 * 1024,
         options?.signal,
       );
-      effectiveLimits = await this.#resources.readLimits(limits);
-      const limitArguments = prlimitArgumentVector(
-        effectiveLimits,
+      effectiveLimits = limiter.limits;
+      const limitArguments = [
+        ...limiter.arguments,
         selectedCommand.invocationPath,
-      );
-      phase = "workspace";
-      root = await this.createRuntime();
-      this.#resources.retain(root, undefined);
-      const snapshotPath = join(root.path, "capture");
-      const configurationPath = join(root.path, "configuration");
-      await mkdir(configurationPath, { mode: 0o700 });
+      ];
       const execute = async (args: readonly string[]) => {
         capturedOutput = undefined;
         await assertArtifactCommandPath(selectedCommand, operation, {
@@ -240,7 +280,7 @@ export class TsharkCaptureProvider implements PacketCapturePort {
           {
             command: selectedLimiter.invocationPath,
             arguments: [...limitArguments, ...args],
-            ...(root === undefined ? {} : { cwd: root.path }),
+            cwd: runtime.path,
             expectedCommand: null,
             runId: `rea-tshark-${randomUUID()}`,
             hostEnvironment: {
@@ -269,7 +309,7 @@ export class TsharkCaptureProvider implements PacketCapturePort {
         });
         const current = await this.#resources.readCommandAfterRun(
           command,
-          { path: limiter, sha256: limiterIdentity.sha256 },
+          { path: limiterPath, sha256: limiterIdentity.sha256 },
           capturedOutput,
           operation,
         );
@@ -311,13 +351,16 @@ export class TsharkCaptureProvider implements PacketCapturePort {
           );
         return output;
       };
-      phase = "configuration";
       const version = await execute(["--version"]);
       if (parseWiresharkVersion(version.stdout.text, "tshark") === null)
         throw new Error(
-          "Expected TShark 4.x; inspect the selected installation.",
+          "Expected TShark 4.x or 5.x; inspect the selected installation.",
         );
-      const metadata = (args: readonly string[], diagnostics: string) => ({
+      const metadata = (
+        args: readonly string[],
+        diagnostics: string,
+        pluginsDiagnostics?: string,
+      ) => ({
         diagnostics,
         tool: {
           configured_path: configured,
@@ -326,11 +369,14 @@ export class TsharkCaptureProvider implements PacketCapturePort {
           sha256: tool.sha256,
           version_banner: version.stdout.text,
           version_diagnostics: version.stderr.text,
+          ...(pluginsDiagnostics === undefined
+            ? {}
+            : { plugins_diagnostics: pluginsDiagnostics }),
           arguments: [...args],
         },
         resource_limiter: {
-          configured_path: configuredLimiter,
-          path: limiter,
+          configured_path: limiter.configured,
+          path: limiterPath,
           sha256: limiterIdentity.sha256,
           arguments: limitArguments,
         },
@@ -340,11 +386,41 @@ export class TsharkCaptureProvider implements PacketCapturePort {
       if (!("path" in input)) {
         phase = "producer";
         const args = ["-G", "fields"];
-        const output = await execute(args);
+        const plugins = await execute(["-G", "plugins"]);
+        const glossaryIdentity: FieldGlossaryIdentity = {
+          path: command,
+          sha256: tool.sha256,
+          versionBanner: version.stdout.text,
+          pluginsDigest: pluginListDigest(plugins.stdout.text),
+        };
+        const cachedGlossary =
+          this.#fieldGlossaryCache.lookup(glossaryIdentity);
+        let selection: ReturnType<typeof selectFieldRecords>;
+        let fieldsDiagnostics: string;
+        if (cachedGlossary !== undefined) {
+          selection = selectFieldRecords(cachedGlossary, input);
+          fieldsDiagnostics = "";
+        } else {
+          const output = await execute(args);
+          try {
+            const records = parseFieldGlossary(
+              output.stdout.text,
+              this.fieldGlossaryLimits,
+            );
+            if (output.stderr.text === "")
+              this.#fieldGlossaryCache.store(glossaryIdentity, records);
+            selection = selectFieldRecords(records, input);
+          } catch (cause) {
+            if (!(cause instanceof ParseFailureError) || cause.kind !== "limit")
+              throw cause;
+            selection = parseFieldDiscovery(output.stdout.text, input);
+          }
+          fieldsDiagnostics = output.stderr.text;
+        }
         const report = packetFieldsCatalogSchema.parse({
           selection: input,
-          ...parseFieldDiscovery(output.stdout.text, input),
-          ...metadata(args, output.stderr.text),
+          ...selection,
+          ...metadata(args, fieldsDiagnostics, plugins.stderr.text),
           limits: {
             ...limits,
             ...effectiveLimits,
@@ -357,7 +433,7 @@ export class TsharkCaptureProvider implements PacketCapturePort {
             subject: { path: command, sha256: tool.sha256, format: "file" },
             limitations: [
               "Protocol and field registrations describe the selected installation, not traffic observed in a capture. Duplicate abbreviations remain distinct producer records with source line numbers.",
-              "Each request probes again without caching. The private empty personal profile does not fingerprint or isolate installed libraries, global configuration or plugins; they remain trusted.",
+              "Glossary dumps with empty stderr can be cached in memory for the selected TShark identity (path, digest, version banner, installed plugin list) and reused across pages until the tool or its plugins change; closing the provider drops the snapshot. The private empty personal profile does not isolate installed libraries, global configuration or plugins; their contents remain trusted and are not fully fingerprinted.",
               "No capture file, interface or device is opened. Resource ceilings do not constitute an OS sandbox. Selected producer output budget is reported in limits.output_bytes and can be changed with producer_limits.output_bytes. Selected record representation remains independently capped at 8 MiB before expansion.",
             ],
           }),
@@ -416,8 +492,6 @@ export class TsharkCaptureProvider implements PacketCapturePort {
           );
         phase = "producer";
         resourcePath = "path" in input ? input.path : command;
-        // TShark resolves `-e` aliases before emitting canonical field names;
-        // the command arguments, not output names, own field selection.
         const parsedPackets = await parsePacketOutput(
           output.stdout.text,
           input.packet_limit,
@@ -493,28 +567,19 @@ export class TsharkCaptureProvider implements PacketCapturePort {
         limits: { selected: limits, defaults, output: outputControl },
         effectiveLimits,
         observedOutput: capturedOutput,
-        configurationHelp:
-          "On Linux, supply TShark 4.x on PATH or through absolute REA_TSHARK_COMMAND, and util-linux prlimit through REA_TSHARK_PRLIMIT_COMMAND (default /usr/bin/prlimit).",
-        readerIntegrity: (failure) =>
-          readerIntegrityFailure(operation, resourcePath, failure),
+        configurationHelp: toolSetupRemediation(
+          "tshark",
+          "On Linux, supply TShark 4.x or 5.x on PATH or through absolute REA_TSHARK_COMMAND, and util-linux prlimit through REA_TSHARK_PRLIMIT_COMMAND (default /usr/bin/prlimit).",
+        ),
       });
       result = err(classifyProviderFailure(cause, dialect));
     }
-    const completed = result;
-    return finalizedResult(
-      await runOwned(async () => completed, {
-        providerId: this.#resources.providerId,
-        operation,
-        signal: options?.signal,
-        close: () => this.#resources.release(),
-        partial: (execution) =>
-          createAnalysisExecutionEvidence(
-            operation,
-            input,
-            execution,
-            "observed",
-          ),
-      }),
+    return finishArtifactRun(
+      this.#resources,
+      result,
+      observedExecutionEvidence(operation, input),
+      operation,
+      options?.signal,
     );
   }
 }

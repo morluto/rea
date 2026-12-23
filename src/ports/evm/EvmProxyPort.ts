@@ -9,7 +9,6 @@ import type {
   ProviderIdentity,
 } from "../AnalysisProvider.js";
 
-/** Port for offline proxy recognition over one local bytecode carrier. */
 export interface EvmProxyPort {
   readonly identity: ProviderIdentity;
   close?(): Promise<void>;

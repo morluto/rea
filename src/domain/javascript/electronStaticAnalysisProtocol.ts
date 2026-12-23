@@ -13,6 +13,7 @@ import {
 } from "./electronStaticAnalysisValues.js";
 import {
   isNullishJavaScriptSyntax,
+  readExactJavaScriptLiteral,
   staticObjectProperty,
   unwrapJavaScriptExpression,
 } from "./javascriptAstValues.js";
@@ -23,7 +24,6 @@ import type { JavaScriptFindingContext } from "./javascriptStaticAnalysisState.j
 type Role = ElectronProtocolFinding["role"];
 type Session = ElectronProtocolFinding["session"];
 
-/** Electron's `CustomScheme` privileges for `protocol.registerSchemesAsPrivileged`. */
 const PRIVILEGE_NAMES = [
   "allowExtensions",
   "allowServiceWorkers",
@@ -38,6 +38,7 @@ const PRIVILEGE_NAMES = [
 
 const HANDLERS = new Set([
   "handle",
+  "registerProtocol",
   "registerFileProtocol",
   "registerHttpProtocol",
   "registerStringProtocol",
@@ -45,6 +46,7 @@ const HANDLERS = new Set([
   "registerStreamProtocol",
 ]);
 const INTERCEPTORS = new Set([
+  "interceptProtocol",
   "interceptFileProtocol",
   "interceptHttpProtocol",
   "interceptStringProtocol",
@@ -52,11 +54,6 @@ const INTERCEPTORS = new Set([
   "interceptStreamProtocol",
 ]);
 
-/**
- * Inspect custom URL scheme registrations: `app.setAsDefaultProtocolClient`,
- * `protocol.registerSchemesAsPrivileged`, and scheme handlers or interceptors
- * on `protocol` or `session.defaultSession.protocol`.
- */
 export const inspectElectronProtocolNode = (
   node: t.Node,
   context: JavaScriptFindingContext,
@@ -78,7 +75,6 @@ export const inspectElectronProtocolNode = (
   const target = protocolTarget(path);
   if (target === undefined) return;
   if (target.api === "registerSchemesAsPrivileged") {
-    // This global API is exported by the module, not session.protocol.
     if (target.session === "default-protocol")
       inspectPrivilegedSchemes(node, target.session, context);
     return;
@@ -88,8 +84,6 @@ export const inspectElectronProtocolNode = (
     : INTERCEPTORS.has(target.api)
       ? "interceptor"
       : undefined;
-  // handle installs its own native callback and invokes the supplied handler
-  // only when a request arrives; a missing handler does not prevent registration.
   if (
     role !== undefined &&
     (target.api === "handle" || !handlerKnownMissing(node))
@@ -103,11 +97,9 @@ export const inspectElectronProtocolNode = (
     });
 };
 
-/** Legacy native registration APIs require a callback before installing it. */
 const handlerKnownMissing = (
   node: t.CallExpression | t.OptionalCallExpression,
 ): boolean => {
-  // A spread can supply the callback at runtime.
   if (node.arguments.slice(0, 2).some((value) => t.isSpreadElement(value)))
     return false;
   const handler = typeless(argumentNode(node.arguments[1]));
@@ -130,18 +122,13 @@ const protocolTarget = (
   return undefined;
 };
 
-/** Record one finding per array entry; a non-literal list stays one dynamic finding. */
 const inspectPrivilegedSchemes = (
   node: t.CallExpression | t.OptionalCallExpression,
   session: Session,
   context: JavaScriptFindingContext,
 ): void => {
-  // TypeScript assertions such as `[...] as const` do not change the value.
   const list = typeless(argumentNode(node.arguments[0]));
-  // Electron converts the argument to `CustomScheme[]`; other syntax registers nothing.
   if (isKnownNonArray(list)) return;
-  // Electron converts every entry or throws, so one entry that cannot be a
-  // `CustomScheme` means the call registers nothing.
   if (t.isArrayExpression(list) && list.elements.some(isKnownInvalidEntry))
     return;
   const entries = t.isArrayExpression(list) ? list.elements : [list];
@@ -171,12 +158,10 @@ const isKnownNonArray = (node: t.Node | undefined): boolean =>
   t.isFunction(node) ||
   t.isClassExpression(node);
 
-/** A hole, non-object syntax, or an object whose `scheme` is known absent. */
 const isKnownInvalidEntry = (
   entry: t.ArrayExpression["elements"][number],
 ): boolean => {
   if (entry === null) return true;
-  // A spread can contribute any entries at runtime.
   if (t.isSpreadElement(entry)) return false;
   const candidate = typeless(entry);
   if (
@@ -199,11 +184,6 @@ const isKnownInvalidEntry = (
   );
 };
 
-/**
- * Privilege keys whose effective (last) value is literal `true`; null when the
- * object is not a literal with static keys or a privilege value is not a
- * boolean literal. A later key wins, as at runtime.
- */
 const enabledPrivileges = (
   entry: t.Node | undefined,
   context: JavaScriptFindingContext,
@@ -220,9 +200,6 @@ const enabledPrivileges = (
     context.accumulator.unknownFindings += 1;
     return null;
   }
-  // The shared object rules own spreads, accessors, `__proto__` setters and
-  // nullish spreads. Only Electron's privilege names are read, so the work
-  // stays linear in the object size.
   const enabled: string[] = [];
   for (const name of PRIVILEGE_NAMES) {
     const lookup = staticObjectProperty(
@@ -235,22 +212,29 @@ const enabledPrivileges = (
       context.accumulator.unknownFindings += 1;
       return null;
     }
-    const value = typeless(lookup.value);
-    // An unknown value may enable the privilege, so the set is unknown.
-    if (!t.isBooleanLiteral(value)) {
+    const value = exactBoolean(lookup.value);
+    if (value === undefined) {
       context.accumulator.unknownFindings += 1;
       return null;
     }
-    if (value.value) enabled.push(name);
+    if (value) enabled.push(name);
   }
   return enabled.toSorted();
 };
 
+const exactBoolean = (node: t.Node | undefined): boolean | undefined => {
+  const value = typeless(node);
+  if (t.isBooleanLiteral(value)) return value.value;
+  if (!t.isUnaryExpression(value, { operator: "!" })) return undefined;
+  const operand = readExactJavaScriptLiteral(value.argument);
+  if (operand.found) return !operand.value;
+  const negated = exactBoolean(value.argument);
+  return negated === undefined ? undefined : !negated;
+};
+
 interface ProtocolInput {
   readonly node: t.CallExpression | t.OptionalCallExpression;
-  /** The source range reported for this finding; defaults to the call. */
   readonly located?: t.Node;
-  /** Array position for one of several entries passed to a single call. */
   readonly entry?: number;
   readonly api: string;
   readonly role: Role;
@@ -263,16 +247,21 @@ const addProtocol = (
   context: JavaScriptFindingContext,
   input: ProtocolInput,
 ): void => {
-  // An omitted, `undefined` or `null` scheme is known absence, not an unknown.
   const schemeNode = typeless(input.scheme);
   if (schemeNode === undefined || isNullishJavaScriptSyntax(schemeNode)) return;
   const located = input.located ?? input.node;
   const scheme = schemeValue(context, input.scheme, located);
   if (scheme.status === "dynamic") context.accumulator.unknownFindings += 1;
+  const role =
+    input.api === "handle" &&
+    scheme.status === "literal" &&
+    (scheme.value === "http" || scheme.value === "https")
+      ? "interceptor"
+      : input.role;
   const finding: ElectronProtocolFinding = {
     ...electronCandidateAuthority(input.node.callee, context),
     api: input.api,
-    role: input.role,
+    role,
     scheme,
     session: input.session,
     enabled_privileges: input.privileges ?? null,

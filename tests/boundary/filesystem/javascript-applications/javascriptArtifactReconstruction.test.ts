@@ -55,7 +55,10 @@ import {
   javaScriptSemanticGraphSchema,
   type JavaScriptSemanticGraph,
 } from "../../../../src/domain/javascript/javascriptSemanticGraph.js";
-import { writeJavaScriptArtifactFixture } from "../../../fixtures/javascriptArtifactApplication.js";
+import {
+  fixtureDirectory,
+  writeJavaScriptArtifactFixture,
+} from "../../../fixtures/javascriptArtifactApplication.js";
 import { writeFixtureFiles } from "../../../support/javascriptApplicationFixture.js";
 
 it("does not let a known-absent optional import erase another application's page", async () => {
@@ -94,6 +97,31 @@ it("does not let a known-absent optional import erase another application's page
   ).toHaveLength(1);
 });
 
+const expectUnavailableRendererMapping = (
+  graph: JavaScriptApplicationGraph,
+): void => {
+  const roles = graph.nodes.filter(({ kind }) => kind === "electron-renderer");
+  expect(roles).toHaveLength(1);
+  const role = roles[0];
+  if (role === undefined) throw new Error("Missing renderer");
+  expect(role.observations).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        properties: expect.objectContaining({
+          resolved_path: null,
+          resolution_status: "unavailable",
+        }),
+      }),
+    ]),
+  );
+  expect(
+    graph.edges.filter(
+      ({ source_node_id, relation }) =>
+        source_node_id === role.node_id && relation === "maps_to",
+    ),
+  ).toEqual([]);
+};
+
 const moduleFactRoles = (graph: JavaScriptApplicationGraph): string[] =>
   graph.nodes.flatMap(({ observations }) =>
     observations.flatMap(({ properties }) => {
@@ -117,12 +145,10 @@ it("returns static and application facts without semantic analysis in structure-
     format: "directory",
     semantic_analysis: "structure-only",
   });
-  // Application structure is still derived from static facts.
   expect(
     result.graph.nodes.some(({ kind }) => kind === "electron-renderer"),
   ).toBe(true);
   expect(result.statistics.parse_failures).toBe(0);
-  // No semantic content beyond module scaffolding, and the omission is stated.
   expect(
     result.semantic_graph.nodes.every(({ kind }) => kind === "module"),
   ).toBe(true);
@@ -130,8 +156,6 @@ it("returns static and application facts without semantic analysis in structure-
   expect(
     result.limitations.some((text) => text.includes("structure-only")),
   ).toBe(true);
-  // Skipped semantic facts stay partial in structured coverage, including the
-  // application graph that would otherwise claim the missing exports examined.
   expect(result.semantic_graph.coverage).toMatchObject({
     status: "partial",
     truncated: false,
@@ -393,7 +417,6 @@ it.each(["unselected", "unavailable"] as const)(
       );
       const entry = files.files.find(({ path }) => path === "shared/main.cjs");
       if (entry === undefined) throw new Error("Missing inventoried entry");
-      // The unavailable variant injects the reader boundary, not an actual I/O failure.
       const partial =
         omission === "unselected"
           ? files
@@ -418,28 +441,7 @@ it.each(["unselected", "unavailable"] as const)(
         partial,
         (await analyzeArtifactFiles(partial)).analysis,
       );
-      const roles = graph.nodes.filter(
-        ({ kind }) => kind === "electron-renderer",
-      );
-      expect(roles).toHaveLength(1);
-      const role = roles[0];
-      if (role === undefined) throw new Error("Missing renderer");
-      expect(role.observations).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            properties: expect.objectContaining({
-              resolved_path: null,
-              resolution_status: "unavailable",
-            }),
-          }),
-        ]),
-      );
-      expect(
-        graph.edges.filter(
-          ({ source_node_id, relation }) =>
-            source_node_id === role.node_id && relation === "maps_to",
-        ),
-      ).toEqual([]);
+      expectUnavailableRendererMapping(graph);
     } finally {
       await reader.close();
     }
@@ -469,7 +471,6 @@ it("keeps imported loadFile ownership unknown across an application projection o
         ({ specifier }) => specifier === "./window.cjs",
       ),
     ).toBe(true);
-    // Exercise the production omission boundary without bypassing its memory guard.
     const graph = await immutableArtifactGraph(snapshot, files, {
       ...analysis,
       files: analysis.files.map((file) =>
@@ -485,28 +486,7 @@ it("keeps imported loadFile ownership unknown across an application projection o
           : file,
       ),
     });
-    const roles = graph.nodes.filter(
-      ({ kind }) => kind === "electron-renderer",
-    );
-    expect(roles).toHaveLength(1);
-    const role = roles[0];
-    if (role === undefined) throw new Error("Missing renderer");
-    expect(role.observations).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          properties: expect.objectContaining({
-            resolved_path: null,
-            resolution_status: "unavailable",
-          }),
-        }),
-      ]),
-    );
-    expect(
-      graph.edges.filter(
-        ({ source_node_id, relation }) =>
-          source_node_id === role.node_id && relation === "maps_to",
-      ),
-    ).toEqual([]);
+    expectUnavailableRendererMapping(graph);
   } finally {
     await reader.close();
   }
@@ -546,7 +526,6 @@ it("keeps known IPC pairings when a different Electron value is dynamic", async 
         ambiguous_renderer_transmissions: 0,
       });
 
-      // An unselected source map cannot hide an IPC handler.
       const withoutMap = await readJavaScriptArtifactFiles(
         reader,
         snapshot,
@@ -566,8 +545,6 @@ it("keeps known IPC pairings when a different Electron value is dynamic", async 
         nonJsResult.electronSummary.ipc.paired_renderer_transmissions,
       ).toBe(1);
 
-      // A source outside the requested scope can hide a competing IPC handler,
-      // even when the observed sender and handler have a known package owner.
       const selected = await readJavaScriptArtifactFiles(
         reader,
         snapshot,
@@ -793,7 +770,6 @@ it("keeps IPC pairings uncertain when source examination is incomplete", async (
       });
     }
 
-    // An incomplete inventory may hide another JavaScript source altogether.
     const incomplete = {
       ...snapshot,
       coverage: { ...snapshot.coverage, status: "unknown" as const },
@@ -819,7 +795,6 @@ it("does not pair IPC when the Electron wrapper walk hits its depth limit", asyn
       "}".repeat(depth);
     return `const e=require("electron");e.contextBridge.exposeInMainWorld("desktop",{${nested}});`;
   };
-  // Without the traversal limit, the same wrapper reveals a competing handler.
   const shallow = analyzeJavaScriptStaticSource(source(2));
   expect(shallow.electron.ipc).toEqual(
     expect.arrayContaining([
@@ -942,7 +917,6 @@ it("keeps a loadFile owner unknown when a sibling manifest is unavailable in the
       ({ path }) => path === "app/package.json",
     );
     if (manifest === undefined) throw new Error("Missing inventoried manifest");
-    // Inject the reader boundary's unavailable projection, not a fabricated graph.
     const partial = {
       ...files,
       files: files.files.filter(({ path }) => path !== manifest.path),
@@ -964,28 +938,7 @@ it("keeps a loadFile owner unknown when a sibling manifest is unavailable in the
       partial,
       (await analyzeArtifactFiles(partial)).analysis,
     );
-    const roles = graph.nodes.filter(
-      ({ kind }) => kind === "electron-renderer",
-    );
-    expect(roles).toHaveLength(1);
-    const role = roles[0];
-    if (role === undefined) throw new Error("Missing renderer");
-    expect(role.observations).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          properties: expect.objectContaining({
-            resolved_path: null,
-            resolution_status: "unavailable",
-          }),
-        }),
-      ]),
-    );
-    expect(
-      graph.edges.filter(
-        ({ source_node_id, relation }) =>
-          source_node_id === role.node_id && relation === "maps_to",
-      ),
-    ).toEqual([]);
+    expectUnavailableRendererMapping(graph);
   } finally {
     await reader.close();
   }
@@ -1221,7 +1174,6 @@ const expectWorkerExportFacts = (
   semantic: JavaScriptSemanticGraph,
   file: JavaScriptArtifactFile,
 ): void => {
-  // File-local projection precedes pruning to exported module facts.
   const privateFunction = semantic.nodes.find(
     ({ kind, label, identity }) =>
       kind === "function" &&
@@ -1810,12 +1762,6 @@ const reconstructAsarArchive = async (
     expect.arrayContaining([...expectedNodes]),
   );
   return result;
-};
-
-const fixtureDirectory = async (): Promise<string> => {
-  const root = await createTestTempDirectory("rea-javascript-artifact-");
-  await writeJavaScriptArtifactFixture(root);
-  return root;
 };
 
 for (const extension of ["ts", "tsx", "mts", "cts", "js", "mjs", "cjs"]) {

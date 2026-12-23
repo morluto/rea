@@ -13,6 +13,7 @@ import {
   sanitizeBrowserUrl,
   type InspectWebPageInput,
   type ListBrowserTargetsInput,
+  FILE_PAGE_ORIGIN,
 } from "../domain/browserObservation.js";
 import {
   browserTargetListSchema,
@@ -25,10 +26,12 @@ import {
   type WebBundleAnalysisAdmission,
 } from "./IsolatedWebBundleAnalyzer.js";
 import { sourceMapsWithCaptureExclusions } from "../domain/webSourceMapCoverage.js";
-import type {
-  AnalyzeWebBundleInput,
-  WebBundleAnalysis,
-  WebSourceMaps,
+import {
+  webSourceMapFetchPartialObservationSchema,
+  type AnalyzeWebBundleInput,
+  type WebBundleAnalysis,
+  type WebSourceMaps,
+  type WebBundleAcquisitionPartialObservation,
 } from "../domain/webBundleAnalysis.js";
 import {
   webObservationSessionSchema,
@@ -41,28 +44,20 @@ import {
   type WebMcpDiscovery,
 } from "../domain/webMcpDiscovery.js";
 import {
-  browserCaptureComparisonSchema,
-  compareBrowserCaptures,
-  type BrowserCaptureComparison,
-  type BrowserCaptureComparisonInput,
-} from "../domain/browserCaptureComparison.js";
-import {
-  webScreenshotDiffSchema,
   webScreenshotSchema,
   type CaptureWebScreenshotInput,
-  type CompareWebScreenshotsInput,
   type WebScreenshot,
-  type WebScreenshotDiff,
 } from "../domain/webScreenshot.js";
 import {
   AnalysisError,
   type AnalysisPartialObservation,
 } from "../domain/analysisErrorBase.js";
+import { analysisErrorWithCancellation } from "../domain/analysisErrorCancellation.js";
 import { providerCleanupErrorFromFailures } from "../domain/analysisErrorCleanup.js";
 import {
-  AnalysisInputError,
   cancelledBy,
   carriedReason,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import { BrowserObservationError } from "../domain/browserObservationError.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
@@ -92,30 +87,26 @@ import { CdpCommandRejection } from "./CdpCommandRejection.js";
 import { observeCdpSession } from "./CdpObservationSession.js";
 import { discoverWebMcp } from "./CdpWebMcpDiscovery.js";
 import { captureCdpScreenshot } from "./CdpScreenshot.js";
-import { comparePngScreenshots } from "../domain/pngVisualDiff.js";
+import { ArtifactResourceScope } from "../resources/index.js";
+import { artifactCloseFailureDialect } from "../providers/artifactCloseFailure.js";
+import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 
-import { CDP_BROWSER_PROVIDER_IDENTITY } from "./providerIdentities.js";
+import { CDP_BROWSER_PROVIDER_IDENTITY } from "../domain/comparisonEvidenceIdentity.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
 import {
   CdpTargetSessionOwner,
   bindCdpTransportCleanup,
 } from "./CdpTargetSessionOwner.js";
 import { errorMessage } from "../kernel/errorMessage.js";
-const CLEANUP_DOMAINS = [
-  "Network",
-  "Debugger",
-  "Runtime",
-  "Page",
-  "WebMCP",
-] as const;
-
-/** Passive browser observation through a selected user-owned CDP endpoint. */
+import { RetryableClose } from "../kernel/RetryableClose.js";
+import { fileScopeKey, fileUrlScopeKey } from "./CdpFileScope.js";
 export class CdpBrowserProvider implements BrowserObservationPort {
   readonly #owner = new CdpTargetSessionOwner();
+  readonly #unclosedFiles = new ArtifactResourceScope();
   readonly #bundleAnalyzer: IsolatedWebBundleAnalyzer;
   #activeOperations = 0;
   #closing = false;
-  #closePromise: Promise<void> | undefined;
+  readonly #closeAttempt = new RetryableClose();
   readonly #idleWaiters = new Set<() => void>();
 
   readonly #memberMutationAllowance: () => Result<
@@ -123,10 +114,6 @@ export class CdpBrowserProvider implements BrowserObservationPort {
     ConfigurationError
   >;
 
-  /**
-   * `memberMutationAllowance` resolves the accepted operation's allowance at
-   * each bundle analysis; the default applies when the host selects none.
-   */
   constructor(
     admission?: WebBundleAnalysisAdmission,
     memberMutationAllowance: () => Result<
@@ -140,17 +127,28 @@ export class CdpBrowserProvider implements BrowserObservationPort {
 
   async close(): Promise<void> {
     this.#closing = true;
-    this.#closePromise ??= this.#closeResources().catch((cause: unknown) => {
-      this.#closePromise = undefined;
-      throw cause;
-    });
-    return await this.#closePromise;
+    return await this.#closeAttempt.run(() => this.#closeResources());
   }
 
   async #closeResources(): Promise<void> {
+    const drained = this.#waitForActiveOperations();
     const outcomes = await Promise.allSettled([
-      this.#closeTransports(),
+      drained.then(() => this.#owner.close()),
       this.#bundleAnalyzer.close(),
+      drained.then(async () => {
+        try {
+          await this.#unclosedFiles.retryCleanup();
+        } catch (cause: unknown) {
+          throw classifyProviderFailure(
+            cause,
+            artifactCloseFailureDialect(
+              CDP_BROWSER_PROVIDER_IDENTITY.id,
+              "analyze_web_bundle",
+              "retained browser page files",
+            ),
+          );
+        }
+      }),
     ]);
     const failures = outcomes.flatMap((outcome) =>
       outcome.status === "rejected" ? [outcome.reason as unknown] : [],
@@ -169,10 +167,9 @@ export class CdpBrowserProvider implements BrowserObservationPort {
     }
   }
 
-  async #closeTransports(): Promise<void> {
+  async #waitForActiveOperations(): Promise<void> {
     while (this.#activeOperations > 0)
       await new Promise<void>((resolve) => this.#idleWaiters.add(resolve));
-    await this.#owner.close();
   }
 
   async #withAdmission<Value>(
@@ -219,11 +216,14 @@ export class CdpBrowserProvider implements BrowserObservationPort {
       const endpoint = await openCdpEndpoint(
         input.cdp_endpoint,
         "list_browser_targets",
-        options.signal,
-        selectedCdpDiscoveryTimeoutMs(input.discovery_timeout_ms),
-        this.#owner,
-        undefined,
-        { reuseBrowserSocket: true },
+        {
+          signal: options.signal,
+          discoveryTimeoutMs: selectedCdpDiscoveryTimeoutMs(
+            input.discovery_timeout_ms,
+          ),
+          owner: this.#owner,
+          reuseBrowserSocket: true,
+        },
       );
       if (endpoint.connection !== undefined) {
         if (endpoint.reusableBrowserSocket === true)
@@ -236,6 +236,7 @@ export class CdpBrowserProvider implements BrowserObservationPort {
         input.allowed_origins.length === 0
           ? undefined
           : new Set(input.allowed_origins),
+        new Set(input.allowed_file_paths.map(fileScopeKey)),
       );
       return ok(
         browserTargetListSchema.parse({
@@ -246,7 +247,12 @@ export class CdpBrowserProvider implements BrowserObservationPort {
             ...(discovery.limitations ?? []),
             input.allowed_origins.length === 0
               ? "All page targets with supported HTTP(S) URLs and a validated CDP transport are listed."
-              : "Only page targets with a validated CDP transport whose current URL matches an explicitly requested exact origin are listed.",
+              : "HTTP(S) page targets are listed only when their current URL matches an explicitly requested exact origin and they have a validated CDP transport.",
+            ...(input.allowed_file_paths.length === 0
+              ? []
+              : [
+                  "file: page targets are listed only when their URL names an allowed file path exactly.",
+                ]),
             ...(selected.unconnectable === 0
               ? []
               : [
@@ -299,7 +305,6 @@ export class CdpBrowserProvider implements BrowserObservationPort {
     input: AnalyzeWebBundleInput,
     options: ExecutionOptions,
   ): Promise<Result<WebBundleAnalysis, AnalysisError>> {
-    // An invalid setting is refused before capture, never replaced by the default.
     const memberMutationAllowance = this.#memberMutationAllowance();
     if (!memberMutationAllowance.ok) return memberMutationAllowance;
     const admission = await this.#bundleAnalyzer.reserve();
@@ -321,21 +326,19 @@ export class CdpBrowserProvider implements BrowserObservationPort {
           options.signal,
         );
         if (!fetched.ok) {
-          const partial = fetched.error.partialObservation;
-          if (
-            partial !== undefined &&
-            "kind" in partial &&
-            partial.kind === "web-source-map-fetch"
-          )
+          const partial = webSourceMapFetchPartialObservationSchema.safeParse(
+            fetched.error.partialObservation,
+          );
+          if (partial.success)
             fetched.error.partialObservation = {
               kind: "web-bundle-acquisition",
               inspection: captured.inspection,
               source_maps: sourceMapsWithCaptureExclusions(
-                partial.source_maps,
+                partial.data.source_maps,
                 captured.inspection.completeness.excluded,
               ),
               analysis_status: "not_performed",
-            };
+            } satisfies WebBundleAcquisitionPartialObservation;
           else fetched.error.retainPartialObservation(captured.inspection);
           return err(fetched.error);
         }
@@ -357,8 +360,7 @@ export class CdpBrowserProvider implements BrowserObservationPort {
         memberMutationAllowance.value,
       );
     } catch (cause: unknown) {
-      // Capture and analyzer work can still throw the exact caller reason.
-      if (options.signal?.aborted === true && cause === options.signal.reason) {
+      if (isAborted(options.signal) && cause === options.signal.reason) {
         return err(
           cancelledBy(
             "analyze_web_bundle",
@@ -435,25 +437,34 @@ export class CdpBrowserProvider implements BrowserObservationPort {
     }
   }
 
-  async compareCaptures(
-    input: BrowserCaptureComparisonInput,
-  ): Promise<Result<BrowserCaptureComparison, AnalysisError>> {
-    try {
-      return ok(
-        browserCaptureComparisonSchema.parse(compareBrowserCaptures(input)),
-      );
-    } catch (cause: unknown) {
-      return err(providerError(cause, "compare_web_captures"));
-    }
-  }
-
   async captureScreenshot(
     input: CaptureWebScreenshotInput,
     options: ExecutionOptions = {},
   ): Promise<Result<WebScreenshot, AnalysisError>> {
-    return await this.#withAdmission("capture_web_screenshot", () =>
-      this.#captureScreenshot(input, options),
-    );
+    return await this.#withAdmission("capture_web_screenshot", async () => {
+      try {
+        return await this.#unclosedFiles.run(() =>
+          this.#captureScreenshot(input, options),
+        );
+      } catch (cause: unknown) {
+        const failure = classifyProviderFailure(
+          cause,
+          artifactCloseFailureDialect(
+            CDP_BROWSER_PROVIDER_IDENTITY.id,
+            "capture_web_screenshot",
+            "retained browser page files",
+          ),
+        );
+        return err(
+          isAborted(options.signal)
+            ? analysisErrorWithCancellation(
+                failure,
+                cancelledBy("capture_web_screenshot", options.signal),
+              )
+            : failure,
+        );
+      }
+    });
   }
 
   async #captureScreenshot(
@@ -467,8 +478,16 @@ export class CdpBrowserProvider implements BrowserObservationPort {
             input,
             "capture_web_screenshot",
             options,
-            captureCdpScreenshot,
+            (context) =>
+              captureCdpScreenshot(context, (handle, resource) => {
+                this.#unclosedFiles.retain({
+                  kind: "file-handle",
+                  resource,
+                  handle,
+                });
+              }),
             this.#owner,
+            (screenshot) => screenshot,
           ),
         ),
       );
@@ -476,22 +495,6 @@ export class CdpBrowserProvider implements BrowserObservationPort {
       return err(
         providerError(cause, "capture_web_screenshot", options.signal),
       );
-    }
-  }
-
-  async compareScreenshots(
-    input: CompareWebScreenshotsInput,
-  ): Promise<Result<WebScreenshotDiff, AnalysisError>> {
-    try {
-      return ok(webScreenshotDiffSchema.parse(comparePngScreenshots(input)));
-    } catch (cause: unknown) {
-      if (cause instanceof TypeError)
-        return err(
-          new AnalysisInputError("compare_web_screenshots", { cause }, [
-            { path: [], reason: "invalid_format", message: cause.message },
-          ]),
-        );
-      return err(providerError(cause, "compare_web_screenshots"));
     }
   }
 
@@ -511,7 +514,6 @@ export class CdpBrowserProvider implements BrowserObservationPort {
   }
 }
 
-/** Facts and transport handed to one target operation. */
 interface CdpTargetOperationSession<Input> {
   readonly connection: CdpTargetSession["connection"];
   readonly sessionId: CdpTargetSession["sessionId"];
@@ -522,7 +524,6 @@ interface CdpTargetOperationSession<Input> {
   readonly progress?: NonNullable<ExecutionOptions["progress"]>;
 }
 
-/** Authorize one discovered target, run work in its session, and release or close REA's socket. */
 const withTargetSession = async <
   Input extends Pick<
     InspectWebPageInput,
@@ -547,15 +548,13 @@ const withTargetSession = async <
   const commandTimeoutMs = selectedCdpCommandTimeoutMs(
     input.command_timeout_ms,
   );
-  const endpoint = await openCdpEndpoint(
-    input.cdp_endpoint,
-    operation,
-    options.signal,
+  const endpoint = await openCdpEndpoint(input.cdp_endpoint, operation, {
+    signal: options.signal,
     discoveryTimeoutMs,
     owner,
     commandTimeoutMs,
-    { reuseBrowserSocket: true },
-  );
+    reuseBrowserSocket: true,
+  });
   let targetSession: CdpTargetSession | undefined;
   let attachAttempted = false;
   let attachRejected = false;
@@ -567,9 +566,12 @@ const withTargetSession = async <
           input,
           operation,
         );
-        // The authorization owner already derived the target origin scope.
         const scopedInput =
-          input.allowed_origins.length > 0
+          input.allowed_origins.length > 0 &&
+          !(
+            "allowed_file_paths" in input &&
+            (input.allowed_file_paths as readonly string[]).length > 0
+          )
             ? input
             : { ...input, allowed_origins: [...allowedOrigins] };
         if (endpoint.connection === undefined) {
@@ -621,7 +623,6 @@ const withTargetSession = async <
           if (targetSession !== undefined)
             await closeCdpTargetSession(
               targetSession,
-              CLEANUP_DOMAINS,
               options.signal,
               owner,
               endpoint.reusableBrowserSocket === true,
@@ -631,8 +632,6 @@ const withTargetSession = async <
             endpoint.connection !== targetSession?.connection
           ) {
             if (endpoint.reusableBrowserSocket === true) {
-              // A correlated rejection confirms this attach created no session.
-              // A lost or unusable reply can leave an attachment on the socket.
               if (attachAttempted && !attachRejected)
                 await owner.evictBrowserSocket(endpoint.connection);
               else await owner.releaseBrowserSocket(endpoint.connection);
@@ -663,6 +662,7 @@ const withTargetSession = async <
 const selectTargets = (
   discovery: CdpEndpointDiscovery,
   allowedOrigins: ReadonlySet<string> | undefined,
+  allowedFiles: ReadonlySet<string>,
 ): {
   readonly allowed: readonly BrowserTargetList["targets"][number][];
   readonly excluded: BrowserTargetList["excluded"];
@@ -679,11 +679,15 @@ const selectTargets = (
       continue;
     }
     const url = sanitizeBrowserUrl(target.url);
-    if (url.origin === null) {
-      unsupportedUrl += 1;
-      continue;
-    }
-    if (allowedOrigins !== undefined && !allowedOrigins.has(url.origin)) {
+    let origin = url.origin;
+    if (origin === null) {
+      const fileKey = fileUrlScopeKey(target.url);
+      if (fileKey === undefined || !allowedFiles.has(fileKey)) {
+        unsupportedUrl += 1;
+        continue;
+      }
+      origin = FILE_PAGE_ORIGIN;
+    } else if (allowedOrigins !== undefined && !allowedOrigins.has(origin)) {
       disallowedOrigin += 1;
       continue;
     }
@@ -696,7 +700,7 @@ const selectTargets = (
       type: target.type,
       title: target.title,
       url: url.url,
-      origin: url.origin,
+      origin,
       attached: target.attached,
     });
   }
@@ -723,7 +727,7 @@ const providerError = (
     ? cause.forOperation(operation)
     : cause instanceof AnalysisError
       ? cause
-      : signal?.aborted === true
+      : isAborted(signal)
         ? cancelledBy(operation, carriedReason(cause))
         : new ProviderAdapterError(
             CDP_BROWSER_PROVIDER_IDENTITY.id,

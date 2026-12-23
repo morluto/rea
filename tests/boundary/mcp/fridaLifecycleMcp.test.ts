@@ -71,10 +71,12 @@ const nativeFixture = () => {
     message: undefined as FridaMessage | undefined,
   };
   let detached = false;
-  let onDetached: (() => void) | undefined;
-  const markDetached = () => {
+  let onDetached:
+    | ((reason: unknown, crash: { readonly summary?: unknown } | null) => void)
+    | undefined;
+  const markDetached = (reason: unknown = "process-terminated") => {
     detached = true;
-    onDetached?.();
+    onDetached?.(reason, null);
   };
   const nativeSession: Session = {
     pid: 512,
@@ -94,7 +96,7 @@ const nativeFixture = () => {
         controls.detachFailures -= 1;
         throw new Error("transient detach failure");
       }
-      markDetached();
+      markDetached("application-requested");
     },
     async createScript(source) {
       created.push(source);
@@ -389,8 +391,11 @@ it("retains detached state and resume evidence when remote cleanup needs retry",
       toolContract("frida_session_status").outputSchema.parse(
         result.structuredContent,
       ).normalized_result,
-    ).state,
-  ).toBe("detached");
+    ),
+  ).toMatchObject({
+    state: "detached",
+    detachment: { reason: "application-requested" },
+  });
   expect(fixture.manager.status(id)?.targetResumeObserved).toBe(true);
   expect(fixture.controls.detachCalls).toBe(1);
   expect(fixture.controls.resumes).toBe(1);
@@ -1305,8 +1310,6 @@ it("retains a start cancelled after attach as partial Evidence in the session", 
   controller.abort();
   held.release();
   await starting;
-  // The client stops waiting on cancel; the server still records the
-  // cancelled session's cleanup record through the session writer.
   const partial = await waitFor(() => {
     const recorded = fixture.session
       .exportEvidenceBundle()
@@ -1573,8 +1576,6 @@ it.each(["attached", "resumed"] as const)(
   },
 );
 
-// The MCP server's working directory is not the caller's, so a relative
-// script path would read a file the caller did not select.
 it.each(["load_frida_script", "instrument_with_frida"] as const)(
   "%s refuses a relative script path before starting or loading",
   async (name) => {

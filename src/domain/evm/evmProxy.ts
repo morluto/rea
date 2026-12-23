@@ -7,7 +7,6 @@ import {
   type ParameterBudget,
 } from "../parameterBudget.js";
 
-/** The per-call budgets of `inspect_evm_proxy`. */
 const EVM_PROXY_BUDGETS = {
   max_file_bytes: {
     minimum: 1,
@@ -15,12 +14,16 @@ const EVM_PROXY_BUDGETS = {
     default_value: 4 * 1024 * 1024,
     unit: "bytes",
   },
+  max_total_bytes: {
+    minimum: 1,
+    maximum: Number.MAX_SAFE_INTEGER,
+    default_value: 64 * 1024 * 1024,
+    unit: "bytes",
+  },
 } as const satisfies Record<string, ParameterBudget>;
 
-/** The per-call budget that stopped a proxy inspection. */
 export const evmProxyBudgetLimit = parameterBudgetLimitFor(EVM_PROXY_BUDGETS);
 
-/** ERC-1967 storage positions: keccak256("eip1967.proxy.<name>") - 1. */
 const ERC1967_SLOTS = {
   implementation:
     "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc",
@@ -31,7 +34,6 @@ const ERC1967_SLOTS = {
 const suppliedAddress = z.string().regex(/^0x[0-9a-fA-F]{40}$/u);
 const suppliedWord = z.string().regex(/^0x[0-9a-fA-F]{64}$/u);
 
-/** Storage words the caller recorded; REA neither fetches nor verifies them. */
 export const evmProxySnapshotSchema = z.strictObject({
   chain_id: z.int().positive().describe("Chain the values were recorded on"),
   block: z.int().nonnegative().describe("Block number of the recorded values"),
@@ -74,6 +76,11 @@ export const inspectEvmProxyInputSchema = z
     max_file_bytes: parameterBudgetSchema(
       EVM_PROXY_BUDGETS.max_file_bytes,
     ).describe("Maximum stable bytes read from each carrier (default 4 MiB)"),
+    max_total_bytes: parameterBudgetSchema(
+      EVM_PROXY_BUDGETS.max_total_bytes,
+    ).describe(
+      "Maximum stable bytes read from the root and related carriers together (default 64 MiB)",
+    ),
     snapshot: evmProxySnapshotSchema
       .optional()
       .describe(
@@ -147,7 +154,6 @@ const proxySlotSchema = z.discriminatedUnion("status", [
 ]);
 export type EvmProxySlot = z.output<typeof proxySlotSchema>;
 
-/** An inferred relationship; `from` is null when no account is established. */
 const proxyEdgeSchema = z.strictObject({
   relation: z.enum(["implementation", "beacon"]),
   evidence: z.enum([
@@ -187,7 +193,13 @@ const accountReportShape = {
 /** One edge met while following supplied accounts from the root. */
 const chainStepSchema = proxyEdgeSchema.omit({ from: true }).extend({
   source: address,
-  status: z.enum(["supplied", "not_supplied", "snapshot_mismatch", "cycle"]),
+  status: z.enum([
+    "supplied",
+    "no_code",
+    "not_supplied",
+    "snapshot_mismatch",
+    "cycle",
+  ]),
 });
 export type EvmProxyChainStep = z.output<typeof chainStepSchema>;
 
@@ -201,29 +213,23 @@ export const evmProxySchema = z.strictObject({
 });
 export type EvmProxy = z.output<typeof evmProxySchema>;
 
-/** Accounts fully read before a later carrier or step failed; no chain claim. */
-export interface EvmProxyPartialObservation {
+export type EvmProxyPartialObservation = {
   readonly kind: "evm-proxy-accounts";
-  /** The root first, then related accounts in request order. */
   readonly accounts: readonly Omit<EvmProxy["related"][number], "reached">[];
-  /** The carrier that was read but could not be decoded, when one was. */
   readonly failed_carrier: {
     readonly path: string;
     readonly sha256: string;
     readonly bytes: number;
   } | null;
-}
+};
 
-/** ERC-1167 runtime: fixed prefix, 20-byte target, fixed suffix. */
 const ERC1167_PREFIX = Buffer.from("363d3d373d3d3d363d73", "hex");
 const ERC1167_SUFFIX = Buffer.from("5af43d82803e903d91602b57fd5bf3", "hex");
 const ADDRESS_BYTES = 20;
 
-/** Match only the exact 45-byte standard clone; variants stay unrecognized. */
 export const matchErc1167Clone = (code: Uint8Array): EvmProxyPattern => {
   const start = ERC1167_PREFIX.length;
   const end = start + ADDRESS_BYTES;
-  // Rule out by length first so large inputs are not copied.
   if (code.length !== end + ERC1167_SUFFIX.length)
     return { kind: "none_recognized" };
   const bytes = Buffer.from(code);
@@ -255,10 +261,6 @@ const readSlot = (slot: string, supplied: string | undefined): EvmProxySlot => {
   };
 };
 
-/**
- * Facts for one account's bytecode and recorded slots. The admin is reported
- * but is no delegation edge. A bytecode match is not bound to the account.
- */
 export const deriveProxyFacts = (
   code: Uint8Array,
   snapshot: EvmProxySnapshot | undefined,
@@ -315,7 +317,9 @@ const sameMoment = (left: SnapshotFacts, right: SnapshotFacts) =>
  */
 export const followProxyChain = (
   root: ProxyFacts,
-  related: readonly ProxyFacts[],
+  related: readonly (ProxyFacts & {
+    readonly bytecode: { readonly bytes: number };
+  })[],
 ) => {
   const chain: EvmProxyChainStep[] = [];
   const reached = related.map(() => false);
@@ -348,8 +352,11 @@ export const followProxyChain = (
         status: known.has(to) ? "snapshot_mismatch" : "not_supplied",
       });
     else {
-      chain.push({ ...step, status: "supplied" });
       const target = index === undefined ? undefined : related[index];
+      chain.push({
+        ...step,
+        status: target?.bytecode.bytes === 0 ? "no_code" : "supplied",
+      });
       if (index === undefined || target === undefined || expanded.has(to))
         continue;
       reached[index] = true;

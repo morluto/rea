@@ -1,4 +1,3 @@
-/** Only these three facts can be unknown; direction is always observed. */
 export interface ReferenceCompatibilityRow {
   readonly direction: "in" | "out";
   readonly source: string | null;
@@ -17,7 +16,6 @@ interface FlowEdge {
   remaining: number;
 }
 
-/** Residual-network invariant. The code is the stable identity. */
 class ReferenceFlowError extends Error {
   readonly _tag = "ReferenceFlowError";
 
@@ -29,7 +27,6 @@ class ReferenceFlowError extends Error {
   }
 }
 
-/** A local residual network: no recursive walk or pairwise adjacency matrix. */
 class ReferenceFlow {
   private readonly edges: FlowEdge[][] = [];
 
@@ -156,12 +153,6 @@ const groupRows = (
   return groups;
 };
 
-/**
- * Decide whether every row can pair without contradicting a known fact.
- * A bucket represents one pair of knowledge masks and their shared facts.
- * Each group joins at most eight buckets, so graph storage is linear in the
- * number of distinct rows. Integer flow preserves multiplicities exactly.
- */
 export const referenceFactsCompatible = (
   left: readonly ReferenceCompatibilityRow[],
   right: readonly ReferenceCompatibilityRow[],

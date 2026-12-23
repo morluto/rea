@@ -1,12 +1,9 @@
 import assert from "node:assert/strict";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { writeFileSync } from "node:fs";
+import { basename } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
-// Drives one real staged Evidence publication at an exact lifecycle point.
-// "cleanup" queues the signal after the committed output's staging directory
-// is removed; "staging" delivers it once the staging directory exists, before
-// any byte can be committed. cleanup_failures rejects that many removals of
-// the staging directory first, without removing it.
 const input = JSON.parse(process.env.REA_TEST_EVIDENCE_PUBLICATION ?? "null");
 assert.ok(
   input && typeof input.prefix === "string" && typeof input.marker === "string",
@@ -21,6 +18,13 @@ let cleanupFailures = input.cleanup_failures ?? 0;
 assert.ok(Number.isSafeInteger(cleanupFailures) && cleanupFailures >= 0);
 let rmFailures = input.rm_failures ?? 0;
 assert.ok(Number.isSafeInteger(rmFailures) && rmFailures >= 0);
+const mkdtempDelay = input.mkdtemp_delay;
+if (mkdtempDelay !== undefined)
+  assert.ok(
+    typeof mkdtempDelay.prefix === "string" &&
+      Number.isSafeInteger(mkdtempDelay.ms) &&
+      mkdtempDelay.ms > 0,
+  );
 
 const require = createRequire(import.meta.url);
 const fs = require("node:fs/promises");
@@ -47,9 +51,6 @@ const deliver = () => {
 };
 const deliverAndObserve = async () => {
   recordDelivery();
-  // Registered after the marker so it never stands in for the CLI handler.
-  // Signal watchers do not keep the event loop alive; the timer does, and
-  // reports a signal that was never observed. It never selects the phase.
   const observed = new Promise((resolve, reject) => {
     const timeout = setTimeout(
       () => reject(new Error(`${input.signal} was not observed`)),
@@ -62,6 +63,25 @@ const deliverAndObserve = async () => {
   });
   emitSignal();
   await observed;
+};
+
+const publish = fs.link;
+fs.link = async (...arguments_) => {
+  if (input.hardlink_failure !== undefined && owned(arguments_[0])) {
+    assert.ok(
+      ["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EXDEV"].includes(
+        input.hardlink_failure,
+      ),
+    );
+    writeFileSync(
+      input.marker,
+      JSON.stringify({ hardlink_failure: input.hardlink_failure }),
+    );
+    throw Object.assign(new Error("injected hard-link refusal"), {
+      code: input.hardlink_failure,
+    });
+  }
+  return publish(...arguments_);
 };
 
 const remove = fs.rmdir;
@@ -100,6 +120,11 @@ fs.rm = async (...arguments_) => {
 
 const stage = fs.mkdtemp;
 fs.mkdtemp = async (...arguments_) => {
+  if (
+    mkdtempDelay !== undefined &&
+    basename(String(arguments_[0])).startsWith(mkdtempDelay.prefix)
+  )
+    await delay(mkdtempDelay.ms);
   const directory = await stage(...arguments_);
   if (phase === "staging" && !signalled && owned(directory)) {
     signalled = true;

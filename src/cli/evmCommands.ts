@@ -2,12 +2,12 @@ import type { Logger } from "pino";
 
 import { evmInterfaceModule } from "../composition/evm.js";
 import { INSPECT_EVM_PROXY_CONTRACT } from "../contracts/evm/evmProxyToolContracts.js";
+import { VERIFY_SOLIDITY_METADATA_CONTRACT } from "../contracts/evm/solidityMetadataToolContracts.js";
 import { registerContractCommand } from "./contractCommand.js";
 import { inspectWithService } from "./contractCommandRunners.js";
 import { PRODUCER_LIMITS_HELP } from "./producerLimitsOption.js";
 import type { CliInstance } from "./types.js";
 
-/** Resolve operator paths and preserve explicit encoding through the shared workflow. */
 export const registerEvmCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -50,6 +50,9 @@ export const registerEvmCommands = (
         path: { description: "Local bytecode carrier" },
         encoding: { description: "Selected carrier representation" },
         max_file_bytes: { description: "Maximum bytes read per carrier" },
+        max_total_bytes: {
+          description: "Maximum bytes read across all carriers",
+        },
         related: {
           description:
             "JSON array of other accounts: path, encoding and snapshot",
@@ -64,6 +67,31 @@ export const registerEvmCommands = (
       async () =>
         (await import("../composition/evmProxy.js")).createEvmProxyService(),
       "rea-evm-proxy",
+    ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
+    VERIFY_SOLIDITY_METADATA_CONTRACT,
+    {
+      description:
+        "Check a local metadata file against a bytecode metadata commitment",
+      positionals: ["path", "encoding", "metadata_path"],
+      callerPaths: ["path", "metadata_path"],
+      fields: {
+        path: { description: "Local bytecode carrier" },
+        encoding: { description: "Selected carrier representation" },
+        metadata_path: { description: "Local compiler metadata JSON file" },
+        max_file_bytes: { description: "Maximum carrier size in bytes" },
+        max_metadata_bytes: { description: "Maximum metadata size in bytes" },
+      },
+    },
+    inspectWithService(
+      async () =>
+        (
+          await import("../composition/solidityMetadata.js")
+        ).createSolidityMetadataBindingService(),
+      "rea-solidity-metadata",
     ),
   );
 };

@@ -68,8 +68,6 @@ it.each([
       const read = file.read.bind(file);
       vi.spyOn(file, "read").mockImplementation(
         async (buffer, offset, length, position) => {
-          // The earlier fingerprint reads in 64 KiB chunks. This longer positional
-          // request can only come from the payload scanner after hashing.
           if (position !== prefixBytes || length !== bytes.length - prefixBytes)
             return read(buffer, offset, length, position);
           affectedReads += 1;

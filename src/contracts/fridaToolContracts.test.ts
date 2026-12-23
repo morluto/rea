@@ -5,7 +5,6 @@ import { FRIDA_KEEPALIVE_INTERVAL_DESCRIPTION } from "./fridaToolContracts.js";
 import { isValidFridaRemoteAddress } from "../domain/fridaRemoteAddress.js";
 import { resolve } from "node:path";
 
-/** The contract admits only an absolute script file; the CLI resolves a relative one first. */
 const script = resolve("script.js");
 
 const contract = (name: string) => {
@@ -170,6 +169,8 @@ describe("Frida tool contracts", () => {
     expect(isValidFridaRemoteAddress("127.0.0.1:")).toBe(false);
     expect(isValidFridaRemoteAddress("frida-target/path")).toBe(false);
     expect(isValidFridaRemoteAddress("user@frida-target")).toBe(false);
+    for (const value of [" ", "host\n", "host?query", "host#fragment"])
+      expect(isValidFridaRemoteAddress(value), value).toBe(false);
   });
 });
 

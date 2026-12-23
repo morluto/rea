@@ -11,25 +11,16 @@ import { currentAnalysisSettingOverride } from "./analysisOperationSnapshot.js";
 import type { JsonValue } from "./jsonValue.js";
 import { jsonValueByteLength } from "./jsonValueByteLength.js";
 
-/** Registered runtime setting that owns the agent delivery budget. */
 export const AGENT_RESULT_BUDGET_SETTING =
   "delivery.agent_result_budget_bytes" as const;
 
-/**
- * Documented estimate for JSON tool results, used only to label budgets and
- * sizes in tokens. Real tokenizers vary with content; digests, addresses and
- * identifiers tokenize denser than prose. Three bytes per token follows the
- * Claude Code observation behind the default budget.
- */
 export const ESTIMATED_JSON_BYTES_PER_TOKEN = 3;
 
-/** Launch seed for the agent result budget, for one-shot CLI callers too. */
 export const AGENT_RESULT_BUDGET_ENVIRONMENT = "REA_AGENT_RESULT_BUDGET_BYTES";
 
 const decimalInteger = /^[1-9]\d*$/u;
 const seedConstraint = `${AGENT_RESULT_BUDGET_ENVIRONMENT} must be a decimal integer from ${String(MINIMUM_AGENT_RESULT_BUDGET_BYTES)} to ${String(MAXIMUM_AGENT_RESULT_BUDGET_BYTES)} bytes; the default is ${String(DEFAULT_AGENT_RESULT_BUDGET_BYTES)}.`;
 
-/** Launch seed admission, shared with settings inspection and doctor. */
 export const agentResultBudgetBytesSchema = z
   .string()
   .regex(decimalInteger, { error: seedConstraint })
@@ -41,17 +32,14 @@ export const agentResultBudgetBytesSchema = z
       .max(MAXIMUM_AGENT_RESULT_BUDGET_BYTES, { error: seedConstraint }),
   );
 
-/** Registered setting that bounds the CLI's retained over-budget Evidence. */
 export const CLI_RETAINED_EVIDENCE_SETTING =
   "delivery.cli_retained_evidence_bytes" as const;
 
-/** Its launch seed; `0` turns CLI retention off. */
 export const CLI_RETAINED_EVIDENCE_ENVIRONMENT =
   "REA_CLI_RETAINED_EVIDENCE_BYTES";
 
 const retentionConstraint = `${CLI_RETAINED_EVIDENCE_ENVIRONMENT} must be a decimal integer from ${String(MINIMUM_CLI_RETAINED_EVIDENCE_BYTES)} to ${String(MAXIMUM_CLI_RETAINED_EVIDENCE_BYTES)} bytes; 0 turns retention off and the default is ${String(DEFAULT_CLI_RETAINED_EVIDENCE_BYTES)}.`;
 
-/** Launch seed admission for the retained CLI Evidence cache size. */
 export const cliRetainedEvidenceBytesSchema = z
   .string()
   .regex(/^(0|[1-9]\d*)$/u, { error: retentionConstraint })
@@ -63,32 +51,18 @@ export const cliRetainedEvidenceBytesSchema = z
       .max(MAXIMUM_CLI_RETAINED_EVIDENCE_BYTES, { error: retentionConstraint }),
   );
 
-/**
- * Total bytes the CLI may keep in its retained-Evidence cache: the default
- * when the seed is unset, and 0 (off) for `0` or an invalid seed, so an
- * invalid seed writes nothing, as before retention existed. Settings
- * inspection and doctor report an invalid seed.
- */
 export const cliRetainedEvidenceBytes = (seed: string | undefined): number => {
   if (seed === undefined) return DEFAULT_CLI_RETAINED_EVIDENCE_BYTES;
   const parsed = cliRetainedEvidenceBytesSchema.safeParse(seed);
   return parsed.success ? parsed.data : 0;
 };
 
-/** The budget in force for this operation and where it came from. */
 export interface AgentResultBudget {
   readonly bytes: number;
   readonly source: "default" | "setting" | "runtime";
 }
 
-/**
- * The accepted operation's override, then the launch seed, then the built-in
- * default. An invalid seed is not replaced by the default: delivery is not
- * budgeted (complete, as before the budget existed), and settings inspection
- * and doctor report the seed. A delivery budget never refuses work.
- */
 export const currentAgentResultBudget = (
-  /** The launch seed from the environment the CLI or server captured. */
   seed: string | undefined,
 ): AgentResultBudget | undefined => {
   const override = currentAnalysisSettingOverride(AGENT_RESULT_BUDGET_SETTING);
@@ -99,24 +73,9 @@ export const currentAgentResultBudget = (
   return parsed.success ? { bytes: parsed.data, source: "setting" } : undefined;
 };
 
-/** Estimated tokens for a JSON byte count; a label, never a measurement. */
 export const estimatedJsonTokens = (bytes: number): number =>
   Math.ceil(bytes / ESTIMATED_JSON_BYTES_PER_TOKEN);
 
-/**
- * The one decision for an omitted `detail`: the exact UTF-8 JSON bytes of
- * complete Evidence when it is to be delivered as its retained summary, or
- * undefined to deliver it complete. An explicit `detail` decides for itself.
- * Evidence is summarized only when it exceeds the budget, the caller can
- * reach the retained record, and the caller can page the summary; an
- * invalid launch seed (no budget) leaves delivery unbudgeted. A fitting
- * result stops measuring at the budget.
- *
- * Evidence nested in a larger result, such as a failure's partial
- * observation, has only the budget its envelope leaves: `envelopeBytes`
- * are the bytes the rest of that result already uses. The envelope itself
- * is never budgeted.
- */
 export const budgetedSummaryBytes = (input: {
   readonly detail: unknown;
   readonly evidence: JsonValue;
@@ -134,19 +93,12 @@ export const budgetedSummaryBytes = (input: {
   )
     return undefined;
   const remaining = Math.max(0, budget.bytes - (input.envelopeBytes ?? 0));
-  return jsonValueByteLength(evidence, remaining) <= remaining
-    ? undefined
-    : jsonValueByteLength(evidence);
+  const completeBytes = jsonValueByteLength(evidence);
+  return completeBytes > remaining ? completeBytes : undefined;
 };
 
-/** Result field that carries a budgeted partial observation's delivery facts. */
 export const PARTIAL_OBSERVATION_DELIVERY = "partial_observation_delivery";
 
-/**
- * Bytes a failure uses besides its partial observation: the envelope the
- * observation must fit beside. Its code, retry and recovery facts are
- * always delivered whole.
- */
 export const failureEnvelopeBytes = (failure: {
   readonly [key: string]: JsonValue | undefined;
   readonly details?: JsonValue | undefined;
@@ -163,61 +115,65 @@ export const failureEnvelopeBytes = (failure: {
   } as JsonValue);
 };
 
-/** Where the complete Evidence that a summary replaced can be read. */
+const sizeAndBudget = (
+  completeBytes: number,
+  budget: AgentResultBudget,
+): string =>
+  `${String(completeBytes)} bytes (about ${String(estimatedJsonTokens(completeBytes))} tokens, estimated at ${String(ESTIMATED_JSON_BYTES_PER_TOKEN)} bytes per token), over the agent result budget of ${String(budget.bytes)} bytes (${AGENT_RESULT_BUDGET_SETTING}, source ${budget.source})`;
+
+export const FAILURE_DELIVERY = "failure_delivery";
+export const OMITTED_FAILURE_DETAILS = "omitted_details";
+export const TRUNCATED_FAILURE_FIELDS = "truncated_fields";
+
 export type AgentBudgetRecovery =
   | { readonly kind: "session" }
   | { readonly kind: "evidence-file"; readonly path: string | undefined }
-  /** The CLI's private retained-Evidence cache, by default. */
   | {
       readonly kind: "cache-file";
       readonly path: string | undefined;
-      /** Set when an oversized cache file remained on disk after removal failed. */
       readonly reason?: string;
     }
-  /** Nothing was written; `reason` says why when retention was attempted. */
   | { readonly kind: "not-retained"; readonly reason?: string };
 
-/**
- * Delivery facts for a result replaced by its summary. They describe the
- * delivery, not the analysis, so they travel beside the summary record and
- * never change its identity.
- */
-export interface AgentBudgetDelivery {
-  readonly kind: "agent-budget-summary";
-  readonly setting: typeof AGENT_RESULT_BUDGET_SETTING;
-  readonly budget_bytes: number;
-  readonly budget_source: AgentResultBudget["source"];
-  readonly budget_minimum: number;
-  readonly budget_maximum: number;
-  readonly complete_bytes: number;
-  /** Estimated at ESTIMATED_JSON_BYTES_PER_TOKEN; not a tokenizer count. */
-  readonly estimated_complete_tokens: number;
-  readonly evidence_id: string;
-  readonly retained: AgentBudgetRecovery["kind"];
-  /** The view call that pages the complete record, when it was retained. */
-  readonly next?: {
-    readonly operation: "inspect_analysis_view";
-    readonly arguments: {
-      readonly source: Readonly<Record<string, string>>;
-      readonly view: { readonly kind: "evidence-json"; readonly offset: 0 };
-    };
-  };
-  /**
-   * For an invocation that retained nothing: the exact arguments to add to
-   * the same command, for complete Evidence inline or saved to a new bundle.
-   * Caller inputs are never echoed, since they can carry access credentials.
-   */
-  readonly rerun?: {
-    readonly complete: readonly string[];
-    readonly retained: readonly string[];
-  };
-  /** Why the CLI's default retention wrote nothing, when it was attempted. */
-  readonly retention_failure?: string;
-  readonly note: string;
-}
-
-/** Placeholder for the caller's choice of a new bundle path. */
 export const EVIDENCE_OUTPUT_PLACEHOLDER = "<new-bundle-path>";
+
+export const agentBudgetDeliverySchema = z.strictObject({
+  kind: z.literal("agent-budget-summary"),
+  setting: z.literal(AGENT_RESULT_BUDGET_SETTING),
+  budget_bytes: z.int().positive(),
+  budget_source: z.enum(["default", "setting", "runtime"]),
+  budget_minimum: z.int().positive(),
+  budget_maximum: z.int().positive(),
+  complete_bytes: z.int().positive(),
+  estimated_complete_tokens: z.int().positive(),
+  evidence_id: z.string().min(1),
+  retained: z.enum(["session", "evidence-file", "cache-file", "not-retained"]),
+  next: z
+    .strictObject({
+      operation: z.literal("inspect_analysis_view"),
+      arguments: z.strictObject({
+        source: z.record(z.string(), z.string()),
+        retain_page: z.literal(false).optional(),
+        view: z.strictObject({
+          kind: z.literal("evidence-json"),
+          offset: z.literal(0),
+        }),
+      }),
+    })
+    .optional(),
+  rerun: z
+    .strictObject({
+      complete: z.array(z.string()).readonly(),
+      retained: z.array(z.string()).readonly(),
+    })
+    .optional(),
+  retention_failure: z.string().optional(),
+  note: z.string().min(1),
+});
+
+export type AgentBudgetDelivery = Readonly<
+  z.output<typeof agentBudgetDeliverySchema>
+>;
 
 const RERUN_ARGUMENTS: NonNullable<AgentBudgetDelivery["rerun"]> = {
   complete: ["--detail", "complete"],
@@ -254,16 +210,21 @@ const recoveryNote = (recovery: AgentBudgetRecovery): string => {
   return `This invocation retained nothing and wrote nothing (no --evidence_output, and --no-retain, ${CLI_RETAINED_EVIDENCE_SETTING} 0, or a failed save named by retention_failure): rerun the same command with rerun.complete (--detail complete) for all of it inline, or with rerun.retained (--evidence_output ${EVIDENCE_OUTPUT_PLACEHOLDER}) to save it for inspect-analysis-view.`;
 };
 
-/**
- * The delivery facts for one over-budget result: the effective budget, the
- * complete size, where the complete Evidence is and the call that reads it.
- */
+const failureRecoveryNote = (recovery: AgentBudgetRecovery): string => {
+  if (recovery.kind === "session")
+    return `It is retained in this session: next pages its exact JSON through inspect_analysis_view (follow coverage.next_offset). Raise ${AGENT_RESULT_BUDGET_SETTING} with update_analysis_settings to receive larger failures inline.`;
+  if (recovery.kind === "not-retained") return "It was not retained.";
+  return "It was saved as an Evidence bundle: rea inspect-analysis-view with next.arguments pages its exact JSON.";
+};
+
 export const agentBudgetDelivery = (input: {
   readonly operation: string;
   readonly evidenceId: string;
   readonly completeBytes: number;
   readonly budget: AgentResultBudget;
   readonly recovery: AgentBudgetRecovery;
+  readonly failure?: { readonly tool: string };
+  readonly withheld?: true | "retention";
 }): AgentBudgetDelivery => {
   const { budget, completeBytes, evidenceId, recovery } = input;
   const source = pageSource(evidenceId, recovery);
@@ -286,6 +247,9 @@ export const agentBudgetDelivery = (input: {
             arguments: {
               source,
               view: { kind: "evidence-json" as const, offset: 0 as const },
+              ...(source.kind === "retained-evidence"
+                ? { retain_page: false as const }
+                : {}),
             },
           },
         }),
@@ -294,6 +258,17 @@ export const agentBudgetDelivery = (input: {
     recovery.reason !== undefined
       ? { retention_failure: recovery.reason }
       : {}),
-    note: `Complete ${input.operation} Evidence ${evidenceId} is ${String(completeBytes)} bytes (about ${String(estimatedJsonTokens(completeBytes))} tokens, estimated at ${String(ESTIMATED_JSON_BYTES_PER_TOKEN)} bytes per token), over the agent result budget of ${String(budget.bytes)} bytes (${AGENT_RESULT_BUDGET_SETTING}, source ${budget.source}), so its summary was delivered. Nothing was truncated. ${recoveryNote(recovery)}`,
+    note:
+      input.withheld === "retention"
+        ? `Complete ${input.operation} Evidence ${evidenceId} is ${sizeAndBudget(completeBytes, budget)}, and its summary could not be retained, so neither was delivered. Nothing was truncated. ${recoveryNote(recovery)}`
+        : input.withheld === true
+          ? `Complete ${input.operation} Evidence ${evidenceId} is ${sizeAndBudget(completeBytes, budget)}, and its summary is over the budget too, so neither was delivered. Nothing was truncated. ${recoveryNote(recovery)}`
+          : input.failure === undefined
+            ? `Complete ${input.operation} Evidence ${evidenceId} is ${sizeAndBudget(completeBytes, budget)}, so its summary was delivered. Nothing was truncated. ${recoveryNote(recovery)}`
+            : `The complete ${input.failure.tool} failure is ${sizeAndBudget(completeBytes, budget)}, so a bounded summary of it was delivered: details.${OMITTED_FAILURE_DETAILS} names the detail fields left out and details.${TRUNCATED_FAILURE_FIELDS} any shortened text. ${input.operation} Evidence ${evidenceId} holds every fact. ${failureRecoveryNote(recovery)}`,
   };
 };
+
+export const agentBudgetSummaryResultOf = <Summary extends z.ZodType>(
+  summary: Summary,
+) => z.strictObject({ summary, delivery: agentBudgetDeliverySchema });

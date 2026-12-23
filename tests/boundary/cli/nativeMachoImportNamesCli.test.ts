@@ -14,8 +14,6 @@ describe.skipIf(process.platform !== "darwin")(
       async ({ cli, processes }) => {
         const directory = await createTestTempDirectory("rea-macho-imports-");
         const source = join(directory, "coalesce.cpp");
-        // Taking an exported inline function's address makes the linker bind
-        // it through <weak-def-coalesce>, as a defined weak symbol.
         await writeFile(
           source,
           [
@@ -62,6 +60,69 @@ describe.skipIf(process.platform !== "darwin")(
                   source: "<weak-def-coalesce>",
                 },
               ],
+            },
+          },
+        });
+      },
+      60_000,
+    );
+    cliTest(
+      "names an arm64e typeinfo import whose bind addend dyld_info appends",
+      async ({ cli, processes }) => {
+        const directory = await createTestTempDirectory("rea-macho-addend-");
+        const source = join(directory, "shape.cpp");
+        await writeFile(
+          source,
+          [
+            'struct __attribute__((visibility("default"))) Shape { virtual ~Shape(); };',
+            "Shape::~Shape() {}",
+            "",
+          ].join("\n"),
+        );
+        const library = join(directory, "libshape.dylib");
+        const compiled = await processes.run("/usr/bin/xcrun", [
+          "clang++",
+          "-arch",
+          "arm64e",
+          "-dynamiclib",
+          source,
+          "-o",
+          library,
+        ]);
+        expect(compiled.exitCode, compiled.stderr).toBe(0);
+        const imports = await processes.run("/usr/bin/xcrun", [
+          "dyld_info",
+          "-imports",
+          library,
+        ]);
+        expect(imports.exitCode, imports.stderr).toBe(0);
+        expect(imports.stdout).toMatch(
+          /0x[\dA-Fa-f]+ {1,2}__ZTVN10__cxxabiv117__class_type_infoE\+0x10 {2}\(from libc\+\+\)/u,
+        );
+        const result = await cli.run({
+          arguments: ["inspect-macho", library, "--json"],
+          environment: {
+            REA_LOG_LEVEL: "silent",
+            REA_ANALYSIS_PROVIDER: "auto",
+          },
+        });
+        expect(result.exitCode, result.stdout).toBe(0);
+        expect(result.json).toMatchObject({
+          normalized_result: {
+            imports: {
+              items: expect.arrayContaining([
+                {
+                  name: "__ZTVN10__cxxabiv117__class_type_infoE",
+                  runtime_name: "_ZTVN10__cxxabiv117__class_type_infoE",
+                  raw_name: null,
+                  name_status: "exact",
+                  addend: "0x10",
+                  address: null,
+                  weak: null,
+                  reexport: null,
+                  source: "libc++",
+                },
+              ]),
             },
           },
         });

@@ -13,6 +13,7 @@ import { PrivateRuntimeRoot } from "../process/PrivateRuntimeRoot.js";
 import { UEFI_FIRMWARE_LIMITS } from "../domain/uefi/uefiLimits.js";
 import { createDeferred } from "../../tests/fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { expectOk } from "../../tests/support/expectResultValue.js";
 import { createUefiAnalysisService } from "../application/ProviderOperationServices.js";
 import { AMD_ZLIB_HEADER_LENGTH } from "./FfsSections.js";
 import {
@@ -34,7 +35,6 @@ import {
   type UefiInspectResult,
 } from "../domain/uefi/uefiFirmwareAnalysis.js";
 
-/** Compiled worker lane; the unit tests without dist skip real decodes. */
 const distUefiLzmaWorker = fileURLToPath(
   new URL("../../dist/uefi/UefiLzmaWorker.js", import.meta.url),
 );
@@ -96,7 +96,6 @@ const writeTestImage = async (options?: {
   return { imagePath, directory };
 };
 
-/** Schema-validated admission, identical to the shared provider execution. */
 const inspectRequest = (path: string) =>
   uefiRequestSchema.parse({
     operation: "inspect_uefi_firmware",
@@ -121,19 +120,6 @@ const extractRequest = (
     operation: "extract_uefi_firmware",
     input: { path, output_directory: outputDirectory, ...overrides },
   });
-
-const expectOk = <
-  T extends
-    | { readonly ok: true; readonly value: { readonly result: unknown } }
-    | { readonly ok: false; readonly error: unknown },
->(
-  executed: T,
-): Extract<T, { readonly ok: true }> => {
-  if (!executed.ok) {
-    throw new Error(JSON.stringify(executed.error, null, 2));
-  }
-  return executed as Extract<T, { readonly ok: true }>;
-};
 
 const countPublishedFiles = async (path: string): Promise<number> =>
   (await readdir(path, { recursive: true, withFileTypes: true })).filter(
@@ -178,9 +164,10 @@ it("retains the unsupported guided observation with either carrier publication p
     ["file-limit", { max_output_files: 1 }, ["raw-section"]],
   ] as const) {
     const output = join(directory, name);
-    const extracted = expectOk(
+    const execution = expectOk(
       await provider.execute(extractRequest(imagePath, output, overrides)),
-    ).value.result as UefiExtractResult;
+    ).value;
+    const extracted = execution.result as UefiExtractResult;
     expect(extracted.coverage).toBe("partial");
     expect(extracted.extraction_gaps.map(({ kind }) => kind)).toContain(
       "unknown-guid-handler",
@@ -203,8 +190,12 @@ it("retains the unsupported guided observation with either carrier publication p
         }),
         expect.objectContaining({
           logical_path: expect.stringContaining(GUID_RAW),
+          detail: expect.stringMatching(/^max_output_files 1 prevented/u),
         }),
       ]);
+      expect(execution.limitations?.[0]).toBe(
+        `The output budget kept 2 payload(s) (${String(GUIDED_BODY.length + RAW_BODY.length)} bytes) from publication: max_output_files 1 (maximum 10000) stopped 2. Extract again into another absent output_directory with a larger limit, or select a volume, file or section target.`,
+      );
     }
   }
 });
@@ -500,7 +491,6 @@ it("extracts embedded raw-file volume files and targets the nested volume by off
     payload: buildSection(0x10, Buffer.from("HOLE-NESTED-PAYLOAD", "utf8")),
   });
   const holeFv = buildFv({ files: [holeInner] });
-  // Raw file body = full FV (zero vector first): the AMI ROM-hole pattern.
   const hole = buildFfsFile({
     guid: "27111111-2222-3333-4444-555555555555",
     typeCode: 0x01,
@@ -672,7 +662,18 @@ it("rolls back staged files if the receipts cannot form a valid extraction resul
     });
   try {
     const result = await provider.execute(extractRequest(imagePath, output));
-    expect(result.ok).toBe(false);
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "ProviderAdapterError",
+        cleanupIncomplete: false,
+        diagnostics: { path: output },
+      },
+    });
+    if (result.ok) return;
+    expect(result.error.cause).toMatchObject({
+      issues: [expect.objectContaining({ path: ["files", 0, "sha256"] })],
+    });
     expect(existsSync(output)).toBe(false);
   } finally {
     writing.mockRestore();
@@ -881,7 +882,6 @@ it.skipIf(!lzmaWorkerAvailable)(
           }),
         ),
       ).value.result as UefiExtractResult;
-      // Validated scan summary is reused across inspect -> extract without spawning another worker.
       expect(lzmaRootsCreated).toBe(1);
       expect(
         extracted.files
@@ -972,6 +972,9 @@ it("preserves caller cancellation and cleans up the runtime root when worker sta
   await writeFile(imagePath, buildFv({ files: [ffs] }).buffer);
 
   const controller = new AbortController();
+  controller.signal.addEventListener("abort", (event) => {
+    event.stopImmediatePropagation();
+  });
   const createRoot = PrivateRuntimeRoot.create.bind(PrivateRuntimeRoot);
   let createdRootPath: string | undefined;
   const creating = vi
@@ -992,6 +995,14 @@ it("preserves caller cancellation and cleans up the runtime root when worker sta
       expect(result.error._tag).toBe("AnalysisCancelledError");
       expect(result.error.cleanupIncomplete).toBe(false);
       expect(result.error.secondaryFailures).toEqual([]);
+      const causes: unknown[] = [];
+      for (
+        let cause: unknown = result.error.cause;
+        cause !== undefined;
+        cause = cause instanceof Error ? cause.cause : undefined
+      )
+        causes.push(cause);
+      expect(causes.at(-1)).toBe("caller cancelled during startup");
     }
     expect(createdRootPath).toBeDefined();
     expect(existsSync(createdRootPath!)).toBe(false);
@@ -1767,7 +1778,7 @@ it.each(["standalone", "pad-file"] as const)(
       typeCode: 1,
       payload: Buffer.alloc(104),
     }).subarray(0, 24);
-    invalid[23] = 0x1f; // Effective HEADER_INVALID with erase polarity one.
+    invalid[23] = 0x1f;
     const sibling = buildFfsFile({
       guid: GUID_RAW,
       typeCode: 1,
@@ -2192,7 +2203,7 @@ it.skipIf(!lzmaWorkerAvailable)(
           }),
         ),
       ).value.result as UefiExtractResult;
-      const carrierStart = 120; // 72-byte FV, 24-byte FFS and 24-byte guided headers.
+      const carrierStart = 120;
       expect(result.coverage).toBe("partial");
       expect(result.derivations).toMatchObject([
         {
@@ -2271,14 +2282,14 @@ it.each([
     const incomplete = Buffer.alloc(32, 0xff);
     incomplete[19] = 1;
     incomplete.fill(0, 20, 23);
-    incomplete[23] = 0x1f; // Header invalid. Its ExtendedSize cannot establish an extent.
+    incomplete[23] = 0x1f;
     incomplete.writeBigUInt64LE(size, 24);
     const pending = buildFfsFile({
       guid: GUID_DRIVER,
       typeCode: 1,
       payload: Buffer.from([0x31]),
     });
-    pending[23] = 0x3c; // Header valid, data validity not set.
+    pending[23] = 0x3c;
     const intact = buildFfsFile({
       guid: GUID_RAW,
       typeCode: 1,

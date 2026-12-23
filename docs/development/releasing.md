@@ -75,10 +75,14 @@ job checks the advertised catalog with every client engine and, in full qualific
 
 To check the archive itself, for example when auditing a release or
 investigating a client report, install the exact qualified archive: the
-`package.tgz` in the release run's `verified-release-package` artifact, which
-the publish job uploads unchanged. A root `npm pack` is not that archive; it
-lacks the release manifest, `npm-shrinkwrap.json` and bundled dependencies. The
-check needs Go and Python 3.10 or later on the host. It runs in a subshell, so
+`package.tgz` in the release run's `verified-release-package` artifact.
+The Linux x64 `package-e2e` job uploads it during full qualification with
+seven days of retention. The npm publisher downloads that same archive.
+If the artifact is missing, check the qualification job and artifact expiry.
+A root `npm pack` lacks the release manifest, `npm-shrinkwrap.json` and bundled
+dependencies.
+
+The check needs Go and Python 3.10 or later on the host. It runs in a subshell, so
 its cleanup trap removes the archive, installed package and Python engines on
 success or failure without replacing your shell's own trap.
 
@@ -163,6 +167,9 @@ and verifier runtime. Expired or missing artifacts stop recovery. The archive's 
 original run/attempt and Node version must match, and its SHA-512 must equal
 npm's published integrity. The corrected controller runs the public CLI, MCP
 catalog/session and previous-version update canary against that released runtime.
+If the release channel has advanced to a newer version, recovery still verifies
+the requested version's package and exercises its updater against the current
+stable `latest`.
 The installation completes before MCP's handshake begins; dependency lifecycle
 scripts are disabled as in the installed-package verifier.
 
@@ -255,9 +262,12 @@ checks an inventory when present, requires its target to equal the reviewed
 merge's first parent, and compares the freshly fetched PR body to the changelog.
 It rejects changes outside the release metadata paths and stale credit records
 before any tag or publication. Review the diffs within allowed metadata paths
-as well, especially package dependencies and scripts. Existing candidates without inventories retain their current
-checks. Merging still starts publication; a notes edit does not authorize a
-merge or release by itself.
+as well, especially package dependencies and scripts. For the GitHub Actions
+example, the checker accepts the new package version in the npm install command
+and requires the rest of the file to match the reviewed base.
+Existing candidates without inventories retain their current checks. Merging
+still starts publication; a notes edit does not authorize a merge or release
+by itself.
 
 The checker supports inline Release Please PR bodies up to GitHub's 65,536
 character limit, including the surrounding header/footer. Overflow-link PR
@@ -445,8 +455,9 @@ The synchronization must include `.release-please-manifest.json`,
 server declaration (`.codex-plugin/mcp.json`), the Cursor Marketplace manifest
 (`.cursor-plugin/plugin.json`) and server pin (`mcp.json`), both
 marketplaces (`.claude-plugin/marketplace.json` and
-`.agents/plugins/marketplace.json`), and the versioned documentation examples. Run
-`npm run docs:generate`, `npm run docs:check`, and the release configuration
+`.agents/plugins/marketplace.json`), the GitHub Actions example
+(`examples/github-actions/rea-analysis.yml`), and the versioned documentation
+examples. Run `npm run docs:generate`, `npm run docs:check`, and the release configuration
 tests against the combined tree. After the merge, verify that the released
 tag is an ancestor of main:
 

@@ -143,6 +143,20 @@ describe("inspect_evm_proxy", () => {
     };
   };
 
+  it("bounds the bytes read across every carrier", async () => {
+    const request = await chainRequest(await carrier("0x00"));
+    const result = await inspect({
+      ...request,
+      max_total_bytes: CLONE.length + 1,
+    });
+    expect(!result.ok && result.error).toMatchObject({
+      limit: { required_value: CLONE.length + "0x00".length },
+    });
+    expect(
+      !result.ok && projectAnalysisError(result.error).remediation.action,
+    ).toContain("max_total_bytes");
+  });
+
   it("keeps completed accounts when a later carrier fails", async () => {
     const broken = await carrier("0x0");
     const request = await chainRequest(broken);

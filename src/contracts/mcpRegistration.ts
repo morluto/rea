@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { processArgumentSchema } from "../domain/process/processArgument.js";
 
-/** REA-owned registration options; commands are launch data, never helper acquisition. */
 export const mcpRegistrationOptionsSchema = z.object({
   agent: z
     .array(z.string())
@@ -59,7 +58,6 @@ const clientOutcomeSchema = z.discriminatedUnion("status", [
   }),
   z.object({ ...labels, status: z.literal("not_started") }),
 ]);
-/** Exact selected argv and every selected client's completion, including partial work. */
 export const mcpRegistrationReportSchema = z.object({
   name: z.literal("rea"),
   command: z.string().min(1),

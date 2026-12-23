@@ -37,7 +37,6 @@ it("leaves the session unchanged after bundle comparison cancellation and permit
     " ".repeat(8 * 1024 * 1024) +
     serializeEvidenceBundle(createEvidenceBundle([left]));
   await Promise.all([
-    // Just over the native-parse budget, without a large JSON tree.
     writeFile(leftPath, leftContents),
     writeFile(
       rightPath,
@@ -135,7 +134,6 @@ it("leaves the session unchanged after bundle comparison cancellation and permit
   expect(await cancellation).toMatchObject({
     message: expect.stringContaining("SDK bundle comparison cancellation"),
   });
-  // Wait for the handler's delivered Result as well as the client's rejection.
   await completed;
   expect(settledResult).toMatchObject({
     ok: false,

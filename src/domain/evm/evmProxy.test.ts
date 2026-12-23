@@ -134,14 +134,17 @@ describe("ERC-1967 supplied slots", () => {
   it.each([`0x${"00".repeat(31)}`, "00".repeat(32), `0x${"gg".repeat(32)}`])(
     "rejects the malformed slot word %s",
     (value) => {
-      expect(() => snapshot({ implementation: value })).toThrow();
+      expect(() => snapshot({ implementation: value })).toThrow(
+        /implementation/,
+      );
     },
   );
 });
 
 const account = (byte: string) => `0x${byte.repeat(20)}`;
-const node = (byte: string, to?: string, block = 100) =>
-  deriveProxyFacts(
+const node = (byte: string, to?: string, block = 100, codeBytes = 1) => ({
+  bytecode: { bytes: codeBytes },
+  ...deriveProxyFacts(
     bytes(""),
     inspectEvmProxyInputSchema.parse({
       path: "/a.hex",
@@ -153,7 +156,8 @@ const node = (byte: string, to?: string, block = 100) =>
         slots: to === undefined ? {} : { implementation: word(account(to)) },
       },
     }).snapshot,
-  );
+  ),
+});
 
 describe("proxy chains", () => {
   const summary = (...args: Parameters<typeof followProxyChain>) =>
@@ -167,6 +171,12 @@ describe("proxy chains", () => {
     expect(summary(node("aa", "bb"), [node("bb", "cc")])).toEqual([
       [account("aa"), account("bb"), "supplied"],
       [account("bb"), account("cc"), "not_supplied"],
+    ]);
+  });
+
+  it("marks a supplied target without code", () => {
+    expect(summary(node("aa", "bb"), [node("bb", undefined, 100, 0)])).toEqual([
+      [account("aa"), account("bb"), "no_code"],
     ]);
   });
 
@@ -201,13 +211,15 @@ describe("proxy chains", () => {
 
   it("walks a long chain without recursion limits", () => {
     const id = (index: number) => `0x${index.toString(16).padStart(40, "0")}`;
-    const facts = (index: number) =>
-      deriveProxyFacts(bytes(""), {
+    const facts = (index: number) => ({
+      bytecode: { bytes: 1 },
+      ...deriveProxyFacts(bytes(""), {
         chain_id: 1,
         block: 100,
         account: id(index),
         slots: { implementation: word(id(index + 1)) },
-      });
+      }),
+    });
     const related = Array.from({ length: 20_000 }, (_, i) => facts(i + 2));
     expect(followProxyChain(facts(1), related).chain).toHaveLength(20_001);
   });

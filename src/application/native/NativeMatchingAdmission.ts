@@ -5,12 +5,10 @@ import type { Evidence } from "../../domain/evidence.js";
 import { analysisSettingLimit } from "../../domain/analysisSettingDefinitions.js";
 import {
   DEFAULT_NATIVE_MATCHING_ALLOWANCE,
-  nativeMatchingAllowanceRecovery,
   nativeMatchingByteAllowance,
   type NativeMatchingAllowance,
 } from "../../config/nativeMatchingAllowance.js";
 
-/** Budget the actual selected observations, before cloning or index allocation. */
 export class NativeMatchingAdmission {
   readonly #maximum: number;
   readonly #source: NativeMatchingAllowance["source"];
@@ -22,8 +20,6 @@ export class NativeMatchingAdmission {
     readonly signal?: AbortSignal,
     allowance: NativeMatchingAllowance = DEFAULT_NATIVE_MATCHING_ALLOWANCE,
   ) {
-    // Read the accepted operation's value once, so the refusal reports the
-    // budget this request actually ran under.
     this.#maximum = allowance.maximumBytes;
     this.#source = allowance.source;
     this.#bytes = new Budget(this.#maximum);
@@ -45,10 +41,6 @@ export class NativeMatchingAdmission {
       { maximum_bytes: this.#maximum },
       {
         retryable: false,
-        remediationAction: nativeMatchingAllowanceRecovery({
-          maximumBytes: this.#maximum,
-          source: this.#source,
-        }),
         limit: analysisSettingLimit(
           "native.matching_representation_bytes",
           this.#maximum,
@@ -57,11 +49,6 @@ export class NativeMatchingAdmission {
       },
     );
   }
-  /**
-   * Charge a borrowed record's envelope, which matching copies into its
-   * limitations, digests and links. Its result payloads stay resident: the
-   * caller charges what matching derives from them, or never parses them.
-   */
   async admitBorrowed(record: Evidence): Promise<void> {
     await this.checkpoint(128);
     for (const [key, value] of Object.entries(record))
@@ -81,7 +68,6 @@ export class NativeMatchingAdmission {
         if (this.#seen.has(value)) continue;
         this.#seen.add(value);
         await this.checkpoint(128);
-        // Iterator traversal avoids a second width-sized array of child values.
         pending.push(
           (function* () {
             for (const key in value)

@@ -11,7 +11,6 @@ import {
 } from "../localPath.js";
 
 const argument = processArgumentSchema.min(1).max(8192);
-/** TShark parses `-c` as a C `int` packet count; this is not a timer delay. */
 const MAX_TSHARK_PACKET_COUNT = 2_147_483_647;
 
 const captureInputShape = z.strictObject({
@@ -67,9 +66,6 @@ const captureInputShape = z.strictObject({
       "Return at most this many matching packets after filtering; default 50. Null explicitly returns all remaining matches within producer resource limits.",
     ),
 });
-// Bound UTF-8 selector text, terminators, option names and 64-bit argv pointers
-// before Set/flatMap expansion. 32 KiB reserves headroom below Linux execve's
-// 32-page argv+environment floor; ambient environments can still exhaust it.
 export const withinPacketCaptureSelectorBudget = (input: {
   fields: readonly string[];
   decode_as: readonly string[];
@@ -102,7 +98,6 @@ export type InspectPacketCaptureInput = z.infer<
   typeof inspectPacketCaptureInputSchema
 >;
 
-/** Values remain strings; repeated occurrences remain ordered arrays. */
 export const packetFieldsSchema = z
   .object({
     "frame.number": fixedTupleSchema([z.string().regex(/^[1-9][0-9]*$/)]),

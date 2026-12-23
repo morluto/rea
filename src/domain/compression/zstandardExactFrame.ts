@@ -25,13 +25,8 @@ import {
   type ZstandardTruncationReason,
 } from "./zstandardFrameWire.js";
 
-/** Zstandard's default maximum decoder window, 2^27 bytes (128 MiB). */
 export const ZSTANDARD_WINDOW_LOG_MAX = 27;
 
-/**
- * Structural framing failures. `work_limit` is a decoder-work refusal, not
- * evidence that the bytes are malformed.
- */
 export const ZSTANDARD_FRAME_REASONS = [
   ...ZSTANDARD_TRUNCATION_REASONS,
   "trailing_bytes",
@@ -46,7 +41,6 @@ export type ZstandardFrameReason = (typeof ZSTANDARD_FRAME_REASONS)[number];
 const ZSTANDARD_TRUNCATION_REASON_SET: ReadonlySet<ZstandardFrameReason> =
   new Set(ZSTANDARD_TRUNCATION_REASONS);
 
-/** True when framing ended before the end of the Zstandard frame rather than on corrupt bytes. */
 export const isZstandardTruncationReason = (
   reason: ZstandardFrameReason,
 ): reason is ZstandardTruncationReason =>
@@ -55,19 +49,10 @@ export const isZstandardTruncationReason = (
 export type ZstandardFrameMode = "exact" | "prefix";
 
 export interface ZstandardDecodeOptions {
-  /** Aggregate decoded-output ceiling. Node applies it to one decoder call. */
   readonly maxOutputLength?: number;
-  /** `ZSTD_d_windowLogMax`. The default is Zstandard's 128 MiB window. */
   readonly windowLogMax?: number;
-  /** Optional dictionary. Frames that name a dictionary fail without one. */
   readonly dictionary?: Uint8Array;
-  /**
-   * `exact` rejects every byte that is not part of a complete frame.
-   * `prefix` returns the decoded frames and the byte count they occupied,
-   * leaving a non-frame suffix unconsumed.
-   */
   readonly mode?: ZstandardFrameMode;
-  /** When omitted, the accepted operation's `zstd.max_frames` allowance. */
   readonly allowance?: ZstandardFrameAllowance;
 }
 
@@ -75,16 +60,13 @@ export interface ZstandardFrameFailure {
   readonly ok: false;
   readonly reason: ZstandardFrameReason;
   readonly offset: number;
-  /** Node or structural code for a malformed frame. Absent for truncation. */
   readonly code?: string;
-  /** Decoder text for a malformed frame. Callers may keep it; tests use `code`. */
   readonly detail?: string;
   readonly setting?: "zstd.max_frames";
   readonly value?: number;
   readonly source?: ZstandardFrameSource;
   readonly minimum?: number;
   readonly maximum?: number;
-  /** Present when the launch seed for `zstd.max_frames` cannot be parsed. */
   readonly configuration?: ConfigurationError;
 }
 
@@ -93,17 +75,7 @@ export interface ZstandardFrameSuccess {
   readonly bytes: Buffer;
   readonly consumedBytes: number;
   readonly frames: number;
-  /**
-   * True when the walk stopped because the supplied input ended at a frame
-   * boundary or inside a 1-3 byte prefix of a possible next Zstandard/skippable
-   * frame magic, rather than on definite non-frame trailing bytes.
-   */
   readonly inputExhausted: boolean;
-  /**
-   * Present when `inputExhausted` is true and the walk already admitted
-   * `allowance.maxFrames` frames, so any following Zstandard/skippable frame
-   * would exceed `zstd.max_frames`.
-   */
   readonly frameAllowanceReached?: ZstandardFrameAllowance;
 }
 
@@ -118,14 +90,12 @@ interface FrameSpan {
 }
 
 interface WalkSuccess {
-  readonly ok: true;
   readonly frames: readonly FrameSpan[];
   readonly consumed: number;
   readonly inputExhausted: boolean;
   readonly frameAllowanceReached?: ZstandardFrameAllowance;
 }
 
-// Bound structural work between cooperative pauses, including across frames.
 const READS_PER_PAUSE = 64;
 interface FrameWalkProgress {
   reads: number;
@@ -179,10 +149,6 @@ function* frameAt(
   return { offset, length: cursor - offset, kind };
 }
 
-/**
- * Exact frame boundaries for one buffer. The walk does not ask the decoder
- * how many bytes it consumed.
- */
 function* walkFrames(
   bytes: Uint8Array,
   allowance: ZstandardFrameAllowance,
@@ -228,7 +194,6 @@ function* walkFrames(
       ? allowance
       : undefined;
   return {
-    ok: true,
     frames,
     consumed: offset,
     inputExhausted,
@@ -249,9 +214,10 @@ const decoderFailure = (
   return failure("malformed", offset, code, detail);
 };
 
-const isFrameFailure = (
-  value: { readonly bytes: Buffer } | ZstandardFrameFailure,
-): value is ZstandardFrameFailure => "reason" in value;
+type DecodedBytes = { readonly bytes: Buffer } | ZstandardFrameFailure;
+
+const isFrameFailure = (value: DecodedBytes): value is ZstandardFrameFailure =>
+  "reason" in value;
 
 interface DecompressOptions {
   readonly maxOutputLength: number;
@@ -260,11 +226,6 @@ interface DecompressOptions {
   readonly rejectTrailing: boolean;
 }
 
-/**
- * Node 22 stops after the first frame and ignores `rejectGarbageAfterEnd`.
- * Node 24.19+ and Node 26 decode a whole sequence and reject a suffix with
- * that option. Probe once; do not trust a major-version check alone.
- */
 let strictSequence: boolean | undefined;
 const nodeDecodesStrictSequence = (): boolean => {
   if (strictSequence !== undefined) return strictSequence;
@@ -292,25 +253,28 @@ const nodeDecodesStrictSequence = (): boolean => {
 
 const unzstd = promisify(zstdDecompress);
 
+const nodeDecompressionOptions = (
+  options: DecompressOptions,
+  rejectTrailing = options.rejectTrailing,
+) => ({
+  info: true as const,
+  maxOutputLength: Math.max(1, options.maxOutputLength),
+  ...(rejectTrailing ? { rejectGarbageAfterEnd: true } : {}),
+  ...(options.dictionary === undefined
+    ? {}
+    : { dictionary: options.dictionary }),
+  params: { [constants.ZSTD_d_windowLogMax]: options.windowLogMax },
+});
+
 const decompress = (
   input: Uint8Array,
   offset: number,
   options: DecompressOptions,
-): { readonly bytes: Buffer } | ZstandardFrameFailure => {
+): DecodedBytes => {
   try {
     const result = nodeCodecResult(
-      zstdDecompressSync(input, {
-        info: true,
-        maxOutputLength: Math.max(1, options.maxOutputLength),
-        ...(options.rejectTrailing ? { rejectGarbageAfterEnd: true } : {}),
-        ...(options.dictionary === undefined
-          ? {}
-          : { dictionary: options.dictionary }),
-        params: { [constants.ZSTD_d_windowLogMax]: options.windowLogMax },
-      }),
+      zstdDecompressSync(input, nodeDecompressionOptions(options)),
     );
-    // The walk already fixed the input extent. A short read means the
-    // decoder did not accept that extent, so the bytes are not returned.
     if (result.consumedBytes !== input.length)
       return failure("malformed", offset, "unconsumed_input");
     return { bytes: result.buffer };
@@ -319,23 +283,14 @@ const decompress = (
   }
 };
 
-/** Async strict decode so a large sequence does not block the event loop. */
 const decompressSequence = async (
   input: Uint8Array,
   offset: number,
   options: DecompressOptions,
-): Promise<{ readonly bytes: Buffer } | ZstandardFrameFailure> => {
+): Promise<DecodedBytes> => {
   try {
     const result = nodeCodecResult(
-      await unzstd(input, {
-        info: true,
-        rejectGarbageAfterEnd: true,
-        maxOutputLength: Math.max(1, options.maxOutputLength),
-        ...(options.dictionary === undefined
-          ? {}
-          : { dictionary: options.dictionary }),
-        params: { [constants.ZSTD_d_windowLogMax]: options.windowLogMax },
-      }),
+      await unzstd(input, nodeDecompressionOptions(options, true)),
     );
     if (result.consumedBytes !== input.length)
       return failure("malformed", offset, "unconsumed_input");
@@ -345,12 +300,6 @@ const decompressSequence = async (
   }
 };
 
-/**
- * Node's synchronous decoder returns a view onto a larger chunk allocation.
- * Retaining that view keeps the whole chunk. One byte from a 16 KiB chunk,
- * repeated for every frame, retains mebibytes for a few kibibytes of output.
- * Copy only when the backing store is larger than the bytes in use.
- */
 export const ownedZstandardBytes = (bytes: Buffer): Buffer => {
   if (bytes.byteOffset === 0 && bytes.buffer.byteLength === bytes.byteLength)
     return bytes;
@@ -360,36 +309,38 @@ export const ownedZstandardBytes = (bytes: Buffer): Buffer => {
 };
 
 const withinOutput = (
-  bytes: Buffer,
+  decoded: DecodedBytes,
   remaining: number,
   offset: number,
-): { readonly bytes: Buffer } | ZstandardFrameFailure =>
-  bytes.length > remaining ? failure("output_limit", offset) : { bytes };
+): DecodedBytes =>
+  !isFrameFailure(decoded) && decoded.bytes.length > remaining
+    ? failure("output_limit", offset)
+    : decoded;
 
 const decodeDataFrame = (
   bytes: Uint8Array,
   frame: FrameSpan,
   total: number,
   options: DecompressOptions,
-): { readonly bytes: Buffer } | ZstandardFrameFailure => {
+): DecodedBytes => {
   const remaining = options.maxOutputLength - total;
   const decoded = decompress(
     bytes.subarray(frame.offset, frame.offset + frame.length),
     frame.offset,
     { ...options, maxOutputLength: Math.max(1, remaining) },
   );
-  if (isFrameFailure(decoded)) return decoded;
-  const bounded = withinOutput(decoded.bytes, remaining, frame.offset);
+  const bounded = withinOutput(decoded, remaining, frame.offset);
   if (isFrameFailure(bounded)) return bounded;
   return { bytes: ownedZstandardBytes(bounded.bytes) };
 };
 
+interface PreparedDecode extends WalkSuccess {
+  readonly options: DecompressOptions;
+}
+
 const finishFrames = (
   chunks: readonly Buffer[],
-  consumed: number,
-  frames: number,
-  inputExhausted: boolean,
-  frameAllowanceReached?: ZstandardFrameAllowance,
+  { consumed, frames, inputExhausted, frameAllowanceReached }: PreparedDecode,
 ): ZstandardFrameSuccess => {
   const only = chunks.length === 1 ? chunks[0] : undefined;
   return {
@@ -401,7 +352,7 @@ const finishFrames = (
           ? Buffer.alloc(0)
           : Buffer.concat(chunks),
     consumedBytes: consumed,
-    frames,
+    frames: frames.length,
     inputExhausted,
     ...(frameAllowanceReached === undefined ? {} : { frameAllowanceReached }),
   };
@@ -409,26 +360,14 @@ const finishFrames = (
 
 const decodeFrames = (
   bytes: Uint8Array,
-  frames: readonly FrameSpan[],
-  consumed: number,
-  inputExhausted: boolean,
-  frameAllowanceReached: ZstandardFrameAllowance | undefined,
-  options: DecompressOptions,
+  prepared: PreparedDecode,
 ): ZstandardFrameSuccess | ZstandardFrameFailure => {
+  const { consumed, frames, options } = prepared;
   if (options.rejectTrailing) {
     const decoded = decompress(bytes.subarray(0, consumed), 0, options);
-    if (isFrameFailure(decoded)) return decoded;
-    const bounded = withinOutput(decoded.bytes, options.maxOutputLength, 0);
+    const bounded = withinOutput(decoded, options.maxOutputLength, 0);
     if (isFrameFailure(bounded)) return bounded;
-    return {
-      ...finishFrames(
-        [ownedZstandardBytes(bounded.bytes)],
-        consumed,
-        frames.length,
-        inputExhausted,
-        frameAllowanceReached,
-      ),
-    };
+    return finishFrames([ownedZstandardBytes(bounded.bytes)], prepared);
   }
   const chunks: Buffer[] = [];
   let total = 0;
@@ -439,28 +378,8 @@ const decodeFrames = (
     total += step.bytes.length;
     chunks.push(step.bytes);
   }
-  return finishFrames(
-    chunks,
-    consumed,
-    frames.length,
-    inputExhausted,
-    frameAllowanceReached,
-  );
+  return finishFrames(chunks, prepared);
 };
-
-/**
- * Decode one Zstandard buffer. Frame boundaries come from the structural
- * walk. Where Node's public strict decoder accepts a whole sequence, one
- * call decodes that sequence and checks its checksums. Otherwise each
- * walked frame is decoded on its own, which is what Node 22 requires.
- */
-interface PreparedDecode {
-  readonly frames: readonly FrameSpan[];
-  readonly consumed: number;
-  readonly inputExhausted: boolean;
-  readonly frameAllowanceReached?: ZstandardFrameAllowance;
-  readonly options: DecompressOptions;
-}
 
 function* prepareDecode(
   bytes: Uint8Array,
@@ -481,12 +400,7 @@ function* prepareDecode(
   const walked = yield* walkFrames(bytes, resolved.value, mode);
   if ("reason" in walked) return walked;
   return {
-    frames: walked.frames,
-    consumed: walked.consumed,
-    inputExhausted: walked.inputExhausted,
-    ...(walked.frameAllowanceReached === undefined
-      ? {}
-      : { frameAllowanceReached: walked.frameAllowanceReached }),
+    ...walked,
     options: {
       maxOutputLength: options.maxOutputLength ?? bufferConstants.MAX_LENGTH,
       windowLogMax: options.windowLogMax ?? ZSTANDARD_WINDOW_LOG_MAX,
@@ -498,12 +412,6 @@ function* prepareDecode(
   };
 }
 
-/**
- * Decode one Zstandard buffer. Frame boundaries come from the structural
- * walk. Where Node's public strict decoder accepts a whole sequence, one
- * call decodes that sequence and checks its checksums. Otherwise each
- * walked frame is decoded on its own, which is what Node 22 requires.
- */
 export const decodeZstandardFrames = (
   bytes: Uint8Array,
   options: ZstandardDecodeOptions = {},
@@ -513,24 +421,11 @@ export const decodeZstandardFrames = (
   while (!next.done) next = steps.next();
   const prepared = next.value;
   if ("reason" in prepared) return prepared;
-  return decodeFrames(
-    bytes,
-    prepared.frames,
-    prepared.consumed,
-    prepared.inputExhausted,
-    prepared.frameAllowanceReached,
-    prepared.options,
-  );
+  return decodeFrames(bytes, prepared);
 };
 
-/** Yield point the caller uses to observe its existing abort signal. */
 export type ZstandardFramePause = () => Promise<void>;
 
-/**
- * Pause during structural validation, before decoding, and before returning
- * successful output. The strict sequence uses the async decoder. The fallback
- * pauses before each synchronous data-frame decode.
- */
 export const decodeZstandardFramesCooperative = async (
   bytes: Uint8Array,
   options: ZstandardDecodeOptions,
@@ -551,21 +446,10 @@ export const decodeZstandardFramesCooperative = async (
       0,
       prepared.options,
     );
-    if (isFrameFailure(decoded)) return decoded;
-    const bounded = withinOutput(
-      decoded.bytes,
-      prepared.options.maxOutputLength,
-      0,
-    );
+    const bounded = withinOutput(decoded, prepared.options.maxOutputLength, 0);
     if (isFrameFailure(bounded)) return bounded;
     await pause();
-    return finishFrames(
-      [bounded.bytes],
-      prepared.consumed,
-      prepared.frames.length,
-      prepared.inputExhausted,
-      prepared.frameAllowanceReached,
-    );
+    return finishFrames([bounded.bytes], prepared);
   }
   const chunks: Buffer[] = [];
   let total = 0;
@@ -578,11 +462,5 @@ export const decodeZstandardFramesCooperative = async (
     chunks.push(step.bytes);
   }
   await pause();
-  return finishFrames(
-    chunks,
-    prepared.consumed,
-    prepared.frames.length,
-    prepared.inputExhausted,
-    prepared.frameAllowanceReached,
-  );
+  return finishFrames(chunks, prepared);
 };

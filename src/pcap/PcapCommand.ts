@@ -22,8 +22,10 @@ import {
   AnalysisCapabilityUnavailableError,
   AnalysisProtocolError,
   cancelledBy,
+  isAborted,
   unsupportedTarget,
 } from "../domain/analysisErrorCore.js";
+import { ConfigurationError } from "../domain/configurationErrors.js";
 import {
   OwnedCommandFailure,
   ownedCommandResources,
@@ -43,10 +45,8 @@ import { providerOutcomeOf } from "../process/ProviderOutcome.js";
 import { classifyProviderOutcome } from "../process/classifyProviderOutcome.js";
 import { describeLaunchFailure } from "../process/launchFailure.js";
 import { pcapToolUnavailable } from "./PcapConfiguration.js";
-import {
-  attributePcapLimitedExit,
-  PCAP_LIMITER_REMEDIATION,
-} from "./PcapNativeBound.js";
+import { attributePcapLimitedExit } from "./PcapNativeBound.js";
+import { PCAP_LIMITER_REMEDIATION } from "../process/LinuxLimiterAdmission.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
 export type PcapCommandLauncher = NonNullable<
@@ -60,7 +60,6 @@ export interface PcapCommandCleanup {
 }
 
 export interface PcapCommandOutput {
-  /** Lazy safe diagnostics; raw stdout remains owned by the successful parser. */
   readonly capturedOutput: AnalysisCapturedOutput;
   readonly stdout: string;
   readonly stderr: string;
@@ -71,18 +70,11 @@ export interface PcapCommandOutput {
 export interface PcapCommandLimits {
   readonly timeoutMs: number;
   readonly maxOutputBytes: number;
-  /**
-   * Set when the caller selected `maxOutputBytes` through
-   * `producer_limits.output_bytes`. Without it, the output budget is the
-   * fixed capture allowance of a version or summary probe.
-   */
   readonly outputBytesControl?: "producer_limits.output_bytes";
 }
 
-/** Owned process execution shared by version probes and capture reads. */
 export const runPcapCommand = async (options: {
   readonly operation: string;
-  /** The host the command runs on; Windows launches batch files through cmd. */
   readonly platform: NodeJS.Platform;
   readonly command: string;
   readonly arguments: readonly string[];
@@ -114,10 +106,6 @@ export const runPcapCommand = async (options: {
     snapshot: ProviderProcessSnapshot,
   ): AnalysisCapturedOutput =>
     projectDiagnostic(capturedProviderOutput(snapshot));
-  /**
-   * A version probe that fails names the tool; a capture read names the file
-   * when the tool says it is not a capture. `unrecognised` reports the rest.
-   */
   const pcapToolFailure = (
     diagnostic: string,
     details: AnalysisErrorOptions,
@@ -143,7 +131,7 @@ export const runPcapCommand = async (options: {
       );
     return unrecognised(`Packet capture tool ${command} failed: ${diagnostic}`);
   };
-  if (signal?.aborted) throw cancelledBy(operation, signal);
+  if (isAborted(signal)) throw cancelledBy(operation, signal);
   const hostEnvironment = {
     ...options.environment,
     LC_ALL: "C",
@@ -171,8 +159,6 @@ export const runPcapCommand = async (options: {
               ...invocation.arguments,
             ],
           };
-    // Native ownership preparation has its own bounded compiler lifecycle;
-    // do not spend the tool's execution deadline rebuilding a cold SDK cache.
     await prepareOwnedCommand(signal);
     const selectedLimiter = options.nativeBound?.limiter?.command;
     if (selectedLimiter !== undefined)
@@ -270,12 +256,22 @@ export const runPcapCommand = async (options: {
               },
             }
           : {};
-    if (cause instanceof WindowsBatchCommandError)
-      throw pcapToolUnavailable(
-        operation,
-        `Cannot run selected tool ${command}: ${cause.message}`,
-        { cause, ...cleanupDetails },
-      );
+    if (cause instanceof WindowsBatchCommandError) {
+      const message =
+        cause.reason === "invalid_comspec"
+          ? `Cannot run selected tool ${command}: ${cause.message}`
+          : `Cannot run selected tool ${command} because a batch argument cannot be passed to cmd.exe: ${cause.message}`;
+      const remediationAction =
+        cause.reason === "invalid_comspec"
+          ? "Set COMSPEC to an absolute cmd.exe path."
+          : "Remove quotes, line breaks, and percent expansions from the batch arguments, including REA runtime paths.";
+      throw new ConfigurationError(message, {
+        cause,
+        ...cleanupDetails,
+        userMessage: `${message} ${remediationAction}`,
+        remediationAction,
+      });
+    }
     const selectedLimiter =
       options.nativeBound?.limiter?.command.invocationPath;
     const launchedPath = selectedLimiter ?? command;
@@ -292,7 +288,6 @@ export const runPcapCommand = async (options: {
       const diagnostic = errorMessage(cause);
       const details = { cause, ...cleanupDetails };
       if (!commandAttempted) throw preparationFailure(diagnostic, details);
-      // An errno the launcher raised without a spawn identity names no stage.
       if (cause instanceof Error && "code" in cause)
         throw new AnalysisProtocolError(
           `The packet command could not start; the failing stage is unknown: ${diagnostic}`,
@@ -327,7 +322,6 @@ export const runPcapCommand = async (options: {
       },
       memoryLimitBytes: options.nativeBound?.memoryLimitBytes,
       launchUnavailable: (failure, details) => {
-        // Only a launcher naming the launched path identifies who failed.
         if (failure.executable !== launchedPath) {
           if (!commandAttempted)
             return preparationFailure(outcome.message, details);
@@ -361,7 +355,6 @@ export const runPcapCommand = async (options: {
         );
       },
       dialect: (failure, details, unclassified) => {
-        // The examined outcome carries the exit facts; `detail` names the stage.
         const unrecognised = (reason: string) =>
           unclassified({ diagnostics: { detail: reason } });
         const diagnostic =
@@ -398,7 +391,6 @@ export const runPcapCommand = async (options: {
                 : `Selected tool ${command} exists but could not be executed: ${diagnostic}`,
               details,
             );
-          // Otherwise prlimit started the tool; its exit and output are the tool's.
         }
         return pcapToolFailure(diagnostic, details, unrecognised);
       },

@@ -10,11 +10,8 @@ import {
   withVerifierFixture,
 } from "./lib/verifier-fixture.mjs";
 
-/** Layout reference in docs/deno-standalone.md. Not "whatever deno is on PATH". */
 const REQUIRED_DENO_VERSION = "2.9.8";
 
-// The command owner supervises the version check, so a stalled `deno` is
-// bounded and cleaned up. Reject a different release before any runtime root.
 const commands = await createVerifierCommands();
 const run = (command, args, options = {}) =>
   commands.exec(command, args, {
@@ -33,7 +30,6 @@ try {
       `verify-deno-standalone requires Deno ${REQUIRED_DENO_VERSION}; deno --version reported:\n${version}`,
     );
 } catch (refusal) {
-  // Close the owner on refusal while keeping both failures when cleanup fails.
   await withVerifierCleanup(
     () => Promise.reject(refusal),
     [() => commands.close()],
@@ -46,14 +42,12 @@ const { parseEvidence } = await importVerifierSource(
 );
 
 const secret = "super-secret-value";
-// 243 bytes fits NAME_MAX, and its `.deno-transpiled` child path does not.
 const longModule = `${"l".repeat(240)}.ts`;
 const longModuleText = 'export const long: string = "long";\n';
 const sourceText = `import text from "./asset.txt" with { type: "text" };\nimport { long } from "./${longModule}";\nconsole.log(text, long);\n`;
 const assetText = "hello-asset\n";
 const HOST_CARRIERS = { darwin: "mach-o", linux: "elf", win32: "pe" };
 const root = await VerifierFixture.open({ prefix: "rea-deno-verifier-" });
-// The root is removed only after the commands that use it confirm.
 root.releaseAfter(() => commands.close());
 
 const cli = async (binary) =>
@@ -99,6 +93,13 @@ const member = (graph, suffix) =>
         row.format_metadata.source_path === suffix ||
         row.format_metadata.source_path?.endsWith(`/${suffix}`)),
   );
+
+const assertExtractedText = async (extraction, entry, expected) => {
+  assert.equal(
+    await readFile(join(extraction.output_root, entry.logical_path), "utf8"),
+    expected,
+  );
+};
 
 await withVerifierFixture(root, async () => {
   const app = join(root.path, "main.ts");
@@ -160,21 +161,9 @@ await withVerifierFixture(root, async () => {
     await cli(["extract-artifact", hostOutput, "--json"]),
   ).normalized_result;
   assert.equal(extracted.containment_verified, true);
-  assert.equal(
-    await readFile(join(extracted.output_root, main.logical_path), "utf8"),
-    sourceText,
-  );
-  assert.equal(
-    await readFile(
-      join(extracted.output_root, storedAsset.logical_path),
-      "utf8",
-    ),
-    assetText,
-  );
-  assert.equal(
-    await readFile(join(extracted.output_root, long.logical_path), "utf8"),
-    longModuleText,
-  );
+  await assertExtractedText(extracted, main, sourceText);
+  await assertExtractedText(extracted, storedAsset, assetText);
+  await assertExtractedText(extracted, long, longModuleText);
   const transpiledLong = await readFile(
     join(extracted.output_root, `${long.logical_path}.deno-transpiled`),
     "utf8",
@@ -223,22 +212,9 @@ await withVerifierFixture(root, async () => {
     const crossExtracted = parseEvidence(
       await cli(["extract-artifact", output, "--json"]),
     ).normalized_result;
-    assert.equal(
-      await readFile(
-        join(crossExtracted.output_root, crossMain.logical_path),
-        "utf8",
-      ),
-      sourceText,
-    );
-    assert.equal(
-      await readFile(
-        join(crossExtracted.output_root, crossAsset.logical_path),
-        "utf8",
-      ),
-      assetText,
-    );
+    await assertExtractedText(crossExtracted, crossMain, sourceText);
+    await assertExtractedText(crossExtracted, crossAsset, assetText);
     if (carrier === "elf") {
-      // An unparseable note table with no confirmed SUI note stays native.
       const image = await readFile(output);
       const owner = metadata.section_offset - "d3n0l4nd".length - 2 - 4;
       assert.equal(image.toString("latin1", owner, owner + 3), "SUI");

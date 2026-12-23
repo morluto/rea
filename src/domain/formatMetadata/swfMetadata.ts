@@ -1,0 +1,204 @@
+import { z } from "zod";
+
+export const swfSignatureSchema = z.enum(["FWS", "CWS", "ZWS"]);
+export type SwfSignature = z.infer<typeof swfSignatureSchema>;
+
+export const swfMetadataSchema = z.strictObject({
+  kind: z.literal("swf"),
+  signature: swfSignatureSchema,
+  version: z.int().positive().max(255),
+  normalized_bytes: z.int().min(8),
+  normalized_sha256: z.string().regex(/^[a-f0-9]{64}$/u),
+  stage_twips: z.strictObject({
+    x_min: z.int(),
+    x_max: z.int(),
+    y_min: z.int(),
+    y_max: z.int(),
+  }),
+  frame_rate_raw: z.int().min(0).max(0xffff),
+  frame_rate: z.number().min(0),
+  frame_count: z.int().min(0).max(0xffff),
+  action_script_3: z.boolean().nullable(),
+  top_level_tag_counts: z.array(
+    z.strictObject({
+      code: z.int().min(0).max(1023),
+      count: z.int().positive(),
+    }),
+  ),
+});
+
+export const swfBinaryDataMetadataSchema = z.strictObject({
+  kind: z.literal("swf-binary-data"),
+  character_id: z.int().min(1).max(0xffff),
+  symbol_names: z.array(z.string()),
+  normalized_tag_offset: z.int().min(8),
+  normalized_payload_offset: z.int().min(8),
+  nested_swf_signature: swfSignatureSchema.nullable(),
+});
+
+const swfScriptSourceSchema = z.union([
+  z.strictObject({ status: z.literal("inferred"), source: z.string() }),
+  z.strictObject({
+    status: z.enum(["limited", "unsupported", "malformed"]),
+    offset: z.int().nonnegative(),
+  }),
+]);
+export type SwfScriptSource = z.infer<typeof swfScriptSourceSchema>;
+
+const abcDefaultSchema = z.strictObject({
+  kind: z.int().min(0).max(255),
+  index: z.int().min(0).max(0x3fff_ffff),
+  source: z.string().nullable(),
+});
+
+const abcTraitSchema = z.strictObject({
+  name: z.string().nullable(),
+  kind: z.enum([
+    "slot",
+    "method",
+    "getter",
+    "setter",
+    "class",
+    "function",
+    "const",
+  ]),
+  method_index: z.int().nonnegative().nullable(),
+  class_index: z.int().nonnegative().nullable(),
+  is_final: z.boolean().exactOptional(),
+  is_override: z.boolean().exactOptional(),
+  default_value: abcDefaultSchema.exactOptional(),
+  declared_type: z.string().nullable(),
+});
+
+const abcSignature = {
+  method_index: z.int().nonnegative(),
+  name: z.string().nullable(),
+  parameters: z.array(
+    z.strictObject({
+      name: z.string().nullable(),
+      declared_type: z.string().nullable(),
+      default_value: abcDefaultSchema.exactOptional(),
+    }),
+  ),
+  return_type: z.string().nullable(),
+  argument_array: z.enum(["arguments", "rest"]).exactOptional(),
+};
+
+const abcSchema = z.union([
+  z.strictObject({
+    status: z.literal("decoded"),
+    major: z.literal(46),
+    minor: z.literal(16),
+    method_count: z.int().nonnegative(),
+    script_initializers: z.array(z.int().nonnegative()),
+    script_traits: z.array(z.array(abcTraitSchema)).exactOptional(),
+    classes: z.array(
+      z.strictObject({
+        name: z.string().nullable(),
+        kind: z.enum(["class", "interface"]).exactOptional(),
+        is_sealed: z.boolean().exactOptional(),
+        is_final: z.boolean().exactOptional(),
+        base: z.string().nullable(),
+        interfaces: z.array(z.string().nullable()),
+        instance_initializer: z.int().nonnegative(),
+        class_initializer: z.int().nonnegative(),
+        instance_traits: z.array(abcTraitSchema),
+        class_traits: z.array(abcTraitSchema),
+      }),
+    ),
+    methods_without_bodies: z
+      .array(z.strictObject(abcSignature))
+      .exactOptional(),
+    methods: z.array(
+      z.strictObject({
+        ...abcSignature,
+        parameters: abcSignature.parameters.exactOptional(),
+        return_type: abcSignature.return_type.exactOptional(),
+        code_offset: z.int().nonnegative(),
+        code_bytes: z.int().nonnegative(),
+        reconstruction: swfScriptSourceSchema,
+      }),
+    ),
+  }),
+  z.strictObject({
+    status: z.enum(["unsupported", "malformed", "limited"]),
+    offset: z.int().nonnegative(),
+  }),
+]);
+export type SwfAbc = z.infer<typeof abcSchema>;
+
+export const SWF_CLIP_EVENTS = [
+  "load",
+  "enterFrame",
+  "unload",
+  "mouseMove",
+  "mouseDown",
+  "mouseUp",
+  "keyDown",
+  "keyUp",
+  "data",
+  "initialize",
+  "press",
+  "release",
+  "releaseOutside",
+  "rollOver",
+  "rollOut",
+  "dragOver",
+  "dragOut",
+  "keyPress",
+  "construct",
+] as const;
+
+export const swfScriptMetadataSchema = z.strictObject({
+  kind: z.literal("swf-script"),
+  tag_code: z.literal([7, 12, 26, 34, 59, 70, 72, 82, 94]),
+  timeline: z
+    .strictObject({
+      sprite_id: z.int().positive().max(0xffff).nullable(),
+      frame: z.int().positive(),
+    })
+    .nullable()
+    .exactOptional(),
+  clip: z
+    .strictObject({
+      character_id: z.int().positive().max(0xffff).nullable(),
+      depth: z.int().positive().max(0xffff),
+      event_flags: z.int().positive().max(0x7ffff),
+      key_code: z.int().min(0).max(255).nullable(),
+      events: z.array(z.enum(SWF_CLIP_EVENTS)),
+    })
+    .exactOptional(),
+  button: z
+    .strictObject({
+      character_id: z.int().positive().max(0xffff),
+      conditions: z.int().nonnegative().max(0xffff).nullable(),
+      key_code: z.int().positive().max(127).nullable(),
+      events: z.array(
+        z.enum([
+          "rollOver",
+          "rollOut",
+          "press",
+          "release",
+          "dragOut",
+          "dragOver",
+          "releaseOutside",
+          "idleToOverDown",
+          "overDownToIdle",
+        ]),
+      ),
+    })
+    .nullable()
+    .exactOptional(),
+  normalized_tag_offset: z.int().min(8),
+  normalized_payload_offset: z.int().min(8),
+  init_sprite_id: z.int().min(0).max(0xffff).nullable(),
+  abc_flags: z.int().min(0).max(0xffff_ffff).nullable(),
+  abc_name: z.string().nullable(),
+  handler_header: z.string().exactOptional(),
+  reconstruction: swfScriptSourceSchema.nullable().exactOptional(),
+  abc: abcSchema.nullable().exactOptional(),
+});
+
+export type SwfScriptMetadata = z.infer<typeof swfScriptMetadataSchema>;
+export type SwfMetadata = z.infer<typeof swfMetadataSchema>;
+export type SwfBinaryDataMetadata = z.infer<typeof swfBinaryDataMetadataSchema>;

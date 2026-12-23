@@ -26,8 +26,6 @@ import {
 
 const SEMANTIC_GRAPH_ID = `jsrg_${"0".repeat(64)}`;
 
-// In-process serve keeps the CLI worker for this file. Stop it before the
-// worker process exits so the private runtime root is not left behind.
 afterAll(closeCliResources);
 
 it("reports invalid nested semantic graph Evidence as caller input through CLI and SDK MCP", async () => {

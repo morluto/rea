@@ -29,15 +29,11 @@ describe("compareUnicodeCodePoints", () => {
   });
 
   it("preserves Unicode code-point order over UTF-16 surrogate inversion", () => {
-    // In UTF-16, "\u{10000}" is encoded with a leading surrogate \uD800 (55296),
-    // which standard JavaScript "<" incorrectly places before "\uE000" (57344).
-    // In Unicode code-point order, U+E000 (57344) must precede U+10000 (65536).
     expect(compareUnicodeCodePoints("\uE000", "\u{10000}")).toBeLessThan(0);
     expect(compareUnicodeCodePoints("\u{10000}", "\uE000")).toBeGreaterThan(0);
   });
 
   it("orders strings with supplementary-plane characters", () => {
-    // ✨ is U+2728 (9984), 🚀 is U+1F680 (128640), 🛸 is U+1F6F8 (128760)
     expect(compareUnicodeCodePoints("✨", "🚀")).toBeLessThan(0);
     expect(compareUnicodeCodePoints("🚀", "✨")).toBeGreaterThan(0);
     expect(compareUnicodeCodePoints("🚀", "🛸")).toBeLessThan(0);
@@ -45,7 +41,6 @@ describe("compareUnicodeCodePoints", () => {
   });
 
   it("advances code-unit indices correctly when astral characters precede other characters", () => {
-    // 🚀 occupies two UTF-16 code units (surrogate pair); comparison must advance by 2
     expect(compareUnicodeCodePoints("🚀a", "🚀b")).toBeLessThan(0);
     expect(compareUnicodeCodePoints("🚀b", "🚀a")).toBeGreaterThan(0);
     expect(compareUnicodeCodePoints("🚀", "🚀a")).toBe(-1);

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { sha256 as digestForTest } from "../../support/sha256.js";
+import { processHasStopped } from "../../support/process/observePosixProcess.js";
 import { execFile } from "node:child_process";
 import { access, lstat, readFile, symlink, writeFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
@@ -504,6 +505,25 @@ it.each(["late-cancellation", "cleanup-failure", "cancelled cleanup-failure"])(
       },
       { signal: controller.signal },
     );
+    const expectedObservation = () => ({
+      operation: "inspect_sqlite_database",
+      confidence: "observed",
+      subject: {
+        local_path: database.path,
+        identity: { sha256: digestForTest(original) },
+      },
+      parameters: {
+        path: database.path,
+        table: "records",
+        columns: ["id"],
+        row_limit: 1,
+        worker_timeout_ms: 42000,
+      },
+      normalized_result: {
+        worker_timeout_ms: 42000,
+        rows: { columns: ["id"], returned_rows: 1 },
+      },
+    });
     if (scenario === "late-cancellation") {
       expect(controller.signal.aborted).toBe(true);
       expect(result).toMatchObject({
@@ -511,25 +531,7 @@ it.each(["late-cancellation", "cleanup-failure", "cancelled cleanup-failure"])(
         error: {
           _tag: "AnalysisCancelledError",
           cause: cancellationReason,
-          partialObservation: {
-            operation: "inspect_sqlite_database",
-            confidence: "observed",
-            subject: {
-              local_path: database.path,
-              identity: { sha256: digestForTest(original) },
-            },
-            parameters: {
-              path: database.path,
-              table: "records",
-              columns: ["id"],
-              row_limit: 1,
-              worker_timeout_ms: 42000,
-            },
-            normalized_result: {
-              worker_timeout_ms: 42000,
-              rows: { columns: ["id"], returned_rows: 1 },
-            },
-          },
+          partialObservation: expectedObservation(),
         },
       });
       if (result.ok || result.error._tag !== "AnalysisCancelledError")
@@ -538,7 +540,6 @@ it.each(["late-cancellation", "cleanup-failure", "cancelled cleanup-failure"])(
       if (root === undefined) throw new Error("Missing acquired root");
       await expectPrivateRootRemoved(root.path);
     } else {
-      // Incomplete cleanup stays primary over a cancellation observed during it.
       expect(controller.signal.aborted).toBe(
         scenario === "cancelled cleanup-failure",
       );
@@ -555,25 +556,7 @@ it.each(["late-cancellation", "cleanup-failure", "cancelled cleanup-failure"])(
         ok: false,
         error: {
           cleanupIncomplete: true,
-          partialObservation: {
-            operation: "inspect_sqlite_database",
-            confidence: "observed",
-            subject: {
-              local_path: database.path,
-              identity: { sha256: digestForTest(original) },
-            },
-            parameters: {
-              path: database.path,
-              table: "records",
-              columns: ["id"],
-              row_limit: 1,
-              worker_timeout_ms: 42000,
-            },
-            normalized_result: {
-              worker_timeout_ms: 42000,
-              rows: { columns: ["id"], returned_rows: 1 },
-            },
-          },
+          partialObservation: expectedObservation(),
         },
       });
       if (root === undefined) throw new Error("Missing retained root");
@@ -1249,9 +1232,6 @@ it("attributes a refused row offset to row_offset across the worker round trip",
     row_offset: 1,
   });
   if (result.ok) throw new Error("Expected a rejected row offset");
-  // The worker refuses this offset itself, so the refusal has to survive the
-  // reply schema and arrive as an input error naming the caller's argument
-  // rather than as an unparsable reply.
   expect(projectAnalysisError(result.error)).toMatchObject({
     code: "invalid_request",
     details: {
@@ -1350,7 +1330,7 @@ nativeTest(
       expect(result.error.cause).toBe(reason);
     if (pid === undefined) throw new Error("SQLite worker not acquired");
     const acquiredPid = pid;
-    expect(() => process.kill(acquiredPid, 0)).toThrow();
+    expect(await processHasStopped(acquiredPid)).toBe(true);
     await expectPrivateRootRemoved(ownedRoot);
   },
 );

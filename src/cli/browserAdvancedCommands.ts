@@ -23,14 +23,12 @@ import {
   compareWebScreenshotEvidence,
   discoverWebMcpTools,
 } from "../application/BrowserObservationService.js";
-import { CdpBrowserProvider } from "../browser/CdpBrowserProvider.js";
 import { BROWSER_TOOL_CONTRACTS } from "../contracts/browserToolContracts.js";
 import {
   isScenarioCaptureDocument,
   type BrowserCaptureComparisonRequest,
 } from "../domain/browserCaptureComparison.js";
 
-/** Register WebMCP, capture-diff, and screenshot CLI equivalents. */
 export const registerAdvancedBrowserCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -83,8 +81,6 @@ const registerCaptureDiff = (cli: CliInstance, logger: Logger): void => {
     description:
       "Compare two normalized passive captures or recorded browser scenarios",
   };
-  // Scenario captures embed screenshots that can exceed the host's
-  // command-line length limit, so each side may be a JSON file.
   const beforeJson = "beforeJson must be inline JSON or a JSON file path";
   const afterJson = "afterJson must be inline JSON or a JSON file path";
   const before = {
@@ -141,10 +137,6 @@ const registerCaptureDiff = (cli: CliInstance, logger: Logger): void => {
   ]);
 };
 
-/**
- * Compare the captures one input shape admits. Admission parsed the decoded
- * captures with that shape, so the handler reuses its parse.
- */
 const compareCaptures = async (
   _input: unknown,
   {
@@ -157,10 +149,7 @@ const compareCaptures = async (
 ): Promise<unknown> => {
   if (parsed === undefined)
     throw new Error(`${operation} admits its decoded captures`);
-  const result = await compareParsedWebCaptureEvidence(
-    new CdpBrowserProvider(),
-    parsed,
-  );
+  const result = await compareParsedWebCaptureEvidence(parsed);
   return result.ok ? result.value : browserCliError(result.error);
 };
 
@@ -176,11 +165,10 @@ const registerScreenshotDiff = (cli: CliInstance, logger: Logger): void => {
     {
       description: "Compare two self-verifying PNG artifact JSON values",
       positionals: ["before", "after"],
-      // Screenshot artifacts embed PNG bytes that can exceed the host's
-      // command-line length limit, so each may be a JSON file.
       jsonInputs: {
         before: "beforeJson must be inline JSON or a JSON file path",
         after: "afterJson must be inline JSON or a JSON file path",
+        regions: "regions must be an inline JSON array or a JSON file path",
       },
       fields: {
         before: {
@@ -194,15 +182,30 @@ const registerScreenshotDiff = (cli: CliInstance, logger: Logger): void => {
         channel_threshold: {
           description: "Per-channel difference threshold for changed pixels",
         },
+        region_cell_pixels: {
+          description:
+            "Cell size that groups nearby changed pixels into one region",
+        },
+        max_regions: {
+          description: "Most changed regions to return, largest first",
+        },
+        include_diff_image: {
+          description: "Also return a PNG with changed pixels in red",
+        },
+        max_region_pixel_visits: {
+          description:
+            "Maximum additional pixel visits across selected regions",
+        },
+        regions: {
+          description:
+            "Rectangles in PNG pixels as a JSON array or JSON file path",
+        },
       },
     },
     async (_input, context) => {
       const admitted = admittedContractInput(context);
       if (!admitted.ok) return browserCliError(admitted.error);
-      const result = await compareWebScreenshotEvidence(
-        new CdpBrowserProvider(),
-        admitted.value,
-      );
+      const result = await compareWebScreenshotEvidence(admitted.value);
       return result.ok ? result.value : browserCliError(result.error);
     },
   );

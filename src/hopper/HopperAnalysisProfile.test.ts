@@ -104,7 +104,6 @@ it("prepares a verified thin arm64e slice for a FAT32 system container", async (
   expect(parameters).toMatchObject({
     function_coordinate_context: createFunctionCoordinateContext(
       { loader_arguments: ["-l", "Mach-O", "--aarch64"] },
-      // The same typed selected-image fact is used by the producer and comparator.
       machoTargetSelectionSchema.parse(parameters?.target_selection),
     ),
     macho_container: "fat32",

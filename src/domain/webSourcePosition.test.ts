@@ -27,6 +27,25 @@ it("retains the empty source and the final empty line", () => {
   expect(webSourceOffset("a\r\n", { line: 2, column: 0 })).toBe(3);
 });
 
+it("keeps adjacent mixed line terminators and empty lines distinct", () => {
+  const text = "\r\n\n\r\r\n\u2028\u2029end";
+  for (const [index, offset] of [0, 2, 3, 4, 6, 7, 8].entries())
+    expect(
+      resolveWebSourcePosition(text, { line: index + 1, column: 0 }),
+    ).toEqual({ offset });
+  expect(resolveWebSourcePosition(text, { line: 2, column: 1 })).toEqual({
+    field: "column",
+    maximum: 0,
+  });
+  expect(resolveWebSourcePosition(text, { line: 7, column: 3 })).toEqual({
+    offset: 11,
+  });
+  expect(resolveWebSourcePosition(text, { line: 8, column: 0 })).toEqual({
+    field: "line",
+    maximum: 7,
+  });
+});
+
 it.each([
   { text: "", position: { line: 1, column: 0 }, expected: { offset: 0 } },
   {

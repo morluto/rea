@@ -1,3 +1,4 @@
+import { xmlKeyedArchiveLeaf as archive } from "../fixtures/keyedArchiveXmlLeaf.js";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 
@@ -6,13 +7,6 @@ import { build } from "plist";
 import { expect } from "vitest";
 
 import { workspaceCliTest } from "../support/cli/workspaceCliFixture.js";
-
-const archive = build({
-  $archiver: "NSKeyedArchiver",
-  $version: 100000,
-  $objects: ["$null", "leaf"],
-  $top: { root: { CF$UID: 1 } },
-});
 
 workspaceCliTest(
   "advertises the shared nonempty, NUL-free archive selector",
@@ -23,8 +17,9 @@ workspaceCliTest(
     expect(result.exitCode, result.stderr).toBe(0);
     const output = result.json as { args: Parameters<Ajv2020["compile"]>[0] };
     expect(output).toMatchObject({
-      args: { properties: { archive: { minLength: 1, default: "." } } },
+      args: { properties: { archive: { minLength: 1 } } },
     });
+    expect(output.args).not.toHaveProperty("properties.archive.default");
     const validate = new Ajv2020({ strict: false }).compile(output.args);
     expect(validate({ path: "Static.app", archive: "" })).toBe(false);
     expect(validate({ path: "Static.app", archive: "Model\u0000.plist" })).toBe(

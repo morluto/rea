@@ -1,3 +1,4 @@
+import { availableFixtureProvider } from "../../fixtures/analysisExecution.js";
 import type { RequestAnalysisPort } from "../../../src/ports/AnalysisProvider.js";
 import type { AdbRequest } from "../../../src/domain/adb/adbDeviceAnalysis.js";
 import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
@@ -314,9 +315,7 @@ const results: Readonly<Record<string, unknown>> = {
 
 it("advertises exact valid ADB schemas and records inline evidence through MCP", async () => {
   const provider: RequestAnalysisPort<AdbRequest> = {
-    async inspectAvailability() {
-      return { status: "available", code: null, reason: null, diagnostics: {} };
-    },
+    inspectAvailability: async () => availableFixtureProvider(),
     async close() {},
     async execute(request) {
       return ok(createAnalysisExecution(results[request.operation], identity));
@@ -341,7 +340,6 @@ it("advertises exact valid ADB schemas and records inline evidence through MCP",
   await client.connect(clientTransport);
 
   const { tools } = await client.listTools();
-  // Every ADB contract must be advertised once, with its input schema intact.
   const operationNames = ADB_TOOL_CONTRACTS.map(({ name }) => name);
   assertAdvertisedMcpContracts(operationNames, tools);
   const listed = await client.callTool({
@@ -407,9 +405,7 @@ it("advertises exact valid ADB schemas and records inline evidence through MCP",
 
 it("rejects invalid tool input before reaching the provider", async () => {
   const provider: RequestAnalysisPort<AdbRequest> = {
-    async inspectAvailability() {
-      return { status: "available", code: null, reason: null, diagnostics: {} };
-    },
+    inspectAvailability: async () => availableFixtureProvider(),
     async close() {},
     async execute() {
       throw new Error("must not execute");
@@ -437,7 +433,7 @@ it("rejects invalid tool input before reaching the provider", async () => {
 
   const rejected = await client.callTool({
     name: "inspect_adb_device",
-    arguments: { serial: "bad serial" },
+    arguments: { serial: "bad'serial" },
   });
   expect(rejected.isError).toBe(true);
   expect(parseMcpToolError(rejected)).toMatchObject({

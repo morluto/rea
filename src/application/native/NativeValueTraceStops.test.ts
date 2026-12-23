@@ -33,8 +33,6 @@ describe("native value trace child stops", () => {
       0,
       VALUE_TRACE_DIAMOND_READS.indexOf(read) + 1,
     );
-  // The trace cites each completed dossier. These cases cover stop behavior,
-  // so the fixture only has to satisfy that precondition.
   const withSourceEvidence = (
     port: AnalysisOperationPort,
   ): AnalysisOperationPort => ({
@@ -90,7 +88,6 @@ describe("native value trace child stops", () => {
       const { port, reads } = failingValueTraceReads(valueTraceDiamond().port, {
         [read]: failure,
       });
-      // The caller aborts while the failing read settles.
       const aborting: AnalysisOperationPort = {
         execute: async (operation, parameters, options) => {
           const selector = `${operation}:${String(parameters.procedure ?? parameters.address)}`;
@@ -136,8 +133,6 @@ describe("native value trace child stops", () => {
     if (result.ok || !("partialResult" in result))
       throw new Error("Expected a stopped trace with its admitted result");
     const admitted = nativeValueTraceSchema.parse(result.partialResult);
-    // 0x2000 was queued from 0x1004 but never analyzed; the stop, not a depth
-    // limit, accounts for it, and the admitted call edge to it remains.
     expect(admitted.traversal).toEqual({
       status: "truncated",
       reasons: ["cleanup_incomplete"],

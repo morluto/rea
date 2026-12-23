@@ -17,7 +17,6 @@ const admission = vi.hoisted(() => ({
   afterStat: undefined as ((count: number) => Promise<void>) | undefined,
 }));
 
-// Inject failures and cancellation timing only on the selected real descriptor.
 vi.mock("node:fs/promises", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs/promises")>();
   return {
@@ -112,7 +111,6 @@ it.each([
   "classifies $name cancellation at descriptor stat $checkpoint and closes the file",
   async ({ checkpoint, reason }) => {
     const { path, controller } = await fixture(checkpoint, reason);
-    // A valid selected load reaches the second stat during hash finalization.
     const resolved = await parseBinaryTarget(path, {
       signal: controller.signal,
       loadSelection: {

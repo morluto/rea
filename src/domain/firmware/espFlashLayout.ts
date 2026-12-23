@@ -20,7 +20,6 @@ import {
   type EspOtaRecord,
 } from "./espOtaData.js";
 
-/** Where the file's first byte sits in flash, and who said so. */
 export interface EspFlashOrigin {
   readonly value: number;
   readonly source: "default" | "caller";
@@ -28,17 +27,13 @@ export interface EspFlashOrigin {
 
 export type EspPartitionTableMethod = "default" | "caller" | "scan";
 
-/** One described byte range of the dump, in flash and in the file. */
 export interface EspFlashRegion {
   readonly path: string;
   readonly role: "bootloader" | "partition-table" | "partition";
   readonly flashAddress: number;
-  /** Length the layout gives the region. */
   readonly length: number;
   readonly fileOffset: number;
-  /** Bytes of the region the file holds, from `fileOffset`. */
   readonly available: number;
-  /** An empty declaration has no bytes to be missing from the dump. */
   readonly availability: "empty" | "missing" | "truncated" | "complete";
   readonly partition: EspPartition | undefined;
 }
@@ -52,25 +47,20 @@ export interface EspFlashPlanInput {
   readonly table: EspPartitionTable;
 }
 
-/** One otadata record within its partition, and whether the file holds it. */
 export interface EspOtaRecordPlan {
   readonly index: 0 | 1;
   readonly fileOffset: number;
   readonly available: boolean;
 }
 
-/** Regions to inventory and the byte ranges the adapter must still read. */
 export interface EspFlashPlan {
   readonly input: EspFlashPlanInput;
   readonly regions: readonly EspFlashRegion[];
-  /** File ranges no region describes; erased flash there is described. */
   readonly gaps: readonly {
     readonly offset: number;
     readonly length: number;
   }[];
-  /** The partitions the bootloader keeps from the table. */
   readonly boot: EspBootPartitions;
-  /** The otadata partition the bootloader uses and its records. */
   readonly otadata:
     | {
         readonly partition: EspPartition;
@@ -82,16 +72,9 @@ export interface EspFlashPlan {
 
 const SAFE_LABEL = /^(?=.*[A-Za-z_])[A-Za-z0-9_][A-Za-z0-9._-]{0,15}$/u;
 
-/** Windows reserves these device names, alone or before any extension. */
 const WINDOWS_DEVICE_NAME =
   /^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(?:\.|$)/iu;
 
-/**
- * Partition paths use the label when it is a safe path segment with a
- * letter or underscore that is not a Windows device name and that no other
- * label repeats, ignoring case as some file systems do; else the table
- * index, which cannot collide with a label.
- */
 const partitionPaths = (
   partitions: readonly EspPartition[],
 ): ReadonlyMap<number, string> => {
@@ -142,7 +125,6 @@ const rangeText = (address: number, length: number): string =>
 const partitionName = (part: EspPartition): string =>
   part.label ?? `#${String(part.index)}`;
 
-/** The records the otadata partition holds, each where the file holds it. */
 const otadataPlan = (
   input: EspFlashPlanInput,
   partition: EspPartition,
@@ -157,7 +139,6 @@ const otadataPlan = (
   const records: EspOtaRecordPlan[] = [];
   for (const index of [0, 1] as const) {
     const within = index * ESP_OTA_DATA_SECTOR_BYTES;
-    // A record past the declared size belongs to whatever follows.
     if (within + ESP_OTA_SELECT_ENTRY_BYTES > partition.size) continue;
     const fileOffset = partition.offset + within - input.origin.value;
     const available =
@@ -172,7 +153,6 @@ const otadataPlan = (
   return { partition, records };
 };
 
-/** Lay the bootloader, table and partitions over the dump. */
 export const planEspFlashLayout = (input: EspFlashPlanInput): EspFlashPlan => {
   const limitations: string[] = [...input.table.limitations];
   const regions: EspFlashRegion[] = [];
@@ -184,7 +164,6 @@ export const planEspFlashLayout = (input: EspFlashPlanInput): EspFlashPlan => {
         region(input, {
           path: "bootloader.bin",
           role: "bootloader",
-          // ESP_BOOTLOADER_SIZE: from the bootloader to the partition table.
           flashAddress: bootloader.flashAddress,
           length: input.tableAddress - bootloader.flashAddress,
           partition: undefined,
@@ -234,10 +213,6 @@ export const planEspFlashLayout = (input: EspFlashPlanInput): EspFlashPlan => {
       limitations.push(
         `Partition ${name} at ${rangeText(part.offset, part.size)} is truncated: the dump holds ${String(placed.available)} of its ${String(part.size)} bytes.`,
       );
-    // Every partition from the dump's first byte on is an entry holding the
-    // bytes the file has, none when it lies past the end, so comparison sees
-    // what the file lacks instead of a missing path. A zero-byte declaration
-    // has no bytes to read, including one that starts before the origin.
     if (placed.availability === "empty" || placed.fileOffset >= 0)
       regions.push(placed);
   }
@@ -260,7 +235,6 @@ export const planEspFlashLayout = (input: EspFlashPlanInput): EspFlashPlan => {
 const regionEnd = ({ flashAddress, length }: EspFlashRegion): number =>
   flashAddress + length;
 
-/** A primary bootloader or table entry declared over exactly its region. */
 const declaresRegion = (
   first: EspFlashRegion,
   second: EspFlashRegion,
@@ -276,13 +250,11 @@ const declaresRegion = (
   );
 };
 
-/** Regions that share bytes, which gen_esp32part.py rejects for partitions. */
 const overlaps = (regions: readonly EspFlashRegion[]): string[] => {
   const ordered = [...regions].sort(
     (left, right) => left.flashAddress - right.flashAddress,
   );
   const found: string[] = [];
-  // The region reaching furthest so far, so a long one shows every overlap.
   let furthest: EspFlashRegion | undefined;
   for (const current of ordered) {
     if (current.availability === "empty") continue;
@@ -300,7 +272,6 @@ const overlaps = (regions: readonly EspFlashRegion[]): string[] => {
   return found;
 };
 
-/** File ranges outside every region, in order. */
 const gapsBetween = (
   regions: readonly EspFlashRegion[],
   fileSize: number,
@@ -325,28 +296,22 @@ const gapsBetween = (
 
 export interface EspFlashOtaFacts {
   readonly partition_index: number;
-  /** The records the dump holds, each with its index. */
   readonly records: readonly EspOtaRecord[];
 }
 
-/** Facts the adapter read for the plan: the otadata records and the gaps. */
 export interface EspFlashReads {
-  /** The bytes of each planned otadata record the file holds, in plan order. */
   readonly otadataRecords: readonly (Uint8Array | undefined)[];
-  /** The first non-erased file offset in each gap, in plan order. */
   readonly gapFirstUnerased: readonly (number | undefined)[];
 }
 
 export interface EspFlashLayoutFacts {
   readonly otadata: EspFlashOtaFacts | null;
-  /** Derived for every table, with or without otadata; see its basis. */
   readonly boot_selection: EspBootSelection;
   readonly undescribed: readonly { offset: number; length: number }[];
   readonly coverage: "complete" | "unknown";
   readonly limitations: readonly string[];
 }
 
-/** Complete the plan with the bytes the adapter read. */
 export const finishEspFlashLayout = (
   plan: EspFlashPlan,
   reads: EspFlashReads,
@@ -370,8 +335,6 @@ export const finishEspFlashLayout = (
     plan.otadata === undefined
       ? null
       : otaFacts(plan.otadata, reads.otadataRecords);
-  // Every partition from the dump's first byte on has an entry holding the
-  // bytes the file has; only one that begins before it has none.
   const unplaced = plan.input.table.partitions.some(
     (part) => !plan.regions.some(({ partition }) => partition === part),
   );
@@ -415,25 +378,12 @@ const otaFacts = (
   }),
 });
 
-/**
- * Where the bytes of a partition the dump holds are not erased flash,
- * relative to the partition's start: one range from the first such byte to
- * just past the last, and how many such bytes there are.
- */
 export interface EspFlashWrittenExtent {
-  /** The first byte that is not 0xFF, or null when every byte is. */
   readonly offset: number | null;
-  /** Just past the last byte that is not 0xFF, or null. */
   readonly end: number | null;
-  /** How many of the bytes are not 0xFF. */
   readonly bytes: number;
 }
 
-/**
- * Flat entry metadata for one partition: what the table declares, and where
- * the bytes the dump holds are written. `written` is undefined for a
- * partition the dump holds none of.
- */
 export const espFlashPartitionFacts = (
   part: EspPartition,
   written?: EspFlashWrittenExtent,
@@ -456,11 +406,6 @@ export const espFlashPartitionFacts = (
   written_bytes: written?.bytes ?? null,
 });
 
-/**
- * An app slot whose header bytes are erased holds no image for the
- * bootloader, which then treats the slot as empty; bytes written later in
- * it, such as an older image, are reported but not read as an image.
- */
 export const espErasedSlotLimitation = (
   path: string,
   written: EspFlashWrittenExtent,

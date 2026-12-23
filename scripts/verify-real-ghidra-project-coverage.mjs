@@ -14,6 +14,7 @@ import { createVerifierRun, completeVerifierRun } from "./lib/verifier-run.mjs";
 import { Client } from "@modelcontextprotocol/client";
 import { createAnalysisProfile } from "../dist/domain/analysisProfile.js";
 import { createEvidenceBundle } from "../dist/domain/evidenceBundle.js";
+import { ghidraFixtureHome } from "./lib/ghidra-fixture-home.mjs";
 import { inspectVerifierGhidraFromEnvironment } from "./lib/ghidra-installation-inspection.mjs";
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
 import {
@@ -56,7 +57,6 @@ export async function verifyProjectCoverage(run) {
   });
   const workspace = fixture.path;
   const connections = createVerifierMcpOwner();
-  // The workspace is removed only after every MCP connection confirms.
   fixture.releaseAfter(() => connections.close());
   const target = join(workspace, "fixture");
   const projects = join(workspace, "projects");
@@ -105,21 +105,19 @@ export async function verifyProjectCoverage(run) {
     );
     return requireMcpOutput(reply, name);
   }
-  const command = async (executable, args, timeoutMs) => {
+  const command = async (executable, args, timeoutMs, environment = env) => {
     try {
       return await runOwnedCommand(
         {
           command: executable,
           arguments: args,
-          env,
+          env: environment,
           runId: run.run_id,
           expectedCommand: null,
         },
         { timeoutMs, diagnosticBytes: 16 * 1024 * 1024 },
       );
     } catch (cause) {
-      // A command whose process group was not confirmed stopped may still
-      // use the workspace, so the fixture keeps it.
       if (
         cause instanceof OwnedCommandFailure &&
         cause.cleanupOwner !== undefined
@@ -132,7 +130,6 @@ export async function verifyProjectCoverage(run) {
   };
   return await withVerifierFixture(fixture, async () => {
     await mkdir(projects);
-    // REA_CC is the invoking developer's explicitly selected compiler, not target input.
     await command(
       process.env.REA_CC ?? "cc",
       [
@@ -146,6 +143,10 @@ export async function verifyProjectCoverage(run) {
       ],
       120000,
     );
+    const ghidraEnv = {
+      ...env,
+      ...(await ghidraFixtureHome(join(workspace, "ghidra-home"))),
+    };
     for (const name of ["partial", "analyzed"]) {
       const args = [projects, name, "-import", target];
       if (name === "partial")
@@ -160,6 +161,7 @@ export async function verifyProjectCoverage(run) {
         installation.analyzeHeadlessPath,
         args,
         180000,
+        ghidraEnv,
       );
       if (name === "partial")
         for (const seed of [
@@ -189,7 +191,6 @@ export async function verifyProjectCoverage(run) {
         ],
       })),
     });
-    // GhidraProjectHistory preserves saved Program reports, not this run's work.
     const isProjectHistory = (evidence) =>
       evidence.provider.id === "ghidra" &&
       evidence.operation === "health" &&

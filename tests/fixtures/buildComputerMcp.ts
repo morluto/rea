@@ -5,7 +5,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import type { CallToolResult } from "@modelcontextprotocol/server";
+import { callOk } from "../support/mcp/toolResult.js";
 import { expect, onTestFinished } from "vitest";
 
 import type { BuildSettle } from "../../src/application/desktop/DesktopBuildSettle.js";
@@ -24,7 +24,6 @@ import {
 import { createTestTempDirectory } from "./temporaryDirectory.js";
 import { createMcpSchemaValidation } from "./mcpSchemaValidation.js";
 
-/** The host's environment without the settings the opt-in real test exports, which would reach past the fakes. */
 const hostEnvironment = Object.fromEntries(
   Object.entries(process.env).filter(
     ([name]) =>
@@ -36,14 +35,12 @@ const hostEnvironment = Object.fromEntries(
   ),
 );
 
-/** A check grades its first read, for tests whose app changes nothing while it is checked. */
 const FIRST_READ: SettleTiming = {
   intervalMs: 0,
   windowMs: 0,
   boundMs: 0,
 };
 
-/** An MCP client of a REA server whose build computers reach the fakes through `environment`, read apps with `settle` and start on `startTiming`. */
 export const connectBuildServer = async (
   environment: Readonly<Record<string, string>>,
   settle: BuildSettle = FIRST_READ,
@@ -88,7 +85,6 @@ export const connectBuildServer = async (
   return client;
 };
 
-/** A fake computer and the fake runner that hands it out. */
 export const buildComputerFakes = async (
   options: FakeComputerOptions = {},
 ): Promise<{ computer: FakeComputer; runner: FakeAgentEnvRunner }> => {
@@ -98,7 +94,6 @@ export const buildComputerFakes = async (
   return { computer, runner };
 };
 
-/** An exported bundle's folder as far as the fake runner reads it; given a fake computer, the runner hands that one out for it. */
 export const bundleFolder = async (
   computer?: Pick<FakeComputer, "url">,
 ): Promise<string> => {
@@ -110,18 +105,6 @@ export const bundleFolder = async (
   return bundle;
 };
 
-/** Call a tool and fail the test with its result when it is an error. */
-export const callOk = async (
-  client: Client,
-  name: string,
-  args: Record<string, unknown>,
-): Promise<CallToolResult> => {
-  const result = await client.callTool({ name, arguments: args });
-  expect(result.isError, JSON.stringify(result)).not.toBe(true);
-  return result as CallToolResult;
-};
-
-/** Start a build computer and return its id. */
 export const startBuildComputer = async (
   client: Client,
   source: Record<string, unknown>,
@@ -131,6 +114,5 @@ export const startBuildComputer = async (
       .structuredContent,
   ).computer_id;
 
-/** No delivered text, success or failure, may hold the control token. */
 export const expectNoToken = (computer: FakeComputer, result: unknown) =>
   expect(JSON.stringify(result)).not.toContain(computer.token);

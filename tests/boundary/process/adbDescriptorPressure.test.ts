@@ -6,8 +6,6 @@ import { expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-// Exhausts the open-file limit, then starts the selected adb through the
-// version probe and a device command; both take the owned stop-signal route.
 const PRESSURE = `
 import { open } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
@@ -86,8 +84,6 @@ exit 0
       { timeout: 30_000, maxBuffer: 1024 * 1024 },
     );
 
-    // The host refused a launch owned supervision needed: adb itself, ps for
-    // the Linux ownership baseline, or the macOS ownership helper's compiler.
     const capacity = {
       tag: "AnalysisResourceConstraintError",
       resource: "capacity",
@@ -98,13 +94,10 @@ exit 0
         command: expect.stringMatching(/(?:^|\/)(?:adb|ps|xcrun)$/u) as unknown,
       },
     };
-    // An unhandled child error would exit the process before this report.
     expect(stderr).toBe("");
     expect(JSON.parse(stdout)).toEqual({
       pressure: {
         probe: capacity,
-        // On macOS the failed helper preparation leaves its root to remove,
-        // and the next launch reports that pending cleanup until it succeeds.
         command:
           process.platform === "darwin"
             ? expect.objectContaining({ cleanupPending: true })

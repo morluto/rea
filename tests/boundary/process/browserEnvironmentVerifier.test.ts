@@ -6,8 +6,6 @@ import { expect, it } from "vitest";
 const execute = promisify(execFile);
 
 it("requires actual cancellation and confirmed cleanup before the environment verifier passes", async () => {
-  // Execute the verifier's actual oracle with controlled provider outcomes.
-  // The real-browser lane separately proves emulation and restoration in Chrome.
   const { stdout } = await execute(process.execPath, [
     "--input-type=module",
     "-e",

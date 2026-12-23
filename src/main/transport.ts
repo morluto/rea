@@ -25,13 +25,13 @@ interface ServerContext {
   readonly serverLogger: Logger;
   readonly loadOptionalProviders: () => Promise<OptionalProviderLoadResult>;
   readonly signal?: AbortSignal;
+  readonly onTransportClose?: () => void;
 }
 
 type ClosableOptionalProvider = {
   readonly close?: () => Promise<void>;
 };
 
-/** Start the injected transport (stdio or streamable HTTP) around one shared session. */
 export const startMcpTransport = async (
   dependencies: RuntimeDependencies,
   session: BinarySession,
@@ -95,8 +95,6 @@ export const startMcpTransport = async (
     if (failures.length > 1)
       throw new AggregateError(failures, "Android provider cleanup failed");
   };
-  // Optional providers are shared by every server instance the SDK creates,
-  // including a discarded discovery probe, so only process shutdown closes them.
   const optionalProvidersToClose = new Set<ClosableOptionalProvider>(
     Object.values(observationProviders).filter(
       (provider) => provider !== undefined,
@@ -128,7 +126,6 @@ export const startMcpTransport = async (
     handle = await dependencies.serve(
       () =>
         servers.create(() => {
-          // The SDK can discard a discovery probe and construct a replacement server.
           const android = createAndroidAnalysisProvider(
             serverContext.environment,
             undefined,
@@ -154,6 +151,8 @@ export const startMcpTransport = async (
               androidAnalysis: android,
             },
           );
+          if (serverContext.onTransportClose !== undefined)
+            server.registerTransportCloseHook(serverContext.onTransportClose);
           return server;
         }, dependencies.closeServer),
       {
@@ -206,8 +205,6 @@ export const startMcpTransport = async (
         dependencies.writeStderr(`Provider cleanup failed: ${reason}\n`);
       }
     }
-    // Return the same partial owners for retry; the caller owns the binary
-    // session independently of transport admission.
     return {
       ok: false,
       cancelled,

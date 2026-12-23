@@ -45,7 +45,6 @@ const nativeIdentity = (
   relation: { state: "observed", parentPid: 17, processGroupId: 910 },
 });
 
-/** A launcher child whose exit the supervisor observes only when the test says so. */
 const launcherChild = () => {
   const child = Object.assign(new EventEmitter(), {
     stdout: new PassThrough(),
@@ -70,7 +69,6 @@ const launcherChild = () => {
   };
 };
 
-/** Linux-like host: the launcher row stays listed until the child exits. */
 const hostFor = (
   launcher: ReturnType<typeof launcherChild>,
   row: ProcessTableEntry,
@@ -172,8 +170,6 @@ it.each([
     const launcher = launcherChild();
     const host = hostFor(launcher, launcherRow("/usr/bin/other"), lifecycle);
     const { supervisor, results } = supervise(launcher, host);
-    // A mismatch is not exit proof: the stop stays pending through the
-    // launcher's grace and reports incomplete only once it ends without exit.
     const grace = phaseGate<void, boolean>();
     const waited = vi
       .spyOn(supervisor, "waitForExit")
@@ -190,7 +186,6 @@ it.each([
       await new Promise<void>((resolve) => setImmediate(resolve));
       settledDuringGrace = settled;
     } finally {
-      // Release and join the stop before any assertion or mock restore.
       grace.release(false);
       stopped = await stopping;
       supervisor.dispose();

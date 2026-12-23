@@ -35,6 +35,7 @@ supplied once per chain and block.
 | Step `status`       | Meaning                                               |
 | ------------------- | ----------------------------------------------------- |
 | `supplied`          | You provided that account at the same chain and block |
+| `no_code`           | You provided that account and its bytecode is empty   |
 | `not_supplied`      | No entry names that account                           |
 | `snapshot_mismatch` | Entries name it only for another chain or block       |
 | `cycle`             | The edge returns to an account already on the path    |
@@ -54,12 +55,15 @@ supplied once per chain and block.
 
 An edge from bytecode has a null `from`: the selected bytes are not proven to
 belong to any account. The admin slot creates no edge. A beacon's
-implementation is not resolved.
+implementation is not resolved. For an implementation edge, `to` is the code
+address and `from` is the storage and execution context; a null `from` means
+that context is unknown.
 
 Only the exact 45-byte runtime matches. `none_recognized` does not show that the
 code is not a proxy: shortened-address clones and other proxy patterns are not
 inspected. Supplied words are not verified against any chain, and no match shows
 that a call was delegated.
 
-`max_file_bytes` limits each carrier (default 4 MiB) and applies to the next
-call.
+`max_file_bytes` limits each carrier (default 4 MiB) and `max_total_bytes`
+limits the root and related carriers together (default 64 MiB). Both apply to
+the next call.

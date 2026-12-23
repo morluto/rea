@@ -19,7 +19,7 @@ import {
   type ArtifactFilePrimaryFacts,
   ArtifactResourceScope,
   assertArtifactReadActive,
-  closeArtifactResources,
+  closeArtifactScope,
   completedStableArtifactObservation,
   projectStableArtifactFailure,
   readStableArtifact,
@@ -40,7 +40,6 @@ const EVM_PROXY_LIMITATIONS = [
   "A beacon's implementation is not resolved; implementation() is never called.",
 ] as const;
 
-/** Offline proxy recognition over one bounded, identity-checked carrier. */
 export class EvmProxyProvider implements EvmProxyPort {
   readonly identity = EVM_PROXY_PROVIDER;
   readonly #resources = new ArtifactResourceScope();
@@ -51,11 +50,7 @@ export class EvmProxyProvider implements EvmProxyPort {
   }
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
-      EVM_PROXY_PROVIDER,
-      OPERATION,
-    );
+    return closeArtifactScope(this.#resources, EVM_PROXY_PROVIDER, OPERATION);
   }
 
   async inspect(input: InspectEvmProxyInput, options?: ExecutionOptions) {
@@ -63,18 +58,30 @@ export class EvmProxyProvider implements EvmProxyPort {
     let path = input.path;
     let field: RequestField = "path";
     let observed: { sha256: string; bytes: number } | undefined;
+    let used = 0;
+    let budget: CarrierBudget = {
+      name: "max_file_bytes",
+      maximum: input.max_file_bytes,
+      used: 0,
+    };
     const completed: ReturnType<typeof followedAccount>[] = [];
     const read = async (selected: Parameters<typeof followedAccount>[0]) => {
       path = selected.path;
       observed = undefined;
+      const remaining = input.max_total_bytes - used;
+      budget =
+        remaining < input.max_file_bytes
+          ? { name: "max_total_bytes", maximum: input.max_total_bytes, used }
+          : { name: "max_file_bytes", maximum: input.max_file_bytes, used: 0 };
       const carrier = await readStableArtifact(
         selected.path,
-        input.max_file_bytes,
+        Math.min(remaining, input.max_file_bytes),
         options?.signal,
         this.#fileSystem,
         this.#resources,
       );
       observed = { sha256: carrier.sha256, bytes: carrier.bytes.length };
+      used += carrier.bytes.length;
       assertArtifactReadActive(options?.signal);
       const account = followedAccount(selected, carrier);
       completed.push(account);
@@ -102,7 +109,7 @@ export class EvmProxyProvider implements EvmProxyPort {
       });
     } catch (cause) {
       const facts = artifactFilePrimaryFacts(cause);
-      const selected = { path, field, max_file_bytes: input.max_file_bytes };
+      const selected = { path, field, budget };
       const primary = classifyProviderFailure(
         facts.cause,
         evmProxyDialect(facts, selected),
@@ -137,7 +144,12 @@ export class EvmProxyProvider implements EvmProxyPort {
   }
 }
 
-/** Decode one read carrier into that account's identity and proxy facts. */
+interface CarrierBudget {
+  readonly name: "max_file_bytes" | "max_total_bytes";
+  readonly maximum: number;
+  readonly used: number;
+}
+
 const followedAccount = (
   selected: Pick<InspectEvmProxyInput, "path" | "encoding" | "snapshot">,
   carrier: { readonly sha256: string; readonly bytes: Uint8Array },
@@ -157,8 +169,9 @@ const followedAccount = (
 
 const evmProxyDialect = (
   facts: ArtifactFilePrimaryFacts,
-  input: Pick<InspectEvmProxyInput, "path" | "max_file_bytes"> & {
+  input: Pick<InspectEvmProxyInput, "path"> & {
     readonly field: RequestField;
+    readonly budget: CarrierBudget;
   },
 ) =>
   offlineArtifactFailureDialect(facts, {
@@ -177,10 +190,10 @@ const evmProxyDialect = (
           })
         : undefined,
     fileSize: (failure) => {
-      // Absent or beyond a safe integer: report no retry value.
-      const observed = Number(failure.observedBytes);
+      const { name, maximum, used } = input.budget;
+      const observed = used + Number(failure.observedBytes);
       const required = Number.isSafeInteger(observed) ? observed : undefined;
-      const limit = evmProxyBudgetLimit("max_file_bytes", input.max_file_bytes);
+      const limit = evmProxyBudgetLimit(name, maximum);
       return parseLimitConstraint(
         OPERATION,
         "file-size",
@@ -188,11 +201,9 @@ const evmProxyDialect = (
           "evm-bytecode",
           failure.message,
           {
-            name: "max_file_bytes",
-            maximum: input.max_file_bytes,
-            ...(failure.observedBytes === undefined
-              ? {}
-              : { required: failure.observedBytes }),
+            name,
+            maximum,
+            ...(required === undefined ? {} : { required }),
           },
           { cause: failure },
         ),
