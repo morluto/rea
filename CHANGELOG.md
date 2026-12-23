@@ -291,6 +291,8 @@
 
 - Stop a cancelled jump to a distant JSON page in oversized Evidence. Subsequent pages still return the exact record text.
 
+- Keep throws and rethrows inside ActionScript 3 exception handlers. Recover typed catches when the exception table, activation setup and handler agree on one public type. [#3614](https://github.com/morluto/rea/issues/3614).
+
 - Read ActionScript 3 methods with a single catch-all handler and separate return paths. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Read ActionScript 3 defaults for optional parameters, slots and constants, including declarations without method bodies. [#3614](https://github.com/morluto/rea/issues/3614).

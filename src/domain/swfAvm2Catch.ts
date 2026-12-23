@@ -1,17 +1,24 @@
 import type { SwfScriptSource } from "./formatMetadata/swfMetadata.js";
 import type { AbcCursor } from "./swfAbcCursor.js";
-import { ScriptStop, type ScriptExpressions } from "./swfScriptExpressions.js";
+import type { PublicName } from "./swfAbcDeclarations.js";
+import {
+  ScriptStop,
+  scriptIdentifier,
+  type ScriptExpressions,
+} from "./swfScriptExpressions.js";
 
 export interface Region {
   start: number;
   end: number;
   target: number;
+  type?: { index: number; text: string };
 }
 
 export const readExceptionTable = (
   input: AbcCursor,
   size: number,
-  nameCount: number,
+  names: readonly (string | null)[],
+  publicNames: ReadonlyMap<string, PublicName>,
   activation: boolean,
 ): Region | null | undefined => {
   const count = input.uint();
@@ -23,12 +30,15 @@ export const readExceptionTable = (
     const target = input.uint();
     if (start >= end || end > size || target >= size)
       throw new ScriptStop("malformed", input.offset);
-    const type = input.uint();
-    if (type >= nameCount) throw new ScriptStop("malformed", input.offset);
+    const index = input.uint();
+    const text = names[index];
+    if (text === undefined) throw new ScriptStop("malformed", input.offset);
     const name = input.uint();
-    if (name >= nameCount) throw new ScriptStop("malformed", input.offset);
-    if (count === 1 && !type && !name && (start === 0 || activation))
-      region = { start, end, target };
+    if (name >= names.length) throw new ScriptStop("malformed", input.offset);
+    if (count !== 1 || name || (start !== 0 && !activation)) return;
+    if (!index) region = { start, end, target };
+    else if (start && text && publicNames.get(text) === index)
+      region = { start, end, target, type: { index, text } };
   });
   return region;
 };
@@ -45,20 +55,32 @@ const register = (input: AbcCursor, write: boolean) => {
     throw new ScriptStop("unsupported", input.offset - 1);
   return index;
 };
-const activationSlots = (input: AbcCursor, start: number) => {
+const catchConversion = (
+  input: AbcCursor,
+  type: Region["type"],
+  opcode: 0x86 | 0x80,
+) => {
+  if (!type) return requireByte(input, 0x82);
+  requireByte(input, opcode);
+  const offset = input.offset;
+  if (input.uint() !== type.index) throw new ScriptStop("unsupported", offset);
+};
+const activationSlots = (input: AbcCursor, { start, type }: Region) => {
   for (const op of [0xd0, 0x30, 0x57, 0x2a]) requireByte(input, op);
   const frame = register(input, true);
-  for (const op of [0x30, 0x20, 0x82]) requireByte(input, op);
+  for (const op of [0x30, 0x20]) requireByte(input, op);
+  catchConversion(input, type, 0x86);
   const caught = register(input, true);
   if (input.offset !== start) throw new ScriptStop("unsupported", 0);
   return { frame, caught };
 };
 
-const handlerStart = (input: AbcCursor, { start, end, target }: Region) => {
+const handlerStart = (input: AbcCursor, region: Region) => {
+  const { start, end, target, type } = region;
   const bytes = input.reader.bytes;
   if (target !== end && target !== end + 4)
     throw new ScriptStop("unsupported", start);
-  const slots = start ? activationSlots(input, start) : undefined;
+  const slots = start ? activationSlots(input, region) : undefined;
   let destination: number | undefined;
   if (target !== end) {
     input.offset = end;
@@ -72,7 +94,7 @@ const handlerStart = (input: AbcCursor, { start, end, target }: Region) => {
     if (register(input, false) !== slots.frame)
       throw new ScriptStop("unsupported", target);
     requireByte(input, 0x30);
-    requireByte(input, 0x82);
+    catchConversion(input, type, 0x80);
   }
   const caught = register(input, true);
   if (slots && (slots.caught !== caught || caught === slots.frame))
@@ -100,7 +122,9 @@ export const guardedReturn = (
 ) => {
   const arm = (start: number, end: number, binding?: number) => {
     const code = input.reader.bytes.subarray(start, end);
-    if (code.at(-1) !== 0x48) throw new ScriptStop("unsupported", start);
+    const exit = code.at(-1);
+    if (exit !== 0x48 && exit !== 0x03)
+      throw new ScriptStop("unsupported", start);
     const result = translate(code, binding);
     if (result.status !== "inferred")
       throw new ScriptStop(result.status, start + result.offset);
@@ -118,7 +142,19 @@ export const guardedReturn = (
       (frame >= limits.locals || limits.maxStack < 2 || limits.scopeLimit < 2))
   )
     throw new ScriptStop("malformed", region.target);
+  const type = region.type?.text;
+  if (type) {
+    source.charge(type);
+    const parts = type.split(".");
+    for (const part of parts) scriptIdentifier(part, region.target);
+    const root = parts[0];
+    if (
+      root === `caught${caught}` ||
+      limits.parameterNames?.some((name, i) => (name ?? `arg${i + 1}`) === root)
+    )
+      throw new ScriptStop("unsupported", region.target);
+  }
   const fallback = arm(input.offset, stop, caught);
-  source.emit(`try ${main} catch (caught${caught}:*) ${fallback}`);
+  source.emit(`try ${main} catch (caught${caught}:${type ?? "*"}) ${fallback}`);
   return source.finish();
 };

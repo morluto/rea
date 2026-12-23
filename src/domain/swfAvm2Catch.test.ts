@@ -52,6 +52,11 @@ const inferred = (statement: string, index = 1, other = "return 0;") => ({
 it("retains a protected return and the fallback", () => {
   expect(read(simple, [0, 3, 3])).toEqual(inferred("return 4;"));
 });
+it("retains a direct catch-all that rethrows the original value", () => {
+  expect(read([0x24, 4, 0x48, 0xd5, 0xd1, 3], [0, 3, 3])).toEqual(
+    inferred("return 4;", 1, "throw caught1;"),
+  );
+});
 it("uses the caught value only in the handler", () => {
   expect(
     read([0x24, 4, 0x48, 0x63, 4, 0x62, 4, 0x48], [0, 3, 3], { locals: 5 }),
@@ -64,7 +69,7 @@ it("recognizes scoped activation setup and the unreachable jump to returnvoid", 
 });
 it("reports an unsupported protected exit before interpreting the handler", () => {
   expect(
-    read([0xd1, 3, 0x47], [0, 2, 2], { signature: [2, 0, 0, 0, 0, 0] }),
+    read([0xd1, 0x47, 0x47], [0, 2, 2], { signature: [2, 0, 0, 0, 0, 0] }),
   ).toEqual({ status: "unsupported", offset: 0 });
 });
 const joined = [
@@ -346,4 +351,10 @@ it("keeps direct updates that need no synthetic declaration", () => {
   ).toEqual(
     inferred("return saved1;", 2, "arg1 = int(int(arg1) + 1);\n  return arg1;"),
   );
+});
+
+it("keeps a reassignment to an untyped catch", () => {
+  expect(
+    read([0x24, 4, 0x48, 0xd5, 0x24, 3, 0xd5, 0xd1, 3], [0, 3, 3]),
+  ).toEqual(inferred("return 4;", 1, "caught1 = 3;\n  throw caught1;"));
 });

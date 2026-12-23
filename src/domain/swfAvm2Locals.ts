@@ -6,9 +6,9 @@ import {
   type ScriptValue,
 } from "./swfScriptExpressions.js";
 
-interface LocalLimits {
+export interface LocalLimits {
   guarded?: boolean;
-  caught?: number;
+  caught?: { index: number; typed: boolean };
   locals: number;
   parameterNames?: readonly (string | null)[];
 }
@@ -37,9 +37,9 @@ export class Avm2Locals {
       this.#bindings.add(label);
     });
     if (limits.caught !== undefined) {
-      const name = "caught" + limits.caught;
+      const name = "caught" + limits.caught.index;
       this.#reserve(name);
-      this.#names.set(limits.caught, name);
+      this.#names.set(limits.caught.index, name);
     }
   }
 
@@ -88,10 +88,17 @@ export class Avm2Locals {
     return receiver;
   }
 
+  checkCatchWrite(index: number) {
+    const { caught } = this.limits;
+    if (caught?.typed && caught.index === index)
+      throw new ScriptStop("unsupported", this.source.offset);
+  }
+
   assign(index: number, conditional: boolean) {
     const existing = this.#lookup(index);
     const value = this.source.pop();
     if (index === 0) throw new ScriptStop("unsupported", this.source.offset);
+    this.checkCatchWrite(index);
     if (existing !== undefined) {
       this.source.emit(`${existing} = ${value.text};`);
       return;
@@ -253,6 +260,7 @@ export class Avm2Locals {
     input: AbcCursor,
     readIndex: () => void,
   ) {
+    this.checkCatchWrite(index);
     const name = this.read(index);
     const source = this.source;
     if (index === 0) throw new ScriptStop("unsupported", source.offset);
