@@ -214,6 +214,8 @@ export const inferAvm2 = (
       return vector.text;
     };
     const address = (id = input.uint()) => {
+      const keyword = pools.publicKeywords?.get(id);
+      if (keyword !== undefined) return { key: source.string(keyword).text };
       const runtime = pools.runtimeNames?.get(id);
       if (runtime !== undefined) return { runtime };
       return pools.indexedNames?.has(id) ? null : property(id);
@@ -223,6 +225,7 @@ export const inferAvm2 = (
         const key = source.pop();
         return `(${source.pop().text})[${key.text}]`;
       }
+      if ("key" in name) return `(${source.pop().text})[${name.key}]`;
       if ("runtime" in name) {
         const key = name.runtime === null ? source.pop() : null;
         const ns = source.stack.pop();
