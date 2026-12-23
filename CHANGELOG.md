@@ -199,6 +199,8 @@
 
 - Read type checks, casts, unary operators and numeric conversions in ActionScript 3 listings. [#3614](https://github.com/morluto/rea/issues/3614).
 
+- Preserve coercions to named types such as `Array` and application classes in ActionScript 3 methods. [#3614](https://github.com/morluto/rea/issues/3614).
+
 - Distinguish string conversions from nullable string and object coercions in ActionScript 3 method listings. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Recover anonymous ActionScript functions assigned to event handlers and prototype properties in SWF files. [#3614](https://github.com/morluto/rea/issues/3614).

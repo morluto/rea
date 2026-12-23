@@ -249,7 +249,10 @@ A string conversion prints as `String(value)`. A coercion to a string or
 object maps both `null` and `undefined` to `null`. The listing keeps
 `AVM2.coerce_s(value)` or `AVM2.coerce_o(value)` as pseudocode when that
 distinction matters. A known string, such as `"hello " + name`, passes
-through either coercion unchanged.
+through either coercion unchanged. For other named types, a listing such
+as `AVM2.coerce(value, model.Item)` records the bytecode operation. A failed
+type check can throw, so replacing it with `value as model.Item` would change
+the behavior.
 
 A final `lookupswitch` can produce a `switch` when each arm returns.
 Labels that share a target share one body. A table with more than 4,096

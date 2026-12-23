@@ -84,6 +84,24 @@ const collection = (
   return `[${list}]`;
 };
 
+const coerce = (
+  source: ScriptExpressions,
+  type: string,
+  lexical: (text: string) => string,
+) => {
+  const operand = source.pop();
+  if (type !== "String" && type !== "Object") {
+    source.push(`${lexical("AVM2")}.coerce(${operand.text}, ${lexical(type)})`);
+  } else if (operand.known === "null" || operand.known === "undefined") {
+    source.push("null", "null");
+  } else if (operand.known === "string") {
+    source.stack.push(operand);
+  } else {
+    const operation = type === "String" ? "coerce_s" : "coerce_o";
+    source.push(`${lexical("AVM2")}.${operation}(${operand.text})`);
+  }
+};
+
 interface MethodLimits {
   maxStack: number;
   locals: number;
@@ -327,27 +345,12 @@ export const inferAvm2 = (
             source.stack.push(source.pop());
             break;
           case 0x80:
-          case 0x85:
-          case 0x89: {
-            let string = op === 0x85;
-            if (op === 0x80) {
-              const id = input.uint();
-              const type = pools.names[id];
-              if (!id || type === undefined) return fail("malformed");
-              if (type !== "String" && type !== "Object")
-                return fail("unsupported");
-              string = type === "String";
-            }
-            const operand = source.pop();
-            if (operand.known === "null" || operand.known === "undefined")
-              source.push("null", "null");
-            else if (operand.known === "string") source.stack.push(operand);
-            else
-              source.push(
-                `${lexical("AVM2")}.${string ? "coerce_s" : "coerce_o"}(${operand.text})`,
-              );
+            coerce(source, typeReference().text, lexical);
             break;
-          }
+          case 0x85:
+          case 0x89:
+            coerce(source, op === 0x85 ? "String" : "Object", lexical);
+            break;
           case 0x86:
           case 0xb2: {
             const type = lexical(typeReference().text);
