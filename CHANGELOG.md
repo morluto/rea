@@ -74,6 +74,8 @@
 
 - Suggest static WebAssembly inspection for regular `.wasm` files in a directory. [#22056](https://github.com/morluto/rea/issues/22056).
 
+- Launch mise-managed REA through the Aube shim on NixOS using the system's `dirname` and `readlink`, even when the client's tool search path is empty.
+
 - Recognize NixOS in `rea doctor` while keeping automatic Hopper installation disabled. [#4096](https://github.com/morluto/rea/pull/4096). Thanks @flakesonnix.
 
 - Refresh saved MCP registrations with `rea setup` after Nix has collected the old REA package and runtime.

@@ -9,6 +9,7 @@ import {
   currentClientRegistrationCommand,
   inspectClientRegistrationCommand,
 } from "../../../src/application/ClientRegistrationIdentity.js";
+import { isExecutableFileSync } from "../../../src/filesystem/regularFileProbe.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const aubeShim = (target: string): string => `#!/bin/sh
@@ -87,6 +88,12 @@ const bindAubeShimNode = async (
     content + `exec '${runtime}' "$basedir/"'${target}' "$@"\n`,
   );
 };
+
+const legacyHelpersAvailable = ["dirname", "readlink"].every(
+  (name) =>
+    isExecutableFileSync(`/usr/bin/${name}`) ||
+    isExecutableFileSync(`/bin/${name}`),
+);
 
 const oldAubeRegistration = (
   shim: string,
@@ -386,7 +393,7 @@ it.skipIf(process.platform === "win32")(
     const legacy = oldAubeRegistration(shim, process.execPath);
     await rm(join(dirname(shim), "node"));
     await bindAubeShimNode(shim, "6.7.0", process.execPath);
-    expect(launchFromClient(legacy)).toBe("6.7.0");
+    if (legacyHelpersAvailable) expect(launchFromClient(legacy)).toBe("6.7.0");
     await registerWithClaudeCode(home, legacy);
     expect(await claudeCodeState(home, entrypoint)).toBe("stale");
     const command = registerCommand(entrypoint);
@@ -566,8 +573,11 @@ it.skipIf(process.platform === "win32").each([
     if (beforeBinding === "host-bound" && afterBinding === "unbound") {
       const legacy = oldAubeRegistration(shim, fallback, "saved");
       await registerWithClaudeCode(home, legacy);
-      expect(launchFromClient(legacy)).toBe(process.execPath);
-      expect(await claudeCodeState(home, entrypoint)).toBe("aligned");
+      if (legacyHelpersAvailable)
+        expect(launchFromClient(legacy)).toBe(process.execPath);
+      expect(await claudeCodeState(home, entrypoint)).toBe(
+        legacyHelpersAvailable ? "aligned" : "stale",
+      );
 
       await symlink(process.execPath, sibling);
       await rm(fallback);

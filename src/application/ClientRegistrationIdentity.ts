@@ -113,6 +113,7 @@ export const managedClientLauncher = (
     entrypoint,
     PRODUCT_IDENTITY.cliBinary,
     process.execPath,
+    platform,
   );
   if (launcher === undefined || usesTransientLauncherPath(launcher.shim, roots))
     return undefined;
@@ -125,7 +126,7 @@ export const managedClientLauncher = (
   );
   return fallbackRuntime === undefined
     ? undefined
-    : { shim: launcher.shim, fallbackRuntime };
+    : { shim: launcher.shim, fallbackRuntime, wrapper: launcher.wrapper };
 };
 
 export const defaultClientRegistrationBlocker = (
