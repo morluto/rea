@@ -603,11 +603,12 @@ describe("GodotPckArtifactReader", () => {
         { path: "whole.gd", data: "one" },
         { path: "changed.gd", data: delta, flags: 4 },
         { path: "secret.gd", data: Buffer.alloc(48), size: 1n, flags: 5 },
+        { path: "unsummed.gd", data: "x", md5: Buffer.alloc(16), flags: 4 },
         { path: "gone.gd", data: "", flags: 6 },
       ]);
       await withReader(patch, async (reader) => {
         const {
-          entries: [whole, changed, secret, ...rest],
+          entries: [whole, changed, secret, unsummed, ...rest],
           coverage,
         } = await collectEntriesWithCoverage(reader);
         expect(rest).toEqual([]);
@@ -625,6 +626,14 @@ describe("GodotPckArtifactReader", () => {
           path: "secret.gd",
           encrypted: true,
           limitations: [expect.stringContaining("not the finished file")],
+        });
+        expect(unsummed).toMatchObject({
+          path: "unsummed.gd",
+          declaredIntegrity: null,
+          limitations: [
+            expect.stringContaining("all-zero MD5"),
+            expect.stringContaining("not the finished file"),
+          ],
         });
         expect(coverage[0]?.limitations.join(" ")).toContain(
           "1 Godot PCK patch removal",
