@@ -1,3 +1,9 @@
+import {
+  activationFrame,
+  catchScope,
+  register,
+  requireByte,
+} from "./swfAvm2CatchScope.js";
 import { coerce, integerOperations, operationCall } from "./swfAvm2Values.js";
 import type { SwfScriptSource } from "./formatMetadata/swfMetadata.js";
 import { AbcCursor } from "./swfAbcCursor.js";
@@ -15,6 +21,7 @@ export interface Region {
   start: number;
   end: number;
   target: number;
+  binding?: string;
   type?: { index: number; text: string };
   publicType: (index: number, offset: number) => string | undefined;
 }
@@ -43,31 +50,16 @@ export const readExceptionTable = (
     const index = input.uint();
     const text = publicType(index, input.offset);
     const name = input.uint();
-    if (name >= names.length) throw new ScriptStop("malformed", input.offset);
-    if (count !== 1 || name || (start !== 0 && !activation)) return;
-    if (!index) region = { start, end, target, publicType };
+    const binding = publicType(name, input.offset);
+    if (count !== 1 || (start !== 0 && !activation)) return;
+    if (name) {
+      if (start && binding && !index)
+        region = { start, end, target, publicType, binding };
+    } else if (!index) region = { start, end, target, publicType };
     else if (start && text)
       region = { start, end, target, publicType, type: { index, text } };
   });
   return region;
-};
-
-const requireByte = (input: AbcCursor, expected: number) => {
-  if (input.byte() !== expected)
-    throw new ScriptStop("unsupported", input.offset - 1);
-};
-const register = (input: AbcCursor, write: boolean, op = input.byte()) => {
-  if (op === (write ? 0x63 : 0x62)) return input.uint();
-  const index = op - (write ? 0xd4 : 0xd0);
-  if (index < 0 || index > 3)
-    throw new ScriptStop("unsupported", input.offset - 1);
-  return index;
-};
-const activationFrame = (input: AbcCursor) => {
-  for (const op of [0xd0, 0x30, 0x57, 0x2a]) requireByte(input, op);
-  const frame = register(input, true);
-  requireByte(input, 0x30);
-  return frame;
 };
 
 const initialValue = (input: AbcCursor, region: Region, locals: Avm2Locals) => {
@@ -395,6 +387,14 @@ const protectedStatements = (
   };
 };
 
+interface SegmentOptions {
+  caught?: number;
+  onFallthrough?: () => void;
+  tail?: boolean;
+  outer?: Avm2Locals;
+  binding?: string;
+}
+
 export const guardedBlock = (
   input: AbcCursor,
   source: ScriptExpressions,
@@ -404,12 +404,27 @@ export const guardedBlock = (
   translate: (
     code: Buffer,
     initialized: ReadonlySet<number>,
-    caught?: number,
-    onFallthrough?: () => void,
-    outer?: Avm2Locals,
+    options: SegmentOptions,
   ) => SwfScriptSource,
 ) => {
+  let initialized: Set<number>;
+  if (region.binding) input.skipDebug(strings, region.start);
   const activation = region.start ? activationFrame(input) : undefined;
+  if (region.binding) {
+    if (activation === undefined || limits.classExport)
+      throw new ScriptStop("unsupported", region.start);
+    const { caught, from, to } = catchScope(input, region, activation, strings);
+    checkHandler(limits, region, caught, activation);
+    if (limits.scopeLimit < 3 || limits.maxStack < 3)
+      throw new ScriptStop("malformed", region.target);
+    source.charge(region.binding);
+    const binding = scriptIdentifier(region.binding, region.target);
+    initialized = new Set();
+    const main = segment(region.start, region.end, {});
+    const fallback = segment(from, to, { binding });
+    source.emit(`try ${block(main)} catch (${binding}:*) ${block(fallback)}`);
+    return source.finish();
+  }
   const setup = input.offset;
   const handler =
     activation === undefined
@@ -418,7 +433,6 @@ export const guardedBlock = (
   input.offset = setup;
   const locals = new Avm2Locals(source, limits);
   const mark = source.budget.used;
-  let initialized: Set<number>;
   try {
     initialized = initialRegisters(input, region, handler, locals, strings);
   } catch (error) {
@@ -458,16 +472,7 @@ export const guardedBlock = (
     input.offset = setup;
     return conditional;
   }
-  function segment(
-    start: number,
-    end: number,
-    options: {
-      caught?: number;
-      onFallthrough?: () => void;
-      tail?: boolean;
-      outer?: Avm2Locals;
-    },
-  ) {
+  function segment(start: number, end: number, options: SegmentOptions) {
     input.offset = start;
     const code = input.reader.bytes.subarray(start, end);
     const exit = code.at(-1);
@@ -479,13 +484,7 @@ export const guardedBlock = (
         exit !== 0x03)
     )
       throw new ScriptStop("unsupported", start);
-    const result = translate(
-      code,
-      initialized,
-      options.caught,
-      options.onFallthrough,
-      options.outer,
-    );
+    const result = translate(code, initialized, options);
     if (result.status !== "inferred")
       throw new ScriptStop(result.status, start + result.offset);
     return result.source;

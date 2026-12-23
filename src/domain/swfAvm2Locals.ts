@@ -8,7 +8,7 @@ import {
 } from "./swfScriptExpressions.js";
 
 export interface LocalLimits {
-  guarded?: { start: number; outer?: Avm2Locals };
+  guarded?: { start: number; outer?: Avm2Locals; binding?: string };
   initialized?: ReadonlySet<number>;
   caught?: { index: number; typed: boolean };
   locals: number;
@@ -48,6 +48,11 @@ export class Avm2Locals {
       this.#reserve(name);
       this.#names.set(index, name);
     }
+    const binding = limits.guarded?.binding;
+    if (binding) {
+      if (reservedGlobals.has(binding)) throw new ScriptStop("unsupported", 0);
+      this.#reserve(binding);
+    }
     if (limits.caught !== undefined) {
       const name = "caught" + limits.caught.index;
       this.#reserve(name);
@@ -85,6 +90,18 @@ export class Avm2Locals {
     if (index >= this.limits.locals)
       throw new ScriptStop("malformed", this.source.offset);
     return this.#names.get(index);
+  }
+
+  scopeSlot(input: AbcCursor) {
+    const binding = this.limits.guarded?.binding;
+    if (
+      !binding ||
+      input.byte() !== 2 ||
+      input.byte() !== 0x6c ||
+      input.uint() !== 1
+    )
+      throw new ScriptStop("unsupported", this.source.offset);
+    return binding;
   }
 
   read(index: number) {
