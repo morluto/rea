@@ -2320,7 +2320,7 @@ it("stops at invalid coverage before loading another shard", async () => {
   ).rejects.toThrow("Mismatched coverage files");
 });
 
-async function readBlobRecords(path: string) {
+async function checkAnnotatedBlob(path: string) {
   const entries = z
     .array(z.unknown())
     .parse(JSON.parse(await readFile(path, "utf8")));
@@ -2338,7 +2338,13 @@ async function readBlobRecords(path: string) {
       }),
     )
     .parse(records.filter((entry) => Object.hasOwn(entry, "annotations")));
-  return { records, cases };
+  expect(cases).toHaveLength(3);
+  expect(new Set(cases.map((row) => row.annotations)).size).toBe(2);
+  for (const key of ["artifacts", "benchmarks"] as const)
+    expect(new Set(cases.map((row) => row[key])).size).toBe(1);
+  for (const key of ["meta", "tags"] as const)
+    expect(new Set(cases.map((row) => row[key])).size).toBe(3);
+  return records;
 }
 
 it("writes each Vite graph once and keeps diagnostics for projects sharing it", async () => {
@@ -2380,7 +2386,7 @@ it("writes each Vite graph once and keeps diagnostics for projects sharing it", 
   await expect(run("run", `--reporter=${reporter}`)).rejects.toMatchObject({
     code: 1,
   });
-  const { records, cases } = await readBlobRecords(
+  const records = await checkAnnotatedBlob(
     join(root, ".vitest/blob/blob-shared.json"),
   );
   expect(
@@ -2389,12 +2395,6 @@ it("writes each Vite graph once and keeps diagnostics for projects sharing it", 
   expect(records.filter((entry) => Object.hasOwn(entry, "ssr"))).toHaveLength(
     2,
   );
-  expect(cases).toHaveLength(3);
-  expect(new Set(cases.map((row) => row.annotations)).size).toBe(2);
-  for (const key of ["artifacts", "benchmarks"] as const)
-    expect(new Set(cases.map((row) => row[key])).size).toBe(1);
-  for (const key of ["meta", "tags"] as const)
-    expect(new Set(cases.map((row) => row[key])).size).toBe(3);
   await writeFile(
     join(root, "inspect.mjs"),
     `import { writeFileSync } from "node:fs";
@@ -2520,7 +2520,10 @@ it("merges coverage from complementary CI shards and enforces global thresholds"
   for (const value of [1, -1]) {
     await writeFile(
       join(root, `sign${value}.test.js`),
-      `import { sign } from "./logic.js"; it("checks ${value}", () => expect(sign(${value})).toBe(${value})); it("checks scaled ${value}", () => expect(sign(2 * ${value})).toBe(${value}));`,
+      `import { sign } from "./logic.js";
+       it("checks ${value}", () => expect(sign(${value})).toBe(${value}));
+       it("checks scaled ${value}", () => expect(sign(2 * ${value})).toBe(${value}));
+       it("diagnostic ${value}", async (ctx) => { await ctx.annotate("retained ${value}"); });`,
     );
   }
   const run = (args: string[]) =>
@@ -2540,11 +2543,8 @@ it("merges coverage from complementary CI shards and enforces global thresholds"
   const directory = join(root, ".vitest/blob");
   const reports = await readdir(directory);
   expect(reports).toHaveLength(2);
-  for (const report of reports) {
-    const { cases } = await readBlobRecords(join(directory, report));
-    expect(cases).toHaveLength(2);
-    expect(cases[0]!.annotations).not.toBe(cases[1]!.annotations);
-  }
+  for (const report of reports)
+    await checkAnnotatedBlob(join(directory, report));
   const merge = [
     "--merge-reports",
     "--coverage.provider=custom",
@@ -2566,6 +2566,9 @@ it("merges coverage from complementary CI shards and enforces global thresholds"
   const xml = await readFile(join(root, "test-results.xml"), "utf8");
   expect(xml).toContain('name="checks 1"');
   expect(xml).toContain('name="checks -1"');
+  for (const value of [1, -1])
+    expect(xml).toContain(`value="retained ${value}"`);
+  expect(xml.match(/<property /gu)).toHaveLength(2);
   const summaryPath = join(root, "coverage/coverage-summary.json");
   const summaryText = await readFile(summaryPath, "utf8");
   const summary = JSON.parse(summaryText) as unknown;
