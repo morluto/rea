@@ -1133,6 +1133,8 @@
 
 - Show how to install a compatible process-table utility when MCP doctor cannot start on Linux.
 
+- Avoid a duplicate process-table read when launching supervised commands and browser scenarios on Linux. REA still checks its own process, retries missing identities and verifies cleanup after exit. [#13280](https://github.com/morluto/rea/issues/13280).
+
 - Recognize binary plists cut after the `bplist` magic and report their available and required header bytes during inspection. [#21155](https://github.com/morluto/rea/pull/21155). Thanks @XiaoBinGan.
 
 - Report a binary property list cut inside its six-byte `bplist` magic as truncated.
