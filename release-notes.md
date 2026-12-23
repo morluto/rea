@@ -2385,6 +2385,7 @@
 * **ci:** skip comment scanning when source has no comment openers ([#22104](https://github.com/morluto/rea/issues/22104)) ([2fcd42e](https://github.com/morluto/rea/commit/2fcd42eee8d824dab38afd2c0e9ac3d20b35231a))
 * **ci:** skip duplicate npm audits on matching test shards ([#20774](https://github.com/morluto/rea/issues/20774)) ([29f9216](https://github.com/morluto/rea/commit/29f9216ff8800a454403e0289829fa3da9d3870c))
 * **ci:** skip glob checks across distinct top-level directories ([#23487](https://github.com/morluto/rea/issues/23487)) ([840222d](https://github.com/morluto/rea/commit/840222d18bc814e11b84def5820fb77f1246923a))
+* **ci:** skip impossible matches in two architecture guards ([#23921](https://github.com/morluto/rea/issues/23921)) ([6df4ff1](https://github.com/morluto/rea/commit/6df4ff1a2ecff25865ff58debfcc700c973e4ffc))
 * **ci:** skip install hooks in the portable report job ([#23526](https://github.com/morluto/rea/issues/23526)) ([e6241e1](https://github.com/morluto/rea/commit/e6241e1a58625e2eea3af68ad859cdaf4dcb3aae))
 * **ci:** skip main evidence downloads for empty PR diagnostics ([#21677](https://github.com/morluto/rea/issues/21677)) ([5c5b024](https://github.com/morluto/rea/commit/5c5b024cdc4efa01c14b9dbad28e6e15f211277b))
 * **ci:** skip main run lookups without PR failures ([#20719](https://github.com/morluto/rea/issues/20719)) ([3be6007](https://github.com/morluto/rea/commit/3be60073eb94a687b88ab4a108a910ebdc6f9542))
