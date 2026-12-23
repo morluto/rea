@@ -641,14 +641,13 @@ export class BinarySession
     });
     if (replacing !== undefined) return err(replacing);
     const previous = this.#active;
-    if (previous !== undefined && options.snapshot !== undefined) {
+    if (
+      previous !== undefined &&
+      options.snapshot !== undefined &&
+      previous.client.operationHealthSnapshot?.()?.state !== "exited"
+    ) {
       const merge = this.checkSnapshotEvidence(options.snapshot);
-      if (!merge.ok) {
-        const exited =
-          previous.client.hasObservedExit?.() ??
-          previous.client.operationHealthSnapshot?.()?.state === "exited";
-        if (!exited) return merge;
-      }
+      if (!merge.ok) return merge;
     }
     this.#active = undefined;
     if (previous !== undefined) {

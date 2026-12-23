@@ -272,7 +272,6 @@ export interface AnalysisClient extends AnalysisOperationPort {
   requestActivitySnapshots?(): readonly ProviderRequestActivitySnapshot[];
   reuseReadiness?(): "ready" | "blocked" | "unknown";
   operationHealthSnapshot?(): ProviderOperationHealth | undefined;
-  hasObservedExit?(): boolean;
   unsavedCloseReport?(): EngineCloseReport | null;
   close(
     options?: Pick<ExecutionOptions, "progress"> & {

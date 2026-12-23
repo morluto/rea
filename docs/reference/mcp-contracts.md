@@ -1679,9 +1679,9 @@ establish that cleanup is complete. Call `binary_session` for current state
 and cleanup status. Validation failures that do not enter the session have no
 such receipt. The original error and any cleanup recovery remain authoritative.
 
-`open_binary` refuses a conflicting snapshot history before retiring the current
-run, preserving any live edits. If REA has confirmed that the retained engines
-have exited, it follows the usual switch and recovery path.
+When a binary is open, `open_binary` refuses a conflicting snapshot history
+before retiring it, which keeps its live edits. If REA has observed that its
+analysis engine exited, the usual switch and recovery path applies.
 
 `open_binary` resolves an Apple bundle directory (`.app`, `.appex`,
 `.framework`, `.xpc`, `.systemextension`, `.bundle` or `.plugin`, compared

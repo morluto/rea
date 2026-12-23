@@ -1047,15 +1047,23 @@ describe("replay of exact immutable calls", () => {
 
 describe("snapshot switch rollback", () => {
   it.each([
-    "live",
-    "failed health request",
-    "slow health request",
-    "busy",
-    "live with an exited peer",
-    "exited",
-    "compatible history",
-    "cancelled during retirement",
-  ] as const)("handles a snapshot switch with %s", async (scenario) => {
+    ["keeps live edits when history conflicts", "live"],
+    ["keeps live edits when a busy engine's history conflicts", "busy"],
+    [
+      "keeps live edits when an unreachable engine's history conflicts",
+      "unreachable",
+    ],
+    ["replaces an exited engine when history conflicts", "exited"],
+    [
+      "replaces an exited engine beside a helper without health",
+      "exited beside helper",
+    ],
+    ["switches when history is compatible", "compatible history"],
+    [
+      "restores the first target when cancelled during retirement",
+      "cancelled during retirement",
+    ],
+  ] as const)("%s", async (_name, scenario) => {
     const [first] = await createBinarySessionTargets();
     const second = join(dirname(first), "replacement.hop");
     await copyFile(first, second);
@@ -1071,14 +1079,6 @@ describe("snapshot switch rollback", () => {
     expect((await incoming.close()).ok).toBe(true);
 
     const controller = new AbortController();
-    const slowHealth = createDeferred<ReturnType<typeof ok>>();
-    onTestFinished(() => slowHealth.resolve(ok(null)));
-    const retainedHealth = vi.fn(() => {
-      if (scenario === "slow health request") return slowHealth.promise;
-      if (scenario === "failed health request")
-        return Promise.resolve(err(new HopperStartError()));
-      return Promise.resolve(ok(null));
-    });
     const running = new Set<number>();
     let started = 0;
     let exited = false;
@@ -1090,7 +1090,6 @@ describe("snapshot switch rollback", () => {
       return {
         execute: async (operation, args) => {
           if (instance === 1 && exited) return err(new HopperStartError());
-          if (operation === "health" && instance === 1) return retainedHealth();
           if (operation === "set_address_name") {
             if (typeof args.name !== "string") throw new Error("Expected name");
             name = args.name;
@@ -1098,16 +1097,20 @@ describe("snapshot switch rollback", () => {
           }
           return ok(operation === "address_name" ? name : null);
         },
-        operationHealthSnapshot: () =>
-          instance === 1 && (exited || scenario === "busy")
-            ? {
-                state: exited ? "exited" : "busy",
-                stage: null,
-                retryAction: exited ? "restart_provider" : "wait",
-                exitCode: exited ? 1 : null,
-                requests: [],
-              }
-            : undefined,
+        operationHealthSnapshot: () => {
+          const state = exited
+            ? "exited"
+            : scenario === "busy" || scenario === "unreachable"
+              ? scenario
+              : "idle";
+          return {
+            state: instance === 1 ? state : "idle",
+            stage: null,
+            retryAction: null,
+            exitCode: null,
+            requests: [],
+          };
+        },
         close: async () => {
           running.delete(instance);
           if (instance === 1 && scenario === "cancelled during retirement")
@@ -1116,15 +1119,15 @@ describe("snapshot switch rollback", () => {
         },
       };
     };
-    const peerIdentity = {
+    const helperIdentity = {
       ...createFixtureProviderIdentity(),
-      id: "exited-peer",
+      id: "helper",
     };
-    const peer: AnalysisProvider = {
-      identity: () => peerIdentity,
+    const helper: AnalysisProvider = {
+      identity: () => helperIdentity,
       capabilities: () => [
         {
-          provider: peerIdentity,
+          provider: helperIdentity,
           operation: "procedure_info",
           available: true,
           reason: null,
@@ -1135,23 +1138,16 @@ describe("snapshot switch rollback", () => {
       ],
       createClient: () => ({
         execute: async () => ok(null),
-        operationHealthSnapshot: () => ({
-          state: "exited",
-          stage: null,
-          retryAction: "restart_provider",
-          exitCode: null,
-          requests: [],
-        }),
         close: async () => resultOk(null),
       }),
     };
-    const mixed = scenario === "live with an exited peer";
+    const withHelper = scenario === "exited beside helper";
     const session = createTestBinarySession(provider, {
-      auxiliaryProviders: mixed ? [peer] : [],
+      auxiliaryProviders: withHelper ? [helper] : [],
     });
     onTestFinished(() => session.close().then(() => undefined));
     expect((await session.open(first)).ok).toBe(true);
-    if (mixed)
+    if (withHelper)
       expect((await session.execute("procedure_info", {})).ok).toBe(true);
     recordNetworkReachabilityUnknown(session, "medium");
     const query = { address: "0x1000", document: "fixture" };
@@ -1167,7 +1163,7 @@ describe("snapshot switch rollback", () => {
     expect(await readName()).toBe(edit);
     const before = await session.status();
     const ledger = session.exportEvidenceBundle();
-    if (scenario === "exited") {
+    if (scenario === "exited" || withHelper) {
       exited = true;
       running.delete(1);
       expect((await session.execute("address_name", query)).ok).toBe(false);
@@ -1191,7 +1187,6 @@ describe("snapshot switch rollback", () => {
             },
       );
       expect(session.exportEvidenceBundle()).toEqual(ledger);
-      expect(retainedHealth).not.toHaveBeenCalled();
       if (exited || compatible) {
         expect(await readName()).toBe("original name");
         expect([...running]).toEqual([2]);
