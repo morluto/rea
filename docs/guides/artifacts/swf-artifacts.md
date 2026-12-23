@@ -242,7 +242,9 @@ when either operand is `NaN`.
 A pair of branches that each leave one value can form a conditional
 expression, such as `trace((flag ? "ok" : "no"));`. Neither arm may emit
 statements or replace an earlier operand, such as the receiver of a call.
-Statement branches must balance the operand stack. Both forms leave the
+The listing can also keep a boolean default when only one path replaces
+it, as in `flag ? Boolean(x) : false`. Statement branches must balance the
+operand stack. Both forms leave the
 scope stack alone.
 A return at the end of an arm stays inside the condition. A returned value
 on the other path appears after the guard. The reader skips an unreachable

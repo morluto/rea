@@ -110,3 +110,61 @@ it("checks the join against instruction boundaries", () => {
     infer([0xd1, ...branch(0x12, 5), 0xd2, ...branch(0x10, 1), 0x24, 0, 0x48]),
   ).toEqual({ status: "malformed", offset: 11 });
 });
+
+it.each([
+  [0x27, 0x12, "(flag ? Boolean(x) : false)"],
+  [0x26, 0x11, "(!(flag) ? Boolean(x) : true)"],
+] as const)("preserves a short-circuit default %i", (value, op, expected) => {
+  expect(
+    infer([value, 0xd1, ...branch(op, 3), 0x29, 0xd2, 0x76, 0x48]),
+  ).toEqual(ok("return " + expected + ";"));
+});
+it("can use a short-circuit value as another branch test", () => {
+  expect(
+    infer([
+      0x27,
+      0xd1,
+      ...branch(0x12, 3),
+      0x29,
+      0xd2,
+      0x76,
+      ...branch(0x12, 2),
+      0xd3,
+      0x48,
+      0x27,
+      0x48,
+    ]),
+  ).toEqual(
+    ok("if ((flag ? Boolean(x) : false)) {\n  return y;\n}\nreturn false;"),
+  );
+});
+it("retains earlier operands under a boolean default", () => {
+  expect(
+    infer([
+      0x60,
+      2,
+      0x27,
+      0xd1,
+      ...branch(0x12, 3),
+      0x29,
+      0xd2,
+      0x76,
+      0x4f,
+      1,
+      1,
+      0x47,
+    ]),
+  ).toEqual(ok("(Widget).trace((flag ? Boolean(x) : false));"));
+});
+it.each([
+  [0xd2, 0xd1, ...branch(0x12, 2), 0x29, 0xd3, 0x48],
+  [0x27, 0xd1, ...branch(0x12, 1), 0x29, 0x48],
+  [0x27, 0xd1, ...branch(0x12, 3), 0x29, 0xd2, 0xd3, 0x48],
+  [0x27, 0xd1, ...branch(0x12, 4), 0x29, 0xd2, 0xd7, 0xd3, 0x48],
+  [0x27, 0xd1, ...branch(0x12, 6), 0x29, 0xd2, ...branch(0x10, 1), 0xd3, 0x48],
+])(
+  "keeps deferred defaults and unbalanced replacement paths opaque %#",
+  (...code) => {
+    expect(infer(code)).toMatchObject({ status: "unsupported" });
+  },
+);

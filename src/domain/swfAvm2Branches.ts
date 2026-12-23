@@ -20,7 +20,7 @@ interface Arm {
   mark: number;
   depth: number;
   saved: ScriptExpressions["stack"][number] | undefined;
-  first?: { kind: "statements" | "value"; text: string };
+  first?: { kind: "statements" | "value" | "default"; text: string };
   loop?: boolean;
 }
 
@@ -69,9 +69,13 @@ export class Avm2Branches {
 
   #finishArm(arm: Arm) {
     const source = this.source;
-    if (arm.first?.kind === "value") {
-      const alternate = this.#value(arm);
-      source.push(`(${arm.condition} ? ${arm.first.text} : ${alternate})`);
+    if (arm.first && arm.first.kind !== "statements") {
+      const other = this.#value(arm);
+      const [yes, no] =
+        arm.first.kind === "value"
+          ? [arm.first.text, other]
+          : [other, arm.first.text];
+      source.push(`(${arm.condition} ? ${yes} : ${no})`);
       return;
     }
     if (arm.depth !== 0) throw new ScriptStop("unsupported", source.offset);
@@ -197,7 +201,16 @@ export class Avm2Branches {
       throw new ScriptStop("unsupported", source.offset);
     if (this.#arms.length >= 32) throw new ScriptStop("limited", source.offset);
     const condition = this.#condition(op, false);
+    const prior = source.stack.at(-1)?.text;
+    const fallback =
+      (prior === "true" || prior === "false") &&
+      input.reader.u8(input.offset) === 0x29;
+    if (fallback) {
+      source.pop();
+      input.offset++;
+    }
     this.#arms.push({
+      ...(fallback ? { first: { kind: "default" as const, text: prior } } : {}),
       start: this.#testStart,
       label: this.#label === this.#testStart - 1 ? this.#label : undefined,
       end: target,
