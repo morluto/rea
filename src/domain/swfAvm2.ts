@@ -432,7 +432,7 @@ export const inferAvm2 = (
               break;
             }
             if (
-              op === 0x03 &&
+              (op === 0x03 || op === 0x48) &&
               input.offset + 1 === body.length &&
               body[input.offset] === 0x47
             )
