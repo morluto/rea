@@ -292,6 +292,7 @@ export class Avm2Locals {
     const assignment = `${name} = int(int(${name}) ${delta} 1)`;
     let saved: string | undefined;
     let receiver: string | undefined;
+    let left: string | undefined;
     if (source.stack.length) {
       const code = input.reader.bytes;
       const reload = code[input.offset];
@@ -314,6 +315,14 @@ export class Avm2Locals {
       if (source.stack.length === 1 && code[input.offset] === 0x66) {
         receiver = this.#captureReceiver(source.pop().text);
       } else if (
+        source.stack.length === 1 &&
+        reload !== undefined &&
+        ((reload >= 0x0c && reload <= 0x0f) ||
+          (reload >= 0x13 && reload <= 0x1a))
+      ) {
+        left = `left${source.offset}`;
+        this.#declare(left, source.pop().text);
+      } else if (
         source.stack.length ||
         !(
           next === 0x48 ||
@@ -328,6 +337,7 @@ export class Avm2Locals {
       this.#declare(saved, name);
     }
     source.emit(`${assignment};`);
+    if (left) source.push(left, "local");
     if (receiver) source.push(receiver, "local");
     if (saved) source.push(saved);
     if (receiver) readIndex();

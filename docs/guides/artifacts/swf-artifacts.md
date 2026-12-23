@@ -364,10 +364,12 @@ its register number, such as `local3`. Later reads, assignments and integer
 updates use the same name. A read before initialization, a first write
 inside a branch or a name collision can prevent reconstruction. When
 an integer update leaves the old value for an immediate return, local
-write or indexed read, a temporary such as `saved22` preserves it. The
+write, indexed read or comparison, a temporary such as `saved22` preserves it. The
 number identifies the update's byte offset in the method. For
 `items[i++]`, a separate temporary holds the collection before the
-increment, even when a call supplies the collection.
+increment, even when a call supplies the collection. For a comparison
+such as `limit() > i++`, the listing evaluates `limit()` once before
+saving and updating `i`. The branch compares the two saved values.
 The same order matters with a counter stored on an object. In
 `items[other.pos++]`, the listing evaluates `items` first, updates
 `other.pos` once and uses the saved index for the read. The register
