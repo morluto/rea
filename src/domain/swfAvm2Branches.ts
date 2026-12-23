@@ -230,7 +230,9 @@ export class Avm2Branches {
           throw new ScriptStop("unsupported", this.#guardJoin.jump);
         this.#guardJoin = undefined;
       }
-      return this.#switch.afterReturn(input);
+      const result = this.#switch.afterReturn(input);
+      if (result === "resume") this.#switch = undefined;
+      return result === true;
     }
     const arm = this.#arms.at(-1);
     const loop = this.#loop;
@@ -271,6 +273,8 @@ export class Avm2Branches {
     if (target <= input.offset) throw new ScriptStop("unsupported", jump);
     if (target !== end && !finalVoid && target !== outer?.end) {
       if (!outer) {
+        if (!this.#guardJoin && this.#switch?.deadExit(input, target))
+          return false;
         this.#switch?.checkBranch(input, target);
         if (
           target >= end - 1 ||

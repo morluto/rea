@@ -332,3 +332,139 @@ it.each([exits(1), exits(3), exits(6), exits(2, jump(0)), exits(2, [])])(
     expect(infer([...code])).toMatchObject({ status: "unsupported" });
   },
 );
+
+const continued = (
+  last: number[],
+  delta = last.length,
+  tail = [0xd1, 0x48],
+) => [0xd1, ...table(8, 12), ...jump(delta), ...last, ...tail];
+
+it.each([
+  [[0x26, 0x48], "return true;"],
+  [[0xd1, 0x03], "throw arg1;"],
+  [[0x26, 0x48, ...jump(0)], "return true;"],
+  [jump(0), "break;"],
+] as const)("resumes after the final switch arm %#", (last, statement) => {
+  expect(infer(continued([...last]))).toEqual({
+    status: "inferred",
+    source: [
+      "switch (arg1) {",
+      "  default:",
+      "    break;",
+      "  case 0:",
+      "    " + statement,
+      "}",
+      "return arg1;",
+    ].join("\n"),
+  });
+});
+
+const earlierExit = (first: number[], last = jump(0)) => [
+  0xd1,
+  ...table(8, 8 + first.length),
+  ...first,
+  ...last,
+  0xd1,
+  0x48,
+];
+
+it.each([
+  [0x26, 0x48],
+  [0xd1, 0x03],
+])(
+  "matches a dead jump after an earlier exit to a later break %#",
+  (...exit) => {
+    const direct = infer(earlierExit(exit));
+    expect(direct?.status).toBe("inferred");
+    expect(infer(earlierExit([...exit, ...jump(4)]))).toEqual(direct);
+  },
+);
+
+const guardedExit = (delta: number) => [
+  ...condition([0x27, 0x48, ...jump(delta)]),
+  0x26,
+  0x48,
+];
+
+it("checks dead jumps after guarded returns against earlier and later breaks", () => {
+  const direct = [...condition([0x27, 0x48]), 0x26, 0x48];
+  for (const [expected, code] of [
+    [continued(direct), continued(guardedExit(2))],
+    [earlierExit(direct), earlierExit(guardedExit(6))],
+  ] as const) {
+    const base = infer(expected);
+    expect(base?.status).toBe("inferred");
+    expect(infer(code)).toEqual(base);
+  }
+});
+
+it.each([
+  earlierExit([0x26, 0x48, ...jump(3)]),
+  earlierExit([0xd1, 0x03, ...jump(1)]),
+  earlierExit([0x26, 0x48, ...jump(3)], [0x26, 0x48]),
+  earlierExit(guardedExit(5)),
+  continued(guardedExit(3)),
+])("requires a live break to confirm each dead switch exit %#", (...code) => {
+  expect(infer(code)).toMatchObject({ status: "unsupported" });
+});
+
+it("runs a shared successor once after both switch exits", () => {
+  const call = [0x5d, 1, 0x2c, 2, 0x4f, 1, 1];
+  const middle = [...condition([0x27, 0x48]), ...jump(2)];
+  const code = [
+    0xd1,
+    ...table(11, 15, 15 + middle.length),
+    ...jump(middle.length + 2),
+    ...middle,
+    0x26,
+    0x48,
+    ...call,
+    0x47,
+  ];
+  expect(infer(code)).toEqual({
+    status: "inferred",
+    source: [
+      "switch (arg1) {",
+      "  default:",
+      "    break;",
+      "  case 0:",
+      "    if (arg1) {",
+      "      return false;",
+      "    }",
+      "    break;",
+      "  case 1:",
+      "    return true;",
+      "}",
+      'trace("hello");',
+    ].join("\n"),
+  });
+});
+
+it.each([
+  continued(jump(1)),
+  continued([0x26, 0x48, 0x02]),
+  continued([0x26, 0x48, ...jump(1)]),
+  continued([0x02]),
+  continued([0x27, 0x48], 2, [0xff]),
+  continued([...condition([0x27, 0x48], 4), 0x26, 0x48]),
+])(
+  "refuses competing exits, skipped bytes and unproven continuations %#",
+  (...code) => {
+    expect(infer(code)).toMatchObject({ status: "unsupported" });
+  },
+);
+
+it("rejects a switch successor inside the final arm's operand", () => {
+  expect(infer(continued([0x24, 2, 0x48], 1))).toMatchObject({
+    status: "malformed",
+  });
+});
+
+it("preserves the last arm through a shared final void return", () => {
+  expect(infer(continued([0xd1, 0x29], 2, [0x47]))).toEqual({
+    status: "inferred",
+    source:
+      "switch (arg1) {\n  default:\n    break;\n  case 0:\n    void (arg1);\n    return;\n}",
+  });
+  expect(infer(continued([], 0, [0x47]))).toMatchObject({ status: "inferred" });
+});
