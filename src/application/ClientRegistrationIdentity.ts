@@ -47,6 +47,7 @@ import {
 } from "./MsixPackageStorage.js";
 import {
   installedReaPackageEvidence,
+  isNixProfileLauncher,
   removedReaInstallation,
 } from "./InstalledReaPackage.js";
 
@@ -170,8 +171,9 @@ export const currentClientRegistrationCommand = (
     environment,
     platform,
   );
-  return runtime === undefined || script === undefined
-    ? []
+  if (runtime === undefined || script === undefined) return [];
+  return isNixProfileLauncher(script, process.execPath, platform)
+    ? [script, "mcp"]
     : [runtime, script, "mcp"];
 };
 
@@ -642,6 +644,7 @@ export interface ClientRegistrationCommandFacts {
   readonly launch:
     | "runtime_script"
     | "managed_shim"
+    | "nix_profile"
     | "direct"
     | "package_runner"
     | "unknown";
@@ -864,7 +867,13 @@ const inspectDirectRegistrationCommand = (
         };
       }
       return {
-        launch: "direct",
+        launch: isNixProfileLauncher(
+          executable,
+          process.execPath,
+          HOST_PLATFORM.platform,
+        )
+          ? "nix_profile"
+          : "direct",
         ...(currentPathAvailable
           ? entrypointOwnership(
               directEntrypointIdentity(executable, currentCommandPath),

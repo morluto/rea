@@ -84,8 +84,13 @@ Run `rea setup` from the installation you keep. Review the proposed changes,
 then restart the clients that you selected. Keep the installation reachable
 after deleting the checkout or its `result` link.
 
-Use Nix to update this copy, then rerun `rea setup` to refresh the registered
-paths and bundled skill. If Nix already removed the previous package,
+When you run setup from a Nix profile or the NixOS system path, REA
+registers that executable directly if it can verify the packaged launcher.
+The client follows the active generation's CLI and Node.js together after
+an upgrade or rollback. Restart the client to pick up a changed generation.
+
+Use Nix to update this copy, then rerun `rea setup` to refresh the bundled
+skill and any older registrations. If Nix already removed the previous package,
 `rea setup` recognizes a saved pair of REA Node.js and CLI store paths.
 Review the proposed refresh before applying it. A custom launcher may
 need a manual update in the client.
