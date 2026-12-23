@@ -1,10 +1,10 @@
 import { readFileSync } from "node:fs";
 
 export const JADX_RELEASE = Object.freeze({
-  version: "0.8.0",
-  revision: "2b2a560e8035169f75e3c4f1695e773f9c0eebd0",
-  sha256: "4b9a01c23845c123c217840182d2b5f2c26a7ca20dec3d08810b310fc80a2372",
-  url: "https://github.com/1013503897/jadx-headless-mcp/releases/download/v0.8.0/jadx-headless-mcp-0.8.0-all.jar",
+  version: "0.9.0",
+  revision: "d6868ef09eeab9a1d9e39194210b245d35cb5362",
+  sha256: "690e9e822dc28f004b12d15cc621a2876b81afc60f16c7a3d27350aeea6d6f00",
+  url: "https://github.com/1013503897/jadx-headless-mcp/releases/download/v0.9.0/jadx-headless-mcp-0.9.0-all.jar",
 });
 
 export const JADX_BRIDGE_SOURCE_URL = new URL(

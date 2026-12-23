@@ -1342,7 +1342,8 @@ class ReaJadxBridge {
     server.onClose(() -> { done.countDown(); return Unit.INSTANCE; });
     StdioServerTransport transport = new StdioServerTransport(
         CoreKt.buffered(JvmCoreKt.asSource(System.in)),
-        CoreKt.buffered(JvmCoreKt.asSink(protocolOut)));
+        CoreKt.buffered(JvmCoreKt.asSink(protocolOut)),
+        builder -> Unit.INSTANCE);
     transport.onClose(() -> { done.countDown(); return Unit.INSTANCE; });
     ServerSession connection = null;
     try {
