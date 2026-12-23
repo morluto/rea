@@ -8,7 +8,6 @@ import {
   ScriptExpressions,
   ScriptStop,
   scriptIdentifier,
-  stringValue,
 } from "./swfActionSource.js";
 
 const binary = new Map<number, string>([
@@ -229,8 +228,7 @@ export const inferAvm2 = (
             source.push(String((input.uint() << 16) >> 16));
             break;
           case 0x2c: {
-            const literal = stringValue(input.index(pools.strings, false));
-            source.charge(literal.text);
+            const literal = source.string(input.index(pools.strings, false));
             source.stack.push({ ...literal, known: "string" });
             break;
           }
