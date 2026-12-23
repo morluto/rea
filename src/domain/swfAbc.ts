@@ -44,36 +44,39 @@ const readPools = (input: AbcCursor, budget: Budget) => {
       return kind === 22 || kind === 8 ? { kind, name } : null;
     },
   );
-  const publicSets = readPool(input, false, () => {
-    const count = input.uint();
-    let plain = false;
-    input.repeat(count, () => {
-      const ns = input.index(namespaces);
-      plain = count === 1 && ns?.kind === 22 && ns.name === "";
-    });
-    return plain;
-  });
+  const packageSets = readPool(
+    input,
+    null as (typeof namespaces)[number],
+    () => {
+      const count = input.uint();
+      let packageName: (typeof namespaces)[number] = null;
+      input.repeat(count, () => {
+        const ns = input.index(namespaces);
+        if (count === 1 && ns?.kind === 22) packageName = ns;
+      });
+      return packageName;
+    },
+  );
   const indexedNames = new Set<number>();
   const qualifiedNames = new Set<number>();
   const names = readPool(input, null as string | null, (id) => {
     const kind = input.byte();
     switch (kind) {
       case 7:
-      case 13: {
-        const ns = input.index(namespaces);
+      case 9:
+      case 13:
+      case 14: {
+        const set = kind === 9 || kind === 14;
+        const single = set ? null : input.index(namespaces);
         const name = input.index(strings);
-        if (ns === null || !name || kind !== 7) return null;
+        const ns = set ? input.index(packageSets) : single;
+        if (ns === null || !name || kind === 13 || kind === 14) return null;
         if (!budget.tryCharge(ns.name.length + name.length + 1))
           throw new ScriptStop("limited", input.offset);
         if (ns.kind === 22 && ns.name && !name.includes("."))
           qualifiedNames.add(id);
         return ns.name ? ns.name + "." + name : name;
       }
-      case 9:
-      case 14:
-        input.index(strings);
-        input.index(publicSets);
-        break;
       case 15:
       case 16:
         input.index(strings);
@@ -83,7 +86,8 @@ const readPools = (input: AbcCursor, budget: Budget) => {
         break;
       case 27:
       case 28:
-        if (input.index(publicSets) && kind === 27) indexedNames.add(id);
+        if (input.index(packageSets)?.name === "" && kind === 27)
+          indexedNames.add(id);
         break;
       case 29:
         input.uint();

@@ -192,7 +192,9 @@ bytecode instructions. Both operands are evaluated before the instruction
 converts them to integers. For example, in `AVM2.add_i(a, f())` the call
 to `f` happens before the conversion of `a`.
 
-A static package reference can retain its full name. For example, a
+A static name with exactly one package namespace in its lookup set can
+identify a type, member or class. A set with several namespaces stays
+unresolved. A package reference can retain its full name. For example, a
 method that looks up `flash.Lib` and calls its public `trace` method can
 produce `(flash.Lib).trace("hello");`. A dot inside a single name never
 creates a package path. A parameter that shadows the package name or an
