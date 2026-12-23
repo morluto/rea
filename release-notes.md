@@ -97,6 +97,7 @@
 * **swf:** reconstruct straight-line AVM1 actions with explicit coverage ([#23583](https://github.com/morluto/rea/issues/23583)) ([f64960b](https://github.com/morluto/rea/commit/f64960bad91c00527bae912257371ad1030a1ed9))
 * **swf:** recover ABC class traits and AVM2 method source ([#23589](https://github.com/morluto/rea/issues/23589)) ([5a4701d](https://github.com/morluto/rea/commit/5a4701d6a9b84b7abaaa4b282c442def741c1fa9))
 * **swf:** recover AVM1 functions and structured branches ([#23588](https://github.com/morluto/rea/issues/23588)) ([e227e8a](https://github.com/morluto/rea/commit/e227e8a0a0024702f06ec01c1d1d6a1476e38e29))
+* **swf:** recover structured AVM2 branches and simple loops ([#23596](https://github.com/morluto/rea/issues/23596)) ([49f0f10](https://github.com/morluto/rea/commit/49f0f10d5b4c3f661fe781036c52ae2b0d21782a))
 * **website:** copy a guide section as Markdown ([#19628](https://github.com/morluto/rea/issues/19628)) ([63e3776](https://github.com/morluto/rea/commit/63e377652f9b43c2f067f421ff8d86421cf5228c))
 * **website:** improve page template UI ([32f03fd](https://github.com/morluto/rea/commit/32f03fd72180fcaaf18ee0a1a467734e77e1bf51))
 * **website:** link to filtered contributor results ([#21637](https://github.com/morluto/rea/issues/21637)) ([9eec994](https://github.com/morluto/rea/commit/9eec99466cdc941b0f915bcef52170019b4b524a))
