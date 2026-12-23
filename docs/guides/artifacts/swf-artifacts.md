@@ -195,8 +195,10 @@ to `f` happens before the conversion of `a`.
 A static package reference can retain its full name. For example, a
 method that looks up `flash.Lib` and calls its public `trace` method can
 produce `(flash.Lib).trace("hello");`. A dot inside a single name never
-creates a package path. A parameter that shadows the package name or an
-explicit namespace on a receiver can prevent reconstruction.
+creates a package path. Calls in the built-in AS3 namespace retain their
+qualifier, as in `(text).AS3::toUpperCase()`. A parameter that shadows the
+package or qualifier, or another explicit namespace on a receiver, can
+prevent reconstruction.
 
 The reader follows forward boolean and comparison branches, paired jumps
 around an alternate arm and back edges to the start of a condition.

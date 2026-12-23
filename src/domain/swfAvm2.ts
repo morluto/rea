@@ -109,6 +109,11 @@ export const inferAvm2 = (
       if (!id || name === undefined) return fail("malformed");
       if (name === null) return fail("unsupported");
       source.charge(name);
+      const builtin = pools.builtinNames?.get(id);
+      if (builtin !== undefined) {
+        const text = `${lexical("AS3")}::${scriptIdentifier(builtin, source.offset)}`;
+        return { id, text, qualified: false };
+      }
       const qualified = pools.qualifiedNames.has(id);
       if (qualified) {
         for (const part of name.split("."))
