@@ -116,6 +116,8 @@
 * **swf:** reconstruct ABC class and interface declarations ([#23684](https://github.com/morluto/rea/issues/23684)) ([b5bbe33](https://github.com/morluto/rea/commit/b5bbe33a4598c07ef483e537202691a97a1d5781))
 * **swf:** reconstruct anonymous AVM1 callbacks and prototype assignments ([#23598](https://github.com/morluto/rea/issues/23598)) ([c2617c2](https://github.com/morluto/rea/commit/c2617c249ecbf6a9246025fe1578af75961d5d0c))
 * **swf:** reconstruct AVM1 increments and counted loops ([#23645](https://github.com/morluto/rea/issues/23645)) ([d730380](https://github.com/morluto/rea/commit/d730380338509459d4c5ffa97522af07294fd05e))
+* **swf:** reconstruct AVM1 member and variable deletions ([#23702](https://github.com/morluto/rea/issues/23702)) ([b0d4ea6](https://github.com/morluto/rea/commit/b0d4ea652d30387ba7aa20085fef428aac44b9d3))
+* **swf:** reconstruct AVM2 catch-all return paths ([#23678](https://github.com/morluto/rea/issues/23678)) ([7e2068c](https://github.com/morluto/rea/commit/7e2068cd2c080d9473a299cd8040cb95ac5bcc84))
 * **swf:** reconstruct AVM2 constructors and collection literals ([#23637](https://github.com/morluto/rea/issues/23637)) ([ded2699](https://github.com/morluto/rea/commit/ded2699b34424a77bbfab620e12296fbdbb93d81))
 * **swf:** reconstruct indexed AVM2 property access and calls ([#23638](https://github.com/morluto/rea/issues/23638)) ([a84f79c](https://github.com/morluto/rea/commit/a84f79c60b1ece27ca8adfd3a19411d3bd2b7ae5))
 * **swf:** reconstruct signed AVM2 integer arithmetic ([#23614](https://github.com/morluto/rea/issues/23614)) ([4ff9ecd](https://github.com/morluto/rea/commit/4ff9ecdd5844095be3f0c9e4dc91084d71639288))
