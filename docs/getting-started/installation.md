@@ -101,7 +101,13 @@ registers that executable directly if it can verify the packaged launcher.
 Running setup from the same package in the Nix store keeps the verified
 profile command. A different package can still trigger a refresh.
 The client follows the active generation's CLI and Node.js together after
-an upgrade or rollback. Restart the client to pick up a changed generation.
+an upgrade or rollback, including a switch to or from a prerelease.
+Restart the client to pick up a changed generation.
+
+To undo a profile upgrade, check `nix profile history` first. The command
+`nix profile rollback` restores the previous generation of the entire
+profile, including other packages. Check `rea --version` and rerun
+`rea setup` from that profile to refresh the bundled skill.
 
 Setup refreshes the bundled skill and any older registrations.
 If Nix already removed the previous package,
