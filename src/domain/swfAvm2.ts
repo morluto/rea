@@ -188,7 +188,7 @@ export const inferAvm2 = (
             const left = source.pop().text;
             const operation =
               op === 0xc5 ? "add_i" : op === 0xc6 ? "subtract_i" : "multiply_i";
-            source.push(`AVM2.${operation}(${left}, ${right})`);
+            source.push(`${lexical("AVM2")}.${operation}(${left}, ${right})`);
             break;
           }
           case 0x30:

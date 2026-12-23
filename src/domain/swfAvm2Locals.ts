@@ -9,9 +9,11 @@ interface LocalLimits {
   parameterNames?: readonly (string | null)[];
 }
 
+const reservedGlobals = new Set(["undefined", "NaN", "Infinity"]);
+
 export class Avm2Locals {
   readonly #names = new Map<number, string>([[0, "this"]]);
-  readonly #bindings = new Set(["undefined", "NaN", "Infinity"]);
+  readonly #bindings = new Set<string>();
   readonly #references = new Set<string>();
 
   constructor(
@@ -23,7 +25,8 @@ export class Avm2Locals {
       throw new ScriptStop("malformed", 0);
     parameters.forEach((name, i) => {
       const label = scriptIdentifier(name ?? `arg${i + 1}`, 0);
-      if (this.#bindings.has(label)) throw new ScriptStop("unsupported", 0);
+      if (reservedGlobals.has(label) || this.#bindings.has(label))
+        throw new ScriptStop("unsupported", 0);
       this.#names.set(i + 1, label);
       this.#bindings.add(label);
     });

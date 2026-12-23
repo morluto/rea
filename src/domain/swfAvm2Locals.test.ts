@@ -7,7 +7,15 @@ const pools = {
   unsigned: [0],
   doubles: [NaN],
   strings: [""],
-  names: [null, "local3", "run", "local4.Widget"],
+  names: [
+    null,
+    "local3",
+    "run",
+    "local4.Widget",
+    "undefined",
+    "NaN",
+    "Infinity",
+  ],
   qualifiedNames: new Set([3]),
 };
 const infer = (
@@ -92,5 +100,27 @@ it("charges a generated declaration before publishing it", () => {
   expect(infer([0xd1, 0xd7, 0x47], ["x"], 4, 8)).toEqual({
     status: "limited",
     offset: 1,
+  });
+});
+
+it.each([
+  [4, "undefined"],
+  [5, "NaN"],
+  [6, "Infinity"],
+] as const)("reads global constant %i without binding it", (id, name) => {
+  expect(infer([0x60, id, 0x48], [])).toEqual({
+    status: "inferred",
+    source: `return ${name};`,
+  });
+  expect(infer([0x5d, id, 0x66, id, 0x48], [])).toEqual({
+    status: "inferred",
+    source: `return ${name};`,
+  });
+  expect(infer([0xd1, 0x48], [name])).toMatchObject({ status: "unsupported" });
+});
+it("declines an integer helper shadowed by a parameter", () => {
+  expect(infer([0xd1, 0xd1, 0xc5, 0x48], ["AVM2"])).toEqual({
+    status: "unsupported",
+    offset: 2,
   });
 });
