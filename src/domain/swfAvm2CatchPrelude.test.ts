@@ -159,38 +159,44 @@ it("keeps an immediate handler store after a guarded setup", () => {
 });
 
 const update = [0xd1, 0xc2, 1, 0x73, 0x63, 4];
-const previous = [
-  "var saved1 = arg1;",
-  "  arg1 = int(int(arg1) + 1);",
-  "  local4 = int(saved1);",
-].join("\n");
+const previous = (offset: number) =>
+  [
+    `var saved${offset} = arg1;`,
+    "  arg1 = int(int(arg1) + 1);",
+    `  local4 = int(saved${offset});`,
+  ].join("\n");
 
-it("saves the previous value before updating a register in either path", () => {
+it("numbers each saved register from its byte offset in the method", () => {
   expect(read({ body: update })).toEqual({
     status: "inferred",
-    source: listing.replace("local4 = 1;", previous),
+    source: listing.replace("local4 = 1;", previous(16)),
   });
   expect(read({ fallback: update, discard: false })).toEqual({
     status: "inferred",
-    source: listing.replace("void (null);\n  local4 = caught3;", previous),
+    source: listing.replace("void (null);\n  local4 = caught3;", previous(30)),
+  });
+  expect(read({ body: update, fallback: update, discard: false })).toEqual({
+    status: "inferred",
+    source: listing
+      .replace("local4 = 1;", previous(16))
+      .replace("void (null);\n  local4 = caught3;", previous(32)),
   });
 });
 
 it("reserves generated temporaries across setup, paths and continuation", () => {
   const access = [0x60, 1, 0x29];
-  const globalName = "saved1";
   for (const options of [
-    { prefix: [...access, ...setup], body: update },
-    { body: update, fallback: access },
-    { body: access, fallback: update, discard: false },
-    { body: update, tail: [...access, 0x47] },
-    { body: update, fallback: update, discard: false },
+    { body: update, fallback: access, globalName: "saved16" },
+    { body: access, fallback: update, discard: false, globalName: "saved29" },
+    { body: update, tail: [...access, 0x47], globalName: "saved16" },
   ])
-    expect(read({ ...options, globalName })).toMatchObject({
-      status: "unsupported",
-    });
+    expect(read(options)).toMatchObject({ status: "unsupported" });
   expect(
-    read({ prefix: [...access, ...setup], globalName, body: update }),
+    read({
+      prefix: [...access, ...setup],
+      globalName: "saved19",
+      body: update,
+    }),
   ).toEqual({
     status: "unsupported",
     offset: 19,

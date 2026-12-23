@@ -619,7 +619,7 @@ For a catch-all handler with a separate body, REA keeps that setup
 outside `try`. An exception from a preceding call still escapes the
 handler. Both paths can update existing locals, and only the handler
 can read the exception register. When an update inside either path needs
-the old value, REA can save it in a temporary such as `saved1`. The name
+the old value, REA can save it in a temporary such as `saved16`. The name
 must be free across the setup, both paths and the following statements.
 If REA cannot check the whole scope, it leaves that method opaque.
 
