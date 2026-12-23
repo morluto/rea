@@ -157,7 +157,8 @@ references include the immediate target pointer. Response references follow
 alias chains to the final declaration; cycles, missing or non-object targets,
 targets without a string `description`, invalid fragments and external
 references remain unresolved with a reason, and a non-string `$ref` is
-malformed. Inline responses, response content and request bodies are not
+malformed. OpenAPI 3.2 makes a response `description` optional, so a 3.2 target
+may omit it and its row has no `description`. Inline responses, response content and request bodies are not
 inventoried. Evidence retained before response references were recorded
 refuses that collection and asks for a fresh inspection instead of reporting
 an empty page. Each operation uses the endpoint

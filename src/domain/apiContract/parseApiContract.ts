@@ -117,6 +117,7 @@ class ContractInventory {
   constructor(
     readonly artifact: ApiContractArtifact,
     readonly root: Record<string, unknown>,
+    readonly modern: boolean,
   ) {}
 
   reserve(bytes: number): Result<void, AnalysisError> {
@@ -465,16 +466,21 @@ function* resolveResponse(
       return ok({ state: "unresolved", reason: "cyclic-reference" });
     seen.add(item);
     if (!Object.hasOwn(item, "$ref")) {
-      if (typeof item.description !== "string")
+      const description =
+        typeof item.description === "string" ? item.description : undefined;
+      if (
+        description === undefined &&
+        (!inventory.modern || Object.hasOwn(item, "description"))
+      )
         return ok({ state: "unresolved", reason: "invalid-target" });
       const retained = inventory.reserve(
-        12 * (item.description.length + pointer.length),
+        12 * ((description?.length ?? 0) + pointer.length),
       );
       if (!retained.ok) return retained;
       return ok({
         state: "resolved",
         target_pointer: pointer,
-        description: item.description,
+        ...(description === undefined ? {} : { description }),
       });
     }
     current = item;
@@ -837,7 +843,8 @@ export function* parseApiContractSteps(
         `Only OpenAPI 3.0, 3.1 and 3.2 ${documentKind} documents are supported.`,
       ),
     );
-  const inventory = new ContractInventory(artifact, root);
+  const modern = version[1] === "2";
+  const inventory = new ContractInventory(artifact, root, modern);
   const versionAdmitted = inventory.reserve(root.openapi.length * 12);
   if (!versionAdmitted.ok) return versionAdmitted;
   const info = infoFacts(root, inventory);
@@ -883,7 +890,7 @@ export function* parseApiContractSteps(
       root,
       inventory,
       context,
-      version[1] === "2",
+      modern,
     );
     if (!read.ok) return interrupted(read.error);
   } catch (cause: unknown) {

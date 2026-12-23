@@ -797,6 +797,47 @@ it("keeps cyclic, missing, external and invalid response references explicit", (
   expect(value.source_coverage.status).toBe("partial");
 });
 
+it.each([
+  ["3.0.4", "unresolved"],
+  ["3.1.1", "unresolved"],
+  ["3.2.0", "resolved"],
+])("applies the OpenAPI %s response description rule", (openapi, state) => {
+  const value = report({
+    ...document(
+      {
+        "/omitted": {
+          get: {
+            responses: { "200": { $ref: "#/components/responses/Omitted" } },
+          },
+        },
+        "/malformed": {
+          get: {
+            responses: { "200": { $ref: "#/components/responses/Malformed" } },
+          },
+        },
+      },
+      openapi,
+    ),
+    components: {
+      responses: {
+        Omitted: { summary: "Created", content: {} },
+        Malformed: { description: 7 },
+      },
+    },
+  });
+  const [omitted, malformed] = value.response_references ?? [];
+  expect(omitted).toMatchObject({ path: "/omitted", state });
+  expect(omitted).not.toHaveProperty("description");
+  expect(omitted?.target_pointer).toBe(
+    state === "resolved" ? "/components/responses/Omitted" : undefined,
+  );
+  expect(malformed).toMatchObject({
+    path: "/malformed",
+    state: "unresolved",
+    reason: "invalid-target",
+  });
+});
+
 it("diagnoses malformed response containers without losing usable references", () => {
   const value = report({
     ...document({
