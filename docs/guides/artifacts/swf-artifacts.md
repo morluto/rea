@@ -178,6 +178,12 @@ bytecode instructions. Both operands are evaluated before the instruction
 converts them to integers. For example, in `AVM2.add_i(a, f())` the call
 to `f` happens before the conversion of `a`.
 
+A static package reference can retain its full name. For example, a
+method that looks up `flash.Lib` and calls its public `trace` method can
+produce `(flash.Lib).trace("hello");`. A dot inside a single name never
+creates a package path. A parameter that shadows the package name or an
+explicit namespace on a receiver can prevent reconstruction.
+
 The reader follows forward boolean and comparison branches, paired jumps
 around an alternate arm and back edges to the start of a condition.
 Each arm must balance its operand stack and leave the scope stack alone.

@@ -48,19 +48,21 @@ export const traceAbc = (
     classTraits = [0],
     exceptions = [0],
     secondBody,
+    constantPool,
     signature = [0, 0, 0, 0],
     locals = 1,
   }: {
     withClass?: boolean;
     exceptions?: number[];
     secondBody?: readonly number[];
+    constantPool?: readonly number[];
     signature?: readonly number[];
     locals?: number;
     instanceTraits?: number[];
     classTraits?: number[];
   } = {},
 ): Buffer => {
-  const pools = [
+  const pools = constantPool ?? [
     1,
     1,
     1,

@@ -71,7 +71,7 @@ export const inferAvm2 = (
       return fail("unsupported");
     for (const name of bindings) scriptIdentifier(name, 0);
     const lexical = (text: string) => {
-      if (bindings.has(text)) return fail("unsupported");
+      if (bindings.has(text.split(".", 1)[0]!)) return fail("unsupported");
       return text;
     };
     const property = () => {
@@ -80,12 +80,18 @@ export const inferAvm2 = (
       if (!id || name === undefined) return fail("malformed");
       if (name === null) return fail("unsupported");
       source.charge(name);
-      return { id, text: scriptIdentifier(name, source.offset) };
+      const qualified = pools.qualifiedNames.has(id);
+      if (qualified) {
+        for (const part of name.split("."))
+          scriptIdentifier(part, source.offset);
+      } else scriptIdentifier(name, source.offset);
+      return { id, text: name, qualified };
     };
     const member = (name: ReturnType<typeof property>) => {
       const base = source.pop(true);
       if (base.scopeName === name.id) return lexical(name.text);
-      if (base.scopeName !== undefined) return fail("unsupported");
+      if (base.scopeName !== undefined || name.qualified)
+        return fail("unsupported");
       return `(${base.text}).${name.text}`;
     };
     const args = () => {
