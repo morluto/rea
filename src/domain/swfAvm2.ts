@@ -64,6 +64,12 @@ export const inferAvm2 = (
     );
     if (parameters.length >= limits.locals) return fail("malformed");
     const bindings = new Set(parameters);
+    if (
+      bindings.size !== parameters.length ||
+      ["undefined", "NaN", "Infinity"].some((name) => bindings.has(name))
+    )
+      return fail("unsupported");
+    for (const name of bindings) scriptIdentifier(name, 0);
     const lexical = (text: string) => {
       if (bindings.has(text)) return fail("unsupported");
       return text;
@@ -180,14 +186,9 @@ export const inferAvm2 = (
           case 0xd3: {
             const index = op === 0x62 ? input.uint() : op - 0xd0;
             if (index >= limits.locals) return fail("malformed");
-            if (index === 0) source.push("this");
-            else {
-              if (bindings.size !== parameters.length)
-                return fail("unsupported");
-              source.push(
-                scriptIdentifier(parameters[index - 1], source.offset),
-              );
-            }
+            const name = index === 0 ? "this" : parameters[index - 1];
+            if (name === undefined) return fail("unsupported");
+            source.push(name);
             break;
           }
           case 0xf0:

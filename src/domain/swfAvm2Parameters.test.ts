@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { traceAbc } from "../../tests/fixtures/swfMovie.js";
 import { Budget } from "./budget.js";
+import { inferAvm2 } from "./swfAvm2.js";
 import { inspectAbc } from "./swfAbc.js";
 
 const method = (code: number[], signature: number[], locals: number) => {
@@ -78,4 +79,25 @@ it("keeps the signature and register bindings local to a method", () => {
       { parameters: [], reconstruction: { status: "malformed", offset: 0 } },
     ],
   });
+});
+
+it.each([
+  ["undefined", [0x21]],
+  ["NaN", [0x28]],
+  ["Infinity", [0x2f, 1]],
+  ["Infinity", [0x2f, 2]],
+] as const)("declines a parameter that shadows %s", (name, constant) => {
+  const result = inferAvm2(
+    Buffer.from([0xd1, ...constant, 0xac, 0x48]),
+    {
+      integers: [0],
+      unsigned: [0],
+      doubles: [NaN, Infinity, -Infinity],
+      strings: [""],
+      names: [null],
+    },
+    new Budget(4096),
+    { maxStack: 2, locals: 2, scopeLimit: 0, parameterNames: [name] },
+  );
+  expect(result).toMatchObject({ status: "unsupported" });
 });
