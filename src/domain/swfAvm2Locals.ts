@@ -74,6 +74,18 @@ export class Avm2Locals {
     this.source.emit(`var ${name} = ${expression};`);
   }
 
+  #captureReceiver(text: string) {
+    const receiver = `receiver${this.source.offset}`;
+    this.#declare(receiver, text);
+    return receiver;
+  }
+
+  duplicateReceiver() {
+    const receiver = this.#captureReceiver(this.source.pop().text);
+    this.source.push(receiver, "local");
+    this.source.push(receiver, "local");
+  }
+
   assign(index: number, conditional: boolean) {
     const existing = this.#lookup(index);
     const value = this.source.pop();

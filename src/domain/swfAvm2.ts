@@ -335,6 +335,10 @@ export const inferAvm2 = (
           case 0x2a:
             if (source.stack.length >= limits.maxStack)
               return fail("malformed");
+            if (body[input.offset] === 0x66) {
+              locals.duplicateReceiver();
+              break;
+            }
             if (branches.active) return fail("unsupported");
             locals.duplicateForStore(input, writeProperty);
             break;

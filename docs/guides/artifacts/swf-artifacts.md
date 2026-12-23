@@ -311,6 +311,10 @@ an integer update leaves the old value for an immediate return or local
 write, a temporary such as `saved22` preserves it. The number identifies
 the update's byte offset in the method.
 
+An update such as `load().count++` can reuse a single receiver for the
+read and the write. A temporary such as `receiver4` keeps the result of
+`load()` in the branch or loop body where the call occurs.
+
 A field or indexed update can also duplicate a value before copying it to
 a fresh register. For example, a getter in `return item.n++` must run only
 once. A temporary holds the original value when the copy needs an integer
