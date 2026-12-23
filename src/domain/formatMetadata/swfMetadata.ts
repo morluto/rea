@@ -83,6 +83,15 @@ const abcSchema = z.union([
       z.strictObject({
         method_index: z.int().nonnegative(),
         name: z.string().nullable(),
+        parameters: z
+          .array(
+            z.strictObject({
+              name: z.string().nullable(),
+              declared_type: z.string().nullable(),
+            }),
+          )
+          .exactOptional(),
+        return_type: z.string().nullable().exactOptional(),
         code_offset: z.int().nonnegative(),
         code_bytes: z.int().nonnegative(),
         reconstruction: swfScriptSourceSchema,

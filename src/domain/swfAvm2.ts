@@ -42,6 +42,7 @@ interface MethodLimits {
   maxStack: number;
   locals: number;
   scopeLimit: number;
+  parameterNames?: readonly (string | null)[];
 }
 
 export const inferAvm2 = (
@@ -58,6 +59,15 @@ export const inferAvm2 = (
     const fail = (status: "malformed" | "unsupported"): never => {
       throw new ScriptStop(status, source.offset);
     };
+    const parameters = (limits.parameterNames ?? []).map(
+      (name, i) => name ?? `arg${i + 1}`,
+    );
+    if (parameters.length >= limits.locals) return fail("malformed");
+    const bindings = new Set(parameters);
+    const lexical = (text: string) => {
+      if (bindings.has(text)) return fail("unsupported");
+      return text;
+    };
     const property = () => {
       const id = input.uint();
       const name = pools.names[id];
@@ -68,7 +78,7 @@ export const inferAvm2 = (
     };
     const member = (name: ReturnType<typeof property>) => {
       const base = source.pop(true);
-      if (base.scopeName === name.id) return name.text;
+      if (base.scopeName === name.id) return lexical(name.text);
       if (base.scopeName !== undefined) return fail("unsupported");
       return `(${base.text}).${name.text}`;
     };
@@ -148,7 +158,7 @@ export const inferAvm2 = (
             break;
           }
           case 0x60:
-            source.push(property().text);
+            source.push(lexical(property().text));
             break;
           case 0x61:
           case 0x68: {
@@ -165,10 +175,21 @@ export const inferAvm2 = (
             break;
           case 0x62:
           case 0xd0:
-            if (op === 0x62 && input.uint() !== 0) return fail("unsupported");
-            if (!limits.locals) return fail("malformed");
-            source.push("this");
+          case 0xd1:
+          case 0xd2:
+          case 0xd3: {
+            const index = op === 0x62 ? input.uint() : op - 0xd0;
+            if (index >= limits.locals) return fail("malformed");
+            if (index === 0) source.push("this");
+            else {
+              if (bindings.size !== parameters.length)
+                return fail("unsupported");
+              source.push(
+                scriptIdentifier(parameters[index - 1], source.offset),
+              );
+            }
             break;
+          }
           case 0xf0:
             input.uint();
             break;

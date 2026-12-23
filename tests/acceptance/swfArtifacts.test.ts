@@ -109,6 +109,8 @@ cliTest(
         methods: [
           {
             method_index: 0,
+            parameters: [],
+            return_type: null,
             reconstruction: { status: "inferred", source: 'trace("hello");' },
           },
         ],
