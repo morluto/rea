@@ -146,7 +146,11 @@ For example, a discarded method result may appear as
 before looking up the callee. The reader accepts literal arguments and stops
 when printing a call could reorder reads or side effects.
 
-A recovered `while` loop may have originated as a different loop construct.
+The reader can show a `for` loop when an assignment immediately before the
+test and an increment or decrement at the end of the body use the same
+variable. Other supported loops appear as `while`. The original source
+may have used another loop construct. A standalone increment or decrement
+only changes the variable when the bytecode writes the result back.
 
 For `DefineFunction2`, the reader follows parameter registers and preloaded
 `this`, `arguments`, `_root`, `_parent` and `_global` values. An unnamed
