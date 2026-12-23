@@ -171,6 +171,12 @@ reads, register writes and name-based access to a register-only parameter
 stop reconstruction for the block. The same applies when a binding could
 make a preloaded value look like a reference to an outer parameter.
 
+SWF 7 and later can include a terminal `throw` and protected blocks.
+For a `try` with a named `catch` or a `finally`, the reader uses each
+declared byte length to locate the next block. A catch that writes to a
+register, an escaping jump or a constant pool change in a protected block
+prevents reconstruction.
+
 Blocks must have balanced operand stacks and consistent constant pools.
 The reader stops after 32 nested blocks with `limited`. Unsupported jumps,
 reserved names or deferred reads across side effects
