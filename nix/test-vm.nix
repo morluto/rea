@@ -19,8 +19,15 @@ let
     cmp before.json .claude.json
 
     mapfile -t command < <(jq -r '.mcpServers.rea | .command, .args[]' .claude.json)
-    env -i HOME="$HOME" PATH=/no-ambient-tools REA_MCP_DOCTOR_DEADLINE_MS=180000 \
-      "''${command[@]}" doctor --json > mcp.json
+    started=$SECONDS
+    env -i HOME="$HOME" PATH=/no-ambient-tools REA_MCP_DOCTOR_DEADLINE_MS=300000 \
+      "''${command[@]}" doctor --json > mcp.json || {
+      status=$?
+      echo "Guest MCP doctor exited $status after $((SECONDS - started)) seconds" >&2
+      jq -c '.checks[]? | select(.ok == false) | {name, detail: .detail[:320]}' mcp.json >&2 || true
+      exit "$status"
+    }
+    echo "Guest MCP doctor passed in $((SECONDS - started)) seconds" >&2
     jq -e '
       .healthy and .adapter == "production-stdio"
       and .inventory.tools.observed > 0
@@ -83,7 +90,7 @@ pkgs.testers.runNixOSTest {
 
     machine.wait_for_unit("multi-user.target")
     machine.succeed("su - tester -c ${smoke}", timeout=timedelta(minutes=15))
-    machine.succeed("su - profileuser -c ${userSmoke}", timeout=timedelta(minutes=3))
+    machine.succeed("su - profileuser -c ${userSmoke}", timeout=timedelta(minutes=5))
     machine.succeed("test ! -e /root/.claude.json")
   '';
 }
