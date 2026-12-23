@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify, stripVTControlCharacters } from "node:util";
@@ -2179,6 +2179,27 @@ it("stops at invalid coverage before loading another shard", async () => {
   ).rejects.toThrow("Mismatched coverage files");
 });
 
+async function readBlobRecords(path: string) {
+  const entries = z
+    .array(z.unknown())
+    .parse(JSON.parse(await readFile(path, "utf8")));
+  const records = entries.filter(
+    (entry) => typeof entry === "object" && entry !== null,
+  );
+  const cases = z
+    .array(
+      z.object({
+        annotations: z.string(),
+        artifacts: z.string(),
+        benchmarks: z.string(),
+        meta: z.string(),
+        tags: z.string(),
+      }),
+    )
+    .parse(records.filter((entry) => Object.hasOwn(entry, "annotations")));
+  return { records, cases };
+}
+
 it("writes each Vite graph once and keeps diagnostics for projects sharing it", async () => {
   const root = await createTestTempDirectory("rea-shared-graph-");
   const vitest = fileURLToPath(
@@ -2202,7 +2223,7 @@ it("writes each Vite graph once and keeps diagnostics for projects sharing it", 
     await writeFile(
       join(root, test.include[0]!),
       test.name === "second"
-        ? 'import { fail } from "./helper.js"; it("second", fail);'
+        ? 'import { fail } from "./helper.js"; describe("nested", () => it("second", async (ctx) => { await ctx.annotate("retained"); fail(); }));'
         : `it("${test.name}", () => expect(true).toBe(true));`,
     );
   await writeFile(
@@ -2218,15 +2239,8 @@ it("writes each Vite graph once and keeps diagnostics for projects sharing it", 
   await expect(run("run", `--reporter=${reporter}`)).rejects.toMatchObject({
     code: 1,
   });
-  const entries = z
-    .array(z.unknown())
-    .parse(
-      JSON.parse(
-        await readFile(join(root, ".vitest/blob/blob-shared.json"), "utf8"),
-      ),
-    );
-  const records = entries.filter(
-    (entry) => typeof entry === "object" && entry !== null,
+  const { records, cases } = await readBlobRecords(
+    join(root, ".vitest/blob/blob-shared.json"),
   );
   expect(
     records.filter((entry) => Object.hasOwn(entry, "external")),
@@ -2234,6 +2248,12 @@ it("writes each Vite graph once and keeps diagnostics for projects sharing it", 
   expect(records.filter((entry) => Object.hasOwn(entry, "ssr"))).toHaveLength(
     2,
   );
+  expect(cases).toHaveLength(3);
+  expect(new Set(cases.map((row) => row.annotations)).size).toBe(2);
+  for (const key of ["artifacts", "benchmarks"] as const)
+    expect(new Set(cases.map((row) => row[key])).size).toBe(1);
+  for (const key of ["meta", "tags"] as const)
+    expect(new Set(cases.map((row) => row[key])).size).toBe(3);
   await writeFile(
     join(root, "inspect.mjs"),
     `import { writeFileSync } from "node:fs";
@@ -2246,6 +2266,15 @@ it("writes each Vite graph once and keeps diagnostics for projects sharing it", 
           return [project.name, ["helper.js", "separate.test.js"].filter(name => names.has(name))];
         });
         writeFileSync("graphs.json", JSON.stringify(Object.fromEntries(files)));
+      }
+      onTestRunEnd(modules) {
+        const cases = modules.flatMap(module => Array.from(module.children.allTests(), test => {
+          for (const field of ["annotations", "artifacts", "benchmarks"]) {
+            if (test[field]() === test[field]()) throw new Error(field + " returned a shared list");
+          }
+          return [test.fullName, test.annotations().map(entry => entry.message)];
+        }));
+        writeFileSync("annotations.json", JSON.stringify(Object.fromEntries(cases)));
       }
     }`,
   );
@@ -2260,6 +2289,13 @@ it("writes each Vite graph once and keeps diagnostics for projects sharing it", 
   expect(stripVTControlCharacters(stderr)).toMatch(
     /shared graph failure[\s\S]*helper\.js:1:\d+/u,
   );
+  expect(
+    JSON.parse(await readFile(join(root, "annotations.json"), "utf8")),
+  ).toEqual({
+    first: [],
+    "nested > second": ["retained"],
+    separate: [],
+  });
   expect(JSON.parse(await readFile(join(root, "graphs.json"), "utf8"))).toEqual(
     {
       first: ["helper.js"],
@@ -2343,7 +2379,7 @@ it("merges coverage from complementary CI shards and enforces global thresholds"
   for (const value of [1, -1]) {
     await writeFile(
       join(root, `sign${value}.test.js`),
-      `import { sign } from "./logic.js"; it("checks ${value}", () => expect(sign(${value})).toBe(${value}));`,
+      `import { sign } from "./logic.js"; it("checks ${value}", () => expect(sign(${value})).toBe(${value})); it("checks scaled ${value}", () => expect(sign(2 * ${value})).toBe(${value}));`,
     );
   }
   const run = (args: string[]) =>
@@ -2359,6 +2395,14 @@ it("merges coverage from complementary CI shards and enforces global thresholds"
       "--coverage.reporter=text-summary",
       `--reporter=${blob}`,
     ]);
+  }
+  const directory = join(root, ".vitest/blob");
+  const reports = await readdir(directory);
+  expect(reports).toHaveLength(2);
+  for (const report of reports) {
+    const { cases } = await readBlobRecords(join(directory, report));
+    expect(cases).toHaveLength(2);
+    expect(cases[0]!.annotations).not.toBe(cases[1]!.annotations);
   }
   const merge = [
     "--merge-reports",
