@@ -79,6 +79,28 @@ test("rejects malformed guest output", () => {
   assert.throws(() => parseGuestManifest("not a manifest"), /truncated/);
 });
 
+test("rejects blank required values", () => {
+  for (const [name, value] of [
+    ["build_version", "24B83"],
+    ["guest_agent_version", "0.5.0"],
+  ])
+    for (const blank of ["", "  "])
+      assert.throws(
+        () =>
+          parseGuestManifest(
+            output.replace(`${name}\t${value}`, `${name}\t${blank}`),
+          ),
+        new RegExp(`blank ${name}`, "u"),
+      );
+  assert.throws(
+    () =>
+      parseGuestManifest(
+        output.replace("login.keychain-db\taa", "login.keychain-db\t"),
+      ),
+    /blank keychain_file/,
+  );
+});
+
 test("manifests differing only in collected_at are equal", () => {
   const later = { ...manifest(), collected_at: "2026-12-22T00:00:00Z" };
   assert.deepEqual(

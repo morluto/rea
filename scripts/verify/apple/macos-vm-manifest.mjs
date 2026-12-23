@@ -95,13 +95,19 @@ export const parseGuestManifest = (stdout) => {
       throw new Error(`Guest manifest has a malformed line: ${line}`);
     }
   }
-  for (const name of SCALARS)
+  for (const name of SCALARS) {
     if (!scalars.has(name))
       throw new Error(`Guest manifest is missing ${name}`);
+    if (scalars.get(name).trim() === "")
+      throw new Error(`Guest manifest has a blank ${name}`);
+  }
   const exactly = (kind, width) => {
-    for (const fields of lists[kind])
+    for (const fields of lists[kind]) {
       if (fields.length !== width)
         throw new Error(`Guest manifest has a malformed ${kind} row`);
+      if (fields.some((field) => field.trim() === ""))
+        throw new Error(`Guest manifest has a blank ${kind} field`);
+    }
     return lists[kind];
   };
   const admin = scalars.get("user_admin");
