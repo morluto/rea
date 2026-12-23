@@ -103,6 +103,7 @@
 * **swf:** infer AVM2 type checks and numeric conversions ([#23639](https://github.com/morluto/rea/issues/23639)) ([7f43842](https://github.com/morluto/rea/commit/7f43842d0b4fd348335b8dd01842dc17ac20766b))
 * **swf:** inventory and extract AVM1 and ABC script blocks ([#23570](https://github.com/morluto/rea/issues/23570)) ([bd21dd9](https://github.com/morluto/rea/commit/bd21dd9587ae5a7c9b18db517764c1edb53fdbaa))
 * **swf:** inventory and extract scripts from LZMA movies ([#23622](https://github.com/morluto/rea/issues/23622)) ([911d329](https://github.com/morluto/rea/commit/911d3291350ebf8d76981b55220689d8462c5e6f))
+* **swf:** keep runtime type operands in AVM2 listings ([#23689](https://github.com/morluto/rea/issues/23689)) ([aa0b338](https://github.com/morluto/rea/commit/aa0b338efc7d5b1c648733bd713a5eace0f0bf48))
 * **swf:** link ABC script exports and preserve method modifiers ([#23671](https://github.com/morluto/rea/issues/23671)) ([f7fadef](https://github.com/morluto/rea/commit/f7fadef56e2d2554a92accf4cea0f811c0ff8b83))
 * **swf:** preserve AVM2 coercions to named types ([#23656](https://github.com/morluto/rea/issues/23656)) ([9c3df4a](https://github.com/morluto/rea/commit/9c3df4a2aa7c6b905ce9e5a1e90347c6c5ba9156))
 * **swf:** preserve AVM2 throws and discarded results ([#23675](https://github.com/morluto/rea/issues/23675)) ([cfc9a30](https://github.com/morluto/rea/commit/cfc9a3014292edd35e02425459a746a113861271))
