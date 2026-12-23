@@ -259,10 +259,7 @@ export class FirmwareFileAccess {
         this.resources,
         signal,
         async ({ handle }) => {
-          const bytes = await readBoundedFileBytes(
-            handle,
-            reportBytes,
-          );
+          const bytes = await readBoundedFileBytes(handle, reportBytes);
           if (bytes === undefined)
             throw firmwareReportFailure(
               operation,
