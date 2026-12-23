@@ -4,7 +4,7 @@ import { planChanges } from "./change-plan.mjs";
 import { gitRepository } from "./git-repository.mjs";
 import { CI_FLAGS as flags, testShardJob } from "./scopes.mjs";
 import { summaryTextLine } from "./summary-text.mjs";
-import { linuxX64TestShards } from "./test-selection.mjs";
+import { SELECTION_CAP, linuxX64TestShards } from "./test-selection.mjs";
 
 const plan = planChanges(
   {
@@ -54,6 +54,20 @@ if (
   }
 }
 const selected = Object.fromEntries(flags.map((flag) => [flag, plan[flag]]));
+const windowsCandidates =
+  windowsTestFiles.length > SELECTION_CAP
+    ? {
+        version: activeSelection.version,
+        mode: "full",
+        reason: "Windows test candidates exceed the selection cap",
+      }
+    : {
+        version: activeSelection.version,
+        mode: "selected",
+        reason: "Affected Windows test candidates",
+        files: windowsTestFiles,
+        shards: 1,
+      };
 if (process.env.GITHUB_OUTPUT)
   appendFileSync(
     process.env.GITHUB_OUTPUT,
@@ -63,13 +77,7 @@ if (process.env.GITHUB_OUTPUT)
       matrix: JSON.stringify(matrix),
       test_selection: JSON.stringify(activeSelection),
       windows_test_candidates: windowsTestFiles.length
-        ? JSON.stringify({
-            version: activeSelection.version,
-            mode: "selected",
-            reason: "Affected Windows test candidates",
-            files: windowsTestFiles,
-            shards: 1,
-          })
+        ? JSON.stringify(windowsCandidates)
         : "",
       confirm_apple_tests: plan.appleTestFiles.length > 0,
       apple_test_selection: plan.appleTestFiles.length

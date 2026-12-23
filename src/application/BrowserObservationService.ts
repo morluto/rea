@@ -3,7 +3,10 @@ import {
   type ProviderFailureDialect,
 } from "../providers/classifyProviderFailure.js";
 import { CDP_BROWSER_PROVIDER_IDENTITY } from "../domain/comparisonEvidenceIdentity.js";
-import { comparePngScreenshots } from "../domain/pngVisualDiff.js";
+import {
+  comparePngScreenshots,
+  InvalidPngError,
+} from "../domain/pngVisualDiff.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { BrowserObservationError } from "../domain/browserObservationError.js";
 import type { Evidence } from "../domain/evidence.js";
@@ -200,10 +203,14 @@ export const compareWebScreenshotEvidence = async (
       {},
     );
   } catch (cause) {
-    if (cause instanceof TypeError)
+    if (cause instanceof InvalidPngError)
       return err(
         new AnalysisInputError("compare_web_screenshots", { cause }, [
-          { path: [], reason: "invalid_format", message: cause.message },
+          {
+            path: [cause.field, "data_base64"],
+            reason: "invalid_format",
+            message: cause.message,
+          },
         ]),
       );
     return err(

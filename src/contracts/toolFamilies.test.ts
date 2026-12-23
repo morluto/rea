@@ -1,5 +1,10 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
 
+import {
+  MCP_TOOL_PACKS,
+  toolPackForFamily,
+  toolPackFamilies,
+} from "./mcpToolPacks.js";
 import { TOOL_FAMILY_DEFINITIONS, toolFamilyId } from "./toolFamilies.js";
 import {
   registerToolFamilies,
@@ -36,6 +41,22 @@ expectTypeOf(
 ).toEqualTypeOf<typeof managedWorkflowOutputSchemas.compare_managed_members>();
 
 describe("tool families", () => {
+  it("keeps complete session workflows and an accurate recovery pack for every family", () => {
+    expect(toolPackFamilies("all")).toBe(TOOL_FAMILY_IDS.join(","));
+    expect(new Set(MCP_TOOL_PACKS.map(({ id }) => id)).size).toBe(
+      MCP_TOOL_PACKS.length,
+    );
+    for (const { families } of MCP_TOOL_PACKS) {
+      expect(families).toContain("session");
+      expect(new Set(families).size).toBe(families.length);
+    }
+    for (const family of TOOL_FAMILY_IDS) {
+      expect(toolPackFamilies(toolPackForFamily(family)).split(",")).toContain(
+        family,
+      );
+    }
+  });
+
   it("declares exactly one definition per published id", () => {
     expect(TOOL_FAMILY_DEFINITIONS.map(({ id }) => id)).toEqual([
       ...TOOL_FAMILY_IDS,

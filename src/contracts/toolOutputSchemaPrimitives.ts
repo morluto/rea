@@ -27,7 +27,10 @@ import {
   objcClassImportIdentitySchema,
   objcClassListCoverageSchema,
 } from "../domain/native/objcSwiftMetadata.js";
-import { BINARY_SESSION_SUMMARY_OMITTED_FIELDS } from "./sessionStatusContract.js";
+import {
+  BINARY_SESSION_SUMMARY_OMITTED_FIELDS,
+  providerSessionResetSchema,
+} from "./sessionStatusContract.js";
 
 export const evidenceResultOf = <Schema extends z.ZodType>(schema: Schema) =>
   z
@@ -226,6 +229,10 @@ const processLineageObservation = z.discriminatedUnion("status", [
 const analysisRun = z
   .object({
     run_id: z.string().uuid(),
+    provider_session_resets: z
+      .array(providerSessionResetSchema)
+      .min(1)
+      .exactOptional(),
     process_lineage: z.discriminatedUnion("status", [
       z.object({ status: z.literal("not_observed") }),
       z.object({

@@ -293,7 +293,7 @@ const observeHost = async (host: DoctorHost): Promise<HostObservation> => {
   return {
     hopper,
     check: check("host", supported, detail, {
-      remediation: `REA supports macOS 12+, Linux distributions with a recognized apt, dnf, or pacman package family, and the experimental Windows x64 Ghidra P0 boundary; automated Hopper setup on Linux additionally requires ${LINUX_HOPPER_SETUP_HOSTS}.`,
+      remediation: `REA supports macOS 12+, NixOS, Linux distributions with a recognized apt, dnf, or pacman package family, and the experimental Windows x64 Ghidra P0 boundary; automated Hopper setup on Linux additionally requires ${LINUX_HOPPER_SETUP_HOSTS}.`,
       classification: "unsupported_host",
     }),
   };

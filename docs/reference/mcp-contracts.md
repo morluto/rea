@@ -1216,6 +1216,11 @@ and provider identities:
   default to 0 and 16,384, and `coverage` measures that body. An offset inside a
   surrogate pair is refused, and a limit ending inside one stops before it. An
   unavailable or error item has no text and is refused with a pointer to `items`.
+  If the page metadata and the minimum text page exceed the byte allowance, the
+  view returns a batch summary with guidance to read or export the parent Evidence.
+  The summary can omit provider details and leave the artifact path empty.
+  It keeps the artifact digest. Read the parent Evidence for the omitted values.
+  The derived Evidence keeps the requested view in `parameters.view`.
 
 Page `coverage` counts the selection only: exhausting it establishes nothing
 about functions outside the batch. Evidence `limitations` aggregate every item's
@@ -1387,9 +1392,15 @@ Evidence bundle before referencing that imported record. Export a bundle or use
 needs it later. Exported bundles and every Evidence record carry
 `evidence_format`, the Evidence format revision (currently `2`). Import,
 comparison and every other Evidence reader refuse a bundle or record without
-it, or with another revision, as an integrity mismatch whose recovery is to
-recreate the observations with the current release; re-exporting an earlier
-bundle does not update its format or identities. Revision 2 names the subject
+it or with a different revision. For an unmarked or earlier export, recreate
+the observations with the current release. Re-exporting preserves the format
+and identities. For a later revision, keep the original and use a reader
+that supports that revision. For a malformed marker, request an unmodified copy.
+Even at the same revision, an older reader can reject a whole bundle if it
+cannot recognize a target or selection. See
+[sharing bundles with older readers](../getting-started/cli.md#import-export-and-compare-evidence).
+
+Revision 2 names the subject
 by its target identity, `subject.identity` (`kind: "file"`, `sha256`, `format`,
 `architecture` and `selection`: the raw or DOL entry point, the ESP flash
 offsets, or the universal Mach-O slice (`offset`, `size`, and the FAT
@@ -1764,6 +1775,16 @@ is `unavailable` with a reason when ownership could not be revalidated, or
 `verified` with launcher PID, parent PID, process group, and descendants observed
 at that bounded check. These are historical snapshots, not live process
 inventories, and do not claim that no short-lived descendant existed.
+
+An open target can outlive its Ghidra Program. When cancelling an active
+request forces a reset, both `binary_session` details include
+`analysis_run.provider_session_resets`. Compare `count` for the same
+`run_id`, `provider_id` and `reason` (`active_request_cancelled`). The count
+survives a provider restart. A queued cancellation or a read acknowledged
+within the grace period does not increment it. The field is absent until
+the first reset. A reset does not establish which edits were lost or
+whether cleanup finished. Follow `remediation` to check live state before
+reapplying edits. Retained Evidence still describes the earlier observation.
 
 After a failed close retires the target, `binary_session.cleanup_retry` names
 `close_binary` only while that session still retains the cleanup bound to the
@@ -2509,7 +2530,10 @@ named from its own CPU identity, qualified by its FAT offset when that name
 repeats. When REA cannot parse the FAT table, lipo's rows are inventoried and a
 count disagreement makes coverage `unknown`. A malformed FAT table still fails.
 lipo places each slice at the first offset its declared alignment allows, so
-only that gap is padding. Bytes after the last slice, or before a slice beyond
+only that gap is padding. Padding is read: nonzero padding bytes keep
+coverage `unknown` with a limitation naming their count and first offset,
+and padding past the `artifact_limits.expanded_bytes` scan budget is
+reported unchecked. Bytes after the last slice, or before a slice beyond
 its padding, keep coverage `unknown`, and a limitation states how many there
 are and where the first one starts. If slice decoding is unsupported, the reader
 keeps the FAT table extent it already measured. If the table extent is unknown,
@@ -2542,7 +2566,7 @@ when both are omitted, storage is not compared.
 (`pyinstaller-entry`), Node SEA members (`node-sea-entry`),
 UBI volumes (`ubi-volume`), ESP image segments (`esp-image-segment`), DfuSe elements (`dfuse-element`),
 ESP flash partitions (`esp-flash-partition`), Nintendo DS ROM members
-(`nds-entry`), FIT images (`fit-image`), romfs entries (`romfs-entry`), SWF binary data (`swf-binary-data`), Unix ar members (`ar-entry`),
+(`nds-entry`), FIT images (`fit-image`), romfs entries (`romfs-entry`), SWF binary data (`swf-binary-data`) and ActionScript blocks (`swf-script`), Unix ar members (`ar-entry`),
 .NET resource set entries (`dotnet-resources-entry`), .NET assembly manifest resources (`dotnet-assembly-resource`),
 MetaTrader program resources (`mql-program-entry`), Lua bytecode prototypes
 (`lua-bytecode-entry`), Amiga Hunk entries (`amiga-hunk-entry`) and tar members (`tar-entry`)<!-- END:compare-artifacts:compared-format-metadata-kinds -->;
@@ -2876,9 +2900,16 @@ product catalog) restricts the registration to those families. A selection
 outside the published family ids fails server startup with the complete id
 list; the setting is read at startup, so restart the server to apply changes.
 
-Out-of-scope tools stay registered but disabled: `tools/list` omits their
-names and schemas entirely, and a direct call fails with the SDK's
-`Tool ... disabled` invalid-params error rather than disappearing silently.
+When a selection excludes families, the `initialize` instructions name the
+selected families and link to [workflow scopes](#choosing-families-for-common-workflows).
+Use that mapping to identify missing families even when guidance tools are
+outside the scope. A family filter says nothing about provider availability.
+
+Out-of-scope tools stay registered but disabled. `tools/list` omits their
+names and schemas. A direct call returns the SDK's `Tool ... disabled`
+invalid-params error with the excluded family and a setup command. Ask the
+person before replacing their selection. A tool that is in scope but unloaded
+on a hot/cold connection still uses `discover_tools` on the same connection.
 `binary_session.tool_availability` and the provider `capabilities` sets on the
 same report, including `analysis_provider_candidates`, list only operations
 whose tools the registration advertises; an operation omitted from those
@@ -2923,6 +2954,25 @@ report `invalid` in status instead of starting a server that fails.
 into the `env` object of that client's `rea` entry, so the scope travels with
 the registration; rerunning setup with a different selection refreshes it.
 
+`rea setup --client <id> --tool-pack <name>` writes the same environment
+setting using one of these presets. Choose one of the two flags per run.
+The catalog profile is independent of this selection.
+
+| Pack       | Families stored by setup                      |
+| ---------- | --------------------------------------------- |
+| `android`  | `android,adb,apktool,session`                 |
+| `web`      | `browser,electron,javascript-runtime,session` |
+| `dotnet`   | `managed,session`                             |
+| `firmware` | `firmware,uefi,direct,session`                |
+| `all`      | Every family in the installed version         |
+
+The `web` pack focuses on browser and Electron work. For JavaScript semantics
+or Playwright trace inspection include `application` in a custom list.
+The `all` preset records the current IDs. Rerun it after an update to add new
+families, or remove `REA_MCP_TOOL_FAMILIES` to follow the default automatically.
+The pack names are setup shortcuts only. See the
+[interactive picker](../getting-started/client-configuration.md#client-tool-limits).
+
 #### Choosing families for common workflows
 
 Every investigation that opens a local binary still needs the `session`
@@ -2947,11 +2997,8 @@ bundle import/export; it does not include those view and settings tools.
 | Electron or browser-hosted JavaScript application | `browser,electron,application,javascript-runtime,session` | runtime targets, live page inspection, bundle and capture tools, feature tracing, JavaScript semantics and reconstruction obligations                        |
 | Evidence bookkeeping only                         | `session`                                                 | open and close binaries, bundles, comparisons, unknown tracking                                                                                              |
 
-Scopes are additive and start narrow: begin with the families the workflow
-names, then add one when a call fails with the SDK's `Tool ... disabled`
-error. The error names the disabled tool; `tools.families` in the product
-catalog maps it back to the family that would re-enable it, and the server
-restarts with the wider scope through the same setup flag.
+To extend a custom selection, include the existing families and the missing
+family in the same `--tool-families` list, then restart the client.
 
 ### Output schemas
 

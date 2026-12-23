@@ -45,7 +45,7 @@ async function prepareController(controller: string) {
 
 processTest.skipIf(process.platform === "win32")(
   "fails without declared runtime, then rehearses an installed tarball and rejects catalog drift",
-  { timeout: Math.min(2_147_483_647, 3 * preparationBudget + 210_000) },
+  { timeout: Math.min(2_147_483_647, 4 * preparationBudget + 210_000) },
   async ({ processes }) => {
     const root = await createTestTempDirectory("rea-release-canary-");
     const candidate = join(root, "candidate");
@@ -112,13 +112,12 @@ if (process.argv[2] === "mcp") {
         { cwd: candidate },
       );
       expect(result.exitCode, result.stderr).toBe(0);
-      return result;
+      const [{ filename }] = z
+        .tuple([z.object({ filename: z.string() })])
+        .parse(JSON.parse(result.stdout));
+      return join(candidate, filename);
     };
-    const packed = await pack();
-    const [{ filename }] = z
-      .tuple([z.object({ filename: z.string() })])
-      .parse(JSON.parse(packed.stdout));
-    const tarball = join(candidate, filename);
+    const tarball = await pack();
     await prepareController(controller);
     const invoke = (selected = tarball) =>
       processes.run(
@@ -168,21 +167,19 @@ if (process.argv[2] === "mcp") {
     const drifted = await invoke();
     expect(drifted.exitCode).toBe(1);
     expect(drifted.stderr).toContain("invalid canonical tool catalog");
-    await writeFile(
-      join(candidate, "package.json"),
-      JSON.stringify({
-        name: "rea-agents",
-        version: "0.0.0",
-        type: "module",
-        files: ["scripts"],
-      }),
-    );
-    const wrong = await pack();
-    const [{ filename: wrongFilename }] = z
-      .tuple([z.object({ filename: z.string() })])
-      .parse(JSON.parse(wrong.stdout));
-    const mismatched = await invoke(join(candidate, wrongFilename));
-    expect(mismatched.exitCode).toBe(1);
-    expect(mismatched.stderr).toContain("Installed package identity");
+    for (const identity of [
+      { name: "rea-agents", version: "0.0.0" },
+      { name: "unexpected-package", version },
+    ]) {
+      await writeFile(
+        join(candidate, "package.json"),
+        JSON.stringify({ ...identity, type: "module", files: ["scripts"] }),
+      );
+      const mismatched = await invoke(await pack());
+      expect(mismatched.exitCode).toBe(1);
+      expect(mismatched.stderr).toContain(
+        `Installed package identity is ${identity.name}@${identity.version}, expected rea-agents@${version}`,
+      );
+    }
   },
 );

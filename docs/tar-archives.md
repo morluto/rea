@@ -111,6 +111,7 @@ it has read and reports `unknown` coverage instead of refusing:
 - A member whose data runs past the end of the stream is not listed. A header cut off by the end of the stream, or a gzip stream that ends early, sets `end_state: "truncated"`.
 - Corrupt deflate data or a gzip CRC mismatch sets `end_state: "malformed"`. Members whose bytes were fully decompressed before that point are kept.
 - A missing or short second zero block sets `end_state: "truncated"`. A full second block containing non-zero bytes sets `end_state: "malformed"`. A complete end marker after a per-file pax header, GNU long name or long link also reports `malformed` when the member it describes is missing. Earlier members remain available with `unknown` coverage.
+- Non-zero padding after member data or an extended header makes coverage `unknown`. The limitation gives the first such byte's offset in the uncompressed tar stream. The member remains readable, and padding does not contribute to `trailing_nonzero_bytes`.
 - Non-zero bytes after the first zero block are counted and named in a limitation, including any in an invalid second block.
 
 ### Distinguish missing member padding from a missing end marker

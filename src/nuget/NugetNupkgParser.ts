@@ -13,6 +13,7 @@ import {
   assertArtifactReadActive,
   ArtifactReaderFailure,
   RandomAccessZipReader,
+  checkZipPackageShortfall,
   zipDirectoryRecords,
   zipEntryNameLimitations,
   throwZipPackageFailure,
@@ -458,8 +459,9 @@ export const parseNugetNupkg = async (
       NUGET_NUPKG_FORMAT,
       "Selected file is not a ZIP archive (NuGet .nupkg).",
     );
+  const zipSource = new RandomAccessZipReader(source, artifact.path);
   const reader = new ZipReader(
-    new Zip64TailReader(new RandomAccessZipReader(source, artifact.path)),
+    new Zip64TailReader(zipSource),
     ZIP_READER_OPTIONS,
   );
   const readLocalRange = (at: number, length: number): Promise<Uint8Array> =>
@@ -499,6 +501,13 @@ export const parseNugetNupkg = async (
         entries.push(entry);
       }
     } catch (cause: unknown) {
+      await checkZipPackageShortfall(
+        cause,
+        zipSource,
+        NUGET_NUPKG_FORMAT,
+        input.max_entries,
+        signal,
+      );
       return wrapZipFailure(cause);
     }
     assertArtifactReadActive(signal);

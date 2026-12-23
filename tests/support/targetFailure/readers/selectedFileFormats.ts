@@ -10,6 +10,7 @@ import {
 import { appleIpsBytes } from "../../../fixtures/binaryDiagnostics/appleIps.js";
 import { peImportImage } from "../../../fixtures/binaryDiagnostics/peImports.js";
 import { safetensorsFixture } from "../../../fixtures/model/model.js";
+import { pytorchZipFixture } from "../../../fixtures/model/pytorch.js";
 import { peOverlayImage } from "../../../../src/native/pe/PeOverlay.fixture.js";
 import { devicetreeFixture } from "../../../../src/domain/firmware/devicetree.fixture.js";
 import { pythonPycFixture } from "../../../../src/python/PythonPyc.fixture.js";
@@ -40,8 +41,15 @@ const malformedElfMagic: TargetFailureCase = {
 
 const truncatedMzHeader: TargetFailureCase = {
   name: "mz-magic-only",
-  kind: "malformed",
+  kind: "truncated",
   bytes: () => Buffer.from("MZ"),
+  facts: {
+    format: "native-binary",
+    field: "header",
+    offset: 0,
+    available_bytes: 2,
+    required_bytes: 28,
+  },
   identity: true,
 };
 
@@ -606,6 +614,27 @@ export default targetFailureReaders([
           available_bytes: 2,
           required_bytes: 8,
         },
+        identity: false,
+      },
+      {
+        name: "pytorch-zip-entry-cut-short",
+        kind: "truncated",
+        bytes: () => pytorchZipFixture().subarray(0, 100),
+        facts: {
+          format: "zip",
+          offset: 0,
+          field: "data",
+          available_bytes: 100,
+          required_bytes: 317,
+        },
+        identity: false,
+      },
+      {
+        name: "pytorch-zip-deferred-entry-cut-short",
+        kind: "truncated",
+        bytes: () =>
+          pytorchZipFixture({ dataDescriptors: true }).subarray(0, 100),
+        facts: { format: "zip", offset: 0, field: "data" },
         identity: false,
       },
     ],

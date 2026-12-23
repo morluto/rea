@@ -776,6 +776,18 @@ checks its binding to the target, provider and profile.
 
 ## Import, export and compare Evidence
 
+`export_evidence_bundle` saves the whole investigation. If you share work
+with an older reader, **save a separate bundle before adding target
+selections that reader cannot open**. The CLI command `evidence-export`
+preserves the entire input bundle. Neither export can split an investigation
+or convert it for an older reader.
+
+An older reader can report `evidence_integrity_mismatch` for an intact
+bundle even when both readers use Evidence format 2. If the error points to
+a record's subject or an artifact's format or architecture, keep the original
+and check it with a reader that supports every target and selection. If
+validation still fails, request an unmodified copy.
+
 Evidence `provider` identifies the producer of the observation. Optional
 `provider_selection` records the captured selection of a fresh Hopper, Ghidra,
 IDA, or Kuna execution, including candidate availability, target support, and
@@ -1557,7 +1569,11 @@ The first line is a REA metadata record,
 `# rea-delimited-v1 <JSON>`. It carries the selected path, view request, limitations and unknowns,
 coverage, source coverage and completeness, command, and duration. A metadata
 value of `null` means that the selected row collection did not provide that
-fact; it does not mean complete coverage. The following line is the header.
+fact; it does not mean complete coverage. For example, when exporting
+`guidance` matches, check `pagination.has_more` and pass
+`pagination.next_cursor` to `--cursor` with the same query to continue.
+`pagination.total_matches` counts matches across all pages.
+The following line is the header.
 CSV records use CRLF line endings; TSV records use LF. Cells containing the
 delimiter, quotes, or line breaks are quoted and embedded quotes are doubled.
 Values are emitted as UTF-8 without Unicode normalization. Missing and `null`

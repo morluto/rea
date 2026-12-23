@@ -1,5 +1,20 @@
+import { readFile } from "node:fs/promises";
 import { runInNewContext } from "node:vm";
+import { parse } from "yaml";
 import { z } from "zod";
+
+let ciWorkflow: { source: string; value: unknown } | undefined;
+
+export async function readWorkflow(filename = "ci.yml"): Promise<unknown> {
+  const source = await readFile(
+    new URL(`../../.github/workflows/${filename}`, import.meta.url),
+    "utf8",
+  );
+  if (filename !== "ci.yml") return parse(source);
+  if (ciWorkflow?.source !== source)
+    ciWorkflow = { source, value: parse(source) };
+  return structuredClone(ciWorkflow.value);
+}
 
 export const stepsSchema = z.array(
   z.object({

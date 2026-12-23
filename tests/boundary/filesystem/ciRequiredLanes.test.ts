@@ -21,6 +21,7 @@ import {
 } from "../../support/workflowGit.js";
 import {
   conditionValue,
+  readWorkflow,
   stepConditionValue,
   stepsSchema,
 } from "../../support/workflowSteps.js";
@@ -28,7 +29,7 @@ import {
 const readRepoFile = (path: string): Promise<string> =>
   readFile(new URL(path, import.meta.url), "utf8");
 
-const workflow = async (filename = "ci.yml") =>
+const workflow = async (filename?: string) =>
   z
     .object({
       on: z.record(z.string(), z.unknown()),
@@ -41,7 +42,7 @@ const workflow = async (filename = "ci.yml") =>
           .passthrough(),
       ),
     })
-    .parse(parse(await readRepoFile(`../../../.github/workflows/${filename}`)));
+    .parse(await readWorkflow(filename));
 
 it("prepares provider dependencies before restoring the selected build", async () => {
   const { runs } = z
@@ -640,9 +641,7 @@ it("exports every canonical scope with read authority for admission and keeps te
         }),
       }),
     })
-    .parse(
-      parse(await readRepoFile("../../../.github/workflows/ci-timings.yml")),
-    );
+    .parse(await readWorkflow("ci-timings.yml"));
   expect(timings.on.workflow_run).toBeUndefined();
   expect(timings.on.schedule).toHaveLength(1);
   expect(timings.permissions).toEqual({
@@ -656,7 +655,7 @@ it("exports every canonical scope with read authority for admission and keeps te
   expect(checkout?.with).toEqual({
     ref: "${{ github.event.repository.default_branch }}",
     "persist-credentials": false,
-    "sparse-checkout": ".github/actions/npm-cache\nscripts/ci\n",
+    "sparse-checkout": "scripts/ci",
   });
   const report = timings.jobs.report.steps.find((step) =>
     step.run?.includes("scripts/ci/job-timings-batch.mjs"),
@@ -911,6 +910,7 @@ it("binds provider build reuse to the current run while keeping standalone dispa
   expect(buildSteps[upload]?.if).toBe(buildSteps[stage]?.if);
   expect(buildSteps[upload]?.with).toMatchObject({
     path: ".cache/ci-build-cache/",
+    "compression-level": 0,
     "if-no-files-found": "error",
   });
   const consumers = [
@@ -1105,7 +1105,7 @@ it("keeps fast feedback separate from complete qualification", async () => {
         }),
       ),
     })
-    .parse(parse(await readRepoFile("../../../.github/workflows/ci.yml")));
+    .parse(await readWorkflow());
   expect(ci.on.schedule).toEqual([
     { cron: "23 1,5,7,11,13,17,19,23 * * *" },
     { cron: "23 9,15,21 * * *" },
@@ -1128,7 +1128,9 @@ it("keeps fast feedback separate from complete qualification", async () => {
   expect(fast?.if).toBe(
     "needs.changes.outputs.tier == 'fast' && needs.changes.outputs.test_mode == 'full'",
   );
-  expect(fast?.run).toContain("--reporter=blob");
+  expect(fast?.run).toContain(
+    "--reporter=./scripts/ci/coverage-blob-reporter.mjs",
+  );
   expect(fast?.run).toContain(
     "--reporter=./scripts/ci/test-progress-reporter.mjs",
   );
@@ -1151,6 +1153,7 @@ it("retains and uploads the verified package only on full Linux x64 runs", async
   const upload = uploads[0]!;
   expect(steps.indexOf(upload)).toBeGreaterThan(steps.indexOf(verifier));
   expect(upload.uses).toMatch(/^actions\/upload-artifact@/u);
+  expect(upload.with?.["compression-level"]).toBe(0);
   expect(upload.with?.["if-no-files-found"]).toBe("error");
   for (const step of [verifier, upload])
     expect(step["continue-on-error"] ?? false).toBe(false);
@@ -1441,7 +1444,7 @@ it("runs a selected PR subset in planner-owned groups and still gates it", async
       (step) => step.if === "needs.changes.outputs.test_mode == 'selected'",
     );
   expect(selected?.run).toBe(
-    'node scripts/ci/test-group.mjs selected "${MATRIX_SHARD}" --reporter=default --reporter=blob',
+    'node scripts/ci/test-group.mjs selected "${MATRIX_SHARD}" --reporter=default --reporter=./scripts/ci/coverage-blob-reporter.mjs',
   );
   expect(selected?.env).toEqual({
     MATRIX_SHARD: "${{ matrix.shard }}",

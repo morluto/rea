@@ -277,6 +277,28 @@ Use the development toolchain pinned in `.nvmrc` and
 checkout root to install and select the Node.js version in `.nvmrc`. If that
 version is already installed, `nvm use` is enough.
 
+On x86_64 and aarch64 Linux with Nix flakes enabled, run `nix develop` in
+the checkout to select both pinned versions. Check the shell without changing
+your system packages with `nix flake check -L`. When updating Node.js, replace both
+Linux archive names and hashes in `nix/node-archives.json` using the
+release checksums for the version in `.nvmrc`. For each Linux arm64 and x64
+tarball, convert its SHA-256 digest with
+`nix hash convert --hash-algo sha256 --to sri <hex-digest>`. The portable
+tests check both filenames against the pin. The flake verifies the files
+when fetching them.
+When updating npm, refresh `scripts/ci/npm-toolchain-integrity.json` from
+the package's `dist.integrity`. Nix, web verification, and Termux use the
+same npm archive pin. Verify both architectures before advertising a new
+toolchain.
+
+The Nix shell points `node-gyp` at the matching local headers through
+`npm_package_config_node_gyp_nodedir`. The `native-addon` flake check
+compiles and loads a small Node-API module. The lockfile hook uses the same
+headers and the pinned npm's `node-gyp`. When updating Nixpkgs, check the
+hook's Node.js substitutions and the npm configuration key in
+`nix/package.nix`. The installed REA package keeps the headers out of its
+runtime dependencies.
+
 Check `npm --version` against the `packageManager` pin. If the npm bundled with
 your active nvm-managed Node.js differs, install the pinned npm into that
 Node.js installation:
