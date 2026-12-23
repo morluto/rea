@@ -127,6 +127,7 @@
 * **swf:** preserve common code after empty AVM2 catches ([#23741](https://github.com/morluto/rea/issues/23741)) ([0c2fccb](https://github.com/morluto/rea/commit/0c2fccb1aa6accc64a6630798e58b4dac57df25b))
 * **swf:** preserve field updates in AVM2 object literals ([#23727](https://github.com/morluto/rea/issues/23727)) ([3791ac8](https://github.com/morluto/rea/commit/3791ac88b97c9f5c3180dd95a6705120f787a144))
 * **swf:** preserve integer calculations captured by AVM2 closures ([#23837](https://github.com/morluto/rea/issues/23837)) ([f044610](https://github.com/morluto/rea/commit/f044610229dbceb3f927a4cd2e45c3f4b0ffbf96))
+* **swf:** preserve numeric calculations captured by AVM2 closures ([#23863](https://github.com/morluto/rea/issues/23863)) ([a9274d3](https://github.com/morluto/rea/commit/a9274d342babea4dddc296f8cf2789b53a9a8b7d))
 * **swf:** preserve package names in ActionScript 3 lookups ([#23623](https://github.com/morluto/rea/issues/23623)) ([ba9c4f2](https://github.com/morluto/rea/commit/ba9c4f2f5936c89b0a94d01ce33e19484b72ea7c))
 * **swf:** preserve postfix counter values in AVM2 comparisons ([#23793](https://github.com/morluto/rea/issues/23793)) ([8234822](https://github.com/morluto/rea/commit/8234822c03894355dff3ea0016eee71678d07bc0))
 * **swf:** preserve saved values across AVM2 try and catch paths ([#23824](https://github.com/morluto/rea/issues/23824)) ([39bc6f5](https://github.com/morluto/rea/commit/39bc6f5f4f019b8bfdb0c4dba650f1041585c600))
