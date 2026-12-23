@@ -1545,7 +1545,7 @@ it("shares coverage locations across file orders and refreshes changed locations
     reporter.onCoverage(map);
     const report = z.string().parse(reporter.coverage);
     const [, locations, hits] = z
-      .tuple([z.literal("v15"), z.string(), z.string()])
+      .tuple([z.literal("v16"), z.string(), z.string()])
       .parse(report.split(":"));
     const decode = (value: string) =>
       zstdDecompressSync(Buffer.from(value, "base64")).toString();
@@ -1616,6 +1616,7 @@ it("shares coverage locations across file orders and refreshes changed locations
         ...[7, 8, 9, 10, 11, 12, 13, 14].map(
           (version) => `v${version}:${legacyRanges}`,
         ),
+        `v15:${locations}:${hits}`,
       ],
     };
   };
@@ -2014,6 +2015,69 @@ it("preserves extreme coverage lines without rounding and rejects overflowing de
   const overflowEnd = [[max, 0, 1, 1]];
   for (const rows of [overflowStart, overflowEnd])
     expect(unpackRanges([rows, [], []], "deltas")).toBe(false);
+});
+
+it("packs branch hit pairs without changing mixed rows or older shards", async () => {
+  const { default: coverage } =
+    await import("../../../scripts/ci/coverage-merge-provider.mjs");
+  const { default: Reporter } =
+    await import("../../../scripts/ci/coverage-blob-reporter.mjs");
+  const provider = await coverage.getProvider();
+  const map = provider.createCoverageMap();
+  const rows = [[0, 4], [2], [3, 0], [5, 6, 7], [8, 9]];
+  const branchMap = Object.fromEntries(
+    rows.map((row, index) => {
+      const line = index + 1;
+      const loc = { start: { line, column: 0 }, end: { line, column: 2 } };
+      return [
+        index,
+        { type: "if" as const, line, loc, locations: row.map(() => loc) },
+      ];
+    }),
+  );
+  map.addFileCoverage({
+    path: "mixed.ts",
+    statementMap: {},
+    fnMap: {},
+    branchMap,
+    s: {},
+    f: {},
+    b: Object.fromEntries(rows.entries()),
+  });
+  const reporter = new Reporter({});
+  reporter.onCoverage(map);
+  const [version, locations, hits] = z
+    .tuple([z.string(), z.string(), z.string()])
+    .parse(z.string().parse(reporter.coverage).split(":"));
+  expect(
+    JSON.parse(zstdDecompressSync(Buffer.from(hits, "base64")).toString()),
+  ).toEqual({
+    "mixed.ts": [[], [], [0, 4, [2], 3, 0, [5, 6, 7], 8, 9]],
+  });
+  expect(version).toBe("v16");
+  const withRows = (prefix: string, values: unknown[]) => {
+    const counters = JSON.stringify({ "mixed.ts": [[], [], values] });
+    return `${prefix}:${locations}:${zstdCompressSync(counters).toString("base64")}`;
+  };
+  const previous = withRows("v15", rows);
+  const totals: unknown[] = [];
+  provider.generateReports = async (merged) => {
+    totals.push(merged.fileCoverageFor("mixed.ts").b);
+  };
+  await provider.mergeReports([previous, reporter.coverage, previous]);
+  await provider.mergeReports([reporter.coverage, previous, reporter.coverage]);
+  const expected = {
+    0: [0, 12],
+    1: [6],
+    2: [9, 0],
+    3: [15, 18, 21],
+    4: [24, 27],
+  };
+  expect(totals).toEqual([expected, expected]);
+  for (const invalid of [[1], [2, [3]], [null, 4], [5, 1.5]])
+    await expect(
+      provider.mergeReports([withRows("v16", invalid)]),
+    ).rejects.toThrow("Invalid coverage counters");
 });
 
 it("matches Istanbul for repeated hits and files that need location merging", async () => {

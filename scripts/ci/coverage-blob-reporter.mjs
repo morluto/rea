@@ -29,6 +29,25 @@ function denseTables(statements, functions, branches) {
   return s && f && b ? [s, f, b] : undefined;
 }
 
+function packCounters(s, f, b) {
+  const tables = denseTables(s, f, b);
+  if (!tables) return { s, f, b };
+  const branches = [];
+  for (const row of tables[2]) {
+    if (!Array.isArray(row)) return { s, f, b };
+    if (row.length !== 2) {
+      branches.push(row);
+      continue;
+    }
+    const [left, right] = row;
+    if (Number.isSafeInteger(left) && Number.isSafeInteger(right))
+      branches.push(left, right);
+    else branches.push([left, right]);
+  }
+  tables[2] = branches;
+  return tables;
+}
+
 function packLocations(name, map) {
   if (typeof map.path !== "string" || Object.keys(map).length !== 4) return map;
   const tables = denseTables(map.statementMap, map.fnMap, map.branchMap);
@@ -89,7 +108,7 @@ export default class CoverageBlobReporter extends ReportersMap.blob {
     const locations = Object.create(null);
     for (const name of Object.keys(files)) {
       const { s, f, b, meta: _builderState, ...map } = files[name].toJSON();
-      counters[name] = denseTables(s, f, b) ?? { s, f, b };
+      counters[name] = packCounters(s, f, b);
       locations[name] = packLocations(name, map);
     }
     const maps = Object.fromEntries(
@@ -97,6 +116,6 @@ export default class CoverageBlobReporter extends ReportersMap.blob {
         .sort()
         .map((name) => [name, locations[name]]),
     );
-    super.onCoverage(`v15:${encode(maps)}:${encode(counters)}`);
+    super.onCoverage(`v16:${encode(maps)}:${encode(counters)}`);
   }
 }
