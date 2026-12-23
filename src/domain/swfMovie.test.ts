@@ -682,6 +682,8 @@ describe("embedded AVM2 bytecode", () => {
         {
           method_index: 0,
           name: null,
+          parameters: [],
+          return_type: null,
           code_offset: bytes.length - 6,
           code_bytes: 4,
           reconstruction: { status: "inferred", source: "super();" },

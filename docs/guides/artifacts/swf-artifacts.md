@@ -141,7 +141,12 @@ itself has no recorded name. An unresolved name is null.
 `method_count` counts declarations, including methods without a body.
 
 Each entry in `methods` gives a method index and its code range in the
-extracted ABC file. `reconstruction` describes that body alone. The reader
+extracted ABC file. `parameters` lists names and declared types in register
+order. `return_type` gives the result type. Missing names and unresolved
+types are null. Inferred source labels unnamed parameters `arg1`, `arg2` and
+so on. It leaves ambiguous bindings and untracked locals unsupported.
+
+`reconstruction` describes that body alone. The reader
 can infer calls, property reads and writes, literal values, arithmetic,
 superclass construction and returns. For example, a call to `trace` with
 a pooled string can produce `trace("hello");`.

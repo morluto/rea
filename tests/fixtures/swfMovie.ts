@@ -41,10 +41,14 @@ export const traceAbc = (
     classTraits = [0],
     exceptions = [0],
     secondBody,
+    signature = [0, 0, 0, 0],
+    locals = 1,
   }: {
     withClass?: boolean;
     exceptions?: number[];
     secondBody?: readonly number[];
+    signature?: readonly number[];
+    locals?: number;
     instanceTraits?: number[];
     classTraits?: number[];
   } = {},
@@ -69,10 +73,10 @@ export const traceAbc = (
   ];
   const method = [0, 0, 0, 0];
   const methods = withClass
-    ? [3, ...method, ...method, ...method]
+    ? [3, ...signature, ...method, ...method]
     : secondBody
-      ? [2, ...method, ...method]
-      : [1, ...method];
+      ? [2, ...signature, ...method]
+      : [1, ...signature];
   const instances = withClass
     ? [1, 1, 0, 0, 0, 0, ...instanceTraits, 1, ...classTraits]
     : [0];
@@ -81,7 +85,7 @@ export const traceAbc = (
     secondBody ? 2 : 1,
     0,
     2,
-    1,
+    locals,
     0,
     1,
     code.length,

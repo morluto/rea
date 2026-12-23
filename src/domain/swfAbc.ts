@@ -81,10 +81,20 @@ const readPools = (input: AbcCursor, budget: Budget) => {
 
 export type AbcPools = ReturnType<typeof readPools>;
 
-const readMethod = (input: AbcCursor, pools: AbcPools) => {
+const readMethod = (
+  input: AbcCursor,
+  pools: AbcPools,
+  reserve: (size: number) => void,
+) => {
   const count = input.uint();
-  input.index(pools.names);
-  input.repeat(count, () => input.index(pools.names));
+  const return_type = input.index(pools.names);
+  const parameters: { name: string | null; declared_type: string | null }[] =
+    [];
+  reserve(32);
+  input.repeat(count, () => {
+    reserve(32);
+    parameters.push({ name: null, declared_type: input.index(pools.names) });
+  });
   const name = input.index(pools.strings);
   const flags = input.byte();
   if (flags & 8) {
@@ -95,8 +105,11 @@ const readMethod = (input: AbcCursor, pools: AbcPools) => {
       input.byte();
     });
   }
-  if (flags & 128) input.repeat(count, () => input.index(pools.strings));
-  return name || null;
+  if (flags & 128) {
+    for (const parameter of parameters)
+      parameter.name = input.index(pools.strings) || null;
+  }
+  return { name: name || null, parameters, return_type };
 };
 
 const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
@@ -110,11 +123,13 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
     reserve(text === null ? 4 : Buffer.byteLength(text) + 2);
     return text;
   };
-  const methodNames: (string | null)[] = [];
-  input.repeat(input.uint(), () => methodNames.push(readMethod(input, pools)));
+  const signatures: ReturnType<typeof readMethod>[] = [];
+  input.repeat(input.uint(), () =>
+    signatures.push(readMethod(input, pools, reserve)),
+  );
   const methodIndex = () => {
     const index = input.uint();
-    if (index >= methodNames.length)
+    if (index >= signatures.length)
       throw new ScriptStop("malformed", input.offset);
     return index;
   };
@@ -233,9 +248,16 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
       input.index(pools.names);
     });
     traits(false);
+    const signature = signatures[method_index]!;
+    const parameters = signature.parameters.map(({ name, declared_type }) => ({
+      name: keep(name),
+      declared_type: keep(declared_type),
+    }));
     methods.push({
       method_index,
-      name: keep(methodNames[method_index]!),
+      name: keep(signature.name),
+      parameters,
+      return_type: keep(signature.return_type),
       code_offset,
       code_bytes,
       reconstruction:
@@ -245,6 +267,7 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
               maxStack,
               locals,
               scopeLimit: maxScope - initialScope,
+              parameterNames: parameters.map(({ name }) => name),
             }),
     });
   });
@@ -254,7 +277,7 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
     status: "decoded",
     major: 46,
     minor: 16,
-    method_count: methodNames.length,
+    method_count: signatures.length,
     script_initializers,
     classes,
     methods,
