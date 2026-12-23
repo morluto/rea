@@ -1,5 +1,5 @@
-import { closeSync, openSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { closeSync, mkdirSync, openSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { JUnitReporter } from "vitest/node";
 
 const BATCH_CHARACTERS = 64 * 1024;
@@ -68,6 +68,7 @@ export default class BatchedJUnitReporter {
     if (!output)
       throw new Error("Expected --outputFile.junit for the CI report");
     const path = resolve(ctx.config.root, output);
+    mkdirSync(dirname(path), { recursive: true });
     const file = openSync(path, "w");
     try {
       let pending = "";
