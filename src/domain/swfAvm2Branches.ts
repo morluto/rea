@@ -151,7 +151,11 @@ export class Avm2Branches {
         this.#requireEmpty();
         loop.body = block(source.statements.splice(loop.mark).join("\n"));
       }
-      if (loop.body !== undefined && source.statements.length !== loop.mark)
+      if (
+        loop.body !== undefined &&
+        loop.test !== loop.label + 1 &&
+        source.statements.length !== loop.mark
+      )
         throw new ScriptStop("unsupported", source.offset);
       if (loop.body !== undefined) return;
     }
@@ -298,7 +302,10 @@ export class Avm2Branches {
           throw new ScriptStop("unsupported", source.offset);
         const { taken } = this.#condition(op);
         this.#requireEmpty();
-        source.emit(`while (${taken}) ${loop.body}`);
+        if (source.statements.length > loop.mark) {
+          const body = block(source.statements.splice(loop.mark).join("\n"));
+          source.emit(`do ${body} while (${taken});`);
+        } else source.emit(`while (${taken}) ${loop.body}`);
         this.#loops.pop();
         this.#label = undefined;
         return;
