@@ -143,19 +143,25 @@ describe("inspect_evm_proxy", () => {
     };
   };
 
-  it("bounds the bytes read across every carrier", async () => {
-    const request = await chainRequest(await carrier("0x00"));
-    const result = await inspect({
-      ...request,
-      max_total_bytes: CLONE.length + 1,
-    });
-    expect(!result.ok && result.error).toMatchObject({
-      limit: { required_value: CLONE.length + "0x00".length },
-    });
-    expect(
-      !result.ok && projectAnalysisError(result.error).remediation.action,
-    ).toContain("max_total_bytes");
-  });
+  it.each([
+    ["the last carrier", 1, CLONE.length + 8],
+    ["an earlier carrier", 7, undefined],
+  ])(
+    "bounds the bytes read across carriers, stopping at %s",
+    async (_, short, required) => {
+      const request = await chainRequest(await carrier("0x00"));
+      const result = await inspect({
+        ...request,
+        max_total_bytes: CLONE.length + 8 - short,
+      });
+      if (result.ok) throw new Error("Expected a total budget refusal");
+      const { limit } = result.error as { limit?: { required_value?: number } };
+      expect(limit?.required_value).toBe(required);
+      expect(projectAnalysisError(result.error).remediation.action).toContain(
+        "max_total_bytes",
+      );
+    },
+  );
 
   it("keeps completed accounts when a later carrier fails", async () => {
     const broken = await carrier("0x0");

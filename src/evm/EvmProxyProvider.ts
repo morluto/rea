@@ -71,7 +71,12 @@ export class EvmProxyProvider implements EvmProxyPort {
       const remaining = input.max_total_bytes - used;
       budget =
         remaining < input.max_file_bytes
-          ? { name: "max_total_bytes", maximum: input.max_total_bytes, used }
+          ? {
+              name: "max_total_bytes",
+              maximum: input.max_total_bytes,
+              used,
+              isLast: selected === (input.related?.at(-1) ?? input),
+            }
           : { name: "max_file_bytes", maximum: input.max_file_bytes, used: 0 };
       const carrier = await readStableArtifact(
         selected.path,
@@ -147,6 +152,7 @@ interface CarrierBudget {
   readonly name: "max_file_bytes" | "max_total_bytes";
   readonly maximum: number;
   readonly used: number;
+  readonly isLast?: boolean;
 }
 
 const followedAccount = (
@@ -189,9 +195,12 @@ const evmProxyDialect = (
           })
         : undefined,
     fileSize: (failure) => {
-      const { name, maximum, used } = input.budget;
+      const { name, maximum, used, isLast } = input.budget;
       const observed = used + Number(failure.observedBytes);
-      const required = Number.isSafeInteger(observed) ? observed : undefined;
+      const required =
+        Number.isSafeInteger(observed) && isLast !== false
+          ? observed
+          : undefined;
       const limit = evmProxyBudgetLimit(name, maximum);
       return parseLimitConstraint(
         OPERATION,
