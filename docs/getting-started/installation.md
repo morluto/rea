@@ -7,7 +7,7 @@ walks through setup for your computer and agent. Check [host compatibility](../r
 for Node.js versions on older Macs, Windows on ARM, WSL2 and provider requirements.
 
 | Task                                  | Section                                                                                                                                                            |
-| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Connect an agent                      | [Start setup](#start-setup), then [review changes](#review-setup-changes)                                                                                          |
 | Run REA without registering MCP       | [One-off CLI use](#one-off-cli-use)                                                                                                                                |
 | Install with Nix                      | [Nix profile](#nixos) or [NixOS configuration](#declarative-nixos-installation)                                                                                    |
