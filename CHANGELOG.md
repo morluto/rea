@@ -251,6 +251,8 @@
 
 - Recover ActionScript 3 conditionals, alternate branches and simple loops in SWF method listings. Preserve the original ABC when branch targets or stack state prevent reconstruction. [#3614](https://github.com/morluto/rea/issues/3614).
 
+- Preserve the original value of ActionScript 3 integer locals across a post-increment or post-decrement. [#3614](https://github.com/morluto/rea/issues/3614).
+
 - Track local variables, assignments and integer updates in ActionScript 3 methods. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Inspect ActionScript 3 parameter names, declared types and return types. Method listings can now read arguments by name or position. [#3614](https://github.com/morluto/rea/issues/3614).
