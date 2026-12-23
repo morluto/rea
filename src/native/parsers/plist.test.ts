@@ -90,8 +90,7 @@ it.each([
               );
       if (depth > maximum) {
         if (parsed.ok) throw new Error("Expected nesting refusal");
-        if (parsed.error instanceof UnsupportedBinaryPlistUidError)
-          throw parsed.error;
+        if (!(parsed.error instanceof AnalysisError)) throw parsed.error;
         const failure = projectAnalysisError(parsed.error);
         expect(failure).toMatchObject({
           code: "resource_constraint",

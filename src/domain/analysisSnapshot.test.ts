@@ -855,6 +855,27 @@ describe("analysis snapshot Evidence binding", () => {
 });
 
 describe("analysis snapshot payload ownership", () => {
+  it("borrows authenticated bundle data and detaches public snapshot exports", () => {
+    const { snapshot } = snapshotWithHistoricalEvidence();
+    const bundle = createImmutableEvidenceBundle(
+      snapshot.evidence_bundle.records,
+    );
+    const input = { ...snapshot, evidence_bundle: bundle };
+    expect(immutableAnalysisSnapshot(input).evidence_bundle).toBe(bundle);
+
+    const detached = parseAnalysisSnapshot(input).evidence_bundle;
+    expect(detached).toEqual(bundle);
+    const record = detached.records[0]!;
+    const originalResult = bundle.records[0]?.normalized_result;
+    record.normalized_result = { modified: true };
+    expect(bundle.records[0]?.normalized_result).toBe(originalResult);
+
+    const forged = Object.freeze({ ...bundle, records: detached.records });
+    expect(() =>
+      immutableAnalysisSnapshot({ ...input, evidence_bundle: forged }),
+    ).toThrow("Evidence semantic identifier does not match its record");
+  });
+
   it("tracks changes on mutable copies independently of the sealed content proof", () => {
     const { snapshot, current } = snapshotWithHistoricalEvidence();
     const restored = immutableAnalysisSnapshot(snapshot);
@@ -868,7 +889,7 @@ describe("analysis snapshot payload ownership", () => {
     editableEntry.execution.limitations.push("changed");
     expect(evidenceMatchesEntry(evidence, editableEntry, restored)).toBe(false);
 
-    const editableEvidence = structuredClone(evidence);
+    const editableEvidence = structuredClone({ ...evidence });
     expect(evidenceMatchesEntry(editableEvidence, entry, restored)).toBe(true);
     editableEvidence.normalized_result = { summary: "edited" };
     expect(evidenceMatchesEntry(editableEvidence, entry, restored)).toBe(false);

@@ -391,6 +391,22 @@ it("refuses overlong or truncated varints before decoding or allocating strings"
   );
 });
 
+it("reports a build-info section cut before its 32-byte header as truncated", async () => {
+  const fixture = createGoBinaryFixture();
+  fixture.bytes.writeBigUInt64LE(20n, 256 + 64 * 2 + 32);
+  await expect(readGoFixture(fixture.bytes)).rejects.toMatchObject({
+    kind: "truncated",
+    failure: {
+      kind: "truncated",
+      format: "native-binary",
+      detail: "Go build-info header is truncated",
+      offset: fixture.headerOffset,
+      field: "header",
+      extent: { availableBytes: 20, requiredBytes: 32 },
+    },
+  });
+});
+
 it("refuses invalid module framing and preserves BOMs without replacement decoding", async () => {
   const fixture = createGoBinaryFixture();
   fixture.bytes[fixture.moduleOffset] = 0;

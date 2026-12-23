@@ -1,8 +1,12 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { createEvidence } from "./evidence.js";
 import { createEvidenceBundle } from "./evidenceBundle.js";
-import { summarizeEvidenceBundle } from "./evidenceRecordSummary.js";
+import {
+  selectEvidenceRecords,
+  summarizeEvidenceBundle,
+} from "./evidenceRecordSummary.js";
+import { nativeValueFlowMetadataSchema } from "./native/nativeValueFlow.js";
 
 const nativeDossier = (fields: Record<string, unknown>) =>
   createEvidence(
@@ -64,6 +68,46 @@ it("preserves native identity independently of missing or incompatible value-flo
       }),
     ]),
   );
+});
+
+it("projects value flow only for procedure summaries on the requested page", () => {
+  const matching = ["first reason", "second reason"].map((reason) =>
+    nativeDossier({ native_value_flow: { available: false, reason } }),
+  );
+  const other = nativeDossier({
+    procedure: { address: "space:0x11", name: "other" },
+    native_value_flow: { available: false, reason: "other reason" },
+  });
+  const bundle = createEvidenceBundle([...matching, other]);
+  const filters = { procedure_address: "space:0x10" };
+  const flow = vi.spyOn(nativeValueFlowMetadataSchema, "safeParse");
+  try {
+    const page = { offset: 1, limit: 1 };
+    const selected = selectEvidenceRecords(bundle, filters, page);
+    expect(selected.matching_records).toBe(2);
+    expect(selected.records).toHaveLength(1);
+    const selectedEvidence = selected.records[0];
+    expect(matching).toContainEqual(selectedEvidence);
+    expect(flow).not.toHaveBeenCalled();
+
+    const summary = summarizeEvidenceBundle(bundle, filters, page);
+    expect(summary.matching_records).toBe(2);
+    expect(summary.records).toHaveLength(1);
+    expect(summary.records[0]).toMatchObject({
+      evidence_id: selectedEvidence?.evidence_id,
+      native_dossier: {
+        available: true,
+        procedure_address: "space:0x10",
+        value_flow: { status: "unavailable", reason: expect.any(String) },
+      },
+    });
+    expect(flow).toHaveBeenCalledTimes(1);
+    expect(selectedEvidence?.normalized_result).toMatchObject({
+      native_value_flow: flow.mock.calls[0]?.[0],
+    });
+  } finally {
+    flow.mockRestore();
+  }
 });
 
 it.each([

@@ -45,9 +45,5 @@ The producer was run on Linux x86-64 with GCC 14.2.0. `--keep-generated DIR`
 optionally keeps the complete libfdt-generated blobs for local inspection.
 Normal tests require neither a compiler nor libfdt, and do not download anything.
 
-Current production is correct. On the qualification base, replacing both
-reservation reads with `BigInt(bytes.readUInt32BE(cursor + 4))` and
-`BigInt(bytes.readUInt32BE(cursor + 12))` left all 37 existing parser, service,
-CLI and MCP tests passing. This new public case failed on the lost address and
-size high words. Restore the parser and rebuild before normal verification;
-the mutation is not part of this contribution.
+The public regression checks that reservation addresses and sizes retain
+their high words.

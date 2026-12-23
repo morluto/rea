@@ -101,9 +101,9 @@ it("refuses a loader section larger than the fixed loader read allowance", async
 it("records truncated loader import/export tables as coverage limitations", async () => {
   const truncatedLoader = Buffer.alloc(60);
   truncatedLoader.writeInt32BE(0, 0);
-  truncatedLoader.writeUInt32BE(5, 24); // 5 libraries declared, only 4 bytes remain
-  truncatedLoader.writeUInt32BE(3, 28); // 3 imported symbols
-  truncatedLoader.writeUInt32BE(2, 52); // 2 exported symbols
+  truncatedLoader.writeUInt32BE(5, 24);
+  truncatedLoader.writeUInt32BE(3, 28);
+  truncatedLoader.writeUInt32BE(2, 52);
   const result = await read(
     applePefContainer({
       sections: [{ sectionKind: 4, shareKind: 4, data: truncatedLoader }],

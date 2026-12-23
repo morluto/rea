@@ -16,7 +16,7 @@ const verifiedOutput = await withVerifierCleanup(async () => {
   commands = await createPackageVerifierCommands({
     workspace: { path: root.path, close: () => root.release() },
   });
-  const { tarball } = await verifyPackagePack({
+  const { installSpec } = await verifyPackagePack({
     root: process.cwd(),
     workspace: root.path,
     commands,
@@ -40,7 +40,7 @@ const verifiedOutput = await withVerifierCleanup(async () => {
       "--install-strategy=nested",
       "--prefix",
       prefix,
-      tarball,
+      installSpec,
     ],
     { env: environment, timeout: 120_000, maxBuffer: 4 * 1024 * 1024 },
   );

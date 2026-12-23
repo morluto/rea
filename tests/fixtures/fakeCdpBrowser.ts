@@ -132,6 +132,7 @@ export const startFakeCdpBrowser = async (
     browserWebSocketUrl: `ws://127.0.0.1:${String(port)}/devtools/browser/fake`,
     allowedOrigin: endpoint,
     commands,
+    isListening: () => http.listening,
     activeConnectionCount: () => sockets.size,
     openedConnectionCount: () => openedConnections,
     emitRawMessage(message) {

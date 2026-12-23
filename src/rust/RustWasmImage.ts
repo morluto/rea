@@ -29,8 +29,15 @@ export interface RustWasmSections {
   readonly data_section: WasmSectionRange | null;
 }
 
-export const hasWasmPreamble = (bytes: Buffer): boolean =>
-  bytes.subarray(0, PREAMBLE.length).equals(PREAMBLE);
+const CUT_PREAMBLE_MIN_BYTES = 2;
+const MODULE_HEADER_BYTES = PREAMBLE.length + CORE_MODULE_VERSION.length;
+
+export const startsWasmModule = (prefix: Buffer, fileSize: number): boolean =>
+  prefix.subarray(0, PREAMBLE.length).equals(PREAMBLE) ||
+  (prefix.length === fileSize &&
+    fileSize >= CUT_PREAMBLE_MIN_BYTES &&
+    fileSize < PREAMBLE.length &&
+    PREAMBLE.subarray(0, fileSize).equals(prefix));
 
 const WASM_SECTION_HEADER_PROBE_BYTES = 16;
 const WASM_YIELD_INTERVAL = 256;
@@ -42,11 +49,16 @@ export const readRustWasmSectionsFromReader = async (
 ): Promise<RustWasmSections> => {
   const readSlice = (offset: number, length: number) =>
     readByteSourceSlice(source, offset, length);
-  if (source.size < 8)
+  if (source.size < MODULE_HEADER_BYTES)
     throw truncatedInput(WASM_FORMAT, "WebAssembly header is truncated", {
       offset: 0,
+      field: "header",
+      extent: {
+        availableBytes: source.size,
+        requiredBytes: MODULE_HEADER_BYTES,
+      },
     });
-  const header = await readSlice(0, 8);
+  const header = await readSlice(0, MODULE_HEADER_BYTES);
   if (header.subarray(6, 8).equals(COMPONENT_LAYER))
     throw unsupportedInput(
       WASM_FORMAT,

@@ -174,6 +174,10 @@ export abstract class BinarySessionRecords {
     return this.#records.evidenceInspectionRecords(operation);
   }
 
+  ownsEvidenceMembership(records: readonly Evidence[]): boolean {
+    return this.#records.evidenceInspectionRecords().records === records;
+  }
+
   immutableEvidenceBundle(): EvidenceBundle {
     return this.#records.immutableEvidenceBundle();
   }
@@ -241,7 +245,9 @@ export abstract class BinarySessionRecords {
 
   protected abstract activeAnalysisBinding(): ActiveAnalysisBinding | undefined;
 
-  exportAnalysisSnapshot(): Result<AnalysisSnapshot, AnalysisError> {
+  exportAnalysisSnapshot(
+    ownership?: "immutable",
+  ): Result<AnalysisSnapshot, AnalysisError> {
     const active = this.activeAnalysisBinding();
     if (this.#snapshotInvalidated)
       return err(
@@ -282,7 +288,9 @@ export abstract class BinarySessionRecords {
         : evidenceBundleForTarget(
             this.#records.immutableEvidenceBundle(),
             target.sha256,
+            "immutable",
           ),
+      ownership,
     );
   }
 
@@ -553,6 +561,10 @@ export abstract class BinarySessionRecords {
 
   listUnknownsPage(query: UnknownQuery = {}): UnknownPage {
     return this.#records.listUnknownsPage(query);
+  }
+
+  listUnresolvedUnknownIds(prefix: string): string[] {
+    return this.#records.listUnresolvedUnknownIds(prefix);
   }
 
   verifyUnknownResolution(unknownId: string): Result<
