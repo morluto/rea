@@ -247,10 +247,19 @@ export const inferAvm2 = (
         return fail("unsupported");
       return `(${base.text}).${name.text}`;
     };
+    const readIndex = () => {
+      if (input.byte() !== 0x66 || address() !== null)
+        return fail("unsupported");
+      source.push(member(null));
+    };
     const writeProperty = () => {
       const name = address();
       const assigned = source.pop().text;
-      source.emit(`${member(name)} = ${assigned};`);
+      locals.emitPropertyWrite(
+        `${member(name)} = ${assigned};`,
+        input,
+        readIndex,
+      );
     };
     const args = () => {
       const count = input.uint();
@@ -258,11 +267,6 @@ export const inferAvm2 = (
       const values: string[] = [];
       for (let i = 0; i < count; i++) values.push(source.pop().text);
       return values.reverse().join(", ");
-    };
-    const readIndex = () => {
-      if (input.byte() !== 0x66 || address() !== null)
-        return fail("unsupported");
-      source.push(member(null));
     };
     while (input.offset < body.length) {
       source.offset = input.offset;
