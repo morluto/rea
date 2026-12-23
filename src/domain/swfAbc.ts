@@ -202,6 +202,7 @@ const readMethod = (
     for (const parameter of parameters)
       parameter.name = input.index(pools.strings) || null;
   }
+  if (flags & 64) input.index(pools.namespaces ?? [null]);
   return {
     name: name || null,
     parameters,

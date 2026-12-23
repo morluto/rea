@@ -145,3 +145,11 @@ it("charges the implicit array and its references to the same budget", () => {
     methods: [{ reconstruction: { status: "limited" } }],
   });
 });
+
+it("consumes the namespace that follows a method with SET_DXNS", () => {
+  const constantPool = [1, 1, 1, 2, 5, ...Buffer.from("trace"), 1, 1, 1];
+  expect(read([0, 0, 0, 64, 0], [0x47], 1, { constantPool })).toMatchObject({
+    status: "decoded",
+    methods: [{ name: null, parameters: [] }],
+  });
+});
