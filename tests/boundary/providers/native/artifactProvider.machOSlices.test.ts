@@ -42,13 +42,37 @@ describe("artifact Mach-O slices", () => {
     };
     const reader = new MachOSliceArtifactReader(binary, {}, runner);
     onTestFinished(() => reader.close());
-    const enumerate = async (): Promise<void> => {
-      for await (const _entry of reader.entries()) {
-        // Enumeration must reject out-of-bounds lipo metadata before yielding.
-      }
-    };
-    await expect(enumerate()).rejects.toMatchObject({ reason: "integrity" });
+    await expect(
+      reader.entries()[Symbol.asyncIterator]().next(),
+    ).rejects.toMatchObject({ reason: "integrity" });
   });
+
+  it.each(["fail", "record-and-continue"] as const)(
+    "rejects a later out-of-bounds lipo range before yielding any slice under %s",
+    async (policy) => {
+      const root = await createTestTempDirectory("rea-slices-late-range-");
+      const binary = join(root, "fat");
+      await writeFile(binary, new Uint8Array(64));
+      const reader = new MachOSliceArtifactReader(
+        binary,
+        {},
+        lipoRunner(
+          "architecture x86_64\n cputype 16777223\n cpusubtype 3\n offset 0\n size 32\n align 2^2 (4)\n" +
+            "architecture arm64\n cputype 16777228\n cpusubtype 0\n offset 32\n size 33\n align 2^2 (4)\n",
+        ),
+        undefined,
+        policy,
+      );
+      onTestFinished(() => reader.close());
+      await expect(
+        reader.entries()[Symbol.asyncIterator]().next(),
+      ).rejects.toMatchObject({
+        reason: "integrity",
+        integrityCheck: "layout-consistency",
+        message: expect.stringContaining("arm64"),
+      });
+    },
+  );
 
   it("uses lipo metadata to read universal slice ranges", async () => {
     const root = await createTestTempDirectory("rea-slices-");
@@ -231,11 +255,9 @@ describe("artifact Mach-O slice integrity", () => {
         lipoRunner(`${details.join("\n")}\n`),
       );
       onTestFinished(() => reader.close());
-      await expect(async () => {
-        for await (const _entry of reader.entries()) {
-          // The structural comparison runs before the reader yields a slice.
-        }
-      }).rejects.toMatchObject({ reason: "integrity" });
+      await expect(
+        reader.entries()[Symbol.asyncIterator]().next(),
+      ).rejects.toMatchObject({ reason: "integrity" });
     },
   );
 
@@ -254,11 +276,9 @@ describe("artifact Mach-O slice integrity", () => {
       ),
     );
     onTestFinished(() => reader.close());
-    await expect(async () => {
-      for await (const _entry of reader.entries()) {
-        // Malformed structural facts must fail before any slice is yielded.
-      }
-    }).rejects.toMatchObject({
+    await expect(
+      reader.entries()[Symbol.asyncIterator]().next(),
+    ).rejects.toMatchObject({
       reason: "integrity",
       integrityCheck: "layout-consistency",
     });

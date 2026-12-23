@@ -20,6 +20,7 @@ import { verifyRepositorySkill } from "./verify-repository-skill.mjs";
 import { verifyManaged } from "./verify-package-managed.mjs";
 import { verifyUnknownProvider } from "./verify-package-unknown-provider.mjs";
 import { createPackageVerifierCommands } from "./lib/verify-package-commands.mjs";
+import { runSettledConcurrent } from "./lib/verify-package-core.mjs";
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
 import { completeVerifierRun, createVerifierRun } from "./lib/verifier-run.mjs";
 import {
@@ -166,51 +167,32 @@ await withVerifierCleanup(async () => {
         environment: cliEnvironment,
       }),
   );
-  const { artifactArchive } = await runStage("artifact and Electron CLI", () =>
-    verifyPackageArtifactAndElectron({
-      commands,
-      cli,
-      workspace,
-      environment: cliEnvironment,
-    }),
-  );
-  await runStage("managed analysis CLI", () =>
-    verifyManaged({
-      commands,
-      cli,
-      workspace,
-      environment: cliEnvironment,
-    }),
-  );
-  await runStage("unknown provider CLI", () =>
-    verifyUnknownProvider({
-      commands,
-      cli,
-      environment: cliEnvironment,
-    }),
-  );
-  await runStage("platform CLI", () =>
-    verifyPackagePlatform({
-      commands,
-      cli,
-      environment: cliEnvironment,
-    }),
+  const installed = { commands, cli, workspace, environment: cliEnvironment };
+  let artifactArchive;
+  await runSettledConcurrent(
+    [
+      () => runStage("platform CLI", () => verifyPackagePlatform(installed)),
+      async () => {
+        const artifact = await runStage("artifact and Electron CLI", () =>
+          verifyPackageArtifactAndElectron(installed),
+        );
+        artifactArchive = artifact.artifactArchive;
+      },
+      () => runStage("managed analysis CLI", () => verifyManaged(installed)),
+      () =>
+        runStage("unknown provider CLI", () =>
+          verifyUnknownProvider(installed),
+        ),
+      () =>
+        runStage("evidence CLI", () =>
+          verifyPackageEvidence({ ...installed, evidenceRoot, referenceRoot }),
+        ),
+    ],
+    2,
+    (check) => check(),
   );
   await runStage("capabilities and search CLI", () =>
-    verifyPackageCapabilitiesAndSearch({
-      commands,
-      cli,
-      environment: cliEnvironment,
-    }),
-  );
-  await runStage("evidence CLI", () =>
-    verifyPackageEvidence({
-      commands,
-      cli,
-      evidenceRoot,
-      referenceRoot,
-      environment: cliEnvironment,
-    }),
+    verifyPackageCapabilitiesAndSearch(installed),
   );
   await runStage("setup and uninstall CLI", () =>
     verifyPackageSetup({

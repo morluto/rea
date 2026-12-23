@@ -731,6 +731,28 @@ describe("Android super image metadata", () => {
       },
     },
     {
+      name: "the -cow suffix of a Virtual A/B snapshot",
+      write: (bytes: Buffer, at: number) => {
+        bytes.fill(0, at, at + 36);
+        bytes.write("system_b-cow", at, "ascii");
+      },
+      outcome: {
+        ok: true,
+        value: { partitions: [{ name: "system_b-cow" }, { name: "vendor_a" }] },
+      },
+    },
+    {
+      name: "a path separator",
+      write: (bytes: Buffer, at: number) => {
+        bytes.fill(0, at, at + 36);
+        bytes.write("system/a", at, "ascii");
+      },
+      outcome: {
+        ok: false,
+        error: { failure: { kind: "malformed", field: "name", offset: 4352 } },
+      },
+    },
+    {
       name: "an empty name",
       write: (bytes: Buffer, at: number) => {
         bytes.fill(0, at, at + 36);

@@ -467,12 +467,9 @@ it("refuses an image whose layout LEBs are both unverified wear-leveling copies"
   );
   const refusedReader = new UbiImageArtifactReader(refusedPath);
   try {
-    const readEntries = async () => {
-      for await (const _entry of refusedReader.entries()) {
-        // exhausted to trigger preparation
-      }
-    };
-    await expect(readEntries()).rejects.toMatchObject({
+    await expect(
+      refusedReader.entries()[Symbol.asyncIterator]().next(),
+    ).rejects.toMatchObject({
       reason: "malformed",
       message: expect.stringContaining("no valid volume table"),
     });

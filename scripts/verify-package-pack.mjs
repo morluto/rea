@@ -6,7 +6,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { PRODUCT_IDENTITY } from "../dist/identity.js";
 import { DEFAULT_CATALOG_IDENTITY } from "../dist/contracts/catalog/catalogIdentity.js";
 
-import { parseTarListing } from "./lib/verify-package-listing.mjs";
+import { extractPackageFiles } from "./lib/verify-package-listing.mjs";
 import { runSettledConcurrent } from "./lib/verify-package-core.mjs";
 import { verifyPackedBridge } from "./verify-packed-bridge.mjs";
 import {
@@ -21,6 +21,64 @@ const { parseSkillManifestMetadata } = await importVerifierSource(
   import.meta.url,
 );
 
+async function stagePluginPackage(root, stagingDirectory, commands) {
+  const [{ files }] = JSON.parse(
+    (await commands.execNpm(["pack", "--dry-run", "--json"], { cwd: root }))
+      .stdout,
+  );
+  const directories = new Set();
+  const runtime = [];
+  const inputs = [];
+  for (const { path } of files) {
+    const source = resolve(root, path);
+    const contained = relative(root, source);
+    if (
+      contained === ".." ||
+      contained.startsWith(`..${sep}`) ||
+      isAbsolute(contained)
+    )
+      throw new Error(`npm selected a path outside the package: ${path}`);
+    const destination = join(stagingDirectory, contained);
+    directories.add(dirname(destination));
+    const batch = contained.startsWith(`dist${sep}`) ? runtime : inputs;
+    batch.push({ source, destination });
+  }
+  const copy = (batch) =>
+    runSettledConcurrent(batch, 32, ({ source, destination }) =>
+      copyFile(source, destination),
+    );
+  await runSettledConcurrent([...directories], 32, (directory) =>
+    mkdir(directory, { recursive: true }),
+  );
+  await copy(inputs);
+  const { packageJson, shrinkwrap } = pluginPackageMetadata(
+    JSON.parse(await readFile(join(root, "package.json"), "utf8")),
+    JSON.parse(await readFile(join(root, "package-lock.json"), "utf8")),
+  );
+  await writeFile(
+    join(stagingDirectory, "package.json"),
+    `${JSON.stringify(packageJson, null, 2)}\n`,
+  );
+  await writeFile(
+    join(stagingDirectory, "npm-shrinkwrap.json"),
+    `${JSON.stringify(shrinkwrap, null, 2)}\n`,
+  );
+  await runSettledConcurrent(
+    [
+      () => copy(runtime),
+      () =>
+        commands.installWithoutScripts(
+          "ci",
+          ["--omit=dev", "--no-audit", "--no-fund"],
+          { cwd: stagingDirectory },
+        ),
+    ],
+    2,
+    (prepare) => prepare(),
+  );
+  return shrinkwrap;
+}
+
 export async function verifyPackagePack({
   root,
   workspace,
@@ -34,46 +92,7 @@ export async function verifyPackagePack({
     2,
     (directory) => mkdir(directory),
   );
-  const [{ files }] = JSON.parse(
-    (await commands.execNpm(["pack", "--dry-run", "--json"], { cwd: root }))
-      .stdout,
-  );
-  const copyPlan = files.map(({ path }) => {
-    const source = resolve(root, path);
-    const contained = relative(root, source);
-    if (
-      contained === ".." ||
-      contained.startsWith(`..${sep}`) ||
-      isAbsolute(contained)
-    )
-      throw new Error(`npm selected a path outside the package: ${path}`);
-    return { source, destination: join(stagingDirectory, contained) };
-  });
-  await runSettledConcurrent(
-    [...new Set(copyPlan.map(({ destination }) => dirname(destination)))],
-    32,
-    (directory) => mkdir(directory, { recursive: true }),
-  );
-  await runSettledConcurrent(copyPlan, 32, ({ source, destination }) =>
-    copyFile(source, destination),
-  );
-  const { packageJson, shrinkwrap } = pluginPackageMetadata(
-    JSON.parse(await readFile(join(root, "package.json"), "utf8")),
-    JSON.parse(await readFile(join(root, "package-lock.json"), "utf8")),
-  );
-  await writeFile(
-    join(stagingDirectory, "package.json"),
-    `${JSON.stringify(packageJson, null, 2)}\n`,
-  );
-  await writeFile(
-    join(stagingDirectory, "npm-shrinkwrap.json"),
-    `${JSON.stringify(shrinkwrap, null, 2)}\n`,
-  );
-  await commands.installWithoutScripts(
-    "ci",
-    ["--omit=dev", "--no-audit", "--no-fund"],
-    { cwd: stagingDirectory },
-  );
+  const shrinkwrap = await stagePluginPackage(root, stagingDirectory, commands);
   const missing = [];
   const platformDirectory = join(workspace, "plugin-platform-packages");
   await mkdir(platformDirectory);
@@ -113,33 +132,18 @@ export async function verifyPackagePack({
       )
     ).stdout.trim(),
   );
-  const listingOutput = await commands.exec("tar", ["-tf", tarball]);
-  const packedFiles = parseTarListing(listingOutput.stdout);
-  const packedFileSet = new Set(packedFiles);
   const extractionRoot = join(
     workspace,
     extractPlugin ? "extracted-plugin" : "packed-metadata",
   );
   await mkdir(extractionRoot);
-  const metadataCandidates = [
-    "package/package.json",
-    "package/npm-shrinkwrap.json",
-    "package/skills/reverse-engineer-anything/SKILL.md",
-    "package/.claude-plugin/plugin.json",
-    "package/.codex-plugin/plugin.json",
-    "package/.codex-plugin/mcp.json",
-    "package/.cursor-plugin/plugin.json",
-    "package/mcp.json",
-  ].filter((archivePath) => packedFileSet.has(archivePath));
-  if (extractPlugin || metadataCandidates.length > 0) {
-    await commands.exec("tar", [
-      "-xzf",
-      tarball,
-      "-C",
-      extractionRoot,
-      ...(extractPlugin ? [] : metadataCandidates),
-    ]);
-  }
+  const packedFiles = await extractPackageFiles({
+    commands,
+    tarball,
+    extractionRoot,
+    extractPlugin,
+  });
+  const packedFileSet = new Set(packedFiles);
   const readPackedText = async (archivePath) => {
     if (!packedFileSet.has(archivePath))
       throw new Error(`package omitted ${archivePath}`);
