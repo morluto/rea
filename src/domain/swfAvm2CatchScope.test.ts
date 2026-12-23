@@ -23,6 +23,8 @@ const read = ({
   locals = 3,
   delta = 0,
   ns = 0x16,
+  typeNs = 0x16,
+  type = 0,
   budget = new Budget(8192),
 } = {}) => {
   const end = prefix.length + body.length;
@@ -42,8 +44,16 @@ const read = ({
     ...tail,
     0x47,
   ];
-  const strings = [2, Buffer.byteLength(name), ...Buffer.from(name)];
-  const constantPool = [1, 1, 1, ...strings, 2, ns, 0, 1, 2, 7, 1, 1];
+  const strings = [
+    4,
+    ...[name, "Issue", "events"].flatMap((text) => [
+      Buffer.byteLength(text),
+      ...Buffer.from(text),
+    ]),
+  ];
+  const namespaces = [3, ns, 0, typeNs, 3];
+  const multinames = [3, 7, 1, 1, 7, 2, 2];
+  const constantPool = [1, 1, 1, ...strings, ...namespaces, 1, ...multinames];
   const abc = inspectAbc(
     traceAbc(code, {
       constantPool,
@@ -52,7 +62,7 @@ const read = ({
       maxStack,
       locals,
       signature: [0, 0, 0, 2],
-      exceptions: [1, prefix.length, end, target, 0, 1],
+      exceptions: [1, prefix.length, end, target, type, 1],
     }),
     budget,
   );
@@ -71,6 +81,31 @@ it("follows a newcatch object from its local to the first scope slot", () => {
       prefix: [0xf1, 1, 0xf0, 1, ...setup, 0xef, 1, 1, 0, 1],
     }),
   ).toEqual(expected);
+});
+it("reads the exception type and binding from different QNames", () => {
+  expect(read({ type: 2 })).toEqual({
+    status: "inferred",
+    source:
+      "try {\n  return 4;\n} catch (problem:events.Issue) {\n  return problem;\n}",
+  });
+});
+it("keeps a typed rethrow inside the named catch", () => {
+  expect(read({ type: 2, fallback: [...caught, 3] })).toEqual({
+    status: "inferred",
+    source:
+      "try {\n  return 4;\n} catch (problem:events.Issue) {\n  throw problem;\n}",
+  });
+});
+it.each([
+  { type: 1 },
+  { type: 2, name: "events" },
+  { type: 2, typeNs: 5 },
+  { type: 2, ns: 5 },
+])("declines a hidden or colliding type or binding %#", (options) => {
+  expect(read(options)).toMatchObject({ status: "unsupported" });
+});
+it("retains an out-of-range type as a malformed ABC", () => {
+  expect(read({ type: 3 })).toMatchObject({ status: "malformed" });
 });
 it("preserves a multiline catch across the jump and the last debug line", () => {
   expect(
