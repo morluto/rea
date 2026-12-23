@@ -35,13 +35,15 @@ const readPools = (input: AbcCursor, budget: Budget) => {
   });
   const namespaces = readPool(
     input,
-    null as { kind: number; name: string } | null,
+    null as { kind: number; name: string; builtin: boolean } | null,
     () => {
       const kind = input.byte();
       if (![5, 8, 22, 23, 24, 25, 26].includes(kind))
         throw new ScriptStop("malformed", input.offset - 1);
       const name = input.index(strings);
-      return kind === 22 || kind === 8 ? { kind, name } : null;
+      const builtin =
+        kind === 8 && name === "http://adobe.com/AS3/2006/builtin";
+      return kind === 22 || kind === 8 ? { kind, name, builtin } : null;
     },
   );
   const packageSets = readPool(
@@ -60,6 +62,7 @@ const readPools = (input: AbcCursor, budget: Budget) => {
   const indexedNames = new Set<number>();
   const qualifiedNames = new Set<number>();
   const builtinNames = new Map<number, string>();
+  const runtimeNames = new Map<number, string | null>();
   const names = readPool(input, null as string | null, (id) => {
     const kind = input.byte();
     switch (kind) {
@@ -74,17 +77,20 @@ const readPools = (input: AbcCursor, budget: Budget) => {
         if (ns === null || !name || kind === 13 || kind === 14) return null;
         if (!budget.tryCharge(ns.name.length + name.length + 1))
           throw new ScriptStop("limited", input.offset);
-        if (ns.kind === 8 && ns.name === "http://adobe.com/AS3/2006/builtin")
-          builtinNames.set(id, name);
+        if (ns.builtin) builtinNames.set(id, name);
         if (ns.kind === 22 && ns.name && !name.includes("."))
           qualifiedNames.add(id);
         return ns.name ? ns.name + "." + name : name;
       }
       case 15:
-      case 16:
-        input.index(strings);
+      case 16: {
+        const name = input.index(strings);
+        if (kind === 15 && name) runtimeNames.set(id, name);
         break;
+      }
       case 17:
+        runtimeNames.set(id, null);
+        break;
       case 18:
         break;
       case 27:
@@ -110,6 +116,7 @@ const readPools = (input: AbcCursor, budget: Budget) => {
     names,
     qualifiedNames,
     ...(builtinNames.size ? { builtinNames } : {}),
+    ...(runtimeNames.size ? { runtimeNames } : {}),
     ...(indexedNames.size ? { indexedNames } : {}),
   };
 };

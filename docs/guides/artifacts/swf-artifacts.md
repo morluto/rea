@@ -235,8 +235,11 @@ on the other path appears after the guard. The reader skips an unreachable
 jump after a return only when it ends the arm and points to the method end.
 More than 32 nested branches return `limited`. For indexed reads, writes and
 calls such as `(items)[key](value)`, the runtime name must use the single
-public namespace. Unstructured jumps, other runtime names and exception
-handlers can leave a method unsupported.
+public namespace. For `RTQName`, a literal `pushnamespace` can supply the
+public or built-in AS3 namespace. For `RTQNameL`, the key also comes from
+the stack and the namespace must be public. Computed namespaces, attribute
+lookups, unstructured jumps and exception handlers can leave a method
+unsupported.
 The failure offset inside a method is relative to `code_offset`. A failure
 for the block itself uses an offset from the start of the ABC file.
 An unsupported version, incomplete structure or exhausted allowance still
