@@ -476,6 +476,13 @@ qualifier, as in `(text).AS3::toUpperCase()`. A parameter that shadows the
 package or qualifier, or another explicit namespace on a receiver, can
 prevent reconstruction.
 
+A method can set the default XML namespace with a string from the constant
+pool (`dxns`) or a value from the stack (`dxnslate`). For example, the
+listing can show `default xml namespace = "urn:catalog";` or
+`default xml namespace = arg1;`. Both instructions require the method's
+`SET_DXNS` flag. A missing flag marks that body as malformed. The flag
+itself consumes no extra bytes in the method signature.
+
 The reader follows forward boolean and comparison branches, paired jumps
 around an alternate arm and back edges to the start of a condition.
 It can also recover a `while` loop that begins with a jump to the test
