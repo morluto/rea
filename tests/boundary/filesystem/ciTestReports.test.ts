@@ -1545,7 +1545,7 @@ it("shares coverage locations across file orders and refreshes changed locations
     reporter.onCoverage(map);
     const report = z.string().parse(reporter.coverage);
     const [, locations, hits] = z
-      .tuple([z.literal("v14"), z.string(), z.string()])
+      .tuple([z.literal("v15"), z.string(), z.string()])
       .parse(report.split(":"));
     const decode = (value: string) =>
       zstdDecompressSync(Buffer.from(value, "base64")).toString();
@@ -1559,6 +1559,7 @@ it("shares coverage locations across file orders and refreshes changed locations
     const maps: Record<string, unknown> = {};
     const tables: Record<string, unknown> = {};
     const absolute: Record<string, unknown> = {};
+    const deltas: Record<string, unknown> = {};
     const original = Object.fromEntries(
       map.files().map((name) => {
         const { s, f, b, path, statementMap, fnMap, branchMap } = map
@@ -1578,12 +1579,13 @@ it("shares coverage locations across file orders and refreshes changed locations
           [],
           [],
         ];
-        expect(packed[name]).toEqual([
-          path,
+        const ranges = [
           [[start.line, start.column, end.line - start.line, end.column]],
           [],
           [],
-        ]);
+        ];
+        expect(packed[name]).toEqual(ranges);
+        deltas[name] = [path, ...ranges];
         expect(counters[name]).toEqual([
           Object.values(s),
           Object.values(f),
@@ -1601,6 +1603,7 @@ it("shares coverage locations across file orders and refreshes changed locations
     const v4 = "v4:" + encoded + ":" + hits;
     const encodedTables = (value: Record<string, unknown>) =>
       zstdCompressSync(JSON.stringify(value)).toString("base64") + ":" + hits;
+    const legacyRanges = encodedTables(deltas);
     return {
       report,
       locations,
@@ -1610,8 +1613,8 @@ it("shares coverage locations across file orders and refreshes changed locations
         v4,
         "v5:" + encodedTables(tables),
         "v6:" + encodedTables(absolute),
-        ...[7, 8, 9, 10, 11, 12, 13].map(
-          (version) => `v${version}:${locations}:${hits}`,
+        ...[7, 8, 9, 10, 11, 12, 13, 14].map(
+          (version) => `v${version}:${legacyRanges}`,
         ),
       ],
     };
@@ -1653,6 +1656,25 @@ it("shares coverage locations across file orders and refreshes changed locations
     ...Array(backward.versions.length + 2).fill([{ 9: 33 }, { 1: 5, 2: 7 }]),
     [{ 1: 5, 2: 7 }, { 9: 33 }],
   ]);
+});
+
+it("keeps an explicit coverage path when it differs from the file key", async () => {
+  const { default: coverage } =
+    await import("../../../scripts/ci/coverage-merge-provider.mjs");
+  const { default: Reporter } =
+    await import("../../../scripts/ci/coverage-blob-reporter.mjs");
+  const provider = await coverage.getProvider();
+  const map = provider.createCoverageMap();
+  map.addFileCoverage("key.ts");
+  Object.assign(map.fileCoverageFor("key.ts").toJSON(), { path: "actual.ts" });
+  const reporter = new Reporter({});
+  reporter.onCoverage(map);
+  const paths: string[][] = [];
+  provider.generateReports = async (merged) => {
+    paths.push(merged.files());
+  };
+  await provider.mergeReports([reporter.coverage, reporter.coverage]);
+  expect(paths).toEqual([["actual.ts"]]);
 });
 
 it("reads dense hits once and preserves sparse and noncanonical IDs", async () => {
@@ -2160,6 +2182,16 @@ it("stops at invalid coverage before loading another shard", async () => {
   ).rejects.toThrow("Invalid coverage counters");
   await expect(
     provider.mergeReports([`v5:${malformed}:${hits}`]),
+  ).rejects.toThrow("Invalid coverage locations");
+  const keyed = zstdCompressSync('{"one.ts":[[],[],[]]}').toString("base64");
+  await expect(provider.mergeReports([`v14:${keyed}:${hits}`])).rejects.toThrow(
+    "Invalid coverage locations",
+  );
+  const truncated = zstdCompressSync('{"one.ts":["one.ts",[],[]]}').toString(
+    "base64",
+  );
+  await expect(
+    provider.mergeReports([`v15:${truncated}:${hits}`]),
   ).rejects.toThrow("Invalid coverage locations");
   const invalidRange = zstdCompressSync(
     '{"one.ts":["one.ts",[[1,0,1]],[],[]]}',

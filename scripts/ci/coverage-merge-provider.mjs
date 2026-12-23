@@ -149,20 +149,19 @@ function expand(values) {
 function decodeLocations(raw, packed) {
   const maps = JSON.parse(raw.toString());
   if (!packed) return maps;
+  const format = packed === "keyed" ? "pairs" : packed;
   for (const name of Object.keys(maps)) {
     const map = maps[name];
     if (!Array.isArray(map)) continue;
-    const [path, statements, functions, branches] = map;
+    const path = packed === "keyed" && map.length === 3 ? name : map.shift();
     if (
-      map.length !== 4 ||
+      map.length !== 3 ||
       typeof path !== "string" ||
-      !Array.isArray(statements) ||
-      !Array.isArray(functions) ||
-      !Array.isArray(branches) ||
-      (packed !== "tables" &&
-        !unpackRanges([statements, functions, branches], packed))
+      !map.every(Array.isArray) ||
+      (format !== "tables" && !unpackRanges(map, format))
     )
       throw new Error("Invalid coverage locations");
+    const [statements, functions, branches] = map;
     maps[name] = {
       path,
       statementMap: expand(statements),
@@ -220,6 +219,7 @@ const locationPacking = new Map([
   ["v12:", "finite"],
   ["v13:", "anonymous"],
   ["v14:", "pairs"],
+  ["v15:", "keyed"],
 ]);
 
 function createCoverageMerger(coverage) {
