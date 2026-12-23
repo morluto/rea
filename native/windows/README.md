@@ -8,11 +8,12 @@ The package owns the artifact path. The loader checks the package version,
 ABI, Node-API compatibility, PE architecture, and SHA-256 before loading it.
 There is no environment override for loading an arbitrary native module.
 
-The loader first makes a private per-user folder,
-`~/.rea/cache/native/windows`, and checks that only you and Windows itself can
-open it. It then copies the verified addon into
-`~/.rea/cache/native/windows/<digest>/rea-windows-x64.node` and loads it from
-there. The same folder is used by the packaged helper processes. Native
+The loader keeps a verified copy of the addon at
+`~/.rea/cache/native/windows/<digest>/rea-windows-x64.node`. Before loading
+it, REA checks that your account owns the Windows cache folder, the digest
+folder and the copy, and that only your account and SYSTEM have access. REA
+refuses to repair permissions if it cannot confirm ownership or if the repair
+could affect unrelated files. Packaged helper processes use the same copy. Native
 `loaded_image_verify` ties the loaded module to that copy by file identity
 before authority is granted. `rea uninstall --purge-data` removes the folder with
 the rest of `~/.rea/cache` once no REA process is running; deleting it by hand

@@ -17,7 +17,7 @@ import {
   writeFile,
   open,
 } from "node:fs/promises";
-import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import * as nodeFs from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, parse, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -349,13 +349,59 @@ catch (cause) { process.stdout.write(cause.failureStage + " " + cause.retryable)
         execFileSync(file, [...args], options),
       homedir: () => heldHome,
       env: process.env,
-      fs: { readFileSync, renameSync, rmSync, writeFileSync },
+      fs: nodeFs,
     };
     const heldArtifact = Buffer.from("rea-native-projection-refusal");
     const heldTarget = projectWindowsNativeArtifact(
       heldArtifact,
       heldEnvironment,
     );
+    const readPrivateFixture = () =>
+      native.call("cutter_bridge_read_descriptor", [
+        dirname(heldTarget),
+        basename(heldTarget),
+        heldArtifact.length,
+      ]);
+    assert.deepEqual(readPrivateFixture(), heldArtifact);
+    await commands.exec(
+      "powershell.exe",
+      windowsPowerShellArguments(
+        windowsPowerShellObserverPrelude +
+          String.raw`
+        $user = [Security.Principal.WindowsIdentity]::GetCurrent().User
+        $system = [Security.Principal.SecurityIdentifier]::new('S-1-5-18')
+        $image = [IO.FileInfo]$env:REA_TEST_PROJECTION_IMAGE
+        foreach ($item in @($image, $image.Directory)) {
+          $acl = $item.GetAccessControl('Owner,Access')
+          if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+              !$user.Equals($acl.GetOwner([Security.Principal.SecurityIdentifier]))) {
+            throw 'Expected an owned projection fixture'
+          }
+          $acl.SetAccessRuleProtection($true, $true)
+          $acl.PurgeAccessRules($system)
+          $item.SetAccessControl($acl)
+          $rules = $item.GetAccessControl().GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
+          if ($rules.Count -ne 1 -or !$user.Equals($rules[0].IdentityReference)) {
+            throw 'Expected only the fixture owner to retain access'
+          }
+        }
+      `,
+      ),
+      {
+        timeout: windowsPowerShellObserverTimeoutMs,
+        env: {
+          ...windowsPowerShellEnvironment,
+          REA_TEST_PROJECTION_IMAGE: heldTarget,
+        },
+      },
+    );
+    assert.throws(readPrivateFixture, /DACL/u);
+    assert.equal(
+      projectWindowsNativeArtifact(heldArtifact, heldEnvironment),
+      heldTarget,
+    );
+    assert.deepEqual(readPrivateFixture(), heldArtifact);
+    report.controls.cachedProjectionPermissionsRepaired = true;
     await writeFile(heldTarget, "stale");
     const heldReader = await startDeleteSharingDeniedReader(heldTarget);
     try {

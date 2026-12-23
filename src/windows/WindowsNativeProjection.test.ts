@@ -14,6 +14,7 @@ import {
 
 const user = "S-1-5-21-1-2-3-1001";
 const exact = `O:${user}D:P(A;OICI;FA;;;${user})(A;OICI;FA;;;SY)`;
+const image = `O:${user}D:P(A;;FA;;;${user})(A;;FA;;;SY)`;
 const artifact = Buffer.from("projected image bytes");
 
 let home: string;
@@ -23,7 +24,7 @@ beforeEach(async () => {
 });
 
 const environment = (
-  output: string | Error,
+  output: string | Error | ((file: string | undefined) => string),
   overrides: Partial<WindowsNativeProjectionEnvironment> = {},
 ): WindowsNativeProjectionEnvironment & {
   readonly calls: { file: string; args: readonly string[]; env: unknown }[];
@@ -41,7 +42,9 @@ const environment = (
         ),
         { recursive: true },
       );
-      return output;
+      return typeof output === "function"
+        ? output(options.env.REA_NATIVE_PROJECTION_FILE)
+        : output;
     },
     homedir: () => home,
     env: { SystemRoot: "C:\\Windows" },
@@ -50,7 +53,10 @@ const environment = (
   };
 };
 
-const report = (sddl: string): string => `O:${user}\r\n${sddl}\r\n`;
+const report =
+  (folder = exact, digest = exact, file = image, owner = user) =>
+  (name: string | undefined): string =>
+    [`O:${owner}`, folder, digest, ...(name ? [file] : []), ""].join("\r\n");
 const root = () => join(home, ".rea", "cache", "native", "windows");
 const targetOf = (bytes: Buffer) =>
   join(root(), sha256Hex(bytes), "rea-windows-x64.node");
@@ -126,23 +132,69 @@ describe("private projection root verification", () => {
     expect(() => readFileSync(targetOf(artifact))).toThrow(/ENOENT/u);
   });
 
+  it("refuses root-only evidence even when the cached bytes match", () => {
+    const target = targetOf(artifact);
+    mkdirSync(join(target, ".."), { recursive: true });
+    writeFileSync(target, artifact);
+    const env = environment(`O:${user}\r\n${exact}\r\n`);
+    expect(() => projectWindowsNativeArtifact(artifact, env)).toThrow(
+      expect.objectContaining({ check: "output" }),
+    );
+    expect(readFileSync(target)).toEqual(artifact);
+  });
+
+  it.each([
+    ["digest owner", exact.replace(user, "BA"), image, "owner"],
+    ["digest grants", `${exact}(A;OICI;FA;;;BU)`, image, "access"],
+    ["digest inheritance", exact.replace("D:P", "D:"), image, "protection"],
+    ["image grants", exact, `${image}(A;;FA;;;BU)`, "access"],
+    ["image inheritance", exact, image.replace("D:P", "D:"), "protection"],
+    ["image owner", exact, image.replace(user, "BA"), "owner"],
+    ["image directory flags", exact, exact, "access"],
+    ["missing image", exact, "", "output"],
+  ])("refuses cached %s before reading bytes", (_, digest, file, check) => {
+    const target = targetOf(artifact);
+    mkdirSync(join(target, ".."), { recursive: true });
+    writeFileSync(target, artifact);
+    const env = environment(report(exact, digest, file), {
+      fs: {
+        ...nodeFs,
+        readFileSync: () => {
+          throw new Error("unverified read");
+        },
+      },
+    });
+    expect(() => projectWindowsNativeArtifact(artifact, env)).toThrow(
+      expect.objectContaining({ check, retryable: false }),
+    );
+    expect(readFileSync(target)).toEqual(artifact);
+  });
+
   it("refuses a reported user that is not an owner token", () => {
     expect(() =>
       projectWindowsNativeArtifact(
         artifact,
-        environment(`someone\n${exact}\n`),
+        environment(`someone\n${exact}\n${exact}\n`),
       ),
     ).toThrow(expect.objectContaining({ check: "output" }));
   });
 
+  it("does not count two SYSTEM grants as distinct trustees", () => {
+    const folder = "O:SYD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;SY)";
+    const env = environment(report(folder, folder, image, "SY"));
+    expect(() => projectWindowsNativeArtifact(artifact, env)).toThrow(
+      expect.objectContaining({ check: "access" }),
+    );
+    expect(env.calls).toHaveLength(1);
+  });
+
   it("compares abbreviated owner tokens as reported", () => {
     const sddl = "O:LAD:P(A;OICI;FA;;;LA)(A;OICI;FA;;;SY)";
-    expect(
-      projectWindowsNativeArtifact(
-        artifact,
-        environment("O:LA\r\n" + sddl + "\r\n"),
-      ),
-    ).toBe(targetOf(artifact));
+    const file = "O:LAD:P(A;;FA;;;LA)(A;;FA;;;SY)";
+    const env = environment(report(sddl, sddl, file, "LA"));
+    expect(projectWindowsNativeArtifact(artifact, env)).toBe(
+      targetOf(artifact),
+    );
   });
 
   const failure = (facts: Record<string, unknown>) =>
@@ -160,6 +212,18 @@ describe("private projection root verification", () => {
       failure({ code: "ETIMEDOUT", signal: "SIGTERM", stderr: "" }),
       "powershell",
       "timed out after 30 s",
+    ],
+    [
+      "foreign owner",
+      failure({ status: 5, stderr: "unverified owner" }),
+      "owner",
+      "unverified owner",
+    ],
+    [
+      "unrelated directory entry",
+      failure({ status: 6, stderr: "cannot propagate permissions" }),
+      "access",
+      "cannot propagate permissions",
     ],
     [
       "non-local profile",
@@ -182,7 +246,7 @@ describe("private projection root verification", () => {
     }
     expect(thrown).toMatchObject({
       check,
-      retryable: check !== "filesystem",
+      retryable: check === "powershell",
     });
     expect((thrown as Error).message).toContain(reason);
     expect((thrown as Error).message.length).toBeLessThan(900);
@@ -203,7 +267,7 @@ describe("private projection root verification", () => {
 
   it("silences PowerShell stderr and ignores stdin", () => {
     const seen: unknown[] = [];
-    const env = environment(report(exact));
+    const env = environment(report());
     projectWindowsNativeArtifact(artifact, {
       ...env,
       execFileSync: (file, args, options) => {
@@ -218,13 +282,13 @@ describe("private projection root verification", () => {
     expect(() =>
       projectWindowsNativeArtifact(
         artifact,
-        environment(report(exact), { env: {} }),
+        environment(report(), { env: {} }),
       ),
     ).toThrow(expect.objectContaining({ check: "system-root" }));
   });
 
   it("passes the root and digest only through the child environment", () => {
-    const env = environment(report(exact));
+    const env = environment(report());
     projectWindowsNativeArtifact(artifact, env);
     const [call] = env.calls;
     expect(call?.file).toBe(
@@ -257,7 +321,7 @@ describe("private projection root verification", () => {
 
 describe("projection file ownership", () => {
   it("writes once, reuses identical bytes and replaces different bytes", () => {
-    const env = environment(report(exact));
+    const env = environment(report());
     const target = projectWindowsNativeArtifact(artifact, env);
     const written = readdirSync(join(target, ".."));
     expect(written).toEqual(["rea-windows-x64.node"]);
@@ -271,9 +335,9 @@ describe("projection file ownership", () => {
     expect(readdirSync(join(target, ".."))).toEqual(["rea-windows-x64.node"]);
   });
 
-  it("sets the owner while only the temporary file exists", () => {
+  it("selects only the exclusive temporary image before publication", () => {
     const seen: string[][] = [];
-    const base = environment(report(exact));
+    const base = environment(report());
     const env = {
       ...base,
       execFileSync: (
@@ -288,10 +352,60 @@ describe("projection file ownership", () => {
     expect(seen).toHaveLength(2);
     expect(seen[0]).toEqual([]);
     expect(seen[1]).toEqual([expect.stringMatching(/\.tmp$/u)]);
+    expect(base.calls[0]?.env).toMatchObject({
+      REA_NATIVE_PROJECTION_FILE: "",
+    });
+    expect(base.calls[1]?.env).toMatchObject({
+      REA_NATIVE_PROJECTION_FILE: seen[1]?.[0],
+    });
+  });
+
+  it("cleans up an unverified temporary image without publishing it", () => {
+    const env = environment(report(exact, exact, `${image}(A;;FA;;;BU)`));
+    expect(() => projectWindowsNativeArtifact(artifact, env)).toThrow(
+      expect.objectContaining({ check: "access" }),
+    );
+    expect(readdirSync(join(targetOf(artifact), ".."))).toEqual([]);
+  });
+
+  it("leaves a hard-linked caller file untouched", () => {
+    const target = targetOf(artifact);
+    const caller = join(home, "caller");
+    writeFileSync(caller, "unrelated");
+    mkdirSync(join(target, ".."), { recursive: true });
+    nodeFs.linkSync(caller, target);
+    const env = environment(report());
+    expect(() => projectWindowsNativeArtifact(artifact, env)).toThrow(
+      expect.objectContaining({ check: "filesystem" }),
+    );
+    expect(env.calls).toHaveLength(0);
+    expect(readFileSync(caller, "utf8")).toBe("unrelated");
+    expect(nodeFs.statSync(caller).nlink).toBe(2);
+  });
+
+  it("does not remove a path it could not create exclusively", () => {
+    const env = environment(report(), {
+      fs: {
+        ...nodeFs,
+        openSync: (path) => {
+          writeFileSync(path, "other writer");
+          throw Object.assign(new Error("already exists"), { code: "EEXIST" });
+        },
+      },
+    });
+    expect(() => projectWindowsNativeArtifact(artifact, env)).toThrow(
+      expect.objectContaining({ check: "write" }),
+    );
+    const directory = join(targetOf(artifact), "..");
+    const entries = readdirSync(directory);
+    expect(entries).toHaveLength(1);
+    expect(readFileSync(join(directory, entries[0] ?? ""), "utf8")).toBe(
+      "other writer",
+    );
   });
 
   it("removes the temporary file when the rename fails", () => {
-    const env = environment(report(exact), {
+    const env = environment(report(), {
       fs: {
         ...nodeFs,
         renameSync: () => {
@@ -306,7 +420,7 @@ describe("projection file ownership", () => {
   });
 
   it("accepts a rename failure when a concurrent start wrote identical bytes", () => {
-    const env = environment(report(exact), {
+    const env = environment(report(), {
       fs: {
         ...nodeFs,
         renameSync: (from, to) => {
@@ -323,8 +437,31 @@ describe("projection file ownership", () => {
     ]);
   });
 
+  it("requires private access on the winner of a concurrent rename", () => {
+    const env = environment((name) => {
+      const file = name === "rea-windows-x64.node" ? "" : image;
+      return report(exact, exact, file)(name);
+    });
+    const raced = {
+      ...env,
+      fs: {
+        ...nodeFs,
+        renameSync: (_: nodeFs.PathLike, to: nodeFs.PathLike) => {
+          writeFileSync(to, artifact);
+          throw new Error("target is mapped");
+        },
+      },
+    };
+    expect(() => projectWindowsNativeArtifact(artifact, raced)).toThrow(
+      expect.objectContaining({ check: "output" }),
+    );
+    expect(readdirSync(join(targetOf(artifact), ".."))).toEqual([
+      "rea-windows-x64.node",
+    ]);
+  });
+
   it("keeps the original error when cleanup also fails", () => {
-    const env = environment(report(exact), {
+    const env = environment(report(), {
       fs: {
         ...nodeFs,
         renameSync: () => {
@@ -344,9 +481,13 @@ describe("projection file ownership", () => {
   });
 
   it("names the leftover temporary file when only cleanup fails", () => {
-    const env = environment(report(exact), {
+    const env = environment(report(), {
       fs: {
         ...nodeFs,
+        renameSync: (_, to) => {
+          writeFileSync(to, artifact);
+          throw new Error("target is mapped");
+        },
         rmSync: () => {
           throw new Error("locked");
         },
@@ -361,7 +502,7 @@ describe("projection file ownership", () => {
   });
 
   it("refuses when the readback differs", () => {
-    const env = environment(report(exact), {
+    const env = environment(report(), {
       fs: {
         ...nodeFs,
         renameSync: (from, to) => {
@@ -376,7 +517,7 @@ describe("projection file ownership", () => {
   });
 
   it("reports a retryable failure when the second run fails", () => {
-    const env = environment(report(exact));
+    const env = environment(report());
     let runs = 0;
     expect(() =>
       projectWindowsNativeArtifact(artifact, {
@@ -393,8 +534,8 @@ describe("projection file ownership", () => {
   });
 
   it("refuses when the digest directory was not created", () => {
-    const env = environment(report(exact), {
-      execFileSync: () => report(exact),
+    const env = environment(report(), {
+      execFileSync: () => report()(undefined),
     });
     expect(() => projectWindowsNativeArtifact(artifact, env)).toThrow(
       expect.objectContaining({ check: "write" }),
