@@ -1660,7 +1660,7 @@ it("shares coverage locations across file orders and refreshes changed locations
   ]);
 });
 
-it("reads dense hits once and preserves sparse IDs after a dense prefix", async () => {
+it("reads dense hits once and preserves sparse and noncanonical IDs", async () => {
   const { default: coverage } =
     await import("../../../scripts/ci/coverage-merge-provider.mjs");
   const { default: Reporter } =
@@ -1689,6 +1689,12 @@ it("reads dense hits once and preserves sparse IDs after a dense prefix", async 
     statementMap: { 0: loc, 2: loc },
     s: { 0: 3, 2: 1 },
   });
+  map.addFileCoverage({
+    ...dense,
+    path: "noncanonical.ts",
+    statementMap: { 0: loc, "01": loc },
+    s: Object.defineProperty({ 0: 3, "01": 1 }, 1, { value: 7 }),
+  });
   const reporter = new Reporter({});
   reporter.onCoverage(map);
   expect(reads).toBe(1);
@@ -1698,6 +1704,7 @@ it("reads dense hits once and preserves sparse IDs after a dense prefix", async 
   ).toEqual({
     "dense.ts": [[0], [], []],
     "sparse.ts": { s: { 0: 3, 2: 1 }, f: {}, b: {} },
+    "noncanonical.ts": { s: { 0: 3, "01": 1 }, f: {}, b: {} },
   });
 });
 
