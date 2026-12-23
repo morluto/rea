@@ -1545,7 +1545,7 @@ it("shares coverage locations across file orders and refreshes changed locations
     reporter.onCoverage(map);
     const report = z.string().parse(reporter.coverage);
     const [, locations, hits] = z
-      .tuple([z.literal("v8"), z.string(), z.string()])
+      .tuple([z.literal("v9"), z.string(), z.string()])
       .parse(report.split(":"));
     const decode = (value: string) =>
       zstdDecompressSync(Buffer.from(value, "base64")).toString();
@@ -1618,6 +1618,7 @@ it("shares coverage locations across file orders and refreshes changed locations
       v5,
       v6,
       v7: "v7:" + locations + ":" + hits,
+      v8: "v8:" + locations + ":" + hits,
     };
   };
   const first = files(1, 2);
@@ -1644,6 +1645,7 @@ it("shares coverage locations across file orders and refreshes changed locations
     );
   };
   await provider.mergeReports([backward.report, forward.report, moved.report]);
+  await provider.mergeReports([backward.v8, forward.report, moved.v8]);
   await provider.mergeReports([backward.v7, forward.report, moved.v7]);
   await provider.mergeReports([backward.v6, forward.report, moved.v6]);
   await provider.mergeReports([backward.v5, forward.report, moved.v5]);
@@ -1653,7 +1655,7 @@ it("shares coverage locations across file orders and refreshes changed locations
   const legacy = zstdCompressSync(JSON.stringify(second)).toString("base64");
   await provider.mergeReports([first, legacy, moved.report]);
   expect(results).toEqual([
-    ...Array(7).fill([{ 9: 33 }, { 1: 5, 2: 7 }]),
+    ...Array(8).fill([{ 9: 33 }, { 1: 5, 2: 7 }]),
     [{ 1: 5, 2: 7 }, { 9: 33 }],
   ]);
 });
@@ -1732,15 +1734,60 @@ it("preserves open-ended, omitted and annotated positions across the coverage JS
   expect(packRanges(tables)).toBe(true);
   const packed = JSON.parse(JSON.stringify(tables));
   expect(packed[0]).toEqual([
-    [1, 2, 2, null],
+    [1, 2, 2],
     [8, 1, 1, 5],
   ]);
-  expect(packed[1]).toEqual([{ decl: [-8, 2, 2, null], loc: [0, 2, 2, null] }]);
+  expect(packed[1]).toEqual([{ decl: [-8, 2, 2], loc: [0, 2, 2] }]);
   expect(branch.loc).toBe(loc);
   for (const format of ["deltas", "rows"]) {
-    const copy = structuredClone(packed);
-    expect(unpackRanges(copy, format)).toBe(true);
-    expect(JSON.stringify(copy)).toBe(expected);
+    expect(unpackRanges(structuredClone(packed), format)).toBe(false);
+    const previous = [
+      [
+        [1, 2, 2, null],
+        [8, 1, 1, 5],
+      ],
+      [{ decl: [-8, 2, 2, null], loc: [0, 2, 2, null] }],
+      [{ ...branch, loc: [0, 2, 2, null] }],
+    ];
+    expect(unpackRanges(previous, format)).toBe(true);
+    expect(JSON.stringify(previous)).toBe(expected);
+  }
+  expect(unpackRanges(packed, "short-ranges")).toBe(true);
+  expect(JSON.stringify(packed)).toBe(expected);
+});
+
+it("keeps open single-line ranges distinct from finite zero columns", async () => {
+  const { packRanges, unpackRanges } =
+    await import("../../../scripts/ci/coverage-ranges.mjs");
+  const start = { line: 4, column: 0 };
+  const open = { start, end: { line: 4, column: null } };
+  const closed = { start, end: start };
+  const tables = [
+    [open, closed],
+    [],
+    [{ loc: open, type: "if", locations: [open], line: 4 }],
+  ];
+  const expected = JSON.stringify(tables);
+  expect(packRanges(tables)).toBe(true);
+  expect(tables).toEqual([
+    [
+      [4, 0],
+      [0, 0, 0, 0],
+    ],
+    [],
+    [["if", [[0, 0]], [0, 0]]],
+  ]);
+  expect(unpackRanges(tables, "short-ranges")).toBe(true);
+  expect(JSON.stringify(tables)).toBe(expected);
+  for (const range of [
+    [],
+    [1],
+    [1, null],
+    [1, 0, null],
+    [Number.MAX_SAFE_INTEGER, 0, 1],
+    [1, 2, 3, 4, 5],
+  ]) {
+    expect(unpackRanges([[range], [], []], "short-ranges")).toBe(false);
   }
 });
 
