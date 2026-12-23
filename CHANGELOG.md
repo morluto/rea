@@ -16,6 +16,8 @@
 
 - Start REA when only the Ghidra settings are invalid. Ghidra reports the setting to correct and stays unavailable, and every other tool works. [#8821](https://github.com/morluto/rea/issues/8821).
 
+- Report the missing Linux archive checksum when the Nix toolchain falls behind the Node.js version in `.nvmrc`.
+
 - Use the pinned Node.js headers and npm's matching `node-gyp` throughout the Nix package build.
 
 - Keep Node.js headers in the Nix development shell for offline native builds and exclude them from the installed REA runtime.
