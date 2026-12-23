@@ -75,43 +75,44 @@ it.each([
     ).toEqual({ status: "inferred", source });
   },
 );
-it("matches an interface referenced through a single-package multiname", () => {
-  const words = ["Catalog", "Base", "Labels"];
-  expect(
-    read(create, {
-      instanceHeader: [1, 2, 1, 1, 4],
-      constantPool: [
-        1,
-        1,
-        1,
-        4,
-        ...words.flatMap((name) => [name.length, ...Buffer.from(name)]),
-        2,
-        22,
-        0,
-        2,
-        1,
-        1,
-        5,
-        7,
-        1,
-        1,
-        7,
-        1,
-        2,
-        7,
-        1,
-        3,
-        9,
-        3,
-        1,
-      ],
-    }),
-  ).toEqual({
-    status: "inferred",
-    source: "class Catalog extends Base implements Labels",
-  });
-});
+it.each([true, false])(
+  "resolves an interface multiname with a separate QName present %s",
+  (alias) => {
+    const words = ["Catalog", "Base", "Labels"];
+    expect(
+      read(create, {
+        instanceHeader: [1, 2, 1, 1, alias ? 4 : 3],
+        constantPool: [
+          1,
+          1,
+          1,
+          4,
+          ...words.flatMap((name) => [name.length, ...Buffer.from(name)]),
+          2,
+          22,
+          0,
+          2,
+          1,
+          1,
+          alias ? 5 : 4,
+          7,
+          1,
+          1,
+          7,
+          1,
+          2,
+          ...(alias ? [7, 1, 3] : []),
+          9,
+          3,
+          1,
+        ],
+      }),
+    ).toEqual({
+      status: "inferred",
+      source: "class Catalog extends Base implements Labels",
+    });
+  },
+);
 it("keeps a colliding custom namespace opaque", () => {
   expect(
     read(create, {

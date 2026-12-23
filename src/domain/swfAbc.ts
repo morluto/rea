@@ -2,7 +2,11 @@ import { BinaryFormatFailure, BinaryReader } from "./binaryContainer.js";
 import type { Budget } from "./budget.js";
 import type { SwfAbc } from "./formatMetadata/swfMetadata.js";
 import { decodeUtf8PreservingBomOrNull } from "./strictUtf8.js";
-import { scriptClass, type ClassExport } from "./swfAbcDeclarations.js";
+import {
+  scriptClass,
+  type ClassExport,
+  type PublicName,
+} from "./swfAbcDeclarations.js";
 import { AbcCursor } from "./swfAbcCursor.js";
 import { ScriptStop } from "./swfActionSource.js";
 import { inferAvm2 } from "./swfAvm2.js";
@@ -24,7 +28,7 @@ const readPool = <T>(
 const readPools = (
   input: AbcCursor,
   budget: Budget,
-  publicNames: Map<string, number>,
+  publicNames: Map<string, PublicName>,
 ) => {
   const integers = readPool(input, 0, () => input.uint(32) | 0);
   const unsigned = readPool(input, 0, () => input.uint(32));
@@ -86,9 +90,14 @@ const readPools = (
         if (ns.kind === 22 && ns.name && !name.includes("."))
           qualifiedNames.add(id);
         const text = ns.name ? ns.name + "." + name : name;
-        if (ns.kind !== 22 || name.includes(".")) publicNames.set(text, 0);
+        const prior = publicNames.get(text);
+        if (ns.kind !== 22 || name.includes(".")) publicNames.set(text, null);
         else if (kind === 7)
-          publicNames.set(text, publicNames.has(text) ? 0 : id);
+          publicNames.set(
+            text,
+            prior === undefined || prior === "multiname" ? id : null,
+          );
+        else if (prior === undefined) publicNames.set(text, "multiname");
         return text;
       }
       case 15:
@@ -167,7 +176,7 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
   if (input.reader.u16(0) !== 16 || input.reader.u16(2) !== 46)
     throw new ScriptStop("unsupported", 0);
   input.offset = 4;
-  const publicNames = new Map<string, number>();
+  const publicNames = new Map<string, PublicName>();
   const pools = readPools(input, budget, publicNames);
   const reserve = (size: number) =>
     budget.charge(size, () => new ScriptStop("limited", input.offset));

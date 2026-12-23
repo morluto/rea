@@ -8,16 +8,18 @@ import {
 
 type Decoded = Extract<SwfAbc, { status: "decoded" }>;
 
+export type PublicName = number | "multiname" | null;
+
 export interface ClassExport {
   index: number;
   definition: Decoded["classes"][number];
-  names: ReadonlyMap<string, number>;
+  names: ReadonlyMap<string, PublicName>;
 }
 
 export const scriptClass = (
   rows: Decoded["classes"][number]["class_traits"],
   classes: Decoded["classes"],
-  names: ReadonlyMap<string, number>,
+  names: ReadonlyMap<string, PublicName>,
   opaqueClasses: ReadonlySet<number>,
 ): ClassExport | null => {
   const row = rows[0];
@@ -63,7 +65,7 @@ export const classDeclaration = (
   } else {
     const id = base && names.get(base);
     if (
-      !id ||
+      typeof id !== "number" ||
       base === name ||
       cursor.byte() !== 0x60 ||
       cursor.uint() !== id ||
