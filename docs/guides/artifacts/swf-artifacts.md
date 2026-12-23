@@ -494,8 +494,10 @@ nested conditions, alternatives and conditional expressions.
 Each branch in the body must finish by the start of the test. The test
 itself can contain choices, including a short-circuit call such as
 `while (ready ? check() : false)`. These paths must each supply one
-value and rejoin before the branch back to the body. A jump across
-either boundary or into a second loop prevents reconstruction.
+value and rejoin before the branch back to the body. A nested loop
+must finish before its enclosing test and stay within its conditional
+arm. A jump between loop bodies prevents reconstruction. More than
+32 nested loops return `limited`.
 For a branch that jumps when `x >= 5` is false, the fallthrough arm reads
 `if ((x >= 5))`. Keeping the original comparison preserves its behavior
 when either operand is `NaN`.
