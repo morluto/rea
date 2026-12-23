@@ -35,9 +35,7 @@ export const toolAdmission = (
       }
     : undefined;
 
-const runAdmission = (
-  source: ServerAnalysisSource,
-): WithAdmittedAnalysis =>
+const runAdmission = (source: ServerAnalysisSource): WithAdmittedAnalysis =>
   source.kind === "session"
     ? (operationName, signal, operation) =>
         currentMcpToolRequest()?.admit(
