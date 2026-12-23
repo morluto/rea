@@ -81,7 +81,7 @@ export const devicetreeFixture = (
     lastCompatibleVersion,
     0,
     namesBlock.length,
-    body.length,
+    version >= 17 ? body.length : 0,
   );
   const reservations = Buffer.alloc(32);
   reservations.writeBigUInt64BE(0x80000000n, 0);
