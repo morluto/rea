@@ -8,10 +8,7 @@ import {
   type SolidityAbi,
   type SolidityAbiFailure,
 } from "../domain/evm/solidityAbi.js";
-import {
-  matchAbiPayload,
-  type AbiPayloadFailure,
-} from "../domain/evm/solidityAbiMatch.js";
+import { matchAbiPayload } from "../domain/evm/solidityAbiMatch.js";
 import {
   abiPayloadSelection,
   solidityAbiPayloadBudgetLimit,
@@ -77,40 +74,17 @@ const readAbi = (bytes: Uint8Array): SolidityAbi => {
   return abi.value;
 };
 
-const FUNCTION_FAILURES: Readonly<
-  Record<
-    AbiPayloadFailure,
-    { readonly problem: string; readonly remediationAction: string }
-  >
-> = {
-  function_not_in_abi: {
-    problem: "The selected ABI has no usable function with the signature",
-    remediationAction:
-      "Set function to a canonical signature from the ABI: the name and parameter types only, without spaces, parameter names or return types, for example balanceOf(address). Write uint256 rather than uint, and a struct as its field types in parentheses.",
-  },
-  function_outputs_unusable: {
-    problem:
-      "The selected ABI declares return types that REA cannot decode for",
-    remediationAction:
-      "Select an ABI file whose outputs for this function are valid compiler-emitted ABI types. Fixed-point types are not supported. Calldata for this function can still be decoded.",
-  },
-};
-
-const functionFailure = (
-  failure: AbiPayloadFailure,
-  signature: string | undefined,
-): AnalysisInputError => {
-  const { problem, remediationAction } = FUNCTION_FAILURES[failure];
-  return new AnalysisInputError(
+const functionNotInAbi = (signature: string | undefined): AnalysisInputError =>
+  new AnalysisInputError(
     OPERATION,
     {
       conformsToInputContract: true,
-      userMessage: `${problem} ${JSON.stringify(signature)}.`,
-      remediationAction,
+      userMessage: `The selected ABI has no usable function with the signature ${JSON.stringify(signature)}.`,
+      remediationAction:
+        "Set function to a canonical signature from the ABI: the name and parameter types only, without spaces, parameter names or return types, for example balanceOf(address). Write uint256 rather than uint, and a struct as its field types in parentheses.",
     },
     [{ path: ["function"], reason: "invalid_value" }],
   );
-};
 
 const keccakUnavailable = (): AnalysisCapabilityUnavailableError =>
   new AnalysisCapabilityUnavailableError(
@@ -187,7 +161,7 @@ export class SolidityAbiPayloadProvider implements SolidityAbiPayloadPort {
           abiPayloadSelection(input),
           input.max_decoded_words,
         );
-        if (!matched.ok) throw functionFailure(matched.error, input.function);
+        if (!matched.ok) throw functionNotInAbi(input.function);
         return {
           artifact: { ...source.identity, encoding: input.encoding },
           payload: {

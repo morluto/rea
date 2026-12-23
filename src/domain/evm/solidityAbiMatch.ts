@@ -57,7 +57,12 @@ const abiCandidateSchema = z.strictObject({
     "caller_signature",
   ]),
   ...abiDecodedShape,
-  status: z.enum(["decoded", "malformed", "topic_count_mismatch"]),
+  status: z.enum([
+    "decoded",
+    "malformed",
+    "topic_count_mismatch",
+    "outputs_unusable",
+  ]),
   indexed: z.array(indexedValueSchema),
   panic_reason: z.string().min(1).nullable(),
 });
@@ -91,9 +96,7 @@ export type AbiPayloadSelection =
   | { readonly role: "return_data"; readonly function: string }
   | { readonly role: "event_log"; readonly topics: readonly string[] };
 
-export type AbiPayloadFailure =
-  | "function_not_in_abi"
-  | "function_outputs_unusable";
+export type AbiPayloadFailure = "function_not_in_abi";
 
 type AbiFunction = Extract<AbiItem, { kind: "function" }>;
 type AbiError = Extract<AbiItem, { kind: "error" }>;
@@ -225,13 +228,15 @@ const decodeIndexed = (
   value: string,
 ): IndexedValue => {
   const { key: path, type } = parameter;
-  if (type.dynamic || type.kind === "array" || type.kind === "tuple")
+  if (type.dynamic || type.kind === "array" || type.kind === "tuple") {
+    chargeAbiLabel(budget, path.length + type.canonical.length);
     return {
       topic,
       path,
       type: type.canonical,
       content: { kind: "indexed_hash", value },
     };
+  }
   const { values } = decodeAbiParameters(
     [parameter],
     Buffer.from(value.slice(2), "hex"),
@@ -327,20 +332,16 @@ export const matchAbiPayload = (
         .filter((item) => item.kind === "function")
         .filter(({ signature }) => signature === selection.function);
       if (functions.length === 0) return err("function_not_in_abi");
-      const candidates = functions.flatMap((item) =>
-        item.outputs.ok
-          ? [
-              candidate(budget, item, {
-                identified_by: "caller_signature",
-                ...decodeAbiParameters(item.outputs.value, payload, 0, budget),
-                indexed: [],
-              }),
-            ]
-          : [],
+      const candidates = functions.map((item) =>
+        candidate(budget, item, {
+          identified_by: "caller_signature",
+          indexed: [],
+          ...(item.outputs.ok
+            ? decodeAbiParameters(item.outputs.value, payload, 0, budget)
+            : { status: "outputs_unusable", values: [], notes: [] }),
+        }),
       );
-      return candidates.length === 0
-        ? err("function_outputs_unusable")
-        : ok(matched(null, candidates, payload, "unmatched_selector"));
+      return ok(matched(null, candidates, payload, "unmatched_selector"));
     }
   }
 };

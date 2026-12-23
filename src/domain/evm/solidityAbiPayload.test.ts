@@ -269,6 +269,32 @@ describe("ABI return data", () => {
     });
   });
 
+  it.each([
+    [[uint("")], "ambiguous", ["decoded", "outputs_unusable"]],
+    [undefined, "unique", ["outputs_unusable"]],
+  ])(
+    "keeps a declaration with unusable outputs beside %j",
+    (usable, expected, statuses) => {
+      const parsed = parseSolidityAbi(
+        JSON.stringify([
+          ...(usable === undefined ? [] : [fn("rate", [], usable)]),
+          fn("rate", [], [{ type: "fixed128x18" }]),
+        ]),
+      );
+      if (!parsed.ok) throw new Error(parsed.error);
+      const result = matchAbiPayload(
+        parsed.value.items,
+        bytes(word(2)),
+        { role: "return_data", function: "rate()" },
+        100,
+      );
+      if (!result.ok) throw new Error(result.error);
+      const value = matchSchema.parse(result.value);
+      expect(value.match).toBe(expected);
+      expect(value.candidates.map(({ status }) => status)).toEqual(statuses);
+    },
+  );
+
   it("refuses a signature the ABI does not declare", () => {
     expect(
       attempt(abi, bytes(), { role: "return_data", function: "read" }),
@@ -391,6 +417,20 @@ describe("ABI payload limits and selection", () => {
         }),
       }),
     );
+  });
+
+  it("counts the names of indexed values reported as hashes", () => {
+    const abi = [event("E", [["n".repeat(32_000), "string", true]], true)];
+    const log = {
+      role: "event_log",
+      topics: [`0x${"ab".repeat(32)}`],
+    } as const;
+    expect(() => attempt(abi, bytes(), log, 1000)).toThrow(
+      expect.objectContaining({
+        failure: expect.objectContaining({ kind: "limit" }),
+      }),
+    );
+    expect(attempt(abi, bytes(), log, 1010).ok).toBe(true);
   });
 
   const base = {

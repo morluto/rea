@@ -142,27 +142,14 @@ describe("decode_solidity_abi_payload", () => {
     });
   });
 
-  it.each([
-    ["balanceOf(address owner)", "no usable function"],
-    ["rate()", "cannot decode"],
-  ])("explains why %s has no decodable return data", async (name, problem) => {
-    const abi = JSON.stringify([
-      ...(JSON.parse(ABI) as { abi: unknown[] }).abi,
-      {
-        type: "function",
-        name: "rate",
-        inputs: [],
-        outputs: [{ type: "fixed128x18" }],
-      },
-    ]);
-    const input = await files(abi, PAYLOAD);
+  it("explains a function signature the ABI does not declare", async () => {
+    const input = await files(ABI, PAYLOAD);
     const error = await failure({
       ...input,
       role: "return_data",
-      function: name,
+      function: "balanceOf(address owner)",
     });
     expect(error._tag).toBe("AnalysisInputError");
-    expect(error.userMessage).toContain(problem);
     expect(projectAnalysisError(error).details).toMatchObject({
       issues: [{ path: ["function"], reason: "invalid_value" }],
     });

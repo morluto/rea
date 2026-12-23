@@ -88,7 +88,8 @@ an ERC-20 `Transfer` declaration is used for an ERC-721 log.
 `abi.rejected` lists what REA could not use, with the entry's index and a
 reason. The rest of the ABI is still used. When `part` is `entry`, the whole entry
 is unavailable. When it is `outputs`, only the function's return data cannot be
-decoded.
+decoded; such a function stays a `return_data` candidate with the status
+`outputs_unusable`.
 
 Types must be written as the compiler emits them, such as `uint256` rather than
 `uint`. Fixed-point types are not supported.
