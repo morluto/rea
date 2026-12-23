@@ -500,6 +500,38 @@ describe.each([
     },
   );
 
+  it.each([
+    ["member", { name: "a", data: "x" }, 513],
+    [
+      "pax header",
+      { name: "Global", type: "g", data: paxRecords({ uname: "builder" }) },
+      1023,
+    ],
+  ] as const)(
+    "locates nonzero %s padding in the tar stream and keeps the next file",
+    async (_, first, offset) => {
+      const body = tarFixture([first, { name: "next", data: "ok" }]);
+      body[offset] = 0x41;
+      body[2047] = 0xff;
+      const result = await read(compression === "gzip" ? gzipSync(body) : body);
+      expect(result.contents.get("next")).toBe("ok");
+      if (first.name === "a") expect(result.contents.get("a")).toBe("x");
+      expect(result.metadata).toMatchObject({
+        end_state: "end-marker",
+        end_offset: 2048,
+        trailing_nonzero_bytes: 0,
+      });
+      expect(result.coverage).toEqual([
+        {
+          status: "unknown",
+          limitations: [
+            `The first nonzero byte in block padding is at tar stream offset ${String(offset)}. It is outside the declared data.`,
+          ],
+        },
+      ]);
+    },
+  );
+
   it("reports a non-zero second end block and counts the remaining data", async () => {
     const body = Buffer.concat([
       tarMembers([{ name: "a.txt", data: "a" }]),
