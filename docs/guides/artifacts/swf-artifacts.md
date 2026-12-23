@@ -146,6 +146,13 @@ For example, a discarded method result may appear as
 before looking up the callee. The reader accepts literal arguments and stops
 when printing a call could reorder reads or side effects.
 
+Array and object initializers use the same argument order. For example,
+pushing `30`, `20`, `10` and the count `3` before `InitArray` produces
+`[10, 20, 30]`. Literal collections can be nested. Object keys must be
+distinct string literals. Movies before version 7 compare keys without
+regard to case. A `__proto__` key or an element with a deferred read stops
+reconstruction.
+
 The reader can show a `for` loop when an assignment immediately before the
 test and an increment or decrement at the end of the body use the same
 variable. Other supported loops appear as `while`. The original source

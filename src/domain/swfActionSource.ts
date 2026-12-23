@@ -285,6 +285,38 @@ const readOperands = (
   return pool;
 };
 
+const literalList = (source: ScriptExpressions, objectVersion?: number) => {
+  const offset = source.offset;
+  const count = source.pop().operand;
+  if (typeof count !== "number" || !Number.isInteger(count) || count < 0)
+    throw new ScriptStop("unsupported", offset);
+  const keys = objectVersion === undefined ? undefined : new Set<string>();
+  if (count * (keys ? 2 : 1) > source.stack.length)
+    throw new ScriptStop("malformed", offset);
+  const args: string[] = [];
+  for (let i = 0; i < count; i++) {
+    const arg = source.pop();
+    if (
+      arg.literal === undefined &&
+      typeof arg.operand !== "number" &&
+      arg.operand !== "constant" &&
+      arg.operand !== "undefined"
+    )
+      throw new ScriptStop("unsupported", offset);
+    if (keys && objectVersion !== undefined) {
+      const key = source.pop();
+      if (key.literal === undefined)
+        throw new ScriptStop("unsupported", offset);
+      const name = objectVersion < 7 ? key.literal.toLowerCase() : key.literal;
+      if (name === "__proto__" || keys.has(name))
+        throw new ScriptStop("unsupported", offset);
+      keys.add(name);
+      args.push(key.text + ": " + arg.text);
+    } else args.push(arg.text);
+  }
+  return args.join(", ");
+};
+
 const readCall = (
   code: number,
   source: ScriptExpressions,
@@ -308,24 +340,9 @@ const readCall = (
       callee = `(${receiver.text})[${name.text}]`;
     }
   } else callee = variable(identifier(name, offset), bindings, offset);
-  const count = source.pop().operand;
-  if (typeof count !== "number" || !Number.isInteger(count) || count < 0)
-    throw new ScriptStop("unsupported", offset);
-  if (count > source.stack.length) throw new ScriptStop("malformed", offset);
-  const args: string[] = [];
-  for (let i = 0; i < count; i++) {
-    const arg = source.pop();
-    if (
-      arg.literal === undefined &&
-      typeof arg.operand !== "number" &&
-      arg.operand !== "constant" &&
-      arg.operand !== "undefined"
-    )
-      throw new ScriptStop("unsupported", offset);
-    args.push(arg.text);
-  }
+  const args = literalList(source);
   const prefix = code === 0x40 || code === 0x53 ? "new " : "";
-  pushOperand(source, `${prefix}${callee}(${args.join(", ")})`, "call");
+  pushOperand(source, `${prefix}${callee}(${args})`, "call");
 };
 
 interface VariableWrite {
@@ -563,6 +580,13 @@ export const inferAvm1 = (
           )
             throw new ScriptStop("unsupported", offset);
           source.emit(`return ${source.pop().text};`);
+          continue;
+        }
+        if (version >= 5 && (code === 0x42 || code === 0x43)) {
+          const list = literalList(source, code === 0x43 ? version : undefined);
+          const text =
+            code === 0x42 ? "[" + list + "]" : list ? "{ " + list + " }" : "{}";
+          pushOperand(source, text, "constant");
           continue;
         }
         if (code < 0x80) {
