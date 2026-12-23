@@ -17,6 +17,7 @@ import { artifactExpansionBudgetBytes } from "./artifactExpansionBudget.js";
 import { BinaryReader } from "./binaryContainer.js";
 import { inspectAbc } from "./swfAbc.js";
 import { inferAvm1 } from "./swfActionSource.js";
+import { readClipActions } from "./swfClipActions.js";
 import { readButton } from "./swfButton.js";
 import { Budget } from "./budget.js";
 import { decodeUtf8PreservingBomOrNull } from "./strictUtf8.js";
@@ -205,14 +206,27 @@ class SwfTags {
     timeline: NonNullable<SwfScriptMetadata["timeline"]>,
   ): SwfResult<void> {
     if (code === 12 || code === 59 || code === 72 || code === 82)
-      return this.#readScript(
-        code,
-        tagOffset,
-        payloadOffset,
-        bytes,
-        null,
+      return this.#readScript(code, tagOffset, payloadOffset, bytes, {
         timeline,
+      });
+    if (code === 26) {
+      const result = readClipActions(
+        new BinaryReader(bytes, true, "swf"),
+        this.version,
+        (start, end, clip) =>
+          this.#readScript(
+            code,
+            tagOffset,
+            payloadOffset + start,
+            bytes.subarray(start, end),
+            { timeline, clip },
+          ).ok,
       );
+      if (result === "malformed")
+        return malformed("SWF clip action records have invalid bounds.");
+      if (result === "limited") return this.#scriptLimit();
+      return ok(undefined);
+    }
     if (timeline.sprite_id !== null) return ok(undefined);
     switch (code) {
       case 7:
@@ -226,7 +240,7 @@ class SwfTags {
               tagOffset,
               payloadOffset + start,
               bytes.subarray(start, end),
-              button,
+              { button },
             ).ok,
         );
         if (result === "malformed")
@@ -285,8 +299,7 @@ class SwfTags {
     tagOffset: number,
     payloadOffset: number,
     bytes: Buffer,
-    button: Required<SwfScriptMetadata>["button"],
-    timeline: Required<SwfScriptMetadata>["timeline"] = null,
+    context: Pick<SwfScriptMetadata, "button" | "timeline" | "clip">,
   ): SwfResult<void> {
     if (this.scripts.length === this.limits.tag_count)
       return this.#scriptLimit();
@@ -316,8 +329,9 @@ class SwfTags {
       metadata: {
         kind: "swf-script",
         tag_code: code,
-        button,
-        timeline,
+        button: null,
+        timeline: null,
+        ...context,
         normalized_tag_offset: HEADER_BYTES + tagOffset,
         normalized_payload_offset: HEADER_BYTES + payloadOffset + headerBytes,
         init_sprite_id: code === 59 ? reader.u16(0) : null,

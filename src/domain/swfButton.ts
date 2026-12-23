@@ -1,5 +1,6 @@
 import type { BinaryReader } from "./binaryContainer.js";
 import type { SwfScriptMetadata } from "./formatMetadata/swfMetadata.js";
+import { afterMatrix } from "./swfDisplayFields.js";
 
 type Button = NonNullable<SwfScriptMetadata["button"]>;
 
@@ -14,27 +15,6 @@ const transitions: Button["events"] = [
   "idleToOverDown",
   "overDownToIdle",
 ];
-
-const afterMatrix = (bytes: Buffer, offset: number): number => {
-  let bit = offset * 8;
-  const read = (count: number) => {
-    let n = 0;
-    for (let i = 0; i < count; i++, bit++) {
-      const b = bytes[bit >> 3];
-      if (b === undefined) return Number.NaN;
-      n = 2 * n + ((b >> (7 - (bit & 7))) & 1);
-    }
-    return n;
-  };
-  const pair = () => {
-    const width = read(5);
-    bit += 2 * width;
-  };
-  if (read(1)) pair();
-  if (read(1)) pair();
-  pair();
-  return Math.ceil(bit / 8);
-};
 
 const legacyActions = (bytes: Buffer): number => {
   let at = 2;

@@ -131,6 +131,8 @@
 
 - Reject unsupported report formats before `rea config`, `evidence-export`, `setup` or `update` changes files. [#22735](https://github.com/morluto/rea/pull/22735). Thanks @Plastic-time.
 
+- Inspect and extract individual movie clip handlers from SWF `PlaceObject2` tags, including key events and placements inside sprites. [#3614](https://github.com/morluto/rea/issues/3614).
+
 - Inspect and extract AVM1 button handlers with their event and key conditions, including multiple handlers on a single SWF button. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Have `rea doctor` name the client or shared skill in setup commands for missing registrations or a missing skill. [#22570](https://github.com/morluto/rea/pull/22570). Thanks @Plastic-time.
