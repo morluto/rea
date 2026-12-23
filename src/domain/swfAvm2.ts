@@ -12,7 +12,7 @@ import { guardedBlock, type Region } from "./swfAvm2Catch.js";
 import type { Budget } from "./budget.js";
 import type { AbcPools } from "./swfAbc.js";
 import { Avm2Branches } from "./swfAvm2Branches.js";
-import { conversions } from "./swfAvm2Conversions.js";
+import { conversions, stackUpdates } from "./swfAvm2Conversions.js";
 import { Avm2Locals, type LocalLimits } from "./swfAvm2Locals.js";
 import { classDeclaration, type ClassExport } from "./swfAbcDeclarations.js";
 import { AbcCursor } from "./swfAbcCursor.js";
@@ -296,6 +296,7 @@ export const inferAvm2 = (
       const operation = binaryInstructions.get(op);
       const prefix = unary.get(op);
       const conversion = conversions.get(op);
+      const update = stackUpdates.get(op);
       const value = constants.get(op);
       if (op >= 0x0c && op <= 0x1a) branches.branch(op, input);
       else if (value)
@@ -315,10 +316,8 @@ export const inferAvm2 = (
           `${prefix}(${source.pop().text})`,
           op === 0x95 ? "string" : undefined,
         );
-      else if (op === 0x91 || op === 0x93)
-        source.push(
-          `(${lexical("Number")}(${source.pop().text}) ${op === 0x91 ? "+" : "-"} 1)`,
-        );
+      else if (update)
+        source.push(locals.updatedValue(source.pop().text, update));
       else if (conversion)
         source.push(`${lexical(conversion)}(${source.pop().text})`);
       else
@@ -348,12 +347,6 @@ export const inferAvm2 = (
           }
           case 0x2f:
             source.push(doubleLiteral(input, pools));
-            break;
-          case 0xc0:
-          case 0xc1:
-            source.push(
-              `int(int(${source.pop().text}) ${op === 0xc0 ? "+" : "-"} 1)`,
-            );
             break;
           case 0xc4:
             source.push(`int(-int(${source.pop().text}))`);

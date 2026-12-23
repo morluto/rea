@@ -408,6 +408,11 @@ read and the write. A temporary such as `receiver4` keeps the result of
 the loop test needs the receiver on every pass, the listing places the
 lookup and exit check inside `while (true)`.
 
+For a direct return such as `return value++`, a temporary holds the
+value from before the update. In `return ++value` the increment comes
+first. If the compiler converts only the copy assigned to a register,
+the listing keeps that conversion out of the returned value.
+
 A field or indexed update can also duplicate a value before copying it to
 a fresh register. For example, a getter in `return item.n++` must run only
 once. A temporary holds the original value when the copy needs an integer
