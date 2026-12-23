@@ -146,8 +146,32 @@ function expand(values) {
   return counts;
 }
 
+function unpackColumns(columns) {
+  if (
+    !Array.isArray(columns) ||
+    columns.length !== 4 ||
+    !columns.every(
+      (column) => Array.isArray(column) && column.length === columns[0].length,
+    )
+  )
+    throw new Error("Invalid coverage locations");
+  const [names, statements, functions, branches] = columns;
+  const maps = Object.create(null);
+  for (let i = 0; i < names.length; i++) {
+    const name = names[i];
+    if (typeof name !== "string" || Object.hasOwn(maps, name))
+      throw new Error("Invalid coverage locations");
+    maps[name] = [statements[i], functions[i], branches[i]];
+  }
+  return maps;
+}
+
 function decodeLocations(raw, packed) {
-  const maps = JSON.parse(raw.toString());
+  let maps = JSON.parse(raw.toString());
+  if (packed === "columns") {
+    maps = unpackColumns(maps);
+    packed = "binary-span";
+  }
   if (!packed) return maps;
   const keyed =
     packed === "keyed" || packed === "implicit-if" || packed === "binary-span";
@@ -253,6 +277,7 @@ const locationPacking = new Map([
   ["v16:", "keyed"],
   ["v17:", "implicit-if"],
   ["v18:", "binary-span"],
+  ["v19:", "columns"],
 ]);
 
 function createCoverageMerger(coverage) {
@@ -320,7 +345,7 @@ function createCoverageMerger(coverage) {
     const options = {
       compact,
       branchPairs: [],
-      pairs: ["v16:", "v17:", "v18:"].includes(prefix),
+      pairs: ["v16:", "v17:", "v18:", "v19:"].includes(prefix),
       firstPair: previous.merged === 1,
       counterIds,
     };

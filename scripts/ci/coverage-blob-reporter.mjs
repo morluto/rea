@@ -55,6 +55,20 @@ function packLocations(name, map) {
   return map.path === name ? tables : [map.path, ...tables];
 }
 
+function encodeLocations(locations) {
+  const names = Object.keys(locations).sort();
+  const rows = names.map((name) => locations[name]);
+  if (
+    rows.length > 1 &&
+    rows.every((row) => Array.isArray(row) && row.length === 3)
+  ) {
+    const columns = [names, ...[0, 1, 2].map((i) => rows.map((row) => row[i]))];
+    return `v19:${encode(columns)}`;
+  }
+  const maps = Object.fromEntries(names.map((name, i) => [name, rows[i]]));
+  return `v18:${encode(maps)}`;
+}
+
 function blobProjects(projects) {
   const servers = new Set();
   return projects.map((project) => {
@@ -108,11 +122,6 @@ export default class CoverageBlobReporter extends ReportersMap.blob {
       counters[name] = packCounters(s, f, b);
       locations[name] = packLocations(name, map);
     }
-    const maps = Object.fromEntries(
-      Object.keys(locations)
-        .sort()
-        .map((name) => [name, locations[name]]),
-    );
-    super.onCoverage(`v18:${encode(maps)}:${encode(counters)}`);
+    super.onCoverage(`${encodeLocations(locations)}:${encode(counters)}`);
   }
 }
