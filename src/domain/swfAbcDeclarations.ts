@@ -123,12 +123,8 @@ export const classDeclaration = (
     return false;
   const cursor = new AbcCursor(input.reader);
   cursor.offset = 2;
-  let op = cursor.byte();
-  while (op === 0xf0 || op === 0xf1) {
-    cursor.readPosition(op, strings);
-    op = cursor.byte();
-  }
-  if (op !== 0x64) return false;
+  cursor.skipDebug(strings);
+  if (cursor.byte() !== 0x64) return false;
   const setup = cursor.offset;
   const { name, base, interfaces, is_sealed, is_final } = definition;
   const isInterface = definition.kind === "interface";
@@ -159,6 +155,7 @@ export const classDeclaration = (
     cursor.uint() !== names.get(name)
   )
     return false;
+  cursor.skipDebug(strings);
   const start = cursor.offset;
   const next = cursor.byte();
   if (

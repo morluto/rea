@@ -325,9 +325,9 @@ A script initializer that exports one public class or interface can
 produce a declaration such as
 `final class Catalog extends Base implements NumericLabels`. The reader
 checks the export, the class record and the entire instruction sequence.
-Source file and line records between the initial scope setup and the
-global scope lookup do not change the declaration. Byte offsets still
-include those records. A file record must refer to an existing string.
+Source file, line and local debug records can appear before the global
+scope lookup and after the export. Byte offsets still include those
+records. A file record must refer to an existing string.
 Look up the class in `classes` for its members and their method indexes.
 A compiler can install functions on the class before exporting it. A line
 such as `static var trace:Function = AVM2.newfunction(12);` inside the
@@ -586,7 +586,9 @@ reconstruction.
 
 The handler's assignment identifies the catch register. Its matching null
 initializer can appear before, between or after other local initializers.
-The reader decodes these initializers before looking for a conditional
+Debug records can separate these initializers or appear between scope
+restoration and the catch conversion. Each record must end within the
+same region. The reader decodes these initializers before looking for a conditional
 return. A type or register number inside an initializer cannot introduce
 a branch. A missing or repeated catch initializer keeps the method opaque. Both
 paths can refer to the remaining locals in their original order. For example, `var local4 = null;`
