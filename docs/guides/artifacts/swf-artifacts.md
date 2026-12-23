@@ -653,6 +653,11 @@ for the block itself uses an offset from the start of the ABC file.
 An unsupported version, incomplete structure or exhausted allowance still
 leaves the original ABC available.
 
+The instructions `coerce_b`, `coerce_i`, `coerce_d` and `coerce_u` print as
+`Boolean(value)`, `int(value)`, `Number(value)` and `uint(value)`, just like
+their corresponding conversions. This also applies to an integer
+conversion after a counter update or before a `try` block.
+
 A string conversion prints as `String(value)`. A coercion to a string or
 object maps both `null` and `undefined` to `null`. The listing keeps
 `AVM2.coerce_s(value)` or `AVM2.coerce_o(value)` as pseudocode when that

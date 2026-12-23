@@ -326,9 +326,7 @@ export class Avm2Locals {
         return;
       }
       const next =
-        code[input.offset] === 0x73
-          ? code[input.offset + 1]
-          : code[input.offset];
+        conversion(input) === "int" ? code[input.offset + 1] : reload;
       if (!source.stack.length || source.pop().text !== name)
         throw new ScriptStop("unsupported", source.offset);
       if (source.stack.length === 1 && code[input.offset] === 0x66) {

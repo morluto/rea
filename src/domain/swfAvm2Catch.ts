@@ -2,6 +2,7 @@ import { coerce, integerOperations, operationCall } from "./swfAvm2Values.js";
 import type { SwfScriptSource } from "./formatMetadata/swfMetadata.js";
 import { AbcCursor } from "./swfAbcCursor.js";
 import { block, type Avm2Branches } from "./swfAvm2Branches.js";
+import { conversions } from "./swfAvm2Conversions.js";
 import { Avm2Locals } from "./swfAvm2Locals.js";
 import type { ClassExport, PublicName } from "./swfAbcDeclarations.js";
 import {
@@ -117,7 +118,8 @@ const initialValue = (input: AbcCursor, region: Region, locals: Avm2Locals) => {
       const right = signedByte();
       const op = integerOperations.get(input.byte());
       if (!op) throw new ScriptStop("unsupported", offset);
-      requireByte(input, 0x73);
+      if (conversions.get(input.byte()) !== "int")
+        throw new ScriptStop("unsupported", input.offset - 1);
       return source.push(
         `${lexical("int")}(${operationCall(op, left, right, lexical)})`,
       );

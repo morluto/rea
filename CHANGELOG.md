@@ -56,6 +56,8 @@
 
 - Inspect [ActionScript 3 classes and methods](docs/guides/artifacts/swf-artifacts.md#read-actionscript-3-methods) in ABC 46.16 blocks. Follow inheritance, interfaces, traits and static assignments before and after export. Class and interface declarations can include source position records in their initializers. Read typed signatures, defaults, namespaces, nested Vector types, rest or arguments arrays and parameters captured by closures, including in debug builds.
 
+- Recognize ActionScript 3 Boolean and numeric coercion aliases, including integer conversions after counter updates and before `try`. [#23813](https://github.com/morluto/rea/pull/23813). Thanks @XiaoBinGan.
+
 - Trace ActionScript 3 calls, constructors, field and indexed updates, comparisons with postfix updates, enumeration, casts, default XML namespace assignments, nested conditions and loops, switches with shared labels, typed catches, rethrows and fallback returns. Listings use temporary variables and explicit AVM2 operations to show when expressions are evaluated and converted.
 
 - Recognize guarded `break`, `continue`, `return` and `throw` statements in ActionScript 3 loops whose test follows the body.
