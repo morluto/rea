@@ -20,7 +20,7 @@
 
 - Install REA on x86_64 or aarch64 Linux with [a Nix profile or the NixOS module](docs/getting-started/installation.md#nixos). Set `programs.rea.enable` in the NixOS module for a system installation or in the [Home Manager module](docs/getting-started/installation.md#home-manager) for one user. Run `rea setup` per user. Thanks @flakesonnix for [the original flake and smoke tests](https://github.com/morluto/rea/pull/4096).
 
-- Keep Claude Code, Codex and Cursor on the selected Nix generation through upgrades and rollbacks. Run the chosen profile’s `bin/rea setup` to switch profiles or repair stale paths. Setup through a temporary build link saves the verified store paths. [Uninstall before removing the profile entry](docs/getting-started/installation.md#remove-a-nix-installation) so REA can identify its client registrations. If the launcher is already gone, restore the profile before retrying. Home Manager profiles keep their stable launcher too. [#23781](https://github.com/morluto/rea/pull/23781). Thanks @XiaoBinGan.
+- Keep Claude Code, Codex and Cursor on the selected Nix generation through upgrades and rollbacks. Run the chosen profile’s `bin/rea setup` to switch profiles or repair stale paths. Setup through a temporary build link saves the verified store paths. [Uninstall before removing the profile entry](docs/getting-started/installation.md#remove-a-nix-installation) so REA can identify its client registrations. If the launcher is already gone, restore the profile before retrying. This also works with [Home Manager profiles](https://github.com/morluto/rea/pull/23781) and [prerelease packages](https://github.com/morluto/rea/pull/23838). Thanks @XiaoBinGan.
 
 - Format the flake and package files with `nix fmt -- flake.nix nix/*.nix`. The Nix checks use the same pinned formatter.
 
@@ -28,7 +28,7 @@
 
 - Use `nix develop` for pinned Node.js, npm, native headers and TypeScript checks. Nix verifies the Node.js archive for `.nvmrc` and builds from the npm lockfile, skipping downloads for incompatible optional packages. Edits to excluded tests, fixtures or CI helpers no longer trigger package rebuilds. The npm integrity pin still applies. The installed runtime omits the build headers.
 
-- Run `nix flake check` to verify the development shell’s tools, installed CLI, MCP server, client setup, [Home Manager profile changes](docs/getting-started/installation.md#home-manager) and NixOS module. [Boot a NixOS guest](docs/getting-started/installation.md#declarative-nixos-installation) with `nix build .#nixos-test --no-link -L` to test system and per-user installations.
+- Run `nix flake check` to verify the development shell, native npm tools, installed CLI, MCP server, client setup, [Home Manager profile changes](docs/getting-started/installation.md#home-manager) and NixOS module. [Boot a NixOS guest](docs/getting-started/installation.md#declarative-nixos-installation) with `nix build .#nixos-test --no-link -L` to test system and per-user installations.
 
 - Give a slow Java 15 seconds to answer the Ghidra readiness check, and suggest trying again instead of replacing the JDK when it does not answer in time.
 
@@ -38,11 +38,13 @@
 
 - Check every Mach-O slice range before listing the first slice, so a later out-of-bounds range cannot leave a partial listing.
 
+- Accept the [last available AVM1 register](https://github.com/morluto/rea/pull/23845) as a catch binding. Thanks @XiaoBinGan.
+
 - Keep prefix counter updates inside ActionScript 3 loop tests, including the final comparison and tests that start with debug records.
 
 - [Inspect and extract ActionScript](docs/guides/artifacts/swf-artifacts.md#find-a-script-body) from FWS, zlib-compressed CWS and LZMA-compressed ZWS movies through the CLI and MCP. REA reads scripts without executing them. Original bytecode remains available when source reconstruction stops. [#3614](https://github.com/morluto/rea/issues/3614).
 
-- Read conditions, guarded returns and conditional expressions inside ActionScript 3 switch arms. A jump to the shared exit appears as `break`, including in empty default arms. Shared calls and fallback returns stay after the switch.
+- Read conditions, guarded returns and conditional expressions inside ActionScript 3 switch arms. A jump to the shared exit appears as `break`, including in empty default arms. Shared calls and fallback returns stay after the switch, even when the last arm ends with an assignment.
 
 - Keep calls and completed conditions that precede an ActionScript 3 `try` outside the protected block. Preserve the old value of a counter updated inside either path when the temporary name is free throughout the method.
 
@@ -52,9 +54,13 @@
 
 - Read ActionScript 3 methods with local debug records, including class exports, catch setup and guarded returns. [#23768](https://github.com/morluto/rea/pull/23768). Thanks @XiaoBinGan.
 
-- Read [inferred ActionScript 1 and 2](docs/guides/artifacts/swf-artifacts.md#read-actionscript-1-and-2) with functions, registers, prototype assignments, calls, collections and deletions. Follow frame and label navigation, branches, counted loops, switches and exception handlers with named or register bindings.
+- Use brackets for ActionScript 3 public member names such as `each` that would otherwise read as keywords.
 
-- Read nested ActionScript 3 loops when each loop starts by jumping to its own test. A `do` loop runs its body before the first test and can break out of either arm of a condition.
+- Distinguish [an unnamed AVM1 constructor](https://github.com/morluto/rea/pull/23831) from a property named `"undefined"`. When both argument array flags are set, [read the AVM2 rest array](https://github.com/morluto/rea/pull/23828). Thanks @XiaoBinGan.
+
+- Read [inferred ActionScript 1 and 2](docs/guides/artifacts/swf-artifacts.md#read-actionscript-1-and-2) with functions, registers, prototype assignments, calls, collections and deletions. Follow frame and label navigation, branches, counted loops, `do` loops, switches and exception handlers with named or register bindings.
+
+- Read nested ActionScript 3 loops when each loop starts by jumping to its own test. A `do` loop runs its body before the first test and can break out of either arm of a condition. A switch inside a `while` loop can break back to the loop test.
 
 - Inspect [ActionScript 3 classes and methods](docs/guides/artifacts/swf-artifacts.md#read-actionscript-3-methods) in ABC 46.16 blocks. Follow inheritance, interfaces, traits and static assignments before and after export. Class and interface declarations can include source position records in their initializers. Read typed signatures, defaults, namespaces, nested Vector types, rest or arguments arrays and parameters captured by closures, including in debug builds. Closures keep Boolean, string and numeric initializers, nulls, empty collections and the integer sum, difference or product of parameters and integer literals.
 
