@@ -1423,6 +1423,26 @@ const inventoryOciImageLayout = async (
     return declared;
   };
 
+  const declaredAnnotations = (
+    owner: string,
+    digest: string,
+    value: unknown,
+  ): Pick<OciImageLayoutImage, "annotations"> => {
+    if (value === undefined || value === null) return {};
+    const { records, defect } = stringRecordsOf(
+      value,
+      "annotations",
+      spendDescriptorBytes,
+    );
+    if (defect !== undefined)
+      recordFinding(
+        "malformed_blob_json",
+        `${owner} ${digest} ${defect}.`,
+        digest,
+      );
+    return { annotations: records };
+  };
+
   const checkDeclaredMediaType = (
     owner: string,
     digest: string,
@@ -1625,12 +1645,18 @@ const inventoryOciImageLayout = async (
           descriptor.digest,
         );
     }
+    const annotations = declaredAnnotations(
+      "Index",
+      digest,
+      document.value.annotations,
+    );
     indexes.push({
       digest,
       media_type: mediaType,
       schema_version: schemaVersion,
       ...artifactType,
       ...subject,
+      ...annotations,
       depth,
       entries: indexEntries,
     });
@@ -1825,11 +1851,17 @@ const inventoryOciImageLayout = async (
         configFacts = config.facts;
       }
     }
+    const annotations = declaredAnnotations(
+      "Manifest",
+      digest,
+      document.value.annotations,
+    );
     images.push({
       digest,
       media_type: mediaType,
       ...artifactType,
       ...subject,
+      ...annotations,
       config_digest: configDescriptor?.digest ?? null,
       ...configFacts,
       layers,

@@ -3137,6 +3137,7 @@ const configFactBytes = (image: Record<string, unknown>): number => {
     media_type: _mediaType,
     config_digest: _configDigest,
     layers: _layers,
+    annotations: _annotations,
     ...facts
   } = image;
   return jsonByteLength(facts);
@@ -4332,4 +4333,40 @@ it("checks the root index.json declaration against the index document kind", asy
   expect(
     asDocker.blobs.find((blob) => blob.digest === dockerStray)?.referenced,
   ).toBe(false);
+});
+
+it("reports annotations declared by the root index and image manifest", async () => {
+  const root = await createTestTempDirectory("rea-oci-document-annotations-");
+  const written = await writeOciImageLayoutFixture(root);
+  const { indexPath, index } = await readFixtureIndex(root);
+  (index as Record<string, unknown>).annotations = {
+    "org.opencontainers.image.title": "root-index",
+  };
+  const manifestPath = join(
+    root,
+    "blobs",
+    "sha256",
+    written.manifestDigest.slice("sha256:".length),
+  );
+  const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as Record<
+    string,
+    unknown
+  >;
+  manifest.annotations = { "org.opencontainers.image.title": "image-manifest" };
+  const manifestJson = `${JSON.stringify(manifest)}\n`;
+  const manifestDigest = await putOciBlob(root, manifestJson);
+  index.manifests[0] = {
+    ...index.manifests[0],
+    digest: manifestDigest,
+    size: Buffer.byteLength(manifestJson),
+  };
+  await writeFile(indexPath, `${JSON.stringify(index)}\n`);
+
+  const report = await inspectLayout(root);
+  expect(report.indexes[0]?.annotations).toEqual([
+    { name: "org.opencontainers.image.title", value: "root-index" },
+  ]);
+  expect(report.images[0]?.annotations).toEqual([
+    { name: "org.opencontainers.image.title", value: "image-manifest" },
+  ]);
 });

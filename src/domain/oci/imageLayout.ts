@@ -193,7 +193,7 @@ export const inspectOciImageLayoutInputSchema = z.strictObject({
   max_descriptor_bytes: parameterBudgetSchema(
     OCI_IMAGE_LAYOUT_BUDGETS.max_descriptor_bytes,
   ).describe(
-    "Maximum bytes charged for descriptor text retained across the layout: index entry digests, media types, platforms and annotations, declared artifact types, accepted subject, config and layer digests and media types counted once per referencing manifest or index, the digest text findings retain for rejected descriptors, and the unknown media types findings quote from a document's own mediaType. Annotations are charged as serialized JSON {name, value} records, including keys, escapes and separators between records. Other descriptor text is charged as UTF-8 bytes (default budget 64 MiB); exceeding the budget fails without partial success",
+    "Maximum bytes charged for descriptor and document text retained across the layout: index entry digests, media types, platforms and annotations, declared artifact types and document annotations, accepted subject, config and layer digests and media types counted once per referencing manifest or index, the digest text findings retain for rejected descriptors, and the unknown media types findings quote from a document's own mediaType. Annotations are charged as serialized JSON {name, value} records, including keys, escapes and separators between records. Other descriptor text is charged as UTF-8 bytes (default budget 64 MiB); exceeding the budget fails without partial success",
   ),
   max_index_depth: parameterBudgetSchema(
     OCI_IMAGE_LAYOUT_BUDGETS.max_index_depth,
@@ -271,9 +271,17 @@ const layerSchema = z.strictObject({
   present: z.boolean(),
 });
 
+const documentAnnotationsSchema = z
+  .array(annotationSchema)
+  .exactOptional()
+  .describe(
+    "Annotations declared on the manifest or index document; absent when omitted or rejected in findings",
+  );
+
 const imageSchema = z.strictObject({
   digest: z.string().min(1),
   media_type: z.string().min(1),
+  annotations: documentAnnotationsSchema,
   artifact_type: artifactTypeSchema,
   subject: subjectSchema,
   config_digest: z.string().min(1).nullable(),
@@ -299,6 +307,7 @@ const imageSchema = z.strictObject({
 const indexSchema = z.strictObject({
   digest: z.string().min(1),
   media_type: z.string().min(1),
+  annotations: documentAnnotationsSchema,
   schema_version: z.number().int().nullable(),
   artifact_type: artifactTypeSchema,
   subject: subjectSchema,
