@@ -1114,14 +1114,15 @@ it("reports a lone pickle protocol marker as a truncated pickle header", async (
   });
 });
 
-it("keeps a one-byte non-pickle prefix malformed", async () => {
+it("keeps a one-byte non-pickle prefix unrecognized", async () => {
   const error = await refusal(Buffer.from([0x7f]));
   expect(error).toMatchObject({
     code: "unsupported_target",
     details: {
       operation: "inspect_model_artifact",
-      failure_kind: "malformed",
+      failure_kind: "unrecognized",
       format: "model",
+      reason: "File does not contain a GGUF or safetensors header",
     },
   });
 });
@@ -1199,6 +1200,28 @@ it.each(["little\n", " little", "big\r\n", "Big"])(
     expect(error.message).toContain(
       `PyTorch byteorder record states ${JSON.stringify(byteorder)}; expected little or big`,
     );
+  },
+);
+
+it.each([
+  {
+    name: "absent",
+    options: { omit: ["archive/byteorder"] },
+    limitation:
+      "The archive omits the byteorder record. Its byte order is unknown.",
+  },
+  {
+    name: "oversized",
+    options: { byteorder: "x".repeat(4097) },
+    limitation:
+      "PyTorch archive record archive/byteorder exceeds 4096 bytes; its value was not read.",
+  },
+])(
+  "reports unknown byte order when the record is $name",
+  async ({ options, limitation }) => {
+    const report = await inspected(pytorchZipFixture(options));
+    expect(report.byte_order).toBeNull();
+    expect(report.limitations).toContain(limitation);
   },
 );
 

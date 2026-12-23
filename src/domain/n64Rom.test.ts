@@ -249,6 +249,18 @@ describe("Nintendo 64 ROM domain", () => {
     });
   });
 
+  it("names destination code Z as Europe", () => {
+    const image = n64RomImage();
+    image.normalized[0x3e] = 0x5a;
+    const encoded = Buffer.from(swapN64Bytes(image.normalized, "z64"));
+    const { metadata } = parseN64Rom(encoded, encoded.length);
+    expect(metadata).toMatchObject({
+      destination_byte: 0x5a,
+      destination_code: "Z",
+      destination_name: "Europe",
+    });
+  });
+
   it("matches the checksum's closed form on an all-zero window", () => {
     const window = new Uint8Array(N64_CHECKSUM_END);
     const times = (a: number, b: number): number => Math.imul(a, b) >>> 0;

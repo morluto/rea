@@ -143,13 +143,15 @@ jobs:
           echo "REA_PWNDBG_GDBINIT=${core_pwndbg_root}/gdbinit.py" >> "${GITHUB_ENV}"
           echo "REA_PWNDBG_VENV_PATH=${core_pwndbg_venv}" >> "${GITHUB_ENV}"
           echo "REA_VERIFY_STRACE_COMMAND=$(command -v strace)" >> "${GITHUB_ENV}"
-      - name: Build and install the exact package in isolated runner storage
-        shell: bash
-        run: |
-          npm run build:cached
-          npm pack --ignore-scripts --json --pack-destination "${RUNNER_TEMP}" > "${RUNNER_TEMP}/rea-core-pack.json"
-          core_package_name=$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"))[0].filename' "${RUNNER_TEMP}/rea-core-pack.json")
-          npm install --prefix "${RUNNER_TEMP}/rea-core-installed" --ignore-scripts --no-fund --no-audit "${RUNNER_TEMP}/${core_package_name}"
+      - name: Build the exact package
+        run: npm run build:cached
+      - name: Install the exact package with locked runtime dependencies
+        id: installed
+        uses: ./.github/actions/install-verifier-package
+        with:
+          pack-scripts: "false"
       - name: Verify installed CLI and MCP against the source-owned recording
         shell: bash
-        run: node scripts/verify-recorded-crash.mjs "${RUNNER_TEMP}/rea-core-installed/node_modules/rea-agents/scripts/rea.mjs"
+        env:
+          REA_VERIFY_SERVER_COMMAND: ${{ steps.installed.outputs.command }}
+        run: node scripts/verify-recorded-crash.mjs "$REA_VERIFY_SERVER_COMMAND"

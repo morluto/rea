@@ -32,9 +32,15 @@ it.each(["FW", "CW", "ZW"])(
   },
 );
 
-it("keeps shorter SWF leads and longer non-signatures out of the format", () => {
+it.each(["F", "C", "Z"])("does not recognize a lone %s as SWF", (lead) => {
   expect(
-    classifyArtifactBytesAtPath("movie.swf", Buffer.from("F")).format,
+    classifyArtifactBytesAtPath("movie.swf", Buffer.from(lead)).format,
+  ).not.toBe("swf");
+});
+
+it("keeps incomplete probes and longer non-signatures out of the format", () => {
+  expect(
+    classifyArtifactBytesAtPath("movie.swf", Buffer.from("F"), 3).format,
   ).toBe("file");
   expect(
     classifyArtifactBytesAtPath("movie.swf", Buffer.from("FW"), 3).format,

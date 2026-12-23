@@ -279,9 +279,14 @@ it.each(["valid", "invalid"] as const)(
   },
 );
 
-it.each(["symlink", "hardlink", "directory"])(
-  "rejects a %s Python member without following it or extracting files",
-  async (kind) => {
+it.each([
+  { kind: "symlink", duplicate: false },
+  { kind: "hardlink", duplicate: false },
+  { kind: "directory", duplicate: false },
+  { kind: "symlink", duplicate: true },
+])(
+  "rejects a final $kind Python member without following it (duplicate=$duplicate)",
+  async ({ kind, duplicate }) => {
     const input = await fixture();
     await exec("python3", [
       "-I",
@@ -293,6 +298,10 @@ it.each(["symlink", "hardlink", "directory"])(
         "    target = tarfile.TarInfo('package/bridge/target.py')",
         "    target.size = 5",
         "    archive.addfile(target, io.BytesIO(b'pass\\n'))",
+        "    if sys.argv[4] == 'true':",
+        "        original = tarfile.TarInfo(sys.argv[2])",
+        "        original.size = 5",
+        "        archive.addfile(original, io.BytesIO(b'pass\\n'))",
         "    member = tarfile.TarInfo(sys.argv[2])",
         "    member.type = {'symlink': tarfile.SYMTYPE, 'hardlink': tarfile.LNKTYPE, 'directory': tarfile.DIRTYPE}[sys.argv[3]]",
         "    member.linkname = 'target.py' if sys.argv[3] == 'symlink' else target.name",
@@ -301,6 +310,7 @@ it.each(["symlink", "hardlink", "directory"])(
       input.tarball,
       hopper,
       kind,
+      String(duplicate),
     ]);
     await expect(verifyPackedBridge(input)).rejects.toMatchObject(
       expectedPythonCommandFailure(`${hopper} is not a regular file`),

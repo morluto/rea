@@ -937,13 +937,17 @@ export const readEffectiveClientRegistrationConfiguration = async (
       if (aliasesWriteTarget && userPath === undefined)
         candidates.set(path, publication);
     }
-  if (layers.length === 0 && userAliasPaths.size === 0)
-    return readEffectiveUserConfiguration(
+  if (layers.length === 0 && userAliasPaths.size === 0) {
+    const user = await readEffectiveUserConfiguration(
       client,
       resources,
       platform,
       environmentValidation,
     );
+    return user.ok && client.format === "pi" && paths.value.length > 0
+      ? ok(projectViewOfUserRegistration(user.value, "evaluated"))
+      : user;
+  }
 
   if (client.format === "pi" && layers.length > 0) {
     const trust = await isPiProjectTrusted(

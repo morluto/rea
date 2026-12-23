@@ -1,83 +1,20 @@
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it, onTestFinished, vi } from "vitest";
+import type { RequestAnalysisPort } from "../../../src/ports/AnalysisProvider.js";
 import {
-  createAnalysisExecution,
-  type RequestAnalysisPort,
-} from "../../../src/ports/AnalysisProvider.js";
+  jvmFixtureExecution,
+  jvmFixtureTarget as target,
+} from "../../fixtures/jvmExecution.js";
 
 import { expandToolAvailability } from "../../../src/contracts/toolOutputSchemaPrimitives.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { jvmSourceSummaryViewResultSchema } from "../../../src/domain/analysisView/summarySchemas/jvmSourceSummarySchema.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
-import { ok } from "../../../src/domain/result.js";
 import type { JvmRequest } from "../../../src/domain/jvm/jvmAnalysis.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { assertAdvertisedMcpContracts } from "./mcpContractHarness.js";
-
-const target = {
-  path: "/targets/probe.jar",
-  sha256: "a".repeat(64),
-  bytes: 500,
-};
-
-const fixtureExecution = (request: JvmRequest) => {
-  const client = {
-    command: "/tools/vineflower",
-    command_source: "environment",
-    version: "1.12.0",
-  };
-  const result =
-    request.operation === "inspect_jvm_decompiler"
-      ? { client }
-      : {
-          client,
-          target,
-          dependencies: [
-            {
-              path: "/targets/dependency.jar",
-              sha256: "d".repeat(64),
-              bytes: 30,
-            },
-          ],
-          class_prefix: request.input.class_prefix ?? null,
-          sources: [
-            {
-              path: "/analysis/probe/org/example/Probe.java",
-              relative_path: "org/example/Probe.java",
-              sha256: "b".repeat(64),
-              bytes: 75,
-            },
-          ],
-          manifest: {
-            path: "/analysis/probe/manifest.json",
-            sha256: "c".repeat(64),
-            bytes: 200,
-          },
-          diagnostics: {
-            stdout: "",
-            stderr: "",
-            exit_code: 0,
-            truncated: false,
-          },
-          source_inventory_complete: true,
-          source_confidence: "inferred",
-          compilation_status: "not_attempted",
-          runtime_equivalence: "unknown",
-          limitations: [
-            "Emitted source inventory does not establish input-class coverage.",
-          ],
-        };
-  return ok(
-    createAnalysisExecution(
-      result,
-      { id: "vineflower", name: "Vineflower", version: "1.12.0" },
-      request.operation === "inspect_jvm_decompiler"
-        ? {}
-        : { subject: { ...target, format: "zip" as const } },
-    ),
-  );
-};
 
 // distinct-adapter: An injected provider exposes successful request forwarding and session retention. The public CLI and stdio cases exercise unavailable tools and conflicting destinations.
 it("advertises JVM schemas and preserves caller inputs and source provenance through target-free MCP", async () => {
@@ -90,7 +27,7 @@ it("advertises JVM schemas and preserves caller inputs and source provenance thr
     },
     async execute(request) {
       requests.push(request);
-      return fixtureExecution(request);
+      return jvmFixtureExecution(request);
     },
   };
   const session = createTestBinarySession(() => {
@@ -200,8 +137,68 @@ it("advertises JVM schemas and preserves caller inputs and source provenance thr
       });
     }
   }
+  const compact = await client.callTool({
+    name: names[1],
+    arguments: { ...input, detail: "summary" },
+  });
+  expect(compact.isError).not.toBe(true);
+  const summary = jvmSourceSummaryViewResultSchema.parse(
+    parseEvidence(compact.structuredContent).normalized_result,
+  );
+  expect(summary).toMatchObject({
+    parent_operation: names[1],
+    artifact: { path: target.path, sha256: target.sha256 },
+    limitations: [
+      "Emitted source inventory does not establish input-class coverage.",
+    ],
+    summary: {
+      manifest: {
+        path: "/analysis/probe/manifest.json",
+        sha256: "c".repeat(64),
+      },
+      class_prefix: input.class_prefix,
+      source_count: 1,
+      dependency_count: 1,
+      target_bytes: target.bytes,
+      diagnostics: {
+        stdout_code_units: 4,
+        stderr_code_units: 8,
+        exit_code: 0,
+        truncated: false,
+      },
+      client: { version: "1.12.0" },
+      source_inventory_complete: true,
+      source_confidence: "inferred",
+      compilation_status: "not_attempted",
+      runtime_equivalence: "unknown",
+    },
+  });
+  expect(summary.summary).not.toHaveProperty("sources");
+  expect(summary.summary).not.toHaveProperty("dependencies");
+  expect(summary.summary.diagnostics).not.toHaveProperty("stderr");
+  const parent = session.evidenceById(summary.parent_evidence_id);
+  expect(parent).toMatchObject({
+    operation: names[1],
+    parameters: input,
+    normalized_result: {
+      dependencies: [{ sha256: "d".repeat(64) }],
+      sources: [
+        { relative_path: "org/example/Probe.java", sha256: "b".repeat(64) },
+      ],
+      diagnostics: { stdout: "done", stderr: "check 🧩" },
+    },
+  });
+  const explicit = await client.callTool({
+    name: names[1],
+    arguments: { ...input, detail: "complete" },
+  });
+  expect(parseEvidence(explicit.structuredContent).normalized_result).toEqual(
+    parent?.normalized_result,
+  );
   expect(requests).toEqual([
     { operation: names[0], input: {} },
+    { operation: names[1], input },
+    { operation: names[1], input },
     { operation: names[1], input },
   ]);
 });

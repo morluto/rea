@@ -11,7 +11,15 @@ import {
   hashStableRootArtifactHandle,
   assertArtifactFileSelectedSource,
   ZipArtifactReader,
+  truncatedArtifact,
 } from "../../../resources/index.js";
+import { readFileHandleRange } from "../../../filesystem/readFileHandleRange.js";
+import {
+  hasTrailingZipArchive,
+  hasZipSignature,
+  ZIP_SIGNATURE_BYTES,
+  zipPackageTruncation,
+} from "../../../domain/zipPackageFormat.js";
 import {
   AnalysisResourceConstraintError,
   cancelledBy,
@@ -37,7 +45,36 @@ import type { AnalysisSettingsReader } from "../../../domain/analysisSettings.js
 import type { ArtifactMemberCount } from "../../../domain/artifactReaderLimits.js";
 import { operationZipMemberCount } from "../../../config/artifactMemberCount.js";
 
+const PLAYWRIGHT_TRACE_FORMAT = "playwright-trace";
+
 type SelectedMember = { entry: ArtifactEntry; member: TraceMember };
+
+const assertTraceArchive = async (
+  path: string,
+  source: StableRegularFileDescriptor,
+  size: number,
+  signal: AbortSignal | undefined,
+) => {
+  const read = (offset: number, length: number) =>
+    readFileHandleRange(source.handle, offset, length, () =>
+      assertArtifactReadActive(signal),
+    );
+  const prefix = await read(0, Math.min(size, ZIP_SIGNATURE_BYTES));
+  const truncation = await zipPackageTruncation(prefix, size);
+  if (truncation !== undefined)
+    throw truncatedArtifact(
+      PLAYWRIGHT_TRACE_FORMAT,
+      `Playwright trace ${truncation.reason}.`,
+      { offset: 0, field: "header", ...truncation.extent },
+    );
+  if (!hasZipSignature(prefix) && !(await hasTrailingZipArchive(size, read)))
+    throw unrecognizedTarget(
+      operation,
+      path,
+      PLAYWRIGHT_TRACE_FORMAT,
+      "Selected file is not a ZIP archive (Playwright trace).",
+    );
+};
 
 const readStreams = async (
   inventory: TraceInventory,
@@ -175,6 +212,7 @@ class TraceArchiveRead {
       this.limits,
     );
     this.inventory = facts;
+    await assertTraceArchive(this.path, source, hash.bytes, this.signal);
     const memberCount = operationZipMemberCount(
       this.environment,
       this.settings,
@@ -202,7 +240,7 @@ class TraceArchiveRead {
         throw unrecognizedTarget(
           operation,
           this.path,
-          "playwright-trace",
+          PLAYWRIGHT_TRACE_FORMAT,
           "Archive contains no Playwright trace or network stream members.",
         );
       if (!selected.some((row) => row.member.path.endsWith(".network")))

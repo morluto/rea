@@ -36,7 +36,11 @@ path or directory is reported as `not_configured`, a missing file as
 `REA_EVM_PRLIMIT_COMMAND`; denied access asks for execute permission and
 filesystem access. The original admission or system code stays in diagnostics.
 An available filesystem probe does not verify the selected tool's version or
-util-linux compatibility, and REA does not substitute another command.
+util-linux compatibility. Each `inspect_evm_interface` request does: it admits
+the limiter only when its `--version` reports `<name> from util-linux <version>`
+and its `--help` lists `--as`, `--fsize`, `--cpu` and `--core`, and otherwise
+refuses the request as a capability gap before the worker runs. REA does not
+substitute another command.
 
 ## Evidence semantics
 
@@ -46,8 +50,8 @@ util-linux compatibility, and REA does not substitute another command.
 - Carrier SHA-256 identifies the exact original file, including prefix/casing
   and whitespace. Decoded-byte SHA-256 identifies actual selected EVM bytes.
   Neither digest is the Ethereum Keccak code hash.
-- By default, full bytecode, upstream function offsets and original producer
-  representation are returned inline when they fit the agent result budget;
+- In MCP, full bytecode, upstream function offsets and original producer
+  representation are returned inline by default when they fit the agent result budget;
   larger results follow the summary delivery below. Offsets are byte positions
   in decoded bytecode.
 - Upstream also returns terminal metadata during selector recovery. Its reported
@@ -81,10 +85,10 @@ inline when it fits the
 [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
 On MCP, a session that retains Evidence and offers `inspect_analysis_view`
 can return a summary above the budget. Other sessions receive the complete
-result within the transport limit. The CLI can summarize larger results and
-normally keeps complete Evidence in its cache. The linked budget reference
-explains paging and rerun options when the summary is withheld or the CLI
-saves no copy. `detail: "complete"` requests the complete result inline.
+result within the transport limit. The one-shot CLI has no summary delivery
+and returns the complete result. The linked budget reference explains paging
+and rerun options when an MCP summary is withheld. `detail: "complete"`
+requests the complete result inline.
 On a retaining MCP server, select
 `detail: "summary"` when the question needs every inferred function and its
 identity/uncertainty without bytecode text or duplicated raw stdout:

@@ -35,13 +35,47 @@ partial coverage with `coverage.failing_offset: 76` because the argument
 character count is missing. Treat the arguments as unknown and recover the
 complete file before concluding that the shortcut passed no arguments.
 
+### Distinguish an absent argument field from empty text
+
+With complete coverage, check `normalized_result.string_data.arguments`
+alongside the derived `arguments_present` observation. Two shortcuts can
+both report `false` and an argument length of zero.
+
+- With `HasArguments` clear, `arguments` is `null`.
+- With `HasArguments` set and a stored count of zero, `arguments.value`
+  is `""`. The two-byte count still occupies space in the file, so
+  `location.bytes` is 2 and `byte_length` is 0.
+
+A single space makes the `arguments_present` observation true. The observation alone
+cannot tell you how many arguments a program would parse. For a Unicode
+shortcut, `argument_length` counts UTF-16 code units. A single character
+such as U+1F680 occupies two units and four bytes, plus the two-byte count.
+
+## Compare shortcut timestamps
+
+For `header.creation_time`, `access_time` and `write_time`, check `raw`
+before sorting by `iso8601`. A raw value of `"0"` means no timestamp and
+gives `iso8601: null`. A value of `"1"` already gives a date in 1601.
+
+Each tick is 100 nanoseconds. The UTC rendering shows the millisecond
+containing the tick, so distinct times can look identical.
+
+| `raw`                  | `iso8601`                  |
+| ---------------------- | -------------------------- |
+| `"116444735999999999"` | `1969-12-31T23:59:59.999Z` |
+| `"116444736000000000"` | `1970-01-01T00:00:00.000Z` |
+| `"116444736000000001"` | `1970-01-01T00:00:00.000Z` |
+
+To order these observations, compare the decimal strings as exact
+integers. Converting them to JavaScript `Number` loses the one-tick
+differences.
+
 ## Observations
 
 The inline Evidence result contains the artifact path, SHA-256, and byte
 length. `header` is the 76-byte `ShellLinkHeader`: `LinkFlags` and
 `FileAttributes` as raw values plus documented names, creation/access/write
-FILETIMEs as a raw 64-bit decimal and ISO-8601 UTC when the timestamp is in
-range, file size, icon index, `ShowCommand` (`normal`, `maximized`, or
+FILETIMEs as decimal strings with a UTC rendering when available, file size, icon index, `ShowCommand` (`normal`, `maximized`, or
 `minimized`), and hotkey modifiers. Undocumented `ShowCommand` values are
 decoded as `normal`, as specified.
 
@@ -69,7 +103,31 @@ The report retains readable values and following fields. Command-line arguments
 are exempt from that format limit and count toward the retained string budget.
 [MS-SHLLINK StringData](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-shllink/17b69472-0f34-4bcf-b290-eccdb8de224b)
 
-`extra_data` enumerates every block: signature, size, and offset.
+For Unicode StringData, count UTF-16 code units when checking the
+260-unit limit. For example, U+1F30E takes two code units. Inspecting
+a shortcut with that character at the end of its name gives these
+results when the remaining fields are valid:
+
+| Name before U+1F30E | `count_characters` | `byte_length` | `location.bytes` | Coverage   |
+| ------------------- | ------------------ | ------------- | ---------------- | ---------- |
+| 258 ASCII letters   | 260                | 520           | 522              | `complete` |
+| 259 ASCII letters   | 261                | 522           | 524              | `partial`  |
+
+The second name has only 260 Unicode code points. The count on disk
+still exceeds the limit. Use `location.bytes` to advance past the
+field, since it includes the two-byte count that `byte_length` excludes.
+
+`extra_data.blocks` lists each parsed block's signature, size and offset.
+The four-byte terminal record has its own `extra_data.terminal_offset`.
+A size value below 4 ends the list. For example, after a 76-byte header
+with no optional fields, `03 00 00 00` gives an empty block list and a
+terminal offset of 76. Two bytes appended after that record leave the
+terminal offset unchanged but make coverage partial at offset 80.
+
+With `04 00 00 00` instead, the declared block is too short for its
+eight-byte header. The terminal offset is null and
+`coverage.failing_offset` is 76.
+
 `EnvironmentVariableDataBlock` and `IconEnvironmentDataBlock` expose ANSI and
 Unicode targets. `TrackerDataBlock` exposes the NetBIOS machine id and droid /
 birth-droid GUIDs. Version-1 UUID MAC and timestamp values are labelled
@@ -122,8 +180,12 @@ The selected file is limited to 1 MiB by default (16 MiB maximum). At most 256
 IDList items (4096 maximum) and 64 ExtraData blocks (1024 maximum) are
 examined by default. Retained string payload bytes across StringData,
 LinkInfo, and ExtraData are limited to 64 KiB by default (1 MiB maximum).
-Malformed `HeaderSize` or `LinkCLSID`, and exhausted budgets, fail without
-partial success. A file shorter than the 76-byte header whose first 20 bytes
+These limits are the per-call inputs `max_file_bytes`, `max_id_list_items`,
+`max_extra_data_blocks`, and `max_string_bytes`, with CLI flags
+`--max-file-bytes`, `--max-id-list-items`, `--max-extra-data-blocks`, and
+`--max-string-bytes`. An exhausted budget reports `details.limit` naming the
+exhausted control; raise that input on the next call. Malformed `HeaderSize`
+or `LinkCLSID`, and exhausted budgets, fail without partial success. A file shorter than the 76-byte header whose first 20 bytes
 still carry a valid `HeaderSize` and `LinkCLSID`, or that ends inside those 20
 bytes while matching them, is reported as `truncated` with
 `details.available_bytes` and `details.required_bytes`; a shorter file with a

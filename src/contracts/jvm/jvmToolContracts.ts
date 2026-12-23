@@ -2,9 +2,19 @@ import {
   jvmInputSchemas,
   jvmResultSchemas,
 } from "../../domain/jvm/jvmAnalysis.js";
+import { jvmSourceSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/jvmSourceSummarySchema.js";
+import {
+  analysisDetailSchema,
+  analysisDetailOutputSchemaOf,
+} from "../analysisDetail.js";
 import type { ToolContract } from "../toolContractTypes.js";
 import { evidenceResultOf } from "../toolOutputSchemaPrimitives.js";
 import { toolContractMetadata, toolEffects } from "../toolEffects.js";
+
+export const decompileJvmArtifactRequestSchema =
+  jvmInputSchemas.decompile_jvm_artifact.extend({
+    detail: analysisDetailSchema,
+  });
 
 export const JVM_TOOL_CONTRACTS = [
   {
@@ -37,10 +47,13 @@ export const JVM_TOOL_CONTRACTS = [
       }),
     ),
     description:
-      "Recover Java source from one local .class, .jar, or .zip with Vineflower without executing the target. Publish sources and a manifest to the caller-selected absent output directory. Return input and dependency SHA-256 hashes, tool version, source paths and hashes, and diagnostics. Dependencies and class-prefix filtering are explicit. An exhaustive output inventory does not establish input-class coverage, compilability, or runtime equivalence.",
+      "Recover Java source from one local .class, .jar, or .zip with Vineflower without executing the target. Publish sources and a manifest to the caller-selected absent output directory. Optional classpath and class_prefix select dependencies and classes. Summary retains file hashes and diagnostics in parent Evidence and returns counts and the manifest. Inferred Java has unknown compilability, input coverage and runtime equivalence.",
     kind: "jvm-provider",
-    inputSchema: jvmInputSchemas.decompile_jvm_artifact,
-    outputSchema: evidenceResultOf(jvmResultSchemas.decompile_jvm_artifact),
+    inputSchema: decompileJvmArtifactRequestSchema,
+    outputSchema: analysisDetailOutputSchemaOf(
+      jvmResultSchemas.decompile_jvm_artifact,
+      jvmSourceSummaryViewResultSchema,
+    ),
     examples: [
       {
         title: "Recover sources from a JAR",

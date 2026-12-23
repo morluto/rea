@@ -636,7 +636,7 @@ const readPytorchArchive = async (
     );
   if (byteorder === undefined)
     limitations.push(
-      "The archive has no byteorder record. PyTorch's loader then assumes little-endian storage; REA reports the byte order as unknown.",
+      "The archive omits the byteorder record. Its byte order is unknown.",
     );
   const decimal = (role: RecordRole): number | null => {
     const value = values.get(role);

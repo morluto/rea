@@ -2,6 +2,7 @@ import { z } from "zod";
 
 export const jarManifestMetadataSchema = z.strictObject({
   kind: z.literal("jar-manifest"),
+  stored_name_overrides: z.literal("recorded").exactOptional(),
   status: z.enum([
     "present",
     "absent",
@@ -17,3 +18,8 @@ export const jarManifestMetadataSchema = z.strictObject({
 });
 
 export type JarManifestMetadata = z.infer<typeof jarManifestMetadataSchema>;
+
+export const jarEntryMetadataSchema = z.strictObject({
+  kind: z.literal("jar-entry"),
+  stored_name: z.string().nullable(),
+});

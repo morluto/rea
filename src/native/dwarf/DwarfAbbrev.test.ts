@@ -77,6 +77,25 @@ describe("DWARF abbreviation tables", () => {
     expect(parsed.kind).toBe("budget");
   });
 
+  it.each([
+    { name: 0, form: 0x0b },
+    { name: 0x25, form: 0 },
+  ])("rejects a half-zero attribute pair $name/$form", (attribute) => {
+    expect(cache(compileUnitAbbrev([attribute])).get(0)).toMatchObject({
+      kind: "malformed",
+    });
+  });
+
+  it("accepts unknown nonzero attributes before the zero-pair terminator", () => {
+    const attribute = { name: 0x2001, form: 0x0b };
+    const parsed = cache(compileUnitAbbrev([attribute])).get(0);
+    expect(parsed.kind).toBe("ok");
+    if (parsed.kind !== "ok") return;
+    expect(parsed.entries.get(1)?.attributes).toEqual([
+      { ...attribute, implicit: null },
+    ]);
+  });
+
   it("applies the entry budget per table and evicts instead of refusing a later table", () => {
     const full = abbrevTableOfSize(MAX_DWARF_ABBREV_ENTRIES);
     const next = compileUnitAbbrev([]);

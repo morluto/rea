@@ -22,6 +22,7 @@ export const AUDITD_INLINE_EVENT_LIMIT = 32;
 export const AUDITD_INLINE_DIAGNOSTIC_LIMIT = 16;
 export const AUDITD_INLINE_EVENT_TYPE_LIMIT = 16;
 export const AUDITD_RETAINED_EVENT_LIMIT = 4096;
+export const AUDITD_RETAINED_EVENT_SCOPE = `the first ${String(AUDITD_RETAINED_EVENT_LIMIT)} distinct events in file order`;
 export const AUDITD_RETAINED_RECORD_LIMIT = 1024;
 export const AUDITD_RETAINED_TYPE_LIMIT = 256;
 export const AUDITD_ORDERING_NODE_LIMIT = 256;
@@ -87,11 +88,6 @@ const decodeHeaderBytes = (bytes: Uint8Array): string => {
     text += String.fromCodePoint(...codePoints);
   }
   return text;
-};
-
-export const isTruncatedAuditdRecordHeader = (bytes: Uint8Array): boolean => {
-  if (bytes.includes(0x0a)) return false;
-  return TRUNCATED_RECORD_HEADER.test(decodeHeaderBytes(bytes));
 };
 
 const headerBytes = (text: string): Buffer =>
@@ -234,7 +230,7 @@ class AuditdLogScanner extends AuditLogLines {
       );
     if (this.#beyondWindowEventCount > 0 || this.#skippedRecordCount > 0)
       limitations.push(
-        `per-record identity is retained for the most recent ${String(AUDITD_RETAINED_EVENT_LIMIT)} events; ${String(this.#beyondWindowEventCount)} further event start(s) and ${String(this.#skippedRecordCount)} record(s) past that window are counted in the totals, but their duplicate, interleaving and event-start status is not established, so event_count can be an upper bound when the tail interleaves events`,
+        `outside ${AUDITD_RETAINED_EVENT_SCOPE}, the totals include ${String(this.#beyondWindowEventCount)} further event run(s) and ${String(this.#skippedRecordCount)} record(s). These records are counted without checking for duplicates. A single event can span multiple runs, so event_count can be an upper bound when the tail interleaves events`,
       );
     if (this.#tailIdentityOmitted)
       limitations.push(
@@ -466,14 +462,21 @@ const occurrenceKey = (
 ) =>
   `${node ?? ""}\u0000${String(seconds)}.${String(millis)}:${String(serial)}`;
 
-export const hasAuditdLogRecord = (prefix: Uint8Array): boolean => {
+export const hasAuditdLogRecord = (
+  prefix: Uint8Array,
+  fileSize: number,
+): boolean => {
   if (!matchesMagic(prefix, TYPE_PREFIX) && !matchesMagic(prefix, NODE_PREFIX))
     return false;
   const newline = prefix.indexOf(0x0a);
   const firstLine = decodeHeaderBytes(
     newline < 0 ? prefix : prefix.subarray(0, newline),
   );
-  return RECORD_HEADER.test(firstLine);
+  return (
+    RECORD_HEADER.test(firstLine) ||
+    ((newline >= 0 || prefix.length >= fileSize) &&
+      TRUNCATED_RECORD_HEADER.test(firstLine))
+  );
 };
 
 export const createAuditdLogDecoder = (

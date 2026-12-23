@@ -8,7 +8,7 @@ import {
   AnalysisInputError,
 } from "../../domain/analysisErrorCore.js";
 import { lookupExecutable } from "../ExecutableLookup.js";
-import { snapshotEnvironment } from "../snapshotEnvironment.js";
+import { mergeEnvironmentOverrides } from "../snapshotEnvironment.js";
 import { processCaptureCancelled } from "./ProcessCaptureError.js";
 import { reportedSystemCode } from "../../kernel/reportedSystemCode.js";
 
@@ -54,8 +54,7 @@ export const resolveProcessScenarioRuntimePaths = async (
   const executable = await resolveExecutable(
     scenario.executable,
     workingDirectory,
-    snapshotEnvironment(scenario.environment, platform).PATH ??
-      snapshotEnvironment(environment, platform).PATH,
+    mergeEnvironmentOverrides(environment, scenario.environment, platform),
     platform,
   );
   const observationPaths = scenario.filesystem_observation_paths.map((path) =>
@@ -72,13 +71,13 @@ export const resolveProcessScenarioRuntimePaths = async (
 const resolveExecutable = async (
   command: string,
   workingDirectory: string,
-  searchPath: string | undefined,
+  searchEnvironment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,
 ): Promise<string> => {
   const lookup = await lookupExecutable(
     command,
     () => workingDirectory,
-    searchPath,
+    searchEnvironment,
     { platform },
   );
   if (lookup.status === "found") return lookup.path;
@@ -99,6 +98,11 @@ const resolveExecutable = async (
     throw invalidScenarioPath(
       "executable",
       `executable lookup was interrupted: ${command}`,
+    );
+  if (lookup.status === "invalid-search-extension")
+    throw invalidScenarioPath(
+      "executable",
+      `executable lookup could not use PATHEXT entry ${JSON.stringify(lookup.extension)}`,
     );
   throw invalidScenarioPath(
     "executable",

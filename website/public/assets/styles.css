@@ -228,7 +228,7 @@ section[id] {
   position: absolute;
   inset-inline-end: 0;
   top: calc(100% + 0.5rem);
-  z-index: 12;
+  z-index: 21;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.15rem;
@@ -338,6 +338,9 @@ section[id] {
 .theme-toggle:hover {
   background: var(--soft);
   color: var(--ink);
+}
+.theme-toggle:not([aria-label]) {
+  visibility: hidden;
 }
 :root:not([data-theme]) .theme-toggle,
 .theme-toggle[hidden],
@@ -739,7 +742,8 @@ pre code {
   outline-offset: -3px;
 }
 @media print {
-  .guide-search {
+  .guide-search,
+  .contributors-search {
     display: none;
   }
 }
@@ -812,6 +816,16 @@ pre code {
   top: 2rem;
   padding-top: 2.4rem;
   font-size: 0.875rem;
+}
+@media screen and (min-width: 641px) {
+  .contents {
+    max-height: calc(100svh - 4rem);
+    overflow-y: auto;
+    margin-inline: -0.5rem;
+    padding-inline: 0.5rem;
+    padding-bottom: 0.5rem;
+    scroll-padding-block: 0.5rem;
+  }
 }
 .contents p {
   font-weight: 600;
@@ -1650,6 +1664,9 @@ pre code {
   background: var(--page);
   border-bottom: 1px solid var(--line);
 }
+.home-page-nav:where([open]) {
+  z-index: 21;
+}
 .home-page-nav > summary {
   display: flex;
   align-items: center;
@@ -1940,6 +1957,7 @@ main:has(.home-art) {
 }
 .home-intro h1 {
   margin-inline: auto;
+  overflow-wrap: anywhere;
   font-size: clamp(2.4rem, 5.6vw, 4.5rem);
   line-height: 1.04;
   letter-spacing: -0.035em;
@@ -2837,8 +2855,8 @@ html[dir="rtl"] .showcase-progress {
     flex-wrap: nowrap;
     justify-content: flex-start;
     gap: 1.1rem;
-    margin-inline: -1.25rem;
-    padding-inline: 1.25rem;
+    margin: -7px -1.25rem;
+    padding: 7px 1.25rem;
     overflow-x: auto;
     font-size: 0.875rem;
     scrollbar-width: none;
@@ -3074,9 +3092,19 @@ html[dir="rtl"] .aegis-calculation {
   unicode-bidi: isolate;
   text-align: left;
 }
+html[dir="rtl"] .contributors-search input:not(:placeholder-shown) {
+  direction: ltr;
+  text-align: right;
+}
 html[dir="rtl"] .percent-display {
   direction: ltr;
   unicode-bidi: isolate;
+}
+html[dir="rtl"] .expert-rule span,
+html[dir="rtl"] .agent-percent-rule strong {
+  direction: ltr;
+  unicode-bidi: isolate;
+  text-align: right;
 }
 @media (min-width: 851px) {
   html[dir="rtl"]
@@ -3396,7 +3424,14 @@ html[dir="rtl"] .scroll-progress {
   .scroll-progress,
   .toast,
   .toc,
-  .anchor-btn {
+  .home-page-nav,
+  .anchor-btn,
+  .copy-button,
+  .showcase-tablist,
+  button,
+  .aegis-clock-controls :is(label, input, .aegis-clock-scale, .actions),
+  [data-aegis-check],
+  .dino-controls {
     display: none !important;
   }
   body {
@@ -3428,6 +3463,12 @@ html[dir="rtl"] .scroll-progress {
   .article li,
   .guide-route span {
     color: #000;
+  }
+  pre {
+    white-space: pre-wrap;
+  }
+  pre code {
+    overflow-wrap: anywhere;
   }
   .agent-terminal,
   :where(:root[data-theme="dark"]) .agent-terminal,

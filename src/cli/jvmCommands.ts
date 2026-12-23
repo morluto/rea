@@ -4,6 +4,7 @@ import type { JvmRequest } from "../domain/jvm/jvmAnalysis.js";
 import { createJvmAnalysisService } from "../application/ProviderOperationServices.js";
 import { createJvmAnalysisProvider } from "../composition/jvm.js";
 import { JVM_TOOL_CONTRACTS } from "../contracts/jvm/jvmToolContracts.js";
+import { deliverCliAnalysisEvidence } from "./analysisEvidenceDelivery.js";
 import { contractNamed } from "./contractCliDescription.js";
 import { registerContractCommand } from "./contractCommand.js";
 import {
@@ -42,6 +43,7 @@ export const registerJvmCommands = (
       description:
         "Recover Java sources and a manifest in a new directory with Vineflower",
       positionals: ["path", "output_directory"],
+      evidenceDelivery: true,
       fields: {
         classpath: {
           description: "Absolute dependency file path (repeatable)",
@@ -49,6 +51,19 @@ export const registerJvmCommands = (
         class_prefix: { name: "class-prefix" },
       },
     },
-    analyzeWithService(run("decompile_jvm_artifact"), "vineflower"),
+    (input, { operation, signal, delivery }) => {
+      if (delivery === undefined)
+        throw new Error(`${operation} does not declare evidenceDelivery`);
+      const owned = run("decompile_jvm_artifact")();
+      return deliverCliAnalysisEvidence({
+        callerInputPath: input.path,
+        run: () => owned.inspect(input, { signal }),
+        service: owned,
+        providerId: "vineflower",
+        operation,
+        signal,
+        ...delivery,
+      });
+    },
   );
 };

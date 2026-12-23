@@ -107,93 +107,44 @@ const pageToolsListMessage = (
     },
   }) as JSONRPCMessage;
 
-const verifiedPage = (
-  message: JSONRPCResultResponse,
-  tools: readonly unknown[],
-  offset: number,
-  end: number,
-  digest: string,
-  budget: McpToolsListPageBudget,
-): JSONRPCMessage => {
-  let pageEnd = end;
-  let paged = pageToolsListMessage(
-    message,
-    tools.slice(offset, pageEnd),
-    pageEnd < tools.length
-      ? encodeToolListCursor({ v: 1, offset: pageEnd, digest })
-      : undefined,
-  );
-  const wholeCatalogAlreadyMeasured = offset === 0;
-  let fits =
-    (!wholeCatalogAlreadyMeasured || pageEnd !== tools.length) &&
-    measureMcpResultWithinBudget(paged, budget.bytes).ok;
-  while (!fits && pageEnd - offset > 1) {
-    pageEnd -= 1;
-    paged = pageToolsListMessage(
-      message,
-      tools.slice(offset, pageEnd),
-      encodeToolListCursor({ v: 1, offset: pageEnd, digest }),
-    );
-    fits = measureMcpResultWithinBudget(paged, budget.bytes).ok;
-  }
-  if (!fits) {
-    if (wholeCatalogAlreadyMeasured || pageEnd === tools.length)
-      return toolsListPageBudgetError(
-        message,
-        budget,
-        advertisedToolName(tools[offset]),
-      );
-    const finalPage = pageToolsListMessage(
-      message,
-      tools.slice(offset),
-      undefined,
-    );
-    if (measureMcpResultWithinBudget(finalPage, budget.bytes).ok)
-      return finalPage;
-    return toolsListPageBudgetError(
-      message,
-      budget,
-      advertisedToolName(tools[offset]),
-    );
-  }
-  return paged;
-};
-
 const pageFromOffset = (
   message: JSONRPCResultResponse,
   tools: readonly unknown[],
-  offset: number,
-  digest: string,
+  { offset, digest }: Pick<ToolListCursor, "offset" | "digest">,
   budget: McpToolsListPageBudget,
 ): JSONRPCMessage => {
-  const dummyCursor = encodeToolListCursor({
-    v: 1,
-    offset: 999_999,
-    digest,
-  });
-  const estimatedEnvelope = jsonByteLength(
-    pageToolsListMessage(message, [], dummyCursor),
-  );
-  let bytes = estimatedEnvelope;
+  const available =
+    budget.bytes - jsonByteLength(pageToolsListMessage(message, [], undefined));
   let end = offset;
+  let bytes = 0;
   while (end < tools.length) {
-    const toolSize = jsonByteLength(tools[end] ?? null);
-    const nextBytes = bytes + toolSize + (end === offset ? 0 : 1);
-    if (nextBytes > budget.bytes && end > offset) break;
-    bytes = nextBytes;
-    end += 1;
-    if (bytes > budget.bytes) break;
+    const separator = Number(end > offset);
+    const remaining = available - bytes - separator;
+    if (remaining < 0) break;
+    const size = jsonByteLength(tools[end] ?? null, remaining);
+    if (size > remaining) break;
+    bytes += size + separator;
+    end++;
   }
-  const nextCursor =
-    end < tools.length
-      ? encodeToolListCursor({ v: 1, offset: end, digest })
-      : undefined;
-  const envelope = jsonByteLength(
-    pageToolsListMessage(message, [], nextCursor),
+  if (end === tools.length && end > offset)
+    return pageToolsListMessage(message, tools.slice(offset), undefined);
+  while (end > offset) {
+    const nextCursor = encodeToolListCursor({ v: 1, offset: end, digest });
+    const cursorBytes = jsonByteLength({ nextCursor }) - 1;
+    if (bytes + cursorBytes <= available)
+      return pageToolsListMessage(
+        message,
+        tools.slice(offset, end),
+        nextCursor,
+      );
+    end--;
+    if (end > offset) bytes -= jsonByteLength(tools[end] ?? null) + 1;
+  }
+  return toolsListPageBudgetError(
+    message,
+    budget,
+    advertisedToolName(tools[offset]),
   );
-  if (bytes - estimatedEnvelope + envelope <= budget.bytes)
-    return pageToolsListMessage(message, tools.slice(offset, end), nextCursor);
-  return verifiedPage(message, tools, offset, end, digest, budget);
 };
 
 export const paginateToolsList = (
@@ -238,5 +189,5 @@ export const paginateToolsList = (
     const fits = measureMcpResultWithinBudget(message, budget.bytes);
     if (fits.ok) return message;
   }
-  return pageFromOffset(message, tools, offset, digest, budget);
+  return pageFromOffset(message, tools, { offset, digest }, budget);
 };

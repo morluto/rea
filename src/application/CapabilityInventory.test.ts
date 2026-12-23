@@ -189,6 +189,7 @@ it("reports the active resource session's dispatch policy without limiting indep
   const entries = buildCapabilityInventory(resourceStatus, enabledPolicy);
   for (const name of [
     "extract_artifact",
+    "inspect_jvm_members",
     "trace_dylib_resolution",
     "get_navigation_context",
   ])

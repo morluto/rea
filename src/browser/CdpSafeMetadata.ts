@@ -64,7 +64,7 @@ export const safeResponseMetadata = (
       request_id: requestId,
       url,
       mime_type: mediaTypeDeclaration(response.mimeType),
-      content_length: contentLength(field("content-length")),
+      content_length: contentLength(headers.get("content-length")),
       content_encoding: boundedHeader(field("content-encoding")),
       csp,
       links,
@@ -432,9 +432,13 @@ const xContentTypeOptions = (value: string | undefined): string | null => {
 };
 
 // RFC 9110 section 8.6: Content-Length = 1*DIGIT. Other spellings declare no length.
-const contentLength = (value: string | undefined): number | null => {
-  const token = trimHttpWhitespace(value ?? "");
-  if (!/^[0-9]+$/u.test(token)) return null;
+const contentLength = (lines: readonly string[] | undefined): number | null => {
+  const tokens = (lines ?? []).flatMap((line) =>
+    line.split(",").map(trimHttpWhitespace),
+  );
+  const [token] = tokens;
+  if (token === undefined || !/^[0-9]+$/u.test(token)) return null;
+  if (tokens.some((candidate) => candidate !== token)) return null;
   const length = Number(token);
   return Number.isSafeInteger(length) ? length : null;
 };

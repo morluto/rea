@@ -1,7 +1,7 @@
 import { expectResultValue } from "../../support/expectResultValue.js";
 import { HOST_PLATFORM } from "../../../src/platform/HostPlatform.js";
 import { currentClientRegistrationCommand } from "../../../src/application/ClientRegistrationIdentity.js";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { dirname, join, posix, resolve } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -953,7 +953,7 @@ describe("Pi project-scoped fallback on sibling servers", () => {
       config_path: client?.configPath,
     });
     expect(piStatus?.remediation).toContain(
-      "Run rea setup to add the REA registration",
+      "Run rea setup --client pi to add the REA registration",
     );
   });
 });
@@ -1040,3 +1040,41 @@ describe("Pi project trust error handling", () => {
     expect(piStatus?.remediation).toContain("malformed");
   });
 });
+
+it.runIf(process.platform !== "win32")(
+  "keeps both user scopes when the Pi profile aliases project configuration",
+  async () => {
+    const home = await createTestTempDirectory("rea-pi-alias-home-");
+    const projectDirectory = await createTestTempDirectory(
+      "rea-pi-alias-project-",
+    );
+    const emptyDirectory = await createTestTempDirectory("rea-pi-alias-empty-");
+    await writePiProjectServers(projectDirectory, {
+      rea: piLauncherEntry(command),
+    });
+    const alias = join(home, "linked-agent");
+    await symlink(join(projectDirectory, ".pi"), alias, "dir");
+    const client = piPath(home, process.platform, {
+      PI_CODING_AGENT_DIR: alias,
+    });
+    if (client === undefined) throw new Error("missing Pi client");
+    const contents = await readFile(client.configPath);
+    const inspect = (directory?: string) =>
+      readEffectiveClientRegistrationConfiguration(
+        client,
+        undefined,
+        process.platform,
+        directory === undefined ? undefined : { projectDirectory: directory },
+      );
+    expect(await inspect(projectDirectory)).toMatchObject({
+      ok: true,
+      value: {
+        scope: "user",
+        launcherScope: "user",
+        projectInspection: "evaluated",
+      },
+    });
+    expect(await inspect(emptyDirectory)).toEqual(await inspect());
+    expect((await readFile(client.configPath)).equals(contents)).toBe(true);
+  },
+);

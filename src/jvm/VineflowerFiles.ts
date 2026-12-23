@@ -24,7 +24,7 @@ import {
   ZipArtifactReader,
 } from "../resources/index.js";
 import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
-import { hasJvmClassHeader } from "../domain/apple/jvmClassFile.js";
+import { hasJvmClassHeader } from "../domain/java/jvmClassFile.js";
 import {
   AnalysisArtifactChangedError,
   cancelledBy,

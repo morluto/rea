@@ -210,6 +210,7 @@ export async function collectJobTimingsBatch({
           previous.run.runAttempt < entry.run.runAttempt
         )
           recent.set(id, entry);
+        else if (previous.run.event === null) previous.run.event = event;
         attempts.add(`${id}-${entry.run.runAttempt}`);
       }
       selectedByWorkflow.set(CI.name, recent);

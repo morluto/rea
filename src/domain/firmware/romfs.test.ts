@@ -1001,4 +1001,293 @@ describe("romfs domain parser", () => {
     const buf = Buffer.from([0x00, 0x00, 0x00, 0x01, 0xff, 0xff, 0xff, 0xff]);
     expect(romfsWordSum(buf)).toBe(0);
   });
+
+  const recomputeHeaderChecksum = (
+    bytes: Buffer,
+    offset: number,
+    headerTotalBytes: number,
+  ): void => {
+    bytes.writeUInt32BE(0, offset + 12);
+    const sum = romfsWordSum(bytes.subarray(offset, offset + headerTotalBytes));
+    bytes.writeUInt32BE((0x1_0000_0000 - sum) >>> 0, offset + 12);
+  };
+
+  const recomputeSuperblockChecksum = (
+    bytes: Buffer,
+    fullSize: number,
+  ): void => {
+    bytes.writeUInt32BE(0, 12);
+    const sum = romfsWordSum(bytes.subarray(0, Math.min(512, fullSize)));
+    bytes.writeUInt32BE((0x1_0000_0000 - sum) >>> 0, 12);
+  };
+
+  it("reports unaccounted interior ranges between entries and after the last entry as unknown coverage", async () => {
+    const built = buildRomfsImage({
+      includeRootDotEntries: false,
+      entries: [
+        { kind: "file", name: "a.txt", content: "hello" },
+        { kind: "file", name: "b.txt", content: "world" },
+      ],
+    });
+    const aOffset = built.headerOffsets.get("a.txt")!;
+    const bOffset = built.headerOffsets.get("b.txt")!;
+
+    const gapped = Buffer.concat([
+      built.bytes.subarray(0, bOffset),
+      Buffer.alloc(64, 0x5a),
+      built.bytes.subarray(bOffset),
+    ]);
+    gapped.writeUInt32BE((((bOffset + 64) & 0xfffffff0) | 0x02) >>> 0, aOffset);
+    recomputeHeaderChecksum(gapped, aOffset, 32);
+    gapped.writeUInt32BE(gapped.length >>> 0, 8);
+    recomputeSuperblockChecksum(gapped, gapped.length);
+
+    const gapResult = await parseRomfsImage(
+      gapped.length,
+      bufferReader(gapped),
+    );
+    expect(gapResult.ok).toBe(true);
+    if (!gapResult.ok) return;
+    expect(gapResult.value.metadata.superblock_checksum.valid).toBe(true);
+    expect(gapResult.value.metadata.invalid_header_checksum_count).toBe(0);
+    expect(gapResult.value.entries.map((entry) => entry.path)).toEqual([
+      "a.txt",
+      "b.txt",
+    ]);
+    expect(gapResult.value.complete).toBe(false);
+    expect(gapResult.value.limitations).toEqual([
+      `64 byte(s) in 1 range(s), the first at offset ${String(bOffset)}, lie inside the declared romfs full_size outside every visited header, payload and NUL alignment padding and were not exposed as entries.`,
+    ]);
+
+    const tailExpanded = Buffer.concat([built.bytes, Buffer.alloc(32)]);
+    tailExpanded.writeUInt32BE(tailExpanded.length >>> 0, 8);
+    recomputeSuperblockChecksum(tailExpanded, tailExpanded.length);
+
+    const tailResult = await parseRomfsImage(
+      tailExpanded.length,
+      bufferReader(tailExpanded),
+    );
+    expect(tailResult.ok).toBe(true);
+    if (!tailResult.ok) return;
+    expect(tailResult.value.metadata.superblock_checksum.valid).toBe(true);
+    expect(tailResult.value.complete).toBe(false);
+    expect(tailResult.value.limitations).toEqual([
+      `32 byte(s) in 1 range(s), the first at offset ${String(built.fullSize)}, lie inside the declared romfs full_size outside every visited header, payload and NUL alignment padding and were not exposed as entries.`,
+    ]);
+  });
+
+  it("reports nonzero 16-byte alignment padding for small files, symlinks and multi-kilobyte payloads", async () => {
+    const small = buildRomfsImage({
+      includeRootDotEntries: false,
+      entries: [
+        { kind: "file", name: "a.txt", content: "hello" },
+        { kind: "symlink", name: "link", target: "/bin/sh" },
+      ],
+    });
+    const smallDataEnd = small.headerOffsets.get("a.txt")! + 32 + 5;
+    const smallBad = Buffer.from(small.bytes);
+    smallBad[smallDataEnd + 3] = 0x7f;
+    recomputeSuperblockChecksum(smallBad, small.fullSize);
+
+    const smallRes = await parseRomfsImage(
+      smallBad.length,
+      bufferReader(smallBad),
+    );
+    expect(smallRes.ok).toBe(true);
+    if (!smallRes.ok) return;
+    expect(smallRes.value.metadata.superblock_checksum.valid).toBe(true);
+    expect(smallRes.value.complete).toBe(false);
+    expect(smallRes.value.limitations).toEqual([
+      `11 byte(s) in 1 range(s), the first at offset ${String(smallDataEnd)}, lie inside the declared romfs full_size outside every visited header, payload and NUL alignment padding and were not exposed as entries.`,
+    ]);
+
+    const linkDataEnd = small.headerOffsets.get("link")! + 32 + 7;
+    const linkBad = Buffer.from(small.bytes);
+    linkBad[linkDataEnd + 1] = 0x01;
+    recomputeSuperblockChecksum(linkBad, small.fullSize);
+
+    const linkRes = await parseRomfsImage(
+      linkBad.length,
+      bufferReader(linkBad),
+    );
+    expect(linkRes.ok).toBe(true);
+    if (!linkRes.ok) return;
+    expect(linkRes.value.complete).toBe(false);
+    expect(linkRes.value.limitations).toEqual([
+      `9 byte(s) in 1 range(s), the first at offset ${String(linkDataEnd)}, lie inside the declared romfs full_size outside every visited header, payload and NUL alignment padding and were not exposed as entries.`,
+    ]);
+
+    const large = buildRomfsImage({
+      includeRootDotEntries: false,
+      entries: [
+        { kind: "file", name: "big.bin", content: Buffer.alloc(2053, 0x41) },
+      ],
+    });
+    const cleanLarge = await parseRomfsImage(
+      large.bytes.length,
+      bufferReader(large.bytes),
+    );
+    expect(cleanLarge).toMatchObject({
+      ok: true,
+      value: { complete: true, limitations: [] },
+    });
+
+    const largeDataEnd = large.headerOffsets.get("big.bin")! + 32 + 2053;
+    const largeBad = Buffer.from(large.bytes);
+    largeBad[largeDataEnd + 4] = 0x01;
+    const largeRes = await parseRomfsImage(
+      largeBad.length,
+      bufferReader(largeBad),
+    );
+    expect(largeRes.ok).toBe(true);
+    if (!largeRes.ok) return;
+    expect(largeRes.value.metadata.superblock_checksum.valid).toBe(true);
+    expect(largeRes.value.complete).toBe(false);
+    expect(largeRes.value.limitations).toEqual([
+      `11 byte(s) in 1 range(s), the first at offset ${String(largeDataEnd)}, lie inside the declared romfs full_size outside every visited header, payload and NUL alignment padding and were not exposed as entries.`,
+    ]);
+  });
+
+  it("batches and flushes multi-window interior padding verification across large files", async () => {
+    const multi = buildRomfsImage({
+      includeRootDotEntries: false,
+      entries: [
+        { kind: "file", name: "p1.bin", content: Buffer.alloc(2053, 0x41) },
+        { kind: "file", name: "p2.bin", content: Buffer.alloc(2053, 0x42) },
+        { kind: "file", name: "p3.bin", content: Buffer.alloc(2053, 0x43) },
+      ],
+    });
+    const clean = await parseRomfsImage(
+      multi.bytes.length,
+      bufferReader(multi.bytes),
+    );
+    expect(clean).toMatchObject({
+      ok: true,
+      value: { complete: true, limitations: [] },
+    });
+
+    const p3DataEnd = multi.headerOffsets.get("p3.bin")! + 32 + 2053;
+    const mutated = Buffer.from(multi.bytes);
+    mutated[p3DataEnd + 2] = 0xfe;
+    const dirty = await parseRomfsImage(mutated.length, bufferReader(mutated));
+    expect(dirty.ok).toBe(true);
+    if (!dirty.ok) return;
+    expect(dirty.value.complete).toBe(false);
+    expect(dirty.value.limitations).toEqual([
+      `11 byte(s) in 1 range(s), the first at offset ${String(p3DataEnd)}, lie inside the declared romfs full_size outside every visited header, payload and NUL alignment padding and were not exposed as entries.`,
+    ]);
+  });
+
+  it("reports overlapping visited ranges as unknown coverage and keeps out-of-order disjoint entries complete", async () => {
+    const built = buildRomfsImage({
+      includeRootDotEntries: false,
+      entries: [
+        { kind: "file", name: "a.txt", content: Buffer.alloc(64, 0x41) },
+      ],
+    });
+    const aOffset = built.headerOffsets.get("a.txt")!;
+    const overlapOffset = aOffset + 32 + 32;
+    const overlapped = Buffer.from(built.bytes);
+    overlapped.writeUInt32BE(0x02, overlapOffset);
+    overlapped.writeUInt32BE(0, overlapOffset + 4);
+    overlapped.writeUInt32BE(0, overlapOffset + 8);
+    overlapped.writeUInt32BE(0, overlapOffset + 12);
+    overlapped.fill(0, overlapOffset + 16, overlapOffset + 32);
+    overlapped.write("b.txt", overlapOffset + 16, "ascii");
+    recomputeHeaderChecksum(overlapped, overlapOffset, 32);
+    overlapped.writeUInt32BE(
+      ((overlapOffset & 0xfffffff0) | 0x02) >>> 0,
+      aOffset,
+    );
+    recomputeHeaderChecksum(overlapped, aOffset, 32);
+    recomputeSuperblockChecksum(overlapped, built.fullSize);
+
+    const overlapRes = await parseRomfsImage(
+      overlapped.length,
+      bufferReader(overlapped),
+    );
+    expect(overlapRes.ok).toBe(true);
+    if (!overlapRes.ok) return;
+    expect(overlapRes.value.metadata.superblock_checksum.valid).toBe(true);
+    expect(overlapRes.value.metadata.invalid_header_checksum_count).toBe(0);
+    expect(overlapRes.value.entries.map((entry) => entry.path)).toEqual([
+      "a.txt",
+      "b.txt",
+    ]);
+    expect(overlapRes.value.complete).toBe(false);
+    expect(overlapRes.value.limitations).toEqual([
+      `1 visited romfs header or payload range(s), the first at offset ${String(overlapOffset)}, overlap bytes already claimed by another visited header or payload.`,
+    ]);
+
+    const reorderedBase = buildRomfsImage({
+      includeRootDotEntries: false,
+      entries: [
+        {
+          kind: "directory",
+          name: "root",
+          includeDotEntries: false,
+          children: [
+            { kind: "file", name: "first.txt", content: "first" },
+            { kind: "file", name: "second.txt", content: "second" },
+          ],
+        },
+      ],
+    });
+    const rootOffset = reorderedBase.headerOffsets.get("root")!;
+    const firstOffset = reorderedBase.headerOffsets.get("root/first.txt")!;
+    const secondOffset = reorderedBase.headerOffsets.get("root/second.txt")!;
+    const reordered = Buffer.from(reorderedBase.bytes);
+    reordered.writeUInt32BE(secondOffset >>> 0, rootOffset + 4);
+    recomputeHeaderChecksum(reordered, rootOffset, 32);
+    reordered.writeUInt32BE(
+      ((firstOffset & 0xfffffff0) | 0x02) >>> 0,
+      secondOffset,
+    );
+    recomputeHeaderChecksum(reordered, secondOffset, 32);
+    reordered.writeUInt32BE(0x02, firstOffset);
+    recomputeHeaderChecksum(reordered, firstOffset, 32);
+    recomputeSuperblockChecksum(reordered, reorderedBase.fullSize);
+
+    const reorderedRes = await parseRomfsImage(
+      reordered.length,
+      bufferReader(reordered),
+    );
+    expect(reorderedRes.ok).toBe(true);
+    if (!reorderedRes.ok) return;
+    expect(reorderedRes.value.entries.map((entry) => entry.path)).toEqual([
+      "second.txt",
+      "first.txt",
+    ]);
+    expect(reorderedRes.value.complete).toBe(true);
+    expect(reorderedRes.value.limitations).toEqual([]);
+  });
+
+  it.each(["read", "checkpoint"] as const)(
+    "preserves %s failures while verifying interior alignment padding",
+    async (stage) => {
+      const large = buildRomfsImage({
+        includeRootDotEntries: false,
+        entries: [
+          { kind: "file", name: "big.bin", content: Buffer.alloc(2053, 0x41) },
+        ],
+      });
+      const paddingOffset = large.headerOffsets.get("big.bin")! + 32 + 2053;
+      const failure = new Error("Interior padding verification interrupted");
+      let paddingRead = false;
+      await expect(
+        parseRomfsImage(large.bytes.length, {
+          read: async (offset, length) => {
+            if (offset === paddingOffset) {
+              paddingRead = true;
+              if (stage === "read") throw failure;
+            }
+            return Buffer.from(large.bytes.subarray(offset, offset + length));
+          },
+          checkpoint: async () => {
+            if (stage === "checkpoint" && paddingRead) throw failure;
+          },
+        }),
+      ).rejects.toBe(failure);
+    },
+  );
 });
