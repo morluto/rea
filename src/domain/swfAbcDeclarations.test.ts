@@ -76,6 +76,47 @@ it.each([
     ).toEqual({ status: "inferred", source });
   },
 );
+it.each([
+  [create, [1, 2, 1, 0]],
+  [extend, [1, 0, 5, 0]],
+] as const)(
+  "keeps a class or interface export after file and line records %#",
+  (code, instanceHeader) => {
+    const options = { instanceHeader };
+    const source = read(code, options);
+    expect(source.status).toBe("inferred");
+    expect(read(code.toSpliced(2, 0, 0xf1, 2, 0xf0, 0x81, 1), options)).toEqual(
+      source,
+    );
+  },
+);
+
+it("keeps the byte position of class setup after debug records", () => {
+  expect(
+    read(create.toSpliced(2, 0, 0xf1, 2, 0xf0, 1), { maxScope: 1 }),
+  ).toEqual({
+    status: "malformed",
+    offset: 7,
+  });
+});
+
+it.each([
+  [[0xd0, 0x30, 0xf0, 0x80], 4],
+  [create.toSpliced(2, 0, 0xf1, 0), 4],
+  [create.toSpliced(2, 0, 0xf1, 6), 4],
+] as const)(
+  "checks the position record before the export %#",
+  (code, offset) => {
+    expect(read([...code])).toEqual({ status: "malformed", offset });
+  },
+);
+
+it("does not skip an executable instruction mixed with debug records", () => {
+  expect(read(create.toSpliced(2, 0, 0xf1, 1, 0x26, 0xf0, 2)).status).not.toBe(
+    "inferred",
+  );
+});
+
 it.each([true, false])(
   "resolves an interface multiname with a separate QName present %s",
   (alias) => {
