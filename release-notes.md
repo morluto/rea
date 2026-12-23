@@ -2371,6 +2371,7 @@
 * **ci:** run reconstruction readiness on Linux ARM64 ([#20433](https://github.com/morluto/rea/issues/20433)) ([7b00d9b](https://github.com/morluto/rea/commit/7b00d9b38357b80d1fc2cbfa15f6381faec90503))
 * **ci:** run release proposal generation on Linux ARM64 ([#20287](https://github.com/morluto/rea/issues/20287)) ([d40a609](https://github.com/morluto/rea/commit/d40a609a7c8944fbd1b2d9aeeb3a52a8fb1beb4a))
 * **ci:** run reverse tools quality checks on Linux ARM64 ([#20382](https://github.com/morluto/rea/issues/20382)) ([a517121](https://github.com/morluto/rea/commit/a5171213fde540ac0a29b7f926f7cdaca73dcc38))
+* **ci:** run staged comment checks with Node ([#23936](https://github.com/morluto/rea/issues/23936)) ([b3ad0c1](https://github.com/morluto/rea/commit/b3ad0c17fc690db40bc24b298b1a31d188b86b12))
 * **ci:** run static checks on Linux ARM64 ([#20265](https://github.com/morluto/rea/issues/20265)) ([76e030a](https://github.com/morluto/rea/commit/76e030a54c2cb039892e5181c66488632c2d2bb8))
 * **ci:** run the final gate on ubuntu-slim ([#20457](https://github.com/morluto/rea/issues/20457)) ([6f54323](https://github.com/morluto/rea/commit/6f54323820b154b6467463672493a107ad0939f7))
 * **ci:** run the Windows compiler alongside native checks ([#20809](https://github.com/morluto/rea/issues/20809)) ([356aee7](https://github.com/morluto/rea/commit/356aee70ccc0b2db87fdbcf9ef2a584918016764))
