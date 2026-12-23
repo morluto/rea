@@ -342,11 +342,26 @@ it("names the stale capture that exceeds max_capture_age_ms", async () => {
   });
 });
 
-it.each([false, true])(
-  "reports unknown process event coverage once for saved samples (partial: %s)",
-  async (partial) => {
+it.each(["empty", "partial", "legacy"] as const)(
+  "reports unknown process event coverage once for %s saved samples",
+  async (kind) => {
     const base = parseProcessCapture(EMPTY_PROCESS_CAPTURE_EXAMPLE);
-    const left = captureEvidence("left");
+    const partial = kind === "partial";
+    const legacy =
+      "Process trees are sampled and may omit short-lived descendants.";
+    const specific = `${legacy} The last sample was unavailable.`;
+    const left = captureEvidence(
+      "left",
+      {},
+      PROCESS_PROVIDER,
+      kind === "legacy"
+        ? parseProcessCapture({
+            ...base,
+            limitations: [legacy, specific],
+            residual_unknowns: [{ scope: "process", reason: legacy }],
+          })
+        : base,
+    );
     const details = base.truncation_details;
     const observation = partial
       ? parseProcessCapture({
@@ -379,11 +394,12 @@ it.each([false, true])(
     expect(parseEvidence(result.structuredContent)).toEqual(cli);
     expect(cli.evidence_links).toEqual([left.evidence_id, right.evidence_id]);
     expect(cli.normalized_result).toMatchObject({
-      process: partial ? "unknown" : "unchanged",
+      process: kind === "empty" ? "unchanged" : "unknown",
       limitations: cli.limitations,
     });
     expect(cli.limitations).toEqual([
       ...(partial ? ["Source unavailable", "No later sample"] : []),
+      ...(kind === "legacy" ? [specific] : []),
       expect.stringContaining("Process-tree event coverage is unknown"),
     ]);
   },

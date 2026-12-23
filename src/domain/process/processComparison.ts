@@ -762,6 +762,9 @@ const compareDimensions = (
   };
 };
 
+const LEGACY_SAMPLING_LIMITATION =
+  "Process trees are sampled and may omit short-lived descendants.";
+
 const comparisonLimitations = (
   left: ProcessCapture,
   right: ProcessCapture,
@@ -773,6 +776,7 @@ const comparisonLimitations = (
     for (const reason of capture.limitations) reasons.add(reason);
   for (const capture of captures)
     for (const { reason } of capture.residual_unknowns) reasons.add(reason);
+  reasons.delete(LEGACY_SAMPLING_LIMITATION);
   if (!sameNormalization) reasons.add("Capture normalization rules differ.");
   for (const { truncation_details } of captures)
     reasons.add(
