@@ -136,6 +136,7 @@
 * **swf:** recover AVM2 switch tables with returning arms ([#23641](https://github.com/morluto/rea/issues/23641)) ([d073d30](https://github.com/morluto/rea/commit/d073d30f0484165063027dd041fb781a45341eab))
 * **swf:** recover conditional values in AVM2 expressions ([#23682](https://github.com/morluto/rea/issues/23682)) ([892a5c4](https://github.com/morluto/rea/commit/892a5c4df01552a40f1d07f5008f5e0bc63b9412))
 * **swf:** recover early returns in AVM2 conditionals ([#23615](https://github.com/morluto/rea/issues/23615)) ([1b5998f](https://github.com/morluto/rea/commit/1b5998f15c67956290a74c06f6b0ecf89d59e919))
+* **swf:** recover nested conditions inside AVM2 loops ([#23707](https://github.com/morluto/rea/issues/23707)) ([c245fa8](https://github.com/morluto/rea/commit/c245fa845dafd0c4ff0904c98733d12005bbf256))
 * **swf:** recover strict AVM1 switches with shared exits ([#23646](https://github.com/morluto/rea/issues/23646)) ([5463160](https://github.com/morluto/rea/commit/54631606e083bf82cf19cc2cb6a5581830b69e59))
 * **swf:** recover structured AVM2 branches and simple loops ([#23596](https://github.com/morluto/rea/issues/23596)) ([49f0f10](https://github.com/morluto/rea/commit/49f0f10d5b4c3f661fe781036c52ae2b0d21782a))
 * **swf:** resolve ABC names in single package namespaces ([#23648](https://github.com/morluto/rea/issues/23648)) ([34ce61b](https://github.com/morluto/rea/commit/34ce61ba1d4c1cab38e84905a249c26565f112d3))
