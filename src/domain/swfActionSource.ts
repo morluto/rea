@@ -165,8 +165,10 @@ const printedNames = new Set([
 ]);
 
 interface FunctionBindings {
-  readonly registers: ReadonlyMap<number, string>;
-  readonly unavailable: ReadonlySet<string>;
+  readonly registers: Map<number, string>;
+  readonly limit: number | undefined;
+  readonly references: Set<string>;
+  readonly unavailable: Set<string>;
   readonly parameters: ReadonlySet<string>;
   readonly parent: FunctionBindings | undefined;
 }
@@ -178,6 +180,7 @@ const variable = (
 ) => {
   if (printedNames.has(name)) throw new ScriptStop("unsupported", offset);
   for (let scope = bindings; scope; scope = scope.parent) {
+    if (/^register[1-9]\d{0,2}$/u.test(name)) scope.references.add(name);
     if (scope.unavailable.has(name))
       throw new ScriptStop("unsupported", offset);
     if (scope.parameters.has(name) || name === "this" || name === "arguments")
@@ -504,10 +507,47 @@ const functionHeader = (code: number, header: Buffer, offset: number) => {
     throw new ScriptStop("unsupported", offset);
   return {
     length: reader.u16(at),
-    bindings: { registers, unavailable, parameters },
+    bindings: {
+      registers,
+      unavailable,
+      parameters,
+      limit: code === 0x8e ? limit : undefined,
+      references: new Set<string>(),
+    },
     functionName,
     signature: `function(${params.join(", ")})`,
   };
+};
+
+const storeRegister = (
+  body: Buffer,
+  source: ScriptExpressions,
+  bindings: FunctionBindings | undefined,
+  unconditional: boolean,
+  discard: boolean,
+) => {
+  const offset = source.offset;
+  if (body.length !== 1) throw new ScriptStop("malformed", offset);
+  const index = body[0]!;
+  if (bindings?.limit === undefined || !index)
+    throw new ScriptStop("unsupported", offset);
+  if (index > bindings.limit) throw new ScriptStop("malformed", offset);
+  const value = source.pop();
+  const existing = bindings.registers.get(index);
+  const name = existing ?? "register" + index;
+  if (!existing) {
+    if (
+      !unconditional ||
+      bindings.parameters.has(name) ||
+      bindings.references.has(name)
+    )
+      throw new ScriptStop("unsupported", offset);
+    bindings.registers.set(index, name);
+    bindings.unavailable.add(name);
+  } else if (preloadNames.has(name))
+    throw new ScriptStop("unsupported", offset);
+  source.emit((existing ? "" : "var ") + name + " = " + value.text + ";");
+  if (!discard) pushOperand(source, name, "reference");
 };
 
 const braced = (body: string) =>
@@ -537,11 +577,15 @@ export const inferAvm1 = (
       const source = new ScriptExpressions(budget);
       let cursor = start;
       let testStart = start;
+      let testMark = 0;
       let write: VariableWrite | undefined;
       while (cursor < end) {
         const offset = cursor;
         source.offset = offset;
-        if (source.stack.length === 0) testStart = offset;
+        if (source.stack.length === 0) {
+          testStart = offset;
+          testMark = source.statements.length;
+        }
         const code = reader.u8(cursor++);
         if (code === 0) {
           if (cursor !== end || kind === "branch" || kind === "alternate")
@@ -604,6 +648,12 @@ export const inferAvm1 = (
         if (cursor + size > end) throw new ScriptStop("malformed", offset);
         const body = reader.range(cursor, size, "action");
         cursor += size;
+        if (code === 0x87 && version >= 7) {
+          const discard = cursor < end && reader.u8(cursor) === 0x17;
+          storeRegister(body, source, bindings, kind === "function", discard);
+          if (discard) cursor++;
+          continue;
+        }
         if (code === 0x9b || code === 0x8e) {
           let fn: ReturnType<typeof functionHeader>;
           try {
@@ -692,6 +742,15 @@ export const inferAvm1 = (
           if (skipped.jump === undefined || skipped.jump === testStart) {
             const test = condition.negated ?? `!(${condition.text})`;
             if (
+              skipped.jump === testStart &&
+              testMark < source.statements.length
+            ) {
+              const lines = source.statements.splice(testMark);
+              lines.push(`if (${condition.text}) { break; }`);
+              if (skipped.source) lines.push(skipped.source);
+              source.emit(`while (true) ${braced(lines.join("\n"))}`);
+              write = undefined;
+            } else if (
               skipped.jump === testStart &&
               skipped.step &&
               write &&
