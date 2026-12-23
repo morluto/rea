@@ -68,6 +68,9 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
             ["الإعداد والتحديثات", "arabic-setup"],
             ["الأسئلة الشائعة عن REA.", "arabic-faq"],
             ["Bilgisayarınızı hazırlayın", "computer"],
+            ["Configuración y actualizaciones", "es-config"],
+            ["Año de publicación", "es-year"],
+            ["Pingüino", "es-penguin"],
           ],
         },
       ],
@@ -152,7 +155,14 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
   document.documentElement.lang = "fa-IR";
   assert.deepEqual(await lookup("پيكربندي"), ["#setup"]);
   assert.deepEqual(await lookup("کتاب"), ["#book"]);
+  document.documentElement.lang = "es-MX";
+  assert.deepEqual(await lookup("CONFIGURACION"), ["#es-config"]);
+  assert.deepEqual(await lookup("ano"), []);
+  assert.deepEqual(await lookup("año"), ["#es-year"]);
+  assert.deepEqual(await lookup("pinguino"), []);
+  assert.deepEqual(await lookup("pingüino"), ["#es-penguin"]);
   document.documentElement.lang = "fr";
+  assert.deepEqual(await lookup("configuracion"), []);
   assert.deepEqual(await lookup("Exporter?"), ["#browser-fr"]);
   assert.deepEqual(await lookup("Exporter ?"), ["#browser-fr"]);
   document.documentElement.lang = "ar";

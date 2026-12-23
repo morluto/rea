@@ -61,6 +61,10 @@ export class DeferredAnalysisClient implements AnalysisClient {
     }
   };
 
+  sessionResets() {
+    return this.#creation.ownedClient?.sessionResets?.() ?? [];
+  }
+
   runtimeLineageSnapshots(): readonly ProviderRuntimeLineageSnapshot[] {
     return this.#creation.ownedClient?.runtimeLineageSnapshots?.() ?? [];
   }

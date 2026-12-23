@@ -45,7 +45,7 @@ function initializeGuideSearch() {
         .replaceAll("ς", "σ");
     return /^ru(?:-|$)/i.test(locale())
       ? normalized.replaceAll("ё", "е")
-      : normalized;
+      : foldSpanishAccents(normalized, locale());
   };
   let revision = 0;
   let query = "";
@@ -185,4 +185,10 @@ function englishLabel(message, { count } = {}) {
 function persianSearchText(text) {
   const joined = text.replaceAll("\u200c", "");
   return joined.replaceAll("ي", "ی").replaceAll("ك", "ک");
+}
+
+function foldSpanishAccents(text, locale) {
+  return /^es(?:-|$)/i.test(locale)
+    ? text.replaceAll(/[áéíóú]/gu, (vowel) => vowel.normalize("NFD")[0])
+    : text;
 }

@@ -10,6 +10,7 @@ import {
 import { appleIpsBytes } from "../../../fixtures/binaryDiagnostics/appleIps.js";
 import { peImportImage } from "../../../fixtures/binaryDiagnostics/peImports.js";
 import { safetensorsFixture } from "../../../fixtures/model/model.js";
+import { pytorchZipFixture } from "../../../fixtures/model/pytorch.js";
 import { peOverlayImage } from "../../../../src/native/pe/PeOverlay.fixture.js";
 import { devicetreeFixture } from "../../../../src/domain/firmware/devicetree.fixture.js";
 import { pythonPycFixture } from "../../../../src/python/PythonPyc.fixture.js";
@@ -612,6 +613,19 @@ export default targetFailureReaders([
           field: "tensors.weight.data_offsets",
           available_bytes: 2,
           required_bytes: 8,
+        },
+        identity: false,
+      },
+      {
+        name: "pytorch-zip-entry-cut-short",
+        kind: "truncated",
+        bytes: () => pytorchZipFixture().subarray(0, 100),
+        facts: {
+          format: "zip",
+          offset: 0,
+          field: "data",
+          available_bytes: 100,
+          required_bytes: 317,
         },
         identity: false,
       },

@@ -27,6 +27,7 @@ process.argv[1] = resolve(packageRoot, "scripts/rea.mjs");
 const runtimeFiles = [
   "dist/cli-runtime/cli.js",
   "dist/cli-runtime/cliOneShot.js",
+  "dist/cli-runtime/cliResources.js",
 ];
 
 prepareCliProcessEnvironment(
@@ -39,7 +40,8 @@ if (!(await compiledRuntimeExists(packageRoot, runtimeFiles))) {
   process.exit(1);
 }
 
-const { closeCliResources } = await import("../../../dist/cli-runtime/cli.js");
+const { closeCliResources } =
+  await import("../../../dist/cli-runtime/cliResources.js");
 const { runOneShotCli } =
   await import("../../../dist/cli-runtime/cliOneShot.js");
 /** @type {Array<() => unknown>} */
