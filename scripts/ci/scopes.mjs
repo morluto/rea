@@ -656,6 +656,7 @@ const PATH_SCOPES = {
     "scripts/verify-evm-interface.mjs",
     "scripts/verify-solidity-metadata.mjs",
     "scripts/fixtures/evm-interface.sol",
+    "scripts/fixtures/evm-fixture-toolchain/**",
     "third_party/evmole/**",
   ],
   apk_signature: [
@@ -799,6 +800,7 @@ const PATH_SCOPES = {
     "scripts/lib/browser-nested-source-map-e2e.mjs",
     "scripts/lib/browser-runtime-fixture-lifecycle.mjs",
     "scripts/fixtures/browser-source-map-site.mjs",
+    "scripts/fixtures/web-source-map-toolchain/**",
     "src/javascript/sourceMaps/**",
     "src/browser/assets/**",
     "src/domain/webSource*.ts",
