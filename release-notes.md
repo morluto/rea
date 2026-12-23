@@ -2246,6 +2246,7 @@
 * **ci:** bundle test distribution files before artifact upload ([#23779](https://github.com/morluto/rea/issues/23779)) ([908a259](https://github.com/morluto/rea/commit/908a259d687dcd365b322196639d322ff4b61782))
 * **ci:** cancel superseded native MCP registration runs ([#20053](https://github.com/morluto/rea/issues/20053)) ([b83007f](https://github.com/morluto/rea/commit/b83007f23174c81adcdac6f92f047ad9007ea5a3))
 * **ci:** check each owner glob once per test selection ([#20682](https://github.com/morluto/rea/issues/20682)) ([f02dd24](https://github.com/morluto/rea/commit/f02dd242b30001d09dda5313781d3b3f83776ccc))
+* **ci:** check packaged skill alignment alongside first-run setup ([#23923](https://github.com/morluto/rea/issues/23923)) ([1383a7b](https://github.com/morluto/rea/commit/1383a7b8eb1626c368784aee6f5101dfbedbcfb3))
 * **ci:** coalesce duplicate pull request label routing ([#20407](https://github.com/morluto/rea/issues/20407)) ([e61667a](https://github.com/morluto/rea/commit/e61667a7288032848e6630492fa6bbe539db9d60))
 * **ci:** coalesce superseded Scorecard pushes ([#20329](https://github.com/morluto/rea/issues/20329)) ([34be41a](https://github.com/morluto/rea/commit/34be41a2730cac8617ebd512c8d03e991ff1df46))
 * **ci:** collect workflow job timing attempts concurrently ([#20120](https://github.com/morluto/rea/issues/20120)) ([25bf56f](https://github.com/morluto/rea/commit/25bf56f89d1ec9afeb8044486f0188d44a02a4cd))
