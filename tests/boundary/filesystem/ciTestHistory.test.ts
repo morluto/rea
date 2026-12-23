@@ -1,5 +1,5 @@
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
-import { delimiter, dirname, join } from "node:path";
+import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { expect, it } from "vitest";
@@ -79,42 +79,89 @@ function portableJobs(
   };
 }
 
+type ArtifactPage = unknown[] | null | "rate-limited";
+
+async function writeArtifactPages(directory: string, pages: ArtifactPage[]) {
+  const total = pages.flat().length;
+  await writeResponse(directory, "empty-artifacts", {
+    total_count: total,
+    artifacts: [],
+  });
+  for (const [index, page] of pages.entries()) {
+    const name = `artifacts-${index + 1}`;
+    if (page === "rate-limited")
+      await writeFile(join(directory, name + ".limited"), "");
+    else if (page === null)
+      await writeFile(join(directory, name + ".failed"), "");
+    else
+      await writeResponse(directory, name, {
+        total_count: total,
+        artifacts: page,
+      });
+  }
+}
+
+function writeResponse(directory: string, name: string, value: unknown) {
+  return writeFile(join(directory, name), JSON.stringify(value));
+}
+
+type HistoryOptions = {
+  apiError?: boolean;
+  limitedEndpoint?: string;
+  repository?: string;
+  repositoryId?: string;
+  tier?: string;
+  testMode?: string;
+  scheduledRuns?: unknown[] | null;
+  successfulRuns?: unknown[];
+  successfulRunPages?: unknown[][];
+  artifactPages?: ArtifactPage[];
+  attemptJobs?: Record<string, unknown>;
+};
+
+async function writeResponses(
+  directory: string,
+  artifacts: unknown[],
+  runs: Record<number, unknown>,
+  options: HistoryOptions,
+) {
+  await writeArtifactPages(directory, options.artifactPages ?? [artifacts]);
+  if (options.scheduledRuns !== null)
+    await writeResponse(directory, "scheduled", {
+      workflow_runs: options.scheduledRuns ?? [],
+    });
+  const successful = options.successfulRunPages ?? [
+    options.successfulRuns ?? [],
+  ];
+  for (const [index, page] of successful.entries())
+    await writeResponse(directory, `success-${index + 1}`, {
+      workflow_runs: page ?? [],
+    });
+  for (const [id, run] of Object.entries(runs)) {
+    if (run === null) await writeFile(join(directory, `run-${id}.missing`), "");
+    else await writeResponse(directory, `run-${id}`, run);
+  }
+  for (const [key, jobs] of Object.entries(options.attemptJobs ?? {})) {
+    const name = "jobs-" + key.replace("/", "-");
+    const jobPages = [jobs ?? {}].flat();
+    await writeResponse(directory, name, jobPages);
+    await writeResponse(directory, name + "-first", jobPages.slice(0, 1));
+    if (jobPages.length)
+      await writeResponse(directory, name + "-single", jobPages[0]);
+  }
+}
+
 async function invoke(
   artifacts: unknown[],
   runs: Record<number, unknown>,
-  options: {
-    apiError?: boolean;
-    limitedEndpoint?: string;
-    repository?: string;
-    repositoryId?: string;
-    tier?: string;
-    testMode?: string;
-    scheduledRuns?: unknown[] | null;
-    successfulRuns?: unknown[];
-    successfulRunPages?: unknown[][];
-    artifactPages?: (unknown[] | null | "rate-limited")[];
-    attemptJobs?: Record<string, unknown>;
-  } = {},
+  options: HistoryOptions = {},
 ) {
   const directory = await createTestTempDirectory("rea-ci-test-history-");
   const fakeBin = join(directory, "bin");
   await mkdir(fakeBin);
-  const fixture = join(directory, "api.json");
   const calls = join(directory, "api-calls");
   const output = join(directory, "github-output");
-  await writeFile(
-    fixture,
-    JSON.stringify({
-      artifacts,
-      runs,
-      artifactPages: options.artifactPages,
-      attemptJobs: options.attemptJobs ?? {},
-      scheduledRuns: options.scheduledRuns,
-      successfulRunPages: options.successfulRunPages ?? [
-        options.successfulRuns ?? [],
-      ],
-    }),
-  );
+  await writeResponses(directory, artifacts, runs, options);
   await writeFile(output, "");
   await writeFile(calls, "");
   const fakeGh = join(fakeBin, "gh");
@@ -124,30 +171,43 @@ async function invoke(
       "#!/bin/sh",
       'printf \'%s\\n\' "$*" >> "$GH_API_CALLS"',
       'if [ "$GH_API_ERROR" = "true" ]; then exit 1; fi',
-      'if [ "$4" = "$GH_LIMITED_ENDPOINT" ]; then echo "gh: Too Many Requests (HTTP 429)" >&2; exit 1; fi',
-      'if [ "$4" = "repos/example/rea/actions/artifacts" ]; then',
-      '  node -e \'const fs=require("node:fs"); const x=JSON.parse(fs.readFileSync(process.env.GH_FIXTURE_RESPONSE,"utf8")); const pages=x.artifactPages??[x.artifacts]; const page=Number(process.argv[1].split("=")[1]??1); if(pages[page-1]===null)process.exit(1); if(pages[page-1]==="rate-limited"){console.error("gh: Too Many Requests (HTTP 429)");process.exit(1);} process.stdout.write(JSON.stringify({total_count:pages.flat().length,artifacts:pages[page-1]??[]}));\' "${10:-page=1}"',
-      'elif [ "$4" = "repos/example/rea/actions/workflows/ci.yml/runs" ] && [ "$8" = "event=schedule" ]; then',
-      '  node -e \'const fs=require("node:fs"); const x=JSON.parse(fs.readFileSync(process.env.GH_FIXTURE_RESPONSE,"utf8")); if (x.scheduledRuns===null) process.exit(1); process.stdout.write(JSON.stringify({workflow_runs:x.scheduledRuns??[]}));\'',
-      'elif [ "$4" = "repos/example/rea/actions/workflows/ci.yml/runs" ]; then',
-      '  node -e \'const fs=require("node:fs"); const x=JSON.parse(fs.readFileSync(process.env.GH_FIXTURE_RESPONSE,"utf8")); process.stdout.write(JSON.stringify({workflow_runs:x.successfulRunPages[Number(process.argv[1].split("=")[1] ?? 1)-1] ?? []}));\' "${12:-page=1}"',
-      'elif [ "${4##*/}" = "jobs" ]; then',
-      '  node -e \'const fs=require("node:fs"); const x=JSON.parse(fs.readFileSync(process.env.GH_FIXTURE_RESPONSE,"utf8")); const p=process.argv[1].split("/"); const pages=[x.attemptJobs[p.at(-4)+"/"+p.at(-2)] ?? {}].flat(); const listed=process.argv.includes("--paginate") ? pages : pages.slice(0,1); process.stdout.write(JSON.stringify(process.argv.includes("--slurp") ? listed : listed[0]));\' "$4" "$@"',
-      "else",
-      '  run_id="${4##*/}"',
-      '  node -e \'const fs=require("node:fs"); const x=JSON.parse(fs.readFileSync(process.env.GH_FIXTURE_RESPONSE,"utf8")); const run=x.runs[Number(process.argv[1])]; if(run===null){console.error("gh: Not Found (HTTP 404)"); process.exit(1);} process.stdout.write(JSON.stringify(run ?? {}));\' "$run_id"',
-      "fi",
+      'limited() { echo "gh: Too Many Requests (HTTP 429)" >&2; exit 1; }',
+      'if [ "$4" = "$GH_LIMITED_ENDPOINT" ]; then limited; fi',
+      'case "$4" in',
+      "  repos/example/rea/actions/artifacts)",
+      '    page="${10:-page=1}"',
+      '    file="artifacts-${page#page=}"',
+      '    if [ -f "$file.limited" ]; then limited; fi',
+      '    if [ -f "$file.failed" ]; then exit 1; fi',
+      '    if [ -f "$file" ]; then cat "$file"; else cat empty-artifacts; fi ;;',
+      "  repos/example/rea/actions/workflows/ci.yml/runs)",
+      '    if [ "$8" = "event=schedule" ]; then [ -f scheduled ] || exit 1; exec cat scheduled; fi',
+      '    page="${12:-page=1}"',
+      '    file="success-${page#page=}"',
+      '    if [ -f "$file" ]; then cat "$file"; else echo \'{"workflow_runs":[]}\'; fi ;;',
+      "  */jobs)",
+      '    run="${4%/attempts/*}"',
+      '    attempt="${4%/jobs}"',
+      '    file="jobs-${run##*/}-${attempt##*/}"',
+      '    case " $* " in *" --paginate "*) suffix="" ;; *) suffix=-first ;; esac',
+      '    case " $* " in',
+      '      *" --slurp "*) if [ -f "$file" ]; then cat "$file$suffix"; else echo "[{}]"; fi ;;',
+      '      *) if [ -f "$file" ]; then cat "$file-single"; else echo "{}"; fi ;;',
+      "    esac ;;",
+      "  *)",
+      '    file="run-${4##*/}"',
+      '    if [ -f "$file.missing" ]; then echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi',
+      '    if [ -f "$file" ]; then cat "$file"; else echo "{}"; fi ;;',
+      "esac",
       "",
     ].join("\n"),
   );
   await chmod(fakeGh, 0o755);
-  const node24 = dirname(process.execPath);
   const result = await executeWorkflowFixture(process.execPath, [script], {
     cwd: directory,
     env: {
       ...process.env,
-      PATH: [fakeBin, node24, process.env.PATH ?? ""].join(delimiter),
-      GH_FIXTURE_RESPONSE: fixture,
+      PATH: [fakeBin, process.env.PATH ?? ""].join(delimiter),
       GH_API_CALLS: calls,
       GH_API_ERROR: String(options.apiError ?? false),
       GH_LIMITED_ENDPOINT: options.limitedEndpoint ?? "",
