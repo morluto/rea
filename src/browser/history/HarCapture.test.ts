@@ -1140,6 +1140,14 @@ it.each([
     cookieHar("1.0", "response").replace("WebKit Web Inspector", "Fixture"),
     "response",
   ],
+  [
+    "another known producer",
+    cookieHar("1.65.2", "response").replace(
+      "WebKit Web Inspector",
+      "Playwright",
+    ),
+    "response",
+  ],
 ])("still refuses an empty cookie expires from %s", (_, text, side) => {
   expect(() => decodeHarCapture(text, [])).toThrow(
     expect.objectContaining({
@@ -1148,6 +1156,25 @@ it.each([
     }),
   );
 });
+
+it.each([
+  { response: null, pointer: "/response" },
+  { response: { cookies: {} }, pointer: "/response/cookies" },
+  { response: { cookies: [null] }, pointer: "/response/cookies/0" },
+])(
+  "locates a malformed WebKit Web Inspector response at $pointer",
+  ({ response, pointer }) => {
+    const document = historicalHar();
+    document.log.creator = { name: "WebKit Web Inspector", version: "1.0" };
+    const [entry] = document.log.entries;
+    Object.assign(entry!, {
+      response: response && { ...entry!.response, ...response },
+    });
+    expect(() => decodeHarCapture(JSON.stringify(document), [])).toThrow(
+      expect.objectContaining({ pointer: `/log/entries/0${pointer}` }),
+    );
+  },
+);
 
 it("still refuses a malformed cookie expires from WebKit Web Inspector", () => {
   const text = cookieHar("1.0", "response").replace(
