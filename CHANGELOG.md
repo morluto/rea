@@ -44,7 +44,7 @@
 
 - Read conditions, guarded returns and conditional expressions inside ActionScript 3 switch arms. A jump to the shared exit appears as `break`, including in empty default arms. Shared calls and fallback returns stay after the switch.
 
-- Keep calls and completed conditions that precede an ActionScript 3 `try` outside the protected block.
+- Keep calls and completed conditions that precede an ActionScript 3 `try` outside the protected block. Preserve the old value of a counter updated inside either path when the temporary name is free throughout the method.
 
 - Follow scripts through sprite timelines and [button and movie clip events](docs/guides/artifacts/swf-artifacts.md#read-handler-declarations), including initialization actions, key conditions and multiple handlers.
 

@@ -627,8 +627,7 @@ read followed by a coercion, or an integer calculation on a known register
 and a signed byte. The calculation must use `add_i`, `subtract_i` or
 `multiply_i` followed by conversion to `int`. The listing keeps these
 expressions before `try` so a property read that throws stays outside
-the protected range. A path that needs a new function-scoped variable
-stays opaque because it could shadow a name on the other path.
+the protected range. Neither path can introduce a new local register.
 
 A loop can contain a protected block. The initial jump must skip the
 entire `try` and its handler. Both paths must rejoin in the loop body
@@ -638,7 +637,10 @@ Calls and completed conditions can precede a protected block.
 For a catch-all handler with a separate body, REA keeps that setup
 outside `try`. An exception from a preceding call still escapes the
 handler. Both paths can update existing locals, and only the handler
-can read the exception register.
+can read the exception register. When an update inside either path needs
+the old value, REA can save it in a temporary such as `saved16`. The name
+must be free across the setup, both paths and the following statements.
+If REA cannot check the whole scope, it leaves that method opaque.
 
 A condition can guard a single protected return, including inside a loop.
 The branch and the jump over the handler must lead to the same next
