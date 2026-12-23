@@ -407,6 +407,11 @@ preserve AVM2 signed integer arithmetic. When the same register already
 supplied the receiver or index of an assignment, a temporary can keep
 that earlier operand across the update.
 
+When a call immediately follows a copied update, the listing saves its
+callee, receiver and earlier arguments before changing the register.
+In `fn(value, value--)`, both arguments use the old value. The function
+runs after the decrement.
+
 An update such as `load().count++` can reuse a single receiver for the
 read and the write. A temporary such as `receiver4` keeps the result of
 `load()` in the branch or loop body where the call occurs. When

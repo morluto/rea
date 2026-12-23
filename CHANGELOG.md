@@ -42,6 +42,8 @@
 
 - Accept the [last available AVM1 register](https://github.com/morluto/rea/pull/23845) as a catch binding. Thanks @XiaoBinGan.
 
+- Preserve evaluation order when the final argument of an ActionScript 3 call updates a register.
+
 - Follow temporary ActionScript 3 registers through field reads and assignments, including a returned value loaded before the register is cleared.
 
 - Distinguish prefix and postfix updates in direct ActionScript 3 returns. Preserve the original value when only the stored copy is converted.
