@@ -270,7 +270,9 @@ export class Avm2Locals {
         throw new ScriptStop("unsupported", source.offset);
     }
     const store =
-      next === 0xc0 || next === 0xc1 ? bytes[input.offset + 1] : next;
+      next === 0x91 || next === 0x93 || next === 0xc0 || next === 0xc1
+        ? bytes[input.offset + 1]
+        : next;
     if (prefix.length ? store !== 0x61 && store !== 0x68 : next !== 0x48)
       throw new ScriptStop("unsupported", source.offset);
 
