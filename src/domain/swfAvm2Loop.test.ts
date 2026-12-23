@@ -23,10 +23,14 @@ const loop = (
   ...test,
   ...branch(op, -(body.length + test.length + 5) + extra),
 ];
-const infer = (code: number[], budget = 4096) => {
+const infer = (code: number[], maxStack = 2, budget = new Budget(4096)) => {
   const abc = inspectAbc(
-    traceAbc([...code, 0x47], { locals: 2, signature: [1, 0, 0, 0, 0] }),
-    new Budget(budget),
+    traceAbc([...code, 0x47], {
+      locals: 2,
+      maxStack,
+      signature: [1, 0, 0, 0, 0],
+    }),
+    budget,
   );
   if (abc.status !== "decoded") throw new Error(abc.status);
   return abc.methods[0]!.reconstruction;
@@ -262,5 +266,81 @@ it.each([
 ] as const)("rejects an arm ending %i bytes into a loop", (length, status) => {
   expect(infer([0xd1, ...branch(0x12, length), ...countDown])).toMatchObject({
     status,
+  });
+});
+
+const lazy = (
+  initial: number,
+  condition: number[],
+  op: number,
+  right: number[],
+) => [initial, ...condition, ...branch(op, right.length + 1), 0x29, ...right];
+const check = [0xd1, 0x46, 1, 0, 0x76];
+const and = lazy(0x27, [0xd1, 0x24, 0], 0x0e, check);
+
+it("checks both sides in order on each pass through a short-circuit loop", () => {
+  const code = loop([0xc3, 1], and, 0x11);
+  const budget = new Budget(4096);
+  expect(infer(code, 3, budget)).toEqual({
+    status: "inferred",
+    source:
+      "while (((arg1 > 0) ? Boolean((arg1).trace()) : false)) {\n  arg1 = int(int(arg1) - 1);\n}",
+  });
+  expect(infer(code)).toMatchObject({ status: "malformed" });
+  expect(infer(code, 3, new Budget(budget.used - 1))).toMatchObject({
+    status: "limited",
+  });
+});
+
+it("retains nested defaults under a containing guard", () => {
+  const test = lazy(0x26, and, 0x11, [0xd1]);
+  expect(infer(guarded(loop([], test, 0x11)), 4)).toEqual({
+    status: "inferred",
+    source:
+      "if (arg1) {\n  while ((!(((arg1 > 0) ? Boolean((arg1).trace()) : false)) ? arg1 : true)) {}\n}",
+  });
+});
+
+it("finishes the choice before the back edge in either enclosing arm", () => {
+  const test = lazy(0x26, [0xd1], 0x11, [0x27]);
+  const inner = loop([], test, 0x11);
+  expect(infer(twoArms(inner, inner))).toEqual({
+    status: "inferred",
+    source:
+      "if (arg1) {\n  while ((!(arg1) ? false : true)) {}\n} else {\n  while ((!(arg1) ? false : true)) {}\n}",
+  });
+});
+
+it("keeps a two-way choice in the test and another in the body", () => {
+  const test = twoArms([0x26], [0x27]);
+  const body = [...twoArms([0x24, 1], [0x24, 2]), 0xd5];
+  expect(infer(loop(body, test, 0x12))).toEqual({
+    status: "inferred",
+    source: "while (!((arg1 ? true : false))) {\n  arg1 = (arg1 ? 1 : 2);\n}",
+  });
+});
+
+it.each([
+  [0x27, 0xd1, ...branch(0x12, 3), 0x29, 0xd1],
+  [0x27, 0xd1, ...branch(0x12, 6), 0x29, 0xd1],
+  [0xd1, ...branch(0x12, 2), 0xc3, 1, 0xd1],
+  [0xd1, ...branch(0x12, 1), 0x26],
+  [0xd1, ...branch(0x10, 1), 0x26],
+  [...twoArms([0x26], [0x27]), 0xd1],
+  [...twoArms([0x26], [0xc3, 1]), 0xd1],
+  [0xd1, ...branch(0x12, -5), 0xd1],
+])(
+  "does not close a loop with an unfinished or effectful test %#",
+  (...test) => {
+    expect(infer(loop([], test, 0x11))).toMatchObject({
+      status: "unsupported",
+    });
+  },
+);
+it("rejects a condition arm that ends inside an operand", () => {
+  const test = [0x27, 0xd1, ...branch(0x12, 2), 0x29, 0x24, 1];
+  expect(infer(loop([], test, 0x11))).toEqual({
+    status: "malformed",
+    offset: 13,
   });
 });
