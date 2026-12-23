@@ -44,11 +44,16 @@ const readPools = (input: AbcCursor, budget: Budget) => {
       return kind === 22 || kind === 8 ? { kind, name } : null;
     },
   );
-  const sets = readPool(input, 0, () => {
+  const publicSets = readPool(input, false, () => {
     const count = input.uint();
-    input.repeat(count, () => input.index(namespaces));
-    return count;
+    let plain = false;
+    input.repeat(count, () => {
+      const ns = input.index(namespaces);
+      plain = count === 1 && ns?.kind === 22 && ns.name === "";
+    });
+    return plain;
   });
+  const indexedNames = new Set<number>();
   const qualifiedNames = new Set<number>();
   const names = readPool(input, null as string | null, (id) => {
     const kind = input.byte();
@@ -67,7 +72,7 @@ const readPools = (input: AbcCursor, budget: Budget) => {
       case 9:
       case 14:
         input.index(strings);
-        input.index(sets);
+        input.index(publicSets);
         break;
       case 15:
       case 16:
@@ -78,7 +83,7 @@ const readPools = (input: AbcCursor, budget: Budget) => {
         break;
       case 27:
       case 28:
-        input.index(sets);
+        if (input.index(publicSets) && kind === 27) indexedNames.add(id);
         break;
       case 29:
         input.uint();
@@ -89,7 +94,15 @@ const readPools = (input: AbcCursor, budget: Budget) => {
     }
     return null;
   });
-  return { integers, unsigned, doubles, strings, names, qualifiedNames };
+  return {
+    integers,
+    unsigned,
+    doubles,
+    strings,
+    names,
+    qualifiedNames,
+    ...(indexedNames.size ? { indexedNames } : {}),
+  };
 };
 
 export type AbcPools = ReturnType<typeof readPools>;

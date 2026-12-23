@@ -51,6 +51,7 @@ export const traceAbc = (
     constantPool,
     signature = [0, 0, 0, 0],
     locals = 1,
+    maxStack = 2,
   }: {
     withClass?: boolean;
     exceptions?: number[];
@@ -58,6 +59,7 @@ export const traceAbc = (
     constantPool?: readonly number[];
     signature?: readonly number[];
     locals?: number;
+    maxStack?: number;
     instanceTraits?: number[];
     classTraits?: number[];
   } = {},
@@ -93,7 +95,7 @@ export const traceAbc = (
   const body = [
     secondBody ? 2 : 1,
     0,
-    2,
+    maxStack,
     locals,
     0,
     1,

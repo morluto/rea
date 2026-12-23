@@ -204,8 +204,10 @@ Each arm must balance its operand stack and leave the scope stack alone.
 A return at the end of an arm stays inside the condition. A returned value
 on the other path appears after the guard. The reader skips an unreachable
 jump after a return only when it ends the arm and points to the method end.
-More than 32 nested branches return `limited`. Unstructured jumps, runtime
-names and exception handlers can leave a method unsupported.
+More than 32 nested branches return `limited`. For indexed reads, writes and
+calls such as `(items)[key](value)`, the runtime name must use the single
+public namespace. Unstructured jumps, other runtime names and exception
+handlers can leave a method unsupported.
 The failure offset inside a method is relative to `code_offset`. A failure
 for the block itself uses an offset from the start of the ABC file.
 An unsupported version, incomplete structure or exhausted allowance still
