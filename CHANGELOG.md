@@ -96,6 +96,8 @@
 
 - Require a numeric response member to track different item IDs before replaying it as the ID of an update or delete. [#22873](https://github.com/morluto/rea/pull/22873). Thanks @Plastic-time.
 
+- Recover increments, decrements and counted loops in ActionScript 1 and 2 listings. [#3614](https://github.com/morluto/rea/issues/3614).
+
 - Read inferred ActionScript for supported AVM1 timeline, variable and expression sequences while keeping the original script extractable. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Recover ActionScript 2 functions that read parameters and common values such as `this` from registers. [#3614](https://github.com/morluto/rea/issues/3614).
