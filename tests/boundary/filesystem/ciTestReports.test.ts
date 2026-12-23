@@ -1771,7 +1771,12 @@ it("omits only redundant function and branch lines in coverage rows", async () =
   ]);
   expect(packed[2][1]).toHaveProperty("skip", true);
   expect(unpackRanges(structuredClone(packed), "deltas")).toBe(false);
+  const malformed = structuredClone(packed);
+  malformed[2][0][1][1] = [3, 1, 4];
+  expect(unpackRanges(malformed, "rows")).toBe(false);
+  const locations: unknown = packed[2][0][1];
   expect(unpackRanges(packed, "rows")).toBe(true);
+  expect(packed[2][0].locations).toBe(locations);
   expect(JSON.stringify(packed)).toBe(expected);
   expect(fn.loc).toBe(loc);
   expect(branch.locations).toEqual([decl, loc]);
