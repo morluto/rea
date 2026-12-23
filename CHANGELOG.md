@@ -66,6 +66,8 @@
 
 - Suggest static WebAssembly inspection for regular `.wasm` files in a directory. [#22056](https://github.com/morluto/rea/issues/22056).
 
+- Recognize NixOS in `rea doctor` while keeping automatic Hopper installation disabled. [#4096](https://github.com/morluto/rea/pull/4096). Thanks @flakesonnix.
+
 - Suggest the existing JVM class, SQLite, EVTX and Python bytecode readers when artifact inspection finds those files in a directory. [#22057](https://github.com/morluto/rea/issues/22057). Thanks @Zarl-prog.
 
 - Avoid adding leading zeros when a list count or query total loses a digit. [#22902](https://github.com/morluto/rea/pull/22902). Thanks @Plastic-time.
