@@ -7,7 +7,7 @@ const pools = {
   unsigned: [0],
   doubles: [NaN],
   strings: ["", "key"],
-  names: [null, "String", "model.Item", "getType", null],
+  names: [null, "String", "model.Item", "getType", null, "int"],
   qualifiedNames: new Set([2]),
 };
 const infer = (code: readonly number[], name = "x", budget = 4096) =>
@@ -73,4 +73,31 @@ it("charges reconstructed type names against the display budget", () => {
     status: "limited",
     offset: 1,
   });
+});
+
+it.each([
+  [[0xd1, 0xb2, 5], "return (x is int);"],
+  [[0xd1, 0x60, 5, 0xb3], "return (x is int);"],
+  [[0xd1, 0x5d, 1, 0x66, 1, 0xb3], "return (x is String);"],
+  [[0xd1, 0x5d, 2, 0x66, 2, 0x87], "return (x as model.Item);"],
+  [[0xd1, 0x5e, 5, 0x66, 5, 0xb3], "return (x is int);"],
+] as const)("recognizes named type lookup in %j", (code, source) => {
+  expect(infer(code)).toEqual({ status: "inferred", source });
+});
+it("keeps a typeof result through nullable string coercion without a helper", () => {
+  expect(infer([0xd1, 0x95, 0x85], "AVM2")).toEqual({
+    status: "inferred",
+    source: "return typeof (AVM2);",
+  });
+});
+it.each([
+  [0xd1, 0xd2, 0x66, 1, 0xb3],
+  [0xd1, 0x5d, 2, 0x66, 1, 0xb3],
+  [0xd1, 0x66, 5],
+  [0x5d, 5, 0xd1, 0x61, 5],
+])("keeps ordinary member and assignment rules in case %#", (...code) => {
+  expect(infer(code)).toMatchObject({ status: "unsupported" });
+});
+it("does not allow the int keyword as a parameter", () => {
+  expect(infer([0xd1], "int")).toEqual({ status: "unsupported", offset: 0 });
 });
