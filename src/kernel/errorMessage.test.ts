@@ -10,12 +10,26 @@ it("uses an Error's message and stringifies any other caught value", () => {
 });
 
 it("describes a caught value whose text conversion throws", () => {
-  expect(errorMessage(Object.create(null))).toBe("[object Object]");
+  expect(errorMessage(Object.create(null))).toBe(
+    "Unable to describe the error",
+  );
   expect(
     errorMessage({
       toString() {
         throw new Error("unprintable");
       },
     }),
-  ).toBe("[object Object]");
+  ).toBe("Unable to describe the error");
+});
+
+it("returns a fixed message when a caught value cannot describe itself", () => {
+  const cause = {
+    toString() {
+      throw new Error("unprintable value");
+    },
+    get [Symbol.toStringTag]() {
+      throw new Error("unavailable type label");
+    },
+  };
+  expect(errorMessage(cause)).toBe("Unable to describe the error");
 });

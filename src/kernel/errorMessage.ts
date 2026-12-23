@@ -1,8 +1,7 @@
 export const errorMessage = (cause: unknown): string => {
-  if (cause instanceof Error) return cause.message;
   try {
-    return String(cause);
+    return String(cause instanceof Error ? cause.message : cause);
   } catch {
-    return Object.prototype.toString.call(cause);
+    return "Unable to describe the error";
   }
 };
