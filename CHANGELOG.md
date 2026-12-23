@@ -217,7 +217,7 @@
 
 - Read nested array and object literals in ActionScript 1 and 2 listings. [#3614](https://github.com/morluto/rea/issues/3614).
 
-- Recover ActionScript 3 switch tables with returning arms, including shared case labels. [#3614](https://github.com/morluto/rea/issues/3614).
+- Recover ActionScript 3 switch tables with returning arms and grouped string cases that compare several labels before a shared body. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Read ActionScript 3 property deletions, including computed keys and the returned Boolean. [#3614](https://github.com/morluto/rea/issues/3614).
 

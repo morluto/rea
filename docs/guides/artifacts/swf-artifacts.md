@@ -413,6 +413,12 @@ For a branch that jumps when `x >= 5` is false, the fallthrough arm reads
 `if ((x >= 5))`. Keeping the original comparison preserves its behavior
 when either operand is `NaN`.
 
+Some compilers turn a group of string case labels into equality tests
+that jump to one body. If the last comparison skips that body on a
+mismatch, the listing joins the tests with `||` in their original order.
+The first match skips the remaining tests. Each test must leave an
+empty stack, with no statements between comparisons.
+
 A pair of branches that each leave one value can form a conditional
 expression, such as `trace((flag ? "ok" : "no"));`. Neither arm may emit
 statements or replace an earlier operand, such as the receiver of a call.
