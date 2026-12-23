@@ -35,8 +35,11 @@ export class Avm2Switch {
   constructor(
     readonly source: ScriptExpressions,
     input: AbcCursor,
+    readonly loopTest?: number,
   ) {
     this.#arms = readTargets(input, source.offset);
+    if (loopTest !== undefined && this.#arms.at(-1)![0] >= loopTest)
+      throw new ScriptStop("unsupported", source.offset);
     this.#mark = source.statements.length;
     this.#lines = [`switch (${source.pop().text}) {`];
     if (source.stack.length) throw new ScriptStop("unsupported", source.offset);
@@ -50,7 +53,8 @@ export class Avm2Switch {
   }
 
   checkBranch(input: AbcCursor, target: number) {
-    const end = this.#boundary ?? input.reader.bytes.length - 1;
+    const end =
+      this.#boundary ?? this.loopTest ?? input.reader.bytes.length - 1;
     if (target <= input.offset || target >= end)
       throw new ScriptStop("unsupported", this.source.offset);
   }
@@ -58,6 +62,12 @@ export class Avm2Switch {
   beforeInstruction() {
     const next = this.#boundary;
     const source = this.source;
+    if (
+      this.loopTest !== undefined &&
+      next === undefined &&
+      source.offset >= this.loopTest
+    )
+      throw new ScriptStop("unsupported", this.loopTest);
     if (next === undefined || source.offset < next) return false;
     if (source.offset !== next) throw new ScriptStop("malformed", next);
     if (
@@ -84,6 +94,8 @@ export class Avm2Switch {
     if (jump + 4 > length) throw new ScriptStop("malformed", jump);
     const target = jump + 4 + input.signed24();
     if (target < 0 || target > length) throw new ScriptStop("malformed", jump);
+    if (this.loopTest !== undefined && target > this.loopTest)
+      throw new ScriptStop("unsupported", jump);
     if (
       target !== this.#exit &&
       target !== length &&
@@ -109,6 +121,7 @@ export class Avm2Switch {
     const exit =
       target === last && input.reader.u8(last) === 0x47 ? "returnvoid" : target;
     if (
+      (this.loopTest !== undefined && target > this.loopTest) ||
       (exit !== "returnvoid" &&
         (target <= this.#arms.at(-1)![0] || target >= last)) ||
       (this.#exit !== undefined && this.#exit !== exit) ||
@@ -141,8 +154,9 @@ export class Avm2Switch {
         return "resume";
       }
       if (
-        input.offset !== length &&
-        !(input.offset + 1 === length && input.byte() === 0x47)
+        this.loopTest !== undefined ||
+        (input.offset !== length &&
+          !(input.offset + 1 === length && input.byte() === 0x47))
       )
         throw new ScriptStop("unsupported", source.offset);
       this.#finish();

@@ -470,3 +470,70 @@ it.each([
 ])("requires the last arm to finish with an empty stack %#", (...code) => {
   expect(infer(code)).toMatchObject({ status: "unsupported" });
 });
+
+const whileBody = (body: number[], shift = 0) => [
+  ...jump(1 + body.length + shift),
+  0x09,
+  ...body,
+  0xd1,
+  0x11,
+  ...signed(-body.length - 6),
+  0xd1,
+  0x48,
+];
+const atTest = (last: number[], distance = last.length) =>
+  continued(last, distance, []);
+
+it("keeps a switch break inside the loop and resumes at the loop test", () => {
+  expect(infer(whileBody(atTest([0xc2, 1])))).toEqual({
+    status: "inferred",
+    source: [
+      "while (arg1) {",
+      "  switch (arg1) {",
+      "    default:",
+      "      break;",
+      "    case 0:",
+      "      arg1 = int(int(arg1) + 1);",
+      "  }",
+      "}",
+      "return arg1;",
+    ].join("\n"),
+  });
+});
+
+it("keeps a guard inside a case and a continue outside the switch", () => {
+  const last = [...condition([0x27, 0x48]), ...jump(0)];
+  const body = atTest(last);
+  const skip = condition(jump(body.length));
+  expect(infer(whileBody([...skip, ...body]))).toEqual({
+    status: "inferred",
+    source: [
+      "while (arg1) {",
+      "  if (arg1) {",
+      "    continue;",
+      "  }",
+      "  switch (arg1) {",
+      "    default:",
+      "      break;",
+      "    case 0:",
+      "      if (arg1) {",
+      "        return false;",
+      "      }",
+      "      break;",
+      "  }",
+      "}",
+      "return arg1;",
+    ].join("\n"),
+  });
+});
+
+it.each([
+  whileBody(atTest([0xc2, 1], 3)),
+  whileBody(atTest([0xd1])),
+  whileBody(atTest([0xc2, 1]), -2),
+  whileBody([0xd1, ...table(8, 13), ...jump(1), 0x02]),
+  whileBody([0xd1, ...table(8, 10), 0x26, 0x48, 0x27, 0x48]),
+  whileBody([0xd1, ...table(8, 14), 0x26, 0x48, ...jump(11), ...jump(0)]),
+])("rejects a switch that cannot rejoin its enclosing loop %#", (...code) => {
+  expect(infer(code)).toMatchObject({ status: "unsupported" });
+});

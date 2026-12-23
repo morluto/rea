@@ -50,7 +50,7 @@
 
 - Read [inferred ActionScript 1 and 2](docs/guides/artifacts/swf-artifacts.md#read-actionscript-1-and-2) with functions, registers, prototype assignments, calls, collections and deletions. Follow frame and label navigation, branches, counted loops, switches and exception handlers with named or register bindings.
 
-- Read nested ActionScript 3 loops when each loop starts by jumping to its own test. A `do` loop runs its body before the first test.
+- Read nested ActionScript 3 loops when each loop starts by jumping to its own test. A `do` loop runs its body before the first test. A switch inside a `while` loop can break back to the loop test.
 
 - Inspect [ActionScript 3 classes and methods](docs/guides/artifacts/swf-artifacts.md#read-actionscript-3-methods) in ABC 46.16 blocks. Follow inheritance, interfaces, traits and static assignments before and after export. Class and interface declarations can include source position records in their initializers. Read typed signatures, defaults, namespaces, nested Vector types, rest or arguments arrays and parameters captured by closures, including in debug builds.
 

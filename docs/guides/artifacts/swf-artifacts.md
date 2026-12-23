@@ -668,6 +668,9 @@ a condition or a conditional expression when its branches rejoin inside
 that arm, before the next label or shared exit. A conditional
 return or throw stays inside its guard. Any jump skipped after that
 exit must lead to a verified join.
+A loop body can end in a switch. When the cases jump to the loop test,
+`break` ends the switch. A `continue` before the switch skips all the cases.
+Every label must precede the test and the switch must close by that point.
 Labels that share a target share one body. A table with more than 4,096
 cases returns `limited`. Nested switches remain unsupported.
 
