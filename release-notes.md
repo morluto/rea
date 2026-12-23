@@ -172,6 +172,7 @@
 * **swf:** recover early returns in AVM2 conditionals ([#23615](https://github.com/morluto/rea/issues/23615)) ([1b5998f](https://github.com/morluto/rea/commit/1b5998f15c67956290a74c06f6b0ecf89d59e919))
 * **swf:** recover guarded AVM2 returns with catch-all fallbacks ([#23755](https://github.com/morluto/rea/issues/23755)) ([194a37a](https://github.com/morluto/rea/commit/194a37a9d5fb421d3cc7bf5d291cd395807cc56f))
 * **swf:** recover guarded exits from AVM2 loops ([#23794](https://github.com/morluto/rea/issues/23794)) ([54bec12](https://github.com/morluto/rea/commit/54bec123d3c8820daf0175bbf7c4e7eb4a15e4c0))
+* **swf:** recover named AVM2 catch scopes ([#23864](https://github.com/morluto/rea/issues/23864)) ([31926a3](https://github.com/morluto/rea/commit/31926a341cde94bac313e99443c3048d625c47f3))
 * **swf:** recover nested AVM2 loops with trailing tests ([#23796](https://github.com/morluto/rea/issues/23796)) ([8d58e43](https://github.com/morluto/rea/commit/8d58e43b89995c732868156f3907e8af536df37c))
 * **swf:** recover nested conditions inside AVM2 loops ([#23707](https://github.com/morluto/rea/issues/23707)) ([c245fa8](https://github.com/morluto/rea/commit/c245fa845dafd0c4ff0904c98733d12005bbf256))
 * **swf:** recover parameters captured by returned AVM2 closures ([#23754](https://github.com/morluto/rea/issues/23754)) ([3cd400c](https://github.com/morluto/rea/commit/3cd400c51a4504f2d3f8f18d46a457746c488d58))
