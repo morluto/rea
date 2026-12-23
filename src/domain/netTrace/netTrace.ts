@@ -8,6 +8,7 @@ export const NETTRACE_MAX_EVENT_TYPES = 10_000;
 export const NETTRACE_MAX_PROVIDERS = 1_000;
 export const NETTRACE_MAX_LOSS_THREADS = 1_000;
 export const NETTRACE_MAX_DIAGNOSTICS = 1_000;
+export const NETTRACE_MAX_TRACKED = 100_000;
 export const NETTRACE_OPERATION = "inspect_nettrace" as const;
 export const NETTRACE_PROVIDER = {
   id: "rea-nettrace",
@@ -119,6 +120,7 @@ export const netTraceSchema = z.strictObject({
         "unreadable-metadata-fields",
         "sequence-start-gap",
         "sequence-reset",
+        "tracking-limit-reached",
         "listing-limit-reached",
         "diagnostic-limit-reached",
         "event-limit-reached",

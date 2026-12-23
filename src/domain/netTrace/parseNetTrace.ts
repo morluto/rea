@@ -6,6 +6,7 @@ import {
   NETTRACE_MAX_EVENT_TYPES,
   NETTRACE_MAX_LOSS_THREADS,
   NETTRACE_MAX_PROVIDERS,
+  NETTRACE_MAX_TRACKED,
   type NetTrace,
   type NetTraceArtifact,
 } from "./netTrace.js";
@@ -31,6 +32,7 @@ const MAX_TRACE_VERSION = 5;
 const BLOCK_READER_VERSION = 2;
 const MAX_TYPE_NAME_BYTES = 256;
 const SEQUENCE_HALF_RANGE = 0x8000_0000;
+const EVENT_TYPES = "event types";
 const SAMPLE_PROFILER = "Microsoft-DotNETCore-SampleProfiler";
 const EMPTY_GUID = Buffer.alloc(BINARY_GUID_BYTES);
 
@@ -109,7 +111,7 @@ const eventTime = (timestamp: bigint, recording: Recording) => {
 
 class NetTraceDecoder {
   readonly #types = new Map<number, EventTypeState>();
-  readonly #unknown = new Map<number, number>();
+  readonly #unknown = new Set<number>();
   readonly #threads = new Map<bigint, ThreadState>();
   readonly #events: NetTrace["events"] = [];
   readonly #diagnostics: Diagnostic[] = [];
@@ -119,6 +121,8 @@ class NetTraceDecoder {
     stack_blocks: 0,
     sequence_point_blocks: 0,
   };
+  readonly #untracked = new Set<string>();
+  #unknownEvents = 0;
   #diagnosticsSuppressed = false;
   #skippedEventBlocks = 0;
   #total = 0;
@@ -142,6 +146,36 @@ class NetTraceDecoder {
     if (this.#diagnostics.length >= NETTRACE_MAX_DIAGNOSTICS)
       this.#diagnosticsSuppressed = true;
     else this.#diagnostics.push({ offset, code, message });
+  }
+
+  #tracks(entries: ReadonlyMap<unknown, unknown>, label: string): boolean {
+    if (entries.size < NETTRACE_MAX_TRACKED) return true;
+    if (!this.#untracked.has(label)) {
+      this.#untracked.add(label);
+      this.#diagnose(
+        "tracking-limit-reached",
+        null,
+        `The file describes more than ${NETTRACE_MAX_TRACKED} ${label}. The rest are left out of the totals.`,
+      );
+    }
+    return false;
+  }
+
+  #unknownType(metadataId: number, offset: number): void {
+    this.#unknownEvents += 1;
+    if (this.#unknown.has(metadataId)) return;
+    if (this.#unknown.size >= NETTRACE_MAX_DIAGNOSTICS) {
+      this.#diagnosticsSuppressed = true;
+      return;
+    }
+    this.#unknown.add(metadataId);
+    this.#diagnose(
+      "unknown-metadata",
+      offset,
+      this.#untracked.has(EVENT_TYPES)
+        ? `Events use type ${metadataId}, which the file had not described or which is past the event type limit; their provider and name are unknown.`
+        : `Events use type ${metadataId}, which the file had not described; their provider and name are unknown.`,
+    );
   }
 
   decode(): NetTrace {
@@ -328,6 +362,11 @@ class NetTraceDecoder {
       payloadAt + payloadBytes,
     );
     const type = readEventType(payload);
+    if (
+      !this.#types.has(type.metadataId) &&
+      !this.#tracks(this.#types, EVENT_TYPES)
+    )
+      return;
     let opcode: number | null = null;
     try {
       opcode = readOpcode(payload);
@@ -350,16 +389,8 @@ class NetTraceDecoder {
     const ordinal = this.#total;
     this.#total += 1;
     const type = this.#types.get(header.metadataId);
-    if (type === undefined) {
-      const seen = this.#unknown.get(header.metadataId) ?? 0;
-      if (seen === 0)
-        this.#diagnose(
-          "unknown-metadata",
-          payloadAt,
-          `Events use type ${header.metadataId}, which the file had not described; their provider and name are unknown.`,
-        );
-      this.#unknown.set(header.metadataId, seen + 1);
-    } else type.events += 1;
+    if (type === undefined) this.#unknownType(header.metadataId, payloadAt);
+    else type.events += 1;
     this.#observeSequence(
       header.captureThreadId,
       header.sequenceNumber,
@@ -423,6 +454,7 @@ class NetTraceDecoder {
     const thread = this.#threads.get(threadId);
     const attempted = isEvent ? sequence - 1 : sequence;
     if (thread === undefined) {
+      if (!this.#tracks(this.#threads, "capture threads")) return;
       if (attempted > 0 && this.#skippedEventBlocks === 0)
         this.#diagnose(
           "sequence-start-gap",
@@ -587,10 +619,7 @@ class NetTraceDecoder {
         events: this.#total,
         event_types: types.length,
         providers: providers.length,
-        unknown_metadata_events: [...this.#unknown.values()].reduce(
-          (sum, count) => sum + count,
-          0,
-        ),
+        unknown_metadata_events: this.#unknownEvents,
         ...this.#blocks,
         diagnostics: this.#diagnostics.length,
       },
