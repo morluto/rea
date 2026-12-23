@@ -346,6 +346,62 @@ describe("SWF decoding at the edges", () => {
     },
   );
 
+  it("reconstructs a constant pool, variable, expression and trace from initializer bytecode", () => {
+    const actions = Buffer.from([
+      0x88, 4, 0, 1, 0, 120, 0, 0x96, 12, 0, 8, 0, 7, 2, 0, 0, 0, 7, 3, 0, 0, 0,
+      0x47, 0x3c, 0x96, 2, 0, 8, 0, 0x1c, 0x26, 0x07, 0,
+    ]);
+    const result = decode(
+      swfMovie(
+        [swfTag(59, Buffer.concat([Buffer.from([1, 0]), actions]))],
+        "CWS",
+      ),
+    );
+    if (!result.ok) throw new Error(result.error.message);
+    expect(result.value.scripts[0]?.metadata.reconstruction).toEqual({
+      status: "inferred",
+      source: "var x = (2 + 3);\ntrace(x);\nstop();",
+    });
+    expect(Buffer.from(result.value.scripts[0]!.bytes).equals(actions)).toBe(
+      true,
+    );
+  });
+
+  it.each([
+    [[7, 0x99, 2, 0, 0, 0, 0], "unsupported", 1],
+    [[0x26, 0], "malformed", 0],
+    [[0x96, 2, 0, 8, 1, 0], "malformed", 0],
+    [[0x96, 2, 0, 0, 65, 0], "malformed", 0],
+    [[0x07], "malformed", 1],
+    [[0, 0x06], "malformed", 0],
+  ] as const)(
+    "keeps raw bytes but withholds partial source for %j",
+    (input, status, offset) => {
+      const bytes = Buffer.from(input);
+      const result = decode(swfMovie([swfTag(12, bytes)]));
+      if (!result.ok) throw new Error(result.error.message);
+      expect(result.value.scripts[0]?.metadata.reconstruction).toEqual({
+        status,
+        offset,
+      });
+      expect(Buffer.from(result.value.scripts[0]!.bytes).equals(bytes)).toBe(
+        true,
+      );
+    },
+  );
+
+  it("reads word-swapped AVM1 doubles without rounding to single precision", () => {
+    const bytes = Buffer.from([
+      0x96, 9, 0, 6, 0, 0, 0xf8, 0x3f, 0, 0, 0, 0, 0x26, 0,
+    ]);
+    const result = decode(swfMovie([swfTag(12, bytes)]));
+    if (!result.ok) throw new Error(result.error.message);
+    expect(result.value.scripts[0]?.metadata.reconstruction).toEqual({
+      status: "inferred",
+      source: "trace(1.5);",
+    });
+  });
+
   it("merges a character's names across SymbolClass tags", () => {
     const result = decode(
       swfMovie([
