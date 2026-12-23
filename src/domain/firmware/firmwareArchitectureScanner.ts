@@ -14,6 +14,7 @@ import {
   scanEmbeddedElfHeaders,
   scanEspImageHeaders,
   scanUImageHeaders,
+  MAX_VECTOR_SCAN_OFFSET,
   type CortexMVectorScanResult,
   ESP_IMAGE_PROBE_END,
   type EspImageHeaderMatch,
@@ -309,7 +310,7 @@ const summarizeDetectors = (options: {
           status: vectorScan.total > 0 ? "matched" : "no_match",
           detail:
             vectorScan.total > 0
-              ? `Found ${String(vectorScan.total)} candidate ARM M-profile vector table(s)${vectorScan.omitted > 0 ? ` (${String(vectorScan.items.length)} retained, ${String(vectorScan.omitted)} omitted)` : ""}.`
+              ? `Found ${String(vectorScan.total)} candidate ARM M-profile vector table(s) in the first ${String(Math.min(vectorScan.examined_bytes, MAX_VECTOR_SCAN_OFFSET))} bytes${vectorScan.omitted > 0 ? ` (${String(vectorScan.items.length)} retained, ${String(vectorScan.omitted)} omitted)` : ""}.`
               : "No qualifying 128-byte aligned Cortex-M vector table found.",
         },
     census === undefined
@@ -360,6 +361,7 @@ const EMPTY_VECTOR_SCAN: CortexMVectorScanResult = {
   total: 0,
   omitted: 0,
   items: [],
+  unchecked_bases: 0,
 };
 
 const EMPTY_INSTRUCTION_CENSUS: InstructionCensusOutcome = {
@@ -408,6 +410,10 @@ const buildCandidateSnapshot = (options: {
     examined,
   );
   const candidates = unranked.map((item, idx) => ({ rank: idx + 1, ...item }));
+  if (vectorScan !== undefined && vectorScan.unchecked_bases > 0)
+    limitations.push(
+      `${String(vectorScan.unchecked_bases)} vector table(s) belong to a program with too many possible function pointers to check a load address against. Confirm base_address from device or build information.`,
+    );
   const allDetectorsCompleted =
     elf !== undefined &&
     vectorScan !== undefined &&

@@ -29,9 +29,9 @@ import type {
 } from "./firmwareArchitectureCandidates.js";
 
 import {
-  inferBaseFromFunctionPointers,
-  vectorTableFitsBase,
-  type FunctionPointerBase,
+  checkBaseWithFunctionPointers,
+  highestVectorTableBase,
+  type FunctionPointerCheck,
   type VectorTableCode,
 } from "./firmwareFunctionPointerBase.js";
 import { ESP_ROM_BOOTLOADER_OFFSETS, espChipForId } from "./espChips.js";
@@ -449,6 +449,10 @@ const isCortexMSramPointer = (sp: number): boolean =>
   ((sp >= 0x20000100 && sp <= 0x40000000) ||
     (sp >= 0x10000100 && sp <= 0x10040000));
 
+const isCortexMRamAddress = (address: number): boolean =>
+  (address >= 0x20000000 && address < 0x40000000) ||
+  (address >= 0x10000000 && address < 0x10040000);
+
 const guessCortexMBase = (
   { lowestHandler, resetCode, tableOffset }: VectorTableCode,
   totalBytes: number,
@@ -492,7 +496,6 @@ const readVectorTable = (bytes: Buffer, offset: number): VectorTable | null => {
   if (resetCode >= 0x40000000) return null;
 
   const resetRegion = (resetCode >>> 24) & 0xff;
-  const stackRegion = (sp >>> 24) & 0xff;
   for (const reservedIdx of [8, 9, 10]) {
     const word = readUint32At(bytes, offset + reservedIdx * 4, true);
     if (
@@ -511,9 +514,8 @@ const readVectorTable = (bytes: Buffer, offset: number): VectorTable | null => {
     if (word === 0) continue;
     if ((word & 1) !== 1 || word === 0xffffffff) return null;
     const codeAddr = (word & ~1) >>> 0;
-    const region = (codeAddr >>> 24) & 0xff;
-    if (region !== resetRegion) {
-      if (region === stackRegion) continue;
+    if (((codeAddr >>> 24) & 0xff) !== resetRegion) {
+      if (isCortexMRamAddress(codeAddr)) continue;
       return null;
     }
     validVectors += 1;
@@ -532,17 +534,13 @@ const readVectorTable = (bytes: Buffer, offset: number): VectorTable | null => {
 
 const placeVectorTable = (
   table: VectorTable,
-  pointers: FunctionPointerBase | null,
+  check: FunctionPointerCheck,
   totalBytes: number,
 ): CortexMLoadBaseCandidate | null => {
-  const confirmed =
-    pointers !== null && vectorTableFitsBase(table, pointers.base, totalBytes)
-      ? pointers
-      : null;
   const placed =
-    confirmed === null
-      ? guessCortexMBase(table, totalBytes)
-      : { base: confirmed.base, basis: "function-pointers" as const };
+    check.status === "placed"
+      ? { base: check.evidence.base, basis: "function-pointers" as const }
+      : guessCortexMBase(table, totalBytes);
   if (placed === null) return null;
   return {
     table_file_offset: table.tableOffset,
@@ -554,14 +552,25 @@ const placeVectorTable = (
     valid_exception_vectors: table.validVectors,
     basis: placed.basis,
     function_pointers:
-      confirmed === null
-        ? null
-        : {
-            examined: confirmed.examined,
-            at_function_start: confirmed.atFunctionStart,
-            next_best_base: confirmed.nextBestBase,
-          },
+      check.status === "placed"
+        ? {
+            examined: check.evidence.examined,
+            at_function_start: check.evidence.atFunctionStart,
+            next_best_base: check.evidence.nextBestBase,
+          }
+        : null,
   };
+};
+
+const startsProgram = (table: VectorTable): boolean =>
+  highestVectorTableBase(table) >= 0;
+
+const nextProgramStart = (bytes: Buffer, after: number): number => {
+  for (let offset = after; offset + 64 <= bytes.length; offset += 128) {
+    const table = readVectorTable(bytes, offset);
+    if (table !== null && startsProgram(table)) return offset;
+  }
+  return bytes.length;
 };
 
 export interface CortexMVectorScanResult {
@@ -569,6 +578,7 @@ export interface CortexMVectorScanResult {
   readonly total: number;
   readonly omitted: number;
   readonly items: readonly CortexMLoadBaseCandidate[];
+  readonly unchecked_bases: number;
 }
 
 export const scanCortexMVectorTableCandidates = async (
@@ -583,33 +593,43 @@ export const scanCortexMVectorTableCandidates = async (
     const table = readVectorTable(bytes, offset);
     if (table !== null) tables.push(table);
   }
-  let pointers: FunctionPointerBase | null = null;
-  for (const table of tables.slice(0, MAX_RETAINED_VECTOR_TABLES)) {
-    pointers = await inferBaseFromFunctionPointers(
-      bytes,
-      table,
-      totalBytes,
-      checkActive,
-    );
-    if (pointers !== null) break;
-  }
+  const programAfterTables =
+    tables.length === 0
+      ? bytes.length
+      : nextProgramStart(bytes, Math.ceil(cap / 128) * 128);
   const collector = new BoundedListCollector<CortexMLoadBaseCandidate>(
     MAX_RETAINED_VECTOR_TABLES,
   );
   // not-an-allowance: total qualifying vector tables across the examined prefix
   let total = 0;
-  for (const table of tables) {
-    const hit = placeVectorTable(table, pointers, totalBytes);
+  let uncheckedBases = 0;
+  for (const [index, table] of tables.entries()) {
+    const examinedEnd =
+      tables.find((later, at) => at > index && startsProgram(later))
+        ?.tableOffset ?? programAfterTables;
+    const check = await checkBaseWithFunctionPointers(
+      bytes,
+      table,
+      {
+        start: table.tableOffset,
+        examinedEnd,
+        end: examinedEnd === bytes.length ? totalBytes : examinedEnd,
+      },
+      checkActive,
+    );
+    if (check.status === "too-large") uncheckedBases += 1;
+    const hit = placeVectorTable(table, check, totalBytes);
     if (hit === null) continue;
     total += 1;
     collector.push(hit);
   }
   const bounded = collector.toList();
   return {
-    examined_bytes: cap,
+    examined_bytes: tables.length === 0 ? cap : bytes.length,
     total,
     omitted: bounded.omitted,
     items: [...bounded.items],
+    unchecked_bases: uncheckedBases,
   };
 };
 
