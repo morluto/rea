@@ -111,6 +111,28 @@ An interface declaration can supply a signature without a body. If the
 query returns nothing, check the block's `status` and the names in
 `classes` before assuming the method is absent.
 
+A complete inventory can still contain methods without inferred source.
+To find these bodies in decoded ABC blocks, keep the extraction ID and
+the byte range together.
+
+```sh
+rea inspect-artifact ./movie.swf --detail complete --json | jq '
+  .normalized_result.substeps[].evidence
+  | select(.operation == "inventory_artifact")
+  | .normalized_result.occurrences[] as $row
+  | $row.format_metadata.abc
+  | select(.status == "decoded")
+  | .methods[]
+  | select(.reconstruction.status != "inferred")
+  | {path: $row.logical_path, occurrence_id: $row.occurrence_id,
+     method_index, code_offset, code_bytes, reconstruction}'
+```
+
+Use `code_offset` and `code_bytes` in the extracted ABC file.
+The offset in `reconstruction` is relative to the start of that method’s
+code. An interface method without a body has no byte range and does
+not appear in this query.
+
 ### Extract ActionScript
 
 Select an occurrence with `format_metadata.kind` equal to `swf-script` and use
@@ -697,8 +719,10 @@ ZWS bodies also obey `artifact_limits.expanded_bytes`. The stream must use
 the entire compressed body and produce the declared number of bytes. Both
 known-size LZMA blocks and blocks with an end marker are supported.
 
-On a limit refusal, check `details.reader_limit` for the active parameter
-and effective value. For `movie_bytes` and compressed movies’ `expanded_bytes`,
+On a limit refusal, read `details.reader_limit` in CLI JSON or
+`error.details.reader_limit` in the MCP error text after parsing it as JSON.
+Both report the active parameter and effective value.
+For `movie_bytes` and compressed movies’ `expanded_bytes`,
 `required_value` gives the bytes needed at that boundary. For `tag_count`,
 `binary_data_count` and `symbol_bytes`, the reader stops before it knows
 the total and omits `required_value`. If `can_increase` is true, raise the
