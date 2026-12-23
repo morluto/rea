@@ -2,6 +2,7 @@ import { BinaryReader } from "../binaryContainer.js";
 import { decodeLimit, truncatedInput } from "../parseFailure.js";
 import { decodeUtf8PreservingBomOrNull } from "../strictUtf8.js";
 import { byteToHex } from "../../kernel/byteToHex.js";
+import { unaccountedBytes } from "../unaccountedBytes.js";
 
 const FORMAT = "apple-pef";
 
@@ -1186,13 +1187,17 @@ export const inspectApplePef = async (
     });
   }
 
-  const describedEnd = entries.reduce(
-    (end, entry) => Math.max(end, entry.offset + entry.length),
+  const unaccounted = unaccountedBytes(
     0,
+    source.length,
+    entries.map((entry) => ({ offset: entry.offset, size: entry.length })),
   );
-  if (describedEnd < source.length)
+  if (unaccounted.firstOffset !== null)
     notes.add(
-      `${String(source.length - describedEnd)} byte(s) after the PEF header and section data, starting at offset ${String(describedEnd)}, were not exposed as entries.`,
+      unaccounted.ranges === 1 &&
+        unaccounted.firstOffset + unaccounted.bytes === source.length
+        ? `${String(unaccounted.bytes)} byte(s) after the PEF header and section data, starting at offset ${String(unaccounted.firstOffset)}, were not exposed as entries.`
+        : `${String(unaccounted.bytes)} byte(s) in ${String(unaccounted.ranges)} range(s), starting at offset ${String(unaccounted.firstOffset)}, lie outside the PEF header and section data and were not exposed as entries.`,
     );
 
   return {
