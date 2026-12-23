@@ -471,9 +471,20 @@ const cortexMOpenNote = (candidate: CortexMLoadBaseCandidate): string => {
 
 const buildThumbRawBinarySuggestion = (
   byteOrder: FirmwareByteOrder,
-  topBaseCandidate?: CortexMLoadBaseCandidate,
+  topBaseCandidate?: CortexMLoadBaseCandidate | "several",
 ): RawBinarySuggestion => {
-  if (byteOrder === "little" && topBaseCandidate !== undefined) {
+  if (byteOrder === "little" && topBaseCandidate === "several")
+    return {
+      admitted_today: false,
+      open_binary_arguments: null,
+      rizin_decoder_hint: { asm_arch: "arm", asm_bits: 16 },
+      note: "The file holds several vector tables, for example a bootloader and an application. File order does not say which one to open. Pick a row of load_base_candidates, ask which program is meant if it is unclear, then call open_binary with format raw-binary, architecture arm, an architecture_variant, and the base_address and vector_table_address of that row. Omit entry_point when vector_table_address is 128-byte aligned. Otherwise omit vector_table_address and set entry_point to the row's reset_code_address.",
+    };
+  if (
+    byteOrder === "little" &&
+    topBaseCandidate !== undefined &&
+    topBaseCandidate !== "several"
+  ) {
     const base = topBaseCandidate.base_address;
     const vtor = topBaseCandidate.vector_table_address;
     const aligned = isVectorTableAligned(topBaseCandidate);
@@ -565,7 +576,7 @@ export const buildRawBinarySuggestion = (options: {
   readonly byteOrder: FirmwareByteOrder;
   readonly wordSize: FirmwareWordSize;
   readonly isaMode?: "arm" | "thumb" | "standard" | "unknown";
-  readonly topBaseCandidate?: CortexMLoadBaseCandidate;
+  readonly topBaseCandidate?: CortexMLoadBaseCandidate | "several";
 }): RawBinarySuggestion => {
   const { cpuFamily, byteOrder, wordSize, isaMode, topBaseCandidate } = options;
   if (cpuFamily === "arm") {

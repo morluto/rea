@@ -74,7 +74,9 @@ Every call runs six static byte detectors over the examined prefix
   leaves `architecture_variant` unresolved (`architecture_variant_required: true`)
   for the caller to select. `entry_point_required` is `true` when the table is not
   128-byte aligned, which `open_binary` needs to read Reset itself. The note then
-  gives the Reset address to pass as `entry_point`.
+  gives the Reset address to pass as `entry_point`. When a file holds several
+  vector tables, such as a bootloader and an application, `open_binary_arguments`
+  is `null`: choose a row of `load_base_candidates` and use its addresses.
 - **Instruction census margin**: `instruction_census` reports per-signature hit
   counts, alignment, density per KiB, `leader_profile_id`,
   `runner_up_profile_id`, and `margin_hits` across qualifying profiles. Profiles

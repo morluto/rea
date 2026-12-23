@@ -212,7 +212,7 @@ const appendInferredCodeCandidates = (
         byteOrder: "little",
         wordSize: 32,
         isaMode: "thumb",
-        topBaseCandidate: firstVt,
+        topBaseCandidate: vectorScan.total === 1 ? firstVt : "several",
       }),
     });
   }

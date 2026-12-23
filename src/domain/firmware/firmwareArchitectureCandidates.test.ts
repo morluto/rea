@@ -453,11 +453,16 @@ describe("scanFirmwareArchitectureCandidates load address after a bootloader", (
     bootloader.copy(dump);
     application.copy(dump, 0x2000);
     const report = await scanFixture("/tmp/dump.bin", "8", dump);
-    const placed = report.candidates.find(
+    const candidate = report.candidates.find(
       (c) => c.detector === "cortex-m-vector-table",
-    )?.load_base_candidates;
+    );
+    expect(candidate?.raw_binary_support).toMatchObject({
+      admitted_today: false,
+      open_binary_arguments: null,
+      note: expect.stringContaining("several vector tables"),
+    });
     expect(
-      placed?.map((item) => [
+      candidate?.load_base_candidates?.map((item) => [
         item.table_file_offset,
         item.base_address,
         item.vector_table_address,
