@@ -40,6 +40,12 @@
 
 - Accept the [last available AVM1 register](https://github.com/morluto/rea/pull/23845) as a catch binding. Thanks @XiaoBinGan.
 
+- Distinguish prefix and postfix updates in direct ActionScript 3 returns. Preserve the original value when only the stored copy is converted.
+
+- Read ActionScript 3 `Number` increments and decrements without narrowing the result to a 32-bit integer. [#23870](https://github.com/morluto/rea/pull/23870). Thanks @XiaoBinGan.
+
+- Show the null check in ActionScript 3 object conversions as `AVM2.convert_o(value)`. [#23862](https://github.com/morluto/rea/pull/23862). Thanks @XiaoBinGan.
+
 - Keep the lookup index and local name when ActionScript 3 searches several namespaces to read, assign, initialize, delete, call or construct a property.
 
 - Keep prefix counter updates inside ActionScript 3 loop tests, including the final comparison and tests that start with debug records.
@@ -51,6 +57,8 @@
 - Read conditions, guarded returns and conditional expressions inside ActionScript 3 switch arms. A jump to the shared exit appears as `break`, including in empty default arms. Shared calls and fallback returns stay after the switch, even when the last arm ends with an assignment.
 
 - Keep calls and completed conditions that precede an ActionScript 3 `try` outside the protected block. Preserve the old value of a counter updated inside either path when the temporary name is free throughout the method.
+
+- Read clip handlers on images placed by class name without a character ID in `PlaceObject3` and `PlaceObject4`. [#23866](https://github.com/morluto/rea/pull/23866). Thanks @XiaoBinGan.
 
 - Follow scripts through sprite timelines and [button and movie clip events](docs/guides/artifacts/swf-artifacts.md#read-handler-declarations), including initialization actions, key conditions and multiple handlers.
 
@@ -70,7 +78,7 @@
 
 - Read nested ActionScript 3 loops when each loop starts by jumping to its own test. A `do` loop runs its body before the first test and can break out of either arm of a condition. A switch inside a `while` loop can break back to the loop test.
 
-- Inspect [ActionScript 3 classes and methods](docs/guides/artifacts/swf-artifacts.md#read-actionscript-3-methods) in ABC 46.16 blocks. Follow inheritance, interfaces, traits and static assignments before and after export. Class and interface declarations can include source position records in their initializers. Read typed signatures, defaults, namespaces, nested Vector types, rest or arguments arrays and parameters captured by closures, including in debug builds. Closures keep Boolean, string and numeric initializers, nulls, empty collections and the integer sum, difference or product of parameters and integer literals.
+- Inspect [ActionScript 3 classes and methods](docs/guides/artifacts/swf-artifacts.md#read-actionscript-3-methods) in ABC 46.16 blocks. Follow inheritance, interfaces, traits and static assignments before and after export. Class and interface declarations can include source position records in their initializers. Read typed signatures, defaults, namespaces, nested Vector types, rest or arguments arrays and parameters captured by closures, including in debug builds. Closures keep Boolean, string and numeric initializers, nulls and empty collections. Captured calculations distinguish numeric expressions like `arg1 * 0.5` from integer operations.
 
 - Recognize ActionScript 3 Boolean and numeric coercion aliases, including integer conversions after counter updates and before `try`. [#23813](https://github.com/morluto/rea/pull/23813). Thanks @XiaoBinGan.
 

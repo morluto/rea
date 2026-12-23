@@ -174,7 +174,9 @@ the placement's class name, filters and display settings. It leaves any
 `PlaceObject4` data after the event table uninterpreted and outside the
 extracted bytecode. Check `format_metadata.clip` for
 the display depth, character ID, raw `event_flags` and decoded `events`.
-A move or class-only placement can omit the character ID. The `timeline` identifies the placement
+A move or class-only placement can omit the character ID. For an image
+without a character ID, the reader skips the class name even when the
+separate class-name flag is clear. The `timeline` identifies the placement
 frame, which may differ from the frame when an event fires.
 
 Each record has its own action list, even when it handles several events.
@@ -406,6 +408,11 @@ read and the write. A temporary such as `receiver4` keeps the result of
 the loop test needs the receiver on every pass, the listing places the
 lookup and exit check inside `while (true)`.
 
+For a direct return such as `return value++`, a temporary holds the
+value from before the update. In `return ++value` the increment comes
+first. If the compiler converts only the copy assigned to a register,
+the listing keeps that conversion out of the returned value.
+
 A field or indexed update can also duplicate a value before copying it to
 a fresh register. For example, a getter in `return item.n++` must run only
 once. A temporary holds the original value when the copy needs an integer
@@ -476,11 +483,15 @@ also shows empty arrays and objects, and an untyped value can start
 as `null`. When the bytecode names a type for a null coercion, it must
 match the slot's public `String`, `Object` or `Array` name exactly.
 
-Integer addition, subtraction and multiplication can use parameters and
-integer literals in either order. For example, `var total = AVM2.add_i(arg1, 1);`
-keeps the integer operation before the function is created. The result
-fits an untyped slot, an `int` slot or a `Number` slot. Every slot needs a
-unique public name and a single compatible write.
+A captured calculation such as `var factor = (arg1 * 0.5);` keeps the
+operand order. For `+`, `-`, `*`, `/` and `%`, both operands must be
+numeric literals or parameters declared as `Number`, `int` or `uint`.
+The result fits a `Number` or untyped slot.
+
+Integer addition, subtraction and multiplication keep the explicit
+operation, as in `var total = AVM2.add_i(arg1, 1);`. Their results also
+fit an `int` slot. Every slot needs a unique public name and a single
+compatible write.
 
 The listing also shows numeric and Boolean conversions, unary operators
 and type checks. A named reference such as `String` or `model.Item` can
@@ -735,8 +746,17 @@ The instructions `coerce_b`, `coerce_i`, `coerce_d` and `coerce_u` print as
 their corresponding conversions. This also applies to an integer
 conversion after a counter update or before a `try` block.
 
-A string conversion prints as `String(value)`. A coercion to a string or
-object maps both `null` and `undefined` to `null`. The listing keeps
+A `Number` increment or decrement keeps the numeric conversion visible.
+For example, `inclocal` can print as `value = (Number(value) + 1);`.
+The integer variant `inclocal_i` still prints as
+`value = int(int(value) + 1);`.
+
+A string conversion prints as `String(value)`. An object conversion prints
+as `AVM2.convert_o(value)`. It throws for `null` or `undefined` and leaves
+other values unchanged.
+
+A coercion to a string or object maps both `null` and `undefined` to `null`.
+The listing keeps
 `AVM2.coerce_s(value)` or `AVM2.coerce_o(value)` as pseudocode when that
 distinction matters. A known string, such as `"hello " + name`, passes
 through either coercion unchanged. For other named types, a listing such
