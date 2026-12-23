@@ -35,7 +35,6 @@ import {
 import { lstat, stat } from "node:fs/promises";
 import { err, ok, type Result } from "../domain/result.js";
 
-import { nixRegistrationLauncher } from "./InstalledReaPackage.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { CURRENT_ENTRYPOINT_PATH } from "../process/CurrentEntrypointPath.js";
 import type { McpToolTimeoutInputs } from "../config/mcpStartupPolicy.js";
@@ -47,6 +46,8 @@ import {
 import {
   inspectClientRegistrationCommand,
   managedClientLauncher,
+  matchesNixProfile,
+  selectedNixProfile,
   transientClientLauncherPaths,
   type ClientRegistrationCommandFacts,
   type ClientRegistrationCommandIdentity,
@@ -195,17 +196,16 @@ export const readClientRegistrationInspections = async (
     options.scope === "user" || options.platform !== HOST_PLATFORM.platform
       ? undefined
       : process.cwd();
+  const environment = options.environment ?? process.env;
+  const nixProfile = selectedNixProfile(
+    currentCommandPath,
+    environment,
+    options.platform,
+  );
   const preferManaged =
-    managedClientLauncher(
-      currentCommandPath,
-      options.environment ?? process.env,
-      options.platform,
-    ) !== undefined ||
-    nixRegistrationLauncher(
-      currentCommandPath,
-      process.execPath,
-      options.platform,
-    )?.kind === "profile";
+    nixProfile !== undefined ||
+    managedClientLauncher(currentCommandPath, environment, options.platform) !==
+      undefined;
   for (const client of await resolveSupportedClients(
     home,
     options.platform,
@@ -638,6 +638,7 @@ export const readClientRegistrationInspections = async (
             registration,
             client: effectiveClient,
             commandFacts,
+            nixProfile,
             preferManaged,
             deadlinePlans,
           });
@@ -870,12 +871,14 @@ const registrationAligned = ({
   registration,
   client,
   commandFacts,
+  nixProfile,
   preferManaged,
   deadlinePlans,
 }: {
   readonly registration: ClientRegistration;
   readonly client: SetupClient;
   readonly commandFacts: ClientRegistrationCommandFacts;
+  readonly nixProfile: string | undefined;
   readonly preferManaged: boolean;
   readonly deadlinePlans: readonly ClientDeadlinePlan[];
 }): "aligned" | "stale" | "unknown" => {
@@ -890,7 +893,8 @@ const registrationAligned = ({
     commandFacts.installation === "other"
   )
     return "stale";
-  if (commandFacts.launch === "nix_profile") return "aligned";
+  if (commandFacts.launch === "nix_profile")
+    return matchesNixProfile(commandFacts, nixProfile) ? "aligned" : "stale";
   if (commandFacts.launch === "managed_shim")
     return commandFacts.independentFallback === true ? "aligned" : "stale";
   return commandFacts.launch === "runtime_script" && !preferManaged

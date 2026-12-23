@@ -106,6 +106,35 @@ runCommand "rea-profile-check" { nativeBuildInputs = [ jq ]; } ''
   jq -e '.status == "ready" and .appliedActions == []' second.json
   cmp before.json .claude.json
 
+  ln -s ${profile} alternate
+  old="$HOME/.nix-profile/bin"
+  selected="$HOME/alternate/bin/rea-agents"
+  choose() {
+    env -i HOME="$HOME" PATH="$old" "$selected" setup --client claude_code --json "$@"
+  }
+  env -i HOME="$HOME" PATH="$old" "$selected" doctor --json > doctor.json || test -s doctor.json
+  jq -e '.identity.registrations[] | select(.client == "claude_code") | .state == "stale"' doctor.json
+  choose --dry-run > plan-switch.json
+  jq -e 'any(.plannedActions[]; .kind == "configure_client")' plan-switch.json
+  cmp before.json .claude.json
+  choose --yes > switched.json
+  jq -e --arg selected "$selected" '.mcpServers.rea | .command == $selected and .args == ["mcp"]' .claude.json
+  cp .claude.json selected.json
+  selected="$HOME/alternate/bin/rea"
+  choose --yes > same-profile.json
+  jq -e '.appliedActions == []' same-profile.json
+  env -i HOME="$HOME" PATH="$old" ${rea}/bin/rea setup --client claude_code --yes --json > store.json
+  cmp selected.json .claude.json
+  setup --yes > returned.json
+  cmp before.json .claude.json
+
+  mkdir session
+  ln -s ${profile} session/temporary
+  env -i HOME="$HOME" PATH="$old" XDG_RUNTIME_DIR="$HOME/session" \
+    "$HOME/session/temporary/bin/rea" setup --client claude_code --yes --json > temporary.json
+  jq -e '.status == "ready" and .appliedActions == []' temporary.json
+  cmp before.json .claude.json
+
   jq --arg node "${nodejs}/bin/node" --arg cli "$cli" '
     .mcpServers.rea.command = $node | .mcpServers.rea.args = [$cli, "mcp"]
   ' before.json > .claude.json
