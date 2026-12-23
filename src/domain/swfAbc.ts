@@ -381,7 +381,8 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
     const handler = readExceptionTable(
       input,
       code_bytes,
-      pools.names.length,
+      pools.names,
+      publicNames,
       signatures[method_index]!.activation,
     );
     const bodyTraits = input.uint();
