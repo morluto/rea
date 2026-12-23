@@ -149,7 +149,7 @@ The observed mitmproxy 12.2.3/12.3.1 `SaveHar` profile can emit `postData.text: 
 for a missing request body. REA preserves that reported null, omitting the
 optional field only from its validation copy for this exact producer profile;
 it does not invent an empty string or body bytes.
-The observed Playwright 1.58.2, 1.64.1 and 1.65.1 profiles can report a bracketed IPv6
+The observed Playwright 1.58.2, 1.64.1, 1.65.1 and 1.65.2 profiles can report a bracketed IPv6
 `serverIPAddress`, forwarded from Chromium's `remoteIPAddress` through
 [Playwright's HAR tracer](https://github.com/microsoft/playwright/blob/v1.64.1/packages/playwright-core/src/server/har/harTracer.ts).
 Chromium DevTools exports (declared as `WebInspector` `537.36`, the frozen
@@ -167,7 +167,7 @@ starts empty. REA retains that empty value in reported Evidence, omits the
 optional field only from its validation copy for this declared producer, and
 adds a record limitation that the server address is unknown. Other producers'
 empty addresses remain validation failures.
-The observed Playwright 1.64.1 and 1.65.1 profiles can retain `-1` for mandatory
+The observed Playwright 1.64.1, 1.65.1 and 1.65.2 profiles can retain `-1` for mandatory
 timings on failed requests. REA keeps those values and the failure, replacing
 `-1` with zero only in the disposable validation copy when
 `response._failureText` is nonempty.

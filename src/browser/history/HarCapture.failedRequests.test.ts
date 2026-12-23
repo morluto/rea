@@ -28,7 +28,7 @@ const capture = (version = "1.64.1") => {
   };
 };
 
-it.each(["1.64.1", "1.65.1"])(
+it.each(["1.64.1", "1.65.1", "1.65.2"])(
   "retains failed Playwright %s requests before and after headers without inventing timings",
   (version) => {
     const fixture = capture(version);
@@ -62,7 +62,8 @@ it.each([
   "missing-failure",
   "empty-failure",
   "invalid-duration",
-  "adjacent-version",
+  "older-version",
+  "newer-version",
 ])("keeps Playwright 1.65.1 timing validation for %s", (variant) => {
   const fixture = capture("1.65.1");
   const failed = fixture.log.entries[1]!;
@@ -71,7 +72,8 @@ it.each([
   if (variant === "empty-failure")
     Object.assign(failed.response, { _failureText: "" });
   if (variant === "invalid-duration") failed.timings.send = -2;
-  if (variant === "adjacent-version") fixture.log.creator.version = "1.65.2";
+  if (variant === "older-version") fixture.log.creator.version = "1.65.0";
+  if (variant === "newer-version") fixture.log.creator.version = "1.65.99";
   expect(() => decodeHarCapture(JSON.stringify(fixture), [])).toThrow(
     expect.objectContaining({
       failure: expect.objectContaining({ kind: "malformed" }),
