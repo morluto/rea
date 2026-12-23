@@ -2649,6 +2649,8 @@
 
 - Roll back shared HTML changes if page replacement fails, and report interrupted cleanup with its recovery path. [#22256](https://github.com/morluto/rea/pull/22256). Thanks @ShuaixinHuang.
 
+- Normalize the port after an IPv6 address with a zone, such as `[fe80::1%en0]:56247` or `http://[fe80::1%en0]:56247`, in process captures. Captures now record port normalization as `contextual-endpoints-v4`; recapture both sides before comparing with an earlier capture that normalized ports. Thanks @mvanhorn.
+
 ## [7.1.0](https://github.com/morluto/rea/compare/rea-agents-7.0.0...rea-agents-7.1.0) (2026-12-09)
 
 ### Highlights
