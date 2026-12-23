@@ -10,7 +10,7 @@ const { Client } = require("@modelcontextprotocol/client");
 const { StdioClientTransport } = require("@modelcontextprotocol/client/stdio");
 
 const json = async (path) => JSON.parse(await readFile(path, "utf8"));
-const { command, args } = (await json(process.argv[3])).mcpServers.rea;
+const { command, args } = (await json("before.json")).mcpServers.rea;
 const client = new Client({ name: "rea-nix-check", version: "1" });
 const call = async (name, input) => {
   const result = await client.callTool({ name, arguments: input });
@@ -28,12 +28,13 @@ try {
     result.normalized_result.substeps[0].evidence.normalized_result;
   const script = inventory.occurrences[1];
   assert.deepEqual(script, await json("script.json"));
+  assert.equal(script.logical_path, "scripts/1.avm1");
   await call("extract_artifact", {
     occurrence_ids: [script.occurrence_id],
     output_root: resolve("mcp-output"),
   });
   assert.deepEqual(
-    await readFile(join("mcp-output", script.logical_path)),
+    await readFile("mcp-output/scripts/1.avm1"),
     await readFile("expected.avm1"),
   );
 } finally {

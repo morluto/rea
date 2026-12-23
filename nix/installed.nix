@@ -91,6 +91,7 @@ runCommand "rea-installed-check" { nativeBuildInputs = [ jq ]; } ''
   fromClient "$cli" extract-artifact sample.swf --occurrence-id "$(jq -er .occurrence_id script.json)" \
     --output-root "$PWD/extracted" --json > extraction.json
   cmp expected.avm1 "extracted/$(jq -er .logical_path script.json)"
-  fromClient ${nodejs}/bin/node ${./installed-mcp.mjs} ${rea} "$config"
+  cmp before.json "$config"
+  fromClient ${nodejs}/bin/node ${./installed-mcp.mjs} ${rea}
   touch "$out"
 ''
