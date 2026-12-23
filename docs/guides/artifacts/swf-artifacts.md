@@ -518,6 +518,8 @@ itself consumes no extra bytes in the method signature.
 
 The reader follows forward boolean and comparison branches, paired jumps
 around an alternate arm and back edges to the start of a condition.
+If an alternate arm contains only debug positions, the listing omits
+`else {}` and keeps the next shared statement after the condition.
 It can also recover a `while` loop that begins with a jump to the test
 below the body. The conditional branch must jump back to the label
 immediately after that initial jump. Either arm of an `if`/`else` can

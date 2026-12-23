@@ -151,11 +151,11 @@ export class Avm2Branches {
       source.emit(`while (true) ${block(lines.join("\n"))}`);
       return;
     }
-    const statements = block(source.statements.splice(arm.mark).join("\n"));
-    const arms =
-      arm.first === undefined
-        ? statements
-        : `${arm.first.text} else ${statements}`;
+    const lines = source.statements.splice(arm.mark);
+    const body = block(lines.join("\n"));
+    const arms = arm.first
+      ? arm.first.text + (lines.length ? ` else ${body}` : "")
+      : body;
     source.emit(`${arm.loop ? "while" : "if"} (${arm.condition}) ${arms}`);
   }
 
