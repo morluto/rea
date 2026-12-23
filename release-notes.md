@@ -2562,6 +2562,7 @@
 * **native:** reuse terms for fixed-size entropy blocks ([#20129](https://github.com/morluto/rea/issues/20129)) ([f8ec611](https://github.com/morluto/rea/commit/f8ec611c189da0277a3d9153597d264d60e10488))
 * **native:** seal file-window Evidence at creation ([#20145](https://github.com/morluto/rea/issues/20145)) ([b0704f1](https://github.com/morluto/rea/commit/b0704f1c017cea20059225347c02053d9f80b85e))
 * **native:** share UTF-16 file string alignment scanning ([#20128](https://github.com/morluto/rea/issues/20128)) ([72c33aa](https://github.com/morluto/rea/commit/72c33aaca6a9ef2cbcb1e65cd36392124fed1adc))
+* **nix:** avoid rebuilding REA for test and CI edits ([#23759](https://github.com/morluto/rea/issues/23759)) ([60a0cb6](https://github.com/morluto/rea/commit/60a0cb6fd665ed434f474f95b3913cdaeb9012de))
 * **nix:** keep Node headers out of installed REA runtimes ([#23625](https://github.com/morluto/rea/issues/23625)) ([6b85610](https://github.com/morluto/rea/commit/6b85610325f55ba1b6b406dcf7fce68df99a92ff))
 * **output:** reuse encoded bytes in atomic text writes ([#20221](https://github.com/morluto/rea/issues/20221)) ([04eadd7](https://github.com/morluto/rea/commit/04eadd7c309fe34f386b6f4a7cc5cbd9768aa34c))
 * **packaging:** reduce Windows portable staging overhead ([#23474](https://github.com/morluto/rea/issues/23474)) ([96a07c0](https://github.com/morluto/rea/commit/96a07c0346e366f498cbb66c906ebad146f30fdb))
