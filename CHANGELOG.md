@@ -42,6 +42,8 @@
 
 - Accept the [last available AVM1 register](https://github.com/morluto/rea/pull/23845) as a catch binding. Thanks @XiaoBinGan.
 
+- Follow temporary ActionScript 3 registers through field reads and assignments, including a returned value loaded before the register is cleared.
+
 - Distinguish prefix and postfix updates in direct ActionScript 3 returns. Preserve the original value when only the stored copy is converted.
 
 - Read ActionScript 3 `Number` increments and decrements without narrowing the result to a 32-bit integer. [#23870](https://github.com/morluto/rea/pull/23870). Thanks @XiaoBinGan.

@@ -366,6 +366,10 @@ export const inferAvm2 = (
             source.emit(`default xml namespace = ${uri.text};`);
             break;
           }
+          case 0x08:
+            locals.kill(input.uint(), branches.active);
+            branches.markKill();
+            break;
           case 0x09:
             branches.markLabel();
             break;
