@@ -52,6 +52,7 @@ export const traceAbc = (
     signature = [0, 0, 0, 0],
     locals = 1,
     maxStack = 2,
+    bodyIndex = 0,
   }: {
     withClass?: boolean;
     exceptions?: number[];
@@ -60,6 +61,7 @@ export const traceAbc = (
     signature?: readonly number[];
     locals?: number;
     maxStack?: number;
+    bodyIndex?: number;
     instanceTraits?: number[];
     classTraits?: number[];
   } = {},
@@ -94,7 +96,7 @@ export const traceAbc = (
   const script = [1, withClass ? 2 : 0, 0];
   const body = [
     secondBody ? 2 : 1,
-    0,
+    bodyIndex,
     maxStack,
     locals,
     0,

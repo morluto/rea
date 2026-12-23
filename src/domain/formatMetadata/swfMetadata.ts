@@ -61,6 +61,18 @@ const abcTraitSchema = z.strictObject({
   declared_type: z.string().nullable(),
 });
 
+const abcSignature = {
+  method_index: z.int().nonnegative(),
+  name: z.string().nullable(),
+  parameters: z.array(
+    z.strictObject({
+      name: z.string().nullable(),
+      declared_type: z.string().nullable(),
+    }),
+  ),
+  return_type: z.string().nullable(),
+};
+
 const abcSchema = z.union([
   z.strictObject({
     status: z.literal("decoded"),
@@ -79,19 +91,14 @@ const abcSchema = z.union([
         class_traits: z.array(abcTraitSchema),
       }),
     ),
+    methods_without_bodies: z
+      .array(z.strictObject(abcSignature))
+      .exactOptional(),
     methods: z.array(
       z.strictObject({
-        method_index: z.int().nonnegative(),
-        name: z.string().nullable(),
-        parameters: z
-          .array(
-            z.strictObject({
-              name: z.string().nullable(),
-              declared_type: z.string().nullable(),
-            }),
-          )
-          .exactOptional(),
-        return_type: z.string().nullable().exactOptional(),
+        ...abcSignature,
+        parameters: abcSignature.parameters.exactOptional(),
+        return_type: abcSignature.return_type.exactOptional(),
         code_offset: z.int().nonnegative(),
         code_bytes: z.int().nonnegative(),
         reconstruction: swfScriptSourceSchema,
