@@ -1528,6 +1528,8 @@
 
 - Preserve whether the REA server is enabled in Pi when setup refreshes its configuration. Doctor explains how to enable a disabled server in Pi. [#19692](https://github.com/morluto/rea/issues/19692).
 
+- Recognize a valid tar even if its first member name starts with a ZIP, iNES or PlayStation signature. Keep a format rejection as a fallback while checking for a matching format, including when the next check needs more bytes.
+
 - Speed up octal metadata parsing for tar archives and Debian package members while preserving exact values.
 
 - Report a tar file cut after the magic in its first header as truncated.

@@ -103,10 +103,6 @@ import {
 } from "../domain/iso9660/iso9660Structures.js";
 import { DFUSE_SUFFIX_BYTES } from "../domain/firmware/dfuse.js";
 import {
-  hasMamSignature,
-  hasPrefetchSignature,
-} from "../domain/windows/prefetchFormat.js";
-import {
   locateEspFlashLayout,
   type EspFlashSelection,
 } from "../domain/firmware/espFlashLocation.js";
@@ -910,10 +906,10 @@ const detectArtifactFormat = async (
           recognitionPrefix = Buffer.concat([recognitionPrefix, extra]);
       }
       if (recognitionPrefix.length === before) {
-        recognition = recognizeArtifactFormat(
-          recognitionInput(),
-          recognition.index + 1,
-        );
+        recognition = recognizeArtifactFormat(recognitionInput(), {
+          ...recognition,
+          index: recognition.index + 1,
+        });
         continue;
       }
     } else if (recognition.format === "kubernetes-audit-log") {
@@ -943,10 +939,7 @@ const detectArtifactFormat = async (
       );
       espFlashLayout = located.ok || typeof located.error !== "string";
     }
-    recognition = recognizeArtifactFormat(
-      recognitionInput(),
-      recognition.index,
-    );
+    recognition = recognizeArtifactFormat(recognitionInput(), recognition);
   }
   if (isTruncatedInesSelection(path, recognitionPrefix, initial.size))
     return "ines";
