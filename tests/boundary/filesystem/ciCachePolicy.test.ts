@@ -699,6 +699,48 @@ printf '%s\n' 'C:\Users\runner with spaces\AppData\Local\npm-cache'
   });
 });
 
+it("limits npm workers to one only on warm Linux ARM64 test shards", async () => {
+  const action = await readAction();
+  const hit = z.string().parse(action.outputs["cache-hit"]?.value);
+  const caches = action.runs.steps.filter((step) =>
+    step.uses?.startsWith("actions/cache"),
+  );
+  for (const selected of caches) {
+    for (const value of ["true", "false", ""]) {
+      const steps = Object.fromEntries(
+        caches.map((step) => [
+          z.string().parse(step.id),
+          { outputs: { "cache-hit": step === selected ? value : "" } },
+        ]),
+      );
+      expect(evaluatePolicy(hit, { steps })).toBe(value === "true");
+    }
+  }
+
+  const jobs = workflows.find(({ file }) => file === "ci.yml")?.workflow.jobs;
+  for (const name of ["test-shard", "test-shard-broad"]) {
+    const job = jobs?.[name];
+    const cache = job?.steps?.find(
+      (step) => step.uses === "./.github/actions/npm-cache",
+    );
+    const id = z.string().parse(cache?.id);
+    const install = job?.steps?.find((step) => step.run === "npm ci");
+    const { UV_THREADPOOL_SIZE: workers } = z
+      .object({ UV_THREADPOOL_SIZE: z.string() })
+      .parse(install?.env);
+    const pool = (arch: string, value: string) =>
+      evaluatePolicy(workers, {
+        runner: { os: "Linux", arch },
+        steps: { [id]: { outputs: { "cache-hit": value } } },
+      });
+    expect(pool("ARM64", "true")).toBe("1");
+    expect(pool("X64", "true")).toBe("4");
+    expect(pool("ARM64", "false")).toBe("4");
+    expect(pool("ARM64", "")).toBe("4");
+    expect(job).not.toHaveProperty("env.UV_THREADPOOL_SIZE");
+  }
+});
+
 it("keeps npm audits on the build and shards on other platforms", () => {
   const ci = workflows.find(({ file }) => file === "ci.yml")?.workflow;
   const jobs = ci?.jobs;
