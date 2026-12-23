@@ -315,6 +315,10 @@ export const inferAvm2 = (
           `${prefix}(${source.pop().text})`,
           op === 0x95 ? "string" : undefined,
         );
+      else if (op === 0x91 || op === 0x93)
+        source.push(
+          `(${lexical("Number")}(${source.pop().text}) ${op === 0x91 ? "+" : "-"} 1)`,
+        );
       else if (conversion)
         source.push(`${lexical(conversion)}(${source.pop().text})`);
       else
@@ -582,11 +586,14 @@ export const inferAvm2 = (
               branches.active,
             );
             break;
+          case 0x92:
+          case 0x94:
           case 0xc2:
           case 0xc3:
-            locals.updateInteger(
+            locals.updateNumeric(
               input.uint(),
-              op === 0xc2 ? "+" : "-",
+              op === 0x92 || op === 0xc2 ? "+" : "-",
+              op === 0x92 || op === 0x94 ? "Number" : "int",
               input,
               readIndex,
               branches.startsLoopTest,

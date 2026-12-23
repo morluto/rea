@@ -727,6 +727,11 @@ The instructions `coerce_b`, `coerce_i`, `coerce_d` and `coerce_u` print as
 their corresponding conversions. This also applies to an integer
 conversion after a counter update or before a `try` block.
 
+A `Number` increment or decrement keeps the numeric conversion visible.
+For example, `inclocal` can print as `value = (Number(value) + 1);`.
+The integer variant `inclocal_i` still prints as
+`value = int(int(value) + 1);`.
+
 A string conversion prints as `String(value)`. An object conversion prints
 as `AVM2.convert_o(value)`. It throws for `null` or `undefined` and leaves
 other values unchanged.

@@ -40,6 +40,8 @@
 
 - Accept the [last available AVM1 register](https://github.com/morluto/rea/pull/23845) as a catch binding. Thanks @XiaoBinGan.
 
+- Read ActionScript 3 `Number` increments and decrements without narrowing the result to a 32-bit integer. [#23870](https://github.com/morluto/rea/pull/23870). Thanks @XiaoBinGan.
+
 - Show the null check in ActionScript 3 object conversions as `AVM2.convert_o(value)`. [#23862](https://github.com/morluto/rea/pull/23862). Thanks @XiaoBinGan.
 
 - Keep prefix counter updates inside ActionScript 3 loop tests, including the final comparison and tests that start with debug records.
