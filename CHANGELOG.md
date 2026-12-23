@@ -34,7 +34,7 @@
 
 - Inspect LZMA-compressed ZWS movies and extract ActionScript and binary data with the same limits as CWS. [#3614](https://github.com/morluto/rea/issues/3614).
 
-- Inspect and extract top-level ActionScript bytecode from stored and compressed SWF movies through the CLI and MCP. [#3614](https://github.com/morluto/rea/issues/3614).
+- [Inspect and extract top-level ActionScript bytecode](docs/guides/artifacts/swf-artifacts.md#find-a-script-body) from stored and compressed SWF movies through the CLI and MCP. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Report nonzero bytes hidden in universal Mach-O slice alignment padding instead of claiming complete coverage. [#23405](https://github.com/morluto/rea/issues/23405).
 
