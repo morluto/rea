@@ -249,19 +249,17 @@ export const spawnOwnedProviderProcess = async (
   options: OwnedProviderProcessSpawnOptions,
 ): Promise<SpawnedOwnedProviderProcess> => {
   assertProcessOwnershipInspectionActive(options.signal);
-  await prepareProcessOwnershipInspection(options.signal);
-  assertProcessOwnershipInspectionActive(options.signal);
   const platform = options.platform ?? HOST_PLATFORM.platform;
-  const sweepTokenOwnedProcesses =
-    options.sweepTokenOwnedProcesses === true && platform !== "win32";
   let captureBaseline: ProcessOwnershipBaseline | undefined;
-  if (sweepTokenOwnedProcesses) {
+  if (options.sweepTokenOwnedProcesses === true && platform !== "win32") {
     const capture = systemProcessOwnershipHost.captureBaseline;
     if (capture === undefined)
       throw new ProcessAdmissionError("baseline_unavailable");
     captureBaseline = await capture(options.signal);
-    assertProcessOwnershipInspectionActive(options.signal);
+  } else {
+    await prepareProcessOwnershipInspection(options.signal);
   }
+  assertProcessOwnershipInspectionActive(options.signal);
   const hostEnvironment = options.hostEnvironment ?? process.env;
   const selectedEnvironment = mergeEnvironmentOverrides(
     hostEnvironment,
@@ -324,12 +322,9 @@ export const spawnOwnedProviderProcess = async (
     processGroupId: pid,
     expectedParentPid: process.pid,
     evidenceOwner: new ProcessOwnershipEvidenceOwner(),
-    ...(sweepTokenOwnedProcesses
-      ? {
-          sweepTokenOwnedProcesses: true,
-          captureBaseline: captureBaseline!,
-        }
-      : {}),
+    ...(captureBaseline === undefined
+      ? {}
+      : { sweepTokenOwnedProcesses: true, captureBaseline }),
     ...(options.expectedCommand === null
       ? {}
       : { expectedCommand: options.expectedCommand ?? options.command }),
