@@ -923,6 +923,7 @@
 * **lint:** check build scripts and fixture sources for new comments ([#21938](https://github.com/morluto/rea/issues/21938)) ([9d5083d](https://github.com/morluto/rea/commit/9d5083d165db882682ed462a1e92160fc2ba29d8))
 * **lint:** check comments in HTML pages and templates ([#23401](https://github.com/morluto/rea/issues/23401)) ([c823e52](https://github.com/morluto/rea/commit/c823e52a6894352fe3ed401be315b7a98d42c024))
 * **lint:** check YAML, Python and native source comments ([#20759](https://github.com/morluto/rea/issues/20759)) ([3b77779](https://github.com/morluto/rea/commit/3b77779ec1cf1a62c3db5a0fbc8d8f000fd6b258))
+* **lint:** detect prose in build and fixture sources ([#23546](https://github.com/morluto/rea/issues/23546)) ([6e67f59](https://github.com/morluto/rea/commit/6e67f59e3da5fecf2df06dae793a215e0d513aba))
 * **lint:** guard shell scripts, Git hooks and CSS against new prose ([#21693](https://github.com/morluto/rea/issues/21693)) ([f728a88](https://github.com/morluto/rea/commit/f728a886e9ba0f429ab7a6cf2da8bb055d1173d5))
 * **lua-bytecode:** report a magic-only header as truncated ([#21107](https://github.com/morluto/rea/issues/21107)) ([b1f8e79](https://github.com/morluto/rea/commit/b1f8e7929039696f8b0c53b13e30832a11242d38))
 * **lua-bytecode:** report a missing 5.1/5.2 endianness byte as truncated ([#20829](https://github.com/morluto/rea/issues/20829)) ([8c4a72a](https://github.com/morluto/rea/commit/8c4a72a7a66bb6fcb3cef951b5a006b9385dbfc1))
