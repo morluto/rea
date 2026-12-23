@@ -4,6 +4,11 @@ import { pathToFileURL } from "node:url";
 
 import { runSettledConcurrent } from "./lib/verify-package-core.mjs";
 
+export const packageInstallEnvironment = (environment) =>
+  environment.GITHUB_ACTIONS === "true" && environment.RUNNER_OS === "macOS"
+    ? { ...environment, UV_THREADPOOL_SIZE: "4" }
+    : environment;
+
 export async function verifyPackageInstall({
   installSpec,
   prefix,
@@ -32,10 +37,7 @@ export async function verifyPackageInstall({
 
   const cli = join(prefix, "bin", "rea");
   const packageRunnerCli = join(prefix, "bin", "rea-agents");
-  const installEnvironment =
-    environment.GITHUB_ACTIONS === "true" && environment.RUNNER_OS === "macOS"
-      ? { ...environment, UV_THREADPOOL_SIZE: "4" }
-      : environment;
+  const installEnvironment = packageInstallEnvironment(environment);
   const install = (destination, ...options) =>
     commands.execNpm(
       [
