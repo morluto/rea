@@ -148,6 +148,11 @@ when printing a call could reorder reads or side effects.
 
 A recovered `while` loop may have originated as a different loop construct.
 
+A `switch` can appear when each test duplicates one selector, compares a
+literal with strict equality and branches to a case that discards the saved
+selector. The default and all cases must reach the same exit. Several labels
+can share one body. The listing leaves fallthrough between bodies unsupported.
+
 For `DefineFunction2`, the reader follows parameter registers and preloaded
 `this`, `arguments`, `_root`, `_parent` and `_global` values. An unnamed
 register parameter gets a positional label such as `arg1`. Untracked register

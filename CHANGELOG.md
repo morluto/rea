@@ -175,6 +175,8 @@
 
 - Recover early returns and paired return values in conditional ActionScript 3 methods. [#3614](https://github.com/morluto/rea/issues/3614).
 
+- Recover switches with strict comparisons, shared labels and a common exit in ActionScript 1 and 2. [#3614](https://github.com/morluto/rea/issues/3614).
+
 - Read named functions, conditional branches and simple loops in SWF ActionScript 1 and 2. Unsupported control flow leaves the original action list available for extraction. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Distinguish string conversions from nullable string and object coercions in ActionScript 3 method listings. [#3614](https://github.com/morluto/rea/issues/3614).
