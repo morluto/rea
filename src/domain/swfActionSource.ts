@@ -138,6 +138,14 @@ export const scriptIdentifier = (
 const identifier = (name: ScriptValue, offset: number) =>
   scriptIdentifier(name.literal, offset);
 
+const printedNames = new Set([
+  ...timeline.values(),
+  "trace",
+  "undefined",
+  "NaN",
+  "Infinity",
+]);
+
 interface FunctionBindings {
   readonly registers: ReadonlyMap<number, string>;
   readonly unavailable: ReadonlySet<string>;
@@ -150,6 +158,7 @@ const variable = (
   bindings: FunctionBindings | undefined,
   offset: number,
 ) => {
+  if (printedNames.has(name)) throw new ScriptStop("unsupported", offset);
   for (let scope = bindings; scope; scope = scope.parent) {
     if (scope.unavailable.has(name))
       throw new ScriptStop("unsupported", offset);
@@ -334,7 +343,8 @@ const functionHeader = (code: number, header: Buffer, offset: number) => {
     const slot = code === 0x8e ? reader.u8(at++) : 0;
     const raw = name();
     const param = scriptIdentifier(slot && !raw ? `arg${i + 1}` : raw, offset);
-    if (unavailable.has(param)) throw new ScriptStop("unsupported", offset);
+    if (unavailable.has(param) || printedNames.has(param))
+      throw new ScriptStop("unsupported", offset);
     if (slot) bind(slot, param);
     params.push(param);
   }

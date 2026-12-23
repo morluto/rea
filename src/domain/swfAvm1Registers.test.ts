@@ -149,3 +149,12 @@ it("does not manufacture a closure over a parameter stored only in a register", 
     status: "inferred",
   });
 });
+
+it.each(["undefined", "NaN", "Infinity", "trace", "play", "stop"])(
+  "declines a register parameter that shadows printed %s",
+  (name) => {
+    expect(infer(fn(1, 0, [[1, name]], [...read(1), 0x26]))).toMatchObject({
+      status: "unsupported",
+    });
+  },
+);
