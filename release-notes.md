@@ -125,6 +125,7 @@
 * **swf:** read AVM1 handlers that catch into function registers ([#23752](https://github.com/morluto/rea/issues/23752)) ([d888529](https://github.com/morluto/rea/commit/d888529c8c8ddb755c6c5e31566ebeee77736b0e))
 * **swf:** read AVM1 try, catch and finally blocks ([#23683](https://github.com/morluto/rea/issues/23683)) ([591a9c3](https://github.com/morluto/rea/commit/591a9c3e99194ac5e99e01af4968404c4e55c11c))
 * **swf:** read AVM2 default XML namespace assignments ([#23788](https://github.com/morluto/rea/issues/23788)) ([63413b8](https://github.com/morluto/rea/commit/63413b809a39c1727263a69bda9a267fd5972cd0))
+* **swf:** read conditions within AVM2 switch arms ([#23819](https://github.com/morluto/rea/issues/23819)) ([614ed81](https://github.com/morluto/rea/commit/614ed81bdf8d8fef7ad67434cebfc838849a6c1d))
 * **swf:** recognize AVM2 catch slots initialized between other locals ([#23753](https://github.com/morluto/rea/issues/23753)) ([6c08747](https://github.com/morluto/rea/commit/6c087477ad49d8a160d33304acd39816323a4872))
 * **swf:** reconstruct ABC class and interface declarations ([#23684](https://github.com/morluto/rea/issues/23684)) ([b5bbe33](https://github.com/morluto/rea/commit/b5bbe33a4598c07ef483e537202691a97a1d5781))
 * **swf:** reconstruct anonymous AVM1 callbacks and prototype assignments ([#23598](https://github.com/morluto/rea/issues/23598)) ([c2617c2](https://github.com/morluto/rea/commit/c2617c249ecbf6a9246025fe1578af75961d5d0c))
