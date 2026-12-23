@@ -185,7 +185,11 @@ these flags and `kind`. Look at `instance_traits` and
 `class_traits` for slots, constants, accessors, functions, methods and
 nested classes. Follow `method_index` to a body, even when the method
 itself has no recorded name. An unresolved name is null.
-`method_count` counts declarations, including methods without a body.
+`method_count` counts all declarations. When a method has no body, look
+up its `method_index` in `methods_without_bodies` for its name, parameters
+and return type. This includes interface methods. These entries have no
+code range or inferred source. The list is absent when all methods have
+bodies and can be absent in older results.
 
 Each entry in `methods` gives a method index and its code range in the
 extracted ABC file. `parameters` lists names and declared types in register

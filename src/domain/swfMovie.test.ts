@@ -670,6 +670,10 @@ describe("embedded AVM2 bytecode", () => {
       major: 46,
       minor: 16,
       method_count: 3,
+      methods_without_bodies: [
+        { method_index: 1, name: null, parameters: [], return_type: null },
+        { method_index: 2, name: null, parameters: [], return_type: null },
+      ],
       script_initializers: [2],
       classes: [
         {
