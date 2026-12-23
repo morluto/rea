@@ -128,8 +128,8 @@ it("validates the proposed PR head before generating and checking release docs",
   if (process.platform !== "win32") {
     const mock = `
       PATH=/dev/null
-      npm() { printf 'npm %s\\n' "$*"; return "$fixture_docs_exit"; }
-      git() { printf 'git %s\\n' "$*"; return "$fixture_diff_exit"; }
+      npm() { printf '%s\\0' npm "$@"; return "$fixture_docs_exit"; }
+      git() { printf '%s\\0' git "$@"; return "$fixture_diff_exit"; }
     `;
     const run = (docsExit: string, diffExit: string) =>
       execFileAsync(
@@ -139,11 +139,12 @@ it("validates the proposed PR head before generating and checking release docs",
           env: { fixture_docs_exit: docsExit, fixture_diff_exit: diffExit },
         },
       );
-    const calls = "npm run docs:check\ngit diff --exit-code\n";
+    const docsCall = "npm\0run\0docs:check\0";
+    const calls = docsCall + "git\0diff\0--exit-code\0";
     await expect(run("0", "0")).resolves.toMatchObject({ stdout: calls });
     await expect(run("17", "0")).rejects.toMatchObject({
       code: 17,
-      stdout: "npm run docs:check\n",
+      stdout: docsCall,
     });
     await expect(run("0", "1")).rejects.toMatchObject({
       code: 1,
