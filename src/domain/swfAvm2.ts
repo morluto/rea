@@ -161,6 +161,14 @@ export const inferAvm2 = (
       }
       return property(id);
     };
+    const staticType = () => {
+      const id = input.uint();
+      const vector = pools.vectorTypes?.get(id);
+      if (!vector) return typeReference(id).text;
+      if (vector.element !== 0) lexical(typeReference(vector.element).text);
+      source.charge(vector.text);
+      return vector.text;
+    };
     const address = (id = input.uint()) => {
       const runtime = pools.runtimeNames?.get(id);
       if (runtime !== undefined) return { runtime };
@@ -188,10 +196,15 @@ export const inferAvm2 = (
         return `(${receiver}).${qualifier}${label}`;
       }
       const base = source.pop(true);
-      if (base.scopeName === name.id) return lexical(name.text);
-      if (base.scopeName !== undefined || name.qualified)
+      if (base.scope?.id === name.id && !base.text) return lexical(name.text);
+      if ((base.scope && base.scope.id !== name.id) || name.qualified)
         return fail("unsupported");
       return `(${base.text}).${name.text}`;
+    };
+    const writeProperty = () => {
+      const name = address();
+      const assigned = source.pop().text;
+      source.emit(`${member(name)} = ${assigned};`);
     };
     const args = () => {
       const count = input.uint();
@@ -287,6 +300,12 @@ export const inferAvm2 = (
             );
             break;
           }
+          case 0x2a:
+            if (source.stack.length >= limits.maxStack)
+              return fail("malformed");
+            if (branches.active) return fail("unsupported");
+            locals.duplicateForStore(input, writeProperty);
+            break;
           case 0x30:
             if (branches.active) return fail("unsupported");
             if (++scopes > limits.scopeLimit) return fail("malformed");
@@ -361,6 +380,15 @@ export const inferAvm2 = (
             source.push(`new ${member(name)}(${values})`);
             break;
           }
+          case 0x53: {
+            const count = input.uint();
+            if (count >= source.stack.length) return fail("malformed");
+            if (count !== 1) return fail("unsupported");
+            const parameter = source.pop().text;
+            const base = source.pop().text;
+            source.push(`${lexical("AVM2")}.applytype(${base}, ${parameter})`);
+            break;
+          }
           case 0x55:
           case 0x56:
             source.push(collection(source, input.uint(), op === 0x55));
@@ -368,26 +396,26 @@ export const inferAvm2 = (
           case 0x5d:
           case 0x5e: {
             const name = typeReference();
-            source.stack.push({ text: "", scopeName: name.id });
+            source.stack.push({
+              text: "",
+              scope: { id: name.id, strict: op === 0x5d },
+            });
             break;
           }
           case 0x60:
             source.push(lexical(typeReference().text), "lexical");
             break;
           case 0x61:
-          case 0x68: {
-            const name = address();
-            const assigned = source.pop().text;
-            source.emit(`${member(name)} = ${assigned};`);
+          case 0x68:
+            writeProperty();
             break;
-          }
           case 0x64:
             if (!scopes && !limits.initialScope) return fail("malformed");
             source.push(`${lexical("AVM2")}.global`);
             break;
           case 0x66: {
             const id = input.uint();
-            if (source.stack.at(-1)?.scopeName === id) {
+            if (source.stack.at(-1)?.scope?.id === id) {
               source.push(member(typeReference(id)), "lexical");
             } else source.push(member(address(id)));
             break;
@@ -399,7 +427,7 @@ export const inferAvm2 = (
             source.stack.push(source.pop());
             break;
           case 0x80:
-            coerce(source, typeReference().text, lexical);
+            coerce(source, staticType(), lexical);
             break;
           case 0x85:
           case 0x89:
@@ -407,7 +435,7 @@ export const inferAvm2 = (
             break;
           case 0x86:
           case 0xb2: {
-            const type = lexical(typeReference().text);
+            const type = lexical(staticType());
             source.push(
               `(${source.pop().text} ${op === 0xb2 ? "is" : "as"} ${type})`,
             );

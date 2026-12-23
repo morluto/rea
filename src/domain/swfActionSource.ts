@@ -44,7 +44,7 @@ interface ScriptValue {
   readonly operand?: Avm1Operand;
   readonly text: string;
   readonly literal?: string;
-  readonly scopeName?: number;
+  readonly scope?: { id: number; strict: boolean };
   readonly namespace?: "public" | "AS3";
   readonly known?:
     | "string"
@@ -118,7 +118,7 @@ export class ScriptExpressions {
     if (!value) throw new ScriptStop("malformed", this.offset);
     if (
       value.namespace !== undefined ||
-      (value.scopeName !== undefined && !allowScope)
+      (value.scope !== undefined && !allowScope)
     )
       throw new ScriptStop("unsupported", this.offset);
     return value;

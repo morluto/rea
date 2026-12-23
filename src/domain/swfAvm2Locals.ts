@@ -75,6 +75,87 @@ export class Avm2Locals {
     this.source.emit(`var ${name} = ${value.text};`);
   }
 
+  #register(input: AbcCursor, access: "read" | "write") {
+    const op = input.byte();
+    if (op === (access === "read" ? 0x62 : 0x63)) return input.uint();
+    const start = access === "read" ? 0xd0 : 0xd4;
+    if (op < start || op > start + 3)
+      throw new ScriptStop("unsupported", this.source.offset);
+    return op - start;
+  }
+
+  #transfer(input: AbcCursor, index: number) {
+    if (this.#register(input, "read") !== index)
+      throw new ScriptStop("unsupported", this.source.offset);
+    const convert = input.reader.bytes[input.offset] === 0x73;
+    if (convert) input.byte();
+    if (input.byte() !== 0x2a || this.#register(input, "write") !== index)
+      throw new ScriptStop("unsupported", this.source.offset);
+    const store = input.reader.bytes[input.offset];
+    if (store !== 0x61 && store !== 0x68)
+      throw new ScriptStop("unsupported", this.source.offset);
+    if (convert) {
+      this.source.push(`${this.lexical("int")}(${this.read(index)})`);
+      this.assign(index, false);
+    }
+  }
+
+  duplicateForStore(input: AbcCursor, writeProperty: () => void) {
+    const source = this.source;
+    const value = source.pop();
+    const prefix = source.stack;
+    const scoped = prefix.every((item) => item.scope !== undefined);
+    const chained = scoped && prefix.length === 2;
+    if (
+      prefix.length > 2 ||
+      (!scoped && prefix.some((item) => item.known !== "local"))
+    )
+      throw new ScriptStop("unsupported", source.offset);
+    const convert = input.reader.bytes[input.offset] === 0x73;
+    if (convert) input.byte();
+    const index = this.#register(input, "write");
+    if (this.#lookup(index) !== undefined)
+      throw new ScriptStop("unsupported", source.offset);
+    const bytes = input.reader.bytes;
+    const next = bytes[input.offset];
+    const store =
+      next === 0xc0 || next === 0xc1 ? bytes[input.offset + 1] : next;
+    if (prefix.length ? store !== 0x61 && store !== 0x68 : next !== 0x48)
+      throw new ScriptStop("unsupported", source.offset);
+
+    if (chained && (convert || next !== store))
+      throw new ScriptStop("unsupported", source.offset);
+    const held = prefix.splice(0);
+    for (const [i, item] of held.entries()) {
+      const scope = item.scope;
+      if (!scope) continue;
+      const target = "target" + source.offset + (chained ? "_" + i : "");
+      this.#reserve(target);
+      const operation = scope.strict ? "findpropstrict" : "findproperty";
+      source.emit(
+        `var ${target} = ${this.lexical("AVM2")}.${operation}(${scope.id});`,
+      );
+      held[i] = { text: target, scope };
+    }
+    let saved: string | undefined;
+    if (convert) {
+      saved = `saved${source.offset}`;
+      this.#reserve(saved);
+      source.emit(`var ${saved} = ${value.text};`);
+      source.push(`int(${saved})`);
+    } else source.stack.push(value);
+    this.assign(index, false);
+    if (chained) {
+      source.stack.push(held.pop()!);
+      source.push(this.read(index), "local");
+      input.byte();
+      writeProperty();
+      this.#transfer(input, index);
+    }
+    source.stack.push(...held);
+    source.push(saved ?? this.read(index), "local");
+  }
+
   updateInteger(
     index: number,
     delta: "+" | "-",
