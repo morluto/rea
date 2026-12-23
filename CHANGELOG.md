@@ -16,6 +16,8 @@
 
 - Start REA when only the Ghidra settings are invalid. Ghidra reports the setting to correct and stays unavailable, and every other tool works. [#8821](https://github.com/morluto/rea/issues/8821).
 
+- Keep Node.js headers in the Nix development shell for offline native builds and exclude them from the installed REA runtime.
+
 - Use `nix develop` on x86_64 or aarch64 Linux to select REA’s pinned Node.js and npm. [#4096](https://github.com/morluto/rea/pull/4096). Thanks @flakesonnix.
 
 - Run the pinned TypeScript checker in `nix develop` on Linux hosts without the standard glibc loader path.

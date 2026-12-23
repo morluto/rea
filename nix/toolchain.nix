@@ -24,6 +24,10 @@ in
 stdenvNoCC.mkDerivation {
   pname = "rea-nodejs";
   inherit version;
+  outputs = [
+    "out"
+    "dev"
+  ];
   src = fetchurl {
     url = "https://nodejs.org/dist/v${version}/node-v${version}-linux-${arch}.tar.xz";
     hash = hashes.${arch};
@@ -35,13 +39,22 @@ stdenvNoCC.mkDerivation {
     runHook preInstall
     install -Dm755 bin/node "$out/bin/node"
     install -Dm644 LICENSE "$out/share/doc/node/LICENSE"
-    cp -r include "$out/"
+    install -d "$dev"
+    cp -r include "$dev/"
     mkdir -p "$out/lib/node_modules/npm"
     tar -xzf ${npm} --strip-components=1 -C "$out/lib/node_modules/npm"
     for tool in npm npx; do
       ln -s "../lib/node_modules/npm/bin/$tool-cli.js" "$out/bin/$tool"
     done
     runHook postInstall
+  '';
+  doInstallCheck = true;
+  installCheckPhase = ''
+    runHook preInstallCheck
+    test -s "$dev/include/node/node_api.h"
+    test -s "$dev/include/node/common.gypi"
+    test ! -e "$out/include"
+    runHook postInstallCheck
   '';
   meta.platforms = [
     "x86_64-linux"
