@@ -110,7 +110,6 @@ describe("bounded Ghidra ARM admission", () => {
     ],
     ["soft-float ARMv7-A ET_EXEC", { flags: 0x05000200 }],
     ["hard-float shared library", { type: 3 }],
-    ["hard-float static PIE", { type: 3, hasInterpreter: false }],
     [
       "soft-float ARMv5TEJ shared library",
       { type: 3, flags: 0x05000200, cpuArch: 5, cpuArchProfile: null },

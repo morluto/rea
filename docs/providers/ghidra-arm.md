@@ -6,8 +6,9 @@ uses a pinned decoder to handle ARM and Thumb-2 interworking.
 
 ## Admission boundary
 
-REA preserves ELF class, byte order, `e_type`, raw `e_flags`, a validated
-`PT_INTERP` declaration when present, and inspected `.ARM.attributes`.
+REA preserves ELF class, byte order, `e_type`, raw `e_flags`, whether the file
+declares a `PT_INTERP` segment inside its bounds, and inspected
+`.ARM.attributes`.
 The supported little-endian ELF32 shapes are:
 
 | ELF shape                                                                           | Ghidra import language                       |
