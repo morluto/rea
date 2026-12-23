@@ -226,7 +226,10 @@ cliTest(
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-swf-zws-");
     const path = join(root, "movie.swf");
-    const abc = traceAbc();
+    const abc = traceAbc([0x06, 2, 0x47], {
+      signature: [0, 0, 0, 0x40],
+      secondBody: [0x2c, 2, 0x48],
+    });
     const catalog = catalogAbc();
     const tags = [
       tag(12, Buffer.of(7, 0)),
@@ -254,7 +257,12 @@ cliTest(
       reconstruction: { source: "stop();" },
     });
     expect(script.format_metadata).toMatchObject({
-      abc: { methods: [{ reconstruction: { source: 'trace("hello");' } }] },
+      abc: {
+        methods: [
+          { reconstruction: { source: 'default xml namespace = "hello";' } },
+          { reconstruction: { source: 'return "hello";' } },
+        ],
+      },
     });
     expect(library).toMatchObject({
       logical_path: "scripts/3.abc",
