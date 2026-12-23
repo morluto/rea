@@ -55,6 +55,7 @@ const readPools = (input: AbcCursor, budget: Budget) => {
   });
   const indexedNames = new Set<number>();
   const qualifiedNames = new Set<number>();
+  const builtinNames = new Map<number, string>();
   const names = readPool(input, null as string | null, (id) => {
     const kind = input.byte();
     switch (kind) {
@@ -65,6 +66,8 @@ const readPools = (input: AbcCursor, budget: Budget) => {
         if (ns === null || !name || kind !== 7) return null;
         if (!budget.tryCharge(ns.name.length + name.length + 1))
           throw new ScriptStop("limited", input.offset);
+        if (ns.kind === 8 && ns.name === "http://adobe.com/AS3/2006/builtin")
+          builtinNames.set(id, name);
         if (ns.kind === 22 && ns.name && !name.includes("."))
           qualifiedNames.add(id);
         return ns.name ? ns.name + "." + name : name;
@@ -101,6 +104,7 @@ const readPools = (input: AbcCursor, budget: Budget) => {
     strings,
     names,
     qualifiedNames,
+    ...(builtinNames.size ? { builtinNames } : {}),
     ...(indexedNames.size ? { indexedNames } : {}),
   };
 };
