@@ -26,6 +26,23 @@ preinstall/postinstall names. A bundle with a declared `CFBundleShortVersionStri
 reports it as `cf_bundle_short_version` alongside the build version in
 `cf_bundle_version`.
 
+### Bundles and install scripts in PackageInfo
+
+`bundles` lists each `<bundle>` under `<pkg-info>`, the bundles nested inside
+it, and those that older files describe inside `<bundle-version>`. An entry
+in `<bundle-version>` without a `path` only refers to a bundle by id, so it is
+not listed again. A nested bundle has `parent_index`, the position of its
+parent in `bundles`, and its `path` starts from that parent. For example,
+`./Contents/Frameworks/Growl.framework` with `parent_index: 0` is inside the
+first bundle.
+
+`preinstall` and `postinstall` name the package's own scripts. If only bundles
+bring a script, the field names the first of those. A package can declare more:
+`pkgbuild` accepts separate scripts for each bundle, and some files repeat an
+element. `install_scripts` then lists every declaration in file order, with
+`component_id` naming the bundle a script belongs to, or `null` for the
+package's own. It is omitted when the two fields already cover every script.
+
 ### Reading installer check lengths
 
 In `distribution`, `installation_check_script_bytes` and
