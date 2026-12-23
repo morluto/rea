@@ -125,7 +125,7 @@ export const inferAvm2 = (
         handler,
         limits,
         pools.strings,
-        (code, initialized, caught, onFallthrough, outer) =>
+        (code, initialized, { caught, onFallthrough, outer, binding }) =>
           inferAvm2(code, pools, budget, {
             maxStack: limits.maxStack,
             locals: limits.locals,
@@ -136,7 +136,11 @@ export const inferAvm2 = (
               ? { methodCount: limits.methodCount }
               : {}),
             parameterNames: limits.parameterNames ?? [],
-            guarded: { start: input.offset, ...(outer ? { outer } : {}) },
+            guarded: {
+              start: input.offset,
+              ...(outer ? { outer } : {}),
+              ...(binding ? { binding } : {}),
+            },
             setsDxns: !!limits.setsDxns,
             ...(onFallthrough ? { onFallthrough } : {}),
             initialized,
@@ -402,6 +406,7 @@ export const inferAvm2 = (
             const method = input.uint();
             if (limits.methodCount === undefined) return fail("unsupported");
             if (method >= limits.methodCount) return fail("malformed");
+            if (limits.guarded?.binding) return fail("unsupported");
             limits.scopeAccess?.();
             if (
               conditional ||
@@ -503,6 +508,9 @@ export const inferAvm2 = (
             limits.scopeAccess?.();
             if (!scopes && !limits.initialScope) return fail("malformed");
             source.push(`${lexical("AVM2")}.global`);
+            break;
+          case 0x65:
+            source.push(locals.scopeSlot(input));
             break;
           case 0x66: {
             const id = input.uint();

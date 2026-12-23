@@ -620,8 +620,15 @@ handler must refer to that same type when they prepare and store the
 caught value. The reader keeps the package name where present. If a
 handler overwrites a typed catch register, the new value may have a
 different type. The reader leaves that handler opaque. A hidden
-type name, a named exception slot or multiple handlers can prevent
-reconstruction.
+type name or multiple handlers can prevent reconstruction.
+
+For a catch-all handler built with `newcatch`, the ABC exception table can
+supply the original name. For example, the listing can show
+`catch (problem:*) { return problem; }`. The reader checks that the handler
+stores the exception in the first slot of the catch object, then reads that
+slot from the same scope. It also checks the scope cleanup and the register
+that held the object. A private or ambiguous name, a different slot or an
+unverified jump leaves the handler unsupported.
 
 If the protected range falls through, the jump over the handler identifies
 where the paths meet. Instructions between the catch register assignment

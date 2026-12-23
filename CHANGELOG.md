@@ -62,6 +62,8 @@
 
 - Use brackets for ActionScript 3 public member names such as `each` that would otherwise read as keywords.
 
+- Recover named ActionScript 3 catch bindings and rethrows from `newcatch` scopes.
+
 - Distinguish [an unnamed AVM1 constructor](https://github.com/morluto/rea/pull/23831) from a property named `"undefined"`. When both argument array flags are set, [read the AVM2 rest array](https://github.com/morluto/rea/pull/23828). Thanks @XiaoBinGan.
 
 - Read [inferred ActionScript 1 and 2](docs/guides/artifacts/swf-artifacts.md#read-actionscript-1-and-2) with functions, registers, prototype assignments, calls, collections and deletions. Follow frame and label navigation, branches, counted loops, `do` loops, switches and exception handlers with named or register bindings.
