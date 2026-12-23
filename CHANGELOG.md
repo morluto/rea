@@ -46,6 +46,8 @@
 
 - Trace ActionScript 3 calls, constructors, field and indexed updates, enumeration, casts, nested conditions and loops, switches with shared labels, typed catches, rethrows and fallback returns. Listings use temporary variables and explicit AVM2 operations to show when expressions are evaluated and converted.
 
+- Recognize guarded `break` and `continue` statements in ActionScript 3 loops whose test follows the body.
+
 - Read Safari HAR exports that contain a cookie without an expiry date instead of refusing the whole capture. [#23658](https://github.com/morluto/rea/pull/23658). Thanks @Plastic-time.
 
 - Report nonzero bytes hidden in universal Mach-O slice alignment padding instead of claiming complete coverage. [#23405](https://github.com/morluto/rea/issues/23405).

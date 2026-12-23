@@ -12,6 +12,7 @@ interface JumpToTest {
   end: number;
   mark: number;
   body?: string;
+  exit?: number;
 }
 
 interface Arm {
@@ -266,7 +267,11 @@ export class Avm2Branches {
     if (loop?.body !== undefined) {
       if (input.offset > loop.end) throw new ScriptStop("malformed", loop.end);
       if (target === loop.label) {
-        if (op === 0x10 || this.#arms.length !== loop.depth)
+        if (
+          op === 0x10 ||
+          this.#arms.length !== loop.depth ||
+          (loop.exit !== undefined && loop.exit !== input.offset)
+        )
           throw new ScriptStop("unsupported", source.offset);
         const { taken } = this.#condition(op);
         this.#requireEmpty();
@@ -277,8 +282,25 @@ export class Avm2Branches {
       }
       if (target <= input.offset || target >= loop.end)
         throw new ScriptStop("unsupported", source.offset);
-    } else if (loop && (target <= input.offset || target > loop.test))
-      throw new ScriptStop("unsupported", source.offset);
+    } else if (loop) {
+      if (
+        op === 0x10 &&
+        this.#arms.length > loop.depth &&
+        parent?.end === input.offset &&
+        !parent.depth &&
+        !source.stack.length &&
+        target >= loop.test &&
+        target <= loop.end
+      ) {
+        if (target === loop.test) return source.emit("continue;");
+        if (loop.exit !== undefined && loop.exit !== target)
+          throw new ScriptStop("unsupported", source.offset);
+        loop.exit = target;
+        return source.emit("break;");
+      }
+      if (target <= input.offset || target > loop.test)
+        throw new ScriptStop("unsupported", source.offset);
+    }
     if (op === 0x10) {
       if (
         !loop &&
