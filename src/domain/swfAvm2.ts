@@ -125,21 +125,22 @@ export const inferAvm2 = (
   inferScript(body, budget, (reader) => {
     const input = new AbcCursor(reader);
     const source = new ScriptExpressions(budget);
-    if (limits.handler)
-      return guardedReturn(
-        input,
-        source,
-        limits.handler,
-        limits,
-        (code, caught) =>
-          inferAvm2(code, pools, budget, {
-            maxStack: limits.maxStack,
-            locals: limits.locals,
-            scopeLimit: 0,
-            parameterNames: limits.parameterNames ?? [],
-            guarded: true,
-            ...(caught !== undefined ? { caught } : {}),
-          }),
+    const handler = limits.handler;
+    if (handler)
+      return guardedReturn(input, source, handler, limits, (code, caught) =>
+        inferAvm2(code, pools, budget, {
+          maxStack: limits.maxStack,
+          locals: limits.locals,
+          scopeLimit: 0,
+          initialScope:
+            (limits.initialScope ?? 0) + (handler.start === 0 ? 0 : 2),
+          ...(limits.methodCount !== undefined
+            ? { methodCount: limits.methodCount }
+            : {}),
+          parameterNames: limits.parameterNames ?? [],
+          guarded: true,
+          ...(caught !== undefined ? { caught } : {}),
+        }),
       );
     const branches = new Avm2Branches(source);
     let scopes = 0;

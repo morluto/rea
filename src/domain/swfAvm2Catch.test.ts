@@ -95,6 +95,36 @@ it("does not turn a fallthrough to common code into a protected return", () => {
     status: "unsupported",
   });
 });
+it("retains the restored global scope for calls on both paths", () => {
+  const call = [0x64, 0x41, 0, 0x48];
+  const main = [...prologue, 0xd1, ...call];
+  expect(
+    read(
+      [...main, ...handler, 0xd3, ...call],
+      [prologue.length, main.length, main.length],
+      { signature },
+    ),
+  ).toEqual(
+    inferred(
+      "return AVM2.call(arg1, AVM2.global);",
+      3,
+      "return AVM2.call(caught3, AVM2.global);",
+    ),
+  );
+});
+it("does not invent a global scope in a method with none", () => {
+  expect(read([0x64, 0x48, 0xd5, ...fallback], [0, 2, 2])).toEqual({
+    status: "malformed",
+    offset: 0,
+  });
+});
+it("resolves a function reference in the catch body against the original method table", () => {
+  const code = [...simple.slice(0, 4), 0x40, 1, 0x48];
+  expect(read(code, [0, 3, 3], { secondBody: [0x47] })).toEqual(
+    inferred("return 4;", 1, "return AVM2.newfunction(1);"),
+  );
+  expect(read(code, [0, 3, 3])).toEqual({ status: "malformed", offset: 4 });
+});
 it("retains calls before a return", () => {
   const statement = [0x5d, 1, 0x2c, 2, 0x4f, 1, 1];
   expect(read([...statement, ...simple], [0, 10, 10])).toEqual(
