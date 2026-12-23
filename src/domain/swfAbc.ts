@@ -3,6 +3,7 @@ import type { Budget } from "./budget.js";
 import type { SwfAbc } from "./formatMetadata/swfMetadata.js";
 import { decodeUtf8PreservingBomOrNull } from "./strictUtf8.js";
 import { AbcCursor } from "./swfAbcCursor.js";
+import { readTypeName, resolveVectorTypes } from "./swfAbcVectorTypes.js";
 import { ScriptStop } from "./swfActionSource.js";
 import { inferAvm2 } from "./swfAvm2.js";
 
@@ -63,6 +64,8 @@ const readPools = (input: AbcCursor, budget: Budget) => {
   const qualifiedNames = new Set<number>();
   const builtinNames = new Map<number, string>();
   const runtimeNames = new Map<number, string | null>();
+  const nonPackageNames = new Set<number>();
+  const types = new Map<number, ReturnType<typeof readTypeName>>();
   const names = readPool(input, null as string | null, (id) => {
     const kind = input.byte();
     switch (kind) {
@@ -78,6 +81,7 @@ const readPools = (input: AbcCursor, budget: Budget) => {
         if (!budget.tryCharge(ns.name.length + name.length + 1))
           throw new ScriptStop("limited", input.offset);
         if (ns.builtin) builtinNames.set(id, name);
+        if (ns.kind !== 22 || name.includes(".")) nonPackageNames.add(id);
         if (ns.kind === 22 && ns.name && !name.includes("."))
           qualifiedNames.add(id);
         return ns.name ? ns.name + "." + name : name;
@@ -99,8 +103,7 @@ const readPools = (input: AbcCursor, budget: Budget) => {
           indexedNames.add(id);
         break;
       case 29:
-        input.uint();
-        input.repeat(input.uint(), () => input.uint());
+        types.set(id, readTypeName(input, budget));
         break;
       default:
         throw new ScriptStop("unsupported", input.offset - 1);
@@ -114,6 +117,16 @@ const readPools = (input: AbcCursor, budget: Budget) => {
     strings,
     ...(namespaces.length > 1 ? { namespaces } : {}),
     names,
+    ...(types.size
+      ? {
+          vectorTypes: resolveVectorTypes(
+            types,
+            names,
+            nonPackageNames,
+            budget,
+          ),
+        }
+      : {}),
     qualifiedNames,
     ...(builtinNames.size ? { builtinNames } : {}),
     ...(runtimeNames.size ? { runtimeNames } : {}),
@@ -123,19 +136,26 @@ const readPools = (input: AbcCursor, budget: Budget) => {
 
 export type AbcPools = ReturnType<typeof readPools>;
 
+const declaredType = (input: AbcCursor, pools: AbcPools) => {
+  const id = input.uint();
+  const name = pools.names[id];
+  if (name === undefined) throw new ScriptStop("malformed", input.offset);
+  return pools.vectorTypes?.get(id)?.text ?? name;
+};
+
 const readMethod = (
   input: AbcCursor,
   pools: AbcPools,
   reserve: (size: number) => void,
 ) => {
   const count = input.uint();
-  const return_type = input.index(pools.names);
+  const return_type = declaredType(input, pools);
   const parameters: { name: string | null; declared_type: string | null }[] =
     [];
   reserve(32);
   input.repeat(count, () => {
     reserve(32);
-    parameters.push({ name: null, declared_type: input.index(pools.names) });
+    parameters.push({ name: null, declared_type: declaredType(input, pools) });
   });
   const name = input.index(pools.strings);
   const flags = input.byte();
@@ -206,7 +226,7 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
       let class_index: number | null = null;
       let declared_type: string | null = null;
       if (kind === "slot" || kind === "const") {
-        declared_type = input.index(pools.names);
+        declared_type = declaredType(input, pools);
         if (input.uint() !== 0) input.byte();
       } else if (kind === "class") {
         class_index = input.uint();
