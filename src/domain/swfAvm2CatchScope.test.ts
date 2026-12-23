@@ -26,6 +26,7 @@ const read = ({
   bodyTraits = [0],
   ns = 0x16,
   typeNs = 0x16,
+  aliasType = false,
   type = 0,
   budget = new Budget(8192),
 } = {}) => {
@@ -54,8 +55,18 @@ const read = ({
     ]),
   ];
   const namespaces = [4, ns, 0, typeNs, 3, 0x17, 0];
-  const multinames = [5, 7, 1, 1, 7, 2, 2, 7, 3, 4, 7, 3, 5];
-  const constantPool = [1, 1, 1, ...strings, ...namespaces, 1, ...multinames];
+  const sets = aliasType ? [2, 1, 2] : [1];
+  const multinames = [aliasType ? 6 : 5, 7, 1, 1, 7, 2, 2, 7, 3, 4, 7, 3, 5];
+  if (aliasType) multinames.push(9, 2, 1);
+  const constantPool = [
+    1,
+    1,
+    1,
+    ...strings,
+    ...namespaces,
+    ...sets,
+    ...multinames,
+  ];
   const abc = inspectAbc(
     traceAbc(code, {
       constantPool,
@@ -290,6 +301,70 @@ it.each([
   { name: "arg1" },
 ])("declines an unproven or mutable parameter copy %#", (options) => {
   expect(read({ ...twoArgs, ...options })).toMatchObject({
+    status: "unsupported",
+  });
+});
+
+const typedFirst = {
+  ...twoArgs,
+  signature: twoArgs.signature.with(2, 2),
+  bodyTraits: twoArgs.bodyTraits.with(4, 2),
+};
+
+it("follows a typed copy from the signature into a fallback return", () => {
+  expect(read(typedFirst)).toEqual({
+    status: "inferred",
+    source: "try {\n  return arg2;\n} catch (problem:*) {\n  return arg1;\n}",
+  });
+});
+
+it("matches typed copies by slot ID when traits are in reverse order", () => {
+  expect(
+    read({
+      ...typedFirst,
+      signature: [2, 0, 2, 0, 0, 0x82, 4, 5],
+      bodyTraits: [2, 4, 0, 2, 0, 0, 3, 0, 1, 2, 0],
+      type: 2,
+    }),
+  ).toEqual({
+    status: "inferred",
+    source:
+      "try {\n  return second;\n} catch (problem:events.Issue) {\n  return first;\n}",
+  });
+});
+
+it("distinguishes a multiname parameter from a slot with the same printed QName", () => {
+  expect(read({ ...typedFirst, aliasType: true })).toMatchObject({
+    status: "inferred",
+  });
+  expect(
+    read({
+      ...typedFirst,
+      aliasType: true,
+      signature: twoArgs.signature.with(2, 5),
+    }),
+  ).toMatchObject({ status: "unsupported" });
+});
+
+it("still rejects an out-of-range parameter type before reading a copy", () => {
+  expect(
+    read({ ...typedFirst, signature: twoArgs.signature.with(2, 5) }),
+  ).toMatchObject({ status: "malformed" });
+});
+
+it.each([
+  { signature: twoArgs.signature.with(3, 2) },
+  { signature: twoArgs.signature.with(2, 1) },
+  { typeNs: 5 },
+  { typeNs: 8 },
+  { typeNs: 23 },
+  {
+    signature: twoArgs.signature.with(2, 3),
+    bodyTraits: twoArgs.bodyTraits.with(4, 3),
+  },
+  { body: [0x20, 0xd5, ...twoArgs.body] },
+])("declines an unverified or mutable typed copy %#", (options) => {
+  expect(read({ ...typedFirst, ...options })).toMatchObject({
     status: "unsupported",
   });
 });
