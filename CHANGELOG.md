@@ -21,11 +21,11 @@
 
 - Report measured durations for `rea mcp add` and honor `--timings` on registration success and failure. [#22886](https://github.com/morluto/rea/pull/22886). Thanks @Plastic-time.
 
-- Print the compiled CLI version for bare `rea --version` without loading the full command runner. [#23294](https://github.com/morluto/rea/pull/23294). Thanks @ShuaixinHuang.
-
 - Preserve vertical tabs at the edges of Markdown table headers and cells. [#22678](https://github.com/morluto/rea/pull/22678). Thanks @Plastic-time.
 
 - Keep global npm updates working when the user enables workspaces in their npm configuration. [#22874](https://github.com/morluto/rea/pull/22874). Thanks @Plastic-time.
+
+- Print the compiled CLI version for bare `rea --version` without loading the full command runner. [#23462](https://github.com/morluto/rea/pull/23462). Thanks @ShuaixinHuang.
 
 - Prevent Knip from caching unresolved CLI and worker imports in an unbuilt checkout. [#22673](https://github.com/morluto/rea/pull/22673). Thanks @Plastic-time.
 
