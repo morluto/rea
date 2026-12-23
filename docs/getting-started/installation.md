@@ -10,6 +10,7 @@ for Node.js versions on older Macs, Windows on ARM, WSL2 and provider requiremen
 | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | Connect an agent                      | [Start setup](#start-setup), then [review changes](#review-setup-changes)                                           |
 | Run REA without registering MCP       | [One-off CLI use](#one-off-cli-use)                                                                                 |
+| Install with Nix                      | [Nix profile](#nixos) or [NixOS configuration](#declarative-nixos-installation)                                     |
 | Install a Claude Code/Codex plugin    | [Agent plugins and marketplaces](#agent-plugins-and-marketplaces)                                                   |
 | Install the Cursor Marketplace plugin | [Cursor Marketplace](#cursor-marketplace)                                                                           |
 | Run unreleased code                   | [Run REA from a checkout](#run-rea-from-a-checkout)                                                                 |
@@ -69,28 +70,34 @@ cover explicit versions, Bun, runtime requirements, and the curl wrapper.
 
 ## NixOS
 
-From a REA checkout with flakes enabled on x86_64 or aarch64 Linux, build
-the package and check the installed commands.
+With flakes enabled on x86_64 or aarch64 Linux, you can install REA
+and its Node.js runtime straight from this repository. The flake follows
+the default branch, which can include changes since the last npm release.
+To try it without installing it in your profile, run
+`nix run github:morluto/rea -- --version`.
+
+For a personal installation, run these commands as your usual user.
+If you have another copy of REA, check `command -v rea` before setup.
+Use the launcher from the profile you want your agents to follow.
 
 ```sh
-nix build . -L
-nix run . -- --version
-./result/bin/rea mcp doctor --json
+nix profile add github:morluto/rea
+rea setup
 ```
 
-For a persistent install, add REA to the profile or system configuration
-you maintain. One option from this checkout is `nix profile add .`.
-Run `rea setup` from the installation you keep. Review the proposed changes,
-then restart the clients that you selected. Keep the installation reachable
-after deleting the checkout or its `result` link.
+Review the proposed changes, then restart the clients you selected.
+
+To update that profile entry, run `nix profile upgrade rea` and then
+`rea setup`. If you gave the package a different name, use the name
+shown by `nix profile list`.
 
 When you run setup from a Nix profile or the NixOS system path, REA
 registers that executable directly if it can verify the packaged launcher.
 The client follows the active generation's CLI and Node.js together after
 an upgrade or rollback. Restart the client to pick up a changed generation.
 
-Use Nix to update this copy, then rerun `rea setup` to refresh the bundled
-skill and any older registrations. If Nix already removed the previous package,
+Setup refreshes the bundled skill and any older registrations.
+If Nix already removed the previous package,
 `rea setup` recognizes a saved pair of REA Node.js and CLI store paths.
 Review the proposed refresh before applying it. A custom launcher may
 need a manual update in the client.
@@ -142,6 +149,20 @@ the saved MCP command with an empty tool search path, inspects an ELF file
 and checks that updates stay with Nix. A second user checks the per-user
 launcher. The first run can download the NixOS system and QEMU. Software
 emulation works when KVM is unavailable.
+
+### Build from a checkout
+
+From the repository root, build the package and check the installed commands.
+
+```sh
+nix build . -L
+nix run . -- --version
+./result/bin/rea mcp doctor --json
+```
+
+To keep this checkout's version, run `nix profile add .` and then run
+`rea setup` from the profile. A local `result` link can disappear when
+you delete the checkout.
 
 ### Updating the Nix package
 
