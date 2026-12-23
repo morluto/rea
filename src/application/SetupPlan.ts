@@ -377,6 +377,8 @@ const setupPlan = (input: {
     .filter(({ client }) => client.format !== "unsupported")
     .map(({ client, operation, backupPath }): SetupAction => {
       const prerequisite = quitBeforeSetupPrerequisite(client);
+      const environment = clientEnvironment(input, client.name);
+      const toolFamilies = environment.REA_MCP_TOOL_FAMILIES;
       return {
         id: `configure_client:${client.name}`,
         kind: "configure_client",
@@ -385,9 +387,10 @@ const setupPlan = (input: {
         detail: clientConfigurationDetail(
           client,
           input.command,
-          clientEnvironment(input, client.name),
+          environment,
           input.installHopper,
         ),
+        ...(toolFamilies === undefined ? {} : { toolFamilies }),
         external: false,
         operation,
         ...(backupPath === undefined ? {} : { backupPath }),

@@ -18,10 +18,10 @@ import {
   gbaRom,
 } from "../../../../src/domain/handheldRom.fixture.js";
 import { luaBytecodeChunk } from "../../../../src/domain/luaBytecode.fixture.js";
+import { XNB_FIXTURE_READER, xnb } from "../../../../src/domain/xnb.fixture.js";
 import { megaDriveRom } from "../../../../src/domain/megaDriveRom.fixture.js";
 import { mqlProgram } from "../../../../src/domain/mqlProgram.fixture.js";
 import { n64RomImage } from "../../../../src/domain/n64Rom.fixture.js";
-import { XNB_FIXTURE_READER, xnb } from "../../../../src/domain/xnb.fixture.js";
 import { psxExe } from "../../../../src/domain/psxExe.fixture.js";
 import { windowsShortcutBytes } from "../../../fixtures/binaryDiagnostics/windowsShortcut.js";
 import { prefetchFixture } from "../../../../src/artifacts/windows/Prefetch.fixture.js";
@@ -510,6 +510,36 @@ it("inventories a Nintendo 64 ROM in any byte order as n64-rom", async () => {
   });
 });
 
+it("inventories a PS-X EXE as psx-exe without executing it", async () => {
+  const directory = await createTestTempDirectory("rea-psx-exe-");
+  const path = await writeBytes("SLUS_000.01", () => psxExe())(directory);
+  const evidence = parseEvidence(
+    await runProviderAnalysis(path, "inspect_artifact", {}).then(
+      projectCliAnalysisResult,
+    ),
+  );
+  const inspection = artifactInspectionResultSchema.parse(
+    evidence.normalized_result,
+  );
+
+  expect(inspection.subject.root_format).toBe("psx-exe");
+  const inventory = inspection.substeps[0]?.evidence.normalized_result;
+  expect(
+    inventory?.occurrences.find((row) => row.logical_path === ".")
+      ?.format_metadata,
+  ).toMatchObject({
+    kind: "psx-exe",
+    initial_pc: 0x8001_0080,
+    text: { address: 0x8001_0000, size: 0x1000 },
+    region: "north-america",
+    size_agrees: true,
+  });
+  expect(
+    inventory?.occurrences.find((row) => row.logical_path === "text.bin")
+      ?.format_metadata,
+  ).toEqual({ kind: "psx-exe-entry", role: "text", load_address: 0x8001_0000 });
+});
+
 it("names the type readers of an XNB asset through the public artifact route", async () => {
   const directory = await createTestTempDirectory("rea-xnb-");
   const path = await writeBytes("sprite.xnb", () => xnb())(directory);
@@ -579,36 +609,6 @@ it("applies the caller's manifest limit when extracting an XNB asset", async () 
   expect(extraction.limitations).toContainEqual(
     expect.stringContaining("artifact_limits.xnb.manifest_bytes (16 bytes)"),
   );
-});
-
-it("inventories a PS-X EXE as psx-exe without executing it", async () => {
-  const directory = await createTestTempDirectory("rea-psx-exe-");
-  const path = await writeBytes("SLUS_000.01", () => psxExe())(directory);
-  const evidence = parseEvidence(
-    await runProviderAnalysis(path, "inspect_artifact", {}).then(
-      projectCliAnalysisResult,
-    ),
-  );
-  const inspection = artifactInspectionResultSchema.parse(
-    evidence.normalized_result,
-  );
-
-  expect(inspection.subject.root_format).toBe("psx-exe");
-  const inventory = inspection.substeps[0]?.evidence.normalized_result;
-  expect(
-    inventory?.occurrences.find((row) => row.logical_path === ".")
-      ?.format_metadata,
-  ).toMatchObject({
-    kind: "psx-exe",
-    initial_pc: 0x8001_0080,
-    text: { address: 0x8001_0000, size: 0x1000 },
-    region: "north-america",
-    size_agrees: true,
-  });
-  expect(
-    inventory?.occurrences.find((row) => row.logical_path === "text.bin")
-      ?.format_metadata,
-  ).toEqual({ kind: "psx-exe-entry", role: "text", load_address: 0x8001_0000 });
 });
 
 it.each([

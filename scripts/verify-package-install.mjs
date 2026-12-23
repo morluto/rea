@@ -4,6 +4,11 @@ import { pathToFileURL } from "node:url";
 
 import { runSettledConcurrent } from "./lib/verify-package-core.mjs";
 
+export const packageInstallEnvironment = (environment) =>
+  environment.GITHUB_ACTIONS === "true" && environment.RUNNER_OS === "macOS"
+    ? { ...environment, UV_THREADPOOL_SIZE: "4" }
+    : environment;
+
 export async function verifyPackageInstall({
   installSpec,
   prefix,
@@ -32,22 +37,24 @@ export async function verifyPackageInstall({
 
   const cli = join(prefix, "bin", "rea");
   const packageRunnerCli = join(prefix, "bin", "rea-agents");
-  const verifyInstalledPackage = async () => {
-    await commands.execNpm(
+  const installEnvironment = packageInstallEnvironment(environment);
+  const install = (destination, ...options) =>
+    commands.execNpm(
       [
         "install",
         "--global",
         "--ignore-scripts",
-        "--omit=dev",
+        ...options,
         "--no-audit",
         "--no-fund",
-        "--install-strategy=nested",
         "--prefix",
-        prefix,
+        destination,
         installSpec,
       ],
-      { env: environment },
+      { env: installEnvironment },
     );
+  const verifyInstalledPackage = async () => {
+    await install(prefix, "--omit=dev", "--install-strategy=nested");
     if (
       !(await commands.run(packageRunnerCli, ["--help"], environment)).includes(
         "setup",
@@ -62,21 +69,7 @@ export async function verifyPackageInstall({
   };
   const verifyWithoutOptionalPty = async () => {
     const noOptionalPrefix = join(workspace, "prefix-no-optional");
-    await commands.execNpm(
-      [
-        "install",
-        "--global",
-        "--ignore-scripts",
-        "--prefer-offline",
-        "--omit=optional",
-        "--no-audit",
-        "--no-fund",
-        "--prefix",
-        noOptionalPrefix,
-        installSpec,
-      ],
-      { env: environment },
-    );
+    await install(noOptionalPrefix, "--prefer-offline", "--omit=optional");
     const noOptionalCli = join(noOptionalPrefix, "bin", "rea");
     await rm(
       join(

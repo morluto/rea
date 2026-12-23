@@ -87,14 +87,6 @@ export const godotReaderLimitsSchema = z.strictObject({
 });
 export type GodotReaderLimits = z.output<typeof godotReaderLimitsSchema>;
 
-export const DEFAULT_XNB_READER_LIMITS = {
-  manifest_bytes: 64 * 1024,
-};
-export const xnbReaderLimitsSchema = z.strictObject({
-  manifest_bytes: representedBytes,
-});
-export type XnbReaderLimits = z.output<typeof xnbReaderLimitsSchema>;
-
 export const DEFAULT_ANDROID_VBMETA_READER_LIMITS = {
   authentication_block_bytes: 64 * 1024,
   auxiliary_block_bytes: 2 * 1024 * 1024,
@@ -220,6 +212,14 @@ export const wxapkgReaderLimitsSchema = z.strictObject({
   directory_bytes: bytes,
 });
 export type WxapkgReaderLimits = z.output<typeof wxapkgReaderLimitsSchema>;
+
+export const DEFAULT_XNB_READER_LIMITS = {
+  manifest_bytes: 64 * 1024,
+};
+export const xnbReaderLimitsSchema = z.strictObject({
+  manifest_bytes: representedBytes,
+});
+export type XnbReaderLimits = z.output<typeof xnbReaderLimitsSchema>;
 
 export const DEFAULT_ZIP_READER_LIMITS = {
   member_count: DEFAULT_ARTIFACT_MEMBER_COUNT,
@@ -364,15 +364,6 @@ export const artifactReaderLimitsInputSchema = z.strictObject({
     .describe(
       `Godot directory representation admission; omitted fields use ${JSON.stringify(DEFAULT_GODOT_READER_LIMITS)}. Applies before path allocation and again to retained metadata.`,
     ),
-  xnb: z
-    .strictObject({
-      manifest_bytes:
-        xnbReaderLimitsSchema.shape.manifest_bytes.exactOptional(),
-    })
-    .exactOptional()
-    .describe(
-      `XNB type reader list admission; omitted fields use ${JSON.stringify(DEFAULT_XNB_READER_LIMITS)}. A longer list is reported as unread.`,
-    ),
   android_vbmeta: z
     .strictObject({
       authentication_block_bytes:
@@ -420,7 +411,7 @@ export const artifactReaderLimitsInputSchema = z.strictObject({
     })
     .exactOptional()
     .describe(
-      `SWF admission; omitted fields use ${JSON.stringify(DEFAULT_SWF_READER_LIMITS)}. Movie bytes bound the source and normalized SWF individually. Tag count bounds top-level traversal, binary-data count bounds entry rows, and symbol bytes bound aggregate SymbolClass tag contents.`,
+      `SWF admission; omitted fields use ${JSON.stringify(DEFAULT_SWF_READER_LIMITS)}. Movie bytes bound the source and normalized SWF individually. Tag count bounds movie and sprite traversal together and separately caps extracted scripts, binary-data count bounds DefineBinaryData rows, and symbol bytes bound aggregate SymbolClass tag contents and DoABC names.`,
     ),
   media_asset: z
     .strictObject({
@@ -490,6 +481,15 @@ export const artifactReaderLimitsInputSchema = z.strictObject({
     .exactOptional()
     .describe(
       `wxapkg admission; omitted fields use ${JSON.stringify(DEFAULT_WXAPKG_READER_LIMITS)}. Table bytes bound the member table read; directory bytes bound its retained representation.`,
+    ),
+  xnb: z
+    .strictObject({
+      manifest_bytes:
+        xnbReaderLimitsSchema.shape.manifest_bytes.exactOptional(),
+    })
+    .exactOptional()
+    .describe(
+      `XNB type reader list admission; omitted fields use ${JSON.stringify(DEFAULT_XNB_READER_LIMITS)}. A longer list is reported as unread.`,
     ),
   zip: z
     .strictObject({
@@ -576,7 +576,6 @@ const readerLimitGroups = {
   dotnet_bundle: dotnetBundleReaderLimitsSchema,
   node_sea: nodeSeaReaderLimitsSchema,
   godot: godotReaderLimitsSchema,
-  xnb: xnbReaderLimitsSchema,
   android_vbmeta: androidVbmetaReaderLimitsSchema,
   android_sparse_image: androidSparseImageReaderLimitsSchema,
   android_super_image: androidSuperImageReaderLimitsSchema,
@@ -586,6 +585,7 @@ const readerLimitGroups = {
   android_dtbo: androidDtboReaderLimitsSchema,
   deno: denoReaderLimitsSchema,
   wxapkg: wxapkgReaderLimitsSchema,
+  xnb: xnbReaderLimitsSchema,
   zip: zipReaderLimitsSchema,
   ar: arReaderLimitsSchema,
   dotnet_assembly: dotnetAssemblyReaderLimitsSchema,
@@ -604,7 +604,6 @@ export type ArtifactReaderLimits = z.output<
 
 export const artifactReaderLimitsSchema =
   resolvedArtifactReaderLimitsSchema.extend({
-    xnb: xnbReaderLimitsSchema.exactOptional(),
     android_vbmeta: androidVbmetaReaderLimitsSchema.exactOptional(),
     android_sparse_image: androidSparseImageReaderLimitsSchema.exactOptional(),
     android_super_image: androidSuperImageReaderLimitsSchema.exactOptional(),
@@ -615,6 +614,7 @@ export const artifactReaderLimitsSchema =
     dotnet_assembly: dotnetAssemblyReaderLimitsSchema.exactOptional(),
     dotnet_resources: dotnetResourcesReaderLimitsSchema.exactOptional(),
     zip: zipReaderLimitsSchema.exactOptional(),
+    xnb: xnbReaderLimitsSchema.exactOptional(),
     kubernetes_audit_log: kubernetesAuditLogReaderLimitsSchema.exactOptional(),
   });
 
@@ -649,7 +649,6 @@ export const resolveArtifactReaderLimits = (
     ...selected?.node_sea,
   },
   godot: { ...DEFAULT_GODOT_READER_LIMITS, ...selected?.godot },
-  xnb: { ...DEFAULT_XNB_READER_LIMITS, ...selected?.xnb },
   android_vbmeta: {
     ...DEFAULT_ANDROID_VBMETA_READER_LIMITS,
     ...selected?.android_vbmeta,
@@ -678,6 +677,7 @@ export const resolveArtifactReaderLimits = (
     ...selected?.deno,
   },
   wxapkg: { ...DEFAULT_WXAPKG_READER_LIMITS, ...selected?.wxapkg },
+  xnb: { ...DEFAULT_XNB_READER_LIMITS, ...selected?.xnb },
   zip: {
     ...DEFAULT_ZIP_READER_LIMITS,
     member_count: memberCount,

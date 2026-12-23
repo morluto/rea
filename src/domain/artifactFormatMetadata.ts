@@ -27,10 +27,6 @@ import {
   gbaRomMetadataSchema,
 } from "./formatMetadata/handheldRomMetadata.js";
 import {
-  xnbEntryMetadataSchema,
-  xnbMetadataSchema,
-} from "./formatMetadata/xnbMetadata.js";
-import {
   psxExeEntryMetadataSchema,
   psxExeMetadataSchema,
 } from "./formatMetadata/psxExeMetadata.js";
@@ -38,6 +34,10 @@ import {
   macosPkgEntryMetadataSchema,
   macosPkgMetadataSchema,
 } from "./formatMetadata/macosPkgMetadata.js";
+import {
+  xnbEntryMetadataSchema,
+  xnbMetadataSchema,
+} from "./formatMetadata/xnbMetadata.js";
 import {
   bunStandaloneEntryMetadataSchema,
   bunStandaloneMetadataSchema,
@@ -130,6 +130,7 @@ import {
 import {
   swfBinaryDataMetadataSchema,
   swfMetadataSchema,
+  swfScriptMetadataSchema,
 } from "./formatMetadata/swfMetadata.js";
 import {
   mqlProgramEntryMetadataSchema,
@@ -151,6 +152,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   unityFsEntryMetadataSchema,
   wxapkgMetadataSchema,
   wxapkgEntryMetadataSchema,
+  xnbMetadataSchema,
+  xnbEntryMetadataSchema,
   tarMetadataSchema,
   tarEntryMetadataSchema,
   arMetadataSchema,
@@ -208,6 +211,7 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   fitMetadataSchema,
   fitImageMetadataSchema,
   swfMetadataSchema,
+  swfScriptMetadataSchema,
   swfBinaryDataMetadataSchema,
   image4EntryMetadataSchema,
   image4MetadataSchema,
@@ -250,8 +254,6 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   gbaRomEntryMetadataSchema,
   n64RomMetadataSchema,
   n64RomEntryMetadataSchema,
-  xnbMetadataSchema,
-  xnbEntryMetadataSchema,
   psxExeMetadataSchema,
   psxExeEntryMetadataSchema,
 ]);
@@ -293,13 +295,13 @@ const declarationsByKind: {
   unityfs:
     "Its fields come from the bundle's own bytes, which content comparison covers.",
   "unityfs-entry": declaredFields("source_path", "flags"),
-  xnb: "Its fields come from the asset's own bytes, which content comparison covers.",
-  "xnb-entry":
-    "role repeats the member path and compression is in the header bytes; content comparison covers its bytes.",
   wxapkg:
     "Its fields come from the package's own bytes, which content comparison covers.",
   "wxapkg-entry":
     "index is layout. source_path keeps the declared name, including a producer root prefix the occurrence path strips.",
+  xnb: "Its fields come from the asset's own bytes, which content comparison covers.",
+  "xnb-entry":
+    "role repeats the member path and compression is in the header bytes; content comparison covers its bytes.",
   ar: "The archive kind and symbol table count are properties of the carrier bytes.",
   "ar-entry": {
     unreadable: (metadata) => (metadata.mode === null ? ["mode"] : []),
@@ -555,6 +557,25 @@ const declarationsByKind: {
   "mega-drive-rom-entry":
     "Its role is in its path and its image offset is layout; content comparison covers its bytes.",
   swf: "The carrier and normalized digests identify the stored file and its decoded representation. Content comparison covers stored bytes.",
+  "swf-script": {
+    declaration: ({
+      tag_code,
+      init_sprite_id,
+      timeline,
+      clip,
+      button,
+      abc_flags,
+      abc_name,
+    }) => ({
+      tag_code,
+      init_sprite_id,
+      timeline: timeline ?? null,
+      clip: clip ?? null,
+      button: button ?? null,
+      abc_flags,
+      abc_name,
+    }),
+  },
   "swf-binary-data": declaredFields("symbol_names"),
   fit: "Its fields come from the FIT's own bytes, which content comparison covers.",
   mcuboot:

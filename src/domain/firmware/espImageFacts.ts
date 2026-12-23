@@ -68,6 +68,7 @@ export interface EspImageObservations {
   readonly segments: readonly ObservedSegmentHeader[];
   readonly descriptorBytes: Uint8Array;
   readonly checksum: number;
+  readonly firstNonzeroPadding: number | undefined;
   readonly checksumOffset: number | undefined;
   readonly storedChecksum: number | undefined;
   readonly imageSha256: string | undefined;
@@ -161,6 +162,19 @@ export const ESP_IMAGE_LIMITATIONS = {
     `${String(bytes)} bytes after the ESP8266 image, from offset ${offsetText(firstOffset)}, are not described by its header or erased flash. They may be other flash contents, or the SHA-256 that esptool appends to a version 3 image.`,
 } as const;
 
+const imageCoverage = (
+  observed: EspImageObservations,
+  limitations: string[],
+): CoverageAccumulator => {
+  const coverage = new CoverageAccumulator().recordComplete();
+  if (observed.firstNonzeroPadding !== undefined) {
+    const detail = `The first nonzero byte in the padding before the ESP image checksum is at file offset ${offsetText(observed.firstNonzeroPadding)}.`;
+    limitations.push(detail);
+    coverage.recordUnknown(detail);
+  }
+  return coverage;
+};
+
 export const deriveEspImage = (observed: EspImageObservations): EspImage => {
   const limitations: string[] = [];
   const chipId = espImageHeaderChipId(observed.header);
@@ -196,7 +210,7 @@ export const deriveEspImage = (observed: EspImageObservations): EspImage => {
         firstUndescribed.offset,
       ),
     );
-  const coverageAccumulator = new CoverageAccumulator().recordComplete();
+  const coverageAccumulator = imageCoverage(observed, limitations);
   if (truncated) coverageAccumulator.recordUnknown("ESP image is truncated");
   if (!imageComplete(observed))
     coverageAccumulator.recordUnknown("ESP image metadata is incomplete");
@@ -283,7 +297,7 @@ export const deriveEsp8266Image = (
         first,
       ),
     );
-  const coverageAccumulator = new CoverageAccumulator().recordComplete();
+  const coverageAccumulator = imageCoverage(observed, limitations);
   if (truncated)
     coverageAccumulator.recordUnknown("ESP8266 image is truncated");
   if (!imageComplete(observed))

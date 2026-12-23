@@ -497,7 +497,6 @@ export const documentationSections = [
       ),
       guideAtRoute("Erlang BEAM files", "/erlang-beam"),
       guideAtRoute("Godot PCK archives", "/godot-pck"),
-      guideAtRoute("XNB content assets", "/xnb-assets", "guides/artifacts/"),
       guideAtRoute("UnityFS AssetBundle archives", "/unityfs"),
       guideAtRoute("iNES containers", "/ines-containers"),
       guideAtRoute("Game Boy ROMs", "/game-boy-roms", "guides/firmware/"),
@@ -511,6 +510,7 @@ export const documentationSections = [
       guideAtRoute("Nintendo 64 ROMs", "/n64-roms", "guides/firmware/"),
       guideAtRoute("PlayStation executables", "/psx-exe", "guides/firmware/"),
       guideAtRoute("Flash SWF files", "/swf-artifacts", "guides/artifacts/"),
+      guideAtRoute("XNB content assets", "/xnb-assets", "guides/artifacts/"),
       guideAtRoute("Unix ar archives", "/ar-archives", "guides/artifacts/"),
       guideAtRoute(
         "MetaTrader compiled programs (EX4 and EX5)",

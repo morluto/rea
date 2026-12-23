@@ -454,18 +454,6 @@ const NON_ZIP_FORMATS = {
         options.readerLimits?.expanded_bytes,
       ),
   }),
-  xnb: container("xnb", {
-    ...EXTRACTABLE_ROLE_CONTAINER,
-    readerLimitation:
-      "XNB inventory reports the header and, for an uncompressed asset, the type readers it names. payload.bin is the stored payload. LZX and LZ4 payloads are not decompressed, and textures, fonts, sounds and other objects are not decoded.",
-    createReader: (path, options) =>
-      new XnbArtifactReader(
-        path,
-        sourceOf(options),
-        options.readerLimits?.xnb,
-        options.readerLimits?.expanded_bytes,
-      ),
-  }),
   unityfs: container("unityfs", {
     ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
@@ -482,6 +470,18 @@ const NON_ZIP_FORMATS = {
         path,
         sourceOf(options),
         options.readerLimits?.wxapkg,
+        options.readerLimits?.expanded_bytes,
+      ),
+  }),
+  xnb: container("xnb", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation:
+      "XNB inventory reports the header and, for an uncompressed asset, the type readers it names. payload.bin is the stored payload. LZX and LZ4 payloads are not decompressed, and textures, fonts, sounds and other objects are not decoded.",
+    createReader: (path, options) =>
+      new XnbArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.xnb,
         options.readerLimits?.expanded_bytes,
       ),
   }),
@@ -740,7 +740,11 @@ const NON_ZIP_FORMATS = {
     createReader: (path, options) =>
       new HeaderOnlyArtifactReader(path, "evtx", sourceOf(options)),
   }),
-  sqlite: described("sqlite", plain),
+  sqlite: described("sqlite", {
+    ...headerOnly,
+    createReader: (path, options) =>
+      new HeaderOnlyArtifactReader(path, "sqlite", sourceOf(options)),
+  }),
   "windows-shortcut": described("windows-shortcut", {
     ...headerOnly,
     createReader: (path, options) =>
@@ -748,11 +752,19 @@ const NON_ZIP_FORMATS = {
   }),
   "python-pyc": described("python-pyc", plain),
   "jvm-class": described("jvm-class", { ...plain, role: "resource" }),
-  baml: described("baml", plain),
+  baml: described("baml", {
+    ...headerOnly,
+    createReader: (path, options) =>
+      new HeaderOnlyArtifactReader(path, "baml", sourceOf(options)),
+  }),
   devicetree: described("devicetree", plain),
   "esp-nvs": described("esp-nvs", plain),
   deb: described("deb", plain),
-  "labview-rsrc": described("labview-rsrc", plain),
+  "labview-rsrc": described("labview-rsrc", {
+    ...headerOnly,
+    createReader: (path, options) =>
+      new HeaderOnlyArtifactReader(path, "labview-rsrc", sourceOf(options)),
+  }),
   "hermes-bytecode": described("hermes-bytecode", {
     ...headerOnly,
     role: "resource",
@@ -859,7 +871,7 @@ const NON_ZIP_FORMATS = {
   swf: container("swf", {
     ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
-      "SWF inventory covers top-level tags and DefineBinaryData payloads. Embedded SWF signatures are candidates that can be inspected after extraction. Script execution and nested sprite timelines are outside this inventory.",
+      "SWF inventory covers top-level tags, DefineBinaryData payloads, button and clip actions and script blocks on movie and sprite timelines. Embedded SWF signatures are candidates that can be inspected after extraction. Inspection does not execute scripts or simulate playback.",
     createReader: (path, options) =>
       new SwfArtifactReader(
         path,
