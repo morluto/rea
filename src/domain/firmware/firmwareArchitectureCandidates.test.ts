@@ -558,6 +558,25 @@ describe("scanFirmwareArchitectureCandidates load address after a bootloader", (
     },
   );
 
+  it("does not tie a table to a later revision whose own table it cannot confirm", async () => {
+    const file = revisionPair(0x2000);
+    for (const at of [0, 0x2000])
+      for (let offset = 0; offset + 4 <= 0x800; offset += 4) {
+        const word = file.readUInt32LE(at + offset);
+        if (word >>> 12 === 0x08000)
+          file.writeUInt32LE(word + 0x8000, at + offset);
+      }
+    file.writeUInt32LE(0x08008141, 0x2000 + 15 * 4);
+    file.writeUInt16LE(0xbf40, 0x2140);
+    file.writeUInt16LE(0x4770, 0x2142);
+    const candidate = await vectorTableCandidate(file);
+    expect(
+      candidate?.load_base_candidates?.some(
+        ({ basis }) => basis === "function-pointers",
+      ) ?? false,
+    ).toBe(false);
+  });
+
   it("offers no address that puts Reset on blank bytes, and confirms none it did not read", async () => {
     const image = buildLinkedImage({ base: 0x08000000 });
     const reset = (image.readUInt32LE(4) & ~1) - 0x08000000;

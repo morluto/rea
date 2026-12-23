@@ -222,7 +222,8 @@ const resetIsInOwnProgram = (
       other.tableOffset > table.tableOffset &&
       other.tableOffset < table.resetCode - base &&
       (base + other.tableOffset) % VECTOR_TABLE_ALIGNMENT_BYTES === 0 &&
-      handlersLandOnCode(bytes, other, base),
+      (other.resetCode === table.resetCode ||
+        handlersLandOnCode(bytes, other, base)),
   );
 
 const canHoldVectorTable = (

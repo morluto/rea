@@ -59,8 +59,8 @@ Every call runs six static byte detectors over the examined prefix
     several programs can have several. A table gets such a base only when all of
     these hold for exactly one: its Reset and at least 80% of its handlers land on
     code, its own address is in the same memory region and 128-byte aligned (a
-    file's only table may be unaligned), and no other table of that program lies
-    between it and its Reset. `function_pointers` gives the matches, and the most
+    file's only table may be unaligned), and no other table of that program, or with
+    the same Reset, lies between it and its Reset. `function_pointers` gives the matches, and the most
     that any other base has. This finds firmware that starts after a bootloader or
     a SoftDevice, such as `0x8004000` or `0x26000`, or behind an update header.
   - `standard-flash-window` or `page-aligned-minimum-handler`: the pointers and
@@ -81,7 +81,7 @@ Every call runs six static byte detectors over the examined prefix
   leaves `architecture_variant` unresolved (`architecture_variant_required: true`)
   for the caller to select. `entry_point_required` is `true` when the table is not
   128-byte aligned, which `open_binary` needs to read Reset itself. The note then
-  gives the Reset address to pass as `entry_point`. When a file holds several
+  gives the Reset address to pass as `entry_point`. When REA lists several
   vector tables, such as a bootloader and an application, `open_binary_arguments`
   is `null`: choose a row of `load_base_candidates` and use its addresses.
 - **Instruction census margin**: `instruction_census` reports per-signature hit
