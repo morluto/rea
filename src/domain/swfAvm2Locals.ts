@@ -26,6 +26,7 @@ export class Avm2Locals {
   constructor(
     readonly source: ScriptExpressions,
     readonly limits: LocalLimits,
+    readonly activationFrame?: number,
   ) {
     const parameters = limits.parameterNames ?? [];
     if (parameters.length >= limits.locals)
@@ -62,6 +63,8 @@ export class Avm2Locals {
   }
 
   #lookup(index: number) {
+    if (index === this.activationFrame)
+      throw new ScriptStop("unsupported", this.source.offset);
     if (index >= this.limits.locals)
       throw new ScriptStop("malformed", this.source.offset);
     return this.#names.get(index);

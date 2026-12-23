@@ -15,6 +15,7 @@ interface JumpToTest {
 }
 
 interface Arm {
+  body: number;
   start: number;
   testMark: number;
   label: number | undefined;
@@ -149,6 +150,16 @@ export class Avm2Branches {
       this.#testStart = source.offset;
       this.#testMark = source.statements.length;
     }
+  }
+
+  startsGuard(end: number) {
+    const arm = this.#arms.at(-1);
+    return (
+      arm?.body === this.source.offset &&
+      arm.end === end &&
+      !arm.first &&
+      !arm.depth
+    );
   }
 
   markLabel() {
@@ -328,6 +339,7 @@ export class Avm2Branches {
     }
     this.#arms.push({
       ...(fallback ? { first: { kind: "default" as const, text: prior } } : {}),
+      body: input.offset,
       start: this.#testStart,
       testMark: this.#testMark,
       label: this.#label === this.#testStart - 1 ? this.#label : undefined,

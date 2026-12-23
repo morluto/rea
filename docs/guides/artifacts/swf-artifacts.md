@@ -560,6 +560,14 @@ expressions before `try` so a property read that throws stays outside
 the protected range. A path that needs a new function-scoped variable
 stays opaque because it could shadow a name on the other path.
 
+A condition can guard a single protected return, including inside a loop.
+The branch and the jump over the handler must lead to the same next
+instruction. If the catch-all handler only restores the scope and saves
+the exception, the listing shows both the catch binding and the original
+local. For example, `local3 = caught3;` keeps the value visible to code
+after the condition. When the condition is false, the local keeps its
+earlier value.
+
 A closure in the handler could capture the generated catch binding.
 With initialized locals, a closure on either path could capture one of
 their names. In these cases, the reader checks the referenced method after

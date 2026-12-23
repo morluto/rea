@@ -1,7 +1,7 @@
 import { coerce, integerOperations, operationCall } from "./swfAvm2Values.js";
 import type { SwfScriptSource } from "./formatMetadata/swfMetadata.js";
-import type { AbcCursor } from "./swfAbcCursor.js";
-import { block } from "./swfAvm2Branches.js";
+import { AbcCursor } from "./swfAbcCursor.js";
+import { block, type Avm2Branches } from "./swfAvm2Branches.js";
 import { Avm2Locals } from "./swfAvm2Locals.js";
 import type { PublicName } from "./swfAbcDeclarations.js";
 import {
@@ -201,16 +201,98 @@ const handlerStart = (input: AbcCursor, region: Region, frame?: number) => {
   return { caught, frame, startAt: input.offset, destination };
 };
 
+type HandlerLimits = {
+  locals: number;
+  maxStack: number;
+  scopeLimit: number;
+  parameterNames?: readonly (string | null)[];
+};
+
+const checkHandler = (
+  limits: HandlerLimits,
+  region: Region,
+  caught: number,
+  frame?: number,
+) => {
+  const parameters = limits.parameterNames?.length ?? 0;
+  if (caught <= parameters || (frame !== undefined && frame <= parameters))
+    throw new ScriptStop("unsupported", region.target);
+  if (
+    caught >= limits.locals ||
+    limits.maxStack < 1 ||
+    (frame !== undefined &&
+      (frame >= limits.locals || limits.maxStack < 2 || limits.scopeLimit < 2))
+  )
+    throw new ScriptStop("malformed", region.target);
+};
+
+export const conditionalReturn = (
+  input: AbcCursor,
+  region: Region,
+  limits: HandlerLimits,
+) => {
+  const { start, end, target } = region;
+  const bytes = input.reader.bytes;
+  if (region.type || start < 4 || target !== end + 4 || bytes[end - 1] !== 0x48)
+    return;
+  const branch = new AbcCursor(input.reader);
+  branch.offset = start - 4;
+  const guard = branch.byte();
+  if (guard < 0x0c || guard > 0x1a || guard === 0x10) return;
+  const resume = start + branch.signed24();
+  if (resume <= target || resume >= bytes.length) return;
+  const frame = activationFrame(input);
+  const setup = input.offset;
+  const handler = handlerStart(input, region, frame);
+  const { caught } = handler;
+  if (handler.destination !== resume || handler.startAt !== resume)
+    throw new ScriptStop("unsupported", target);
+  checkHandler(limits, region, caught, frame);
+  input.offset = setup;
+  let mark: number | undefined;
+  let done = false;
+  return {
+    frame,
+    consume(op: number, branches: Avm2Branches, locals: Avm2Locals) {
+      const { source } = locals;
+      if (done) return false;
+      if (op === 0x1b) throw new ScriptStop("unsupported", source.offset);
+      if (source.offset < start) return false;
+      if (
+        source.offset === start &&
+        branches.startsGuard(resume) &&
+        !source.stack.length
+      )
+        mark = source.statements.length;
+      if (
+        source.offset >= end ||
+        mark !== source.statements.length ||
+        op === 0x03 ||
+        op === 0x47 ||
+        (op >= 0x0c && op <= 0x1a)
+      )
+        throw new ScriptStop("unsupported", source.offset);
+      if (op !== 0x48) return false;
+      if (input.offset !== end)
+        throw new ScriptStop("unsupported", source.offset);
+      const value = source.pop().text;
+      const binding = "caught" + caught;
+      const store = locals.read(caught) + " = " + binding + ";";
+      source.emit(
+        `try ${block("return " + value + ";")} catch (${binding}:*) ${block(store)}`,
+      );
+      input.offset = resume;
+      done = true;
+      return true;
+    },
+  };
+};
+
 export const guardedBlock = (
   input: AbcCursor,
   source: ScriptExpressions,
   region: Region,
-  limits: {
-    locals: number;
-    maxStack: number;
-    scopeLimit: number;
-    parameterNames?: readonly (string | null)[];
-  },
+  limits: HandlerLimits,
   translate: (
     code: Buffer,
     initialized: ReadonlySet<number>,
@@ -267,16 +349,7 @@ export const guardedBlock = (
   );
   const { caught, frame, startAt, destination } =
     handler ?? handlerStart(input, region);
-  const parameters = limits.parameterNames?.length ?? 0;
-  if (caught <= parameters || (frame !== undefined && frame <= parameters))
-    throw new ScriptStop("unsupported", region.target);
-  if (
-    caught >= limits.locals ||
-    limits.maxStack < 1 ||
-    (frame !== undefined &&
-      (frame >= limits.locals || limits.maxStack < 2 || limits.scopeLimit < 2))
-  )
-    throw new ScriptStop("malformed", region.target);
+  checkHandler(limits, region, caught, frame);
   const type = region.type?.text;
   if (type) {
     source.charge(type);
