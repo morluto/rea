@@ -11,7 +11,7 @@ import {
   ScriptExpressions,
   ScriptStop,
   scriptIdentifier,
-} from "./swfActionSource.js";
+} from "./swfScriptExpressions.js";
 
 const binary = new Map<number, string>([
   [0xa0, "+"],

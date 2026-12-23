@@ -1,6 +1,6 @@
 import type { AbcCursor } from "./swfAbcCursor.js";
 import type { AbcPools } from "./swfAbc.js";
-import { ScriptStop, stringValue } from "./swfActionSource.js";
+import { ScriptStop, stringValue } from "./swfScriptExpressions.js";
 
 export const abcDefaultValue = (
   input: AbcCursor,

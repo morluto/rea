@@ -9,7 +9,7 @@ import {
 } from "./swfAbcDeclarations.js";
 import { AbcCursor } from "./swfAbcCursor.js";
 import { readTypeName, resolveVectorTypes } from "./swfAbcVectorTypes.js";
-import { ScriptStop } from "./swfActionSource.js";
+import { ScriptStop } from "./swfScriptExpressions.js";
 import { readExceptionTable } from "./swfAvm2Catch.js";
 import { abcDefaultValue } from "./swfAbcDefaults.js";
 import { inferAvm2 } from "./swfAvm2.js";

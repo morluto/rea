@@ -1,6 +1,6 @@
 import { Avm2Switch } from "./swfAvm2Switch.js";
 import type { AbcCursor } from "./swfAbcCursor.js";
-import { ScriptStop, type ScriptExpressions } from "./swfActionSource.js";
+import { ScriptStop, type ScriptExpressions } from "./swfScriptExpressions.js";
 
 const negatedComparisons = ["<", "<=", ">", ">="] as const;
 const comparisons = ["==", "!=", "<", "<=", ">", ">=", "===", "!=="] as const;
