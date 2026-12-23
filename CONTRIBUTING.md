@@ -279,8 +279,13 @@ version is already installed, `nvm use` is enough.
 
 On x86_64 and aarch64 Linux with Nix flakes enabled, run `nix develop` in
 the checkout to select both pinned versions. Check the shell without changing
-your system packages with `nix flake check -L`. When updating Node.js, refresh
-the Linux archive hashes in `nix/toolchain.nix` from its release checksums.
+your system packages with `nix flake check -L`. When updating Node.js, replace both
+Linux archive names and hashes in `nix/node-archives.json` using the
+release checksums for the version in `.nvmrc`. For each Linux arm64 and x64
+tarball, convert its SHA-256 digest with
+`nix hash convert --hash-algo sha256 --to sri <hex-digest>`. The portable
+tests check both filenames against the pin. The flake verifies the files
+when fetching them.
 When updating npm, refresh `scripts/ci/npm-toolchain-integrity.json` from
 the package's `dist.integrity`. Nix, web verification, and Termux use the
 same npm archive pin. Verify both architectures before advertising a new

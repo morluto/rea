@@ -12,10 +12,8 @@ let
   manifest = builtins.fromJSON (builtins.readFile ../package.json);
   npmVersion = lib.removePrefix "npm@" manifest.packageManager;
   arch = stdenv.hostPlatform.node.arch;
-  hashes = {
-    x64 = "sha256-4Y9iXFkJZ3OgjqvIieQam0SiZUeMo602RBtm+CFt3hc=";
-    arm64 = "sha256-HXK2wPlL7TAPRVr3pXw3OxuJnPZ2jFEXazNqIA213jE=";
-  };
+  archive = "node-v${version}-linux-${arch}.tar.xz";
+  hashes = builtins.fromJSON (builtins.readFile ./node-archives.json);
   npm = fetchurl {
     url = "https://registry.npmjs.org/npm/-/npm-${npmVersion}.tgz";
     hash = (builtins.fromJSON (builtins.readFile ../scripts/ci/npm-toolchain-integrity.json)).integrity;
@@ -29,8 +27,8 @@ stdenvNoCC.mkDerivation {
     "dev"
   ];
   src = fetchurl {
-    url = "https://nodejs.org/dist/v${version}/node-v${version}-linux-${arch}.tar.xz";
-    hash = hashes.${arch};
+    url = "https://nodejs.org/dist/v${version}/${archive}";
+    hash = hashes.${archive} or (throw "Missing checksum for ${archive} in nix/node-archives.json");
   };
   nativeBuildInputs = [ autoPatchelfHook ];
   buildInputs = [ stdenv.cc.cc.lib ];
