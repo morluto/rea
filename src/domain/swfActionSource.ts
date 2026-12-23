@@ -1,6 +1,7 @@
 import { BinaryFormatFailure, BinaryReader } from "./binaryContainer.js";
 import type { Budget } from "./budget.js";
 import type { SwfScriptSource } from "./formatMetadata/swfMetadata.js";
+import { readAvm1Switch } from "./swfAvm1Switch.js";
 import { decodeUtf8PreservingBomOrNull } from "./strictUtf8.js";
 
 export class ScriptStop extends Error {
@@ -524,6 +525,32 @@ export const inferAvm1 = (
           if (cursor !== end || kind === "branch" || kind === "alternate")
             throw new ScriptStop("malformed", offset);
           return { source: source.finish() };
+        }
+        if (code === 0x4c && version >= 6) {
+          if (source.stack.length !== 1)
+            throw new ScriptStop("unsupported", offset);
+          const selector = source.pop();
+          const result = readAvm1Switch(reader, offset, end, {
+            literal(at, body) {
+              const values = new ScriptExpressions(budget);
+              values.offset = at;
+              readOperands(0x96, body, version, values, pool, bindings);
+              if (
+                values.stack.length !== 1 ||
+                values.stack[0]!.operand === "reference"
+              )
+                throw new ScriptStop("unsupported", at);
+              return values.pop().text;
+            },
+            branch: (from, to) =>
+              translate(from, to, depth + 1, pool, "branch", bindings),
+            fail(status, at) {
+              throw new ScriptStop(status, at);
+            },
+          });
+          source.emit(`switch (${selector.text}) {\n${result.body}\n}`);
+          cursor = result.join;
+          continue;
         }
         if (code === 0x3e && bindings) {
           if (
