@@ -22,7 +22,14 @@
         );
     in
     {
-      nixosModules.default = import ./nix/module.nix self;
+      nixosModules.default = import ./nix/module.nix self [
+        "environment"
+        "systemPackages"
+      ];
+      homeModules.default = import ./nix/module.nix self [
+        "home"
+        "packages"
+      ];
 
       packages = withToolchain (
         pkgs: nodejs: rec {
@@ -89,12 +96,23 @@
           toolchain =
             pkgs.runCommand "rea-toolchain-check"
               {
-                nativeBuildInputs = [ nodejs ];
-                inherit (self.devShells.${pkgs.stdenv.hostPlatform.system}.default) TSRS_BINARY;
+                inherit (self.devShells.${pkgs.stdenv.hostPlatform.system}.default)
+                  nativeBuildInputs
+                  TSRS_BINARY
+                  ;
               }
               ''
+                for tool in node npm; do
+                  if [ "$(command -v "$tool")" != "${nodejs}/bin/$tool" ]; then
+                    echo "Expected the pinned $tool in the REA development shell" >&2
+                    exit 1
+                  fi
+                done
                 test "$(node --version)" = "v$(cat ${./.nvmrc})"
                 test "npm@$(npm --version)" = "$(node -p 'require("${./package.json}").packageManager')"
+                for tool in git python3 ps pkg-config patchelf; do
+                  "$tool" --version
+                done
                 echo 'const values: Array<string> = ["rea"];' > sample.ts
                 "$TSRS_BINARY" --noEmit sample.ts
                 touch "$out"

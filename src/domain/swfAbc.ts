@@ -9,7 +9,7 @@ import {
 } from "./swfAbcDeclarations.js";
 import { AbcCursor } from "./swfAbcCursor.js";
 import { readTypeName, resolveVectorTypes } from "./swfAbcVectorTypes.js";
-import { ScriptStop } from "./swfScriptExpressions.js";
+import { isScriptKeyword, ScriptStop } from "./swfScriptExpressions.js";
 import { readExceptionTable } from "./swfAvm2Catch.js";
 import { abcDefaultValue } from "./swfAbcDefaults.js";
 import { inferAvm2 } from "./swfAvm2.js";
@@ -75,6 +75,7 @@ const readPools = (
   const indexedNames = new Set<number>();
   const qualifiedNames = new Set<number>();
   const builtinNames = new Map<number, string>();
+  const publicKeywords = new Map<number, string>();
   const runtimeNames = new Map<number, string | null>();
   const nonPackageNames = new Set<number>();
   const types = new Map<number, ReturnType<typeof readTypeName>>();
@@ -93,6 +94,8 @@ const readPools = (
         if (!budget.tryCharge(ns.name.length + name.length + 1))
           throw new ScriptStop("limited", input.offset);
         if (ns.builtin) builtinNames.set(id, name);
+        if (ns.kind === 22 && !ns.name && isScriptKeyword(name))
+          publicKeywords.set(id, name);
         if (ns.kind !== 22 || name.includes(".")) nonPackageNames.add(id);
         if (ns.kind === 22 && ns.name && !name.includes("."))
           qualifiedNames.add(id);
@@ -150,6 +153,7 @@ const readPools = (
       : {}),
     qualifiedNames,
     ...(builtinNames.size ? { builtinNames } : {}),
+    ...(publicKeywords.size ? { publicKeywords } : {}),
     ...(runtimeNames.size ? { runtimeNames } : {}),
     ...(indexedNames.size ? { indexedNames } : {}),
   };
@@ -180,10 +184,7 @@ const readMethod = (
   const flags = input.byte();
   let argument_array: Decoded["methods"][number]["argument_array"];
   if (flags & 1) argument_array = "arguments";
-  if (flags & 4) {
-    if (argument_array) throw new ScriptStop("malformed", input.offset - 1);
-    argument_array = "rest";
-  }
+  if (flags & 4) argument_array = "rest";
   if (argument_array) reserve(32);
   if (flags & 8) {
     const defaults = input.uint();

@@ -268,3 +268,71 @@ it("still requires the exact slot and a terminal closure return", () => {
     status: "unsupported",
   });
 });
+
+const pair = {
+  signature: [2, 0, 0, 0, 0, 2],
+  locals: 3,
+  maxStack: 3,
+};
+const compute = (...operands: number[]) => [
+  ...start,
+  0x65,
+  1,
+  0xd1,
+  ...operands,
+  0x6d,
+  1,
+  ...close,
+];
+
+it.each([
+  [0xc5, "add_i"],
+  [0xc6, "subtract_i"],
+  [0xc7, "multiply_i"],
+] as const)(
+  "preserves the order of the operands captured by opcode %i",
+  (op, name) => {
+    expect(read({ ...pair, body: compute(0xd2, op) })).toEqual({
+      status: "inferred",
+      source: `var x = AVM2.${name}(arg1, arg2);\nreturn AVM2.newfunction(1);`,
+    });
+  },
+);
+
+it("accepts an integer result in a typed slot with intervening debug records", () => {
+  expect(
+    read({
+      ...pair,
+      constantPool: namePool("x", "int"),
+      bodyTraits: [1, 1, 0, 1, 2, 0],
+      body: compute(0xf0, 2, 0x62, 2, 0xf0, 3, 0xc5, 0xf1, 1),
+    }),
+  ).toEqual({
+    status: "inferred",
+    source: "var x = AVM2.add_i(arg1, arg2);\nreturn AVM2.newfunction(1);",
+  });
+});
+
+it.each([
+  { body: compute(0xd2, 0xa0) },
+  { body: compute(0xd0, 0xc5) },
+  { body: compute(0xd2, 0xc5, 0xc5) },
+  { body: compute(0xd2, 0xc5), bodyTraits: [1, 1, 0, 1, 2, 0] },
+  { body: compute(0xd3, 0xc6), locals: 4 },
+])("declines an unproven activation calculation %#", (options) => {
+  expect(read({ ...pair, ...options })).toMatchObject({
+    status: "unsupported",
+  });
+});
+
+it("checks the third stack entry and the second parameter register", () => {
+  expect(
+    read({ ...pair, maxStack: 2, body: compute(0xf0, 1, 0xd2, 0xc5) }),
+  ).toEqual({
+    status: "malformed",
+    offset: 9,
+  });
+  expect(read({ ...pair, body: compute(0xd3, 0xc6) })).toMatchObject({
+    status: "malformed",
+  });
+});

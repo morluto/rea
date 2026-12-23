@@ -35,6 +35,7 @@ it.each([
   [[...none, ...receiver, ...push(text("")), 0x52, 0x17], "(view)();"],
   [[...none, ...receiver, ...push([3]), 0x52, 0x17], "(view)();"],
   [[...none, ...receiver, ...push(text("")), 0x53, 0x17], "new (view)();"],
+  [[...none, ...receiver, ...push([3]), 0x53, 0x17], "new (view)();"],
   [
     [...push([2], [3], [5, 1], number(3), text("paint")), 0x3d, 0x17],
     "paint(true, undefined, null);",

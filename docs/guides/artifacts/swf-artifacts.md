@@ -448,9 +448,13 @@ activation object. For example, `var amount = arg1;` before
 `amount`. The slot IDs determine which names receive the values. The
 listing preserves the order of the writes, even if the declaration order
 differs. Source positions and debug records can appear between the slot
-instructions and before the closure return. REA requires a direct copy to
-each slot, a unique public name and a compatible declared type. It leaves
-more complex captures opaque.
+instructions and before the closure return.
+
+A slot can also hold the result of adding, subtracting or multiplying two
+parameters with integer arithmetic. For example, `var total = AVM2.add_i(arg1, arg2);`
+keeps the integer operation before the function is created. The result
+requires an untyped slot or one declared as `int`. Every slot needs a
+unique public name and a single compatible write.
 
 The listing also shows numeric and Boolean conversions, unary operators
 and type checks. A named reference such as `String` or `model.Item` can
@@ -477,8 +481,11 @@ A static name with exactly one package namespace in its lookup set can
 identify a type, member or class. A set with several namespaces stays
 unresolved. A package reference can retain its full name. For example, a
 method that looks up `flash.Lib` and calls its public `trace` method can
-produce `(flash.Lib).trace("hello");`. A dot inside a single name never
-creates a package path. Calls in the built-in AS3 namespace retain their
+produce `(flash.Lib).trace("hello");`. A public member with a reserved
+name uses brackets, as in `(items)["each"](callback);` or
+`new (items)["class"]();`. This requires an
+explicit receiver and the empty package namespace. A dot inside a single
+name never creates a package path. Calls in the built-in AS3 namespace retain their
 qualifier, as in `(text).AS3::toUpperCase()`. A parameter that shadows the
 package or qualifier, or another explicit namespace on a receiver, can
 prevent reconstruction.
@@ -623,18 +630,26 @@ read followed by a coercion, or an integer calculation on a known register
 and a signed byte. The calculation must use `add_i`, `subtract_i` or
 `multiply_i` followed by conversion to `int`. The listing keeps these
 expressions before `try` so a property read that throws stays outside
-the protected range. A path that needs a new function-scoped variable
-stays opaque because it could shadow a name on the other path.
+the protected range. Neither path can introduce a new local register.
+
+A loop can contain a protected block. The initial jump must skip the
+entire `try` and its handler. Both paths must rejoin in the loop body
+or at its test, outside any unfinished condition.
 
 Calls and completed conditions can precede a protected block.
 For a catch-all handler with a separate body, REA keeps that setup
 outside `try`. An exception from a preceding call still escapes the
 handler. Both paths can update existing locals, and only the handler
-can read the exception register.
+can read the exception register. When an update inside either path needs
+the old value, REA can save it in a temporary such as `saved16`. The name
+must be free across the setup, both paths and the following statements.
+If REA cannot check the whole scope, it leaves that method opaque.
 
 A condition can guard a single protected return, including inside a loop.
 The branch and the jump over the handler must lead to the same next
-instruction. If the catch-all handler only restores the scope and saves
+instruction. Debug records can sit between the guard and the protected
+range, or between the handler's assignment and the join.
+If the catch-all handler only restores the scope and saves
 the exception, the listing shows both the catch binding and the original
 local. For example, `local3 = caught3;` keeps the value visible to code
 after the condition. When the condition is false, the local keeps its
@@ -653,6 +668,11 @@ for the block itself uses an offset from the start of the ABC file.
 An unsupported version, incomplete structure or exhausted allowance still
 leaves the original ABC available.
 
+The instructions `coerce_b`, `coerce_i`, `coerce_d` and `coerce_u` print as
+`Boolean(value)`, `int(value)`, `Number(value)` and `uint(value)`, just like
+their corresponding conversions. This also applies to an integer
+conversion after a counter update or before a `try` block.
+
 A string conversion prints as `String(value)`. A coercion to a string or
 object maps both `null` and `undefined` to `null`. The listing keeps
 `AVM2.coerce_s(value)` or `AVM2.coerce_o(value)` as pseudocode when that
@@ -662,13 +682,16 @@ as `AVM2.coerce(value, model.Item)` records the bytecode operation. A failed
 type check can throw, so replacing it with `value as model.Item` would change
 the behavior.
 
-A final `lookupswitch` can produce a `switch` when each arm returns, throws
-or jumps to a shared final `returnvoid`. A jump appears as `break` only
-at the end of an arm with an empty operand stack. An arm can contain
+A `lookupswitch` can produce a `switch` when each arm returns, throws
+or jumps to the same instruction after the last arm. A jump appears as
+`break` only at the end of an arm with an empty operand stack. The reader
+continues at that instruction once, so a fallback return or a shared
+call stays outside the switch. An arm can contain
 a condition or a conditional expression when its branches rejoin inside
-that arm, before the next label or the final instruction. A conditional
+that arm, before the next label or shared exit. A conditional
 return or throw stays inside its guard. Any jump skipped after that
-exit must lead to a verified join.
+exit must lead to a verified join. If a skipped jump leads to a shared
+continuation, a reachable break must confirm the target, even in a later arm.
 Labels that share a target share one body. A table with more than 4,096
 cases returns `limited`. Fallthrough and nested switches remain unsupported.
 

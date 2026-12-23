@@ -87,15 +87,12 @@ it("checks the extra register even when the body never reads it", () => {
     methods: [{ reconstruction: { status: "malformed", offset: 0 } }],
   });
 });
-it("points conflicting flags at the method declaration", () => {
-  const bytes = traceAbc([0x47], {
-    signature: [0, 0, 0, 5],
-    locals: 2,
-    constantPool: [1, 1, 1, 1, 1, 1, 1],
-  });
-  expect(inspectAbc(bytes, new Budget(8192))).toEqual({
-    status: "malformed",
-    offset: 15,
+it("uses the rest array when both array flags are declared", () => {
+  expect(read([1, 0, 0, 0, 5], [0xd2, 0x48], 3)).toMatchObject({
+    status: "decoded",
+    methods: [
+      { argument_array: "rest", reconstruction: inferred("return rest;") },
+    ],
   });
 });
 it.each([

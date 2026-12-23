@@ -1,17 +1,12 @@
 {
   runCommandCC,
   nodejs,
-  python3,
   shell,
 }:
 
 runCommandCC "rea-node-addon-check"
   {
-    nativeBuildInputs = [
-      nodejs
-      python3
-    ];
-    inherit (shell) npm_package_config_node_gyp_nodedir;
+    inherit (shell) nativeBuildInputs npm_package_config_node_gyp_nodedir;
   }
   ''
     export HOME="$TMPDIR/home"
