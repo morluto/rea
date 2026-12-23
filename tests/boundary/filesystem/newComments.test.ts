@@ -117,6 +117,18 @@ it("checks HTML and template comments without treating examples or data as code"
   });
 });
 
+it("audits TypeScript and YAML comments in one invocation", async () => {
+  const root = await fixture();
+  await writeFile(join(root, "workflow.yml"), "name: test # note\n");
+  await workflowGit(root, ["add", "workflow.yml"]);
+  await workflowGit(root, ["commit", "-qm", "workflow"]);
+
+  await expect(lint(root, "--audit")).resolves.toMatchObject({
+    stdout: "old file.ts:1:1: standalone\nworkflow.yml:1:12: inline\n",
+    stderr: "",
+  });
+});
+
 it("checks YAML comments without reading action pins, quoted values or script bodies as prose", async () => {
   const root = await fixture();
   const path = join(root, "workflow.yml");
