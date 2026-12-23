@@ -4,6 +4,8 @@
 
 - Report non-NUL bytes hidden in MQL resource slot padding as unknown inventory coverage instead of complete. [#23409](https://github.com/morluto/rea/issues/23409).
 
+- Start REA when `REA_IDA_MCP_CONFIG` is invalid. IDA reports the setting to correct and stays unavailable, and every other tool works. [#8821](https://github.com/morluto/rea/issues/8821).
+
 - Start REA when only the Ghidra settings are invalid. Ghidra reports the setting to correct and stays unavailable, and every other tool works. [#8821](https://github.com/morluto/rea/issues/8821).
 
 - Give a slow Java 15 seconds to answer the Ghidra readiness check, and suggest trying again instead of replacing the JDK when it does not answer in time.

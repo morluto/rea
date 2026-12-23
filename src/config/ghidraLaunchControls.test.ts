@@ -128,7 +128,6 @@ describe("Ghidra launch settings", () => {
   it.each([
     ["REA_LOG_LEVEL", "loud"],
     ["REA_MCP_TOOL_FAMILIES", "no-such-family"],
-    ["REA_IDA_MCP_CONFIG", "relative.json"],
     ["HOPPER_LOADER_ARGS_JSON", "not-json"],
   ])("still refuses an invalid %s next to them", (setting, value) => {
     const config = parseConfig({ ...PROJECT, [setting]: value });
