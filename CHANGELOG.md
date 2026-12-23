@@ -2410,6 +2410,8 @@
 
 - Report Kuna output overflows with the fixed capture ceiling while keeping project-export recovery available. [#14234](https://github.com/morluto/rea/issues/14234).
 
+- Show when Kuna still owns a command whose stop it could not confirm. `binary_session` now reports these pending stops before you close the target. [#8370](https://github.com/morluto/rea/issues/8370).
+
 - Preserve Kuna run-slot cancellation during suppressed abort delivery and synchronous handoff, without changing queue order or capacity. [#19465](https://github.com/morluto/rea/pull/19465).
 
 - Reuse the session ledger's operation index for filtered Evidence summaries and record pages.

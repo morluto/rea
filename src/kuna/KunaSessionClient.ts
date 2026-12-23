@@ -32,10 +32,10 @@ import {
 } from "../resources/index.js";
 import { basename } from "node:path";
 import { regularFileCancellation } from "../filesystem/OwnedRegularFile.js";
-import { z } from "zod";
 
 import type {
   AnalysisClient,
+  ProviderCommandCleanup,
   AnalysisExecution,
   AnalysisOperation,
   ExecutionOptions,
@@ -426,6 +426,13 @@ export class KunaSessionClient implements AnalysisClient {
       }
       return err(classifyProviderFailure(cause, kunaSessionDialect(operation)));
     }
+  }
+
+  pendingCommandStops(): readonly ProviderCommandCleanup[] {
+    const unconfirmedStops = this.#commands.unconfirmedStops;
+    return unconfirmedStops === 0
+      ? []
+      : [{ providerId: KUNA_PROVIDER_ID, unconfirmedStops }];
   }
 
   async close(): Promise<Result<null, AnalysisError>> {
