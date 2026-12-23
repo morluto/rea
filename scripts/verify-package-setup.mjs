@@ -12,7 +12,10 @@ import { dirname, isAbsolute, join } from "node:path";
 import { parse as parseToml } from "smol-toml";
 
 import { TOOL_CONTRACTS } from "../dist/contracts/toolContracts.js";
-import { pathExists } from "./lib/verify-package-core.mjs";
+import {
+  pathExists,
+  runSettledConcurrent,
+} from "./lib/verify-package-core.mjs";
 import { parse as parseJsonc } from "jsonc-parser";
 import { skillReferenceIssues } from "./lib/docs-facts.mjs";
 import {
@@ -225,21 +228,40 @@ const verifyAbsentClaudeCodeSetup = async ({
   await rm(freshHome, { recursive: true, force: true });
 };
 
-const verifySetupApply = async ({
-  commands,
-  cli,
-  environment,
-  supportedSetupHost,
-  hopperSetupSupported,
-}) => {
-  const hopperStatus =
-    hopperSetupSupported === true ? "needs_confirmation" : "needs_human";
+const verifySetupApply = async (options) => {
+  const { commands, cli, environment } = options;
   const firstExecution = await commands.runWithStatus(
     cli,
     ["setup", "--yes", "--all-detected", "--json"],
     environment,
   );
   const first = JSON.parse(firstExecution.stdout);
+  const verifyPlans = () =>
+    verifyPostApplyPlans({ ...options, firstExecution, first });
+  if (!options.supportedSetupHost) return verifyPlans();
+
+  await runSettledConcurrent(
+    [
+      verifyPlans,
+      () => verifyAbsentClaudeCodeSetup(options),
+      () => verifyAbsentOpenCodeSetup(options),
+    ],
+    2,
+    (verify) => verify(),
+  );
+};
+
+const verifyPostApplyPlans = async ({
+  commands,
+  cli,
+  environment,
+  supportedSetupHost,
+  hopperSetupSupported,
+  firstExecution,
+  first,
+}) => {
+  const hopperStatus =
+    hopperSetupSupported === true ? "needs_confirmation" : "needs_human";
   const alignedExecution = await commands.runWithStatus(
     cli,
     ["setup", "--all-detected", "--json"],
@@ -641,12 +663,11 @@ export async function verifyPackageSetup({
   });
   await verifySetupApply({
     ...cliOptions,
+    home,
     supportedSetupHost,
     hopperSetupSupported,
   });
   if (supportedSetupHost) {
-    await verifyAbsentOpenCodeSetup({ ...cliOptions, home });
-    await verifyAbsentClaudeCodeSetup({ ...cliOptions, home });
     await verifyConfigReadback({
       ...cliOptions,
       claudeConfig,
