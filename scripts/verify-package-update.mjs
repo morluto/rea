@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
-import { readFile, writeFile, mkdir } from "node:fs/promises";
+import { open, readFile, writeFile, mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -22,6 +22,20 @@ const transientRegistryReply = (error) => {
   }
 };
 
+async function archiveIntegrity(tarball) {
+  const file = await open(tarball, "r");
+  return withVerifierCleanup(async () => {
+    const hash = createHash("sha512");
+    const chunk = Buffer.alloc(1024 * 1024);
+    for (;;) {
+      const { bytesRead } = await file.read(chunk);
+      if (!bytesRead) break;
+      hash.update(chunk.subarray(0, bytesRead));
+    }
+    return `sha512-${hash.digest("base64")}`;
+  }, [() => file.close()]);
+}
+
 export async function verifyPackageUpdate({
   prefix,
   packageRoot,
@@ -32,8 +46,8 @@ export async function verifyPackageUpdate({
 }) {
   const metadataPath = join(packageRoot, "package.json");
   const metadata = JSON.parse(await readFile(metadataPath, "utf8"));
-  const archive = await readFile(tarball);
-  const integrity = `sha512-${createHash("sha512").update(archive).digest("base64")}`;
+  const integrity = await archiveIntegrity(tarball);
+  let archive;
   const entry = join(packageRoot, "scripts", "rea.mjs");
   const home = join(workspace, "update-home");
   const homeEnvironment = packageVerifierHomeEnvironment(home, environment);
@@ -86,7 +100,15 @@ export async function verifyPackageUpdate({
         }),
       );
     } else if (pathname === "/release.tgz") {
-      response.end(archive);
+      archive ??= readFile(tarball).then((bytes) => {
+        if (
+          `sha512-${createHash("sha512").update(bytes).digest("base64")}` !==
+          integrity
+        )
+          throw new Error("Package archive changed during update verification");
+        return bytes;
+      });
+      response.end(await archive);
     } else if (request.method === "POST") {
       response.setHeader("Content-Type", "application/json");
       response.end("{}");
@@ -161,7 +183,7 @@ if (result.status === "failed") process.exitCode = 1;
       const result = JSON.parse(
         (
           await commands.exec(process.execPath, [harness], {
-            env: runtimeEnvironment,
+            env: { ...runtimeEnvironment, npm_config_update_notifier: "false" },
             cwd: workspace,
             signal: fixture.signal,
             diagnosticBytes: 16 * 1024 * 1024,

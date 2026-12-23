@@ -139,6 +139,10 @@ TypeScript 5.9 build because TypeScript 7 has no Android binary.
 Typechecking and Frida binding verification use `scripts/run-typescript.mjs`.
 The pinned tsrs package checks Linux x64/arm64 (GNU and musl) and macOS
 x64/arm64. Windows and other hosts use the official TypeScript checker.
+On NixOS, use `nix develop` for both installation and typechecking. The shell
+sets `TSRS_BINARY` to the Linux checker from the npm lockfile, patched for
+the Nix loader. Reenter the shell after updating tsrs. Turbo includes the
+selected binary path in the typecheck cache key.
 `scripts/run-turbo.mjs` resolves the checker before cache lookup. Only the
 `typecheck` task hashes that identity. A missing binary or a raw Turbo
 typecheck with a stale identity still fails.
@@ -703,14 +707,15 @@ relying on the new scope. While the variable is unset, the existing default
 setup continues scanning. Adding the configuration file alone does not change
 default setup in this user-owned repository.
 
-Pull-request scans are cancelled when superseded, skip pure test/prose diffs via
-`paths-ignore`, and select only the CodeQL languages (`javascript-typescript`,
-`python`, `actions`) whose production inputs changed (failing closed to all
-three languages on shared CodeQL configuration or unclassified paths). Active
-scans on `main`, weekly schedules, and manual dispatches always analyze all
-three languages so frequent pushes cannot prevent a complete baseline from being
-uploaded. Cancelled runs skip the SARIF artifact upload when no report was
-produced.
+Pull-request scans are cancelled when superseded. They select the CodeQL
+languages (`javascript-typescript`, `python`, `actions`) whose production inputs
+changed, with all three languages used for shared CodeQL configuration or
+unclassified paths. Changes outside the production extraction scope still
+receive an Actions analysis, so a repository code-scanning rule can require a
+completed scan for every pull request. Main pushes retain their path filters.
+Active scans on `main`, weekly schedules, and manual dispatches analyze all
+three languages. Cancelled runs skip the SARIF artifact upload when no report
+was produced.
 
 Each analysis uses two threads and a 4096 MiB CodeQL memory budget; language
 jobs run one at a time. Complete SARIF reports are retained for seven days.

@@ -162,7 +162,7 @@ cliTest(
   },
 );
 
-cliTest.for(["1.58.2", "1.64.1", "1.65.1"])(
+cliTest.for(["1.58.2", "1.64.1", "1.65.1", "1.65.2"])(
   "retains Playwright %s facts through public CLI and MCP workflows",
   async (version, { cli }) => {
     const root = await createTestTempDirectory("rea-har-ipv6-");

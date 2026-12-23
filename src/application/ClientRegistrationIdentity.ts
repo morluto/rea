@@ -47,7 +47,8 @@ import {
 } from "./MsixPackageStorage.js";
 import {
   installedReaPackageEvidence,
-  removedNpxReaScript,
+  isNixProfileLauncher,
+  removedReaInstallation,
 } from "./InstalledReaPackage.js";
 
 type PackageRunner = "npx" | "bunx";
@@ -113,6 +114,7 @@ export const managedClientLauncher = (
     entrypoint,
     PRODUCT_IDENTITY.cliBinary,
     process.execPath,
+    platform,
   );
   if (launcher === undefined || usesTransientLauncherPath(launcher.shim, roots))
     return undefined;
@@ -125,7 +127,7 @@ export const managedClientLauncher = (
   );
   return fallbackRuntime === undefined
     ? undefined
-    : { shim: launcher.shim, fallbackRuntime };
+    : { shim: launcher.shim, fallbackRuntime, wrapper: launcher.wrapper };
 };
 
 export const defaultClientRegistrationBlocker = (
@@ -170,8 +172,9 @@ export const currentClientRegistrationCommand = (
     environment,
     platform,
   );
-  return runtime === undefined || script === undefined
-    ? []
+  if (runtime === undefined || script === undefined) return [];
+  return isNixProfileLauncher(script, process.execPath, platform)
+    ? [script, "mcp"]
     : [runtime, script, "mcp"];
 };
 
@@ -628,11 +631,16 @@ export const equivalentClientRegistrationCommands = (
   const current = requestedFacts.entrypoint;
   if (current === undefined) return false;
   const prior = inspectClientRegistrationCommand(previous, current);
+  const keepProfile =
+    platform === "linux" &&
+    prior.launch === "nix_profile" &&
+    requestedFacts.launch === "runtime_script" &&
+    requestedFacts.removedInstallation === undefined;
   return (
     prior.entrypoint !== undefined &&
     prior.identity === "owned" &&
     prior.installation === "current" &&
-    prior.launch === requestedFacts.launch &&
+    (prior.launch === requestedFacts.launch || keepProfile) &&
     (prior.launch !== "managed_shim" || prior.independentFallback === true)
   );
 };
@@ -642,12 +650,13 @@ export interface ClientRegistrationCommandFacts {
   readonly launch:
     | "runtime_script"
     | "managed_shim"
+    | "nix_profile"
     | "direct"
     | "package_runner"
     | "unknown";
   readonly entrypoint: string | undefined;
   readonly installation?: "current" | "other";
-  readonly removedNpxCache?: true;
+  readonly removedInstallation?: "npx" | "nix";
   readonly independentFallback?: boolean;
   readonly package:
     | {
@@ -749,11 +758,16 @@ const inspectDirectRegistrationCommand = (
     const entrypoint = command[1] ?? "";
     if (!isAbsolute(interpreter) || !isAbsolute(entrypoint))
       return unresolvedRegistrationCommand("runtime_script");
-    if (removedNpxReaScript(entrypoint, HOST_PLATFORM.platform))
+    const removedInstallation = removedReaInstallation(
+      interpreter,
+      entrypoint,
+      HOST_PLATFORM.platform,
+    );
+    if (removedInstallation !== undefined)
       return {
         identity: "owned",
         installation: "other",
-        removedNpxCache: true,
+        removedInstallation,
         launch: "runtime_script",
         entrypoint,
         package: undefined,
@@ -859,7 +873,13 @@ const inspectDirectRegistrationCommand = (
         };
       }
       return {
-        launch: "direct",
+        launch: isNixProfileLauncher(
+          executable,
+          process.execPath,
+          HOST_PLATFORM.platform,
+        )
+          ? "nix_profile"
+          : "direct",
         ...(currentPathAvailable
           ? entrypointOwnership(
               directEntrypointIdentity(executable, currentCommandPath),

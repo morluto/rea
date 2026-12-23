@@ -22,6 +22,7 @@ import {
 
 import {
   ArtifactReaderFailure,
+  checkZipPackageShortfall,
   zipDirectoryRecords,
   zipEntryNameLimitations,
   throwZipPackageFailure,
@@ -766,8 +767,9 @@ export const parseVsixPackage = async (
       VSIX_PACKAGE_FORMAT,
       "Selected file is not a ZIP archive (VS Code .vsix).",
     );
+  const zipSource = new Uint8ArrayReader(bytes);
   const reader = new ZipReader(
-    new Zip64TailReader(new Uint8ArrayReader(bytes)),
+    new Zip64TailReader(zipSource),
     ZIP_READER_OPTIONS,
   );
   const limitations: string[] = [...BASE_LIMITATIONS];
@@ -791,6 +793,13 @@ export const parseVsixPackage = async (
         entries.push(entry);
       }
     } catch (cause: unknown) {
+      await checkZipPackageShortfall(
+        cause,
+        zipSource,
+        VSIX_PACKAGE_FORMAT,
+        input.max_entries,
+        signal,
+      );
       return wrapZipFailure(cause, signal);
     }
     const directoryOffset = reader.directoryOffset;

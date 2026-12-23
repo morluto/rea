@@ -23,14 +23,22 @@ export async function extractPackageFiles({
 }) {
   const list = async () =>
     parseTarListing((await commands.exec("tar", ["-tf", tarball])).stdout);
-  if (extractPlugin && platform === "linux") {
-    const { stdout } = await commands.exec("tar", [
+  if (extractPlugin && (platform === "linux" || platform === "darwin")) {
+    const { stdout, stderr } = await commands.exec("tar", [
       "-xzvf",
       tarball,
       "-C",
       extractionRoot,
     ]);
-    return stdout ? parseTarListing(stdout) : list();
+    if (platform === "linux") return stdout ? parseTarListing(stdout) : list();
+    if (stdout || !stderr.endsWith("\n")) return list();
+    const records = parseTarListing(stderr);
+    if (
+      !records.length ||
+      !records.every((line) => line.startsWith("x package/"))
+    )
+      return list();
+    return records.map((line) => line.slice(2));
   }
   const members = await list();
   const selected = extractPlugin
