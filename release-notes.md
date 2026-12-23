@@ -2411,6 +2411,7 @@
 * **ci:** store redundant if branch locations once per coverage row ([#23772](https://github.com/morluto/rea/issues/23772)) ([e5afb15](https://github.com/morluto/rea/commit/e5afb153b11fa7b6f5b35478cbd21e2c41981a6a))
 * **ci:** stream archive headers during packed bridge verification ([#23529](https://github.com/morluto/rea/issues/23529)) ([c2f40f8](https://github.com/morluto/rea/commit/c2f40f8e8629e26967be7b3a13044cd4db9db7e3))
 * **ci:** use four filesystem workers for macOS package installs ([#23691](https://github.com/morluto/rea/issues/23691)) ([cbcacd9](https://github.com/morluto/rea/commit/cbcacd92b705d8ea757357f07b53397411b4dc0c))
+* **ci:** use four filesystem workers for native macOS npm ci ([#23890](https://github.com/morluto/rea/issues/23890)) ([7853c6d](https://github.com/morluto/rea/commit/7853c6d865c28d74fe479fee7e5faddeaf908440))
 * **ci:** use the runner temp directory for Windows package verification ([#20945](https://github.com/morluto/rea/issues/20945)) ([98bd3a3](https://github.com/morluto/rea/commit/98bd3a392708ed987244bc16cff627e49fb06210))
 * **ci:** validate dense coverage IDs once per table ([#23565](https://github.com/morluto/rea/issues/23565)) ([4d80c04](https://github.com/morluto/rea/commit/4d80c045cc4829b1024a781b282aa8b7a6c2c570))
 * **ci:** validate pull request titles on Linux ARM64 ([#20192](https://github.com/morluto/rea/issues/20192)) ([6b6e3e4](https://github.com/morluto/rea/commit/6b6e3e4d991fc4f35dce8af112c19fca2ebc8ac5))
