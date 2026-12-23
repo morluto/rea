@@ -352,3 +352,9 @@ it("keeps direct updates that need no synthetic declaration", () => {
     inferred("return saved1;", 2, "arg1 = int(int(arg1) + 1);\n  return arg1;"),
   );
 });
+
+it("keeps a reassignment to an untyped catch", () => {
+  expect(
+    read([0x24, 4, 0x48, 0xd5, 0x24, 3, 0xd5, 0xd1, 3], [0, 3, 3]),
+  ).toEqual(inferred("return 4;", 1, "caught1 = 3;\n  throw caught1;"));
+});

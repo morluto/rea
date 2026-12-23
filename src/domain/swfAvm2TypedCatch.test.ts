@@ -172,3 +172,28 @@ it("keeps both exception paths within the shared allowance", () => {
     offset: 0,
   });
 });
+
+it.each([
+  [0x24, 3, 0xd7, 0xd3, 3],
+  [0x24, 3, 0x63, 3, 0xd3, 0x48],
+  [0xc2, 3, 0xd3, 0x48],
+  [0xc3, 3, 0xd3, 3],
+  [0x32, 3, 1, 0x48],
+  [0x32, 1, 3, 0x48],
+])(
+  "does not assign another register value to a typed catch in case %#",
+  (...fallback) => {
+    expect(read({ fallback, signature: [1, 0, 0, 0, 2] })).toMatchObject({
+      status: "unsupported",
+    });
+  },
+);
+
+it("still reads a typed catch into a different register", () => {
+  expect(
+    read({ fallback: [0xd3, 0xd5, 0xd1, 3], signature: [1, 0, 0, 0, 2] }),
+  ).toMatchObject({
+    status: "inferred",
+    source: expect.stringContaining("arg1 = caught3;\n  throw arg1;"),
+  });
+});

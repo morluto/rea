@@ -3,7 +3,7 @@ import { guardedReturn, type Region } from "./swfAvm2Catch.js";
 import type { Budget } from "./budget.js";
 import type { AbcPools } from "./swfAbc.js";
 import { Avm2Branches } from "./swfAvm2Branches.js";
-import { Avm2Locals } from "./swfAvm2Locals.js";
+import { Avm2Locals, type LocalLimits } from "./swfAvm2Locals.js";
 import { classDeclaration, type ClassExport } from "./swfAbcDeclarations.js";
 import { AbcCursor } from "./swfAbcCursor.js";
 import {
@@ -113,18 +113,14 @@ const coerce = (
   }
 };
 
-interface MethodLimits {
+interface MethodLimits extends LocalLimits {
   handler?: Region;
-  guarded?: boolean;
-  caught?: number;
   scopeAccess?: () => void;
   catchClosure?: (method: number, offset: number) => void;
   maxStack: number;
-  locals: number;
   scopeLimit: number;
   initialScope?: number;
   methodCount?: number;
-  parameterNames?: readonly (string | null)[];
   classExport?: ClassExport | null;
 }
 
@@ -153,7 +149,7 @@ export const inferAvm2 = (
           guarded: true,
           ...(caught !== undefined
             ? {
-                caught,
+                caught: { index: caught, typed: handler.type !== undefined },
                 catchClosure: (method: number, offset: number) => {
                   if (!limits.catchClosure)
                     throw new ScriptStop("unsupported", offset);
@@ -367,6 +363,8 @@ export const inferAvm2 = (
               (next !== 0x11 && next !== 0x12 && next !== 0x48)
             )
               return fail("unsupported");
+            locals.checkCatchWrite(object);
+            locals.checkCatchWrite(index);
             source.push(
               `${lexical("AVM2")}.hasnext2(${locals.read(object)}, ${locals.read(index)})`,
             );

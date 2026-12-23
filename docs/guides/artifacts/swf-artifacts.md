@@ -459,7 +459,9 @@ to the final void return or to the fallback after scope restoration.
 For a typed handler such as `catch (caught3:RangeError)`, the exception
 table must name a unique public type. The activation setup and the
 handler must refer to that same type when they prepare and store the
-caught value. The reader keeps the package name where present. A hidden
+caught value. The reader keeps the package name where present. If a
+handler overwrites a typed catch register, the new value may have a
+different type. The reader leaves that handler opaque. A hidden
 type name, a named exception slot, a shared tail or multiple handlers
 can prevent reconstruction. A path that
 needs a new function-scoped variable also stays opaque because it could
