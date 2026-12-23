@@ -321,6 +321,8 @@
 
 - Recover conditional ActionScript 3 returns with a catch-all fallback, including guards inside loops. [#3614](https://github.com/morluto/rea/issues/3614).
 
+- Separate ActionScript 3 handler statements from fallback code after a protected return. Preserve ordinary handlers when a local initializer contains bytes resembling a branch. [#3614](https://github.com/morluto/rea/issues/3614).
+
 - Read ActionScript 3 methods with a single catch-all handler and separate return paths. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Report the handler offset when a parameter or an initialized local hides an ActionScript 3 catch type. [#3614](https://github.com/morluto/rea/issues/3614).

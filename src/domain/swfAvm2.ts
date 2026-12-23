@@ -1,10 +1,6 @@
 import { coerce, integerOperations, operationCall } from "./swfAvm2Values.js";
 import type { SwfScriptSource } from "./formatMetadata/swfMetadata.js";
-import {
-  conditionalReturn,
-  guardedBlock,
-  type Region,
-} from "./swfAvm2Catch.js";
+import { guardedBlock, type Region } from "./swfAvm2Catch.js";
 import type { Budget } from "./budget.js";
 import type { AbcPools } from "./swfAbc.js";
 import { Avm2Branches } from "./swfAvm2Branches.js";
@@ -120,16 +116,12 @@ export const inferAvm2 = (
 ): SwfScriptSource =>
   inferScript(body, budget, (reader) => {
     const input = new AbcCursor(reader);
-    const source = new ScriptExpressions(budget);
     const handler = limits.handler;
     const conditional =
-      handler && !limits.classExport
-        ? conditionalReturn(input, handler, limits)
-        : undefined;
-    if (handler && !conditional)
-      return guardedBlock(
+      handler &&
+      guardedBlock(
         input,
-        source,
+        new ScriptExpressions(budget),
         handler,
         limits,
         (code, initialized, caught, onFallthrough) =>
@@ -156,6 +148,8 @@ export const inferAvm2 = (
             },
           }),
       );
+    if (typeof conditional === "string") return conditional;
+    const source = new ScriptExpressions(budget);
     const branches = new Avm2Branches(source, !!limits.onFallthrough);
     let scopes = conditional ? 2 : 0;
     const fail = (status: "malformed" | "unsupported"): never => {

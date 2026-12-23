@@ -87,7 +87,15 @@ it("accepts an unreachable jump to the first fallback instruction after restorin
     inferred("return int((trace).trace(arg1));", 3),
   );
 });
-it.each([handler.length - 1, handler.length + 1, handler.length + 2])(
+it("reports the offset of a fallback jump into the pushbyte operand", () => {
+  expect(
+    read(joined.with(18, handler.length + 1), region, { signature }),
+  ).toEqual({
+    status: "malformed",
+    offset: 28,
+  });
+});
+it.each([handler.length - 1, handler.length + 2])(
   "rejects a jump inside the handler at %i",
   (delta) => {
     expect(read(joined.with(18, delta), region, { signature })).toMatchObject({
