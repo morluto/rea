@@ -54,6 +54,31 @@ it.each([
   },
 );
 
+it.each([70, 94])(
+  "reads the key handler after the bitmap cache byte in tag %i",
+  (code) => {
+    for (const cache of [0, 1, 2, 255]) {
+      const file = movie(
+        [0x82, 0x26, 9, 0, 23, 0, 14, cache, 1, ...handler],
+        19,
+        code,
+      );
+      const result = decode(file);
+      if (!result.ok)
+        throw new Error(`BitmapCache ${cache}: ${result.error.message}`);
+      expect(result.value.scripts).toHaveLength(1);
+      const script = result.value.scripts[0]!;
+      expect(script.metadata).toMatchObject({
+        tag_code: code,
+        normalized_payload_offset: file.length - 8,
+        clip: { key_code: 65, events: ["keyPress"] },
+        reconstruction: { source: "stop();" },
+      });
+      expect(script.bytes).toEqual(Buffer.of(7, 0));
+    }
+  },
+);
+
 it("reads class, display, multiple filter and compositing fields in a sprite", () => {
   const data = Buffer.from([
     0xfe,
@@ -200,6 +225,8 @@ it.each([
   [[0x80, 16, 9, 0, 65, 66], 13, 70],
   [[0x80, 16, 9, 0, 65, 0, ...handler.slice(0, -1)], 19, 94],
   [[0x82, 2, 9, 0, 23, 0, 15, ...handler], 13, 70],
+  [[0x82, 4, 9, 0, 23, 0, ...handler], 8, 70],
+  [[0x82, 4, 9, 0, 23, 0, ...handler], 19, 94],
   [[0x82, 32, 9, 0, 23, 0, 2, ...handler], 13, 70],
   [[...plain, ...handler, 6, 1], 13, 70],
   [[...plain, ...handler.slice(0, -1)], 19, 94],
