@@ -13,7 +13,7 @@ runCommand "rea-installed-check" { nativeBuildInputs = [ jq ]; } ''
   test ! -e "$packageSource/scripts/ci"
   excluded=$(find "$packageSource/src" \( -name '*.test.ts' -o -name '*.fixture.ts' \) -print -quit)
   test -z "$excluded"
-  excluded=$(find "$packageSource/scripts" \( -name '*.test.*' -o -name 'test-*.py' \) -print -quit)
+  excluded=$(find "$packageSource/scripts" \( -name 'test-*' -o -name '*.test.*' \) -print -quit)
   test -z "$excluded"
 
   export HOME="$TMPDIR/home"
