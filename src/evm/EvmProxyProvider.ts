@@ -54,7 +54,6 @@ export class EvmProxyProvider implements EvmProxyPort {
   }
 
   async inspect(input: InspectEvmProxyInput, options?: ExecutionOptions) {
-    // The file being read names a failure; completed accounts survive it.
     let path = input.path;
     let field: RequestField = "path";
     let observed: { sha256: string; bytes: number } | undefined;
@@ -115,7 +114,6 @@ export class EvmProxyProvider implements EvmProxyPort {
         evmProxyDialect(facts, selected),
       );
       if (completed.length > 0) {
-        // A read can complete inside the thrown error, e.g. when close fails.
         const failed = completedStableArtifactObservation(
           cause,
           path,

@@ -61,7 +61,6 @@ const carrierShape = {
     ),
 };
 
-/** Another account's bytecode and recorded slots, claimed by the caller. */
 const relatedAccountSchema = z.strictObject({
   ...carrierShape,
   snapshot: evmProxySnapshotSchema,
@@ -190,7 +189,6 @@ const accountReportShape = {
   ...proxyFactShape,
 };
 
-/** One edge met while following supplied accounts from the root. */
 const chainStepSchema = proxyEdgeSchema.omit({ from: true }).extend({
   source: address,
   status: z.enum([
@@ -310,11 +308,6 @@ type SnapshotFacts = NonNullable<ProxyFacts["snapshot"]>;
 const sameMoment = (left: SnapshotFacts, right: SnapshotFacts) =>
   left.chain_id === right.chain_id && left.block === right.block;
 
-/**
- * Follow inferred edges depth first through supplied accounts of the root's
- * chain and block. Each account is expanded once; an edge back to an account
- * on the current path is a cycle. Iterative, so chain length is unbounded.
- */
 export const followProxyChain = (
   root: ProxyFacts,
   related: readonly (ProxyFacts & {
