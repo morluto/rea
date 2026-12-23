@@ -52,12 +52,15 @@ export const readExceptionTable = (
     const name = input.uint();
     const binding = publicType(name, input.offset);
     if (count !== 1 || (start !== 0 && !activation)) return;
-    if (name) {
-      if (start && binding && !index)
-        region = { start, end, target, publicType, binding };
-    } else if (!index) region = { start, end, target, publicType };
-    else if (start && text)
-      region = { start, end, target, publicType, type: { index, text } };
+    if ((name && (!start || !binding)) || (index && (!start || !text))) return;
+    region = {
+      start,
+      end,
+      target,
+      publicType,
+      ...(binding ? { binding } : {}),
+      ...(text ? { type: { index, text } } : {}),
+    };
   });
   return region;
 };
@@ -207,6 +210,7 @@ const handlerStart = (
 };
 
 type HandlerLimits = {
+  parameterSlots?: number;
   classExport?: ClassExport | null;
   locals: number;
   maxStack: number;
@@ -408,12 +412,30 @@ export const guardedBlock = (
   ) => SwfScriptSource,
 ) => {
   let initialized: Set<number>;
+  const locals = new Avm2Locals(source, limits);
+  const bindingText = (binding: string) => {
+    const type = region.type?.text;
+    if (!type) return `(${binding}:*)`;
+    source.charge(type);
+    const parts = type.split(".");
+    for (const part of parts) scriptIdentifier(part, region.target);
+    locals.lexical(type, region.target);
+    if (parts[0] === binding)
+      throw new ScriptStop("unsupported", region.target);
+    return `(${binding}:${type})`;
+  };
   if (region.binding) input.skipDebug(strings, region.start);
   const activation = region.start ? activationFrame(input) : undefined;
   if (region.binding) {
     if (activation === undefined || limits.classExport)
       throw new ScriptStop("unsupported", region.start);
-    const { caught, from, to } = catchScope(input, region, activation, strings);
+    const { caught, from, to } = catchScope(
+      input,
+      region,
+      activation,
+      strings,
+      limits.parameterSlots,
+    );
     checkHandler(limits, region, caught, activation);
     if (limits.scopeLimit < 3 || limits.maxStack < 3)
       throw new ScriptStop("malformed", region.target);
@@ -422,7 +444,9 @@ export const guardedBlock = (
     initialized = new Set();
     const main = segment(region.start, region.end, {});
     const fallback = segment(from, to, { binding });
-    source.emit(`try ${block(main)} catch (${binding}:*) ${block(fallback)}`);
+    source.emit(
+      `try ${block(main)} catch ${bindingText(binding)} ${block(fallback)}`,
+    );
     return source.finish();
   }
   const setup = input.offset;
@@ -431,7 +455,6 @@ export const guardedBlock = (
       ? undefined
       : handlerStart(input, region, strings, activation);
   input.offset = setup;
-  const locals = new Avm2Locals(source, limits);
   const mark = source.budget.used;
   try {
     initialized = initialRegisters(input, region, handler, locals, strings);
@@ -508,17 +531,8 @@ export const guardedBlock = (
     destination: target,
   } = handler ?? handlerStart(input, region, strings);
   checkHandler(limits, region, caught, frame);
-  const type = region.type?.text;
-  if (type) {
-    source.charge(type);
-    const parts = type.split(".");
-    for (const part of parts) scriptIdentifier(part, region.target);
-    locals.lexical(type, region.target);
-    if (parts[0] === "caught" + caught)
-      throw new ScriptStop("unsupported", region.target);
-  }
   const bytes = input.reader.bytes;
-  const prefix = `try ${block(main)} catch (caught${caught}:${type ?? "*"})`;
+  const prefix = `try ${block(main)} catch ${bindingText("caught" + caught)}`;
   let destination = target;
   if (handler && !shared && destination !== undefined) {
     input.offset = startAt;
