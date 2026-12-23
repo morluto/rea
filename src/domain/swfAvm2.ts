@@ -151,6 +151,14 @@ export const inferAvm2 = (
       }
       return property(id);
     };
+    const staticType = () => {
+      const id = input.uint();
+      const vector = pools.vectorTypes?.get(id);
+      if (!vector) return typeReference(id).text;
+      if (vector.element !== 0) lexical(typeReference(vector.element).text);
+      source.charge(vector.text);
+      return vector.text;
+    };
     const address = (id = input.uint()) => {
       const runtime = pools.runtimeNames?.get(id);
       if (runtime !== undefined) return { runtime };
@@ -347,6 +355,15 @@ export const inferAvm2 = (
             source.push(`new ${member(name)}(${values})`);
             break;
           }
+          case 0x53: {
+            const count = input.uint();
+            if (count >= source.stack.length) return fail("malformed");
+            if (count !== 1) return fail("unsupported");
+            const parameter = source.pop().text;
+            const base = source.pop().text;
+            source.push(`${lexical("AVM2")}.applytype(${base}, ${parameter})`);
+            break;
+          }
           case 0x55:
           case 0x56:
             source.push(collection(source, input.uint(), op === 0x55));
@@ -385,7 +402,7 @@ export const inferAvm2 = (
             source.stack.push(source.pop());
             break;
           case 0x80:
-            coerce(source, typeReference().text, lexical);
+            coerce(source, staticType(), lexical);
             break;
           case 0x85:
           case 0x89:
@@ -393,7 +410,7 @@ export const inferAvm2 = (
             break;
           case 0x86:
           case 0xb2: {
-            const type = lexical(typeReference().text);
+            const type = lexical(staticType());
             source.push(
               `(${source.pop().text} ${op === 0xb2 ? "is" : "as"} ${type})`,
             );

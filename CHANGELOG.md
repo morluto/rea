@@ -143,7 +143,7 @@
 
 - Retain package names on ActionScript 3 class references and static calls. [#3614](https://github.com/morluto/rea/issues/3614).
 
-- Retain nested and wildcard ActionScript 3 Vector types in fields, method arguments and return values. [#3614](https://github.com/morluto/rea/issues/3614).
+- Retain nested and wildcard ActionScript 3 Vector types in fields, signatures and casts. Show runtime type application in method bodies. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Resolve unambiguous ActionScript 3 multinames in method signatures and property lookups. [#3614](https://github.com/morluto/rea/issues/3614).
 

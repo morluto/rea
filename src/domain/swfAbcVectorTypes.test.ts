@@ -21,6 +21,8 @@ const read = (
     "Table",
     "model",
     "Item",
+    "__AS3__",
+    "AVM2",
   ];
   const names = [
     first,
@@ -140,3 +142,66 @@ it("limits the expanded names of a long forward chain", () => {
   expect(read(type(9), {}, extra, 4000)).toMatchObject({ status: "limited" });
   expect(read(type(9), {}, extra, 131072)).toMatchObject({ status: "decoded" });
 });
+
+const method = (
+  code: number[],
+  first = type(3),
+  options: NonNullable<Parameters<typeof traceAbc>[1]> = {},
+) => {
+  const abc = read(
+    first,
+    { maxStack: 4, ...options },
+    [],
+    8192,
+    undefined,
+    code,
+  );
+  if (abc.status !== "decoded") throw new Error(abc.status);
+  return abc.methods[0]!.reconstruction;
+};
+
+it.each([
+  [
+    [0xd1, 0x80, 1, 0x48],
+    "return AVM2.coerce(arg1, __AS3__.vec.Vector.<int>);",
+  ],
+  [
+    [0xd1, 0x86, 4, 0x48],
+    "return (arg1 as __AS3__.vec.Vector.<__AS3__.vec.Vector.<int>>);",
+  ],
+  [[0xd1, 0xb2, 5, 0x48], "return (arg1 is __AS3__.vec.Vector.<*>);"],
+  [
+    [0x60, 2, 0x60, 3, 0x53, 1, 0xd1, 0x26, 0x42, 2, 0x48],
+    "return new (AVM2.applytype(__AS3__.vec.Vector, int))(arg1, true);",
+  ],
+  [[0xd1, 0xd2, 0x53, 1, 0x48], "return AVM2.applytype(arg1, arg2);"],
+] as const)(
+  "retains static type operands and runtime application %#",
+  (code, source) => {
+    expect(method([...code])).toEqual({ status: "inferred", source });
+  },
+);
+
+it("checks both the type package and the nested element package for shadowing", () => {
+  const code = [0xd1, 0x80, 4, 0x48];
+  expect(method(code, type(8))).toMatchObject({
+    source:
+      "return AVM2.coerce(arg1, __AS3__.vec.Vector.<__AS3__.vec.Vector.<model.Item>>);",
+  });
+  for (const name of [6, 8, 9])
+    expect(
+      method(code, type(8), { signature: [1, 0, 0, 0, 0x80, name] }),
+    ).toEqual({ status: "unsupported", offset: 1 });
+});
+
+it.each([
+  [[0x53, 1, 0x48], "malformed", 0],
+  [[0xd1, 0x53, 1, 0x48], "malformed", 1],
+  [[0xd1, 0x53, 0, 0x48], "unsupported", 1],
+  [[0xd1, 0xd2, 0xd1, 0x53, 2, 0x48], "unsupported", 3],
+] as const)(
+  "keeps stack failures distinct from other applications %#",
+  (code, status, offset) => {
+    expect(method([...code])).toEqual({ status, offset });
+  },
+);

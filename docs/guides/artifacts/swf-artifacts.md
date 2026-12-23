@@ -258,6 +258,12 @@ references. An ambiguous element or an unknown generic base leaves
 the type unresolved. A cycle or an invalid pool index makes the block
 malformed. You can still extract the original bytes.
 
+Type tests, casts and coercions can use these same static types. For
+a runtime application of one type argument, the listing keeps the
+operation explicit. For example,
+`AVM2.applytype(__AS3__.vec.Vector, int)` applies the argument before
+the constructor runs. The reader leaves the runtime result unknown.
+
 A static name with exactly one package namespace in its lookup set can
 identify a type, member or class. A set with several namespaces stays
 unresolved. A package reference can retain its full name. For example, a
