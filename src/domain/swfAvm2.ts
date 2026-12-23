@@ -121,7 +121,7 @@ export const inferAvm2 = (
         handler,
         limits,
         pools.strings,
-        (code, initialized, caught, onFallthrough) =>
+        (code, initialized, caught, onFallthrough, outer) =>
           inferAvm2(code, pools, budget, {
             maxStack: limits.maxStack,
             locals: limits.locals,
@@ -133,6 +133,7 @@ export const inferAvm2 = (
               : {}),
             parameterNames: limits.parameterNames ?? [],
             guarded: true,
+            ...(outer ? { outer } : {}),
             setsDxns: !!limits.setsDxns,
             ...(onFallthrough ? { onFallthrough } : {}),
             initialized,

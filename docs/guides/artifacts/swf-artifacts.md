@@ -615,6 +615,12 @@ expressions before `try` so a property read that throws stays outside
 the protected range. A path that needs a new function-scoped variable
 stays opaque because it could shadow a name on the other path.
 
+Calls and completed conditions can precede a protected block.
+For a catch-all handler with a separate body, REA keeps that setup
+outside `try`. An exception from a preceding call still escapes the
+handler. Both paths can update existing locals, and only the handler
+can read the exception register.
+
 A condition can guard a single protected return, including inside a loop.
 The branch and the jump over the handler must lead to the same next
 instruction. If the catch-all handler only restores the scope and saves
