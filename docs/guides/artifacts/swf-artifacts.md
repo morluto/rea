@@ -423,8 +423,11 @@ immediately after that initial jump. Either arm of an `if`/`else` can
 contain such a loop. Its test and the complete branch back to the label
 must fit inside the same arm. Inside the loop, forward branches can form
 nested conditions, alternatives and conditional expressions.
-Each branch must finish by the start of the test. A jump past the test
-or into a second loop prevents reconstruction.
+Each branch in the body must finish by the start of the test. The test
+itself can contain choices, including a short-circuit call such as
+`while (ready ? check() : false)`. These paths must each supply one
+value and rejoin before the branch back to the body. A jump across
+either boundary or into a second loop prevents reconstruction.
 For a branch that jumps when `x >= 5` is false, the fallthrough arm reads
 `if ((x >= 5))`. Keeping the original comparison preserves its behavior
 when either operand is `NaN`.

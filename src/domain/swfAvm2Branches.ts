@@ -6,6 +6,7 @@ const negatedComparisons = ["<", "<=", ">", ">="] as const;
 const comparisons = ["==", "!=", "<", "<=", ">", ">=", "===", "!=="] as const;
 
 interface JumpToTest {
+  depth: number;
   label: number;
   test: number;
   end: number;
@@ -227,16 +228,19 @@ export class Avm2Branches {
     const loop = this.#loop;
     if (loop?.body !== undefined) {
       if (input.offset > loop.end) throw new ScriptStop("malformed", loop.end);
-      if (op === 0x10 || target !== loop.label)
+      if (target === loop.label) {
+        if (op === 0x10 || this.#arms.length !== loop.depth)
+          throw new ScriptStop("unsupported", source.offset);
+        const { taken } = this.#condition(op);
+        this.#requireEmpty();
+        source.emit(`while (${taken}) ${loop.body}`);
+        this.#loop = undefined;
+        this.#label = undefined;
+        return;
+      }
+      if (target <= input.offset || target >= loop.end)
         throw new ScriptStop("unsupported", source.offset);
-      const { taken } = this.#condition(op);
-      this.#requireEmpty();
-      source.emit(`while (${taken}) ${loop.body}`);
-      this.#loop = undefined;
-      this.#label = undefined;
-      return;
-    }
-    if (loop && (target <= input.offset || target > loop.test))
+    } else if (loop && (target <= input.offset || target > loop.test))
       throw new ScriptStop("unsupported", source.offset);
     if (op === 0x10) {
       if (
@@ -247,6 +251,7 @@ export class Avm2Branches {
       ) {
         this.#requireEmpty();
         this.#loop = {
+          depth: this.#arms.length,
           label: input.offset,
           test: target,
           end: parent?.end ?? input.reader.bytes.length,
