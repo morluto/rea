@@ -129,3 +129,11 @@ it("charges a printed type name and helper before publishing the method", () => 
     }),
   ).toEqual({ status: "limited", offset: 1 });
 });
+
+it.each([0xc2, 0xc3])("reads a signed coercion after local update %#", (op) => {
+  const code = [0xd1, op, 1];
+  const explicit = infer([...code, 0x73]);
+  expect(explicit.status).toBe("inferred");
+  expect(infer([...code, 0x83])).toEqual(explicit);
+  expect(infer([...code, 0x88])).toMatchObject({ status: "unsupported" });
+});
