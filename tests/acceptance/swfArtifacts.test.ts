@@ -27,12 +27,14 @@ const readInventory = (response: unknown) => {
 };
 
 cliTest(
-  "inventories distinct embedded occurrences and extracts only the selected SWF through CLI and MCP",
+  "inventories distinct SWF payloads and extracts selected scripts and movies through CLI and MCP",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-swf-");
     const child = movie([tag(222, Buffer.alloc(64, 0x63))]);
+    const abc = Buffer.from([16, 0, 46, 0, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0]);
     const tags = [
       tag(69, Buffer.from([8, 0, 0, 0])),
+      tag(82, Buffer.concat([Buffer.from("\x01\0\0\0../unsafe\0"), abc])),
       binary(3, child),
       binary(4, Buffer.from("plain data")),
       binary(7, child),
@@ -81,6 +83,7 @@ cliTest(
           { code: 0, count: 1 },
           { code: 69, count: 1 },
           { code: 76, count: 1 },
+          { code: 82, count: 1 },
           { code: 87, count: 3 },
         ],
       });
@@ -90,9 +93,32 @@ cliTest(
         "binary-data/3.swf",
         "binary-data/4.bin",
         "binary-data/7.swf",
+        "scripts/1.abc",
       ]);
     }
-    const [, first, opaque, selected] = packed.occurrences;
+    const [, first, opaque, selected, script] = packed.occurrences;
+    if (script === undefined) throw new Error("Missing ABC block");
+    expect(script.format_metadata).toMatchObject({
+      kind: "swf-script",
+      tag_code: 82,
+      abc_name: "../unsafe",
+      abc_flags: 1,
+      normalized_payload_offset: fws.indexOf(abc),
+    });
+    expect(plain.occurrences[4]?.source_location).toEqual({
+      offset: fws.indexOf(abc),
+      length: abc.length,
+    });
+    expect(script.source_location).toBeNull();
+    const scriptRoot = join(root, "script-output");
+    const exported = await call("extract_artifact", {
+      output_root: scriptRoot,
+      occurrence_ids: [script.occurrence_id],
+    });
+    expect(exported.isError, JSON.stringify(exported)).not.toBe(true);
+    expect(
+      (await readFile(join(scriptRoot, "scripts/1.abc"))).equals(abc),
+    ).toBe(true);
     if (first === undefined || selected === undefined)
       throw new Error("Missing embedded movie");
     expect(first.artifact_id).toBe(selected.artifact_id);
@@ -261,6 +287,14 @@ cliTest.for([
     field: "binary_data_count",
     tags: [binary(1, Buffer.from("A")), binary(2, Buffer.from("B"))],
     exact: 2,
+  },
+  {
+    field: "symbol_bytes",
+    tags: [
+      tag(76, Buffer.from("\x01\0\x01\0A\0")),
+      tag(82, Buffer.from("\0\0\0\0Ω\0\x10\0.\0")),
+    ],
+    exact: 8,
   },
   {
     field: "symbol_bytes",
