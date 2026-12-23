@@ -59,11 +59,11 @@ const handlerStart = (input: AbcCursor, { start, end, target }: Region) => {
   if (target !== end && target !== end + 4)
     throw new ScriptStop("unsupported", start);
   const slots = start ? activationSlots(input, start) : undefined;
+  let destination: number | undefined;
   if (target !== end) {
     input.offset = end;
     requireByte(input, 0x10);
-    if (target + input.signed24() !== bytes.length - 1 || bytes.at(-1) !== 0x47)
-      throw new ScriptStop("unsupported", end);
+    destination = target + input.signed24();
   }
   input.offset = target;
   if (slots) {
@@ -77,11 +77,13 @@ const handlerStart = (input: AbcCursor, { start, end, target }: Region) => {
   const caught = register(input, true);
   if (slots && (slots.caught !== caught || caught === slots.frame))
     throw new ScriptStop("unsupported", target);
-  return {
-    caught,
-    frame: slots?.frame,
-    stop: bytes.length - (target === end ? 0 : 1),
-  };
+  let stop = bytes.length;
+  if (destination !== undefined && !(slots && destination === input.offset)) {
+    if (destination !== stop - 1 || bytes.at(-1) !== 0x47)
+      throw new ScriptStop("unsupported", end);
+    stop--;
+  }
+  return { caught, frame: slots?.frame, stop };
 };
 
 export const guardedReturn = (
@@ -96,6 +98,15 @@ export const guardedReturn = (
   },
   translate: (code: Buffer, caught?: number) => SwfScriptSource,
 ) => {
+  const arm = (start: number, end: number, binding?: number) => {
+    const code = input.reader.bytes.subarray(start, end);
+    if (code.at(-1) !== 0x48) throw new ScriptStop("unsupported", start);
+    const result = translate(code, binding);
+    if (result.status !== "inferred")
+      throw new ScriptStop(result.status, start + result.offset);
+    return "{\n  " + result.source.replaceAll("\n", "\n  ") + "\n}";
+  };
+  const main = arm(region.start, region.end);
   const { caught, frame, stop } = handlerStart(input, region);
   const parameters = limits.parameterNames?.length ?? 0;
   if (caught <= parameters || (frame !== undefined && frame <= parameters))
@@ -107,15 +118,6 @@ export const guardedReturn = (
       (frame >= limits.locals || limits.maxStack < 2 || limits.scopeLimit < 2))
   )
     throw new ScriptStop("malformed", region.target);
-  const arm = (start: number, end: number, binding?: number) => {
-    const code = input.reader.bytes.subarray(start, end);
-    if (code.at(-1) !== 0x48) throw new ScriptStop("unsupported", start);
-    const result = translate(code, binding);
-    if (result.status !== "inferred")
-      throw new ScriptStop(result.status, start + result.offset);
-    return "{\n  " + result.source.replaceAll("\n", "\n  ") + "\n}";
-  };
-  const main = arm(region.start, region.end);
   const fallback = arm(input.offset, stop, caught);
   source.emit(`try ${main} catch (caught${caught}:*) ${fallback}`);
   return source.finish();

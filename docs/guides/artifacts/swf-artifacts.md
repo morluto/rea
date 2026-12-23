@@ -250,7 +250,9 @@ unsupported.
 A single catch-all range can produce a `try` and `catch` when both paths
 return a value. The handler labels the caught value by its register, as in
 `catch (caught3:*)`. The reader checks the protected byte range, scope setup
-and handler entry. Typed catches, shared tails and multiple handlers stay
+and handler entry. After a protected return, a redundant jump may point
+to the final void return or to the fallback after scope restoration.
+Typed catches, shared tails and multiple handlers stay
 opaque. A path that needs a new function-scoped variable also stays opaque
 because it could shadow a name on the other path. The listing never runs the protected code.
 

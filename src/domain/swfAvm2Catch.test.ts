@@ -62,6 +62,39 @@ it("recognizes scoped activation setup and the unreachable jump to returnvoid", 
     inferred("return int((trace).trace(arg1));", 3),
   );
 });
+it("reports an unsupported protected exit before interpreting the handler", () => {
+  expect(
+    read([0xd1, 3, 0x47], [0, 2, 2], { signature: [2, 0, 0, 0, 0, 0] }),
+  ).toEqual({ status: "unsupported", offset: 0 });
+});
+const joined = [
+  ...prologue,
+  ...run,
+  0x10,
+  handler.length,
+  0,
+  0,
+  ...handler,
+  ...fallback,
+];
+it("accepts an unreachable jump to the first fallback instruction after restoring the scope", () => {
+  expect(read(joined, region, { signature })).toEqual(
+    inferred("return int((trace).trace(arg1));", 3),
+  );
+});
+it.each([handler.length - 1, handler.length + 1, handler.length + 2])(
+  "rejects a jump inside the handler at %i",
+  (delta) => {
+    expect(read(joined.with(18, delta), region, { signature })).toMatchObject({
+      status: "unsupported",
+    });
+  },
+);
+it("does not turn a fallthrough to common code into a protected return", () => {
+  expect(read(joined.with(16, 0x29), region, { signature })).toMatchObject({
+    status: "unsupported",
+  });
+});
 it("retains calls before a return", () => {
   const statement = [0x5d, 1, 0x2c, 2, 0x4f, 1, 1];
   expect(read([...statement, ...simple], [0, 10, 10])).toEqual(
