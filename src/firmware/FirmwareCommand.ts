@@ -135,7 +135,10 @@ export const resolveFirmwareCommand = async (
     const reason = `This firmware integration runs only on Linux; this host is ${platform}`;
     throw new AnalysisCapabilityUnavailableError(engine, operation, reason, {
       userMessage: `${reason}.`,
-      remediationAction: `Run ${operation} on a Linux host with ${variable} set; no setting enables it on this host.`,
+      remediationAction: toolSetupRemediation(
+        engine,
+        `Run ${operation} on a Linux host with ${variable} set to the absolute path of ${FIRMWARE_TOOL_REQUIREMENTS[engine].requirement}; no setting enables it on this host.`,
+      ),
     });
   }
   const configured = environment[variable];

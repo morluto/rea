@@ -657,27 +657,49 @@ const signalTestGroupKill = (groupId: number): void => {
   }
 };
 
-test("refuses an unsupported host before reading the engine configuration", async () => {
-  const refusal: unknown = await resolveFirmwareCommand(
-    { REA_BINWALK_COMMAND: "/opt/binwalk" },
-    "binwalk",
-    "inspect_firmware_regions",
-    new FirmwareFileAccess(),
-    "darwin",
-  ).catch((cause: unknown) => cause);
+test.each([
+  {
+    engine: "binwalk",
+    operation: "inspect_firmware_regions",
+    variable: "REA_BINWALK_COMMAND",
+    about: "Binwalk is an open-source tool",
+    release: "Binwalk 3.1.x",
+  },
+  {
+    engine: "unblob",
+    operation: "extract_firmware",
+    variable: "REA_UNBLOB_COMMAND",
+    about: "Unblob is an open-source tool",
+    release: "Unblob 26.6.x",
+  },
+] as const)(
+  "says what $engine is and where to run it before reading its configuration on an unsupported host",
+  async ({ engine, operation, variable, about, release }) => {
+    const refusal: unknown = await resolveFirmwareCommand(
+      { [variable]: "/opt/tool" },
+      engine,
+      operation,
+      new FirmwareFileAccess(),
+      "darwin",
+    ).catch((cause: unknown) => cause);
 
-  if (!(refusal instanceof AnalysisCapabilityUnavailableError))
-    throw new Error("Expected a capability refusal");
-  expect(projectAnalysisError(refusal)).toMatchObject({
-    code: "capability_unavailable",
-    message:
-      "This firmware integration runs only on Linux; this host is darwin.",
-    remediation: {
-      action:
-        "Run inspect_firmware_regions on a Linux host with REA_BINWALK_COMMAND set; no setting enables it on this host.",
-    },
-  });
-});
+    if (!(refusal instanceof AnalysisCapabilityUnavailableError))
+      throw new Error("Expected a capability refusal");
+    const projected = projectAnalysisError(refusal);
+    expect(projected).toMatchObject({
+      code: "capability_unavailable",
+      message:
+        "This firmware integration runs only on Linux; this host is darwin.",
+    });
+    const action = projected.remediation?.action;
+    expect(action).toContain(about);
+    expect(action).toContain("ask before installing it");
+    expect(action).toContain(
+      `Run ${operation} on a Linux host with ${variable} set to the absolute path of ${release}`,
+    );
+    expect(action).toContain("no setting enables it on this host");
+  },
+);
 
 test.skipIf(process.platform === "win32").each([
   {

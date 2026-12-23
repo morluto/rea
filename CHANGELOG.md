@@ -4,6 +4,8 @@
 
 - Extract large firmware whose Unblob report is over 8 MiB. The allowance now grows with `max_output_files`, and a refusal names that setting.
 
+- On macOS and Windows, `extract_firmware` and `inspect_firmware_regions` now say what Unblob or Binwalk is, that it needs a Linux computer, and to ask before installing it.
+
 - Preserve line breaks in long indented values when exporting CLI results as YAML.
 
 - Report non-NUL bytes hidden in MQL resource slot padding as unknown inventory coverage instead of complete. [#23409](https://github.com/morluto/rea/issues/23409).
