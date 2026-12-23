@@ -183,6 +183,11 @@ export const inferAvm2 = (
         return fail("unsupported");
       return `(${base.text}).${name.text}`;
     };
+    const writeProperty = () => {
+      const name = address();
+      const assigned = source.pop().text;
+      source.emit(`${member(name)} = ${assigned};`);
+    };
     const args = () => {
       const count = input.uint();
       if (count >= source.stack.length) return fail("malformed");
@@ -277,7 +282,7 @@ export const inferAvm2 = (
             if (source.stack.length >= limits.maxStack)
               return fail("malformed");
             if (branches.active) return fail("unsupported");
-            locals.duplicateForStore(input);
+            locals.duplicateForStore(input, writeProperty);
             break;
           case 0x30:
             if (branches.active) return fail("unsupported");
@@ -370,12 +375,9 @@ export const inferAvm2 = (
             source.push(lexical(typeReference().text), "lexical");
             break;
           case 0x61:
-          case 0x68: {
-            const name = address();
-            const assigned = source.pop().text;
-            source.emit(`${member(name)} = ${assigned};`);
+          case 0x68:
+            writeProperty();
             break;
-          }
           case 0x64:
             if (!scopes && !limits.initialScope) return fail("malformed");
             source.push(`${lexical("AVM2")}.global`);

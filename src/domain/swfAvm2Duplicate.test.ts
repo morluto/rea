@@ -7,7 +7,7 @@ const pools = {
   unsigned: [0],
   doubles: [NaN],
   strings: [""],
-  names: [null, "n", null, "saved4", "local3", "read"],
+  names: [null, "n", null, "saved4", "local3", "read", "m"],
   indexedNames: new Set([2]),
   qualifiedNames: new Set<number>(),
 };
@@ -81,6 +81,55 @@ it("keeps strict lookup before a call that can change its result", () => {
     expect(read(code, 5, [name, "idx"])).toMatchObject({
       status: "unsupported",
     });
+});
+
+const chain = [
+  0x5e, 6, 0x5d, 1, 0xd2, 0x46, 5, 0, 0x73, 0x2a, 0xd7, 0x68, 1, 0xd3, 0x73,
+  0x2a, 0xd7, 0x61, 6, 0xd3, 0x48,
+];
+it("captures both targets before evaluating one call in a chained assignment", () => {
+  expect(read(chain, 4)).toEqual(
+    ok(
+      "var target9_0 = AVM2.findproperty(6);\nvar target9_1 = AVM2.findpropstrict(1);\nvar local3 = int((idx).read());\n(target9_1).n = local3;\nlocal3 = int(local3);\n(target9_0).m = local3;\nreturn local3;",
+    ),
+  );
+  expect(read(chain, 3)).toEqual({ status: "malformed", offset: 9 });
+  expect(read(chain, 4, ["target9_1", "idx"])).toMatchObject({
+    status: "unsupported",
+  });
+});
+
+it("uses the long local operands for each link even without a conversion", () => {
+  expect(
+    read([
+      0x5d, 6, 0x5e, 1, 0xd1, 0x2a, 0x63, 4, 0x61, 1, 0x62, 4, 0x2a, 0x63, 4,
+      0x68, 6, 0x62, 4, 0x48,
+    ]),
+  ).toEqual(
+    ok(
+      "var target5_0 = AVM2.findpropstrict(6);\nvar target5_1 = AVM2.findproperty(1);\nvar local4 = item;\n(target5_1).n = local4;\n(target5_0).m = local4;\nreturn local4;",
+    ),
+  );
+});
+
+it.each([
+  [11, 0xc0],
+  [12, 6],
+  [13, 0xd2],
+  [14, 0x74],
+  [15, 0x29],
+  [16, 0xd6],
+  [17, 0x48],
+  [18, 1],
+])("declines an unmatched chained write at %s", (position, value) => {
+  expect(read(chain.with(position, value))).toMatchObject({
+    status: "unsupported",
+  });
+});
+it("declines a truncated second local operand", () => {
+  expect(read([...chain.slice(0, 16), 0x63, 0x80])).toMatchObject({
+    status: "malformed",
+  });
 });
 
 it("supports a duplicate copied into a fresh local before returning", () => {
