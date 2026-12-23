@@ -76,6 +76,13 @@ it("leaves a throwing call before the protected assignment", () => {
   expect(read()).toEqual({ status: "inferred", source: listing });
 });
 
+it("retains the shared return after a handler with only debug records", () => {
+  expect(read({ discard: false, fallback: [0xf0, 1] })).toEqual({
+    status: "inferred",
+    source: listing.replace("{\n  void (null);\n  local4 = caught3;\n}", "{}"),
+  });
+});
+
 it("keeps preceding guards outside the protected code", () => {
   expect(read({ prefix: [0xd1, 0x12, 2, 0, 0, 0x27, 0x48, ...setup] })).toEqual(
     {

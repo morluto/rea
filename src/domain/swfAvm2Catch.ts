@@ -203,7 +203,6 @@ const handlerStart = (
     } else requireByte(input, 0x82);
   }
   const caught = register(input, true);
-  if (destination !== undefined) input.skipDebug(strings, destination);
   if (frame === caught) throw new ScriptStop("unsupported", target);
   if (
     destination !== undefined &&
@@ -257,19 +256,20 @@ const conditionalReturn = (
     bytes[end - 1] !== 0x48
   )
     return;
-  const positionsOnly = (from: number, to: number) => {
+  const afterPositions = (from: number, to: number) => {
     const gap = new AbcCursor(input.reader);
     gap.offset = from;
     gap.skipDebug(strings, to);
-    return gap.offset === to;
+    return gap.offset;
   };
+  const startAt = afterPositions(handler.startAt, resume);
   const discard =
-    handler.startAt + 3 <= resume &&
-    bytes[handler.startAt] === 0x20 &&
-    bytes[handler.startAt + 1] === 0x82 &&
-    bytes[handler.startAt + 2] === 0x29 &&
-    positionsOnly(handler.startAt + 3, resume);
-  if (!discard && handler.startAt !== resume) return;
+    startAt + 3 <= resume &&
+    bytes[startAt] === 0x20 &&
+    bytes[startAt + 1] === 0x82 &&
+    bytes[startAt + 2] === 0x29 &&
+    afterPositions(startAt + 3, resume) === resume;
+  if (!discard && startAt !== resume) return;
   checkHandler(limits, region, caught, frame);
   let mark: number | undefined;
   let done = false;
@@ -283,7 +283,7 @@ const conditionalReturn = (
         source.offset <= start &&
         branches.startsGuard(resume) &&
         !source.stack.length &&
-        positionsOnly(source.offset, start)
+        afterPositions(source.offset, start) === start
       ) {
         mark = source.statements.length;
         if (source.offset < start) {
