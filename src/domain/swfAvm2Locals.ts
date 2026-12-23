@@ -147,6 +147,19 @@ export class Avm2Locals {
       throw new ScriptStop("unsupported", this.source.offset);
   }
 
+  kill(index: number, conditional: boolean) {
+    const name = this.#lookup(index);
+    if (
+      name === undefined ||
+      conditional ||
+      this.limits.guarded ||
+      this.limits.caught ||
+      index <= (this.limits.parameterNames?.length ?? 0)
+    )
+      throw new ScriptStop("unsupported", this.source.offset);
+    this.#names.delete(index);
+  }
+
   assign(index: number, conditional: boolean) {
     const existing = this.#lookup(index);
     const value = this.source.pop();
@@ -291,7 +304,17 @@ export class Avm2Locals {
       next !== undefined && stackUpdates.has(next)
         ? bytes[input.offset + 1]
         : next;
-    if (prefix.length ? store !== 0x61 && store !== 0x68 : next !== 0x48)
+    const temporary =
+      !prefix.length &&
+      existing === undefined &&
+      converted === undefined &&
+      !update &&
+      (next === 0x66 || next === 0x82);
+    if (
+      prefix.length
+        ? store !== 0x61 && store !== 0x68
+        : next !== 0x48 && !temporary
+    )
       throw new ScriptStop("unsupported", source.offset);
 
     if (chained && (converted !== undefined || next !== store))
