@@ -858,7 +858,7 @@ const NON_ZIP_FORMATS = {
   swf: container("swf", {
     ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
-      "SWF inventory covers top-level tags and DefineBinaryData payloads. Embedded SWF signatures are candidates that can be inspected after extraction. Script execution and nested sprite timelines are outside this inventory.",
+      "SWF inventory covers top-level tags, DefineBinaryData payloads and ActionScript blocks (DoAction, DoInitAction and DoABC). Embedded SWF signatures are candidates that can be inspected after extraction. Script execution and nested sprite timelines are outside this inventory.",
     createReader: (path, options) =>
       new SwfArtifactReader(
         path,

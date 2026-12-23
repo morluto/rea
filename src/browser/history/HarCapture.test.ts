@@ -779,6 +779,7 @@ it.each([
   },
   { name: "Playwright", version: "1.64.1", addresses: ["[::1]"] },
   { name: "Playwright", version: "1.65.1", addresses: ["[::1]"] },
+  { name: "Playwright", version: "1.65.2", addresses: ["[::1]"] },
   {
     name: "WebInspector",
     version: "537.36",
@@ -828,7 +829,7 @@ it.each([
   { name: "other", version: "1.58.2", address: "[2001:db8::1]" },
   { name: "Playwright", version: "1.58.1", address: "[2001:db8::1]" },
   { name: "Playwright", version: "1.65.0", address: "[::1]" },
-  { name: "Playwright", version: "1.65.2", address: "[::1]" },
+  { name: "Playwright", version: "1.65.99", address: "[::1]" },
   { name: "Playwright", version: "1.58.2", address: "[192.0.2.1]" },
   { name: "Playwright", version: "1.58.2", address: "[2001:db8::1]:443" },
   { name: "Playwright", version: "1.58.2", address: "[fe80::1%eth0]" },

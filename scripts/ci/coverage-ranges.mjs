@@ -24,6 +24,8 @@ function pack(range, lines) {
   if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(span))
     return range;
   lines.previous = start.line;
+  if (end.column === null || end.column === Infinity)
+    return span === 0 ? [offset, start.column] : [offset, start.column, span];
   return [offset, start.column, span, end.column];
 }
 
@@ -31,11 +33,12 @@ function unpack(range, lines) {
   if (!Array.isArray(range))
     return range && typeof range === "object" ? range : undefined;
   let [startLine, startColumn, endLine, endColumn] = range;
-  if (
-    range.length !== 4 ||
-    !validRange(startLine, startColumn, endLine, endColumn)
-  )
-    return;
+  if (range.length !== 4) {
+    if (!lines?.short || (range.length !== 2 && range.length !== 3)) return;
+    if (range.length === 2) endLine = 0;
+    endColumn = null;
+  }
+  if (!validRange(startLine, startColumn, endLine, endColumn)) return;
   if (lines) {
     startLine += lines.previous;
     endLine += startLine;
@@ -93,9 +96,16 @@ function branchRow(row, convert, format) {
   const loc = convert(packed ? row[2] : row?.loc);
   const entries = packed ? row[1] : row?.locations;
   if (!loc || !Array.isArray(entries)) return;
+  if (packed) {
+    for (let i = 0; i < entries.length; i++) {
+      const value = convert(entries[i]);
+      if (!value) return;
+      entries[i] = value;
+    }
+    return { loc, type: row[0], locations: entries, line: loc.start.line };
+  }
   const locations = entries.map(convert);
   if (locations.includes(undefined)) return;
-  if (packed) return { loc, type: row[0], locations, line: loc.start.line };
   if (
     format === "pack" &&
     typeof row.type === "string" &&
@@ -130,7 +140,14 @@ export function packRanges(tables) {
 }
 
 export function unpackRanges(tables, format) {
+  const short = format === "short-ranges";
   const lines =
-    format === "deltas" || format === "rows" ? { previous: 0 } : undefined;
-  return transform(tables, (range) => unpack(range, lines), format);
+    format === "deltas" || format === "rows" || short
+      ? { previous: 0, short }
+      : undefined;
+  return transform(
+    tables,
+    (range) => unpack(range, lines),
+    short ? "rows" : format,
+  );
 }

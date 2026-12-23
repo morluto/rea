@@ -299,6 +299,53 @@ describe("SWF decoding at the edges", () => {
     },
   );
 
+  it.each(["FWS", "CWS"])(
+    "isolates script ranges in %s without interpreting their names as paths",
+    (signature) => {
+      const actions = Buffer.from([7, 0]);
+      const abc = Buffer.from([16, 0, 46, 0]);
+      const tags = [
+        swfTag(12, actions),
+        swfTag(59, Buffer.from([0x34, 0x12, 7, 0])),
+        swfTag(72, abc),
+        swfTag(82, Buffer.concat([Buffer.from("\x01\0\0\0../Ω\0"), abc])),
+      ];
+      const normalized = swfMovie(tags);
+      const result = decode(swfMovie(tags, signature));
+      if (!result.ok) throw new Error(result.error.message);
+      const scripts = result.value.scripts;
+      expect(
+        scripts.map(({ bytes }) => Buffer.from(bytes).toString("hex")),
+      ).toEqual(["0700", "0700", "10002e00", "10002e00"]);
+      expect(scripts.map(({ metadata }) => metadata)).toMatchObject([
+        { tag_code: 12, normalized_payload_offset: 18 },
+        { tag_code: 59, init_sprite_id: 0x1234, normalized_payload_offset: 24 },
+        { tag_code: 72, abc_name: null, abc_flags: null },
+        {
+          tag_code: 82,
+          abc_name: "../Ω",
+          abc_flags: 1,
+          normalized_payload_offset: normalized.lastIndexOf(abc),
+        },
+      ]);
+    },
+  );
+
+  it.each([
+    swfTag(59, Buffer.from([1])),
+    swfTag(82, Buffer.alloc(4)),
+    swfTag(82, Buffer.from([0, 0, 0, 0, 0xff, 0])),
+    swfTag(82, Buffer.from([0, 0, 0, 0, 65])),
+  ])(
+    "refuses incomplete script framing without reading into the next tag",
+    (tag) => {
+      expect(outcome(decode(swfMovie([tag, swfTag(1)])))).toEqual({
+        ok: false,
+        error: malformed,
+      });
+    },
+  );
+
   it("merges a character's names across SymbolClass tags", () => {
     const result = decode(
       swfMovie([

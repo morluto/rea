@@ -6,6 +6,7 @@ import { systemCodeFromError } from "../kernel/reportedSystemCode.js";
 import type {
   SwfBinaryDataMetadata,
   SwfMetadata,
+  SwfScriptMetadata,
 } from "./formatMetadata/swfMetadata.js";
 import {
   createBufferedRegionDecoder,
@@ -31,6 +32,11 @@ const FILE_ATTRIBUTES = 69;
 const SYMBOL_CLASS = 76;
 const DEFINE_BINARY_DATA = 87;
 
+interface SwfScript {
+  readonly metadata: SwfScriptMetadata;
+  readonly bytes: Uint8Array;
+}
+
 interface SwfBinaryData {
   readonly metadata: SwfBinaryDataMetadata;
   readonly bytes: Uint8Array;
@@ -39,6 +45,7 @@ interface SwfBinaryData {
 export interface SwfMovie {
   readonly metadata: SwfMetadata;
   readonly binaryData: readonly SwfBinaryData[];
+  readonly scripts: readonly SwfScript[];
 }
 
 type SwfResult<T> = Result<T, RegionDecodeFailure>;
@@ -166,6 +173,7 @@ const readStage = (body: Buffer, width: number): SwfMetadata["stage_twips"] => {
 };
 
 class SwfTags {
+  readonly scripts: SwfScript[] = [];
   readonly counts = new Uint32Array(1024);
   readonly binary = new Map<
     number,
@@ -187,6 +195,11 @@ class SwfTags {
   ): SwfResult<void> {
     this.counts[code]! += 1;
     switch (code) {
+      case 12:
+      case 59:
+      case 72:
+      case 82:
+        return this.#readScript(code, tagOffset, payloadOffset, bytes);
       case FILE_ATTRIBUTES:
         if (bytes.length !== 4 || this.actionScript3 !== null)
           return malformed(
@@ -221,6 +234,48 @@ class SwfTags {
       case SYMBOL_CLASS:
         return this.#readSymbols(bytes);
     }
+    return ok(undefined);
+  }
+
+  #readScript(
+    code: SwfScriptMetadata["tag_code"],
+    tagOffset: number,
+    payloadOffset: number,
+    bytes: Buffer,
+  ): SwfResult<void> {
+    const reader = new BinaryReader(bytes, true, "swf");
+    let headerBytes = 0;
+    let name: string | null = null;
+    if (code === 59) {
+      if (bytes.length < 2)
+        return malformed("SWF DoInitAction has no sprite ID.");
+      headerBytes = 2;
+    } else if (code === 82) {
+      const end = bytes.indexOf(0, 4);
+      if (end < 0)
+        return malformed("SWF DoABC requires flags and a terminated name.");
+      if (!this.#symbolBytes.tryCharge(end - 4))
+        return limit(
+          "artifact_limits.swf.symbol_bytes",
+          { effective: this.#symbolBytes.maximum },
+          "memory",
+        );
+      name = decodeUtf8PreservingBomOrNull(bytes.subarray(4, end));
+      if (name === null) return malformed("SWF DoABC name is not UTF-8.");
+      headerBytes = end + 1;
+    }
+    this.scripts.push({
+      metadata: {
+        kind: "swf-script",
+        tag_code: code,
+        normalized_tag_offset: HEADER_BYTES + tagOffset,
+        normalized_payload_offset: HEADER_BYTES + payloadOffset + headerBytes,
+        init_sprite_id: code === 59 ? reader.u16(0) : null,
+        abc_flags: code === 82 ? reader.u32(0) : null,
+        abc_name: name,
+      },
+      bytes: bytes.subarray(headerBytes),
+    });
     return ok(undefined);
   }
 
@@ -381,5 +436,6 @@ const parseMovie = (
       ),
     },
     binaryData: tags.value.binaryData(),
+    scripts: tags.value.scripts,
   });
 };

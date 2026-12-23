@@ -1,7 +1,7 @@
 # Flash SWF files
 
 Use `inspect-artifact` or `inspect_artifact` to read a local SWF container and
-list its top-level binary-data payloads. The reader recognizes FWS (stored),
+list its top-level binary data and ActionScript blocks. The reader recognizes FWS (stored),
 CWS (zlib), and ZWS (LZMA) by their signatures. It inventories FWS and CWS.
 If inspection fails, check `details.format` before interpreting
 `details.failure_kind` in the `inspect-artifact --json` error. A
@@ -59,6 +59,28 @@ stage rectangle in twips, declared frame rate and count, and counts by
 top-level tag code. The ActionScript 3 flag comes from `FileAttributes`.
 A missing tag leaves the flag unknown. Tag counts describe framing, including
 script tags, without decoding bytecode or nested sprite timelines.
+
+### Extract ActionScript
+
+Select an occurrence with `format_metadata.kind` equal to `swf-script` and use
+the same extraction command as above. Script paths use the one-based script
+order, independent of binary-data entries. A name embedded in the movie
+never becomes a file path.
+
+| Tag               | File             | Information outside the extracted bytes |
+| ----------------- | ---------------- | --------------------------------------- |
+| DoAction (12)     | `scripts/1.avm1` | None                                    |
+| DoInitAction (59) | `scripts/2.avm1` | `init_sprite_id`                        |
+| Legacy ABC (72)   | `scripts/3.abc`  | None                                    |
+| DoABC (82)        | `scripts/4.abc`  | `abc_flags` and `abc_name`              |
+
+The AVM1 bytes include any end marker. The ABC bytes exclude the flags and
+terminated name when present. The reader preserves the raw flags and checks
+name encoding. The offsets refer to the normalized FWS movie. Only stored
+FWS blocks have a direct location in the source file. A script tag does
+not establish that the player runs it or that the instructions are valid.
+
+### Extract binary data
 
 Each top-level `DefineBinaryData` payload has its own occurrence, with its
 character ID, matching `SymbolClass` names and normalized offsets. Logical
@@ -133,12 +155,12 @@ The payload is now at `./inner/binary-data/7.bin`.
 Pass `artifact_limits.swf` to adjust reader admission for the next call
 (CLI `--artifact-limits` with JSON). Each field accepts a positive integer.
 
-| Field               | Default | Maximum | Applies to                                |
-| ------------------- | ------: | ------: | ----------------------------------------- |
-| `movie_bytes`       |  64 MiB | 128 MiB | Source and normalized movie, individually |
-| `tag_count`         | 100,000 | 200,000 | Top-level tags, including End             |
-| `binary_data_count` |   8,192 |  16,384 | Extractable DefineBinaryData occurrences  |
-| `symbol_bytes`      |   1 MiB |   4 MiB | Total bytes in SymbolClass tag payloads   |
+| Field               | Default | Maximum | Applies to                                                             |
+| ------------------- | ------: | ------: | ---------------------------------------------------------------------- |
+| `movie_bytes`       |  64 MiB | 128 MiB | Source and normalized movie, individually                              |
+| `tag_count`         | 100,000 | 200,000 | Top-level tags, including End                                          |
+| `binary_data_count` |   8,192 |  16,384 | Extractable DefineBinaryData occurrences                               |
+| `symbol_bytes`      |   1 MiB |   4 MiB | Combined SymbolClass payloads and DoABC name bytes without terminators |
 
 The reader checks the declared decoded length before inflation. A CWS body
 also obeys `artifact_limits.expanded_bytes`, and its zlib stream must consume

@@ -12,8 +12,9 @@ function encode(value) {
 function denseValues(counts) {
   if (!counts || typeof counts !== "object" || Array.isArray(counts)) return;
   const values = Object.keys(counts);
+  const last = values.length - 1;
+  if (last >= 0 && values[last] !== String(last)) return;
   for (let i = 0; i < values.length; i++) {
-    if (values[i] !== String(i)) return;
     const value = counts[i];
     if (value === undefined) return;
     values[i] = value;
@@ -66,6 +67,6 @@ export default class CoverageBlobReporter extends ReportersMap.blob {
         .sort()
         .map((name) => [name, locations[name]]),
     );
-    super.onCoverage(`v8:${encode(maps)}:${encode(counters)}`);
+    super.onCoverage(`v9:${encode(maps)}:${encode(counters)}`);
   }
 }
