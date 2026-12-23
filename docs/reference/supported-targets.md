@@ -45,11 +45,13 @@ These version numbers describe what the programs need to run.
   [Windows Ghidra's recovery guidance](../providers/windows-ghidra-p0.md#mach-o-targets-on-windows).
 - On **Linux**, the Node.js platform tables above list kernel 4.18 and
   glibc 2.28 as the baseline for the standard x64 and arm64 builds.
-  REA checks the distribution separately. `rea doctor` recognizes the
-  apt, dnf and pacman families.
+  REA checks the distribution separately. `rea doctor` recognizes NixOS
+  and the apt, dnf and pacman families.
 - The [Nix package](../getting-started/installation.md#nixos) targets x86_64
-  and aarch64 Linux. Package checks cover the installed REA commands.
-  Full NixOS host and provider verification remains separate.
+  and aarch64 Linux. Run `nix flake check` to test the installed commands.
+  The optional [NixOS guest test](../getting-started/installation.md#declarative-nixos-installation)
+  also exercises the system module, per-user setup, MCP startup and built-in
+  ELF inspection. Verify external providers on your own host.
 - Alpine uses musl. [Node.js 26 has a separate Linux x64 musl build](https://github.com/nodejs/node/blob/v26.12.1/BUILDING.md#official-binary-platforms-and-toolchains).
   [Alpine 3.24 checks](https://github.com/morluto/rea/actions/runs/50081800227)
   exercised package startup and built-in ELF inspection on x64 and arm64 with

@@ -108,6 +108,13 @@ alone. Each user can run `rea setup` to select their agents. Set
 default package, run `nix flake update rea` in the system flake, rebuild
 and rerun setup.
 
+To test the module from a REA checkout without changing your system, run
+`nix build .#nixos-test --no-link -L`. This optional check boots a NixOS
+guest with 3 GiB of RAM. It runs setup twice as an ordinary user, starts
+the saved MCP command with an empty tool search path, inspects an ELF file
+and checks that updates stay with Nix. The first run can download the NixOS
+system and QEMU. Software emulation works when KVM is unavailable.
+
 ### Updating the Nix package
 
 If a dependency update changes `package-lock.json`, run
