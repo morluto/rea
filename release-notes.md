@@ -1130,6 +1130,7 @@
 * **process:** return synchronous socket setup errors through the connection result ([#19609](https://github.com/morluto/rea/issues/19609)) ([e2a49c8](https://github.com/morluto/rea/commit/e2a49c8dfc171a1f85b64da7a3b39dfa231e1713))
 * **process:** search Windows PATH entries with Windows semantics ([#23412](https://github.com/morluto/rea/issues/23412)) ([047f6d2](https://github.com/morluto/rea/commit/047f6d2a431db9ee8bad1bcb9a998af22dd68650))
 * **process:** settle outstanding frame waits on worker reset ([#19377](https://github.com/morluto/rea/issues/19377)) ([9b8b082](https://github.com/morluto/rea/commit/9b8b082edfd4d0bd8b404d3a2c765855fbd14665))
+* **process:** skip Microsoft Store aliases in Windows PATH lookup ([#23492](https://github.com/morluto/rea/issues/23492)) ([2b9fe9d](https://github.com/morluto/rea/commit/2b9fe9d594b9fd34077688df40f00f61aa6d3184))
 * **process:** snapshot binary stdout before releasing write buffers ([#19462](https://github.com/morluto/rea/issues/19462)) ([5ea8032](https://github.com/morluto/rea/commit/5ea8032fffb977a2e0e72dad9dc4b51a24f606bb))
 * **process:** stop owned commands when abort propagation is blocked ([#19613](https://github.com/morluto/rea/issues/19613)) ([b64792a](https://github.com/morluto/rea/commit/b64792aa456bc04442a64ed53ce5a6ce63cb5b95))
 * **progress:** reject nonfinite totals before publishing or throttling ([#19664](https://github.com/morluto/rea/issues/19664)) ([5759520](https://github.com/morluto/rea/commit/57595203a3511e318b9fd80749c2d3c69edf93d0))
