@@ -290,10 +290,11 @@ byte length to locate the next block. A handler can name its catch variable
 or use a free register inside `DefineFunction2`. For example, a handler
 that receives the exception in register 2 can appear as
 `catch (caught2) { trace(caught2); }`. The binding is visible only inside
-that catch. REA requires a nonzero register below the declared register
-count. A conflict with a parameter or saved value, a read of the exception
-in `finally`, an escaping jump or a constant pool change in a protected
-block prevents reconstruction.
+that catch. Register numbers run from 1 through `RegisterCount`, inclusive.
+With three registers, a handler can use register 3 if it is free.
+A conflict with a parameter or saved value, a read of the exception in
+`finally`, an escaping jump or a constant pool change in a protected block
+prevents reconstruction.
 
 Blocks must have balanced operand stacks and consistent constant pools.
 The reader stops after 32 nested blocks with `limited`. Unsupported jumps,

@@ -488,7 +488,7 @@ const catchBinding = (
   if (
     bindings?.limit === undefined ||
     binding === 0 ||
-    binding >= bindings.limit ||
+    binding > bindings.limit ||
     bindings.registers.has(binding) ||
     bindings.parameters.has(name)
   )
