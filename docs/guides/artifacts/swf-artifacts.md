@@ -119,6 +119,13 @@ it. An anonymous function stays in the expression that uses it. For
 example, a prototype assignment can appear as
 `((Widget)["prototype"])["onRelease"] = function() { ... };`.
 This shows the assignment. It does not establish that the handler ran.
+
+Function, method and constructor calls retain their arguments in call order.
+For example, a discarded method result may appear as
+`(view)["set-label"](42, "blue");`. AVM1 evaluates arguments in reverse order,
+before looking up the callee. The reader accepts literal arguments and stops
+when printing a call could reorder reads or side effects.
+
 A recovered `while` loop may have originated as a different loop construct.
 
 For `DefineFunction2`, the reader follows parameter registers and preloaded
