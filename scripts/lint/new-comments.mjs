@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { extname } from "node:path";
 import { parse } from "@babel/parser";
 import { Parser } from "yaml";
+import { fixtureComments } from "./fixture-comments.mjs";
 import { gitRepository } from "../ci/git-repository.mjs";
 import { COMPLETENESS_ENUM_MARKERS } from "../verify/completeness-enum-guard.mjs";
 import { isReasonMarker } from "../verify/reason-marker.mjs";
@@ -30,6 +31,10 @@ const languages = new Map(
     ["powershell", "ps1"],
     ["bat", "cmd bat"],
     ["css", "css"],
+    ["xml", "csproj"],
+    ["smali", "smali"],
+    ["wat", "wat"],
+    ["assembly", "s"],
     ["c", "c S ld"],
     ["go", "go"],
     ["solidity", "sol"],
@@ -44,6 +49,9 @@ const languages = new Map(
 );
 
 const languageFor = (path) => {
+  if (/(?:^|\/)(?:GNUmakefile|[Mm]akefile)$/u.test(path)) return "make";
+  if (/(?:^|\/)proguard(?:-rules)?\.(?:cfg|pro)$/u.test(path))
+    return "proguard";
   if (/^\.husky\/[a-z-]+$/u.test(path)) return "shellscript";
   if (path.endsWith(".html.tmpl")) return "html";
   return languages.get(extname(path));
@@ -129,7 +137,8 @@ function rubyMagicComment(text, before, line, inHeader) {
   });
 }
 
-function requiredHeader(path, text) {
+function requiredHeader(path, text, before, line) {
+  if (line !== 1 || before) return false;
   return (
     text.startsWith("#!") ||
     (path === "bridge/ghidra/ReaGhidraBridge.java" &&
@@ -141,11 +150,12 @@ function requiredHeader(path, text) {
 
 function required(path, language, text, { before, line, inHeader }) {
   if (
-    /^(?:<!--|<?#|\/[/*]+!?|[ \t]*\*|@?rem\b|::)\s*(?:SPDX-License-Identifier:|@license\b|Copyright (?:\(c\) |© )?\d{4})/imu.test(
+    /^(?:<!--|<?#|\/[/*]+!?|[ \t]*\*|@?rem\b|::|;;?|\(;)\s*(?:SPDX-License-Identifier:|@license\b|Copyright (?:\(c\) |© )?\d{4})/imu.test(
       text,
     )
   )
     return true;
+  if (language === "wat") return /^\(;\d+;\)$/u.test(text);
   if (language === "html")
     return (
       text === "<!-- prettier-ignore -->" ||
@@ -161,7 +171,7 @@ function required(path, language, text, { before, line, inHeader }) {
         text,
       )
     );
-  if (line === 1 && !before && requiredHeader(path, text)) return true;
+  if (requiredHeader(path, text, before, line)) return true;
   if (language === "ruby")
     return rubyMagicComment(text, before, line, inHeader);
   if (language === "go")
@@ -232,15 +242,41 @@ function batchCommentStart(line, tokens) {
   }
 }
 
-function* grammarComments(grammar, source, language) {
+function opensBlock(marker) {
+  return (
+    marker.startsWith("/*") ||
+    marker.startsWith("<#") ||
+    marker === "<!--" ||
+    marker === "=begin"
+  );
+}
+
+function closesBlock(marker) {
+  return (
+    marker.endsWith("*/") ||
+    marker.endsWith("#>") ||
+    marker === "-->" ||
+    marker === "=end"
+  );
+}
+
+function* grammarComments(grammar, source, language, shell) {
   let state = null;
+  let recipeState = null;
   let nextLine = 0;
   let block;
   for (const line of source.split("\n")) {
     const offset = nextLine;
     nextLine += line.length + 1;
-    const { tokens, ruleStack } = grammar.tokenizeLine(line, state);
+    let { tokens, ruleStack } = grammar.tokenizeLine(line, state);
     state = ruleStack;
+    const recipeLine =
+      shell && tokens[0]?.scopes.includes("meta.scope.recipe.makefile");
+    if (recipeLine) {
+      const recipe = shell.tokenizeLine(line, recipeState);
+      tokens = recipe.tokens;
+      recipeState = recipe.ruleStack;
+    } else recipeState = null;
     if (language === "bat") {
       const start = batchCommentStart(line, tokens);
       if (start !== undefined)
@@ -262,18 +298,17 @@ function* grammarComments(grammar, source, language) {
       const start = offset + endIndex - marker.length;
       if (block === undefined) {
         if (marker.startsWith("//") || marker.startsWith("#")) {
-          yield { start, end: offset + line.length };
+          yield {
+            start,
+            end: offset + line.length,
+            language: recipeLine ? "shellscript" : language,
+          };
           break;
         }
-        if (
-          !marker.startsWith("/*") &&
-          !marker.startsWith("<#") &&
-          marker !== "=begin"
-        )
-          continue;
+        if (!opensBlock(marker)) continue;
         block = start;
       }
-      if (marker.endsWith("*/") || marker.endsWith("#>") || marker === "=end") {
+      if (closesBlock(marker)) {
         yield { start: block, end: offset + endIndex };
         block = undefined;
       }
@@ -336,15 +371,22 @@ async function htmlComments(path, source) {
 }
 
 async function comments(path, language, source) {
+  if (["assembly", "smali", "proguard", "wat"].includes(language))
+    return fixtureComments(language, source);
   if (language === "html") return htmlComments(path, source);
   if (language === "yaml") return yamlComments([...new Parser().parse(source)]);
   if (language !== "javascript") {
     const { getSingletonHighlighter } = await import("shiki");
     const highlighter = await getSingletonHighlighter({
-      langs: [language],
+      langs: language === "make" ? ["make", "shellscript"] : [language],
       themes: [],
     });
-    return grammarComments(highlighter.getLanguage(language), source, language);
+    return grammarComments(
+      highlighter.getLanguage(language),
+      source,
+      language,
+      language === "make" ? highlighter.getLanguage("shellscript") : undefined,
+    );
   }
   return parse(source, {
     sourceFilename: path,
