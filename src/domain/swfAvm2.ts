@@ -579,6 +579,7 @@ export const inferAvm2 = (
               op === 0xc2 ? "+" : "-",
               input,
               readIndex,
+              branches.startsLoopTest,
             );
             break;
           case 0xef:

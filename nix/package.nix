@@ -10,6 +10,27 @@
 
 let
   manifest = builtins.fromJSON (builtins.readFile ../package.json);
+  packageLock = lib.importJSON ../package-lock.json;
+  inherit (stdenv.hostPlatform) node libc;
+  accepts =
+    target: values:
+    let
+      entries = lib.toList values;
+    in
+    entries == [ "any" ]
+    || (
+      !(builtins.elem "!${target}" entries)
+      && (builtins.elem target entries || lib.all (lib.hasPrefix "!") entries)
+    );
+  incompatible = lib.filterAttrs (
+    _: dep:
+    (dep.optional or false)
+    && !(
+      accepts node.platform (dep.os or [ ])
+      && accepts node.arch (dep.cpu or [ ])
+      && accepts libc (dep.libc or [ ])
+    )
+  ) packageLock.packages;
   buildConfig = builtins.fromJSON (builtins.readFile ../tsconfig.build.json);
   excludedSuffixes = builtins.filter (suffix: builtins.elem "src/**/*${suffix}" buildConfig.exclude) [
     ".fixture.ts"
@@ -65,7 +86,11 @@ buildNpmPackage {
     ];
   };
 
-  npmDeps = importNpmLock { npmRoot = ../.; };
+  npmDeps = importNpmLock {
+    npmRoot = ../.;
+    inherit packageLock;
+    packageSourceOverrides = lib.mapAttrs (_: _: null) incompatible;
+  };
   npmConfigHook = importNpmLock.npmConfigHook.overrideAttrs (previous: {
     inherit nodeGyp;
     nodeSrc = nodejs.dev;
