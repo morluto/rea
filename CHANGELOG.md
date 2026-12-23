@@ -40,6 +40,8 @@
 
 - Show `break` in ActionScript 3 switch arms that jump to the method's final return, including empty default arms.
 
+- Keep calls and completed conditions that precede an ActionScript 3 `try` outside the protected block.
+
 - Follow scripts through sprite timelines and [button and movie clip events](docs/guides/artifacts/swf-artifacts.md#read-handler-declarations), including initialization actions, key conditions and multiple handlers.
 
 - Read [inferred ActionScript 1 and 2](docs/guides/artifacts/swf-artifacts.md#read-actionscript-1-and-2) with functions, registers, prototype assignments, calls, collections and deletions. Follow frame and label navigation, branches, counted loops, switches and exception handlers with named or register bindings.
