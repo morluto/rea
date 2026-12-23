@@ -45,7 +45,13 @@ interface ScriptValue {
   readonly literal?: string;
   readonly scopeName?: number;
   readonly namespace?: "public" | "AS3";
-  readonly known?: "string" | "null" | "undefined" | "lexical" | "call";
+  readonly known?:
+    | "string"
+    | "null"
+    | "undefined"
+    | "lexical"
+    | "call"
+    | "local";
 }
 
 export const stringValue = (literal: string): ScriptValue => ({

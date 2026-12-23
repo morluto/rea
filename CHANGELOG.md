@@ -207,7 +207,7 @@
 
 - Read named functions, conditional branches and simple loops in SWF ActionScript 1 and 2. Unsupported control flow leaves the original action list available for extraction. [#3614](https://github.com/morluto/rea/issues/3614).
 
-- Read type checks, casts, unary operators and numeric conversions in ActionScript 3 listings. [#3614](https://github.com/morluto/rea/issues/3614).
+- Read type checks, casts, unary operators and numeric conversions in ActionScript 3 listings. Preserve type operands supplied by parameters and local variables. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Preserve coercions to named types such as `Array` and application classes in ActionScript 3 methods. [#3614](https://github.com/morluto/rea/issues/3614).
 

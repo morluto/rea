@@ -402,6 +402,13 @@ export const inferAvm2 = (
           case 0x87:
           case 0xb3: {
             const type = source.pop();
+            if (type.known === "local") {
+              const opName = op === 0xb3 ? "istypelate" : "astypelate";
+              source.push(
+                `${lexical("AVM2")}.${opName}(${source.pop().text}, ${type.text})`,
+              );
+              break;
+            }
             if (type.known !== "lexical") return fail("unsupported");
             source.push(
               `(${source.pop().text} ${op === 0xb3 ? "is" : "as"} ${type.text})`,
@@ -414,7 +421,7 @@ export const inferAvm2 = (
           case 0xd2:
           case 0xd3: {
             const index = op === 0x62 ? input.uint() : op - 0xd0;
-            source.push(locals.read(index));
+            source.push(locals.read(index), "local");
             break;
           }
           case 0x63:
