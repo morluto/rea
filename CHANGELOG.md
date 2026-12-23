@@ -50,6 +50,8 @@
 
 - Direct Linux Nix store installations to update through Nix before running any npm or Bun probes. [#4096](https://github.com/morluto/rea/pull/4096).
 
+- Explain how to restore a missing launcher when `rea uninstall` cannot verify a client registration, including after Nix profile removal.
+
 - Print Markdown and structured `rea --llms` indexes faster using command details recorded during the build.
 
 - Report the artifact type and subject that an OCI manifest or index declares, so an attached signature or SBOM names its content and the image it belongs to. [#23528](https://github.com/morluto/rea/pull/23528). Thanks @Plastic-time.
