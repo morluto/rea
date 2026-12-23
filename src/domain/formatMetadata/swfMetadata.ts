@@ -185,6 +185,7 @@ export const swfScriptMetadataSchema = z.strictObject({
   init_sprite_id: z.int().min(0).max(0xffff).nullable(),
   abc_flags: z.int().min(0).max(0xffff_ffff).nullable(),
   abc_name: z.string().nullable(),
+  handler_header: z.string().exactOptional(),
   reconstruction: swfScriptSourceSchema.nullable().exactOptional(),
   abc: abcSchema.nullable().exactOptional(),
 });

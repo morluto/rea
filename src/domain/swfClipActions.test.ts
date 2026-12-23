@@ -100,6 +100,33 @@ it.each(["FWS", "CWS"])(
   },
 );
 
+it.each([
+  [1, "onClipEvent (load)"],
+  [2, "onClipEvent (enterFrame)"],
+  [0x100, "onClipEvent (data)"],
+  [0x400, "on (press)"],
+  [0x20000, 'on (keyPress "<Enter>")'],
+  [0x20800, 'on (release, keyPress "<Enter>")'],
+  [3, undefined],
+  [0x801, undefined],
+  [0x200, undefined],
+  [0x40000, undefined],
+] as const)(
+  "maps complete clip event masks to headers %i",
+  (bits, expected) => {
+    const actions = bits & 0x20000 ? [13, 7, 0] : [7, 0];
+    const data = movie([...placement, ...clip(bits, ...record(bits, actions))]);
+    const result = decode(data);
+    if (!result.ok) throw new Error(result.error.message);
+    const metadata = result.value.scripts[0]!.metadata;
+    expect(metadata.handler_header).toBe(expected);
+    expect(metadata.reconstruction).toEqual({
+      status: "inferred",
+      source: "stop();",
+    });
+  },
+);
+
 it("respects SWF 5 short event masks and a move with no character ID", () => {
   const data = movie([
     0x81, 1, 0, 0, 0, 0x80, 1, 0x80, 1, 2, 0, 0, 0, 7, 0, 0, 0,
