@@ -195,6 +195,8 @@
 
 - Recover switches with strict comparisons, shared labels and a common exit in ActionScript 1 and 2. [#3614](https://github.com/morluto/rea/issues/3614).
 
+- Recover throws, named catch handlers and cleanup blocks in ActionScript 2 listings. [#3614](https://github.com/morluto/rea/issues/3614).
+
 - Read named functions, conditional branches and simple loops in SWF ActionScript 1 and 2. Unsupported control flow leaves the original action list available for extraction. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Read type checks, casts, unary operators and numeric conversions in ActionScript 3 listings. [#3614](https://github.com/morluto/rea/issues/3614).

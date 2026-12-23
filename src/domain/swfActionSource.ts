@@ -1,6 +1,7 @@
 import { BinaryFormatFailure, BinaryReader } from "./binaryContainer.js";
 import type { Budget } from "./budget.js";
 import type { SwfScriptSource } from "./formatMetadata/swfMetadata.js";
+import { readAvm1Try } from "./swfAvm1Try.js";
 import { readAvm1Switch } from "./swfAvm1Switch.js";
 import { decodeUtf8PreservingBomOrNull } from "./strictUtf8.js";
 
@@ -556,13 +557,14 @@ export const inferAvm1 = (
           cursor = result.join;
           continue;
         }
-        if (code === 0x3e && bindings) {
+        if ((code === 0x3e && bindings) || (code === 0x2a && version >= 7)) {
           if (
             cursor !== end &&
             !(cursor + 1 === end && reader.u8(cursor) === 0)
           )
             throw new ScriptStop("unsupported", offset);
-          source.emit(`return ${source.pop().text};`);
+          const keyword = code === 0x2a ? "throw" : "return";
+          source.emit(`${keyword} ${source.pop().text};`);
           continue;
         }
         if (code < 0x80) {
@@ -604,6 +606,34 @@ export const inferAvm1 = (
               `var ${variable(fn.functionName, bindings, offset)} = ${value};`,
             );
           cursor += fn.length;
+          continue;
+        }
+        if (code === 0x8f && version >= 7) {
+          if (source.stack.length) throw new ScriptStop("unsupported", offset);
+          const { tryEnd, catchEnd, next, binding, hasFinally } = readAvm1Try(
+            body,
+            cursor,
+            end,
+            (status) => {
+              throw new ScriptStop(status, offset);
+            },
+          );
+          const arm = (from: number, to: number) =>
+            braced(
+              translate(from, to, depth + 1, pool, "alternate", bindings)
+                .source,
+            );
+          let text = "try " + arm(cursor, tryEnd);
+          if (binding !== undefined) {
+            const name = bindingName(
+              variable(scriptIdentifier(binding, offset), bindings, offset),
+              offset,
+            );
+            text += ` catch (${name}) ${arm(tryEnd, catchEnd)}`;
+          }
+          if (hasFinally) text += " finally " + arm(catchEnd, next);
+          source.emit(text);
+          cursor = next;
           continue;
         }
         if (code === 0x99 || code === 0x9d) {
