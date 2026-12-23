@@ -9,10 +9,16 @@ import { recordedCrashSchema } from "../../../dist/domain/native/recordedCrash.j
 import { mcpTextValue } from "../../lib/mcp-verifier-results.mjs";
 import { completeEvidenceClient } from "../../lib/complete-evidence.mjs";
 import { createOwnedMcpStdioTransport } from "../../lib/owned-mcp-stdio.mjs";
+import { closeVerifierResources } from "../../lib/verifier-cleanup.mjs";
+import { onceConfirmed } from "../../lib/verifier-fixture.mjs";
 
 const execute = promisify(execFile);
 
-export async function connectRecordedCrash({ entrypoint, environment }) {
+export async function connectRecordedCrash({
+  entrypoint,
+  environment,
+  fixture,
+}) {
   const client = completeEvidenceClient(
     new Client({ name: "recorded-crash-verifier", version: "1" }),
   );
@@ -23,11 +29,15 @@ export async function connectRecordedCrash({ entrypoint, environment }) {
     expectedCommand: null,
     sweepTokenOwnedProcesses: true,
   });
+  const closeClient = onceConfirmed(() => client.close());
+  const closeTransport = onceConfirmed(() => transport.close());
+  const close = () => closeVerifierResources([closeClient, closeTransport]);
+  fixture?.releaseAfter(close);
   try {
     await client.connect(transport);
   } catch (cause) {
     try {
-      await transport.close();
+      await close();
     } catch (closeCause) {
       throw new AggregateError(
         [cause, closeCause],
@@ -133,12 +143,6 @@ export async function connectRecordedCrash({ entrypoint, environment }) {
       assert.deepEqual(await readFile(path), original);
       return report;
     },
-    async close() {
-      try {
-        await client.close();
-      } finally {
-        await transport.close();
-      }
-    },
+    close,
   };
 }

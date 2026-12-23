@@ -44,24 +44,24 @@ const execute = promisify(execFile);
 const client = completeEvidenceClient(
   new Client({ name: "pcap-real-verifier", version: "1" }),
 );
-const transport = await createOwnedMcpStdioTransport({
-  command: process.execPath,
-  arguments: [entrypoint, "mcp"],
-  hostEnvironment: environment,
-  expectedCommand: null,
-  sweepTokenOwnedProcesses: true,
-});
-fixture.releaseAfter(() => client.close());
-fixture.releaseAfter(() => transport.close());
-fixture.releaseAfter(() => resources.close());
-fixture.releaseAfter(async () =>
-  assert.deepEqual(
-    await readdir(root),
-    [],
-    `Owned capture resources remain under ${root}`,
-  ),
-);
 await withVerifierFixture(fixture, async () => {
+  const transport = await createOwnedMcpStdioTransport({
+    command: process.execPath,
+    arguments: [entrypoint, "mcp"],
+    hostEnvironment: environment,
+    expectedCommand: null,
+    sweepTokenOwnedProcesses: true,
+  });
+  fixture.releaseAfter(() => client.close());
+  fixture.releaseAfter(() => transport.close());
+  fixture.releaseAfter(() => resources.close());
+  fixture.releaseAfter(async () =>
+    assert.deepEqual(
+      await readdir(root),
+      [],
+      `Owned capture resources remain under ${root}`,
+    ),
+  );
   await client.connect(transport);
   const readiness = await run("inspect_pcap_client", {});
   assert(readiness.client.tshark_version && readiness.client.capinfos_version);

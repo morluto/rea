@@ -43,7 +43,6 @@ const options = { root: root.path, environment, runId: run.run_id };
 const entrypoint =
   process.argv[2] ?? fileURLToPath(new URL("./rea.mjs", import.meta.url));
 const failures = [];
-const sessions = [];
 let sentinel;
 let verifier;
 let cases = 0;
@@ -88,8 +87,11 @@ try {
   );
   const spaced = join(root.path, "recording with spaces.core");
   await copyFile(core, spaced);
-  const basic = await connectRecordedCrash({ entrypoint, environment });
-  sessions.push(basic);
+  const basic = await connectRecordedCrash({
+    entrypoint,
+    environment,
+    fixture: root,
+  });
   const advertised = (await basic.client.listTools()).tools;
   assert.equal(
     advertised.filter((tool) => tool.name === "inspect_recorded_crash").length,
@@ -303,8 +305,8 @@ try {
     const session = await connectRecordedCrash({
       entrypoint,
       environment: { ...environment, ...changes },
+      fixture: root,
     });
-    sessions.push(session);
     for (const mode of ["cli", "mcp"]) {
       const error = await session.inspect(mode, core, {
         debuggerContext: true,
@@ -349,7 +351,6 @@ try {
 } catch (cause) {
   failures.push(cause);
 } finally {
-  for (const session of sessions) root.releaseAfter(() => session.close());
   if (sentinel) root.releaseAfter(() => sentinel.close());
   root.releaseAfter(async () => {
     verifier = await completeVerifierRun(run);

@@ -51,27 +51,27 @@ Object.assign(environment, {
 const client = completeEvidenceClient(
   new Client({ name: "flutter-verifier", version: "1" }),
 );
-const transport = await createOwnedMcpStdioTransport({
-  command: process.execPath,
-  arguments: [entrypoint, "mcp"],
-  hostEnvironment: environment,
-  expectedCommand: null,
-  sweepTokenOwnedProcesses: true,
-});
 const execute = promisify(execFile);
-rootFixture.releaseAfter(async () => {
-  await closeVerifierResources([
-    () => client.close(),
-    () => transport.close(),
-    () => resources.close(),
-  ]);
-  assert.deepEqual(
-    await readdir(root),
-    [],
-    `Provider snapshots remain under ${root}`,
-  );
-});
 await withVerifierFixture(rootFixture, async () => {
+  const transport = await createOwnedMcpStdioTransport({
+    command: process.execPath,
+    arguments: [entrypoint, "mcp"],
+    hostEnvironment: environment,
+    expectedCommand: null,
+    sweepTokenOwnedProcesses: true,
+  });
+  rootFixture.releaseAfter(async () => {
+    await closeVerifierResources([
+      () => client.close(),
+      () => transport.close(),
+      () => resources.close(),
+    ]);
+    assert.deepEqual(
+      await readdir(root),
+      [],
+      `Provider snapshots remain under ${root}`,
+    );
+  });
   await client.connect(transport);
   const apk = resolve(options.apk);
   const identity = await hashVerifierFile(apk, resources);
