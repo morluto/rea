@@ -4389,6 +4389,7 @@
 * **native:** skip xcrun toolchain cases when the host ignores them ([#18087](https://github.com/morluto/rea/issues/18087)) ([45e71e0](https://github.com/morluto/rea/commit/45e71e0a4c6e61828b75b38f6c282a44d8a1490d))
 * **nix:** boot the REA module in an isolated NixOS guest ([#23616](https://github.com/morluto/rea/issues/23616)) ([86413b3](https://github.com/morluto/rea/commit/86413b358d68a3f2d0fdd7f3d5ec345f929c93ed))
 * **nix:** exercise setup, runtime repair, MCP and native terminals ([#23592](https://github.com/morluto/rea/issues/23592)) ([924092a](https://github.com/morluto/rea/commit/924092afee88ce784a7022050a9686f1efc6f216))
+* **nix:** verify system and per-user launchers in NixOS ([#23654](https://github.com/morluto/rea/issues/23654)) ([5abf9b4](https://github.com/morluto/rea/commit/5abf9b44c4f647103a9721329d6a2eeb26464a42))
 * **nuget:** reuse package identity coverage across adapters ([#20645](https://github.com/morluto/rea/issues/20645)) ([f99327f](https://github.com/morluto/rea/commit/f99327f5d4e18da5cd0b9060d7fd838f46f9f83f))
 * **oci:** compare image layout evidence and budget recovery across CLI and MCP ([#20486](https://github.com/morluto/rea/issues/20486)) ([321798a](https://github.com/morluto/rea/commit/321798a178f0184045479699f33f1cbb72a79610))
 * **pcap:** assert the applicable capture prerequisite on each host ([#19952](https://github.com/morluto/rea/issues/19952)) ([b1ecf92](https://github.com/morluto/rea/commit/b1ecf9201d4725a0c53cc5e878675c5a43f8e4b3))
