@@ -19,6 +19,8 @@ interface Arm {
   label: number | undefined;
   end: number;
   condition: string;
+  match?: string;
+  shared?: boolean;
   mark: number;
   depth: number;
   saved: ScriptExpressions["stack"][number] | undefined;
@@ -176,15 +178,43 @@ export class Avm2Branches {
     return false;
   }
 
-  #condition(op: number, whenTaken: boolean) {
+  #condition(op: number) {
     const negated = negatedComparisons[op - 0x0c];
     const operator = negated ?? comparisons[op - 0x13];
     if (operator) this.source.binary(operator);
     const test = this.source.pop().text;
-    if (whenTaken) this.#requireEmpty();
-    const jumpOnFalse = negated !== undefined || op === 0x12;
-    const invert = whenTaken ? jumpOnFalse : !jumpOnFalse;
-    return invert ? `!(${test})` : test;
+    const opposite = `!(${test})`;
+    return negated !== undefined || op === 0x12
+      ? { taken: opposite, fallthrough: test }
+      : { taken: test, fallthrough: opposite };
+  }
+
+  #joinMatches(op: number, start: number, end: number) {
+    const source = this.source;
+    const terms = [this.#condition(op - 1).taken];
+    this.#requireEmpty();
+    let index = this.#arms.length;
+    while (this.#arms[index - 1]?.end === start) {
+      const arm = this.#arms[--index]!;
+      if (
+        !arm.match ||
+        arm.first ||
+        arm.depth !== 0 ||
+        arm.mark !== source.statements.length
+      )
+        throw new ScriptStop("unsupported", source.offset);
+      terms.push(arm.match);
+    }
+    const outer = this.#arms[index - 1];
+    if (outer && end > outer.end)
+      throw new ScriptStop("unsupported", source.offset);
+    const first = this.#arms[index]!;
+    first.condition = `(${terms.reverse().join(" || ")})`;
+    source.charge(first.condition);
+    delete first.match;
+    first.shared = true;
+    first.end = end;
+    this.#arms.length = index + 1;
   }
 
   branch(op: number, input: AbcCursor) {
@@ -199,7 +229,9 @@ export class Avm2Branches {
       if (input.offset > loop.end) throw new ScriptStop("malformed", loop.end);
       if (op === 0x10 || target !== loop.label)
         throw new ScriptStop("unsupported", source.offset);
-      source.emit(`while (${this.#condition(op, true)}) ${loop.body}`);
+      const { taken } = this.#condition(op);
+      this.#requireEmpty();
+      source.emit(`while (${taken}) ${loop.body}`);
       this.#loop = undefined;
       this.#label = undefined;
       return;
@@ -224,6 +256,10 @@ export class Avm2Branches {
       }
       if (!parent || parent.end !== input.offset || parent.first !== undefined)
         throw new ScriptStop("unsupported", source.offset);
+      if (parent.shared && target === input.offset) {
+        this.#requireEmpty();
+        return;
+      }
       if (target === parent.start || target === parent.label) {
         this.#requireEmpty();
         parent.loop = true;
@@ -242,10 +278,15 @@ export class Avm2Branches {
       parent.end = target;
       return;
     }
-    if (target <= input.offset || (parent && target > parent.end))
+    if (target <= input.offset)
       throw new ScriptStop("unsupported", source.offset);
     if (this.#arms.length >= 32) throw new ScriptStop("limited", source.offset);
-    const condition = this.#condition(op, false);
+    if (parent && target > parent.end) {
+      if (parent.end === input.offset && (op === 0x14 || op === 0x1a))
+        return this.#joinMatches(op, input.offset, target);
+      throw new ScriptStop("unsupported", source.offset);
+    }
+    const { taken, fallthrough } = this.#condition(op);
     const prior = source.stack.at(-1)?.text;
     const fallback =
       (prior === "true" || prior === "false") &&
@@ -260,7 +301,8 @@ export class Avm2Branches {
       testMark: this.#testMark,
       label: this.#label === this.#testStart - 1 ? this.#label : undefined,
       end: target,
-      condition,
+      condition: fallthrough,
+      ...(op === 0x13 || op === 0x19 ? { match: taken } : {}),
       depth: source.stack.length,
       saved: source.stack.at(-1),
       mark: source.statements.length,
