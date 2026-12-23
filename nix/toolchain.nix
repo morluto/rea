@@ -18,7 +18,7 @@ let
   };
   npm = fetchurl {
     url = "https://registry.npmjs.org/npm/-/npm-${npmVersion}.tgz";
-    hash = "sha512-5Cf+jE+XctbhH/zjOOqXC+ity7eec/Tkk4Ql38tf6w+1htp2wYPHmE4c1R1Es3DY227Ac14+SLrlYJwkBicbTg==";
+    hash = (builtins.fromJSON (builtins.readFile ../scripts/ci/npm-toolchain-integrity.json)).integrity;
   };
 in
 stdenvNoCC.mkDerivation {
