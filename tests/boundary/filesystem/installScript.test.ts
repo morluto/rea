@@ -16,6 +16,7 @@ import { promisify } from "node:util";
 import { spawn as spawnPty } from "@lydell/node-pty";
 import { describe, expect, it } from "vitest";
 
+import { writeShellStub } from "../../fixtures/shellStub.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const execFileAsync = promisify(execFile);
@@ -700,19 +701,21 @@ const createFixture = async (): Promise<InstallerFixture> => {
   const npmLog = join(root, "npm.log");
   const reaLog = join(root, "rea.log");
   const installerStderrLog = join(root, "installer.stderr.log");
+  const commandStub =
+    process.platform === "darwin" ? writeShellStub : executable;
   await Promise.all([mkdir(home), mkdir(bin), mkdir(temporary)]);
   await Promise.all([
-    executable(
+    commandStub(
       join(bin, "uname"),
       '#!/bin/sh\n[ "$1" = "-m" ] && echo x86_64 || printf \'%s\\n\' "${FAKE_PLATFORM:-Linux}"\n',
     ),
-    executable(
+    commandStub(
       join(bin, "node"),
       `#!/bin/sh
 if [ "$1" = "-p" ]; then printf '%s\n' "\${FAKE_NODE_VERSION:-24.22.1}"; else exec ${shellQuote(process.execPath)} "$@"; fi
 `,
     ),
-    executable(
+    commandStub(
       join(bin, "npm"),
       `#!/bin/sh
 printf '%s\n' "$*" >> "$FAKE_NPM_LOG"
@@ -731,7 +734,7 @@ cp "$FAKE_REA_SOURCE" "$prefix/bin/rea"
 chmod +x "$prefix/bin/rea"
 `,
     ),
-    executable(
+    commandStub(
       join(bin, "curl"),
       `#!/bin/sh
 [ "\${FAKE_CURL_FAIL:-}" = "1" ] && exit 1
@@ -748,16 +751,14 @@ printf '%s\n' "$*" >> "$FAKE_REA_LOG"
 exit 0
 `,
     ),
-    ...(await Promise.all(
-      ["chmod", "cp", "dirname", "mkdir", "tr"].map(async (command) => {
-        const target = await hostExecutable(command);
-        if (target === undefined)
-          throw new Error(
-            `The installer test fixture needs ${command} on PATH or in /usr/bin or /bin.`,
-          );
-        await symlink(target, join(bin, command));
-      }),
-    )),
+    ...["chmod", "cp", "dirname", "mkdir", "tr"].map(async (command) => {
+      const target = await hostExecutable(command);
+      if (target === undefined)
+        throw new Error(
+          `The installer test fixture needs ${command} on PATH or in /usr/bin or /bin.`,
+        );
+      await symlink(target, join(bin, command));
+    }),
   ]);
   return { home, bin, temporary, npmLog, reaLog, installerStderrLog };
 };
