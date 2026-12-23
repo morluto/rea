@@ -28,8 +28,12 @@ runs:
 
         tarball=$(npm pack --silent --pack-destination "$work" "${pack_flags[@]}")
         tar -xzf "$work/$tarball" -C "$work"
-        cp package-lock.json "$work/package/"
-        npm ci --prefix "$work/package" --omit=dev --no-audit --no-fund "${install_flags[@]}"
-        command="$work/package/scripts/rea.mjs"
-        test -x "$command"
-        printf 'command=%s\n' "$command" >> "$GITHUB_OUTPUT"
+        # Registration verifies the package manifest under node_modules/rea-agents.
+        package="$work/node_modules/rea-agents"
+        mkdir -p "$work/node_modules" "$work/bin"
+        mv "$work/package" "$package"
+        cp package-lock.json "$package/"
+        npm ci --prefix "$package" --omit=dev --no-audit --no-fund "${install_flags[@]}"
+        ln -s ../node_modules/rea-agents/scripts/rea.mjs "$work/bin/rea"
+        test -x "$work/bin/rea"
+        printf 'command=%s\n' "$work/bin/rea" >> "$GITHUB_OUTPUT"
