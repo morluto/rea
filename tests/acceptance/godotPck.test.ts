@@ -453,7 +453,7 @@ cliTest(
             reader_limit: {
               parameter: "artifact_limits.expanded_bytes",
               effective_value: 268_435_456,
-              required_value: 268_697_600,
+              required_value: 288_358_400,
               unit: "bytes",
               can_increase: true,
             },

@@ -40,6 +40,7 @@ import {
   type PositionalArtifactEntry,
 } from "./PositionalArtifactReader.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
+import { admitArtifactExpansion } from "./artifactExpansionAdmission.js";
 import { splitArtifactReaderAdmission } from "./ArtifactReaderAdmission.js";
 
 const PACK_DIR_ENCRYPTED = 1;
@@ -100,11 +101,6 @@ export class GodotPckArtifactReader extends PositionalArtifactReader<GodotPckMet
     const entries: PositionalArtifactEntry[] = [];
     let retainedBytes = 0;
     let removalRecords = 0;
-    let declaredPlaintextBytes = 0n;
-    const expansionBudget = BigInt(
-      this.expandedBytes ??
-        artifactExpansionBudgetBytes(header.pack_end - header.pack_start),
-    );
     for (let index = 0; index < header.declared_file_count; index++) {
       if (index % 256 === 0) await setImmediate();
       assertArtifactReadActive(signal);
@@ -118,17 +114,6 @@ export class GodotPckArtifactReader extends PositionalArtifactReader<GodotPckMet
         removalRecords++;
         continue;
       }
-      if (!metadata.encrypted) {
-        declaredPlaintextBytes += BigInt(metadata.declaredSize);
-        if (declaredPlaintextBytes > expansionBudget)
-          throw artifactReaderLimitFailure(
-            "artifact_limits.expanded_bytes",
-            Number(expansionBudget),
-            "bytes",
-            declaredPlaintextBytes,
-            "memory",
-          );
-      }
       retainedBytes += jsonValueByteLength(
         metadata,
         this.limits.directory_bytes - retainedBytes,
@@ -138,6 +123,7 @@ export class GodotPckArtifactReader extends PositionalArtifactReader<GodotPckMet
       entries.push(metadata);
     }
     const directoryEnd = cursor.offset;
+    let declaredPlaintextBytes = 0n;
     for (const entry of entries) {
       if (
         entry.declaredSize > 0 &&
@@ -147,7 +133,14 @@ export class GodotPckArtifactReader extends PositionalArtifactReader<GodotPckMet
         throw formatFailure(
           `member overlaps the directory: ${entry.sourcePath}`,
         );
+      if (!entry.encrypted)
+        declaredPlaintextBytes += BigInt(entry.declaredSize);
     }
+    admitArtifactExpansion(
+      declaredPlaintextBytes,
+      this.expandedBytes ??
+        artifactExpansionBudgetBytes(header.pack_end - header.pack_start),
+    );
     const coverageLimitations = [
       ...(removalRecords === 0
         ? []
