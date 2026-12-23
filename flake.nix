@@ -4,7 +4,7 @@
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
   outputs =
-    { nixpkgs, ... }:
+    { self, nixpkgs, ... }:
     let
       forLinux = nixpkgs.lib.genAttrs [
         "x86_64-linux"
@@ -22,6 +22,22 @@
         );
     in
     {
+      packages = withToolchain (
+        pkgs: nodejs: rec {
+          rea = pkgs.callPackage ./nix/package.nix { inherit nodejs; };
+          default = rea;
+        }
+      );
+
+      apps = forLinux (system: rec {
+        rea = {
+          type = "app";
+          program = "${self.packages.${system}.rea}/bin/rea";
+          meta.description = self.packages.${system}.rea.meta.description;
+        };
+        default = rea;
+      });
+
       devShells = withToolchain (
         pkgs: nodejs: {
           default = pkgs.mkShell {
@@ -40,6 +56,7 @@
 
       checks = withToolchain (
         pkgs: nodejs: {
+          package = self.packages.${pkgs.stdenv.hostPlatform.system}.rea;
           toolchain = pkgs.runCommand "rea-toolchain-check" { nativeBuildInputs = [ nodejs ]; } ''
             test "$(node --version)" = "v$(cat ${./.nvmrc})"
             test "npm@$(npm --version)" = "$(node -p 'require("${./package.json}").packageManager')"
