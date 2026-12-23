@@ -196,9 +196,9 @@ export {
   zipEntryNameLimitations,
   zipEntryPath,
   zipDirectoryRecords,
-  zipListingCoverage,
+  zipMemberCoverage,
   zipReaderListingCoverage,
-  zipLocalRecord,
+  zipListingRecord,
   throwZipPackageFailure,
   ZIP_ZSTANDARD_WINDOW_CEILING,
 } from "./ZipArtifactReader.js";

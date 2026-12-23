@@ -29,7 +29,7 @@ import {
   ZIP_ZSTANDARD_WINDOW_CEILING,
   zipEntryPath,
   zipReaderListingCoverage,
-  zipLocalRecord,
+  zipListingRecord,
   isZipFileEntry,
   readBoundedZipMember,
   zipMemberSize,
@@ -794,7 +794,7 @@ export const parseVsixPackage = async (
     }
     const listing = await zipReaderListingCoverage(
       reader,
-      entries.map(zipLocalRecord),
+      entries.map(zipListingRecord),
       bytes.length,
       (at, length) => Promise.resolve(bytes.subarray(at, at + length)),
     );

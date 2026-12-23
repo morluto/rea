@@ -19,7 +19,7 @@ import {
   Zip64TailReader,
   zipEntryPath,
   zipReaderListingCoverage,
-  zipLocalRecord,
+  zipListingRecord,
   isZipFileEntry,
   readBoundedZipMember,
   zipMemberSize,
@@ -503,7 +503,7 @@ export const parseNugetNupkg = async (
     assertArtifactReadActive(signal);
     const listing = await zipReaderListingCoverage(
       reader,
-      entries.map(zipLocalRecord),
+      entries.map(zipListingRecord),
       source.size,
       readLocalRange,
     );

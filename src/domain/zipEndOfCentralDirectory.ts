@@ -151,6 +151,30 @@ export const zip64EndUsesSingleVolume = ({
   disk === ZIP_SINGLE_VOLUME.zip64End[0][1] &&
   directoryDisk === ZIP_SINGLE_VOLUME.zip64End[1][1];
 
+export const readZipEndOfCentralDirectory = (
+  reader: BinaryReader,
+  offset: number,
+  commentLength: number,
+): ZipEndOfCentralDirectory | undefined => {
+  if (
+    offset < 0 ||
+    offset > reader.bytes.length - ZIP_EOCD_BYTES ||
+    reader.u32(offset) !== EOCD_SIGNATURE.readUInt32LE() ||
+    reader.u16(offset + 20) !== commentLength
+  )
+    return undefined;
+  return {
+    offset,
+    disk: reader.u16(offset + ZIP_CLASSIC_DISK_OFFSETS.disk),
+    directoryDisk: reader.u16(offset + ZIP_CLASSIC_DISK_OFFSETS.directoryDisk),
+    entriesOnDisk: reader.u16(offset + 8),
+    totalEntries: reader.u16(offset + 10),
+    directorySize: reader.u32(offset + 12),
+    directoryOffset: reader.u32(offset + 16),
+    commentLength,
+  };
+};
+
 export function* zipEndOfCentralDirectoryCandidates(
   bytes: Uint8Array,
 ): Generator<ZipEndOfCentralDirectory> {
@@ -168,19 +192,11 @@ export function* zipEndOfCentralDirectoryCandidates(
     const offset = tail.lastIndexOf(EOCD_SIGNATURE, searchFrom);
     if (offset < 0) break;
     searchFrom = offset - 1;
-    const commentLength = reader.u16(offset + 20);
-    if (offset + ZIP_EOCD_BYTES + commentLength !== tail.length) continue;
-    yield {
-      offset: earliest + offset,
-      disk: reader.u16(offset + ZIP_CLASSIC_DISK_OFFSETS.disk),
-      directoryDisk: reader.u16(
-        offset + ZIP_CLASSIC_DISK_OFFSETS.directoryDisk,
-      ),
-      entriesOnDisk: reader.u16(offset + 8),
-      totalEntries: reader.u16(offset + 10),
-      directorySize: reader.u32(offset + 12),
-      directoryOffset: reader.u32(offset + 16),
-      commentLength,
-    };
+    const end = readZipEndOfCentralDirectory(
+      reader,
+      offset,
+      tail.length - offset - ZIP_EOCD_BYTES,
+    );
+    if (end !== undefined) yield { ...end, offset: earliest + offset };
   }
 }

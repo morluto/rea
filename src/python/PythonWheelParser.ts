@@ -50,7 +50,7 @@ import {
   zipEntryNameLimitations,
   zipEntryPath,
   zipReaderListingCoverage,
-  zipLocalRecord,
+  zipListingRecord,
   zipMemberSize,
 } from "../resources/index.js";
 
@@ -249,7 +249,7 @@ export const parsePythonWheel = async (
     assertArtifactReadActive(signal);
     const listing = await zipReaderListingCoverage(
       reader,
-      entries.map(zipLocalRecord),
+      entries.map(zipListingRecord),
       source.size,
       (at, length) => source.readRange(at, length),
     );

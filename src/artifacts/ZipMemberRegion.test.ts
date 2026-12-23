@@ -15,8 +15,11 @@ import {
   type ZipLocalRecord,
 } from "../domain/zip/zipMemberRegion.js";
 import { BinaryReader } from "../domain/binaryContainer.js";
-import { accountZipTailRegion } from "../domain/zip/zipTailRegion.js";
-import { ZipArtifactReader, zipListingCoverage } from "../resources/index.js";
+import {
+  accountZipTailRegion,
+  readZipTailBoundaries,
+} from "../domain/zip/zipTailRegion.js";
+import { ZipArtifactReader, zipMemberCoverage } from "../resources/index.js";
 
 interface Member {
   readonly name: string;
@@ -172,11 +175,6 @@ const list = async (
 };
 
 const complete = { status: "complete", limitations: [] };
-const accountedTail = {
-  unaccountedBytes: 0,
-  unaccountedRanges: 0,
-  firstUnaccountedOffset: undefined,
-};
 const unaccounted = (bytes: number, ranges: number, first: number) => ({
   status: "unknown",
   limitations: [
@@ -454,7 +452,7 @@ describe("ZIP deferred member extents", () => {
           return bytes.subarray(at, at + length);
         },
       );
-      expect(zipListingCoverage(account, accountedTail).status).toBe(
+      expect(zipMemberCoverage(account).status).toBe(
         present ? "complete" : "unknown",
       );
       expect(readBytes).toBeLessThanOrEqual(bytes.length + records.length * 64);
@@ -468,7 +466,7 @@ describe("ZIP deferred member extents", () => {
       [descriptorRecord(first.data)],
       bytes,
     );
-    expect(zipListingCoverage(account, accountedTail).status).toBe("unknown");
+    expect(zipMemberCoverage(account).status).toBe("unknown");
   });
 
   it("does not lose an unverified descriptor when an overlapping claim extends the covered interval", async () => {
@@ -500,7 +498,7 @@ describe("ZIP deferred member extents", () => {
       ],
       bytes,
     );
-    expect(zipListingCoverage(account, accountedTail).status).toBe("unknown");
+    expect(zipMemberCoverage(account).status).toBe("unknown");
   });
 });
 
@@ -530,9 +528,7 @@ describe("ZIP64 local metadata work", () => {
         unaccountedBytes: 0,
         unaccountedRanges: 0,
       });
-      expect(zipListingCoverage(account, accountedTail).status).toBe(
-        "complete",
-      );
+      expect(zipMemberCoverage(account).status).toBe("complete");
       expect(fields.mock.calls.length).toBeLessThanOrEqual(
         4 * (bytes.length + records.length),
       );
@@ -565,7 +561,7 @@ describe("ZIP64 local metadata work", () => {
     bytes.writeUInt16LE(1, count * step);
     bytes.writeUInt16LE(16, count * step + 2);
     const account = await accountFixtureRegion(records, bytes);
-    expect(zipListingCoverage(account, accountedTail).status).toBe("unknown");
+    expect(zipMemberCoverage(account).status).toBe("unknown");
   });
 });
 
@@ -1113,17 +1109,47 @@ describe("ZIP listing coverage after the central directory", () => {
     ]);
   });
 
-  it("does not claim complete coverage for a per-disk count sentinel", async () => {
-    const bytes = zip([member("a.txt")]);
-    bytes.writeUInt16LE(0xffff, bytes.length - 22 + 8);
-    expect((await list(bytes)).coverage).toEqual([
-      {
-        status: "unknown",
-        limitations: [
-          "ZIP end of central directory structures could not be established; bytes after the central directory records were not accounted for.",
-        ],
-      },
-    ]);
+  it.each([false, true])(
+    "keeps a selected per-disk sentinel unresolved even with an earlier end record (%s)",
+    async (earlier) => {
+      const bytes = zip([member("a.txt")]);
+      const selected = Buffer.from(bytes.subarray(directoryEnd));
+      selected.writeUInt16LE(0xffff, 8);
+      const archive = Buffer.concat([
+        earlier ? bytes : bytes.subarray(0, directoryEnd),
+        selected,
+      ]);
+      expect((await list(archive)).coverage).toEqual([
+        {
+          status: "unknown",
+          limitations: [
+            "ZIP end of central directory structures could not be established; bytes after the central directory records were not accounted for.",
+          ],
+        },
+      ]);
+    },
+  );
+
+  it("distinguishes equal-size archives with identical classic directory facts", async () => {
+    const file = {
+      ...member("directory/entry.txt"),
+      data: Buffer.alloc(33, 0x61),
+    };
+    const classic = zip([file], { afterDirectory: Buffer.alloc(93, 0xaa) });
+    const wide = zip64Tail(zip([file]), {
+      gapBeforeRecord: Buffer.alloc(17, 0xaa),
+    });
+    expect(classic.length).toBe(262);
+    expect(wide.length).toBe(classic.length);
+    expect(wide.subarray(-22).equals(classic.subarray(-22))).toBe(true);
+    for (const [bytes, gap] of [
+      [classic, 93],
+      [wide, 17],
+    ] as const)
+      expect(await list(bytes)).toEqual({
+        paths: [file.name],
+        coverage: [unaccountedAfter(gap, 1, 147)],
+      });
   });
 
   it("ignores an appended end record the listing cannot reach", async () => {
@@ -1202,40 +1228,50 @@ describe("ZIP listing coverage after the central directory", () => {
     ]);
   });
 
-  it("bounds reads while scanning displaced locator shapes", async () => {
-    const bytes = zip([member("a.txt")]);
-    const locator = Buffer.alloc(20);
-    locator.writeUInt32LE(0x07064b50, 0);
-    locator.writeBigUInt64LE(BigInt(directoryEnd), 8);
-    locator.writeUInt32LE(1, 16);
-    const archive = Buffer.concat([
-      bytes.subarray(0, directoryEnd),
-      ...Array.from({ length: 4000 }, () => locator),
-      Buffer.alloc(64 * 1024, 0xaa),
-      bytes.subarray(directoryEnd),
-    ]);
-    let requested = 0;
-    const account = await accountZipTailRegion(
-      {
-        directoryOffset: A_ENTRY_BYTES,
-        directoryLength: 51,
-        recordCount: 1,
-        commentLength: 0,
-        fileSize: archive.length,
-        firstLocalOffset: 0,
-      },
-      (offset, length) => {
-        requested += length;
-        return Promise.resolve(archive.subarray(offset, offset + length));
-      },
-    );
-    expect(account).toEqual({
-      unaccountedBytes: archive.length - directoryEnd - 22,
-      unaccountedRanges: 1,
-      firstUnaccountedOffset: directoryEnd,
-    });
-    expect(requested).toBeLessThan(512 * 1024);
-  });
+  it.each(["repeated", "distinct"])(
+    "bounds reads for %s displaced ZIP64 record offsets",
+    async (shape) => {
+      const bytes = zip([member("a.txt")]);
+      const locator = Buffer.alloc(20);
+      locator.writeUInt32LE(0x07064b50, 0);
+      locator.writeBigUInt64LE(BigInt(directoryEnd), 8);
+      locator.writeUInt32LE(1, 16);
+      const archive = Buffer.concat([
+        bytes.subarray(0, directoryEnd),
+        ...Array.from({ length: 4000 }, (_, index) => {
+          if (shape === "repeated") return locator;
+          const distinct = Buffer.from(locator);
+          distinct.writeBigUInt64LE(BigInt(directoryEnd + index), 8);
+          return distinct;
+        }),
+        Buffer.alloc(64 * 1024, 0xaa),
+        bytes.subarray(directoryEnd),
+      ]);
+      let requested = 0;
+      const boundaries = await readZipTailBoundaries(
+        {
+          directoryOffset: A_ENTRY_BYTES,
+          directoryLength: 51,
+          recordCount: 1,
+          commentLength: 0,
+          fileSize: archive.length,
+          recordsEnd: directoryEnd,
+          appendedLength: 0,
+        },
+        (offset, length) => {
+          if (offset < directoryEnd) throw new Error("reread listed records");
+          requested += length;
+          return Promise.resolve(archive.subarray(offset, offset + length));
+        },
+      );
+      expect(boundaries && accountZipTailRegion(boundaries)).toEqual({
+        unaccountedBytes: archive.length - directoryEnd - 22,
+        unaccountedRanges: 1,
+        firstUnaccountedOffset: directoryEnd,
+      });
+      expect(requested).toBeLessThan(512 * 1024);
+    },
+  );
 
   it("ignores a ZIP64-count end copy after an optional ZIP64 pair", async () => {
     const archive = zip64Tail(zip([member("a.txt")]));
@@ -1317,13 +1353,15 @@ describe("ZIP listing coverage after the central directory", () => {
     ]);
     let requested = 0;
     let largest = 0;
-    const account = await accountZipTailRegion(
+    const boundaries = await readZipTailBoundaries(
       {
         directoryOffset: 0,
         directoryLength: 0,
         recordCount: 0,
         commentLength: 0,
         fileSize: archive.length,
+        recordsEnd: 0,
+        appendedLength: 0,
       },
       (offset, length) => {
         requested += length;
@@ -1331,7 +1369,7 @@ describe("ZIP listing coverage after the central directory", () => {
         return Promise.resolve(archive.subarray(offset, offset + length));
       },
     );
-    expect(account).toBeUndefined();
+    expect(boundaries).toBeUndefined();
     expect(requested).toBeLessThan(1024 * 1024);
     expect(largest).toBeLessThanOrEqual(64 * 1024);
   });
@@ -1374,20 +1412,22 @@ describe("ZIP listing coverage after the central directory", () => {
       ...Array.from({ length: 300 }, () => Buffer.concat([locator, end])),
     ]);
     let requested = 0;
-    const account = await accountZipTailRegion(
+    const boundaries = await readZipTailBoundaries(
       {
         directoryOffset: 0,
         directoryLength: 0,
         recordCount: 0,
         commentLength: 0,
         fileSize: archive.length,
+        recordsEnd: 0,
+        appendedLength: 0,
       },
       (offset, length) => {
         requested += length;
         return Promise.resolve(archive.subarray(offset, offset + length));
       },
     );
-    expect(account).toBeUndefined();
+    expect(boundaries).toBeUndefined();
     expect(requested).toBeLessThan(1024 * 1024);
   });
 
