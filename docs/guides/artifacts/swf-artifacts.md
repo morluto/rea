@@ -197,6 +197,12 @@ for the block itself uses an offset from the start of the ABC file.
 An unsupported version, incomplete structure or exhausted allowance still
 leaves the original ABC available.
 
+A string conversion prints as `String(value)`. A coercion to a string or
+object maps both `null` and `undefined` to `null`. The listing keeps
+`AVM2.coerce_s(value)` or `AVM2.coerce_o(value)` as pseudocode when that
+distinction matters. A known string, such as `"hello " + name`, passes
+through either coercion unchanged.
+
 ### Reconstruction limits
 
 Across a movie, the reader gives reconstruction a separate allowance equal
