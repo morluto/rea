@@ -38,6 +38,8 @@
 
 - Check every Mach-O slice range before listing the first slice, so a later out-of-bounds range cannot leave a partial listing.
 
+- Read ActionScript 3 stack swaps while keeping calls and getter reads in their original order. [#23871](https://github.com/morluto/rea/pull/23871). Thanks @XiaoBinGan.
+
 - Accept the [last available AVM1 register](https://github.com/morluto/rea/pull/23845) as a catch binding. Thanks @XiaoBinGan.
 
 - Show the null check in ActionScript 3 object conversions as `AVM2.convert_o(value)`. [#23862](https://github.com/morluto/rea/pull/23862). Thanks @XiaoBinGan.

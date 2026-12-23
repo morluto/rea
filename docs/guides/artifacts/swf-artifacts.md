@@ -354,6 +354,11 @@ that may be missing from the slot record. The sequence must reach a
 void return without branching or changing the scope. If any instruction
 cannot be reconstructed, the reader withholds the entire listing.
 
+A `swap` exchanges the two top values on the stack. When two calls or
+getters supply those values, the listing saves their results in evaluation
+order before using them in reverse order. If a branch or an earlier
+operand prevents a safe rewrite, the method stays unsupported.
+
 Each entry in `methods` gives a method index and its code range in the
 extracted ABC file. `parameters` lists names and declared types in register
 order. `return_type` gives the result type. Missing names and unresolved
