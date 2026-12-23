@@ -446,7 +446,7 @@ cliTest.for([
 );
 
 cliTest(
-  "extracts action lists from a button and a sprite frame in the same compressed movie",
+  "extracts button, sprite frame and clip actions from a compressed movie",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-swf-button-");
     const path = join(root, "button.swf");
@@ -460,6 +460,37 @@ cliTest(
       Buffer.of(23, 0, 2, 0),
       tag(1),
       tag(12, play),
+      tag(
+        26,
+        Buffer.of(
+          0x82,
+          4,
+          0,
+          23,
+          0,
+          0,
+          0,
+          0,
+          0,
+          2,
+          0,
+          0,
+          0,
+          2,
+          0,
+          3,
+          0,
+          0,
+          0,
+          13,
+          4,
+          0,
+          0,
+          0,
+          0,
+          0,
+        ),
+      ),
       tag(1),
       tag(0),
     ]);
@@ -471,6 +502,16 @@ cliTest(
     const inventory = readInventory(inspected.json);
     const handler = inventory.occurrences[1]!;
     const nested = inventory.occurrences[2]!;
+    const clip = inventory.occurrences[3]!;
+    expect(clip).toMatchObject({
+      logical_path: "scripts/3.avm1",
+      source_location: null,
+      format_metadata: {
+        timeline: { sprite_id: 23, frame: 2 },
+        clip: { depth: 4, key_code: 13, events: ["keyPress"] },
+        reconstruction: { source: "nextFrame();" },
+      },
+    });
     expect(nested).toMatchObject({
       logical_path: "scripts/2.avm1",
       source_location: null,
@@ -498,6 +539,8 @@ cliTest(
         handler.occurrence_id,
         "--occurrence-id",
         nested.occurrence_id,
+        "--occurrence-id",
+        clip.occurrence_id,
         "--json",
       ],
     });
@@ -505,6 +548,7 @@ cliTest(
     for (const [row, data] of [
       [handler, actions],
       [nested, play],
+      [clip, Buffer.of(4, 0)],
     ] as const)
       expect(
         (await readFile(join(output, row.logical_path))).equals(data),

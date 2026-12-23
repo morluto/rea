@@ -105,15 +105,46 @@ const abcSchema = z.union([
 ]);
 export type SwfAbc = z.infer<typeof abcSchema>;
 
+export const SWF_CLIP_EVENTS = [
+  "load",
+  "enterFrame",
+  "unload",
+  "mouseMove",
+  "mouseDown",
+  "mouseUp",
+  "keyDown",
+  "keyUp",
+  "data",
+  "initialize",
+  "press",
+  "release",
+  "releaseOutside",
+  "rollOver",
+  "rollOut",
+  "dragOver",
+  "dragOut",
+  "keyPress",
+  "construct",
+] as const;
+
 export const swfScriptMetadataSchema = z.strictObject({
   kind: z.literal("swf-script"),
-  tag_code: z.literal([7, 12, 34, 59, 72, 82]),
+  tag_code: z.literal([7, 12, 26, 34, 59, 72, 82]),
   timeline: z
     .strictObject({
       sprite_id: z.int().positive().max(0xffff).nullable(),
       frame: z.int().positive(),
     })
     .nullable()
+    .exactOptional(),
+  clip: z
+    .strictObject({
+      character_id: z.int().positive().max(0xffff).nullable(),
+      depth: z.int().positive().max(0xffff),
+      event_flags: z.int().positive().max(0x7ffff),
+      key_code: z.int().min(0).max(255).nullable(),
+      events: z.array(z.enum(SWF_CLIP_EVENTS)),
+    })
     .exactOptional(),
   button: z
     .strictObject({

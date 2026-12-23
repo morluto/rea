@@ -84,12 +84,25 @@ an instance appears. For button definitions, `timeline` is null.
 | DoInitAction (59) | `scripts/2.avm1` | `init_sprite_id`                        |
 | Legacy ABC (72)   | `scripts/3.abc`  | None                                    |
 | DoABC (82)        | `scripts/4.abc`  | `abc_flags` and `abc_name`              |
+| PlaceObject2 (26) | `scripts/5.avm1` | `clip` and `timeline`                   |
 
 The AVM1 bytes include any end marker. The ABC bytes exclude the flags and
 terminated name when present. The reader preserves the raw flags and checks
 name encoding. The offsets refer to the normalized FWS movie. Only stored
 FWS blocks have a direct location in the source file. A script tag does
 not establish that the player runs it or that the instructions are valid.
+
+### Inspect movie clip handlers
+
+A `PlaceObject2` (26) tag can attach event handlers to a movie clip on
+the main timeline or inside a sprite. Check `format_metadata.clip` for
+the display depth, character ID, raw `event_flags` and decoded `events`.
+A move can omit the character ID. The `timeline` identifies the placement
+frame, which may differ from the frame when an event fires.
+
+Each record has its own action list, even when it handles several events.
+For `keyPress`, the key byte appears in `key_code`. Extraction includes
+only the action bytes, so the key is never read as an instruction.
 
 ### Inspect button handlers
 
@@ -106,7 +119,7 @@ The extracted bytes omit the button graphics, sizes and conditions.
 
 ### Read ActionScript 1 and 2
 
-For a top-level AVM1 action list, check `format_metadata.reconstruction`.
+For an AVM1 action list, check `format_metadata.reconstruction`.
 An `inferred` result includes source for the whole supported instruction
 sequence. For example, a string push followed by Trace and End produces
 `trace("hello");`. This is a reconstruction, so the original spelling,
