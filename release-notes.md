@@ -133,6 +133,7 @@
 * **swf:** recover AVM1 locals declared without an initializer ([#23713](https://github.com/morluto/rea/issues/23713)) ([0cd68e1](https://github.com/morluto/rea/commit/0cd68e158b9a5e6691f3cd9585c628f5a91349f1))
 * **swf:** recover AVM2 branches on failed comparisons ([#23636](https://github.com/morluto/rea/issues/23636)) ([fdc39e5](https://github.com/morluto/rea/commit/fdc39e5fa555041824243f7a7c33523bc6d69ca7))
 * **swf:** recover AVM2 calls through function values ([#23676](https://github.com/morluto/rea/issues/23676)) ([af0ad50](https://github.com/morluto/rea/commit/af0ad50f898eb30f45fd730be0e82276926c884e))
+* **swf:** recover AVM2 comparisons that share a case body ([#23721](https://github.com/morluto/rea/issues/23721)) ([6c5adb1](https://github.com/morluto/rea/commit/6c5adb17e863a617730b597e7cae36d081e8d2ab))
 * **swf:** recover AVM2 key and value enumeration ([#23708](https://github.com/morluto/rea/issues/23708)) ([2934a7b](https://github.com/morluto/rea/commit/2934a7b2bb0b3907838e5c77ad2a288e7c05d1ca))
 * **swf:** recover AVM2 loops with the test below the body ([#23663](https://github.com/morluto/rea/issues/23663)) ([4385de3](https://github.com/morluto/rea/commit/4385de38462f3bcdf9390e7482beb9d46666f725))
 * **swf:** recover AVM2 property deletions ([#23700](https://github.com/morluto/rea/issues/23700)) ([bedeabe](https://github.com/morluto/rea/commit/bedeabe5c521e6610e7cae90b5f2f62f6632128b))
