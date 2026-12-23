@@ -22,21 +22,24 @@ try {
   await client.connect(
     new StdioClientTransport({ command, args, env: process.env }),
   );
-  await call("open_binary", { path: resolve("sample.swf") });
-  const result = await call("inspect_artifact", { detail: "complete" });
-  const inventory =
-    result.normalized_result.substeps[0].evidence.normalized_result;
-  const script = inventory.occurrences[1];
-  assert.deepEqual(script, await json("script.json"));
-  assert.equal(script.logical_path, "scripts/1.avm1");
-  await call("extract_artifact", {
-    occurrence_ids: [script.occurrence_id],
-    output_root: resolve("mcp-output"),
-  });
-  assert.deepEqual(
-    await readFile("mcp-output/scripts/1.avm1"),
-    await readFile("expected.avm1"),
-  );
+  for (const kind of ["avm1", "abc"]) {
+    await call("open_binary", { path: resolve(`${kind}.swf`) });
+    const result = await call("inspect_artifact", { detail: "complete" });
+    const inventory =
+      result.normalized_result.substeps[0].evidence.normalized_result;
+    const script = inventory.occurrences[1];
+    assert.deepEqual(script, await json(`${kind}.json`));
+    const path = `scripts/1.${kind}`;
+    assert.equal(script.logical_path, path);
+    await call("extract_artifact", {
+      occurrence_ids: [script.occurrence_id],
+      output_root: resolve(`mcp-${kind}`),
+    });
+    assert.deepEqual(
+      await readFile(join(`mcp-${kind}`, path)),
+      await readFile(join(`extracted-${kind}`, path)),
+    );
+  }
 } finally {
   await client.close();
 }
