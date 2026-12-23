@@ -524,7 +524,14 @@ identify a type, member or class. For a read on an explicit receiver with
 several possible namespaces, the listing can show
 `AVM2.getproperty(value, 1, "label")`. The number is the original ABC
 multiname index and the string is the local name. The listing leaves the
-selected namespace, type names and lexical lookups unresolved.
+selected namespace, type names and direct `getlex` lookups unresolved.
+
+When the receiver comes from a scope search, both operations must use
+the same multiname index. For example,
+`AVM2.callproperty(AVM2.findpropstrict(1), 1, "Number", value)` keeps
+the strict lookup visible. The name alone cannot establish that the
+call used the built-in conversion. A non-strict lookup uses
+`AVM2.findproperty(1)`.
 
 The same notation keeps the original operation on that receiver. For
 example, `AVM2.callproperty(value, 1, "paint", 1, 2)` passes two arguments,

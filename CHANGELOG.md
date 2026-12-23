@@ -48,7 +48,7 @@
 
 - Show the null check in ActionScript 3 object conversions as `AVM2.convert_o(value)`. [#23862](https://github.com/morluto/rea/pull/23862). Thanks @XiaoBinGan.
 
-- Keep the lookup index and local name when ActionScript 3 searches several namespaces to read, assign, initialize, delete, call or construct a property.
+- Keep the lookup index and local name when ActionScript 3 searches several namespaces to read, assign, initialize, delete, call or construct a property. Show strict and non-strict scope searches that supply the receiver.
 
 - Keep prefix counter updates inside ActionScript 3 loop tests, including the final comparison and tests that start with debug records.
 

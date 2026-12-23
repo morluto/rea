@@ -291,7 +291,9 @@ export const inferAvm2 = (
         operation === "getproperty" || operation === "deleteproperty";
       const values = write ? source.pop().text : read ? "" : args();
       if (name && "lookup" in name) {
-        const receiver = source.pop().text;
+        const base = source.pop(operation !== "deleteproperty");
+        if (base.scope && base.scope.id !== id) return fail("unsupported");
+        const receiver = base.text;
         const label = source.string(name.lookup).text;
         const extra = values ? `, ${values}` : "";
         return `${lexical("AVM2")}.${operation}(${receiver}, ${id}, ${label}${extra})`;
@@ -519,11 +521,15 @@ export const inferAvm2 = (
             break;
           case 0x5d:
           case 0x5e: {
-            const name = typeReference();
-            source.stack.push({
-              text: "",
-              scope: { id: name.id, strict: op === 0x5d },
-            });
+            const id = input.uint();
+            const scope = { id, strict: op === 0x5d };
+            let text = "";
+            if (pools.multinameKeys?.has(id)) {
+              limits.scopeAccess?.();
+              text = locals.scopeExpression(scope);
+              source.charge(text);
+            } else typeReference(id);
+            source.stack.push({ text, scope });
             break;
           }
           case 0x60:
@@ -543,7 +549,10 @@ export const inferAvm2 = (
             break;
           case 0x66: {
             const id = input.uint();
-            if (source.stack.at(-1)?.scope?.id === id) {
+            if (
+              source.stack.at(-1)?.scope?.id === id &&
+              !pools.multinameKeys?.has(id)
+            ) {
               source.push(member(typeReference(id)), "lexical");
             } else source.push(access("getproperty", id));
             break;
