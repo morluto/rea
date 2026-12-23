@@ -325,6 +325,9 @@ A script initializer that exports one public class or interface can
 produce a declaration such as
 `final class Catalog extends Base implements NumericLabels`. The reader
 checks the export, the class record and the entire instruction sequence.
+Source file and line records between the initial scope setup and the
+global scope lookup do not change the declaration. Byte offsets still
+include those records. A file record must refer to an existing string.
 Look up the class in `classes` for its members and their method indexes.
 A compiler can install functions on the class before exporting it. A line
 such as `static var trace:Function = AVM2.newfunction(12);` inside the
