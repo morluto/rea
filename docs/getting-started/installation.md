@@ -709,6 +709,11 @@ Choose the removal scope before running a command.
   `rea uninstall --purge-data`. You cannot combine
   `--project` with `--purge-data`.
 
+A client item marked `retained` can mean REA could not verify the saved
+launcher. Check the registered command and its permissions. If you removed
+the package first, restore the launcher at the same path and rerun
+`rea uninstall`. A custom server that also uses the name `rea` stays in place.
+
 Uninstall preserves Hopper, Node.js, Evidence files, captures, unrelated skills
 and other MCP servers. Uninstall and `--purge-data` leave the saved provider
 settings file `rea.json` in place and can run when it is malformed. Purging
