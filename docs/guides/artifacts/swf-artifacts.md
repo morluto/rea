@@ -135,7 +135,9 @@ Each entry in `methods` gives a method index and its code range in the
 extracted ABC file. `reconstruction` describes that body alone. The reader
 can infer calls, property reads and writes, literal values, arithmetic,
 superclass construction and returns. For example, a call to `trace` with
-a pooled string can produce `trace("hello");`.
+a pooled string can produce `trace("hello");`. Integer-specific arithmetic
+uses explicit `int(...)` casts around operands and results. This keeps an
+integer addition distinct from a general addition that could join strings.
 
 The reader follows forward boolean and comparison branches, paired jumps
 around an alternate arm and back edges to the start of a condition.
