@@ -196,7 +196,12 @@ Rerun uninstall after restoring the launcher, then remove the package.
 
 Nix uses the URLs and integrity hashes in `package-lock.json`. Commit the
 lockfile with dependency changes. A REA version bump alone needs no Nix
-hash update. Run `nix flake check -L` on each supported Linux architecture
+hash update. Edits to `src` tests and fixtures excluded by
+`tsconfig.build.json` or to CI helpers under `scripts/ci` leave the package
+source unchanged. The toolchain still reads the npm integrity pin from
+`scripts/ci/npm-toolchain-integrity.json`.
+
+Run `nix flake check -L` on each supported Linux architecture
 to build the package and test the installed commands. The build checks the
 Cursor skill against its source, then runs REA's package checks on the
 unpacked files. If an asset is missing, check both the source file list in

@@ -7,6 +7,13 @@
 }:
 
 runCommand "rea-installed-check" { nativeBuildInputs = [ jq ]; } ''
+  packageSource=${rea.src}
+  test -s "$packageSource/src/cli.ts"
+  test -s "$packageSource/scripts/rea.mjs"
+  test ! -e "$packageSource/scripts/ci"
+  excluded=$(find "$packageSource/src" \( -name '*.test.ts' -o -name '*.fixture.ts' \) -print -quit)
+  test -z "$excluded"
+
   export HOME="$TMPDIR/home"
   mkdir "$HOME"
   cli=${rea}/bin/rea
