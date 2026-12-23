@@ -6,7 +6,7 @@ import { PRODUCT_IDENTITY } from "../dist/identity.js";
 import { resolveMcpStartupBudgets } from "../dist/config/mcpStartupBudgets.js";
 import * as prompts from "./verify-package-prompts.mjs";
 import { verifyPackageArtifactAndElectron } from "./verify-package-artifact.mjs";
-import { verifyPackageCapabilitiesAndSearch } from "./verify-package-capabilities.mjs";
+import { verifyPackageCapabilities } from "./verify-package-capabilities.mjs";
 import { verifyPackageDiscovery } from "./verify-package-discovery.mjs";
 import { verifyPackageEnvironment } from "./verify-package-environment.mjs";
 import { verifyPackageEvidence } from "./verify-package-evidence.mjs";
@@ -187,12 +187,13 @@ await withVerifierCleanup(async () => {
         runStage("evidence CLI", () =>
           verifyPackageEvidence({ ...installed, evidenceRoot, referenceRoot }),
         ),
+      () =>
+        runStage("capabilities and providers CLI", () =>
+          verifyPackageCapabilities(installed),
+        ),
     ],
     2,
     (check) => check(),
-  );
-  await runStage("capabilities and search CLI", () =>
-    verifyPackageCapabilitiesAndSearch(installed),
   );
   await runStage("setup and uninstall CLI", () =>
     verifyPackageSetup({
