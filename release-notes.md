@@ -2061,6 +2061,7 @@
 * **ci:** decompress coverage reports in larger chunks ([#23541](https://github.com/morluto/rea/issues/23541)) ([dc8463b](https://github.com/morluto/rea/commit/dc8463bce06bca950636bad3376c769e0f6f9f97))
 * **ci:** defer ancestry and checkout requests until static diagnostics match ([#21712](https://github.com/morluto/rea/issues/21712)) ([fce688f](https://github.com/morluto/rea/commit/fce688ff42c6baeb26b9b040a352d2e50663908f))
 * **ci:** defer blob reads until failure diagnostics match ([#20727](https://github.com/morluto/rea/issues/20727)) ([186a5c3](https://github.com/morluto/rea/commit/186a5c328d4216cbc9ef364fda11c0d3039107a2))
+* **ci:** defer buffering the package update archive until download ([#23547](https://github.com/morluto/rea/issues/23547)) ([b96f5be](https://github.com/morluto/rea/commit/b96f5bec71dadfea81ac71b550f7f91819976c81))
 * **ci:** encode coverage lines as per-file deltas ([#23407](https://github.com/morluto/rea/issues/23407)) ([7003cff](https://github.com/morluto/rea/commit/7003cff8708c8932cfe202ebe5724e895dba2506))
 * **ci:** fetch PR mergeability details concurrently ([#20151](https://github.com/morluto/rea/issues/20151)) ([e476126](https://github.com/morluto/rea/commit/e4761263a76fd4462b0131526dfe99d638373265))
 * **ci:** focus fast checks for PR health reporting ([#21355](https://github.com/morluto/rea/issues/21355)) ([a63b99f](https://github.com/morluto/rea/commit/a63b99f18cf636c93f4af59e215fda6df3c32ba3))
