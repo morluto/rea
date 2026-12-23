@@ -665,7 +665,8 @@ call stays outside the switch. An arm can contain
 a condition or a conditional expression when its branches rejoin inside
 that arm, before the next label or shared exit. A conditional
 return or throw stays inside its guard. Any jump skipped after that
-exit must lead to a verified join.
+exit must lead to a verified join. If a skipped jump leads to a shared
+continuation, a reachable break must confirm the target, even in a later arm.
 Labels that share a target share one body. A table with more than 4,096
 cases returns `limited`. Fallthrough and nested switches remain unsupported.
 

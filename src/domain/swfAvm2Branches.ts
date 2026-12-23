@@ -234,6 +234,8 @@ export class Avm2Branches {
     if (target <= input.offset) throw new ScriptStop("unsupported", jump);
     if (target !== end && !finalVoid && target !== outer?.end) {
       if (!outer) {
+        if (!this.#guardJoin && this.#switch?.deadExit(input, target))
+          return false;
         this.#switch?.checkBranch(input, target);
         if (
           target >= end - 1 ||
