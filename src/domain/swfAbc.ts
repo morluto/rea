@@ -374,7 +374,7 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
       id,
       exportsByMethod.has(id)
         ? null
-        : scriptClass(rows, classes, publicNames, opaqueClasses),
+        : scriptClass(rows, classes, publicNames, opaqueClasses, id),
     );
   });
   const describe = (method_index: number) => {

@@ -11,6 +11,7 @@ type Decoded = Extract<SwfAbc, { status: "decoded" }>;
 export type PublicName = number | "multiname" | null;
 
 export interface ClassExport {
+  owner: number;
   index: number;
   definition: Decoded["classes"][number];
   names: ReadonlyMap<string, PublicName>;
@@ -21,6 +22,7 @@ export const scriptClass = (
   classes: Decoded["classes"],
   names: ReadonlyMap<string, PublicName>,
   opaqueClasses: ReadonlySet<number>,
+  owner: number,
 ): ClassExport | null => {
   const row = rows[0];
   if (
@@ -32,21 +34,89 @@ export const scriptClass = (
     return null;
   const definition = classes[row.class_index];
   return definition && row.name !== null && row.name === definition.name
-    ? { index: row.class_index, definition, names }
+    ? { index: row.class_index, definition, names, owner }
     : null;
+};
+
+interface ExportLimits {
+  maxStack: number;
+  scopeLimit: number;
+  parameterNames?: readonly (string | null)[];
+  methodCount?: number;
+}
+
+const staticFunctions = (
+  cursor: AbcCursor,
+  source: ScriptExpressions,
+  { definition, names, owner }: ClassExport,
+  { maxStack, methodCount }: ExportLimits,
+  lexical: (text: string) => string,
+) => {
+  if (cursor.reader.bytes[cursor.offset] !== 0x2a) return [];
+  const shadows = (name: string | null) =>
+    name === "AVM2" || name === "Function";
+  if (
+    methodCount === undefined ||
+    typeof names.get("Function") !== "number" ||
+    definition.name?.split(".").some(shadows)
+  )
+    throw new ScriptStop("unsupported", cursor.offset);
+  const fields = new Map<number, string | null>();
+  source.budget.charge(
+    definition.class_traits.length * 16,
+    () => new ScriptStop("limited", cursor.offset),
+  );
+  for (const trait of definition.class_traits) {
+    if (shadows(trait.name)) throw new ScriptStop("unsupported", cursor.offset);
+    const id = trait.name && names.get(trait.name);
+    if (typeof id !== "number") continue;
+    fields.set(
+      id,
+      !fields.has(id) &&
+        trait.kind === "slot" &&
+        trait.declared_type === "Function" &&
+        trait.default_value === undefined
+        ? trait.name
+        : null,
+    );
+  }
+  const lines: string[] = [];
+  while (cursor.reader.bytes[cursor.offset] === 0x2a) {
+    const dup = cursor.offset++;
+    if (maxStack < 3) throw new ScriptStop("malformed", dup);
+    const offset = cursor.offset;
+    if (cursor.byte() !== 0x40) throw new ScriptStop("unsupported", offset);
+    const method = cursor.uint();
+    if (maxStack < 4 || method >= methodCount)
+      throw new ScriptStop("malformed", offset);
+    if (
+      method === owner ||
+      method === definition.class_initializer ||
+      method === definition.instance_initializer ||
+      cursor.byte() !== 0x68
+    )
+      throw new ScriptStop("unsupported", offset);
+    source.offset = cursor.offset - 1;
+    const id = cursor.uint();
+    const name = fields.get(id);
+    if (!name) throw new ScriptStop("unsupported", source.offset);
+    fields.delete(id);
+    const slot = scriptIdentifier(name, source.offset);
+    const line = `  static var ${slot}:Function = ${lexical("AVM2")}.newfunction(${method});`;
+    source.charge(line);
+    lines.push(line);
+  }
+  return lines;
 };
 
 export const classDeclaration = (
   input: AbcCursor,
   source: ScriptExpressions,
-  { index, definition, names }: ClassExport,
-  limits: {
-    maxStack: number;
-    scopeLimit: number;
-    parameterNames?: readonly (string | null)[];
-  },
+  record: ClassExport,
+  limits: ExportLimits,
   lexical: (text: string) => string,
 ): boolean => {
+  const { index, definition, names } = record;
   const bytes = input.reader.bytes;
   if (
     bytes[0] !== 0xd0 ||
@@ -76,9 +146,11 @@ export const classDeclaration = (
     )
       return false;
   }
+  if (cursor.byte() !== 0x58 || cursor.uint() !== index) return false;
+  const functions = isInterface
+    ? []
+    : staticFunctions(cursor, source, record, limits, lexical);
   if (
-    cursor.byte() !== 0x58 ||
-    cursor.uint() !== index ||
     (!isInterface && cursor.byte() !== 0x1d) ||
     cursor.byte() !== 0x68 ||
     cursor.uint() !== names.get(name)
@@ -110,6 +182,7 @@ export const classDeclaration = (
     header +=
       (isInterface ? " extends " : " implements ") +
       interfaces.map(identifier).join(", ");
+  if (functions.length) header += " {\n" + functions.join("\n") + "\n}";
   source.emit(header);
   input.offset = start;
   return true;
