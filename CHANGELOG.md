@@ -167,6 +167,8 @@
 
 - Read ActionScript 1 and 2 function, method and constructor calls with literal arguments in SWF listings. [#3614](https://github.com/morluto/rea/issues/3614).
 
+- Recover ActionScript 3 switch tables with returning arms, including shared case labels. [#3614](https://github.com/morluto/rea/issues/3614).
+
 - Recover early returns and paired return values in conditional ActionScript 3 methods. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Read named functions, conditional branches and simple loops in SWF ActionScript 1 and 2. Unsupported control flow leaves the original action list available for extraction. [#3614](https://github.com/morluto/rea/issues/3614).

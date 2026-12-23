@@ -1,3 +1,4 @@
+import { Avm2Switch } from "./swfAvm2Switch.js";
 import type { AbcCursor } from "./swfAbcCursor.js";
 import { ScriptStop, type ScriptExpressions } from "./swfActionSource.js";
 
@@ -17,19 +18,25 @@ const block = (text: string) =>
   text ? `{\n  ${text.replaceAll("\n", "\n  ")}\n}` : "{}";
 
 const branchTarget = (input: AbcCursor) => {
-  const raw = input.byte() | (input.byte() << 8) | (input.byte() << 16);
-  return input.offset + ((raw << 8) >> 8);
+  const delta = input.signed24();
+  return input.offset + delta;
 };
 
 export class Avm2Branches {
   readonly #arms: Arm[] = [];
+  #switch: Avm2Switch | undefined;
   #testStart = 0;
   #label: number | undefined;
 
   constructor(readonly source: ScriptExpressions) {}
 
   get active(): boolean {
-    return this.#arms.length !== 0;
+    return this.#switch !== undefined || this.#arms.length !== 0;
+  }
+
+  startSwitch(input: AbcCursor) {
+    if (this.active) throw new ScriptStop("unsupported", this.source.offset);
+    this.#switch = new Avm2Switch(this.source, input);
   }
 
   #requireEmpty() {
@@ -38,6 +45,7 @@ export class Avm2Branches {
   }
 
   beforeInstruction() {
+    if (this.#switch) return this.#switch.beforeInstruction();
     const source = this.source;
     let arm = this.#arms.at(-1);
     while (arm && source.offset >= arm.end) {
@@ -61,8 +69,9 @@ export class Avm2Branches {
   }
 
   afterReturn(input: AbcCursor) {
+    if (this.#switch) return this.#switch.afterReturn(input);
     const arm = this.#arms.at(-1);
-    if (!arm || input.offset === arm.end) return;
+    if (!arm || input.offset === arm.end) return false;
     if (input.offset > arm.end) throw new ScriptStop("malformed", arm.end);
     if (input.offset + 4 !== arm.end || input.byte() !== 0x10)
       throw new ScriptStop("unsupported", this.source.offset);
@@ -71,9 +80,11 @@ export class Avm2Branches {
     if (target < 0 || target > end)
       throw new ScriptStop("malformed", input.offset - 4);
     if (target !== end) throw new ScriptStop("unsupported", input.offset - 4);
+    return false;
   }
 
   branch(op: number, input: AbcCursor) {
+    if (this.#switch) throw new ScriptStop("unsupported", this.source.offset);
     const source = this.source;
     const target = branchTarget(input);
     const parent = this.#arms.at(-1);

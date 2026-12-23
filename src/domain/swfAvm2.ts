@@ -121,6 +121,9 @@ export const inferAvm2 = (
           case 0x09:
             branches.markLabel();
             break;
+          case 0x1b:
+            branches.startSwitch(input);
+            break;
           case 0x24:
             source.push(String((input.byte() << 24) >> 24));
             break;
@@ -185,7 +188,7 @@ export const inferAvm2 = (
             if (op === 0x48) source.emit(`return ${source.pop().text};`);
             else if (branches.active) source.emit("return;");
             if (branches.active) {
-              branches.afterReturn(input);
+              if (branches.afterReturn(input)) return source.finish();
               break;
             }
             if (input.offset !== body.length) return fail("unsupported");
