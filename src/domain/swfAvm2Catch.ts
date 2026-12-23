@@ -502,8 +502,12 @@ export const guardedBlock = (
           },
         },
   );
-  const { caught, frame, startAt, destination } =
-    handler ?? handlerStart(input, region, strings);
+  const {
+    caught,
+    frame,
+    startAt,
+    destination: target,
+  } = handler ?? handlerStart(input, region, strings);
   checkHandler(limits, region, caught, frame);
   const type = region.type?.text;
   if (type) {
@@ -516,11 +520,14 @@ export const guardedBlock = (
   }
   const bytes = input.reader.bytes;
   const prefix = `try ${block(main)} catch (caught${caught}:${type ?? "*"})`;
+  let destination = target;
+  if (handler && !shared && destination !== undefined) {
+    input.offset = startAt;
+    input.skipDebug(strings, destination);
+    if (input.offset === destination) destination = undefined;
+  }
   const finalVoid = destination === bytes.length - 1 && bytes.at(-1) === 0x47;
-  if (
-    destination !== undefined &&
-    (shared || (handler && destination > startAt && !finalVoid))
-  ) {
+  if (destination !== undefined && (shared || (handler && !finalVoid))) {
     let reachesTail = shared;
     const fallback =
       destination === startAt
@@ -537,7 +544,7 @@ export const guardedBlock = (
     if (tail) source.emit(tail);
   } else {
     let stop = bytes.length;
-    if (destination !== undefined && !(handler && destination === startAt)) {
+    if (destination !== undefined) {
       if (!finalVoid) throw new ScriptStop("unsupported", region.end);
       stop--;
     }
