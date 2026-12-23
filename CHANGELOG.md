@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Read V8 code caches from Electron 45.8.2 and other builds whose header has a 32-byte source field, instead of refusing them as malformed. When that field holds a digest, the result reports an unknown source length. Thanks @mvanhorn.
+
 - Stop suggesting `raw-binary` and the any-file tools when an ELF, Mach-O or MZ header is cut short; the refusal now points at the reported truncation instead. [#23586](https://github.com/morluto/rea/issues/23586). Thanks @njagan04.
 
 - Locate nonzero block padding in plain and gzip tar archives and report unknown inventory coverage while retaining readable members. [#23551](https://github.com/morluto/rea/issues/23551).
