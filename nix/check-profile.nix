@@ -26,6 +26,7 @@ let
       --replace-fail "${nodejs}/bin" "${nextNode}/bin"
     chmod +x "$root/scripts/rea.mjs"
     ln -s "$root/scripts/rea.mjs" "$out/bin/rea"
+    ln -s "$root/scripts/rea.mjs" "$out/bin/rea-agents"
   '';
   systemPath = buildEnv {
     name = "system-path";
@@ -45,6 +46,26 @@ runCommand "rea-profile-check" { nativeBuildInputs = [ jq ]; } ''
   jq -e '.status == "ready"' setup.json
   jq -e --arg cli "$cli" '.mcpServers.rea | .command == $cli and .args == ["mcp"]' .claude.json
   cp .claude.json before.json
+
+  editorCli="$HOME/.nix-profile/bin/rea-agents"
+  setupEditors() {
+    env -i HOME="$HOME" PATH=/no-ambient-tools "$1" setup --client codex --client cursor --skill=false --yes --json
+  }
+  setupEditors "$editorCli" > editors.json
+  jq -e '.status == "ready"' editors.json
+  cp .codex/config.toml before.toml
+  cp .cursor/mcp.json cursor.json
+  jq -e --arg cli "$editorCli" '.mcpServers.rea | .command == $cli and .args == ["mcp"]' cursor.json
+  ${nodejs}/bin/node - "$editorCli" <<'JS'
+  const assert = require("node:assert/strict");
+  const fs = require("node:fs");
+  const cli = process.argv[2];
+  const { parse } = require("node:module").createRequire(fs.realpathSync(cli))("smol-toml");
+  const saved = parse(fs.readFileSync("before.toml", "utf8")).mcp_servers.rea;
+  assert.equal(saved.command, cli);
+  assert.deepEqual(saved.args, ["mcp"]);
+  JS
+
   mapfile -t command < <(jq -r '.mcpServers.rea | .command, .args[]' .claude.json)
   cat > record.cjs <<'JS'
   const fs = require("node:fs");
@@ -60,6 +81,14 @@ runCommand "rea-profile-check" { nativeBuildInputs = [ jq ]; } ''
     cmp expected selected
     jq -e '.healthy and .inventory.tools.observed > 0' mcp.json
     cmp before.json .claude.json
+    if ! test "$editorCli" -ef "$cli"; then
+      echo "Profile launchers must select the same REA script" >&2
+      exit 1
+    fi
+    setupEditors "$cli" > editors-again.json
+    jq -e '.status == "ready" and .appliedActions == []' editors-again.json
+    cmp before.toml .codex/config.toml
+    cmp cursor.json .cursor/mcp.json
   }
   checkGeneration ${nodejs} ${rea}
   ln -sfn ${systemPath} .nix-profile
