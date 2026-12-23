@@ -302,9 +302,11 @@ so on. The first unconditional write to a local creates a name based on
 its register number, such as `local3`. Later reads, assignments and integer
 updates use the same name. A read before initialization, a first write
 inside a branch or a name collision can prevent reconstruction. When
-an integer update leaves the old value for an immediate return or local
-write, a temporary such as `saved22` preserves it. The number identifies
-the update's byte offset in the method.
+an integer update leaves the old value for an immediate return, local
+write or indexed read, a temporary such as `saved22` preserves it. The
+number identifies the update's byte offset in the method. For
+`items[i++]`, a separate temporary holds the collection before the
+increment, even when a call supplies the collection.
 
 `reconstruction` describes that body alone. The reader
 can infer calls, property reads and writes, literal values, arithmetic,

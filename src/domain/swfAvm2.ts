@@ -200,6 +200,11 @@ export const inferAvm2 = (
       for (let i = 0; i < count; i++) values.push(source.pop().text);
       return values.reverse().join(", ");
     };
+    const readIndex = () => {
+      if (input.byte() !== 0x66 || address() !== null)
+        return fail("unsupported");
+      source.push(member(null));
+    };
     while (input.offset < body.length) {
       source.offset = input.offset;
       branches.beforeInstruction();
@@ -445,7 +450,12 @@ export const inferAvm2 = (
             break;
           case 0xc2:
           case 0xc3:
-            locals.updateInteger(input.uint(), op === 0xc2 ? "+" : "-", input);
+            locals.updateInteger(
+              input.uint(),
+              op === 0xc2 ? "+" : "-",
+              input,
+              readIndex,
+            );
             break;
           case 0xf0:
             input.uint();
