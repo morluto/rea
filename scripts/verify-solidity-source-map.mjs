@@ -33,12 +33,12 @@ const functionSpans = (ast) => {
   return spans;
 };
 
-const decode = (compiled, code, supplied) => {
+const decode = async (compiled, code, supplied) => {
   const { object } =
     compiled.contracts[UNIT][CONTRACT].evm[
       code === "creation" ? "bytecode" : "deployedBytecode"
     ];
-  const result = decodeSoliditySourceMap(compiled, {
+  const result = await decodeSoliditySourceMap(compiled, {
     sourceUnit: UNIT,
     contract: CONTRACT,
     code,
@@ -46,6 +46,7 @@ const decode = (compiled, code, supplied) => {
     suppliedSources: new Map([[UNIT, supplied]]),
     ipfsCid: ipfsFileCid,
     maxSnippetBytes: Number.MAX_SAFE_INTEGER,
+    checkpoint: async () => {},
   });
   assert.ok(result.ok, JSON.stringify(result));
   return result.value;
@@ -84,7 +85,7 @@ for (const viaIR of [false, true])
         compiled.contracts[UNIT][CONTRACT].evm[
           code === "creation" ? "bytecode" : "deployedBytecode"
         ];
-      const { association, coverage, mappings, sources } = decode(
+      const { association, coverage, mappings, sources } = await decode(
         compiled,
         code,
         source,
@@ -94,7 +95,7 @@ for (const viaIR of [false, true])
       assert.equal(coverage.entries, node.sourceMap.split(";").length);
       assert.equal(coverage.invalid_entry, 0);
       assert.equal(coverage.unknown_source_id, 0);
-      assert.equal(coverage.truncated_push, false);
+      assert.equal(coverage.truncated_instruction, 0);
 
       const texts = new Map([
         [compiled.sources[UNIT].id, source],
@@ -133,7 +134,7 @@ for (const viaIR of [false, true])
         entryPoints += 1;
       }
 
-      const altered = decode(
+      const altered = await decode(
         compiled,
         code,
         Buffer.concat([source, Buffer.from("\n")]),

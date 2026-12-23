@@ -63,16 +63,17 @@ deployed contract can differ from it, and no on-chain code is compared.
 
 ### Status of each PC
 
-| `status`                | Meaning                                                 |
-| ----------------------- | ------------------------------------------------------- |
-| `mapped`                | The compiler attributed the instruction to a source     |
-| `compiler_internal`     | The compiler recorded no source for the instruction     |
-| `not_instruction_start` | The PC is inside PUSH data; see `instruction.start_pc`  |
-| `beyond_map`            | Data after the mapped code, such as the metadata        |
-| `out_of_range`          | The PC is past the end of the bytecode                  |
-| `unknown_source_id`     | The source ID is not in the file                        |
-| `invalid_entry`         | The source map entry is malformed                       |
-| `association_mismatch`  | The map has more entries than the code has instructions |
+| `status`                | Meaning                                                   |
+| ----------------------- | --------------------------------------------------------- |
+| `mapped`                | The compiler attributed the instruction to a source       |
+| `compiler_internal`     | The compiler recorded no source for the instruction       |
+| `truncated_instruction` | The bytecode ends inside this PUSH, so no source is shown |
+| `not_instruction_start` | The PC is inside PUSH data; see `instruction.start_pc`    |
+| `beyond_map`            | Data after the mapped code, such as the metadata          |
+| `out_of_range`          | The PC is past the end of the bytecode                    |
+| `unknown_source_id`     | The source ID is not in the file                          |
+| `invalid_entry`         | The source map entry is malformed                         |
+| `association_mismatch`  | The map has more entries than the code has instructions   |
 
 `span` holds byte offsets into the UTF-8 source, not character offsets.
 `source.kind` is `original` or `generated` (compiler-written Yul). If

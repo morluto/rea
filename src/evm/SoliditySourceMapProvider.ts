@@ -32,6 +32,7 @@ import {
   completedStableArtifactObservation,
   projectStableArtifactFailure,
   readStableArtifact,
+  yieldArtifactRead,
   type ArtifactFilePrimaryFacts,
 } from "../resources/index.js";
 import { ipfsFileCid } from "./IpfsFileHash.js";
@@ -125,7 +126,7 @@ export class SoliditySourceMapProvider implements SoliditySourceMapPort {
           });
         current = artifactFile;
         observed = artifact.identity;
-        const decoded = decodeSoliditySourceMap(compilerOutput, {
+        const decoded = await decodeSoliditySourceMap(compilerOutput, {
           sourceUnit: input.source_unit,
           contract: input.contract,
           code: input.code,
@@ -135,6 +136,7 @@ export class SoliditySourceMapProvider implements SoliditySourceMapPort {
           ),
           ipfsCid: ipfsFileCid,
           maxSnippetBytes: input.max_snippet_bytes,
+          checkpoint: () => yieldArtifactRead(options?.signal),
         });
         assertArtifactReadActive(options?.signal);
         if (!decoded.ok) throw decodingFailure(input, decoded.error);

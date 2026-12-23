@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import {
   decodeSoliditySourceMap,
@@ -49,21 +49,22 @@ const request = (
     source === undefined ? [] : [[UNIT, Buffer.from(source)]],
   ),
   maxSnippetBytes: 240,
+  checkpoint: async () => {},
   ...extra,
 });
-const decode = (artifact: unknown, input: SoliditySourceMapRequest) => {
-  const result = decodeSoliditySourceMap(artifact, input);
+const decode = async (artifact: unknown, input: SoliditySourceMapRequest) => {
+  const result = await decodeSoliditySourceMap(artifact, input);
   if (!result.ok) throw new Error(result.error.kind);
   return soliditySourceMapDecodingSchema.parse(result.value);
 };
-const failure = (artifact: unknown, input = request([0])) => {
-  const result = decodeSoliditySourceMap(artifact, input);
+const failure = async (artifact: unknown, input = request([0])) => {
+  const result = await decodeSoliditySourceMap(artifact, input);
   return result.ok ? "decoded" : result.error.kind;
 };
 
 describe("instruction and entry association", () => {
-  it("joins entries to byte PCs across PUSH immediates", () => {
-    const { association, mappings } = decode(
+  it("joins entries to byte PCs across PUSH immediates", async () => {
+    const { association, mappings } = await decode(
       output({
         object: PUSH0 + PUSH1 + PUSH32 + STOP,
         sourceMap: "0:1:0:-:0;1:1;2:1;3:1",
@@ -86,8 +87,8 @@ describe("instruction and entry association", () => {
     ]);
   });
 
-  it("names the containing instruction for a PC inside PUSH data", () => {
-    const { mappings } = decode(
+  it("names the containing instruction for a PC inside PUSH data", async () => {
+    const { mappings } = await decode(
       output({ object: PUSH32 + STOP, sourceMap: "0:1:0:-:0;" }),
       request([20], "a"),
     );
@@ -99,8 +100,8 @@ describe("instruction and entry association", () => {
     });
   });
 
-  it("reports data after the map without decoding it as a truncated PUSH", () => {
-    const { mappings, coverage } = decode(
+  it("reports data after the map without decoding it as a truncated PUSH", async () => {
+    const { mappings, coverage } = await decode(
       output({ object: `${STOP}fe7f00`, sourceMap: "0:1:0:-:0" }),
       request([1, 2, 4]),
     );
@@ -112,24 +113,39 @@ describe("instruction and entry association", () => {
     expect(coverage).toMatchObject({
       instructions: 1,
       bytes_beyond_map: 3,
-      truncated_push: false,
+      truncated_instruction: 0,
     });
   });
 
-  it("flags a mapped PUSH that runs past the object", () => {
-    const { mappings, coverage } = decode(
-      output({ object: "61ff", sourceMap: "0:1:0:-:0" }),
-      request([0]),
+  it("keeps the range of a truncated PUSH but no verified source", async () => {
+    const artifact = (object: string) =>
+      output({ object, sourceMap: "0:1:0:-:0" });
+    const complete = await decode(artifact("61ffff"), request([0], "a"));
+    expect(complete.mappings[0]?.source?.snippet?.text).toBe("a");
+    const { sources, mappings, coverage } = await decode(
+      artifact("61ff"),
+      request([0, 1], "a"),
     );
-    expect(mappings[0]?.instruction).toMatchObject({ end_pc: 2 });
+    expect(sources[0]?.binding).toBe("verified");
+    expect(mappings).toMatchObject([
+      {
+        status: "truncated_instruction",
+        instruction: { start_pc: 0, end_pc: 2, opcode: "0x61" },
+        span: null,
+        source: null,
+      },
+      { status: "not_instruction_start", span: null, source: null },
+    ]);
     expect(coverage).toMatchObject({
-      truncated_push: true,
+      entries: 1,
+      mapped: 0,
+      truncated_instruction: 1,
       bytes_beyond_map: 0,
     });
   });
 
-  it("withholds every span when entries outnumber instructions", () => {
-    const { association, mappings } = decode(
+  it("withholds every span when entries outnumber instructions", async () => {
+    const { association, mappings } = await decode(
       output({ object: STOP, sourceMap: "0:1:0:-:0;;" }),
       request([0], "a"),
     );
@@ -141,8 +157,8 @@ describe("instruction and entry association", () => {
     });
   });
 
-  it("maps nothing from an empty source map", () => {
-    const { mappings, coverage } = decode(
+  it("maps nothing from an empty source map", async () => {
+    const { mappings, coverage } = await decode(
       output({ object: STOP, sourceMap: "" }),
       request([0]),
     );
@@ -152,18 +168,20 @@ describe("instruction and entry association", () => {
 });
 
 describe("source map entries", () => {
-  const rows = (sourceMap: string) =>
-    decode(
-      output({
-        object: STOP.repeat(sourceMap.split(";").length),
-        sourceMap,
-      }),
-      request(sourceMap.split(";").map((_, index) => index)),
+  const rows = async (sourceMap: string) =>
+    (
+      await decode(
+        output({
+          object: STOP.repeat(sourceMap.split(";").length),
+          sourceMap,
+        }),
+        request(sourceMap.split(";").map((_, index) => index)),
+      )
     ).mappings;
 
-  it("inherits omitted fields and whole entries", () => {
+  it("inherits omitted fields and whole entries", async () => {
     expect(
-      rows("5:7:0:-:0;;:2:::1;9::::;::-1:o").map((row) => [
+      (await rows("5:7:0:-:0;;:2:::1;9::::;::-1:o")).map((row) => [
         row.span?.start,
         row.span?.length,
         row.jump,
@@ -179,8 +197,8 @@ describe("source map entries", () => {
     ]);
   });
 
-  it("keeps an absent modifier depth unknown", () => {
-    expect(rows("0:1:0:i")[0]).toMatchObject({
+  it("keeps an absent modifier depth unknown", async () => {
+    expect((await rows("0:1:0:i"))[0]).toMatchObject({
       status: "mapped",
       jump: "i",
       modifier_depth: null,
@@ -195,25 +213,28 @@ describe("source map entries", () => {
     ["source below -1", "0:1:-2:-:0"],
     ["extra field", "0:1:0:-:0:9"],
     ["unsafe integer", "99999999999999999999:1:0:-:0"],
-  ])("rejects an entry with %s", (_, sourceMap) => {
-    expect(rows(sourceMap)[0]).toMatchObject({
+  ])("rejects an entry with %s", async (_, sourceMap) => {
+    expect((await rows(sourceMap))[0]).toMatchObject({
       status: "invalid_entry",
       span: null,
       source: null,
     });
   });
 
-  it("inherits valid fields past an entry with an extra field", () => {
+  it("inherits valid fields past an entry with an extra field", async () => {
     expect(
-      rows("3:1:0:-:0:9;").map(({ status, span }) => [status, span?.start]),
+      (await rows("3:1:0:-:0:9;")).map(({ status, span }) => [
+        status,
+        span?.start,
+      ]),
     ).toEqual([
       ["invalid_entry", undefined],
       ["mapped", 3],
     ]);
   });
 
-  it("recovers after an invalid field is replaced", () => {
-    expect(rows("x:1:0:-:0;;4").map(({ status }) => status)).toEqual([
+  it("recovers after an invalid field is replaced", async () => {
+    expect((await rows("x:1:0:-:0;;4")).map(({ status }) => status)).toEqual([
       "invalid_entry",
       "invalid_entry",
       "mapped",
@@ -222,7 +243,7 @@ describe("source map entries", () => {
 });
 
 describe("source identity and snippets", () => {
-  it("resolves one generated id to the selected code kind's own text", () => {
+  it("resolves one generated id to the selected code kind's own text", async () => {
     const artifact = output(
       {
         object: STOP,
@@ -235,18 +256,19 @@ describe("source identity and snippets", () => {
         generatedSources: [yul(1, "init")],
       },
     );
-    const text = (code: "creation" | "deployed") =>
-      decode(artifact, request([0], undefined, { code })).mappings[0]?.source;
-    expect(text("deployed")).toMatchObject({
+    const text = async (code: "creation" | "deployed") =>
+      (await decode(artifact, request([0], undefined, { code }))).mappings[0]
+        ?.source;
+    expect(await text("deployed")).toMatchObject({
       kind: "generated",
       language: "Yul",
       snippet: { text: "runs" },
     });
-    expect(text("creation")).toMatchObject({ snippet: { text: "init" } });
+    expect(await text("creation")).toMatchObject({ snippet: { text: "init" } });
   });
 
-  it("does not borrow a generated source from the other code kind", () => {
-    const decoded = decode(
+  it("does not borrow a generated source from the other code kind", async () => {
+    const decoded = await decode(
       output(
         { object: STOP, sourceMap: "0:4:1:-:0" },
         {
@@ -265,10 +287,10 @@ describe("source identity and snippets", () => {
     });
   });
 
-  it("counts UTF-8 bytes for spans and lines", () => {
+  it("counts UTF-8 bytes for spans and lines", async () => {
     const source = "// Grüße 🚀\ncontract";
     const start = Buffer.byteLength("// Grüße 🚀\n");
-    const { mappings } = decode(
+    const { mappings } = await decode(
       output({ object: STOP, sourceMap: `${String(start)}:8:0:-:0` }),
       request([0], source),
     );
@@ -279,19 +301,14 @@ describe("source identity and snippets", () => {
     });
   });
 
-  it("numbers lines around a newline and scans each source once", () => {
-    const source = Buffer.from("a\nb\n\nc");
-    const search = vi.spyOn(source, "indexOf");
-    const { mappings } = decode(
-      output({ object: STOP.repeat(6), sourceMap: "0:1:0:-:0;1;2;3;4;5" }),
-      request([0, 1, 2, 3, 4, 5, 5, 5], undefined, {
-        suppliedSources: new Map([[UNIT, source]]),
-      }),
+  it("numbers lines around newlines in any PC order", async () => {
+    const { mappings } = await decode(
+      output({ object: STOP.repeat(6), sourceMap: "5:1:0:-:0;1;2;3;4;0" }),
+      request([0, 1, 2, 3, 4, 5, 0], "a\nb\n\nc"),
     );
     expect(mappings.map((row) => row.source?.line)).toEqual([
-      1, 1, 2, 2, 3, 4, 4, 4,
+      4, 1, 2, 2, 3, 1, 4,
     ]);
-    expect(search).toHaveBeenCalledTimes(4);
   });
 
   it.each([
@@ -300,8 +317,8 @@ describe("source identity and snippets", () => {
     ["end is past the source", "0:9", "out_of_range"],
     ["start is negative", "-1:1", "out_of_range"],
     ["length is negative", "2:-1", "out_of_range"],
-  ])("gives no snippet when the %s", (_, span, span_status) => {
-    const { mappings } = decode(
+  ])("gives no snippet when the %s", async (_, span, span_status) => {
+    const { mappings } = await decode(
       output({ object: STOP, sourceMap: `${span}:0:-:0` }),
       request([0], "éab"),
     );
@@ -311,8 +328,8 @@ describe("source identity and snippets", () => {
     });
   });
 
-  it("gives no snippet for a source that was not verified", () => {
-    const { mappings } = decode(
+  it("gives no snippet for a source that was not verified", async () => {
+    const { mappings } = await decode(
       output({ object: STOP, sourceMap: "0:1:0:-:0" }),
       request([0]),
     );
@@ -330,33 +347,38 @@ describe("source identity and snippets", () => {
     ["unverified", "no_recorded_content", metadataFor({ urls: ["bzzr://1"] })],
     ["unverified", "no_recorded_content", '{"sources":{}}'],
     ["unverified", "no_metadata", ""],
-  ])("binds a supplied source as %s (%s)", (binding, reason, metadata) => {
-    const { sources, mappings } = decode(
-      output({ object: STOP, sourceMap: "0:1:0:-:0" }, undefined, metadata),
-      request([0], "ab", { ipfsCid: () => "x" }),
-    );
-    expect(sources).toEqual([{ name: UNIT, binding, reason }]);
-    expect(mappings[0]?.source).toMatchObject(
-      binding === "verified"
-        ? { span_status: "verified", snippet: { text: "a" } }
-        : { span_status: "source_unverified", snippet: null },
-    );
-  });
+  ])(
+    "binds a supplied source as %s (%s)",
+    async (binding, reason, metadata) => {
+      const { sources, mappings } = await decode(
+        output({ object: STOP, sourceMap: "0:1:0:-:0" }, undefined, metadata),
+        request([0], "ab", { ipfsCid: () => "x" }),
+      );
+      expect(sources).toEqual([{ name: UNIT, binding, reason }]);
+      expect(mappings[0]?.source).toMatchObject(
+        binding === "verified"
+          ? { span_status: "verified", snippet: { text: "a" } }
+          : { span_status: "source_unverified", snippet: null },
+      );
+    },
+  );
 
-  it("explains a source that cannot be compared", () => {
+  it("explains a source that cannot be compared", async () => {
     const artifact = output({ object: STOP, sourceMap: "0:1:0:-:0" });
-    const reason = (extra: Partial<SoliditySourceMapRequest>) =>
-      decode(artifact, request([0], "a", extra)).sources[0]?.reason;
-    expect(reason({ ipfsCid: () => undefined })).toBe(
+    const reason = async (extra: Partial<SoliditySourceMapRequest>) =>
+      (await decode(artifact, request([0], "a", extra))).sources[0]?.reason;
+    expect(await reason({ ipfsCid: () => undefined })).toBe(
       "source_exceeds_hashable_size",
     );
     expect(
-      reason({ suppliedSources: new Map([["Other.sol", Buffer.from("a")]]) }),
+      await reason({
+        suppliedSources: new Map([["Other.sol", Buffer.from("a")]]),
+      }),
     ).toBe("unknown_source");
   });
 
-  it("truncates a long snippet at a character boundary", () => {
-    const { mappings } = decode(
+  it("truncates a long snippet at a character boundary", async () => {
+    const { mappings } = await decode(
       output({ object: STOP, sourceMap: "0:5:0:-:0" }),
       request([0], "aééé", { maxSnippetBytes: 4 }),
     );
@@ -377,21 +399,63 @@ describe("artifact admission", () => {
     ["malformed_artifact", { ...mapped, object: "0" }],
     ["malformed_artifact", { ...mapped, object: "zz" }],
     ["source_map_not_requested", { object: STOP }],
-  ])("reports %s", (kind, node) => {
-    expect(failure(output(node))).toBe(kind);
+  ])("reports %s", async (kind, node) => {
+    expect(await failure(output(node))).toBe(kind);
   });
 
-  it("requires the exact contract and code kind", () => {
+  it("requires the exact contract and code kind", async () => {
     const artifact = output(mapped);
-    expect(failure(artifact, request([0], undefined, { contract: "X" }))).toBe(
-      "contract_not_found",
-    );
     expect(
-      failure(artifact, request([0], undefined, { contract: "toString" })),
+      await failure(artifact, request([0], undefined, { contract: "X" })),
     ).toBe("contract_not_found");
     expect(
-      failure(artifact, request([0], undefined, { code: "creation" })),
+      await failure(
+        artifact,
+        request([0], undefined, { contract: "toString" }),
+      ),
+    ).toBe("contract_not_found");
+    expect(
+      await failure(artifact, request([0], undefined, { code: "creation" })),
     ).toBe("code_not_requested");
-    expect(failure([])).toBe("malformed_artifact");
+    expect(await failure([])).toBe("malformed_artifact");
+  });
+});
+
+describe("cooperative decoding", () => {
+  const stopAfter = (allowed: number) => {
+    let calls = 0;
+    return async () => {
+      calls += 1;
+      if (calls > allowed) throw new Error("stopped");
+    };
+  };
+
+  it.each([
+    [
+      "source map entries",
+      output({
+        object: STOP.repeat(140_000),
+        sourceMap: `0:1:0:-:0${";".repeat(139_999)}`,
+      }),
+      request([0]),
+    ],
+    [
+      "source lines",
+      output({
+        object: STOP,
+        sourceMap: "3000000:1:1:-:0",
+        generatedSources: [yul(1, "\n".repeat(3_000_001))],
+      }),
+      request([0]),
+    ],
+    [
+      "requested PCs",
+      output({ object: STOP, sourceMap: "0:1:0:-:0" }),
+      request(Array.from({ length: 1000 }, () => 0)),
+    ],
+  ])("can stop part way through %s", async (_, artifact, input) => {
+    await expect(
+      decodeSoliditySourceMap(artifact, { ...input, checkpoint: stopAfter(2) }),
+    ).rejects.toThrow("stopped");
   });
 });

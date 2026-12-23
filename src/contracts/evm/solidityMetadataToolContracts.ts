@@ -39,7 +39,7 @@ export const MAP_SOLIDITY_SOURCE_CONTRACT = {
   ...toolContractMetadata("map_solidity_source", evidenceEffects),
   kind: "artifact-provider",
   description:
-    "Map byte PCs in Solidity bytecode to source spans using the source map in a local solc Standard JSON output file. Select the source unit, contract and code kind (creation or deployed). Each PC reports its instruction, jump marker, modifier depth and original or compiler-generated source, or why it has none: compiler_internal, not_instruction_start, beyond_map, out_of_range, unknown_source_id, invalid_entry or association_mismatch. Lines and snippets appear only for generated sources and for supplied source files whose bytes match the compiler metadata. Offline: no compilation, execution, chain access or source retrieval. PCs refer to the artifact's bytecode, not to a deployed contract.",
+    "Map byte PCs in Solidity bytecode to source spans using the source map in a local solc Standard JSON output file. Select the source unit, contract and code kind (creation or deployed). Each PC reports its instruction, jump marker, modifier depth and original or compiler-generated source, or why it has none: compiler_internal, truncated_instruction, not_instruction_start, beyond_map, out_of_range, unknown_source_id, invalid_entry or association_mismatch. Lines and snippets appear only for generated sources and for supplied source files whose bytes match the compiler metadata. Offline: no compilation, execution, chain access or source retrieval. PCs refer to the artifact's bytecode, not to a deployed contract.",
   inputSchema: mapSoliditySourceInputSchema,
   outputSchema: evidenceResultOf(soliditySourceMapReportSchema),
   examples: [

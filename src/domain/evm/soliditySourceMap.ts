@@ -64,6 +64,7 @@ const mappingSchema = z.strictObject({
     "compiler_internal",
     "unknown_source_id",
     "invalid_entry",
+    "truncated_instruction",
     "not_instruction_start",
     "beyond_map",
     "out_of_range",
@@ -116,8 +117,8 @@ export const soliditySourceMapDecodingSchema = z.strictObject({
     compiler_internal: count,
     unknown_source_id: count,
     invalid_entry: count,
+    truncated_instruction: count,
     bytes_beyond_map: count,
-    truncated_push: z.boolean(),
   }),
   sources: z.array(soliditySourceBindingSchema),
   mappings: z.array(mappingSchema),
@@ -149,6 +150,7 @@ export interface SoliditySourceMapRequest {
   readonly suppliedSources: ReadonlyMap<string, Uint8Array>;
   readonly ipfsCid: (content: Uint8Array) => string | undefined;
   readonly maxSnippetBytes: number;
+  readonly checkpoint: () => Promise<void>;
 }
 
 interface CodeNode {
@@ -301,11 +303,14 @@ function* readEntries(sourceMap: string): Generator<MapEntry | null> {
 const IPFS_URL = "dweb:/ipfs/";
 const PUSH0 = 0x5f;
 const PUSH32 = 0x7f;
+const ENTRIES_PER_CHECKPOINT = 65_536;
+const BYTES_PER_CHECKPOINT = 1024 * 1024;
+const MAPPINGS_PER_CHECKPOINT = 256;
 
-const joinEntries = (
+const joinEntries = async (
   { code, sourceMap }: Pick<CodeNode, "code" | "sourceMap">,
   sources: ReadonlyMap<number, Source>,
-  pcs: readonly number[],
+  { pcs, checkpoint }: Pick<SoliditySourceMapRequest, "pcs" | "checkpoint">,
 ) => {
   const wanted = new Set(pcs);
   const located = new Map<number, LocatedPc>();
@@ -314,18 +319,28 @@ const joinEntries = (
     compiler_internal: 0,
     unknown_source_id: 0,
     invalid_entry: 0,
+    truncated_instruction: 0,
   };
   let entries = 0;
   let instructions = 0;
   let mappedEnd = 0;
   for (const entry of readEntries(sourceMap)) {
+    if (entries > 0 && entries % ENTRIES_PER_CHECKPOINT === 0)
+      await checkpoint();
     entries += 1;
-    statuses[entryStatus(entry, sources)] += 1;
     const opcode = code[mappedEnd];
-    if (opcode === undefined) continue;
+    if (opcode === undefined) {
+      statuses[entryStatus(entry, sources)] += 1;
+      continue;
+    }
     const start = mappedEnd;
     const width = opcode > PUSH0 && opcode <= PUSH32 ? opcode - PUSH0 : 0;
     mappedEnd = start + 1 + width;
+    statuses[
+      mappedEnd > code.length
+        ? "truncated_instruction"
+        : entryStatus(entry, sources)
+    ] += 1;
     for (let pc = start; pc < mappedEnd; pc += 1)
       if (wanted.has(pc))
         located.set(pc, {
@@ -407,45 +422,49 @@ const entryStatus = (
   return sources.has(entry.sourceId) ? "mapped" : "unknown_source_id";
 };
 
-type LineLookup = (bytes: Uint8Array, offset: number) => number;
+type SourceLines = ReadonlyMap<Source, ReadonlyMap<number, number>>;
 
-const createLineLookup = (): LineLookup => {
-  const indexed = new Map<Uint8Array, readonly number[]>();
-  const newlinesIn = (bytes: Uint8Array): readonly number[] => {
-    const known = indexed.get(bytes);
-    if (known !== undefined) return known;
-    const newlines: number[] = [];
-    for (
-      let next = bytes.indexOf(0x0a);
-      next !== -1;
-      next = bytes.indexOf(0x0a, next + 1)
-    )
-      newlines.push(next);
-    indexed.set(bytes, newlines);
-    return newlines;
-  };
-  return (bytes, offset) => {
-    const newlines = newlinesIn(bytes);
-    let low = 0;
-    let high = newlines.length;
-    while (low < high) {
-      const middle = Math.floor((low + high) / 2);
-      if (newlines[middle]! < offset) low = middle + 1;
-      else high = middle;
+const countSourceLines = async (
+  located: ReadonlyMap<number, LocatedPc>,
+  sources: ReadonlyMap<number, Source>,
+  checkpoint: SoliditySourceMapRequest["checkpoint"],
+): Promise<SourceLines> => {
+  const starts = new Map<Source, Set<number>>();
+  for (const { entry } of located.values()) {
+    const source = entry === null ? undefined : sources.get(entry.sourceId);
+    if (entry === null || source?.bytes === undefined) continue;
+    if (entry.start > source.bytes.length) continue;
+    const known = starts.get(source);
+    if (known === undefined) starts.set(source, new Set([entry.start]));
+    else known.add(entry.start);
+  }
+  const lines = new Map<Source, ReadonlyMap<number, number>>();
+  for (const [source, offsets] of starts) {
+    const numbered = new Map<number, number>();
+    let line = 1;
+    let position = 0;
+    for (const offset of [...offsets].sort((left, right) => left - right)) {
+      for (; position < offset; position += 1) {
+        if (source.bytes?.[position] === 0x0a) line += 1;
+        if (position % BYTES_PER_CHECKPOINT === 0) await checkpoint();
+      }
+      numbered.set(offset, line);
     }
-    return low + 1;
-  };
+    lines.set(source, numbered);
+  }
+  return lines;
 };
 
 const isContinuationByte = (byte: number | undefined): boolean =>
   byte !== undefined && (byte & 0xc0) === 0x80;
 
 const describeSource = (
-  { name, kind, language, bytes }: Source,
+  source: Source,
   { start, length }: MapEntry,
   maxSnippetBytes: number,
-  lineAt: LineLookup,
+  lines: SourceLines,
 ): NonNullable<SoliditySourceMapping["source"]> => {
+  const { name, kind, language, bytes } = source;
   const without = (
     span_status: "source_unverified" | "out_of_range" | "not_char_boundary",
   ) => ({ name, kind, language, span_status, line: null, snippet: null });
@@ -465,7 +484,7 @@ const describeSource = (
     kind,
     language,
     span_status: "verified",
-    line: lineAt(bytes, start),
+    line: lines.get(source)?.get(start) ?? null,
     snippet: { text, truncated: snippetEnd < end },
   };
 };
@@ -477,32 +496,34 @@ const generatedSourcesStatus = (
   return generated.length === 0 ? "none" : "present";
 };
 
-export const decodeSoliditySourceMap = (
+export const decodeSoliditySourceMap = async (
   compilerOutput: unknown,
   request: SoliditySourceMapRequest,
-): Result<SoliditySourceMapDecoding, SoliditySourceMapFailure> => {
+): Promise<Result<SoliditySourceMapDecoding, SoliditySourceMapFailure>> => {
   const output = compilerOutputSchema.safeParse(compilerOutput);
   if (!output.success) return malformed(output.error);
   const node = selectCodeNode(output.data.contracts, request);
   if (!node.ok) return node;
   const { metadata, code, generatedSources } = node.value;
   const recorded = recordedSources(metadata);
-  const bindings = [...request.suppliedSources].map((supplied) =>
-    bindSource(supplied, output.data.sources, recorded, request.ipfsCid),
-  );
+  const bindings: SoliditySourceBinding[] = [];
+  for (const supplied of request.suppliedSources) {
+    await request.checkpoint();
+    bindings.push(
+      bindSource(supplied, output.data.sources, recorded, request.ipfsCid),
+    );
+  }
   const verified = new Map(
     [...request.suppliedSources].filter(
       (_, index) => bindings[index]?.binding === "verified",
     ),
   );
   const sources = indexSources(output.data.sources, generatedSources, verified);
-  const { entries, instructions, mappedEnd, statuses, located } = joinEntries(
-    node.value,
-    sources,
-    request.pcs,
-  );
+  await request.checkpoint();
+  const { entries, instructions, mappedEnd, statuses, located } =
+    await joinEntries(node.value, sources, request);
   const aligned = instructions === entries;
-  const lineAt = createLineLookup();
+  const lines = await countSourceLines(located, sources, request.checkpoint);
 
   const mapPc = (pc: number): SoliditySourceMapping => {
     const row = (
@@ -531,6 +552,7 @@ export const decodeSoliditySourceMap = (
       opcode: `0x${byteToHex(opcode)}`,
     };
     if (pc !== start) return row("not_instruction_start", { instruction });
+    if (end > code.length) return row("truncated_instruction", { instruction });
     const status = entryStatus(entry, sources);
     if (entry === null) return row(status, { instruction });
     const source = sources.get(entry.sourceId);
@@ -549,9 +571,16 @@ export const decodeSoliditySourceMap = (
       source:
         source === undefined
           ? null
-          : describeSource(source, entry, request.maxSnippetBytes, lineAt),
+          : describeSource(source, entry, request.maxSnippetBytes, lines),
     });
   };
+
+  const mappings: SoliditySourceMapping[] = [];
+  for (const pc of request.pcs) {
+    if (mappings.length > 0 && mappings.length % MAPPINGS_PER_CHECKPOINT === 0)
+      await request.checkpoint();
+    mappings.push(mapPc(pc));
+  }
 
   return ok({
     bytecode: { sha256: sha256Hex(code), bytes: code.length },
@@ -562,9 +591,8 @@ export const decodeSoliditySourceMap = (
       instructions,
       ...statuses,
       bytes_beyond_map: Math.max(0, code.length - mappedEnd),
-      truncated_push: mappedEnd > code.length,
     },
     sources: bindings,
-    mappings: request.pcs.map(mapPc),
+    mappings,
   });
 };

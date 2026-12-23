@@ -107,6 +107,36 @@ describe("map_solidity_source", () => {
     });
   });
 
+  it("honors cancellation that arrives while decoding", async () => {
+    const entries = 200_000;
+    const input = mapSoliditySourceInputSchema.parse(
+      await files(
+        compilerOutput({
+          object: "00".repeat(entries),
+          sourceMap: `6:13:0:-:0${";".repeat(entries - 1)}`,
+        }),
+      ),
+    );
+    const controller = new AbortController();
+    const pcs = new Proxy(input.pcs, {
+      get: (target, key, receiver) => {
+        if (key === Symbol.iterator) setImmediate(() => controller.abort());
+        return Reflect.get(target, key, receiver) as unknown;
+      },
+    });
+    const provider = new SoliditySourceMapProvider();
+    const result = await provider.inspect(
+      { ...input, pcs },
+      { signal: controller.signal },
+    );
+    await provider.close();
+    expect(!result.ok && result.error).toMatchObject({
+      _tag: "AnalysisCancelledError",
+      partialObservation: { path: input.path },
+      argumentObservations: [{ argument: "sources.0.path" }],
+    });
+  });
+
   it("keeps every completed read when a later source or stage fails", async () => {
     const input = await files();
     const [first] = input.sources;
