@@ -492,6 +492,7 @@ const readVectorTable = (bytes: Buffer, offset: number): VectorTable | null => {
   if (resetCode >= 0x40000000) return null;
 
   const resetRegion = (resetCode >>> 24) & 0xff;
+  const stackRegion = (sp >>> 24) & 0xff;
   for (const reservedIdx of [8, 9, 10]) {
     const word = readUint32At(bytes, offset + reservedIdx * 4, true);
     if (
@@ -510,7 +511,11 @@ const readVectorTable = (bytes: Buffer, offset: number): VectorTable | null => {
     if (word === 0) continue;
     if ((word & 1) !== 1 || word === 0xffffffff) return null;
     const codeAddr = (word & ~1) >>> 0;
-    if (((codeAddr >>> 24) & 0xff) !== resetRegion) return null;
+    const region = (codeAddr >>> 24) & 0xff;
+    if (region !== resetRegion) {
+      if (region === stackRegion) continue;
+      return null;
+    }
     validVectors += 1;
     if (codeAddr < lowestHandler) lowestHandler = codeAddr;
   }

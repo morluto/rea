@@ -377,6 +377,18 @@ describe("scanFirmwareArchitectureCandidates load address after a bootloader", (
     expect(candidate?.rationale).toContain("48 of 48 code pointers");
   });
 
+  it("keeps a vector table whose HardFault handler runs from RAM", async () => {
+    const image = buildLinkedImage({ base: 0x10000000 });
+    image.writeUInt32LE(0x200000c1, 12);
+    const candidate = await vectorTableCandidate(image);
+    expect(candidate?.load_base_candidates?.[0]).toMatchObject({
+      base_address: "0x10000000",
+      valid_exception_vectors: 5,
+    });
+    image.writeUInt32LE(0x300000c1, 12);
+    expect(await vectorTableCandidate(image)).toBeUndefined();
+  });
+
   it("asks for Reset as the entry when the table address cannot be a VTOR value", async () => {
     const image = buildLinkedImage({ base: 0x8020 });
     const candidate = await vectorTableCandidate(image);
