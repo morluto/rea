@@ -191,6 +191,28 @@ describe("ELF layout ranges against the file end", () => {
     });
   });
 
+  it("ignores the unused file fields of an inactive PT_NULL row", () => {
+    const bytes = patched(image, (copy) => {
+      copy.writeUInt32LE(0, PHOFF + 24);
+      copy.writeUInt32LE(999_999, PHOFF + 4);
+      copy.writeUInt32LE(100_000, PHOFF + 16);
+    });
+    expect(coverageOf(bytes)).toEqual(coverageOf(image));
+  });
+
+  it("keeps the Qualcomm header role active on a PT_NULL row", () => {
+    const bytes = patched(image, (copy) => {
+      copy.writeUInt32LE(999_999, PHOFF + 4);
+      copy.writeUInt32LE(100_000, PHOFF + 16);
+    });
+    expect(coverageOf(bytes)).toEqual({
+      coverage: "unknown",
+      limitations: [
+        "program header 0 segment range 999999+100000 exceeds the 848-byte file",
+      ],
+    });
+  });
+
   it("reports bytes appended after the last segment as unknown", () => {
     expect(coverageOf(Buffer.concat([image, Buffer.alloc(64, 0x41)]))).toEqual({
       coverage: "unknown",
@@ -236,16 +258,23 @@ describe("ELF layout ranges against the file end", () => {
     });
   });
 
-  it("accounts a section header table at the file end", () => {
-    const bytes = patched(Buffer.concat([image, Buffer.alloc(40)]), (copy) => {
-      copy.writeUInt32LE(image.length, 32);
-      copy.writeUInt16LE(1, 48);
-    });
-    expect(coverageOf(bytes)).toEqual({
-      coverage: "complete",
-      limitations: [],
-    });
-  });
+  it.each([40, 44])(
+    "accounts a section header table with a %i-byte stride at EOF",
+    (stride) => {
+      const bytes = patched(
+        Buffer.concat([image, Buffer.alloc(2 * stride)]),
+        (copy) => {
+          copy.writeUInt32LE(image.length, 32);
+          copy.writeUInt16LE(stride, 46);
+          copy.writeUInt16LE(2, 48);
+        },
+      );
+      expect(coverageOf(bytes)).toEqual({
+        coverage: "complete",
+        limitations: [],
+      });
+    },
+  );
 
   it("reports a section header table past the file end", () => {
     const bytes = patched(image, (copy) => {
@@ -260,19 +289,34 @@ describe("ELF layout ranges against the file end", () => {
     });
   });
 
-  it("reports a section header entry size that is not the class size", () => {
+  it("reports a section header entry smaller than the fixed record", () => {
     const bytes = patched(image, (copy) => {
       copy.writeUInt32LE(image.length, 32);
-      copy.writeUInt16LE(56, 46);
+      copy.writeUInt16LE(39, 46);
       copy.writeUInt16LE(1, 48);
     });
     expect(coverageOf(bytes)).toEqual({
       coverage: "unknown",
-      limitations: [
-        "section header entry size 56 is not the ELF32 size; the section header table is unknown",
-      ],
+      limitations: ["invalid ELF section header table entry width"],
     });
   });
+
+  it.each([
+    [0, "ELF section table is missing"],
+    [PHOFF - 1, "ELF section header table overlaps the fixed header"],
+  ] as const)(
+    "rejects a declared section table at offset %i",
+    (offset, reason) => {
+      const bytes = patched(image, (copy) => {
+        copy.writeUInt32LE(offset, 32);
+        copy.writeUInt16LE(1, 48);
+      });
+      expect(coverageOf(bytes)).toEqual({
+        coverage: "unknown",
+        limitations: [reason],
+      });
+    },
+  );
 
   it("names bytes past the examined ranges when section contents follow the table", () => {
     const bytes = patched(

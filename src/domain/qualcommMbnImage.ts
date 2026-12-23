@@ -4,21 +4,25 @@ import {
   readUint32At,
   safeUnsignedBinaryNumber,
 } from "./binaryContainer.js";
+import { readElfFixedHeader } from "./elfFixedHeader.js";
 import {
-  elfFixedHeaderWidth,
-  readElfFixedHeader,
-  type ElfFixedHeader,
-} from "./elfFixedHeader.js";
+  elfEntryHasFileRange,
+  elfTableStructureFailure,
+  validateElfSectionTableFields,
+  type ElfTableDeclarations,
+} from "./elfDeclaredRanges.js";
 import {
   elfProgramHeaderWidth,
   readElfProgramHeader,
 } from "./elfProgramHeader.js";
 import { readElfRawTableDeclarations } from "./elfRawTableDeclarations.js";
+import { err, ok, type Result } from "./result.js";
 import { CoverageAccumulator } from "./coverageAccumulator.js";
 
 const HEADER_BYTES = { 3: 40, 5: 40, 6: 48 } as const;
 export const QUALCOMM_MBN_MAX_HEADER_BYTES = HEADER_BYTES[6];
 const HASH_SEGMENT_TYPE = 2;
+const ELF_HEADER_SEGMENT_TYPE = 7;
 const EXTENDED_PROGRAM_COUNT = 0xffff;
 const UINT32_MAX = 0xffff_ffff;
 const HASH_SIZES = [32, 48, 20] as const;
@@ -360,15 +364,8 @@ export const hasQualcommMbnHeader = (
 ): boolean =>
   !hasElfMagic(bytes) && readLegacyHeader(bytes, fileSize).kind === "header";
 
-interface ElfPreface {
+interface ElfPreface extends ElfTableDeclarations {
   readonly kind: "preface";
-  readonly header: ElfFixedHeader;
-  readonly programOffset: bigint;
-  readonly programWidth: number;
-  readonly programCount: number;
-  readonly sectionOffset: bigint;
-  readonly sectionWidth: number;
-  readonly sectionCount: number;
 }
 
 const readElfPreface = (
@@ -379,16 +376,7 @@ const readElfPreface = (
   if (!header.ok) return unrecognized(header.error);
   const tables = readElfRawTableDeclarations(prefix, header.value);
   if (!tables.ok) return unrecognized(tables.error.message);
-  return {
-    kind: "preface",
-    header: header.value,
-    programOffset: tables.value.programs.offset,
-    programWidth: tables.value.programs.width,
-    programCount: tables.value.programs.count,
-    sectionOffset: tables.value.sections.offset,
-    sectionWidth: tables.value.sections.width,
-    sectionCount: tables.value.sections.count,
-  };
+  return { kind: "preface", header: header.value, ...tables.value };
 };
 
 interface ElfFindings {
@@ -412,9 +400,9 @@ const elfInspection = (
   byteOrder: preface.header.byteOrder,
   machine: preface.header.machine,
   programHeaderCount:
-    preface.programCount === EXTENDED_PROGRAM_COUNT
+    preface.programs.count === EXTENDED_PROGRAM_COUNT
       ? null
-      : preface.programCount,
+      : preface.programs.count,
   hashSegment,
   furtherHashSegments: findings.furtherHashSegments,
   facet,
@@ -433,31 +421,31 @@ export const qualcommMbnElfTableSpan = (
 ): QualcommMbnByteSpan | QualcommMbnInspection => {
   const preface = readElfPreface(prefix, fileSize);
   if (preface.kind !== "preface") return preface;
-  if (preface.programCount === EXTENDED_PROGRAM_COUNT)
+  if (preface.programs.count === EXTENDED_PROGRAM_COUNT)
     return unreadElfTable(
       preface,
       "program header count 65535 is the ELF extended numbering sentinel; the hash segment is unknown",
     );
-  const offset = safeUnsignedBinaryNumber(preface.programOffset);
+  const offset = safeUnsignedBinaryNumber(preface.programs.offset);
   const expected = elfProgramHeaderWidth(preface.header.elfClass);
   if (offset === null)
     return unreadElfTable(
       preface,
       "program header offset does not fit in a safe integer; the hash segment is unknown",
     );
-  if (preface.programCount > 0 && preface.programWidth !== expected)
+  if (preface.programs.count > 0 && preface.programs.width !== expected)
     return unreadElfTable(
       preface,
-      `program header entry size ${String(preface.programWidth)} is not the ELF${String(preface.header.elfClass)} size; the hash segment is unknown`,
+      `program header entry size ${String(preface.programs.width)} is not the ELF${String(preface.header.elfClass)} size; the hash segment is unknown`,
     );
-  const bytes = preface.programCount * preface.programWidth;
+  const bytes = preface.programs.count * preface.programs.width;
   if (
     !Number.isSafeInteger(bytes) ||
     offset > fileSize ||
     bytes > fileSize - offset
   )
     return unreadElfTable(preface, tablePastFile(fileSize));
-  if (preface.programCount === 0)
+  if (preface.programs.count === 0)
     return elfInspection(preface, null, null, elfFindings([], []));
   return { kind: "span", offset, length: bytes };
 };
@@ -495,20 +483,33 @@ const locatedHash = (row: ProgramRow): QualcommMbnHashSegment => ({
   fileSize: row.fileSize,
 });
 
-const hashHeaderRefusal = (
+const hashHeaderSpan = (
   row: ProgramRow,
   fileSize: number,
-): string | null => {
+): Result<QualcommMbnByteSpan, string> => {
   if (row.fileOffset === null || row.fileSize === null)
-    return `hash segment program header ${String(row.index)} file offset or size does not fit in a safe integer`;
+    return err(
+      `hash segment program header ${String(row.index)} file offset or size does not fit in a safe integer`,
+    );
   if (row.fileSize === 0)
-    return `hash segment program header ${String(row.index)} declares no file bytes`;
+    return err(
+      `hash segment program header ${String(row.index)} declares no file bytes`,
+    );
   const remaining = row.fileOffset > fileSize ? 0 : fileSize - row.fileOffset;
   if (remaining < HEADER_BYTES[5])
-    return `hash segment program header ${String(row.index)} has ${String(remaining)} bytes left in the ${String(fileSize)}-byte file, fewer than 40`;
-  if (Math.min(row.fileSize, remaining) < HEADER_BYTES[5])
-    return `hash segment program header ${String(row.index)} declares ${String(row.fileSize)} file bytes, fewer than a 40-byte MBN header`;
-  return null;
+    return err(
+      `hash segment program header ${String(row.index)} has ${String(remaining)} bytes left in the ${String(fileSize)}-byte file, fewer than 40`,
+    );
+  const available = Math.min(row.fileSize, remaining);
+  if (available < HEADER_BYTES[5])
+    return err(
+      `hash segment program header ${String(row.index)} declares ${String(row.fileSize)} file bytes, fewer than a 40-byte MBN header`,
+    );
+  return ok({
+    kind: "span",
+    offset: row.fileOffset,
+    length: Math.min(QUALCOMM_MBN_MAX_HEADER_BYTES, available),
+  });
 };
 
 const selectElfHashSegment = (
@@ -552,36 +553,21 @@ export const qualcommMbnHashHeaderSpan = (
   const selected = selectElfHashSegment(prefix, table, fileSize);
   if (selected.kind !== "hash-segment") return selected;
   const { preface, rows, first, extras } = selected;
-  const layout = elfLayoutLimitations(preface, rows, fileSize);
-  const refusal = hashHeaderRefusal(first, fileSize);
-  if (refusal !== null)
-    return elfInspection(
-      preface,
-      locatedHash(first),
-      null,
-      elfFindings(
-        [refusal, ...layout, ...extras.limitations],
-        extras.furtherHashSegments,
-      ),
-    );
-  const offset = first.fileOffset;
-  const fileLength = first.fileSize;
-  if (offset === null || fileLength === null)
-    return elfInspection(
-      preface,
-      locatedHash(first),
-      null,
-      elfFindings(
-        [...layout, ...extras.limitations],
-        extras.furtherHashSegments,
-      ),
-    );
-  const length = Math.min(
-    QUALCOMM_MBN_MAX_HEADER_BYTES,
-    fileLength,
-    fileSize - offset,
+  const span = hashHeaderSpan(first, fileSize);
+  if (span.ok) return span.value;
+  return elfInspection(
+    preface,
+    locatedHash(first),
+    null,
+    elfFindings(
+      [
+        span.error,
+        ...elfLayoutLimitations(preface, rows, fileSize),
+        ...extras.limitations,
+      ],
+      extras.furtherHashSegments,
+    ),
   );
-  return { kind: "span", offset, length };
 };
 
 interface HashCandidate {
@@ -717,19 +703,17 @@ const elfLayoutLimitations = (
   fileSize: number,
 ): string[] => {
   const limitations: string[] = [];
-  let declaredEnd: number = elfFixedHeaderWidth(preface.header.elfClass);
+  let declaredEnd = preface.header.headerSize;
   const accountTable = (
     role: string,
-    offset: bigint,
-    width: number,
-    count: number,
+    { offset, width, count }: ElfTableDeclarations["programs"],
   ): void => {
     if (count === 0) return;
     const start = safeUnsignedBinaryNumber(offset);
     const bytes = width * count;
     if (start === null || !Number.isSafeInteger(bytes)) {
       limitations.push(`${role} offset or size does not fit in a safe integer`);
-      declaredEnd = Math.max(declaredEnd, fileSize);
+      declaredEnd = fileSize;
       return;
     }
     if (exceedsEnd(start, bytes, fileSize))
@@ -743,35 +727,32 @@ const elfLayoutLimitations = (
       );
     declaredEnd = Math.max(declaredEnd, start + bytes);
   };
-  accountTable(
-    "program header table",
-    preface.programOffset,
-    elfProgramHeaderWidth(preface.header.elfClass),
-    rows.length,
-  );
-  const sectionWidth = preface.header.elfClass === 64 ? 64 : 40;
-  if (preface.sectionCount === 0 && preface.sectionOffset !== 0n) {
-    limitations.push(
-      "section header count uses ELF extended numbering; the section header table is unknown",
-    );
-    declaredEnd = Math.max(declaredEnd, fileSize);
-  } else if (
-    preface.sectionCount > 0 &&
-    preface.sectionWidth !== sectionWidth
-  ) {
-    limitations.push(
-      `section header entry size ${String(preface.sectionWidth)} is not the ELF${String(preface.header.elfClass)} size; the section header table is unknown`,
-    );
-    declaredEnd = Math.max(declaredEnd, fileSize);
-  } else
-    accountTable(
-      "section header table",
-      preface.sectionOffset,
-      preface.sectionWidth,
-      preface.sectionCount,
-    );
+  accountTable("program header table", preface.programs);
+  const { sections } = preface;
+  const fields = validateElfSectionTableFields(preface);
+  const sectionFailure = !fields.ok
+    ? fields.error
+    : sections.count === 0 && sections.offset !== 0n
+      ? "section header count uses ELF extended numbering; the section header table is unknown"
+      : elfTableStructureFailure(
+          "section",
+          { ...sections, count: BigInt(sections.count) },
+          preface.header,
+        );
+  if (sectionFailure === undefined)
+    accountTable("section header table", sections);
+  else {
+    limitations.push(sectionFailure);
+    declaredEnd = fileSize;
+  }
   for (const row of rows) {
     if (row.fileSize === 0) continue;
+    if (
+      !elfEntryHasFileRange("program", row.type) &&
+      row.segmentType !== HASH_SEGMENT_TYPE &&
+      row.segmentType !== ELF_HEADER_SEGMENT_TYPE
+    )
+      continue;
     if (row.fileOffset === null || row.fileSize === null) {
       limitations.push(
         `program header ${String(row.index)} file offset or size does not fit in a safe integer`,

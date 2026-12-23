@@ -124,7 +124,10 @@ within both the program header’s `p_filesz` range and the file. A region that
 crosses either bound remains in declared metadata with a range limitation and
 is omitted from extraction.
 
-Segment ranges are also checked against the file itself. A program
+REA checks file ranges for active segments, including Qualcomm header
+and hash segments marked `PT_NULL`. Other `PT_NULL` rows are inactive.
+The section header table occupies its declared number of records at the
+declared stride, including any padding after each fixed record. A program
 header whose `p_offset` and `p_filesz` run past the file end, slack
 inside the hash segment after the declared MBN image, and bytes after
 the examined segment and header-table ranges are limitations with
@@ -153,5 +156,5 @@ signature, a hash segment that is not an MBN header, program header count
 65535, a wrong entry size, a table past the file end, several hash segments,
 version 6 hash headers cut short, a version 5 segment with a reduced `p_filesz`,
 a hash count that does not match, ELF trailing bytes, hash-segment slack,
-segment ranges past the file end, and section header tables at and past the
-file end. Tests use synthetic images.
+inactive rows, segment ranges past the file end, padded section headers,
+and tables at and past the file end. Tests use synthetic images.
