@@ -1,3 +1,4 @@
+import type { AbcCursor } from "./swfAbcCursor.js";
 import {
   ScriptStop,
   scriptIdentifier,
@@ -53,6 +54,12 @@ export class Avm2Locals {
     return name;
   }
 
+  #reserve(name: string) {
+    if (this.#bindings.has(name) || this.#references.has(name))
+      throw new ScriptStop("unsupported", this.source.offset);
+    this.#bindings.add(name);
+  }
+
   assign(index: number, conditional: boolean) {
     const existing = this.#lookup(index);
     const value = this.source.pop();
@@ -62,16 +69,40 @@ export class Avm2Locals {
       return;
     }
     const name = `local${index}`;
-    if (conditional || this.#bindings.has(name) || this.#references.has(name))
-      throw new ScriptStop("unsupported", this.source.offset);
+    if (conditional) throw new ScriptStop("unsupported", this.source.offset);
+    this.#reserve(name);
     this.#names.set(index, name);
-    this.#bindings.add(name);
     this.source.emit(`var ${name} = ${value.text};`);
   }
 
-  updateInteger(index: number, delta: "+" | "-") {
+  updateInteger(index: number, delta: "+" | "-", input: AbcCursor) {
     const name = this.read(index);
-    if (index === 0) throw new ScriptStop("unsupported", this.source.offset);
-    this.source.emit(`${name} = int(int(${name}) ${delta} 1);`);
+    const source = this.source;
+    if (index === 0) throw new ScriptStop("unsupported", source.offset);
+    let saved: string | undefined;
+    if (source.stack.length) {
+      const code = input.reader.bytes;
+      const next =
+        code[input.offset] === 0x73
+          ? code[input.offset + 1]
+          : code[input.offset];
+      if (
+        source.stack.length !== 1 ||
+        source.pop().text !== name ||
+        !(
+          next === 0x48 ||
+          next === 0x63 ||
+          next === 0xd5 ||
+          next === 0xd6 ||
+          next === 0xd7
+        )
+      )
+        throw new ScriptStop("unsupported", source.offset);
+      saved = `saved${source.offset}`;
+      this.#reserve(saved);
+      source.emit(`var ${saved} = ${name};`);
+    }
+    source.emit(`${name} = int(int(${name}) ${delta} 1);`);
+    if (saved) source.push(saved);
   }
 }

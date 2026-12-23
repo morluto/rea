@@ -360,7 +360,7 @@ export const inferAvm2 = (
             break;
           case 0xc2:
           case 0xc3:
-            locals.updateInteger(input.uint(), op === 0xc2 ? "+" : "-");
+            locals.updateInteger(input.uint(), op === 0xc2 ? "+" : "-", input);
             break;
           case 0xf0:
             input.uint();
