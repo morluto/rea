@@ -44,6 +44,8 @@
         default = rea;
       });
 
+      formatter = forLinux (system: nixpkgs.legacyPackages.${system}.nixfmt);
+
       devShells = withToolchain (
         pkgs: nodejs: {
           default = pkgs.mkShell {
@@ -63,6 +65,15 @@
 
       checks = withToolchain (
         pkgs: nodejs: {
+          formatting =
+            pkgs.runCommand "rea-nix-format-check"
+              {
+                nativeBuildInputs = [ self.formatter.${pkgs.stdenv.hostPlatform.system} ];
+              }
+              ''
+                nixfmt --check ${./flake.nix} ${./nix}/*.nix
+                touch "$out"
+              '';
           native-addon = pkgs.callPackage ./nix/check-addon.nix {
             inherit nodejs;
             shell = self.devShells.${pkgs.stdenv.hostPlatform.system}.default;

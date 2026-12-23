@@ -291,6 +291,11 @@ the package's `dist.integrity`. Nix, web verification, and Termux use the
 same npm archive pin. Verify both architectures before advertising a new
 toolchain.
 
+Run `nix fmt -- flake.nix nix/*.nix` from the checkout root to format
+the Nix files with the version pinned by `flake.lock`. To check them
+without writing, use `nix fmt -- --check flake.nix nix/*.nix`.
+The same check runs in `nix flake check`.
+
 The Nix shell points `node-gyp` at the matching local headers through
 `npm_package_config_node_gyp_nodedir`. The `native-addon` flake check
 compiles and loads a small Node-API module. The lockfile hook uses the same
