@@ -4444,6 +4444,7 @@
 * **nix:** diagnose MCP failures in emulated NixOS guests ([#23735](https://github.com/morluto/rea/issues/23735)) ([9b9e141](https://github.com/morluto/rea/commit/9b9e141b00c82590f178890ccc208aa4841b9e0e))
 * **nix:** exercise setup, runtime repair, MCP and native terminals ([#23592](https://github.com/morluto/rea/issues/23592)) ([924092a](https://github.com/morluto/rea/commit/924092afee88ce784a7022050a9686f1efc6f216))
 * **nix:** exercise SWF inspection through the saved MCP command ([#23710](https://github.com/morluto/rea/issues/23710)) ([b1dd7a6](https://github.com/morluto/rea/commit/b1dd7a6fea0dfe40f27bbfaf135baead68216a74))
+* **nix:** verify installed ActionScript 3 inspection and extraction ([#23745](https://github.com/morluto/rea/issues/23745)) ([8202ed7](https://github.com/morluto/rea/commit/8202ed758191761d12f73e0d2bb00aaa9ab45c6d))
 * **nix:** verify system and per-user launchers in NixOS ([#23654](https://github.com/morluto/rea/issues/23654)) ([5abf9b4](https://github.com/morluto/rea/commit/5abf9b44c4f647103a9721329d6a2eeb26464a42))
 * **nuget:** reuse package identity coverage across adapters ([#20645](https://github.com/morluto/rea/issues/20645)) ([f99327f](https://github.com/morluto/rea/commit/f99327f5d4e18da5cd0b9060d7fd838f46f9f83f))
 * **oci:** compare image layout evidence and budget recovery across CLI and MCP ([#20486](https://github.com/morluto/rea/issues/20486)) ([321798a](https://github.com/morluto/rea/commit/321798a178f0184045479699f33f1cbb72a79610))
