@@ -36,6 +36,8 @@
 
 - Decode inline `data:` source maps in web bundle analysis without fetching them, and report only `data:` for them in passive script inventory. [#23275](https://github.com/morluto/rea/pull/23275). Thanks @sx4im.
 
+- Accept Playwright 1.65.2 HAR captures that contain a failed request or an IPv6 server address. [#23531](https://github.com/morluto/rea/pull/23531). Thanks @Plastic-time.
+
 - Link IL2CPP metadata past a false MetadataRegistration candidate whose count fields are imported ELF relocations. [#23332](https://github.com/morluto/rea/issues/23332). Thanks @thiagonaalmeida.
 
 - Compare normalized function text faster when many qualified symbols share the same suffix.
