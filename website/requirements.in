@@ -3,7 +3,7 @@ CairoSVG==2.9.1
 # Standard gettext PO/POT catalogs; no translation service is used by builds.
 polib==1.2.0
 # Read authored Markdown destinations for the website link checks.
-markdown-it-py==4.3.0
+markdown-it-py==4.4.0
 html5lib==1.1
 # Build Markdown reading pages and emit their YAML frontmatter.
 markdownify==1.2.4
