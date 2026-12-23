@@ -1187,11 +1187,14 @@ export const inspectApplePef = async (
     });
   }
 
-  const unaccounted = unaccountedBytes(
-    0,
-    source.length,
-    entries.map((entry) => ({ offset: entry.offset, size: entry.length })),
-  );
+  const clippedRanges = entries.flatMap((entry) => {
+    const start = Math.max(0, entry.offset);
+    const end = Math.min(source.length, entry.offset + entry.length);
+    return start < source.length && end > start
+      ? [{ offset: start, size: end - start }]
+      : [];
+  });
+  const unaccounted = unaccountedBytes(0, source.length, clippedRanges);
   if (unaccounted.firstOffset !== null)
     notes.add(
       unaccounted.ranges === 1 &&
