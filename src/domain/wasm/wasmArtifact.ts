@@ -10,23 +10,16 @@ import { constants as bufferConstants } from "node:buffer";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 export const WASM_TOOLS_VERSION = "1.264.0";
-export const WASM_TOOLS_ACCEPTED_RANGE = `>=${WASM_TOOLS_VERSION} <2.0.0`;
+export const WASM_TOOLS_ACCEPTED_RANGE = `>=${WASM_TOOLS_VERSION} <1.265.0`;
 export const WASM_TOOLS_RELEASE_LINE = `wasm-tools ${WASM_TOOLS_ACCEPTED_RANGE} (verified with ${WASM_TOOLS_VERSION})`;
 export const WASM_TOOLS_SOURCE_COMMIT =
   "9929c14cfcaf56a0024eb43f7e41495bcda14cbc";
 export const WASM_TOOLS_SOURCE =
   "https://github.com/bytecodealliance/wasm-tools";
 export const WASM_TOOLS_COMMAND_COUNT = 5;
-const WASM_TOOLS_MINIMUM_MINOR = Number(WASM_TOOLS_VERSION.split(".")[1]);
-const wasmToolsReleaseBanner = z
-  .string()
-  .regex(/^1\.\d+\.\d+$/u)
-  .refine(
-    (release) => Number(release.split(".")[1]) >= WASM_TOOLS_MINIMUM_MINOR,
-    {
-      message: `Expected one admitted wasm-tools release (^1.${String(WASM_TOOLS_MINIMUM_MINOR)}.0)`,
-    },
-  );
+const wasmToolsReleaseBanner = z.string().regex(/^1\.264\.\d+$/u, {
+  message: `Expected one admitted wasm-tools release (${WASM_TOOLS_ACCEPTED_RANGE})`,
+});
 
 const HISTORICAL_WABT_VERSION = "1.0.42";
 const HISTORICAL_WABT_SOURCE_COMMIT =

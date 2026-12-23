@@ -336,8 +336,9 @@ it("replays imported rebound WASM Evidence in views and comparisons", async () =
 it.each([
   { release: "1.264.0", knownCommit: true, accepted: true },
   { release: "1.264.0", knownCommit: false, accepted: true },
-  { release: "1.265.0", knownCommit: false, accepted: true },
-  { release: "1.265.0", knownCommit: true, accepted: false },
+  { release: "1.264.1", knownCommit: false, accepted: true },
+  { release: "1.264.1", knownCommit: true, accepted: false },
+  { release: "1.265.0", knownCommit: false, accepted: false },
 ])(
   "admits only release-consistent wasm-tools provenance ($release, known commit $knownCommit)",
   async ({ release, knownCommit, accepted }) => {

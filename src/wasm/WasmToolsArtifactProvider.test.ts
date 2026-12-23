@@ -59,7 +59,7 @@ const wasmToolsFailure = (
   ...dialect: Parameters<typeof wasmToolsFailureDialect>
 ) => classifyProviderFailure(cause, wasmToolsFailureDialect(...dialect));
 
-it("admits wasm-tools 1.x from the verified release but not older or 2.0 banners", () => {
+it("admits later patches of the verified wasm-tools release but no other release line", () => {
   expect(admitWasmToolsVersion("wasm-tools 1.263.0\n").status).toBe(
     "unsupported",
   );
@@ -72,12 +72,12 @@ it("admits wasm-tools 1.x from the verified release but not older or 2.0 banners
       `wasm-tools ${WASM_TOOLS_VERSION} (9929c14cf 2026-01-01)\n`,
     ).status,
   ).toBe("verified");
-  expect(admitWasmToolsVersion("wasm-tools 1.300.0\n")).toEqual({
+  expect(admitWasmToolsVersion("wasm-tools 1.264.1\n")).toEqual({
     status: "compatible",
-    version: "1.300.0",
-    limitation: wasmToolsReleaseLimitation("1.300.0"),
+    version: "1.264.1",
+    limitation: wasmToolsReleaseLimitation("1.264.1"),
   });
-  expect(admitWasmToolsVersion("wasm-tools 2.0.0\n").status).toBe(
+  expect(admitWasmToolsVersion("wasm-tools 1.265.0\n").status).toBe(
     "unsupported",
   );
   expect(
@@ -577,6 +577,7 @@ it("refuses a configured wasm-tools path that does not exist before workspace cr
 
 it.each([
   { label: "an earlier release", stdout: "wasm-tools 1.263.0\n", stderr: "" },
+  { label: "a later minor", stdout: "wasm-tools 1.265.0\n", stderr: "" },
   { label: "a WABT banner", stdout: "1.0.42\n", stderr: "" },
   { label: "an empty banner", stdout: "", stderr: "" },
   {
@@ -695,7 +696,7 @@ it("admits a compatible wasm-tools release and records the observed banner", asy
       return reply(
         input,
         command === "version"
-          ? { stdout: "wasm-tools 1.300.0\n" }
+          ? { stdout: "wasm-tools 1.264.1\n" }
           : successfulReply(command),
       );
     },
@@ -708,15 +709,15 @@ it("admits a compatible wasm-tools release and records the observed banner", asy
     });
     if (!result.ok) throw result.error;
     const report = wasmArtifactSchema.parse(result.value.result);
-    expect(report.tool_profile.release).toBe("1.300.0");
+    expect(report.tool_profile.release).toBe("1.264.1");
     expect(report.tool_profile.source_commit).toBeNull();
     expect(
       report.tool_profile.commands.map((command) => command.version_banner),
-    ).toEqual(WASM_TOOLS_COMMAND_ARGUMENTS.map(() => "wasm-tools 1.300.0\n"));
+    ).toEqual(WASM_TOOLS_COMMAND_ARGUMENTS.map(() => "wasm-tools 1.264.1\n"));
     expect(report.limitations).toContainEqual(
-      wasmToolsReleaseLimitation("1.300.0"),
+      wasmToolsReleaseLimitation("1.264.1"),
     );
-    expect(result.value.provider.version).toBe("wasm-tools@1.300.0");
+    expect(result.value.provider.version).toBe("wasm-tools@1.264.1");
   } finally {
     await provider.close();
   }
@@ -731,7 +732,7 @@ it("keeps the compatible-release warning when validation rejects the input", asy
       return reply(
         input,
         command === "version"
-          ? { stdout: "wasm-tools 1.300.0\n" }
+          ? { stdout: "wasm-tools 1.264.1\n" }
           : { stderr: INVALID_STDERR, exitCode: 1 },
       );
     },
@@ -746,7 +747,7 @@ it("keeps the compatible-release warning when validation rejects the input", asy
     expect(result.error.partialObservation).toMatchObject({
       normalized_result: { validation: "rejected-by-selected-profile" },
       limitations: expect.arrayContaining([
-        wasmToolsReleaseLimitation("1.300.0"),
+        wasmToolsReleaseLimitation("1.264.1"),
       ]),
     });
   } finally {

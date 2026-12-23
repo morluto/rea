@@ -20,22 +20,23 @@ the caller's requested interpretation; ordinary .hop database routing is unchang
 
 ## Configure wasm-tools
 
-Install [wasm-tools](https://github.com/bytecodealliance/wasm-tools) 1.264.0 or
-a later 1.x release:
+Install [wasm-tools](https://github.com/bytecodealliance/wasm-tools) 1.264.x:
 
-| Host    | Install                                                                                                                                                                                                           | Found without a setting                                                               |
-| ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| macOS   | `brew install wasm-tools`                                                                                                                                                                                         | PATH, then `/opt/homebrew/bin/wasm-tools` or `/usr/local/bin/wasm-tools`              |
-| Linux   | Copy `wasm-tools` from the `x86_64-linux` or `aarch64-linux` archive on the [release page](https://github.com/bytecodealliance/wasm-tools/releases) into `/usr/local/bin`, or `cargo install --locked wasm-tools` | PATH, then `/home/linuxbrew/.linuxbrew/bin/wasm-tools` or `/usr/local/bin/wasm-tools` |
-| Windows | Extract `wasm-tools.exe` from the `x86_64-windows` or `aarch64-windows` zip on the [release page](https://github.com/bytecodealliance/wasm-tools/releases), or `cargo install --locked wasm-tools`                | PATH only; otherwise set `REA_WASM_TOOLS_PATH`                                        |
+| Host    | Install                                                                                                                                                                                                                                | Found without a setting                                                               |
+| ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| macOS   | `brew install wasm-tools`, or `cargo install --locked wasm-tools@1.264.0` once Homebrew ships a later minor                                                                                                                            | PATH, then `/opt/homebrew/bin/wasm-tools` or `/usr/local/bin/wasm-tools`              |
+| Linux   | Copy `wasm-tools` from the `x86_64-linux` or `aarch64-linux` archive on the [release page](https://github.com/bytecodealliance/wasm-tools/releases/tag/v1.264.0) into `/usr/local/bin`, or `cargo install --locked wasm-tools@1.264.0` | PATH, then `/home/linuxbrew/.linuxbrew/bin/wasm-tools` or `/usr/local/bin/wasm-tools` |
+| Windows | Extract `wasm-tools.exe` from the `x86_64-windows` or `aarch64-windows` zip on the [release page](https://github.com/bytecodealliance/wasm-tools/releases/tag/v1.264.0), or `cargo install --locked wasm-tools@1.264.0`                | PATH only; otherwise set `REA_WASM_TOOLS_PATH`                                        |
 
 Distribution packages can be older than 1.264.0 (Debian 13 backports ships
-1.239.0), and REA refuses those releases. With no setting, REA uses the first
-executable `wasm-tools` on the PATH it was started with, then the fixed
+1.239.0), and REA refuses those releases. It also refuses later minor releases
+until they are verified: `wasm-tools print` changed its text in 1.260.0, and the
+options REA passes arrived in 1.260.0 and 1.263.0. With no setting, REA uses the
+first executable `wasm-tools` on the PATH it was started with, then the fixed
 locations above. They cover MCP clients launched from a desktop session, whose
-PATH often omits Homebrew. Relative PATH entries are skipped. `rea doctor`,
-`rea config` and an unavailable WASM result name the install step for the host
-they run on.
+PATH often omits Homebrew. Relative PATH entries are skipped. `rea doctor`, `rea
+config` and an unavailable WASM result name the install step for the host they
+run on.
 
 To use another copy, set `REA_WASM_TOOLS_PATH` to the absolute path of the
 executable (with `.exe` on Windows). To save it for subsequent CLI calls and MCP
@@ -83,11 +84,11 @@ stderr, including empty banners or warnings. Fix the reported executable, access
 or release rather than changing the module or repeating an unchanged call.
 `wasm-tools --version` must print `wasm-tools <release>` on stdout with empty
 stderr (a source build's ` (<commit> <date>)` suffix is accepted), and that
-release must fall within the accepted range (`>=1.264.0 <2.0.0`, verified with
-1.264.0). A release above 1.264.0 in that range is admitted: the observed banner
-becomes `tool_profile.release` and the `provider.version`, and the report states
-that only 1.264.0 was verified. For CLI calls, set the environment before the
-next invocation. For MCP, change the server's launch environment and
+release must fall within the accepted range (`>=1.264.0 <1.265.0`, verified with
+1.264.0). A later patch in that range is admitted: the observed banner becomes
+`tool_profile.release` and the `provider.version`, and the report states that
+only 1.264.0 was verified. For CLI calls, set the environment before the next
+invocation. For MCP, change the server's launch environment and
 restart/reconnect that server; exporting a variable in a different shell does
 not update a running server. REA never installs tools or relaxes version
 admission to recover.

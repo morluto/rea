@@ -1,7 +1,8 @@
 import { expect, it } from "vitest";
+import { WASM_TOOLS_VERSION } from "../domain/wasm/wasmArtifact.js";
 import {
   selectWasmToolsCommand,
-  WASM_TOOLS_RELEASES_URL,
+  WASM_TOOLS_RELEASE_URL,
   WASM_TOOLS_WELL_KNOWN_PATHS,
   wasmToolsInstallSteps,
 } from "./wasmToolsCommand.js";
@@ -110,7 +111,10 @@ it.each([
   ({ platform, homebrew, releases }) => {
     const steps = wasmToolsInstallSteps(platform);
     expect(steps.includes("brew install wasm-tools")).toBe(homebrew);
-    expect(steps.includes(WASM_TOOLS_RELEASES_URL)).toBe(releases);
+    expect(steps.includes(WASM_TOOLS_RELEASE_URL)).toBe(releases);
+    expect(steps).toContain(
+      `cargo install --locked wasm-tools@${WASM_TOOLS_VERSION}`,
+    );
     expect(steps).toContain("rea config --set REA_WASM_TOOLS_PATH=");
     for (const host of INSTALL_HOSTS)
       for (const path of WASM_TOOLS_WELL_KNOWN_PATHS[host] ?? [])
