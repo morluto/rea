@@ -16,7 +16,11 @@ const fileSchema = z.object({
 
 function testPath(root: string, name: string): string {
   const absolute = resolve(root, name);
-  if (sep === "/" && absolute === root + "/" + name) return name;
+  if (sep === "/" && root.startsWith("/")) {
+    const prefix = root + "/";
+    if (absolute === prefix + name) return name;
+    if (absolute.startsWith(prefix)) return absolute.slice(prefix.length);
+  }
   return relative(root, absolute).replaceAll(sep, "/");
 }
 
