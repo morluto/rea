@@ -35,7 +35,6 @@ import type { FirmwareDeadline } from "./FirmwareDeadline.js";
 import {
   firmwareFailureDialect,
   firmwareLimitRecovery,
-  type FirmwareFileSizeControl,
   firmwarePhaseInterruption,
   firmwareProcessLimitRecovery,
   firmwareSignalLimitError,
@@ -49,7 +48,12 @@ import {
   type ProviderProcessSnapshot,
   type SpawnedOwnedProviderProcess,
 } from "../process/ProviderProcess.js";
-import { extractionReportBytes, FIRMWARE_LIMITS } from "./FirmwareRelease.js";
+import {
+  firmwareFileSizeCap,
+  firmwareReportSizeRecovery,
+  type FirmwareOutputBudget,
+} from "./FirmwareFileSizeCap.js";
+import { FIRMWARE_LIMITS } from "./FirmwareRelease.js";
 import { FirmwareFileAccess } from "./FirmwareFiles.js";
 import {
   checkFirmwareStagingBudget,
@@ -182,40 +186,6 @@ export const resolveFirmwareCommand = async (
   };
 };
 
-interface FirmwareOutputBudget {
-  readonly bytes: number;
-  readonly entries: number;
-}
-
-export const firmwareFileSizeLimit = (
-  fileSizeCeiling: number,
-  budget?: FirmwareOutputBudget,
-): number =>
-  Math.min(
-    fileSizeCeiling,
-    Math.max(
-      budget?.bytes ?? 0,
-      budget === undefined
-        ? FIRMWARE_LIMITS.reportBytes
-        : extractionReportBytes(budget.entries),
-      FIRMWARE_LIMITS.diagnosticBytes,
-    ) + 1,
-  );
-
-const firmwareFileSizeControl = (
-  fileSizeCeiling: number,
-  budget?: FirmwareOutputBudget,
-): FirmwareFileSizeControl | undefined => {
-  if (budget === undefined) return undefined;
-  const limit = firmwareFileSizeLimit(fileSizeCeiling, budget);
-  const raises = (larger: FirmwareOutputBudget) =>
-    firmwareFileSizeLimit(fileSizeCeiling, larger) > limit;
-  if (raises({ ...budget, bytes: budget.bytes + 1 })) return "max_output_bytes";
-  return raises({ ...budget, entries: budget.entries + 1 })
-    ? "max_output_files"
-    : undefined;
-};
-
 export const runFirmwareCommand = async (context: {
   engine: string;
   operation: string;
@@ -229,25 +199,21 @@ export const runFirmwareCommand = async (context: {
   deadline: FirmwareDeadline;
   launcher?: FirmwareLauncher;
   resources: ArtifactResourceScope;
-  outputBudget?: { root: string; bytes: number; entries: number };
+  outputBudget?: FirmwareOutputBudget & { readonly root: string };
   acceptReportedExtractionFailure?: boolean;
   limiterProbe?: true;
   retainCleanup(supervisor: ProviderProcessSupervisor): void;
 }) => {
   const { engine, operation, signal } = context;
+  const fileSizeCap = firmwareFileSizeCap(
+    context.fileSizeCeiling,
+    context.outputBudget,
+  );
   const dialect = firmwareFailureDialect({
     engine,
     operation,
     phase: { signal, deadline: context.deadline },
   });
-  const fileSizeBytes = firmwareFileSizeLimit(
-    context.fileSizeCeiling,
-    context.outputBudget,
-  );
-  const fileSizeControl = firmwareFileSizeControl(
-    context.fileSizeCeiling,
-    context.outputBudget,
-  );
   const checkInterruption = () => {
     const failure = firmwarePhaseInterruption(
       operation,
@@ -267,7 +233,7 @@ export const runFirmwareCommand = async (context: {
             ...prlimitArgumentVector(
               {
                 address_space_bytes: FIRMWARE_LIMITS.addressSpaceBytes,
-                file_bytes: fileSizeBytes,
+                file_bytes: fileSizeCap.bytes,
                 cpu_seconds: FIRMWARE_LIMITS.cpuSeconds,
               },
               context.command,
@@ -317,8 +283,7 @@ export const runFirmwareCommand = async (context: {
       const signalLimit = firmwareSignalLimitError(
         operation,
         snapshot.signal,
-        fileSizeBytes,
-        fileSizeControl,
+        fileSizeCap,
         capturedOutput,
       );
       if (signalLimit !== undefined) return signalLimit;
@@ -329,7 +294,7 @@ export const runFirmwareCommand = async (context: {
             "Tool failed; inspect exit status and stderr for format, dependency, sandbox or resource-limit failures",
           ...capturedOutput,
         },
-        remediationAction: `Inspect exit status and stderr for format, dependency, sandbox, or resource-limit failures. ${firmwareProcessLimitRecovery(fileSizeBytes, fileSizeControl)} A format or dependency failure is not repaired by changing analysis_timeout_ms.`,
+        remediationAction: `Inspect exit status and stderr for format, dependency, sandbox, or resource-limit failures. ${firmwareProcessLimitRecovery(fileSizeCap)} A format or dependency failure is not repaired by changing analysis_timeout_ms.`,
       });
     }
     return undefined;
@@ -400,7 +365,7 @@ export const runFirmwareCommand = async (context: {
         root: context.outputBudget.root,
         maxBytes: context.outputBudget.bytes,
         maxEntries: context.outputBudget.entries,
-        fileSizeBytes,
+        fileSizeBytes: fileSizeCap.bytes,
         operation,
         signal,
         deadline: context.deadline,
@@ -477,21 +442,21 @@ export const readFirmwareCommandReport = async (context: {
   operation: string;
   execution: Awaited<ReturnType<typeof runFirmwareCommand>>;
   files: FirmwareFileAccess;
-  maxOutputFiles?: number;
+  fileSizeCeiling: number;
+  outputBudget?: FirmwareOutputBudget;
   signal?: AbortSignal;
   deadline?: FirmwareDeadline;
 }): Promise<unknown> => {
-  const { maxOutputFiles } = context;
-  const reportBytes =
-    maxOutputFiles === undefined
-      ? FIRMWARE_LIMITS.reportBytes
-      : extractionReportBytes(maxOutputFiles);
+  const fileSizeCap = firmwareFileSizeCap(
+    context.fileSizeCeiling,
+    context.outputBudget,
+  );
   try {
     return await context.files.report(
       context.path,
       context.operation,
       context.signal,
-      reportBytes,
+      fileSizeCap.reportBytes,
     );
   } catch (cause: unknown) {
     if (cause instanceof ArtifactReaderFailure) {
@@ -540,12 +505,7 @@ export const readFirmwareCommandReport = async (context: {
       });
     const reportFacts =
       "Review diagnostics.report_state, the exit status and captured stdout/stderr. REA did not retry or substitute an empty result. diagnostics.command and diagnostics.args record what ran; their workspace paths are REA-private and removed after the attempt, so they cannot be replayed as-is.";
-    const reportAllowance =
-      maxOutputFiles === undefined
-        ? firmwareLimitRecovery(
-            `The firmware report allowance is ${String(reportBytes)} bytes`,
-          )
-        : `The report allowance is ${String(reportBytes)} bytes for max_output_files ${String(maxOutputFiles)}. Increase max_output_files when it is below its schema maximum, or choose a smaller input or max_depth. Repeating the unchanged request fails the same way.`;
+    const reportAllowance = firmwareReportSizeRecovery(fileSizeCap);
     const observed =
       execution.exit_code === 0
         ? `${engine} exited successfully but left no usable report (${reportFailure}), so ${operation} produced no Evidence. A successful exit status is not an empty or complete result.`

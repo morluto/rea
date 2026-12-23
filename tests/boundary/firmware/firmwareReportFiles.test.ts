@@ -92,6 +92,7 @@ it.each([
       path,
       engine: "binwalk",
       operation: "inspect_firmware_regions",
+      fileSizeCeiling: Number.MAX_SAFE_INTEGER,
       execution: {
         stdout: { text: "", bytes: 0, observedBytes: 0 },
         stderr: { text: "", bytes: 0, observedBytes: 0 },
@@ -496,6 +497,7 @@ it.each([false, true])(
       path: "/work/report",
       engine: "binwalk",
       operation: "inspect_firmware_regions",
+      fileSizeCeiling: Number.MAX_SAFE_INTEGER,
       files,
       execution: {
         stdout: { text: "found output", bytes: 12, observedBytes: 12 },
@@ -553,6 +555,7 @@ it("retains the analysis timeout and command output while report cleanup is pend
     path: "/work/report",
     engine: "binwalk",
     operation: "inspect_firmware_regions",
+    fileSizeCeiling: Number.MAX_SAFE_INTEGER,
     files,
     deadline: {
       phase: "analysis",
@@ -605,6 +608,7 @@ const extractionReport = async (
   bytes: number,
   maxOutputFiles: number,
   exitCode: 0 | 1,
+  fileSizeCeiling = Number.MAX_SAFE_INTEGER,
 ) => {
   const root = await createTestTempDirectory("rea-firmware-report-");
   const path = join(root, "report.json");
@@ -615,7 +619,8 @@ const extractionReport = async (
     path,
     engine: "unblob",
     operation: "extract_firmware",
-    maxOutputFiles,
+    fileSizeCeiling,
+    outputBudget: { bytes: 1024, entries: maxOutputFiles },
     execution: {
       stdout: { text: "", bytes: 0, observedBytes: 0 },
       stderr: { text: "", bytes: 0, observedBytes: 0 },
@@ -653,11 +658,33 @@ it.each([0, 1] as const)(
       details: { diagnostics: { report_state: "oversized" } },
     });
     expect(projected.remediation.action).toContain(
-      `${String(extractionReportBytes(1))} bytes for max_output_files 1. Increase max_output_files`,
+      `${String(extractionReportBytes(1))} bytes for max_output_files 1. For a larger report, increase max_output_files above 1.`,
     );
     expect(projected.remediation.action).not.toContain("no runtime override");
     expect(projected.message.includes("exited successfully")).toBe(
       exitCode === 0,
     );
+  },
+);
+
+it.each([0, 1] as const)(
+  "names the inherited file-size limit that may have cut a report short after exit %i",
+  async (exitCode) => {
+    const inherited = 64 * 1024;
+    const failure = await extractionReport(inherited, 1, exitCode, inherited);
+    if (!(failure instanceof AnalysisError))
+      throw new Error("Expected a typed report failure");
+    const projected = projectAnalysisError(failure);
+    expect(projected).toMatchObject({
+      code: "unreadable_output",
+      details: { diagnostics: { report_state: "oversized" } },
+    });
+    expect(projected.remediation.action).toContain(
+      `REA inherited a ${String(inherited)}-byte file-size limit (RLIMIT_FSIZE)`,
+    );
+    expect(projected.remediation.action).not.toContain("max_output_files");
+    expect(
+      await extractionReport(inherited - 1, 1, exitCode, inherited),
+    ).toHaveLength(inherited - 3);
   },
 );

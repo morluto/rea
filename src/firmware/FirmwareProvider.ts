@@ -50,8 +50,8 @@ import {
   type FirmwareDeadline,
 } from "./FirmwareDeadline.js";
 import { admitFirmwareVersion } from "./FirmwareVersion.js";
+import { firmwareFileSizeCap } from "./FirmwareFileSizeCap.js";
 import {
-  firmwareFileSizeLimit,
   firmwareToolUnavailable,
   resolveFirmwareCommand,
   firmwareExecutionOutput,
@@ -492,6 +492,7 @@ export class FirmwareProvider implements FirmwareAnalysisPort {
           operation: request.operation,
           execution: processRun,
           files: this.#files,
+          fileSizeCeiling: command.fileSizeCeiling,
           signal,
           deadline,
         });
@@ -509,6 +510,10 @@ export class FirmwareProvider implements FirmwareAnalysisPort {
         raw = { report, execution: processRun, version_execution: versionRun };
       } else {
         const outputRoot = join(root.path, "extracted");
+        const outputBudget = {
+          bytes: request.input.max_output_bytes,
+          entries: request.input.max_output_files,
+        };
         const processRun = await run(
           [
             "--process-num",
@@ -525,11 +530,7 @@ export class FirmwareProvider implements FirmwareAnalysisPort {
             outputRoot,
             target.inputPath,
           ],
-          {
-            root: outputRoot,
-            bytes: request.input.max_output_bytes,
-            entries: request.input.max_output_files,
-          },
+          { root: outputRoot, ...outputBudget },
         );
         const report = await readFirmwareCommandReport({
           path: reportPath,
@@ -537,7 +538,8 @@ export class FirmwareProvider implements FirmwareAnalysisPort {
           operation: request.operation,
           execution: processRun,
           files: this.#files,
-          maxOutputFiles: request.input.max_output_files,
+          fileSizeCeiling: command.fileSizeCeiling,
+          outputBudget,
           signal,
           deadline,
         });
@@ -556,10 +558,7 @@ export class FirmwareProvider implements FirmwareAnalysisPort {
           outputRoot,
           request.input.max_output_bytes,
           request.input.max_output_files,
-          firmwareFileSizeLimit(command.fileSizeCeiling, {
-            bytes: request.input.max_output_bytes,
-            entries: request.input.max_output_files,
-          }),
+          firmwareFileSizeCap(command.fileSizeCeiling, outputBudget).bytes,
           request.operation,
           signal,
           deadline,
