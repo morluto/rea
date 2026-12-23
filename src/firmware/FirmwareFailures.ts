@@ -76,11 +76,18 @@ export const firmwareInputFileSizeConstraint = (
 export const firmwareLimitRecovery = (allowance: string): string =>
   `${allowance}. This release has no runtime override. analysis_timeout_ms (--analysis-timeout-ms in the CLI) does not raise it. Repeating the unchanged request fails the same way.`;
 
+export type FirmwareFileSizeControl = "max_output_bytes" | "max_output_files";
+
+const fileSizeSource = (control: FirmwareFileSizeControl): string =>
+  control === "max_output_bytes"
+    ? "one byte above max_output_bytes"
+    : "which leaves room for the report that max_output_files allows";
+
 export const firmwareSignalLimitError = (
   operation: string,
   signal: NodeJS.Signals | null | undefined,
   fileSizeBytes: number,
-  fileSizeAdjustable: boolean,
+  fileSizeControl: FirmwareFileSizeControl | undefined,
   capturedOutput?: AnalysisCapturedOutput,
 ): AnalysisResourceConstraintError | undefined => {
   const recovery = (
@@ -109,8 +116,8 @@ export const firmwareSignalLimitError = (
     );
   if (signal !== "SIGXFSZ") return undefined;
   return recovery(
-    fileSizeAdjustable
-      ? `The file-size cap for this extraction is ${String(fileSizeBytes)} bytes, one byte above max_output_bytes. analysis_timeout_ms does not raise it. Increase max_output_bytes when it is below its schema maximum and the larger staging budget is still required. Repeating the unchanged request fails the same way.`
+    fileSizeControl !== undefined
+      ? `The file-size cap for this extraction is ${String(fileSizeBytes)} bytes, ${fileSizeSource(fileSizeControl)}. analysis_timeout_ms does not raise it. Increase ${fileSizeControl} when it is below its schema maximum and the larger staging budget is still required. Repeating the unchanged request fails the same way.`
       : firmwareLimitRecovery(
           `The firmware file-size allowance is ${String(fileSizeBytes)} bytes`,
         ),
@@ -119,11 +126,11 @@ export const firmwareSignalLimitError = (
 
 export const firmwareProcessLimitRecovery = (
   fileSizeBytes: number,
-  fileSizeAdjustable: boolean,
+  fileSizeControl: FirmwareFileSizeControl | undefined,
 ): string =>
   `cpuSeconds is ${String(FIRMWARE_LIMITS.cpuSeconds)}. The address-space allowance is ${String(FIRMWARE_LIMITS.addressSpaceBytes)} bytes. This release has no runtime override for those per-process allowances, and analysis_timeout_ms does not raise them. ${
-    fileSizeAdjustable
-      ? `The file-size cap for this call is ${String(fileSizeBytes)} bytes, one byte above max_output_bytes. analysis_timeout_ms does not raise it.`
+    fileSizeControl !== undefined
+      ? `The file-size cap for this call is ${String(fileSizeBytes)} bytes, ${fileSizeSource(fileSizeControl)}. analysis_timeout_ms does not raise it.`
       : `The file-size allowance is ${String(fileSizeBytes)} bytes. This release has no runtime override for that allowance, and analysis_timeout_ms does not raise it.`
   }`;
 

@@ -537,6 +537,7 @@ export class FirmwareProvider implements FirmwareAnalysisPort {
           operation: request.operation,
           execution: processRun,
           files: this.#files,
+          maxOutputFiles: request.input.max_output_files,
           signal,
           deadline,
         });
@@ -555,10 +556,10 @@ export class FirmwareProvider implements FirmwareAnalysisPort {
           outputRoot,
           request.input.max_output_bytes,
           request.input.max_output_files,
-          firmwareFileSizeLimit(
-            command.fileSizeCeiling,
-            request.input.max_output_bytes,
-          ),
+          firmwareFileSizeLimit(command.fileSizeCeiling, {
+            bytes: request.input.max_output_bytes,
+            entries: request.input.max_output_files,
+          }),
           request.operation,
           signal,
           deadline,

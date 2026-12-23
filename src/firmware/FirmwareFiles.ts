@@ -251,6 +251,7 @@ export class FirmwareFileAccess {
     path: string,
     operation: string,
     signal?: AbortSignal,
+    reportBytes: number = FIRMWARE_LIMITS.reportBytes,
   ): Promise<unknown> {
     return this.resources.run(() =>
       withArtifactRegularFile(
@@ -260,13 +261,13 @@ export class FirmwareFileAccess {
         async ({ handle }) => {
           const bytes = await readBoundedFileBytes(
             handle,
-            FIRMWARE_LIMITS.reportBytes,
+            reportBytes,
           );
           if (bytes === undefined)
             throw firmwareReportFailure(
               operation,
               "oversized",
-              `Report exceeded ${FIRMWARE_LIMITS.reportBytes} bytes`,
+              `Report exceeded ${String(reportBytes)} bytes`,
             );
           assertArtifactReadActive(signal);
           if (bytes.length === 0)

@@ -1,3 +1,4 @@
+import { firmwareSignalLimitError } from "./FirmwareFailures.js";
 import { createTestArtifactResourceScope } from "../../tests/fixtures/artifactResourceScope.js";
 import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
 import { cleanupOwnedProcessGroup } from "../process/ProcessOwnership.js";
@@ -450,7 +451,7 @@ test.each([
   {
     selected: 1,
     inherited: Number.MAX_SAFE_INTEGER,
-    expected: 8 * 1024 * 1024 + 1,
+    expected: 8 * 1024 * 1024 + 10 * 2048 + 1,
   },
   {
     selected: 16 * 1024 * 1024,
@@ -856,5 +857,22 @@ test.skipIf(process.platform === "win32").each([
         await waitForStreamClose(closedPromise, 1_000);
       }
     }
+  },
+);
+
+test.each(["max_output_bytes", "max_output_files"] as const)(
+  "names %s when it set the file-size cap that stopped the tool",
+  (control) => {
+    const failure = firmwareSignalLimitError(
+      "extract_firmware",
+      "SIGXFSZ",
+      4096,
+      control,
+    );
+    expect(failure?.remediationAction).toContain(`Increase ${control} when it`);
+    expect(
+      firmwareSignalLimitError("extract_firmware", "SIGXFSZ", 4096, undefined)
+        ?.remediationAction,
+    ).toContain("no runtime override");
   },
 );

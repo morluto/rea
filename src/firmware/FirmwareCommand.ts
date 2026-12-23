@@ -35,6 +35,7 @@ import type { FirmwareDeadline } from "./FirmwareDeadline.js";
 import {
   firmwareFailureDialect,
   firmwareLimitRecovery,
+  type FirmwareFileSizeControl,
   firmwarePhaseInterruption,
   firmwareProcessLimitRecovery,
   firmwareSignalLimitError,
@@ -48,7 +49,7 @@ import {
   type ProviderProcessSnapshot,
   type SpawnedOwnedProviderProcess,
 } from "../process/ProviderProcess.js";
-import { FIRMWARE_LIMITS } from "./FirmwareRelease.js";
+import { extractionReportBytes, FIRMWARE_LIMITS } from "./FirmwareRelease.js";
 import { FirmwareFileAccess } from "./FirmwareFiles.js";
 import {
   checkFirmwareStagingBudget,
@@ -181,26 +182,39 @@ export const resolveFirmwareCommand = async (
   };
 };
 
+interface FirmwareOutputBudget {
+  readonly bytes: number;
+  readonly entries: number;
+}
+
 export const firmwareFileSizeLimit = (
   fileSizeCeiling: number,
-  stagingBytes?: number,
+  budget?: FirmwareOutputBudget,
 ): number =>
   Math.min(
     fileSizeCeiling,
     Math.max(
-      stagingBytes ?? 0,
-      FIRMWARE_LIMITS.reportBytes,
+      budget?.bytes ?? 0,
+      budget === undefined
+        ? FIRMWARE_LIMITS.reportBytes
+        : extractionReportBytes(budget.entries),
       FIRMWARE_LIMITS.diagnosticBytes,
     ) + 1,
   );
 
-const firmwareFileSizeAdjustable = (
+const firmwareFileSizeControl = (
   fileSizeCeiling: number,
-  stagingBytes?: number,
-): boolean =>
-  stagingBytes !== undefined &&
-  firmwareFileSizeLimit(fileSizeCeiling, stagingBytes + 1) >
-    firmwareFileSizeLimit(fileSizeCeiling, stagingBytes);
+  budget?: FirmwareOutputBudget,
+): FirmwareFileSizeControl | undefined => {
+  if (budget === undefined) return undefined;
+  const limit = firmwareFileSizeLimit(fileSizeCeiling, budget);
+  const raises = (larger: FirmwareOutputBudget) =>
+    firmwareFileSizeLimit(fileSizeCeiling, larger) > limit;
+  if (raises({ ...budget, bytes: budget.bytes + 1 })) return "max_output_bytes";
+  return raises({ ...budget, entries: budget.entries + 1 })
+    ? "max_output_files"
+    : undefined;
+};
 
 export const runFirmwareCommand = async (context: {
   engine: string;
@@ -228,11 +242,11 @@ export const runFirmwareCommand = async (context: {
   });
   const fileSizeBytes = firmwareFileSizeLimit(
     context.fileSizeCeiling,
-    context.outputBudget?.bytes,
+    context.outputBudget,
   );
-  const fileSizeAdjustable = firmwareFileSizeAdjustable(
+  const fileSizeControl = firmwareFileSizeControl(
     context.fileSizeCeiling,
-    context.outputBudget?.bytes,
+    context.outputBudget,
   );
   const checkInterruption = () => {
     const failure = firmwarePhaseInterruption(
@@ -304,7 +318,7 @@ export const runFirmwareCommand = async (context: {
         operation,
         snapshot.signal,
         fileSizeBytes,
-        fileSizeAdjustable,
+        fileSizeControl,
         capturedOutput,
       );
       if (signalLimit !== undefined) return signalLimit;
@@ -315,7 +329,7 @@ export const runFirmwareCommand = async (context: {
             "Tool failed; inspect exit status and stderr for format, dependency, sandbox or resource-limit failures",
           ...capturedOutput,
         },
-        remediationAction: `Inspect exit status and stderr for format, dependency, sandbox, or resource-limit failures. ${firmwareProcessLimitRecovery(fileSizeBytes, fileSizeAdjustable)} A format or dependency failure is not repaired by changing analysis_timeout_ms.`,
+        remediationAction: `Inspect exit status and stderr for format, dependency, sandbox, or resource-limit failures. ${firmwareProcessLimitRecovery(fileSizeBytes, fileSizeControl)} A format or dependency failure is not repaired by changing analysis_timeout_ms.`,
       });
     }
     return undefined;
@@ -463,14 +477,21 @@ export const readFirmwareCommandReport = async (context: {
   operation: string;
   execution: Awaited<ReturnType<typeof runFirmwareCommand>>;
   files: FirmwareFileAccess;
+  maxOutputFiles?: number;
   signal?: AbortSignal;
   deadline?: FirmwareDeadline;
 }): Promise<unknown> => {
+  const { maxOutputFiles } = context;
+  const reportBytes =
+    maxOutputFiles === undefined
+      ? FIRMWARE_LIMITS.reportBytes
+      : extractionReportBytes(maxOutputFiles);
   try {
     return await context.files.report(
       context.path,
       context.operation,
       context.signal,
+      reportBytes,
     );
   } catch (cause: unknown) {
     if (cause instanceof ArtifactReaderFailure) {
@@ -505,7 +526,10 @@ export const readFirmwareCommandReport = async (context: {
       resource_limiter: execution.resource_limiter,
       ...firmwareExecutionOutput(execution),
     };
-    if (execution.exit_code === 1)
+    const oversized =
+      cause instanceof AnalysisOutputError &&
+      cause.diagnostics?.report_state === "oversized";
+    if (execution.exit_code === 1 && !oversized)
       throw new ProviderAdapterError(engine, operation, {
         cause,
         diagnostics: {
@@ -514,15 +538,18 @@ export const readFirmwareCommandReport = async (context: {
           ...diagnostics,
         },
       });
-    const oversized =
-      cause instanceof AnalysisOutputError &&
-      cause.diagnostics?.report_state === "oversized";
     const reportFacts =
       "Review diagnostics.report_state, the exit status and captured stdout/stderr. REA did not retry or substitute an empty result. diagnostics.command and diagnostics.args record what ran; their workspace paths are REA-private and removed after the attempt, so they cannot be replayed as-is.";
-    const reportAllowance = firmwareLimitRecovery(
-      `The firmware report allowance is ${String(FIRMWARE_LIMITS.reportBytes)} bytes`,
-    );
-    const observed = `${engine} exited successfully but left no usable report (${reportFailure}), so ${operation} produced no Evidence. A successful exit status is not an empty or complete result.`;
+    const reportAllowance =
+      maxOutputFiles === undefined
+        ? firmwareLimitRecovery(
+            `The firmware report allowance is ${String(reportBytes)} bytes`,
+          )
+        : `The report allowance is ${String(reportBytes)} bytes for max_output_files ${String(maxOutputFiles)}. Increase max_output_files when it is below its schema maximum, or choose a smaller input or max_depth. Repeating the unchanged request fails the same way.`;
+    const observed =
+      execution.exit_code === 0
+        ? `${engine} exited successfully but left no usable report (${reportFailure}), so ${operation} produced no Evidence. A successful exit status is not an empty or complete result.`
+        : `${engine} left no usable report (${reportFailure}), so ${operation} produced no Evidence.`;
     throw new AnalysisOutputError(
       operation,
       `${engine} exited ${String(execution.exit_code)} without a usable report: ${reportFailure}`,

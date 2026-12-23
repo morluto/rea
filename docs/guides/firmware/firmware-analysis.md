@@ -486,11 +486,13 @@ and hardware runtime capture are outside their scope.
   not the later publication control. Keep the client call timeout above analysis,
   publication and cleanup headroom; keep the input/range/question unchanged.
   Resolve any reported incomplete cleanup before retrying. Raising wall time
-  does not raise fixed CPU, memory, report, diagnostic or input limits.
+  does not raise the CPU, memory, report, diagnostic or input limits.
 - Inherited **1 GiB per-process address-space** limit,
   120 CPU seconds and zero core-dump allowance through `prlimit`.
-- JSON reports: at most **8 MiB** and valid UTF-8; malformed encoding and
-  oversized reports fail without repairing or truncating producer data.
+- JSON reports: at most **8 MiB** and valid UTF-8. An extraction report may use
+  another 2 KiB for each file that `max_output_files` permits, because Unblob
+  reports on every file. Malformed encoding and oversized reports fail without
+  repairing or truncating producer data.
   Exit status 0 is not an empty result: a missing, empty, malformed or
   oversized report fails with `unreadable_output`, its `report_state`, the
   command, exit status and captured output. REA does not retry automatically.
@@ -504,7 +506,7 @@ and hardware runtime capture are outside their scope.
 
 Staging budgets are polled and rechecked after exit; short-lived overshoot is
 possible. The per-file process limit is one byte above the larger of the selected
-payload budget and the fixed report/diagnostic file allowances, so a small payload
+payload budget and the report/diagnostic file allowances, so a small payload
 selection still permits the mandatory report, and a staged file the kernel stops
 at the limit exceeds its budget instead of passing as complete. A tighter
 inherited host limit still applies and can remove that byte, so a staged file
