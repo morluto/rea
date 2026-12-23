@@ -294,7 +294,7 @@ const installScripts = (
   const kinds = new Set(declared.map(({ kind }) => kind));
   const needsList =
     declared.length > kinds.size ||
-    declared.some(({ component_id: id }) => id !== null);
+    declared.some(({ component_id: id, file }) => id !== null || file === null);
   return {
     preinstall: packageScript("preinstall"),
     postinstall: packageScript("postinstall"),

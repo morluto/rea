@@ -280,6 +280,14 @@ it("summarizes a script that names a file over one that does not", () => {
   expect(facts.install_scripts).toHaveLength(2);
 });
 
+it("lists a lone script that names no file", () => {
+  const facts = packageInfo(`<scripts><postinstall/></scripts>`);
+  expect(facts.postinstall).toBeNull();
+  expect(facts.install_scripts).toEqual([
+    { kind: "postinstall", file: null, component_id: null },
+  ]);
+});
+
 it("omits the script list when the two summary fields already say everything", () => {
   const facts = packageInfo(
     `<scripts><preinstall file="./preinstall"/><postinstall file="./postinstall"/></scripts>`,
