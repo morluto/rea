@@ -1798,7 +1798,7 @@ targets, an in-flight initial close, and external-mutation blockers keep their
 own recovery and do not receive this hint.
 
 `binary_session.cleanup_pending` reports whether the session retains a provider
-client, session file resource, or provider-candidate resource whose cleanup
+client, reported command stop, session file resource, or provider-candidate resource whose cleanup
 has not succeeded. It can be true with
 `open: false`; target retirement does not establish resource release. For a
 retained provider client, health, activity, and lineage remain available under
@@ -1811,6 +1811,24 @@ File cleanup can also remain after snapshot publication or after profile
 inspection fails or is cancelled before a provider client exists. If no client
 remains, no provider run or health observation is available; follow the cleanup
 error's reported resources.
+
+### Command cleanup while a target is open
+
+If an active provider cannot confirm a command has stopped and retains its
+cleanup, both session detail levels report `cleanup_pending: true`.
+`active_command_cleanup.providers` lists each reporting `provider_id` and its
+`unconfirmed_stops` count. Kuna counts target commands, the session’s version
+probe and exports for its project key. File and staging cleanup are separate.
+A command can already have exited when confirmation fails. Reading the count
+uses retained cleanup records and starts no command. Absence of the field gives
+no assurance about providers that do not report command stops.
+
+When `active_command_cleanup.close_operation` names `close_binary`, first
+check that the user is ready to release the open target. Calling it on this
+connection attempts cleanup and retires the target. REA omits this suggestion
+if the session reports edits that closing would discard or an external
+mutation blocks cleanup. Once the target retires, use the close result and
+`cleanup_retry` below to decide whether to retry.
 
 ### Retained cleanup retry
 
