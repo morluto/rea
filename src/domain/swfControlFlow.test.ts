@@ -108,3 +108,70 @@ it("reads the loop variable again after the body changes it", () => {
     ]),
   ).toMatchObject({ status: "unsupported" });
 });
+
+const literal = (text: string) => {
+  const bytes = [...Buffer.from(text)];
+  return [0x96, bytes.length + 2, 0, 0, ...bytes, 0];
+};
+const callback = (body: number[]) => [
+  0x9b,
+  5,
+  0,
+  0,
+  0,
+  0,
+  body.length,
+  0,
+  ...body,
+];
+
+it("keeps an anonymous callback on the stack until the prototype assignment", () => {
+  const target = [...literal("Widget"), 0x1c, ...literal("prototype"), 0x4e];
+  const body = [...literal("this"), 0x1c, ...literal("label"), 0x4e, 0x26];
+  expect(
+    infer([...target, ...literal("onRelease"), ...callback(body), 0x4f, 6]),
+  ).toEqual({
+    status: "inferred",
+    source:
+      '((Widget)["prototype"])["onRelease"] = function() {\n  trace((this)["label"]);\n};\nplay();',
+  });
+});
+it("returns an anonymous DefineFunction2 with its own parameter scope", () => {
+  const read = [...literal("arg"), 0x1c, 0x3e];
+  const inner = [
+    0x8e,
+    13,
+    0,
+    0,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    ...Buffer.from("arg"),
+    0,
+    read.length,
+    0,
+    ...read,
+    0x3e,
+  ];
+  expect(infer([...literal("factory"), ...callback(inner), 0x3c])).toEqual({
+    status: "inferred",
+    source:
+      "var factory = function() {\n  return function(arg) {\n    return arg;\n  };\n};",
+  });
+});
+it("does not bind an anonymous function or move it across an unrelated statement", () => {
+  const fn = callback([7]);
+  expect(infer(fn)).toMatchObject({ status: "unsupported" });
+  expect(infer([...literal("handler"), ...fn, 6, 0x1d])).toMatchObject({
+    status: "unsupported",
+  });
+  expect(
+    infer([...literal("handler"), 0x9b, 6, 0, 0, 1, 0, 0, 0, 0, 0x1d]),
+  ).toMatchObject({ status: "unsupported" });
+  expect(
+    infer([...literal("handler"), ...callback([0x96]), 0x1d]),
+  ).toMatchObject({ status: "malformed" });
+});
