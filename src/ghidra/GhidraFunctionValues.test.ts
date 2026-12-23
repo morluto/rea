@@ -1621,7 +1621,64 @@ describe("Ghidra instruction reference MMIO attribution", () => {
     expect(v8.references[0]?.mmio).toEqual(expected);
   });
 
-  it.each(["x86:LE:32:default", "ARM:LE:32:v7", "MIPS:LE:32:default"])(
+  it.each([
+    [
+      "Xtensa:LE:32:default",
+      "0x3ff00000",
+      "esp_peripheral",
+      "address_map_convention",
+    ],
+    [
+      "MIPS:LE:32:default",
+      "0xa0000000",
+      "mips_kseg1_mmio",
+      "architecture_manual",
+    ],
+    [
+      "MIPS:BE:32:default",
+      "0xa0000000",
+      "mips_kseg1_mmio",
+      "architecture_manual",
+    ],
+    [
+      "PowerPC:BE:32:default",
+      "0xc3e00000",
+      "architectural_mmio",
+      "address_map_convention",
+    ],
+    [
+      "RISCV:LE:32:default",
+      "0x02000000",
+      "architectural_mmio",
+      "address_map_convention",
+    ],
+    [
+      "RISCV:LE:64:default",
+      "0x60000000",
+      "architectural_mmio",
+      "address_map_convention",
+    ],
+    [
+      "AARCH64:LE:64:v8A",
+      "0x08000000",
+      "architectural_mmio",
+      "address_map_convention",
+    ],
+  ] as const)(
+    "adds mmio on %s",
+    (architecture, target, regionKind, attributionBasis) => {
+      const parsed = parse(instruction(architecture, target) as JsonValue);
+      const mmio = {
+        region_kind: regionKind,
+        attribution_basis: attributionBasis,
+        architectural_block: null,
+      };
+      expect(parsed.references[0]?.mmio).toEqual(mmio);
+      expect(parsed.incoming_references[0]?.mmio).toEqual(mmio);
+    },
+  );
+
+  it.each(["x86:LE:32:default", "ARM:LE:32:v7", "PowerPC:BE:64:default"])(
     "omits mmio on %s",
     (architecture) => {
       const parsed = parse(instruction(architecture) as JsonValue);
@@ -1655,8 +1712,17 @@ describe("Ghidra instruction reference MMIO attribution", () => {
     for (const [arch, target] of [
       ["x86:LE:32:default", "0x40021000"],
       ["ARM:LE:32:Cortex", "register:0x40021000"],
+      ["MIPS:LE:32:default", "0xa0000000"],
     ] as const) {
       const parsed = parse(withRaw(arch, target) as JsonValue);
+      if (arch === "MIPS:LE:32:default") {
+        expect(parsed.references[0]?.mmio).toEqual({
+          region_kind: "mips_kseg1_mmio",
+          attribution_basis: "architecture_manual",
+          architectural_block: null,
+        });
+        continue;
+      }
       expect(parsed.references[0]).not.toHaveProperty("mmio");
       expect(parsed.incoming_references[0]).not.toHaveProperty("mmio");
     }

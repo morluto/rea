@@ -302,15 +302,21 @@ The Ghidra analysis profile versions this incoming-reference coverage. Reopen
 the target without an older snapshot and save a fresh snapshot to acquire it;
 the older snapshot's Evidence bundle remains readable with this facet unavailable.
 
-On Ghidra Cortex-M programs (`ARM:LE:32:Cortex`, `ARM:BE:32:Cortex`,
-`ARM:LE:32:v8-m`, `ARM:BE:32:v8-m`), each reference in `references` and
-`incoming_references` whose target is a 32-bit address in the default address
-space also carries `mmio`: the `region_kind` and `attribution_basis` of the
-target from the architecture memory map, plus the `architectural_block` name
-for the Cortex-M private peripheral bus. This is address-map convention, not
-a peripheral profile, and not proof that the device maps a peripheral there;
-`other` means outside every known region. Other processors, other address
-spaces and IDA results omit `mmio`.
+On Ghidra programs with a supported processor memory map, each reference in
+`references` and `incoming_references` whose target is in the default address
+space and fits the processor's address width also carries `mmio`: the
+`region_kind` and `attribution_basis` of the target from the architecture
+memory map, plus the `architectural_block` name for the Cortex-M private
+peripheral bus. Supported programs are Cortex-M (`ARM:LE:32:Cortex`,
+`ARM:BE:32:Cortex`, `ARM:LE:32:v8-m`, `ARM:BE:32:v8-m`), Xtensa 32-bit,
+MIPS32 (LE and BE), 32-bit big-endian PowerPC, RISC-V (LE, 32 and 64-bit) and
+little- or big-endian AArch64. `attribution_basis` is `architecture_manual`
+for the Cortex-M private peripheral bus and MIPS KSEG1, and
+`address_map_convention` for conventional peripheral, SRAM and architectural
+MMIO ranges. Neither basis is a peripheral profile or proof that the device
+maps a peripheral there; `other` means outside every known region. Other
+processors (including ARM A32, x86 and 64-bit PowerPC), other address spaces
+and IDA results omit `mmio`.
 
 Compact incoming, outgoing instruction and call-target references preserve the source
 address, operand index, DATA/READ/WRITE classification, primary status, provider
