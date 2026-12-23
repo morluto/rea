@@ -3,7 +3,7 @@ import type { AnalysisParameterLimit } from "../analysisSettings.js";
 import { coverageStatusSchema } from "../coverage.js";
 import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
-import { BINARY_ARCHITECTURES } from "../rawBinary.js";
+import { BINARY_ARCHITECTURES, VECTOR_TABLE_ALIGNMENT } from "../rawBinary.js";
 
 const uint = z.number().int().min(0).max(0xffffffff);
 const hexAddress = z.string().regex(/^0x[0-9a-f]+$/u);
@@ -157,7 +157,21 @@ export const cortexMLoadBaseCandidateSchema = z.strictObject({
   reset_vector: hexAddress,
   reset_code_address: hexAddress,
   valid_exception_vectors: z.number().int().min(1),
-  basis: z.enum(["standard-flash-window", "page-aligned-minimum-handler"]),
+  basis: z.enum([
+    "function-pointers",
+    "standard-flash-window",
+    "page-aligned-minimum-handler",
+  ]),
+  function_pointers: z
+    .strictObject({
+      examined: uint,
+      at_function_start: uint,
+      next_best_base: uint,
+    })
+    .nullable()
+    .describe(
+      "How many distinct code pointers in the image land on a function start at base_address, and at the next best base; null when they do not single out one base",
+    ),
 });
 export type CortexMLoadBaseCandidate = z.infer<
   typeof cortexMLoadBaseCandidateSchema
@@ -431,6 +445,30 @@ const isLeAdmittedFamily = (
   family: FirmwareCpuFamily,
 ): family is LeAdmittedFamily => LE_ADMITTED_FAMILIES.has(family);
 
+export const cortexMBaseRationale = ({
+  base_address,
+  function_pointers,
+}: CortexMLoadBaseCandidate): string =>
+  function_pointers === null
+    ? `${base_address} is the first common address that fits, and the image's own function pointers do not confirm it`
+    : `base ${base_address} places ${String(function_pointers.at_function_start)} of ${String(function_pointers.examined)} code pointers on a function start, against ${String(function_pointers.next_best_base)} at the next best base`;
+
+const isVectorTableAligned = (candidate: CortexMLoadBaseCandidate): boolean =>
+  BigInt(candidate.vector_table_address) % VECTOR_TABLE_ALIGNMENT === 0n;
+
+const cortexMOpenNote = (candidate: CortexMLoadBaseCandidate): string => {
+  const variant =
+    "The vector table does not identify the ARM M profile; choose architecture_variant explicitly ('armv6-m', 'armv7-m', 'armv7e-m', 'armv8-m.base', 'armv8-m.main', or 'armv8.1-m.main') alongside base_address when calling open_binary.";
+  const entry = isVectorTableAligned(candidate)
+    ? "Omit entry_point to derive Reset from the vector table."
+    : `Set entry_point to ${candidate.reset_code_address} (Reset), because the table at ${candidate.vector_table_address} is not ${String(VECTOR_TABLE_ALIGNMENT)}-byte aligned.`;
+  const confirm =
+    candidate.function_pointers === null
+      ? " base_address is a guess. Firmware that starts after a bootloader loads higher, so check the address in the device or build information first."
+      : "";
+  return `${variant} ${entry}${confirm}`;
+};
+
 const buildThumbRawBinarySuggestion = (
   byteOrder: FirmwareByteOrder,
   topBaseCandidate?: CortexMLoadBaseCandidate,
@@ -438,6 +476,7 @@ const buildThumbRawBinarySuggestion = (
   if (byteOrder === "little" && topBaseCandidate !== undefined) {
     const base = topBaseCandidate.base_address;
     const vtor = topBaseCandidate.vector_table_address;
+    const aligned = isVectorTableAligned(topBaseCandidate);
     return {
       admitted_today: true,
       open_binary_arguments: {
@@ -445,11 +484,11 @@ const buildThumbRawBinarySuggestion = (
         architecture: "arm",
         architecture_variant_required: true,
         base_address: base,
-        ...(vtor !== base ? { vector_table_address: vtor } : {}),
-        entry_point_required: false,
+        ...(aligned && vtor !== base ? { vector_table_address: vtor } : {}),
+        entry_point_required: !aligned,
       },
       rizin_decoder_hint: { asm_arch: "arm", asm_bits: 16 },
-      note: "The vector table establishes base_address and Reset, not the specific ARM M profile; choose architecture_variant explicitly ('armv6-m', 'armv7-m', 'armv7e-m', 'armv8-m.base', 'armv8-m.main', or 'armv8.1-m.main') alongside base_address when calling open_binary, and omit entry_point to derive Reset from the vector table.",
+      note: cortexMOpenNote(topBaseCandidate),
     };
   }
   return {

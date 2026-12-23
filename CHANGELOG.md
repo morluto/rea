@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Find the load address of Cortex-M firmware that starts after a bootloader. `inspect_firmware_architecture_candidates` used to suggest the start of flash for these images. It now checks where the image's own function pointers land, reports the counts, and calls the address a guess when they do not settle it.
+
 - Preserve line breaks in long indented values when exporting CLI results as YAML.
 
 - Report non-NUL bytes hidden in MQL resource slot padding as unknown inventory coverage instead of complete. [#23409](https://github.com/morluto/rea/issues/23409).

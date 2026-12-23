@@ -53,10 +53,23 @@ Every call runs six static byte detectors over the examined prefix
   present in the leading 64 KiB (including offset tables such as `0x100` boot2
   prefixes or `0x200` MCUboot headers), `load_base_candidates` reports the
   candidate `base_address`, `vector_table_address`, `initial_sp`, and
-  `reset_code_address`. Because the vector table does not identify a specific M
-  profile (`armv6-m` vs. `armv7-m` vs. `armv8-m.main`), `open_binary_arguments`
+  `reset_code_address`. `basis` says how REA chose the base:
+  - `function-pointers`: the image names its own functions by address, so REA
+    tries every 32-byte step that fits the vector table and counts the code
+    pointers that land on a function start (`push` with `lr`). It reports a base
+    only when at least 8 pointers match and no other base gets more than half as
+    many. `function_pointers` gives the counts. This finds firmware that starts
+    after a bootloader or a SoftDevice, such as `0x8004000` or `0x26000`.
+  - `standard-flash-window` or `page-aligned-minimum-handler`: the pointers do
+    not single out a base, so REA reports the first common address that fits.
+    `function_pointers` is `null` and the note calls the address a guess. Confirm
+    it from device or build information before relying on absolute references.
+- **Opening the candidate**: Because the vector table does not identify a specific
+  M profile (`armv6-m` vs. `armv7-m` vs. `armv8-m.main`), `open_binary_arguments`
   leaves `architecture_variant` unresolved (`architecture_variant_required: true`)
-  for the caller to select.
+  for the caller to select. `entry_point_required` is `true` when the table is not
+  128-byte aligned, which `open_binary` needs to read Reset itself. The note then
+  gives the Reset address to pass as `entry_point`.
 - **Instruction census margin**: `instruction_census` reports per-signature hit
   counts, alignment, density per KiB, `leader_profile_id`,
   `runner_up_profile_id`, and `margin_hits` across qualifying profiles. Profiles

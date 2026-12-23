@@ -28,6 +28,12 @@ import type {
   UImageCandidateObservation,
 } from "./firmwareArchitectureCandidates.js";
 
+import {
+  inferBaseFromFunctionPointers,
+  vectorTableFitsBase,
+  type FunctionPointerBase,
+  type VectorTableCode,
+} from "./firmwareFunctionPointerBase.js";
 import { ESP_ROM_BOOTLOADER_OFFSETS, espChipForId } from "./espChips.js";
 import { ESP_IMAGE_HEADER_BYTES, recognizeEspImage } from "./espImage.js";
 import { espImageHeaderChipId, u32 } from "./espImageStructures.js";
@@ -443,25 +449,24 @@ const isCortexMSramPointer = (sp: number): boolean =>
   ((sp >= 0x20000100 && sp <= 0x40000000) ||
     (sp >= 0x10000100 && sp <= 0x10040000));
 
-const deriveCortexMBase = (
-  minHandlerCode: number,
-  resetCode: number,
-  tableOffset: number,
+const guessCortexMBase = (
+  { lowestHandler, resetCode, tableOffset }: VectorTableCode,
   totalBytes: number,
-): {
-  readonly base: number;
-  readonly basis: CortexMLoadBaseCandidate["basis"];
-} | null => {
+):
+  | (Pick<CortexMLoadBaseCandidate, "basis"> & {
+      readonly base: number;
+    })
+  | null => {
   for (const win of [0x08000000, 0x10000000, 0x00000000]) {
     if (
-      minHandlerCode >= win + tableOffset + 8 &&
+      lowestHandler >= win + tableOffset + 8 &&
       resetCode >= win + tableOffset + 8 &&
       resetCode - win < totalBytes
     ) {
       return { base: win, basis: "standard-flash-window" };
     }
   }
-  const pageAligned = (minHandlerCode - tableOffset) & ~0xffff;
+  const pageAligned = (lowestHandler - tableOffset) & ~0xffff;
   if (
     pageAligned >= 0 &&
     resetCode >= pageAligned + tableOffset + 8 &&
@@ -472,11 +477,13 @@ const deriveCortexMBase = (
   return null;
 };
 
-const probeVectorTableAt = (
-  bytes: Buffer,
-  offset: number,
-  totalBytes: number,
-): CortexMLoadBaseCandidate | null => {
+interface VectorTable extends VectorTableCode {
+  readonly initialSp: number;
+  readonly resetVector: number;
+  readonly validVectors: number;
+}
+
+const readVectorTable = (bytes: Buffer, offset: number): VectorTable | null => {
   const sp = readUint32At(bytes, offset, true);
   const reset = readUint32At(bytes, offset + 4, true);
   if (!isCortexMSramPointer(sp)) return null;
@@ -497,7 +504,7 @@ const probeVectorTableAt = (
   }
 
   let validVectors = 1;
-  let minHandler = resetCode;
+  let lowestHandler = resetCode;
   for (const idx of [2, 3, 11, 14, 15]) {
     const word = readUint32At(bytes, offset + idx * 4, true);
     if (word === 0) continue;
@@ -505,21 +512,50 @@ const probeVectorTableAt = (
     const codeAddr = (word & ~1) >>> 0;
     if (((codeAddr >>> 24) & 0xff) !== resetRegion) return null;
     validVectors += 1;
-    if (codeAddr < minHandler) minHandler = codeAddr;
+    if (codeAddr < lowestHandler) lowestHandler = codeAddr;
   }
   if (validVectors < 2) return null;
-
-  const derived = deriveCortexMBase(minHandler, resetCode, offset, totalBytes);
-  if (derived === null) return null;
   return {
-    table_file_offset: offset,
-    base_address: hex32(derived.base),
-    vector_table_address: hex32((derived.base + offset) >>> 0),
-    initial_sp: hex32(sp),
-    reset_vector: hex32(reset),
-    reset_code_address: hex32(resetCode),
-    valid_exception_vectors: validVectors,
-    basis: derived.basis,
+    tableOffset: offset,
+    initialSp: sp,
+    resetVector: reset,
+    resetCode,
+    lowestHandler,
+    validVectors,
+  };
+};
+
+const placeVectorTable = (
+  table: VectorTable,
+  pointers: FunctionPointerBase | null,
+  totalBytes: number,
+): CortexMLoadBaseCandidate | null => {
+  const confirmed =
+    pointers !== null && vectorTableFitsBase(table, pointers.base, totalBytes)
+      ? pointers
+      : null;
+  const placed =
+    confirmed === null
+      ? guessCortexMBase(table, totalBytes)
+      : { base: confirmed.base, basis: "function-pointers" as const };
+  if (placed === null) return null;
+  return {
+    table_file_offset: table.tableOffset,
+    base_address: hex32(placed.base),
+    vector_table_address: hex32((placed.base + table.tableOffset) >>> 0),
+    initial_sp: hex32(table.initialSp),
+    reset_vector: hex32(table.resetVector),
+    reset_code_address: hex32(table.resetCode),
+    valid_exception_vectors: table.validVectors,
+    basis: placed.basis,
+    function_pointers:
+      confirmed === null
+        ? null
+        : {
+            examined: confirmed.examined,
+            at_function_start: confirmed.atFunctionStart,
+            next_best_base: confirmed.nextBestBase,
+          },
   };
 };
 
@@ -530,23 +566,38 @@ export interface CortexMVectorScanResult {
   readonly items: readonly CortexMLoadBaseCandidate[];
 }
 
-export const scanCortexMVectorTableCandidates = (
+export const scanCortexMVectorTableCandidates = async (
   bytes: Buffer,
   limit: number,
   totalBytes: number,
-): CortexMVectorScanResult => {
+  checkActive?: () => void,
+): Promise<CortexMVectorScanResult> => {
   const cap = Math.min(limit, MAX_VECTOR_SCAN_OFFSET);
+  const tables: VectorTable[] = [];
+  for (let offset = 0; offset + 64 <= cap; offset += 128) {
+    const table = readVectorTable(bytes, offset);
+    if (table !== null) tables.push(table);
+  }
+  let pointers: FunctionPointerBase | null = null;
+  for (const table of tables.slice(0, MAX_RETAINED_VECTOR_TABLES)) {
+    pointers = await inferBaseFromFunctionPointers(
+      bytes,
+      table,
+      totalBytes,
+      checkActive,
+    );
+    if (pointers !== null) break;
+  }
   const collector = new BoundedListCollector<CortexMLoadBaseCandidate>(
     MAX_RETAINED_VECTOR_TABLES,
   );
   // not-an-allowance: total qualifying vector tables across the examined prefix
   let total = 0;
-  for (let offset = 0; offset + 64 <= cap; offset += 128) {
-    const hit = probeVectorTableAt(bytes, offset, totalBytes);
-    if (hit !== null) {
-      total += 1;
-      collector.push(hit);
-    }
+  for (const table of tables) {
+    const hit = placeVectorTable(table, pointers, totalBytes);
+    if (hit === null) continue;
+    total += 1;
+    collector.push(hit);
   }
   const bounded = collector.toList();
   return {

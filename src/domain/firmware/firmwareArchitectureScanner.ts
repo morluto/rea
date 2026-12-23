@@ -3,6 +3,7 @@ import { knownCoverage } from "../coverageAccumulator.js";
 import {
   FIRMWARE_DETECTOR_IDS,
   buildRawBinarySuggestion,
+  cortexMBaseRationale,
   elfCpuDecoderWordSize,
   type DetectorRunSummary,
   type FirmwareArchitectureCandidate,
@@ -198,7 +199,7 @@ const appendInferredCodeCandidates = (
       byte_order: "little",
       detector: "cortex-m-vector-table",
       confidence: "inferred",
-      rationale: `128-byte aligned M-profile vector table at file offset 0x${firstVt.table_file_offset.toString(16)} with initial SP ${firstVt.initial_sp}, odd Thumb Reset ${firstVt.reset_vector}, and ${String(firstVt.valid_exception_vectors)} consistent exception vectors; candidate base ${firstVt.base_address}${tableCountNote}.`,
+      rationale: `128-byte aligned M-profile vector table at file offset 0x${firstVt.table_file_offset.toString(16)} with initial SP ${firstVt.initial_sp}, odd Thumb Reset ${firstVt.reset_vector}, and ${String(firstVt.valid_exception_vectors)} consistent exception vectors; ${cortexMBaseRationale(firstVt)}${tableCountNote}.`,
       locations: vectorScan.items.map((v) => ({
         start: v.table_file_offset,
         end: v.table_file_offset + 64,
@@ -532,10 +533,11 @@ export const scanFirmwareArchitectureCandidates = async (
     }),
   );
   checkActive?.();
-  const vectorScan = scanCortexMVectorTableCandidates(
+  const vectorScan = await scanCortexMVectorTableCandidates(
     prefixBytes,
     examined,
     artifact.bytes,
+    checkActive,
   );
   onPartialReport?.(
     buildCandidateSnapshot({
