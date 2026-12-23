@@ -42,6 +42,7 @@ interface ScriptValue {
   readonly text: string;
   readonly literal?: string;
   readonly scopeName?: number;
+  readonly namespace?: "public" | "AS3";
   readonly known?: "string" | "null" | "undefined" | "lexical";
 }
 
@@ -89,7 +90,10 @@ export class ScriptExpressions {
   pop(allowScope = false): ScriptValue {
     const value = this.stack.pop();
     if (!value) throw new ScriptStop("malformed", this.offset);
-    if (value.scopeName !== undefined && !allowScope)
+    if (
+      value.namespace !== undefined ||
+      (value.scopeName !== undefined && !allowScope)
+    )
       throw new ScriptStop("unsupported", this.offset);
     return value;
   }

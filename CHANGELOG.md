@@ -135,6 +135,8 @@
 
 - Reject URLs and port-qualified values in `MCP_HOST` and `rea mcp --http --host` before binding the listener. [#22898](https://github.com/morluto/rea/pull/22898). Thanks @MalikAhed.
 
+- Read ActionScript 3 property names with a namespace supplied by `pushnamespace`, including public indexed calls. [#3614](https://github.com/morluto/rea/issues/3614).
+
 - Preserve the `AS3::` qualifier on built-in ActionScript 3 members. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Retain package names on ActionScript 3 class references and static calls. [#3614](https://github.com/morluto/rea/issues/3614).

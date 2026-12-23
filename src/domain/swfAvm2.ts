@@ -144,12 +144,30 @@ export const inferAvm2 = (
       return property(id);
     };
     const address = (id = input.uint()) => {
+      const runtime = pools.runtimeNames?.get(id);
+      if (runtime !== undefined) return { runtime };
       return pools.indexedNames?.has(id) ? null : property(id);
     };
     const member = (name: ReturnType<typeof address>) => {
       if (name === null) {
         const key = source.pop();
         return `(${source.pop().text})[${key.text}]`;
+      }
+      if ("runtime" in name) {
+        const key = name.runtime === null ? source.pop() : null;
+        const ns = source.stack.pop();
+        if (!ns) return fail("malformed");
+        if (!ns.namespace) return fail("unsupported");
+        const receiver = source.pop().text;
+        if (key) {
+          if (ns.namespace !== "public") return fail("unsupported");
+          return `(${receiver})[${key.text}]`;
+        }
+        if (name.runtime === null) return fail("unsupported");
+        source.charge(name.runtime);
+        const label = scriptIdentifier(name.runtime, source.offset);
+        const qualifier = ns.namespace === "AS3" ? `${lexical("AS3")}::` : "";
+        return `(${receiver}).${qualifier}${label}`;
       }
       const base = source.pop(true);
       if (base.scopeName === name.id) return lexical(name.text);
@@ -240,6 +258,14 @@ export const inferAvm2 = (
             if (++scopes > limits.scopeLimit) return fail("malformed");
             if (source.pop().text !== "this") return fail("unsupported");
             break;
+          case 0x31: {
+            const ns = input.index(pools.namespaces ?? [null], false);
+            if (ns?.builtin) source.stack.push({ text: "", namespace: "AS3" });
+            else if (ns?.kind === 22 && ns.name === "")
+              source.stack.push({ text: "", namespace: "public" });
+            else return fail("unsupported");
+            break;
+          }
           case 0x42: {
             const values = args();
             source.push(`new (${source.pop().text})(${values})`);
