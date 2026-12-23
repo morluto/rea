@@ -262,15 +262,11 @@ returned by the producer on the same MCP connection. Resolution does not run
 analysis or select a provider; findings remain inline. For summary or inspection
 replies, select the complete `normalized_result.parent_evidence_id`. Native
 observation arrays and runtime reconciliation's `static_layers[].analysis` and
-`runtime_observations[]` also accept exact references where advertised. Each
-source can independently be inline or retained, preserving identity, coverage
-and unknowns. CLI workflows advertising `--evidence-bundle` resolve these inputs
-from the explicitly selected bundle. `close_binary` releases the engine while
-retaining references and complete Unknown history on the same MCP connection.
-`reset_investigation` explicitly clears them; optional `save_path` checkpoints the
-complete bundle before clearing. Import that bundle in another connection to
-restore its original references. Retention is bounded, in-memory and never silently
-evicted; `binary_session.investigation` reports the budget. A missing reference
+`runtime_observations[]` also accept exact references where advertised. CLI
+workflows advertising `--evidence-bundle` resolve these inputs from the
+explicitly selected bundle. To end or checkpoint the investigation, follow
+[Finish the task](../SKILL.md#finish-the-task). Retention is bounded, in-memory
+and never silently evicted; `binary_session.investigation` reports the budget. A missing reference
 includes its ID and recovery guidance.
 
 For exact file/native metadata or processing gaps, use
