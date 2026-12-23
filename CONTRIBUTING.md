@@ -288,8 +288,11 @@ toolchain.
 
 The Nix shell points `node-gyp` at the matching local headers through
 `npm_package_config_node_gyp_nodedir`. The `native-addon` flake check
-compiles and loads a small Node-API module. The installed REA package
-keeps the headers out of its runtime dependencies.
+compiles and loads a small Node-API module. The lockfile hook uses the same
+headers and the pinned npm's `node-gyp`. When updating Nixpkgs, check the
+hook's Node.js substitutions and the npm configuration key in
+`nix/package.nix`. The installed REA package keeps the headers out of its
+runtime dependencies.
 
 Check `npm --version` against the `packageManager` pin. If the npm bundled with
 your active nvm-managed Node.js differs, install the pinned npm into that
