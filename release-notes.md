@@ -2716,6 +2716,7 @@
 * **tests:** isolate JavaScript reconstruction from file fixtures ([#23512](https://github.com/morluto/rea/issues/23512)) ([905845e](https://github.com/morluto/rea/commit/905845ea3d04068b3f63ce762562f51c7fe0188b))
 * **tests:** keep CLI registration out of MCP fixtures ([#23314](https://github.com/morluto/rea/issues/23314)) ([1debdf9](https://github.com/morluto/rea/commit/1debdf927f0591a55b529fe0874499d6ca5d06df))
 * **tests:** keep full CLI registration out of worker startup ([#23469](https://github.com/morluto/rea/issues/23469)) ([71f22ac](https://github.com/morluto/rea/commit/71f22acddd4d28227eb747953c4c306a4925e3c3))
+* **tests:** load the worker cleanup host only on macOS ([#23931](https://github.com/morluto/rea/issues/23931)) ([3a5e7b3](https://github.com/morluto/rea/commit/3a5e7b3d309f7409cb122132278a2785761b85cb))
 * **tests:** prepare CLI startup import markers once per process ([#23373](https://github.com/morluto/rea/issues/23373)) ([fbd86db](https://github.com/morluto/rea/commit/fbd86dbe22219e5be3cf16ff52237b4398f73c18))
 * **tests:** project MCP fixture output schemas on first use ([#23318](https://github.com/morluto/rea/issues/23318)) ([c086d76](https://github.com/morluto/rea/commit/c086d7659c155e2d0c0cfaeb5d124119721ff622))
 * **tests:** reduce deferred MCP runtime fixture setup ([#23472](https://github.com/morluto/rea/issues/23472)) ([59a2338](https://github.com/morluto/rea/commit/59a2338264a3cbfce4ed5b05bfabba0954ed1a73))
