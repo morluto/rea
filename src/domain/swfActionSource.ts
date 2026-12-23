@@ -45,6 +45,8 @@ const identifier = (name: ScriptValue, offset: number) =>
 
 const printedNames = new Set([
   ...timeline.values(),
+  "gotoAndStop",
+  "gotoAndPlay",
   "trace",
   "undefined",
   "NaN",
@@ -155,7 +157,31 @@ const readOperands = (
     } else throw new ScriptStop("unsupported", offset);
   };
 
-  if (code === 0x88) {
+  if (code === 0x81 && version >= 3) {
+    if (size !== 2) return invalid();
+    source.emit(`gotoAndStop(${data.u16(0) + 1});`);
+    return pool;
+  }
+  if (code === 0x9f && version >= 4) {
+    if (!size) return invalid();
+    const flags = data.u8(0);
+    const bias = (flags & 2) !== 0;
+    if (flags > 3 || size !== (bias ? 3 : 1)) return invalid();
+    if (bias && data.u16(1) !== 0) throw new ScriptStop("unsupported", offset);
+    const action = flags & 1 ? "gotoAndPlay" : "gotoAndStop";
+    source.emit(`${action}(${source.pop().text});`);
+    return pool;
+  }
+  if (code === 0x8c && version >= 3) {
+    const label = string();
+    if (
+      !label.literal ||
+      label.literal.includes(":") ||
+      !Number.isNaN(Number(label.literal))
+    )
+      throw new ScriptStop("unsupported", offset);
+    source.emit(`gotoAndStop(${label.text});`);
+  } else if (code === 0x88) {
     if (size < 2) return invalid();
     const count = data.u16(0);
     at = 2;

@@ -194,6 +194,13 @@ sequence. For example, a string push followed by Trace and End produces
 `trace("hello");`. This is a reconstruction, so the original spelling,
 whitespace and comments are unknown.
 
+Frame numbers in a fixed `ActionGotoFrame` record start at zero. For
+example, frame index 6 appears as `gotoAndStop(7);`. A separate `play();`
+stays on the next line. A stack destination in `ActionGotoFrame2` already
+uses the ActionScript value. Its play flag selects `gotoAndPlay` or
+`gotoAndStop`. A nonzero scene offset, a numeric label in `ActionGoToLabel`
+or a label containing a target path stops reconstruction.
+
 The reader handles timeline commands, literal and constant pool pushes,
 variables, member access, common expressions and trace calls. It can also
 recover named functions with parameters, returns, forward conditionals,
