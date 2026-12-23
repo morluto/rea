@@ -81,12 +81,15 @@ it("does not infer a binding from a spare register", () => {
     offset: 0,
   });
 });
-it("checks the extra register even when the body never reads it", () => {
-  expect(read([0, 0, 0, 1], [0x47], 1)).toMatchObject({
-    status: "decoded",
-    methods: [{ reconstruction: { status: "malformed", offset: 0 } }],
-  });
-});
+it.each([1, 4, 5])(
+  "checks the extra register even when the body never reads it for flags %i",
+  (flags) => {
+    expect(read([0, 0, 0, flags], [0x47], 1)).toMatchObject({
+      status: "decoded",
+      methods: [{ reconstruction: { status: "malformed", offset: 0 } }],
+    });
+  },
+);
 it("uses the rest array when both array flags are declared", () => {
   expect(read([1, 0, 0, 0, 5], [0xd2, 0x48], 3)).toMatchObject({
     status: "decoded",
@@ -98,6 +101,7 @@ it("uses the rest array when both array flags are declared", () => {
 it.each([
   [1, "arguments"],
   [4, "rest"],
+  [5, "rest"],
 ] as const)("declines a parameter collision for flag %i", (flags, name) => {
   const constantPool = [1, 1, 1, 2, name.length, ...Buffer.from(name), 1, 1, 1];
   expect(

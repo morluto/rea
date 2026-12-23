@@ -239,6 +239,11 @@ For example, a discarded method result may appear as
 before looking up the callee. The reader accepts literal arguments and stops
 when printing a call could reorder reads or side effects.
 
+With `ActionNewMethod`, an empty name or the value `undefined` selects
+the receiver itself as the constructor. For example, `new (view)();`
+constructs `view` directly. The string `"undefined"` names a property,
+so that call appears as `new (view)["undefined"]();`.
+
 Array and object initializers use the same argument order. For example,
 pushing `30`, `20`, `10` and the count `3` before `InitArray` produces
 `[10, 20, 30]`. Literal collections can be nested. Object keys must be
@@ -357,8 +362,10 @@ the declared parameters. With `"arguments"`, the listing uses
 `arguments` for the array of all supplied arguments. With `"rest"`, it
 uses `rest` for the extra arguments only. For example, a method with
 one declared parameter can read `(rest)[0]` for the next argument.
-The array does not add an entry to `parameters`. These names come from
-the reader. A collision with a parameter name prevents reconstruction.
+If a method sets both `NEED_ARGUMENTS` and `NEED_REST`, the single
+register holds `rest`. The array does not add an entry to `parameters`.
+These names come from the reader. A collision with a parameter name
+prevents reconstruction.
 Older results can omit `argument_array`.
 
 Inferred source labels unnamed parameters `arg1`, `arg2` and
@@ -488,8 +495,11 @@ A static name with exactly one package namespace in its lookup set can
 identify a type, member or class. A set with several namespaces stays
 unresolved. A package reference can retain its full name. For example, a
 method that looks up `flash.Lib` and calls its public `trace` method can
-produce `(flash.Lib).trace("hello");`. A dot inside a single name never
-creates a package path. Calls in the built-in AS3 namespace retain their
+produce `(flash.Lib).trace("hello");`. A public member with a reserved
+name uses brackets, as in `(items)["each"](callback);` or
+`new (items)["class"]();`. This requires an
+explicit receiver and the empty package namespace. A dot inside a single
+name never creates a package path. Calls in the built-in AS3 namespace retain their
 qualifier, as in `(text).AS3::toUpperCase()`. A parameter that shadows the
 package or qualifier, or another explicit namespace on a receiver, can
 prevent reconstruction.
@@ -690,14 +700,16 @@ A `lookupswitch` can produce a `switch` when each arm returns, throws
 or jumps to the same instruction after the last arm. A jump appears as
 `break` only at the end of an arm with an empty operand stack. The reader
 continues at that instruction once, so a fallback return or a shared
-call stays outside the switch. An arm can contain
+call stays outside the switch. The last arm can end there after a
+statement without a jump if its operand stack is empty. Earlier arms
+cannot fall through to another label. An arm can contain
 a condition or a conditional expression when its branches rejoin inside
 that arm, before the next label or shared exit. A conditional
 return or throw stays inside its guard. Any jump skipped after that
 exit must lead to a verified join. If a skipped jump leads to a shared
 continuation, a reachable break must confirm the target, even in a later arm.
 Labels that share a target share one body. A table with more than 4,096
-cases returns `limited`. Fallthrough and nested switches remain unsupported.
+cases returns `limited`. Nested switches remain unsupported.
 
 ### Reconstruction limits
 
