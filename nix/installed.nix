@@ -41,10 +41,30 @@ runCommand "rea-installed-check" { nativeBuildInputs = [ jq ]; } ''
   cmp before.json "$config"
   jq -e '.status == "ready" and .appliedActions == []' repeated.json
 
-  jq '.mcpServers.rea.command = "/nix/store/0123456789abcdfghijklmnpqrsvwxyz-rea-nodejs-24.23.0/bin/node"' before.json > "$config"
-  fromClient "$cli" setup --client claude_code --yes --json > repaired.json
-  jq -e '.status == "ready"' repaired.json
-  jq -e --slurp '.[0].mcpServers.rea == .[1].mcpServers.rea' before.json "$config"
+  missing=/nix/store/0123456789abcdfghijklmnpqrsvwxyz
+  oldNode=$missing-rea-nodejs-24.23.0/bin/node
+  oldRea=$missing-rea-agents-7.0.0/bin/rea
+  for missingPart in package runtime both; do
+    jq --arg part "$missingPart" --arg node "$oldNode" --arg cli "$oldRea" '
+      if $part != "package" then .mcpServers.rea.command = $node else . end |
+      if $part != "runtime" then .mcpServers.rea.args[0] = $cli else . end
+    ' before.json > "$config"
+    cp "$config" stale.json
+    fromClient "$cli" setup --client claude_code --dry-run --json > refresh.json
+    cmp stale.json "$config"
+    jq -e '.status == "planned" and any(.plannedActions[]; .kind == "configure_client")' refresh.json
+    fromClient "$cli" setup --client claude_code --yes --json > repaired.json
+    jq -e '.status == "ready"' repaired.json
+    if [ "$missingPart" = package ]; then cmp stale.json "$config.rea.backup"; fi
+    jq -e --slurp '.[0].mcpServers.rea == .[1].mcpServers.rea' before.json "$config"
+  done
+
+  jq --arg other "$missing-other-7.0.0/bin/rea" '.mcpServers.rea.args[0] = $other' before.json > "$config"
+  cp "$config" foreign.json
+  if fromClient "$cli" setup --client claude_code --yes --json > refused.json; then exit 1; fi
+  jq -e '.status == "needs_human" and .appliedActions == []' refused.json
+  cmp foreign.json "$config"
+  cp before.json "$config"
 
   mapfile -t command < <(jq -r '.mcpServers.rea | .command, .args[]' "$config")
   fromClient "''${command[@]}" doctor --json > doctor.json

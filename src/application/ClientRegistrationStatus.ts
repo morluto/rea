@@ -724,7 +724,10 @@ export const readClientRegistrationInspections = async (
           (transientPaths.length > 0 && effectiveIdentity === "owned"
             ? `The saved launcher uses a session path (${transientPaths.join(", ")}). ${remediation(effectiveClient, launcherPath, launcherRegistrationScope)}`
             : undefined) ??
-          (commandFacts.removedNpxCache === true
+          (commandFacts.removedInstallation === "nix"
+            ? `The saved launcher points to a REA package removed from the Nix store. ${remediation(effectiveClient, launcherPath, launcherRegistrationScope)}`
+            : undefined) ??
+          (commandFacts.removedInstallation === "npx"
             ? `The saved launcher is in an npx cache entry that npm has removed. ${remediation(effectiveClient, launcherPath, launcherRegistrationScope, `npx ${PRODUCT_IDENTITY.packageSpecifier} setup`)}`
             : undefined) ??
           (commandFacts.installation === "other"

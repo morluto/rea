@@ -47,7 +47,7 @@ import {
 } from "./MsixPackageStorage.js";
 import {
   installedReaPackageEvidence,
-  removedNpxReaScript,
+  removedReaInstallation,
 } from "./InstalledReaPackage.js";
 
 type PackageRunner = "npx" | "bunx";
@@ -647,7 +647,7 @@ export interface ClientRegistrationCommandFacts {
     | "unknown";
   readonly entrypoint: string | undefined;
   readonly installation?: "current" | "other";
-  readonly removedNpxCache?: true;
+  readonly removedInstallation?: "npx" | "nix";
   readonly independentFallback?: boolean;
   readonly package:
     | {
@@ -749,11 +749,16 @@ const inspectDirectRegistrationCommand = (
     const entrypoint = command[1] ?? "";
     if (!isAbsolute(interpreter) || !isAbsolute(entrypoint))
       return unresolvedRegistrationCommand("runtime_script");
-    if (removedNpxReaScript(entrypoint, HOST_PLATFORM.platform))
+    const removedInstallation = removedReaInstallation(
+      interpreter,
+      entrypoint,
+      HOST_PLATFORM.platform,
+    );
+    if (removedInstallation !== undefined)
       return {
         identity: "owned",
         installation: "other",
-        removedNpxCache: true,
+        removedInstallation,
         launch: "runtime_script",
         entrypoint,
         package: undefined,
