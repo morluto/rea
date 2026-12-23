@@ -1862,6 +1862,22 @@ it("matches Istanbul for repeated hits and files that need location merging", as
     });
     map.addFileCoverage({
       ...file,
+      path: "sparse-after-prefix.ts",
+      statementMap: { 0: loc, 1: later, 3: other },
+      s: { 0: hits, 1: hits + 1, 3: hits + 2 },
+      fnMap: {
+        0: file.fnMap[0],
+        3: { name: "other", decl: other, loc: other, line: 2 },
+      },
+      f: { 0: hits, 3: hits + 3 },
+      branchMap: {
+        0: file.branchMap[0],
+        3: { type: "if", line: 2, loc: other, locations: [other] },
+      },
+      b: { 0: [hits, 1], 3: [hits + 4] },
+    });
+    map.addFileCoverage({
+      ...file,
       path: "unused-location.ts",
       statementMap: { 0: loc, 1: other },
     });
