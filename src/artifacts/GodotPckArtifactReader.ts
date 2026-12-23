@@ -151,11 +151,6 @@ export class GodotPckArtifactReader extends PositionalArtifactReader<GodotPckMet
           `member overlaps the directory: ${entry.sourcePath}`,
         );
     }
-    const deltaMembers = entries.filter(
-      ({ formatMetadata }) =>
-        formatMetadata?.kind === "godot-pck-entry" &&
-        (formatMetadata.flags & PACK_FILE_DELTA) !== 0,
-    ).length;
     const coverageLimitations = [
       ...(removalRecords === 0
         ? []
@@ -178,6 +173,11 @@ export class GodotPckArtifactReader extends PositionalArtifactReader<GodotPckMet
       )),
     ];
     await this.verifyCarrier(signal);
+    const deltaMembers = entries.filter(
+      ({ formatMetadata }) =>
+        formatMetadata?.kind === "godot-pck-entry" &&
+        (formatMetadata.flags & PACK_FILE_DELTA) !== 0,
+    ).length;
     return {
       entries,
       coverage: {
