@@ -98,7 +98,9 @@ export const readZip64DirectoryRecord = (
   });
 };
 
-const EOCD_SIGNATURE = Buffer.from([0x50, 0x4b, 0x05, 0x06]);
+const EOCD_SIGNATURE = 0x06054b50;
+const EOCD_SIGNATURE_BYTES = Buffer.alloc(4);
+EOCD_SIGNATURE_BYTES.writeUInt32LE(EOCD_SIGNATURE);
 
 export const ZIP_CLASSIC_DISK_OFFSETS = { disk: 4, directoryDisk: 6 } as const;
 
@@ -159,7 +161,7 @@ export const readZipEndOfCentralDirectory = (
   if (
     offset < 0 ||
     offset > reader.bytes.length - ZIP_EOCD_BYTES ||
-    reader.u32(offset) !== EOCD_SIGNATURE.readUInt32LE() ||
+    reader.u32(offset) !== EOCD_SIGNATURE ||
     reader.u16(offset + 20) !== commentLength
   )
     return undefined;
@@ -189,7 +191,7 @@ export function* zipEndOfCentralDirectoryCandidates(
   );
   const reader = new BinaryReader(tail, true, "zip");
   for (let searchFrom = tail.length - ZIP_EOCD_BYTES; searchFrom >= 0;) {
-    const offset = tail.lastIndexOf(EOCD_SIGNATURE, searchFrom);
+    const offset = tail.lastIndexOf(EOCD_SIGNATURE_BYTES, searchFrom);
     if (offset < 0) break;
     searchFrom = offset - 1;
     const end = readZipEndOfCentralDirectory(
