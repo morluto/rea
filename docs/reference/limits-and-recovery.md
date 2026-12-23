@@ -1015,6 +1015,12 @@ file. Omission retains each archive's encoded-size-derived default. The
 .NET bundle group's own `expanded_bytes` controls its independently enforced
 bundle expansion.
 
+For Bun standalone, Node.js SEA, Deno standalone, and wxapkg files, the reader
+counts all declared member bytes in a valid listing before returning entries.
+If the total exceeds the budget, `reader_limit.required_value` gives the
+byte count needed to retry the listing. Two entries that share a stored range
+both count. Other limits, including path and metadata limits, still apply.
+
 Mega Drive and Genesis ROM inventory admits a linear image of at most 8 MiB
 (`The Mega Drive ROM byte ceiling`, 8388608 bytes) and an SMD copier dump of
 at most 512 blocks of 16 KiB plus the 512-byte copier header (`The Mega Drive
