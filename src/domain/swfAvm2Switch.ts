@@ -41,6 +41,13 @@ export class Avm2Switch {
     if (source.stack.length) throw new ScriptStop("unsupported", source.offset);
   }
 
+  checkBranch(input: AbcCursor, target: number) {
+    const end =
+      this.#arms[this.#index + 1]?.[0] ?? input.reader.bytes.length - 1;
+    if (target <= input.offset || target >= end)
+      throw new ScriptStop("unsupported", this.source.offset);
+  }
+
   beforeInstruction() {
     const next = this.#arms[this.#index + 1]?.[0];
     if (next === undefined || this.source.offset < next) return;

@@ -126,7 +126,7 @@ export class Avm2Branches {
   }
 
   beforeInstruction() {
-    if (this.#switch) return this.#switch.beforeInstruction();
+    this.#switch?.beforeInstruction();
     const source = this.source;
     if (this.#guardJoin && source.offset >= this.#guardJoin.target)
       throw new ScriptStop("unsupported", this.#guardJoin.jump);
@@ -182,7 +182,17 @@ export class Avm2Branches {
   }
 
   afterReturn(input: AbcCursor) {
-    if (this.#switch) return this.#switch.afterReturn(input);
+    if (this.#switch && !this.#arms.length) {
+      if (this.#guardJoin) {
+        if (
+          this.#guardJoin.target !== input.offset ||
+          input.reader.bytes[input.offset] !== 0x10
+        )
+          throw new ScriptStop("unsupported", this.#guardJoin.jump);
+        this.#guardJoin = undefined;
+      }
+      return this.#switch.afterReturn(input);
+    }
     const arm = this.#arms.at(-1);
     const loop = this.#loop;
     if (loop) {
@@ -222,6 +232,7 @@ export class Avm2Branches {
     if (target <= input.offset) throw new ScriptStop("unsupported", jump);
     if (target !== end && !finalVoid && target !== outer?.end) {
       if (!outer) {
+        this.#switch?.checkBranch(input, target);
         if (
           target >= end - 1 ||
           (this.#guardJoin && this.#guardJoin.target !== target)
@@ -286,9 +297,13 @@ export class Avm2Branches {
     if (target < 0 || target > end || (target === end && !this.allowEnd))
       throw new ScriptStop("malformed", source.offset);
     if (this.#switch) {
-      if (op !== 0x10) throw new ScriptStop("unsupported", source.offset);
-      if (this.#switch.breakTo(input, target)) this.#switch = undefined;
-      return;
+      if (op === 0x10 && !parent) {
+        if (this.#guardJoin)
+          throw new ScriptStop("unsupported", this.#guardJoin.jump);
+        if (this.#switch.breakTo(input, target)) this.#switch = undefined;
+        return;
+      }
+      this.#switch.checkBranch(input, target);
     }
     const loop = this.#loop;
     if (loop?.body !== undefined) {
@@ -334,6 +349,7 @@ export class Avm2Branches {
     if (op === 0x10) {
       const boundary = Math.min(parent?.end ?? end, loop?.test ?? end);
       if (
+        !this.#switch &&
         loop?.body === undefined &&
         target < boundary &&
         target > input.offset &&
