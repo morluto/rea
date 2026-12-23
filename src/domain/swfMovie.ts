@@ -285,8 +285,8 @@ class SwfTags {
     tagOffset: number,
     payloadOffset: number,
     bytes: Buffer,
-    button: SwfScriptMetadata["button"],
-    timeline: SwfScriptMetadata["timeline"] = null,
+    button: Required<SwfScriptMetadata>["button"],
+    timeline: Required<SwfScriptMetadata>["timeline"] = null,
   ): SwfResult<void> {
     if (this.scripts.length === this.limits.tag_count)
       return this.#scriptLimit();
