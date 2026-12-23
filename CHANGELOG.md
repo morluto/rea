@@ -62,7 +62,7 @@
 
 - Use brackets for ActionScript 3 public member names such as `each` that would otherwise read as keywords.
 
-- Recover named ActionScript 3 catch bindings, public exception types and rethrows from `newcatch` scopes. Follow read-only parameter copies in the protected code and the handler.
+- Recover named ActionScript 3 catch bindings, public exception types and rethrows from `newcatch` scopes. Follow read-only parameter copies in the protected code and the handler, including slots with the same public type as their parameter.
 
 - Distinguish [an unnamed AVM1 constructor](https://github.com/morluto/rea/pull/23831) from a property named `"undefined"`. When both argument array flags are set, [read the AVM2 rest array](https://github.com/morluto/rea/pull/23828). Thanks @XiaoBinGan.
 
