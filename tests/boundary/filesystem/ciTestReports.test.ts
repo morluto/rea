@@ -1545,7 +1545,7 @@ it("shares coverage locations across file orders and refreshes changed locations
     reporter.onCoverage(map);
     const report = z.string().parse(reporter.coverage);
     const [, locations, hits] = z
-      .tuple([z.literal("v13"), z.string(), z.string()])
+      .tuple([z.literal("v14"), z.string(), z.string()])
       .parse(report.split(":"));
     const decode = (value: string) =>
       zstdDecompressSync(Buffer.from(value, "base64")).toString();
@@ -1610,7 +1610,7 @@ it("shares coverage locations across file orders and refreshes changed locations
         v4,
         "v5:" + encodedTables(tables),
         "v6:" + encodedTables(absolute),
-        ...[7, 8, 9, 10, 11, 12].map(
+        ...[7, 8, 9, 10, 11, 12, 13].map(
           (version) => `v${version}:${locations}:${hits}`,
         ),
       ],
@@ -1904,13 +1904,41 @@ it("omits only anonymous names matching their function row index", async () => {
   expect(unpackRanges([[], [], [[1, 1]]], "anonymous")).toBe(false);
 });
 
+it("packs two-arm coverage branches in delta order and rejects invalid pairs", async () => {
+  const { packRanges, unpackRanges } =
+    await import("../../../scripts/ci/coverage-ranges.mjs");
+  const loc = { start: { line: 1, column: 0 }, end: { line: 1, column: null } };
+  const arm = { start: { line: 2, column: 1 }, end: { line: 2, column: null } };
+  const missing = { start: {}, end: {} };
+  const branches = ["if", "binary-expr", "cond-expr"].map((type) => ({
+    loc,
+    type,
+    locations: [arm, missing],
+    line: 1,
+  }));
+  const tables = [[], [], branches];
+  const expected = JSON.stringify(tables);
+  expect(packRanges(tables)).toBe(true);
+  expect(branches).toEqual([
+    [101, 102, -1, 0],
+    [[-1, 0], 102, -1, 1],
+    [[-1, 0], 102, -1, 2],
+  ]);
+  expect(unpackRanges(structuredClone(tables), "anonymous")).toBe(false);
+  expect(unpackRanges(tables, "pairs")).toBe(true);
+  expect(JSON.stringify(tables)).toBe(expected);
+  for (const code of [-1, 3, 1.5, "0", null])
+    expect(unpackRanges([[], [], [[1, 1, 1, code]]], "pairs")).toBe(false);
+  expect(unpackRanges([[], [], [[1, 1, 0, 0]]], "pairs")).toBe(false);
+});
+
 it("omits only redundant function and branch lines in coverage rows", async () => {
   const { packRanges, unpackRanges } =
     await import("../../../scripts/ci/coverage-ranges.mjs");
   const decl = { start: { line: 2, column: 0 }, end: { line: 2, column: 104 } };
   const loc = { start: { line: 5, column: 1 }, end: { line: 9, column: 103 } };
   const fn = { name: "example", decl, loc, line: 5 };
-  const branch = { loc, type: "if", locations: [decl, loc], line: 5 };
+  const branch = { loc, type: "custom", locations: [decl, loc], line: 5 };
   const tables = [
     [],
     [fn, { ...fn, line: 2 }],
@@ -1922,7 +1950,7 @@ it("omits only redundant function and branch lines in coverage rows", async () =
   expect(packed[1][0]).toEqual(["example", [2, 0, 0, 104], [3, 1, 4, 103]]);
   expect(packed[1][1]).toHaveProperty("line", 2);
   expect(packed[2][0]).toEqual([
-    "if",
+    "custom",
     [
       [-3, 0, 0, 104],
       [3, 1, 4, 103],

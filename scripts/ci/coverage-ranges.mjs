@@ -165,6 +165,36 @@ function functionRow(entry, convert, format, index) {
   return { ...row, decl, loc };
 }
 
+const branchPairTypes = ["if", "binary-expr", "cond-expr"];
+
+function packBranchPair(loc, entries, code, convert) {
+  const left = convert(entries[0]);
+  const right = convert(entries[1]);
+  if (!left || !right) return;
+  return [loc, left, right, code];
+}
+
+function unpackBranchPair(row, convert) {
+  const code = row[3];
+  if (
+    !Number.isInteger(code) ||
+    code < 0 ||
+    code >= branchPairTypes.length ||
+    !packedLocation(row[0])
+  )
+    return;
+  const loc = convert(row[0]);
+  const left = convert(row[1]);
+  const right = convert(row[2]);
+  if (!loc || !left || !right) return;
+  return {
+    loc,
+    type: branchPairTypes[code],
+    locations: [left, right],
+    line: loc.start.line,
+  };
+}
+
 function branchRow(row, convert, format) {
   const packed = Array.isArray(row);
   if (packed && !validRow(row, format)) return;
@@ -179,30 +209,37 @@ function branchRow(row, convert, format) {
     }
     return { loc, type: row[0], locations: entries, line: loc.start.line };
   }
-  const locations = entries.map(convert);
-  if (locations.includes(undefined)) return;
-  if (
+  const compact =
     format === "pack" &&
     typeof row.type === "string" &&
-    canOmitLine(row, loc, branchKeys)
-  )
-    return [row.type, locations, loc];
+    canOmitLine(row, loc, branchKeys);
+  const code =
+    compact && entries.length === 2 ? branchPairTypes.indexOf(row.type) : -1;
+  if (code >= 0) return packBranchPair(loc, entries, code, convert);
+  const locations = entries.map(convert);
+  if (locations.includes(undefined)) return;
+  if (compact) return [row.type, locations, loc];
   return { ...row, loc, locations };
 }
 
 function transform([statements, functions, branches], convert, format) {
+  const rowFormat = format === "pairs" ? "anonymous" : format;
   for (let i = 0; i < statements.length; ++i) {
     const value = convert(statements[i]);
     if (!value) return false;
     statements[i] = value;
   }
   for (let i = 0; i < functions.length; ++i) {
-    const value = functionRow(functions[i], convert, format, i);
+    const value = functionRow(functions[i], convert, rowFormat, i);
     if (!value) return false;
     functions[i] = value;
   }
   for (let i = 0; i < branches.length; ++i) {
-    const value = branchRow(branches[i], convert, format);
+    const row = branches[i];
+    const value =
+      format === "pairs" && Array.isArray(row) && row.length === 4
+        ? unpackBranchPair(row, convert)
+        : branchRow(row, convert, rowFormat);
     if (!value) return false;
     branches[i] = value;
   }
@@ -215,7 +252,7 @@ export function packRanges(tables) {
 }
 
 export function unpackRanges(tables, format) {
-  const anonymous = format === "anonymous";
+  const anonymous = format === "pairs" || format === "anonymous";
   const finite = anonymous || format === "finite";
   const omitted = finite || format === "omitted";
   const numeric = omitted || format === "numeric";
