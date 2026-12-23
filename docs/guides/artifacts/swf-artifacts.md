@@ -135,9 +135,12 @@ Each entry in `methods` gives a method index and its code range in the
 extracted ABC file. `reconstruction` describes that body alone. The reader
 can infer calls, property reads and writes, literal values, arithmetic,
 superclass construction and returns. For example, a call to `trace` with
-a pooled string can produce `trace("hello");`. Integer-specific arithmetic
-uses explicit `int(...)` casts around operands and results. This keeps an
-integer addition distinct from a general addition that could join strings.
+a pooled string can produce `trace("hello");`. Unary integer operations
+use `int(...)` casts. For binary integer operations the listing uses
+`AVM2.add_i`, `AVM2.subtract_i` and `AVM2.multiply_i` as notation for the
+bytecode instructions. Both operands are evaluated before the instruction
+converts them to integers. For example, in `AVM2.add_i(a, f())` the call
+to `f` happens before the conversion of `a`.
 
 The reader follows forward boolean and comparison branches, paired jumps
 around an alternate arm and back edges to the start of a condition.

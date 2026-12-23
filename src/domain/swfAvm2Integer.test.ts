@@ -10,15 +10,29 @@ const infer = (opcodes: number[]) => {
 };
 
 it.each([
-  [0xc5, "+"],
-  [0xc6, "-"],
-  [0xc7, "*"],
+  [0xc5, "add_i"],
+  [0xc6, "subtract_i"],
+  [0xc7, "multiply_i"],
 ] as const)(
   "keeps signed operands and the result of integer opcode %i",
   (code, operator) => {
     expect(infer([0x24, 255, 0x24, 4, code])).toEqual({
       status: "inferred",
-      source: `return int(int(-1) ${operator} int(4));`,
+      source: `return AVM2.${operator}(-1, 4);`,
+    });
+  },
+);
+
+it.each([
+  [0xc5, "add_i"],
+  [0xc6, "subtract_i"],
+  [0xc7, "multiply_i"],
+] as const)(
+  "evaluates the right-hand call before opcode %i converts either argument",
+  (op, name) => {
+    expect(infer([0x60, 1, 0x5d, 1, 0x46, 1, 0, op])).toEqual({
+      status: "inferred",
+      source: `return AVM2.${name}(trace, trace());`,
     });
   },
 );
@@ -39,7 +53,7 @@ it("preserves cast order and reads each operand once", () => {
   const call = [0x5d, 1, 0x46, 1, 0];
   expect(infer([...call, 0x24, 7, 0xc6, 0x24, 3, 0xa0])).toEqual({
     status: "inferred",
-    source: "return (int(int(trace()) - int(7)) + 3);",
+    source: "return (AVM2.subtract_i(trace(), 7) + 3);",
   });
 });
 

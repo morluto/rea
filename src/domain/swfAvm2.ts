@@ -132,8 +132,9 @@ export const inferAvm2 = (
           case 0xc7: {
             const right = source.pop().text;
             const left = source.pop().text;
-            const operation = op === 0xc5 ? "+" : op === 0xc6 ? "-" : "*";
-            source.push(`int(int(${left}) ${operation} int(${right}))`);
+            const operation =
+              op === 0xc5 ? "add_i" : op === 0xc6 ? "subtract_i" : "multiply_i";
+            source.push(`AVM2.${operation}(${left}, ${right})`);
             break;
           }
           case 0x30:
