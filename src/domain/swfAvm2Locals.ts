@@ -156,14 +156,16 @@ export class Avm2Locals {
     if (index === undefined || !source.stack.length)
       return source.emit(statement);
     const pending = source.stack.splice(0);
-    if (pending.length % 2 === 0 || this.#register(input, "read") !== index)
+    if (this.#register(input, "read") !== index)
       throw new ScriptStop("unsupported", source.offset);
     source.emit(statement);
     for (const item of pending) source.stack.push(item);
     source.push(this.read(index), "local");
-    const next = input.reader.bytes[input.offset];
-    if (pending[0]!.literal !== undefined && (next === 0x55 || next === 0x2c))
-      return;
+    if (pending[0]!.literal !== undefined) {
+      if (pending.length % 2 === 0) return readIndex();
+      const next = input.reader.bytes[input.offset];
+      if (next === 0x55 || next === 0x2c) return;
+    }
     if (pending.length !== 1)
       throw new ScriptStop("unsupported", source.offset);
     readIndex();
@@ -197,7 +199,7 @@ export class Avm2Locals {
     const retainsValue =
       (storeTarget?.scope !== undefined || storeTarget?.known === "local") &&
       ((prefix.length === 2 && !prefix[0]!.scope && !prefix[0]!.namespace) ||
-        (prefix.length % 2 === 0 && prefix[0]?.literal !== undefined));
+        prefix[0]?.literal !== undefined);
     if (
       !retainsValue &&
       (prefix.length > 2 ||
