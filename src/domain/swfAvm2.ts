@@ -564,6 +564,12 @@ export const inferAvm2 = (
               readIndex,
             );
             break;
+          case 0xef:
+            input.byte();
+            input.uint();
+            input.byte();
+            input.uint();
+            break;
           case 0xf0:
             input.uint();
             break;
