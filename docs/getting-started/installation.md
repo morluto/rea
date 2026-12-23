@@ -93,6 +93,8 @@ shown by `nix profile list`.
 
 When you run setup from a Nix profile or the NixOS system path, REA
 registers that executable directly if it can verify the packaged launcher.
+Running setup from the same package in the Nix store keeps the verified
+profile command. A different package can still trigger a refresh.
 The client follows the active generation's CLI and Node.js together after
 an upgrade or rollback. Restart the client to pick up a changed generation.
 

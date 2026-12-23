@@ -90,6 +90,13 @@ runCommand "rea-profile-check" { nativeBuildInputs = [ jq ]; } ''
     cmp before.toml .codex/config.toml
     cmp cursor.json .cursor/mcp.json
   }
+  cli=${rea}/bin/rea-agents setup --yes > same.json
+  jq -e '.status == "ready" and .appliedActions == []' same.json
+  cmp before.json .claude.json
+  cli=${nextRea}/bin/rea setup --dry-run > other.json
+  jq -e 'any(.plannedActions[]; .kind == "configure_client")' other.json
+  cmp before.json .claude.json
+
   checkGeneration ${nodejs} ${rea}
   ln -sfn ${systemPath} .nix-profile
   checkGeneration ${nextNode} ${nextRea}
