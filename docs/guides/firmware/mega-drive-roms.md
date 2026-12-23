@@ -116,6 +116,9 @@ coverage is `unknown` and a limitation names the problem:
   before its start.
 - Unprintable header bytes, unknown device characters, a 32X or Sega CD
   system string, and an SMD split flag (bit `0x40` set in header byte 2).
+- Nonzero bytes in the reserved part of the SMD copier header. The copier
+  header is not exposed as an entry, so those bytes are named by count and
+  first file offset instead.
 
 Check `checksum.summed_bytes` alongside `checksum.matches`. Even with
 complete inventory coverage, an odd number of bytes in the checksum
