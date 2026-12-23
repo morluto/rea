@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Stop suggesting `raw-binary` and the any-file tools when an ELF, Mach-O or MZ header is cut short; the refusal now points at the reported truncation instead. [#23586](https://github.com/morluto/rea/issues/23586). Thanks @njagan04.
+
 - Locate nonzero block padding in plain and gzip tar archives and report unknown inventory coverage while retaining readable members. [#23551](https://github.com/morluto/rea/issues/23551).
 
 - Preserve line breaks in long indented values when exporting CLI results as YAML.
@@ -151,6 +153,8 @@
 
 - Recover anonymous ActionScript functions assigned to event handlers and prototype properties in SWF files. [#3614](https://github.com/morluto/rea/issues/3614).
 
+- Read and extract scripts from SWF sprite timelines. Each timeline script identifies its frame and owning sprite or movie. [#3614](https://github.com/morluto/rea/issues/3614).
+
 - Match equivalent percent-encoded collection names in simulated environments. [#22518](https://github.com/morluto/rea/pull/22518). Thanks @Plastic-time.
 
 - Sort mixed numeric and text values consistently across simulated list pages. [#22481](https://github.com/morluto/rea/pull/22481). Thanks @Plastic-time.
@@ -160,6 +164,8 @@
 - Recognize bracketed directions such as `sorters[0][dir]` in simulated list queries. [#22502](https://github.com/morluto/rea/pull/22502). Thanks @Plastic-time.
 
 - Enable the REA CLI and MCP server system-wide with `programs.rea.enable` in the NixOS flake module. Client setup stays per user.
+
+- Build the Nix package from the npm lockfile so a REA version bump no longer breaks dependency verification.
 
 - Run `nix build .#nixos-test --no-link -L` to check the NixOS module, per-user setup and saved MCP launcher inside a disposable guest.
 
@@ -322,6 +328,8 @@
 - Report a DDS texture cut inside its four-byte `DDS ` magic as truncated.
 
 - Return a failing status when a CLI command writes partial output and rejects without an error message. [#22334](https://github.com/morluto/rea/pull/22334). Thanks @ShuaixinHuang.
+
+- Keep error reporting and cleanup running when a thrown value cannot be converted to text. [#23476](https://github.com/morluto/rea/pull/23476). Thanks @Unknown420-alt.
 
 - Report a tar archive, or a Debian package control or data tar, as malformed at a second per-file pax header, GNU long name or long link before the member they describe, instead of silently choosing between them. [#22237](https://github.com/morluto/rea/pull/22237). Thanks @Plastic-time.
 

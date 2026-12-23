@@ -1,7 +1,7 @@
 # Flash SWF files
 
 Use `inspect-artifact` or `inspect_artifact` to read a local SWF container and
-list its top-level binary data and ActionScript blocks. The reader recognizes FWS (stored),
+list its top-level binary data and ActionScript blocks from the movie and its sprites. The reader recognizes FWS (stored),
 CWS (zlib), and ZWS (LZMA) by their signatures. It inventories FWS and CWS.
 If inspection fails, check `details.format` before interpreting
 `details.failure_kind` in the `inspect-artifact --json` error. A
@@ -58,14 +58,23 @@ The root `format_metadata` reports the source signature, SWF version,
 stage rectangle in twips, declared frame rate and count, and counts by
 top-level tag code. The ActionScript 3 flag comes from `FileAttributes`.
 A missing tag leaves the flag unknown. Tag counts describe framing, including
-script tags. The reader does not descend into nested sprite timelines.
+script tags at the root. A `DefineSprite` (39) contributes one top-level
+tag. Its control tags share the movie's tag allowance and do not increase
+the top-level counts.
 
 ### Extract ActionScript
 
 Select an occurrence with `format_metadata.kind` equal to `swf-script` and use
 the same extraction command as above. Script paths use the one-based script
-order, independent of binary-data entries. A name embedded in the movie
-never becomes a file path.
+order, including sprite actions where their definition occurs, independent
+of binary-data entries. A name embedded in the movie never becomes a file path.
+
+For timeline scripts, `format_metadata.timeline.sprite_id` names the owning
+sprite or is null on the main timeline. Each timeline starts at frame 1 and
+advances after each `ShowFrame`. For example, an action after the first
+`ShowFrame` inside sprite 23 has `{"sprite_id":23,"frame":2}`. This records
+tag order. It does not predict when a player runs an action or how often
+an instance appears. For button definitions, `timeline` is null.
 
 | Tag               | File             | Information outside the extracted bytes |
 | ----------------- | ---------------- | --------------------------------------- |
@@ -233,7 +242,7 @@ Pass `artifact_limits.swf` to adjust reader admission for the next call
 | Field               | Default | Maximum | Applies to                                                             |
 | ------------------- | ------: | ------: | ---------------------------------------------------------------------- |
 | `movie_bytes`       |  64 MiB | 128 MiB | Source and normalized movie, individually                              |
-| `tag_count`         | 100,000 | 200,000 | Top-level tags including End, and separately, script blocks            |
+| `tag_count`         | 100,000 | 200,000 | Movie and sprite tags including End, and separately, script blocks     |
 | `binary_data_count` |   8,192 |  16,384 | Extractable DefineBinaryData occurrences                               |
 | `symbol_bytes`      |   1 MiB |   4 MiB | Combined SymbolClass payloads and DoABC name bytes without terminators |
 

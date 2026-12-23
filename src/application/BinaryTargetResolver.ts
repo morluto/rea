@@ -580,8 +580,13 @@ const readOpenedBinaryTarget = async (
     signal,
   );
   if (!detected.ok) {
+    const claimed = await claimsLeadingExecutableHeader(
+      handle,
+      metadata.size,
+      signal,
+    );
     if (
-      !(await claimsLeadingExecutableHeader(handle, metadata.size, signal)) &&
+      !claimed &&
       (await hasTrailingZipArchive(metadata.size, (position, length) =>
         readHandleRange(handle, position, length, signal),
       ))
@@ -618,7 +623,9 @@ const readOpenedBinaryTarget = async (
             signal,
           ),
         },
-        remediationAction: UNRECOGNIZED_FORMAT_REMEDIATION,
+        ...(claimed
+          ? {}
+          : { remediationAction: UNRECOGNIZED_FORMAT_REMEDIATION }),
       }),
     );
   }

@@ -548,13 +548,23 @@ const declarationsByKind: {
   "mega-drive-rom-entry":
     "Its role is in its path and its image offset is layout; content comparison covers its bytes.",
   swf: "The carrier and normalized digests identify the stored file and its decoded representation. Content comparison covers stored bytes.",
-  "swf-script": declaredFields(
-    "tag_code",
-    "init_sprite_id",
-    "button",
-    "abc_flags",
-    "abc_name",
-  ),
+  "swf-script": {
+    declaration: ({
+      tag_code,
+      init_sprite_id,
+      timeline,
+      button,
+      abc_flags,
+      abc_name,
+    }) => ({
+      tag_code,
+      init_sprite_id,
+      timeline: timeline ?? null,
+      button: button ?? null,
+      abc_flags,
+      abc_name,
+    }),
+  },
   "swf-binary-data": declaredFields("symbol_names"),
   fit: "Its fields come from the FIT's own bytes, which content comparison covers.",
   mcuboot:

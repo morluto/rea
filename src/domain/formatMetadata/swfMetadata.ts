@@ -99,6 +99,13 @@ export type SwfAbc = z.infer<typeof abcSchema>;
 export const swfScriptMetadataSchema = z.strictObject({
   kind: z.literal("swf-script"),
   tag_code: z.literal([7, 12, 34, 59, 72, 82]),
+  timeline: z
+    .strictObject({
+      sprite_id: z.int().positive().max(0xffff).nullable(),
+      frame: z.int().positive(),
+    })
+    .nullable()
+    .exactOptional(),
   button: z
     .strictObject({
       character_id: z.int().positive().max(0xffff),
@@ -119,14 +126,14 @@ export const swfScriptMetadataSchema = z.strictObject({
       ),
     })
     .nullable()
-    .default(null),
+    .exactOptional(),
   normalized_tag_offset: z.int().min(8),
   normalized_payload_offset: z.int().min(8),
   init_sprite_id: z.int().min(0).max(0xffff).nullable(),
   abc_flags: z.int().min(0).max(0xffff_ffff).nullable(),
   abc_name: z.string().nullable(),
-  reconstruction: swfScriptSourceSchema.nullable().default(null),
-  abc: abcSchema.nullable().default(null),
+  reconstruction: swfScriptSourceSchema.nullable().exactOptional(),
+  abc: abcSchema.nullable().exactOptional(),
 });
 
 export type SwfScriptMetadata = z.infer<typeof swfScriptMetadataSchema>;
