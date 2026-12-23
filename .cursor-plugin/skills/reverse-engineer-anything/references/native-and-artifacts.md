@@ -1078,8 +1078,8 @@ and UTF-16 strings of any file with exact byte offsets,
 and `inspect_firmware_architecture_candidates` (`rea inspect-firmware-architecture-candidates PATH`)
 when a firmware blob's CPU family, endianness, or Cortex-M `base_address` is
 unknown: it checks CRC-verified uImage headers, embedded ELF `e_machine`
-consensus (`mixed` without a strict majority), 128-byte aligned M-profile vector
-tables, and aligned prologue/return opcode margins without opening a session.
+consensus (`mixed` without a strict majority), M-profile vector tables with a load
+base checked against the program's own function pointers, and aligned prologue/return opcode margins without opening a session.
 It also finds an ELF dynamic table left by `objcopy -O binary` from a PIE and
 reports the load base, dynamic symbols and relocations it implies.
 See [firmware CPU candidates](https://github.com/morluto/rea/blob/main/docs/guides/firmware/firmware-architecture-candidates.md).
