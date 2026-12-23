@@ -303,7 +303,7 @@
 
 - Preserve the original value of ActionScript 3 integer locals and fields across a post-increment or post-decrement, including indexed reads such as `items[i++]` and `items[other.pos++]`. [#3614](https://github.com/morluto/rea/issues/3614).
 
-- Preserve evaluation order for ActionScript 3 prefix increments and decrements in arguments and indexed reads. [#3614](https://github.com/morluto/rea/issues/3614).
+- Preserve evaluation order for ActionScript 3 prefix increments and decrements in arguments, indexed reads and assignment targets. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Track local variables, assignments and integer updates in ActionScript 3 methods. [#3614](https://github.com/morluto/rea/issues/3614).
 

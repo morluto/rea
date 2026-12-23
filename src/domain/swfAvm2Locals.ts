@@ -15,6 +15,7 @@ interface LocalLimits {
 const reservedGlobals = new Set(["undefined", "NaN", "Infinity"]);
 
 export class Avm2Locals {
+  readonly #inlineWrites = new Set<string>();
   readonly #names = new Map<number, string>([[0, "this"]]);
   readonly #bindings = new Set<string>();
   readonly #references = new Set<string>();
@@ -39,6 +40,11 @@ export class Avm2Locals {
       this.#reserve(name);
       this.#names.set(limits.caught, name);
     }
+  }
+
+  beginInstruction() {
+    if (this.#inlineWrites.size && !this.source.stack.length)
+      this.#inlineWrites.clear();
   }
 
   lexical(text: string) {
@@ -185,6 +191,12 @@ export class Avm2Locals {
         };
     }
     for (const [i, item] of held.entries()) {
+      if (item.known === "local" && this.#inlineWrites.has(item.text)) {
+        const operand = `operand${source.offset}_${i}`;
+        this.#declare(operand, item.text);
+        held[i] = { text: operand, known: "local" };
+        continue;
+      }
       const scope = item.scope;
       if (!scope) continue;
       const target = "target" + source.offset + (chained ? "_" + i : "");
@@ -234,6 +246,7 @@ export class Avm2Locals {
       ) {
         if (this.#register(input, "read") !== index)
           throw new ScriptStop("unsupported", source.offset);
+        this.#inlineWrites.add(name);
         source.push(`(${assignment})`);
         return;
       }
