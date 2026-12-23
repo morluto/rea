@@ -149,11 +149,12 @@ function expand(values) {
 function decodeLocations(raw, packed) {
   const maps = JSON.parse(raw.toString());
   if (!packed) return maps;
+  const keyed = packed === "keyed" || packed === "implicit-if";
   const format = packed === "keyed" ? "pairs" : packed;
   for (const name of Object.keys(maps)) {
     const map = maps[name];
     if (!Array.isArray(map)) continue;
-    const path = packed === "keyed" && map.length === 3 ? name : map.shift();
+    const path = keyed && map.length === 3 ? name : map.shift();
     if (
       map.length !== 3 ||
       typeof path !== "string" ||
@@ -243,6 +244,7 @@ const locationPacking = new Map([
   ["v14:", "pairs"],
   ["v15:", "keyed"],
   ["v16:", "keyed"],
+  ["v17:", "implicit-if"],
 ]);
 
 function createCoverageMerger(coverage) {
@@ -309,7 +311,7 @@ function createCoverageMerger(coverage) {
     const pending = Object.create(null);
     const options = {
       compact,
-      pairs: prefix === "v16:",
+      pairs: prefix === "v16:" || prefix === "v17:",
       firstPair: previous.merged === 1,
       counterIds,
     };

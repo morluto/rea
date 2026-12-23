@@ -167,11 +167,37 @@ function functionRow(entry, convert, format, index) {
 
 const branchPairTypes = ["if", "binary-expr", "cond-expr"];
 
-function packBranchPair(loc, entries, code, convert) {
-  const left = convert(entries[0]);
-  const right = convert(entries[1]);
+function packBranchPair(loc, row, code, convert) {
+  const [first, second] = row.locations;
+  const left = convert(first);
+  const right = convert(second);
   if (!left || !right) return;
+  if (
+    row.type === "if" &&
+    right === omittedRange &&
+    typeof loc === "number" &&
+    loc !== omittedRange &&
+    typeof left === "number" &&
+    first.start.line === row.loc.start.line &&
+    first.start.column === row.loc.start.column &&
+    first.end.line === row.loc.end.line &&
+    first.end.column === row.loc.end.column
+  )
+    return loc;
   return [loc, left, right, code];
+}
+
+function unpackIfBranch(row, convert) {
+  if (row === omittedRange) return;
+  const loc = convert(row);
+  if (!loc) return;
+  const first = { start: { ...loc.start }, end: { ...loc.end } };
+  return {
+    loc,
+    type: "if",
+    locations: [first, convert(omittedRange)],
+    line: loc.start.line,
+  };
 }
 
 function unpackBranchPair(row, convert) {
@@ -215,7 +241,7 @@ function branchRow(row, convert, format) {
     canOmitLine(row, loc, branchKeys);
   const code =
     compact && entries.length === 2 ? branchPairTypes.indexOf(row.type) : -1;
-  if (code >= 0) return packBranchPair(loc, entries, code, convert);
+  if (code >= 0) return packBranchPair(loc, row, code, convert);
   const locations = entries.map(convert);
   if (locations.includes(undefined)) return;
   if (compact) return [row.type, locations, loc];
@@ -223,7 +249,8 @@ function branchRow(row, convert, format) {
 }
 
 function transform([statements, functions, branches], convert, format) {
-  const rowFormat = format === "pairs" ? "anonymous" : format;
+  const pairs = format === "pairs" || format === "implicit-if";
+  const rowFormat = pairs ? "anonymous" : format;
   for (let i = 0; i < statements.length; ++i) {
     const value = convert(statements[i]);
     if (!value) return false;
@@ -237,9 +264,11 @@ function transform([statements, functions, branches], convert, format) {
   for (let i = 0; i < branches.length; ++i) {
     const row = branches[i];
     const value =
-      format === "pairs" && Array.isArray(row) && row.length === 4
-        ? unpackBranchPair(row, convert)
-        : branchRow(row, convert, rowFormat);
+      format === "implicit-if" && typeof row === "number"
+        ? unpackIfBranch(row, convert)
+        : pairs && Array.isArray(row) && row.length === 4
+          ? unpackBranchPair(row, convert)
+          : branchRow(row, convert, rowFormat);
     if (!value) return false;
     branches[i] = value;
   }
@@ -252,7 +281,8 @@ export function packRanges(tables) {
 }
 
 export function unpackRanges(tables, format) {
-  const anonymous = format === "pairs" || format === "anonymous";
+  const anonymous =
+    format === "implicit-if" || format === "pairs" || format === "anonymous";
   const finite = anonymous || format === "finite";
   const omitted = finite || format === "omitted";
   const numeric = omitted || format === "numeric";
