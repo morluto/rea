@@ -180,6 +180,45 @@ it.each([[], branch(0x10, 3)])(
   },
 );
 
+it("accepts a final void epilogue after a returned value", () => {
+  expect(inferBody([0x24, 7, 0x48, 0x47])).toEqual({
+    status: "inferred",
+    source: "return 7;",
+  });
+});
+
+it("keeps both value exits when the first skips to the final void return", () => {
+  const body = [
+    0x26,
+    ...branch(0x12, 7),
+    0x2c,
+    2,
+    0x48,
+    ...branch(0x10, 3),
+    0x2c,
+    1,
+    0x48,
+    0x47,
+  ];
+  expect(inferBody(body)).toEqual({
+    status: "inferred",
+    source: 'if (true) {\n  return "hello";\n}\nreturn "trace";',
+  });
+});
+
+it.each([
+  [[0x24, 1, 0x48, 0x02, 0x47], "unsupported"],
+  [[0x24, 1, 0x48, 0x47, 0x47], "unsupported"],
+  [[0x24, 1, 0x48, 0x48], "unsupported"],
+  [[0x48, 0x47], "malformed"],
+  [[0x26, 0x27, 0x48, 0x47], "unsupported"],
+] as const)(
+  "requires one result and an exact terminal epilogue %#",
+  (code, status) => {
+    expect(inferBody([...code])).toMatchObject({ status });
+  },
+);
+
 it("emits a guard return before the next statement", () => {
   expect(infer([0x27, ...branch(0x11, 1), 0x47, ...call])).toEqual({
     status: "inferred",
