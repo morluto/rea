@@ -1111,6 +1111,7 @@
 * **nds:** report a cartridge header cut before 0x200 bytes as truncated ([#21132](https://github.com/morluto/rea/issues/21132)) ([c211d63](https://github.com/morluto/rea/commit/c211d6366e6bd5bd23e931894c7e0cbf837c34e3))
 * **nib:** report a cut NIBArchive magic as truncated ([#22004](https://github.com/morluto/rea/issues/22004)) ([b8e58b1](https://github.com/morluto/rea/commit/b8e58b1be5a239b81293b3ef356c5552b0164ab1))
 * **nib:** report a NIBArchive cut before its tables as truncated ([#21243](https://github.com/morluto/rea/issues/21243)) ([7c9a806](https://github.com/morluto/rea/commit/7c9a80631b1c37553bdbd839b77b935a846ccfea))
+* **nix:** bind Node checksums to the pinned release archives ([#23696](https://github.com/morluto/rea/issues/23696)) ([5451fea](https://github.com/morluto/rea/commit/5451fea6eeb1698f69a7e1f554537a245d3cfa36))
 * **nix:** follow profile generations when launching MCP ([#23631](https://github.com/morluto/rea/issues/23631)) ([eabead8](https://github.com/morluto/rea/commit/eabead8f1c0a3c2af2d54549a58c1bd3b0efda73))
 * **nix:** keep the profile launcher when setup runs from the store ([#23686](https://github.com/morluto/rea/issues/23686)) ([4d11dcd](https://github.com/morluto/rea/commit/4d11dcdea0c476c70c1d5c4a2425c284bcf9b12c))
 * **nix:** repair saved launchers after store garbage collection ([#23610](https://github.com/morluto/rea/issues/23610)) ([0eb81be](https://github.com/morluto/rea/commit/0eb81be6d73745cddfb2632c1f95bd86fe9a9ba1))
