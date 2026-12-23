@@ -471,8 +471,13 @@ describe("AVM1 button handlers", () => {
         reconstruction: { source: "stop();" },
       });
       expect(metadata.handler_header).toBe(expected);
-      expect(formatMetadataDeclaration(metadata)).not.toHaveProperty(
-        "handler_header",
+      const declaration = formatMetadataDeclaration(metadata);
+      expect(declaration).toMatchObject({ facts: { button: metadata.button } });
+      expect(declaration).toEqual(
+        formatMetadataDeclaration({
+          ...metadata,
+          handler_header: "different presentation",
+        }),
       );
     },
   );
