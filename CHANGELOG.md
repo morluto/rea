@@ -56,6 +56,8 @@
 
 - Read ActionScript 3 methods with local debug records, including class exports, catch setup and guarded returns. [#23768](https://github.com/morluto/rea/pull/23768). Thanks @XiaoBinGan.
 
+- Keep returns that read the caught value inside ActionScript 3 handlers when debug records follow the binding.
+
 - Use brackets for ActionScript 3 public member names such as `each` that would otherwise read as keywords.
 
 - Distinguish [an unnamed AVM1 constructor](https://github.com/morluto/rea/pull/23831) from a property named `"undefined"`. When both argument array flags are set, [read the AVM2 rest array](https://github.com/morluto/rea/pull/23828). Thanks @XiaoBinGan.

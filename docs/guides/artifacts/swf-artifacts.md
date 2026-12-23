@@ -632,6 +632,11 @@ A jump into the scope setup or the middle of an instruction prevents
 this reconstruction. The operand stack must be empty where the paths
 meet. The shared statements cannot read the catch binding.
 
+When the protected code always returns, the compiler can still emit a jump
+over the catch setup. If only debug records separate the catch binding
+from the jump target, a return there stays inside `catch` and can read the
+caught value.
+
 A protected return can also have a fallback after the handler. When the
 handler sets a variable and falls through, the listing shows the assignment
 inside the catch and the fallback after it. Only the error path reaches
