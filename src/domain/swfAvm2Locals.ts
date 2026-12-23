@@ -3,6 +3,7 @@ import {
   ScriptStop,
   scriptIdentifier,
   type ScriptExpressions,
+  type ScriptValue,
 } from "./swfScriptExpressions.js";
 
 interface LocalLimits {
@@ -19,7 +20,7 @@ export class Avm2Locals {
   readonly #names = new Map<number, string>([[0, "this"]]);
   readonly #bindings = new Set<string>();
   readonly #references = new Set<string>();
-  #indexRegister: number | undefined;
+  #savedRegister: number | undefined;
 
   constructor(
     readonly source: ScriptExpressions,
@@ -137,18 +138,37 @@ export class Avm2Locals {
     input: AbcCursor,
     readIndex: () => void,
   ) {
-    const index = this.#indexRegister;
-    this.#indexRegister = undefined;
+    const index = this.#savedRegister;
+    this.#savedRegister = undefined;
     const source = this.source;
     if (index === undefined || !source.stack.length)
       return source.emit(statement);
-    const collection = source.pop();
-    if (this.#register(input, "read") !== index)
+    const pending = source.stack.splice(0);
+    if (pending.length % 2 === 0 || this.#register(input, "read") !== index)
       throw new ScriptStop("unsupported", source.offset);
     source.emit(statement);
-    source.stack.push(collection);
+    for (const item of pending) source.stack.push(item);
     source.push(this.read(index), "local");
+    const next = input.reader.bytes[input.offset];
+    if (pending[0]!.literal !== undefined && (next === 0x55 || next === 0x2c))
+      return;
+    if (pending.length !== 1)
+      throw new ScriptStop("unsupported", source.offset);
     readIndex();
+  }
+
+  #captureFields(held: ScriptValue[]) {
+    for (let i = 0; i < held.length - 1; i += 2) {
+      if (held[i]!.literal === undefined)
+        throw new ScriptStop("unsupported", this.source.offset);
+      if (i + 2 === held.length) break;
+      const value = held[i + 1]!;
+      if (value.scope || value.namespace)
+        throw new ScriptStop("unsupported", this.source.offset);
+      const name = `field${this.source.offset}_${i / 2}`;
+      this.#declare(name, value.text);
+      held[i + 1] = { text: name, known: "local" };
+    }
   }
 
   duplicateForStore(input: AbcCursor, writeProperty: () => void) {
@@ -157,14 +177,15 @@ export class Avm2Locals {
     const prefix = source.stack;
     const scoped = prefix.every((item) => item.scope !== undefined);
     const chained = scoped && prefix.length === 2;
-    const indexed =
-      prefix.length === 2 &&
-      !prefix[0]!.scope &&
-      !prefix[0]!.namespace &&
-      (prefix[1]!.scope !== undefined || prefix[1]!.known === "local");
+    const storeTarget = prefix.at(-1);
+    const retainsValue =
+      (storeTarget?.scope !== undefined || storeTarget?.known === "local") &&
+      ((prefix.length === 2 && !prefix[0]!.scope && !prefix[0]!.namespace) ||
+        (prefix.length % 2 === 0 && prefix[0]?.literal !== undefined));
     if (
-      prefix.length > 2 ||
-      (!scoped && !indexed && prefix.some((item) => item.known !== "local"))
+      !retainsValue &&
+      (prefix.length > 2 ||
+        (!scoped && prefix.some((item) => item.known !== "local")))
     )
       throw new ScriptStop("unsupported", source.offset);
     const convert = input.reader.bytes[input.offset] === 0x73;
@@ -182,9 +203,10 @@ export class Avm2Locals {
     if (chained && (convert || next !== store))
       throw new ScriptStop("unsupported", source.offset);
     const held = prefix.splice(0);
-    if (indexed) {
-      this.#indexRegister = index;
-      if (held[0]!.known !== "local")
+    if (retainsValue) {
+      this.#savedRegister = index;
+      if (held[0]!.literal !== undefined) this.#captureFields(held);
+      else if (held[0]!.known !== "local")
         held[0] = {
           text: this.#captureReceiver(held[0]!.text),
           known: "local",
@@ -221,7 +243,7 @@ export class Avm2Locals {
       writeProperty();
       this.#transfer(input, index);
     }
-    source.stack.push(...held);
+    for (const item of held) source.stack.push(item);
     source.push(saved ?? this.read(index), "local");
   }
 

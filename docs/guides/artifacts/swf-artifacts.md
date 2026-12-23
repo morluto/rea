@@ -355,6 +355,12 @@ the number is the original ABC multiname index. For a chain such as
 evaluate the call once, then write `n` before `m`. This requires the same
 temporary register on both writes.
 
+Object literals can also use the stored value. In
+`{ item: load(), key: pos++ }`, a temporary holds the result of `load()`
+before the lookup and update of `pos`. The `key` field gets the old value.
+The reader requires literal field names and a reload of the saved register
+after the write. Dynamic and duplicate names stay unsupported.
+
 `reconstruction` describes that body alone. The reader
 can infer calls, property reads and writes, literal values, arithmetic,
 constructors, superclass calls and returns. It preserves the order of
