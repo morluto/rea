@@ -554,7 +554,9 @@ reconstruction.
 
 The handler's assignment identifies the catch register. Its matching null
 initializer can appear before, between or after other local initializers.
-A missing or repeated catch initializer keeps the method opaque. Both
+The reader decodes these initializers before looking for a conditional
+return. A type or register number inside an initializer cannot introduce
+a branch. A missing or repeated catch initializer keeps the method opaque. Both
 paths can refer to the remaining locals in their original order. For example, `var local4 = null;`
 before `try` and `local4 = caught3;` inside `catch` name the same register.
 The reader accepts signed bytes, booleans, `NaN` and null initializers

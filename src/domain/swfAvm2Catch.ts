@@ -3,7 +3,7 @@ import type { SwfScriptSource } from "./formatMetadata/swfMetadata.js";
 import { AbcCursor } from "./swfAbcCursor.js";
 import { block, type Avm2Branches } from "./swfAvm2Branches.js";
 import { Avm2Locals } from "./swfAvm2Locals.js";
-import type { PublicName } from "./swfAbcDeclarations.js";
+import type { ClassExport, PublicName } from "./swfAbcDeclarations.js";
 import {
   ScriptStop,
   scriptIdentifier,
@@ -202,6 +202,7 @@ const handlerStart = (input: AbcCursor, region: Region, frame?: number) => {
 };
 
 type HandlerLimits = {
+  classExport?: ClassExport | null;
   locals: number;
   maxStack: number;
   scopeLimit: number;
@@ -226,37 +227,30 @@ const checkHandler = (
     throw new ScriptStop("malformed", region.target);
 };
 
-export const conditionalReturn = (
+const conditionalReturn = (
   input: AbcCursor,
   region: Region,
   limits: HandlerLimits,
+  handler: ReturnType<typeof handlerStart>,
 ) => {
-  const { start, end, target } = region;
+  const { start, end } = region;
+  const { caught, frame, destination: resume } = handler;
   const bytes = input.reader.bytes;
-  if (region.type || start < 4 || target !== end + 4 || bytes[end - 1] !== 0x48)
+  if (
+    limits.classExport ||
+    region.type ||
+    frame === undefined ||
+    resume === undefined ||
+    bytes[end - 1] !== 0x48
+  )
     return;
-  const branch = new AbcCursor(input.reader);
-  branch.offset = start - 4;
-  const guard = branch.byte();
-  if (guard < 0x0c || guard > 0x1a || guard === 0x10) return;
-  const resume = start + branch.signed24();
-  if (resume <= target || resume >= bytes.length) return;
-  const frame = activationFrame(input);
-  const setup = input.offset;
-  const handler = handlerStart(input, region, frame);
-  const { caught } = handler;
   const discard =
     handler.startAt + 3 === resume &&
     bytes[handler.startAt] === 0x20 &&
     bytes[handler.startAt + 1] === 0x82 &&
     bytes[handler.startAt + 2] === 0x29;
-  if (
-    handler.destination !== resume ||
-    (!discard && handler.startAt !== resume)
-  )
-    throw new ScriptStop("unsupported", target);
+  if (!discard && handler.startAt !== resume) return;
   checkHandler(limits, region, caught, frame);
-  input.offset = setup;
   let mark: number | undefined;
   let done = false;
   return {
@@ -317,7 +311,23 @@ export const guardedBlock = (
       : handlerStart(input, region, activation);
   input.offset = setup;
   const locals = new Avm2Locals(source, limits);
-  const initialized = initialRegisters(input, region, handler, locals);
+  const mark = source.budget.used;
+  let initialized: Set<number>;
+  try {
+    initialized = initialRegisters(input, region, handler, locals);
+  } catch (error) {
+    if (
+      !handler ||
+      !(error instanceof ScriptStop) ||
+      error.status !== "unsupported"
+    )
+      throw error;
+    const conditional = conditionalReturn(input, region, limits, handler);
+    if (!conditional) throw error;
+    source.budget.restore(mark);
+    input.offset = setup;
+    return conditional;
+  }
   const segment = (
     start: number,
     end: number,
