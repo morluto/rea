@@ -38,7 +38,10 @@ const decode = (
   if (!decoder.ok) return decoder;
   const written = decoder.value.write(bytes);
   if (!written.ok) return written;
-  return decoder.value.finish();
+  const result = decoder.value.finish();
+  if (!result.ok) return result;
+  if ("lzma" in result.value) throw new Error("Expected FWS or CWS");
+  return { ok: true, value: result.value } as const;
 };
 
 const outcome = <T>(result: Result<T, RegionDecodeFailure>) => {
@@ -574,6 +577,7 @@ describe("SWF streaming decoder", () => {
       expect(decoder.value.write(bytes.subarray(split)).ok).toBe(true);
       const parts = decoder.value.finish();
       if (!parts.ok) throw new Error(parts.error.message);
+      if ("lzma" in parts.value) throw new Error("Expected CWS");
       expect(parts.value.metadata).toEqual(whole.value.metadata);
       expect(parts.value.binaryData.map(({ metadata }) => metadata)).toEqual(
         whole.value.binaryData.map(({ metadata }) => metadata),

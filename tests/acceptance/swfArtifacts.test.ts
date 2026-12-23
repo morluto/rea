@@ -219,7 +219,61 @@ cliTest(
 );
 
 cliTest(
-  "refuses unsupported compression, broken framing and excessive SWF sizes",
+  "extracts the same ActionScript from a ZWS movie through the CLI and MCP",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-swf-zws-");
+    const path = join(root, "movie.swf");
+    const abc = traceAbc();
+    const tags = [
+      tag(12, Buffer.of(7, 0)),
+      tag(82, Buffer.concat([Buffer.alloc(5), abc])),
+    ];
+    const bytes = movie(tags, "ZWS");
+    await writeFile(path, bytes);
+    const result = await cli.run({
+      arguments: ["inspect-artifact", path, "--json"],
+    });
+    expect(result.exitCode, result.stdout + result.stderr).toBe(0);
+    const inventory = readInventory(result.json);
+    expect(inventory.manifest.root_sha256).toBe(sha256(bytes));
+    expect(inventory.occurrences[0]?.format_metadata).toMatchObject({
+      signature: "ZWS",
+      normalized_sha256: sha256(movie(tags)),
+    });
+    const [, action, script] = inventory.occurrences;
+    if (!action || !script) throw new Error("Expected both scripts");
+    expect(action.source_location).toBeNull();
+    expect(script.source_location).toBeNull();
+    expect(action.format_metadata).toMatchObject({
+      reconstruction: { source: "stop();" },
+    });
+    expect(script.format_metadata).toMatchObject({
+      abc: { methods: [{ reconstruction: { source: 'trace("hello");' } }] },
+    });
+    const call = await cli.sharedMcpCall?.();
+    if (!call) throw new Error("Expected a stdio MCP session");
+    const opened = await call("open_binary", { path });
+    expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
+    const inspected = await call("inspect_artifact", {});
+    expect(inspected.isError, JSON.stringify(inspected)).not.toBe(true);
+    expect(readInventory(inspected.structuredContent)).toEqual(inventory);
+    const output = join(root, "output");
+    const extracted = await call("extract_artifact", {
+      output_root: output,
+      occurrence_ids: [action.occurrence_id, script.occurrence_id],
+    });
+    expect(extracted.isError, JSON.stringify(extracted)).not.toBe(true);
+    expect(
+      (await readFile(join(output, "scripts/1.avm1"))).equals(Buffer.of(7, 0)),
+    ).toBe(true);
+    expect((await readFile(join(output, "scripts/2.abc"))).equals(abc)).toBe(
+      true,
+    );
+  },
+);
+
+cliTest(
+  "refuses truncated ZWS input, broken framing and excessive SWF sizes",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-swf-refusal-");
     const valid = movie([], "CWS");
@@ -231,7 +285,7 @@ cliTest(
       details: { format: "swf", failure_kind: failureKind },
     });
     for (const [name, bytes, expected, flags] of [
-      ["zws", movie([], "ZWS"), unsupported("unsupported"), []],
+      ["zws", movie([], "ZWS").subarray(0, -1), unsupported("truncated"), []],
       [
         "trailing",
         Buffer.concat([valid, Buffer.from([1])]),

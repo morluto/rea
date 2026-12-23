@@ -1,8 +1,9 @@
 # Flash SWF files
 
 Use `inspect-artifact` or `inspect_artifact` to read a local SWF container and
-list its top-level binary data and ActionScript blocks from the movie and its sprites. The reader recognizes FWS (stored),
-CWS (zlib), and ZWS (LZMA) by their signatures. It inventories FWS and CWS.
+list its top-level binary data and ActionScript blocks from the movie and
+its sprites. The reader inventories FWS (stored), CWS (zlib) and ZWS
+(LZMA, SWF 13 and later).
 If inspection fails, check `details.format` before interpreting
 `details.failure_kind` in the `inspect-artifact --json` error. A
 `.swf` extension cannot identify a movie from a single byte.
@@ -17,12 +18,13 @@ the source before choosing a reader.
 For `details.format: "swf"`, use the failure kind to decide what to retrieve.
 
 - `truncated` means the reader ran out of bytes. REA checks the eight-byte
-  file header before refusing LZMA compression. Even a file containing only
+  file header before reading compression fields. Even a file containing only
   `FW`, `CW`, or `ZW` is recognized as a short SWF file, with
   `details.available_bytes` of 2 and `details.required_bytes` of 8.
   Retrieve the complete file.
-- `unsupported` for a ZWS header means the reader cannot inventory LZMA
-  content. Supply an FWS or CWS copy.
+- `malformed` can indicate a compression mismatch. For ZWS, the four-byte
+  compressed length excludes the five LZMA property bytes. Check that the
+  file contains exactly that many bytes after the 17-byte header.
 
 To choose a payload, list its logical path and occurrence ID together. A large
 inventory can return a summary without those IDs. Request complete output and
@@ -206,7 +208,7 @@ its terminating NUL. This example requires 20 bytes even though the
 names contain only ten letters.
 
 The inventory retains the SHA-256 of the original file and a separate
-`normalized_sha256` of its FWS representation. Equivalent FWS and CWS files
+`normalized_sha256` of its FWS representation. Equivalent FWS, CWS and ZWS files
 share the normalized digest. Normalized offsets include the eight-byte
 header. Only FWS payloads also have a physical `source_location` in the
 original file. Extraction writes the payload bytes as held in the tag,
@@ -246,12 +248,13 @@ Pass `artifact_limits.swf` to adjust reader admission for the next call
 | `binary_data_count` |   8,192 |  16,384 | Extractable DefineBinaryData occurrences                               |
 | `symbol_bytes`      |   1 MiB |   4 MiB | Combined SymbolClass payloads and DoABC name bytes without terminators |
 
-The reader checks the declared decoded length before inflation. A CWS body
-also obeys `artifact_limits.expanded_bytes`, and its zlib stream must consume
-the whole compressed body.
+The reader checks the declared decoded length before decompression. CWS and
+ZWS bodies also obey `artifact_limits.expanded_bytes`. The stream must use
+the entire compressed body and produce the declared number of bytes. Both
+known-size LZMA blocks and blocks with an end marker are supported.
 
 On a limit refusal, check `details.reader_limit` for the active parameter
-and effective value. For `movie_bytes` and CWS `expanded_bytes`,
+and effective value. For `movie_bytes` and compressed movies’ `expanded_bytes`,
 `required_value` gives the bytes needed at that boundary. For `tag_count`,
 `binary_data_count` and `symbol_bytes`, the reader stops before it knows
 the total and omits `required_value`. If `can_increase` is true, raise the

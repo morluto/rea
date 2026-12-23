@@ -1,4 +1,5 @@
 import { deflateSync } from "node:zlib";
+import { encodeLzmaBlock } from "./lzmaBlock.js";
 
 export const swfTag = (
   code: number,
@@ -21,6 +22,12 @@ export const swfMovie = (
   header.write(signature);
   header[3] = 13;
   header.writeUInt32LE(header.length + body.length, 4);
+  if (signature === "ZWS") {
+    const raw = encodeLzmaBlock(body);
+    const size = Buffer.alloc(4);
+    size.writeUInt32LE(raw.length - 5);
+    return Buffer.concat([header, size, raw]);
+  }
   return Buffer.concat([
     header,
     signature === "CWS" ? deflateSync(body) : body,

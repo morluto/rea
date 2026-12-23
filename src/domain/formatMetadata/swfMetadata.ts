@@ -5,7 +5,7 @@ export type SwfSignature = z.infer<typeof swfSignatureSchema>;
 
 export const swfMetadataSchema = z.strictObject({
   kind: z.literal("swf"),
-  signature: swfSignatureSchema.exclude(["ZWS"]),
+  signature: swfSignatureSchema,
   version: z.int().positive().max(255),
   normalized_bytes: z.int().min(8),
   normalized_sha256: z.string().regex(/^[a-f0-9]{64}$/u),
