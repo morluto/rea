@@ -96,17 +96,17 @@ Frida process discovery applies `limit` and `offset` after enumerating the
 selected device. It reports `total_processes` and `truncated`. Moving to another
 page runs a fresh discovery on that device.
 
+[`inspect_cargo_manifest`](../guides/data/cargo-manifests.md) accepts
+`max_file_bytes` and `max_fact_bytes` per call. Each defaults to 32 MiB and
+accepts 1 byte through 256 MiB. On refusal, read `details.limit` and adjust
+the named parameter for the next call. The file limit reports the observed
+length as `required_value` when it is a safe integer. Fact collection stops
+at the first excess, so it omits `required_value`.
+
 `inspect_evtx_archive` walks every record but lists at most `max_records`
 (default and maximum 20,000, which bounds retained Evidence) from the
 zero-based `offset`. `page.total` counts every record and `page.next_offset`
 continues; see the [event log guide](../guides/data/evtx-archives.md#page-through-the-records).
-
-`inspect_cargo_manifest` accepts per-call `max_file_bytes` and `max_fact_bytes`
-(each default 32 MiB, range `1..268435456` bytes). Exceeding either budget
-returns `details.limit` (`control_kind: "parameter"`, `applies_at: "next_call"`)
-instead of a `fixed_ceiling` refusal. File-size refusals include the observed
-file length as `required_value` when it is a safe integer; `max_fact_bytes`
-stops at the first excess inventory step and omits `required_value`.
 
 `inspect_gpu_code_objects` accepts per-call budgets `max_object_bytes` (default
 and maximum 128 MiB), `max_work_bytes` (default and maximum 512 MiB, covering
