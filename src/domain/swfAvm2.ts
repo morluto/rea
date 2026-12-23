@@ -591,6 +591,7 @@ export const inferAvm2 = (
           case 0xf0:
           case 0xf1:
             input.readDebug(op, pools.strings);
+            branches.afterDebug(input);
             break;
           default:
             return fail("unsupported");
