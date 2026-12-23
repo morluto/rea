@@ -13,7 +13,7 @@ import { isScriptKeyword, ScriptStop } from "./swfScriptExpressions.js";
 import { readExceptionTable } from "./swfAvm2Catch.js";
 import { abcDefaultValue } from "./swfAbcDefaults.js";
 import { inferAvm2 } from "./swfAvm2.js";
-import { hasActivationPrefix, type ActivationSlot } from "./swfAvm2Captures.js";
+import { activationStart, type ActivationSlot } from "./swfAvm2Captures.js";
 
 type Decoded = Extract<SwfAbc, { status: "decoded" }>;
 
@@ -422,15 +422,16 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
     );
     const bodyTraits = input.uint();
     const method = signatures[method_index]!;
-    const slots =
+    const start =
       method.activation &&
       handler === undefined &&
       bodyTraits > 0 &&
       bodyTraits <= method.parameters.length &&
-      !exportsByMethod.has(method_index) &&
-      hasActivationPrefix(body)
-        ? new Map<number, ActivationSlot>()
+      !exportsByMethod.has(method_index)
+        ? activationStart(body, pools.strings)
         : undefined;
+    const slots =
+      start === undefined ? undefined : new Map<number, ActivationSlot>();
     traits(false, bodyTraits, slots);
     const signature = describe(method_index);
     const parameterNames = signature.parameters.map(({ name }) => name);
@@ -446,10 +447,11 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
           ? { status: "unsupported", offset: 0 }
           : inferAvm2(body, pools, budget, {
               ...(handler ? { handler } : {}),
-              ...(slots && slots.size === bodyTraits
+              ...(start !== undefined && slots && slots.size === bodyTraits
                 ? {
                     captures: {
                       owner: method_index,
+                      start,
                       slots,
                       parameters: method.parameters,
                     },

@@ -1,4 +1,5 @@
-import type { AbcCursor } from "./swfAbcCursor.js";
+import { BinaryFormatFailure, BinaryReader } from "./binaryContainer.js";
+import { AbcCursor } from "./swfAbcCursor.js";
 import type { Avm2Locals } from "./swfAvm2Locals.js";
 import { integerOperations, operationCall } from "./swfAvm2Values.js";
 import { scriptIdentifier, ScriptStop } from "./swfScriptExpressions.js";
@@ -10,20 +11,32 @@ export interface ActivationSlot {
 
 export interface Captures {
   owner: number;
+  start: number;
   slots: ReadonlyMap<number, ActivationSlot>;
   parameters: readonly { declared_type: string | null }[];
 }
 
 const activation = [0xd0, 0x30, 0x57, 0x30];
-export const hasActivationPrefix = (body: Buffer) =>
-  activation.every((op, i) => body[i] === op);
+export const activationStart = (body: Buffer, strings: readonly string[]) => {
+  const input = new AbcCursor(new BinaryReader(body, true, "swf"));
+  try {
+    input.skipDebug(strings);
+  } catch (error) {
+    if (error instanceof ScriptStop || error instanceof BinaryFormatFailure)
+      return;
+    throw error;
+  }
+  return activation.every((op, i) => body[input.offset + i] === op)
+    ? input.offset
+    : undefined;
+};
 
 const reserved = new Set(["AVM2", "undefined", "NaN", "Infinity", "arguments"]);
 
 export const capturedFunction = (
   input: AbcCursor,
   locals: Avm2Locals,
-  { owner, slots, parameters }: Captures,
+  { owner, start, slots, parameters }: Captures,
   limits: { maxStack: number; scopeLimit: number; methodCount?: number },
   strings: readonly string[],
 ) => {
@@ -32,11 +45,11 @@ export const capturedFunction = (
     if (input.byte() !== value)
       throw new ScriptStop("unsupported", input.offset - 1);
   };
+  input.offset = start;
   for (const op of activation) expectByte(op);
-  if (limits.maxStack === 0) throw new ScriptStop("malformed", 0);
-  if (limits.scopeLimit === 0) throw new ScriptStop("malformed", 1);
-  if (limits.scopeLimit < 2) throw new ScriptStop("malformed", 3);
-  if (limits.maxStack < 2) throw new ScriptStop("malformed", 6);
+  if (limits.maxStack === 0) throw new ScriptStop("malformed", start);
+  if (limits.scopeLimit === 0) throw new ScriptStop("malformed", start + 1);
+  if (limits.scopeLimit < 2) throw new ScriptStop("malformed", start + 3);
   const readParameter = () => {
     const op = input.byte();
     const index = op === 0x62 ? input.uint() : op - 0xd0;
@@ -55,6 +68,7 @@ export const capturedFunction = (
     expectByte(0x65);
     expectByte(1);
     input.skipDebug(strings);
+    if (limits.maxStack < 2) throw new ScriptStop("malformed", input.offset);
     let { value, type } = readParameter();
     const next = input.reader.bytes[input.offset];
     if (next === 0x62 || (next !== undefined && next >= 0xd1 && next <= 0xd3)) {

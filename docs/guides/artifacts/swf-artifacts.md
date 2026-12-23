@@ -447,8 +447,8 @@ activation object. For example, `var amount = arg1;` before
 `return AVM2.newfunction(6);` means that the new function can read
 `amount`. The slot IDs determine which names receive the values. The
 listing preserves the order of the writes, even if the declaration order
-differs. Source positions and debug records can appear between the slot
-instructions and before the closure return.
+differs. Source positions and debug records can appear before the activation
+setup, between slot instructions and before the closure return.
 
 A slot can also hold the result of adding, subtracting or multiplying two
 parameters with integer arithmetic. For example, `var total = AVM2.add_i(arg1, arg2);`

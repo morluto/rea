@@ -48,6 +48,8 @@
 
 - Follow scripts through sprite timelines and [button and movie clip events](docs/guides/artifacts/swf-artifacts.md#read-handler-declarations), including initialization actions, key conditions and multiple handlers.
 
+- Preserve captures in ActionScript 3 methods with source positions before the activation setup. [#23839](https://github.com/morluto/rea/pull/23839). Thanks @XiaoBinGan.
+
 - Read ActionScript 3 methods with local debug records, including class exports, catch setup and guarded returns. [#23768](https://github.com/morluto/rea/pull/23768). Thanks @XiaoBinGan.
 
 - Use brackets for ActionScript 3 public member names such as `each` that would otherwise read as keywords.
