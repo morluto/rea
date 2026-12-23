@@ -67,6 +67,33 @@ For the latest published release, use `npx rea-agents@latest setup`.
 [Package-runner and global-installation options](#package-runners-and-global-installation)
 cover explicit versions, Bun, runtime requirements, and the curl wrapper.
 
+## NixOS
+
+From a REA checkout with flakes enabled on x86_64 or aarch64 Linux, build
+the package and check the installed commands.
+
+```sh
+nix build . -L
+nix run . -- --version
+./result/bin/rea mcp doctor --json
+```
+
+For a persistent install, add REA to the profile or system configuration
+you maintain. One option from this checkout is `nix profile install .`.
+Run `rea setup` from the installation you keep. Review the proposed changes,
+then restart the clients that you selected. Keep the installation reachable
+after deleting the checkout or its `result` link.
+
+Use Nix to update this copy, then rerun `rea setup` to refresh the registered
+paths and bundled skill. Both `rea` and `rea-agents` use the packaged Node.js
+runtime and procps, including when an agent starts with a minimal search path.
+Bring your own analysis tools. The package omits the optional Frida binding.
+Hopper installation and individual providers need separate host checks.
+
+If a dependency update changes `package-lock.json`, run
+`nix develop -c prefetch-npm-deps package-lock.json` and replace
+`npmDepsHash` in `nix/package.nix`. Run `nix flake check -L` on each platform.
+
 ## Review setup changes
 
 `rea setup` first offers the supported agents in a multi-select. Existing REA

@@ -47,13 +47,16 @@ These version numbers describe what the programs need to run.
   glibc 2.28 as the baseline for the standard x64 and arm64 builds.
   REA checks the distribution separately. `rea doctor` recognizes the
   apt, dnf and pacman families.
+- The [Nix package](../getting-started/installation.md#nixos) targets x86_64
+  and aarch64 Linux. Package checks cover the installed REA commands.
+  Full NixOS host and provider verification remains separate.
 - Alpine uses musl. [Node.js 26 has a separate Linux x64 musl build](https://github.com/nodejs/node/blob/v26.12.1/BUILDING.md#official-binary-platforms-and-toolchains).
   [Alpine 3.24 checks](https://github.com/morluto/rea/actions/runs/50081800227)
   exercised package startup and built-in ELF inspection on x64 and arm64 with
   REA 7.1.0 and Node.js 26.12.1. MCP doctor passed with `procps-ng`.
   To use MCP on Alpine, run `apk add procps-ng` as an administrator.
   Live terminal capture needs a glibc-based Node.js runtime on Linux.
-  NixOS, Android/Termux and FreeBSD lack full REA host verification.
+  Android/Termux and FreeBSD lack full REA host verification.
   Some built-in readers may still work on these systems.
 
 A package test checks that REA can start and perform selected tasks.
