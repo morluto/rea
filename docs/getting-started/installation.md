@@ -110,9 +110,10 @@ and rerun setup.
 
 ### Updating the Nix package
 
-If a dependency update changes `package-lock.json`, run
-`nix develop -c prefetch-npm-deps package-lock.json` and replace
-`npmDepsHash` in `nix/package.nix`. Run `nix flake check -L` on each platform.
+Nix uses the URLs and integrity hashes in `package-lock.json`. Commit the
+lockfile with dependency changes. A REA version bump alone needs no Nix
+hash update. Run `nix flake check -L` on each supported Linux architecture
+to build the package and test the installed commands.
 
 ## Review setup changes
 
