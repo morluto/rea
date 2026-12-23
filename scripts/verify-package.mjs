@@ -171,6 +171,7 @@ await withVerifierCleanup(async () => {
   let artifactArchive;
   await runSettledConcurrent(
     [
+      () => runStage("platform CLI", () => verifyPackagePlatform(installed)),
       async () => {
         const artifact = await runStage("artifact and Electron CLI", () =>
           verifyPackageArtifactAndElectron(installed),
@@ -178,39 +179,20 @@ await withVerifierCleanup(async () => {
         artifactArchive = artifact.artifactArchive;
       },
       () => runStage("managed analysis CLI", () => verifyManaged(installed)),
+      () =>
+        runStage("unknown provider CLI", () =>
+          verifyUnknownProvider(installed),
+        ),
+      () =>
+        runStage("evidence CLI", () =>
+          verifyPackageEvidence({ ...installed, evidenceRoot, referenceRoot }),
+        ),
     ],
     2,
     (check) => check(),
   );
-  await runStage("unknown provider CLI", () =>
-    verifyUnknownProvider({
-      commands,
-      cli,
-      environment: cliEnvironment,
-    }),
-  );
-  await runStage("platform CLI", () =>
-    verifyPackagePlatform({
-      commands,
-      cli,
-      environment: cliEnvironment,
-    }),
-  );
   await runStage("capabilities and search CLI", () =>
-    verifyPackageCapabilitiesAndSearch({
-      commands,
-      cli,
-      environment: cliEnvironment,
-    }),
-  );
-  await runStage("evidence CLI", () =>
-    verifyPackageEvidence({
-      commands,
-      cli,
-      evidenceRoot,
-      referenceRoot,
-      environment: cliEnvironment,
-    }),
+    verifyPackageCapabilitiesAndSearch(installed),
   );
   await runStage("setup and uninstall CLI", () =>
     verifyPackageSetup({
