@@ -1,5 +1,9 @@
 import type { AbcCursor } from "./swfAbcCursor.js";
-import { conversions } from "./swfAvm2Conversions.js";
+import {
+  conversions,
+  stackUpdates,
+  type NumericUpdate,
+} from "./swfAvm2Conversions.js";
 import {
   ScriptStop,
   scriptIdentifier,
@@ -230,6 +234,12 @@ export class Avm2Locals {
     }
   }
 
+  updatedValue(value: string, { numeric, delta }: NumericUpdate) {
+    return numeric === "int"
+      ? `int(int(${value}) ${delta} 1)`
+      : `(${this.lexical("Number")}(${value}) ${delta} 1)`;
+  }
+
   duplicateForStore(
     input: AbcCursor,
     writeProperty: () => void,
@@ -251,13 +261,21 @@ export class Avm2Locals {
         (!scoped && prefix.some((item) => item.known !== "local")))
     )
       throw new ScriptStop("unsupported", source.offset);
+    const bytes = input.reader.bytes;
+    const update = prefix.length
+      ? undefined
+      : stackUpdates.get(bytes[input.offset]!);
+    if (update) input.byte();
     const converted = conversion(input);
-    if (converted !== undefined) input.byte();
+    if (
+      converted !== undefined ||
+      (!prefix.length && bytes[input.offset] === 0x82)
+    )
+      input.byte();
     const index = this.#register(input, "write");
     const existing = this.#lookup(index);
-    const bytes = input.reader.bytes;
     const next = bytes[input.offset];
-    if (conditional || existing !== undefined) {
+    if (conditional || (prefix.length && existing !== undefined)) {
       if (
         existing === undefined ||
         index <= (this.limits.parameterNames?.length ?? 0) ||
@@ -270,7 +288,7 @@ export class Avm2Locals {
         throw new ScriptStop("unsupported", source.offset);
     }
     const store =
-      next === 0x91 || next === 0x93 || next === 0xc0 || next === 0xc1
+      next !== undefined && stackUpdates.has(next)
         ? bytes[input.offset + 1]
         : next;
     if (prefix.length ? store !== 0x61 && store !== 0x68 : next !== 0x48)
@@ -306,10 +324,13 @@ export class Avm2Locals {
       held[i] = { text: target, scope };
     }
     let saved: string | undefined;
-    if (converted !== undefined) {
+    if (converted !== undefined || update) {
       saved = `saved${this.#methodOffset}`;
       this.#declare(saved, value.text);
-      source.push(`${this.lexical(converted)}(${saved})`);
+      const copy = update ? this.updatedValue(saved, update) : saved;
+      source.push(
+        converted === undefined ? copy : `${this.lexical(converted)}(${copy})`,
+      );
     } else source.stack.push(value);
     this.assign(index, conditional);
     if (chained) {
@@ -335,10 +356,7 @@ export class Avm2Locals {
     const name = this.read(index);
     const source = this.source;
     if (index === 0) throw new ScriptStop("unsupported", source.offset);
-    const assignment =
-      numeric === "int"
-        ? `${name} = int(int(${name}) ${delta} 1)`
-        : `${name} = (${this.lexical("Number")}(${name}) ${delta} 1)`;
+    const assignment = `${name} = ${this.updatedValue(name, { numeric, delta })}`;
     let saved: string | undefined;
     let receiver: string | undefined;
     let left: string | undefined;
