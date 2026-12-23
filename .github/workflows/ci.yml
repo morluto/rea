@@ -266,7 +266,7 @@ jobs:
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           test "$(git rev-parse HEAD^2)" = "${PR_HEAD:?}"
-          npm run lint:comments -- --staged HEAD^1
+          node --run lint:comments -- --staged HEAD^1
       - name: Check source comments landed on main
         if: github.event_name == 'push' && inputs.source_sha == ''
         env:
@@ -277,7 +277,7 @@ jobs:
             if ! git cat-file -e "$1^{commit}" 2>/dev/null; then
               git fetch --no-tags --depth=1 origin "$1"
             fi
-            npm run lint:comments -- --staged "$1"
+            node --run lint:comments -- --staged "$1"
           }
           check_comments_since "${PUSH_BASE:?}"
           if [[ -z "$CHECKED_BASE" ]]; then
