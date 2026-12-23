@@ -1545,7 +1545,7 @@ it("shares coverage locations across file orders and refreshes changed locations
     reporter.onCoverage(map);
     const report = z.string().parse(reporter.coverage);
     const [, locations, hits] = z
-      .tuple([z.literal("v12"), z.string(), z.string()])
+      .tuple([z.literal("v13"), z.string(), z.string()])
       .parse(report.split(":"));
     const decode = (value: string) =>
       zstdDecompressSync(Buffer.from(value, "base64")).toString();
@@ -1610,7 +1610,7 @@ it("shares coverage locations across file orders and refreshes changed locations
         v4,
         "v5:" + encodedTables(tables),
         "v6:" + encodedTables(absolute),
-        ...[7, 8, 9, 10, 11].map(
+        ...[7, 8, 9, 10, 11, 12].map(
           (version) => `v${version}:${locations}:${hits}`,
         ),
       ],
@@ -1878,6 +1878,32 @@ it("falls back for large open ranges and rejects invalid numeric coverage", asyn
     ).toBe(false);
 });
 
+it("omits only anonymous names matching their function row index", async () => {
+  const { packRanges, unpackRanges } =
+    await import("../../../scripts/ci/coverage-ranges.mjs");
+  const loc = { start: { line: 1, column: 0 }, end: { line: 1, column: 4 } };
+  const fn = (name: string) => ({ name, decl: loc, loc, line: 1 });
+  const tables = [
+    [],
+    [
+      fn("named"),
+      fn("(anonymous_1)"),
+      fn("(anonymous_1)"),
+      fn("(anonymous_03)"),
+      { ...fn("(anonymous_4)"), skip: true },
+    ],
+    [],
+  ];
+  const expected = JSON.stringify(tables);
+  expect(packRanges(tables)).toBe(true);
+  expect(tables[1]?.[1]).toEqual([-6, -6]);
+  expect(unpackRanges(structuredClone(tables), "finite")).toBe(false);
+  expect(unpackRanges(tables, "anonymous")).toBe(true);
+  expect(JSON.stringify(tables)).toBe(expected);
+  expect(unpackRanges([[], [[1, 0]], []], "anonymous")).toBe(false);
+  expect(unpackRanges([[], [], [[1, 1]]], "anonymous")).toBe(false);
+});
+
 it("omits only redundant function and branch lines in coverage rows", async () => {
   const { packRanges, unpackRanges } =
     await import("../../../scripts/ci/coverage-ranges.mjs");
@@ -1955,7 +1981,7 @@ it("matches Istanbul for repeated hits and files that need location merging", as
       path: "aligned.ts",
       statementMap: { 0: loc },
       s: { 0: hits },
-      fnMap: { 0: { name: "test", decl: loc, loc, line: 1 } },
+      fnMap: { 0: { name: "(anonymous_0)", decl: loc, loc, line: 1 } },
       f: { 0: hits + 1 },
       branchMap: { 0: { type: "if", line: 1, loc, locations: [loc, other] } },
       b: { 0: [hits, 1] },
@@ -2020,7 +2046,7 @@ it("matches Istanbul for repeated hits and files that need location merging", as
       path: "same-name.ts",
       fnMap: {
         0: file.fnMap[0],
-        1: { name: "test", decl: other, loc: other, line: 2 },
+        1: { name: "(anonymous_0)", decl: other, loc: other, line: 2 },
       },
       f: { 0: hits, 1: hits + 2 },
     });

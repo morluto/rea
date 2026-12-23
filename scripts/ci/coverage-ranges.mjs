@@ -134,15 +134,21 @@ function canOmitLine(row, loc, expectedKeys) {
 
 function validRow(row, format) {
   return (
-    format === "rows" &&
+    (format === "rows" || format === "anonymous") &&
     row.length === 3 &&
     typeof row[0] === "string" &&
     packedLocation(row[2])
   );
 }
 
-function functionRow(row, convert, format) {
-  const packed = Array.isArray(row);
+const anonymousName = (index) => `(anonymous_${index})`;
+
+function functionRow(entry, convert, format, index) {
+  const packed = Array.isArray(entry);
+  const row =
+    packed && format === "anonymous" && entry.length === 2
+      ? [anonymousName(index), entry[0], entry[1]]
+      : entry;
   if (packed && !validRow(row, format)) return;
   const decl = convert(packed ? row[1] : row?.decl);
   const loc = convert(packed ? row[2] : row?.loc);
@@ -153,7 +159,9 @@ function functionRow(row, convert, format) {
     typeof row.name === "string" &&
     canOmitLine(row, loc, functionKeys)
   )
-    return [row.name, decl, loc];
+    return row.name === anonymousName(index)
+      ? [decl, loc]
+      : [row.name, decl, loc];
   return { ...row, decl, loc };
 }
 
@@ -189,7 +197,7 @@ function transform([statements, functions, branches], convert, format) {
     statements[i] = value;
   }
   for (let i = 0; i < functions.length; ++i) {
-    const value = functionRow(functions[i], convert, format);
+    const value = functionRow(functions[i], convert, format, i);
     if (!value) return false;
     functions[i] = value;
   }
@@ -207,7 +215,8 @@ export function packRanges(tables) {
 }
 
 export function unpackRanges(tables, format) {
-  const finite = format === "finite";
+  const anonymous = format === "anonymous";
+  const finite = anonymous || format === "finite";
   const omitted = finite || format === "omitted";
   const numeric = omitted || format === "numeric";
   const short = numeric || format === "short-ranges";
@@ -218,6 +227,6 @@ export function unpackRanges(tables, format) {
   return transform(
     tables,
     (range) => unpack(range, lines),
-    short ? "rows" : format,
+    short && !anonymous ? "rows" : format,
   );
 }
