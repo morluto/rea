@@ -165,6 +165,17 @@ export class Avm2Branches {
     }
   }
 
+  canProtectThrough(resume: number) {
+    if (!this.active) return true;
+    const loop = this.#loop;
+    return (
+      loop !== undefined &&
+      loop.body === undefined &&
+      this.#arms.length === loop.depth &&
+      resume <= loop.test
+    );
+  }
+
   startsGuard(end: number) {
     const arm = this.#arms.at(-1);
     return (

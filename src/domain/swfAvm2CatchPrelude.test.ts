@@ -115,6 +115,62 @@ it("reports failures relative to the original method", () => {
   });
 });
 
+const jump = (op: number, delta: number) => [
+  op,
+  delta & 255,
+  (delta >> 8) & 255,
+  (delta >> 16) & 255,
+];
+
+const loop = (after: number[] = [], shift = 0, inside: number[] = []) => {
+  const protectedBytes = store.length + 4 + 12;
+  const extent = 1 + inside.length + protectedBytes + after.length;
+  return {
+    prefix: [...setup, ...jump(0x10, extent + shift), 0x09, ...inside],
+    tail: [...after, 0xd1, ...jump(0x11, -extent - 5), 0x62, 4, 0x48],
+  };
+};
+
+it("resumes at the loop test after a protected assignment", () => {
+  const result = read(loop());
+  expect(result).toEqual({
+    status: "inferred",
+    source: [
+      "var local4 = AVM2.call(arg1, AVM2.global);",
+      "while (arg1) {",
+      "  try {",
+      "    local4 = 1;",
+      "  } catch (caught3:*) {",
+      "    void (null);",
+      "    local4 = caught3;",
+      "  }",
+      "}",
+      "return local4;",
+    ].join("\n"),
+  });
+});
+
+it("keeps the loop exit outside the protected range", () => {
+  const after = [0xd1, ...jump(0x12, 4), ...jump(0x10, 5)];
+  expect(read(loop(after))).toMatchObject({
+    status: "inferred",
+    source: expect.stringContaining(
+      "    local4 = caught3;\n  }\n  if (arg1) {\n    break;\n  }",
+    ),
+  });
+});
+
+it.each([
+  loop([], -1),
+  loop([], -20),
+  loop([], 1),
+  loop([], 0, [0xd1, ...jump(0x12, 20)]),
+  loop([], 0, [0xd1]),
+  loop([], 0, binding),
+])("requires the whole handler in a straight loop body %#", (options) => {
+  expect(read(options)).toMatchObject({ status: "unsupported" });
+});
+
 it("uses one byte allowance for the setup, both paths and tail", () => {
   const budget = new Budget(8192);
   const result = read({ budget });
