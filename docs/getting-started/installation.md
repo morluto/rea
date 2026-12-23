@@ -100,6 +100,11 @@ runtime and procps, including when an agent starts with a minimal search path.
 Bring your own analysis tools. The package omits the optional Frida binding.
 Hopper installation and individual providers need separate host checks.
 
+For a mise installation with an Aube shim, setup can use `dirname` and
+`readlink` from `/run/current-system/sw/bin` when the usual system paths
+lack those tools. Rerun setup to replace an older shim registration that
+depends on missing helpers.
+
 ### Declarative NixOS installation
 
 Add `inputs.rea.url = "github:morluto/rea";` to your system flake. Include
