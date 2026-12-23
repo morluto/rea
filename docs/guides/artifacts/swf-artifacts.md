@@ -417,7 +417,8 @@ The compiler can save a receiver before reading a field or save the
 result of an assignment before writing it back. A `kill` instruction
 retires that temporary register. A value already on the stack can still
 be returned. Reading the register again or reusing its name leaves the
-method unsupported.
+method unsupported. The reader also stops if a jump back to a loop test
+would repeat the `kill` on the next pass.
 
 A field or indexed update can also duplicate a value before copying it to
 a fresh register. For example, a getter in `return item.n++` must run only

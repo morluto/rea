@@ -67,6 +67,7 @@ export class Avm2Branches {
   readonly #arms: Arm[] = [];
   #switch: Avm2Switch | undefined;
   #guardJoin: { target: number; jump: number } | undefined;
+  #lastKill = -1;
   #testStart = 0;
   #testMark = 0;
   #label: number | undefined;
@@ -218,6 +219,10 @@ export class Avm2Branches {
       !arm.first &&
       !arm.depth
     );
+  }
+
+  markKill() {
+    this.#lastKill = this.source.offset;
   }
 
   markLabel() {
@@ -443,6 +448,8 @@ export class Avm2Branches {
       }
       if (target === parent.start || target === parent.label) {
         this.#requireEmpty();
+        if (target <= this.#lastKill)
+          throw new ScriptStop("unsupported", this.#lastKill);
         parent.loop = true;
         return;
       }

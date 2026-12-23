@@ -336,6 +336,7 @@ export const inferAvm2 = (
           }
           case 0x08:
             locals.kill(input.uint(), branches.active);
+            branches.markKill();
             break;
           case 0x09:
             branches.markLabel();
