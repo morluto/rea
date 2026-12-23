@@ -338,6 +338,88 @@ it("pages matched aliases through compact MCP schemas and imported Evidence", as
   ).toHaveLength(1);
 });
 
+it.each(["off", "compact"] as const)(
+  "continues a byte-limited alias page at the first omitted name (%s)",
+  async (profile) => {
+    const names = [
+      "duplicate",
+      "\u0001".repeat(100_000),
+      "尾".repeat(200_000),
+      "duplicate",
+    ];
+    const row = searchProcedureRows[0]!;
+    const harness = await connectGhidraMcp(
+      "native-alias-budget",
+      async () => ok([{ ...row, matched_aliases: names }]),
+      {
+        environment: { REA_MCP_OUTPUT_SCHEMA_PROFILE: profile },
+        schemaValidator: createMcpSchemaValidation(),
+      },
+    );
+    onTestFinished(() => harness.close());
+    const summary = await harness.mcp.callTool({
+      name: "search_procedures",
+      arguments: { pattern: ".", mode: "regex", detail: "summary" },
+    });
+    const { parent_evidence_id: id } = z
+      .object({ parent_evidence_id: z.string() })
+      .parse(parseEvidence(summary.structuredContent).normalized_result);
+    const read = async (offset: number) => {
+      const reply = await harness.mcp.callTool({
+        name: "inspect_analysis_view",
+        arguments: {
+          source: { kind: "retained-evidence", evidence_id: id },
+          view: {
+            kind: "native-inventory-aliases",
+            source_index: 0,
+            offset,
+            limit: names.length,
+          },
+        },
+      });
+      if (reply.isError) throw new Error(parseMcpToolError(reply).error.code);
+      const page = toolContract("inspect_analysis_view").outputSchema.parse(
+        reply.structuredContent,
+      );
+      expect(page.evidence_links).toEqual([id]);
+      const value = page.normalized_result;
+      if (
+        value.kind !== "native-inventory-aliases" ||
+        value.items.state !== "recorded"
+      )
+        throw new Error("Missing alias page");
+      expect(value.procedure).toEqual({
+        address: row.address,
+        value: row.value,
+        source_index: 0,
+      });
+      return value;
+    };
+    const first = await read(0);
+    expect(first.coverage).toMatchObject({
+      total: 4,
+      examined: 2,
+      exhausted: false,
+      next_offset: 2,
+    });
+    if (first.coverage?.next_offset == null)
+      throw new Error("Missing alias continuation");
+    const second = await read(first.coverage.next_offset);
+    expect(second.coverage).toMatchObject({
+      total: 4,
+      examined: 2,
+      exhausted: true,
+      next_offset: null,
+    });
+    expect([first, second].flatMap((page) => page.items.aliases)).toEqual(
+      names.map((name, alias_index) => ({ name, alias_index })),
+    );
+    expect(
+      harness.calls.filter((name) => name === "search_procedures"),
+    ).toHaveLength(1);
+  },
+);
+
 it("summarizes an inventory above the inline bound when detail is omitted, and recovers a requested complete one through a retained page", async () => {
   const items = Array.from({ length: 1000 }, (_, index) => ({
     address: `0x${(0x1000 + index * 0x2000).toString(16)}`,

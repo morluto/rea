@@ -268,13 +268,10 @@ it("decides an ESP flash layout before the bootloader image it begins with", () 
   });
   const input = { prefix: bytes, fileSize: bytes.length };
   expect(
-    recognizeArtifactFormat({ ...input, espFlashLayout: true }, pending?.index),
+    recognizeArtifactFormat({ ...input, espFlashLayout: true }, pending),
   ).toMatchObject(recognizedFormat("esp-flash-image"));
   expect(
-    recognizeArtifactFormat(
-      { ...input, espFlashLayout: false },
-      pending?.index,
-    ),
+    recognizeArtifactFormat({ ...input, espFlashLayout: false }, pending),
   ).toMatchObject(recognizedFormat("esp-image"));
 });
 
@@ -610,6 +607,47 @@ it.each([16, 17, 18])(
   },
 );
 
+it.each([1, 2, 3, 4])(
+  "recognizes a whole-file FDT magic cut after %i bytes",
+  (length) => {
+    const magic = Buffer.from([0xd0, 0x0d, 0xfe, 0xed]);
+    expect(recognize(magic.subarray(0, length))).toMatchObject(
+      recognizedFormat("devicetree"),
+    );
+  },
+);
+
+it.each([
+  [4, 64],
+  [5, 5],
+])(
+  "keeps the FDT header refusal with %i available and %i file bytes",
+  (available, fileSize) => {
+    const prefix = Buffer.from([0xd0, 0x0d, 0xfe, 0xed, 0]).subarray(
+      0,
+      available,
+    );
+    expect(
+      recognizeArtifactFormat({ prefix, fileSize, espFlashLayout: false }),
+    ).toMatchObject({
+      state: "refused",
+      format: "devicetree",
+      reason: `FDT header is truncated: ${available} bytes, expected 28`,
+    });
+  },
+);
+
+it("does not claim an FDT magic prefix of a longer file", () => {
+  const magic = Buffer.from([0xd0, 0x0d, 0xfe, 0xed]);
+  expect(
+    recognizeArtifactFormat({
+      prefix: magic.subarray(0, 3),
+      fileSize: 64,
+      espFlashLayout: false,
+    }),
+  ).toBeUndefined();
+});
+
 it("keeps FIT recognition within the v16 structure block before the strings block", () => {
   const bytes = devicetreeFixture(
     { name: "", children: [{ name: "images" }] },
@@ -696,8 +734,17 @@ it("keeps a Godot pack whose content holds ustar at 257 without a valid tar head
   expect(recognize(pack)).toMatchObject(recognizedFormat("godot-pck"));
 });
 
-it.each(["EX-report.txt", "EX5notes.txt", "GDPC.txt", "UnityFS", "-rom1fs-"])(
-  "recognizes a tar whose first member name %s spells another format's magic",
+it.each([
+  "PK\u0003\u0004notes",
+  "NES\u001a",
+  "PS-X EXE",
+  "EX-report.txt",
+  "EX5notes.txt",
+  "GDPC.txt",
+  "UnityFS",
+  "-rom1fs-",
+])(
+  "recognizes a tar whose first member name %j spells another format's magic",
   (name) => {
     const block = tarHeader({ name, zeroMetadata: true }, 0);
     expect(recognize(Buffer.concat([block, Buffer.alloc(1024)]))).toMatchObject(
@@ -705,6 +752,37 @@ it.each(["EX-report.txt", "EX5notes.txt", "GDPC.txt", "UnityFS", "-rom1fs-"])(
     );
   },
 );
+
+it("keeps a refused cartridge claim until a pending ISO descriptor is resolved", () => {
+  const { bytes } = buildIso9660Image();
+  bytes.set(headerOnlyInes());
+  bytes[4] = 255;
+  const input = {
+    prefix: bytes.subarray(0, 4096),
+    fileSize: bytes.length,
+    espFlashLayout: false,
+  };
+  const pending = recognizeArtifactFormat(input);
+  expect(pending).toMatchObject({ state: "needs-input", format: "iso9660" });
+  const resume = (descriptor: Uint8Array) =>
+    recognizeArtifactFormat(
+      {
+        ...input,
+        iso9660Descriptor: descriptor,
+      },
+      pending,
+    );
+  expect(
+    resume(
+      bytes.subarray(ISO9660_DESCRIPTOR_OFFSET, ISO9660_DESCRIPTOR_OFFSET + 7),
+    ),
+  ).toMatchObject(recognizedFormat("iso9660"));
+  expect(resume(Buffer.alloc(7))).toMatchObject({
+    state: "refused",
+    format: "ines",
+    reason: expect.stringContaining("iNES"),
+  });
+});
 
 it("recognizes the descriptor signature at sector 16 or asks for it", () => {
   const { bytes } = buildIso9660Image();
@@ -727,7 +805,7 @@ it("recognizes the descriptor signature at sector 16 or asks for it", () => {
           ISO9660_DESCRIPTOR_OFFSET + 7,
         ),
       },
-      pending?.index,
+      pending,
     ),
   ).toMatchObject(recognizedFormat("iso9660"));
   expect(recognize(Buffer.alloc(40_000))).toBeUndefined();

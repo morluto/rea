@@ -1,5 +1,6 @@
 import { GHIDRA_PROVIDER_IDENTITY } from "./GhidraProviderMetadata.js";
 import type { CapabilityDescriptor } from "../ports/AnalysisProvider.js";
+import type { ProviderRejectionCode } from "../domain/providerSelection.js";
 import {
   inspectWindowsNativeReadiness,
   type WindowsNativeReadiness,
@@ -310,6 +311,19 @@ export const checkpointCapabilities = (): readonly CapabilityDescriptor[] =>
   CAPABILITIES.map((capability) => ({
     ...capability,
     limitations: limitationsFor(capability.operation, "owned-checkpoint"),
+  }));
+
+export const refusedConfigurationCapabilities = (refusal: {
+  readonly code: ProviderRejectionCode;
+  readonly reason: string;
+  readonly remediation: string;
+}): readonly CapabilityDescriptor[] =>
+  CAPABILITIES.map((capability) => ({
+    ...capability,
+    available: false,
+    reason: refusal.reason,
+    availabilityCode: refusal.code,
+    remediation: refusal.remediation,
   }));
 
 export const existingProjectCapabilities = (

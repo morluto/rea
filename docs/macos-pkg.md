@@ -15,7 +15,9 @@ omitted; other TOC files stay visible.
 
 A product archive carries a `Distribution` document plus nested
 `*.pkg/PackageInfo` component packages. A component package carries
-`PackageInfo` at the archive root. Inventory reports title, `pkg-ref`
+`PackageInfo` at the archive root. The `Distribution` root element can be
+`<installer-gui-script>` or the older `<installer-script>`, which some
+projects still write. REA reads both the same way. Inventory reports title, `pkg-ref`
 identifiers, versions and `installKBytes`, the choices outline,
 `allowed-os-versions`, and text lengths for installer checks. Each
 `PackageInfo` contributes identifier, version,
@@ -159,21 +161,9 @@ records without assigning either one precedence.
 
 ## Delivery
 
-`inspect_artifact` is an
-[agent-budget operation](reference/limits-and-recovery.md#agent-result-budget)
-when `detail` is omitted. Complete inventory Evidence returns inline when it
-fits the budget. Above it, a retaining MCP session that offers
-`inspect_analysis_view` returns the retained summary in `summary`; if that
-summary cannot be returned, MCP reports `resource_constraint` with
-`details.reported_limits.agent_budget.next` to page the complete record. Other
-MCP sessions return complete Evidence within the transport limit.
-
-On the CLI, an over-budget omitted-detail result prints delivery facts instead
-of the complete inline record. Follow `delivery.next` to page saved Evidence,
-or use `delivery.rerun` when no copy was saved. Explicit `--detail complete`
-prints the complete record inline. Explicit `--detail summary` retains the
-complete Evidence and requires `--evidence_output PATH` so that a later
-`inspect_analysis_view` call can page it through `parent_evidence_id`.
+`inspect_artifact` follows the shared
+[agent result budget and delivery rules](reference/limits-and-recovery.md#agent-result-budget).
+On the CLI, `--detail summary` requires `--evidence_output PATH`.
 
 ## Bounded work and retained facts
 

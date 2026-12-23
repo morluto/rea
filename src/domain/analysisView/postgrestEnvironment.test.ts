@@ -276,6 +276,59 @@ describe("postgrestQuery syntax parser and evaluator", () => {
     ]);
   });
 
+  it("accepts PostgREST order values that omit the ascending direction", () => {
+    expect(parsePostgrestOrder("score")).toEqual({
+      column: "score",
+      descending: false,
+    });
+    expect(parsePostgrestOrder("score.nullsfirst")).toEqual({
+      column: "score",
+      descending: false,
+      nulls: "first",
+    });
+    expect(parsePostgrestOrder("score.nullslast")).toEqual({
+      column: "score",
+      descending: false,
+      nulls: "last",
+    });
+    const rows = [
+      {
+        type: "items",
+        collection: "/rest/v1/items",
+        id: "a",
+        fields: { id: "a", score: 10 },
+        view_fields: [],
+        record_ordinals: [0],
+      },
+      {
+        type: "items",
+        collection: "/rest/v1/items",
+        id: "b",
+        fields: { id: "b", score: null },
+        view_fields: [],
+        record_ordinals: [0],
+      },
+      {
+        type: "items",
+        collection: "/rest/v1/items",
+        id: "c",
+        fields: { id: "c", score: 20 },
+        view_fields: [],
+        record_ordinals: [0],
+      },
+    ];
+    const parameters = {
+      order: { role: "sort", syntax: "postgrest" },
+    } as const;
+    const idsFor = (order: string) =>
+      evaluateQuery(parameters, new Map([["order", order]]), rows)?.page.map(
+        (row) => row.id,
+      );
+    expect(idsFor("score")).toEqual(["a", "c", "b"]);
+    expect(idsFor("score.nullsfirst")).toEqual(["b", "a", "c"]);
+    expect(idsFor("score.nullslast")).toEqual(["a", "c", "b"]);
+  });
+
   it("keeps PostgREST tables, RPCs, and edge functions as distinct manifest tools under default template rules", () => {
     const manifest = new EnvironmentManifestAccumulator(undefined, true, [
       "after-uid-literal",

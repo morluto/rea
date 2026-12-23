@@ -26,10 +26,7 @@ import {
 } from "../process/ProcessOwnership.js";
 import { ProcessOwnershipEvidenceOwner } from "../process/ProcessOwnershipEvidence.js";
 import { waitForAbortableDelay } from "../process/ProviderDeadline.js";
-import {
-  prepareProcessOwnershipInspection,
-  systemProcessOwnershipHost,
-} from "../process/ProcessOwnershipObservation.js";
+import { systemProcessOwnershipHost } from "../process/ProcessOwnershipObservation.js";
 import { CdpConnection } from "./CdpConnection.js";
 import { PLAYWRIGHT_CLEANUP_CONFIRMATION_TIMEOUT_MS } from "./PlaywrightExecutionBoundary.js";
 import { registeredCdpEvent } from "./protocol/CdpEvents.js";
@@ -535,7 +532,6 @@ export const launchCoordinatedScenarioChromium = async (
   let captureBaseline: ProcessOwnershipBaseline | undefined;
   if (platform !== "win32") {
     try {
-      await prepareProcessOwnershipInspection(signal);
       captureBaseline =
         await systemProcessOwnershipHost.captureBaseline?.(signal);
     } catch (cause: unknown) {

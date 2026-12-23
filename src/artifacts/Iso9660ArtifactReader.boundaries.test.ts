@@ -843,6 +843,27 @@ it("reports complete coverage for a primary-only image and names the unwalked pr
   );
 });
 
+it("reports unknown coverage for bytes after the declared volume space and for a declared volume larger than the image", async () => {
+  const { bytes, layout } = image();
+  const appended = await scanCanonicalArtifactInventory(
+    await fixture(Buffer.concat([bytes, Buffer.alloc(100, 0x41)])),
+  );
+  expect(appended.coverage.status).toBe("unknown");
+  expect(appended.limitations).toContain(
+    `100 byte(s) after the declared ISO 9660 volume space, starting at offset ${String(bytes.length)}, were not exposed as entries.`,
+  );
+  const declared = Buffer.from(bytes);
+  const blocks = bytes.length / SECTOR + 2;
+  bothEndian32(declared, layout.primaryDescriptor + 80, blocks);
+  const oversized = await scanCanonicalArtifactInventory(
+    await fixture(declared),
+  );
+  expect(oversized.coverage.status).toBe("unknown");
+  expect(oversized.limitations).toContain(
+    `The primary volume descriptor declares ${String(blocks)} blocks; the image holds ${String(bytes.length)} bytes.`,
+  );
+});
+
 it("admits a root extent against the image before charging its directory bytes", async () => {
   const { bytes, layout } = image();
   const at = layout.primaryDescriptor + 156 + 10;
