@@ -510,6 +510,10 @@ For a branch that jumps when `x >= 5` is false, the fallthrough arm reads
 `if ((x >= 5))`. Keeping the original comparison preserves its behavior
 when either operand is `NaN`.
 
+A test such as `while (++i < limit)` updates the counter even on the
+last comparison. When the test reloads the same integer register right
+after updating it, the listing keeps the assignment inside the condition.
+
 Some compilers turn a group of string case labels into equality tests
 that jump to one body. If the last comparison skips that body on a
 mismatch, the listing joins the tests with `||` in their original order.
