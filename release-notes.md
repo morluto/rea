@@ -2091,6 +2091,7 @@
 * **ci:** overlap independent portable PowerShell session checks ([#23300](https://github.com/morluto/rea/issues/23300)) ([c3454df](https://github.com/morluto/rea/commit/c3454dfdb720861f8baa34c1b41eb44f1a16f44a))
 * **ci:** overlap independent PowerShell input probes ([#20173](https://github.com/morluto/rea/issues/20173)) ([4e0c717](https://github.com/morluto/rea/commit/4e0c717b54b1d6e054b994df4db2521f6b287928))
 * **ci:** overlap independent Windows PowerShell probes ([#20907](https://github.com/morluto/rea/issues/20907)) ([0435e74](https://github.com/morluto/rea/commit/0435e7404d96df106806f3ca1279b27a03fdcf44))
+* **ci:** overlap installed package checks while serializing Hopper access ([#23557](https://github.com/morluto/rea/issues/23557)) ([586f1fa](https://github.com/morluto/rea/commit/586f1faea3f5148e0163191927571b94894469a5))
 * **ci:** overlap Linux package install checks ([#21029](https://github.com/morluto/rea/issues/21029)) ([ed4d172](https://github.com/morluto/rea/commit/ed4d1728058b6921f386c2f88dd3413a5e284003))
 * **ci:** overlap portable Windows file verification ([#21096](https://github.com/morluto/rea/issues/21096)) ([8d667b6](https://github.com/morluto/rea/commit/8d667b6908b780c3bee9c5515367f26c346313f2))
 * **ci:** pack dense coverage counters in shard reports ([#23372](https://github.com/morluto/rea/issues/23372)) ([db66cec](https://github.com/morluto/rea/commit/db66cec4eaf3d62fe05e200d6a237ad804764976))
