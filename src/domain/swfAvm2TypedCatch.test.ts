@@ -15,9 +15,10 @@ const read = ({
   type = [1],
   binding = 0,
   signature = [0, 0, 0, 2],
+  protectedCode = [0x24, 4, 0x48],
   fallback = [0xd3, 0x48],
   maxScope = 2,
-  budget = 8192,
+  budget = new Budget(8192),
 } = {}) => {
   const constantPool = [
     1,
@@ -34,7 +35,7 @@ const read = ({
     ...names,
   ];
   const start = [0xd0, 0x30, 0x57, 0x2a, 0xd6, 0x30, 0x20, ...init, 0xd7];
-  const body = [...start, 0x24, 4, 0x48];
+  const body = [...start, ...protectedCode];
   const handler = [0xd0, 0x30, 0xd2, 0x30, ...conversion, 0xd7, ...fallback];
   const code = [...body, 0x10, handler.length, 0, 0, ...handler, 0x47];
   const abc = inspectAbc(
@@ -52,7 +53,7 @@ const read = ({
         binding,
       ],
     }),
-    new Budget(budget),
+    budget,
   );
   if (abc.status !== "decoded") return abc;
   return abc.methods[0]!.reconstruction;
@@ -127,4 +128,47 @@ it.each([
 it("checks the type reference and activation limits", () => {
   expect(read({ type: [2] })).toMatchObject({ status: "malformed" });
   expect(read({ maxScope: 1 })).toMatchObject({ status: "malformed" });
+});
+
+it("rethrows a typed exception when the fallback guard fails", () => {
+  expect(
+    read({ fallback: [0x26, 0x12, 3, 0, 0, 0x24, 0xff, 0x48, 0xd3, 3] }),
+  ).toEqual({
+    status: "inferred",
+    source:
+      "try {\n  return 4;\n} catch (caught3:Error) {\n  if (true) {\n    return -1;\n  }\n  throw caught3;\n}",
+  });
+});
+
+it("keeps a throw in the protected range and a rethrow in the handler", () => {
+  expect(read({ protectedCode: [0x24, 4, 3], fallback: [0xd3, 3] })).toEqual({
+    status: "inferred",
+    source: "try {\n  throw 4;\n} catch (caught3:Error) {\n  throw caught3;\n}",
+  });
+});
+
+it.each([
+  { protectedCode: [3] },
+  { fallback: [3] },
+  { fallback: [0x24, 3] },
+  { protectedCode: [0x24, 3] },
+])("rejects a missing throw operand or exit in case %#", (options) => {
+  expect(read(options)).toMatchObject({ status: "malformed" });
+});
+
+it("leaves nonterminal and void handlers opaque", () => {
+  for (const fallback of [[0x47], [0x10, 0, 0, 0], [0xd3, 0x29]])
+    expect(read({ fallback })).toMatchObject({ status: "unsupported" });
+});
+
+it("keeps both exception paths within the shared allowance", () => {
+  const fallback = [0xd3, 3];
+  const budget = new Budget(8192);
+  const result = read({ fallback, budget });
+  expect(result).toMatchObject({ status: "inferred" });
+  expect(read({ fallback, budget: new Budget(budget.used) })).toEqual(result);
+  expect(read({ fallback, budget: new Budget(budget.used - 1) })).toEqual({
+    status: "limited",
+    offset: 0,
+  });
 });

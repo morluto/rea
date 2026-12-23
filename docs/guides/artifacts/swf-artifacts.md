@@ -449,11 +449,12 @@ public or built-in AS3 namespace. For `RTQNameL`, the key also comes from
 the stack and the namespace must be public. Computed namespaces, attribute
 lookups, unstructured jumps and exception handlers can leave a method
 unsupported.
-A single catch-all range can produce a `try` and `catch` when both paths
-return a value. The handler labels the caught value by its register, as in
+A single catch-all range can produce a `try` and `catch` when each path
+ends in a value return or a throw. A rethrow such as `throw caught3;` stays
+inside the handler. The reader labels the caught value by its register, as in
 `catch (caught3:*)`. The reader checks the protected byte range, scope setup
 and handler entry. Both paths retain the original method table and the
-scope available after setup. After a protected return, a redundant jump may point
+scope available after setup. After a return or throw, a redundant jump may point
 to the final void return or to the fallback after scope restoration.
 For a typed handler such as `catch (caught3:RangeError)`, the exception
 table must name a unique public type. The activation setup and the

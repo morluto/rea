@@ -122,7 +122,9 @@ export const guardedReturn = (
 ) => {
   const arm = (start: number, end: number, binding?: number) => {
     const code = input.reader.bytes.subarray(start, end);
-    if (code.at(-1) !== 0x48) throw new ScriptStop("unsupported", start);
+    const exit = code.at(-1);
+    if (exit !== 0x48 && exit !== 0x03)
+      throw new ScriptStop("unsupported", start);
     const result = translate(code, binding);
     if (result.status !== "inferred")
       throw new ScriptStop(result.status, start + result.offset);
