@@ -85,6 +85,8 @@ an instance appears. For button definitions, `timeline` is null.
 | Legacy ABC (72)   | `scripts/3.abc`  | None                                    |
 | DoABC (82)        | `scripts/4.abc`  | `abc_flags` and `abc_name`              |
 | PlaceObject2 (26) | `scripts/5.avm1` | `clip` and `timeline`                   |
+| PlaceObject3 (70) | `scripts/6.avm1` | `clip` and `timeline`                   |
+| PlaceObject4 (94) | `scripts/7.avm1` | `clip` and `timeline`                   |
 
 The AVM1 bytes include any end marker. The ABC bytes exclude the flags and
 terminated name when present. The reader preserves the raw flags and checks
@@ -94,10 +96,13 @@ not establish that the player runs it or that the instructions are valid.
 
 ### Inspect movie clip handlers
 
-A `PlaceObject2` (26) tag can attach event handlers to a movie clip on
-the main timeline or inside a sprite. Check `format_metadata.clip` for
+`PlaceObject2`, `PlaceObject3` and `PlaceObject4` can attach event handlers
+to a movie clip on the main timeline or inside a sprite. The reader skips
+the placement's class name, filters and display settings. It leaves any
+`PlaceObject4` data after the event table uninterpreted and outside the
+extracted bytecode. Check `format_metadata.clip` for
 the display depth, character ID, raw `event_flags` and decoded `events`.
-A move can omit the character ID. The `timeline` identifies the placement
+A move or class-only placement can omit the character ID. The `timeline` identifies the placement
 frame, which may differ from the frame when an event fires.
 
 Each record has its own action list, even when it handles several events.
