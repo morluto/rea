@@ -317,6 +317,82 @@ const conditionalReturn = (
   };
 };
 
+const protectedStatements = (
+  input: AbcCursor,
+  region: Region,
+  limits: HandlerLimits,
+  handler: ReturnType<typeof handlerStart>,
+  render: (locals: Avm2Locals, resume: number) => string,
+) => {
+  const { caught, frame, startAt, destination } = handler;
+  const bytes = input.reader.bytes;
+  if (
+    limits.classExport ||
+    region.type ||
+    frame === undefined ||
+    destination === undefined ||
+    destination <= startAt
+  )
+    return;
+  checkHandler(limits, region, caught, frame);
+  let bound = false;
+  let hasSetup = false;
+  let done = false;
+  return {
+    frame,
+    consume(op: number, branches: Avm2Branches, locals: Avm2Locals) {
+      if (done) return false;
+      const { source } = locals;
+      if (op === 0x1b) throw new ScriptStop("unsupported", source.offset);
+      if (source.offset < region.start) {
+        if (op === 0x61 || op === 0x68)
+          throw new ScriptStop("unsupported", source.offset);
+        if (
+          op === 0x41 ||
+          op === 0x46 ||
+          op === 0x4f ||
+          (op >= 0x0c && op <= 0x1a)
+        )
+          hasSetup = true;
+        if (
+          op !== 0x20 ||
+          bytes[input.offset] !== 0x82 ||
+          branches.active ||
+          source.stack.length
+        )
+          return false;
+        const store = bytes[input.offset + 1];
+        if (
+          store !== 0x63 &&
+          !(store !== undefined && store >= 0xd4 && store <= 0xd7)
+        )
+          return false;
+        const next = new AbcCursor(input.reader);
+        next.offset = input.offset + 1;
+        if (register(next, true) !== caught) return false;
+        if (next.offset > region.start)
+          throw new ScriptStop("unsupported", source.offset);
+        locals.hideCatch(caught);
+        bound = true;
+        input.offset = next.offset;
+        return true;
+      }
+      if (
+        !bound ||
+        !hasSetup ||
+        source.offset !== region.start ||
+        branches.active ||
+        source.stack.length
+      )
+        throw new ScriptStop("unsupported", source.offset);
+      source.emit(render(locals, destination));
+      input.offset = destination;
+      done = true;
+      return true;
+    },
+  };
+};
+
 export const guardedBlock = (
   input: AbcCursor,
   source: ScriptExpressions,
@@ -328,6 +404,7 @@ export const guardedBlock = (
     initialized: ReadonlySet<number>,
     caught?: number,
     onFallthrough?: () => void,
+    outer?: Avm2Locals,
   ) => SwfScriptSource,
 ) => {
   const activation = region.start ? activationFrame(input) : undefined;
@@ -349,23 +426,46 @@ export const guardedBlock = (
       error.status !== "unsupported"
     )
       throw error;
-    const conditional = conditionalReturn(
-      input,
-      region,
-      limits,
-      handler,
-      strings,
-    );
+    const conditional =
+      conditionalReturn(input, region, limits, handler, strings) ??
+      protectedStatements(input, region, limits, handler, (outer, resume) => {
+        initialized = outer.initializedRegisters();
+        let shared = false;
+        const onFallthrough = () => {
+          shared = true;
+        };
+        const main = segment(region.start, region.end, {
+          outer,
+          onFallthrough,
+        });
+        const fallback = segment(handler.startAt, resume, {
+          outer,
+          caught: handler.caught,
+          onFallthrough,
+        });
+        if (
+          !shared &&
+          (resume !== input.reader.bytes.length - 1 ||
+            input.reader.bytes[resume] !== 0x47)
+        )
+          throw new ScriptStop("unsupported", resume);
+        return `try ${block(main)} catch (caught${handler.caught}:*) ${block(fallback)}`;
+      });
     if (!conditional) throw error;
     source.budget.restore(mark);
     input.offset = setup;
     return conditional;
   }
-  const segment = (
+  function segment(
     start: number,
     end: number,
-    options: { caught?: number; onFallthrough?: () => void; tail?: boolean },
-  ) => {
+    options: {
+      caught?: number;
+      onFallthrough?: () => void;
+      tail?: boolean;
+      outer?: Avm2Locals;
+    },
+  ) {
     input.offset = start;
     const code = input.reader.bytes.subarray(start, end);
     const exit = code.at(-1);
@@ -382,11 +482,12 @@ export const guardedBlock = (
       initialized,
       options.caught,
       options.onFallthrough,
+      options.outer,
     );
     if (result.status !== "inferred")
       throw new ScriptStop(result.status, start + result.offset);
     return result.source;
-  };
+  }
   let shared = false;
   const main = segment(
     region.start,

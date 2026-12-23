@@ -24,7 +24,7 @@
 
 - Identify NixOS with `rea doctor` and update REA through Nix. For mise installations, the Aube shim finds system helpers even with an empty search path. Automatic Hopper installation stays disabled on NixOS.
 
-- Use `nix develop` for pinned Node.js, npm, native headers and TypeScript checks. Nix verifies the Node.js archive for `.nvmrc` and builds from the npm lockfile. Edits to excluded tests, fixtures or CI helpers no longer trigger package rebuilds. The npm integrity pin still applies. The installed runtime omits the build headers.
+- Use `nix develop` for pinned Node.js, npm, native headers and TypeScript checks. Nix verifies the Node.js archive for `.nvmrc` and builds from the npm lockfile, skipping downloads for incompatible optional packages. Edits to excluded tests, fixtures or CI helpers no longer trigger package rebuilds. The npm integrity pin still applies. The installed runtime omits the build headers.
 
 - Run `nix flake check` to verify the toolchain, installed CLI, MCP server, client setup and NixOS module. [Boot a NixOS guest](docs/getting-started/installation.md#declarative-nixos-installation) with `nix build .#nixos-test --no-link -L` to test system and per-user installations.
 
@@ -36,9 +36,13 @@
 
 - Check every Mach-O slice range before listing the first slice, so a later out-of-bounds range cannot leave a partial listing.
 
+- Keep prefix counter updates inside ActionScript 3 loop tests, including the final comparison.
+
 - [Inspect and extract ActionScript](docs/guides/artifacts/swf-artifacts.md#find-a-script-body) from FWS, zlib-compressed CWS and LZMA-compressed ZWS movies through the CLI and MCP. REA reads scripts without executing them. Original bytecode remains available when source reconstruction stops. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Show `break` in ActionScript 3 switch arms that jump to the method's final return, including empty default arms.
+
+- Keep calls and completed conditions that precede an ActionScript 3 `try` outside the protected block.
 
 - Follow scripts through sprite timelines and [button and movie clip events](docs/guides/artifacts/swf-artifacts.md#read-handler-declarations), including initialization actions, key conditions and multiple handlers.
 
@@ -52,7 +56,7 @@
 
 - Trace ActionScript 3 calls, constructors, field and indexed updates, comparisons with postfix updates, enumeration, casts, default XML namespace assignments, nested conditions and loops, switches with shared labels, typed catches, rethrows and fallback returns. Listings use temporary variables and explicit AVM2 operations to show when expressions are evaluated and converted.
 
-- Recognize guarded `break` and `continue` statements in ActionScript 3 loops whose test follows the body.
+- Recognize guarded `break`, `continue`, `return` and `throw` statements in ActionScript 3 loops whose test follows the body.
 
 - Read Safari HAR exports that contain a cookie without an expiry date instead of refusing the whole capture. [#23658](https://github.com/morluto/rea/pull/23658). Thanks @Plastic-time.
 
