@@ -65,7 +65,11 @@ describe("CI test history", () => {
     const older = "tests/older.test.ts";
     const newest = "tests/new.test.ts";
     await writeReport("", [sample(unstable, 900), sample(newest, 24)]);
-    await writeReport("previous-2", [sample(unstable, 30), sample(older, 60)]);
+    await writeReport("previous-2", [
+      sample(join(root, unstable), 30),
+      sample(unstable, 25),
+      sample(older, 60),
+    ]);
     await writeReport("previous-3", [sample(unstable, 20), sample(older, 40)]);
     expect(await readTestHistory(root, root)).toEqual(
       new Map([
@@ -83,6 +87,23 @@ describe("CI test history", () => {
         [older, 40],
       ]),
     );
+  });
+
+  it("resolves absolute file names against an implicit working directory", () => {
+    const name = "tests/example.test.ts";
+    expect(
+      parseTestDurations(
+        JSON.stringify({
+          version: 1,
+          success: true,
+          files: [
+            { name: resolve(name), durationMs: 42 },
+            { name: resolve("../outside.test.ts"), durationMs: 100 },
+          ],
+        }),
+        "",
+      ),
+    ).toEqual(new Map([[name, 42]]));
   });
 
   it("uses only successful in-root file durations", () => {
