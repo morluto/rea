@@ -251,7 +251,8 @@ A single catch-all range can produce a `try` and `catch` when both paths
 return a value. The handler labels the caught value by its register, as in
 `catch (caught3:*)`. The reader checks the protected byte range, scope setup
 and handler entry. Typed catches, shared tails and multiple handlers stay
-opaque. The listing never runs the protected code.
+opaque. A path that needs a new function-scoped variable also stays opaque
+because it could shadow a name on the other path. The listing never runs the protected code.
 
 The failure offset inside a method is relative to `code_offset`. A failure
 for the block itself uses an offset from the start of the ABC file.

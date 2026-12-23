@@ -189,3 +189,43 @@ it("declines an activation with body traits", () => {
     methods: [{ reconstruction: { status: "unsupported" } }],
   });
 });
+
+const globalName = [0x60, 1, 0x48];
+const oldValue = [0xd1, 0xc2, 1, 0x48];
+const parameter = {
+  signature: [1, 0, 0, 0, 0],
+  constantPool: [
+    1,
+    1,
+    1,
+    2,
+    6,
+    ...Buffer.from("saved1"),
+    2,
+    22,
+    0,
+    1,
+    2,
+    7,
+    1,
+    1,
+  ],
+};
+it.each([
+  [globalName, oldValue],
+  [oldValue, globalName],
+] as const)(
+  "prevents a function-scoped temporary from hiding a global in the opposite arm %#",
+  (main, other) => {
+    expect(
+      read([...main, 0xd6, ...other], [0, main.length, main.length], parameter),
+    ).toMatchObject({ status: "unsupported" });
+  },
+);
+it("keeps direct updates that need no synthetic declaration", () => {
+  expect(
+    read([...globalName, 0xd6, 0xc2, 1, 0xd1, 0x48], [0, 3, 3], parameter),
+  ).toEqual(
+    inferred("return saved1;", 2, "arg1 = int(int(arg1) + 1);\n  return arg1;"),
+  );
+});
