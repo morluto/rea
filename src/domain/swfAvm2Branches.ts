@@ -41,6 +41,7 @@ const branchTarget = (input: AbcCursor) => {
 export class Avm2Branches {
   readonly #arms: Arm[] = [];
   #switch: Avm2Switch | undefined;
+  #guardJoin: { target: number; jump: number } | undefined;
   #testStart = 0;
   #testMark = 0;
   #label: number | undefined;
@@ -57,7 +58,8 @@ export class Avm2Branches {
   }
 
   startSwitch(input: AbcCursor) {
-    if (this.active) throw new ScriptStop("unsupported", this.source.offset);
+    if (this.active || this.#guardJoin)
+      throw new ScriptStop("unsupported", this.source.offset);
     this.#switch = new Avm2Switch(this.source, input);
   }
 
@@ -116,6 +118,8 @@ export class Avm2Branches {
   beforeInstruction() {
     if (this.#switch) return this.#switch.beforeInstruction();
     const source = this.source;
+    if (this.#guardJoin && source.offset >= this.#guardJoin.target)
+      throw new ScriptStop("unsupported", this.#guardJoin.jump);
     const loop = this.#loop;
     if (loop && source.offset >= loop.end)
       throw new ScriptStop(
@@ -157,7 +161,13 @@ export class Avm2Branches {
     if (this.#switch) return this.#switch.afterReturn(input);
     if (this.#loop) throw new ScriptStop("unsupported", this.source.offset);
     const arm = this.#arms.at(-1);
-    if (!arm || input.offset === arm.end) return false;
+    if (!arm) return false;
+    const outer = this.#arms.at(-2);
+    if (input.offset === arm.end) {
+      if (!outer && this.#guardJoin?.target === arm.end)
+        this.#guardJoin = undefined;
+      return false;
+    }
     if (input.offset > arm.end) throw new ScriptStop("malformed", arm.end);
     if (input.offset + 4 !== arm.end || input.byte() !== 0x10)
       throw new ScriptStop("unsupported", this.source.offset);
@@ -166,17 +176,29 @@ export class Avm2Branches {
     if (target < 0 || target > end)
       throw new ScriptStop("malformed", input.offset - 4);
     const finalVoid = target === end - 1 && input.reader.u8(target) === 0x47;
-    const outer = this.#arms.at(-2);
     const jump = input.offset - 4;
+    if (
+      !outer &&
+      this.#guardJoin?.target === input.offset &&
+      target === input.offset
+    ) {
+      this.#guardJoin = undefined;
+      return false;
+    }
     if (target <= input.offset) throw new ScriptStop("unsupported", jump);
     if (target !== end && !finalVoid && target !== outer?.end) {
-      if (
-        !outer ||
-        target + 4 !== outer.end ||
-        input.reader.u8(target) !== 0x10
-      )
-        throw new ScriptStop("unsupported", jump);
-      outer.pendingExit = target;
+      if (!outer) {
+        if (
+          target >= end - 1 ||
+          (this.#guardJoin && this.#guardJoin.target !== target)
+        )
+          throw new ScriptStop("unsupported", jump);
+        this.#guardJoin ??= { target, jump };
+      } else {
+        if (target + 4 !== outer.end || input.reader.u8(target) !== 0x10)
+          throw new ScriptStop("unsupported", jump);
+        outer.pendingExit = target;
+      }
     }
     if (arm.pendingExit === jump) delete arm.pendingExit;
     return false;
