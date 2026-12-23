@@ -11,7 +11,8 @@ runCommand "rea-installed-check" { nativeBuildInputs = [ jq ]; } ''
   test -s "$packageSource/src/cli.ts"
   test -s "$packageSource/scripts/rea.mjs"
   test ! -e "$packageSource/scripts/ci"
-  ${nodejs}/bin/node ${./check-npm-sources.mjs} "$packageSource" ${rea.npmDeps}
+  jq -s 'map(.packages)' "$packageSource/package-lock.json" ${rea.npmDeps}/package-lock.json \
+    | ${nodejs}/bin/node ${./check-npm-sources.mjs}
   excluded=$(find "$packageSource/src" \( -name '*.test.ts' -o -name '*.fixture.ts' \) -print -quit)
   test -z "$excluded"
 

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 
@@ -7,11 +7,7 @@ const require = createRequire(
   resolve(process.execPath, "../../lib/node_modules/npm/package.json"),
 );
 const { checkPlatform } = require("npm-install-checks");
-const packages = async (root) =>
-  JSON.parse(await readFile(resolve(root, "package-lock.json"), "utf8"))
-    .packages;
-const original = await packages(process.argv[2]);
-const patched = await packages(process.argv[3]);
+const [original, patched] = JSON.parse(readFileSync(0, "utf8"));
 
 for (const [name, entry] of Object.entries(original)) {
   if (!entry.resolved) continue;
