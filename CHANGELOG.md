@@ -161,6 +161,8 @@
 
 - Read constructors, arrays and object literals in ActionScript 3 method listings. [#3614](https://github.com/morluto/rea/issues/3614).
 
+- Show key and value enumeration in ActionScript 3, including both locals updated by `hasnext2`. [#3614](https://github.com/morluto/rea/issues/3614).
+
 - Distinguish signed integer operations from general arithmetic in ActionScript 3 method listings. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Report one validation error for an empty or whitespace-only HTTP listener host.

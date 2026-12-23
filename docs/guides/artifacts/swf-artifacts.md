@@ -331,6 +331,12 @@ bytecode instructions. Both operands are evaluated before the instruction
 converts them to integers. For example, in `AVM2.add_i(a, f())` the call
 to `f` happens before the conversion of `a`.
 
+For property enumeration, `AVM2.hasnext(obj, pos)` returns the next index.
+`AVM2.hasnext2(obj, pos)` updates both local variables and returns a Boolean.
+The listing keeps this operation in a branch condition or a direct return.
+`AVM2.nextname(obj, pos)` reads the current key and `AVM2.nextvalue(obj, pos)`
+reads its value.
+
 For a call through a function value, `AVM2.call(fn, receiver, value)`
 preserves the receiver and argument order. `AVM2.global` denotes the global
 scope. `AVM2.newfunction(11)` creates a closure over the current scope.

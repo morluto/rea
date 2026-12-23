@@ -35,6 +35,15 @@ const binary = new Map<number, string>([
   [0xb4, "in"],
 ]);
 
+const binaryInstructions = new Map<number, string>([
+  [0x1e, "nextname"],
+  [0x1f, "hasnext"],
+  [0x23, "nextvalue"],
+  [0xc5, "add_i"],
+  [0xc6, "subtract_i"],
+  [0xc7, "multiply_i"],
+]);
+
 const conversions = new Map<number, string>([
   [0x73, "int"],
   [0x74, "uint"],
@@ -255,6 +264,7 @@ export const inferAvm2 = (
       branches.beforeInstruction();
       const op = input.byte();
       const operator = binary.get(op);
+      const operation = binaryInstructions.get(op);
       const prefix = unary.get(op);
       const conversion = conversions.get(op);
       const value = constants.get(op);
@@ -265,7 +275,11 @@ export const inferAvm2 = (
           op === 0x20 ? "null" : op === 0x21 ? "undefined" : undefined,
         );
       else if (operator) source.binary(operator);
-      else if (prefix)
+      else if (operation) {
+        const right = source.pop().text;
+        const left = source.pop().text;
+        source.push(`${lexical("AVM2")}.${operation}(${left}, ${right})`);
+      } else if (prefix)
         source.push(
           `${prefix}(${source.pop().text})`,
           op === 0x95 ? "string" : undefined,
@@ -313,16 +327,6 @@ export const inferAvm2 = (
           case 0xc4:
             source.push(`int(-int(${source.pop().text}))`);
             break;
-          case 0xc5:
-          case 0xc6:
-          case 0xc7: {
-            const right = source.pop().text;
-            const left = source.pop().text;
-            const operation =
-              op === 0xc5 ? "add_i" : op === 0xc6 ? "subtract_i" : "multiply_i";
-            source.push(`${lexical("AVM2")}.${operation}(${left}, ${right})`);
-            break;
-          }
           case 0x29: {
             const discarded = source.pop();
             source.emit(
@@ -338,6 +342,23 @@ export const inferAvm2 = (
             if (branches.active) return fail("unsupported");
             locals.duplicateForStore(input, writeProperty);
             break;
+          case 0x32: {
+            const object = input.uint();
+            const index = input.uint();
+            const next = body[input.offset];
+            if (
+              !object ||
+              !index ||
+              object === index ||
+              source.stack.length ||
+              (next !== 0x11 && next !== 0x12 && next !== 0x48)
+            )
+              return fail("unsupported");
+            source.push(
+              `${lexical("AVM2")}.hasnext2(${locals.read(object)}, ${locals.read(index)})`,
+            );
+            break;
+          }
           case 0x30:
             if (branches.active || limits.guarded) return fail("unsupported");
             if (++scopes > limits.scopeLimit) return fail("malformed");
