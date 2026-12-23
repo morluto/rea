@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 
 const require = createRequire(
-  join(process.argv[2], "lib/rea-agents/package.json"),
+  join(process.argv[2], "lib/node_modules/rea-agents/package.json"),
 );
 assert.throws(() => require.resolve("frida"), { code: "MODULE_NOT_FOUND" });
 const { spawn } = require("@lydell/node-pty");

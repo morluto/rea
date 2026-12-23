@@ -41,6 +41,11 @@ runCommand "rea-installed-check" { nativeBuildInputs = [ jq ]; } ''
   cmp before.json "$config"
   jq -e '.status == "ready" and .appliedActions == []' repeated.json
 
+  jq '.mcpServers.rea.command = "/nix/store/0123456789abcdfghijklmnpqrsvwxyz-rea-nodejs-24.23.0/bin/node"' before.json > "$config"
+  fromClient "$cli" setup --client claude_code --yes --json > repaired.json
+  jq -e '.status == "ready"' repaired.json
+  jq -e --slurp '.[0].mcpServers.rea == .[1].mcpServers.rea' before.json "$config"
+
   mapfile -t command < <(jq -r '.mcpServers.rea | .command, .args[]' "$config")
   fromClient "''${command[@]}" doctor --json > doctor.json
   jq -e '
