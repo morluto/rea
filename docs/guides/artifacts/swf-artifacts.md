@@ -411,6 +411,14 @@ preserves the receiver and argument order. `AVM2.global` denotes the global
 scope. `AVM2.newfunction(11)` creates a closure over the current scope.
 Look up method index 11 in the same ABC block to read its body.
 
+A method that returns a closure can copy parameters into slots in its
+activation object. For example, `var amount = arg1;` before
+`return AVM2.newfunction(6);` means that the new function can read
+`amount`. The slot IDs determine which names receive the values. The
+listing preserves the order of the writes, even if the declaration order
+differs. REA requires a direct copy to each slot, a unique public name and
+a compatible declared type. It leaves more complex captures opaque.
+
 The listing also shows numeric and Boolean conversions, unary operators
 and type checks. A named reference such as `String` or `model.Item` can
 appear after `is` or `as`. When the type comes from a parameter or local

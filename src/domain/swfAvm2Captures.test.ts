@@ -1,0 +1,199 @@
+import { expect, it } from "vitest";
+import { traceAbc } from "../../tests/fixtures/swfMovie.js";
+import { Budget } from "./budget.js";
+import { inspectAbc } from "./swfAbc.js";
+import { inferAvm2 } from "./swfAvm2.js";
+
+const start = [0xd0, 0x30, 0x57, 0x30];
+const assign = [0x65, 1, 0xd1, 0x6d, 1];
+const close = [0x40, 1, 0x48];
+const one = [...start, ...assign, ...close];
+const slot = [1, 0, 1, 0, 0];
+const second = [2, 0, 2, 0, 0];
+const namePool = (a = "x", b = "y", ns = 22) => [
+  1,
+  1,
+  1,
+  3,
+  a.length,
+  ...Buffer.from(a),
+  b.length,
+  ...Buffer.from(b),
+  2,
+  ns,
+  0,
+  1,
+  3,
+  7,
+  1,
+  1,
+  7,
+  1,
+  2,
+];
+const read = ({
+  body = one,
+  signature = [1, 0, 0, 0, 2],
+  bodyTraits = [1, ...slot],
+  constantPool = namePool(),
+  maxStack = 2,
+  maxScope = 2,
+  locals = 2,
+  budget = new Budget(8192),
+} = {}) => {
+  const abc = inspectAbc(
+    traceAbc(body, {
+      signature,
+      bodyTraits,
+      locals,
+      maxStack,
+      maxScope,
+      constantPool,
+      scriptTable: [0],
+      secondBody: [0x60, 1, 0x48],
+    }),
+    budget,
+  );
+  if (abc.status !== "decoded") return abc;
+  return abc.methods[0]!.reconstruction;
+};
+it("keeps a capture before returning its closure", () => {
+  expect(read()).toEqual({
+    status: "inferred",
+    source: "var x = arg1;\nreturn AVM2.newfunction(1);",
+  });
+});
+it("uses the slot ID and the original write order independently of trait order", () => {
+  expect(
+    read({
+      signature: [2, 0, 0, 0, 0, 2],
+      locals: 3,
+      bodyTraits: [2, ...second, ...slot],
+      body: [
+        ...start,
+        0x65,
+        1,
+        0x62,
+        2,
+        0x6d,
+        1,
+        0x65,
+        1,
+        0xd1,
+        0x6d,
+        2,
+        ...close,
+      ],
+    }),
+  ).toEqual({
+    status: "inferred",
+    source: "var x = arg2;\nvar y = arg1;\nreturn AVM2.newfunction(1);",
+  });
+});
+it("uses a named parameter when the slot and parameter types agree", () => {
+  expect(
+    read({ signature: [1, 0, 2, 0, 130, 2], bodyTraits: [1, 1, 0, 1, 2, 0] }),
+  ).toEqual({
+    status: "inferred",
+    source: "var x = y;\nreturn AVM2.newfunction(1);",
+  });
+});
+it.each([
+  { signature: [1, 0, 0, 0, 0] },
+  { signature: [1, 0, 0, 0, 130, 1] },
+  { bodyTraits: [0] },
+  { bodyTraits: [1, 1, 6, 1, 0, 0] },
+  { bodyTraits: [1, 1, 0, 0, 0, 0] },
+  { bodyTraits: [1, 1, 0, 1, 2, 0] },
+  { bodyTraits: [1, 1, 0, 1, 0, 1, 1] },
+  { constantPool: namePool("x", "y", 5) },
+  { constantPool: namePool("x", "x") },
+  { constantPool: namePool("bad.name") },
+  { constantPool: namePool("arg1") },
+  { constantPool: namePool("AVM2") },
+  { constantPool: namePool("this") },
+  { body: one.with(5, 0) },
+  { body: one.with(6, 0xd0) },
+  { body: one.with(6, 0x26) },
+  { body: one.with(7, 0x61) },
+  { body: one.with(8, 2) },
+  { body: one.with(8, 2), bodyTraits: [1, ...second] },
+  { body: one.with(10, 0) },
+  { body: [...one, 0x47] },
+  { body: [...start, ...assign, ...assign, ...close] },
+  {
+    signature: [2, 0, 0, 0, 0, 2],
+    locals: 3,
+    bodyTraits: [2, ...slot, ...second],
+  },
+  {
+    signature: [2, 0, 0, 0, 0, 2],
+    locals: 3,
+    bodyTraits: [2, ...slot, ...second],
+    body: [...start, ...assign, ...assign, ...close],
+  },
+])("declines a mismatched or ambiguous activation %#", (options) => {
+  expect(read(options)).toMatchObject({ status: "unsupported" });
+});
+it.each([
+  { maxStack: 1 },
+  { maxScope: 1 },
+  { locals: 1 },
+  { body: one.with(10, 2) },
+  { body: one.with(6, 0xd2) },
+  { body: [...start, ...assign, 0x40, 0x80] },
+])("rejects broken activation operands and bounds %#", (options) => {
+  expect(read(options)).toMatchObject({ status: "malformed" });
+});
+it("accounts for captured names and the closure in the text allowance", () => {
+  const infer = (budget: Budget) =>
+    inferAvm2(
+      Buffer.from(one),
+      {
+        integers: [0],
+        unsigned: [0],
+        doubles: [NaN],
+        strings: [""],
+        names: [null],
+        qualifiedNames: new Set(),
+      },
+      budget,
+      {
+        maxStack: 2,
+        scopeLimit: 2,
+        locals: 2,
+        parameterNames: [null],
+        methodCount: 2,
+        captures: {
+          owner: 0,
+          slots: new Map([[1, { name: "x", type: null }]]),
+          parameters: [{ declared_type: null }],
+        },
+      },
+    );
+  const budget = new Budget(8192);
+  const result = infer(budget);
+  expect(result.status).toBe("inferred");
+  expect(infer(new Budget(budget.used))).toEqual(result);
+  expect(infer(new Budget(budget.used - 1))).toEqual({
+    status: "limited",
+    offset: 9,
+  });
+});
+it("does not mistake an operand for a new activation", () => {
+  expect(read({ body: [0x25, 0x81, 0x57, 0x48] })).toEqual({
+    status: "inferred",
+    source: "return 11137;",
+  });
+});
+it.each([
+  [{ maxStack: 0 }, 0],
+  [{ maxStack: 1 }, 6],
+  [{ maxScope: 0 }, 1],
+  [{ maxScope: 1 }, 3],
+] as const)(
+  "reports the first stack or scope violation %#",
+  (options, offset) => {
+    expect(read(options)).toEqual({ status: "malformed", offset });
+  },
+);
