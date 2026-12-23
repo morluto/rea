@@ -38,7 +38,7 @@
 
 - [Inspect and extract ActionScript](docs/guides/artifacts/swf-artifacts.md#find-a-script-body) from FWS, zlib-compressed CWS and LZMA-compressed ZWS movies through the CLI and MCP. REA reads scripts without executing them. Original bytecode remains available when source reconstruction stops. [#3614](https://github.com/morluto/rea/issues/3614).
 
-- Show `break` in ActionScript 3 switch arms that jump to the method's final return, including empty default arms.
+- Read conditions and conditional expressions inside ActionScript 3 switch arms. A jump to the method's final return appears as `break`, including in empty default arms.
 
 - Follow scripts through sprite timelines and [button and movie clip events](docs/guides/artifacts/swf-artifacts.md#read-handler-declarations), including initialization actions, key conditions and multiple handlers.
 

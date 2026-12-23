@@ -118,7 +118,7 @@ export class Avm2Branches {
   }
 
   beforeInstruction() {
-    if (this.#switch) return this.#switch.beforeInstruction();
+    this.#switch?.beforeInstruction();
     const source = this.source;
     if (this.#guardJoin && source.offset >= this.#guardJoin.target)
       throw new ScriptStop("unsupported", this.#guardJoin.jump);
@@ -170,7 +170,11 @@ export class Avm2Branches {
   }
 
   afterReturn(input: AbcCursor) {
-    if (this.#switch) return this.#switch.afterReturn(input);
+    if (this.#switch) {
+      if (this.#arms.length)
+        throw new ScriptStop("unsupported", this.source.offset);
+      return this.#switch.afterReturn(input);
+    }
     if (this.#loop) throw new ScriptStop("unsupported", this.source.offset);
     const arm = this.#arms.at(-1);
     if (!arm) return false;
@@ -264,9 +268,11 @@ export class Avm2Branches {
     if (target < 0 || target > end || (target === end && !this.allowEnd))
       throw new ScriptStop("malformed", source.offset);
     if (this.#switch) {
-      if (op !== 0x10) throw new ScriptStop("unsupported", source.offset);
-      if (this.#switch.breakTo(input, target)) this.#switch = undefined;
-      return;
+      if (op === 0x10 && !parent) {
+        if (this.#switch.breakTo(input, target)) this.#switch = undefined;
+        return;
+      }
+      this.#switch.checkBranch(input, target);
     }
     const loop = this.#loop;
     if (loop?.body !== undefined) {
@@ -308,6 +314,7 @@ export class Avm2Branches {
     }
     if (op === 0x10) {
       if (
+        !this.#switch &&
         !loop &&
         (!parent || target < parent.end) &&
         target > input.offset &&

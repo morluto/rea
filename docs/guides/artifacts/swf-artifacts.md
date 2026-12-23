@@ -637,7 +637,9 @@ the behavior.
 
 A final `lookupswitch` can produce a `switch` when each arm returns, throws
 or jumps to a shared final `returnvoid`. A jump appears as `break` only
-at the end of an arm with an empty operand stack.
+at the end of an arm with an empty operand stack. An arm can contain
+a condition or a conditional expression when its branches rejoin inside
+that arm, before the next label or the final instruction.
 Labels that share a target share one body. A table with more than 4,096
 cases returns `limited`. Fallthrough and nested switches remain unsupported.
 

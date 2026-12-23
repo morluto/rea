@@ -229,3 +229,64 @@ it.each([
 ] as const)("rejects an unproven switch exit %#", (code, status) => {
   expect(infer(code)).toMatchObject({ status });
 });
+
+const condition = (yes: number[], skip = yes.length) => [
+  0xd1,
+  0x12,
+  ...signed(skip),
+  ...yes,
+];
+const cases = (first: number[], second = [0x26, 0x48]) => [
+  0xd1,
+  ...table(8, 8 + first.length),
+  ...first,
+  ...second,
+  0x47,
+];
+
+it("closes a condition before a switch break", () => {
+  const call = [0x5d, 1, 0x2c, 2, 0x4f, 1, 1];
+  const body = [...condition(call), ...jump(2)];
+  expect(infer(cases(body))).toEqual({
+    status: "inferred",
+    source: [
+      "switch (arg1) {",
+      "  default:",
+      "    if (arg1) {",
+      '      trace("hello");',
+      "    }",
+      "    break;",
+      "  case 0:",
+      "    return true;",
+      "}",
+    ].join("\n"),
+  });
+});
+
+it("keeps a conditional expression inside a case with a pending receiver", () => {
+  const choice = [...condition([0x26, ...jump(1)]), 0x27];
+  const body = [0x5d, 1, ...choice, 0x4f, 1, 1, 0x47];
+  expect(infer(cases([0x27, 0x48], body))).toEqual({
+    status: "inferred",
+    source: [
+      "switch (arg1) {",
+      "  default:",
+      "    return false;",
+      "  case 0:",
+      "    trace((arg1 ? true : false));",
+      "    return;",
+      "}",
+    ].join("\n"),
+  });
+});
+
+it.each([
+  [...condition([0x02, 0x47])],
+  [...condition([0x02, 0x47], 3)],
+  [...condition([0x26, ...jump(2)]), 0x27, 0x48],
+  [...condition([0x26, ...jump(1)]), 0x27, 0x47],
+  [...condition([...jump(-9)]), 0x47],
+  [...condition([...jump(1), 0x09]), 0x47],
+])("declines a case with an escaping or ambiguous branch %#", (...body) => {
+  expect(infer(cases(body))).toMatchObject({ status: "unsupported" });
+});
