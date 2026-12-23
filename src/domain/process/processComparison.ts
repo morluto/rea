@@ -1,7 +1,10 @@
 import { serializeCanonicalValue } from "../canonicalDigest.js";
 import { sameJsonValue } from "../comparisonSemantics.js";
 import { z } from "zod";
-import { processSourceTruncated } from "./processCaptureCoverage.js";
+import {
+  PROCESS_TREE_COVERAGE_LIMITATIONS,
+  processSourceTruncated,
+} from "./processCaptureCoverage.js";
 import type {
   ProcessObservationLocation,
   ProcessObservationSource,
@@ -759,6 +762,25 @@ const compareDimensions = (
   };
 };
 
+const comparisonLimitations = (
+  left: ProcessCapture,
+  right: ProcessCapture,
+  sameNormalization: boolean,
+): string[] => {
+  const captures = [left, right];
+  const reasons = new Set<string>();
+  for (const capture of captures)
+    for (const reason of capture.limitations) reasons.add(reason);
+  for (const capture of captures)
+    for (const { reason } of capture.residual_unknowns) reasons.add(reason);
+  if (!sameNormalization) reasons.add("Capture normalization rules differ.");
+  for (const { truncation_details } of captures)
+    reasons.add(
+      PROCESS_TREE_COVERAGE_LIMITATIONS[truncation_details.process.coverage],
+    );
+  return [...reasons];
+};
+
 export const compareProcessCaptures = (
   left: ProcessCapture,
   right: ProcessCapture,
@@ -903,12 +925,6 @@ export const compareProcessCaptures = (
     ...dimensions,
     first_divergence: firstDivergence,
     ...(trace === undefined ? {} : { trace }),
-    limitations: [
-      ...left.limitations,
-      ...right.limitations,
-      ...left.residual_unknowns.map(({ reason }) => reason),
-      ...right.residual_unknowns.map(({ reason }) => reason),
-      ...(sameNormalization ? [] : ["Capture normalization rules differ."]),
-    ],
+    limitations: comparisonLimitations(left, right, sameNormalization),
   };
 };
