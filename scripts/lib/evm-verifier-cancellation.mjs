@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { access, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
@@ -21,8 +21,9 @@ import { readProcessRunTokens } from "../../dist/process/ProcessRunTokenObservat
 
 export async function createEvmVerifierGate(root, environment) {
   const preload = join(root, "worker-gate.mjs");
-  const limiter = join(root, "gated-prlimit");
+  const limiter = join(root, "gate", "prlimit");
   const armed = join(root, "cancellation.armed");
+  await mkdir(dirname(limiter), { mode: 0o700 });
   await writeFile(armed, "", { flag: "wx", mode: 0o600 });
   await writeFile(
     preload,
