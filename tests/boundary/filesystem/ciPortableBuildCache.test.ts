@@ -147,6 +147,8 @@ it("rejects malformed or ambiguous plans in both commands and removes stale publ
     { tasks: [{ taskId: "compile" }] },
     { tasks: [{ ...first, hash: null }] },
     { tasks: [{ ...first, hash: "../outside" }] },
+    { tasks: [{ ...first, taskId: "compile\nartifacts" }] },
+    { tasks: [{ ...first, taskId: "compile\rartifacts" }] },
     { tasks: [first, { ...first, hash: second.hash }] },
   ]) {
     await mkdir(join(root, output), { recursive: true });
@@ -169,6 +171,18 @@ it("rejects malformed or ambiguous plans in both commands and removes stale publ
       code: "ENOENT",
     });
   }
+});
+
+it("rejects task identifiers that would alias another plan's cache key", async () => {
+  const root = await fixture();
+  const aliased = {
+    ...first,
+    taskId: `${second.taskId}:${second.hash}\n${first.taskId}`,
+  };
+  expect(run(root, "key", { tasks: [second, first] }).status).toBe(0);
+  const result = run(root, "key", { tasks: [aliased] });
+  expect(result.status, result.stderr).not.toBe(0);
+  expect(result.stdout).toBe("");
 });
 
 it("removes stale publication output when the plan file is missing", async () => {
