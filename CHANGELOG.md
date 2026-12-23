@@ -106,6 +106,8 @@
 
 - Keep member and variable deletions in ActionScript 1 and 2, including discarded results. [#3614](https://github.com/morluto/rea/issues/3614).
 
+- Keep ActionScript 1 and 2 local declarations separate from later assignments when the bytecode supplies no initial value. [#3614](https://github.com/morluto/rea/issues/3614).
+
 - Recover increments, decrements and counted loops in ActionScript 1 and 2 listings. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Read inferred ActionScript for supported AVM1 timeline, variable and expression sequences while keeping the original script extractable. [#3614](https://github.com/morluto/rea/issues/3614).

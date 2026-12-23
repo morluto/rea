@@ -217,6 +217,10 @@ distinct string literals. Movies before version 7 compare keys without
 regard to case. A `__proto__` key or an element with a deferred read stops
 reconstruction.
 
+From SWF 5 onward, a local declaration can appear with or without a value.
+`ActionDefineLocal2` produces `var temp;`. A later assignment stays on its
+own line, even if it immediately follows the declaration.
+
 From SWF 5 onward, `ActionDelete` can remove a member with a computed
 key. For example, `trace(delete (cache)["entry"]);` shows the result.
 `ActionDelete2` needs a plain name such as `stale` in `delete stale;`.

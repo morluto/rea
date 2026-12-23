@@ -445,12 +445,16 @@ const readAction = (
       ),
       "reference",
     );
-  } else if (code === 0x1d || code === 0x3c) {
-    const value = source.pop();
+  } else if (code === 0x1d || code === 0x3c || code === 0x41) {
+    const value = code === 0x41 ? undefined : source.pop();
     const name = bindingName(
       variable(identifier(source.pop(), offset), bindings, offset),
       offset,
     );
+    if (value === undefined) {
+      source.emit(`var ${name};`);
+      return undefined;
+    }
     const update =
       code === 0x1d && value.update?.name === name ? value.update : undefined;
     const line = update
@@ -681,7 +685,12 @@ export const inferAvm1 = (
         if (code < 0x80) {
           if (
             version < 5 &&
-            (code === 0x3a || code === 0x3b || code === 0x50 || code === 0x51)
+            (code === 0x3a ||
+              code === 0x3b ||
+              code === 0x3c ||
+              code === 0x41 ||
+              code === 0x50 ||
+              code === 0x51)
           )
             throw new ScriptStop("unsupported", offset);
           const assignment = readAction(code, source, bindings);

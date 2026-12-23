@@ -118,3 +118,40 @@ it("declines a computed variable path and a read deferred past deletion", () => 
     status: "unsupported",
   });
 });
+
+it("keeps a declaration separate from its first assignment in SWF 5", () => {
+  const sequence = [...push(...x), 0x41, ...assign(1), ...read, 0x26, 0];
+  expect(inferAvm1(Buffer.from(sequence), 5, new Budget(1024))).toEqual({
+    status: "inferred",
+    source: "var x;\nx = 1;\ntrace(x);",
+  });
+  expect(
+    inferAvm1(Buffer.from(sequence), 5, new Budget(sequence.length + 3)),
+  ).toEqual({ status: "limited", offset: 6 });
+});
+it.each([
+  [...push(...x), 0x41],
+  [...push(...x, 7, 1, 0, 0, 0), 0x3c],
+])("rejects SWF 5 declarations in an earlier movie %#", (...code) => {
+  expect(
+    inferAvm1(Buffer.from([...code, 0]), 4, new Budget(1024)),
+  ).toMatchObject({ status: "unsupported" });
+});
+it("requires a name for an uninitialized local", () => {
+  expect(inferAvm1(Buffer.from([0x41, 0]), 7, new Budget(256))).toEqual({
+    status: "malformed",
+    offset: 0,
+  });
+});
+it.each(["clip:field", "public", "_root", "trace"])(
+  "declines the invalid or colliding local name %s",
+  (name) => {
+    expect(
+      inferAvm1(
+        Buffer.from([...push(0, ...Buffer.from(name), 0), 0x41, 0]),
+        7,
+        new Budget(256),
+      ),
+    ).toMatchObject({ status: "unsupported" });
+  },
+);

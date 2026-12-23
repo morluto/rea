@@ -387,3 +387,14 @@ it("declines deletion through the name of a register-only argument", () => {
     infer(fn(1, 0, [[1, "key"]], [...literal("key"), 0x3b, 0x3e])),
   ).toMatchObject({ status: "unsupported" });
 });
+
+it("preserves function locals declared without a value", () => {
+  const body = [...literal("item"), 0x41, ...literal("item"), 0x1c, 0x3e];
+  expect(infer(fn(1, 0, [], body))).toEqual({
+    status: "inferred",
+    source: "var f = function() {\n  var item;\n  return item;\n};",
+  });
+  expect(infer(fn(1, 0, [[1, "item"]], body))).toMatchObject({
+    status: "unsupported",
+  });
+});
