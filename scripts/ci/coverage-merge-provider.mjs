@@ -217,6 +217,7 @@ const locationPacking = new Map([
   ["v9:", "short-ranges"],
   ["v10:", "numeric"],
   ["v11:", "omitted"],
+  ["v12:", "finite"],
 ]);
 
 function createCoverageMerger(coverage) {

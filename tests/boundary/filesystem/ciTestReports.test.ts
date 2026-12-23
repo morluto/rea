@@ -1528,7 +1528,7 @@ it("shares coverage locations across file orders and refreshes changed locations
         statementMap: {
           0: {
             start: { line: entry.line, column: 0 },
-            end: { line: entry.line, column: 1 },
+            end: { line: entry.line, column: 101 },
           },
         },
         s: { 0: entry.hits },
@@ -1545,7 +1545,7 @@ it("shares coverage locations across file orders and refreshes changed locations
     reporter.onCoverage(map);
     const report = z.string().parse(reporter.coverage);
     const [, locations, hits] = z
-      .tuple([z.literal("v11"), z.string(), z.string()])
+      .tuple([z.literal("v12"), z.string(), z.string()])
       .parse(report.split(":"));
     const decode = (value: string) =>
       zstdDecompressSync(Buffer.from(value, "base64")).toString();
@@ -1605,14 +1605,15 @@ it("shares coverage locations across file orders and refreshes changed locations
       report,
       locations,
       v2: "v2:" + v2.toString("base64"),
-      v3,
-      v4,
-      v5: "v5:" + encodedTables(tables),
-      v6: "v6:" + encodedTables(absolute),
-      v7: "v7:" + locations + ":" + hits,
-      v8: "v8:" + locations + ":" + hits,
-      v9: "v9:" + locations + ":" + hits,
-      v10: "v10:" + locations + ":" + hits,
+      versions: [
+        v3,
+        v4,
+        "v5:" + encodedTables(tables),
+        "v6:" + encodedTables(absolute),
+        ...[7, 8, 9, 10, 11].map(
+          (version) => `v${version}:${locations}:${hits}`,
+        ),
+      ],
     };
   };
   const first = files(1, 2);
@@ -1639,18 +1640,17 @@ it("shares coverage locations across file orders and refreshes changed locations
     );
   };
   await provider.mergeReports([backward.report, forward.report, moved.report]);
-  const versions = ["v10", "v9", "v8", "v7", "v6", "v5", "v4", "v3"] as const;
-  for (const version of versions)
+  for (const [index, previous] of backward.versions.entries())
     await provider.mergeReports([
-      backward[version],
+      previous,
       forward.report,
-      moved[version],
+      moved.versions[index]!,
     ]);
   await provider.mergeReports([backward.v2, forward.v2, moved.report]);
   const legacy = zstdCompressSync(JSON.stringify(second)).toString("base64");
   await provider.mergeReports([first, legacy, moved.report]);
   expect(results).toEqual([
-    ...Array(versions.length + 2).fill([{ 9: 33 }, { 1: 5, 2: 7 }]),
+    ...Array(backward.versions.length + 2).fill([{ 9: 33 }, { 1: 5, 2: 7 }]),
     [{ 1: 5, 2: 7 }, { 9: 33 }],
   ]);
 });
@@ -1735,7 +1735,7 @@ it("preserves open-ended, omitted and annotated positions across the coverage JS
   const expected = JSON.stringify(tables);
   expect(packRanges(tables)).toBe(true);
   const packed = JSON.parse(JSON.stringify(tables));
-  expect(packed[0]).toEqual([20103, [8, 1, 1, 5]]);
+  expect(packed[0]).toEqual([20103, -1_080_107]);
   expect(packed[1]).toEqual([{ decl: [-8, 2, 2], loc: 20003 }]);
   expect(branch.loc).toBe(loc);
   for (const format of ["deltas", "rows"]) {
@@ -1752,7 +1752,7 @@ it("preserves open-ended, omitted and annotated positions across the coverage JS
     expect(JSON.stringify(previous)).toBe(expected);
   }
   expect(packed[2][0].locations[0]).toBe(-1);
-  expect(unpackRanges(packed, "omitted")).toBe(true);
+  expect(unpackRanges(packed, "finite")).toBe(true);
   expect(JSON.stringify(packed)).toBe(expected);
 });
 
@@ -1787,9 +1787,10 @@ it("keeps open single-line ranges distinct from finite zero columns", async () =
   ];
   const expected = JSON.stringify(tables);
   expect(packRanges(tables)).toBe(true);
-  expect(tables).toEqual([[401, [0, 0, 0, 0]], [], [["if", [1], 1]]]);
+  expect(tables).toEqual([[401, -2], [], [["if", [1], 1]]]);
   expect(unpackRanges(structuredClone(tables), "short-ranges")).toBe(false);
-  expect(unpackRanges(tables, "numeric")).toBe(true);
+  expect(unpackRanges(structuredClone(tables), "omitted")).toBe(false);
+  expect(unpackRanges(tables, "finite")).toBe(true);
   expect(JSON.stringify(tables)).toBe(expected);
   const previous = [
     [
@@ -1811,6 +1812,45 @@ it("keeps open single-line ranges distinct from finite zero columns", async () =
   ]) {
     expect(unpackRanges([[range], [], []], "short-ranges")).toBe(false);
   }
+});
+
+it("keeps finite range digits separate from missing positions and checks decoded lines", async () => {
+  const { packRanges, unpackRanges } =
+    await import("../../../scripts/ci/coverage-ranges.mjs");
+  const finite = (line: number, column: number, span: number, end: number) => ({
+    start: { line, column },
+    end: { line: line + span, column: end },
+  });
+  const tables = [
+    [
+      finite(99, 99, 99, 99),
+      finite(199, 0, 0, 0),
+      finite(200, 100, 0, 0),
+      finite(201, 0, 100, 0),
+      finite(202, 0, 0, 100),
+      finite(203, 0, 0, -1),
+    ],
+    [],
+    [],
+  ];
+  const expected = structuredClone(tables);
+  expect(packRanges(tables)).toBe(true);
+  expect(tables[0]).toEqual([
+    -100_000_001,
+    [100, 0, 0, 0],
+    [1, 100, 0, 0],
+    [1, 0, 100, 0],
+    [1, 0, 0, 100],
+    [1, 0, 0, -1],
+  ]);
+  expect(unpackRanges(tables, "finite")).toBe(true);
+  expect(tables).toEqual(expected);
+  for (const value of [-100_000_002, -2.5, -1.5, -Infinity])
+    expect(unpackRanges([[value], [], []], "finite")).toBe(false);
+  for (const value of [-10_002, -1_000_002])
+    expect(
+      unpackRanges([[[Number.MAX_SAFE_INTEGER, 0], value], [], []], "finite"),
+    ).toBe(false);
 });
 
 it("falls back for large open ranges and rejects invalid numeric coverage", async () => {
@@ -1841,8 +1881,8 @@ it("falls back for large open ranges and rejects invalid numeric coverage", asyn
 it("omits only redundant function and branch lines in coverage rows", async () => {
   const { packRanges, unpackRanges } =
     await import("../../../scripts/ci/coverage-ranges.mjs");
-  const decl = { start: { line: 2, column: 0 }, end: { line: 2, column: 4 } };
-  const loc = { start: { line: 5, column: 1 }, end: { line: 9, column: 3 } };
+  const decl = { start: { line: 2, column: 0 }, end: { line: 2, column: 104 } };
+  const loc = { start: { line: 5, column: 1 }, end: { line: 9, column: 103 } };
   const fn = { name: "example", decl, loc, line: 5 };
   const branch = { loc, type: "if", locations: [decl, loc], line: 5 };
   const tables = [
@@ -1853,15 +1893,15 @@ it("omits only redundant function and branch lines in coverage rows", async () =
   const expected = JSON.stringify(tables);
   expect(packRanges(tables)).toBe(true);
   const packed = JSON.parse(JSON.stringify(tables));
-  expect(packed[1][0]).toEqual(["example", [2, 0, 0, 4], [3, 1, 4, 3]]);
+  expect(packed[1][0]).toEqual(["example", [2, 0, 0, 104], [3, 1, 4, 103]]);
   expect(packed[1][1]).toHaveProperty("line", 2);
   expect(packed[2][0]).toEqual([
     "if",
     [
-      [-3, 0, 0, 4],
-      [3, 1, 4, 3],
+      [-3, 0, 0, 104],
+      [3, 1, 4, 103],
     ],
-    [0, 1, 4, 3],
+    [0, 1, 4, 103],
   ]);
   expect(packed[2][1]).toHaveProperty("skip", true);
   expect(unpackRanges(structuredClone(packed), "deltas")).toBe(false);

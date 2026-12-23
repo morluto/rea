@@ -13,6 +13,7 @@ const rangeRadix = 100;
 const fitsDigit = (value) => value >= 0 && value < rangeRadix;
 
 const omittedRange = -1;
+const firstFiniteRange = omittedRange - 1;
 
 function omittedPosition(value) {
   if (!value || Object.getPrototypeOf(value) !== Object.prototype) return false;
@@ -47,20 +48,30 @@ function pack(range, lines) {
   if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(span))
     return range;
   lines.previous = start.line;
-  if (end.column === null || end.column === Infinity) {
-    if (fitsDigit(offset) && fitsDigit(start.column) && fitsDigit(span))
-      return (span * rangeRadix + offset) * rangeRadix + start.column + 1;
-    return span === 0 ? [offset, start.column] : [offset, start.column, span];
+  return packDelta(offset, start.column, span, end.column);
+}
+
+function packDelta(offset, startColumn, span, endColumn) {
+  const open = endColumn === null || endColumn === Infinity;
+  if (fitsDigit(offset) && fitsDigit(startColumn) && fitsDigit(span)) {
+    const digits = (span * rangeRadix + offset) * rangeRadix + startColumn;
+    if (open) return digits + 1;
+    if (fitsDigit(endColumn))
+      return firstFiniteRange - (digits * rangeRadix + endColumn);
   }
-  return [offset, start.column, span, end.column];
+  if (open)
+    return span === 0 ? [offset, startColumn] : [offset, startColumn, span];
+  return [offset, startColumn, span, endColumn];
 }
 
 function validNumericRange(range, lines) {
   return (
     lines?.numeric &&
     Number.isInteger(range) &&
-    range >= 1 &&
-    range <= rangeRadix ** 3
+    ((range >= 1 && range <= rangeRadix ** 3) ||
+      (lines.finite &&
+        range <= firstFiniteRange &&
+        firstFiniteRange - range < rangeRadix ** 4))
   );
 }
 
@@ -69,12 +80,17 @@ function unpack(range, lines) {
   if (typeof range === "number") {
     if (range === omittedRange && lines?.omitted) return { start: {}, end: {} };
     if (!validNumericRange(range, lines)) return;
-    const value = range - 1;
+    let value = range - 1;
+    endColumn = null;
+    if (range <= firstFiniteRange) {
+      const digits = firstFiniteRange - range;
+      value = Math.floor(digits / rangeRadix);
+      endColumn = digits % rangeRadix;
+    }
     const delta = Math.floor(value / rangeRadix);
     startLine = delta % rangeRadix;
     startColumn = value % rangeRadix;
     endLine = Math.floor(delta / rangeRadix);
-    endColumn = null;
   } else {
     if (!Array.isArray(range))
       return range && typeof range === "object" ? range : undefined;
@@ -191,12 +207,13 @@ export function packRanges(tables) {
 }
 
 export function unpackRanges(tables, format) {
-  const omitted = format === "omitted";
+  const finite = format === "finite";
+  const omitted = finite || format === "omitted";
   const numeric = omitted || format === "numeric";
   const short = numeric || format === "short-ranges";
   const lines =
     format === "deltas" || format === "rows" || short
-      ? { previous: 0, short, numeric, omitted }
+      ? { previous: 0, short, numeric, omitted, finite }
       : undefined;
   return transform(
     tables,
