@@ -179,6 +179,8 @@
 
 - Preserve SystemRoot in isolated client verification environments so Node.js can start on Windows. [#22879](https://github.com/morluto/rea/pull/22879). Thanks @Plastic-time.
 
+- Skip Microsoft Store app execution aliases during Windows command lookup so a regular executable later on PATH can be selected; when an alias is the only match, explain that REA cannot launch it and ask for a non-Store install or full path. [#23491](https://github.com/morluto/rea/issues/23491). Thanks @sx4im and @Plyxen.
+
 - Skip MCP tool input validation when the caller cancels while the runtime is starting. Other requests can keep using the same startup.
 
 - Share one shutdown attempt when cancellation triggers another close call, and allow a retry if cleanup fails. [#22964](https://github.com/morluto/rea/pull/22964). Thanks @MalikAhed.
