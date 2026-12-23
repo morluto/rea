@@ -157,6 +157,25 @@ and checks that updates stay with Nix. A second user checks the per-user
 launcher. The first run can download the NixOS system and QEMU. Software
 emulation works when KVM is unavailable.
 
+### Home Manager
+
+To install REA with Home Manager, add the same `rea` flake input and
+pass it to your home module with `extraSpecialArgs = { inherit rea; };`.
+Add the package to `home.packages` in that module.
+
+```nix
+{ pkgs, rea, ... }:
+
+{
+  home.packages = [ rea.packages.${pkgs.stdenv.hostPlatform.system}.default ];
+}
+```
+
+Apply the configuration, check `command -v rea` and run `rea setup` as
+your user. When you use the Home Manager profile launcher, the saved MCP
+command follows the profile across generations. Rerun setup after an
+update to refresh the bundled skill.
+
 ### Build from a checkout
 
 From the repository root, build the package and check the installed commands.
@@ -196,7 +215,12 @@ Rerun uninstall after restoring the launcher, then remove the package.
 
 Nix uses the URLs and integrity hashes in `package-lock.json`. Commit the
 lockfile with dependency changes. A REA version bump alone needs no Nix
-hash update. Edits to `src` tests and fixtures excluded by
+hash update. Nix skips downloads for optional packages that exclude the
+target operating system, CPU or C library. The complete lockfile stays
+available to npm during the offline install. The installed check compares
+the selection with the platform rules in REA's pinned npm.
+
+Edits to `src` tests and fixtures excluded by
 `tsconfig.build.json` or to CI helpers under `scripts/ci` leave the package
 source unchanged. The toolchain still reads the npm integrity pin from
 `scripts/ci/npm-toolchain-integrity.json`.

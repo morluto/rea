@@ -447,8 +447,10 @@ activation object. For example, `var amount = arg1;` before
 `return AVM2.newfunction(6);` means that the new function can read
 `amount`. The slot IDs determine which names receive the values. The
 listing preserves the order of the writes, even if the declaration order
-differs. REA requires a direct copy to each slot, a unique public name and
-a compatible declared type. It leaves more complex captures opaque.
+differs. Source positions and debug records can appear between the slot
+instructions and before the closure return. REA requires a direct copy to
+each slot, a unique public name and a compatible declared type. It leaves
+more complex captures opaque.
 
 The listing also shows numeric and Boolean conversions, unary operators
 and type checks. A named reference such as `String` or `model.Item` can
@@ -517,6 +519,10 @@ For a branch that jumps when `x >= 5` is false, the fallthrough arm reads
 `if ((x >= 5))`. Keeping the original comparison preserves its behavior
 when either operand is `NaN`.
 
+A test such as `while (++i < limit)` updates the counter even on the
+last comparison. When the test reloads the same integer register right
+after updating it, the listing keeps the assignment inside the condition.
+
 Some compilers turn a group of string case labels into equality tests
 that jump to one body. If the last comparison skips that body on a
 mismatch, the listing joins the tests with `||` in their original order.
@@ -534,7 +540,9 @@ Statement branches must balance the operand stack. Both forms leave the
 scope stack alone.
 
 A `return` or `throw` at the end of an arm stays inside the condition.
-The other path appears after the guard. The reader can skip an unreachable
+Inside a loop with a trailing test, the exit must end a condition in the
+body. The other path can continue through the body or reach the next
+test. Outside the loop, the reader can skip an unreachable
 jump ending that arm when it leads to the end of an enclosing arm, a final
 void return or the method end. A jump can also reach the enclosing arm's
 own exit jump when that jump follows another return or throw.
@@ -615,6 +623,12 @@ and a signed byte. The calculation must use `add_i`, `subtract_i` or
 expressions before `try` so a property read that throws stays outside
 the protected range. A path that needs a new function-scoped variable
 stays opaque because it could shadow a name on the other path.
+
+Calls and completed conditions can precede a protected block.
+For a catch-all handler with a separate body, REA keeps that setup
+outside `try`. An exception from a preceding call still escapes the
+handler. Both paths can update existing locals, and only the handler
+can read the exception register.
 
 A condition can guard a single protected return, including inside a loop.
 The branch and the jump over the handler must lead to the same next

@@ -85,6 +85,10 @@ export class Avm2Branches {
     return this.#switch !== undefined || this.#arms.length !== 0;
   }
 
+  get startsLoopTest() {
+    return this.#loop?.test === this.source.offset;
+  }
+
   startSwitch(input: AbcCursor) {
     if (this.active || this.#guardJoin)
       throw new ScriptStop("unsupported", this.source.offset);
@@ -201,8 +205,18 @@ export class Avm2Branches {
 
   afterReturn(input: AbcCursor) {
     if (this.#switch) return this.#switch.afterReturn(input);
-    if (this.#loop) throw new ScriptStop("unsupported", this.source.offset);
     const arm = this.#arms.at(-1);
+    const loop = this.#loop;
+    if (loop) {
+      if (
+        loop.body !== undefined ||
+        this.#arms.length <= loop.depth ||
+        arm?.end !== input.offset ||
+        arm.depth
+      )
+        throw new ScriptStop("unsupported", this.source.offset);
+      return false;
+    }
     if (!arm) return false;
     const outer = this.#arms.at(-2);
     if (input.offset === arm.end) {

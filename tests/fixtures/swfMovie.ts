@@ -57,6 +57,7 @@ export const traceAbc = (
     locals = 1,
     maxStack = 2,
     maxScope = 1,
+    initialScope = 0,
     bodyIndex = 0,
   }: {
     withClass?: boolean;
@@ -71,6 +72,7 @@ export const traceAbc = (
     locals?: number;
     maxStack?: number;
     maxScope?: number;
+    initialScope?: number;
     bodyIndex?: number;
     instanceTraits?: number[];
     classTraits?: number[];
@@ -113,7 +115,7 @@ export const traceAbc = (
     bodyIndex,
     maxStack,
     locals,
-    0,
+    initialScope,
     maxScope,
     code.length,
     ...code,
