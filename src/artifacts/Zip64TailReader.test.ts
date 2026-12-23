@@ -285,6 +285,27 @@ it("leaves contradictory directory fields unchanged even when their CEN extents 
   }
 });
 
+it("patches the record before an EOCD-like comment", async () => {
+  const comment = Buffer.alloc(22);
+  comment.writeUInt32LE(0x06054b50, 0);
+  comment.writeUInt32LE(0xffffffff, 12);
+  const fixture = optionalZip64Archive(await archive(), {
+    firstRecordBytes: 76,
+    comment,
+  });
+  const reader = new ZipReader(
+    new Zip64TailReader(new Uint8ArrayReader(fixture.bytes)),
+  );
+  try {
+    expect((await reader.getEntries()).map((entry) => entry.filename)).toEqual([
+      "a.txt",
+      "b.txt",
+    ]);
+  } finally {
+    await reader.close();
+  }
+});
+
 it("joins asynchronous source initialization once across concurrent and repeated reads", async () => {
   const { bytes } = optionalZip64Archive(await archive());
   class AsyncSource extends Reader<undefined> {
