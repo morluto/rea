@@ -1,4 +1,5 @@
-import type { AbcCursor } from "./swfAbcCursor.js";
+import { BinaryFormatFailure, BinaryReader } from "./binaryContainer.js";
+import { AbcCursor } from "./swfAbcCursor.js";
 import type { Avm2Locals } from "./swfAvm2Locals.js";
 import { scriptIdentifier, ScriptStop } from "./swfScriptExpressions.js";
 
@@ -9,40 +10,24 @@ export interface ActivationSlot {
 
 export interface Captures {
   owner: number;
+  start: number;
   slots: ReadonlyMap<number, ActivationSlot>;
   parameters: readonly { declared_type: string | null }[];
 }
 
 const activation = [0xd0, 0x30, 0x57, 0x30];
-const skipUint = (body: Buffer, at: number): number | undefined => {
-  let value = 0;
-  for (let shift = 0; shift < 35 && at < body.length; shift += 7) {
-    const byte = body[at++]!;
-    value += (byte & 0x7f) * 2 ** shift;
-    if (value >= 2 ** 30) return undefined;
-    if (byte < 0x80) return at;
+export const activationStart = (body: Buffer, strings: readonly string[]) => {
+  const input = new AbcCursor(new BinaryReader(body, true, "swf"));
+  try {
+    input.skipDebug(strings);
+  } catch (error) {
+    if (error instanceof ScriptStop || error instanceof BinaryFormatFailure)
+      return;
+    throw error;
   }
-  return undefined;
-};
-const activationOffset = (body: Buffer): number | undefined => {
-  let at = 0;
-  while (body[at] === 0xef || body[at] === 0xf0 || body[at] === 0xf1) {
-    const op = body[at++]!;
-    if (op === 0xef) {
-      at += 1;
-      const next = skipUint(body, at);
-      if (next === undefined) return undefined;
-      at = next + 1;
-    }
-    const end = skipUint(body, at);
-    if (end === undefined) return undefined;
-    at = end;
-  }
-  return at;
-};
-export const hasActivationPrefix = (body: Buffer) => {
-  const at = activationOffset(body);
-  return at !== undefined && activation.every((op, i) => body[at + i] === op);
+  return activation.every((op, i) => body[input.offset + i] === op)
+    ? input.offset
+    : undefined;
 };
 
 const reserved = new Set(["AVM2", "undefined", "NaN", "Infinity", "arguments"]);
@@ -50,7 +35,7 @@ const reserved = new Set(["AVM2", "undefined", "NaN", "Infinity", "arguments"]);
 export const capturedFunction = (
   input: AbcCursor,
   locals: Avm2Locals,
-  { owner, slots, parameters }: Captures,
+  { owner, start, slots, parameters }: Captures,
   limits: { maxStack: number; scopeLimit: number; methodCount?: number },
   strings: readonly string[],
 ) => {
@@ -59,12 +44,11 @@ export const capturedFunction = (
     if (input.byte() !== value)
       throw new ScriptStop("unsupported", input.offset - 1);
   };
-  input.skipDebug(strings);
+  input.offset = start;
   for (const op of activation) expectByte(op);
-  if (limits.maxStack === 0) throw new ScriptStop("malformed", 0);
-  if (limits.scopeLimit === 0) throw new ScriptStop("malformed", 1);
-  if (limits.scopeLimit < 2) throw new ScriptStop("malformed", 3);
-  if (limits.maxStack < 2) throw new ScriptStop("malformed", 6);
+  if (limits.maxStack === 0) throw new ScriptStop("malformed", start);
+  if (limits.scopeLimit === 0) throw new ScriptStop("malformed", start + 1);
+  if (limits.scopeLimit < 2) throw new ScriptStop("malformed", start + 3);
   const assigned = new Set<string>();
   for (let i = 0; i < slots.size; i++) {
     input.skipDebug(strings);
@@ -72,6 +56,7 @@ export const capturedFunction = (
     expectByte(0x65);
     expectByte(1);
     input.skipDebug(strings);
+    if (limits.maxStack < 2) throw new ScriptStop("malformed", input.offset);
     const op = input.byte();
     const index = op === 0x62 ? input.uint() : op - 0xd0;
     if (op !== 0x62 && (index < 1 || index > 3))
