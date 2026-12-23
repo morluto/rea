@@ -147,6 +147,7 @@ export const modelArtifactObjectSchema = z.strictObject({
       tensor_count: count,
       shard_count: count,
       declared_total_size: decimal.nullable(),
+      declared_total_parameters: decimal.nullable(),
     })
     .optional(),
   totals: z.strictObject({

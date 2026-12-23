@@ -71,7 +71,7 @@ cliTest(
     );
     const bytes = Buffer.from(
       JSON.stringify({
-        metadata: { total_size: 32 },
+        metadata: { total_parameters: 8, total_size: 32 },
         weight_map: {
           "a.weight": "one.safetensors",
           "a.bias": "one.safetensors",
@@ -92,6 +92,7 @@ cliTest(
       tensor_count: 3,
       shard_count: 2,
       declared_total_size: "32",
+      declared_total_parameters: "8",
     };
     expect(report).toMatchObject({
       format: "safetensors-index",

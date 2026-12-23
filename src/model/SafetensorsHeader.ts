@@ -262,6 +262,15 @@ const readHeaderObject = async (
   return objectOf(step.value);
 };
 
+const declaredCountOf = (value: HeaderValue | undefined): string | null => {
+  if (typeof value === "bigint") return value.toString();
+  return typeof value === "string" &&
+    /^(?:0|[1-9][0-9]{0,19})$/u.test(value) &&
+    BigInt(value) <= 0xffffffffffffffffn
+    ? value
+    : null;
+};
+
 export const readSafetensorsIndex = async (reader: ModelHeaderReader) => {
   const budget = new ModelReportBudget();
   reader.guarantee(reader.size);
@@ -279,14 +288,13 @@ export const readSafetensorsIndex = async (reader: ModelHeaderReader) => {
   if (!Object.hasOwn(root, "weight_map"))
     throw unrecognizedInput(MODEL_FORMAT, "JSON has no safetensors weight_map");
   const weights = objectOf(root.weight_map);
-  const size =
-    root.metadata === undefined
-      ? undefined
-      : objectOf(root.metadata).total_size;
+  const { total_size: size, total_parameters: parameters } =
+    root.metadata === undefined ? {} : objectOf(root.metadata);
   if (size !== undefined && typeof size !== "bigint")
     return rejectModel(
       "metadata.total_size must be an unsigned 64-bit integer",
     );
+  const declaredParameters = declaredCountOf(parameters);
   const metadata: ModelMetadata[] = [];
   const counts = new Map<string, number>();
   const add = (key: string, value: string | number, pointer: string | null) => {
@@ -338,9 +346,15 @@ export const readSafetensorsIndex = async (reader: ModelHeaderReader) => {
       tensor_count,
       shard_count: counts.size,
       declared_total_size: size?.toString() ?? null,
+      declared_total_parameters: declaredParameters,
     },
     limitations: [
-      "Only the selected index was read. Shard names and total size are declarations. Counts group exact reference strings. No shard files, tensor ranges or weights were verified.",
+      "Only the selected index was read. Shard names, total size and total parameters are declarations. Counts group exact reference strings. No shard files, tensor ranges or weights were verified.",
+      ...(parameters !== undefined && declaredParameters === null
+        ? [
+            "metadata.total_parameters is not an unsigned 64-bit integer, so its value was omitted.",
+          ]
+        : []),
     ],
   };
 };

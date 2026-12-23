@@ -2255,7 +2255,7 @@ it("retains decoded counts when a physically fitting GGUF header exceeds the hea
 it("retains shard index facts when the selected path disappears after parsing", async () => {
   const { provider, path } = await providerAt(
     Buffer.from(
-      '{"metadata":{"total_size":9007199254740993},"weight_map":{"a":"one.safetensors","b":"one.safetensors"}}',
+      '{"metadata":{"total_parameters":9007199254740995,"total_size":9007199254740993},"weight_map":{"a":"one.safetensors","b":"one.safetensors"}}',
     ),
   );
   const finish = ModelHeaderReader.prototype.finish;
@@ -2288,6 +2288,7 @@ it("retains shard index facts when the selected path disappears after parsing", 
       tensor_count: 2,
       shard_count: 1,
       declared_total_size: "9007199254740993",
+      declared_total_parameters: "9007199254740995",
     },
   });
 });
@@ -2295,13 +2296,14 @@ it("retains shard index facts when the selected path disappears after parsing", 
 it("preserves exact shard index declarations and treats paths as inert strings", async () => {
   const report = await readFixtureHeader(
     Buffer.from(
-      '  {"metadata":{"total_size":9007199254740993},"weight_map":{"a~/b":"../one.safetensors","__proto__":"one.safetensors"}}',
+      '  {"metadata":{"total_parameters":9007199254740995,"total_size":9007199254740993},"weight_map":{"a~/b":"../one.safetensors","__proto__":"one.safetensors"}}',
     ),
   );
   expect(report.shard_index).toEqual({
     tensor_count: 2,
     shard_count: 2,
     declared_total_size: "9007199254740993",
+    declared_total_parameters: "9007199254740995",
   });
   expect(report.metadata[0]).toMatchObject({
     key: "weight_map.a~/b",
@@ -2312,7 +2314,39 @@ it("preserves exact shard index declarations and treats paths as inert strings",
     Buffer.from('{"weight_map":{"x":"one.safetensors"}}'),
   );
   expect(simple.shard_index?.declared_total_size).toBeNull();
+  expect(simple.shard_index?.declared_total_parameters).toBeNull();
+  expect(simple.limitations).toHaveLength(1);
 });
+
+it.each([
+  ["2000", "2000"],
+  ['"2000"', "2000"],
+  ['"18446744073709551615"', "18446744073709551615"],
+  ['"18446744073709551616"', null],
+  ["2000.5", null],
+  ["-1", null],
+  ['"2e3"', null],
+  ["null", null],
+])(
+  "reads shard index total_parameters %s as %s without refusing the index",
+  async (value, expected) => {
+    const report = await readFixtureHeader(
+      Buffer.from(
+        `{\n  "metadata": {\n    "total_parameters": ${value},\n    "total_size": 8000\n  },\n  "weight_map": {\n    "x": "model-00001-of-00001.safetensors"\n  }\n}\n`,
+      ),
+    );
+    expect(report.shard_index).toEqual({
+      tensor_count: 1,
+      shard_count: 1,
+      declared_total_size: "8000",
+      declared_total_parameters: expected,
+    });
+    expect(report.totals.parameter_count).toBeNull();
+    expect(
+      report.limitations.some((row) => row.includes("total_parameters is not")),
+    ).toBe(expected === null);
+  },
+);
 
 it.each([
   ["{}", "unrecognized"],

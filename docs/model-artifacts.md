@@ -77,8 +77,11 @@ rea inspect-model-artifact model.safetensors.index.json --detail complete --json
 
 For `format: "safetensors-index"`, `normalized_result.shard_index` reports
 `tensor_count`, `shard_count` and the declared `metadata.total_size` in bytes
-as `declared_total_size` (decimal string, null when absent). The UTF-8 JSON
-object must have a nonempty `weight_map` from tensor names to strings ending
+as `declared_total_size` (decimal string, null when absent).
+`declared_total_parameters` reports `metadata.total_parameters`, which recent
+Transformers versions write. It accepts an unsigned 64-bit integer or its
+decimal string and is null when absent. Any other value is null with a
+limitation. The UTF-8 JSON object must have a nonempty `weight_map` from tensor names to strings ending
 in `.safetensors`, and its opening brace must be within the first nine bytes.
 Duplicate keys are rejected. The entire index must fit the header and report
 budgets. Both hash modes cover only the selected index.
@@ -87,8 +90,9 @@ Look up `weight_map.output.weight` in the metadata collection. Each
 `SHARD_REFERENCE` row carries the original string and JSON pointer.
 Derived `SHARD_TENSOR_COUNT` rows use `shard_counts.<filename>` and group
 exact strings. Page these rows through the retained metadata view. No
-shard is opened. Tensor rows are empty and parameter and tensor byte totals
-are null because the index supplies no physical tensor descriptors.
+shard is opened. Tensor rows are empty and `totals.parameter_count` and
+`totals.tensor_bytes` are null because the index supplies no physical tensor
+descriptors.
 
 If `weight_map` maps
 `output.weight` to `model-00002-of-00002.safetensors`, run this command
