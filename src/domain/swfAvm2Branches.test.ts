@@ -297,3 +297,64 @@ it.each([
 ] as const)("refuses a malformed negated test in case %#", (code, offset) => {
   expect(infer([...code])).toEqual({ status: "malformed", offset });
 });
+
+const choice = (n: number, delta?: number) => [
+  0x26,
+  ...branch(0x12, delta === undefined ? 3 : 7),
+  0x24,
+  n,
+  0x48,
+  ...(delta === undefined ? [] : branch(0x10, delta)),
+];
+const defaultExit = [0x24, 4, 0x48];
+it.each([choice(2), choice(2, 0)])(
+  "keeps a shared default after two guarded returns %#",
+  (...last) => {
+    expect(
+      inferBody([...choice(1, last.length), ...last, ...defaultExit]),
+    ).toEqual({
+      status: "inferred",
+      source:
+        "if (true) {\n  return 1;\n}\nif (true) {\n  return 2;\n}\nreturn 4;",
+    });
+  },
+);
+it("keeps a chain of three guards with one default", () => {
+  expect(
+    inferBody([
+      ...choice(1, 24),
+      ...choice(2, 12),
+      ...choice(3, 0),
+      ...defaultExit,
+    ]),
+  ).toEqual({
+    status: "inferred",
+    source:
+      "if (true) {\n  return 1;\n}\nif (true) {\n  return 2;\n}\nif (true) {\n  return 3;\n}\nreturn 4;",
+  });
+});
+it.each([
+  [...choice(1, 11), ...choice(2, 0), ...defaultExit],
+  [...choice(1, 13), ...choice(2, 0), ...defaultExit],
+  [...choice(1, 12), ...choice(2, 1), ...defaultExit],
+  [...choice(1, 12), ...choice(2, 3), ...defaultExit],
+  [...choice(1, 24), ...choice(2, 11), ...choice(3, 0), ...defaultExit],
+  [...choice(1, 0), ...defaultExit],
+  [...choice(1, 1), 0x02, ...defaultExit],
+  [...choice(1, 8), 0x26, ...branch(0x12, 3), 0x24, 0x48, 0x29, ...defaultExit],
+  [
+    ...choice(1, 11),
+    0x26,
+    ...branch(0x12, 6),
+    0x26,
+    ...branch(0x12, 1),
+    0x47,
+    ...defaultExit,
+  ],
+  [...choice(1, 5), ...branch(0x10, 1), 0x09, ...defaultExit],
+])(
+  "rejects a supposed default without a matching outer return %#",
+  (...body) => {
+    expect(inferBody(body)).toMatchObject({ status: "unsupported" });
+  },
+);

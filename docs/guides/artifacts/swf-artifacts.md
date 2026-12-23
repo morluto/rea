@@ -458,6 +458,13 @@ The other path appears after the guard. The reader can skip an unreachable
 jump ending that arm when it leads to the end of an enclosing arm, a final
 void return or the method end. A jump can also reach the enclosing arm's
 own exit jump when that jump follows another return or throw.
+
+In a chain of top-level guards, several exits can point to the same
+default expression. The reader accepts that destination only when it
+matches the end of a later guard that returns or throws. A final jump
+with zero displacement must confirm that same boundary. Conflicting
+targets or a jump into a guard leave the method opaque.
+
 A single `returnvoid` immediately after the method's final `returnvalue`
 or `throw` adds no statement to the listing.
 A property deletion such as `return delete (items)[key];` keeps its
