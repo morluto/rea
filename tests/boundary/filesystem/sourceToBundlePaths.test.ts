@@ -1032,6 +1032,18 @@ it.each<{
     },
   },
   {
+    name: "a root file to a changed map source beside an unchanged nested file",
+    previous: { "index.js": ROOT_ENTRY, "lib/index.js": LIBRARY },
+    current: {
+      "lib/index.js": LIBRARY,
+      "dist/main.js.map": libraryMap(EDITED),
+    },
+    expected: {
+      "index.js": { status: "modified", paths: [undefined] },
+      "lib/index.js": { status: "unchanged", paths: ["lib/index.js"] },
+    },
+  },
+  {
     name: "a removed JSON source while a vendored file is unchanged",
     previous: {
       "main.js": LIBRARY,

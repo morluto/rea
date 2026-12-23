@@ -319,30 +319,19 @@ const longerPathOwnership = (
     )
       addToMapSet(suffixesByDigest, sha256, path.slice(slash + 1));
   }
-  const fileDigestsByPath = new Map<string, Set<string>>();
-  for (const { occurrence } of index.nodes.values())
-    if (occurrence !== undefined)
-      addToMapSet(fileDigestsByPath, occurrence.path, occurrence.sha256);
-  const ownsEvery = (
-    digests: ReadonlySet<string> | undefined,
-    sourcePath: string,
-  ): boolean =>
-    digests !== undefined &&
-    digests.size > 0 &&
-    [...digests].every((digest) =>
-      suffixesByDigest.get(digest)?.has(sourcePath),
-    );
+  const owns = (digest: string, sourcePath: string): boolean =>
+    suffixesByDigest.get(digest)?.has(sourcePath) === true;
   return (candidate, sourcePath) => {
-    const locations = locationValues(candidate);
-    if (locations.includes(sourcePath)) return false;
-    const digests = index.nodes.get(
-      sourceToBundleCandidateIdentity(candidate),
-    )?.digests;
+    if (locationValues(candidate).includes(sourcePath)) return false;
+    const current = index.nodes.get(sourceToBundleCandidateIdentity(candidate));
+    if (current === undefined) return false;
+    const { identity } = current.node;
     return (
-      ownsEvery(digests, sourcePath) ||
-      locations.every((path) =>
-        ownsEvery(fileDigestsByPath.get(path), sourcePath),
-      )
+      (current.digests.size > 0 &&
+        [...current.digests].every((digest) => owns(digest, sourcePath))) ||
+      (identity.strategy === "artifact-local-key" &&
+        current.occurrence === undefined &&
+        owns(identity.artifact_sha256, sourcePath))
     );
   };
 };
