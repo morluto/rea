@@ -35,6 +35,7 @@ import {
 import { lstat, stat } from "node:fs/promises";
 import { err, ok, type Result } from "../domain/result.js";
 
+import { isNixProfileLauncher } from "./InstalledReaPackage.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { CURRENT_ENTRYPOINT_PATH } from "../process/CurrentEntrypointPath.js";
 import type { McpToolTimeoutInputs } from "../config/mcpStartupPolicy.js";
@@ -199,7 +200,12 @@ export const readClientRegistrationInspections = async (
       currentCommandPath,
       options.environment ?? process.env,
       options.platform,
-    ) !== undefined;
+    ) !== undefined ||
+    isNixProfileLauncher(
+      currentCommandPath,
+      process.execPath,
+      options.platform,
+    );
   for (const client of await resolveSupportedClients(
     home,
     options.platform,
@@ -884,6 +890,7 @@ const registrationAligned = ({
     commandFacts.installation === "other"
   )
     return "stale";
+  if (commandFacts.launch === "nix_profile") return "aligned";
   if (commandFacts.launch === "managed_shim")
     return commandFacts.independentFallback === true ? "aligned" : "stale";
   return commandFacts.launch === "runtime_script" && !preferManaged

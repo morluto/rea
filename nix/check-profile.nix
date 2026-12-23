@@ -1,0 +1,94 @@
+{
+  runCommand,
+  buildEnv,
+  jq,
+  rea,
+  nodejs,
+}:
+
+let
+  profile = buildEnv {
+    name = "profile";
+    paths = [ rea ];
+  };
+  nextNode = runCommand "rea-nodejs-${nodejs.version}" { } ''
+    install -Dm755 ${nodejs}/bin/node "$out/bin/node"
+  '';
+  nextRea = runCommand "rea-agents-${rea.version}" { } ''
+    base=${rea}/lib/node_modules/rea-agents
+    root="$out/lib/node_modules/rea-agents"
+    mkdir -p "$out/bin" "$root/scripts"
+    for entry in "$base"/*; do
+      if [ "$entry" != "$base/scripts" ]; then ln -s "$entry" "$root/"; fi
+    done
+    ln -s "$base/scripts/lib" "$root/scripts/lib"
+    substitute "$base/scripts/rea.mjs" "$root/scripts/rea.mjs" \
+      --replace-fail "${nodejs}/bin" "${nextNode}/bin"
+    chmod +x "$root/scripts/rea.mjs"
+    ln -s "$root/scripts/rea.mjs" "$out/bin/rea"
+  '';
+  systemPath = buildEnv {
+    name = "system-path";
+    paths = [ nextRea ];
+  };
+in
+runCommand "rea-profile-check" { nativeBuildInputs = [ jq ]; } ''
+  export HOME="$TMPDIR/home"
+  mkdir "$HOME"
+  cd "$HOME"
+  ln -s ${profile} .nix-profile
+  cli="$HOME/.nix-profile/bin/rea"
+  setup() {
+    env -i HOME="$HOME" PATH=/no-ambient-tools "$cli" setup --client claude_code --json "$@"
+  }
+  setup --yes > setup.json
+  jq -e '.status == "ready"' setup.json
+  jq -e --arg cli "$cli" '.mcpServers.rea | .command == $cli and .args == ["mcp"]' .claude.json
+  cp .claude.json before.json
+  mapfile -t command < <(jq -r '.mcpServers.rea | .command, .args[]' .claude.json)
+  cat > record.cjs <<'JS'
+  const fs = require("node:fs");
+  if (process.argv[2] === "mcp" && process.argv[3] === "doctor") {
+    fs.writeFileSync(process.env.HOME + "/selected", [process.execPath, fs.realpathSync(process.argv[1])].join("\n") + "\n");
+  }
+  JS
+  checkGeneration() {
+    printf '%s\n' "$1/bin/node" "$2/lib/node_modules/rea-agents/scripts/rea.mjs" > expected
+    rm -f selected
+    env -i HOME="$HOME" PATH=/no-ambient-tools NODE_OPTIONS="--require=$HOME/record.cjs" \
+      "''${command[@]}" doctor --json > mcp.json
+    cmp expected selected
+    jq -e '.healthy and .inventory.tools.observed > 0' mcp.json
+    cmp before.json .claude.json
+  }
+  checkGeneration ${nodejs} ${rea}
+  ln -sfn ${systemPath} .nix-profile
+  checkGeneration ${nextNode} ${nextRea}
+  ln -sfn ${profile} .nix-profile
+  checkGeneration ${nodejs} ${rea}
+  setup --yes > second.json
+  jq -e '.status == "ready" and .appliedActions == []' second.json
+  cmp before.json .claude.json
+
+  jq --arg node "${nodejs}/bin/node" --arg cli "$cli" '
+    .mcpServers.rea.command = $node | .mcpServers.rea.args = [$cli, "mcp"]
+  ' before.json > .claude.json
+  cp .claude.json pinned.json
+  setup --dry-run > plan.json
+  jq -e 'any(.plannedActions[]; .kind == "configure_client")' plan.json
+  cmp pinned.json .claude.json
+  setup --yes > refreshed.json
+  jq -e '.status == "ready"' refreshed.json
+  jq -e --slurp '.[0].mcpServers.rea == .[1].mcpServers.rea' before.json .claude.json
+
+  export HOME="$TMPDIR/other"
+  mkdir "$HOME"
+  cd "$HOME"
+  ln -s ${rea} result
+  cli="$HOME/result/bin/rea"
+  setup --yes > local.json
+  jq -e --arg node "${nodejs}/bin/node" --arg cli "$cli" '
+    .mcpServers.rea | .command == $node and .args == [$cli, "mcp"]
+  ' .claude.json
+  touch "$out"
+''

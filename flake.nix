@@ -84,6 +84,10 @@
                 "$TSRS_BINARY" --noEmit sample.ts
                 touch "$out"
               '';
+          profile = pkgs.callPackage ./nix/check-profile.nix {
+            inherit nodejs;
+            rea = self.packages.${pkgs.stdenv.hostPlatform.system}.rea;
+          };
           nixos = import ./nix/check-module.nix {
             inherit nixpkgs pkgs;
             rea = self;
