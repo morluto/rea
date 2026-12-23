@@ -169,6 +169,33 @@ export class Avm2Locals {
     this.#names.set(index, name);
   }
 
+  swap(conditional: boolean) {
+    const { stack, offset } = this.source;
+    const left = stack.at(-2);
+    const right = stack.at(-1);
+    if (!left || !right) throw new ScriptStop("malformed", offset);
+    if (
+      left.namespace ||
+      right.namespace ||
+      left.literal !== undefined ||
+      right.literal !== undefined ||
+      (left.known === "local" && right.known === "local")
+    ) {
+      stack[stack.length - 2] = right;
+      stack[stack.length - 1] = left;
+      return;
+    }
+    if (conditional || stack.length !== 2 || left.scope || right.scope)
+      throw new ScriptStop("unsupported", offset);
+    const first = `operand${this.#methodOffset}_0`;
+    const second = `operand${this.#methodOffset}_1`;
+    stack.length = 0;
+    this.#declare(first, left.text);
+    this.#declare(second, right.text);
+    this.source.push(second, "local");
+    this.source.push(first, "local");
+  }
+
   duplicateReceiver() {
     const receiver = this.#captureReceiver(this.source.pop().text);
     this.source.push(receiver, "local");
