@@ -10,6 +10,11 @@
 
 let
   manifest = builtins.fromJSON (builtins.readFile ../package.json);
+  buildConfig = builtins.fromJSON (builtins.readFile ../tsconfig.build.json);
+  excludedSuffixes = builtins.filter (suffix: builtins.elem "src/**/*${suffix}" buildConfig.exclude) [
+    ".fixture.ts"
+    ".test.ts"
+  ];
   nodeGyp = "${nodejs}/lib/node_modules/npm/node_modules/node-gyp/bin/node-gyp.js";
   runtimePath = lib.makeBinPath [
     nodejs
@@ -34,8 +39,10 @@ buildNpmPackage {
       ../package-lock.json
       ../tsconfig.json
       ../tsconfig.build.json
-      ../src
-      ../scripts
+      (lib.fileset.fileFilter (
+        file: !(lib.any (suffix: lib.hasSuffix suffix file.name) excludedSuffixes)
+      ) ../src)
+      (lib.fileset.difference ../scripts ../scripts/ci)
       ../bridge
       ../third_party/evmole
       ../third_party/pwntools
