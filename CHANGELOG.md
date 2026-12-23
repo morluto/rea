@@ -181,6 +181,8 @@
 
 - Read class and interface declarations from matching ActionScript 3 script initializers. [#3614](https://github.com/morluto/rea/issues/3614).
 
+- Follow functions installed on public static slots before a class is exported, including later replacements. [#3614](https://github.com/morluto/rea/issues/3614).
+
 - Show static field values and function assignments after an ActionScript 3 class export when the full script initializer can be read. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Read constructors, arrays and object literals in ActionScript 3 method listings. [#3614](https://github.com/morluto/rea/issues/3614).

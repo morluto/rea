@@ -356,3 +356,195 @@ it("withholds the listing when the declaration fits but the initializer does not
     read(code, ordinary, fieldNames, new Budget(budget.used)),
   ).toMatchObject({ status: "limited" });
 });
+
+const staticWords = ["DynamicMethods", "Object", "first", "second", "Function"];
+const staticFields = [2, 3, 0, 1, 5, 0, 4, 0, 2, 5, 0];
+const installFirst = [0x2a, 0x40, 3, 0x68, 3];
+const installSecond = [0x2a, 0x40, 4, 0x68, 4];
+const staticScript = (
+  before: number[],
+  options: NonNullable<Parameters<typeof traceAbc>[1]> = {},
+  tail = create.slice(10),
+  words = staticWords,
+  budget?: Budget,
+) =>
+  read(
+    [...create.slice(0, 10), ...before, ...tail],
+    {
+      ...ordinary,
+      extraMethods: 4,
+      classTraits: staticFields,
+      maxStack: 4,
+      constantPool: [
+        1,
+        1,
+        1,
+        words.length + 1,
+        ...words.flatMap((name) => [name.length, ...Buffer.from(name)]),
+        2,
+        22,
+        0,
+        1,
+        words.length + 1,
+        ...words.flatMap((_, index) => [7, 1, index + 1]),
+      ],
+      ...options,
+    },
+    undefined,
+    budget,
+  );
+
+it("keeps function slots separate from later writes on the exported class", () => {
+  const after = [
+    ...create.slice(10, -1),
+    0x60,
+    1,
+    0x40,
+    5,
+    0x68,
+    3,
+    0x60,
+    1,
+    0x40,
+    6,
+    0x68,
+    4,
+    0x47,
+  ];
+  expect(staticScript([...installSecond, ...installFirst], {}, after)).toEqual({
+    status: "inferred",
+    source: [
+      "class DynamicMethods extends Object {",
+      "  static var second:Function = AVM2.newfunction(4);",
+      "  static var first:Function = AVM2.newfunction(3);",
+      "}",
+      "(DynamicMethods).first = AVM2.newfunction(5);",
+      "(DynamicMethods).second = AVM2.newfunction(6);",
+    ].join("\n"),
+  });
+});
+
+it("accepts a single function installation with variable-length operands", () => {
+  expect(staticScript([0x2a, 0x40, 0x83, 0, 0x68, 0x83, 0])).toEqual({
+    status: "inferred",
+    source:
+      "class DynamicMethods extends Object {\n  static var first:Function = AVM2.newfunction(3);\n}",
+  });
+});
+
+it.each([
+  [installFirst.with(2, 7), 4, 11],
+  [installFirst, 3, 11],
+  [installFirst, 2, 10],
+])(
+  "checks function references and the stack at each push %#",
+  (code, maxStack, offset) => {
+    expect(staticScript(code, { maxStack })).toEqual({
+      status: "malformed",
+      offset,
+    });
+  },
+);
+
+it.each([
+  [0],
+  [1, 3, 6, 1, 5, 0],
+  [1, 3, 0, 1, 2, 0],
+  [1, 3, 0, 1, 5, 1, 12],
+  [1, 3, 1, 1, 5],
+  staticFields.with(6, 3),
+])(
+  "requires a single matching Function slot without a default %#",
+  (...classTraits) => {
+    expect(staticScript(installFirst, { classTraits })).toMatchObject({
+      status: "unsupported",
+    });
+  },
+);
+
+it.each(["class", "bad.name", "AVM2", "second", "Function"])(
+  "declines an ambiguous slot name %s",
+  (name) => {
+    expect(
+      staticScript(installFirst, {}, undefined, staticWords.with(2, name)),
+    ).toMatchObject({ status: "unsupported" });
+  },
+);
+
+it("does not mistake a static field for the AVM2 namespace", () => {
+  expect(
+    staticScript(installFirst, {}, undefined, staticWords.with(3, "AVM2")),
+  ).toMatchObject({ status: "unsupported" });
+});
+
+it.each([3, 5])(
+  "requires a public name for the slot and its type %#",
+  (custom) => {
+    const constantPool = [
+      1,
+      1,
+      1,
+      staticWords.length + 1,
+      ...staticWords.flatMap((name) => [name.length, ...Buffer.from(name)]),
+      3,
+      22,
+      0,
+      8,
+      0,
+      1,
+      staticWords.length + 1,
+      ...staticWords.flatMap((_, i) => [7, i + 1 === custom ? 2 : 1, i + 1]),
+    ];
+    expect(staticScript(installFirst, { constantPool })).toMatchObject({
+      status: "unsupported",
+    });
+  },
+);
+
+it.each([
+  installFirst.with(2, 0),
+  installFirst.with(2, 1),
+  installFirst.with(2, 2),
+  installFirst.with(4, 1),
+  installFirst.with(3, 0x61),
+  [...installFirst, ...installFirst],
+  [...installFirst, 0x2a, 0x26, 0x68, 4],
+])("requires direct, distinct assignments from new functions %#", (...code) => {
+  expect(staticScript(code)).toMatchObject({ status: "unsupported" });
+});
+
+it.each([
+  create.slice(11),
+  create.slice(10).with(2, 2),
+  [...create.slice(10, -1), 0x60, 1, 0xff, 0x47],
+])(
+  "withholds static functions when the class export or tail is incomplete %#",
+  (...tail) => {
+    expect(staticScript(installFirst, {}, tail)).toMatchObject({
+      status: "unsupported",
+    });
+  },
+);
+
+it("reports a truncated function index relative to the original body", () => {
+  expect(staticScript([0x2a, 0x40, 0x80], {}, [])).toEqual({
+    status: "malformed",
+    offset: 13,
+  });
+});
+
+it("charges function names and declarations to the shared output budget", () => {
+  const budget = new Budget(8192);
+  expect(staticScript([], {}, undefined, staticWords, budget)).toMatchObject({
+    status: "inferred",
+  });
+  expect(
+    staticScript(
+      installFirst,
+      {},
+      undefined,
+      staticWords,
+      new Budget(budget.used + 5),
+    ),
+  ).toMatchObject({ status: "limited" });
+});

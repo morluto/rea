@@ -44,6 +44,7 @@ export const traceAbc = (
   code: readonly number[] = [0xd0, 0x30, 0x5d, 1, 0x2c, 2, 0x4f, 1, 1, 0x47],
   {
     withClass = false,
+    extraMethods = 0,
     instanceHeader = [1, 0, 0, 0],
     scriptTable,
     instanceTraits = [0],
@@ -58,6 +59,7 @@ export const traceAbc = (
     bodyIndex = 0,
   }: {
     withClass?: boolean;
+    extraMethods?: number;
     instanceHeader?: readonly number[];
     scriptTable?: readonly number[];
     exceptions?: number[];
@@ -92,7 +94,11 @@ export const traceAbc = (
   ];
   const method = [0, 0, 0, 0];
   const methods = withClass
-    ? [3, ...signature, ...method, ...method]
+    ? [
+        3 + extraMethods,
+        ...signature,
+        ...Array.from({ length: 2 + extraMethods }, () => method).flat(),
+      ]
     : secondBody
       ? [2, ...signature, ...method]
       : [1, ...signature];

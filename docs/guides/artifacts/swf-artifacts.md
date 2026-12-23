@@ -304,6 +304,10 @@ produce a declaration such as
 `final class Catalog extends Base implements NumericLabels`. The reader
 checks the export, the class record and the entire instruction sequence.
 Look up the class in `classes` for its members and their method indexes.
+A compiler can install functions on the class before exporting it. A line
+such as `static var trace:Function = AVM2.newfunction(12);` inside the
+declaration identifies a public slot and its initial function. Follow
+method 12 to read that body. The script may replace the function later.
 When a class export continues with a lexical lookup, the listing can also
 show assignments, calls and function references in order. For example,
 `(Settings).label = "welcome";` after the declaration gives you a value
