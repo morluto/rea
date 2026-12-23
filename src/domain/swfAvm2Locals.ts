@@ -1,4 +1,5 @@
 import type { AbcCursor } from "./swfAbcCursor.js";
+import { conversions } from "./swfAvm2Conversions.js";
 import {
   ScriptStop,
   scriptIdentifier,
@@ -15,13 +16,6 @@ export interface LocalLimits {
 }
 
 const reservedGlobals = new Set(["undefined", "NaN", "Infinity"]);
-
-const conversions = new Map<number, string>([
-  [0x73, "int"],
-  [0x74, "uint"],
-  [0x75, "Number"],
-  [0x76, "Boolean"],
-]);
 
 const conversion = (input: AbcCursor) =>
   conversions.get(input.reader.bytes[input.offset]!);
