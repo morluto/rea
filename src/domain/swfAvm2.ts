@@ -166,7 +166,7 @@ export const inferAvm2 = (
       if (runtime !== undefined) return { runtime };
       return pools.indexedNames?.has(id) ? null : property(id);
     };
-    const member = (name: ReturnType<typeof address>) => {
+    const member = (name: ReturnType<typeof address>, allowScope = true) => {
       if (name === null) {
         const key = source.pop();
         return `(${source.pop().text})[${key.text}]`;
@@ -187,7 +187,7 @@ export const inferAvm2 = (
         const qualifier = ns.namespace === "AS3" ? `${lexical("AS3")}::` : "";
         return `(${receiver}).${qualifier}${label}`;
       }
-      const base = source.pop(true);
+      const base = source.pop(allowScope);
       if (base.scopeName === name.id) return lexical(name.text);
       if (base.scopeName !== undefined || name.qualified)
         return fail("unsupported");
@@ -276,7 +276,7 @@ export const inferAvm2 = (
           case 0x29: {
             const discarded = source.pop();
             source.emit(
-              discarded.known === "call"
+              discarded.known === "call" || discarded.known === "delete"
                 ? `${discarded.text};`
                 : `void (${discarded.text});`,
             );
@@ -387,6 +387,9 @@ export const inferAvm2 = (
             } else source.push(member(address(id)));
             break;
           }
+          case 0x6a:
+            source.push(`delete ${member(address(), false)}`, "delete");
+            break;
           case 0x70:
             source.push(`${lexical("String")}(${source.pop().text})`, "string");
             break;
