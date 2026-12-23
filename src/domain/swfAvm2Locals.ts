@@ -9,6 +9,7 @@ import {
 
 export interface LocalLimits {
   guarded?: boolean;
+  outer?: Avm2Locals;
   initialized?: ReadonlySet<number>;
   caught?: { index: number; typed: boolean };
   locals: number;
@@ -26,6 +27,7 @@ export class Avm2Locals {
   readonly #bindings = new Set<string>();
   readonly #references = new Set<string>();
   #savedRegister: number | undefined;
+  #hidden: number | undefined;
 
   constructor(
     readonly source: ScriptExpressions,
@@ -62,12 +64,24 @@ export class Avm2Locals {
   lexical(text: string, offset = this.source.offset) {
     const root = text.split(".", 1)[0]!;
     if (this.#bindings.has(root)) throw new ScriptStop("unsupported", offset);
+    this.limits.outer?.lexical(text, offset);
     this.#references.add(root);
     return text;
   }
 
+  hideCatch(index: number) {
+    if (this.#hidden !== undefined || this.#lookup(index) !== undefined)
+      throw new ScriptStop("unsupported", this.source.offset);
+    this.#hidden = index;
+  }
+
+  initializedRegisters() {
+    const count = this.limits.parameterNames?.length ?? 0;
+    return new Set([...this.#names.keys()].filter((index) => index > count));
+  }
+
   #lookup(index: number) {
-    if (index === this.activationFrame)
+    if (index === this.activationFrame || index === this.#hidden)
       throw new ScriptStop("unsupported", this.source.offset);
     if (index >= this.limits.locals)
       throw new ScriptStop("malformed", this.source.offset);
