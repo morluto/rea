@@ -7,6 +7,8 @@ import type { BinaryTarget } from "../../domain/binaryTargetTypes.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
 import type { AnalysisSnapshot } from "../../domain/analysisSnapshot.js";
 import type { AnalysisProfileCommitment } from "../../domain/analysisProfile.js";
+import type { AnalysisProviderSelector } from "../../domain/providerSelection.js";
+import type { AnalysisProviderCandidateStatus } from "./AnalysisProviderRegistry.js";
 import type { BinarySessionStatusOptions } from "./BinarySessionStatus.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import type { AnalysisCleanupRetry } from "../../domain/analysisErrorRecovery.js";
@@ -56,6 +58,11 @@ export type BinaryOpenResult =
       > | null;
       readonly providerIdAtCompletion: string | null;
     };
+
+export interface BinarySessionStatusSnapshot {
+  readonly status: JsonValue;
+  readonly pendingProviderCandidates: readonly AnalysisProviderCandidateStatus[];
+}
 
 export interface BinarySessionPort
   extends AnalysisOperationPort, InvestigationRecordPort, EvidenceRecordLookup {
@@ -118,6 +125,9 @@ export interface BinarySessionPort
     },
   ): Promise<Result<ClosedWithSnapshot, AnalysisError>>;
   status(options?: BinarySessionStatusOptions): Promise<JsonValue>;
+  statusSnapshot(
+    options?: BinarySessionStatusOptions,
+  ): Promise<BinarySessionStatusSnapshot>;
   activeTarget(): BinaryTarget | undefined;
   sessionLane(): SessionLane;
   createManagedBinarySession?():

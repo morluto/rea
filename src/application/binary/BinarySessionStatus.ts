@@ -34,6 +34,7 @@ import type {
 } from "../../contracts/sessionStatusContract.js";
 import type { AnalysisCleanupRetry } from "../../domain/analysisErrorRecovery.js";
 import type { ProviderSelectionRejection } from "../../domain/providerSelectionError.js";
+import type { ProviderSelectionEvidenceOmission } from "./ProviderSelectionEvidence.js";
 
 export interface BinarySessionStatusOptions {
   readonly detail?: BinarySessionDetail;
@@ -47,6 +48,7 @@ interface BinarySessionStatusInput extends BinarySessionStatusOptions {
   readonly bundleResourceRoot?: ResolvedAppBundleResourceRoot;
   readonly resourceCapabilities?: readonly CapabilityDescriptor[];
   readonly route: SessionProviderRoute;
+  readonly selectionEvidenceOmission?: ProviderSelectionEvidenceOmission;
   readonly router: Pick<SessionProviderRouter, "candidateStatuses">;
   readonly runtimeUnavailability: ReadonlyMap<
     string,
@@ -91,6 +93,7 @@ export const binarySessionStatus = async ({
   bundleResourceRoot,
   resourceCapabilities = [],
   route,
+  selectionEvidenceOmission,
   router,
   runtimeUnavailability,
   runId,
@@ -150,6 +153,7 @@ export const binarySessionStatus = async ({
                 availability: providerStateSummary(candidate.availability),
                 target_support: providerStateSummary(candidate.targetSupport),
                 selected: candidate.selected,
+                eligibility: candidate.eligibility,
                 selection_source: candidate.selectionSource,
                 rejections: candidate.rejections.map(rejectionSummary),
               }
@@ -158,6 +162,7 @@ export const binarySessionStatus = async ({
                 availability: structuredClone(candidate.availability),
                 target_support: structuredClone(candidate.targetSupport),
                 selected: candidate.selected,
+                eligibility: candidate.eligibility,
                 selection_source: candidate.selectionSource,
                 rejections: candidate.rejections.map(selectionRejection),
                 capabilities: providerCapabilitySets(
@@ -179,6 +184,13 @@ export const binarySessionStatus = async ({
       ? {}
       : { cleanup_retry: { ...cleanupRetry } }),
     capabilities,
+    analysis_provider_selection_state: route.selection?.selectionState ?? null,
+    ...(selectionEvidenceOmission === undefined
+      ? {}
+      : {
+          analysis_provider_selection_evidence_omitted:
+            selectionEvidenceOmission,
+        }),
     analysis_provider_binding: analysisProviderBinding,
     analysis_provider_candidates: analysisProviderCandidates,
     analysis_provider_candidates_observed:

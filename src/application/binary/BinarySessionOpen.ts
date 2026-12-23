@@ -100,7 +100,7 @@ export const resolveSessionTarget = async (
   const { router, current, target, options } = input;
   const sameTarget = sameSessionTarget(current?.target, target);
   const resolvedRoute =
-    sameTarget && options.providerId === undefined && current !== undefined
+    sameTarget && current !== undefined && keepsResolvedRoute(current, options)
       ? ({ ok: true, value: current.route } as const)
       : await router.resolve(target, options.providerId, options.signal);
   if (!resolvedRoute.ok) return resolvedRoute;
@@ -109,6 +109,14 @@ export const resolveSessionTarget = async (
     route: resolvedRoute.value,
   });
 };
+
+const keepsResolvedRoute = (
+  current: CurrentOpenBinding,
+  options: BinarySessionOpenOptions,
+): boolean =>
+  options.providerId === undefined ||
+  (options.providerId === "auto" &&
+    current.route.selection?.requestedProviderId === "auto");
 
 export const validateResolvedSessionTarget = (
   input: Omit<ResolveSessionTargetInput, "router"> & {

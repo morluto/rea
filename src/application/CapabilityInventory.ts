@@ -7,6 +7,7 @@ import {
   FIRMWARE_TOOL_REQUIREMENTS,
 } from "../contracts/firmware/firmwareToolRequirements.js";
 import { CALL_RELATIONSHIP_TRAVERSALS } from "./CallRelationshipTraversal.js";
+import { BINARY_OVERVIEW_SOURCES } from "./BinaryOverviewSources.js";
 import { ADDRESS_CONTEXT_FACET_OPERATIONS } from "./AnalysisContextQueries.js";
 import { NATIVE_DISPATCH_METADATA_SOURCES } from "./native/NativeDispatchMetadataInspection.js";
 import { NATIVE_UI_ACTION_OPERATIONS } from "./native/NativeUiActionTrace.js";
@@ -56,6 +57,7 @@ import { FRIDA_TOOL_CONTRACTS } from "../contracts/fridaToolContracts.js";
 import { TOOL_CONTRACTS } from "../contracts/toolContracts.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
 import { analysisCleanupRetrySchema } from "../domain/analysisErrorRecovery.js";
+import type { AnalysisProviderCandidateStatus } from "./binary/AnalysisProviderRegistry.js";
 import { offeredOperationAlternatives } from "./OperationAlternatives.js";
 import { admitTool, type SessionLane } from "./binary/sessionAdmission.js";
 
@@ -70,11 +72,33 @@ const statusSchema = z.object({
   kind: z.enum(["executable", "database", "archive", "artifact"]).optional(),
   format: z.string().optional(),
   analysis_provider_binding: z.unknown().optional(),
-  analysis_provider_candidates: z.unknown().optional(),
   capabilities: z
     .array(providerCapabilitySet)
     .transform(expandProviderCapabilities),
+  analysis_provider_selection_state: z
+    .enum(["bound", "unbound", "selection_required"])
+    .nullable()
+    .optional(),
+  analysis_provider_candidates: z
+    .array(
+      z.object({
+        provider: z.object({ id: z.string().min(1) }),
+        eligibility: z.enum(["eligible", "ineligible", "unevaluated"]),
+        capabilities: z.array(providerCapabilitySet).optional(),
+      }),
+    )
+    .optional(),
 });
+
+type SelectionCandidate = {
+  readonly providerId: string;
+  readonly operations: ReadonlySet<string>;
+};
+
+type SelectionContext = {
+  readonly required: boolean;
+  readonly eligible: readonly SelectionCandidate[];
+};
 
 type ToolAvailabilityReason = "available" | ToolUnavailabilityReason;
 
@@ -145,6 +169,7 @@ type AvailabilityContext = {
   readonly providerSelectionRecovery: string | undefined;
   readonly descriptors: ReadonlyMap<string, ProviderDescriptor>;
   readonly policy: AvailabilityPolicy;
+  readonly selection: SelectionContext;
   readonly isToolAdvertised: (name: string) => boolean;
 };
 
@@ -245,13 +270,12 @@ const ENHANCED_REQUIREMENTS: ReadonlyMap<string, ProviderComposition> = new Map(
       "xrefs",
     ],
     binary_overview: [
-      { optional: "read_binary_inventory_summary" },
-      ["current_document", "list_documents"],
+      { optional: BINARY_OVERVIEW_SOURCES.aggregate },
+      BINARY_OVERVIEW_SOURCES.document,
       {
         parallel: [
           { optional: "list_segments" },
-          "list_procedures",
-          "list_strings",
+          ...BINARY_OVERVIEW_SOURCES.inventories,
         ],
       },
     ],
@@ -316,6 +340,7 @@ export const buildCapabilityInventory = (
   sessionStatus: JsonValue,
   policy: AvailabilityPolicy,
   isToolAdvertised: (name: string) => boolean = () => true,
+  pendingProviderCandidates?: readonly AnalysisProviderCandidateStatus[],
 ): readonly ToolAvailability[] => {
   const status = statusSchema.parse(sessionStatus);
   const lane = sessionLane(status);
@@ -323,13 +348,34 @@ export const buildCapabilityInventory = (
     lane.kind === "analysis" &&
     (status.kind === "executable" || status.kind === "database") &&
     status.analysis_provider_binding === null &&
-    Array.isArray(status.analysis_provider_candidates) &&
-    status.analysis_provider_candidates.length > 0
+    (status.analysis_provider_candidates?.length ?? 0) > 0
       ? "Check analysis_provider_candidates for provider readiness and target support. Use binary_session with refresh_candidates: true to check again after changes."
       : undefined;
   const descriptors = new Map<string, ProviderDescriptor>(
     status.capabilities.map((descriptor) => [descriptor.operation, descriptor]),
   );
+  const selection: SelectionContext = {
+    required: status.analysis_provider_selection_state === "selection_required",
+    eligible: (
+      pendingProviderCandidates?.map(({ provider, capabilities }) => ({
+        provider,
+        capabilities,
+      })) ??
+      (status.analysis_provider_candidates ?? [])
+        .filter(({ eligibility }) => eligibility === "eligible")
+        .map(({ provider, capabilities }) => ({
+          provider,
+          capabilities: expandProviderCapabilities(capabilities ?? []),
+        }))
+    ).map(({ provider, capabilities }) => ({
+      providerId: provider.id,
+      operations: new Set(
+        capabilities
+          .filter(({ available }) => available)
+          .map(({ operation }) => operation),
+      ),
+    })),
+  };
   const advertised: ToolAvailability[] = [];
   for (const contract of TOOL_CONTRACTS) {
     if (!isToolAdvertised(contract.name)) continue;
@@ -344,6 +390,7 @@ export const buildCapabilityInventory = (
       providerSelectionRecovery,
       descriptors,
       policy,
+      selection,
       isToolAdvertised,
     });
     const effects = composedEffects(
@@ -528,6 +575,7 @@ const availabilityFor = (context: AvailabilityContext): Availability => {
       NAVIGATION_CONTEXT_MODES,
       "current_selection",
       context.descriptors,
+      context.selection,
       context.providerSelectionRecovery,
     );
     return modes;
@@ -988,12 +1036,18 @@ const providerAvailability = ({
   descriptors,
   kind,
   name,
+  selection,
   policy,
   providerSelectionRecovery,
   isToolAdvertised,
 }: AvailabilityContext): Availability => {
   if (kind === "enhanced")
-    return composedAvailability(name, descriptors, providerSelectionRecovery);
+    return composedAvailability(
+      name,
+      selection,
+      descriptors,
+      providerSelectionRecovery,
+    );
   const launchFailure =
     policy.commandProviderFailures?.[name as ReverseEngineeringOperation];
   if (launchFailure !== undefined)
@@ -1010,6 +1064,10 @@ const providerAvailability = ({
   )
     return { reason: "available", remediation: null };
   if (descriptor === undefined) {
+    const pending = selection.required
+      ? selectionRequiredAvailability(selection, [name])
+      : undefined;
+    if (pending !== undefined) return pending;
     const offered = offeredOperationAlternatives(
       name,
       (alternative) =>
@@ -1037,14 +1095,41 @@ const descriptorRemediation = (descriptor: UnavailableDescriptor): string =>
   descriptor.reason ??
   "Choose another target or configured provider.";
 
+const selectionRequiredAvailability = (
+  { eligible }: SelectionContext,
+  requirements: readonly (string | readonly string[])[],
+  aggregateAlternative?: AnalysisOperation,
+): Availability | undefined => {
+  const providerIds = eligible
+    .filter(
+      ({ operations }) =>
+        (aggregateAlternative !== undefined &&
+          operations.has(aggregateAlternative)) ||
+        requirements.every((requirement) =>
+          typeof requirement === "string"
+            ? operations.has(requirement)
+            : requirement.some((operation) => operations.has(operation)),
+        ),
+    )
+    .map(({ providerId }) => providerId);
+  if (providerIds.length === 0) return undefined;
+  return {
+    reason: "provider_selection_required",
+    remediation: `Reopen the target with open_binary and provider_id set to one of: ${providerIds.join(", ")}.`,
+  };
+};
+
 const composedAvailability = (
   name: string,
+  selection: SelectionContext,
   descriptors: ReadonlyMap<string, ProviderDescriptor>,
   providerSelectionRecovery: string | undefined,
 ): Availability => {
+  const aggregateAlternative =
+    name === "binary_overview" ? BINARY_OVERVIEW_SOURCES.aggregate : undefined;
   if (
-    name === "binary_overview" &&
-    descriptors.get("read_binary_inventory_summary")?.available === true
+    aggregateAlternative !== undefined &&
+    descriptors.get(aggregateAlternative)?.available === true
   )
     return { reason: "available", remediation: null };
   const requirements = ENHANCED_REQUIREMENTS.get(name);
@@ -1059,12 +1144,15 @@ const composedAvailability = (
           requirements.modes,
           requirements.defaultMode,
           descriptors,
+          selection,
           providerSelectionRecovery,
         )
       : composedAvailabilityFor(
           requirements,
           descriptors,
+          selection,
           providerSelectionRecovery,
+          aggregateAlternative,
         ).availability;
   if (name !== "trace_native_values") return result;
   const source = descriptors.get("analyze_function");
@@ -1095,7 +1183,9 @@ const composedAvailability = (
 const composedAvailabilityFor = (
   requirements: CompositionRequirements,
   descriptors: ReadonlyMap<string, ProviderDescriptor>,
+  selection: SelectionContext,
   providerSelectionRecovery: string | undefined,
+  aggregateAlternative?: AnalysisOperation,
 ): {
   readonly availability: Availability;
   readonly missingOperations: readonly AnalysisOperation[];
@@ -1114,6 +1204,16 @@ const composedAvailabilityFor = (
   const missingOperations = [
     ...new Set(unmet.flatMap((group) => group.operations)),
   ];
+  const pending =
+    selection.required && unmet.length > 0
+      ? selectionRequiredAvailability(
+          selection,
+          unmet.map(({ operations }) => operations),
+          aggregateAlternative,
+        )
+      : undefined;
+  if (pending !== undefined)
+    return { availability: pending, missingOperations };
   const undeclared = unmet.find((group) => group.unavailable === undefined);
   if (undeclared !== undefined)
     return {
@@ -1149,6 +1249,7 @@ const availabilityForModes = (
   declarations: readonly AvailabilityMode[],
   defaultMode: string | undefined,
   descriptors: ReadonlyMap<string, ProviderDescriptor>,
+  selection: SelectionContext,
   providerSelectionRecovery: string | undefined,
 ): Availability => {
   const failures: Exclude<Availability, { reason: "available" }>[] = [];
@@ -1156,6 +1257,7 @@ const availabilityForModes = (
     const { availability, missingOperations } = composedAvailabilityFor(
       mode.requirements,
       descriptors,
+      selection,
       providerSelectionRecovery,
     );
     const name = mode.name;
@@ -1216,6 +1318,7 @@ const availabilityFailurePriority = (
     case "provider_unavailable":
       return 1;
     case "provider_missing":
+    case "provider_selection_required":
       return 2;
     default:
       return 3;

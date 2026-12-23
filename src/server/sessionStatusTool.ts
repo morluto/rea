@@ -11,7 +11,10 @@ import {
 } from "../contracts/sessionStatusContract.js";
 import type { EvidenceMcpServer } from "./EvidenceMcpServer.js";
 
-import type { BinarySessionPort } from "../application/binary/BinarySessionPort.js";
+import type {
+  BinarySessionPort,
+  BinarySessionStatusSnapshot,
+} from "../application/binary/BinarySessionPort.js";
 import type { ProviderAvailability } from "../ports/AnalysisProvider.js";
 import type { JebAnalysisAvailability } from "../ports/jeb/JebAnalysisPort.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
@@ -117,14 +120,14 @@ export const readSessionStatus = async (
     server.server,
   );
   let availabilityResults: Awaited<ReturnType<typeof probeSessionAvailability>>;
-  let status: JsonValue;
+  let snapshot: BinarySessionStatusSnapshot;
   try {
     availabilityResults = await probeSessionAvailability(
       options,
       context.mcpReq.signal,
       server,
     );
-    status = await session.status({
+    snapshot = await session.statusSnapshot({
       signal: context.mcpReq.signal,
       detail: input.detail,
       refreshCandidates: input.refresh_candidates,
@@ -133,6 +136,7 @@ export const readSessionStatus = async (
     if (!(cause instanceof AnalysisError)) throw cause;
     return err(cause);
   }
+  const { status, pendingProviderCandidates } = snapshot;
   const statusObject = status as unknown as Readonly<
     Record<string, import("../domain/jsonValue.js").JsonValue>
   >;
@@ -161,6 +165,7 @@ export const readSessionStatus = async (
         : { evmLimiterAvailability: availabilityResults.evmLimiter }),
     },
     (name) => server.advertisesTool(name),
+    pendingProviderCandidates,
   );
   const serverIdentity = createServerIdentity({
     startedAt,
