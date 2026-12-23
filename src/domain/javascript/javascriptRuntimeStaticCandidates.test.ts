@@ -4,7 +4,6 @@ import type { ApplicationNode } from "./javascriptApplicationGraphSchemas.js";
 import type { ParsedStaticLayer } from "./javascriptRuntimeReconciliationParsing.js";
 import { collectStaticRuntimeCandidates } from "./javascriptRuntimeStaticCandidates.js";
 
-/** One static worker whose filename the artifact does not contain. */
 const workerLayer = (
   kind: "worker" | "service-worker",
   properties: Record<string, unknown>,

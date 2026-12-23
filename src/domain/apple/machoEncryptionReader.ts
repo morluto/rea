@@ -1,4 +1,5 @@
 import { decodeMachoFixedName } from "./appleMachoNames.js";
+import { hexLiteral } from "../hexLiteral.js";
 import { LC } from "./machoLoadCommandCodes.js";
 import { machoWordReader } from "./machoLoadCommands.js";
 import type {
@@ -33,29 +34,15 @@ import {
   type ReadAt,
 } from "./machoLoadCommandReader.js";
 
-// loader.h: encryption_info_command is five 32-bit words; the 64-bit form adds `pad`.
 const ENCRYPTION_COMMAND_SIZE = { 32: 20, 64: 24 } as const;
-// A second encryption command already makes a slice malformed; later ones
-// are counted, not retained.
 const RETAINED_ENCRYPTION_COMMANDS = 2;
 
-/** Segment and section records left for range mapping across every slice. */
 interface MappingBudget {
   readonly maximum: number;
   remaining: number;
-  /** The one slice to map, by container offset; every slice when undefined. */
   readonly slice: number | undefined;
 }
 
-/**
- * Read each slice's `LC_ENCRYPTION_INFO(_64)` status from structural metadata.
- * The shared container recognizer owns the reads needed for JVM disambiguation.
- * One slice's defect never hides another slice's status. Range mapping in all
- * slices shares `maximumMappingRecords` segment and section records; a slice
- * past it keeps its status with an unknown mapping. With `mappedSlice`, only
- * the slice at that container offset retains segments and maps its range;
- * the others report their status with the mapping not requested.
- */
 export const readMachoEncryption = async (
   readAt: ReadAt,
   size: number,
@@ -76,9 +63,6 @@ export const readMachoEncryption = async (
       status: "parsed",
       slices: [await readSlice(readAt, { offset: 0, size, fat: null }, budget)],
     };
-  // Apple's hidden ARM64 slice is part of the file's coverage, so an
-  // undecodable hidden row (a short read) leaves the slice set itself
-  // unknown before any declared slice is read.
   const { hidden } = container;
   if (hidden !== null && hidden.status !== "declared")
     return { status: "failed", failure: hidden.failure };
@@ -116,7 +100,6 @@ export const readMachoEncryption = async (
   return { status: "parsed", slices };
 };
 
-/** A FAT row whose own range cannot be read: unsupported layouts stay unknown. */
 const unread = (
   declaration: FatSliceDeclaration,
   failure: FatSliceRangeFailure,
@@ -153,22 +136,15 @@ const readSlice = async (
     container_file_offset: slice.offset,
     size: slice.size,
   };
-  // Only encryption and segment commands are retained; the rest are framed
-  // and dropped so a large table of small commands stays one buffer.
   const commands: MachoEncryptionCommand[] = [];
   let encryptionCommands = 0;
   const encryption: {
     first: ValidEncryptionCommand | null;
     failure: string | null;
   } = { first: null, failure: null };
-  // Null once this slice's segments need more records than the shared
-  // mapping budget has left, or when this slice is not mapped; none are
-  // retained past that point.
   const mapped = budget.slice === undefined || budget.slice === slice.offset;
   let segments: MachoLoadCommand[] | null = mapped ? [] : null;
   let segmentRecords = 0;
-  // Commands seen before a failure stay as partial facts; an incomplete walk
-  // can never prove the command is absent.
   const incomplete = ({ failure }: MachoReadFailed): MachoSliceEncryption => ({
     ...base,
     status: failure.kind === "unsupported" ? "unknown" : "malformed",
@@ -255,8 +231,6 @@ const readSlice = async (
       ? `mapping needs more than the ${budget.maximum} segment and section records shared by all slices`
       : "range mapping was not requested for this slice",
   );
-  // Framing caps transient decoding; only a completed mapping retains its
-  // reservation. Failed mappings discard those records before the next slice.
   if (range.mapping.status === "mapped") budget.remaining -= segmentRecords;
   return {
     ...base,
@@ -329,7 +303,6 @@ const classifyCommand = (
       status: "malformed",
       reason: `load command ${command.index} ${command.kind} has cmdsize ${command.cmdsize}, expected ${expectedSize}`,
     };
-  // Both fields are 32-bit, so their sum is a safe integer.
   if (cryptoff + cryptsize > sliceSize)
     return {
       status: "malformed",
@@ -405,12 +378,10 @@ const mapRange = (
   >["fragments"] = [];
   let cursor = start;
   for (const segment of fileBacked) {
-    // Overlapping segments never report the same byte twice.
     const from = Math.max(cursor, segment.fileOffset);
     const to = Math.min(end, segment.fileOffset + segment.fileSize);
     if (from >= to) continue;
     if (from > cursor) fragments.push(unmapped(cursor, from));
-    // An unmapped file-only segment (vmsize and initprot both zero) has no VM address.
     const { mapped } = segment;
     fragments.push({
       slice_start: from,
@@ -440,10 +411,6 @@ const unmapped = (from: number, to: number) => ({
   vm_end: null,
 });
 
-/**
- * Mapping records a segment command can produce: at most two fragments, and
- * each section record that fits in its `cmdsize`, decoded and reported once.
- */
 const mappingRecords = ({ command, body }: MachoLoadCommand): number => {
   const wide = command === LC.SEGMENT_64;
   return (
@@ -458,7 +425,6 @@ const mappingRecords = ({ command, body }: MachoLoadCommand): number => {
   );
 };
 
-/** Decode one segment command, or say why its file mapping is unknown. */
 const decodeSegment = (
   { command, body, index }: MachoLoadCommand,
   rangeStart: number,
@@ -493,7 +459,6 @@ const decodeSegment = (
   const fileSize = Number(segment.fileSize);
   const sectionSize = machoSectionHeaderSize(wide);
   const sections: string[] = [];
-  // Validate every section payload even when none of its bytes can overlap the range.
   const start = Math.max(rangeStart, fileOffset);
   const end = Math.min(rangeEnd, fileOffset + fileSize);
   for (let section = 0; section < segment.sectionCount; section += 1) {
@@ -527,4 +492,4 @@ const decodeSegment = (
   };
 };
 
-const hex = (value: bigint): string => `0x${value.toString(16)}`;
+const hex = hexLiteral;

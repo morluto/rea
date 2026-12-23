@@ -7,6 +7,20 @@ import { z } from "zod";
 
 import { workspaceCliTest } from "../support/cli/workspaceCliFixture.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
+import { keyedArchiveResultSchema } from "../../src/domain/apple/keyedArchive.js";
+
+workspaceCliTest(
+  "advertises the keyed archive page size in the compiled CLI",
+  async ({ cli }) => {
+    const output = await cli.run({
+      arguments: ["inspect-keyed-archive", "--schema", "--json"],
+    });
+    expect(output.exitCode, output.stderr).toBe(0);
+    expect(output.json).toMatchObject({
+      options: { properties: { limit: { default: 256 } } },
+    });
+  },
+);
 
 for (const targetKind of ["standalone", "bundle"] as const) {
   workspaceCliTest(
@@ -38,7 +52,7 @@ for (const targetKind of ["standalone", "bundle"] as const) {
         arguments: ["inspect-keyed-archive", target, selector, "--json"],
       });
       expect(explicit.exitCode).toBe(0);
-      const result = z.object({ normalized_result: z.unknown() });
+      const result = z.object({ normalized_result: keyedArchiveResultSchema });
       const expected = result.parse(explicit.json).normalized_result;
       expect(expected).toMatchObject({ total_objects: 2 });
       if (targetKind === "standalone") {

@@ -54,6 +54,32 @@ it("reports malformed Debian package bytes as a target failure", async () => {
   });
 });
 
+it.each(["", "abc", "-1", "2147483648", "9007199254740993"])(
+  "keeps the package report when the version epoch is invalid (%j)",
+  async (epoch) => {
+    const root = await createTestTempDirectory("rea-deb-epoch-");
+    const path = join(root, "hello.deb");
+    const raw = `${epoch}:2.03-1`;
+    const controlText = DEFAULT_CONTROL_TEXT.replace("1:2.03-1", raw);
+    await writeFile(path, debPackageFixture({ controlText }));
+    const service = createDebPackageService();
+    try {
+      const result = await service.inspect({ path });
+      if (!result.ok) throw result.error;
+      expect(result.value.normalized_result).toMatchObject({
+        control: {
+          package: "hello",
+          version: { raw, epoch: null, upstream: "2.03", revision: "1" },
+        },
+        issues: [{ kind: "malformed", field: "Version" }],
+        coverage: { status: "partial" },
+      });
+    } finally {
+      await service.close();
+    }
+  },
+);
+
 it("returns typed resource and cancellation failures", async () => {
   const root = await createTestTempDirectory("rea-deb-budget-");
   const path = join(root, "hello.deb");

@@ -8,7 +8,6 @@ import {
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
 
-/** Reuse parsed report facts while validating each parent's own subject. */
 export const createMetadataReportReader = <
   Report extends Parameters<typeof metadataReportSubjectFacts>[0] & {
     readonly artifact: { readonly sha256: string };

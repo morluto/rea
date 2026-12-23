@@ -31,11 +31,9 @@ if (
     "This optional lane requires BYO Ghidra on Linux/macOS and GNU MIPS cross-binutils.",
   );
 const run = createVerifierRun();
-// Refuse a host without the fixture toolchain before allocating anything.
 await requireLaneToolchain("mips-shared");
 const workspaceFixture = await VerifierFixture.open({
   prefix: "rea-mips-shared-proof-",
-  // Ghidra children use the workspace as TMPDIR; a plain root admits them on every host.
   private: false,
 });
 const workspace = workspaceFixture.path;
@@ -55,7 +53,6 @@ const env = {
     ? {}
     : { GHIDRA_HEADLESS_MAXMEM: process.env.GHIDRA_HEADLESS_MAXMEM }),
 };
-// The public CLI launch uses this command owner. A timeout stops its process group.
 const commands = await createVerifierCommands();
 const commandInterruption = bindVerifierCommandInterruption(commands);
 const execOwned = commandInterruption.exec;

@@ -33,6 +33,68 @@ const findingContext = {
   module_runtime: z.string().optional(),
   location: range,
 };
+const sdkHttpMethodSchema = z.enum([
+  "GET",
+  "POST",
+  "PUT",
+  "PATCH",
+  "DELETE",
+  "HEAD",
+  "OPTIONS",
+]);
+const sdkBindingEvidenceSchema = z.strictObject({
+  state: z.enum(["observed", "inferred"]),
+  basis: z.enum([
+    "client-factory-binding",
+    "imported-client-binding",
+    "sdk-call-shape",
+    "bundle-corroborated-receiver",
+  ]),
+  receiver: z.string().exactOptional(),
+  import_specifier: z.string().exactOptional(),
+  imported_name: z.string().exactOptional(),
+  resolved_source: z.string().exactOptional(),
+  origin_source: z.enum(["literal-factory", "bundle-literal", "unknown"]),
+});
+const sdkClientSummarySchema = z.strictObject({
+  profile: z.string(),
+  origins: strings,
+  exported_clients: z.array(
+    z.strictObject({
+      export_name: z.string(),
+      binding_id: z.string().exactOptional(),
+      origin: z.string().nullable(),
+      base_url: z.string().nullable().exactOptional(),
+    }),
+  ),
+  reexported_clients: z
+    .array(
+      z.strictObject({
+        export_name: z.string(),
+        source_specifier: z.string(),
+        source_name: z.string(),
+      }),
+    )
+    .exactOptional(),
+  local_exports: strings.exactOptional(),
+  marker_export_candidates: strings.exactOptional(),
+  wildcard_reexports: strings.exactOptional(),
+  has_sdk_marker: z.boolean(),
+});
+const sdkDeferredCallSchema = z.strictObject({
+  module_key: z.string().nullable(),
+  module_runtime: z.string().exactOptional(),
+  location: range,
+  profile: z.string(),
+  value: z.string(),
+  mechanism: z.string(),
+  method: sdkHttpMethodSchema.exactOptional(),
+  target_name: z.string(),
+  argument_keys: strings.exactOptional(),
+  receiver: z.string().exactOptional(),
+  import_specifier: z.string().exactOptional(),
+  imported_name: z.string().exactOptional(),
+});
 const electronFindingContext = {
   ...findingContext,
   loader_authority: z.literal("candidate").exactOptional(),
@@ -370,8 +432,6 @@ const referenceShape = {
   operation: z.enum(["load", "resolve"]),
   resolution_base_path: z.string().exactOptional(),
   loader_authority: z.literal("candidate").exactOptional(),
-  // A `factory-loader` specifier is a recovered bundle module key rather than a
-  // package specifier, so the loader identity travels with the reference.
   loader: z
     .enum(["commonjs-loader", "factory-loader", "create-require"])
     .exactOptional(),
@@ -382,10 +442,10 @@ const referenceShape = {
     "require",
     "worker",
     "service-worker",
+    "worklet",
   ]),
 };
 
-/** Exact producer facts recoverable before a later semantic worker failure. */
 export const javaScriptWorkerStaticAnalysisSchema = z
   .strictObject({
     parse_status: z.enum([...knownCoverageStatusSchema.options, "failed"]),
@@ -419,6 +479,11 @@ export const javaScriptWorkerStaticAnalysisSchema = z
         mechanism: z.string(),
         interpretation: z.literal("candidate").exactOptional(),
         resolution: z.literal("partial").exactOptional(),
+        method: sdkHttpMethodSchema.exactOptional(),
+        sdk_profile: z.string().exactOptional(),
+        target_name: z.string().exactOptional(),
+        argument_keys: strings.exactOptional(),
+        binding_evidence: sdkBindingEvidenceSchema.exactOptional(),
       }),
     ),
     storage: z.array(
@@ -479,6 +544,8 @@ export const javaScriptWorkerStaticAnalysisSchema = z
       z.strictObject({ declared_url: z.string(), location: range }),
     ),
     vendors: strings,
+    sdk_clients: z.array(sdkClientSummarySchema).exactOptional(),
+    deferred_sdk_calls: z.array(sdkDeferredCallSchema).exactOptional(),
     electron,
     loaderCondition: z.string().min(1).exactOptional(),
     limitations: strings,
@@ -751,7 +818,6 @@ const callable = z.strictObject({
   }),
 });
 
-/** Validate each transferred graph fact independently of its emitting realm. */
 export const javaScriptWorkerGraphRecordSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("evidence-context"),
@@ -768,6 +834,7 @@ export const javaScriptWorkerGraphRecordSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("unknown"),
     value: javaScriptSemanticUnknownSchema,
+    occurrences: z.int().min(2).exactOptional(),
   }),
   z.strictObject({
     kind: z.literal("fingerprint"),
@@ -775,7 +842,6 @@ export const javaScriptWorkerGraphRecordSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 
-/** Portable per-file header, before any graph binding or immutable proof. */
 export const javaScriptWorkerProjectionHeaderSchema = z.strictObject({
   omittedUnknownOccurrences:
     javaScriptSemanticUnknownOmissionsSchema.exactOptional(),
@@ -783,7 +849,6 @@ export const javaScriptWorkerProjectionHeaderSchema = z.strictObject({
   nodesTruncated: z.boolean(),
 });
 
-/** Module facts are transferred individually to avoid a whole-IR JSON string. */
 export const javaScriptWorkerModuleRecordSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("scope"), value: scope }),
   z.strictObject({ kind: z.literal("binding"), value: binding }),
@@ -791,7 +856,6 @@ export const javaScriptWorkerModuleRecordSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("module-link"), value: moduleLink }),
 ]);
 
-/** Coverage and limitations are independent of module collection sizes. */
 export const javaScriptWorkerModuleHeaderSchema = z.strictObject({
   coverage,
   limitations: strings,

@@ -29,7 +29,6 @@ const failure = (bytes: Buffer, limits: Partial<BamlLimits> = {}) => {
   throw new Error("decoded");
 };
 
-/** A window whose code-behind class names its root, with a bound text block. */
 const windowDocument = () =>
   bamlDocument(
     baml.assemblyInfo(1, "App, Version=1.0.0.0"),
@@ -167,7 +166,6 @@ it("keys dictionary values and resolves their static resources", () => {
   const brush = knownType("System.Windows.Media.SolidColorBrush");
   const style = knownType("System.Windows.Style");
   const button = knownType("System.Windows.Controls.Button");
-  // Each value's position counts from the first record after the keys.
   const first = baml.elementStart(brush);
   const firstValue = Buffer.concat([
     first,
@@ -436,6 +434,21 @@ it("refuses input that is not a complete BAML 0.96 stream", () => {
   });
 });
 
+it("reports a short MSBAML header as truncated", () => {
+  expect(failure(bamlHeader().subarray(0, 20))).toMatchObject({
+    kind: "truncated",
+    format: "baml",
+    field: "header",
+    extent: { availableBytes: 20, requiredBytes: 28 },
+  });
+  expect(failure(bamlHeader().subarray(0, 12))).toMatchObject({
+    kind: "truncated",
+    format: "baml",
+    field: "header",
+    extent: { availableBytes: 12, requiredBytes: 16 },
+  });
+});
+
 it("stops at its record and element budgets", () => {
   expect(failure(windowDocument(), { max_records: 5 })).toMatchObject({
     kind: "limit",
@@ -448,9 +461,6 @@ it("stops at its record and element budgets", () => {
 });
 
 it("names WPF's known IDs as the pinned dotnet/wpf source numbers them", () => {
-  // Literal IDs from KnownTypes.cs (KnownElements order) and
-  // Baml2006KnownTypes.cs (property cases) at dotnet/wpf bddc4298, written
-  // here independently of the generated table.
   const document = decode(
     bamlDocument(
       baml.elementStart(-254),
@@ -555,7 +565,6 @@ it("refuses property elements outside an element and stray dictionary keys", () 
     baml.elementStart(knownType("System.Windows.Media.SolidColorBrush")),
     baml.elementEnd(),
   ]);
-  // A key one byte inside its value never meets an element start.
   expect(
     failure(
       bamlDocument(
@@ -569,7 +578,6 @@ it("refuses property elements outside an element and stray dictionary keys", () 
     kind: "malformed",
     field: "DefAttributeKey.valuePosition",
   });
-  // Deferred content that claims more bytes than the document holds.
   const oversized = bamlDocument(
     baml.elementStart(dictionary),
     baml.deferable(value),

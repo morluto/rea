@@ -418,7 +418,6 @@ describe("JavaScript application failure diagnostics", () => {
     const inputPath = await createTestTempDirectory("rea-js-failure-");
     await writeFile(join(inputPath, "main.js"), "export const value = 1;\n");
     const cause = new RangeError("Invalid string length");
-    // Retain the original failure locally, but never serialize its object graph.
     cause.cause = cause;
     const result = await analyzeWithTerminalProgressFailure(inputPath, cause);
     if (result.ok) throw new Error("Expected analysis failure");

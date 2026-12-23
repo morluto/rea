@@ -78,7 +78,6 @@ interface NativeMachoObservation {
   readonly locations: readonly EvidenceLocation[];
 }
 
-/** Structural encryption facts, or why the target bytes were not read. */
 export type MachoEncryptionRead =
   | MachoEncryptionFacts
   | { readonly status: "unread"; readonly reason: string };
@@ -87,7 +86,6 @@ interface NativeMachoInspectionContext {
   readonly target: BinaryTarget;
   readonly bundleProvenance?: BundleExecutableProvenance;
   readonly signal?: AbortSignal;
-  /** Read load-command encryption facts from the bytes the tools inspect. */
   readonly readEncryption: (
     signal?: AbortSignal,
   ) => Promise<MachoEncryptionRead>;
@@ -103,14 +101,12 @@ interface NativeMachoInspectionContext {
   readonly resolveSlice: (
     selected: LipoArchitecture,
   ) => Promise<ResolvedMachoSlice>;
-  /** Read an exact selected-slice range from the same bytes as the tools. */
   readonly readSliceRange?: (
     offset: number,
     size: number | null,
     at: number,
     length: number,
   ) => Promise<Uint8Array>;
-  /** Borrow binary framing from the same identity-bound target as the tools. */
   readonly readCommandNames: (
     offset: number,
     size: number | null,
@@ -118,11 +114,6 @@ interface NativeMachoInspectionContext {
   ) => Promise<MachoCommandNames>;
 }
 
-/**
- * Exact names from the selected slice's chained-fixup import table by import
- * ordinal, or why that table cannot stand in for the symbol-table inventory.
- * Undefined when the context has no slice reader.
- */
 const readChainedImportNames = async (
   context: NativeMachoInspectionContext,
   binary: MachoCommandNames,
@@ -164,9 +155,6 @@ const readChainedImportNames = async (
 const MH_DSYM = 10;
 const DISCOVERY_COMMANDS = [["lipo", ["-detailed_info"]]] as const;
 
-// llvm-nm's default dyld-info pass fakes up symbols the symbol table lacks
-// from dyld metadata. It takes seconds on large apps (Keynote arm64: 5.8 s
-// versus 0.01 s without it), and under -gU it can only add export-trie names.
 const SYMBOL_TABLE_EXPORTS = ["nm", ["-gjU", "--no-dyldinfo"]] as const;
 const SYMBOL_TABLE_IMPORTS = ["nm", ["-gju", "--no-dyldinfo"]] as const;
 const DYLD_INFO_EXPORTS = ["nm", ["-gjU"]] as const;
@@ -181,10 +169,8 @@ const REQUIRED_SLICE_COMMANDS = [
 const OPTIONAL_VTOOL_COMMAND = ["vtool", ["-show-build"]] as const;
 const VTOOL_UNAVAILABLE_LIMITATION =
   "vtool is unavailable; build metadata is normalized from binary load commands.";
-/** Recorded when vtool refuses the universal container and slice facts remain. */
 const VTOOL_CONTAINER_REFUSAL_LIMITATION =
   "vtool declined the universal container as not Mach-O; build metadata is normalized from binary load commands.";
-/** Inspect one Mach-O with the required native commands and normalized output. */
 export const inspectNativeMacho = async (
   context: NativeMachoInspectionContext,
 ): Promise<Result<NativeMachoObservation, AnalysisError>> => {
@@ -235,13 +221,9 @@ export const inspectNativeMacho = async (
           ? (capture) => isVtoolContainerRefusal(capture)
           : undefined,
     );
-  // vtool knows no variant subtypes, so no spelling selects an arm64e.x1 slice.
   const vtoolSelectsSlice =
     selectedArchitecture === null ||
     !toolArchitectureName("vtool", selectedArchitecture).includes(".");
-  // Slice commands only read the selected artifact, so launch them together.
-  // Every launch settles before return; declared order fixes provenance and
-  // which failure is reported.
   const [required, optional] = await Promise.all([
     Promise.all(
       REQUIRED_SLICE_COMMANDS.map((command) => runSliceCommand(command)),
@@ -359,9 +341,6 @@ export const inspectNativeMacho = async (
         segment.file_size > 0 &&
         segment.file_size <= binary.sliceSize,
     )?.vm_address ?? null;
-  // A stripped symbol table (strip -T) can omit names the export trie keeps.
-  // Only then does llvm-nm's dyld-info pass add names, and its exact names
-  // disambiguate dyld_info rows. Refusals above are not export rows.
   let precomputedExports: CoveredDyldExports | undefined;
   if (dyldSliceRefusal(dyldExports) === null) {
     const coverage = analyzeExportCoverage(
@@ -390,10 +369,6 @@ export const inspectNativeMacho = async (
     hasChainedFixups,
   );
   if (parsedImports.needsNameInventory || parsedImports.needsImportTable) {
-    // Chained rows print entries of the binary's own import table by ordinal.
-    // Its exact names settle the ordinal spacing even for imports that the
-    // symbol table omits or lists as defined, such as weak-def coalescing,
-    // and separate a printed bind addend from the name it follows.
     const chainedTable = hasChainedFixups
       ? await readChainedImportNames(context, binary, offset, size)
       : undefined;
@@ -405,7 +380,6 @@ export const inspectNativeMacho = async (
         chainedTable.value,
       );
     else if (!parsedImports.needsNameInventory) {
-      // Symbol-table names cannot tell an addend from a literal name suffix.
       if (chainedTable !== undefined)
         limitations.push(
           `The chained-fixup import table is unusable (${chainedTable.error}); chained import names ending in a +0x suffix stay ambiguous.`,
@@ -651,7 +625,6 @@ const normalizeMacho = (
   });
 };
 
-/** Label each slice with the one lipo record sharing its physical identity. */
 const encryptionCoverage = ({
   format,
   architectures,
@@ -695,7 +668,6 @@ const lipoDescribesSlice = (
   (architecture.size === null || architecture.size === slice.size) &&
   lipoDescribesCpu(architecture, slice.cpu_type, slice.cpu_subtype);
 
-/** Slice output without the echoed operand path, which can contain any text. */
 const sliceOutput = (capture: NativeCommandCapture): string =>
   withoutEchoedPathHeader(capture.stdout, capture.arguments.at(-1));
 
@@ -708,10 +680,6 @@ const captureLookup =
     return capture;
   };
 
-/**
- * Check whether every dyld_info export row names a symbol-table export while
- * parsing the export rows in a single pass so covered binaries reuse them.
- */
 const analyzeExportCoverage = (
   nmOutput: string,
   dyldExportsCapture: NativeCommandCapture,
@@ -725,7 +693,6 @@ const analyzeExportCoverage = (
   const parsed: ParsedDyldExport[] = [];
   const lines = output.split("\n");
   for (let index = 0; index < lines.length; index++) {
-    // Keep a trailing carriage return: it belongs to the exported name.
     const line = lines[index]!.trimStart();
     if (
       line.length === 0 ||
@@ -735,7 +702,6 @@ const analyzeExportCoverage = (
     )
       continue;
     const row = parseDyldExportLine(line, offsets, imageBase, nmNames);
-    // The parser withholds a row only when nm names both of its readings.
     if (row === null) {
       if (!nmNames.has(parseDyldExportAddressRow(line)?.text ?? ""))
         return { covered: false };
@@ -747,7 +713,6 @@ const analyzeExportCoverage = (
   return { covered: true, nmNames, dyldExports: parsed };
 };
 
-// nm -j ends each name with LF; a carriage return before it is part of the name.
 const parseNmSymbolNames = (output: string): ReadonlySet<string> => {
   const names = new Set<string>();
   for (const name of output.split("\n")) if (name.length !== 0) names.add(name);
@@ -833,7 +798,6 @@ const fileOffsetLocations = (
   return locations;
 };
 
-/** Project architecture slices into evidence file-offset locations. */
 export const architectureLocations = (
   architectures: readonly {
     readonly file_offset: number | null;
@@ -870,14 +834,10 @@ const selectedArchitectureArguments = (
     : ["-arch", toolArchitecture];
 };
 
-/** The lipo record slice tools read; null when tools read the file unfiltered. */
 const selectArchitecture = (
   target: BinaryTarget,
   available: readonly LipoArchitecture[],
 ): Result<SelectedLipoArchitecture | null, MachoSliceSelectionRefusal> =>
-  // BinaryTarget lists CPU families and lipo lists slices. A universal file
-  // can hold several slices of one family (arm64e and arm64e.x1), and slice
-  // tools without -arch print every slice.
   target.kind !== "executable" ||
   (target.availableArchitectures.length < 2 && available.length < 2)
     ? ok(null)

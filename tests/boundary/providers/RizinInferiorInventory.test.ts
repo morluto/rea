@@ -5,8 +5,6 @@ import {
   createRizinCoverageHarness,
 } from "./RizinDebugSessionCoverage.fixtures.js";
 
-// Inferior identity is read from Linux /proc. These fixture PIDs are not real
-// processes, so the test supplies their start times on every host.
 const startTimes = vi.hoisted(() => new Map<string, string>());
 vi.mock(
   "../../../src/process/ownedDebuggerSession.js",
@@ -66,8 +64,6 @@ it.skipIf(process.platform === "win32")(
     if (!started.ok) throw started.error;
     const sessionId = started.value.session_id;
 
-    // The second inferior ends before its identity is read, so the inventory
-    // stays incomplete with only the first identity recorded.
     const first = await manager.close(sessionId);
     expect(first.ok).toBe(false);
     if (first.ok) return;
@@ -75,8 +71,6 @@ it.skipIf(process.platform === "win32")(
       debugger_cleanup: "detach-failed",
     });
 
-    // The identified inferior then ends and Rizin exits. That one identity
-    // ending does not prove the unidentified inferior ended.
     startTimes.set(IDENTIFIED, "2000");
     injected.control.exit();
     const retried = await manager.close(sessionId);

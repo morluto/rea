@@ -23,6 +23,7 @@ import {
   type EvidenceLookup,
 } from "../EvidenceInputResolver.js";
 import {
+  applicationGraphSummaryProducers,
   readApplicationGraph,
   type ApplicationGraphEvidenceSource,
 } from "./JavaScriptApplicationEvidenceGraph.js";
@@ -57,6 +58,7 @@ const readSources = (
     lookup,
     {
       ...options,
+      completeProducers: applicationGraphSummaryProducers,
       readEvidence: (value) => {
         const admitted = accumulator.admitInlineEvidence(value);
         return admitted.ok ? readImmutableEvidence(value) : admitted;
@@ -194,7 +196,6 @@ const createComparison = (
   });
 };
 
-/** Authenticate sources once, group cooperatively, then publish the completed comparison. */
 export const compareStaticAndObservedEndpointsEvidence = async (
   rawInput: unknown,
   lookup?: EvidenceLookup,

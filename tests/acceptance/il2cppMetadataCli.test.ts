@@ -2,6 +2,8 @@ import { evidenceResult } from "../support/mcp/toolResult.js";
 import { parseMetadata } from "../fixtures/il2cpp/report.js";
 import { fileIdentity } from "../fixtures/evidenceSubject.js";
 import { desktopSummarySchema } from "../../src/domain/analysisView/desktopApplicationView.js";
+import { analysisRefusalRemediation } from "../../src/domain/analysisRefusal.js";
+import { nativeStructureLimit } from "../../src/domain/native/nativeStructureBudget.js";
 import { createHash } from "node:crypto";
 import {
   mkdir,
@@ -38,6 +40,7 @@ import {
   createIl2cppDyldBindFixture,
   createIl2cppRegistrationTailFixture,
   createUniversalFixture,
+  createSplitPointerPeFixture,
   FIXTURE_BINARY_BASE,
   FIXTURE_METHOD_ADDRESSES,
   FIXTURE_RETURN_TYPE_NAME,
@@ -51,6 +54,65 @@ import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 
 const sharedMcp = lazyLocalToolsMcp();
+
+it("PE structure budget refuses linked metadata through MCP and recovers at the header size", async () => {
+  const root = await createTestTempDirectory("rea-il2cpp-pe-structure-");
+  const path = join(root, "global-metadata.dat");
+  const binaryPath = join(root, "GameAssembly.dll");
+  const binary = createSplitPointerPeFixture();
+  await writeFile(path, createLinkedIl2cppMetadataFixture().bytes);
+  await writeFile(binaryPath, binary);
+  const { client, call } = await sharedMcp();
+  const parameters = { path, binary_path: binaryPath, detail: "complete" };
+  const original = parseMetadata(
+    (await call("inspect_il2cpp_metadata", parameters)).structuredContent,
+  );
+  expect(original.binary?.artifact).toMatchObject({
+    path: binaryPath,
+    bytes: binary.length,
+    sha256: createHash("sha256").update(binary).digest("hex"),
+  });
+  expect(original.method_addresses[0]).toMatchObject({
+    state: "code",
+    address: "0x100000200",
+    rva: "0x200",
+  });
+  const { error } = parseMcpToolError(
+    await call("inspect_il2cpp_metadata", {
+      ...parameters,
+      max_structure_bytes: 64,
+    }),
+  );
+  expect(error).toMatchObject({
+    code: "resource_constraint",
+    details: {
+      limit: { parameter: "max_structure_bytes", effective_value: 64 },
+      refusal: {
+        kind: "adjustable_budget",
+        operation: "inspect_il2cpp_metadata",
+        control: "max_structure_bytes",
+      },
+    },
+  });
+  expect(error.remediation.action).toBe(
+    analysisRefusalRemediation({
+      kind: "adjustable_budget",
+      operation: "inspect_il2cpp_metadata",
+      budget: nativeStructureLimit(64),
+    }),
+  );
+  const recovered = parseMetadata(
+    (
+      await call("inspect_il2cpp_metadata", {
+        ...parameters,
+        max_structure_bytes: 240,
+      })
+    ).structuredContent,
+  );
+  expect(recovered.binary?.artifact).toEqual(original.binary?.artifact);
+  expect(recovered.method_addresses).toEqual(original.method_addresses);
+  await client.ping();
+});
 
 const inspectMetadataWithBinaryArguments = (
   path: string,
@@ -392,7 +454,6 @@ cliTest(
       report,
     );
 
-    // The default keeps complete Evidence while returning a compact receipt.
     const omitted = await call("inspect_il2cpp_metadata", { path });
     expect(omitted.isError, JSON.stringify(omitted)).not.toBe(true);
     expect(
@@ -430,7 +491,6 @@ cliTest(
     expect(view.summary.binary).toBeNull();
     expect(view.summary.index_widths).toEqual(report.index_widths);
 
-    // Pages come from retained Evidence, not the file.
     await unlink(path);
     for (const collection of [
       "sections",
@@ -1084,9 +1144,7 @@ cliTest(
     const truncatedSlice = createUniversalFixture([
       { cpu: 0x0100000c, bytes: createIl2cppBinaryFixture() },
     ]);
-    // The lone slice keeps its Mach-O magic but declares only 8 bytes.
     truncatedSlice.writeUInt32BE(8, 8 + 12);
-    // Methods 0 and 1 share an image; a version 31 token is at offset 24.
     const tokenPair = createLinkedIl2cppMetadataFixture({ version: 31 });
     const tokenAt = (method: number) =>
       tokenPair.record("methods", method) + 24;
@@ -1095,7 +1153,6 @@ cliTest(
       duplicateToken.readUInt32LE(tokenAt(0)),
       tokenAt(1),
     );
-    // A valid MethodDef row past the binary module's 3 method pointers.
     const tokenBeyondModule = Buffer.from(tokenPair.bytes);
     tokenBeyondModule.writeUInt32LE(0x06000004, tokenAt(0));
     const pairConflict =
@@ -1114,7 +1171,6 @@ cliTest(
           failure_kind: "conflict",
           path,
           reason: expect.stringContaining(`${reason}:`),
-          // Both inputs, each by this adapter's spelling of its field.
           inputs: [
             { field: "path", path },
             { field: binaryField, path: binaryPath },
@@ -1153,12 +1209,9 @@ cliTest(
         "pair",
         linked.bytes,
         createIl2cppBinaryFixture({ codeRegistration: false }),
-        // Both files parse but do not agree: neither is blamed, both
-        // selecting fields are listed in each adapter's spelling.
         pairConflict("code-registration-not-found"),
       ],
       [
-        // The reused row is the metadata's own fault, whatever the binary.
         "duplicate-token",
         duplicateToken,
         createIl2cppBinaryFixture(),
@@ -1173,7 +1226,6 @@ cliTest(
         }),
       ],
       [
-        // A well-formed row only this binary's module cannot hold.
         "token-beyond-module",
         tokenBeyondModule,
         createIl2cppBinaryFixture(),
@@ -1184,7 +1236,6 @@ cliTest(
       const binaryPath = join(root, `${name}-GameAssembly.dylib`);
       await writeFile(path, metadata);
       await writeFile(binaryPath, binary);
-      // Only the universal binary takes an architecture selection.
       const universal = binary === truncatedSlice;
       const result = await cli.run({
         arguments: [
@@ -1298,8 +1349,6 @@ cliTest(
       expect(report.limitations).toContainEqual(
         expect.stringContaining("unresolved type-table slot"),
       );
-      // One transport round trip covers the nullable name contract; all stored
-      // placeholder variants above cross the real CLI workflow.
       if (raw === 0n) {
         const response = await call("inspect_il2cpp_metadata", {
           path,
@@ -1504,7 +1553,6 @@ cliTest(
     const linkedFacts = il2cppMetadataSchema.parse(
       parseEvidence(linked.json).normalized_result,
     );
-    // This ELF is linked at the fixture base, so Ghidra keeps that base.
     expect(await readFile(seeds, "utf8")).toBe(
       [
         "0x100000200\tfunction\tGame.Player$$.ctor",
@@ -1636,14 +1684,12 @@ cliTest(
 
     const makeBinary = (kind: "vector" | "array", rank = 1) => {
       const bytes = createIl2cppBinaryFixture();
-      // Type record 0 is the returned type; slot 3 is the fixture's `int`.
       const typeRecord = 0x980;
       const intType = FIXTURE_BINARY_BASE + 0x9b0n;
       if (kind === "vector") {
         bytes.writeBigUInt64LE(intType, typeRecord);
         return bytes;
       }
-      // ARRAY points to Il2CppArrayType: element pointer, then rank byte.
       const arrayType = 0xb00;
       bytes.writeBigUInt64LE(
         FIXTURE_BINARY_BASE + BigInt(arrayType),
@@ -1780,5 +1826,133 @@ cliTest(
         ),
       ).toEqual(entry.methods);
     }
+  },
+);
+
+cliTest(
+  "projects per-call IL2CPP budget refusals with adapter flags and recovers on retry through CLI and MCP",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-il2cpp-budget-cli-mcp-");
+    const path = join(root, "global-metadata.dat");
+    const { bytes } = createIl2cppMetadataFixture();
+    await writeFile(path, bytes);
+
+    const fileRefused = await cli.run({
+      arguments: [
+        "inspect-il2cpp-metadata",
+        path,
+        "--max-file-bytes",
+        "16",
+        "--json",
+      ],
+    });
+    expect(fileRefused.exitCode).toBe(1);
+    expect(fileRefused.json).toMatchObject({
+      code: "resource_constraint",
+      retryable: false,
+      details: {
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_file_bytes",
+          cli_flag: "--max-file-bytes",
+          effective_value: 16,
+          required_value: bytes.length,
+          unit: "bytes",
+          minimum: 1,
+          maximum: 256 * 1024 * 1024,
+          default_value: 256 * 1024 * 1024,
+          applies_at: "next_call",
+        },
+        refusal: {
+          kind: "adjustable_budget",
+          operation: "inspect_il2cpp_metadata",
+          control: "max_file_bytes",
+        },
+      },
+      remediation: {
+        action: expect.stringContaining("--max-file-bytes"),
+      },
+    });
+
+    const outputRefused = await cli.run({
+      arguments: [
+        "inspect-il2cpp-metadata",
+        path,
+        "--max-output-bytes",
+        "256",
+        "--json",
+      ],
+    });
+    expect(outputRefused.exitCode).toBe(1);
+    expect(outputRefused.json).toMatchObject({
+      code: "resource_constraint",
+      retryable: false,
+      details: {
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_output_bytes",
+          cli_flag: "--max-output-bytes",
+          effective_value: 256,
+          unit: "bytes",
+          minimum: 1,
+          maximum: 64 * 1024 * 1024,
+          default_value: 64 * 1024 * 1024,
+          applies_at: "next_call",
+        },
+        refusal: {
+          kind: "adjustable_budget",
+          operation: "inspect_il2cpp_metadata",
+          control: "max_output_bytes",
+        },
+      },
+      remediation: {
+        action: expect.stringContaining("--max-output-bytes"),
+      },
+    });
+
+    const { call } = await sharedMcp();
+    const mcpRefused = await call("inspect_il2cpp_metadata", {
+      path,
+      detail: "complete",
+      max_file_bytes: 16,
+    });
+    expect(mcpRefused.isError).toBe(true);
+    const mcpError = parseMcpToolError(mcpRefused).error;
+    expect(mcpError).toMatchObject({
+      code: "resource_constraint",
+      retryable: false,
+      details: {
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_file_bytes",
+          effective_value: 16,
+          required_value: bytes.length,
+          unit: "bytes",
+          applies_at: "next_call",
+        },
+        refusal: {
+          kind: "adjustable_budget",
+          operation: "inspect_il2cpp_metadata",
+          control: "max_file_bytes",
+        },
+      },
+    });
+    expect(
+      (mcpError.details as { limit?: Record<string, unknown> } | undefined)
+        ?.limit,
+    ).not.toHaveProperty("cli_flag");
+
+    const mcpRecovered = await call("inspect_il2cpp_metadata", {
+      path,
+      detail: "complete",
+      max_file_bytes: bytes.length,
+    });
+    expect(mcpRecovered.isError, JSON.stringify(mcpRecovered.content)).not.toBe(
+      true,
+    );
+    expect(parseEvidence(mcpRecovered.structuredContent).parameters).toEqual({
+      path,
+      max_file_bytes: bytes.length,
+    });
   },
 );

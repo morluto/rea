@@ -1,7 +1,6 @@
 import { copyFile, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-/** Install the runner Node and portable scripts in an owned test workspace. */
 export async function prepareLauncherProbe(root: string, source: string) {
   await mkdir(join(root, "runtime"));
   await mkdir(join(root, "app/scripts"), { recursive: true });

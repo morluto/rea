@@ -1,5 +1,6 @@
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { createHash } from "node:crypto";
+import { getEventListeners } from "node:events";
 import {
   access,
   lstat,
@@ -10,6 +11,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { join } from "node:path";
+import { setImmediate } from "node:timers/promises";
 import { expect, it, vi } from "vitest";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { Ajv2020 } from "ajv/dist/2020.js";
@@ -36,6 +38,7 @@ import {
 } from "../../../src/resources/index.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { phaseGate } from "../../support/lifecycleHarness.js";
 
 const validateAdvertisedFirmwareOutput = async (
   result: Awaited<ReturnType<typeof publishFirmwareExtraction>>,
@@ -559,5 +562,78 @@ it("retains incomplete cleanup leases from every concurrent publication worker",
     expect(caught.cleanupIncomplete).toBe(false);
   } finally {
     await files.close();
+  }
+});
+
+it("cancels a queued firmware request when another abort listener stops propagation", async () => {
+  const gate = phaseGate();
+  const spy = vi
+    .spyOn(FirmwareFileAccess.prototype, "retryCleanup")
+    .mockImplementation(async () => {
+      await gate.hold();
+    });
+  const provider = new FirmwareProvider({});
+
+  const first = provider.execute({
+    operation: "inspect_firmware_regions",
+    input: { path: "/nonexistent/first" },
+  });
+  let secondSettled = false;
+  const controller = new AbortController();
+  controller.signal.addEventListener(
+    "abort",
+    (event) => {
+      event.stopImmediatePropagation();
+    },
+    { once: true },
+  );
+  const alreadyAborted = new AbortController();
+  alreadyAborted.abort({ stage: "already-aborted" });
+  const reason = { stage: "firmware-queue" };
+  let queued: ReturnType<FirmwareProvider["execute"]> | undefined;
+
+  try {
+    await gate.reached(first, "first firmware predecessor");
+    const preaborted = await provider.execute(
+      {
+        operation: "inspect_firmware_regions",
+        input: { path: "/nonexistent/preaborted" },
+      },
+      { signal: alreadyAborted.signal },
+    );
+    expect(preaborted).toMatchObject({
+      ok: false,
+      error: { _tag: "AnalysisCancelledError" },
+    });
+    expect(getEventListeners(alreadyAborted.signal, "abort")).toEqual([]);
+
+    queued = provider
+      .execute(
+        {
+          operation: "inspect_firmware_regions",
+          input: { path: "/nonexistent/second" },
+        },
+        { signal: controller.signal },
+      )
+      .finally(() => {
+        secondSettled = true;
+      });
+
+    controller.abort(reason);
+    await setImmediate();
+    expect(secondSettled).toBe(true);
+    const outcome = await queued;
+    expect(outcome).toMatchObject({
+      ok: false,
+      error: { _tag: "AnalysisCancelledError", cause: reason },
+    });
+    expect(getEventListeners(controller.signal, "abort")).toEqual([]);
+    gate.release();
+    await first;
+  } finally {
+    gate.release();
+    await Promise.allSettled([first, queued]);
+    spy.mockRestore();
+    await provider.close();
   }
 });

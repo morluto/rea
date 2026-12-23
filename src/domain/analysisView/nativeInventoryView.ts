@@ -36,7 +36,6 @@ import {
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
 
-/** Preserve all canonical native row metadata, including string decoding facts. */
 const inventoryRecordSchema = addressedValueSchema.extend({
   provider_value: analysisStringSchema.shape.provider_value,
   decoding: analysisStringSchema.shape.decoding,
@@ -77,7 +76,6 @@ export const nativeInventoryAliasItemsSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("not-recorded"), aliases: z.null() }),
 ]);
 
-/** Parent Evidence ID plus source_index identifies even same-address alternatives. */
 export const nativeInventoryViewRowSchema = z.strictObject({
   source_index: z.number().int().nonnegative(),
   record: inventoryRecordSchema.partial().required({ address: true }),
@@ -90,7 +88,6 @@ export const nativeInventorySummarySchema = z.strictObject({
   selectable_fields: z.array(fieldSchema),
 });
 
-/** Retained inventory Evidence reads through its parent operation's contract. */
 const readInventory = {
   list_names: createAnalysisViewResultReader(listNamesFact.schema),
   list_procedures: createAnalysisViewResultReader(listProceduresFact.schema),
@@ -101,7 +98,6 @@ const readInventory = {
   search_strings: createAnalysisViewResultReader(searchStringsFact.schema),
 } satisfies Record<NativeInventoryOperation, unknown>;
 
-/** Project already completed provider observations without another provider read or sort. */
 export const projectNativeInventoryView = (
   parent: AnalysisViewParent,
   view: AdmittedView,
@@ -202,8 +198,6 @@ export const projectNativeInventoryView = (
         parent.evidenceId,
         "The procedure alias page cannot fit the analysis-view byte allowance.",
       );
-    // Charge the result header, including the future digest and empty alias
-    // array, before adding any alias entries.
     const budget = createRowByteBudget(result, "reject");
     if (!budget.envelopeFits) return tooLarge();
     if (names !== undefined && items.state === "recorded") {
@@ -224,8 +218,6 @@ export const projectNativeInventoryView = (
       : [...new Set(view.fields)].filter((field) => field !== "address");
   const selectingValue = fields?.includes("value") === true;
   const context = { ...shared, kind: "native-inventory" as const, view };
-  // The selector accounts for an "items" array; renaming it to "rows" below
-  // leaves one extra byte reserved in the page allowance.
   const { items: selectedRows, coverage } = selectViewPageWithSingleRowFallback(
     rows,
     view,

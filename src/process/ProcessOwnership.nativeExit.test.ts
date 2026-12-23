@@ -88,8 +88,6 @@ it.each(["zombie", "absent", "live", "unavailable"] as const)(
   },
 );
 
-// A failing procfs environ read does not establish exit on its own. The
-// native observer must corroborate the absence before cleanup drops a PID.
 it.each(["ESRCH", "ENOENT"] as const)(
   "settles %s from /proc/PID/environ only after native absence confirmation",
   async (code) => {
@@ -415,7 +413,6 @@ it.each([
     };
     const result = await verifyNoTokenOwnedProcesses("run-token", host);
     expect(tokenReads).toBe(4);
-    // A live process is not repeatedly scanned without a fixed upper bound.
     expect(readsAfterLastToken).toBeLessThanOrEqual(6);
     if (lastIdentity === "delayed-absent" || lastIdentity === "delayed-reused")
       expect(readsAfterLastToken).toBe(5);
@@ -644,7 +641,6 @@ it("does not signal a stale group after its last member exits during revalidatio
       host,
     ),
   ).toEqual({ cleaned: true, signaled: false });
-  // The unreadable pre-signal token is read once more before exit settles it.
   expect(tokenReads).toBe(3);
   expect(signalGroup).not.toHaveBeenCalled();
 });
@@ -739,8 +735,6 @@ it("refreshes a group when its last member exits during revalidation and a child
         refreshFoundChild = true;
         return [child];
       }
-      // The snapshot under test is the table read after planning has already
-      // observed the launcher token. Earlier planning reads stay on the launcher.
       if (planningTokenRead && phase === "planning") phase = "snapshot";
       return [launcher];
     },

@@ -1,3 +1,4 @@
+import { compareBigInt } from "../../domain/compareBigInt.js";
 import { BinaryReader } from "../../domain/binaryContainer.js";
 import { readInitializerWord } from "./initializerWord.js";
 import { setImmediate as immediate } from "node:timers/promises";
@@ -36,51 +37,39 @@ import {
   type InitializerSymbolName,
 } from "./initializerReport.js";
 
-/** One symbol-table row; an unknown section is not an undefined import. */
 export interface ElfInitializerSymbol {
   readonly name: InitializerSymbolName | null;
   readonly value: bigint;
   readonly section: ElfSymbolSection | null;
   readonly type: number;
-  /** `st_size`: the bytes a COPY relocation against this symbol writes. */
   readonly size: bigint;
 }
 
-/** Defined exact-address names plus per-section symbol arrays. */
 export interface ElfSymbolIndex {
   readonly defined: ReadonlyMap<bigint, InitializerSymbolName>;
-  /** Relocatable objects: names keyed by `section:value`, since every section starts at 0. */
   readonly definedInSection: ReadonlyMap<string, InitializerSymbolName>;
   readonly tables: ReadonlyMap<number, readonly ElfInitializerSymbol[]>;
-  /** A table was truncated by a budget or could not be read. */
   readonly incomplete: boolean;
 }
 
-/** A relocation applied to one slot. `definedName` is the reloc symbol. */
 export interface SlotRelocation {
   readonly method: NativeInitializerResolution;
   readonly value: bigint | null;
   readonly importName: InitializerSymbolName | null;
   readonly definedName: InitializerSymbolName | null;
-  /** Section index of the relocation symbol, used for relocatable objects. */
   readonly sectionIndex?: number;
 }
 
 const STT_FUNC = 2;
 const STT_SECTION = 3;
 const STT_FILE = 4;
-/** `st_value` is an offset in thread-local storage. */
 const STT_TLS = 6;
-/** `st_value` is a resolver; the loader writes whatever the resolver returns. */
 const STT_GNU_IFUNC = 10;
 
-/** Key for a symbol defined at `value` inside section `section`. */
 export const sectionSymbolKey = (section: number, value: bigint): string =>
   `${String(section)}:${value.toString(16)}`;
 
-/** Symbols decoded across every SHT_SYMTAB and SHT_DYNSYM table together. */
 const SYMBOL_SCAN = 65536;
-/** REL/RELA records decoded across every relocation section together. */
 const SECTION_RELOCATION_RECORD_SCAN = 1_048_576;
 
 interface ImageFacts {
@@ -92,10 +81,6 @@ interface ImageFacts {
 
 const wordOf = (bits: 32 | 64): number => bits / 8;
 
-/**
- * Name at `offset`. Offset 0 is the empty name. A missing string table or an
- * offset outside it is an unreadable name, which `missing` keeps visible.
- */
 const stringAt = (
   table: Buffer | null,
   offset: number,
@@ -115,7 +100,6 @@ const stringAt = (
     MAX_NATIVE_INITIALIZER_NAME_BYTES + 1,
   );
   if (observed.state === "truncated") {
-    // The table's last NUL establishes a terminator beyond the name window.
     if (table.at(-1) === 0) {
       notes.tally("long-symbol-name");
       return { name: withheldInitializerSymbolName, missing: false };
@@ -243,7 +227,6 @@ const readTable = (
   };
 };
 
-/** Load SHT_SYMTAB and SHT_DYNSYM once. Defined STT_FUNC names win ties. */
 export const loadElfSymbolIndex = (
   facts: ImageFacts,
   sections: readonly NativeSection[],
@@ -358,7 +341,6 @@ const addendOf = (
   inplace: bigint | null,
 ): bigint | null => (typeof entry.addend === "bigint" ? entry.addend : inplace);
 
-/** Apply one REL or RELA record using its own symbol table. */
 export const relocationFromEntry = (
   facts: ImageFacts,
   entry: {
@@ -414,13 +396,11 @@ export const relocationFromEntry = (
   };
 };
 
-/** A slot's relocation identity is its virtual address, or its section and address in ET_REL. */
 export interface ElfInitializerSlot {
   readonly va: bigint;
   readonly sectionIndex: number | null;
 }
 
-/** One coordinate rule shared by relocation production and slot lookup. */
 export const elfInitializerSlotKey = (
   slot: ElfInitializerSlot,
   relocatable: boolean,
@@ -431,13 +411,10 @@ export const elfInitializerSlotKey = (
 
 interface SectionRelocInput extends ImageFacts {
   readonly sections: readonly NativeSection[];
-  /** ET_REL: `r_offset` is relative to the section named by `sh_info`. */
   readonly relocatable: boolean;
-  /** Slots not covered by dynamic relocations; source offsets do not establish write ownership. */
   readonly wanted: readonly ElfInitializerSlot[];
   readonly tables: ReadonlyMap<number, readonly ElfInitializerSymbol[]>;
   readonly notes: InitializerNotes;
-  /** File offset of `width` bytes at a linked-image address. */
   readonly fileOffset: (address: bigint, width: number) => number | null;
   readonly signal?: AbortSignal | undefined;
 }
@@ -445,7 +422,6 @@ interface SectionRelocInput extends ImageFacts {
 const encodingOf = (type: number): "rel" | "rela" | null =>
   type === 4 ? "rela" : type === 9 ? "rel" : null;
 
-/** File offset of the `width` bytes one record writes, or null when they are not file-backed. */
 const recordTarget = (
   input: SectionRelocInput,
   target: NativeSection | undefined,
@@ -458,7 +434,6 @@ const recordTarget = (
   return Number(target.offset + offset);
 };
 
-/** Index of the first wanted slot whose word could overlap a write starting at `at`. */
 const firstOverlap = (
   wanted: readonly ElfInitializerSlot[],
   at: bigint,
@@ -474,31 +449,20 @@ const firstOverlap = (
   return low;
 };
 
-/**
- * Bytes a linked image's COPY record writes: its symbol's `st_size`. Undefined
- * when that symbol was not read, so the write's extent is not established.
- */
 const copySize = (
   symbols: readonly ElfInitializerSymbol[] | undefined,
   symbolIndex: number,
 ): bigint | undefined =>
   symbolIndex === 0 ? undefined : symbols?.[symbolIndex]?.size;
 
-/** Section relocations found for wanted slots, and whether every applicable record was read. */
 export interface SectionRelocationScan {
   readonly found: ReadonlyMap<string, SlotRelocation>;
-  /** Slots a narrower, offset or repeated record overlaps; their value is unknown. */
   readonly clobbered: ReadonlySet<string>;
-  /**
-   * False when a relocation section was skipped, ended early or lies past the
-   * record budget, so an unmatched slot may still have an unread relocation.
-   */
   readonly complete: boolean;
 }
 
 const SHF_ALLOC = 2n;
 
-/** Relocation sections this reader applies: every one in ET_REL, SHF_ALLOC ones otherwise. */
 const applicable = (
   input: SectionRelocInput,
   section: NativeSection,
@@ -509,20 +473,12 @@ const applicable = (
   return encoding;
 };
 
-/**
- * Section REL/RELA records for slots that dynamic tables do not cover, keyed by
- * slot identity. In a linked image, a relocation section without SHF_ALLOC
- * is a link-time record the static linker already applied (for example from
- * `--emit-relocs`), so the slot already holds its result and is not reapplied.
- */
 export const sectionRelocations = async (
   input: SectionRelocInput,
 ): Promise<SectionRelocationScan> => {
   const found = new Map<string, SlotRelocation>();
   const clobbered = new Set<string>();
   if (input.wanted.length === 0) return { found, clobbered, complete: true };
-  // Linked writes use virtual addresses; ET_REL writes additionally belong to
-  // sh_info's section, even when two sections reuse the same file bytes.
   const bySection = new Map<number | null, Map<bigint, ElfInitializerSlot>>();
   for (const slot of input.wanted) {
     const key = input.relocatable ? slot.sectionIndex : null;
@@ -534,7 +490,7 @@ export const sectionRelocations = async (
     [...bySection].map(([section, slots]) => [
       section,
       [...slots.values()].sort((left, right) =>
-        left.va < right.va ? -1 : left.va > right.va ? 1 : 0,
+        compareBigInt(left.va, right.va),
       ),
     ]),
   );
@@ -559,19 +515,11 @@ export const sectionRelocations = async (
     }
     return false;
   };
-  // One budget across every header, so many headers over one range cannot multiply the work.
   let budget = SECTION_RELOCATION_RECORD_SCAN;
   const relative = elfRelativeRelocationType(input.machine, input.bits);
   const copy = elfCopyRelocationType(input.machine, input.bits);
   const relocationWidths = elfRelocationWidthLookup(input.machine, input.bits);
-  // Slot visits grow with each COPY span, so the spans together are limited to
-  // the file size, as in the dynamic walk.
   let copyAllowance = input.bytes.length;
-  /**
-   * Bytes a linked image's COPY record writes, taken from its symbol. Null when
-   * that size is not established: the word assumed instead is no proof of what
-   * else the record reaches, so its table counts as not fully read.
-   */
   const copySpan = (
     section: NativeSection,
     symbols: readonly ElfInitializerSymbol[] | undefined,
@@ -593,10 +541,6 @@ export const sectionRelocations = async (
   for (const [position, section] of input.sections.entries()) {
     const encoding = applicable(input, section);
     if (encoding === null) continue;
-    // MIPS n64 does not use the generic ELF64 r_info word: r_sym is a
-    // separate 32-bit field followed by r_ssym and three relocation types.
-    // In little endian, treating it as generic r_info can read r_sym=0 as
-    // R_NONE and incorrectly certify the stored initializer word as raw.
     if (input.machine === 8 && input.bits === 64 && section.size > 0n) {
       if (skip(section))
         input.notes.add(
@@ -666,8 +610,6 @@ export const sectionRelocations = async (
         !input.relocatable && parsed.type === copy
           ? copySpan(section, symbols, parsed.symbolIndex)
           : null;
-      // Bytes the record is known to write: a sized COPY's symbol, one word
-      // for RELATIVE, or the fixed width of another decoded kind.
       const extent =
         copied ??
         (parsed.type === relative
@@ -675,14 +617,11 @@ export const sectionRelocations = async (
           : parsed.type === 0
             ? 0
             : relocationWidths?.get(parsed.type));
-      // An unknown type is assumed to write a whole word, so it still marks what it may touch.
       const span = extent ?? word;
       if (span === 0) continue;
       const spanBigInt = span === word ? wordBigInt : BigInt(span);
       const written = parsed.offset + (target?.address ?? 0n);
       if (recordTarget(input, target, parsed.offset, 1) === null) {
-        // A linked image's write to memory without file bytes, such as COPY
-        // into .bss, cannot change a slot outside its known extent.
         const reached = wanted[firstOverlap(wanted, written, word)];
         if (
           input.relocatable ||
@@ -739,7 +678,6 @@ export const sectionRelocations = async (
       }
     }
     if (stopped) {
-      // The rest of this section and every later one were not read.
       for (const later of input.sections.slice(position))
         if (applicable(input, later) !== null) skip(later);
       break;

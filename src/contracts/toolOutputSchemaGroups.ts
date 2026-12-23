@@ -1,3 +1,5 @@
+import { artifactComparisonSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/artifactComparisonSummarySchema.js";
+import { bundleComparisonSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/bundleComparisonSummarySchema.js";
 import { artifactFamilyClusteringSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/artifactFamilyClusteringSummarySchema.js";
 import { coverageStatusSchema } from "../domain/coverage.js";
 import { discardedCheckpointEditsSchema } from "../domain/engineCloseReport.js";
@@ -22,9 +24,11 @@ import { nativeInventorySummaryViewResultSchema } from "../domain/analysisView/s
 import { nativeLoadImageSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/nativeLoadImageSummarySchema.js";
 import { nativeObservationSummaryViewResultSchemas } from "../domain/analysisView/summarySchemas/nativeObservationSummarySchemas.js";
 import { nativeProcedureReferencesSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/nativeProcedureReferencesSummarySchema.js";
+import { nativeByteReadSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/nativeByteReadSummarySchema.js";
 import { procedurePseudocodeSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/procedurePseudocodeSummarySchema.js";
 import { literalFeatureTraceSchema } from "../domain/native/literalFeatureTrace.js";
 import { byteEntropyOutputSchema } from "./native/byteEntropyOutputSchema.js";
+import { fileStringsOutputSchema } from "./native/fileStringsOutputSchema.js";
 import { openBinaryOutputSchema } from "./openBinaryToolContract.js";
 import { nativeFunctionMatchingSchema } from "../domain/native/functionMatching.js";
 import { nativeByteReadSchema } from "../domain/native/nativeByteRead.js";
@@ -87,6 +91,7 @@ import { artifactExtractionSummaryViewResultSchema } from "../domain/analysisVie
 import { artifactInspectionResultSchema } from "../domain/artifactInspection.js";
 import { interfaceBuilderAnalysisSchema } from "../domain/apple/interfaceBuilderGraph.js";
 import { dylibResolutionResultSchema } from "../domain/apple/dylibResolution.js";
+import { jvmMemberResultSchema } from "../domain/java/jvmMembers.js";
 import { keyedArchiveResultSchema } from "../domain/apple/keyedArchive.js";
 import { appleAssetCatalogResultSchema } from "../domain/apple/appleAssetCatalog.js";
 import {
@@ -163,7 +168,6 @@ const inventoryOutput = <
     }),
   );
 
-/** Exact structured-content schemas shared by direct analysis providers. */
 export const officialOutputSchemas = {
   search_bytes: evidenceResultOf(byteSearchResultSchema),
   search_instructions: evidenceResultOf(instructionSearchResultSchema),
@@ -206,7 +210,10 @@ export const officialOutputSchemas = {
   ),
   procedure_info: procedureInfoOutput,
   read_function_instructions: evidenceResultOf(functionInstructionWindowSchema),
-  read_bytes: evidenceResultOf(nativeByteReadSchema),
+  read_bytes: analysisDetailOutputSchemaOf(
+    nativeByteReadSchema,
+    nativeByteReadSummaryViewResultSchema,
+  ),
   address_to_file_offset: evidenceResultOf(
     z.object({
       address: z.string(),
@@ -313,7 +320,6 @@ const callPathTraceOutput = evidenceResultOf(
   }),
 );
 
-/** Exact structured-content schemas for composed analysis workflows. */
 export const enhancedOutputSchemas = {
   inspect_native_dispatch_metadata: evidenceResultOf(
     nativeDispatchMetadataResultSchema,
@@ -420,9 +426,9 @@ export const enhancedOutputSchemas = {
   trace_call_path: callPathTraceOutput,
 } as const satisfies Readonly<Record<string, z.ZodObject>>;
 
-/** Exact Evidence schemas for provider-neutral native inspection. */
 export const nativeOutputSchemas = {
   inspect_byte_entropy: byteEntropyOutputSchema,
+  inspect_file_strings: fileStringsOutputSchema,
   observe_native_ui: evidenceResultOf(nativeUiResultSchema),
   capture_native_ui_scenario: evidenceResultOf(nativeUiResultSchema),
   sample_windows_process: evidenceResultOf(windowsProcessSamplingResultSchema),
@@ -437,7 +443,6 @@ export const nativeOutputSchemas = {
   demangle_swift: evidenceResultOf(demangleSwiftSchema),
 } as const satisfies Readonly<Record<string, z.ZodObject>>;
 
-/** Exact Evidence schemas for provider-neutral artifact graph operations. */
 export const artifactOutputSchemas = {
   inspect_artifact: analysisDetailOutputSchemaOf(
     artifactInspectionResultSchema,
@@ -451,12 +456,12 @@ export const artifactOutputSchemas = {
     interfaceBuilderAnalysisSchema,
     interfaceBuilderSummaryViewResultSchema,
   ),
+  inspect_jvm_members: evidenceResultOf(jvmMemberResultSchema),
   inspect_keyed_archive: evidenceResultOf(keyedArchiveResultSchema),
   inspect_asset_catalog: evidenceResultOf(appleAssetCatalogResultSchema),
   trace_dylib_resolution: evidenceResultOf(dylibResolutionResultSchema),
 } as const satisfies Readonly<Record<string, z.ZodObject>>;
 
-/** Exact Evidence schema for execution-free managed static analysis. */
 export const managedOutputSchemas = {
   inspect_managed_artifact: analysisDetailOutputSchemaOf(
     managedArtifactInspectionSchema,
@@ -471,7 +476,6 @@ export const managedOutputSchemas = {
   ),
 } as const satisfies Readonly<Record<string, z.ZodObject>>;
 
-/** Exact Evidence schema for provider-neutral managed workflows. */
 export const managedWorkflowOutputSchemas = {
   compare_managed_members: evidenceResultOf(
     managedMemberComparisonResultSchema,
@@ -487,7 +491,6 @@ export const managedWorkflowOutputSchemas = {
   ),
 } as const satisfies Readonly<Record<string, z.ZodObject>>;
 
-/** Exact structured-content schemas for target lifecycle operations. */
 export const sessionOutputSchemas = {
   reset_investigation: lifecycleResultOf(resetInvestigationReceiptSchema),
   open_binary: openBinaryOutputSchema,
@@ -517,8 +520,6 @@ export const sessionOutputSchemas = {
       z.strictObject({ checkpoint: discardedCheckpointEditsSchema }),
     ]),
   ),
-  // Every session kind crossed with every detail level, so `detail` fixes
-  // which candidate, tool-group and omission fields the result carries.
   binary_session: lifecycleResultOf(
     z.union(
       sessionStatusDetailShapes.flatMap((detail) => [
@@ -581,7 +582,10 @@ export const sessionOutputSchemas = {
       ),
   ),
   compare_process_captures: evidenceResultOf(processCaptureComparisonSchema),
-  compare_artifacts: evidenceResultOf(artifactComparisonResultSchema),
+  compare_artifacts: analysisDetailOutputSchemaOf(
+    artifactComparisonResultSchema,
+    artifactComparisonSummaryViewResultSchema,
+  ),
   cluster_artifacts: analysisDetailOutputSchemaOf(
     artifactFamilyClusteringResultSchema,
     artifactFamilyClusteringSummaryViewResultSchema,
@@ -591,7 +595,10 @@ export const sessionOutputSchemas = {
     nativeFunctionMatchingSchema,
     nativeFunctionMatchingSummaryViewResultSchema,
   ),
-  compare_bundles: evidenceResultOf(bundleComparisonResultSchema),
+  compare_bundles: analysisDetailOutputSchemaOf(
+    bundleComparisonResultSchema,
+    bundleComparisonSummaryViewResultSchema,
+  ),
   find_changed_behavior: evidenceResultOf(changedBehaviorResultSchema),
   build_call_path: evidenceResultOf(callPathResultSchema),
   correlate_static_and_runtime: evidenceResultOf(

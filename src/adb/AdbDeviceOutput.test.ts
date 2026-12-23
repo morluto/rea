@@ -122,6 +122,196 @@ describe("parseAdbDevicesOutput", () => {
   });
 });
 
+it("reads a renamed mDNS instance with spaces as one serial beside other transports", () => {
+  const lines = [
+    "192.0.2.42:5555        device product:kara model:AFTKA device:kara transport_id:17",
+    "adb-R52PBERWOI2-n5VvgJ (3)._adb-tls-connect._tcp device product:gts9uwifixx model:SM_X910 device:gts9uwifi transport_id:8",
+    "adb-R5PFD4H32S0-41WJ0t (2)._adb-tls-connect._tcp device product:b0quew model:SM_S908U1 device:b0q transport_id:160",
+    "adb-R59GRUR6TCP-SMdhvb._adb-tls-connect._tcp device product:gta4lwifixx model:SM_T500 device:gta4lwifi transport_id:7",
+    "adb-LMN222OPQ33-Ab12Cd (2)._adb-tls-connect._tcp unauthorized transport_id:9",
+    "adb-LMN222OPQ33-Ab12Cd (2)._adb-tls-connect._tcp\toffline",
+  ];
+  const { devices, unparsedLines } = parseAdbDevicesOutput(
+    ["List of devices attached", ...lines, ""].join("\n"),
+  );
+  expect(unparsedLines).toEqual({ sample: [], total: 0 });
+  expect(
+    devices.map(
+      ({ serial, state, transport, product, model, device, kind }) => ({
+        serial,
+        state,
+        transport,
+        product,
+        model,
+        device,
+        kind,
+      }),
+    ),
+  ).toEqual([
+    {
+      serial: "192.0.2.42:5555",
+      state: "device",
+      transport: "tcp",
+      product: "kara",
+      model: "AFTKA",
+      device: "kara",
+      kind: "unknown",
+    },
+    {
+      serial: "adb-R52PBERWOI2-n5VvgJ (3)._adb-tls-connect._tcp",
+      state: "device",
+      transport: "tcp",
+      product: "gts9uwifixx",
+      model: "SM_X910",
+      device: "gts9uwifi",
+      kind: "unknown",
+    },
+    {
+      serial: "adb-R5PFD4H32S0-41WJ0t (2)._adb-tls-connect._tcp",
+      state: "device",
+      transport: "tcp",
+      product: "b0quew",
+      model: "SM_S908U1",
+      device: "b0q",
+      kind: "unknown",
+    },
+    {
+      serial: "adb-R59GRUR6TCP-SMdhvb._adb-tls-connect._tcp",
+      state: "device",
+      transport: "tcp",
+      product: "gta4lwifixx",
+      model: "SM_T500",
+      device: "gta4lwifi",
+      kind: "unknown",
+    },
+    {
+      serial: "adb-LMN222OPQ33-Ab12Cd (2)._adb-tls-connect._tcp",
+      state: "unauthorized",
+      transport: "tcp",
+      product: null,
+      model: null,
+      device: null,
+      kind: "unknown",
+    },
+    {
+      serial: "adb-LMN222OPQ33-Ab12Cd (2)._adb-tls-connect._tcp",
+      state: "offline",
+      transport: "tcp",
+      product: null,
+      model: null,
+      device: null,
+      kind: "unknown",
+    },
+  ]);
+  const reported = (line: string, token: string) => ({
+    status: "reported",
+    decimal: token,
+    source_token: token,
+    source_line: line,
+  });
+  expect(devices.map(({ transport_identity }) => transport_identity)).toEqual([
+    reported(lines[0]!, "17"),
+    reported(lines[1]!, "8"),
+    reported(lines[2]!, "160"),
+    reported(lines[3]!, "7"),
+    reported(lines[4]!, "9"),
+    { status: "not_reported", source_token: null, source_line: lines[5] },
+  ]);
+});
+
+it("keeps USB, emulator, and no-permissions rows unchanged in a listing with spaced serials", () => {
+  const lines = [
+    "emulator-5554          device product:sdk_gphone64_arm64 model:sdk_gphone64_arm64 device:emu64a transport_id:1",
+    "07ef9c2a               device usb:1-1 product:raven model:Pixel_6_Pro device:raven transport_id:2",
+    "R58N12AB34C            unauthorized usb:1-2 transport_id:3",
+    "R58N12AB34D\tunauthorized",
+    "0123456789ABCDEF       no permissions (user tester is not in the plugdev group); see [http://developer.android.com/tools/device.html] usb:1-3 transport_id:4",
+    "adb-R52PBERWOI2-n5VvgJ (3)._adb-tls-connect._tcp device product:gts9uwifixx model:SM_X910 device:gts9uwifi transport_id:8",
+  ];
+  const { devices, unparsedLines } = parseAdbDevicesOutput(
+    ["List of devices attached", ...lines, ""].join("\n"),
+  );
+  expect(unparsedLines).toEqual({ sample: [], total: 0 });
+  expect(
+    devices.map(({ serial, state, transport, model, kind, kind_basis }) => ({
+      serial,
+      state,
+      transport,
+      model,
+      kind,
+      kind_basis,
+    })),
+  ).toEqual([
+    {
+      serial: "emulator-5554",
+      state: "device",
+      transport: "tcp",
+      model: "sdk_gphone64_arm64",
+      kind: "emulator",
+      kind_basis: "emulator_serial_prefix",
+    },
+    {
+      serial: "07ef9c2a",
+      state: "device",
+      transport: "usb",
+      model: "Pixel_6_Pro",
+      kind: "physical",
+      kind_basis: "usb_transport",
+    },
+    {
+      serial: "R58N12AB34C",
+      state: "unauthorized",
+      transport: "usb",
+      model: null,
+      kind: "physical",
+      kind_basis: "usb_transport",
+    },
+    {
+      serial: "R58N12AB34D",
+      state: "unauthorized",
+      transport: "unknown",
+      model: null,
+      kind: "unknown",
+      kind_basis: "none",
+    },
+    {
+      serial: "0123456789ABCDEF",
+      state: "no permissions",
+      transport: "usb",
+      model: null,
+      kind: "physical",
+      kind_basis: "usb_transport",
+    },
+    {
+      serial: "adb-R52PBERWOI2-n5VvgJ (3)._adb-tls-connect._tcp",
+      state: "device",
+      transport: "tcp",
+      model: "SM_X910",
+      kind: "unknown",
+      kind_basis: "none",
+    },
+  ]);
+});
+
+it("anchors the state before the trailing fields, not on a word inside the serial", () => {
+  const { devices, unparsedLines } = parseAdbDevicesOutput(
+    [
+      "adb-device offline (2)._adb._tcp device transport_id:5",
+      "adb-R52PBERWOI2-n5VvgJ (3)._adb-tls-connect._tcp device then prose transport_id:6",
+      "",
+    ].join("\n"),
+  );
+  expect(devices.map(({ serial, state }) => [serial, state])).toEqual([
+    ["adb-device offline (2)._adb._tcp", "device"],
+  ]);
+  expect(unparsedLines).toEqual({
+    sample: [
+      "adb-R52PBERWOI2-n5VvgJ (3)._adb-tls-connect._tcp device then prose transport_id:6",
+    ],
+    total: 1,
+  });
+});
+
 describe("ADB daemon startup notices", () => {
   it("recognizes daemon startup notices instead of failing the listing", () => {
     const output = [
@@ -525,10 +715,6 @@ it("uses only the final transport field and distinguishes a missing field", () =
   });
 });
 
-// AOSP `transport.cpp append_transport()` substitutes this placeholder when the transport has no
-// serial to report, which `client/usb_linux.cpp` keeps for a device that cannot report one during
-// early bringup (http://b/20883914). It contains spaces, and the long listing pads it with `%-22s`,
-// so the serial column is not one `\S+` token — and it names no device, so it is not an identity.
 it("parses the placeholder adb prints for a transport with no serial", () => {
   const output = [
     "List of devices attached",
@@ -559,7 +745,6 @@ it("parses the placeholder adb prints for a transport with no serial", () => {
       kind: "physical",
     },
   ]);
-  // The transport ID is what still identifies each of them.
   expect(devices[0]?.transport_identity).toMatchObject({
     status: "reported",
     decimal: "2",
@@ -571,8 +756,6 @@ it("parses the placeholder adb prints for a transport with no serial", () => {
 });
 
 it("keeps the other attached devices when one transport has no serial", () => {
-  // `AdbDeviceOperations` rejects any unparsed line outright, so a placeholder the pattern missed
-  // removed every healthy device from the result as well.
   const output = [
     "List of devices attached",
     "emulator-5554\tdevice",

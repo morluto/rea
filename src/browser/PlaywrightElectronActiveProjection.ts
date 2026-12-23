@@ -133,7 +133,6 @@ const hasObservedPreloadConfiguration = (
 ): boolean =>
   observations.observedEventFamilies.includes("preload-configuration");
 
-/** Project one provider hook snapshot into the canonical public result. */
 export const projectElectronActiveCapture = (
   paths: ElectronCapturePaths,
   actions: ElectronActiveObservationResult["actions"],

@@ -39,9 +39,9 @@ const inputCleanupFailure = (cause: unknown): unknown => {
   return error.cause;
 };
 
-const mockDryRunOwnershipAdmission = (): void => {
+const mockDryRunHostAdmission = (): void => {
   const probe = vi
-    .spyOn(captureCapability, "processCaptureOwnershipRefusal")
+    .spyOn(captureCapability, "processCaptureHostRefusal")
     .mockReturnValue(undefined);
   onTestFinished(() => {
     probe.mockRestore();
@@ -89,7 +89,6 @@ describe("process CLI error projection", () => {
           analysisErrorProjectionSchema.parse(projection).remediation.action;
         expect(action).not.toContain("SECRET");
         expect(action).not.toMatch(/\bretry\b/iu);
-        // The caller receives the process boundary's own recovery.
         expect(action).toBe(PROCESS_UNEXPECTED_FAILURE_REMEDIATION);
       } finally {
         read.mockRestore();
@@ -224,7 +223,6 @@ it("keeps a physical read primary when its cause is also the abort reason", asyn
   }
 });
 
-/** The process CLI's input-file refusal, naming whether reading or parsing failed. */
 const inputFileIssue = (fileReason: string) => ({
   path: ["input_file"],
   reason: "invalid_value",
@@ -365,7 +363,7 @@ describe("process CLI final cleanup cancellation", () => {
   ] as const)(
     "preserves the $kind outcome through final input cleanup (cancelled: $cancel)",
     async ({ kind, cancel }) => {
-      if (kind === "plan") mockDryRunOwnershipAdmission();
+      if (kind === "plan") mockDryRunHostAdmission();
       const root = await createTestTempDirectory(
         "rea-process-cli-final-close-",
       );
@@ -519,7 +517,6 @@ it("reports a comparison capture whose file close fails as incomplete cleanup", 
         diagnostics: { reason: "injected file close failure" },
       },
     });
-    // The handle stays with its owner rather than being reported closed.
     expect(owner?.handle.fd).toBeGreaterThanOrEqual(0);
   } finally {
     close.mockRestore();
@@ -541,7 +538,6 @@ it("retries a transient comparison capture close refusal through its owner", asy
     expect(await compareProcessCaptureFiles(path, path)).toMatchObject({
       operation: "compare_process_captures",
     });
-    // The refused close and its retry, then the right capture's close.
     expect(close).toHaveBeenCalledTimes(3);
   } finally {
     close.mockRestore();
@@ -621,7 +617,7 @@ it.each([
 ])(
   "keeps the typed plan failure through final input close (fails: $cleanupFails; cancelled: $cancel)",
   async ({ cleanupFails, cancel }) => {
-    mockDryRunOwnershipAdmission();
+    mockDryRunHostAdmission();
     const root = await createTestTempDirectory(
       "rea-process-cli-primary-close-",
     );
@@ -659,8 +655,6 @@ it.each([
     const closingScope = vi
       .spyOn(ArtifactResourceScope.prototype, "close")
       .mockImplementationOnce(async function (this: ArtifactResourceScope) {
-        // A real descriptor is retained at the final input-scope boundary;
-        // this supplies cleanup authority, not a fabricated ownership receipt.
         this.retain({ kind: "file-handle", resource: path, handle: owner });
         await realScopeClose.call(this);
       });
@@ -717,7 +711,7 @@ it.each([
 it.each(["plan", "invalid"] as const)(
   "retains %s and cancellation while final descriptor cleanup fails",
   async (kind) => {
-    mockDryRunOwnershipAdmission();
+    mockDryRunHostAdmission();
     const root = await createTestTempDirectory("rea-process-mixed-final-");
     const path = join(root, "scenario.json");
     await writeFile(
@@ -850,7 +844,7 @@ it("retains both prior process and input cleanup authority", async () => {
 });
 
 it("retains prior error and late cancellation with successful cleanup", async () => {
-  mockDryRunOwnershipAdmission();
+  mockDryRunHostAdmission();
   const root = await createTestTempDirectory("rea-process-cli-late-success-");
   const path = join(root, "scenario.json");
   await writeFile(

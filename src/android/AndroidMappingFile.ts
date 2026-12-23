@@ -43,7 +43,6 @@ interface MappingRead {
   readonly deadline: AndroidMappingReadDeadline | undefined;
 }
 
-/** Select the first recorded interruption before cleanup changes its outer tag. */
 const mappingInterruption = (
   read: MappingRead,
   cause: unknown,
@@ -83,7 +82,6 @@ const mappingCapacityAllowance = (limit: LimitRef) =>
         narrowing: "Select a smaller mapping index.",
       });
 
-/** Classify the read's primary failure as the caller's selection where it is one. */
 const readFailurePrimary = (
   cause: unknown,
   read: MappingRead,
@@ -134,7 +132,6 @@ const readFailurePrimary = (
     "mapping_path",
   );
   if (selected !== undefined) return selected;
-  // The scope can refuse admission during shutdown before any physical read.
   if (
     owned?.reason === "unavailable" &&
     owned.cleanup === undefined &&
@@ -150,7 +147,6 @@ const readFailurePrimary = (
   });
 };
 
-/** Preserve the read's outcome, any later interruption, and its descriptor lease. */
 const readFailure = (cause: unknown, read: MappingRead): AnalysisError => {
   const primary = readFailurePrimary(cause, read);
   if (
@@ -170,11 +166,6 @@ const readFailure = (cause: unknown, read: MappingRead): AnalysisError => {
   );
 };
 
-/**
- * Read and parse one caller-selected R8/ProGuard mapping as a bounded,
- * identity-checked regular file. Failed descriptor cleanup stays owned by the
- * caller's resource scope.
- */
 export const readAndroidMapping = async (
   path: string,
   operation: string,
@@ -199,9 +190,6 @@ export const readAndroidMapping = async (
     return err(readFailure(cause, read));
   }
   const file = { path, sha256: snapshot.sha256, bytes: snapshot.bytes.length };
-  // Only parsed facts are reused. The selected regular file is re-read and
-  // identity-checked on every call; path/identity metadata always comes from it.
-  // Parser options are fixed for this provider lifetime, independent of APKs.
   if (cached?.file.sha256 === file.sha256 && cached.file.bytes === file.bytes)
     return ok({ file, mapping: cached.mapping });
   const malformed = (message: string) =>
@@ -212,7 +200,6 @@ export const readAndroidMapping = async (
     );
   let text: string;
   try {
-    // A mapping file saved by an editor may start with a BOM signature.
     text = decodeStrictUtf8(snapshot.bytes, "strip-signature");
   } catch {
     return malformed(`Mapping file is not valid UTF-8: ${path}`);

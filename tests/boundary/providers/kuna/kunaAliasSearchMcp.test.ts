@@ -22,11 +22,6 @@ import {
 
 const test = mcpTest.skipIf(process.platform === "win32");
 
-/**
- * Kuna's inventory for the versioned ELF in #8330: two entries share the
- * source-export alias `audit_transform`, each has a generated `sub_` alias,
- * and one repeats its primary name among its aliases.
- */
 const VERSIONED = [
   { name: "main", addr: "0x1000" },
   {
@@ -103,7 +98,6 @@ test("searches the aliases exact lookup accepts without listing them as procedur
     "rea-kuna-alias-search-",
     { functions: VERSIONED },
   );
-  // The listing keeps one row per entry under its primary name.
   expect((await observe("list_procedures", {})).normalized_result).toEqual([
     { address: "0x1000", value: "main" },
     audit(1),
@@ -126,8 +120,6 @@ test("searches the aliases exact lookup accepts without listing them as procedur
   expect(await search({ pattern: "SUB_1334", case_sensitive: true })).toEqual(
     [],
   );
-  // A primary-name match carries no alias; one also matching an alias keeps
-  // the primary value, and an alias repeating the primary name is not listed.
   expect(await search({ pattern: "audit_v1" })).toEqual([audit(1)]);
   expect(await search({ pattern: "audit" })).toEqual(shared);
   expect(await search({ pattern: "^sub_", mode: "regex" })).toEqual([
@@ -136,8 +128,6 @@ test("searches the aliases exact lookup accepts without listing them as procedur
   ]);
   expect(await search({ pattern: "absent_alias" })).toEqual([]);
 
-  // Exact lookup and search agree: a unique alias resolves, and a shared one
-  // stays ambiguous with both entries.
   expect(
     (await observe("procedure_address", { procedure: "sub_1334" }))
       .normalized_result,
@@ -150,7 +140,6 @@ test("searches the aliases exact lookup accepts without listing them as procedur
     "0x1334, 0x133a",
   );
 
-  // Retained summary pages carry which name matched.
   const summary = (await call("search_procedures", {
     pattern: "audit_transform",
     detail: "summary",

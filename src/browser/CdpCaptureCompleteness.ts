@@ -28,7 +28,6 @@ const POLICY_REASONS = new Set<BrowserExclusionReason>([
   "out_of_target_scope",
 ]);
 
-/** Mutable adapter ledger projected into immutable, canonical completeness v2. */
 export class CdpCaptureCompleteness {
   readonly #initialAttachLimited: readonly BrowserSection[];
   readonly #policyFiltered = new Set<BrowserSection>();

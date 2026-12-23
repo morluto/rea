@@ -192,8 +192,6 @@ it("resolves an unchanged URL object's toString target", () => {
   ]);
 });
 
-// Coercing a URL object reads its conversion methods through URL.prototype
-// and its prototype chain; an explicit toString() call reads one of them.
 it.each([
   ["URL.prototype escapes", "configure(URL.prototype);", "socket.toString()"],
   [
@@ -280,6 +278,40 @@ it("keeps exact literal targets exact", () => {
       "call:fetch",
       undefined,
     ),
+  ]);
+});
+
+it("removes URL userinfo from absolute and scheme-relative targets alike", () => {
+  expect(
+    endpoints(`
+        fetch("https://user:secret@api.example.test/items");
+        new WebSocket("//user:secret@api.example.test/socket");
+        navigator.sendBeacon("//user@api.example.test/beacon?id=1#part");
+        new EventSource("/\\\\user:secret@api.example.test/events");
+        fetch("/users/@me");
+      `),
+  ).toEqual([
+    expectedNetworkEndpoint(
+      "https://api.example.test/items",
+      "call:fetch",
+      undefined,
+    ),
+    expectedNetworkEndpoint(
+      "//api.example.test/socket",
+      "call:WebSocket",
+      undefined,
+    ),
+    expectedNetworkEndpoint(
+      "//api.example.test/beacon?id=1#part",
+      "call:navigator.sendBeacon",
+      undefined,
+    ),
+    expectedNetworkEndpoint(
+      "/\\api.example.test/events",
+      "call:EventSource",
+      undefined,
+    ),
+    expectedNetworkEndpoint("/users/@me", "call:fetch", undefined),
   ]);
 });
 
@@ -463,8 +495,6 @@ it("resolves net.request from the string an unchanged URL object returns", () =>
   ]);
 });
 
-// A partial value echoes source text, so URL userinfo written in its literals
-// is a transport credential and goes the way exact endpoint values already do.
 it.each([
   [
     'fetch({ url: "https://user:secret@api.example.test/v1" });',
@@ -482,13 +512,8 @@ it.each([
     "new WebSocket('wss://user:secret@api.example.test/' + path);",
     "'wss://api.example.test/' + path",
   ],
+  ["fetch(`https://user:secret@${host}/v1`);", "`https://${host}/v1`"],
   [
-    // The host is dynamic, so the literal is only the start of a URL.
-    "fetch(`https://user:secret@${host}/v1`);",
-    "`https://${host}/v1`",
-  ],
-  [
-    // The escape moves every offset, so the literal is written again.
     'fetch("https://user:secret\\u0040api.example.test/" + path);',
     '"https://api.example.test/" + path',
   ],
@@ -501,7 +526,6 @@ it.each([
     '"https://api.example.test/" + path',
   ],
   [
-    // The userinfo starts in one literal and ends in the next.
     'import { net } from "electron"; net.fetch("https://user:" + "secret@" + host);',
     '"https://" + "" + host',
   ],
@@ -527,8 +551,6 @@ it.each([
 
 it.each([
   'fetch("https://api.example.test" + "/to/" + "user:secret@x" + path);',
-  // The dynamic piece may hold the host and a path, as in
-  // "api.example.test/users/", so the address after it is path text.
   'fetch("https://" + hostAndPath + "person@example.test" + suffix);',
 ])("keeps literals after a URL authority that may be closed: %s", (source) => {
   expect(endpoints(source)).toEqual([
@@ -551,5 +573,60 @@ it("keeps partial expression text that only resembles URL credentials", () => {
       mechanism: "call:fetch",
       resolution: "partial",
     },
+  ]);
+});
+
+it.each(["http", "https"])(
+  "preserves an explicit port and URL identity with a %s base",
+  (scheme) => {
+    const raw = "/\\fixture:placeholder@api.example.test:443/items?q=one#part";
+    const clean = "/\\api.example.test:443/items?q=one#part";
+    const exact = endpoints("fetch(" + JSON.stringify(raw) + ");");
+    expect(exact).toEqual([
+      expectedNetworkEndpoint(clean, "call:fetch", undefined),
+    ]);
+    const page = scheme + "://base.example.test/";
+    const intended = new URL(raw, page);
+    intended.username = "";
+    intended.password = "";
+    expect(new URL(exact[0]!.value, page).href).toBe(intended.href);
+    const partial = endpoints(
+      "fetch(choice ? " + JSON.stringify(raw) + " : dynamic);",
+    );
+    expect(partial).toEqual([
+      expectedNetworkEndpoint(
+        "choice ? " + JSON.stringify(clean) + " : dynamic",
+        "call:fetch",
+        "partial",
+      ),
+    ]);
+  },
+);
+
+it("keeps a credential-bearing reference unresolved when its raw span is unknown", () => {
+  const raw = "/\t/fixture:placeholder@api.example.test:443/items";
+  const literal = JSON.stringify(raw);
+  expect(endpoints("fetch(" + literal + ");")).toEqual([
+    expectedNetworkEndpoint("[redacted endpoint]", "call:fetch", "partial"),
+  ]);
+  expect(endpoints("fetch(choice ? " + literal + " : dynamic);")).toEqual([
+    expectedNetworkEndpoint(
+      'choice ? "[redacted endpoint]" : dynamic',
+      "call:fetch",
+      "partial",
+    ),
+  ]);
+});
+
+it("redacts a transport credential split after a mixed-separator authority", () => {
+  const prefix = JSON.stringify("/\\");
+  expect(
+    endpoints("fetch(" + prefix + ' + "fixture:placeholder@" + dynamic);'),
+  ).toEqual([
+    expectedNetworkEndpoint(
+      prefix + ' + "" + dynamic',
+      "call:fetch",
+      "partial",
+    ),
   ]);
 });

@@ -1,7 +1,7 @@
 import { EventEmitter, once } from "node:events";
 import { readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { expect, it, vi } from "vitest";
@@ -11,12 +11,11 @@ import {
   loadWindowsOwnedProcessClass,
   superviseWindowsOwnedProcess,
 } from "../../scripts/lib/windows-owned-command.mjs";
+import { launcherFailureOf } from "../../src/process/launchFailure.js";
 import { requireWindowsNativeAuthority } from "../../src/windows/WindowsNativeLoader.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { createVerifierCommands } from "../../scripts/lib/verify-commands.mjs";
 import { waitFor } from "../support/testWait.js";
-
-const require = createRequire(import.meta.url);
 
 async function readOptional(path: string): Promise<string | undefined> {
   return readFile(path, "utf8").catch(() => undefined);
@@ -80,10 +79,107 @@ it("imports the source Windows owner without dist using a fake native authority"
   expect(calls).toEqual(["process_spawn", "process_poll", "process_close"]);
 });
 
+it.runIf(process.platform === "win32")(
+  "passes the resolved executable, shebang interpreter or cmd shell to the native owner",
+  async () => {
+    const directory = await createTestTempDirectory(
+      "rea-owned-command-resolution-",
+    );
+    const script = join(directory, "script.js");
+    const shim = join(directory, "tool.cmd");
+    await writeFile(script, "#!/usr/bin/env node\n");
+    await writeFile(shim, "@echo off\r\n");
+    const launches: {
+      executable: string;
+      args: string[];
+      verbatim: boolean;
+    }[] = [];
+    class CaptureOwnedProcess {
+      constructor(
+        executable: string,
+        args: string[],
+        _cwd: string,
+        _env: object,
+        verbatim: boolean,
+      ) {
+        launches.push({ executable: executable.toLowerCase(), args, verbatim });
+      }
+    }
+    for (const command of ["node", script, shim]) {
+      createWindowsOwnedCommand({
+        WindowsOwnedProcess: CaptureOwnedProcess as never,
+        command,
+        arguments: ["sample"],
+        cwd: directory,
+        environment: { PATH: dirname(process.execPath), PATHEXT: ".EXE;.CMD" },
+      });
+    }
+    expect(launches).toEqual([
+      {
+        executable: process.execPath.toLowerCase(),
+        args: ["sample"],
+        verbatim: false,
+      },
+      {
+        executable: process.execPath.toLowerCase(),
+        args: [script, "sample"],
+        verbatim: false,
+      },
+      {
+        executable: (process.env.ComSpec ?? "cmd.exe").toLowerCase(),
+        args: expect.arrayContaining(["/c"]),
+        verbatim: true,
+      },
+    ]);
+  },
+);
+
+it.runIf(process.platform === "win32")(
+  "reports a command that resolves to no file as Node's spawn ENOENT",
+  async () => {
+    const directory = await createTestTempDirectory(
+      "rea-owned-command-missing-",
+    );
+    let launches = 0;
+    class CaptureOwnedProcess {
+      constructor() {
+        launches += 1;
+      }
+    }
+    const start = (command: string) =>
+      createWindowsOwnedCommand({
+        WindowsOwnedProcess: CaptureOwnedProcess as never,
+        command,
+        arguments: ["sample"],
+        cwd: directory,
+        environment: { PATH: directory, PATHEXT: ".EXE;.CMD" },
+      });
+
+    for (const command of ["rea-missing-tool", ".\\rea-missing-tool.exe"])
+      expect(() => start(command)).toThrow(
+        expect.objectContaining({
+          message: `spawn ${command} ENOENT`,
+          code: "ENOENT",
+          syscall: `spawn ${command}`,
+          path: command,
+          spawnargs: ["sample"],
+        }),
+      );
+    expect(launches).toBe(0);
+
+    start(join(directory, "rea-missing-tool.exe"));
+    expect(launches).toBe(1);
+  },
+);
+
 it.each(["C:\\runtime\\node.exe", "\\\\localhost\\rea-test\\node.exe"])(
   "passes cross-spawn's resolved executable %s to the native owner",
   (executable) => {
-    const parserPath = require.resolve("cross-spawn/lib/parse");
+    const require = createRequire(import.meta.url);
+    const parserPath = join(
+      dirname(require.resolve("cross-spawn")),
+      "parse.js",
+    );
     require(parserPath);
     const parserModule = require.cache[parserPath];
     if (parserModule === undefined)
@@ -95,12 +191,14 @@ it.each(["C:\\runtime\\node.exe", "\\\\localhost\\rea-test\\node.exe"])(
         received = arguments_;
       }
     }
-    parserModule.exports = () => ({
-      command: "node",
-      file: executable,
-      args: ["-e", "code"],
-      options: {},
-    });
+    parserModule.exports = {
+      parse: () => ({
+        command: "node",
+        executableFile: executable,
+        args: ["-e", "code"],
+        options: {},
+      }),
+    };
     try {
       createWindowsOwnedCommand({
         WindowsOwnedProcess: CaptureOwnedProcess as never,
@@ -108,6 +206,7 @@ it.each(["C:\\runtime\\node.exe", "\\\\localhost\\rea-test\\node.exe"])(
         arguments: ["-e", "code"],
         cwd: undefined,
         environment: {},
+        verbatimArguments: true,
       });
     } finally {
       parserModule.exports = originalParser;
@@ -115,6 +214,7 @@ it.each(["C:\\runtime\\node.exe", "\\\\localhost\\rea-test\\node.exe"])(
 
     expect(received?.[0]).toBe(executable);
     expect(received?.[1]).toEqual(["-e", "code"]);
+    expect(received?.[4]).toBe(true);
     expect(received?.[5]).toMatchObject({ protocolStdin: false });
   },
 );
@@ -126,7 +226,7 @@ it("supervises protocol stdin errors until the owned job and stream close", asyn
   const WindowsOwnedProcess = await loadWindowsOwnedProcessClass();
   const child = createWindowsOwnedCommand({
     WindowsOwnedProcess,
-    command: "ignored.exe",
+    command: "C:\\ignored.exe",
     arguments: [],
     stdin: "pipe",
     cwd: undefined,
@@ -448,6 +548,28 @@ it
           },
         ),
       ).resolves.toEqual({ stdout: "0", stderr: "" });
+    } finally {
+      await commands.close();
+    }
+  },
+);
+
+it.runIf(process.platform === "win32")(
+  "gives a verifier a missing command as a launch refusal",
+  async () => {
+    const commands = await createVerifierCommands();
+    try {
+      const failure: unknown = await commands
+        .exec("rea-missing-tool", ["version"], { timeout: 10_000 })
+        .then(
+          () => undefined,
+          (cause: unknown) => cause,
+        );
+      expect(launcherFailureOf(failure)).toMatchObject({
+        kind: "missing",
+        code: "ENOENT",
+        executable: "rea-missing-tool",
+      });
     } finally {
       await commands.close();
     }

@@ -136,7 +136,7 @@ it("renders Ghidra selector recovery without losing existing-project caveats", (
   if (!config.ok) throw config.error;
   const failure = projectSessionError(
     "procedure_pseudo_code",
-    new GhidraSessionError(
+    GhidraSessionError.create(
       "remote",
       "Unknown Ghidra procedure: missing",
       {},

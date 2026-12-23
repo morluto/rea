@@ -4,27 +4,17 @@ import {
   int32LE as int32,
 } from "../../src/native/BinaryInteger.fixture.js";
 
-/**
- * Write .NET resource sets as System.Resources.ResourceWriter does: names in
- * ordinal order, hash and position tables sorted by hash, the hash table
- * aligned to 8 bytes with "PAD". With the default reader and set type names,
- * the bytes equal .NET Framework 4.x ResourceWriter output for the same
- * values.
- */
-
 export const NET_FRAMEWORK_RESOURCE_READER =
   "System.Resources.ResourceReader, mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089";
 export const RUNTIME_RESOURCE_SET = "System.Resources.RuntimeResourceSet";
 
 export interface DotnetResourceFixtureValue {
-  /** Version 2 type code, or a user type name for a serialized value. */
   readonly type: number | { readonly userType: string };
   readonly payload: Buffer;
 }
 
 const int7 = (value: number): Buffer => encodeUleb(value >>> 0);
 
-/** A BinaryWriter string: 7-bit byte length, then UTF-8. */
 const binaryString = (text: string): Buffer => {
   const bytes = Buffer.from(text, "utf8");
   return Buffer.concat([int7(bytes.length), bytes]);
@@ -75,7 +65,6 @@ export const resourceDouble = (value: number): DotnetResourceFixtureValue => ({
   payload: fixed(8, (bytes) => bytes.writeDoubleLE(value)),
 });
 
-/** System.Decimal from its unscaled integer and scale. */
 export const resourceDecimal = (
   unscaled: bigint,
   scale: number,
@@ -95,7 +84,6 @@ export const resourceDecimal = (
   };
 };
 
-/** DateTime.ToBinary(): ticks with the kind in the top two bits. */
 export const resourceDateTime = (
   ticks: bigint,
   kind: 0 | 1 | 2,
@@ -129,7 +117,6 @@ export interface DotnetResourcesFixtureOptions {
   readonly resourceSetType?: string;
 }
 
-/** Ordinal UTF-16 code unit order, as String.CompareOrdinal. */
 const ordinal = (left: string, right: string): number =>
   left < right ? -1 : left > right ? 1 : 0;
 
@@ -170,7 +157,6 @@ export const dotnetResourcesFile = (
     dataLength += data.length;
     return entry;
   });
-  // Array.Sort(keys, items) is not stable, but distinct names rarely share a hash.
   table.sort((left, right) => left.hash - right.hash);
 
   const head = Buffer.concat([

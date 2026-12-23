@@ -42,18 +42,17 @@ describe("CLI --sensitive-value parser diagnostics", () => {
     {
       name: "camel-case declaration",
       arguments: [...CAPTURE, "har", `--sensitiveValue=${LITERAL}`],
-      // The parser refuses the schema key spelling; its value stays redacted.
       message:
         "Unknown flag: --sensitiveValue. Did you mean --sensitive-value?",
     },
     {
-      // Incur removes builtin output flags before reading the declared value.
-      name: "builtin flag before the declared value",
+      name: "declared value spelled like a builtin flag",
       arguments: [
         ...CAPTURE,
         "har",
         "--sensitive-value",
         "--json",
+        "--sensitive-value",
         LITERAL,
         `--no-${LITERAL}`,
       ],
@@ -135,7 +134,6 @@ describe("CLI --sensitive-value parser diagnostics", () => {
         retryable: false,
       });
 
-      // An accepted output value is honored, so the service failure is JSON.
       const accepted = await cli.run({
         arguments: [
           ...CAPTURE,
@@ -232,7 +230,6 @@ describe("CLI --sensitive-value output-value diagnostics", () => {
         '[REDACTED] format: "bogus". [REDACTED] one of: toon, json, yaml, md, jsonl',
     },
     {
-      // Codes and keys identify the contract, not caller text.
       name: "code and key",
       declared: ["UNKNOWN", "code", "message"],
       arguments: ["--format", "bogus"],

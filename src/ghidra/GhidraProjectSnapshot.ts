@@ -31,11 +31,9 @@ import type { JsonValue } from "../domain/jsonValue.js";
 import type { GhidraProjectSelection } from "../config/ghidraExistingProject.js";
 import { ghidraProgramNameSchema } from "../config/ghidraExistingProject.js";
 
-/** Reason for a selected project whose content no longer matches its committed profile. */
 const GHIDRA_PROJECT_PROFILE_MISMATCH =
   "Selected Ghidra project content no longer matches the profile committed by open_binary; when it changed is not established";
 
-/** Classify file cancellation/cleanup before the generic provider boundary. */
 const projectFileOperation = async <Value>(
   path: string,
   operation: string,
@@ -52,7 +50,6 @@ const projectFileOperation = async <Value>(
   }
 };
 
-/** The selected project content, committed before provider or snapshot admission. */
 export const ghidraProjectCommitmentSchema = z.strictObject({
   configured_path: z.string().refine(isAbsolute),
   project_path: z.string().refine(isAbsolute),
@@ -100,7 +97,6 @@ const validateProject = async (root: string, name: string): Promise<void> => {
     );
 };
 
-/** One sorted traversal owns the exact selected pair; unrelated sibling projects are ignored. */
 const visitProject = async (
   root: string,
   name: string,
@@ -124,7 +120,6 @@ const visitProject = async (
   for (const entry of entriesFor(name)) await walk(entry);
 };
 
-/** Streaming SHA-256 bounds content buffers to 64 KiB and retains failed descriptor cleanup. */
 export const fingerprintGhidraProject = async (
   root: string,
   name: string,
@@ -179,9 +174,6 @@ export const resolveGhidraProject = async (
     "resolve_analysis_profile",
     async () => {
       assertArtifactReadActive(signal);
-      // Admit the caller's exact marker before canonicalizing its parent.
-      // Darwin realpath(file/..) can succeed despite native lookup rejecting
-      // that traversal; hashing the canonical sibling would select a new input.
       const marker = await lstat(selection.path).catch(absentProjectEntry);
       if (marker === undefined)
         throw selectionFailure(
@@ -235,7 +227,6 @@ const pathsOverlap = (first: string, second: string): boolean => {
 
 const COPY_BUFFER_BYTES = 256 * 1024;
 
-/** Copy the selected pair through owned descriptors and match its committed content. */
 export const copyExistingGhidraProject = async (
   sourcePath: string,
   destinationRoot: string,
@@ -304,8 +295,6 @@ export const copyExistingGhidraProject = async (
       signal,
     );
     if (hash.digest("hex") !== expectedSha256)
-      // A digest mismatch shows only that the project differs from its
-      // committed profile, not when it changed relative to this copy.
       throw new AnalysisArtifactChangedError(
         "open_binary",
         sourcePath,

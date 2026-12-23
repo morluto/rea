@@ -20,7 +20,6 @@ import { errorMessage } from "../kernel/errorMessage.js";
 export interface StableFileHashOptions {
   readonly signal?: AbortSignal;
   readonly retainFailedClose: (owner: OwnedFileHandle) => unknown;
-  /** Optional synchronous observer invoked with each read slice (reused buffer; copy if retained). */
   readonly onChunk?: (chunk: Buffer) => void;
 }
 
@@ -29,7 +28,6 @@ export interface StableFileIdentity extends StableFileFingerprint {
 }
 
 export interface StableFileObservation extends StableFileIdentity {
-  /** The first two bytes, read from the same descriptor and stream as the hash. */
   readonly prefix: Buffer;
 }
 
@@ -40,7 +38,6 @@ interface StableFileFingerprint {
   readonly bytes: number;
 }
 
-/** Physical hash admission/read failure with no outstanding descriptor cleanup. */
 export class StableFileHashFailure extends Error {
   readonly _tag = "StableFileHashFailure";
   constructor(
@@ -52,11 +49,9 @@ export class StableFileHashFailure extends Error {
   }
 }
 
-/** Read the producing boundary's physical failure without guessing from signal state. */
 export const stableFileHashCause = (cause: unknown): unknown =>
   cause instanceof StableFileHashFailure ? cause.cause : cause;
 
-/** Hash one regular file from its admitted descriptor and verify its path state. */
 export const hashStableFile = async (
   path: string,
   options: StableFileHashOptions,
@@ -64,13 +59,11 @@ export const hashStableFile = async (
   return await readStableFile(path, options, "digest");
 };
 
-/** Hash a stable file and capture exactly its first two bytes from that read. */
 export const observeStableFile = (
   path: string,
   options: StableFileHashOptions,
 ): Promise<StableFileObservation> => readStableFile(path, options, "prefix");
 
-/** Hash and retain the identity of the same verified opened descriptor. */
 export const observeStableFileIdentity = (
   path: string,
   options: StableFileHashOptions,
@@ -128,14 +121,6 @@ async function readStableFile(
   }
 }
 
-/**
- * Hash an admitted descriptor from offset 0 to its admitted size, then verify
- * that `path` still names the same unchanged file. `symlinks` must match the
- * admission that opened the descriptor. The first `prefixBytes` bytes are
- * captured from the same read. A file that changes, grows or shrinks raises
- * `RegularFileChangedError`; an aborted signal raises
- * `RegularFileOperationCancelled`.
- */
 export const hashStableRegularFileDescriptor = async (
   { handle, initial }: StableRegularFileDescriptor,
   path: string,

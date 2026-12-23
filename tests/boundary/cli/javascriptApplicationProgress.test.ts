@@ -47,8 +47,6 @@ for (const command of ["analyze-javascript-application", "analyze"]) {
         .split("\n")
         .map((line) => progressLine.parse(JSON.parse(line)).rea_progress);
       expect(updates[0]?.completed).toBe(0);
-      // Each source reports its start and five worker stages on one stream;
-      // the CLI prints at most one stream line a second, led by the first.
       const streamed = updates.filter(
         ({ stream }) => stream === "javascript_sources",
       );

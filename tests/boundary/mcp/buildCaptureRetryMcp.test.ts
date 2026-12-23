@@ -30,7 +30,6 @@ import { waitFor } from "../../support/testWait.js";
 const call = (client: Client, name: string, args: Record<string, unknown>) =>
   client.callTool({ name, arguments: args });
 
-/** Start a capture on the computer and mark seed and end. */
 const captureSeedAndEnd = async (client: Client, id: string) => {
   await callOk(client, "start_build_capture", { computer_id: id });
   for (const name of ["seed", "end"])
@@ -49,18 +48,15 @@ it("stops a capture whose start reply was lost, and retries that stop before sta
     dropReplies: ["start", "stop", "stop"],
   });
   const id = await startBuildComputer(client, BUILD_REQUEST);
-  // The capture started in the computer, but REA never heard so.
   const lost = parseMcpToolError(
     await call(client, "start_build_capture", { computer_id: id }),
   );
   expect(lost.error.code).not.toBe("invalid_request");
-  // Its stop ran too, unheard; REA keeps the capture until a stop is confirmed.
   const unconfirmed = parseMcpToolError(
     await call(client, "start_build_capture", { computer_id: id }),
   );
   expect(unconfirmed.error.message).toContain("captures/1");
   expect(await captureCalls(rea)).toHaveLength(1);
-  // The third stop is heard: the first capture is released, and a new one starts.
   const started = await callOk(client, "start_build_capture", {
     computer_id: id,
   });
@@ -267,7 +263,6 @@ it("stops a detached capture when the computer closes", async () => {
 });
 
 it("cancels a capture's start when the computer closes while it waits for the opened app's screenshot", async () => {
-  // The start's own screenshot answers at once; the capture's waits until its request is cancelled.
   const { computer, client } = await fakes({ screenshotDelaysMs: [0, 60_000] });
   const id = await startBuildComputer(client, BUILD_REQUEST);
   const screenshots = () =>
@@ -306,7 +301,6 @@ it("reports cancellation and the published bundle when the computer closes durin
   await closed;
 });
 
-/** Capture and export an app the request installs with `install`; the start's result, the bundle's folder and the stand-in's argv for a command. */
 const captureRequest = async (
   { rea, client }: Awaited<ReturnType<typeof fakes>>,
   install: Record<string, unknown>,
@@ -346,7 +340,6 @@ const captureRequest = async (
   return { started, exported, directory, argv };
 };
 
-/** Capture and export an app the request installs from a .deb at `url` after `dependencies`; the stand-in's export argv. */
 const captureDebRequest = async (
   fakeSet: Awaited<ReturnType<typeof fakes>>,
   url: string,
@@ -370,7 +363,6 @@ const captureDebRequest = async (
   };
 };
 
-/** The values given to each `--extra-package` in an argv, in order. */
 const extraPackageFlags = (argv: readonly string[]) =>
   argv.flatMap((value, index) =>
     value === "--extra-package" ? [argv[index + 1]] : [],
@@ -391,8 +383,6 @@ it("exports an app from its .deb file, at the request's URL, when no apt source 
 });
 
 it("exports an app from apt, without the .deb's URL, when an apt source offers the captured version too, keeping its dependencies beside it", async () => {
-  // The capture found notes in noble/universe, so the export installs it by
-  // name; as MyPaint's, its request named librsvg2-common, which GTK only recommends.
   const { started, exported, directory, exportArgv } = await captureDebRequest(
     await fakes({ install: { extraPackages: ["librsvg2-common"] } }),
     "https://downloads.example.com/notes_1.0_amd64.deb",
@@ -512,7 +502,6 @@ it("passes an AppImage request's download to the export in a file, whose bundle 
 it("brings back a bundle whose file list outgrows a command's 1 MiB of output", async () => {
   const fakeSet = await fakes();
   const { outputs, client } = fakeSet;
-  // 1,500 files whose list, about 1.15 MB with their long paths, is more than the 1 MiB exec answers with.
   const long = (letter: string) => letter.repeat(200);
   const extra = join(outputs.bundle, "seed", long("a"), long("b"));
   await mkdir(extra, { recursive: true });

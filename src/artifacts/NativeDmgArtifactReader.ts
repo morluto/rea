@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { regularFileCancellation } from "../filesystem/OwnedRegularFile.js";
 import { mkdtemp, realpath, rm, type FileHandle } from "node:fs/promises";
@@ -43,32 +44,20 @@ import { errorMessage } from "../kernel/errorMessage.js";
 import { RetryableClose } from "../kernel/RetryableClose.js";
 const HDIUTIL = "/usr/bin/hdiutil";
 const HDIUTIL_COMMAND_TIMEOUT_MS = 120_000;
-/**
- * hdiutil rolls back an attach it started when asked to stop with SIGTERM, so
- * owned cleanup asks first and kills what remains only after this grace.
- */
 const HDIUTIL_TERMINATION: ProcessTerminationPolicy = {
   signal: "SIGTERM",
   graceMs: 5_000,
 };
-/** Retained bytes per stream; attach and info plists are far smaller. */
 const HDIUTIL_OUTPUT_BYTES = 16 * 1024 * 1024;
-/** Conditional recovery guidance; a path match never grants attachment ownership. */
 const DMG_EXISTING_ATTACHMENT_RECOVERY =
   "hdiutil refused a private read-only DMG attachment after listing an existing attachment of this image path. If it is still attached, ask its owner to release it when safe, then retry. REA does not borrow or detach existing attachments.";
 const DMG_CHECKSUM_ABSENT_LIMITATION =
   "hdiutil verify found no stored checksum in this disk image, so its integrity was not verified; the root SHA-256 identifies the inventoried bytes.";
 const VERIFY_TRANSIENT_DELAY_MS = 250;
 const VERIFY_UNKNOWN_SETTLE_DELAYS_MS = [250, 500] as const;
-// APFS ejects and busy reporting can lag a detach attempt.
 const DETACH_SETTLE_DELAYS_MS = [250, 500, 1000] as const;
 const delay = (milliseconds: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, milliseconds));
-/**
- * Narrow host seam for tested, shell-free hdiutil lifecycle operations. `run`
- * resolves with any ordinary exit and rejects with the command owner's raw
- * failure, such as an `OwnedCommandFailure` or a launcher's error.
- */
 export interface NativeDmgHost {
   run(
     arguments_: readonly string[],
@@ -80,21 +69,14 @@ export interface NativeDmgHost {
     readonly exitCode: number;
     readonly cause?: unknown;
   }>;
-  /** Wait between detach rechecks; tests may resolve immediately. */
   delay?(milliseconds: number): Promise<void>;
-  /** Retry hdiutil processes whose cleanup failed; rejects while any remains. */
   close?(): Promise<void>;
 }
 
 interface NativeDmgFailureClassification {
   readonly reason: ArtifactReaderFailure["reason"];
   readonly verifyDiagnostic?: string;
-  /**
-   * hdiutil could not recognize the target, for a reason it reported only in
-   * localized text; the cause stays unknown unless the target cannot be opened.
-   */
   readonly unrecognizedImage?: boolean;
-  /** hdiutil found no stored checksum, so verification neither passed nor failed. */
   readonly checksumAbsent?: boolean;
 }
 
@@ -121,10 +103,8 @@ class NativeDmgCommandFailure extends ArtifactReaderFailure {
       ...(options?.cancellation === undefined
         ? {}
         : { cancellation: options.cancellation }),
-      // Only hdiutil verify classifies a DMG failure as integrity.
       integrityCheck:
         failure.reason === "integrity" ? "image-checksum" : undefined,
-      // hdiutil's own verdict that the bytes are not a disk image it reads.
       parseFailure:
         failure.reason === "unsupported"
           ? {
@@ -143,10 +123,9 @@ class NativeDmgCommandFailure extends ArtifactReaderFailure {
   }
 }
 
-const createSystemHost = (
+export const createNativeDmgSystemHost = (
   environment: Readonly<NodeJS.ProcessEnv>,
 ): NativeDmgHost => {
-  // Owns hdiutil processes whose cleanup failed until the reader closes.
   const processes = new ArtifactResourceScope();
   const retained = {
     retain: (owner: { close(): Promise<void> }, resource: string) => {
@@ -183,7 +162,6 @@ const createSystemHost = (
         },
         { signal },
       );
-      // An accepted run exited normally, so it has a numeric status.
       if (typeof snapshot.exitCode !== "number")
         throw invariantViolation("hdiutil completed without an exit status");
       const { stdout, stderr } = capturedProviderOutput(snapshot);
@@ -200,17 +178,12 @@ const createSystemHost = (
   };
   return {
     delay,
-    // Admission retries retained cleanup first and stays blocked while it is
-    // unresolved, so no hdiutil starts beside one REA could not stop.
     run: (arguments_, signal, options) =>
       processes.run(() => runOwned(arguments_, signal, options)),
-    // The reader releases retained commands before and after its close-time
-    // detach, so this retries them without ending admission.
     close: () => processes.retryCleanup(),
   };
 };
 
-/** Read-only macOS DMG adapter that owns attachment and reverse-order detach. */
 export class NativeDmgArtifactReader implements ArtifactReader {
   readonly format = "file" as const;
   private readonly host: NativeDmgHost;
@@ -236,13 +209,12 @@ export class NativeDmgArtifactReader implements ArtifactReader {
     environment: Readonly<NodeJS.ProcessEnv>,
     host?: NativeDmgHost,
   ) {
-    // The system host mounts through this host's hdiutil.
     if (HOST_PLATFORM.platform !== "darwin" && host === undefined)
       throw new ArtifactReaderFailure(
         "unavailable",
         "Native DMG traversal is available only on macOS",
       );
-    this.host = host ?? createSystemHost(environment);
+    this.host = host ?? createNativeDmgSystemHost(environment);
   }
 
   async *entries(
@@ -259,7 +231,6 @@ export class NativeDmgArtifactReader implements ArtifactReader {
         limitations: [DMG_CHECKSUM_ABSENT_LIMITATION],
       });
     const prefix = basename(this.path);
-    // The attached directory declares its own coverage; silence stays unknown.
     const entries = declaredArtifactEntries(directory, signal, {
       onCoverage: (coverage) => options?.onCoverage?.(coverage),
       onOmission: (omission) =>
@@ -311,8 +282,6 @@ export class NativeDmgArtifactReader implements ArtifactReader {
     await Promise.allSettled(this.#activeDirectoryOperations);
     await this.#closeVerificationProbeHandle();
     await this.#closeMountedDirectory();
-    // An hdiutil whose cleanup failed may still change attachments, so it is
-    // released before detaching.
     const retained = await this.#releaseRetainedCommands();
     if (retained !== undefined)
       throw ArtifactReaderFailure.withCleanup(retained.cause, retained.cleanup);
@@ -337,7 +306,6 @@ export class NativeDmgArtifactReader implements ArtifactReader {
           "hdiutil attachment ownership remains unknown",
       );
     }
-    // Detach and inventory commands run during close can be retained too.
     const retainedDuringClose = await this.#releaseRetainedCommands();
     if (detachFailure === undefined && retainedDuringClose !== undefined)
       throw ArtifactReaderFailure.withCleanup(
@@ -369,7 +337,6 @@ export class NativeDmgArtifactReader implements ArtifactReader {
       );
   }
 
-  /** Retry hdiutil processes whose cleanup failed; report any that remain. */
   async #releaseRetainedCommands(): Promise<
     | {
         readonly cause: unknown;
@@ -420,7 +387,6 @@ export class NativeDmgArtifactReader implements ArtifactReader {
         detachFailure ??= failure;
       }
     }
-    // APFS container detach may briefly leave its backing image listed.
     for (const delayMs of DETACH_SETTLE_DELAYS_MS) {
       if (remainingDevices.length === 0) break;
       await (this.host.delay ?? delay)(delayMs);
@@ -459,7 +425,6 @@ export class NativeDmgArtifactReader implements ArtifactReader {
     }
   }
 
-  /** Detach one device; return the failure only while it remains attached. */
   async #detach(device: string): Promise<unknown> {
     try {
       await runChecked(this.host, ["detach", device], undefined, {
@@ -483,7 +448,6 @@ export class NativeDmgArtifactReader implements ArtifactReader {
     }
   }
 
-  /** Treat unknown hdiutil state as attached during cleanup. */
   async #isAttached(device: string): Promise<boolean> {
     try {
       const parsed = await this.#readInfo();
@@ -621,7 +585,6 @@ export class NativeDmgArtifactReader implements ArtifactReader {
       } catch (cause: unknown) {
         if (!(cause instanceof NativeDmgCommandFailure)) throw cause;
         this.#provenance.push(command(arguments_, ["read"], cause.exitCode));
-        // No stored checksum (e.g. raw UDRW): attach with integrity unverified.
         if (cause.checksumAbsent) {
           this.#checksumAbsent = true;
           return;
@@ -642,15 +605,10 @@ export class NativeDmgArtifactReader implements ArtifactReader {
               },
             );
         }
-        // An explicit resource refusal can outlast the initial settle window
-        // after image creation. Its retries share the existing command deadline;
-        // an ambiguous localized refusal keeps only the short diagnostic probe.
         const delayMs =
           cause.verifyDiagnostic === "Resource temporarily unavailable"
             ? VERIFY_TRANSIENT_DELAY_MS
             : VERIFY_UNKNOWN_SETTLE_DELAYS_MS[attempt];
-        // Retry only the producer's explicit transient diagnostic, or a localized
-        // refusal of a readable target that may be the same, before any mount.
         if (
           (cause.verifyDiagnostic !== "Resource temporarily unavailable" &&
             !cause.unrecognizedImage) ||
@@ -724,8 +682,7 @@ export class NativeDmgArtifactReader implements ArtifactReader {
   }
 
   #throwIfVerificationCancelled(signal: AbortSignal | undefined): void {
-    if (signal?.aborted === true)
-      throw this.#cancelledVerification(signal.reason);
+    if (isAborted(signal)) throw this.#cancelledVerification(signal.reason);
   }
 
   async #isUnreadableTarget(
@@ -768,7 +725,7 @@ export class NativeDmgArtifactReader implements ArtifactReader {
       this.#verificationProbeHandle = undefined;
     } catch (cause: unknown) {
       throw ArtifactReaderFailure.withCleanup(
-        signal?.aborted === true
+        isAborted(signal)
           ? this.#cancelledVerification(signal.reason)
           : primaryFailure,
         ArtifactReaderFailure.cleanupObservation(
@@ -777,13 +734,11 @@ export class NativeDmgArtifactReader implements ArtifactReader {
         ),
       );
     }
-    if (signal?.aborted === true)
-      throw this.#cancelledVerification(signal.reason);
+    if (isAborted(signal)) throw this.#cancelledVerification(signal.reason);
     return false;
   }
 }
 
-/** A path match supports recovery advice, never attachment ownership or byte identity. */
 const existingImagePathListed = async (
   path: string,
   info: NativeDmgInfo,
@@ -809,13 +764,6 @@ const existingImagePathListed = async (
   return false;
 };
 
-/**
- * The facts an interrupted or failed owned command reports, in the shape the
- * hdiutil classification reads: a deadline is ETIMEDOUT, and the stop signal
- * and retained output come from the command's snapshot. A command that exited
- * on its own with complete output keeps its exit status even when its cleanup
- * failed afterwards, so a verify exit is still classified from its diagnostics.
- */
 const commandFailureFacts = (cause: unknown): unknown => {
   if (!(cause instanceof OwnedCommandFailure)) return cause;
   const output =
@@ -1020,7 +968,6 @@ const verifyFailureReason = (
   diagnostic: string | undefined,
 ): ArtifactReaderFailure["reason"] | undefined => {
   switch (diagnostic) {
-    // hdiutil follows AppleLanguages, so en-GB and en-AU spell it "recognised".
     case "image not recognized":
     case "image not recognised":
       return "unsupported";
@@ -1048,7 +995,6 @@ const verifyFailureDiagnostic = (
     ?.slice(prefix.length);
 };
 
-// hdiutil localizes the trailing failure reason but not its own status lines.
 const INVALID_CHECKSUM_LINE = /^hdiutil: verify: checksum of ".*" is INVALID$/u;
 const NO_CHECKSUM_LINE = /^hdiutil: verify: ".*" has no checksum\.$/u;
 const UNRECOGNIZED_IMAGE_LINE =
@@ -1063,8 +1009,6 @@ const untranslatedVerifyFailure = (
     return { reason: "integrity" };
   if (lines.some((line) => NO_CHECKSUM_LINE.test(line)))
     return { reason: "unavailable", checksumAbsent: true };
-  // Malformed, unreadable and transiently busy targets all produce this line;
-  // only the localized reason distinguishes them, so the cause stays unknown.
   if (lines.some((line) => UNRECOGNIZED_IMAGE_LINE.test(line)))
     return { reason: "unavailable", unrecognizedImage: true };
   return undefined;

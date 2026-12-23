@@ -21,9 +21,7 @@ import { parseAnalysisInput } from "../AnalysisInput.js";
 
 const OPERATION = "inspect_apk_signature";
 
-/** Shared artifact validation and typed inline Evidence for CLI/MCP. */
 export class ApkSignatureService extends ArtifactProviderService<ApkSignaturePort> {
-  /** Preserve exact selected artifact identity and the decoded signing facts. */
   async inspect(
     rawInput: unknown,
     options?: ExecutionOptions,

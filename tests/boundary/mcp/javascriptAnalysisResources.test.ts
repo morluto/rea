@@ -16,7 +16,6 @@ import { retainedEvidenceReferenceSchema } from "../../../src/domain/evidenceRef
 import type { javascriptFactsViewRequestSchema } from "../../../src/domain/analysisView/javascriptFactsView.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
-// Compile SDK output validators for the tools a test calls, not the whole catalog.
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
 
@@ -24,9 +23,6 @@ it("delivers deadline recovery guidance at initialization before any tool call",
   const { client, transport } = createResourceClient();
   try {
     await client.connect(transport);
-    // Verify delivery from the owning contracts, not a second copy of their prose.
-    // Recovery behavior is exercised below and in analysisSettingsMcp.test.ts;
-    // these assertions do not claim that an agent follows the guidance.
     const instructions = client.getInstructions();
     expect(instructions).toContain(recoveryInstructions(true));
     expect(instructions).toContain(UNTRUSTED_CONTENT_INSTRUCTIONS);
@@ -34,8 +30,6 @@ it("delivers deadline recovery guidance at initialization before any tool call",
     const analysis = catalog.tools.find(
       (tool) => tool.name === "analyze_javascript_application",
     );
-    // The compact input profile may append guidance its schema omits;
-    // serverWorkflowMcp.test.ts owns the exact advertised description.
     expect(analysis?.description).toContain(
       toolContract("analyze_javascript_application").description,
     );
@@ -201,10 +195,6 @@ it("returns a directly usable partial analysis reference for an oversized timeou
     );
   const nextRoot = await createTestTempDirectory("rea-js-timeout-recovery-");
   await writeFile(join(nextRoot, "main.js"), "export const recovered = 9;\n");
-  // This case tests timeout/transport recovery of the full 1500-file result.
-  // Its measured original-error authentication projection is about 736 MiB;
-  // keep finite parent room for retention and later views. The worker remains
-  // at 128 MiB, and the separate parent-capacity case retains its 512 MiB heap.
   const { client, transport, diagnostics } = createResourceClient({
     parentHeapMb: 1536,
   });
@@ -276,9 +266,6 @@ it("returns a directly usable partial analysis reference for an oversized timeou
       operation: "analyze_javascript_application",
       timeout_ms: 1,
     });
-    // Check worker recovery before materializing retained views: those views
-    // independently consume parent capacity. Then prove the old Evidence is
-    // still usable after the server has completed a different analysis.
     await verifyRecovery(client, nextRoot, diagnostics);
     const summaryResponse = await client.callTool({
       name: "inspect_analysis_view",
@@ -380,9 +367,6 @@ const verifyRepeatedSourcePaths = async (
   client: Client,
   source: { readonly kind: "retained-evidence"; readonly evidence_id: string },
 ): Promise<void> => {
-  // Every occurrence is independently identified and sourced. No module
-  // properties are needed, and a full item would retain unrelated data in
-  // the same deliberately heap-constrained server used for recovery.
   const digest = createHash("sha256").update(repeatedSourceText).digest("hex");
   const pageSchema = z.object({
     normalized_result: z.object({

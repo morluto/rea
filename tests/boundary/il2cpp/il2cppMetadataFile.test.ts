@@ -215,10 +215,8 @@ describe("rejected IL2CPP global-metadata", () => {
   ])("refuses %s as malformed metadata before native linking", (_, token) => {
     const fixture = createLinkedIl2cppMetadataFixture({ version: 31 });
     const bytes = Buffer.from(fixture.bytes);
-    // Methods 0 and 1 belong to the same image; the token is at offset 24.
     const first = bytes.readUInt32LE(fixture.record("methods", 0) + 24);
     bytes.writeUInt32LE(token(first), fixture.record("methods", 1) + 24);
-    // The public inventory does not read tokens, so it is unaffected.
     expect(readIl2cppMetadata(bytes).methods).toHaveLength(
       readIl2cppMetadata(fixture.bytes).methods.length,
     );
@@ -269,7 +267,6 @@ describe("rejected IL2CPP global-metadata", () => {
   });
 
   it("rejects record sizes that disagree with counts or index widths", () => {
-    // Not a whole multiple of the record count.
     rejectEdited("record-size-mismatch", (fixture, bytes) =>
       bytes.writeInt32LE(
         fixture.section("methods").count! + 1,
@@ -351,7 +348,6 @@ describe("IL2CPP generic-container extents", () => {
     const oneRecord = createIl2cppMetadataFixture({
       wide: { fillerTypes: 0, genericContainers: 1, parameters: 0 },
     });
-    // A positive count with a partial record.
     rejects(
       mutated(
         (fixture, bytes) =>
@@ -360,7 +356,6 @@ describe("IL2CPP generic-container extents", () => {
       ),
       "record-size-mismatch",
     );
-    // Bytes without a corresponding record.
     rejects(
       mutated(
         (fixture, bytes) =>
@@ -434,7 +429,6 @@ describe("rejected IL2CPP metadata references", () => {
       bytes.writeUInt32LE(9, fixture.record("images", 1) + 9),
     );
     rejectEdited("index-out-of-range", (fixture, bytes) => {
-      // methodStart follows fieldStart in the int32 start block.
       const at = fixture.record("typeDefinitions", 0) + 8 + 3 + 1 + 4 + 4;
       bytes.writeInt32LE(4, at);
     });
@@ -448,7 +442,6 @@ describe("rejected IL2CPP metadata references", () => {
 
   it("rejects a type nested in two declaring types", () => {
     rejectEdited("nested-type-conflict", (fixture, bytes) => {
-      // Two string indices, three 1-byte type indices, generic container, flags.
       const starts = fixture.record("typeDefinitions", 3) + 8 + 3 + 1 + 4;
       bytes.writeInt32LE(0, starts + 16);
       bytes.writeUInt16LE(1, starts + 32 + 8);
@@ -489,7 +482,6 @@ describe("rejected IL2CPP metadata references", () => {
   });
 
   it("rejects nesting cycles and self-nesting", () => {
-    // Type 0 owns nestedTypes entry 0; listing itself there is a self-cycle.
     rejectEdited("nested-type-conflict", (fixture, bytes) =>
       bytes.writeInt32LE(0, fixture.section("nestedTypes").offset),
     );
@@ -648,7 +640,6 @@ describe("IL2CPP metadata coverage checks", () => {
   });
 
   it("rejects a method outside its declaring type's range", () => {
-    // Type 3 owns methods [3, 5); shrinking it strands method 4.
     rejectEdited("declaring-type-mismatch", (fixture, bytes) => {
       const starts = fixture.record("typeDefinitions", 3) + 8 + 3 + 1 + 4;
       bytes.writeUInt16LE(1, starts + 32);
@@ -664,7 +655,6 @@ describe("IL2CPP metadata coverage checks", () => {
   it("preserves a leading byte order mark in names", () => {
     const fixture = createIl2cppMetadataFixture();
     const bytes = Buffer.from(fixture.bytes);
-    // Replace the three bytes of "Add" with a lone UTF-8 byte order mark.
     const at = fixture.stringOffset("Add");
     bytes.set([0xef, 0xbb, 0xbf], at);
     expect(readIl2cppMetadata(bytes).methods[2]?.name).toBe("\ufeff");
@@ -689,7 +679,6 @@ describe("IL2CPP version 39 wide indices", () => {
       const rows = fixtureRows({ wide });
       expect(decoded.types).toEqual(rows.types);
       expect(decoded.methods).toEqual(rows.methods);
-      // The last method declares a type index beyond the narrower widths.
       expect(decoded.methods.at(-1)?.declaring_type).toBe(
         rows.types.length - 1,
       );
@@ -758,7 +747,6 @@ describe("IL2CPP metadata members and string literals", () => {
   );
 
   it("rejects member ranges claimed twice or outside their table", () => {
-    // Type 1 claims field 0 as well, which type 0 already owns.
     rejectEdited("declaring-type-mismatch", (fixture, bytes) => {
       const starts = fixture.record("typeDefinitions", 1) + 8 + 3 + 1 + 4;
       bytes.writeInt32LE(0, starts);

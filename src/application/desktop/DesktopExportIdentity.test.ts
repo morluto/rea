@@ -21,12 +21,10 @@ import {
 import { SQLITE_HEADER } from "../../domain/sqliteFormat.js";
 
 const HOSTNAME = "e81232be457d";
-/** Geany's leak: its mail template took the capture user and the container's host name. */
 const CONFIG = `[ui]\npref_template_mail=ada@${HOSTNAME}\npref_template_developer=ada\nlast=${HOME}/Documents/today.txt\n`;
 const DB = `${SQLITE_HEADER}rows from ${HOSTNAME}`;
 const DCONF_DB = "GVariant database";
 const DCONF = `[org/notes]\nmail='ada@${HOSTNAME}'\nrecent='${HOME}/x'\n`;
-/** A mail setting the user changed from the captured user@host to the value the scrub writes. */
 const MAIL = {
   before: `[ui]\nmail=ada@${HOSTNAME}\n`,
   after: "[ui]\nmail=user@localhost\n",
@@ -36,7 +34,6 @@ const NAMED = `${HOME}/.config/notes/${HOSTNAME}-notes.txt`;
 const KEYED = `{"${HOSTNAME}": {"open": true}, "localhost": {"open": false}}`;
 const EXTRA_CONTENT = [MAIL.before, MAIL.after, "clean\n", KEYED];
 
-/** A capture whose seed names the host and user in a text file, a database and dconf keys. */
 const identityCapture = (
   host: Partial<DesktopApplicationCapture["host"]> = {
     hostname: HOSTNAME,
@@ -66,7 +63,6 @@ const identityCapture = (
   };
 };
 
-/** Export the capture, with a task holding these checks when any are given, and these dconf keys. */
 const exportIdentity = async (
   local: DesktopApplicationCapture,
   checks: readonly unknown[] = [],
@@ -96,7 +92,6 @@ const exportIdentity = async (
   return { result, directory };
 };
 
-/** Every file in a bundle by its path, as text. */
 const bundleFiles = async (directory: string) => {
   const entries = await readdir(directory, {
     recursive: true,
@@ -110,7 +105,6 @@ const bundleFiles = async (directory: string) => {
   return files;
 };
 
-/** The bundle files whose path or content holds the host name, `ada@` or the captured home, sorted. */
 const leaking = (files: ReadonlyMap<string, string>) =>
   [...files]
     .filter(([path, text]) =>

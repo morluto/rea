@@ -8,16 +8,10 @@ import {
 import { CdpCommandRejection } from "./CdpCommandRejection.js";
 import { CdpConnection } from "./CdpConnection.js";
 
-/** Why an optional command left its section without a reply. */
 export type CdpOptionalCommandGap =
   | { readonly _tag: "CdpCommandUnavailable" }
   | { readonly _tag: "CdpMalformedReply"; readonly reply: CdpMalformedReply };
 
-/**
- * Execute an optional CDP method. "Method not found" and a reply that fails
- * its result schema are returned as gaps for the caller's section to record;
- * transport and cancellation failures still propagate.
- */
 export const optionalCdpCommand = async <M extends CdpCommand>(
   context: {
     readonly connection: CdpConnection;

@@ -12,16 +12,17 @@ import {
   type StableArtifactStream,
   artifactFileCompletion,
   ArtifactResourceScope,
+  selectedFileRequirement,
 } from "../../resources/index.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { ElfDebugLinkPort } from "../../ports/binaryDiagnostics/ElfDebugLinkPort.js";
 import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
-import { fixedAllowanceOptions } from "../../domain/fixedAllowanceRemediation.js";
 import {
   ELF_DEBUG_LINK_CANDIDATE_INCOMPLETE_LIMITATION,
   ELF_DEBUG_LINK_CANDIDATE_COMPARISON_INCOMPLETE_LIMITATION,
   ELF_DEBUG_LINK_READ_BUDGETS,
-  MAX_ELF_DEBUG_CANDIDATE_BYTES,
+  DEFAULT_ELF_DEBUG_CANDIDATE_BYTES,
+  elfDebugCandidateBudgetLimit,
   type ElfDebugLink,
   type InspectElfDebugLinkInput,
 } from "../../domain/native/elfDebugLink.js";
@@ -44,7 +45,6 @@ const OPERATION = "inspect_elf_debug_link";
 
 type SelectedField = "path" | "candidate_path";
 
-/** Portable parser over one bounded ELF and an optional caller-selected candidate. */
 export class ElfDebugLinkProvider implements ElfDebugLinkPort {
   readonly identity = ELF_DEBUG_LINK_PROVIDER;
   readonly #resources = new ArtifactResourceScope();
@@ -83,12 +83,9 @@ export class ElfDebugLinkProvider implements ElfDebugLinkPort {
         field = "candidate_path";
         candidatePhase = { report: image, path: input.candidate_path };
         try {
-          // Stream the whole candidate for the debuglink CRC32 and SHA-256.
-          // Only a file within max_file_bytes is retained for ELF decoding;
-          // a larger one keeps just its ELF header.
           candidate = await streamStableArtifact(
             input.candidate_path,
-            MAX_ELF_DEBUG_CANDIDATE_BYTES,
+            input.max_candidate_bytes ?? DEFAULT_ELF_DEBUG_CANDIDATE_BYTES,
             {
               retainBytes: (size) =>
                 size <= input.max_file_bytes ? size : ELF_HEADER_PREFIX_BYTES,
@@ -203,7 +200,6 @@ const unverifiedCandidateObservation = (
   ],
 });
 
-/** Retain the completed stream without restarting an interrupted comparison. */
 const candidatePhaseObservation = (
   phase: CandidatePhase,
   cause: unknown,
@@ -222,7 +218,6 @@ const candidatePhaseObservation = (
   const file = candidateFile(phase, completed, crc32);
   if (artifactFileCompletion(cause)?.cancellation !== undefined)
     return unverifiedCandidateObservation(phase.report, file);
-  // A close failure alone can retain a complete comparison.
   try {
     return verifyElfDebugCandidate(phase.report, file, input);
   } catch {
@@ -230,23 +225,11 @@ const candidatePhaseObservation = (
   }
 };
 
-/** Enough retained bytes for an ELF32 or ELF64 fixed header. */
 const ELF_HEADER_PREFIX_BYTES = 64;
 
-/**
- * A candidate that is missing, unreadable, fails a data read, changed while
- * streamed, or is above the whole-file ceiling cannot be compared. Path-shape refusals, cancellation,
- * and descriptor close failures, including a close that failed after an
- * integrity or limit refusal, still fail the call.
- */
 const candidateUnreadable = (cause: unknown): boolean => {
-  // A failed close keeps the original reason beside the cleanup observation;
-  // it must stay a failure so the pending handle remains visible.
   if (cause instanceof ArtifactReaderFailure)
-    return (
-      cause.cleanup === undefined &&
-      (cause.reason === "integrity" || cause.reason === "limit")
-    );
+    return cause.cleanup === undefined && cause.reason === "integrity";
   if (!(cause instanceof Error) || !("code" in cause)) return false;
   return (
     cause.code === "ENOENT" ||
@@ -273,9 +256,7 @@ const elfDebugLinkFailure = (
     retained,
     imageSnapshot,
   }: {
-    // The completed report before image finalization or a candidate failure.
     readonly retained: AnalysisPartialObservation | undefined;
-    // A fully read image whose ELF decoding then failed keeps its identity.
     readonly imageSnapshot?:
       | { readonly sha256: string; readonly bytes: number }
       | undefined;
@@ -302,6 +283,8 @@ const elfDebugLinkFailure = (
         ),
       fileSize: (failure) => {
         const candidate = field === "candidate_path";
+        const maxCandidateBytes =
+          input.max_candidate_bytes ?? DEFAULT_ELF_DEBUG_CANDIDATE_BYTES;
         return parseLimitConstraint(
           OPERATION,
           "file-size",
@@ -309,30 +292,27 @@ const elfDebugLinkFailure = (
             "elf-debug-link",
             failure.message,
             {
-              name: candidate ? "candidate_bytes" : "max_file_bytes",
-              maximum: candidate
-                ? MAX_ELF_DEBUG_CANDIDATE_BYTES
-                : input.max_file_bytes,
+              name: candidate ? "max_candidate_bytes" : "max_file_bytes",
+              maximum: candidate ? maxCandidateBytes : input.max_file_bytes,
+              ...(failure.observedBytes === undefined
+                ? {}
+                : { required: failure.observedBytes }),
             },
             { cause: failure },
           ),
-          candidate
-            ? fixedAllowanceOptions(
-                "The whole-file debug candidate read allowance",
-                "input",
-                {
-                  limit: MAX_ELF_DEBUG_CANDIDATE_BYTES,
-                  unit: "bytes",
-                },
-              )
-            : {
-                retryable: false,
-                limit: elfReadBudgetLimit(
+          {
+            retryable: false,
+            limit: candidate
+              ? elfDebugCandidateBudgetLimit(
+                  maxCandidateBytes,
+                  selectedFileRequirement(failure).required_value,
+                )
+              : elfReadBudgetLimit(
                   ELF_DEBUG_LINK_READ_BUDGETS,
                   "max_file_bytes",
                   input.max_file_bytes,
                 ),
-              },
+          },
         );
       },
     },

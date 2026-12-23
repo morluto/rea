@@ -143,7 +143,6 @@ it.each(formats)(
     const last = format.directoryOffset + 15 * 8;
     bytes.writeUInt32LE(0xffffffff, last);
     bytes.writeUInt32LE(0xfffffffe, last + 4);
-    // An entry past the 16th is not a directory, whatever the count says.
     bytes.writeUInt32LE(0x1234, last + 8);
     const result = readPeOptionalHeaderStructure(bytes);
     if (!result.ok) throw new Error(result.error.message);

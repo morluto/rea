@@ -18,7 +18,6 @@ export const fridaSessionStatusViewContext = {
   source_parameters: z.strictObject({ session_id: z.string().uuid() }),
 };
 
-/** Summarize captured facts without interpreting caller-authored message payloads. */
 export const projectFridaSessionStatusView = createSummaryReportProjector(
   fridaSessionStatusSchema,
   "Frida session status supports summary views.",

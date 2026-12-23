@@ -18,9 +18,6 @@ import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/j
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
 
-// Inventory completes before the first JavaScript source reaches its 1 ms
-// deadline, so the partial Evidence holds completed artifact facts and
-// explicit unknowns for the sources that were not analyzed.
 const application = async (): Promise<string> => {
   const root = await createTestTempDirectory("rea-js-failure-evidence-");
   await Promise.all(
@@ -90,7 +87,6 @@ cliTest(
     const inline = await cli.run({ arguments: timeoutArguments(root) });
     expect(inline.exitCode).toBe(1);
     const inlineFailure = failureSchema.parse(inline.json);
-    // Without --evidence_output the documented contract is unchanged.
     const inlinePartial = parseEvidence(
       inlineFailure.details.partial_observation,
     );
@@ -176,8 +172,6 @@ cliTest(
   },
 );
 
-// A one-line module finishes well within 5 s; a string-array-style module of
-// 6,000 functions takes several times longer, so it reaches the deadline.
 const slowModule = (): string => {
   const words = Array.from({ length: 4000 }, (_, i) => `w${i.toString(36)}`);
   const key = (i: number, n: number) => `_s(${String((i * 31 + n) % 4000)})`;
@@ -250,8 +244,6 @@ cliTest(
   },
 );
 
-// Drive the real staged publication of the partial Evidence across its
-// commit point, as evidenceOutputPublicationCli does for successful results.
 const publishPartialWithSeam = async (
   cli: TestCli,
   publication: Record<string, unknown>,
@@ -300,13 +292,10 @@ cliTest(
       .extend({
         code: z.literal("cleanup_incomplete"),
         retryable: z.literal(false),
-        // Never same_call while the publication cleanup is unreleased.
         retry_class: z.enum(["change_first", "never"]),
       })
       .parse(reply.json);
     expect(failure.remediation.action).toContain("cleanup");
-    // The success path reports this outcome as details.published,
-    // published_path, bytes and cleanup; the failure keeps the same shape.
     expect(failure.details).toMatchObject({
       published: true,
       published_path: destination,
@@ -429,7 +418,6 @@ cliTest(
       .extend({
         code: z.literal("cleanup_incomplete"),
         retryable: z.literal(false),
-        // Never same_call while the publication cleanup is unreleased.
         retry_class: z.enum(["change_first", "never"]),
       })
       .parse(reply.json);
@@ -531,7 +519,6 @@ cliTest(
       .extend({
         code: z.literal("cleanup_incomplete"),
         retryable: z.literal(false),
-        // Never same_call while the publication cleanup is unreleased.
         retry_class: z.enum(["change_first", "never"]),
       })
       .parse(reply.json);
@@ -546,7 +533,6 @@ cliTest(
       code: "cleanup_incomplete",
       limitation: expect.stringContaining("details.resources"),
     });
-    // Nothing committed, so the complete partial Evidence stays inline.
     expect(parseEvidence(failure.details.partial_observation).operation).toBe(
       "analyze_javascript_application",
     );
@@ -580,11 +566,6 @@ cliTest(
     await mkdir(cacheDirectory, { recursive: true, mode: 0o700 });
     const expectedCacheReal = await realpath(cacheDirectory);
 
-    // The cap below depends on both runs recording the same failure bytes.
-    // The 1 ms source deadline otherwise lands in different phases from run
-    // to run: during the worker launch, the failure also keeps the
-    // interrupted ownership inspection (about 7 KB on macOS). Holding the
-    // worker's runtime directory until the deadline has fired fixes the phase.
     const publication = (fields: Record<string, unknown>) => ({
       ...environment,
       REA_TEST_EVIDENCE_PUBLICATION: JSON.stringify({
@@ -595,8 +576,6 @@ cliTest(
       }),
       NODE_OPTIONS: `--max-old-space-size=2048 --import=${pathToFileURL(resolve("tests/fixtures/evidencePublicationPreload.mjs")).href}`,
     });
-    // Measure the partial observation byte size so the cap admits the record
-    // while the wrapped bundle exceeds it and triggers post-write removal.
     const baseline = await cli.run({
       cwd: work,
       delivery: "budgeted",

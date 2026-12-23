@@ -162,8 +162,6 @@ describe("DOS MZ load-module validation", () => {
   });
 
   it("places wrapped header segments where the DOS loader does", () => {
-    // A COM program wrapped as an EXE: DOS adds the load segment to FFF0 in
-    // 16-bit arithmetic, so CS:IP FFF0:0100 is the module's first byte.
     const bytes = dosMz();
     bytes.writeUInt16LE(0x0100, 20);
     bytes.writeUInt16LE(0xfff0, 22);
@@ -180,7 +178,6 @@ describe("DOS MZ load-module validation", () => {
         ],
       },
     });
-    // FFF0:00FF is the last PSP byte, before the load module.
     bytes.writeUInt16LE(0x00ff, 20);
     expect(dosHeader(bytes)).toEqual({
       ok: false,
@@ -433,7 +430,6 @@ it("retains ordered DOS relocation aliases and their source/module target coordi
     { segment: 0, offset: 16, moduleOffset: 16, fileOffset: 80 },
     { segment: 0, offset: 17, moduleOffset: 17, fileOffset: 81 },
   ]);
-  // Parsed facts are snapshots, independent of later source-buffer edits.
   bytes.writeUInt16LE(63, 32);
   expect(parsed.value.relocations[1]).toEqual({
     segment: 0,
@@ -449,7 +445,7 @@ it("retains ordered DOS relocation aliases and their source/module target coordi
 
 const extendedRelocationImage = (): Buffer => {
   const bytes = dosMz(8192);
-  bytes.writeUInt16LE(257, 8); // 4112-byte header.
+  bytes.writeUInt16LE(257, 8);
   bytes.writeUInt16LE(2, 6);
   bytes.writeUInt16LE(4096, 24);
   return bytes;
@@ -612,9 +608,6 @@ it("adds distant Windows signatures while retaining prior DOS observations", () 
 });
 
 it("declares a PE image when its signature sits at e_lfanew inside a DOS relocation table", () => {
-  // corkami dllnullep.dll and nullEP.exe: e_crlc 0xff01 from e_lfarlc 0
-  // claims e_lfanew, and the page fields are invalid. The loader reads
-  // e_lfanew alone.
   const bytes = pe(0x14c);
   bytes.writeUInt16LE(4200, 2);
   bytes.writeUInt16LE(16, 4);

@@ -24,7 +24,7 @@ import {
 import { projectInputIssues } from "../domain/inputIssueProjection.js";
 import { safeParseJson } from "../domain/safeJson.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
-import { isCliOperationFailure, logCliCommand } from "../cliLogging.js";
+import { logCliResult, logProjected } from "../cliLogging.js";
 import { CLI_COMMANDS } from "../contracts/cliCommandNames.js";
 import { localPathStringSchema } from "../domain/localPath.js";
 import type { Logger } from "pino";
@@ -73,11 +73,6 @@ export const registerUtilityCommands = (
   registerReferenceSourceCommand(cli, logger, environment);
 };
 
-/**
- * Passive observation and active scenarios have different input contracts.
- * Only the scenario command accepts steps, so passive observation rejects
- * them as an unknown flag instead of silently dropping them.
- */
 const registerNativeUiCommands = (register: NativeRegistrar): void => {
   const sessionTarget = { description: "Local native executable or app path" };
   const fields = {
@@ -138,7 +133,10 @@ const registerCapabilityCommands = (
         command === "capabilities"
           ? "List provider capabilities and side effects"
           : "List configured analysis providers",
-      run: () => logCliCommand(logger, command, () => runSessionStatus(logger)),
+      run: () =>
+        logCliResult(logger, command, "Analysis failed", () =>
+          runSessionStatus(logger),
+        ),
     });
   }
 };
@@ -198,7 +196,6 @@ const invalidReferenceSourceExcludePaths = (
   ),
 });
 
-/** Parse caller exclusions before the import opens the selected tree. */
 const parseReferenceSourceExcludePaths = (
   encoded: string | undefined,
 ):
@@ -284,10 +281,8 @@ const registerReferenceSourceCommand = (
       ],
     ),
     run: ({ args, options }) =>
-      logCliCommand(
-        logger,
-        "import-reference-source",
-        async () => {
+      withCommandCancellation((signal) =>
+        logProjected(logger, "import-reference-source", async () => {
           const excludePaths = parseReferenceSourceExcludePaths(
             options.excludePaths,
           );
@@ -305,27 +300,24 @@ const registerReferenceSourceCommand = (
               error: "Import failed",
               ...projectAnalysisError(memberMutationAllowance.error),
             };
-          return withCommandCancellation((signal) =>
-            runReferenceSourceImport(
-              {
-                root: args.root,
-                memberMutationAllowance: memberMutationAllowance.value,
-                caller: "rea-cli",
-                policy: config.value.referenceSourcePolicy,
-                importer: PRODUCT_IDENTITY.packageName,
-                importerVersion: PRODUCT_IDENTITY.packageVersion,
-                signal,
-                ...(excludePaths.rules === undefined
-                  ? {}
-                  : { excludePaths: excludePaths.rules }),
-              },
-              options.detail === "summary"
-                ? (options.outlineDepth ?? 2)
-                : undefined,
-            ),
+          return runReferenceSourceImport(
+            {
+              root: args.root,
+              memberMutationAllowance: memberMutationAllowance.value,
+              caller: "rea-cli",
+              policy: config.value.referenceSourcePolicy,
+              importer: PRODUCT_IDENTITY.packageName,
+              importerVersion: PRODUCT_IDENTITY.packageVersion,
+              signal,
+              ...(excludePaths.rules === undefined
+                ? {}
+                : { excludePaths: excludePaths.rules }),
+            },
+            options.detail === "summary"
+              ? (options.outlineDepth ?? 2)
+              : undefined,
           );
-        },
-        isCliOperationFailure,
+        }),
       ),
   });
 };

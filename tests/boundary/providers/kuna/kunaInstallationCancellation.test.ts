@@ -8,8 +8,6 @@ import { session } from "./kunaSessionFixture.js";
 
 const it = test.skipIf(process.platform === "win32");
 
-// The production `kuna --version` deadline (KunaInstallation). A stop that
-// regressed would still end the gated probe there, so cancellation must win.
 const VERSION_PROBE_DEADLINE_MS = 10_000;
 
 const gatedInstallation = async () => {

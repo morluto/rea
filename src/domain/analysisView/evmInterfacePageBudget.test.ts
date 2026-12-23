@@ -32,8 +32,8 @@ it("continues large retained Solidity-interface argument inventories", () => {
       sha256: report.artifact.sha256,
     }),
   };
-  const read = (offset: number) => {
-    const result = projectAnalysisView(source, {
+  const read = (offset: number, parent = source) => {
+    const result = projectAnalysisView(parent, {
       kind: "evm",
       facet: "functions",
       offset,
@@ -42,9 +42,10 @@ it("continues large retained Solidity-interface argument inventories", () => {
     if (!result.ok) throw result.error;
     if (result.value.kind !== "evm" || !Array.isArray(result.value.item))
       throw new Error("Unexpected view");
-    expect(Buffer.byteLength(JSON.stringify(result.value))).toBeLessThanOrEqual(
-      ANALYSIS_VIEW_PAGE_BYTES,
-    );
+    if (parent === source || offset !== 1)
+      expect(
+        Buffer.byteLength(JSON.stringify(result.value)),
+      ).toBeLessThanOrEqual(ANALYSIS_VIEW_PAGE_BYTES);
     return { ...result.value, item: result.value.item };
   };
   const first = read(0);
@@ -60,4 +61,19 @@ it("continues large retained Solidity-interface argument inventories", () => {
   expect([...first.item, ...second.item].map((row) => row.selector)).toEqual(
     expected,
   );
+
+  const large = {
+    ...report.functions[1]!,
+    inferred_arguments: "uint256,".repeat(ANALYSIS_VIEW_PAGE_BYTES / 8),
+  };
+  const functions = [report.functions[0]!, large, report.functions[2]!];
+  const mixed = { ...source, normalizedResult: { ...report, functions } };
+  for (const [offset, row] of functions.entries()) {
+    const page = read(offset, mixed);
+    expect(page.item).toEqual([row]);
+    expect(page.coverage).toMatchObject({
+      total: 3,
+      next_offset: offset === 2 ? null : offset + 1,
+    });
+  }
 });

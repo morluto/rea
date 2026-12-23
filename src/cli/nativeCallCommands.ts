@@ -10,7 +10,6 @@ import type { CliInstance } from "./types.js";
 import { contractNamed } from "./contractCliDescription.js";
 import { admittedContractInput } from "./contractCommand.js";
 
-/** `observe-native-calls <path> <input-json>`: the MCP input object as JSON. */
 export const registerNativeCallCommands = (
   cli: CliInstance,
   logger: Logger,

@@ -97,7 +97,6 @@ class FakeSession implements Session {
   nextLoadFailure: Error | undefined;
   nextUnloadFailureCount = 0;
   detachFailureCount = 0;
-  /** Holds every later script load at the provider boundary. */
   scriptLoad: PhaseGate | undefined;
   private detachedState = false;
   readonly pid = 512;
@@ -137,7 +136,6 @@ class FakeSession implements Session {
     this.markDetached("application-requested");
   }
 
-  /** Emit Frida's detach signal with the arguments Frida passes. */
   markDetached(
     reason: unknown = "process-terminated",
     crash: { readonly summary?: unknown } | null = null,
@@ -376,7 +374,6 @@ describe("FridaInstrumentationManager", () => {
     expect(started.value.pid).toBe(512);
     expect(bindings.device.attachedTargets).toEqual([512]);
     expect(started.value.state).toBe("detached");
-    // The signal fired before REA subscribed, so no reason reached REA.
     expect(started.value.detachment).toEqual({ reason: "unobserved" });
     expect(manager.status(started.value.sessionId)?.state).toBe("detached");
     await manager.closeSession(started.value.sessionId);
@@ -490,8 +487,6 @@ describe("FridaInstrumentationManager", () => {
     expect(bindings.device.resumed).toEqual([]);
     expect(bindings.removedRemote).toEqual([]);
 
-    // A lookup could now select a different device with the same PID. Cleanup
-    // must use the original provider handle, not select the target again.
     const replacement = new FakeDevice();
     bindings.getDeviceById = async () => replacement;
     bindings.addRemoteDevice = async () => replacement;
@@ -961,8 +956,6 @@ describe("FridaInstrumentationManager", () => {
     expect(bindings.device.session.scripts).toHaveLength(1);
     const script = bindings.device.session.scripts.at(-1);
     if (script === undefined) throw new Error("missing fixture script");
-    // Both release passes of the first close fail to disconnect, so the script stays
-    // retained after the session itself detached.
     const disconnect = script.message.disconnect;
     let disconnectFailures = 2;
     script.message.disconnect = (handler) => {
@@ -1060,8 +1053,6 @@ describe("FridaInstrumentationManager", () => {
     expect(loaded.ok).toBe(true);
     const script = bindings.device.session.scripts[0];
     if (script === undefined) throw new Error("missing fixture script");
-    // Both release passes of the first close fail, so the script stays
-    // retained although the parent session detached.
     const disconnect = script.message.disconnect;
     let disconnectFailures = 2;
     script.message.disconnect = (handler) => {
@@ -1315,8 +1306,6 @@ it("retains the newest contiguous messages across repeated budget evictions", as
   expect(script).toBeDefined();
   if (script === undefined) return;
 
-  // About 500 of these fit the 16 MiB budget, so 2,000 sends evict and
-  // compact the queue several times.
   const filler = "x".repeat(32_000);
   for (let index = 0; index < 2_000; index += 1)
     script.message.emit({ type: "send", payload: { index, filler } }, null);
@@ -1965,8 +1954,6 @@ it("refuses work on a detached session with status-then-close recovery, not a ne
         message: expect.stringContaining("(process-terminated)"),
       },
     });
-  // The detached session is still held, so status returns the messages
-  // captured before the detach and close keeps working.
   expect(manager.status(sessionId)).toMatchObject({
     state: "detached",
     detachment: {
@@ -2011,7 +1998,6 @@ it("names the unknown session or script ID it rejects", async () => {
       error: {
         _tag: "AnalysisInputError",
         issues: [sessionIssue],
-        // A well-formed ID is not a schema problem; recovery names the lifecycle.
         conformsToInputContract: true,
         remediationAction:
           "Use a session_id that start_frida_session returned in this server process; close_frida_session releases a session's ID. Call start_frida_session to begin a new session.",
@@ -2196,7 +2182,6 @@ it("retries only unresolved sessions and resolves the typed close aggregate", as
   expect(failure.cleanupIncomplete).toBe(false);
 });
 
-// Malformed or partial observations do not establish the session's policy.
 it.each([{}, { session_bytes: 12345 }, { session_bytes: -1 }])(
   "keeps observed capture policy unknown for %j",
   (capture_limits) => {
@@ -2231,9 +2216,6 @@ it("accounts exact JSON byte charges across unicode, surrogates, control chars, 
   });
   if (!loaded.ok) throw loaded.error;
   const script = bindings.device.session.scripts[0]!;
-  // Emit a rich message exercising 0x7f (DEL, 1 JSON byte), control chars,
-  // 2/3-byte UTF-8, surrogate pair (😀), lone surrogate, secret redaction,
-  // nested arrays/objects, line/column numbers, and base64 binary data.
   const richPayload = {
     del: "\x7f",
     ctrl: '\x00\n"\\',
@@ -2269,9 +2251,6 @@ it("accounts exact JSON byte charges across unicode, surrogates, control chars, 
     Buffer.from([1, 2, 3, 4]).toString("base64"),
   );
 
-  // Verify exact byte-for-byte charge parity above MAX_MESSAGE_METADATA_BYTES (128 KiB):
-  // emit 9 copies of a 20 KiB message (~185 KiB total, each < remaining per-message budget)
-  // so at `exactFit`, all messages stay untruncated; at `exactFit - 1`, the first is evicted.
   const paddedPayload = { ...richPayload, pad: "x".repeat(20_000) };
   script.message.emit(
     {
@@ -2359,7 +2338,6 @@ it("evicts at exact session_bytes charge parity with Buffer.byteLength(JSON.stri
   });
   if (!loaded.ok) throw loaded.error;
   const script = bindings.device.session.scripts[0]!;
-  // Fill budget with messages containing non-ASCII, DEL, surrogates, and binary data.
   for (let i = 0; i < 40; i += 1) {
     script.message.emit(
       {

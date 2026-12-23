@@ -45,7 +45,6 @@ const validVectorReport = (
   return vectorTableCountsMatch(report);
 };
 
-/** Shared caller validation, output parsing, and Evidence provenance for CLI/MCP. */
 export class FirmwareVectorTableService extends BinaryDiagnosticService<FirmwareVectorTablePort> {
   inspect(
     rawInput: unknown,

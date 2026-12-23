@@ -85,9 +85,6 @@ it("compares a current alias summary and refuses its historical format with recr
     parent.evidence_id,
   ]);
 
-  // Exact ordinary-root projector before ce1f4b1bb: no source_coverage or
-  // traversal caveat. Before b395190e4 the hash caveat was also absent; this
-  // fully hashed root has no such caveat in either era.
   const { source_coverage: _coverage, ...summary } = result.summary;
   const historical = resealSummary(current, {
     ...result,
@@ -101,8 +98,6 @@ it("compares a current alias summary and refuses its historical format with recr
     ),
   });
   expect(historical.evidence_id).not.toBe(current.evidence_id);
-  // The Evidence format owner no longer rebuilds 6.7-era summary identities:
-  // the earlier projection is refused with the single recreate guidance.
   const compared = await call("compare_artifacts", {
     left: historical,
     right: parent,

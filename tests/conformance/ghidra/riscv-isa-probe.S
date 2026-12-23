@@ -1,6 +1,3 @@
-/* Zifencei and Zicsr oracle for the soft- and single-float fixtures, and an F
- * oracle when the build has F, independent of the compiler's C code
- * generation. Returns its argument unchanged. */
 .section .text
 .option norvc
 .global rea_riscv_isa_probe

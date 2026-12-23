@@ -176,8 +176,6 @@ it("authenticates physical transfer bytes and refuses malformed UTF-8 without re
       .limitations,
   ).toEqual([limitation]);
   const malformed = Buffer.from(valid);
-  // This incomplete four-byte sequence becomes one three-byte replacement
-  // under permissive decoding, so a decoded-text digest can conceal the change.
   Buffer.from([0xf0, 0x90, 0x80]).copy(
     malformed,
     malformed.indexOf(Buffer.from("�")),
@@ -221,8 +219,6 @@ namespace A.B { ipc.handle("ping", () => "pong"); }`;
     unpacked: false,
     text: { included: true, value: text },
   };
-  // The wire schema validates every emitted scope shape, so retain the
-  // namespace scopes alongside the program scope the module projection keeps.
   const module = {
     ...projectJavaScriptModuleSemantics(ir),
     scopes: ir.scopes,

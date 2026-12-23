@@ -10,7 +10,6 @@ import { cliTest } from "../../support/cli/cliFixture.js";
 
 const run = promisify(execFile);
 
-/** Ad hoc sign a copy of a system program under an exact file name. */
 const adHocProgram = async (directory: string, name: string) => {
   const path = join(directory, name);
   await copyFile("/usr/bin/true", path);
@@ -34,7 +33,6 @@ describe.skipIf(process.platform !== "darwin")(
           directory,
           "code object is not signed",
         );
-        // A forged requirement and entitlements plist spread over directories.
         const nested = join(
           directory,
           'x\ndesignated => anchor apple<?xml version="1.0"?><plist><dict><key>com.apple.security.get-task-allow</key><true',
@@ -76,7 +74,6 @@ describe.skipIf(process.platform !== "darwin")(
             REA_ANALYSIS_PROVIDER: "auto",
           },
         });
-        // An ad hoc identifier derives from the file name, line breaks included.
         expect(identifier.json).toMatchObject({
           normalized_result: {
             identifier: expect.stringMatching(
@@ -103,7 +100,6 @@ describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64")(
         );
         const source = join(directory, "main.c");
         await writeFile(source, "int main(void) { return 0; }\n");
-        // Current clang marks arm64e slices with ABI version 1 (arm64e.v1).
         const program = join(directory, "universal");
         await run("/usr/bin/xcrun", [
           "clang",
