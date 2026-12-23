@@ -1,4 +1,3 @@
-/** Generated from the two-request apiSurfaceHar fixture through the HAR decoder and view service. */
 export const API_SURFACE_EXAMPLE = {
   input: {
     source: {

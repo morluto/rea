@@ -417,7 +417,6 @@ describe("split APK requirements", () => {
       examined_entries: 2776,
       unknowns: [expect.stringContaining("base__abi, base__density")],
     });
-    // A split may hold the library, so no binding is claimed absent.
     expect(result.value.bindings[0]).toMatchObject({
       abi: "arm64-v8a",
       status: "unknown",

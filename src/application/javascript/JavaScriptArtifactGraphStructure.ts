@@ -15,9 +15,10 @@ import { ownedJsonValueSchema } from "../../domain/jsonValue.js";
 import { freezeJsonSnapshot } from "../../domain/immutableJson.js";
 import type { JavaScriptSourceRange } from "../../domain/javascript/javascriptStaticAnalysisTypes.js";
 import { unexaminedJavaScriptStaticCoverage } from "../../domain/javascript/javascriptStaticCoverage.js";
-import type {
-  JavaScriptArtifactContainer,
-  JavaScriptArtifactFile,
+import {
+  hermesBytecodeLimitation,
+  type JavaScriptArtifactContainer,
+  type JavaScriptArtifactFile,
 } from "../../domain/javascript/javascriptArtifactFiles.js";
 import type { JavaScriptArtifactGraphAccumulator } from "./JavaScriptArtifactGraphAccumulator.js";
 import {
@@ -56,7 +57,6 @@ interface PackageRoleInput {
   readonly field: "main" | "renderer" | "browser" | "module";
 }
 
-/** Create the exact root artifact node from the inventory manifest. */
 export const createJavaScriptArtifactRootNode = (
   accumulator: JavaScriptArtifactGraphAccumulator,
   snapshot: ArtifactInventorySnapshot,
@@ -97,7 +97,6 @@ export const createJavaScriptArtifactRootNode = (
   });
 };
 
-/** Project nested ASAR containers inventoried inside a directory. */
 export const addJavaScriptArtifactContainers = (
   context: JavaScriptArtifactGraphContext,
 ): void => {
@@ -138,7 +137,6 @@ export const addJavaScriptArtifactContainers = (
   }
 };
 
-/** Project relevant files, ASAR entries, and explicit unavailable parse scopes. */
 export const addJavaScriptArtifactFiles = (
   context: JavaScriptArtifactGraphContext,
 ): void => {
@@ -364,6 +362,13 @@ export const addJavaScriptArtifactFiles = (
   addUnavailableArtifactEntries(context);
 };
 
+const containerEntryIdentity = (sha256: string, path: string) => ({
+  strategy: "canonical-path" as const,
+  stability: "artifact-version" as const,
+  artifact_sha256: sha256,
+  path,
+});
+
 const addUnavailableArtifactEntries = (
   context: JavaScriptArtifactGraphContext,
 ): void => {
@@ -386,12 +391,7 @@ const addUnavailableArtifactEntries = (
       });
     const entry = context.accumulator.addNode({
       kind: asar ? "asar-entry" : "artifact",
-      identity: {
-        strategy: "canonical-path",
-        stability: "artifact-version",
-        artifact_sha256: file.container_sha256,
-        path: file.path,
-      },
+      identity: containerEntryIdentity(file.container_sha256, file.path),
       observations: [
         {
           label: file.path,
@@ -452,12 +452,7 @@ const addUnavailableArtifactEntries = (
     if (file.kind === "native-addon" || file.artifact_kind === "native-addon") {
       const addon = context.accumulator.addNode({
         kind: "native-addon",
-        identity: {
-          strategy: "canonical-path",
-          stability: "artifact-version",
-          artifact_sha256: file.container_sha256,
-          path: file.path,
-        },
+        identity: containerEntryIdentity(file.container_sha256, file.path),
         observations: [
           {
             label: file.path,
@@ -517,7 +512,6 @@ const sourceFileRange = (
   };
 };
 
-/** Project package metadata and its declared Electron roles. */
 export const addJavaScriptPackageNodes = (
   context: JavaScriptArtifactGraphContext,
 ): ApplicationNode[] => {
@@ -673,11 +667,18 @@ const createFileTarget = (
           sha256: file.sha256,
           path: file.path,
           operation: "inventory-relevant-file",
-          coverage: completeApplicationCoverage(),
-          limitations:
-            javascript?.loaderCondition === undefined
-              ? []
-              : [javascript.loaderCondition],
+          ...(file.kind === "hermes-bytecode"
+            ? {
+                coverage: partialApplicationCoverage([], null),
+                limitations: [hermesBytecodeLimitation(file.path)],
+              }
+            : {
+                coverage: completeApplicationCoverage(),
+                limitations:
+                  javascript?.loaderCondition === undefined
+                    ? []
+                    : [javascript.loaderCondition],
+              }),
         }),
       },
     ],
@@ -701,12 +702,7 @@ const createAsarEntry = (
   if (!isAsarContainer(context, file.container_sha256)) return undefined;
   return context.accumulator.addNode({
     kind: "asar-entry",
-    identity: {
-      strategy: "canonical-path",
-      stability: "artifact-version",
-      artifact_sha256: file.container_sha256,
-      path: file.path,
-    },
+    identity: containerEntryIdentity(file.container_sha256, file.path),
     observations: [
       {
         label: file.path,
@@ -736,8 +732,6 @@ const addPackageRole = (
     declaredPath: input.declaredPath,
     sourcePath: input.packageFile.path,
     context: "package-entrypoint",
-    // Launch main uses Node's filesystem lookup, independently of renderer
-    // metadata. Literal percent bytes are filename bytes at this boundary.
     ...(input.kind === "electron-main"
       ? { runtimePathKind: "node-entrypoint" as const }
       : {}),

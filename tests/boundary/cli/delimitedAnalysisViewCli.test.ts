@@ -8,12 +8,13 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
 cliTest(
-  "shows how to export inventory rows in command help",
+  "explains source limitations and inventory row export in command help",
   async ({ cli }) => {
     const result = await cli.run({
       arguments: ["inspect-analysis-view", "--help"],
     });
     expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain("parent_evidence_id");
     expect(result.stdout).toContain("--format csv");
     expect(result.stdout).toContain("--format tsv");
     expect(result.stdout).toContain("--filter-output normalized_result.items");

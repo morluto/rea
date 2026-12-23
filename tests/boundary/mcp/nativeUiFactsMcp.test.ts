@@ -8,10 +8,9 @@ import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { expandToolAvailability } from "../../../src/contracts/toolOutputSchemaPrimitives.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import * as runtimes from "../../../src/native/NativeUiHelperRuntime.js";
-import { NativeMacOSProvider } from "../../../src/native/NativeMacOSProvider.js";
+import { NativeUiProvider } from "../../../src/native/NativeUiProvider.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
-import { NativeFixtureRunner } from "../../fixtures/nativeCommands.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
@@ -48,9 +47,7 @@ const connectNativeUi = async () => {
         resources: () => [],
       };
     });
-  const session = createTestBinarySession(
-    new NativeMacOSProvider({}, new NativeFixtureRunner(), "darwin"),
-  );
+  const session = createTestBinarySession(new NativeUiProvider({}, "darwin"));
   const server = createServer({ kind: "session", session });
   const client = new Client(
     { name: "native-ui-facts", version: "1" },

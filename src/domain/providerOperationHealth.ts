@@ -1,4 +1,3 @@
-/** Caller-visible operational state for one provider bridge. */
 export const PROVIDER_OPERATION_STATES = [
   "idle",
   "busy",
@@ -8,13 +7,10 @@ export const PROVIDER_OPERATION_STATES = [
   "unknown",
 ] as const;
 
-/** Operational state REA can support with evidence, or unknown. */
 export type ProviderOperationState = (typeof PROVIDER_OPERATION_STATES)[number];
 
-/** States a Hopper process failure can establish. */
 export type HopperProcessProviderState = "exited" | "unreachable" | "unknown";
 
-/** What the caller should do next for this provider state. */
 export const PROVIDER_RETRY_ACTIONS = [
   "retry",
   "wait",
@@ -22,13 +18,8 @@ export const PROVIDER_RETRY_ACTIONS = [
   "unknown",
 ] as const;
 
-/** Recovery choice for a provider operation failure. */
 export type ProviderRetryAction = (typeof PROVIDER_RETRY_ACTIONS)[number];
 
-/**
- * Whether the caller of a provider's active serial request still waits for
- * it, or stopped waiting because it was cancelled or reached its deadline.
- */
 export const PROVIDER_REQUEST_CALLER_STATES = [
   "waiting",
   "cancelled",
@@ -38,7 +29,6 @@ export const PROVIDER_REQUEST_CALLER_STATES = [
 export type ProviderRequestCallerState =
   (typeof PROVIDER_REQUEST_CALLER_STATES)[number];
 
-/** Stage that was in progress when the provider operation failed. */
 export const PROVIDER_FAILURE_STAGES = [
   "launch",
   "connection",
@@ -47,17 +37,14 @@ export const PROVIDER_FAILURE_STAGES = [
   "unknown",
 ] as const;
 
-/** Known provider-operation stage, including an explicit unknown. */
 export type ProviderFailureStage = (typeof PROVIDER_FAILURE_STAGES)[number];
 
-/** One provider request retained with a failure or an in-flight operation. */
 export interface ProviderOperationRequest {
   readonly requestId: number;
   readonly operation: string;
   readonly stage: ProviderFailureStage;
 }
 
-/** Sanitized provider health a session can show after the request returns. */
 export interface ProviderOperationHealth {
   readonly state: ProviderOperationState;
   readonly stage: ProviderFailureStage | null;
@@ -66,10 +53,6 @@ export interface ProviderOperationHealth {
   readonly requests: readonly ProviderOperationRequest[];
 }
 
-/**
- * Choose a recovery action from the observed state.
- * Startup failures keep their existing install or configuration guidance.
- */
 export const providerRetryAction = (
   state: ProviderOperationState,
   startupFailure = false,
@@ -89,7 +72,6 @@ export const providerRetryAction = (
   }
 };
 
-/** Use one stage when every retained request agrees, otherwise unknown. */
 export const sharedProviderFailureStage = (
   requests: readonly ProviderOperationRequest[],
 ): ProviderFailureStage | null => {

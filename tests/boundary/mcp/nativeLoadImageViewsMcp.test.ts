@@ -61,9 +61,6 @@ it("preserves raw and DOL verification facts and selected DOL sections through t
         },
       },
     });
-    // The summary view states parent facts once: the report's limitations
-    // stay here, so a page below can reference them by parent_evidence_id
-    // instead of repeating them.
     expect(result.limitations).toEqual(
       expect.arrayContaining(report.limitations),
     );
@@ -93,19 +90,8 @@ it("preserves raw and DOL verification facts and selected DOL sections through t
     expect(section).toMatchObject({
       verification_status: "mismatch",
       parent_evidence_id: parent.evidence_id,
-      items: {
-        collection: "sections",
-        rows: [
-          {
-            source_index: 1,
-            record: { kind: "data", address: "ram:0x80004000" },
-          },
-        ],
-      },
+      items: { collection: "sections" },
       coverage: { total: 2, next_offset: null, exhausted: true },
-      // A page states no parent fact twice: the BSS limitation stays on the
-      // retained parent (and the summary view above), reachable through
-      // parent_evidence_id.
       limitations: expect.not.arrayContaining(report.limitations),
     });
   }

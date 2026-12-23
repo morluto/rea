@@ -16,7 +16,6 @@ import {
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 
-// Windows resolves dot components before directory links in Win32 paths.
 cliTest.skipIf(process.platform === "win32").for([
   { kind: "binary", mode: "absolute" },
   { kind: "binary", mode: "relative" },
@@ -311,7 +310,6 @@ cliTest(
     await writeFile(binary, image.bytes);
     await symlink("A", join(binary, "..", "..", "Current"));
     for (const { input, cwd, selected } of [
-      // The CLI drops `.` segments and keeps every `..` for the filesystem.
       { input: app, cwd: root, selected: app },
       { input: `${app}/./`, cwd: root, selected: `${app}/` },
       { input: "Fixture.app/.", cwd: root, selected: `${app}/` },
@@ -349,7 +347,6 @@ cliTest(
       cwd: app,
     });
     expect(empty.exitCode, empty.stderr).toBe(1);
-    // Argv parsing refuses an empty path before the reader runs.
     expect(empty.json).toMatchObject({
       code: "VALIDATION_ERROR",
       fieldErrors: [expect.objectContaining({ path: "path" })],

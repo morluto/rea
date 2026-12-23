@@ -1,4 +1,3 @@
-/* A static layout witness, compiled and inspected but never loaded or run. */
 struct NativeMethod {
     const char *name;
     const char *signature;

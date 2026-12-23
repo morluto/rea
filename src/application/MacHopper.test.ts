@@ -386,7 +386,6 @@ describe("macOS Hopper installation", () => {
 const PACKAGE_URL =
   "https://www.hopperapp.com:443/downloader/public/Hopper-6.6.1-demo.dmg";
 
-/** The refusal detail carries the observed facts, independent of its wording. */
 const expectNamed = (
   result: Awaited<ReturnType<typeof installMacHopper>>,
   facts: readonly string[],
@@ -395,7 +394,6 @@ const expectNamed = (
   for (const fact of facts) expect(diagnostic).toContain(fact);
 };
 
-/** The fixture's macOS row with vendor fields such as `deployment_target`. */
 const macFeed = (
   host: FakeMacHopperHost,
   fields: Readonly<Record<string, unknown>>,
@@ -610,7 +608,6 @@ it("retains the exact DMG temporary root with its retry capability", async () =>
 it("refuses malformed UTF-8 release metadata before downloading or mounting the package", async () => {
   const host = new FakeMacHopperHost();
   const text = await feedText(host);
-  // Replacement decoding would produce valid JSON and hide the malformed transport byte.
   host.feedBytes = new Uint8Array([
     ...new TextEncoder().encode('{"vendor_note":"'),
     0xff,

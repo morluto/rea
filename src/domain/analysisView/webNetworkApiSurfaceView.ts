@@ -9,11 +9,13 @@ import {
   type AdmittedView,
 } from "./analysisViewShape.js";
 import { WebNetworkApiSurfaceAccumulator } from "./WebNetworkApiSurfaceAccumulator.js";
-import { admitHarCaptureParent } from "./WebNetworkProjectionAccumulator.js";
+import {
+  viewCaptureRecord,
+  admitHarCaptureParent,
+} from "./WebNetworkProjectionAccumulator.js";
 
 import { apiSurfaceViewSchema } from "./apiSurfaceSchema.js";
 
-/** Create the budget and query-name policy shared by admission and projection. */
 export const createApiSurfaceAccumulator = (
   view: AdmittedView,
 ): WebNetworkApiSurfaceAccumulator => {
@@ -29,7 +31,6 @@ export const createApiSurfaceAccumulator = (
   );
 };
 
-/** Group retained HAR request lines; format matches do not establish handler identity. */
 export const projectWebNetworkApiSurfaceView = (
   parent: AnalysisViewParent,
   view: AdmittedView,
@@ -49,8 +50,6 @@ export const projectWebNetworkApiSurfaceView = (
   if (!admitted.ok) return admitted;
   const capture = admitted.value;
   const limitations = accumulator.addLimitations([
-    ...parent.limitations,
-    ...capture.limitations,
     "Grouping does not establish handler identity, URL-space schemas or causality.",
     ...(view.include_query_parameter_names === true
       ? [
@@ -70,11 +69,10 @@ export const projectWebNetworkApiSurfaceView = (
   ]);
   if (!limitations.ok) return limitations;
   for (const record of capture.records) {
-    const added = accumulator.add(record);
+    const added = accumulator.add(viewCaptureRecord(record));
     if (!added.ok) return added;
   }
-  const page = accumulator.page(view.offset, view.limit);
-  return ok({
+  const head = {
     kind: "api-surface" as const,
     view,
     ...viewParentIdentity(parent, "inspect_web_network_capture"),
@@ -82,8 +80,11 @@ export const projectWebNetworkApiSurfaceView = (
     records: {
       examined: capture.records.length,
       total: capture.total_records,
-      excluded: page.excluded_records.length,
+      excluded: accumulator.comparisonCoverage().excluded_records,
     },
-    ...page,
+  };
+  return ok({
+    ...head,
+    ...accumulator.page(view.offset, view.limit, head),
   });
 };

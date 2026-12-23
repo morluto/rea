@@ -22,7 +22,6 @@ interface SectionIndexFailure {
   readonly message: string;
 }
 
-/** Index the SHT_SYMTAB_SHNDX links once, preserving ambiguous declarations. */
 export class ElfSymbolSectionIndexTables<Section extends SectionIndexLayout> {
   readonly #tables = new Map<number, Section | null>();
 
@@ -36,7 +35,6 @@ export class ElfSymbolSectionIndexTables<Section extends SectionIndexLayout> {
     }
   }
 
-  /** A companion has one 32-bit entry for every symbol, including symbol zero. */
   tableFor(
     symbolTable: number,
     symbolCount: bigint,
@@ -111,27 +109,6 @@ const INVALID_SECTION_ERR: Result<ElfSymbolSection, SectionIndexFailure> =
     }),
   );
 
-/** Resolve SHN_XINDEX to an actual section, not a reserved 16-bit sentinel. */
-const readElfExtendedSymbolSectionIndex = (
-  bytes: Uint8Array,
-  symbolIndex: number,
-  sectionCount: number,
-  little: boolean,
-): Result<ElfSymbolSection, SectionIndexFailure> => {
-  const offset = symbolIndex * 4;
-  if (
-    !Number.isSafeInteger(symbolIndex) ||
-    symbolIndex < 0 ||
-    !Number.isSafeInteger(offset) ||
-    offset > bytes.byteLength - 4
-  )
-    return EXTENDED_TRUNCATED_ERR;
-  const index = readUint32At(bytes, offset, little);
-  if (index === 0 || index >= sectionCount) return EXTENDED_INVALID_ERR;
-  return ok({ kind: "section", index });
-};
-
-/** Preserve special indices separately from actual (possibly equally numbered) sections. */
 export const readElfSymbolSectionReference = (
   rawIndex: number,
   symbolIndex: number,
@@ -144,12 +121,17 @@ export const readElfSymbolSectionReference = (
   if (rawIndex === 0xfff2) return COMMON_RESULT;
   if (rawIndex === ELF_SHN_XINDEX) {
     if (extended === undefined) return EXTENDED_UNAVAILABLE_ERR;
-    return readElfExtendedSymbolSectionIndex(
-      extended,
-      symbolIndex,
-      sectionCount,
-      little,
-    );
+    const offset = symbolIndex * 4;
+    if (
+      !Number.isSafeInteger(symbolIndex) ||
+      symbolIndex < 0 ||
+      !Number.isSafeInteger(offset) ||
+      offset > extended.byteLength - 4
+    )
+      return EXTENDED_TRUNCATED_ERR;
+    const index = readUint32At(extended, offset, little);
+    if (index === 0 || index >= sectionCount) return EXTENDED_INVALID_ERR;
+    return ok({ kind: "section", index });
   }
   if (rawIndex >= 0xff00) return ok({ kind: "reserved", index: rawIndex });
   if (rawIndex >= sectionCount) return INVALID_SECTION_ERR;

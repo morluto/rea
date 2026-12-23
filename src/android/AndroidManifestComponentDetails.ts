@@ -32,7 +32,6 @@ const projectedDataAttributes = new Set([
 const literalBoolean = (value: string | null): boolean | null =>
   value === "true" ? true : value === "false" ? false : null;
 
-/** Whether a filter names an action, which Android requires to keep an activity filter. */
 const declaresAction = (filter: Element): boolean => {
   for (let index = 0; index < filter.childNodes.length; index += 1) {
     const member = filter.childNodes.item(index);
@@ -46,7 +45,6 @@ const declaresAction = (filter: Element): boolean => {
   return false;
 };
 
-/** One decoded-manifest lifetime owns nested declarations and cumulative copy budgets. */
 export const createAndroidManifestDetailsReader = (
   source: string,
   limits: {
@@ -107,11 +105,8 @@ export const createAndroidManifestDetailsReader = (
     }
     const filters: Filter[] = [];
     const metadata: Metadata[] = [];
-    const actions: string[] = [];
-    const categories: string[] = [];
     const actionNames = new Set<string>();
     const categoryNames = new Set<string>();
-    let legacyValuesRemaining = limits.intentValues;
     let legacyTruncated = false;
     let filterCount = 0;
     let actionFilter = false;
@@ -129,7 +124,6 @@ export const createAndroidManifestDetailsReader = (
       if (child.nodeName !== "intent-filter") continue;
       const filterIndex = filterCount++;
       if (filterIndex >= limits.intentFilters) {
-        // Export defaults still consider action presence past the detail bound.
         actionFilter ||= declaresAction(child);
         partial = true;
         legacyTruncated = true;
@@ -155,12 +149,9 @@ export const createAndroidManifestDetailsReader = (
           actionFilter ||= isAction;
           const names = isAction ? actionNames : categoryNames;
           if (!names.has(value)) {
-            if (legacyValuesRemaining === 0) legacyTruncated = true;
-            else {
-              legacyValuesRemaining -= 1;
-              names.add(value);
-              (isAction ? actions : categories).push(value);
-            }
+            if (actionNames.size + categoryNames.size === limits.intentValues)
+              legacyTruncated = true;
+            else names.add(value);
           }
           if (!admit()) {
             filterPartial = true;
@@ -189,7 +180,6 @@ export const createAndroidManifestDetailsReader = (
               (attribute.localName === null ||
                 !projectedDataAttributes.has(attribute.localName))
             ) {
-              // A retained data declaration can have unprojected matching constraints.
               unsupported += 1;
               filterPartial = true;
               partial = true;
@@ -211,7 +201,6 @@ export const createAndroidManifestDetailsReader = (
             mime_type: take(androidAttribute(member, "mimeType")),
           });
         } else {
-          // Newer platform filter constructs remain source-accessible, never an empty match claim.
           unsupported += 1;
           filterPartial = true;
           partial = true;
@@ -255,8 +244,8 @@ export const createAndroidManifestDetailsReader = (
     >;
     return {
       facts,
-      actions,
-      categories,
+      actions: [...actionNames],
+      categories: [...categoryNames],
       filterCount,
       actionFilter,
       legacyTruncated,

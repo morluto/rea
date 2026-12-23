@@ -85,10 +85,8 @@ const recordingFactories = (
   };
 };
 
-/** Schema-valid read_bytes input so lifecycle tests reach the session. */
 const admittedReadBytes = { address: "0x1000" } as const;
 
-/** Schema-valid inputs for the ordinary native session route. */
 const admittedNativeSessionInput = {
   observe_native_ui: { pid: 123, window_id: 456 },
   capture_native_ui_scenario: {
@@ -96,6 +94,7 @@ const admittedNativeSessionInput = {
     window_id: 456,
     steps: [{ kind: "wait", milliseconds: 100 }],
   },
+  sample_windows_process: { pid: 123 },
   observe_native_calls: {
     breakpoints: [
       {
@@ -227,6 +226,7 @@ it.each([
       [
         "observe_native_ui",
         "capture_native_ui_scenario",
+        "sample_windows_process",
         "observe_native_calls",
       ] as const
     ).map((tool) => ({ tool, input: admittedNativeSessionInput[tool] })),

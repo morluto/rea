@@ -1,7 +1,8 @@
+import { inheritedViewLimitations } from "./analysisViewCoverage.js";
+import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import { byteEntropySchema, type ByteEntropy } from "../native/byteEntropy.js";
-import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
@@ -10,21 +11,14 @@ import {
 } from "./analysisViewShape.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
-  completeWithinViewCoverage,
-  selectedViewPage,
-} from "./analysisViewCoverage.js";
-import { selectViewRows } from "./selectViewRows.js";
+  itemsPageOwner,
+  selectByteBoundedViewRows,
+} from "./byteBoundedViewRows.js";
 
-/** Runs the summary lists in offset order before the byte-entropy view pages the rest. */
 export const SUMMARY_RUN_LIMIT = 64;
 
 const TOP_RUN_LIMIT = 10;
 
-/**
- * Index pages of the retained block or run series. Blocks are contiguous and
- * block-aligned from the window start, so block index
- * `(file_offset - window.offset) / block_size` addresses any run boundary.
- */
 export const byteEntropyViewRequestSchema = z.strictObject({
   kind: z.literal("byte-entropy"),
   collection: z
@@ -42,7 +36,6 @@ export const byteEntropyViewRequestSchema = z.strictObject({
   limit: z.int().positive().default(256),
 });
 
-/** Shared facts of the parent series, without its block or run rows. */
 const byteEntropyContextSchema = byteEntropySchema
   .omit({ blocks: true, runs: true, limitations: true })
   .extend({
@@ -84,11 +77,6 @@ const topRuns = (runs: readonly EntropyRun[]): EntropyRun[] => {
   return retained;
 };
 
-/**
- * Summarize the run map or page the retained block and run series. The
- * summary answers where high and low regions are; the view reads any block
- * range without rerunning the inspection.
- */
 export const projectByteEntropyView = (
   parent: AnalysisViewParent,
   report: ByteEntropy,
@@ -114,37 +102,37 @@ export const projectByteEntropyView = (
     ...viewParentIdentity(parent, "inspect_byte_entropy"),
     artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
     limitations: [
-      ...new Set([...parent.limitations, ...report.limitations]),
+      ...new Set(inheritedViewLimitations(parent, report.limitations)),
     ].sort(),
     unknowns: [] as string[],
   };
   if (view.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
+    return completeSummaryView(
+      shared,
       view,
-      summary: {
+      {
         ...context,
-        // The first page of the runs view; run_count tells whether more follow.
-        runs: selectViewRows(
-          report.runs,
-          { offset: 0, limit: SUMMARY_RUN_LIMIT },
-          undefined,
-          (row) => row,
-        ).rows,
+        // sample-cap: run_count reports the full total and the retained view pages the rest.
+        runs: report.runs.slice(0, SUMMARY_RUN_LIMIT),
         top_runs: topRuns(report.runs),
       },
-      coverage: completeWithinViewCoverage(report.blocks.length),
-    });
+      report.blocks.length,
+    );
+  const details = { entropy: context };
+  const owner = itemsPageOwner(
+    shared.parent_evidence_id,
+    `byte entropy ${view.collection}`,
+    { ...shared, kind: view.kind, view, ...details },
+  );
+  const select = <Row>(rows: readonly Row[]) =>
+    selectByteBoundedViewRows(
+      rows,
+      view,
+      { matches: undefined, project: (row) => row },
+      owner,
+    );
   const selected =
-    view.collection === "blocks"
-      ? selectViewRows(report.blocks, view, undefined, (row) => row)
-      : selectViewRows(report.runs, view, undefined, (row) => row);
-  return ok({
-    ...shared,
-    kind: "byte-entropy" as const,
-    view,
-    entropy: context,
-    ...selectedViewPage(view.offset, selected),
-  });
+    view.collection === "blocks" ? select(report.blocks) : select(report.runs);
+  if (!selected.ok) return selected;
+  return selectedReportView(shared, view, details, selected.value);
 };

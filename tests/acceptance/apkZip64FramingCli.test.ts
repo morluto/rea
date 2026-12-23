@@ -142,7 +142,6 @@ cliTest(
     for (const scenario of cases) {
       const bytes = Uint8Array.from(fixture.bytes);
       new DataView(bytes.buffer).setUint32(scenario.at, scenario.value, true);
-      // Damaged framing is the selected target's bytes, not the request.
       await expectRefusal(cli, path, bytes, {
         code: "unsupported_target",
         category: "unsupported_target",
@@ -155,7 +154,6 @@ cliTest(
         },
       });
     }
-    // Restore the exact original bytes at the same caller-selected path.
     await expectUnsignedArchive(cli, path, fixture.bytes);
   },
 );
@@ -177,7 +175,6 @@ cliTest(
     for (const at of [4, 6]) {
       const bytes = Uint8Array.from(original);
       new DataView(bytes.buffer).setUint16(eocd + at, 1, true);
-      // Only disk declarations change; these are not genuine split APK sets.
       await expectRefusal(cli, path, bytes, {
         code: "unsupported_target",
         category: "unsupported_target",
@@ -245,7 +242,6 @@ cliTest(
     view.setUint32(fixture.locatorOffset + 4, 1, true);
     view.setUint32(fixture.locatorOffset + 16, 2, true);
     view.setBigUint64(fixture.locatorOffset + 8, 1000000n, true);
-    // Only locator metadata is authored here; this is not a real split-archive oracle.
     await expectRefusal(cli, path, split, {
       code: "unsupported_target",
       category: "unsupported_target",

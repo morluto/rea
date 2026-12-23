@@ -23,7 +23,6 @@ const doctorArguments = [
   "--json",
 ] as const;
 
-// Native Claude Code rejects these documents with its strict JSON reader.
 for (const [syntax, original] of [
   [
     "a comment",

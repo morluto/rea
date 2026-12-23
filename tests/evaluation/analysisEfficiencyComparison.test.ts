@@ -52,7 +52,6 @@ const reportSchema = z.object({
   preserved_run_specific_values: z.array(z.object({ value: z.unknown() })),
 });
 
-// Synthetic measurement directories exercise the comparator CLI, not providers.
 const observation = (kind: string): Observation => ({
   evidence_id: `ev_${kind}`,
   parent_evidence_id: "ev_parent",

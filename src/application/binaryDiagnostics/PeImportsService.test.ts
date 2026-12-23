@@ -20,16 +20,17 @@ import { AnalysisOutputError } from "../../domain/analysisErrorCore.js";
 
 const identity = PE_IMPORTS_PROVIDER;
 const path = "/artifacts/app.exe";
-const bytes = peWithoutImportTableFixture();
-const report = await parsePeImportsFromHandle(
-  bufferByteSource(bytes),
-  {
-    path,
-    sha256: createHash("sha256").update(bytes).digest("hex"),
-    bytes: bytes.length,
-  },
-  inspectPeImportsInputSchema.parse({ path }),
-);
+const parseFixture = (bytes: Buffer) =>
+  parsePeImportsFromHandle(
+    bufferByteSource(bytes),
+    {
+      path,
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+      bytes: bytes.length,
+    },
+    inspectPeImportsInputSchema.parse({ path }),
+  );
+const report = await parseFixture(peWithoutImportTableFixture());
 
 it("rejects a relative path and extra arguments before reading", () =>
   expectInvalidInspectionInputs(
@@ -198,16 +199,7 @@ it("retains examined unsupported descriptors without inventing DLL rows", async 
   expect(normalized.delay_imports).toEqual([]);
 });
 
-const importBytes = peImportImage({ bits: 64 });
-const withImports = await parsePeImportsFromHandle(
-  bufferByteSource(importBytes),
-  {
-    path,
-    sha256: createHash("sha256").update(importBytes).digest("hex"),
-    bytes: importBytes.length,
-  },
-  inspectPeImportsInputSchema.parse({ path }),
-);
+const withImports = await parseFixture(peImportImage({ bits: 64 }));
 
 const withFirstSlot = (
   slot: { iat_va?: string },

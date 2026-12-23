@@ -95,8 +95,6 @@ const instanceFieldReferences = (
     const current = pending[cursor];
     if (current === undefined) continue;
     const previous = selections.get(current.klass);
-    // A shared base can be reached through different derived classes. Only
-    // exclusions common to those paths can suppress a field in that base.
     const excluded =
       previous === undefined
         ? current.excluded
@@ -182,8 +180,6 @@ const classPropertyDescriptors = (
       continue;
     definitions.push(member);
   }
-  // Methods/accessors are installed before static fields execute, even when a
-  // field appears earlier in source. Instance fields are owned separately.
   const ordered = [
     ...definitions.filter((member) => t.isClassMethod(member)),
     ...definitions.filter((member) => t.isClassProperty(member)),
@@ -209,8 +205,6 @@ const classPropertyDescriptors = (
           ? getterNames.has(selected) || setterNames.has(selected)
           : (descriptor === "get" ? getterNames : setterNames).has(selected)))
     ) {
-      // A later accessor replaced this data descriptor, but the data definition
-      // still prevents an earlier accessor from pairing across it.
       if (descriptor === "data" && key !== null) data.add(key);
       continue;
     }
@@ -240,7 +234,6 @@ export const semanticClassPropertyReferences = (
   );
 };
 
-/** Class descriptor selection shares field shadowing and inheritance with reference lookup. */
 export const semanticClassAccessorReferences = (
   lookup: ClassPropertyLookup,
   key: PropertyPath[number],
@@ -278,7 +271,6 @@ class ClassReferenceWalk {
 
   #instanceFields(): boolean {
     if (this.lookup.kind !== "instance") return false;
-    // Own fields, including inherited constructor fields, suppress prototype descriptors.
     const fields = instanceFieldReferences(
       this.lookup.owner,
       this.#name,
@@ -342,7 +334,6 @@ class ClassReferenceWalk {
         if (name !== null && this.#fields.has(name)) continue;
         this.#references.push({ node: method, path: this.#path });
       }
-    // Only a definite own descriptor can suppress possible superclass results.
     if (descriptors.inherits && klass.superClass != null)
       for (const base of semanticClassCandidates(klass.superClass, this.state))
         this.#pending.push(base);
@@ -368,13 +359,11 @@ const classPropertyReferences = (
 ): readonly JavaScriptSemanticObjectReference[] =>
   new ClassReferenceWalk(lookup, selection, state, context).run();
 
-const objectReceiverReference = (
+const objectReceiverOwner = (
   object: t.ObjectExpression,
   path: PropertyPath,
   state: JavaScriptSemanticAnalysisState,
-): readonly JavaScriptSemanticObjectReference[] => {
-  // A literal's enclosing binding owns its slots. Returning the literal
-  // itself would bypass invalidation of that binding's observed properties.
+): JavaScriptSemanticObjectReference | undefined => {
   let current: t.Node = object;
   const projection: PropertyPath[number][] = [];
   while (true) {
@@ -391,36 +380,30 @@ const objectReceiverReference = (
       parent.init === current &&
       t.isIdentifier(parent.id)
     )
-      return [
-        {
-          node: parent.id,
-          path: [...projection, ...path],
-          ownerInitializer: current,
-        },
-      ];
+      return {
+        node: parent.id,
+        path: [...projection.reverse(), ...path],
+        ownerInitializer: current,
+      };
     if (
       t.isAssignmentExpression(parent, { operator: "=" }) &&
       parent.right === current &&
       t.isIdentifier(parent.left)
     )
-      return [
-        {
-          node: parent.left,
-          path: [...projection, ...path],
-          ownerInitializer: current,
-        },
-      ];
+      return {
+        node: parent.left,
+        path: [...projection.reverse(), ...path],
+        ownerInitializer: current,
+      };
     if (t.isArrayExpression(parent)) {
       const slot = semanticArrayLiteralElementOwner(current, parent, state);
       if (slot === undefined) break;
-      projection.unshift(slot.key);
+      projection.push(slot.key);
       current = slot.array;
       continue;
     }
     if (t.isObjectProperty(parent) && parent.value === current) {
-      projection.unshift(
-        semanticStaticPropertyKey(parent.key, parent.computed),
-      );
+      projection.push(semanticStaticPropertyKey(parent.key, parent.computed));
       const container = state.parentsByNode.get(parent);
       if (t.isObjectExpression(container)) {
         current = container;
@@ -429,13 +412,21 @@ const objectReceiverReference = (
     }
     break;
   }
-  return [{ node: object, path }];
+  return undefined;
 };
 
-// Getter return expressions use the receiver of the property read. Keep that
-// identity when translating `this`, private fields, and superclass reads into
-// the same reference paths used by ordinary member mutations.
-/** Follow only data fields whose initializers retain a class receiver. */
+const objectReceiverReferences = (
+  object: t.ObjectExpression,
+  path: PropertyPath,
+  query: SemanticGetterQuery,
+): readonly JavaScriptSemanticObjectReference[] => {
+  const owner = objectReceiverOwner(object, path, query.state);
+  if (owner !== undefined) return [owner];
+  return path.length < 2
+    ? [{ node: object, path }]
+    : objectPropertyReferences(object, path, query);
+};
+
 const privateReceiverProjection = (
   receiver: t.ClassDeclaration | t.ClassExpression,
   owner: t.ClassDeclaration | t.ClassExpression,
@@ -475,8 +466,6 @@ const privateReceiverProjection = (
       selection.before?.start,
     ]);
     const previous = current.visits.get(origin);
-    // Repeated fields may consume a finite getter path. An initializer cycle
-    // that preserves or grows it cannot establish another receiver identity.
     if (previous !== undefined && previous <= current.path.length) continue;
     const visits = new Map(current.visits).set(origin, current.path.length);
     const identity = JSON.stringify([
@@ -515,15 +504,13 @@ const privateReceiverProjection = (
       ) {
         const key = semanticStaticPropertyKey(value.property, value.computed);
         if (key === null || t.isPrivateName(value.property)) break;
-        projection.unshift({ key, before: field });
+        projection.push({ key, before: field });
         value = unwrapJavaScriptExpression(value.object).node;
       }
       if (!t.isThisExpression(value)) continue;
-      // Instance fields retain the actual instance. Static field `this` belongs
-      // to its declaring class, even when a subclass inherits the field.
       pending.push({
         receiver: isStatic ? fieldOwner : current.receiver,
-        path: [...projection, ...remaining],
+        path: [...projection.reverse(), ...remaining],
         visits,
       });
     }
@@ -540,7 +527,7 @@ const expandGetterResult = (
     classReferences: (lookup, path, escapes) =>
       classPropertyReferences(lookup, path, state, { query, escapes }),
     objectReferences: (receiver, path) =>
-      objectReceiverReference(receiver, path, state),
+      objectReceiverReferences(receiver, path, query),
     privateReceiver: (receiver, owner, path, isStatic) =>
       privateReceiverProjection(receiver, owner, path, isStatic, state),
     bases: (node) => semanticClassCandidates(node, state),
@@ -549,15 +536,11 @@ const expandGetterResult = (
 
 type ObjectLiteralMember = t.ObjectExpression["properties"][number];
 
-/** Property positions grouped by whether an exact key can reach them. */
 interface ObjectPropertyIndex {
-  /** Spreads, computed keys and `__proto__` data entries reach every key. */
   readonly keyIndependent: readonly number[];
   readonly byName: ReadonlyMap<string, readonly number[]>;
 }
 
-// Mutation tracking resolves one key of the same literal per write, so the
-// index removes the per-write scan of every property.
 const propertyIndexes = new WeakMap<t.ObjectExpression, ObjectPropertyIndex>();
 
 const objectPropertyIndex = (node: t.ObjectExpression): ObjectPropertyIndex => {
@@ -580,11 +563,6 @@ const objectPropertyIndex = (node: t.ObjectExpression): ObjectPropertyIndex => {
   return index;
 };
 
-/**
- * Properties in reverse source order that can affect `key`. For an exact key,
- * another static name only updates bookkeeping for that other name, which
- * this key never reads, so only same-name and key-independent entries remain.
- */
 const relevantPropertiesInReverse = (
   node: t.ObjectExpression,
   key: PropertyPath[number] | undefined,
@@ -620,7 +598,6 @@ export const semanticObjectPropertyReferences = (
   );
 };
 
-/** Select accessor descriptors without invoking them or following their return values. */
 export const semanticObjectAccessorReferences = (
   node: t.ObjectExpression,
   key: PropertyPath[number],
@@ -675,7 +652,6 @@ class ObjectReferenceWalk {
 
   #spread(property: t.SpreadElement): void {
     const selected = this.#key ?? null;
-    // Spread creates data properties; the source descriptor is not installed.
     if (
       this.accessor === undefined &&
       (typeof selected === "object" || !this.#overwritten.has(String(selected)))
@@ -724,9 +700,6 @@ class ObjectReferenceWalk {
     property: t.ObjectMethod | t.ObjectProperty,
     name: string | null,
   ): void {
-    // An earlier unknown computed key cannot replace a later definite slot.
-    // Spreads obey the same overwrite proof; paired named accessors below
-    // retain their separate getter/setter semantics.
     if (
       name === null &&
       this.#key != null &&
@@ -755,7 +728,6 @@ class ObjectReferenceWalk {
           { getter: property, owner: this.node },
           this.#remaining,
         );
-      // A paired getter remains readable even when its setter appears later.
       if (property.kind === "get" || property.kind === "set") return;
     }
     this.#references.push({
@@ -900,7 +872,6 @@ export const semanticArrayPropertyReferences = (
   return references;
 };
 
-/** Possible native fallback after own slots; explicit prototype references are walked separately. */
 export const semanticNativePrototypeChain = (
   node: t.ObjectExpression | t.ArrayExpression,
   key: PropertyPath[number],
@@ -926,8 +897,6 @@ export const semanticNativePrototypeChain = (
     if (!t.isObjectProperty(property) || !isObjectPrototypeSetter(property))
       continue;
     const prototype = unwrapJavaScriptExpression(property.value).node;
-    // Null removes the prototype. Objects select the explicitly retained
-    // chain, while primitive values are ignored and unknowns may be primitive.
     if (
       t.isNullLiteral(prototype) ||
       t.isObjectExpression(prototype) ||

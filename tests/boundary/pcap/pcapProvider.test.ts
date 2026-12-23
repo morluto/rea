@@ -7,10 +7,7 @@ import { phaseArrival } from "../../support/lifecycleHarness.js";
 import { withVerifierCleanup } from "../../../scripts/lib/verifier-cleanup.mjs";
 
 import { PcapProvider } from "../../../src/pcap/PcapProvider.js";
-import {
-  CAPINFOS_COMMAND_ENV,
-  TSHARK_COMMAND_ENV,
-} from "../../../src/pcap/PcapConfiguration.js";
+import { PCAP_TOOL_REMEDIATION } from "../../../src/pcap/PcapConfiguration.js";
 import { primaryAnalysisError } from "../../../src/domain/analysisErrorBase.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import {
@@ -432,6 +429,43 @@ it("reports a non-capture file as unsupported", async () => {
   });
 });
 
+it.for(["mime", "mp4", "json", "rfc7468", "ruby_marshal", "tnef"])(
+  "refuses a file capinfos opens as the whole-file %s type",
+  async (fileType) => {
+    const launches = { capinfos: 0, tshark: 0 };
+    const launcher: PcapCommandLauncher = (spawn) => {
+      if (spawn.arguments.includes("-M")) launches.capinfos += 1;
+      if (spawn.arguments.includes("-T")) launches.tshark += 1;
+      return spawnOwnedProviderProcess(spawn);
+    };
+    const { provider, root } = await providerWith({
+      launcher,
+      capinfosText: [
+        `File type:           ${fileType}`,
+        `File encapsulation:  ${fileType}`,
+        "Number of packets:   1",
+      ].join("\n"),
+    });
+    const path = join(root, "picture.png");
+    await writeFile(path, Buffer.from("not a packet capture"));
+    const result = await provider.execute({
+      operation: "inspect_pcap_capture",
+      input: { path },
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(projectAnalysisError(result.error)).toMatchObject({
+      code: "unsupported_target",
+      details: {
+        failure_kind: "unsupported",
+        format: "pcap",
+        reason: `capinfos opened the file as the Wireshark "${fileType}" file type, which presents a whole non-capture file as one record; it is not a packet capture`,
+      },
+    });
+    expect(launches).toEqual({ capinfos: 1, tshark: 0 });
+  },
+);
+
 it("reports relative configuration and missing capinfos as capability gaps", async () => {
   const root = await createTestTempDirectory("rea-pcap-config-");
   const { tshark } = await writeStubTools(root);
@@ -455,12 +489,7 @@ it("reports relative configuration and missing capinfos as capability gaps", asy
       code: "capability_unavailable",
       details: { provider_id: "pcap", operation: "inspect_pcap_client" },
     });
-    expect(projected.message).toContain(TSHARK_COMMAND_ENV);
-    expect(projected.message).toContain(CAPINFOS_COMMAND_ENV);
-    expect(projected.message).toContain("Wireshark 4.x");
-    expect(projected.message).toContain("PATH");
-    expect(projected.message).toContain("absolute");
-    expect(projected.message).toContain("does not install");
+    expect(projected.remediation.action).toBe(PCAP_TOOL_REMEDIATION);
   }
 });
 
@@ -568,7 +597,6 @@ it("accepts real prlimit selected through differently named symlinks", async () 
   }
 });
 
-// Capture execution requires the Linux native resource bound used by providerWith.
 it.each([
   { pass: "selected", invalidUtf8: false },
   { pass: "dns", invalidUtf8: false },

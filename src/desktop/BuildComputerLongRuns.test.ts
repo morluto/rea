@@ -12,7 +12,6 @@ const response = (value: unknown) => ({
   timed_out: false,
   truncated: false,
 });
-/** The one retained job directory a failed stop leaves on the computer. */
 const RETAINED_JOB = expect.stringMatching(
   /^\.rea-build\/jobs\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u,
 );
@@ -134,8 +133,6 @@ it("retains cancellation arriving during failed final cleanup alongside the orig
     .catch((error: unknown) => error);
   if (!(failure instanceof ProviderCleanupError))
     throw new Error("expected retained cleanup");
-  // The command failure was established before the late cancellation, so it
-  // stays primary and the cancellation is retained beside it.
   expect(failure.cleanupPrimary).not.toBeInstanceOf(AnalysisCancelledError);
   expect(failure.cleanupPrimary?.userMessage).toContain("connection failed");
   expect(

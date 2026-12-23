@@ -177,7 +177,6 @@ it.skipIf(process.platform === "win32")(
       closeAllResolved = true;
     });
     await Promise.resolve();
-    // The injected spawns ignore the abort, so closeAll waits for them.
     expect(closeAllResolved).toBe(false);
     releaseSpawns();
     const started = await Promise.all(starts);
@@ -190,7 +189,6 @@ it.skipIf(process.platform === "win32")(
         },
       });
     await closing;
-    // Each process spawned before the abort was observed is stopped.
     expect(stopCount).toBe(2);
     expect(
       (await manager.start({ path: "/tmp/after-close-all", inferior_tty: tty }))
@@ -276,10 +274,6 @@ it
         return launched;
       });
     try {
-      // The real stop's detach command gets no reply from this fixture and
-      // returns incomplete after its 1 s detach deadline without signalling
-      // the child. Report the same uncertainty at once; the child stays alive
-      // for the harness to reap either way.
       const stopProcess: typeof incompleteStop =
         stopMode === "is uncertain"
           ? async () => ({
@@ -326,7 +320,6 @@ it
       ).toBe(true);
     } finally {
       spy.mockRestore();
-      // A failing regression must also reap its observed, directly owned child.
       if (
         ownedLaunch !== undefined &&
         ownedLaunch.process.exitCode === null &&
@@ -480,8 +473,6 @@ it.skipIf(process.platform === "win32")(
     const sessionId = started.value.session_id;
     injected.control.exitLeader();
 
-    // The output-settlement grace is a fixed timer; advance it instead of
-    // waiting it out. The open output keeps the close incomplete regardless.
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     let firstClose: Awaited<ReturnType<typeof manager.close>>;
     try {
@@ -510,8 +501,6 @@ it.skipIf(process.platform === "win32")(
   "closes a session after unsolicited frames make command correlation unsafe",
   async () => {
     const provider = await makeProvider(
-      // One pipe write delivers the handshake and the unsolicited frame in a
-      // single chunk, so the frame is queued before start() resolves.
       'process.stdout.write("\\0unexpected\\0"); process.stdin.resume();',
     );
     const { manager, sessionId } = await start(provider);

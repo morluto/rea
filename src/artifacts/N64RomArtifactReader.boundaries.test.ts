@@ -180,8 +180,6 @@ describe("Nintendo 64 ROM boundaries", () => {
   });
 
   it("charges the allowance before it reads the checksum window", async () => {
-    // A boot address of 0 is only found after the window is read; the
-    // allowance refusal must come first, from the size and byte order alone.
     const image = n64RomImage({ order: "v64", bootAddress: 0 });
     const path = await createTestTempFile(
       "rea-n64-budget-first-",

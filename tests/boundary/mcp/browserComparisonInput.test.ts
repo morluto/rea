@@ -18,6 +18,7 @@ import { browserScenarioCaptureSchema } from "../../../src/domain/browserScenari
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { toolRegistrationOptions } from "../../../src/server/toolRegistrationOptions.js";
 import { startFakeCdpBrowser } from "../../fixtures/fakeCdpBrowser.js";
+import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
@@ -42,7 +43,6 @@ async function capturePassivePair(
     }),
   );
   if (!produced.ok) throw produced.error;
-  // Capture order must not turn identical frame identities into a DOM change.
   produced.value.frames = [null, browser.allowedOrigin, ""].map(
     (origin, index) => ({
       frame_id: String(index),
@@ -71,8 +71,6 @@ function invalidComparisonInputs(
     { before: passive.before, after: { ...passive.after, webmcp: {} } },
     { before_scenario: {}, after_scenario: {} },
     { ...scenario, before_scenario: { ...scenarioCapture, steps: [{}] } },
-    // Incomplete input groups: the served root cannot hold combinators, so
-    // its description names the groups and runtime enforces them.
     {},
     { before: passive.before },
     { before_scenario: scenario.before_scenario },
@@ -114,7 +112,7 @@ describe("browser comparison input boundary", () => {
       toolRegistrationOptions(contract),
       async (input) => {
         calls += 1;
-        const compared = await compareWebCaptureEvidence(provider, input);
+        const compared = await compareWebCaptureEvidence(input);
         return compared.ok
           ? delivery.toEvidenceToolResult(compared.value, contract, undefined)
           : delivery.toErrorToolResult(
@@ -126,18 +124,14 @@ describe("browser comparison input boundary", () => {
     try {
       await server.connect(serverTransport);
       await client.connect(clientTransport);
-      // The bare server runs the handler; the advertisement is what a
-      // session server serves.
       const advertised = (await servedToolCatalog()).find(
         ({ name }) => name === contract.name,
       );
       if (advertised === undefined) throw new Error("Missing comparison tool");
-      // Claude Desktop rejects tools above its 64 KiB per-input-schema limit.
       expect(
         Buffer.byteLength(JSON.stringify(advertised.inputSchema)),
       ).toBeLessThanOrEqual(65_536);
       expect(advertised.inputSchema.type).toBe("object");
-      // Anthropic tool input schemas reject root combinators.
       expect(advertised.inputSchema).not.toHaveProperty("anyOf");
       const ajv = new Ajv2020({ strict: false, validateFormats: false });
       expect(ajv.validateSchema(advertised.inputSchema)).toBe(true);
@@ -157,15 +151,10 @@ describe("browser comparison input boundary", () => {
         Object.entries(scenario).filter(([key]) => key !== "normalization"),
       );
       const invalid = invalidComparisonInputs(passive, scenario);
-      // Strict clients reject combinators and dependentRequired, so the
-      // projection states the groups in its description and leaves group
-      // completeness and exclusion to the canonical runtime parser.
       expect(advertised.description).toContain(
         "before + after; before_scenario + after_scenario + [normalization]",
       );
       const runtimeOnlyInvalid = [
-        // Complete observations are copied from producer results, not authored
-        // from their declaration. Malformed payloads still fail before effects.
         ...invalid.runtimeOnlyInvalid,
         { ...passive, ...scenario },
         { ...passive, normalization: { rules: [] } },
@@ -236,8 +225,6 @@ describe("browser comparison input boundary", () => {
       const parsedScenario =
         browserCaptureComparisonInputSchema.parse(withoutNormalization);
       expect(parsedScenario).toHaveProperty("normalization", { rules: [] });
-      // The public example explicitly marks events missing and equality
-      // ineligible; normalization defaults cannot restore uncaptured evidence.
       expect(compareBrowserCaptures(parsedScenario)).toMatchObject({
         comparison_kind: "browser_scenario",
         overall_status: "unknown",
@@ -268,3 +255,61 @@ it("asks for one comparison pair when neither is supplied", async () => {
     },
   ]);
 });
+
+it("asks for one comparison pair when both are supplied", async () => {
+  const { call } = await connectLocalToolsMcp();
+  const reference = (digit: string) => ({
+    kind: "retained-evidence",
+    evidence_id: `ev_${digit.repeat(64)}`,
+  });
+  const passive = {
+    before: { inspection: reference("1") },
+    after: { inspection: reference("2") },
+  };
+  const scenario = {
+    before_scenario: reference("3"),
+    after_scenario: reference("4"),
+  };
+  const issues = [
+    {
+      path: [],
+      reason: "invalid_value",
+      expected: [
+        ["before", "after"],
+        ["before_scenario", "after_scenario"],
+      ],
+      message:
+        "Provide only one of these argument sets: before and after, or before_scenario and after_scenario.",
+    },
+  ];
+  for (const input of [
+    { ...passive, ...scenario },
+    { ...scenario, ...passive },
+  ]) {
+    const response = await call("compare_web_captures", input);
+    expect(parseMcpToolError(response).error.details?.issues).toEqual(issues);
+  }
+});
+
+it.each(["compare_web_captures", "compare_web_screenshots"] as const)(
+  "runs %s and reports invalid input without a browser observation provider",
+  async (name) => {
+    const { client } = await createApplicationMcpHarness();
+    const comparison = toolContract(name);
+    const fixture = comparison.examples[0];
+    if (fixture === undefined) throw new Error("Expected a comparison fixture");
+    const valid = await client.callTool({ name, arguments: fixture.input });
+    expect(valid.isError, JSON.stringify(valid.content)).not.toBe(true);
+    expect(
+      comparison.outputSchema.parse(valid.structuredContent),
+    ).toMatchObject({
+      operation: name,
+      provider: { id: "rea-cdp-browser", version: "2" },
+    });
+    const invalid = await client.callTool({ name, arguments: {} });
+    expect(parseMcpToolError(invalid).error).toMatchObject({
+      code: "invalid_request",
+      details: { operation: name, issues: expect.any(Array) },
+    });
+  },
+);

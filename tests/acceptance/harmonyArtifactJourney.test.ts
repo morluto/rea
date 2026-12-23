@@ -1,3 +1,4 @@
+import { evidenceResult } from "../support/mcp/toolResult.js";
 import { artifactMcpCall } from "../../scripts/lib/artifact-e2e.mjs";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
@@ -28,8 +29,6 @@ const expectProjectionParity = (
   );
   expect(graph.source_evidence_ids).toEqual([sources.mcp]);
   expect(cliGraph.source_evidence_ids).toEqual([sources.cli]);
-  // Projection identity includes the selected source Evidence. Bind each
-  // adapter's identity before comparing its otherwise identical semantics.
   for (const projection of [graph, cliGraph]) {
     const { projection_id, ...content } = projection;
     expect(projection_id).toBe(
@@ -70,7 +69,6 @@ const harmonyFixture = async () => {
   return { bytes: await writer.close(), javascriptPaths };
 };
 
-/** Assert the projected Harmony graph for one archive format over the MCP adapter. */
 const expectHarmonyProjection = (
   graph: HarmonyApplicationProjectionResult,
   format: string,
@@ -196,9 +194,9 @@ test("preserves Harmony archive formats through the public CLI/MCP lifecycle", a
         name: "project_harmony_application_graph",
         arguments: { inventory_evidence: [inventoryEvidence] },
       });
-      expect(projected.isError, JSON.stringify(projected)).not.toBe(true);
-      const graph = harmonyApplicationProjectionResultSchema.parse(
-        parseEvidence(projected.structuredContent).normalized_result,
+      const graph = evidenceResult(
+        projected,
+        harmonyApplicationProjectionResultSchema,
       );
       expectHarmonyProjection(graph, format, sha256, javascriptPaths);
       const projectionInput = workspace.path("projection-input.json");

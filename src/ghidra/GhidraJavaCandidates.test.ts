@@ -37,7 +37,6 @@ afterEach(async () => {
 
 const INSTALL = "/opt/ghidra";
 
-/** An installation whose own Java probe found no runtime; Java 25+ is declared. */
 const failedJavaInstallation = async (
   platform: NodeJS.Platform,
   architecture: NodeJS.Architecture,
@@ -95,6 +94,42 @@ const candidateHost = (
 });
 
 describe("discoverCompatibleGhidraJavaCandidates", () => {
+  it("does not look for another JDK when the selected Java timed out", async () => {
+    const installation = await failedJavaInstallation(
+      "linux",
+      "arm64",
+      "/opt/jdk/bin/java",
+    );
+    const home = "/usr/lib/jvm/jdk-25";
+    const probed: string[] = [];
+    const discover = (inspected: GhidraInstallationInspection) =>
+      discoverCompatibleGhidraJavaCandidates(
+        inspected,
+        { environment: {}, resourceOwner: inspectionResources.owner },
+        candidateHost(
+          {
+            [`${home}/bin/java`]: jdkObservation(home, 25, { osName: "Linux" }),
+          },
+          { "/usr/lib/jvm": ["jdk-25"] },
+          probed,
+        ),
+      );
+    expect(await discover(installation)).toHaveLength(1);
+    expect(probed).toEqual([`${home}/bin/java`]);
+    expect(
+      await discover({
+        ...installation,
+        javaProbeFailure: {
+          _tag: "GhidraJavaProbeFailure",
+          code: "runtime_unavailable",
+          detail: "Java command timed out",
+          timeoutMs: 15_000,
+        },
+      }),
+    ).toEqual([]);
+    expect(probed).toHaveLength(1);
+  });
+
   it("lists only macOS JDKs that installation admission would accept", async () => {
     const configured = "/Users/u/old/bin/java";
     const installation = await failedJavaInstallation(
@@ -136,7 +171,6 @@ describe("discoverCompatibleGhidraJavaCandidates", () => {
           "x64-25.jdk",
           "nameless-25.jdk",
         ],
-        // Unrelated formulae ahead of the JDK must not hide it.
         "/opt/homebrew/opt": [
           ...Array.from(
             { length: 100 },
@@ -168,8 +202,6 @@ describe("discoverCompatibleGhidraJavaCandidates", () => {
       { home: keg, version: "26.0.1", major: 26 },
       { home: temurin, version: "25.0.1", major: 25 },
     ]);
-    // The installation already probed the configured launcher, and Java 21
-    // is outside the declared bounds, so neither is launched again.
     expect(probed).not.toContain(configured);
     expect(probed.some((command) => command.includes("openjdk@21"))).toBe(
       false,

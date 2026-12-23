@@ -114,8 +114,6 @@ it("retains model producer limitations with no envelope warnings", () => {
     limit: 1,
   });
   if (!result.ok) throw result.error;
-  // A page states producer limitations by reference: the retained parent
-  // still holds them, and the summary states them once.
   expect(result.value.limitations).toEqual([]);
   const summary = projectAnalysisView(parent("inspect_model_artifact", model), {
     kind: "summary",

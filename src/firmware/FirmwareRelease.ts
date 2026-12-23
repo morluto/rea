@@ -1,6 +1,5 @@
 import { BOUNDED_PRODUCER_LIMITS } from "../domain/producerResourceLimits.js";
 
-/** Resource policy for this Linux integration, not a claim of aggregate containment. */
 export const FIRMWARE_LIMITS = {
   inputBytes: 128 * 1024 * 1024,
   reportBytes: 8 * 1024 * 1024,

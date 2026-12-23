@@ -41,7 +41,6 @@ import { providerSnapshot } from "../../support/reverseEngineeringCompositionFix
 import { TestReverseEngineeringService } from "../../support/reverseEngineeringService.js";
 import { createReverseEngineeringCommandPort } from "../../../src/composition/reverseEngineering.js";
 
-/** Wait for launched work, failing instead of hanging past a bounded deadline. */
 const within = async <Value>(
   operation: Promise<Value>,
   boundary: string,
@@ -62,7 +61,6 @@ const within = async <Value>(
   }
 };
 
-/** A gate that a test releases, registered before the work that waits on it. */
 const gate = () => {
   let open: (() => void) | undefined;
   const opened = new Promise<void>((resolve) => {
@@ -71,8 +69,6 @@ const gate = () => {
   return { opened, open: () => open?.() };
 };
 
-// The selected executable is a POSIX mode-0755 file; Windows resolves
-// REA_RIZIN_COMMAND separately and is not covered here.
 const posix = it.skipIf(process.platform === "win32");
 
 const sha256Of = async (file: string): Promise<string> =>
@@ -84,7 +80,6 @@ posix(
   "records the version from the banner and probes the path it hashed before every command",
   async () => {
     const { executable, path, digest } = await rizinExecutableFixture();
-    // Homebrew's Rizin 0.9.1 printed this banner, package suffix included.
     const banner = "rizin 0.9.1 @ darwin-arm-64, package: 0.9.1_2 (Homebrew)";
     const run = versionProbeRunner(() => `${banner}\ncommit: abc`);
     const service = new TestReverseEngineeringService({
@@ -112,11 +107,8 @@ posix(
         provider_version_banner_truncated: false,
         provider_identity: "banner",
       });
-      // The digest and banner precede the command, which Evidence states.
       expect(result.value.limitations).toContain(EXECUTABLE_OBSERVATION_TIMING);
     }
-    // Each call probes, then runs its command, both from the resolved path
-    // and within the call's budget.
     expect(
       run.mock.calls.map(([command, args, options]) => [
         command,
@@ -152,7 +144,6 @@ posix(
         _options?: FakeCommandOptions,
       ) => ({ stdout: results.shift() ?? "unexpected call", stderr: "" }),
     );
-    // As on a developer machine with Rizin installed; no lookup is injected.
     const service = new TestReverseEngineeringService({
       run,
       environment: {
@@ -176,7 +167,6 @@ posix(
       ["rizin", "iI"],
       ["rizin", "iS"],
     ]);
-    // The service accepts a runner only together with its lookup.
     expectTypeOf<{
       readonly run: typeof run;
     }>().not.toExtend<ReverseEngineeringProcesses>();
@@ -185,7 +175,6 @@ posix(
 
 posix.each([
   [
-    // radare2 6.1.8's real first line; later lines are not read.
     "radare2 6.1.8 +0 abi:110 @ darwin-arm_64\nbirth: git.6.1.8 2026-06-23__11:48:36\ncommit: 6.1.8",
     "radare2 6.1.8 +0 abi:110 @ darwin-arm_64",
     { id: "rizin", name: "radare2", version: "6.1.8" },
@@ -193,7 +182,6 @@ posix.each([
     "not Rizin",
   ],
   [
-    // Rizin 0.9.1's real banner from Homebrew.
     "rizin 0.9.1 @ darwin-arm-64, package: 0.9.1_2 (Homebrew)",
     "rizin 0.9.1 @ darwin-arm-64, package: 0.9.1_2 (Homebrew)",
     { id: "rizin", name: "Rizin", version: "0.9.1" },
@@ -397,24 +385,23 @@ posix(
       throw Object.assign(new Error("uv_cwd"), { code: "ENOENT" });
     });
     await expect(
-      lookupExecutable("rizin", workingDirectory, `${directory}${delimiter}.`),
+      lookupExecutable("rizin", workingDirectory, {
+        PATH: `${directory}${delimiter}.`,
+      }),
     ).resolves.toEqual({ status: "found", path: executable });
     expect(workingDirectory).not.toHaveBeenCalled();
-    // No rizin under the process's working directory: the search continues.
     await expect(
-      lookupExecutable("rizin", workingDirectory, `.${delimiter}${directory}`),
+      lookupExecutable("rizin", workingDirectory, {
+        PATH: `.${delimiter}${directory}`,
+      }),
     ).resolves.toEqual({ status: "found", path: executable });
     expect(workingDirectory).toHaveBeenCalledOnce();
-    // An executable that a relative entry still reaches is what a launch by
-    // name runs, so the lookup stops there rather than select a later match.
     const earlier = await rizinExecutableFixture();
     const reachable = relative(process.cwd(), dirname(earlier.executable));
     await expect(
-      lookupExecutable(
-        "rizin",
-        workingDirectory,
-        `${reachable}${delimiter}${directory}`,
-      ),
+      lookupExecutable("rizin", workingDirectory, {
+        PATH: `${reachable}${delimiter}${directory}`,
+      }),
     ).resolves.toMatchObject({ status: "no-working-directory" });
   },
 );
@@ -430,39 +417,35 @@ posix(
     const unexecutable = dirname((await rizinExecutableFixture()).executable);
     await chmod(join(unexecutable, "rizin"), 0o644);
     const cwd = () => process.cwd();
-    // A launch by name fails with ELOOP here, so the later match must not run.
-    const stopped = await lookupExecutable(
-      "rizin",
-      cwd,
-      `${looped}${delimiter}${directory}`,
-    );
+    const stopped = await lookupExecutable("rizin", cwd, {
+      PATH: `${looped}${delimiter}${directory}`,
+    });
     expect(stopped).toEqual({
       status: "missing",
       checked: [`${join(looped, "rizin")} (ELOOP)`],
       stoppedAt: { candidate: join(looped, "rizin"), code: "ELOOP" },
     });
     await expect(
-      lookupExecutable("rizin", cwd, `${unexecutable}${delimiter}${directory}`),
+      lookupExecutable("rizin", cwd, {
+        PATH: `${unexecutable}${delimiter}${directory}`,
+      }),
     ).resolves.toEqual({ status: "found", path: executable });
-    // Without a later match, the first file it moved past is where a launch
-    // by name is denied.
-    await expect(lookupExecutable("rizin", cwd, unexecutable)).resolves.toEqual(
-      {
-        status: "missing",
-        checked: [`${join(unexecutable, "rizin")} (EACCES)`],
-        deniedAt: {
-          candidate: join(unexecutable, "rizin"),
-          reason: "permission",
-        },
+    await expect(
+      lookupExecutable("rizin", cwd, { PATH: unexecutable }),
+    ).resolves.toEqual({
+      status: "missing",
+      checked: [`${join(unexecutable, "rizin")} (EACCES)`],
+      deniedAt: {
+        candidate: join(unexecutable, "rizin"),
+        reason: "permission",
       },
-    );
-    // The execute check stops the same way, as at an I/O error on a mount.
+    });
     const failing = join(unexecutable, "rizin");
     await expect(
       lookupExecutable(
         "rizin",
         cwd,
-        `${unexecutable}${delimiter}${directory}`,
+        { PATH: `${unexecutable}${delimiter}${directory}` },
         {
           access: async (target, mode) => {
             if (target === failing)
@@ -476,13 +459,11 @@ posix(
       checked: [`${failing} (EIO)`],
       stoppedAt: { candidate: failing, code: "EIO" },
     });
-    // Native searches differ at a stale NFS handle, so the lookup stops and
-    // a launch by name lets the host's search decide.
     await expect(
       lookupExecutable(
         "rizin",
         cwd,
-        `${unexecutable}${delimiter}${directory}`,
+        { PATH: `${unexecutable}${delimiter}${directory}` },
         {
           stat: async (target) => {
             if (target === failing)
@@ -507,13 +488,13 @@ posix(
     const { executable } = await rizinExecutableFixture();
     const directory = dirname(executable);
     const cwd = () => process.cwd();
-    // Longer than PATH_MAX on Linux (4,096 bytes) and macOS (1,024 bytes),
-    // whose searches skip it; elsewhere nothing is skipped by length.
     const longEntry = `/${"a".repeat(4_999)}`;
     const skipped =
       process.platform === "linux" || process.platform === "darwin";
     await expect(
-      lookupExecutable("rizin", cwd, `${longEntry}${delimiter}${directory}`),
+      lookupExecutable("rizin", cwd, {
+        PATH: `${longEntry}${delimiter}${directory}`,
+      }),
     ).resolves.toEqual(
       skipped
         ? { status: "found", path: executable }
@@ -526,14 +507,11 @@ posix(
             },
           },
     );
-    // Within PATH_MAX, a 300-byte component fails as a launch by name does.
     const longComponent = `/${"a".repeat(300)}`;
     await expect(
-      lookupExecutable(
-        "rizin",
-        cwd,
-        `${longComponent}${delimiter}${directory}`,
-      ),
+      lookupExecutable("rizin", cwd, {
+        PATH: `${longComponent}${delimiter}${directory}`,
+      }),
     ).resolves.toEqual({
       status: "missing",
       checked: [`${longComponent}/rizin (ENAMETOOLONG)`],
@@ -555,7 +533,6 @@ posix.each(["cancellation", "deadline"] as const)(
     const run = versionProbeRunner(() => "rizin 0.9.1 @ linux-x86-64");
     const service = new TestReverseEngineeringService({
       run,
-      // The lookup stalls on the executable, as on an unresponsive PATH mount.
       lookup: (command, directory, searchPath, bounds) =>
         lookupExecutable(command, directory, searchPath, {
           ...bounds,
@@ -596,7 +573,6 @@ posix.each(["cancellation", "deadline"] as const)(
       );
       if (interruption === "cancellation")
         expect(result.error.cause).toBe("stop the lookup");
-      // The candidate it was checking names the location that stalled.
       expect(result.error.diagnostics).toEqual({
         phase: "executable_lookup",
         executable_lookup_candidate: executable,
@@ -605,7 +581,6 @@ posix.each(["cancellation", "deadline"] as const)(
         artifact_sha256: await sha256Of(path),
       });
       expect(run).not.toHaveBeenCalled();
-      // Closing does not wait for the abandoned file-system call.
       await within(service.close(), "service close");
     } finally {
       release.open();
@@ -628,8 +603,6 @@ posix.each([
     const working = join(directory, "working");
     await mkdir(broken);
     await mkdir(working);
-    // The host fails to start the script: its interpreter is absent, or
-    // present without execute permission.
     const interpreter = join(directory, "rea-sh");
     if (interpreterMode !== undefined)
       await writeFile(interpreter, "#!/bin/sh\n", { mode: interpreterMode });
@@ -658,7 +631,6 @@ posix.each([
       expect(result.value.normalized_result).toMatchObject({
         stdout: "working rizin\n",
       });
-      // REA did not identify the file the host chose.
       expect(result.value.provider.version).toBeNull();
       expect(result.value.parameters).toMatchObject({
         provider_executable: "rizin",
@@ -672,7 +644,6 @@ posix.each([
       expect(result.value.parameters).not.toHaveProperty(
         "provider_executable_path",
       );
-      // A limitation names the skipped file and its launch error.
       expect(
         result.value.limitations.some(
           (limitation) =>
@@ -704,7 +675,6 @@ posix(
     });
     const result = await service.executeRizinCommand({ path, command: "iI" });
     if (!result.ok) throw result.error;
-    // Nothing was probed; the host's search decides what runs by name.
     expect(run.mock.calls.map(([command]) => command)).toEqual(["rizin"]);
     expect(result.value.provider.version).toBeNull();
     expect(result.value.parameters).toMatchObject({
@@ -740,7 +710,6 @@ posix.each([
   async (_case, reason, deny) => {
     const { executable, path } = await rizinExecutableFixture();
     await deny(executable);
-    // Every native search moves past the candidate, then fails with EACCES.
     const run = vi.fn(
       async (
         _command: string,
@@ -763,7 +732,6 @@ posix.each([
       executable_lookup_denied_candidate: executable,
       executable_lookup_denied_reason: reason,
     });
-    // The denied file is where access must be granted, not the file that ran.
     expect(result.error.diagnostics).not.toHaveProperty(
       "provider_executable_path",
     );
@@ -792,14 +760,11 @@ posix.each(["ESTALE", "ENODEV"] as const)(
     });
     const result = await service.executeRizinCommand({ path, command: "iI" });
     if (!result.ok) throw result.error;
-    // The probe ran the file the lookup found; the command ran by name, so
-    // the host's search decides what answers.
     expect(run.mock.calls.map(([command]) => command)).toEqual([
       executable,
       "rizin",
     ]);
     expect(result.value.provider.version).toBeNull();
-    // A limitation names the skipped file and its launch error.
     expect(
       result.value.limitations.some(
         (limitation) =>
@@ -813,7 +778,6 @@ posix(
   "keeps the file the lookup found as a candidate when the command by name cannot launch either",
   async () => {
     const { executable, path } = await rizinExecutableFixture();
-    // The found script does not start, and neither does the launch by name.
     const run = vi.fn(
       async (
         _command: string,
@@ -840,7 +804,6 @@ posix(
       executable_lookup_code: "ENOENT",
       executable_lookup_candidate_sha256: await sha256Of(executable),
     });
-    // No candidate is claimed as the file that ran.
     expect(result.error.diagnostics).not.toHaveProperty(
       "provider_executable_path",
     );
@@ -851,8 +814,6 @@ posix.each(["ENOENT", "EACCES"] as const)(
   "keeps the resolved path and digest of a relative selection that does not start with %s",
   async (code) => {
     const { executable, path } = await rizinExecutableFixture();
-    // The selected script does not start, as when its interpreter is missing
-    // or not executable; an explicit selection has no later candidate.
     const run = vi.fn(
       async (
         _command: string,
@@ -881,7 +842,6 @@ posix.each(["ENOENT", "EACCES"] as const)(
       provider_executable_sha256: await sha256Of(executable),
       provider_identity: "assumed",
     });
-    // The probe and the command both ran the resolved path.
     expect(run.mock.calls.map(([command]) => command)).toEqual([
       executable,
       executable,
@@ -909,9 +869,6 @@ posix.each([
     );
     const service = new TestReverseEngineeringService({
       run,
-      // The relative selection resolves in the fixture's directory, where
-      // the host refuses to inspect it, it lacks execute permission, or its
-      // absolute spelling exceeds the host's path limit.
       lookup: (command, _directory, searchPath, bounds) =>
         lookupExecutable(command, () => dirname(executable), searchPath, {
           ...bounds,
@@ -937,9 +894,6 @@ posix.each([
       provider_identity: "assumed",
     });
     expect(run).toHaveBeenCalledTimes(1);
-    // A path the host refused to inspect launches as resolved; one the
-    // lookup did not accept launches as spelled, which a relative path can
-    // where its absolute spelling is too long.
     expect(run.mock.calls[0]?.[0]).toBe(
       refusal === "stat" ? executable : "./rizin",
     );
@@ -975,7 +929,6 @@ posix(
     if (result.ok) throw new Error("Expected cancellation");
     expect(result.error._tag).toBe("AnalysisCancelledError");
     expect(result.error.cause).toBe(reason);
-    // The path and digest it probed survive the cancellation.
     expect(result.error.diagnostics).toMatchObject({
       phase: "version_probe",
       provider_executable_path: executable,
@@ -1050,7 +1003,6 @@ const COMPILER_OUTPUT = {
   signal: null,
 };
 
-/** A failed helper build with a retained compiler, resolved by its owner. */
 const retainedPreparationFailure = () => {
   const release = new AnalysisCleanupRelease();
   const cleanupFailure = release.bind(
@@ -1089,8 +1041,6 @@ posix(
     });
     const failed = await service.executeRizinCommand({ path, command: "iI" });
     if (failed.ok) throw new Error("Expected preparation failure");
-    // The probe's preparation failure is the primary; its retained helper
-    // cleanup joins the service's inspection scope.
     expect(primaryAnalysisError(failed.error)).toMatchObject({
       _tag: "AnalysisCapabilityUnavailableError",
       capturedOutput: { stderr: COMPILER_OUTPUT.stderr },
@@ -1113,8 +1063,6 @@ posix.each(["EAGAIN", "EMFILE", "ENFILE", "ENOMEM"] as const)(
   "keeps host capacity during probe preparation (%s) a retryable resource constraint",
   async (code) => {
     const { executable, path } = await rizinExecutableFixture();
-    // The helper compiler could not start: the shared launch owner, not the
-    // ownership repair, classifies that failure, as for the command.
     const service = new TestReverseEngineeringService({
       runOwned: async () => {
         throw new DarwinProcessOwnershipInspectionError("helper build failed", {
@@ -1262,7 +1210,6 @@ posix(
     const runOwned = vi.fn(
       async (request: { readonly arguments: readonly string[] }) => {
         if (request.arguments[0] !== "-v") return providerSnapshot();
-        // The probe exits 0, but neither its output nor its cleanup completes.
         throw new OwnedCommandFailure(
           "process",
           "probe output and cleanup failed",
@@ -1302,7 +1249,6 @@ posix.each(["deadline", "cancellation"] as const)(
       run,
       lookup: lookupExecutable,
       environment: { REA_RIZIN_COMMAND: "rizin", PATH: dirname(executable) },
-      // Only the executable's digest stalls, past the call's deadline.
       stat: (target) => {
         if (target !== executable) return stat(target);
         digestStarted.open();
@@ -1349,7 +1295,6 @@ posix.each(["deadline", "cancellation"] as const)(
     } finally {
       release.open();
       caller.abort("test cleanup");
-      // The service holds the stalled stat until it returns.
       await Promise.allSettled([...pending, stalled]);
       await new Promise((resolve) => setImmediate(resolve));
       await service.close();
@@ -1366,7 +1311,6 @@ posix(
       run,
       lookup: lookupExecutable,
       environment: { REA_RIZIN_COMMAND: "rizin", PATH: dirname(executable) },
-      // As for an executable that can be run but not read (mode 0111).
       digest: async (target, ...rest) =>
         target === executable
           ? Promise.reject(
@@ -1388,7 +1332,6 @@ posix(
     expect(result.value.limitations).toContain(
       "The executable implementation, version and supported formats are unknown because the executable could not be read (EACCES).",
     );
-    // Without a digest or banner there is no timing to qualify.
     expect(result.value.limitations).not.toContain(
       EXECUTABLE_OBSERVATION_TIMING,
     );
@@ -1402,7 +1345,6 @@ posix.each([
   "keeps at most 2,048 UTF-8 bytes of a banner of %s characters, cut between code points, and identifies nothing from it",
   async (_kind, filler, kept) => {
     const { executable, path } = await rizinExecutableFixture();
-    // 27 bytes; with it, 2,021 ASCII characters or 505 four-byte ones fit.
     const prefix = "rizin 0.9.1 @ linux-x86-64 ";
     const run = versionProbeRunner(() => prefix + filler.repeat(5_000));
     const service = new TestReverseEngineeringService({
@@ -1426,7 +1368,6 @@ posix(
   "probes within the call's output allowance and identifies nothing from output that allowance cut",
   async () => {
     const { executable, path } = await rizinExecutableFixture();
-    // A banner that would identify the tool, cut by the call's allowance.
     const run = vi.fn(
       async (
         _command: string,
@@ -1517,7 +1458,6 @@ posix(
     });
     const result = await service.executeRizinCommand({ path, command: "iI" });
     if (!result.ok) throw result.error;
-    // 512 four-byte characters fill the budget; after "a", only 511 fit.
     expect(result.value.parameters.provider_version_probe).toMatchObject({
       stdout: astral.repeat(512),
       stderr: `a${astral.repeat(511)}`,
@@ -1628,7 +1568,6 @@ posix(
     const runOwned = vi.fn(
       async (request: { readonly arguments: readonly string[] }) => {
         if (request.arguments[0] !== "-v") return providerSnapshot();
-        // The probe exits 0, but its output was not fully collected.
         throw new OwnedCommandFailure(
           "process",
           "Provider output collection failed.",
@@ -1784,7 +1723,6 @@ posix(
   "identifies the tool a launcher runs on each call, though the launcher's digest stays the same",
   async () => {
     const { executable, path, digest } = await rizinExecutableFixture();
-    // A version-manager shim: the same file delegates to whichever tool is selected.
     const banners = [
       "rizin 0.9.1 @ linux-x86-64",
       "rizin 0.8.1 @ linux-x86-64",
@@ -1862,7 +1800,6 @@ posix(
   "reports no version from a banner cut inside its version token",
   async () => {
     const { executable, path } = await rizinExecutableFixture();
-    // The version token runs past the 2,048-byte cut.
     const line = `rizin ${"1".repeat(3_000)} @ linux-x86-64`;
     const run = versionProbeRunner(() => line);
     const service = new TestReverseEngineeringService({

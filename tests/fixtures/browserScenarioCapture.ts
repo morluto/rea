@@ -1,3 +1,4 @@
+import { emptyBrowserScenarioEvents } from "./browserScenarioEmptyEvents.mjs";
 import { jsonValueSchema } from "../../src/domain/jsonValue.js";
 import { analysisViewRequestSchema } from "../../src/domain/analysisView/analysisViewRequest.js";
 import { createHash } from "node:crypto";
@@ -20,7 +21,6 @@ import {
   type EnvironmentServeFixture,
 } from "./environmentServe.js";
 
-/** One recorded transaction; omit `status` for a request that never got a response. */
 export interface ScenarioExchange {
   readonly method: string;
   readonly url: string;
@@ -31,11 +31,8 @@ export interface ScenarioExchange {
   readonly body?: string | Buffer;
   readonly requestMediaType?: string;
   readonly requestBody?: string;
-  /** A request body Playwright did not expose. */
   readonly requestBodyHidden?: true;
-  /** The request event's header names. */
   readonly requestHeaderNames?: readonly string[];
-  /** Header values as `header_values` retains them; a null value is one the capture excluded. */
   readonly requestHeaders?: readonly ScenarioHeader[];
   readonly responseHeaders?: readonly ScenarioHeader[];
 }
@@ -59,7 +56,6 @@ const retainedHeaders = (headers: readonly ScenarioHeader[] | undefined) =>
 
 export const SCENARIO_ORIGIN = "http://127.0.0.1:3101";
 
-/** A small app session: a page load, JSON reads, a search, a JSON write, a redacted URL, binary bytes and a failure. */
 export const SCENARIO_EXCHANGES: readonly ScenarioExchange[] = [
   {
     method: "GET",
@@ -246,6 +242,13 @@ const exchangeEvents = (
   return { events, next };
 };
 
+const completeScenarioCapture = () => ({
+  status: "complete",
+  equality_eligible: true,
+  missing_sections: [],
+  truncated_sections: [],
+});
+
 const step = (index: number) => ({
   step_index: index,
   step_id: index === 0 ? "initial" : "browse",
@@ -263,17 +266,11 @@ const step = (index: number) => ({
     history: { state: "not_requested" },
     storage: { state: "not_requested" },
   },
-  completeness: {
-    status: "complete",
-    equality_eligible: true,
-    missing_sections: [],
-    truncated_sections: [],
-  },
+  completeness: completeScenarioCapture(),
   status: "completed",
   error: null,
 });
 
-/** A complete, schema-valid scenario capture of the given transactions. */
 export const scenarioCaptureFixture = (
   exchanges: readonly ScenarioExchange[] = SCENARIO_EXCHANGES,
   networkContent = {
@@ -317,17 +314,11 @@ export const scenarioCaptureFixture = (
         network_transaction_range: null,
       },
     },
-    completeness: {
-      status: "complete",
-      equality_eligible: true,
-      missing_sections: [],
-      truncated_sections: [],
-    },
+    completeness: completeScenarioCapture(),
     limitations: [],
   });
 };
 
-/** The capture as Evidence, the way capture_browser_scenario records it. */
 export const scenarioCaptureEvidence = (
   capture: BrowserScenarioCapture = scenarioCaptureFixture(),
 ): Evidence =>
@@ -343,7 +334,6 @@ export const scenarioCaptureEvidence = (
     { id: "fixture", name: "fixture", version: "1" },
   );
 
-/** Project the scenario capture through the real view service, with every opt-in rule. */
 export const scenarioServeFixture = (
   capture: Evidence = scenarioCaptureEvidence(),
 ): EnvironmentServeFixture => {
@@ -358,7 +348,6 @@ export const scenarioServeFixture = (
   return { manifest: manifest.value, capture };
 };
 
-/** A scenario capture that kept header values but no bodies: it yields a manifest but no environment state. */
 export const scenarioHeaderOnlyCaptureEvidence = (): Evidence =>
   scenarioCaptureEvidence(
     scenarioCaptureFixture(undefined, {
@@ -377,7 +366,6 @@ const notRequestedArtifacts = {
   storage: { state: "not_requested" },
 } as const;
 
-/** A complete capture of a scenario's steps with no events, as a fake provider reports it. */
 export const scenarioCaptureFor = (
   scenario: BrowserScenario,
 ): BrowserScenarioCapture => {
@@ -394,12 +382,7 @@ export const scenarioCaptureFor = (
     event_sequence_start: 1,
     event_sequence_end: 0,
     artifacts: notRequestedArtifacts,
-    completeness: {
-      status: "complete",
-      equality_eligible: true,
-      missing_sections: [],
-      truncated_sections: [],
-    },
+    completeness: completeScenarioCapture(),
   });
   return browserScenarioCaptureSchema.parse({
     browser: {
@@ -424,22 +407,8 @@ export const scenarioCaptureFor = (
         step(index + 1, action.step_id, action.action),
       ),
     ],
-    events: {
-      retained: 0,
-      dropped: 0,
-      items: [],
-      omissions: {
-        by_kind: [],
-        network_transactions: [],
-        network_transaction_range: null,
-      },
-    },
-    completeness: {
-      status: "complete",
-      equality_eligible: true,
-      missing_sections: [],
-      truncated_sections: [],
-    },
+    events: emptyBrowserScenarioEvents(),
+    completeness: completeScenarioCapture(),
     limitations: [],
   });
 };

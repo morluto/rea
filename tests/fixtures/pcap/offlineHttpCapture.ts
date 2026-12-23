@@ -1,4 +1,3 @@
-/** Owned offline Ethernet/IPv4/TCP fixture; no traffic or external input. */
 export const offlineHttpCapture = (
   uri: string,
   packets = 1,

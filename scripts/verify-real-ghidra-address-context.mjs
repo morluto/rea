@@ -1,11 +1,12 @@
-import { createGhidraVerifierMcpOperations } from "./lib/ghidra-verifier-mcp.mjs";
+import {
+  createGhidraVerifierMcpOperations,
+  createGhidraVerifierMcpSession,
+} from "./lib/ghidra-verifier-mcp.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { parseEvidence } from "../dist/domain/evidence.js";
 import {
   requireMcpToolError,
@@ -18,10 +19,7 @@ import {
 } from "./lib/verifier-run.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { VerifierFixture } from "./lib/verifier-fixture.mjs";
-import {
-  completeEvidenceCliArguments,
-  completeEvidenceClient,
-} from "./lib/complete-evidence.mjs";
+import { completeEvidenceCliArguments } from "./lib/complete-evidence.mjs";
 
 if (process.argv.length !== 2 || process.platform !== "linux")
   throw new Error("Run this ELF verifier on Linux without arguments.");
@@ -29,7 +27,6 @@ if (!process.env.GHIDRA_INSTALL_DIR)
   throw new Error("Set GHIDRA_INSTALL_DIR to a caller-installed Ghidra.");
 const run = createVerifierRun();
 const root = fileURLToPath(new URL("..", import.meta.url));
-// Ghidra children use the workspace as TMPDIR; a plain root admits them on every host.
 const workspaceFixture = await VerifierFixture.open({
   prefix: "rea-address-context-",
   private: false,
@@ -45,21 +42,12 @@ const env = {
   REA_ANALYSIS_PROVIDER: "ghidra",
   REA_LOG_LEVEL: "silent",
 };
-// Compiler and CLI share one command owner, created before either starts.
 const commands = await createVerifierCommands();
-const transport = new StdioClientTransport({
-  command: process.execPath,
-  args: [entrypoint, "mcp"],
+const { client, transport, readStderr } = createGhidraVerifierMcpSession(
+  entrypoint,
   env,
-  stderr: "pipe",
-});
-const client = completeEvidenceClient(
-  new Client({ name: "rea-real-address-context", version: "1" }),
+  "rea-real-address-context",
 );
-let stderr = "";
-transport.stderr?.on("data", (chunk) => {
-  stderr = (stderr + chunk.toString()).slice(-65536);
-});
 const call = createGhidraVerifierMcpOperations(client, {
   timeout: 240000,
 }).decodedCall(requireMcpAnalysisEvidenceOrSessionResult);
@@ -90,7 +78,7 @@ try {
   );
   const bytes = await readFile(path);
   assert.equal(bytes.subarray(0, 6).toString("hex"), "7f454c460201");
-  assert.equal(bytes.readUInt16LE(16), 3); // ET_DYN: source-owned x86-64 PIE.
+  assert.equal(bytes.readUInt16LE(16), 3);
   assert.equal(bytes.readUInt16LE(18), 62);
   const declaredEntry = `0x${bytes.readBigUInt64LE(24).toString(16)}`;
   const sha256 = createHash("sha256").update(bytes).digest("hex");
@@ -227,7 +215,6 @@ try {
     },
     { timeout: 240000 },
   );
-  // procedure_not_found keeps the caller-selected procedure and the inventory tools.
   const rejectedError = requireMcpToolError(rejected);
   assert.partialDeepStrictEqual(rejectedError, {
     code: "invalid_request",
@@ -370,12 +357,11 @@ try {
   };
 } catch (cause) {
   primaryFailure = { cause };
+  const stderr = readStderr();
   if (stderr) process.stderr.write(stderr);
 }
 
 const cleanupFailures = [];
-// Await provider-owned cleanup before the SDK can terminate its MCP parent.
-// The workspace is removed only after every cleanup and check confirms.
 if (connected) workspaceFixture.releaseAfter(() => call("close_binary"));
 workspaceFixture.releaseAfter(() => client.close());
 workspaceFixture.releaseAfter(() => transport.close());
@@ -409,7 +395,6 @@ if (cleanupFailures.length > 0) {
         : [primaryFailure.cause, ...cleanupFailures],
       "Ghidra address-context verifier cleanup failed",
     ),
-    // The caller can retry the retained workspace from the final failure.
     workspaceFixture.released ? {} : { cleanupLeases: [workspaceFixture] },
   );
 }

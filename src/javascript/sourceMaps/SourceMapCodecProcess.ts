@@ -20,7 +20,6 @@ import {
 import { z } from "zod";
 import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
 
-/** Dedicated process entrypoint invoked only for an explicitly selected map. */
 const execute = async (
   path: string | undefined,
   selection: unknown,
@@ -58,13 +57,11 @@ const execute = async (
       );
     return reply;
   } catch (cause: unknown) {
-    if (
-      !(
-        isSourceMapFailure(cause) ||
-        cause instanceof z.ZodError ||
-        cause instanceof SyntaxError
-      )
-    )
+    if (!(
+      isSourceMapFailure(cause) ||
+      cause instanceof z.ZodError ||
+      cause instanceof SyntaxError
+    ))
       throw cause;
     const parsedLimit = isSourceMapLimit(cause)
       ? codecSourceMapLimitFieldSchema.safeParse(cause.failure.limit.name)

@@ -15,12 +15,14 @@ import {
   TEMPLATE_RULES,
   type TemplateRule,
 } from "./environmentManifestRules.js";
-import { admitHarCaptureParent } from "./WebNetworkProjectionAccumulator.js";
+import {
+  viewCaptureRecord,
+  admitHarCaptureParent,
+} from "./WebNetworkProjectionAccumulator.js";
 import {
   admitScenarioCaptureParent,
   type ScenarioResponseBodyRetention,
 } from "./scenarioCaptureRecords.js";
-/** Opt-in template rules, each listed at most once; shared by every view that groups tools. */
 export const templateRulesSchema = distinctItems(
   z.array(z.enum(TEMPLATE_RULES)),
   "template_rules must not repeat a rule",
@@ -39,7 +41,6 @@ export const environmentManifestViewRequestSchema = z.strictObject({
     ),
 });
 
-/** The records, coverage and identity a manifest projects from, for either parent kind. */
 export interface CaptureParent {
   readonly operation:
     | "inspect_web_network_capture"
@@ -54,7 +55,6 @@ export interface CaptureParent {
   readonly artifact: { readonly path: string; readonly sha256: string | null };
 }
 
-/** HAR captures keep their own gate; a browser scenario has no captured file, so its artifact is empty. */
 const admitCaptureParent = (
   parent: AnalysisViewParent,
   viewKind: "environment-manifest" | "environment-state",
@@ -79,7 +79,6 @@ const admitCaptureParent = (
     : har;
 };
 
-/** Admit the parent, the shared and view-specific limitations, then group every retained record. */
 export const groupCaptureRecords = (
   parent: AnalysisViewParent,
   viewKind: "environment-manifest" | "environment-state",
@@ -92,24 +91,11 @@ export const groupCaptureRecords = (
 ): Result<CaptureParent, AnalysisError> => {
   const admitted = admitCaptureParent(parent, viewKind, target.accumulator);
   if (!admitted.ok) return admitted;
-  const added = addCaptureRecords(parent, admitted.value, rules, target);
-  return added.ok ? admitted : added;
-};
-
-/** Admit the shared and view-specific limitations, then group every retained record. */
-const addCaptureRecords = (
-  parent: AnalysisViewParent,
-  capture: CaptureParent,
-  rules: readonly TemplateRule[],
-  target: {
-    readonly accumulator: EnvironmentManifestAccumulator;
-    readonly noun: "manifest" | "state";
-    readonly limitations: readonly string[];
-  },
-): Result<void, AnalysisError> => {
+  const capture = admitted.value;
   const limitations = target.accumulator.addLimitations([
-    ...parent.limitations,
-    ...capture.limitations,
+    ...(capture.operation === "capture_browser_scenario"
+      ? capture.limitations
+      : []),
     "Tool templates, parameters and names are inferences from recorded request lines; they do not establish handler identity, URL-space schemas or causality.",
     ...target.limitations,
     ...(rules.length > 0
@@ -126,15 +112,14 @@ const addCaptureRecords = (
   if (!limitations.ok) return limitations;
   for (const record of capture.records) {
     const added = target.accumulator.add(
-      record,
+      viewCaptureRecord(record),
       capture.scenarioResponseBodies?.get(record.ordinal),
     );
     if (!added.ok) return added;
   }
-  return ok(undefined);
+  return admitted;
 };
 
-/** Create the manifest budget with its selected query names and template rules. */
 export const createEnvironmentManifestAccumulator = (
   view: AdmittedView,
 ): EnvironmentManifestAccumulator => {
@@ -150,7 +135,6 @@ export const createEnvironmentManifestAccumulator = (
       );
 };
 
-/** Project retained request lines, from a HAR or a browser scenario, into a replayable tool surface; templates are inferences. */
 export const projectEnvironmentManifestView = (
   parent: AnalysisViewParent,
   admitted: AdmittedView,

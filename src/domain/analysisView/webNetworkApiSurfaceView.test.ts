@@ -42,21 +42,29 @@ const project = (
   );
 };
 
-it("keeps its grouping caveat when captured JSON repeats it under a limitations key", () => {
-  const warning =
-    "Grouping does not establish handler identity, URL-space schemas or causality.";
-  const capture = analysisViewCaptureFixture();
-  for (const record of capture.records)
-    record.reported = {
-      request: { method: "GET", url: "https://api.test/items" },
-      response: { status: 200, content: { mimeType: "application/json" } },
-      limitations: [warning],
-    };
-  const page = project(capture);
-  if (!page.ok) throw page.error;
-  // Captured target data is not a REA caveat, so it cannot hide one.
-  expect(page.value.limitations).toContain(warning);
-});
+it.each(["captured JSON", "record", "capture"])(
+  "keeps the grouping warning when the same text appears in %s",
+  (source) => {
+    const warning =
+      "Grouping does not establish handler identity, URL-space schemas or causality.";
+    const capture = analysisViewCaptureFixture();
+    if (source === "capture") capture.limitations = [warning];
+    for (const record of capture.records) {
+      if (source === "record") record.limitations = [warning];
+      if (source === "captured JSON")
+        record.reported = {
+          request: { method: "GET", url: "https://api.test/items" },
+          response: { status: 200, content: { mimeType: "application/json" } },
+          limitations: [warning],
+        };
+    }
+    const page = project(capture);
+    if (!page.ok) throw page.error;
+    expect(page.value.limitations.filter((value) => value === warning)).toEqual(
+      [warning],
+    );
+  },
+);
 
 it("selects query names without values, retains source ordinals and leaves default groups unchanged", () => {
   const capture = analysisViewCaptureFixture();
@@ -662,72 +670,60 @@ it("refuses a path whose templated representation exceeds projection capacity", 
   });
 });
 
-it("scans highly segmented literal paths and keeps recorded dot segments", () => {
+const projectRecordedGetUrls = (urls: readonly string[]) => {
   const capture = analysisViewCaptureFixture();
-  capture.records = capture.records.slice(0, 3);
-  const urls = [
-    `https://api.example.test${"/a".repeat(90_000)}`,
-    "https://api.example.test/a/%2e%2e/admin",
-    "https://api.example.test/admin",
-  ];
+  capture.records = capture.records.slice(0, urls.length);
   capture.records.forEach((record, index) => {
     record.reported = { request: { method: "GET", url: urls[index] ?? null } };
   });
   const result = project(capture);
   if (!result.ok || result.value.kind !== "api-surface")
     throw new Error("Expected surface");
-  expect(result.value.groups.map((group) => group.path_template)).toEqual(
+  return result.value;
+};
+
+it("scans highly segmented literal paths and keeps recorded dot segments", () => {
+  const surface = projectRecordedGetUrls([
+    `https://api.example.test${"/a".repeat(90_000)}`,
+    "https://api.example.test/a/%2e%2e/admin",
+    "https://api.example.test/admin",
+  ]);
+  expect(surface.groups.map((group) => group.path_template)).toEqual(
     expect.arrayContaining(["/a/%2e%2e/admin", "/admin"]),
   );
-  expect(result.value.groups).toHaveLength(3);
+  expect(surface.groups).toHaveLength(3);
 });
 
 it("excludes slashless URL spellings instead of reading their paths", () => {
-  const capture = analysisViewCaptureFixture();
-  capture.records = capture.records.slice(0, 4);
-  const urls = [
+  const surface = projectRecordedGetUrls([
     "https:user:pass@example.test/path",
     "https:123/456",
     "https:///user:pass@example.test/path",
     "https://\\user:pass@example.test/path",
-  ];
-  capture.records.forEach((record, index) => {
-    record.reported = { request: { method: "GET", url: urls[index] ?? null } };
-  });
-  const result = project(capture);
-  if (!result.ok || result.value.kind !== "api-surface")
-    throw new Error("Expected surface");
-  expect(result.value.groups).toEqual([]);
-  expect(result.value.excluded_records).toEqual([
+  ]);
+  expect(surface.groups).toEqual([]);
+  expect(surface.excluded_records).toEqual([
     { ordinal: 0, reason: "url-unparseable" },
     { ordinal: 1, reason: "url-unparseable" },
     { ordinal: 2, reason: "url-unparseable" },
     { ordinal: 3, reason: "url-unparseable" },
   ]);
-  expect(JSON.stringify(result.value)).not.toContain("pass");
+  expect(JSON.stringify(surface)).not.toContain("pass");
 });
 
 it("excludes control-only authorities instead of publishing their userinfo", () => {
-  const capture = analysisViewCaptureFixture();
-  capture.records = capture.records.slice(0, 3);
-  const urls = [
+  const surface = projectRecordedGetUrls([
     "https://\t/user:pass@example.test/path",
     "https://\n/user:pass@example.test/path",
     "https://\r/user:pass@example.test/path",
-  ];
-  capture.records.forEach((record, index) => {
-    record.reported = { request: { method: "GET", url: urls[index] ?? null } };
-  });
-  const result = project(capture);
-  if (!result.ok || result.value.kind !== "api-surface")
-    throw new Error("Expected surface");
-  expect(result.value.groups).toEqual([]);
-  expect(result.value.excluded_records).toEqual([
+  ]);
+  expect(surface.groups).toEqual([]);
+  expect(surface.excluded_records).toEqual([
     { ordinal: 0, reason: "url-unparseable" },
     { ordinal: 1, reason: "url-unparseable" },
     { ordinal: 2, reason: "url-unparseable" },
   ]);
-  expect(JSON.stringify(result.value)).not.toContain("pass");
+  expect(JSON.stringify(surface)).not.toContain("pass");
 });
 
 it("keeps distinct content types without repeating a retained essence", () => {
@@ -772,25 +768,17 @@ it("charges repeated observed values once when merging", () => {
 });
 
 it("keeps a recorded literal placeholder apart from a templated segment", () => {
-  const capture = analysisViewCaptureFixture();
-  capture.records = capture.records.slice(0, 2);
-  const urls = [
+  const surface = projectRecordedGetUrls([
     "https://api.example.test/users/{numeric}",
     "https://api.example.test/users/123",
-  ];
-  capture.records.forEach((record, index) => {
-    record.reported = { request: { method: "GET", url: urls[index] ?? null } };
-  });
-  const result = project(capture);
-  if (!result.ok || result.value.kind !== "api-surface")
-    throw new Error("Expected surface");
-  expect(result.value.groups).toHaveLength(2);
+  ]);
+  expect(surface.groups).toHaveLength(2);
   expect(
-    result.value.groups.map((group) => group.templated_segments.length).sort(),
+    surface.groups.map((group) => group.templated_segments.length).sort(),
   ).toEqual([0, 1]);
 });
 
-it("treats malformed media types as unknown and keeps source limitations", () => {
+it("marks malformed media types unknown and keeps source limitations on the parent", () => {
   const capture = analysisViewCaptureFixture();
   const caveat =
     "HAR text is producer-decoded Unicode. Original body bytes remain unknown.";
@@ -827,8 +815,6 @@ it("treats malformed media types as unknown and keeps source limitations", () =>
     flags: [],
   });
   expect(result.value.unknowns).not.toEqual([]);
-  // A page states source limitations by reference: the retained capture
-  // still holds them, and the summary states them once.
   expect(result.value.limitations).not.toContain(caveat);
   expect(result.value.limitations).not.toContain(captureCaveat);
   const evidence = analysisViewCaptureEvidence(capture);

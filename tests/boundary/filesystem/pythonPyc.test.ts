@@ -29,7 +29,6 @@ describe("Python pyc stable filesystem boundary", () => {
     const bytes = pythonPycFixture("py311", { nested: true });
     await writeFile(path, bytes);
     const service = createPythonPycService();
-    // Expected ranges are the published schema bounds, written out literally.
     const ranges = {
       max_file_bytes: {
         minimum: 16,
@@ -71,11 +70,9 @@ describe("Python pyc stable filesystem boundary", () => {
           },
         },
         remediation: {
-          // The shared refusal owner states the recovery.
           action: expect.stringContaining(`Pass a larger ${field}`),
         },
       });
-      // Contract fields only; the CLI adds its own flag spelling.
       expect(
         JSON.stringify(projectAnalysisError(refused.error).remediation),
       ).not.toContain("--");

@@ -1,18 +1,5 @@
 import ts from "typescript6";
 
-// A refusal names the owner of the limit that stopped it: a registered
-// setting or per-call parameter (`limit`), a fixed ceiling whose format,
-// protocol or representation reason is registered (`fixedAllowance`), or an
-// observed exhaustion (`measuredExhaustion`). These helpers find the two
-// constructions that bypass that ownership: a fixed-ceiling declaration,
-// which must be listed with its reason, and a refusal whose only recovery is
-// authored prose, which names no control a caller can adjust.
-
-/**
- * Helpers that declare a fixed ceiling, with the index of the argument that
- * names (or is) the allowance. A wrapper that forwards its own parameter is
- * listed here so its callers are checked, not only the wrapper.
- */
 const FIXED_CEILING_HELPERS = new Map([
   ["fixedAllowanceOptions", 0],
   ["fixedNativeAllowance", 0],
@@ -20,14 +7,74 @@ const FIXED_CEILING_HELPERS = new Map([
   ["artifactFixedLimitFailure", 0],
 ]);
 
-/** Option keys that bind a refusal to its owner. */
-const OWNER_KEYS = new Set(["limit", "fixedAllowance", "measuredExhaustion"]);
+const FIXED_ALLOWANCE = "fixedAllowance";
+const DECLARATION_NAMES = [FIXED_ALLOWANCE, ...FIXED_CEILING_HELPERS.keys()];
+
+const OWNER_KEYS = new Set([
+  "limit",
+  FIXED_ALLOWANCE,
+  "hostCapacity",
+  "measuredExhaustion",
+]);
 
 const propertyName = (property) =>
   property.name !== undefined &&
   (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name))
     ? property.name.text
     : undefined;
+
+const unwrapExpression = (node) => {
+  while (
+    node !== undefined &&
+    (ts.isParenthesizedExpression(node) ||
+      ts.isAsExpression(node) ||
+      ts.isSatisfiesExpression(node) ||
+      ts.isNonNullExpression(node) ||
+      ts.isTypeAssertionExpression(node))
+  )
+    node = node.expression;
+  return node;
+};
+
+const forwardsListenerRecovery = (resource, options) => {
+  const literal = unwrapExpression(options);
+  if (
+    resource === undefined ||
+    !ts.isStringLiteral(resource) ||
+    resource.text !== "transport" ||
+    literal === undefined ||
+    !ts.isObjectLiteralExpression(literal)
+  )
+    return false;
+  const cause = literal.properties.find(
+    (property) => propertyName(property) === "cause",
+  );
+  const action = namedProperty(literal, "remediationAction")?.initializer;
+  const diagnostics = unwrapExpression(
+    namedProperty(literal, "diagnostics")?.initializer,
+  );
+  if (
+    cause === undefined ||
+    !ts.isShorthandPropertyAssignment(cause) ||
+    action === undefined ||
+    !ts.isPropertyAccessExpression(action) ||
+    action.name.text !== "remediationAction" ||
+    !ts.isIdentifier(action.expression) ||
+    action.expression.text !== cause.name.text ||
+    diagnostics === undefined ||
+    !ts.isObjectLiteralExpression(diagnostics)
+  )
+    return false;
+  const failure = unwrapExpression(
+    namedProperty(diagnostics, "listener_failure")?.initializer,
+  );
+  return (
+    failure !== undefined &&
+    ts.isObjectLiteralExpression(failure) &&
+    namedProperty(failure, "kind") !== undefined &&
+    namedProperty(diagnostics, "listener_phase") !== undefined
+  );
+};
 
 const normalized = (node, source) =>
   node.getText(source).replace(/\s+/gu, " ").trim();
@@ -38,7 +85,6 @@ const namedProperty = (literal, name) =>
       ts.isPropertyAssignment(property) && propertyName(property) === name,
   );
 
-/** The allowance a declaration names: the helper's first argument or the literal's `name`. */
 const allowanceText = (node, source) => {
   if (!ts.isObjectLiteralExpression(node)) return normalized(node, source);
   const name = namedProperty(node, "name");
@@ -47,69 +93,18 @@ const allowanceText = (node, source) => {
     : normalized(name.initializer, source);
 };
 
-const parse = (content, path) =>
-  ts.createSourceFile(path, content, ts.ScriptTarget.Latest, true);
-
-/**
- * Each fixed-ceiling declaration in one file, keyed by the allowance text it
- * names: a call to one of `FIXED_CEILING_HELPERS`, or an inline `fixedAllowance: { ... }`
- * object. Forwarding an existing allowance (`fixedAllowance: cause.fixedAllowance`)
- * declares nothing and is not listed.
- *
- * @param {string} content
- * @param {string} path
- * @returns {Map<string, number>} allowance text to its declaration line
- */
-export const fixedCeilingDeclarations = (content, path) => {
-  const source = parse(content, path);
-  const found = new Map();
-  const record = (allowance, node) => {
-    const text = allowanceText(allowance, source);
-    if (!found.has(text))
-      found.set(
-        text,
-        source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1,
-      );
-  };
-  const visit = (node) => {
-    if (
-      ts.isCallExpression(node) &&
-      ts.isIdentifier(node.expression) &&
-      FIXED_CEILING_HELPERS.has(node.expression.text)
-    ) {
-      const allowance =
-        node.arguments[FIXED_CEILING_HELPERS.get(node.expression.text)];
-      if (allowance !== undefined) record(allowance, node);
-    }
-    if (
-      ts.isPropertyAssignment(node) &&
-      propertyName(node) === "fixedAllowance" &&
-      ts.isObjectLiteralExpression(node.initializer)
-    )
-      record(node.initializer, node);
-    ts.forEachChild(node, visit);
-  };
-  visit(source);
-  return found;
-};
-
-/**
- * How many visible option literals author recovery without naming an owner.
- * A conditional chooses between option objects, so each branch counts.
- */
 const authoredOnly = (options) => {
-  if (options === undefined) return 0;
-  if (ts.isParenthesizedExpression(options))
-    return authoredOnly(options.expression);
-  if (ts.isConditionalExpression(options))
-    return authoredOnly(options.whenTrue) + authoredOnly(options.whenFalse);
-  return ts.isObjectLiteralExpression(options) &&
-    !options.properties.some(
+  const option = unwrapExpression(options);
+  if (option === undefined) return 0;
+  if (ts.isConditionalExpression(option))
+    return authoredOnly(option.whenTrue) + authoredOnly(option.whenFalse);
+  return ts.isObjectLiteralExpression(option) &&
+    !option.properties.some(
       (property) =>
         ts.isSpreadAssignment(property) ||
         OWNER_KEYS.has(propertyName(property)),
     ) &&
-    options.properties.some(
+    option.properties.some(
       (property) => propertyName(property) === "remediationAction",
     )
     ? 1
@@ -117,39 +112,65 @@ const authoredOnly = (options) => {
 };
 
 /**
- * Count refusals whose only recovery is an authored `remediationAction`: a
- * `new AnalysisResourceConstraintError(...)` (options are the fifth argument)
- * or `parseLimitConstraint(...)` (options are the fourth). Options built by a
- * helper, a variable or a spread are trusted, as the typed-refusal lint rule
- * trusts them.
+ * Collect fixed-ceiling declaration lines and refusals whose only recovery
+ * is an authored remediationAction. Forwarded or inferred options keep
+ * their existing treatment.
  *
  * @param {string} content
  * @param {string} path
- * @returns {number}
  */
-export const authoredOnlyRefusalCount = (content, path) => {
+export const fixedCeilingFacts = (content, path) => {
+  const countAuthored =
+    content.includes("AnalysisResourceConstraintError") ||
+    content.includes("parseLimitConstraint");
+  const declarations = new Map();
+  let authoredOnlyRefusals = 0;
   if (
-    !content.includes("AnalysisResourceConstraintError") &&
-    !content.includes("parseLimitConstraint")
+    !countAuthored &&
+    !content.includes("\\") &&
+    !DECLARATION_NAMES.some((name) => content.includes(name))
   )
-    return 0;
-  const source = parse(content, path);
-  let count = 0;
+    return { declarations, authoredOnlyRefusals };
+  const source = ts.createSourceFile(
+    path,
+    content,
+    ts.ScriptTarget.Latest,
+    true,
+  );
+  const record = (allowance, node) => {
+    const text = allowanceText(allowance, source);
+    if (!declarations.has(text))
+      declarations.set(
+        text,
+        source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1,
+      );
+  };
   const visit = (node) => {
-    if (
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
+      const name = node.expression.text;
+      const index = FIXED_CEILING_HELPERS.get(name);
+      if (index !== undefined && node.arguments[index] !== undefined)
+        record(node.arguments[index], node);
+      if (countAuthored && name === "parseLimitConstraint")
+        authoredOnlyRefusals += authoredOnly(node.arguments[3]);
+    } else if (
+      countAuthored &&
       ts.isNewExpression(node) &&
       ts.isIdentifier(node.expression) &&
       node.expression.text === "AnalysisResourceConstraintError"
-    )
-      count += authoredOnly(node.arguments?.[4]);
-    if (
-      ts.isCallExpression(node) &&
-      ts.isIdentifier(node.expression) &&
-      node.expression.text === "parseLimitConstraint"
-    )
-      count += authoredOnly(node.arguments[3]);
+    ) {
+      const options = node.arguments?.[4];
+      if (!forwardsListenerRecovery(node.arguments?.[1], options))
+        authoredOnlyRefusals += authoredOnly(options);
+    } else if (
+      ts.isPropertyAssignment(node) &&
+      propertyName(node) === FIXED_ALLOWANCE &&
+      ts.isObjectLiteralExpression(node.initializer)
+    ) {
+      record(node.initializer, node);
+    }
     ts.forEachChild(node, visit);
   };
   visit(source);
-  return count;
+  return { declarations, authoredOnlyRefusals };
 };
