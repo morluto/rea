@@ -40,6 +40,13 @@ let
     rea setup --client claude_code --yes --json > setup.json
     jq -e '.status == "ready"' setup.json
     jq -e '.mcpServers.rea | .command == "/etc/profiles/per-user/profileuser/bin/rea" and .args == ["mcp"]' .claude.json
+    cp .claude.json user.json
+    /run/current-system/sw/bin/rea setup --client claude_code --yes --json > system.json
+    jq -e '.status == "ready"' system.json
+    jq -e '.mcpServers.rea.command == "/run/current-system/sw/bin/rea"' .claude.json
+    rea setup --client claude_code --yes --json > restored.json
+    jq -e '.status == "ready"' restored.json
+    cmp user.json .claude.json
     test -s "$HOME/.claude/skills/reverse-engineer-anything/SKILL.md"
   '';
 in

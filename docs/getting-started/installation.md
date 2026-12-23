@@ -79,6 +79,11 @@ To try it without installing it in your profile, run
 For a personal installation, run these commands as your usual user.
 If you have another copy of REA, check `command -v rea` before setup.
 Use the launcher from the profile you want your agents to follow.
+To switch profiles, run the new profile's `bin/rea setup` by its full path.
+Running `doctor` from that profile shows the same full path in its repair
+command even if your shell still finds the old profile first.
+The two profiles may contain the same package today and upgrade separately
+later. The `rea` and `rea-agents` names in one profile are interchangeable.
 
 ```sh
 nix profile add github:morluto/rea

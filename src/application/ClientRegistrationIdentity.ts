@@ -588,15 +588,26 @@ const registrationEntrypointPath = (
   entrypoint: string,
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,
-): string | undefined =>
-  platform === "win32"
-    ? entrypoint
-    : sameFileExecutableAlias(
-        entrypoint,
-        PRODUCT_IDENTITY.cliBinary,
-        environment,
-        directEntrypointIdentity,
-      );
+): string | undefined => {
+  if (platform === "win32") return entrypoint;
+  const alias = sameFileExecutableAlias(
+    entrypoint,
+    PRODUCT_IDENTITY.cliBinary,
+    environment,
+    directEntrypointIdentity,
+  );
+  if (
+    alias !== undefined &&
+    alias !== entrypoint &&
+    (nixRegistrationLauncher(entrypoint, process.execPath, platform)?.kind ===
+      "profile" ||
+      nixRegistrationLauncher(alias, process.execPath, platform)?.kind ===
+        "profile") &&
+    !usesTransientLauncherPath(entrypoint, transientLauncherRoots(environment))
+  )
+    return entrypoint;
+  return alias;
+};
 
 export const registrationRuntimePath = (
   executable: string,
@@ -614,6 +625,33 @@ export const registrationRuntimePath = (
         entrypointIdentity,
         excludedPath,
       );
+
+export const selectedNixProfile = (
+  entrypointPath: string | undefined,
+  environment: Readonly<NodeJS.ProcessEnv>,
+  platform: NodeJS.Platform,
+): string | undefined => {
+  if (
+    nixRegistrationLauncher(entrypointPath, process.execPath, platform)
+      ?.kind !== "profile"
+  )
+    return undefined;
+  const selected = currentClientRegistrationCommand({
+    entrypointPath,
+    environment,
+    platform,
+  });
+  return selected.length === 2 ? selected[0] : undefined;
+};
+
+export const matchesNixProfile = (
+  prior: ClientRegistrationCommandFacts,
+  selected: string | undefined,
+): boolean =>
+  selected === undefined ||
+  prior.launch !== "nix_profile" ||
+  (prior.entrypoint !== undefined &&
+    dirname(prior.entrypoint) === dirname(selected));
 
 export const equivalentClientRegistrationCommands = (
   previous: readonly string[],
@@ -641,6 +679,10 @@ export const equivalentClientRegistrationCommands = (
     prior.entrypoint !== undefined &&
     prior.identity === "owned" &&
     prior.installation === "current" &&
+    matchesNixProfile(
+      prior,
+      requestedFacts.launch === "nix_profile" ? current : undefined,
+    ) &&
     (prior.launch === requestedFacts.launch || keepProfile) &&
     (prior.launch !== "managed_shim" || prior.independentFallback === true)
   );
