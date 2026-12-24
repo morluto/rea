@@ -2434,6 +2434,8 @@
 
 - Load artifact comparison commands only when requested, reducing inventory discovery startup work. [#17915](https://github.com/morluto/rea/pull/17915).
 
+- List the code objects of a pyc file that has bytes after its top-level marshal object, and report those bytes as partial coverage. CPython's import loader ignores them. [#23191](https://github.com/morluto/rea/pull/23191). Thanks @Plastic-time.
+
 - Defer ISO descriptor and FAT slice state in artifact classification.
 
 - Reduce relationship encoding work when comparing artifact inventories, preserving producer facts and change ordering.
