@@ -1166,13 +1166,6 @@ export const ghidraHeadlessArguments = (
           options.riscvLoadPreparation.reservation.address,
           options.riscvLoadPreparation.reservation.size,
         ]),
-    ...(options.seedPath === undefined
-      ? []
-      : [
-          "-preScript",
-          scriptPath.join(bridgeDirectory, GHIDRA_BRIDGE_SOURCES.applySeeds),
-          options.seedPath,
-        ]),
     ...(options.disabledAnalyzersPath === undefined
       ? []
       : [
@@ -1192,6 +1185,13 @@ export const ghidraHeadlessArguments = (
             GHIDRA_BRIDGE_SOURCES.analyzerOptions,
           ),
           options.analyzerOptionsPath,
+        ]),
+    ...(options.seedPath === undefined
+      ? []
+      : [
+          "-preScript",
+          scriptPath.join(bridgeDirectory, GHIDRA_BRIDGE_SOURCES.applySeeds),
+          options.seedPath,
         ]),
     ...(existing !== undefined ||
     options.packedProgramPath !== undefined ||
