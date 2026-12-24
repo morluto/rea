@@ -18,6 +18,7 @@ export const NATIVE_ANALYSIS_PROVIDER_IDS: ReadonlySet<string> = new Set([
   "ghidra",
   "ida",
   "kuna",
+  "radare2",
 ]);
 
 export const PROVIDER_REJECTION_CODES = [

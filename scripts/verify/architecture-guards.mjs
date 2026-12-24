@@ -267,6 +267,7 @@ check(
     "src/android/JadxAnalysis.ts",
     "src/android/JadxConfiguration.ts",
     "src/domain/captures/packetCapture.ts",
+    "src/domain/reverseEngineering.ts",
     "src/domain/android/androidAnalysis.ts",
     "src/domain/javascript/javascriptSemanticResources.ts",
     "src/domain/native/recordedCrash.ts",
