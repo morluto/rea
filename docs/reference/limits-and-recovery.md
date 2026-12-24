@@ -1071,6 +1071,15 @@ partial and names that count, the unexamined remainder, and recovery through
 `inspect_dart_aot`, `inspect_playwright_trace`, `inspect_web_network_capture`,
 and `inspect_android_jni_bindings`.
 
+For `artifact_limits.expanded_bytes`, Godot PCK reports the total of all
+validated plaintext member declarations, including repeated ranges. ZIP
+can stop before reading every directory entry. If it stops early,
+`details.reader_limit.lower_bound` includes the first member that would
+exceed the budget. More members may follow, so a retry at that value can
+still fail. A refusal at the final entry reports `required_value` instead.
+The two fields are mutually exclusive. A lower bound above the supported
+maximum rules out a larger budget.
+
 Failures preserve `details.reader_limit` with the exact parameter, effective
 value, units, supported range, required value when known, next-call scope and
 `can_increase`. `update_mode` is `parameter`: the caller selects the value on

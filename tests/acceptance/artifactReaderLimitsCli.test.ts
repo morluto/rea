@@ -327,6 +327,15 @@ for (const reader of readers)
         },
       },
     });
+    if (reader.format === "zip") {
+      expect(refused.json).toHaveProperty(
+        "details.reader_limit.lower_bound",
+        5,
+      );
+      expect(refused.json).not.toHaveProperty(
+        "details.reader_limit.required_value",
+      );
+    }
     const recovered = await cli.run({
       arguments: [
         ...command,

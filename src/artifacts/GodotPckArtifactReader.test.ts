@@ -74,6 +74,67 @@ it("reports an incomplete read inside a measured PCK source", async () => {
   });
 });
 
+it.each([
+  { sizes: [5, 7, 13], total: 25 },
+  { sizes: [13, 7, 5], total: 25 },
+  { sizes: [5, 7, 0], total: 12 },
+])(
+  "reports the complete declared PCK size for $sizes before emitting entries",
+  async ({ sizes, total }) => {
+    const path = await writePck(
+      buildGodotPck(4, [
+        ...sizes.map((size, i) => ({
+          path: String(i),
+          data: Buffer.alloc(size),
+        })),
+        { path: "omitted", data: "", flags: 2 },
+        { path: "encrypted", data: "sealed", flags: 1 },
+      ]),
+    );
+    for (const limit of [10, total - 1, total]) {
+      const reader = new GodotPckArtifactReader(
+        path,
+        undefined,
+        undefined,
+        limit,
+      );
+      try {
+        if (limit === total) {
+          expect(await list(reader)).toHaveLength(sizes.length + 1);
+          continue;
+        }
+        await expect(
+          reader.entries()[Symbol.asyncIterator]().next(),
+        ).rejects.toMatchObject({
+          reason: "limit",
+          readerLimit: {
+            parameter: "artifact_limits.expanded_bytes",
+            effective_value: limit,
+            required_value: total,
+          },
+        });
+      } finally {
+        await reader.close();
+      }
+    }
+  },
+);
+
+it("rejects an invalid later PCK range before suggesting an expansion budget", async () => {
+  const path = await writePck(
+    buildGodotPck(4, [
+      { path: "first", data: "first" },
+      { path: "invalid", data: "", size: 1_000_000n },
+    ]),
+  );
+  const reader = new GodotPckArtifactReader(path, undefined, undefined, 1);
+  try {
+    await expect(list(reader)).rejects.toMatchObject({ reason: "malformed" });
+  } finally {
+    await reader.close();
+  }
+});
+
 it("recovers the same PCK directory after raising encoded metadata admission", async () => {
   const bytes = buildGodotPck(4, [{ path: "a", data: "extends Node\n" }]);
   const path = await writePck(bytes);
