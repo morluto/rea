@@ -4594,6 +4594,7 @@
 * **domain:** add unit tests for artifactNameSelection ([#18839](https://github.com/morluto/rea/issues/18839)) ([f97cbc2](https://github.com/morluto/rea/commit/f97cbc289fd53a784f9b759f1b7888596a5c769b))
 * **domain:** cover map set identity and cancellation deduplication ([#19624](https://github.com/morluto/rea/issues/19624)) ([924a65f](https://github.com/morluto/rea/commit/924a65fa56e4ec7f65cda5be6947366807e74d24))
 * **domain:** cover the fifth-byte EVTX near-match in the recognizer case ([#19640](https://github.com/morluto/rea/issues/19640)) ([4b1633f](https://github.com/morluto/rea/commit/4b1633fdc750ab88170b8e2fa01ce655b1c6ba95))
+* **domain:** drop input checks already pinned by schema summaries ([#24081](https://github.com/morluto/rea/issues/24081)) ([2c85c67](https://github.com/morluto/rea/commit/2c85c6725eae4ca9bc397f080c7d3e61c4d70134))
 * **domain:** pin hexadecimal literal spelling ([#19630](https://github.com/morluto/rea/issues/19630)) ([fdd738d](https://github.com/morluto/rea/commit/fdd738d184a7e6e5ec599d327972caeaf4bb047c))
 * **dwarf:** compare explicit defaults and evidence identity across CLI and MCP ([#19849](https://github.com/morluto/rea/issues/19849)) ([f60cfa7](https://github.com/morluto/rea/commit/f60cfa7564587c315d08db8ada134d5d17ae52a7))
 * **dylib:** mark the resolution CLI and MCP boundary suites as distinct adapters ([#20793](https://github.com/morluto/rea/issues/20793)) ([9be80ce](https://github.com/morluto/rea/commit/9be80cee20bc86377c7b87250e6e90bdbd619152))
