@@ -258,13 +258,14 @@ function readLocations(previous, encoded, packedMaps) {
   if (
     comparable &&
     remaining === previous.remaining &&
-    raw.equals(decode(previous.encoded))
+    raw.equals(previous.raw)
   )
     return { ...previous, encoded };
   return {
     encoded,
     packedMaps,
     maps: decodeLocations(raw, packedMaps),
+    raw,
     remaining,
     merged: 0,
   };
