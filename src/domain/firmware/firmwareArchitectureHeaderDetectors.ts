@@ -30,9 +30,11 @@ import type {
 
 import {
   breathe,
+  checkFunctionPointers,
+  isCortexMSramPointer,
   memoryRegion,
-  placeByFunctionPointers,
-  ThumbProgramPointers,
+  placeVectorTables,
+  VECTOR_TABLE_STEP_BYTES,
   type FunctionPointerEvidence,
   type VectorTableCode,
 } from "./firmwareFunctionPointerBase.js";
@@ -48,9 +50,7 @@ export const MAX_RETAINED_ELF_TALLIES = 32;
 export const MAX_RETAINED_VECTOR_TABLES = 8;
 export const MAX_SAMPLE_LOCATIONS = 16;
 export const MAX_VECTOR_SCAN_OFFSET = 65536;
-const VECTOR_TABLE_STEP_BYTES = 32;
 const ALIGNED_TABLE_STEP_BYTES = 128;
-const MAX_COMPARED_VECTOR_TABLES = 1024;
 
 export interface UImageArchTraits {
   readonly cpuFamily: FirmwareCpuFamily;
@@ -449,11 +449,6 @@ export const scanEmbeddedElfHeaders = async (
   };
 };
 
-const isCortexMSramPointer = (sp: number): boolean =>
-  (sp & 3) === 0 &&
-  ((sp >= 0x20000100 && sp <= 0x40000000) ||
-    (sp >= 0x10000100 && sp <= 0x10040000));
-
 const isCortexMRamAddress = (address: number): boolean =>
   (address >= 0x20000000 && address < 0x40000000) ||
   (address >= 0x10000000 && address < 0x10040000);
@@ -601,19 +596,16 @@ const describePlacedTable = (
 const evidenceForTable = (
   table: VectorTable,
   evidence: FunctionPointerEvidence,
-): CortexMLoadBaseCandidate | null =>
-  table.tableOffset >= MAX_VECTOR_SCAN_OFFSET &&
-  (evidence.base + table.tableOffset) % ALIGNED_TABLE_STEP_BYTES !== 0
-    ? null
-    : describePlacedTable(table, {
-        base: evidence.base,
-        basis: "function-pointers",
-        function_pointers: {
-          examined: evidence.examined,
-          at_function_start: evidence.atFunctionStart,
-          best_other_base: evidence.bestOtherBase,
-        },
-      });
+): CortexMLoadBaseCandidate =>
+  describePlacedTable(table, {
+    base: evidence.base,
+    basis: "function-pointers",
+    function_pointers: {
+      examined: evidence.examined,
+      at_function_start: evidence.atFunctionStart,
+      best_other_base: evidence.bestOtherBase,
+    },
+  });
 
 const guessForTable = (
   bytes: Buffer,
@@ -632,11 +624,11 @@ const guessForTable = (
     : describePlacedTable(table, { ...guess, function_pointers: null });
 };
 
-const forEachVectorTable = async (
+const readVectorTables = async (
   bytes: Buffer,
-  visit: (table: VectorTable) => Promise<void> | void,
   checkActive?: () => void,
-): Promise<void> => {
+): Promise<readonly VectorTable[]> => {
+  const tables: VectorTable[] = [];
   for (
     let offset = 0;
     offset + CORE_VECTOR_SLOTS * 4 <= bytes.length;
@@ -644,8 +636,9 @@ const forEachVectorTable = async (
   ) {
     if (offset % HEADER_SCAN_WINDOW_BYTES === 0) await breathe(checkActive);
     const table = readVectorTable(bytes, offset);
-    if (table !== null) await visit(table);
+    if (table !== null) tables.push(table);
   }
+  return tables;
 };
 
 export interface CortexMVectorScanResult {
@@ -653,66 +646,41 @@ export interface CortexMVectorScanResult {
   readonly total: number;
   readonly omitted: number;
   readonly items: readonly CortexMLoadBaseCandidate[];
-  readonly pointers_unchecked: boolean;
+  readonly pointer_comparisons: {
+    readonly needed: number;
+    readonly allowed: number;
+  };
 }
 
 export const scanCortexMVectorTableCandidates = async (
   bytes: Buffer,
   totalBytes: number,
+  maxPointerComparisons: number,
   checkActive?: () => void,
 ): Promise<CortexMVectorScanResult> => {
-  const regions = new Set<number>();
-  const tables: VectorTable[] = [];
-  let manyTables = false;
-  await forEachVectorTable(
+  const tables = await readVectorTables(bytes, checkActive);
+  const pointers = await checkFunctionPointers(
     bytes,
-    (table) => {
-      regions.add(memoryRegion(table.resetCode));
-      if (tables.length < MAX_COMPARED_VECTOR_TABLES) tables.push(table);
-      else manyTables = true;
-    },
+    new Set(tables.map(({ resetCode }) => memoryRegion(resetCode))),
+    maxPointerComparisons,
     checkActive,
   );
-  const pointers =
-    regions.size === 0 || manyTables
-      ? undefined
-      : await ThumbProgramPointers.read(bytes, regions, checkActive);
-  let unchecked = regions.size > 0 && pointers === undefined;
+  const placed = await placeVectorTables(bytes, tables, pointers, checkActive);
   const confirmed = new BoundedListCollector<CortexMLoadBaseCandidate>(
     MAX_RETAINED_VECTOR_TABLES,
   );
   const guessed = new BoundedListCollector<CortexMLoadBaseCandidate>(
     MAX_RETAINED_VECTOR_TABLES,
   );
-  if (regions.size > 0)
-    await forEachVectorTable(
-      bytes,
-      async (table) => {
-        const bases = await pointers?.basesIn(
-          memoryRegion(table.resetCode),
-          checkActive,
-        );
-        if (bases === undefined) unchecked = true;
-        const evidence =
-          bases === undefined
-            ? undefined
-            : placeByFunctionPointers(
-                bytes,
-                table,
-                bases,
-                tables.filter(
-                  ({ tableOffset }) => tableOffset !== table.tableOffset,
-                ),
-              );
-        const candidate =
-          evidence === undefined
-            ? guessForTable(bytes, table, totalBytes)
-            : evidenceForTable(table, evidence);
-        if (candidate !== null)
-          (evidence === undefined ? guessed : confirmed).push(candidate);
-      },
-      checkActive,
-    );
+  for (const table of tables) {
+    const evidence = placed.get(table.tableOffset);
+    if (evidence !== undefined) {
+      confirmed.push(evidenceForTable(table, evidence));
+      continue;
+    }
+    const guess = guessForTable(bytes, table, totalBytes);
+    if (guess !== null) guessed.push(guess);
+  }
   const first = confirmed.toList();
   const rest = guessed.toList();
   const retained = boundedList(
@@ -725,7 +693,10 @@ export const scanCortexMVectorTableCandidates = async (
     total: retained.items.length + retained.omitted,
     omitted: retained.omitted,
     items: retained.items,
-    pointers_unchecked: unchecked,
+    pointer_comparisons: {
+      needed: pointers.comparisonsNeeded,
+      allowed: maxPointerComparisons,
+    },
   };
 };
 

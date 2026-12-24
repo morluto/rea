@@ -59,9 +59,12 @@ Every call runs six static byte detectors over the examined prefix
     several programs can have several. A table gets such a base only when all of
     these hold for exactly one: its Reset and at least 80% of its handlers land on
     code, its own address is in the same memory region and 128-byte aligned (a
-    file's only table may be unaligned), and no other table of that program, or with
-    the same Reset, lies between it and its Reset. `function_pointers` gives the matches, and the most
-    that any other base has. This finds firmware that starts after a bootloader or
+    file's only table may be unaligned), and the code belongs to this table's
+    program. A second table between it and its Reset can mean another revision's
+    code. That is another table whose handlers land there, or any stack pointer
+    followed by the same Reset. REA then accepts the base only when enough of the
+    matched functions lie before that second table.
+    `function_pointers` gives the matches, and the most that any other base has. This finds firmware that starts after a bootloader or
     a SoftDevice, such as `0x8004000` or `0x26000`, or behind an update header.
   - `standard-flash-window` or `page-aligned-minimum-handler`: the pointers and
     the handlers do not agree on one base, so REA reports the first common address
@@ -73,8 +76,10 @@ Every call runs six static byte detectors over the examined prefix
   Tables with counts come first. All counts come from the examined bytes, so raise
   `max_scan_bytes` when the file is longer. REA cannot place small programs with
   few function pointers, programs whose handlers come before their table, or
-  tables whose offset is not a multiple of 32. When a file holds too many possible
-  pointers or tables to check, `limitations` says so and coverage is `partial`.
+  tables whose offset is not a multiple of 32. The check compares every possible
+  pointer with every function start that could match it. When that needs more than
+  `max_pointer_comparisons`, `limitations` gives the number to raise it to and
+  coverage is `partial`.
 
 - **Opening the candidate**: Because the vector table does not identify a specific
   M profile (`armv6-m` vs. `armv7-m` vs. `armv8-m.main`), `open_binary_arguments`
@@ -192,7 +197,8 @@ the scan range unchanged.
 
 ## Budgets and recovery
 
-| Parameter        | Default | Minimum | Ceiling | Controls                                                       |
-| ---------------- | ------: | ------: | ------: | -------------------------------------------------------------- |
-| `max_file_bytes` |  64 MiB |    16 B | 256 MiB | Whole-file admission size (`details.limit` parameter recovery) |
-| `max_scan_bytes` |   4 MiB |    64 B |  64 MiB | Prefix bytes examined (`partial` coverage when smaller)        |
+| Parameter                 |     Default | Minimum |        Ceiling | Controls                                                                                   |
+| ------------------------- | ----------: | ------: | -------------: | ------------------------------------------------------------------------------------------ |
+| `max_file_bytes`          |      64 MiB |    16 B |        256 MiB | Whole-file admission size (`details.limit` parameter recovery)                             |
+| `max_scan_bytes`          |       4 MiB |    64 B |         64 MiB | Prefix bytes examined (`partial` coverage when smaller)                                    |
+| `max_pointer_comparisons` | 268,435,456 |       1 | 68,719,476,736 | Work allowed for checking Cortex-M load addresses (`partial` coverage when more is needed) |

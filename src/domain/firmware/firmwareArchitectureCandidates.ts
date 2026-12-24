@@ -16,6 +16,10 @@ export const MIN_FIRMWARE_ARCH_SCAN_BYTES = 64;
 export const DEFAULT_FIRMWARE_ARCH_SCAN_BYTES = 4 * 1024 * 1024;
 export const MAX_FIRMWARE_ARCH_SCAN_BYTES = 64 * 1024 * 1024;
 
+export const MIN_FIRMWARE_ARCH_POINTER_COMPARISONS = 1;
+export const DEFAULT_FIRMWARE_ARCH_POINTER_COMPARISONS = 2 ** 28;
+export const MAX_FIRMWARE_ARCH_POINTER_COMPARISONS = 2 ** 36;
+
 export const FIRMWARE_ARCH_CANDIDATE_BUDGETS = {
   max_file_bytes: {
     minimum: MIN_FIRMWARE_ARCH_FILE_BYTES,
@@ -107,6 +111,15 @@ export const inspectFirmwareArchitectureCandidatesInputSchema = z.strictObject({
     .default(DEFAULT_FIRMWARE_ARCH_SCAN_BYTES)
     .describe(
       "Contiguous prefix bytes examined by embedded header and opcode detectors (default 4 MiB).",
+    ),
+  max_pointer_comparisons: z
+    .number()
+    .int()
+    .min(MIN_FIRMWARE_ARCH_POINTER_COMPARISONS)
+    .max(MAX_FIRMWARE_ARCH_POINTER_COMPARISONS)
+    .default(DEFAULT_FIRMWARE_ARCH_POINTER_COMPARISONS)
+    .describe(
+      "Work allowed for checking Cortex-M load addresses: possible code pointers compared with function starts (default 268435456).",
     ),
 });
 export type InspectFirmwareArchitectureCandidatesInput = z.infer<
