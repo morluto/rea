@@ -2327,6 +2327,7 @@
 * **ci:** reduce fast test shard fanout ([#20259](https://github.com/morluto/rea/issues/20259)) ([7b82afc](https://github.com/morluto/rea/commit/7b82afc6c778e334cf6e07d8ccaff4d083f6f578))
 * **ci:** reduce garbage collection during full coverage merges ([#20662](https://github.com/morluto/rea/issues/20662)) ([84f5488](https://github.com/morluto/rea/commit/84f548873248493eb5a3f10054a90f7a013ec951))
 * **ci:** reduce peak memory during macOS package installs ([#23953](https://github.com/morluto/rea/issues/23953)) ([18ef6da](https://github.com/morluto/rea/commit/18ef6da9673203985960f5f8940b9e964f49393c))
+* **ci:** reduce peak memory for warm macOS npm ci ([#23959](https://github.com/morluto/rea/issues/23959)) ([eb374ca](https://github.com/morluto/rea/commit/eb374ca1d2d293c42d476c331213f1de9fa487d8))
 * **ci:** reduce portable Windows file hashing overhead ([#20896](https://github.com/morluto/rea/issues/20896)) ([f73a7b6](https://github.com/morluto/rea/commit/f73a7b6b61a839aa6209681f604cc7f908689e7e))
 * **ci:** reduce ZIP compression for fast test reports ([#23949](https://github.com/morluto/rea/issues/23949)) ([6cf82d2](https://github.com/morluto/rea/commit/6cf82d2be674dfbe571862ac4234440c3736b2d5))
 * **ci:** reduce ZIP compression for full coverage reports ([#23358](https://github.com/morluto/rea/issues/23358)) ([0621212](https://github.com/morluto/rea/commit/06212122edbb47011262a7f9b83a29e140836fad))
