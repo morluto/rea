@@ -24,12 +24,13 @@ visual system and review process. Read it before adding or revising a page.
 
 ## Local preview
 
-From the repository root, use the Node.js version pinned in `.nvmrc`.
+Use Python 3.12, which the website CI uses, and the Node.js version pinned in
+`.nvmrc`. Run these commands from the repository root.
 Preparing and checking the site uses the repository's locked YAML parser
 without building the REA package.
 
 ```sh
-python3 -m venv website/.venv
+python3.12 -m venv website/.venv
 source website/.venv/bin/activate
 python3 -m pip install -r website/requirements.txt
 npm ci --omit=dev --ignore-scripts
@@ -74,8 +75,8 @@ full path:
 ```sh
 deactivate || true
 /usr/bin/arch
-/opt/homebrew/bin/brew install python3
-/opt/homebrew/bin/python3 -m venv website/.venv --clear
+/opt/homebrew/bin/brew install python@3.12
+/opt/homebrew/bin/python3.12 -m venv website/.venv --clear
 source website/.venv/bin/activate
 python3 -m pip install -r website/requirements.txt
 ```
@@ -601,8 +602,9 @@ Production remains published only by the manual website workflow.
 one small Worker (`worker.mjs`) for Markdown content negotiation and no frontend
 framework. Before a preview or deployment, Wrangler
 runs the Python scripts to build the language editions, prepare the example ZIP and verify the
-website. Node.js and Python 3 must be available; the commands below use a pinned
-Wrangler version without adding it to REA's package dependencies.
+website. Set up Node.js and activate the Python environment from [Local preview](#local-preview)
+before running these commands. They use a pinned Wrangler version without adding it to REA's
+package dependencies.
 
 Cloudflare documents static-asset requests as free and unlimited, with no
 additional storage cost. See [billing and limitations](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/).
