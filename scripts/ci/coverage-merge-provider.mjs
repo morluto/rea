@@ -155,7 +155,8 @@ function addHits(merged, file, ids) {
   for (let j = 0; j < ids.b.size; j++) {
     const key = counterId(ids.b, j);
     const counts = file.b[key];
-    for (let i = 0; i < counts.length; i++) merged.b[key][i] += counts[i];
+    const target = merged.b[key];
+    for (let i = 0; i < counts.length; i++) target[i] += counts[i];
   }
 }
 
