@@ -250,14 +250,22 @@ function mergeFile(
 }
 
 function readLocations(previous, encoded, packedMaps) {
-  if (encoded === previous?.encoded && packedMaps === previous.packedMaps)
-    return previous;
+  const comparable =
+    previous?.encoded !== undefined && packedMaps === previous.packedMaps;
+  if (comparable && encoded === previous.encoded) return previous;
   const raw = decode(encoded);
+  const remaining = constants.MAX_STRING_LENGTH - raw.length - 1;
+  if (
+    comparable &&
+    remaining === previous.remaining &&
+    raw.equals(decode(previous.encoded))
+  )
+    return { ...previous, encoded };
   return {
     encoded,
     packedMaps,
     maps: decodeLocations(raw, packedMaps),
-    remaining: constants.MAX_STRING_LENGTH - raw.length - 1,
+    remaining,
     merged: 0,
   };
 }

@@ -5,7 +5,10 @@ import { packRanges } from "./coverage-ranges.mjs";
 
 function encode(value) {
   return zstdCompressSync(JSON.stringify(value), {
-    params: { [constants.ZSTD_c_compressionLevel]: 1 },
+    params: {
+      [constants.ZSTD_c_compressionLevel]: 6,
+      [constants.ZSTD_c_minMatch]: 6,
+    },
   }).toString("base64");
 }
 
