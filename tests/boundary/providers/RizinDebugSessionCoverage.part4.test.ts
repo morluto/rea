@@ -189,7 +189,6 @@ it.skipIf(process.platform === "win32").each([
       "invalidUtf8" in flags ? true : undefined,
     );
 
-    // Exercise unsolicited frames too, without relying on child scheduling.
     injected.control.output(bytes);
     injected.control.output(Buffer.from([0]));
     const status = manager.status(started.value.session_id);

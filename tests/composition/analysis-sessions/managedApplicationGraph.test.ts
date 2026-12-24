@@ -10,7 +10,11 @@ import {
 import { MANAGED_APPLICATION_GRAPH_EXAMPLE } from "../../../src/contracts/managed/managedWorkflowExamples.js";
 import { traceApplicationFeatureEvidence } from "../../../src/application/javascript/JavaScriptApplicationWorkflowService.js";
 import { MANAGED_STATIC_PROVIDER } from "../../../src/domain/investigationProviders.js";
-import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
+import {
+  createEvidence,
+  parseEvidence,
+  type EvidenceSubjectInput,
+} from "../../../src/domain/evidence.js";
 import { parseJavaScriptApplicationGraph } from "../../../src/domain/javascript/javascriptApplicationGraph.js";
 import {
   managedMemberInspectionSchema,
@@ -29,7 +33,19 @@ import {
   STRING_AMBIGUITY_MVID,
 } from "../../fixtures/managedStringsAmbiguity.js";
 
-/** Tiny-format CIL method body. */
+const managedMemberEvidence = (
+  target: EvidenceSubjectInput,
+  result: unknown,
+  limitations: readonly string[],
+) =>
+  createEvidence(target, MANAGED_STATIC_PROVIDER, {
+    operation: "inspect_managed_members",
+    parameters: {},
+    result,
+    rawResult: null,
+    limitations,
+  });
+
 const tinyIl = (il: readonly number[]): Buffer =>
   Buffer.from([(il.length << 2) | 2, ...il]);
 
@@ -39,13 +55,11 @@ const memberGraph = (
 ) => {
   const binary = managedPeFixtureTarget(bytes, "/fixture/ManagedCalls.exe");
   const members = inspectManagedMembersBytes(bytes, binary, options);
-  const memberEvidence = createEvidence(binary, MANAGED_STATIC_PROVIDER, {
-    operation: "inspect_managed_members",
-    parameters: {},
-    result: members,
-    rawResult: null,
-    limitations: members.limitations,
-  });
+  const memberEvidence = managedMemberEvidence(
+    binary,
+    members,
+    members.limitations,
+  );
   const projection = projectManagedApplicationGraphEvidence({
     managed_members: memberEvidence,
   });
@@ -147,13 +161,11 @@ describe("managed application graph MethodDef scope", () => {
     const binary = managedPeFixtureTarget(bytes);
     const { unresolved_definitions: _projection, ...historical } =
       inspectManagedMembersBytes(bytes, binary);
-    const evidence = createEvidence(binary, MANAGED_STATIC_PROVIDER, {
-      operation: "inspect_managed_members",
-      parameters: {},
-      result: { ...historical, method_rows: null },
-      rawResult: null,
-      limitations: historical.limitations,
-    });
+    const evidence = managedMemberEvidence(
+      binary,
+      { ...historical, method_rows: null },
+      historical.limitations,
+    );
     const projection = projectManagedApplicationGraphEvidence({
       managed_members: evidence,
     });
@@ -183,7 +195,6 @@ describe("managed application graph cancellation", () => {
           kind: "retained-evidence",
           evidence_id: members.evidence_id,
         },
-        // Never read: cancellation is observed before this lookup.
         managed_native_boundaries: {
           kind: "retained-evidence",
           evidence_id: `ev_${"b".repeat(64)}`,
@@ -493,9 +504,11 @@ describe("managed application graph identity facts", () => {
         [inputKey]: source,
       });
       if (!projected.ok) throw projected.error;
+      const evidence = parseEvidence(projected.value);
       const result = managedApplicationGraphResultSchema.parse(
-        parseEvidence(projected.value).normalized_result,
+        evidence.normalized_result,
       );
+      expect(evidence.parameters).toEqual(result.source_evidence);
       const graph = parseJavaScriptApplicationGraph(result.graph);
       expect(result.summary).toMatchObject({ assemblies: 0, modules: 1 });
       expect(
@@ -556,7 +569,6 @@ describe("managed application graph identity facts", () => {
       managedPeFixtureTarget(bytes),
     );
     if (control.module === null) throw new Error("Expected a Module row");
-    // Point the Module row's Name at the string heap's empty entry.
     bytes.writeUInt16LE(0, control.module.row_offset + 2);
     const { members, graph } = memberGraph(bytes);
     expect(members.module?.name).toBe("");
@@ -585,28 +597,22 @@ it("normalizes MVID casing for node identity while preserving observed values", 
   const uppercaseMvid = members.module.mvid?.toUpperCase();
   if (uppercaseMvid === undefined || uppercaseMvid === null)
     throw new Error("Expected fixture module MVID");
-  const uppercaseMembers = createEvidence(
+  const uppercaseMembers = managedMemberEvidence(
     unknownTarget("not-observed"),
-    MANAGED_STATIC_PROVIDER,
     {
-      operation: "inspect_managed_members",
-      parameters: {},
-      result: {
-        ...members,
-        module: {
-          ...members.module,
-          mvid: uppercaseMvid,
-          enc_id: null,
-          enc_base_id: null,
-        },
-        identity_scope: {
-          ...members.identity_scope,
-          requires_mvid: uppercaseMvid,
-        },
+      ...members,
+      module: {
+        ...members.module,
+        mvid: uppercaseMvid,
+        enc_id: null,
+        enc_base_id: null,
       },
-      rawResult: null,
-      limitations: members.limitations,
+      identity_scope: {
+        ...members.identity_scope,
+        requires_mvid: uppercaseMvid,
+      },
     },
+    members.limitations,
   );
   const baseline = projectManagedApplicationGraphEvidence({
     managed_members: memberEvidence,
@@ -691,22 +697,16 @@ describe("managed application graph module identity consistency", () => {
     );
     if (members.module === null)
       throw new Error("Expected fixture module identity");
-    const conflictingMembers = createEvidence(
+    const conflictingMembers = managedMemberEvidence(
       unknownTarget("not-observed"),
-      MANAGED_STATIC_PROVIDER,
       {
-        operation: "inspect_managed_members",
-        parameters: {},
-        result: {
-          ...members,
-          module: {
-            ...members.module,
-            generation: members.module.generation + 1,
-          },
+        ...members,
+        module: {
+          ...members.module,
+          generation: members.module.generation + 1,
         },
-        rawResult: null,
-        limitations: members.limitations,
       },
+      members.limitations,
     );
 
     const projected = projectManagedApplicationGraphEvidence({
@@ -729,39 +729,27 @@ describe("managed application graph token scope", () => {
       parseEvidence(memberEvidence).normalized_result,
     );
     const wrongMvidValue = "ffffffff-ffff-ffff-ffff-ffffffffffff";
-    const wrongMvidEvidence = createEvidence(
+    const wrongMvidEvidence = managedMemberEvidence(
       unknownTarget("not-observed"),
-      MANAGED_STATIC_PROVIDER,
       {
-        operation: "inspect_managed_members",
-        parameters: {},
-        result: {
-          ...members,
-          identity_scope: {
-            ...members.identity_scope,
-            requires_mvid: wrongMvidValue,
-          },
+        ...members,
+        identity_scope: {
+          ...members.identity_scope,
+          requires_mvid: wrongMvidValue,
         },
-        rawResult: null,
-        limitations: members.limitations,
       },
+      members.limitations,
     );
-    const wrongArtifactEvidence = createEvidence(
+    const wrongArtifactEvidence = managedMemberEvidence(
       unknownTarget("not-observed"),
-      MANAGED_STATIC_PROVIDER,
       {
-        operation: "inspect_managed_members",
-        parameters: {},
-        result: {
-          ...members,
-          identity_scope: {
-            ...members.identity_scope,
-            requires_artifact_sha256: "b".repeat(64),
-          },
+        ...members,
+        identity_scope: {
+          ...members.identity_scope,
+          requires_artifact_sha256: "b".repeat(64),
         },
-        rawResult: null,
-        limitations: members.limitations,
       },
+      members.limitations,
     );
 
     const wrongMvidResult = projectManagedApplicationGraphEvidence({
@@ -804,16 +792,10 @@ describe("managed application graph token scope", () => {
       variant === "token scope MVID unknown"
         ? { ...members.identity_scope, requires_mvid: null }
         : members.identity_scope;
-    const inconsistentMembers = createEvidence(
+    const inconsistentMembers = managedMemberEvidence(
       unknownTarget("not-observed"),
-      MANAGED_STATIC_PROVIDER,
-      {
-        operation: "inspect_managed_members",
-        parameters: {},
-        result: { ...members, module, identity_scope },
-        rawResult: null,
-        limitations: members.limitations,
-      },
+      { ...members, module, identity_scope },
+      members.limitations,
     );
 
     const projected = projectManagedApplicationGraphEvidence({
@@ -837,28 +819,22 @@ describe("unknown managed application graph token scope", () => {
     const boundaries = managedNativeBoundaryInspectionSchema.parse(
       parseEvidence(boundaryEvidence).normalized_result,
     );
-    const unknownMembers = createEvidence(
+    const unknownMembers = managedMemberEvidence(
       unknownTarget("not-observed"),
-      MANAGED_STATIC_PROVIDER,
       {
-        operation: "inspect_managed_members",
-        parameters: {},
-        result: {
-          ...members,
-          module:
-            members.module === null
-              ? null
-              : {
-                  ...members.module,
-                  mvid: null,
-                  enc_id: null,
-                  enc_base_id: null,
-                },
-          identity_scope: { ...members.identity_scope, requires_mvid: null },
-        },
-        rawResult: null,
-        limitations: members.limitations,
+        ...members,
+        module:
+          members.module === null
+            ? null
+            : {
+                ...members.module,
+                mvid: null,
+                enc_id: null,
+                enc_base_id: null,
+              },
+        identity_scope: { ...members.identity_scope, requires_mvid: null },
       },
+      members.limitations,
     );
 
     const projected = projectManagedApplicationGraphEvidence({
@@ -923,16 +899,10 @@ describe("managed application graph coverage", () => {
         ],
       },
     };
-    const parserPartialEvidence = createEvidence(
+    const parserPartialEvidence = managedMemberEvidence(
       binary,
-      MANAGED_STATIC_PROVIDER,
-      {
-        operation: "inspect_managed_members",
-        parameters: {},
-        result: parserPartialMembers,
-        rawResult: null,
-        limitations: parserPartialMembers.limitations,
-      },
+      parserPartialMembers,
+      parserPartialMembers.limitations,
     );
     const parserPartialProjection = projectManagedApplicationGraphEvidence({
       managed_members: parserPartialEvidence,
@@ -998,13 +968,11 @@ describe("managed application graph coverage", () => {
     const binary = managedPeFixtureTarget(bytes, "/fixture/ManagedInterop.exe");
     const members = inspectManagedMembersBytes(bytes, binary);
     const evidence = (state: "partial" | "unavailable") =>
-      createEvidence(binary, MANAGED_STATIC_PROVIDER, {
-        operation: "inspect_managed_members",
-        parameters: {},
-        result: { ...members, coverage: { state, issues: [] } },
-        rawResult: null,
-        limitations: members.limitations,
-      });
+      managedMemberEvidence(
+        binary,
+        { ...members, coverage: { state, issues: [] } },
+        members.limitations,
+      );
     const project = (state: "partial" | "unavailable") => {
       const projection = projectManagedApplicationGraphEvidence({
         managed_members: evidence(state),
@@ -1029,7 +997,6 @@ describe("managed application graph coverage", () => {
     expect(unavailable.limitations).not.toContainEqual(
       expect.stringMatching(/partial coverage/iu),
     );
-    // A known gap alone stays partial.
     expect(project("partial").coverage).toEqual({ status: "partial" });
   });
 });
@@ -1041,13 +1008,7 @@ describe("managed application graph type selection", () => {
   ) => {
     const binary = managedPeFixtureTarget(bytes, "/fixture/ManagedInterop.exe");
     const projection = projectManagedApplicationGraphEvidence({
-      managed_members: createEvidence(binary, MANAGED_STATIC_PROVIDER, {
-        operation: "inspect_managed_members",
-        parameters: {},
-        result,
-        rawResult: null,
-        limitations: [],
-      }),
+      managed_members: managedMemberEvidence(binary, result, []),
     });
     if (!projection.ok) throw new Error("projection failed");
     return managedApplicationGraphResultSchema.parse(
@@ -1077,23 +1038,22 @@ describe("managed application graph type selection", () => {
 });
 
 describe("managed call and field-access relations", () => {
-  // Both fixture methods share this body: 0x06000001 and 0x06000002.
   const relationsFixture = () =>
     buildManagedPeFixture({
       methodRowCount: 2,
       ilBody: tinyIl([
-        ...[0x28, 0x02, 0, 0, 0x06], // call 0x06000002
-        ...[0x6f, 0x02, 0, 0, 0x06], // callvirt 0x06000002
-        ...[0x28, 0x01, 0, 0, 0x06], // call 0x06000001
-        ...[0xfe, 0x06, 0x02, 0, 0, 0x06], // ldftn 0x06000002
-        ...[0x28, 0x01, 0, 0, 0x0a], // call MemberRef 0x0a000001
+        ...[0x28, 0x02, 0, 0, 0x06],
+        ...[0x6f, 0x02, 0, 0, 0x06],
+        ...[0x28, 0x01, 0, 0, 0x06],
+        ...[0xfe, 0x06, 0x02, 0, 0, 0x06],
+        ...[0x28, 0x01, 0, 0, 0x0a],
         0x02,
-        ...[0x7b, 0x01, 0, 0, 0x04], // ldfld 0x04000001
+        ...[0x7b, 0x01, 0, 0, 0x04],
         0x02,
         0x02,
-        ...[0x7d, 0x01, 0, 0, 0x04], // stfld 0x04000001
+        ...[0x7d, 0x01, 0, 0, 0x04],
         0x02,
-        ...[0x7c, 0x01, 0, 0, 0x04], // ldflda 0x04000001
+        ...[0x7c, 0x01, 0, 0, 0x04],
         0x26,
         0x2a,
       ]),
@@ -1119,7 +1079,6 @@ describe("managed call and field-access relations", () => {
           properties: edge.properties,
           evidence_ids: edge.evidence.evidence_ids,
         }));
-    // These distinct metadata methods intentionally have the same display name.
     expect(
       members.methods.map(
         ({ declaring_type, name }) => `${declaring_type}.${name}`,
@@ -1171,7 +1130,6 @@ describe("managed call and field-access relations", () => {
         evidence_ids,
       });
     expect(result.summary).toMatchObject({ calls: 2, field_accesses: 2 });
-    // Two MemberRef calls, two ldftn loads and three self-calls stay counted.
     expect(result.coverage).toEqual({ status: "partial" });
     expect(result.graph.coverage).toEqual({
       status: "partial",
@@ -1197,14 +1155,11 @@ describe("managed call and field-access relations", () => {
     const binary = managedPeFixtureTarget(bytes, "/fixture/ManagedCalls.exe");
     const members = inspectManagedMembersBytes(bytes, binary);
     const projection = projectManagedApplicationGraphEvidence({
-      managed_members: createEvidence(binary, MANAGED_STATIC_PROVIDER, {
-        operation: "inspect_managed_members",
-        parameters: {},
-        // Drop the second method, as a narrower selection would.
-        result: { ...members, methods: members.methods.slice(0, 1) },
-        rawResult: null,
-        limitations: [],
-      }),
+      managed_members: managedMemberEvidence(
+        binary,
+        { ...members, methods: members.methods.slice(0, 1) },
+        [],
+      ),
     });
     if (!projection.ok) throw new Error(JSON.stringify(projection.error));
     const result = managedApplicationGraphResultSchema.parse(

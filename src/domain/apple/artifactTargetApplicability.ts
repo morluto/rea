@@ -5,13 +5,10 @@ interface ArtifactTargetRefusal {
   readonly reason: string;
 }
 
-/** Target prerequisites shared by artifact execution and session discovery. */
 export const artifactTargetRefusal = (
   operation: string,
   target: BinaryTarget,
 ): ArtifactTargetRefusal | undefined => {
-  // Bundle operations read the bundle directory, whatever its executable
-  // admitted as; the bundle facts alone establish an .app target.
   const bundle = target.bundleInfoPlist !== undefined;
   const refuse = (reason: string): ArtifactTargetRefusal => ({
     code: "target_kind_unsupported",
@@ -23,6 +20,12 @@ export const artifactTargetRefusal = (
       return bundle
         ? undefined
         : refuse(`${operation} requires an active .app bundle target`);
+    case "inspect_jvm_members":
+      return target.format === "jvm-class"
+        ? undefined
+        : refuse(
+            "inspect_jvm_members requires an active standalone JVM class file. Extract a class from a JAR first, or use Android tools for DEX.",
+          );
     case "inspect_keyed_archive":
       return bundle || (target.kind === "artifact" && target.format === "plist")
         ? undefined

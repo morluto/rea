@@ -4,43 +4,26 @@ import {
   parseCliGlobalArguments,
 } from "../../../src/cliBuiltinArguments.js";
 
-// Observed with Incur 0.6.1 before removing the dependency.
+const timingFlags = [
+  ["--timings", true],
+  ["--no-timings", false],
+  ["--timings=false", false],
+  ["--timings=true", true],
+  ["--timings=other", false],
+  ["--timings=", false],
+] as const;
+
 it.each([
   {
     input: [],
     rest: [],
     enabled: false,
   },
-  {
-    input: ["--timings"],
+  ...timingFlags.map(([flag, enabled]) => ({
+    input: [flag],
     rest: [],
-    enabled: true,
-  },
-  {
-    input: ["--no-timings"],
-    rest: [],
-    enabled: false,
-  },
-  {
-    input: ["--timings=false"],
-    rest: [],
-    enabled: false,
-  },
-  {
-    input: ["--timings=true"],
-    rest: [],
-    enabled: true,
-  },
-  {
-    input: ["--timings=other"],
-    rest: [],
-    enabled: false,
-  },
-  {
-    input: ["--timings="],
-    rest: [],
-    enabled: false,
-  },
+    enabled,
+  })),
   {
     input: ["--timings", "--no-timings"],
     rest: [],
@@ -72,32 +55,28 @@ it.each([
   },
 );
 
-it.each([
-  "--timings",
-  "--no-timings",
-  "--timings=false",
-  "--timings=true",
-  "--timings=other",
-  "--timings=",
-])("preserves output values and root alias with %s", (flag) => {
-  expect(
-    classifyCliEntrypoint(["mcp", "doctor", "--format", flag], {}),
-  ).toEqual({
-    kind: "mcp-doctor",
-    arguments: ["--format", flag],
-    timings: false,
-  });
-  expect(
-    parseCliGlobalArguments([flag, "--update", "--json"]).arguments,
-  ).toEqual(["update", flag, "--json"]);
-  expect(
-    parseCliGlobalArguments(["--update", flag, "--json"]).arguments,
-  ).toEqual(["update", flag, "--json"]);
-  expect(parseCliGlobalArguments([flag, "mcp", "doctor"]).command).toEqual([
-    "mcp",
-    "doctor",
-  ]);
-});
+it.each(timingFlags.map(([flag]) => flag))(
+  "preserves output values and root alias with %s",
+  (flag) => {
+    expect(
+      classifyCliEntrypoint(["mcp", "doctor", "--format", flag], {}),
+    ).toEqual({
+      kind: "mcp-doctor",
+      arguments: ["--format", flag],
+      timings: false,
+    });
+    expect(
+      parseCliGlobalArguments([flag, "--update", "--json"]).arguments,
+    ).toEqual(["update", flag, "--json"]);
+    expect(
+      parseCliGlobalArguments(["--update", flag, "--json"]).arguments,
+    ).toEqual(["update", flag, "--json"]);
+    expect(parseCliGlobalArguments([flag, "mcp", "doctor"]).command).toEqual([
+      "mcp",
+      "doctor",
+    ]);
+  },
+);
 it("retains the separator and its following timing-shaped data", () => {
   expect(
     parseCliGlobalArguments(["--", "--update", "--timings=false"]).arguments,

@@ -21,6 +21,18 @@ import type { JsonValue } from "./jsonValue.js";
 import type { RelationshipCoverage } from "./relationshipCoverage.js";
 import { createFunctionCoordinateContext } from "./native/functionCoordinateContext.js";
 
+const unknownCoverage = (
+  reason: string,
+  limitedDirections: Extract<
+    RelationshipCoverage,
+    { status: "unknown" }
+  >["limited_directions"],
+): RelationshipCoverage => ({
+  status: "unknown",
+  reason,
+  limited_directions: limitedDirections,
+});
+
 const observe = (
   address: string,
   callees: readonly string[],
@@ -397,8 +409,6 @@ describe("call path topology and capacity", () => {
       goal: { address: address(length + 1) },
     });
     expect(result).toMatchObject({ status: "found", shortest_hops: length });
-    // The sole path is linear in the supplied Evidence, so it is returned
-    // even though it is larger than the budget for additional paths.
     expect(result.paths).toHaveLength(1);
     expect(result.paths[0]?.nodes).toHaveLength(length + 1);
     expect(result.paths[0]?.edges).toHaveLength(length);
@@ -491,8 +501,6 @@ describe("call path search extent", () => {
       Object.entries(graph).filter(([address]) => address !== goal),
     );
 
-  // Each case states what the forward search discovers and expands. A terminal
-  // goal is discovered but never expanded, so its callees are not explored.
   it.each([
     {
       label: "goal at depth one with an outgoing edge",
@@ -655,11 +663,7 @@ describe("explicit call relationship coverage", () => {
         relationshipCoverage: { status: "complete" },
       }),
       observe("0x4000", ["0x5000"], "rea-workflow", {
-        relationshipCoverage: {
-          status: "unknown",
-          reason,
-          limited_directions: ["callees"],
-        },
+        relationshipCoverage: unknownCoverage(reason, ["callees"]),
       }),
     ]);
     expect(result).toMatchObject({
@@ -703,18 +707,10 @@ describe("explicit call relationship coverage", () => {
       "Callees: Upstream callees capped results at 500; additional callees remain unknown.";
     const result = run([
       observe("0x1000", ["0x2000"], "rea-workflow", {
-        relationshipCoverage: {
-          status: "unknown",
-          reason,
-          limited_directions: ["callees"],
-        },
+        relationshipCoverage: unknownCoverage(reason, ["callees"]),
       }),
       observe("0x2000", [], "rea-workflow", {
-        relationshipCoverage: {
-          status: "unknown",
-          reason,
-          limited_directions: ["callees"],
-        },
+        relationshipCoverage: unknownCoverage(reason, ["callees"]),
       }),
     ]);
     expect(result).toMatchObject({
@@ -729,18 +725,10 @@ describe("explicit call relationship coverage", () => {
       "Callers: Upstream xrefs do not establish direct caller relationships. Callees: Upstream callees are not observed.";
     const result = run([
       observe("0x1000", ["0x2000"], "rea-workflow", {
-        relationshipCoverage: {
-          status: "unknown",
-          reason,
-          limited_directions: ["callers", "callees"],
-        },
+        relationshipCoverage: unknownCoverage(reason, ["callers", "callees"]),
       }),
       observe("0x2000", [], "rea-workflow", {
-        relationshipCoverage: {
-          status: "unknown",
-          reason,
-          limited_directions: ["callers", "callees"],
-        },
+        relationshipCoverage: unknownCoverage(reason, ["callers", "callees"]),
       }),
     ]);
     expect(result).toMatchObject({
@@ -760,11 +748,7 @@ describe("explicit call relationship coverage", () => {
         },
       }),
       observe("0x2000", ["0x5000"], "rea-workflow", {
-        relationshipCoverage: {
-          status: "unknown",
-          reason,
-          limited_directions: ["callees"],
-        },
+        relationshipCoverage: unknownCoverage(reason, ["callees"]),
       }),
     ]);
     expect(result).toMatchObject({
@@ -963,9 +947,6 @@ it("keeps an absent path unknown when only callee facet availability is declared
   expect(result.status).toBe("unknown");
   expect(result.limitations).toContain("Graph callees unavailable");
 });
-// Two functions per layer, each reaching both functions of the next layer. One
-// dossier per function keeps the supplied input linear in `layers` while the
-// number of distinct shortest paths doubles with every added layer.
 const lattice = (
   layers: number,
 ): { functions: Evidence[]; start: string; goal: string } => {
@@ -984,16 +965,23 @@ const lattice = (
       );
   return { functions, start: address(0, 0), goal: address(layers, 0) };
 };
+const latticePath = (
+  { functions, start, goal }: ReturnType<typeof lattice>,
+  options: Pick<CallPathInput, "max_paths"> = {},
+) =>
+  buildCallPath({
+    functions,
+    start: { address: start },
+    goal: { address: goal },
+    ...options,
+  });
+
 const shortestPathTotal = (layers: number) => 2 ** (layers - 1);
 
 describe("call path enumeration capacity", () => {
   it("reports the exact total and bounds the inline paths", () => {
-    const { functions, start, goal } = lattice(8);
-    const result = buildCallPath({
-      functions,
-      start: { address: start },
-      goal: { address: goal },
-    });
+    const graph = lattice(8);
+    const result = latticePath(graph);
     expect(result).toMatchObject({ status: "found", shortest_hops: 8 });
     expect(result.total_shortest_paths).toBe(shortestPathTotal(8));
     expect(result.paths).toHaveLength(64);
@@ -1001,12 +989,8 @@ describe("call path enumeration capacity", () => {
   });
 
   it("reports a complete inline path set when it fits the capacity", () => {
-    const { functions, start, goal } = lattice(4);
-    const result = buildCallPath({
-      functions,
-      start: { address: start },
-      goal: { address: goal },
-    });
+    const graph = lattice(4);
+    const result = latticePath(graph);
     expect(result.paths).toHaveLength(shortestPathTotal(4));
     expect(result.total_shortest_paths).toBe(shortestPathTotal(4));
     expect(result.paths_truncated).toBe(false);
@@ -1014,46 +998,25 @@ describe("call path enumeration capacity", () => {
   });
 
   it("honors a caller-selected capacity and keeps the canonical first paths", () => {
-    const { functions, start, goal } = lattice(8);
-    const bounded = buildCallPath({
-      functions,
-      start: { address: start },
-      goal: { address: goal },
-      max_paths: 32,
-    });
-    const wider = buildCallPath({
-      functions,
-      start: { address: start },
-      goal: { address: goal },
-      max_paths: 128,
-    });
+    const graph = lattice(8);
+    const bounded = latticePath(graph, { max_paths: 32 });
+    const wider = latticePath(graph, { max_paths: 128 });
     expect(bounded.paths).toHaveLength(32);
     expect(bounded.paths_truncated).toBe(true);
     expect(wider.paths).toHaveLength(shortestPathTotal(8));
     expect(wider.paths_truncated).toBe(false);
-    // Widening the capacity extends the list; it never reorders the prefix.
     expect(wider.paths.slice(0, 32)).toEqual(bounded.paths);
     expect(bounded.total_shortest_paths).toBe(shortestPathTotal(8));
     expect(wider.total_shortest_paths).toBe(shortestPathTotal(8));
   });
 
   it("treats max_paths as a count preference rather than a resource ceiling", () => {
-    const { functions, start, goal } = lattice(4);
+    const graph = lattice(4);
     expect(
-      buildCallPath({
-        functions,
-        start: { address: start },
-        goal: { address: goal },
-        max_paths: Number.MAX_SAFE_INTEGER,
-      }).paths,
+      latticePath(graph, { max_paths: Number.MAX_SAFE_INTEGER }).paths,
     ).toHaveLength(shortestPathTotal(4));
     expect(() =>
-      buildCallPath({
-        functions,
-        start: { address: start },
-        goal: { address: goal },
-        max_paths: Number.MAX_SAFE_INTEGER + 1,
-      }),
+      latticePath(graph, { max_paths: Number.MAX_SAFE_INTEGER + 1 }),
     ).toThrow(
       expect.objectContaining({
         _tag: "AnalysisInputError",
@@ -1065,14 +1028,7 @@ describe("call path enumeration capacity", () => {
         ]),
       }),
     );
-    expect(() =>
-      buildCallPath({
-        functions,
-        start: { address: start },
-        goal: { address: goal },
-        max_paths: 0,
-      }),
-    ).toThrow(
+    expect(() => latticePath(graph, { max_paths: 0 })).toThrow(
       expect.objectContaining({
         _tag: "AnalysisInputError",
         issues: [
@@ -1088,9 +1044,6 @@ describe("call path enumeration capacity", () => {
   it("reports no paths and no truncation when no shortest path exists", () => {
     const result = run([observe("0x1000", []), observe("0x4000", [])]);
     expect(result).toMatchObject({
-      // The supplied dossiers do not commit complete relationship coverage, so
-      // the narrower observed_status carries the absence while status stays
-      // unknown; only a complete discovery may publish not_found.
       status: "unknown",
       search_scope: { observed_status: "not_found" },
       paths: [],
@@ -1102,29 +1055,17 @@ describe("call path enumeration capacity", () => {
   });
 
   it("marks a count that exceeds the exactly representable range as a lower bound", () => {
-    // 2^52 paths is still exact; one more layer doubles it past 2^53 - 1, where
-    // a plain number can no longer distinguish the total from its own bound.
     const withinRange = lattice(53);
-    const exact = buildCallPath({
-      functions: withinRange.functions,
-      start: { address: withinRange.start },
-      goal: { address: withinRange.goal },
-    });
+    const exact = latticePath(withinRange);
     expect(exact.total_shortest_paths).toBe(2 ** 52);
     expect(exact.total_shortest_paths_capped).toBe(false);
     expect(exact.paths_truncated).toBe(true);
 
     const beyondRange = lattice(54);
-    const capped = buildCallPath({
-      functions: beyondRange.functions,
-      start: { address: beyondRange.start },
-      goal: { address: beyondRange.goal },
-    });
+    const capped = latticePath(beyondRange);
     expect(capped.total_shortest_paths_capped).toBe(true);
     expect(capped.total_shortest_paths).toBe(Number.MAX_SAFE_INTEGER);
     expect(capped.paths.length).toBeLessThanOrEqual(64);
-    // The byte budget bounds the serialized representation, and a bounded prefix
-    // of this lattice fits it, so the count capacity is what truncates here.
     expect(capped.paths_limited_by_bytes).toBe(false);
     expect(capped.paths_truncated).toBe(true);
     expect(callPathResultSchema.parse(capped)).toEqual(capped);
@@ -1133,21 +1074,14 @@ describe("call path enumeration capacity", () => {
 
 describe("call path representation budget", () => {
   it("stops before the cited shortest-path representation exceeds its byte budget", () => {
-    const { functions, start, goal } = lattice(18);
-    const result = buildCallPath({
-      functions,
-      start: { address: start },
-      goal: { address: goal },
-      max_paths: 1_000_000,
-    });
+    const graph = lattice(18);
+    const result = latticePath(graph, { max_paths: 1_000_000 });
     expect(result.total_shortest_paths).toBe(shortestPathTotal(18));
     expect(result.paths_limited_by_bytes).toBe(true);
     expect(result.paths_truncated).toBe(true);
     expect(Buffer.byteLength(JSON.stringify(result.paths))).toBeLessThanOrEqual(
       CALL_PATH_REPRESENTATION_BUDGET_BYTES,
     );
-    // Every lattice path serializes to the same size, so exact accounting
-    // stops only when one more path and its separator would not fit.
     const used = Buffer.byteLength(JSON.stringify(result.paths));
     const onePath = Buffer.byteLength(JSON.stringify(result.paths[0]));
     expect(CALL_PATH_REPRESENTATION_BUDGET_BYTES - used).toBeLessThan(
@@ -1156,8 +1090,6 @@ describe("call path representation budget", () => {
   });
 
   it("returns the first shortest path and bounds the paths after it", () => {
-    // Two shortest paths, each larger than the whole budget: the first is
-    // returned, and the budget stops the second.
     const oversizedName = "n".repeat(CALL_PATH_REPRESENTATION_BUDGET_BYTES);
     const functions = [
       observe("0x1000", ["0x2000", "0x3000"], "rea-workflow", {

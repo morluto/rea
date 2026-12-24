@@ -48,7 +48,6 @@ const assertUncertainEvidence = async (
     execution_state: "unknown",
     error: "transport-response-missing",
     message: expect.stringContaining("do not retry automatically"),
-    // No reply was read, so the generation after the command is unknown.
     document_generation: null,
     output_truncated: null,
   });

@@ -341,8 +341,6 @@ it("clears an analysis admission error once its prerequisite archive descriptor 
       if (!seen.has(this) && this.handle.fd >= 0) {
         const observed = await this.handle.stat();
         if (observed.dev === identity.dev && observed.ino === identity.ino) {
-          // The first JAR descriptor is the provider's own source hash; the
-          // next is the archive inspection the prerequisite scope owns.
           if (seen.size > 0) handles.add(this);
           seen.add(this);
         }
@@ -352,8 +350,6 @@ it("clears an analysis admission error once its prerequisite archive descriptor 
       await original.call(this);
     });
   try {
-    // The JAR read and its descriptor close both fail. The prerequisite scope
-    // owns that descriptor; the analysis cleanup record owns none of it.
     const result = await f.provider.execute(target.value, {
       operation: "inspect_android_package",
       input: { path: f.apk },

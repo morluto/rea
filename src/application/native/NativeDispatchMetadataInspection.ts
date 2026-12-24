@@ -13,13 +13,11 @@ import { executeFact } from "../AnalysisOperationFacts.js";
 import type { AnalysisOperationPort } from "../../ports/AnalysisProvider.js";
 import type { EnhancedResult } from "../EnhancedToolTypes.js";
 
-/** Source operations for this workflow, shared with capability discovery. */
 export const NATIVE_DISPATCH_METADATA_SOURCES = {
   binary: "inspect_native_dispatch_metadata",
   symbols: "list_names",
 } as const;
 
-/** Prefer validated binary metadata, otherwise preserve the bound provider's symbol-only coverage. */
 export const inspectNativeDispatch = async (
   analysis: AnalysisOperationPort,
   maxRecords: number,
@@ -27,7 +25,6 @@ export const inspectNativeDispatch = async (
     readonly signal?: AbortSignal | undefined;
     readonly objcClassImportAddresses?: readonly string[] | undefined;
     readonly objcClassImportAddressesComplete?: boolean | undefined;
-    /** Binary metadata input budget; symbol-only inventories ignore it. */
     readonly maxInputBytes?: number | undefined;
   } = {},
 ): EnhancedResult => {

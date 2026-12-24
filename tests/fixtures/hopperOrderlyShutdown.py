@@ -25,7 +25,6 @@ assert "--owner-stdin" in sys.argv
 
 lock_dir = Path(os.environ["REA_FIXTURE_LOCK_DIR"])
 lock = lock_dir / ".X199-lock"
-# Xvfb writes its PID right-justified in a 10-character field.
 lock.write_text(f"{os.getpid():10d}\n")
 
 if os.environ.get("REA_FIXTURE_IGNORE_SHUTDOWN") == "1":
@@ -33,14 +32,11 @@ if os.environ.get("REA_FIXTURE_IGNORE_SHUTDOWN") == "1":
         time.sleep(60)
 
 if os.environ.get("REA_FIXTURE_SIGNAL_DEATH") == "1":
-    # Die from a signal before the launcher asks for cleanup: teardown must
-    # notice the signal exit instead of waiting out the orderly grace period.
     os.kill(os.getpid(), signal.SIGKILL)
 
 owner = helper.OwnerLifetime(True)
 while owner.alive():
     time.sleep(0.05)
-# Orderly shutdown path: remove our own lock, like Xvfb does on SIGTERM.
 lock.unlink(missing_ok=True)
 (lock_dir / "orderly-shutdown").write_text("ok")
 sys.exit(0)

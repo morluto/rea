@@ -10,7 +10,6 @@ import {
 } from "../../../fixtures/nativeCommands.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 
-/** Open a real target and make only its admitted descriptor's close reject until released. */
 const fixture = async (bindActualDigest: boolean, admissionFailure?: Error) => {
   const root = await createTestTempDirectory("rea-native-dispatch-close-");
   const path = join(root, "fixture.macho");
@@ -62,7 +61,6 @@ it("keeps the integrity failure primary and retains the target descriptor when c
   expect(result.error.cleanupPrimary?._tag).toBe("EvidenceIntegrityError");
   expect(state.attempts).toBe(1);
 
-  // Client close retries the exact retained descriptor without reopening it.
   const held = await client.close();
   expect(held.ok).toBe(false);
   expect(state.attempts).toBe(2);

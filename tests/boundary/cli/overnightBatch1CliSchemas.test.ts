@@ -30,23 +30,19 @@ const registry = () => {
     ok(createAnalysisExecution({}, identity)),
   );
   const runDirectAnalysis = vi.fn(async () => failure);
+  const inspectAvailability = async () => ({
+    status: "available" as const,
+    code: null,
+    reason: null,
+    diagnostics: {},
+  });
   const adbProvider: RequestAnalysisPort<AdbRequest> = {
-    inspectAvailability: async () => ({
-      status: "available",
-      code: null,
-      reason: null,
-      diagnostics: {},
-    }),
+    inspectAvailability,
     close: async () => {},
     execute: adbExecute,
   };
   const apktoolProvider: RequestAnalysisPort<ApktoolRequest> = {
-    inspectAvailability: async () => ({
-      status: "available",
-      code: null,
-      reason: null,
-      diagnostics: {},
-    }),
+    inspectAvailability,
     close: async () => {},
     execute: apktoolExecute,
   };
@@ -62,10 +58,6 @@ const registry = () => {
   return { cli, serve, adbExecute, apktoolExecute, runDirectAnalysis };
 };
 
-/**
- * ADB local-path arguments (#9714). `before` holds the argv up to the
- * value under test; `after` holds the argv that follows it.
- */
 const adbLocalPathCases: readonly {
   readonly label: string;
   readonly field: string;
@@ -229,10 +221,6 @@ it("admits --table with --column and --row-limit to runtime validation", async (
     await createTestTempDirectory("rea-sqlite-admission-"),
     "missing.db",
   );
-  // The SQLite worker only runs from the built CLI, so this boundary test
-  // proves admission with a missing snapshot: CLI validation passes and the
-  // runtime refuses the absent file instead of the option combination. The
-  // end-to-end read is covered by tests/acceptance/sqliteDatabaseCli.test.ts.
   expect(
     await serve([
       "inspect-sqlite-database",

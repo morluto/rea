@@ -9,12 +9,11 @@ import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js"
 import { analysisSettingLimit } from "../domain/analysisSettingDefinitions.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import { err, ok, type Result } from "../domain/result.js";
-import { positiveDecimalIntegerSchema } from "./positiveDecimalInteger.js";
+import { positiveDecimalIntegerSchema } from "../domain/positiveDecimalInteger.js";
 
 export const CAPTURE_PACKET_JSON_EXPANSION_SETTING =
   "REA_CAPTURE_PACKET_JSON_EXPANSION_BYTES";
 
-/** Effective packet-capture JSON expansion budget and where it came from. */
 export interface CapturePacketJsonExpansion {
   readonly maximumBytes: number;
   readonly source: "default" | "setting" | "runtime";
@@ -22,7 +21,6 @@ export interface CapturePacketJsonExpansion {
 
 const constraint = `${CAPTURE_PACKET_JSON_EXPANSION_SETTING} must be a decimal integer from ${String(MINIMUM_CAPTURE_PACKET_JSON_EXPANSION_BYTES)} to ${String(MAXIMUM_CAPTURE_PACKET_JSON_EXPANSION_BYTES)} bytes; the default is ${String(DEFAULT_CAPTURE_PACKET_JSON_EXPANSION_BYTES)} bytes.`;
 
-/** Optional decimal byte count for the packet-capture JSON expansion budget. */
 export const capturePacketJsonExpansionBytesSchema =
   positiveDecimalIntegerSchema(
     MINIMUM_CAPTURE_PACKET_JSON_EXPANSION_BYTES,
@@ -30,11 +28,6 @@ export const capturePacketJsonExpansionBytesSchema =
     constraint,
   );
 
-/**
- * Resolve the budget for one packet-capture request: a runtime override wins,
- * then the launch seed, then the default. A malformed seed is refused, not
- * ignored.
- */
 export const resolveCapturePacketJsonExpansion = (
   environment: Readonly<Record<string, string | undefined>>,
 ): Result<CapturePacketJsonExpansion, ConfigurationError> => {
@@ -61,10 +54,6 @@ export const resolveCapturePacketJsonExpansion = (
       );
 };
 
-/**
- * Refuse a packet-capture reply whose estimated expansion exceeds the budget.
- * The typed `adjustable_budget` refusal names the setting and owns recovery.
- */
 export const capturePacketJsonExpansionError = (
   operation: string,
   budget: CapturePacketJsonExpansion,

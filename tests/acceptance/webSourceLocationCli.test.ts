@@ -12,6 +12,9 @@ import { join } from "node:path";
 import { webSourceLocationFixture } from "../fixtures/webSourceLocation.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest, type TestCli } from "../support/cli/cliFixture.js";
+import { testWaitDeadline } from "../support/testWait.js";
+
+// distinct-adapter: CLI checks byte flags and retries the owned codec. MCP checks retained summaries and process capability diagnostics.
 
 const silentCliEnv = { REA_LOG_LEVEL: "silent" } as const;
 const defaultMcp = lazyLocalToolsMcp();
@@ -197,10 +200,6 @@ const expectColumnOutOfRange = (
   });
 };
 
-/**
- * The CLI renders native separators; MCP keeps the caller's spelling and still
- * selects the same manifest root from a forward-slash Windows path (#1078).
- */
 const expectForwardSlashManifestTrace = async (
   client: Client,
   input: { readonly manifest_path: string } & Record<string, unknown>,
@@ -223,7 +222,6 @@ const expectForwardSlashManifestTrace = async (
 
 cliTest(
   "accepts numeric UTF-16 coordinates and runs the actual owned source-map codec without a browser",
-  // Allow cold CLI and MCP ownership preparation across the full parity sequence.
   { tags: ["long-running"] },
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-source-map-cli-");
@@ -248,6 +246,8 @@ cliTest(
       manifest = `${root}/lexical/link/../manifest.json`;
     }
     await writeFile(map, fixture.sourceMap.text);
+    // Use one deadline for the cold codec launch and its Evidence parity checks.
+    const decodeTimeoutMs = testWaitDeadline();
     const response = await cli.run({
       arguments: [
         "trace-web-source-location",
@@ -259,6 +259,8 @@ cliTest(
         fixture.sourceMap.url,
         "1",
         "0",
+        "--decode-timeout-ms",
+        String(decodeTimeoutMs),
         "--json",
       ],
       cwd: root,
@@ -270,6 +272,7 @@ cliTest(
     });
     expect(response.exitCode, response.stdout + response.stderr).toBe(0);
     expect(response.json).toMatchObject({
+      parameters: { decode_timeout_ms: decodeTimeoutMs },
       normalized_result: {
         manifest: {
           path: manifest,
@@ -309,6 +312,7 @@ cliTest(
       script_index: 0,
       source_map: { path: map, url: fixture.sourceMap.url },
       generated_position: { line: 1, column: 0 },
+      decode_timeout_ms: decodeTimeoutMs,
     };
     const evidenceId = parseEvidence(response.json).evidence_id;
     await expectEqualPositionSummary(client, input, evidenceId);
@@ -622,7 +626,6 @@ cliTest(
   { tags: ["long-running"] },
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-empty-source-root-");
-    // webpack 5 and tsc emit `"sourceRoot": ""` for map-relative sources.
     const text = JSON.stringify({
       version: 3,
       sourceRoot: "",
@@ -681,7 +684,7 @@ cliTest(
 );
 
 cliTest(
-  "raises local source-map admission and recovers the same complete map through the owned codec",
+  "compares source-map output limits over CLI and stdio MCP and recovers map admission",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-source-map-budget-cli-");
     const fixture = webSourceLocationFixture(
@@ -711,6 +714,49 @@ cliTest(
       "--format",
       "json",
     ];
+    const clipped = await cli.run({
+      arguments: [...args, "--source-map-output-bytes", "16"],
+      environment: silentCliEnv,
+    });
+    expect(clipped.exitCode).toBe(1);
+    const { call } = await defaultMcp();
+    const response = await call("trace_web_source_location", {
+      manifest_path: manifest,
+      script_index: 0,
+      source_map: { path: map, url: fixture.sourceMap.url },
+      generated_position: { line: 1, column: 0 },
+      source_map_limits: { output_bytes: 16 },
+    });
+    const { error } = parseMcpToolError(response);
+    expect(error).toMatchObject({
+      code: "partial",
+      retryable: false,
+      details: {
+        limit: {
+          control_kind: "parameter",
+          parameter: "source_map_limits.output_bytes",
+          effective_value: 16,
+          unit: "bytes",
+          minimum: 1,
+          maximum: 536_870_887,
+          default_value: 33_554_432,
+          applies_at: "next_call",
+        },
+      },
+    });
+    expect(
+      (error.details as { limit?: Record<string, unknown> } | undefined)?.limit,
+    ).not.toHaveProperty("cli_flag");
+    expect(clipped.json).toMatchObject({
+      code: error.code,
+      retryable: error.retryable,
+      details: {
+        limit: {
+          ...(error.details as { limit: Record<string, unknown> }).limit,
+          cli_flag: "--source-map-output-bytes",
+        },
+      },
+    });
     const refused = await cli.run({
       arguments: [...args, "--source-map-bytes", "128"],
       environment: silentCliEnv,
@@ -761,6 +807,121 @@ cliTest(
         ],
       },
     });
+  },
+);
+
+cliTest(
+  "retries a refused source-location page from the saved bundle or inline parent",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-source-map-refused-view-");
+    const fixture = webSourceLocationFixture(
+      JSON.stringify({
+        version: 3,
+        sources: ["original.ts"],
+        sourcesContent: ["a".repeat(65_536)],
+        names: [],
+        mappings: "AAAA",
+      }),
+    );
+    await mkdir(join(root, "files", "modules"), { recursive: true });
+    await writeFile(join(root, "files", "modules", "main.js"), fixture.source);
+    const manifest = join(root, "manifest.json");
+    const map = join(root, "app.js.map");
+    await writeFile(manifest, JSON.stringify(fixture.manifest));
+    await writeFile(map, fixture.sourceMap.text);
+    const view = {
+      kind: "source-location",
+      collection: "matches",
+      max_bytes: 1024,
+    };
+    const trace = (bundlePath: string) =>
+      cli.run({
+        arguments: [
+          ...traceCliArgs(manifest, map, fixture.sourceMap.url),
+          "--detail",
+          "summary",
+          "--view",
+          JSON.stringify(view),
+          "--evidence_output",
+          bundlePath,
+        ],
+        environment: silentCliEnv,
+      });
+
+    const bundlePath = join(root, "parent.json");
+    const refused = await trace(bundlePath);
+    expect(refused.exitCode).toBe(1);
+    expect(refused.json).toMatchObject({
+      code: "resource_constraint",
+      details: {
+        diagnostics: { evidence_bundle: { path: bundlePath } },
+        reported_limits: {
+          max_bytes: 1024,
+          evidence_reference: { kind: "evidence-file", path: bundlePath },
+        },
+      },
+      remediation: { action: expect.stringContaining("evidence_reference") },
+    });
+    expect(refused.json).not.toHaveProperty("details.partial_observation");
+    const saved = refused.json as {
+      details: {
+        reported_limits: {
+          evidence_reference: {
+            kind: "evidence-file";
+            path: string;
+            evidence_id: string;
+          };
+        };
+      };
+    };
+    const reference = saved.details.reported_limits.evidence_reference;
+    await expectRetainedSourceMap(
+      bundlePath,
+      reference.evidence_id,
+      fixture.sourceMap.file.sha256,
+    );
+
+    const occupied = join(root, "occupied.json");
+    await writeFile(occupied, "existing contents");
+    const blocked = await trace(occupied);
+    expect(blocked.exitCode).toBe(1);
+    expect(blocked.json).toMatchObject({
+      code: "resource_constraint",
+      details: {
+        diagnostics: { evidence_bundle_error: { code: expect.any(String) } },
+        partial_observation: { evidence_id: reference.evidence_id },
+      },
+      remediation: {
+        action: expect.stringContaining("details.partial_observation"),
+      },
+    });
+    expect(blocked.json).not.toHaveProperty(
+      "details.reported_limits.evidence_reference",
+    );
+    expect(await readFile(occupied, "utf8")).toBe("existing contents");
+
+    await unlink(map);
+    const inline = blocked.json as {
+      details: { partial_observation: unknown };
+    };
+    const requestPath = join(root, "retry.json");
+    for (const source of [
+      reference,
+      { kind: "inline", evidence: inline.details.partial_observation },
+    ]) {
+      await writeFile(
+        requestPath,
+        JSON.stringify({ source, view: { ...view, max_bytes: 65_536 } }),
+      );
+      const replay = await cli.run({
+        arguments: ["inspect-analysis-view", requestPath, "--json"],
+        environment: silentCliEnv,
+      });
+      expect(replay.exitCode, replay.stderr).toBe(0);
+      expect(replay.json).toMatchObject({
+        normalized_result: { parent_evidence_id: reference.evidence_id },
+      });
+    }
   },
 );
 

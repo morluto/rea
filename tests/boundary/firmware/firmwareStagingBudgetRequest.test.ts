@@ -8,16 +8,6 @@ import {
 } from "../../../src/domain/firmware/firmwareAnalysis.js";
 import { err } from "../../../src/domain/result.js";
 
-/**
- * The staging budget matters only if the value the caller wrote survives request
- * parsing and reaches the provider. A provider that silently receives the
- * default cannot enforce the ceiling the caller selected, so assert the parsed
- * request rather than the guidance text, which `firmwareStagingBudgetWiring`
- * covers separately.
- *
- * The provider rejects on arrival, so no execution record has to be fabricated:
- * the request it received is the whole assertion.
- */
 const recordingProvider = () => {
   const requests: unknown[] = [];
   const provider = {

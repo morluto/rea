@@ -8,16 +8,13 @@ import { metroContext } from "../fixtures/javascriptMetroContext.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
-import { javaScriptRoutesViewResultSchema } from "../../src/domain/analysisView/analysisViewResult.js";
+import { javaScriptRoutesViewResultSchema } from "../../src/domain/analysisView/summarySchemas/javascriptRoutesSummarySchema.js";
 
 const routeViewFromEvidence = (evidence: unknown) =>
   javaScriptRoutesViewResultSchema.parse(
     parseEvidence(evidence).normalized_result,
   );
 
-// The owner tests cover the flag matrix. These public controls distinguish
-// unobserved script scope from observed package scope and preserve resolved
-// routes and explicit unknowns through CLI/MCP views.
 const indexRouteCases = [
   ["literal", "", "true", "js", ["/"], "module", false],
   [
@@ -680,9 +677,10 @@ cliTest(
 
 it("keeps a large source's partial route facts queryable through SDK delivery", async () => {
   const path = await createTestTempDirectory("rea-large-route-result-");
+  const segment = "x".repeat(1_024);
   const text = Array.from(
-    { length: 12000 },
-    (_, index) => `route('/reports/${index}/${"x".repeat(96)}');`,
+    { length: 2_600 },
+    (_, index) => `route('/reports/${index}/${segment}');`,
   ).join("\n");
   await writeFile(join(path, "routes.js"), text);
   const { call } = await connectLocalToolsMcp({
@@ -702,7 +700,7 @@ it("keeps a large source's partial route facts queryable through SDK delivery", 
       limit: 2,
     },
   });
-  expect(response.isError).not.toBe(true);
+  expect(response.isError, JSON.stringify(response)).not.toBe(true);
   const selected = routeViewFromEvidence(response.structuredContent);
   expect(selected.items).toHaveLength(2);
   expect(selected.source_coverage.candidate_enumeration).toBe("partial");

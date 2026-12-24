@@ -4,7 +4,9 @@ import { parse as parseToml } from "smol-toml";
 import { expect } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { unrelatedValues } from "../../fixtures/unrelatedTomlValues.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
+import { tomlSetupCli } from "./tomlSetupCli.js";
 
 const scenarios = [
   {
@@ -60,17 +62,6 @@ const scenarios = [
   },
 ] as const;
 
-/** Read unrelated values independently of the installed launcher's spelling. */
-const unrelatedValues = (text: string) => {
-  const document = parseToml(text);
-  const servers = document.mcp_servers;
-  if (typeof servers === "object" && servers !== null) {
-    Reflect.deleteProperty(servers, "rea");
-    if (Object.keys(servers).length === 0) delete document.mcp_servers;
-  }
-  return document;
-};
-
 cliTest(
   "TOML setup and uninstall keep comments around middle and final registrations",
   async ({ cli }) => {
@@ -83,33 +74,17 @@ cliTest(
       await mkdir(dirname(config.path), { recursive: true });
       await writeFile(config.path, config.original);
     }
-    const run = (arguments_: readonly string[]) =>
-      cli.run({
-        arguments: arguments_,
-        cwd: home,
-        environment: {
-          HOME: home,
-          USERPROFILE: home,
-          CODEX_HOME: join(home, ".codex"),
-          GROK_HOME: join(home, ".grok"),
-          XDG_CONFIG_HOME: join(home, ".config"),
-          TMPDIR: home,
-        },
-      });
-    const setup = [
-      "setup",
-      ...configs.flatMap(({ client }) => ["--client", client]),
-      "--skill=false",
-      "--json",
-    ];
-
-    const preview = await run([...setup, "--dry-run"]);
-    expect(preview.exitCode, preview.stdout).toBe(0);
-    expect(preview.json).toMatchObject({ status: "planned" });
+    const setup = tomlSetupCli(
+      cli,
+      home,
+      configs.map(({ client }) => client),
+      { GROK_HOME: join(home, ".grok") },
+    );
+    await setup.expectPreview();
     for (const { path, original } of configs)
       expect(await readFile(path, "utf8"), path).toBe(original);
 
-    const applied = await run([...setup, "--yes"]);
+    const applied = await setup.apply();
     expect(applied.exitCode, applied.stdout).toBe(0);
     expect(applied.json).toMatchObject({
       status: "ready",
@@ -129,18 +104,11 @@ cliTest(
       expect(await readFile(`${path}.rea.backup`, "utf8"), path).toBe(original);
     }
 
-    const repeated = await run([...setup, "--yes"]);
-    expect(repeated.exitCode, repeated.stdout).toBe(0);
-    expect(repeated.json).toMatchObject({
-      status: "ready",
-      appliedActions: [],
-    });
+    await setup.expectNoNewActions();
     for (const { path, text } of configured)
       expect(await readFile(path, "utf8"), path).toBe(text);
 
-    const removed = await run(["uninstall", "--json"]);
-    expect(removed.exitCode, removed.stdout).toBe(0);
-    expect(removed.json).toMatchObject({ status: "complete" });
+    await setup.expectUninstallComplete();
     for (const { path, comments, unrelated } of configs) {
       const text = await readFile(path, "utf8");
       for (const comment of comments) expect(text, path).toContain(comment);

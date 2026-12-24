@@ -4,7 +4,6 @@ import {
   binaryStringReadLimit,
 } from "../binaryContainer.js";
 
-/** Read exact string-table bytes; ELF does not prescribe a character encoding. */
 export const readElfStringBytes = (bytes: Buffer, offset: number): Buffer => {
   const observed = observeElfStringTableEntry(bytes, offset, 65536);
   if (observed.state === "outside")

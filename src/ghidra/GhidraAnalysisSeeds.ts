@@ -26,13 +26,11 @@ import {
 } from "../domain/native/ghidraSeedFile.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 
-/** Seed file format admitted by this adapter. */
 export const GHIDRA_SEED_FORMAT = "rea-ghidra-seeds-v1";
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/u);
 const count = z.int().nonnegative();
 
-/** Caller-declared seeds committed into the analysis profile before import. */
 export const ghidraSeedCommitmentSchema = z.strictObject({
   format: z.literal(GHIDRA_SEED_FORMAT),
   path: z.string().refine(isAbsolute, "Seed path must be absolute"),
@@ -42,7 +40,6 @@ export const ghidraSeedCommitmentSchema = z.strictObject({
 });
 export type GhidraSeedCommitment = z.infer<typeof ghidraSeedCommitmentSchema>;
 
-/** What the pre-analysis script applied, as reported by the bridge handshake. */
 export const ghidraSeedReportSchema = z
   .strictObject({
     format: z.literal(GHIDRA_SEED_FORMAT),
@@ -72,7 +69,6 @@ export const ghidraSeedReportSchema = z
   );
 export type GhidraSeedReport = z.infer<typeof ghidraSeedReportSchema>;
 
-/** Parse seed facts before final close so later cleanup cannot replace invalid input. */
 const readSeeds = (
   path: string,
   resources: ArtifactResourceScope,
@@ -86,7 +82,6 @@ const readSeeds = (
     (bytes) => {
       let text: string;
       try {
-        // A user-authored seed file may start with a BOM signature.
         text = decodeStrictUtf8(bytes, "strip-signature");
       } catch {
         throw ghidraSeedLineError(0, "file is not valid UTF-8");
@@ -97,16 +92,13 @@ const readSeeds = (
     },
   );
 
-/** Preserve native lookup semantics while allowing configured symbolic links. */
 const resolveSeedPath = async (configured: string): Promise<string> => {
-  // Darwin realpath may collapse file/.. even though native lookup rejects it.
   const selected = await stat(configured);
   if (!selected.isFile())
     throw new NonRegularFileReadError(configured, selected.isDirectory());
   return realpath(configured);
 };
 
-/** Resolve the configured seed file into an immutable profile commitment. */
 export const resolveGhidraAnalysisSeeds = async (
   configured: string | undefined,
   resources: ArtifactResourceScope,
@@ -153,7 +145,6 @@ export const resolveGhidraAnalysisSeeds = async (
       ),
     );
 
-/** Re-read the committed seeds and write the canonical copy the script applies. */
 export const snapshotGhidraAnalysisSeeds = async (
   commitment: GhidraSeedCommitment,
   runtimeRoot: string,
@@ -194,7 +185,6 @@ const totalEntries = (commitment: GhidraSeedCommitment): number =>
   commitment.entries.code +
   commitment.entries.label;
 
-/** Fail closed when the session did not apply exactly the committed seeds. */
 export const ghidraSeedFailure = (
   commitment: GhidraSeedCommitment | undefined,
   report: GhidraSeedReport | undefined,
@@ -225,7 +215,6 @@ export const ghidraSeedFailure = (
       });
 };
 
-/** Session limitations that keep seeded facts distinct from Ghidra discoveries. */
 export const ghidraSeedLimitations = (
   commitment: GhidraSeedCommitment | undefined,
   report?: GhidraSeedReport,

@@ -37,28 +37,18 @@ const cpuName = (cpuType: number, cpuSubtype: number): string => {
     : `${name} (subtype ${subtype})`;
 };
 
-/** The one thin image an inspector reads, and where it lies in the selected file. */
 export interface SelectedNativeImage {
   readonly bytes: Buffer;
-  /** File offset of `bytes`; add it to image-relative offsets to locate them in the file. */
   readonly fileOffset: number;
-  /** Selected universal slice identity; null when the file is not a universal Mach-O. */
   readonly selection: MachoTargetSelection | null;
-  /** Other slices of the selected CPU family that this inspection does not read, and how to select each. */
   readonly limitations: readonly string[];
 }
 
-/**
- * The caller's architecture field and spellings for a slice selection.
- * Messages name selectors through `spelling`, and a selector without a
- * spelling is never offered as a choice.
- */
 export interface SliceSelectionInput {
   readonly architectureField: string;
   readonly spelling: Readonly<Partial<Record<MachoSliceArchitecture, string>>>;
 }
 
-/** The shared `architecture` input, spelled as the selector values. */
 export const SHARED_SLICE_SELECTION_INPUT: SliceSelectionInput = {
   architectureField: "architecture",
   spelling: {
@@ -77,13 +67,6 @@ export interface AdmittedMachoSlice {
   readonly size: number;
 }
 
-/**
- * Which slice a reader asks for. `admitted` reads the image target admission
- * bound to the session: a universal image only at the admitted range, which
- * must be declared for the architecture's CPU family, and a thin image only
- * when its header is of that family. `architecture` resolves the caller's
- * selector against the universal table by CPU family and subtype.
- */
 export type MachoSliceRequest =
   | {
       readonly mode: "admitted";
@@ -96,11 +79,6 @@ export type MachoSliceRequest =
       readonly input?: SliceSelectionInput;
     };
 
-/**
- * A selection the request and the file do not agree on. The file may be
- * well formed; the request names no slice in it, more than one slice, or a
- * slice admission did not declare.
- */
 export interface MachoSliceSelectionRefusal {
   readonly kind:
     | "architecture_not_present"
@@ -109,28 +87,16 @@ export interface MachoSliceSelectionRefusal {
   readonly message: string;
 }
 
-/**
- * Why no image could be selected: a refused request, or the universal
- * file's own format failure.
- */
 export type MachoSliceSelectionFailure =
   | MachoSliceSelectionRefusal
   | MachoImageSelectionFailure;
 
-/**
- * The public refusal for a failed architecture selection. A refused request
- * is the caller's `architecture` value; a format failure belongs to the
- * selected file's bytes, so it is a malformed or unsupported target at
- * `path`, never an invalid `path` argument.
- */
 const selectionError = (
   operation: string,
   path: string,
   failure: MachoSliceSelectionFailure,
   input: SliceSelectionInput,
 ): AnalysisError => {
-  // The selector is well formed; the file's slices decide whether it
-  // matches, so the refusal names the slices instead of the schema.
   if (failure.kind !== "target")
     return new AnalysisInputError(
       operation,
@@ -159,13 +125,11 @@ interface FatSlice {
   readonly offset: number;
 }
 
-/** Whether a value names a subtype, not only a CPU family. */
 const namesSubtype = (architecture: MachoSliceArchitecture): boolean =>
   architecture === "arm64" ||
   architecture === "x86_64" ||
   machoSliceNamesSubtypeOnly(architecture);
 
-/** The architecture values that address slices of this value's CPU family. */
 const familyValues = (
   architecture: MachoSliceArchitecture,
 ): readonly MachoSliceArchitecture[] =>
@@ -173,10 +137,6 @@ const familyValues = (
     ? ["arm64", "arm64e", "arm64e.x1"]
     : [architecture];
 
-/**
- * The slices one value addresses within its CPU family: a family name reads
- * the family's only slice, and otherwise the value must name a subtype.
- */
 const addressedSlices = <Slice extends FatSlice>(
   family: readonly Slice[],
   architecture: MachoSliceArchitecture,
@@ -193,12 +153,6 @@ type UniversalMachoHeader = NonNullable<
   Extract<ReturnType<typeof readUniversalMachoImage>, { ok: true }>["value"]
 >;
 
-/**
- * Select the thin image one reader reads, without lipo, in the request's
- * mode. The container is read once here for both modes, so a universal image
- * is admitted by the same rules whichever reader asks; a refused request is a
- * typed refusal, never a format failure.
- */
 export const selectMachoSlice = (
   bytes: Buffer,
   request: MachoSliceRequest,
@@ -231,8 +185,6 @@ const selectAdmittedSlice = (
         "Admission bound a universal slice, but the file is not a universal Mach-O",
     });
   if (fat === null) {
-    // The layout reader reports a truncated or unrecognized header, and a
-    // big-endian 64-bit image it decodes for no architecture.
     const { identity, format } = readMachoHeaderPrefixFacts(bytes);
     if (
       identity !== null &&
@@ -252,14 +204,11 @@ const selectAdmittedSlice = (
       kind: "architecture_not_present",
       message: `Universal Mach-O metadata does not read architecture ${architecture}`,
     });
-  // Target admission owns slice choice; ranking here again could read a
-  // different slice than the one the session's Evidence names.
   if (admitted === undefined)
     return err({
       kind: "admitted_slice_mismatch",
       message: "Universal Mach-O metadata needs the admitted slice",
     });
-  // The container admits no overlapping ranges, so a range is declared once.
   const declared = fat.slices.find(
     ({ offset, size }) => offset === admitted.offset && size === admitted.size,
   );
@@ -276,7 +225,19 @@ const selectAdmittedSlice = (
   return selectedFatImage(bytes, fat, declared, []);
 };
 
-/** Read and validate one declared slice, binding its container identity. */
+const fatSliceIdentity = (
+  slice: FatSliceDeclaration,
+  tableBytes: Uint8Array,
+): MachoTargetSelection => ({
+  kind: "macho-selected-image-v1",
+  container: "fat",
+  offset: slice.offset,
+  byte_length: slice.size,
+  cpu_type: slice.cpuType,
+  cpu_subtype: slice.cpuSubtype,
+  container_table_sha256: sha256Hex(tableBytes),
+});
+
 const selectedFatImage = (
   bytes: Buffer,
   fat: UniversalMachoHeader,
@@ -288,26 +249,11 @@ const selectedFatImage = (
   return ok({
     bytes: selected.value,
     fileOffset: slice.offset,
-    selection: {
-      kind: "macho-selected-image-v1",
-      container: "fat",
-      offset: slice.offset,
-      byte_length: slice.size,
-      cpu_type: slice.cpuType,
-      cpu_subtype: slice.cpuSubtype,
-      container_table_sha256: sha256Hex(bytes.subarray(0, fat.tableEnd)),
-    },
+    selection: fatSliceIdentity(slice, bytes.subarray(0, fat.tableEnd)),
     limitations,
   });
 };
 
-/**
- * A universal Mach-O needs the caller's architecture. A family name selects
- * the family's only slice; when several slices share the family, the value
- * must name one slice's subtype exactly, and no slice is chosen by
- * preference. Any other file is returned whole and rejects an architecture
- * rather than ignoring it.
- */
 function* selectArchitectureSliceSteps(
   fat: UniversalMachoHeader | null,
   architecture: MachoSliceArchitecture | undefined,
@@ -348,8 +294,6 @@ function* selectArchitectureSliceSteps(
   );
   const matches = addressedSlices(sameFamily, architecture);
   const [slice] = matches;
-  // A selector must be unambiguous in the declared table before its slice
-  // header can establish whether the choice works.
   const alternatives = familyValues(architecture).flatMap((value) => {
     if (value === architecture || input.spelling[value] === undefined)
       return [];
@@ -425,14 +369,10 @@ const selectArchitectureSlice = (
     : selectedFatImage(bytes, fat!, slice, limitations);
 };
 
-/** The one thin image an inspector reads over a random-access handle, and where it lies in the selected file. */
 export interface SelectedNativeImageSource {
   readonly source: ByteSource;
-  /** File offset of `source`; add it to image-relative offsets to locate them in the file. */
   readonly fileOffset: number;
-  /** Selected universal slice identity; null when the file is not a universal Mach-O. */
   readonly selection: MachoTargetSelection | null;
-  /** Other slices of the selected CPU family that this inspection does not read, and how to select each. */
   readonly limitations: readonly string[];
 }
 
@@ -458,10 +398,6 @@ const sliceByteSource = (
   },
 });
 
-/**
- * Same architecture selection as {@link requireSelectedNativeImage}, reading only
- * the universal header and 16-byte slice prefixes without buffering the full image.
- */
 export const requireSelectedNativeImageFromReader = async (
   operation: string,
   path: string,
@@ -503,24 +439,11 @@ export const requireSelectedNativeImageFromReader = async (
   return {
     source: sliceByteSource(source, slice.offset, slice.size),
     fileOffset: slice.offset,
-    selection: {
-      kind: "macho-selected-image-v1",
-      container: "fat",
-      offset: slice.offset,
-      byte_length: slice.size,
-      cpu_type: slice.cpuType,
-      cpu_subtype: slice.cpuSubtype,
-      container_table_sha256: sha256Hex(tableBytes),
-    },
+    selection: fatSliceIdentity(slice, tableBytes),
     limitations,
   };
 };
 
-/**
- * Select the image for one inspection, or fail: the architecture field for a
- * missing or mismatched selection, and a malformed, truncated or unsupported
- * target at `path` for the universal file's own format failure.
- */
 export const requireSelectedNativeImage = (
   operation: string,
   path: string,

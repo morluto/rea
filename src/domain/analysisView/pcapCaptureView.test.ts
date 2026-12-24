@@ -8,6 +8,17 @@ import { projectAnalysisView } from "./analysisView.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import type { AnalysisViewRequest } from "./analysisViewRequest.js";
 
+const singleAddressQuery = (
+  query: string,
+  labelsHex: string[] | null,
+  address: string,
+) => ({
+  query,
+  query_labels_hex: labelsHex,
+  response_addresses: [address],
+  response_address_count: 1,
+});
+
 const capture = (
   tsharkStderr: string,
   dnsQueries: {
@@ -102,30 +113,10 @@ it("pages diagnostics without splitting a surrogate pair", () => {
 
 it("selects colliding DNS displays by label identity and retains unknown occurrences", () => {
   const parent = capture("", [
-    {
-      query: "a.b",
-      query_labels_hex: ["612e62"],
-      response_addresses: ["192.0.2.1"],
-      response_address_count: 1,
-    },
-    {
-      query: "a.b",
-      query_labels_hex: ["61", "62"],
-      response_addresses: ["192.0.2.2"],
-      response_address_count: 1,
-    },
-    {
-      query: "a.b",
-      query_labels_hex: null,
-      response_addresses: ["192.0.2.3"],
-      response_address_count: 1,
-    },
-    {
-      query: "a.b",
-      query_labels_hex: null,
-      response_addresses: ["192.0.2.4"],
-      response_address_count: 1,
-    },
+    singleAddressQuery("a.b", ["612e62"], "192.0.2.1"),
+    singleAddressQuery("a.b", ["61", "62"], "192.0.2.2"),
+    singleAddressQuery("a.b", null, "192.0.2.3"),
+    singleAddressQuery("a.b", null, "192.0.2.4"),
   ]);
   const view = {
     kind: "pcap",
@@ -150,12 +141,7 @@ it.each([
   "refuses capture Evidence that omits %s instead of defaulting it",
   (_label, path) => {
     const parent = capture("", [
-      {
-        query: "a.example",
-        query_labels_hex: ["61", "6578616d706c65"],
-        response_addresses: ["192.0.2.9"],
-        response_address_count: 1,
-      },
+      singleAddressQuery("a.example", ["61", "6578616d706c65"], "192.0.2.9"),
     ]);
     const report = structuredClone(parent.normalizedResult) as Record<
       string,
@@ -182,24 +168,9 @@ it.each([
 
 it("caches sealed pcap parents and matches query_index and query_labels_hex parity", () => {
   const queries = [
-    {
-      query: "a.b",
-      query_labels_hex: ["612e62"],
-      response_addresses: ["192.0.2.1"],
-      response_address_count: 1,
-    },
-    {
-      query: "a.b",
-      query_labels_hex: ["61", "62"],
-      response_addresses: ["192.0.2.2"],
-      response_address_count: 1,
-    },
-    {
-      query: "unique.example",
-      query_labels_hex: null,
-      response_addresses: ["192.0.2.3"],
-      response_address_count: 1,
-    },
+    singleAddressQuery("a.b", ["612e62"], "192.0.2.1"),
+    singleAddressQuery("a.b", ["61", "62"], "192.0.2.2"),
+    singleAddressQuery("unique.example", null, "192.0.2.3"),
   ];
   const unsealed = capture("", queries);
   const sealed: AnalysisViewParent = {
@@ -312,4 +283,41 @@ it("continues byte-limited URI pages without dropping or truncating rows", () =>
   expect(Buffer.byteLength(JSON.stringify(second.value))).toBeLessThanOrEqual(
     ANALYSIS_VIEW_PAGE_BYTES,
   );
+});
+
+it("continues through a retained HTTP URI larger than the page allowance", () => {
+  const uris = [
+    "/before",
+    "/query?" + "x".repeat(ANALYSIS_VIEW_PAGE_BYTES),
+    "/after",
+  ];
+  const parent = capture("", [], uris);
+  const read = (offset: number) =>
+    projectAnalysisView(parent, {
+      kind: "pcap",
+      facet: "http-uris",
+      offset,
+      limit: uris.length,
+    });
+  expect(read(0)).toMatchObject({
+    ok: true,
+    value: {
+      page: { items: [uris[0]] },
+      coverage: { total: 3, next_offset: 1 },
+    },
+  });
+  expect(read(1)).toMatchObject({
+    ok: true,
+    value: {
+      page: { items: [uris[1]] },
+      coverage: { total: 3, next_offset: 2 },
+    },
+  });
+  expect(read(2)).toMatchObject({
+    ok: true,
+    value: {
+      page: { items: [uris[2]] },
+      coverage: { total: 3, next_offset: null },
+    },
+  });
 });

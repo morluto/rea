@@ -222,7 +222,6 @@ it.each(["compact"] as const)(
       );
       if (listed === undefined)
         throw new Error("Missing advertised view schema");
-      // Every call, including continuation pages, checks the whole reply.
       const advertised = withCanonicalOutputSchema(listed);
       expect(
         validation.assertions.validateSchema(

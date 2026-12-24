@@ -63,8 +63,6 @@ console.log(JSON.stringify([session.messages, local.items, trimmed(), load("./de
     ]);
     expect(memberResult.graph.coverage.status).toBe("complete");
 
-    // A binding read in its own initializer is not a loader, while a native
-    // delegate that survives its self-default remains a possible load.
     const bindings = await createTestTempDirectory(
       "rea-self-default-bindings-",
     );

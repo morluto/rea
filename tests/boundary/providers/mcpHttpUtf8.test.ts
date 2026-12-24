@@ -19,7 +19,6 @@ const payload = {
   source_url: "file:///selected/a%20b.js?query#fragment",
 };
 
-/** Actual HTTP framing and SDK parsing; this server is not an installed IDA/JEB engine. */
 const startFixture = async (format: "json" | "sse") => {
   let fault: "valid" | "invalid" | "truncated" | "stalled" = "valid";
   let faultMethod = "tools/call";
@@ -100,7 +99,6 @@ const startFixture = async (format: "json" | "sse") => {
           index === 0 ? [Buffer.from(part)] : [replacement, Buffer.from(part)],
         ),
       );
-      // Leave the first multibyte character incomplete in one actual HTTP chunk.
       response.write(bytes.subarray(0, start + 1));
       await delay(10);
       if (selectedFault === "truncated") response.end();
@@ -183,7 +181,6 @@ it.each(
         fixture.setFault(fault);
         await expect(call()).rejects.toThrow("not valid UTF-8");
         if (provider === "ida") {
-          // IDA's session owner retires failed connections rather than restarting SDK transports.
           await connection.close();
           connection = createConnection(provider, fixture.endpoint);
           await connection.connect();

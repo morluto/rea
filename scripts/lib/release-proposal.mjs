@@ -12,18 +12,39 @@ const require = createRequire(import.meta.url);
 const patch = fileURLToPath(
   new URL("../../patches/release-please+17.11.2.patch", import.meta.url),
 );
+const githubRequestResources = [
+  [/^\/repos\/[^/]+\/[^/]+\/contents(?:\/|$)/u, "repository contents"],
+  [/^\/repos\/[^/]+\/[^/]+\/git\/refs?(?:\/|$)/u, "Git ref"],
+  [/^\/repos\/[^/]+\/[^/]+\/pulls(?:\/|$)/u, "pull request"],
+  [/^\/graphql$/u, "GraphQL"],
+];
 
 export function describeReleaseProposalError(error) {
   if (!(error instanceof Error)) return String(error);
-  const status = error.status;
+  const requestError =
+    error.status === undefined && error.cause instanceof Error
+      ? error.cause
+      : error;
+  const { status, request } = requestError;
   const description = /^\s*<(?:!doctype\s+html\b|html[\s>])/iu.test(
     error.message,
   )
     ? "GitHub returned an HTML error response"
     : error.message || error.name || "Unknown error";
-  return Number.isInteger(status) && status >= 400 && status <= 599
-    ? `${description} (HTTP ${status})`
-    : description;
+  if (!Number.isInteger(status) || status < 400 || status > 599)
+    return description;
+  const method = request?.method;
+  if (!["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"].includes(method))
+    return `${description} (HTTP ${status})`;
+  const url = typeof request?.url === "string" ? URL.parse(request.url) : null;
+  // Render only fixed labels. The request URL may carry sensitive input.
+  const resource =
+    url?.origin === "https://api.github.com"
+      ? githubRequestResources.find(([pattern]) =>
+          pattern.test(url.pathname),
+        )?.[1]
+      : undefined;
+  return `${description} (HTTP ${status}, ${method}${resource ? ` ${resource}` : ""})`;
 }
 
 export async function applyReleasePleasePatch(
@@ -37,8 +58,6 @@ export async function applyReleasePleasePatch(
       "The release proposal patch requires release-please 17.11.2",
     );
   }
-  // The patch names files relative to the dependency, which may resolve
-  // outside the checkout or to another drive.
   const gitApply = (...args) =>
     execute("git", ["apply", ...args, patch], { cwd: directory });
   const check = async (reverse) => {
@@ -72,7 +91,6 @@ export async function releaseProposalSearchDepth(run, sourceSha) {
   return count;
 }
 
-/** The merged-release workflow owns tag creation; its push needs no proposal. */
 export async function createReleaseProposal(run, context, loadManifest) {
   if (context.eventName === "push" && context.targetBranch === "main") {
     const release = await readMergedReleasePullRequest(run, {

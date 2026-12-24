@@ -109,7 +109,6 @@ describe("MCP external command snapshot retirement", () => {
           .finally(() => {
             closeSettled = true;
           });
-        // Close queues its transition before sending its first progress event.
         await snapshotClose.reached(closeRequest, "snapshot close progress");
         expect(closeSettled).toBe(false);
         await expect(access(snapshotPath)).rejects.toMatchObject({
@@ -129,8 +128,6 @@ describe("MCP external command snapshot retirement", () => {
       );
       const closed = await closeRequest;
       expect(closed.isError).toBe(true);
-      // Retirement removes the engine binding and its invalidation marker.
-      // Saving remains unavailable until an explicit fresh open.
       expect(parseMcpToolError(closed)).toMatchObject({
         error: { code: "target_unavailable" },
       });
@@ -152,8 +149,6 @@ describe("MCP external command snapshot retirement", () => {
         expect.objectContaining({ evidence_id: evidence.evidence_id }),
       );
 
-      // The provider process has completed; explicitly open fresh analysis
-      // before saving an immutable snapshot of the new binding.
       await openWorkflowTarget(mcp, targetPath);
       const saved = await mcp.callTool({
         name: "close_binary",

@@ -16,7 +16,6 @@ import { writeJadxJarInventory } from "./jadxJar.js";
 
 const fixture = fileURLToPath(new URL("./jadx-mcp.mjs", import.meta.url));
 
-/** Real owned subprocess running a synthetic MCP producer, with no module mocks. */
 export const createJadxProtocolFixture = async (
   mode = "normal",
   cleanupFailure?: () => boolean,
@@ -33,7 +32,7 @@ export const createJadxProtocolFixture = async (
   await mkdir(javaBin, { recursive: true });
   await writeFile(
     java,
-    `#!/usr/bin/env node\nif (process.argv[2] === "--list-modules") { require("node:fs").appendFileSync(${JSON.stringify(javaProbeLog)}, "probe\\n"); console.log("java.base@21.0.0\\njdk.compiler@21.0.0"); }\n`,
+    `#!/usr/bin/env node\nif (process.argv.slice(2).join(" ") === "--list-modules -XX:-UsePerfData") { require("node:fs").appendFileSync(${JSON.stringify(javaProbeLog)}, "probe\\n"); console.log("java.base@21.0.0\\njdk.compiler@21.0.0"); }\n`,
   );
   await chmod(java, 0o755);
   await writeOrderedZip(apk, ["AndroidManifest.xml", "classes.dex"]);
@@ -46,8 +45,6 @@ export const createJadxProtocolFixture = async (
     javaToolOptions: string | undefined;
     legacyJavaOptions: string | undefined;
   }[] = [];
-  // Inherit the host environment for process launch, but take JADX settings
-  // only from this fixture so a developer's shell cannot change the provider.
   const environment: NodeJS.ProcessEnv = {
     ...Object.fromEntries(
       Object.entries(process.env).filter(
@@ -86,8 +83,6 @@ export const createJadxProtocolFixture = async (
           options.env?._JAVA_OPTIONS ?? options.hostEnvironment?._JAVA_OPTIONS,
       });
       if (mode === "cleanup-failure" || cleanupFailure !== undefined) {
-        // Supervise from launch: a supervisor attached after the child closed
-        // never observes that close and waits out the output-close grace.
         const supervisor = new ProviderProcessSupervisor(
           {
             ...spawned,
@@ -97,9 +92,6 @@ export const createJadxProtocolFixture = async (
           { captureStdout: false, maxDiagnosticBytes: 0 },
         );
         onTestFinished(async () => {
-          // The SDK can close the child transport before process exit settles.
-          // Retry retained ownership without bypassing the supervisor's proof.
-          // Retain the entire stop result so an incomplete teardown failure reports its reason.
           await expect
             .poll(async () => {
               const stopped = await supervisor.stop();

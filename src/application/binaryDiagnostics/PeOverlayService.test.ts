@@ -68,7 +68,6 @@ const absent = (): PeOverlay => ({
   limitations: limitations(),
 });
 
-/** 100 declared sections; only the budget is listed, the last one ends the image. */
 const budgeted = (): PeOverlay => ({
   ...absent(),
   artifact: { ...absent().artifact, bytes: 0x500 },
@@ -116,7 +115,6 @@ const signed = (): PeOverlay => ({
   ],
 });
 
-/** Pointer 0x410 maps from 0x400, but its declared bytes run through 0x610. */
 const noncanonical = (): PeOverlay => ({
   ...absent(),
   artifact: { ...absent().artifact, bytes: 0x610 },

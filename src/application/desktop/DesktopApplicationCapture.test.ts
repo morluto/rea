@@ -89,7 +89,6 @@ const executable = async (path: string, text: string) => {
   await chmod(path, 0o755);
 };
 
-/** A fake application and an `xprop` stub that reports its window while it runs. */
 const fixture = async () => {
   const root = await createTestTempDirectory("desktop-capture-");
   const home = join(root, "home");
@@ -135,10 +134,6 @@ const fixture = async () => {
   };
 };
 
-/**
- * Replace the fake application with one that also starts a child in its
- * process group and a child in a new session; each records SIGTERM.
- */
 const installProcessFamily = async (root: string, path: string) => {
   const windowFile = join(root, "window-open");
   const loop = "while :; do sleep 0.1; done";
@@ -148,11 +143,8 @@ const installProcessFamily = async (root: string, path: string) => {
       "#!/bin/sh",
       `trap 'rm -f "${windowFile}"; exit 0' TERM`,
       `touch "${windowFile}"`,
-      // Install each trap before reporting ready, so the caller can stop deterministically after readiness.
       `( trap 'touch "${join(root, "group-term")}"; exit 0' TERM; touch "${join(root, "group-ready")}"; ${loop} ) &`,
       `setsid sh -c 'trap "touch ${join(root, "setsid-term")}; exit 0" TERM; touch "${join(root, "setsid-ready")}"; ${loop}' &`,
-      // Wait for both children to install their traps before writing state.ini.
-      // Fail loudly rather than continue when a child never reports ready.
       `ready=; for i in $(seq 1 500); do if [ -f "${join(root, "group-ready")}" ] && [ -f "${join(root, "setsid-ready")}" ]; then ready=1; break; fi; sleep 0.01; done; [ -n "$ready" ] || { echo "synthetic children did not report ready" >&2; touch "${join(root, "children-not-ready")}"; exit 97; }`,
       'printf "count=1\\n" > "$HOME/.config/fakeapp/state.ini"',
       loop,
@@ -160,7 +152,6 @@ const installProcessFamily = async (root: string, path: string) => {
   );
 };
 
-/** Surface a fake application whose children never got ready, instead of waiting. */
 const failIfChildrenNotReady = (root: string): void => {
   if (fileExists(join(root, "children-not-ready")))
     throw new Error("synthetic children did not report ready");
@@ -726,7 +717,6 @@ describe.skipIf(process.platform !== "linux")(
         JSON.parse(await readFile(join(output, "capture.json"), "utf8")),
       ).toEqual(JSON.parse(JSON.stringify(evidence)));
 
-      // The acknowledgement carries the counts from the recorded checkpoint.
       expect(parsed[2]).toEqual({
         kind: "checkpoint",
         name: "seed",
@@ -762,7 +752,6 @@ describe.skipIf(process.platform !== "linux")(
         const output = join(root, "out");
         const statePath = join(home, ".config/fakeapp/state.ini");
         let failed: FileHandle | undefined;
-        // The first close after the baseline starts is the retained file's.
         const failBaselineClose = () =>
           vi
             .spyOn(OwnedFileHandle.prototype, "close")
@@ -817,7 +806,6 @@ describe.skipIf(process.platform !== "linux")(
       let writtenAt: number | undefined;
       const nextRequest = (): SessionRequest | undefined => {
         failIfChildrenNotReady(root);
-        // Wait for both children to install their traps before issuing the stop.
         if (readFileSyncSafe(statePath) !== "count=1\n") return undefined;
         if (
           !fileExists(join(root, "group-ready")) ||
@@ -919,7 +907,6 @@ describe.skipIf(process.platform !== "linux")(
         join(environment.PATH.split(":")[0] ?? "", "fakeapp"),
         ["#!/bin/sh", `touch "${broken}"`, "exit 0"].join("\n"),
       );
-      // The display recovers after the fourth sample that finds it broken.
       let unread = 0;
       const nextRequest = (): SessionRequest | undefined => {
         if (readFileSyncSafe(broken) !== undefined && (unread += 1) >= 4)
@@ -1269,8 +1256,6 @@ const sessionInspectionFailure = async (
   });
 };
 
-// Supply the Linux identity sample even when the test host has no procfs.
-// The real run-token reader still transfers the descriptor failure.
 const fixtureProcessStat = samplingObservation({
   pid: process.pid,
   parent_pid: process.ppid,

@@ -17,7 +17,6 @@ import { HopperClient } from "../dist/hopper/HopperClient.js";
 import { HOPPER_PROVIDER_IDENTITY } from "../dist/hopper/HopperProviderMetadata.js";
 import { loadRealHopperFixtureTargets } from "./lib/real-hopper-fixture.mjs";
 
-// These options belong to the native client, below the CLI/MCP tool surface.
 assert.equal(
   process.platform,
   "darwin",
@@ -44,8 +43,6 @@ const profileResourceScope = {
   run: (operation) => profileResources.run(operation),
 };
 let client;
-// The root is removed only after the client and then the profile resources
-// it used confirm; a failed one is retried by the next release.
 workspace.releaseAfter(async () => {
   if (client === undefined) return;
   const closed = await client.close();

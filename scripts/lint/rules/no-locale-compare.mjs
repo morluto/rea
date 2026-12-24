@@ -1,3 +1,5 @@
+import { propertyName } from "../bindings.mjs";
+
 export default {
   meta: {
     type: "problem",
@@ -16,12 +18,7 @@ export default {
         const member = node.callee;
         if (member.type !== "MemberExpression") return;
         if (
-          (!member.computed &&
-            member.property.type === "Identifier" &&
-            member.property.name === "localeCompare") ||
-          (member.computed &&
-            member.property.type === "Literal" &&
-            member.property.value === "localeCompare") ||
+          propertyName(member) === "localeCompare" ||
           (member.computed &&
             member.property.type === "TemplateLiteral" &&
             member.property.expressions.length === 0 &&

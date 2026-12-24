@@ -8,11 +8,6 @@ import {
   type Lzma1Refusal,
 } from "./Lzma1.js";
 
-/**
- * Decode an LZMA-Alone header once, at the host boundary. `Lzma1.ts` stays
- * free of repository imports so a worker thread can load it; the numeric
- * fields are read here with the shared BinaryReader and handed to it.
- */
 export const readLzma1AloneHeader = (
   alone: Buffer,
 ): Lzma1AloneHeader | Lzma1Refusal => {

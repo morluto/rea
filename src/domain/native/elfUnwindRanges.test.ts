@@ -25,7 +25,26 @@ it("rejects extra caller arguments and admits an empty unwind inventory", () => 
     path: "/artifacts/app",
   });
   expect(parsed.max_ranges).toBe(8192);
+  expect(parsed.max_text_bytes).toBe(16 * 1024 * 1024);
   expect(parsed.limit).toBe(64);
+  expect(
+    inspectElfUnwindRangesInputSchema.safeParse({
+      path: "/artifacts/app",
+      max_text_bytes: 0,
+    }).success,
+  ).toBe(false);
+  expect(
+    inspectElfUnwindRangesInputSchema.safeParse({
+      path: "/artifacts/app",
+      max_text_bytes: 256 * 1024 * 1024,
+    }).success,
+  ).toBe(true);
+  expect(
+    inspectElfUnwindRangesInputSchema.safeParse({
+      path: "/artifacts/app",
+      max_text_bytes: 256 * 1024 * 1024 + 1,
+    }).success,
+  ).toBe(false);
   const report = elfUnwindRangesSchema.parse({
     artifact: {
       path: "/artifacts/app",

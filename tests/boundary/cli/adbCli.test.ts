@@ -6,6 +6,7 @@ import {
   unlink,
   writeFile,
 } from "node:fs/promises";
+import { toolSetupRemediation } from "../../../src/domain/toolSetupRemediation.js";
 import { createHash } from "node:crypto";
 import { crc32 } from "node:zlib";
 import { basename, dirname, join } from "node:path";
@@ -27,6 +28,7 @@ import {
   createTestWorkspace,
   removeTestWorkspace,
 } from "../../support/workspace/workspaceFixture.js";
+// distinct-adapter: CLI checks the adb exit/stderr/overwrite matrix and a file placed inside a push destination directory with executable staging preserved. MCP boundary checks advertised ADB schemas, inline evidence records and invalid tool input rejection before reaching the provider.
 
 it
   .skipIf(process.platform === "win32")
@@ -235,27 +237,32 @@ exit 1
 const MISSING_ADB =
   process.platform === "win32" ? "C:\\nonexistent\\adb" : "/nonexistent/adb";
 
+const adbMissingRepair = toolSetupRemediation("adb", "Set REA_ADB_PATH");
+
 it.each([
   [
     ["inspect-adb-client", "--json"],
     MISSING_ADB,
-    `The selected adb binary was not found: ${MISSING_ADB}. Set REA_ADB_PATH`,
+    `The selected adb binary was not found: ${MISSING_ADB}`,
+    adbMissingRepair,
   ],
   [
     ["list-adb-devices", "--json"],
     MISSING_ADB,
-    `The selected adb binary was not found: ${MISSING_ADB}. Set REA_ADB_PATH`,
+    `The selected adb binary was not found: ${MISSING_ADB}`,
+    adbMissingRepair,
   ],
   [
     ["list-adb-devices", "--json"],
     "relative/adb",
-    "REA_ADB_PATH must be an absolute path to the adb binary.",
+    "REA_ADB_PATH must be an absolute path to the adb binary",
+    "Set REA_ADB_PATH to an absolute adb executable path",
   ],
 ])(
   "%j with REA_ADB_PATH=%s names the host requirement",
-  async (argv, binary, reason) => {
+  async (argv, binary, reason, repair) => {
     const result = await serve(argv, { REA_ADB_PATH: binary });
-    expectConfigurationRefusal(result, reason);
+    expectConfigurationRefusal(result, reason, repair);
   },
 );
 
@@ -281,7 +288,8 @@ printf 'Android Debug Bridge version 1.0.41\\nVersion 34.0.5-cli\\n'
       const result = await serve(argv, { REA_ADB_PATH: binary });
       expectConfigurationRefusal(
         result,
-        `Execution of the selected adb binary was denied (EACCES): ${binary}. Set REA_ADB_PATH to an absolute path to the adb executable file, not a directory`,
+        `Execution of the selected adb binary was denied (EACCES): ${binary}`,
+        "Set REA_ADB_PATH to an absolute path to the adb executable file, not a directory",
       );
       const { details } = JSON.parse(result.stdout) as {
         details: { diagnostics: Record<string, unknown> };
@@ -292,8 +300,6 @@ printf 'Android Debug Bridge version 1.0.41\\nVersion 34.0.5-cli\\n'
         filesystem_error: "EACCES",
       });
     }
-    // A parent component that is a file, a symlink loop and a missing path
-    // fail before any process starts, so no exit code is reported.
     const loop = workspace.path("adb-loop");
     await symlink(loop, loop);
     for (const [binary, filesystemError] of [
@@ -306,7 +312,8 @@ printf 'Android Debug Bridge version 1.0.41\\nVersion 34.0.5-cli\\n'
       });
       expectConfigurationRefusal(
         refused,
-        `The selected adb binary was not found: ${binary}. Set REA_ADB_PATH`,
+        `The selected adb binary was not found: ${binary}`,
+        adbMissingRepair,
       );
       const { details } = JSON.parse(refused.stdout) as {
         details: { diagnostics: Record<string, unknown> };
@@ -363,13 +370,14 @@ it.skipIf(process.platform === "win32")(
     );
     expectConfigurationRefusal(
       { stdout, exitCode: 1 },
-      "Execution of the selected adb binary was denied (EACCES): adb. Make sure the adb found on PATH is a file with execute permission, not a directory",
+      "Execution of the selected adb binary was denied (EACCES): adb",
+      "Make sure the adb found on PATH is a file with execute permission, not a directory",
     );
   },
 );
 
 it("validates device serials before contacting any device", async () => {
-  const result = await serve(["inspect-adb-device", "bad serial", "--json"]);
+  const result = await serve(["inspect-adb-device", "bad'serial", "--json"]);
   expect(result.exitCode).toBe(1);
   expect(JSON.parse(result.stdout)).toMatchObject({
     code: "VALIDATION_ERROR",
@@ -379,7 +387,7 @@ it("validates device serials before contacting any device", async () => {
 it("retains safe structured constraints for ADB selectors", async () => {
   const cases = [
     {
-      argv: ["inspect-adb-device", "bad serial"],
+      argv: ["inspect-adb-device", "bad'serial"],
       path: "serial",
       expected: "regex",
     },
@@ -462,7 +470,7 @@ it("retains safe structured constraints for ADB selectors", async () => {
     expect(result.stdout).not.toContain(argv.at(-1));
   }
   const both = await serve(
-    ["start-adb-activity", "bad serial", "bad action", "--json"],
+    ["start-adb-activity", "bad'serial", "bad action", "--json"],
     { REA_ADB_PATH: "/path/that/does/not/exist" },
   );
   expect(both.exitCode).toBe(1);
@@ -473,7 +481,7 @@ it("retains safe structured constraints for ADB selectors", async () => {
       expect.objectContaining({ path: "action", expected: "regex" }),
     ]),
   });
-  expect(both.stdout).not.toContain("bad serial");
+  expect(both.stdout).not.toContain("bad'serial");
   expect(both.stdout).not.toContain("bad action");
 });
 
@@ -538,7 +546,8 @@ it.each([16, 17])(
     if (count === 16) {
       expectConfigurationRefusal(
         result,
-        `The selected adb binary was not found: ${missingAdb}. Set REA_ADB_PATH`,
+        `The selected adb binary was not found: ${missingAdb}`,
+        adbMissingRepair,
       );
     } else {
       expect(JSON.parse(result.stdout)).toMatchObject({

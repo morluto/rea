@@ -1,6 +1,6 @@
 import { z } from "zod";
 import {
-  DEBUGGER_SESSION_STOP_CODES,
+  debuggerSessionStatusFields,
   INFERIOR_DISPOSITIONS,
 } from "../domain/debuggerSessionErrors.js";
 
@@ -16,7 +16,6 @@ import { toolContractMetadata, toolEffects } from "./toolEffects.js";
 
 const sessionId = z.string().uuid();
 
-/** Persistent GDB/MI session contracts hosted by the existing REA MCP server. */
 export const GDB_TOOL_CONTRACTS = [
   {
     name: "start_gdb_session",
@@ -66,7 +65,7 @@ export const GDB_TOOL_CONTRACTS = [
     ),
     kind: "native-provider",
     description:
-      "Run one unrestricted command in a persistent GDB session; commands can run shell, change target state, access files and network. Returns ordered MI/console/target/log Evidence. A timeout retains collected records with completion_status unknown and stops the owned debugger; closing does not imply target termination. Omitted detail preserves full Evidence within the agent result budget, else the retained summary; summary retains it and omits duplicate stream/raw mirrors for inspect_analysis_view summary queries. In a shared server this command retires active binary analysis: call close_binary first if Ghidra is active, then reopen the binary after command effects settle.",
+      "Run one unrestricted command in a persistent GDB session; commands can run shell, change target state, access files and network. Returns ordered MI/console/target/log Evidence. A timeout retains collected records with completion_status unknown and stops the owned debugger; closing does not imply target termination. The summary keeps ordered non-stream MI records and counts for console, target and log text. The retained parent holds the text. In a shared server this command retires active binary analysis: call close_binary first if Ghidra is active, then reopen the binary after command effects settle.",
     inputSchema: z.strictObject({
       session_id: sessionId,
       command: z.string().min(1),
@@ -107,18 +106,7 @@ export const GDB_TOOL_CONTRACTS = [
       diagnostics_truncated: z.boolean(),
       inferior_tty: z.string().nullable(),
       inferior_tty_verified: z.boolean(),
-      closed_reason: z
-        .string()
-        .exactOptional()
-        .describe(
-          "Present when state is closed: why the session stopped accepting commands. Close it and start a new session to continue.",
-        ),
-      closed_reason_code: z
-        .enum(DEBUGGER_SESSION_STOP_CODES)
-        .exactOptional()
-        .describe(
-          "Present with closed_reason: input-stream-failure, output-correlation-failure, command-deadline, command-cancelled, server-shutdown, close-requested, process-exited, or stopped.",
-        ),
+      ...debuggerSessionStatusFields,
     }),
     examples: [
       {

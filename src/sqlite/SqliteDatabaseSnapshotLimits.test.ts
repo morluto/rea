@@ -189,7 +189,6 @@ it("reports filesystem sizes above the safe-integer range exactly before opening
           default_value: DEFAULT_SQLITE_INPUT_BYTES,
           applies_at: "next_call",
         },
-        // A size above the safe-integer range is not reported as a need.
         refusal: { kind: "adjustable_budget" },
       },
     });
@@ -273,7 +272,6 @@ it.each([
           cleanup,
           cause: expect.any(ArtifactReaderFailure),
         });
-      // Without cleanup, the changed evidence wraps the exact read failure.
       else expect((failure as ArtifactReaderFailure).cause).toBe(primary);
       expect(failure).toMatchObject({ partialObservation, details });
       const projectedFailure = classifyProviderFailure(

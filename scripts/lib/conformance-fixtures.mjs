@@ -4,7 +4,6 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 
 export const LARGE_FIXTURE_COUNT = 1_205;
 
-/** Admit the current producer contract; unversioned substring checks are retired. */
 export const parseConformanceFixtureManifest = (manifest) => {
   if (
     manifest?.schemaVersion !== 2 ||
@@ -31,9 +30,6 @@ export const parseConformanceFixtureManifest = (manifest) => {
       )
     )
       throw new Error("Invalid conformance fixture string expectations");
-    // A counted expectation is a pair: the prefix selects the records and the
-    // count is what the verifier binds to the source. Admitting one without the
-    // other would let a fixture declare the invariant and never check it.
     for (const [prefix, count] of [
       ["symbolPrefix", "symbolCount"],
       ["stringPrefix", "stringCount"],
@@ -71,7 +67,6 @@ export const HOPPER_C_ORACLE = Object.freeze({
 export const sha256 = (value) =>
   createHash("sha256").update(value).digest("hex");
 
-/** `nm -j` ends each name with LF. A carriage return before that LF belongs to the name. */
 export const splitNmSymbolRecords = (output) =>
   output.split("\n").filter((record) => record.length > 0);
 
@@ -97,7 +92,6 @@ export const sourceDigest = (sources) => {
   return sha256(canonical);
 };
 
-/** Resolve manifest-relative paths once, including their real symlink destination. */
 export const resolveConformanceFixturePath = async (root, declaredPath) => {
   if (typeof declaredPath !== "string")
     throw new Error("Conformance manifest path is invalid");
@@ -112,7 +106,6 @@ export const resolveConformanceFixturePath = async (root, declaredPath) => {
   return path;
 };
 
-/** Read a resolved artifact and bind its exact bytes to the manifest digest. */
 export const bindConformanceFixtureArtifact = async (path, fixture) => {
   if (
     fixture === null ||
