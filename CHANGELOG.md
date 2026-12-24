@@ -73,7 +73,7 @@
 
 - Read the scripts and binary data of SWF movies that contain a `DefineButton` tag ending right after its button records, instead of rejecting the whole movie. Such a button lists no handler. Thanks @mvanhorn.
 
-- Read FWS and CWS movies that have extra bytes after the movie instead of refusing the file, and report those bytes as unknown inventory coverage. Thanks @Plastic-time.
+- Read FWS and CWS movies that have extra bytes after the movie instead of refusing the file, and report those bytes as unknown inventory coverage. [#24039](https://github.com/morluto/rea/pull/24039). Thanks @Plastic-time.
 
 - Follow nested loops, counter updates in loop tests and conditional exits. Switch arms can share labels, branch, return or break to a common exit. Calls and fallback returns after the switch stay outside its arms.
 
