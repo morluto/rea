@@ -99,6 +99,7 @@ const isWholeDefault = (tokens, last, lineOf) => {
 
 /** @param {string} source unstripped source, comments included */
 export const optionalFactDefaultCount = (source) => {
+  if (!source.includes("??")) return 0;
   const { tokens, comments } = tokenize(source);
   const lineStarts = [0];
   for (
