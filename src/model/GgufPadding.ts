@@ -14,7 +14,7 @@ export class GgufPaddingCheck {
     const end = offset + bytes.length;
     for (;;) {
       const range = this.ranges[this.#next];
-      if (range === undefined || range.start >= end) return;
+      if (range === undefined) return;
       const stop = Math.min(range.end, end);
       for (let at = Math.max(range.start, offset); at < stop; at++) {
         if (bytes[at - offset] === 0) continue;

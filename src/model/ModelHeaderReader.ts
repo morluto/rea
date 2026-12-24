@@ -172,7 +172,7 @@ export class ModelHeaderReader {
 
   async finish(
     full: boolean,
-    observe?: (bytes: Uint8Array, offset: number) => void,
+    observer?: { observe(bytes: Uint8Array, offset: number): void },
   ): Promise<{
     header_sha256: string;
     sha256: string | null;
@@ -201,7 +201,7 @@ export class ModelHeaderReader {
         );
       const chunk = buffer.subarray(0, bytesRead);
       this.#hash.update(chunk);
-      observe?.(chunk, position);
+      observer?.observe(chunk, position);
       position += bytesRead;
     }
     return {

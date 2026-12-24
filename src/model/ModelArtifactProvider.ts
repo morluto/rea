@@ -559,12 +559,7 @@ export class ModelArtifactProvider implements ModelArtifactPort {
     };
     const header_length = reader.position;
     const padding = new GgufPaddingCheck(padding_ranges);
-    const hashes = await reader.finish(
-      input.hash === "full",
-      (bytes, offset) => {
-        padding.observe(bytes, offset);
-      },
-    );
+    const hashes = await reader.finish(input.hash === "full", padding);
     return {
       ...parsed,
       format,

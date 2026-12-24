@@ -117,7 +117,7 @@ before retrying. Adding or removing padding would change the evidence.
 It returns a full-file digest and Evidence subject, while retaining the same
 header digest. It uses bounded buffers and does not interpret tensor data, but
 it does read the whole file. Cost therefore grows with file size. For GGUF it
-also checks that alignment padding is zero, as described under
+also checks alignment padding, as described under
 [facts and selected queries](#facts-and-selected-queries). Both modes
 check descriptor and selected-path identity and metadata before completion;
 this detects observed replacement or modification, not adversarial modification
@@ -293,7 +293,9 @@ pads with `0x00` bytes. With `hash: "full"`, nonzero bytes in the padding
 before the tensor data, between tensors or after the last tensor are named in a
 limitation with their count and first offset, and `coverage.tensor_ranges` is
 `partial`. The default `hash: "header"` does not read padding, so its
-`complete` tensor ranges do not establish that the padding is empty.
+`complete` tensor ranges do not establish that the padding is empty. Neither
+mode checks padding after an unknown-length tensor, such as a nonempty
+K-quantized one, because its end is unknown.
 
 For example, with 32-byte alignment, suppose a 16-byte tensor starts at
 offset 0 relative to the tensor data section. A second tensor at offset 32

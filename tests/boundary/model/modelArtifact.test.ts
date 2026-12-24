@@ -683,9 +683,10 @@ it("checks GGUF padding before an unknown-length tensor but not after it", async
       { name: "last", type: 0, shape: [4n], offset: 64n, bytes: 16 },
     ],
   });
-  fixture.bytes[fixture.dataOffset + 17] = 1;
-  fixture.bytes[fixture.dataOffset + 40] = 1;
-  const report = await readFixtureFully(fixture.bytes);
+  const bytes = Buffer.concat([fixture.bytes, Buffer.alloc(16)]);
+  bytes[fixture.dataOffset + 17] = 1;
+  bytes[fixture.dataOffset + 81] = 1;
+  const report = await readFixtureFully(bytes);
   expect(paddingLimitations(report)).toEqual([
     nonzeroPadding(1, fixture.dataOffset + 17),
   ]);
