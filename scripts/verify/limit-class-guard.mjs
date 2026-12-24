@@ -11,6 +11,7 @@ const isLimitBase = (node) =>
 /** @param {string} source */
 export const localLimitErrorClassCount = (source) => {
   if (!source.includes("class") || !source.includes("extends")) return 0;
+  if (!limitName.test(source) && !source.includes("\\u")) return 0;
 
   const classes = new Set();
   const tree = parse(source, {
