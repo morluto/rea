@@ -28,24 +28,42 @@ export type DiscardedCheckpointEdits = z.infer<
   typeof discardedCheckpointEditsSchema
 >;
 
-export type EngineCloseReport = {
-  readonly checkpoint: DiscardedCheckpointEdits;
-};
+export const discardedSessionEditsSchema = z
+  .strictObject({
+    status: z.literal("discarded"),
+    scope: z.literal("session-analysis-database"),
+    edits: z
+      .array(z.string().min(1))
+      .min(1)
+      .describe("Kinds of edit released, such as annotation, flag or type."),
+  })
+  .describe(
+    "Edits held in the engine's in-memory analysis database were released unsaved; they were never written to the artifact. Reopen the target and reapply them.",
+  );
 
-export type ClosedWithSnapshot = SavedAnalysisSnapshot &
-  Partial<EngineCloseReport>;
+export type DiscardedSessionEdits = z.infer<typeof discardedSessionEditsSchema>;
+
+export type EngineCloseReport =
+  | { readonly checkpoint: DiscardedCheckpointEdits }
+  | { readonly session_edits: DiscardedSessionEdits };
+
+export type ClosedWithSnapshot = SavedAnalysisSnapshot & {
+  readonly checkpoint?: DiscardedCheckpointEdits;
+  readonly session_edits?: DiscardedSessionEdits;
+};
 
 export type CloseValue = EngineCloseReport | ClosedWithSnapshot | null;
 
 export type CloseOutcomePartialObservation = {
   readonly saved_snapshot?: SavedAnalysisSnapshot;
   readonly checkpoint?: DiscardedCheckpointEdits;
+  readonly session_edits?: DiscardedSessionEdits;
   readonly cleanup_observation?: AnalysisPartialObservation;
 };
 
 type CloseFacts = Pick<
   CloseOutcomePartialObservation,
-  "saved_snapshot" | "checkpoint"
+  "saved_snapshot" | "checkpoint" | "session_edits"
 >;
 
 const isCloseOutcome = (
@@ -54,14 +72,27 @@ const isCloseOutcome = (
   typeof observation === "object" &&
   observation !== null &&
   !("kind" in observation) &&
-  ("saved_snapshot" in observation || "checkpoint" in observation);
+  ("saved_snapshot" in observation ||
+    "checkpoint" in observation ||
+    "session_edits" in observation);
 
 const factsOfValue = (value: CloseValue): CloseFacts => {
   if (value === null) return {};
-  const { checkpoint, ...rest } = value;
+  const checkpoint = "checkpoint" in value ? value.checkpoint : undefined;
+  const session_edits =
+    "session_edits" in value ? value.session_edits : undefined;
   return {
-    ...("path" in rest ? { saved_snapshot: rest } : {}),
+    ...("path" in value
+      ? {
+          saved_snapshot: Object.fromEntries(
+            Object.entries(value).filter(
+              ([key]) => key !== "checkpoint" && key !== "session_edits",
+            ),
+          ) as SavedAnalysisSnapshot,
+        }
+      : {}),
     ...(checkpoint === undefined ? {} : { checkpoint }),
+    ...(session_edits === undefined ? {} : { session_edits }),
   };
 };
 
@@ -80,18 +111,23 @@ export const retainCloseOutcome = <Failure extends AnalysisError>(
   error: Failure,
   ...sources: readonly (CloseFacts | null | Result<CloseValue, AnalysisError>)[]
 ): Failure => {
-  let { saved_snapshot, checkpoint, cleanup_observation } = observationOf(
-    err(error),
-  );
+  let { saved_snapshot, checkpoint, session_edits, cleanup_observation } =
+    observationOf(err(error));
   for (const source of sources) {
     if (source === null) continue;
     const facts: CloseOutcomePartialObservation =
       "ok" in source ? observationOf(source) : source;
     saved_snapshot ??= facts.saved_snapshot;
     checkpoint ??= facts.checkpoint;
+    session_edits ??= facts.session_edits;
     cleanup_observation ??= facts.cleanup_observation;
   }
-  if (saved_snapshot === undefined && checkpoint === undefined) return error;
+  if (
+    saved_snapshot === undefined &&
+    checkpoint === undefined &&
+    session_edits === undefined
+  )
+    return error;
   error.partialObservation = Object.freeze({
     ...(saved_snapshot === undefined
       ? {}
@@ -99,6 +135,9 @@ export const retainCloseOutcome = <Failure extends AnalysisError>(
     ...(checkpoint === undefined
       ? {}
       : { checkpoint: Object.freeze({ ...checkpoint }) }),
+    ...(session_edits === undefined
+      ? {}
+      : { session_edits: Object.freeze({ ...session_edits }) }),
     ...(cleanup_observation === undefined ? {} : { cleanup_observation }),
   });
   return error;
@@ -108,8 +147,9 @@ export const engineCloseReportOf = (
   ...outcomes: readonly Result<CloseValue, AnalysisError>[]
 ): EngineCloseReport | null => {
   for (const outcome of outcomes) {
-    const { checkpoint } = observationOf(outcome);
+    const { checkpoint, session_edits } = observationOf(outcome);
     if (checkpoint !== undefined) return { checkpoint };
+    if (session_edits !== undefined) return { session_edits };
   }
   return null;
 };

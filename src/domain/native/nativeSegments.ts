@@ -29,7 +29,11 @@ const nativeMemoryRegionSchema = baseSegment.extend({
     z.object({ available: z.literal(false), reason: z.string() }),
     availableMemoryPermissions,
   ]),
-  provenance: z.enum(["hopper-public-python-api", "ghidra-memory-block"]),
+  provenance: z.enum([
+    "hopper-public-python-api",
+    "ghidra-memory-block",
+    "radare2-segment",
+  ]),
   address_space: z.string().optional(),
   image_base: z.string().optional(),
   initialized: z.boolean().optional(),
