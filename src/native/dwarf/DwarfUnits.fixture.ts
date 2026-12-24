@@ -347,6 +347,7 @@ export interface MachoSectionSpec {
   readonly name: string;
   readonly body: Buffer;
   readonly segment?: string;
+  readonly flags?: number;
 }
 
 export const macho64 = (options: {
@@ -386,6 +387,7 @@ export const macho64 = (options: {
     bytes.writeBigUInt64LE(BigInt(address), at + 32);
     bytes.writeBigUInt64LE(BigInt(section.body.length), at + 40);
     bytes.writeUInt32LE(file, at + 48);
+    bytes.writeUInt32LE(section.flags ?? 0, at + 64);
     address += section.body.length;
     file += section.body.length;
   });
