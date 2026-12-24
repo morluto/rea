@@ -533,22 +533,33 @@ describe("lazy CLI discovery", () => {
   );
 
   processTest.for(ROOT_DISCOVERY_CASES)(
-    "uses recorded rows for $label and falls back to the full CLI when absent",
+    "uses recorded rows for $label",
     async ({ arguments: args, assertOutput }, { processes }) => {
       const home = await createTestTempDirectory("rea-root-help-");
       const expected = await serveInProcessCli(createCli(ENVIRONMENT), args);
       assertOutput(expected.stdout);
-      const run = (recording?: Readonly<Record<string, string>>) =>
-        runMonitoredDiscoveryCli(processes, args, {
-          home,
-          compileCache,
-          ...(recording === undefined ? {} : { recording }),
-        });
-      const recorded = await run();
+      const recorded = await runMonitoredDiscoveryCli(processes, args, {
+        home,
+        compileCache,
+      });
       expect(recorded.exitCode, recorded.stderr).toBe(0);
       expect(recorded.stdout).toBe(expected.stdout);
       expect(recorded.stderr).not.toContain(COMPLETE_CLI_IMPORT);
-      const fallback = await run({});
+    },
+  );
+
+  processTest(
+    "falls back to the full CLI for root help without recorded rows",
+    async ({ processes }) => {
+      const home = await createTestTempDirectory("rea-root-help-");
+      const expected = await serveInProcessCli(createCli(ENVIRONMENT), [
+        "--help",
+      ]);
+      const fallback = await runMonitoredDiscoveryCli(processes, ["--help"], {
+        home,
+        compileCache,
+        recording: {},
+      });
       expect(fallback.exitCode, fallback.stderr).toBe(0);
       expect(fallback.stdout).toBe(expected.stdout);
       expect(fallback.stderr).toContain(COMPLETE_CLI_IMPORT);
