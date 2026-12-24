@@ -167,6 +167,18 @@ starts empty. REA retains that empty value in reported Evidence, omits the
 optional field only from its validation copy for this declared producer, and
 adds a record limitation that the server address is unknown. Other producers'
 empty addresses remain validation failures.
+Safari exports, declared as `WebKit Web Inspector` `605.1.15` or `1.0`, report
+`expires` as `""` for a response cookie without an expiry date:
+[the WebKit HAR writer](https://github.com/WebKit/WebKit/blob/35617c1d20f05dcbc0ebcbb326d29723edc30105/Source/WebInspectorUI/UserInterface/Controllers/HARBuilder.js)
+formats a missing date as an empty string. REA retains that value in reported
+Evidence, omits the optional field only from its validation copy for these
+declared producers, and adds a record limitation. An empty `expires` does not
+prove a session cookie. Before
+[a fix in December 2026](https://commits.webkit.org/328217@main), some WebKit
+versions also wrote it when `Set-Cookie` had only `Max-Age`, and the declared
+version does not tell these cases apart. REA excludes `Set-Cookie` values from the report, so
+check that header in the original file. Empty values from other producers or on
+request cookies, and other invalid dates, remain validation failures.
 The observed Playwright 1.64.1, 1.65.1 and 1.65.2 profiles can retain `-1` for mandatory
 timings on failed requests. REA keeps those values and the failure, replacing
 `-1` with zero only in the disposable validation copy when

@@ -40,6 +40,36 @@ it("pairs a conditional and a forward jump without dropping the alternate arm", 
       'if (!(true)) {\n  trace("hello");\n} else {\n  (this).trace = false;\n}',
   });
 });
+const alternative = (other: number[], span = other.length) =>
+  infer([
+    0x26,
+    ...branch(0x12, call.length + 4),
+    ...call,
+    ...branch(0x10, span),
+    ...other,
+    ...call,
+  ]);
+it.each([
+  [0xf0, 56],
+  [0xf1, 2, 0xf0, 0x80, 1],
+])("omits an alternate arm made up of debug positions %#", (...positions) => {
+  expect(alternative(positions)).toEqual({
+    status: "inferred",
+    source: 'if (true) {\n  trace("hello");\n}\ntrace("hello");',
+  });
+});
+it("keeps statements after the alternate arm's positions", () => {
+  expect(alternative([0xf0, 56, ...call])).toEqual({
+    status: "inferred",
+    source:
+      'if (true) {\n  trace("hello");\n} else {\n  trace("hello");\n}\ntrace("hello");',
+  });
+});
+it("rejects a join inside a debug position", () => {
+  expect(alternative([0xf0, 0x80, 1], 2)).toMatchObject({
+    status: "malformed",
+  });
+});
 it("sign-extends a 24-bit back edge to the start of a loop test", () => {
   expect(
     infer([0x26, ...branch(0x12, 11), ...call, ...branch(0x10, -16)]),
@@ -358,3 +388,56 @@ it.each([
     expect(inferBody(body)).toMatchObject({ status: "unsupported" });
   },
 );
+
+it("keeps a guarded catch return inside a shared comparison arm", () => {
+  const body = [0xd1, 0x64, 0x41, 0, 0x73, 0x48];
+  const handler = [0xd0, 0x30, 0xd2, 0x30, 0x82, 0xd7];
+  const end = body.length + 4 + handler.length;
+  const head = [
+    0xd0,
+    0x30,
+    0x57,
+    0x2a,
+    0xd6,
+    0x30,
+    0x20,
+    0x82,
+    0xd7,
+    0xd1,
+    0x2c,
+    2,
+    ...branch(0x13, 7),
+    0xd1,
+    0x2c,
+    1,
+    ...branch(0x14, end),
+  ];
+  const stop = head.length + body.length;
+  const result = inspectAbc(
+    traceAbc(
+      [...head, ...body, 0x10, handler.length, 0, 0, ...handler, 0x24, 2, 0x48],
+      {
+        maxScope: 2,
+        maxStack: 2,
+        locals: 4,
+        signature: [1, 0, 0, 0, 2],
+        exceptions: [1, head.length, stop, stop + 4, 0, 0],
+      },
+    ),
+    new Budget(8192),
+  );
+  if (result.status !== "decoded") throw new Error(result.status);
+  expect(result.methods[0]?.reconstruction).toEqual({
+    status: "inferred",
+    source:
+      "var local3 = null;\n" +
+      'if (((arg1 == "hello") || (arg1 == "trace"))) {\n' +
+      "  try {\n" +
+      "    return int(AVM2.call(arg1, AVM2.global));\n" +
+      "  } catch (caught3:*) {\n" +
+      "    local3 = caught3;\n" +
+      "  }\n" +
+      "}\n" +
+      "return 2;",
+  });
+});

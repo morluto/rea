@@ -243,6 +243,20 @@ it("reads identity from both manifests, activation, contributes and hashed membe
   expect(report.limitations).not.toContain(VSIX_LIMITATIONS.noVsixmanifest);
 });
 
+it("reports unknown coverage for bytes appended after the EOCD", async () => {
+  const packed = Buffer.from(await vsixPackageFixture());
+  const bytes = Buffer.concat([packed, Buffer.alloc(64, 0xaa)]);
+  const report = await parseFixtureReport(bytes);
+  expect(report.coverage.status).toBe("unknown");
+  expect(
+    report.limitations.some((line) =>
+      line.includes(
+        `does not account for 64 byte(s) in 1 range(s) after the central directory records, first at offset ${String(packed.length)}`,
+      ),
+    ),
+  ).toBe(true);
+});
+
 it("records identity, engine and dependency disagreements", async () => {
   const bytes = await vsixPackageFixture({
     packageJson: defaultPackageJson

@@ -258,6 +258,7 @@ export interface GhidraHeadlessLauncherOptions {
   readonly disabledAnalyzers?: readonly string[];
   readonly analyzerOptions?: readonly GhidraAnalyzerOption[];
   readonly decompileTimeoutSeconds?: number;
+  readonly analysisThreads?: number;
   readonly analysisSeeds?: GhidraSeedCommitment;
   readonly analysisExtensions?: readonly GhidraExtension[];
   readonly pspExtension?: GhidraPspExtension;
@@ -572,6 +573,10 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
         argumentFileRoot: session.runtimeRoot,
         resourceScope: options.resourceScope,
         arguments: headlessArguments,
+        ...(this.options.analysisThreads === undefined ||
+        packedProgramPath !== undefined
+          ? {}
+          : { analysisThreads: this.options.analysisThreads }),
         environment,
         onStderr: (mode, stderr) => {
           if (stderr === "") return;

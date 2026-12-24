@@ -86,7 +86,11 @@ Bytes after the fixed NSO header and the last non-empty stored segment leave
 coverage `unknown`, including NUL bytes. The limitation gives their count and
 starting file offset; segments remain available. [`elf2nso`](https://github.com/switchbrew/switch-tools/blob/16fcc678e27208ec631c9a95e85466a243cc47ae/src/elf2nso.c) writes its header
 and three compressed segments without final padding. Qualifying unexplained
-bytes is REA's coverage policy, not a rule enforced by that producer.
+bytes is REA's coverage policy, not a rule enforced by that producer. `elf2nso`
+also writes the segments back to back after the header, so bytes between the
+header, the module name and the stored segments leave coverage `unknown` too;
+the limitation gives their count, the number of ranges and the first file
+offset.
 
 ## Truncated and malformed files
 
@@ -100,7 +104,10 @@ size are refused as malformed.
 A segment or asset whose stored range ends past the end of the file is listed
 with a `truncated` limitation, and opening it is refused while the rest of the
 inventory is kept. An NRO file shorter than its declared image size adds a
-limitation. Bytes after an NRO image that do not start with `ASET`, and an
+limitation. `elf2nro` places each page-rounded segment at its address and ends
+the image at the last segment, so bytes inside the declared image that the
+header and no segment cover leave coverage `unknown`, with the same count,
+range and offset details. Bytes after an NRO image that do not start with `ASET`, and an
 `ASET` header cut short, are reported as uninterpreted; the segments are still
 listed. Bytes beyond the end of a valid ASET header and its declared asset
 ranges also leave coverage `unknown`. The inventory reports that suffix's file
