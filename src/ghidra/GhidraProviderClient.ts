@@ -1090,7 +1090,7 @@ export const createGhidraProviderClient = (input: {
         ghidraThumbReferencedFunctionFailure(
           thumbFunctions,
           info.thumb_referenced_functions,
-          disabledAnalyzers !== undefined || analyzerOptions !== undefined,
+          { disabled: disabledAnalyzers, options: analyzerOptions },
         );
       extensionFailure =
         ghidraExtensionFailure(

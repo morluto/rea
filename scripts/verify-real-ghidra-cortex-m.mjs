@@ -192,7 +192,7 @@ try {
       stackPointer: 0x20006000,
       notDisassembled: [0x56],
       functions: [0x40, 0x60, 0x64, 0x6e, 0x72, 0x90, 0xac, 0xb4],
-      functionReport: /It added \d, (?!.*\d here)/u,
+      functionReport: /It added [1-9], (?!.*(?:\d here|stopped))/u,
     }),
   );
   const identity = await verifyIdentityAndSnapshots();

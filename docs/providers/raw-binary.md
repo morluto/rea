@@ -188,8 +188,8 @@ REA makes two changes to Ghidra's analysis of a load that names an
 - **A pointer to code.** After Ghidra's analysis, REA adds a function where data
   or an instruction holds an odd (Thumb) address and the code there decodes. It
   then lets Ghidra analyze the new code and looks again. It looks only between two
-  functions that decoded code calls, at most 64 KiB apart, because text and
-  constants elsewhere can decode as code too.
+  functions that decoded code calls, or the entry, at most 64 KiB apart, because
+  text and constants elsewhere can decode as code too.
 - **A jump to another function.** REA turns on Ghidra's `Assume Contiguous
   Functions Only` option of `Shared Return Calls`, so a jump past the start of
   another function can count as a call. A function that a compiler stored in two
@@ -203,15 +203,15 @@ A session limitation gives the number of functions added. An added start has no
 proof beyond the pointer, so a few can be wrong. REA leaves out two kinds of
 address:
 
-- **Switch cases.** These are code addresses in a table right after the instruction
-  that jumps through it. Where Ghidra has not followed such a table, REA has the
-  decompiler read it, and the cases become part of their function. REA skips that
-  when you turn off `Decompiler Switch Analysis`, and uses its time limit.
+- **Switch cases.** REA recognizes a table of code addresses right after a
+  `ldr.w pc, [Rn, Rm, lsl #2]`. Where Ghidra has not followed such a table, REA asks
+  the decompiler for its cases, and those it gives become part of their function. REA
+  skips that when you turn off `Decompiler Switch Analysis`, and uses its time limit.
 - **Values that end in `001`.** They are often plain numbers.
 
 REA looks at up to 65,536 addresses and 1,024 switch tables, and stops at the first
-table that reaches the time limit. The limitation then says that there can be more
-functions. A function can also be missing when nothing decoded points to it. Some compilers,
+table that reaches the time limit. It keeps the functions it has added, and the
+limitation says that there can be more. A function can also be missing when nothing decoded points to it. Some compilers,
 such as IAR and Keil, compress the initial values of variables, and REA does not
 read pointers there.
 

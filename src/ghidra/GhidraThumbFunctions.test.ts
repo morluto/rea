@@ -31,33 +31,79 @@ it("leaves a raw load without a variant to Ghidra", () => {
   expect(ghidraThumbReferencedFunctionLimitations(undefined)).toEqual([]);
 });
 
+const untouchedAnalyzers = { disabled: undefined, options: undefined };
+
 it("refuses a session whose report and profile disagree", () => {
   const discovery = ghidraThumbFunctionDiscovery("armv7e-m");
-  expect(
-    ghidraThumbReferencedFunctionFailure(undefined, undefined, false),
-  ).toBeUndefined();
-  expect(
-    ghidraThumbReferencedFunctionFailure(discovery, report, false),
-  ).toBeUndefined();
-  expect(
-    ghidraThumbReferencedFunctionFailure(discovery, undefined, true),
-  ).toMatch(/did not report the committed Thumb function step/u);
-  expect(ghidraThumbReferencedFunctionFailure(undefined, report, true)).toMatch(
-    /the profile did not commit/u,
+  const failure = (
+    committed: Parameters<typeof ghidraThumbReferencedFunctionFailure>[0],
+    reported: Parameters<typeof ghidraThumbReferencedFunctionFailure>[1],
+  ) =>
+    ghidraThumbReferencedFunctionFailure(
+      committed,
+      reported,
+      untouchedAnalyzers,
+    );
+  expect(failure(undefined, undefined)).toBeUndefined();
+  expect(failure(discovery, report)).toBeUndefined();
+  expect(failure(discovery, undefined)).toMatch(
+    /did not report the committed Thumb function step/u,
   );
-  const changed = { ...report, shared_returns: "ghidra-default" as const };
-  expect(
-    ghidraThumbReferencedFunctionFailure(discovery, changed, false),
-  ).toMatch(/as ghidra-default, not as the committed contiguous-functions/u);
-  expect(
-    ghidraThumbReferencedFunctionFailure(discovery, changed, true),
-  ).toBeUndefined();
-  expect(
-    ghidraThumbReferencedFunctionLimitations(discovery, changed),
-  ).toHaveLength(1);
+  expect(failure(undefined, report)).toMatch(/the profile did not commit/u);
 });
 
+const contiguous = (value: boolean) => ({
+  disabled: undefined,
+  options: [
+    {
+      analyzer: "Shared Return Calls",
+      option: "Assume Contiguous Functions Only",
+      value,
+    },
+  ],
+});
+
+it.each([
+  ["no setting", untouchedAnalyzers, "contiguous-functions"],
+  [
+    "an unrelated analyzer off",
+    { disabled: ["Embedded Media"], options: undefined },
+    "contiguous-functions",
+  ],
+  [
+    "the analyzer off",
+    { disabled: ["Shared Return Calls"], options: undefined },
+    "ghidra-default",
+  ],
+  ["the option off", contiguous(false), "ghidra-default"],
+  ["the option on", contiguous(true), "contiguous-functions"],
+] as const)(
+  "holds the session to the caller's jump handling: %s",
+  (_label, analyzers, expected) => {
+    const discovery = ghidraThumbFunctionDiscovery("armv7e-m");
+    for (const handling of [
+      "contiguous-functions",
+      "ghidra-default",
+    ] as const) {
+      const failure = ghidraThumbReferencedFunctionFailure(
+        discovery,
+        { ...report, shared_returns: handling },
+        analyzers,
+      );
+      if (handling === expected) expect(failure).toBeUndefined();
+      else expect(failure).toContain(`not as the committed ${expected}`);
+    }
+  },
+);
+
 it("says what the step added and left out", () => {
+  const changed = { ...report, shared_returns: "ghidra-default" as const };
+  expect(
+    ghidraThumbReferencedFunctionLimitations(
+      ghidraThumbFunctionDiscovery("armv7e-m"),
+      changed,
+    ),
+  ).toHaveLength(1);
   const split = expect.stringContaining("two functions") as unknown;
   const thumb2 = ghidraThumbFunctionDiscovery("armv7e-m");
   const thumb1 = ghidraThumbFunctionDiscovery("armv6-m");
@@ -66,7 +112,7 @@ it("says what the step added and left out", () => {
   expect(ghidraThumbReferencedFunctionLimitations(thumb2, report)).toEqual([
     split,
     expect.stringMatching(
-      /It added 143, .* switch cases, .* \(4 here\).*still be missing.*compressed data\.$/u,
+      /It added 143, .* switch cases it recognizes, .* \(4 here\).*still be missing.*compressed data\.$/u,
     ),
   ]);
   const untouched = { ...report, shared_returns: "ghidra-default" as const };
@@ -81,5 +127,5 @@ it("says what the step added and left out", () => {
       ...untouched,
       finished: false,
     }),
-  ).toEqual([expect.stringContaining("stopped before")]);
+  ).toEqual([expect.stringContaining("stopped at one of its limits")]);
 });
