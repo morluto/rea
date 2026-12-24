@@ -220,9 +220,9 @@ export const classifyExpoRouterContextKey = (
 
 export const nextScriptBasePath = (source: string): string | undefined => {
   let path = source;
-  if (/^https?:\/\//iu.test(source)) {
+  if (/^(?:https?:)?\/\//iu.test(source)) {
     try {
-      path = new URL(source).pathname;
+      path = new URL(source, "https://rea.invalid").pathname;
     } catch {
       return;
     }
