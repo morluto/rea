@@ -124,6 +124,14 @@ import { BAML_PROVIDER_IDENTITY } from "../dotnet/baml/BamlProviderIdentity.js";
 import { PROTOBUF_DESCRIPTORS_PROVIDER_IDENTITY } from "../dotnet/protobuf/ProtobufDescriptorsProviderIdentity.js";
 import { MANAGED_FEATURE_INVENTORY_PROVIDER_IDENTITY } from "../dotnet/features/ManagedFeatureInventoryProviderIdentity.js";
 import { DEB_PACKAGE_PROVIDER_IDENTITY } from "../deb/DebPackageProviderIdentity.js";
+import { RADARE2_PROVIDER_IDENTITY } from "../radare2/Radare2Command.js";
+import { RADIFF2_PROVIDER_IDENTITY } from "../radare2/Radiff2Command.js";
+import { RABIN2_PROVIDER_IDENTITY } from "../radare2/Rabin2Command.js";
+import { RASM2_PROVIDER_IDENTITY } from "../radare2/Rasm2Command.js";
+import { RAFIND2_PROVIDER_IDENTITY } from "../radare2/Rafind2Command.js";
+import { RAHASH2_PROVIDER_IDENTITY } from "../radare2/Rahash2Command.js";
+import { RASIGN2_PROVIDER_IDENTITY } from "../radare2/Rasign2Command.js";
+import { RADARE2_SESSION_PROVIDER_IDENTITY } from "../radare2/Radare2SessionManager.js";
 import { RIZIN_DEBUGGER_PROVIDER_IDENTITY } from "../rizin/RizinDebuggerProviderIdentity.js";
 import { RIZIN_PROVIDER_IDENTITY } from "../rizin/RizinProviderIdentity.js";
 import { RUST_BINARY_PROVIDER_IDENTITY } from "../rust/RustBinaryProviderIdentity.js";
@@ -635,6 +643,31 @@ export const CAPABILITY_DECLARATIONS = {
     providers: [
       providerBinding(OBJDUMP_PROVIDER_IDENTITY, ["inspect_with_objdump"]),
       providerBinding(RIZIN_PROVIDER_IDENTITY, ["execute_rizin_command"]),
+      providerBinding(RADARE2_PROVIDER_IDENTITY, [
+        "execute_radare2_command",
+        "inspect_with_radare2",
+        "analyze_function_with_radare2",
+      ]),
+      providerBinding(RADIFF2_PROVIDER_IDENTITY, ["compare_with_radiff2"]),
+      providerBinding(RABIN2_PROVIDER_IDENTITY, ["inspect_with_rabin2"]),
+      providerBinding(RASM2_PROVIDER_IDENTITY, ["execute_rasm2"]),
+      providerBinding(RAFIND2_PROVIDER_IDENTITY, ["inspect_with_rafind2"]),
+      providerBinding(RAHASH2_PROVIDER_IDENTITY, ["execute_rahash2"]),
+      providerBinding(RASIGN2_PROVIDER_IDENTITY, ["inspect_with_rasign2"]),
+    ],
+  },
+  radare2Sessions: {
+    providers: [
+      providerBinding(RADARE2_SESSION_PROVIDER_IDENTITY, {
+        group: "RADARE2_SESSION_TOOL_CONTRACTS",
+      }),
+    ],
+  },
+  radare2DebugSessions: {
+    providers: [
+      providerBinding(RADARE2_SESSION_PROVIDER_IDENTITY, {
+        group: "RADARE2_DEBUG_SESSION_TOOL_CONTRACTS",
+      }),
     ],
   },
   rizinDebugSessions: {

@@ -94,6 +94,8 @@ import {
   createGdbSessionManager,
   createRizinDebugSessionManager,
 } from "./debuggerSessions.js";
+import { Radare2SessionManager } from "../radare2/Radare2SessionManager.js";
+import { probeRadare2SessionVersion } from "../radare2/Radare2Doctor.js";
 import { persistentDebuggerHostSupported } from "../process/PersistentDebuggerHost.js";
 import { pcapCaptureHostSupported } from "../domain/pcap/pcapAnalysis.js";
 import { createPeLoadConfigService } from "./binaryDiagnostics/peLoadConfig.js";
@@ -616,6 +618,29 @@ const modules = {
   rizinDebugSessions: capability(
     ({ providerEnvironment, platform }) =>
       createRizinDebugSessionManager(providerEnvironment, { platform }),
+    (value) => value.closeAll(),
+  ),
+  radare2Sessions: capability(
+    ({ providerEnvironment }) =>
+      new Radare2SessionManager(providerEnvironment, {
+        versionCheck: (executable, signal) =>
+          probeRadare2SessionVersion(providerEnvironment, executable, signal),
+      }),
+    (value) => value.closeAll(),
+  ),
+  radare2DebugSessions: capability(
+    ({ providerEnvironment, platform }) =>
+      new Radare2SessionManager(providerEnvironment, {
+        debug: true,
+        platform,
+        versionCheck: (executable, signal) =>
+          probeRadare2SessionVersion(
+            providerEnvironment,
+            executable,
+            signal,
+            "start_radare2_debug_session",
+          ),
+      }),
     (value) => value.closeAll(),
   ),
   android: service(

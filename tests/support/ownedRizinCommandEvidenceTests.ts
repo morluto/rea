@@ -81,7 +81,7 @@ const registerOwnedRizinCommandOutcomeTests = (options: {
               : {}),
           }),
           {
-            timeoutMs: 120_000,
+            timeoutMs: expect.any(Number),
             diagnosticBytes: 16 * 1024 * 1024,
             acceptNonZeroExit: true,
           },

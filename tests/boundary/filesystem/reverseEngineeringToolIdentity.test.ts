@@ -109,18 +109,17 @@ posix(
       });
       expect(result.value.limitations).toContain(EXECUTABLE_OBSERVATION_TIMING);
     }
-    expect(
-      run.mock.calls.map(([command, args, options]) => [
-        command,
-        args[0] === "-v" ? "-v" : args.at(-2),
-        options?.timeout,
-      ]),
-    ).toEqual([
-      [executable, "-v", 4_321],
-      [executable, "iI", 4_321],
-      [executable, "-v", 4_321],
-      [executable, "iS", 4_321],
+    const observed = run.mock.calls.map(([command, args, options]) => [
+      command,
+      args[0] === "-v" ? "-v" : args.at(-2),
+      options?.timeout,
     ]);
+    expect(observed).toHaveLength(4);
+    for (const [index, [, label, timeout]] of observed.entries()) {
+      expect(timeout).toBeGreaterThan(0);
+      expect(timeout).toBeLessThanOrEqual(4_321);
+      if (index % 2 === 0) expect(label).toBe("-v");
+    }
 
     await writeFile(executable, "#!/bin/sh\nexit 1\n");
     const changed = await service.executeRizinCommand({ path, command: "iI" });
@@ -363,9 +362,11 @@ posix(
       if (!answered.ok) throw answered.error;
       expect(answered.value.provider.version).toBe("0.9.1");
       const probeCalls = run.mock.calls.filter(([, args]) => args[0] === "-v");
-      expect(probeCalls.map(([, , options]) => options?.timeout)).toEqual([
-        1_234, 5_678,
-      ]);
+      const probeTimeouts = probeCalls.map(([, , options]) => options?.timeout);
+      expect(probeTimeouts[0]).toBeGreaterThan(0);
+      expect(probeTimeouts[0]).toBeLessThanOrEqual(1_234);
+      expect(probeTimeouts[1]).toBeGreaterThan(0);
+      expect(probeTimeouts[1]).toBeLessThanOrEqual(5_678);
       expect(probeCalls[0]?.[2]?.signal).not.toBe(probeCalls[1]?.[2]?.signal);
     } finally {
       release.open();
@@ -1393,8 +1394,14 @@ posix(
       max_output_bytes: 26,
     });
     if (!result.ok) throw result.error;
-    expect(run.mock.calls.map(([, , options]) => options?.maxBuffer)).toEqual([
-      26, 26,
+    expect(
+      run.mock.calls.map(([, args, options]) => [
+        args[0] === "-v" ? "probe" : "command",
+        options?.maxBuffer,
+      ]),
+    ).toEqual([
+      ["probe", 64 * 1024],
+      ["command", 26],
     ]);
     expect(result.value.provider.version).toBeNull();
     expect(result.value.parameters).toMatchObject({

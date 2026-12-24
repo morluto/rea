@@ -19,6 +19,7 @@ import { HopperStartError } from "../../../src/hopper/HopperErrors.js";
 import { ProviderAdapterError } from "../../../src/domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
 import { AnalysisCleanupLease } from "../../../src/resources/AnalysisCleanupLease.js";
+import { AnalysisOutputError } from "../../../src/domain/analysisErrorCore.js";
 import { err, ok as resultOk } from "../../../src/domain/result.js";
 import { createEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
 import { createEvidence } from "../../../src/domain/evidence.js";
@@ -199,6 +200,64 @@ it("preserves the exact abort reason before external mutation admission", async 
   expect(result.error.cause).toBe(reason);
   expect(operation).not.toHaveBeenCalled();
   await session.close();
+});
+
+it("gates the next admitted mutation on a retained close that failed after cancellation", async () => {
+  const [target] = await createBinarySessionTargets();
+  const session = createTestBinarySession(createCacheProvider([]));
+  expect((await session.open(target)).ok).toBe(true);
+  const controller = new AbortController();
+  const started = createDeferred<void>();
+  const release = createDeferred<void>();
+  const closeFailure = new AnalysisOutputError(
+    "close_radare2_session",
+    "A staged Radare2 session directory could not be removed.",
+    {
+      cleanup: {
+        reason: "The staged directory stays tracked for cleanup retries.",
+        resources: ["rea-r2-target-x"],
+      },
+    },
+  );
+  const mutation = session.withAdmittedExternalMutation(
+    undefined,
+    controller.signal,
+    async () => {
+      started.resolve();
+      await release.promise;
+      return resultOk("provider finished");
+    },
+    async (_value, cancellation) =>
+      cancellation.bindCleanupDependencies([closeFailure]),
+  );
+  onTestFinished(async () => {
+    release.resolve();
+    try {
+      await mutation;
+    } finally {
+      await session.close();
+    }
+  });
+  await awaitAcknowledgement(started.promise, mutation, "external mutation");
+  controller.abort();
+  release.resolve();
+  const cancelled = await mutation;
+  expect(cancelled.ok).toBe(false);
+  if (cancelled.ok) throw new Error("Expected the cancelled mutation to fail");
+  expect(cancelled.error.cleanupIncomplete).toBe(true);
+
+  const following = vi.fn(async () => resultOk("should not run"));
+  const next = await session.withAdmittedExternalMutation(
+    undefined,
+    undefined,
+    following,
+    (_value, error) => error,
+  );
+  expect(next.ok).toBe(false);
+  expect(following).not.toHaveBeenCalled();
+  if (next.ok) throw new Error("Expected the gate to refuse the mutation");
+  expect(next.error.cleanupIncomplete).toBe(true);
+  expect(next.error.message).toBe(cancelled.error.message);
 });
 
 it.each([

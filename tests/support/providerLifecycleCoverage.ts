@@ -2148,6 +2148,299 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
     ),
   ),
+  rabin2: {
+    ownership: "process",
+    stages: {
+      launch: covered(
+        test(
+          "tests/boundary/mcp/rabin2InspectMcp.test.ts",
+          "refuses a resources request from a rabin2 whose banner names no release",
+        ),
+      ),
+      handshake: ONE_SHOT,
+      operation: covered(
+        test(
+          "tests/boundary/mcp/rabin2InspectMcp.test.ts",
+          "inspects a local artifact through rabin2 metadata extraction",
+        ),
+      ),
+      cancel: covered(
+        test(
+          REVERSE_EDGE_CASES,
+          "relays caller cancellation to the admitted provider signal",
+        ),
+      ),
+      cleanup: covered(
+        test(
+          REVERSE_EDGE_CASES,
+          "retains a capability failure when its injected owned runner also reports incomplete cleanup",
+        ),
+      ),
+      retry: covered(
+        test(
+          REVERSE_EDGE_CASES,
+          "releases a retained provider owner after cleanup succeeds",
+        ),
+      ),
+    },
+  },
+  radare2: {
+    ownership: "process",
+    stages: {
+      launch: covered(
+        test(
+          "tests/composition/reverseEngineering.test.ts",
+          "rejects multiline Radare2 command input before launching the provider",
+        ),
+      ),
+      handshake: ONE_SHOT,
+      operation: covered(
+        test(
+          "tests/composition/reverseEngineering.test.ts",
+          "returns radare2 evidence for a successful command",
+        ),
+      ),
+      cancel: covered(
+        test(
+          REVERSE_EDGE_CASES,
+          "relays caller cancellation to the admitted provider signal",
+        ),
+      ),
+      cleanup: covered(
+        test(
+          REVERSE_EDGE_CASES,
+          "retains a capability failure when its injected owned runner also reports incomplete cleanup",
+        ),
+      ),
+      retry: covered(
+        test(
+          REVERSE_EDGE_CASES,
+          "releases a retained provider owner after cleanup succeeds",
+        ),
+      ),
+    },
+  },
+  "radare2.session": {
+    ownership: "process",
+    stages: {
+      launch: covered(
+        test(
+          "tests/boundary/providers/Radare2SessionManager.test.ts",
+          "starts a session after the first NUL frame and echoes the spawn profile",
+        ),
+      ),
+      handshake: covered(
+        test(
+          "tests/boundary/providers/Radare2SessionManager.test.ts",
+          "starts a session after the first NUL frame and echoes the spawn profile",
+        ),
+      ),
+      operation: covered(
+        test(
+          "tests/boundary/providers/Radare2SessionManager.test.ts",
+          "executes a command over the r2pipe2 protocol and maps the reply",
+        ),
+      ),
+      cancel: covered(
+        test(
+          "tests/boundary/providers/Radare2SessionManager.test.ts",
+          "stops and retires the session when a dispatched command is cancelled",
+        ),
+      ),
+      cleanup: covered(
+        test(
+          "tests/boundary/providers/Radare2SessionManager.test.ts",
+          "retains a session whose stop cannot be verified and frees it on retry",
+        ),
+      ),
+      retry: covered(
+        test(
+          "tests/boundary/providers/Radare2SessionManager.test.ts",
+          "retains a session whose stop cannot be verified and frees it on retry",
+        ),
+      ),
+    },
+  },
+  radiff2: {
+    ownership: "process",
+    stages: {
+      launch: covered(
+        test(
+          "tests/composition/reverseEngineering.test.ts",
+          "rejects an unknown operation before launching the provider",
+        ),
+      ),
+      handshake: ONE_SHOT,
+      operation: covered(
+        test(
+          "tests/composition/reverseEngineering.test.ts",
+          "returns radiff2 evidence for a function-level comparison",
+        ),
+      ),
+      cancel: covered(
+        test(
+          REVERSE_EDGE_CASES,
+          "relays caller cancellation to the admitted provider signal",
+        ),
+      ),
+      cleanup: covered(
+        test(
+          REVERSE_EDGE_CASES,
+          "retains a capability failure when its injected owned runner also reports incomplete cleanup",
+        ),
+      ),
+      retry: covered(
+        test(
+          REVERSE_EDGE_CASES,
+          "releases a retained provider owner after cleanup succeeds",
+        ),
+      ),
+    },
+  },
+  rafind2: {
+    ownership: "process",
+    stages: {
+      launch: covered(
+        test(
+          "tests/boundary/mcp/rafind2Mcp.test.ts",
+          "rejects a hex keyword rafind2 cannot parse",
+        ),
+      ),
+      handshake: ONE_SHOT,
+      operation: covered(
+        test(
+          "tests/boundary/mcp/rafind2Mcp.test.ts",
+          "searches a local file through rafind2 over MCP",
+        ),
+      ),
+      cancel: covered(
+        test(
+          REVERSE_EDGE_CASES,
+          "relays caller cancellation to the admitted provider signal",
+        ),
+      ),
+      cleanup: covered(
+        test(
+          REVERSE_EDGE_CASES,
+          "retains a capability failure when its injected owned runner also reports incomplete cleanup",
+        ),
+      ),
+      retry: covered(
+        test(
+          REVERSE_EDGE_CASES,
+          "releases a retained provider owner after cleanup succeeds",
+        ),
+      ),
+    },
+  },
+  rahash2: {
+    ownership: "process",
+    stages: {
+      launch: covered(
+        test(
+          "tests/boundary/providers/rahash2Command.test.ts",
+          "rejects invalid mode combinations and unknown fields",
+        ),
+      ),
+      handshake: ONE_SHOT,
+      operation: covered(
+        test(
+          "tests/boundary/mcp/rahash2Mcp.test.ts",
+          "hashes a local file through rahash2 over MCP",
+        ),
+      ),
+      cancel: covered(
+        test(
+          REVERSE_EDGE_CASES,
+          "relays caller cancellation to the admitted provider signal",
+        ),
+      ),
+      cleanup: covered(
+        test(
+          REVERSE_EDGE_CASES,
+          "retains a capability failure when its injected owned runner also reports incomplete cleanup",
+        ),
+      ),
+      retry: covered(
+        test(
+          REVERSE_EDGE_CASES,
+          "releases a retained provider owner after cleanup succeeds",
+        ),
+      ),
+    },
+  },
+  rasign2: {
+    ownership: "process",
+    stages: {
+      launch: covered(
+        test(
+          "tests/boundary/providers/rasign2Command.test.ts",
+          "rejects operations outside the read-only set and unknown fields",
+        ),
+      ),
+      handshake: ONE_SHOT,
+      operation: covered(
+        test(
+          "tests/boundary/mcp/rasign2Mcp.test.ts",
+          "lists signature candidates through rasign2 over MCP",
+        ),
+      ),
+      cancel: covered(
+        test(
+          REVERSE_EDGE_CASES,
+          "relays caller cancellation to the admitted provider signal",
+        ),
+      ),
+      cleanup: covered(
+        test(
+          REVERSE_EDGE_CASES,
+          "retains a capability failure when its injected owned runner also reports incomplete cleanup",
+        ),
+      ),
+      retry: covered(
+        test(
+          REVERSE_EDGE_CASES,
+          "releases a retained provider owner after cleanup succeeds",
+        ),
+      ),
+    },
+  },
+  rasm2: {
+    ownership: "process",
+    stages: {
+      launch: covered(
+        test(
+          "tests/boundary/providers/rasm2Command.test.ts",
+          "refuses assemble input that names a file through .incbin",
+        ),
+      ),
+      handshake: ONE_SHOT,
+      operation: covered(
+        test(
+          "tests/boundary/mcp/rasm2Mcp.test.ts",
+          "disassembles bytes through rasm2 over MCP",
+        ),
+      ),
+      cancel: covered(
+        test(
+          REVERSE_EDGE_CASES,
+          "relays caller cancellation to the admitted provider signal",
+        ),
+      ),
+      cleanup: covered(
+        test(
+          REVERSE_EDGE_CASES,
+          "retains a capability failure when its injected owned runner also reports incomplete cleanup",
+        ),
+      ),
+      retry: covered(
+        test(
+          REVERSE_EDGE_CASES,
+          "releases a retained provider owner after cleanup succeeds",
+        ),
+      ),
+    },
+  },
   rizin: {
     ownership: "process",
     stages: {
