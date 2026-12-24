@@ -1157,6 +1157,8 @@
 
 - Guide CLI and MCP users to extract firmware regions and verify the CPU and entry address before opening them as code. [#20824](https://github.com/morluto/rea/pull/20824). Thanks @Entrpi.
 
+- Identify truncated ZIP entries and directory records in APKs that fit in the inspection tail window. [#23799](https://github.com/morluto/rea/issues/23799).
+
 - Report incomplete ZIP record headers as truncated when inspecting APK signatures. [#23655](https://github.com/morluto/rea/issues/23655).
 
 - Report short APK signing block footers as truncated, with the file offset and available and required bytes. [#21193](https://github.com/morluto/rea/pull/21193). Thanks @XiaoBinGan.

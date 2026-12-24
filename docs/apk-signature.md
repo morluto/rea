@@ -287,9 +287,11 @@ When `inspect-apk-signature --json` returns `unsupported_target`, check
 signature reports `truncated` with `details.field` set to `header` and the
 available and required byte counts. The same applies to a recognized ZIP record
 cut inside its fixed header. For example, a local file header needs 30 bytes.
-A ZIP with complete local headers but no
-end-of-central-directory record reports `malformed` with `details.format` set
-to `zip`. A central-directory offset that leaves the 16-byte block magic before
+If the end-of-central-directory record is missing and the entire archive
+fits in the ZIP tail window, REA checks for a cut inside a declared record.
+A proven shortfall reports `truncated` with the record offset and byte counts.
+Otherwise a ZIP with local headers but no end record reports `malformed`
+with `details.format` set to `zip`. A central-directory offset that leaves the 16-byte block magic before
 it but fewer than the 24-byte signing block footer reports `truncated` with
 `details.field` set to `signing block footer`, the central-directory offset as
 `available_bytes`, and 24 as `required_bytes`. Retrieve a complete copy before
