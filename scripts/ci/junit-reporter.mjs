@@ -9,8 +9,14 @@ const seconds = new Intl.NumberFormat("en-US", {
   maximumFractionDigits: 10,
 });
 
-function simpleAttribute(value) {
-  if (typeof value !== "string" || /[^ -~]|[&<"']/u.test(value)) return;
+function asciiAttribute(value) {
+  if (typeof value !== "string" || /[^ -~]/u.test(value)) return;
+  if (/[&<"']/u.test(value))
+    value = value
+      .replaceAll("&", "&amp;")
+      .replaceAll('"', "&quot;")
+      .replaceAll("'", "&apos;")
+      .replaceAll("<", "&lt;");
   return value.replaceAll(">", "&gt;");
 }
 
@@ -21,7 +27,7 @@ class MergeJUnitReporter extends JUnitReporter {
   }
 
   async writeTasks(tasks, filename, fileAbsPath) {
-    const classname = simpleAttribute(filename);
+    const classname = asciiAttribute(filename);
     for (const task of tasks) {
       if (
         task.type !== "test" ||
@@ -35,7 +41,7 @@ class MergeJUnitReporter extends JUnitReporter {
         continue;
       }
       const time = seconds.format((task.result.duration ?? 0) / 1_000);
-      const name = simpleAttribute(task.name);
+      const name = asciiAttribute(task.name);
       if (classname !== undefined && name !== undefined) {
         this.log(
           `        <testcase classname="${classname}" name="${name}" time="${time}">\n        </testcase>`,

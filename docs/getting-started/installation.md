@@ -79,6 +79,11 @@ To try it without installing it in your profile, run
 For a personal installation, run these commands as your usual user.
 If you have another copy of REA, check `command -v rea` before setup.
 Use the launcher from the profile you want your agents to follow.
+To switch profiles, run the new profile's `bin/rea setup` by its full path.
+Running `doctor` from that profile shows the same full path in its repair
+command even if your shell still finds the old profile first.
+The two profiles may contain the same package today and upgrade separately
+later. The `rea` and `rea-agents` names in one profile are interchangeable.
 
 ```sh
 nix profile add github:morluto/rea
@@ -96,7 +101,13 @@ registers that executable directly if it can verify the packaged launcher.
 Running setup from the same package in the Nix store keeps the verified
 profile command. A different package can still trigger a refresh.
 The client follows the active generation's CLI and Node.js together after
-an upgrade or rollback. Restart the client to pick up a changed generation.
+an upgrade or rollback, including a switch to or from a prerelease.
+Restart the client to pick up a changed generation.
+
+To undo a profile upgrade, check `nix profile history` first. The command
+`nix profile rollback` restores the previous generation of the entire
+profile, including other packages. Check `rea --version` and rerun
+`rea setup` from that profile to refresh the bundled skill.
 
 Setup refreshes the bundled skill and any older registrations.
 If Nix already removed the previous package,
@@ -152,6 +163,36 @@ and checks that updates stay with Nix. A second user checks the per-user
 launcher. The first run can download the NixOS system and QEMU. Software
 emulation works when KVM is unavailable.
 
+### Home Manager
+
+Add the same `rea` input to your flake. In the `modules` list of your
+`homeManagerConfiguration`, enable REA for that user.
+
+```nix
+rea.homeModules.default
+{ programs.rea.enable = true; }
+```
+
+The module adds REA to `home.packages` and leaves your client files alone.
+Set `programs.rea.package` to use a different derivation. With Home Manager
+inside NixOS, import `rea.homeModules.default` in the user's home module.
+
+You can also add the package directly. Pass the input to your home
+module with `extraSpecialArgs = { inherit rea; };`.
+
+```nix
+{ pkgs, rea, ... }:
+
+{
+  home.packages = [ rea.packages.${pkgs.stdenv.hostPlatform.system}.default ];
+}
+```
+
+Apply the configuration, check `command -v rea` and run `rea setup` as
+your user. When you use the Home Manager profile launcher, the saved MCP
+command follows the profile across generations. Rerun setup after an
+update to refresh the bundled skill.
+
 ### Build from a checkout
 
 From the repository root, build the package and check the installed commands.
@@ -170,11 +211,38 @@ paths exist. To follow profile upgrades, run setup from the profile
 instead. If a saved command still mentions `result`, rerun setup before
 removing the link.
 
+### Remove a Nix installation
+
+To switch profiles, run setup from the new profile. To remove REA from
+your agents, run `rea uninstall` while the saved launcher still works.
+This removes [REA-owned user registrations and skills](#diagnose-update-and-remove)
+across clients. It leaves the Nix package installed.
+
+For a personal installation, check the entry name with `nix profile list`
+and run `nix profile remove rea` if the name is `rea`. For a declarative
+installation, remove the module setting or per-user package and rebuild.
+
+If you removed the package first, restore REA at the same profile path
+before running `rea uninstall`. Without that launcher, another copy of REA
+can leave client registrations behind. If you used `rea uninstall --json`,
+check each client for `retained` even when the overall status is `complete`.
+Rerun uninstall after restoring the launcher, then remove the package.
+
 ### Updating the Nix package
 
 Nix uses the URLs and integrity hashes in `package-lock.json`. Commit the
 lockfile with dependency changes. A REA version bump alone needs no Nix
-hash update. Run `nix flake check -L` on each supported Linux architecture
+hash update. Nix skips downloads for optional packages that exclude the
+target operating system, CPU or C library. The complete lockfile stays
+available to npm during the offline install. The installed check compares
+the selection with the platform rules in REA's pinned npm.
+
+Edits to `src` tests and fixtures excluded by
+`tsconfig.build.json` or to CI helpers under `scripts/ci` leave the package
+source unchanged. The toolchain still reads the npm integrity pin from
+`scripts/ci/npm-toolchain-integrity.json`.
+
+Run `nix flake check -L` on each supported Linux architecture
 to build the package and test the installed commands. The build checks the
 Cursor skill against its source, then runs REA's package checks on the
 unpacked files. If an asset is missing, check both the source file list in
@@ -686,6 +754,11 @@ Choose the removal scope before running a command.
 - To also clear REA caches and state during user-level removal, run
   `rea uninstall --purge-data`. You cannot combine
   `--project` with `--purge-data`.
+
+A client item marked `retained` can mean REA could not verify the saved
+launcher. Check the registered command and its permissions. If you removed
+the package first, restore the launcher at the same path and rerun
+`rea uninstall`. A custom server that also uses the name `rea` stays in place.
 
 Uninstall preserves Hopper, Node.js, Evidence files, captures, unrelated skills
 and other MCP servers. Uninstall and `--purge-data` leave the saved provider
@@ -2359,7 +2432,8 @@ The Linux/macOS launch sets `-XX:ParallelGCThreads=2` and
 `-XX:CICompilerCount=2`; the supported Windows headless script also sets these
 counts. These constrain particular JVM thread pools, not all analysis threads
 or CPU usage. REA does not pass Ghidra's `-max-cpu` option or expose a general
-Ghidra CPU limit. When needed, apply host CPU affinity and scheduling controls
+Ghidra CPU limit. For MIPS programs it sets one analysis thread to
+[keep results repeatable](../providers/ghidra-mips.md#repeatable-results). When needed, apply host CPU affinity and scheduling controls
 to the REA process and verify the resulting JVM's affinity. Select CPUs allowed
 on the host; do not assume CPU numbers from another machine are valid.
 

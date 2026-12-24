@@ -53,6 +53,7 @@ const infer = (...args: Parameters<typeof read>) => {
 
 it.each([
   [[0xd1, 0x31, 1, 0x66, 1, 0x48], "return (items).draw;"],
+  [[0x31, 1, 0xd1, 0x2b, 0x66, 1, 0x48], "return (items).draw;"],
   [[0xd1, 0x31, 1, 0x6a, 1, 0x48], "return delete (items).draw;"],
   [[0xd1, 0x31, 1, 0xd3, 0x61, 1, 0x47], "(items).draw = value;"],
   [[0xd1, 0x31, 1, 0xd2, 0x46, 1, 1, 0x48], "return (items).draw(key);"],
@@ -147,4 +148,11 @@ it("charges pushed namespaces against max_stack", () => {
 });
 it("validates the RTQName string index even in an unused pool entry", () => {
   expect(read([0x47], { index: 6 })).toMatchObject({ status: "malformed" });
+});
+
+it("checks swap depth before treating a namespace as an expression", () => {
+  expect(infer([0x31, 1, 0x2b, 0x48])).toEqual({
+    status: "malformed",
+    offset: 2,
+  });
 });

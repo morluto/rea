@@ -252,6 +252,44 @@ int main(void) { struct session one = { 1, "one", 16, 1.5, 0 }; return (int)rea_
             "double (*total)(int a)",
             /function-pointer declarator at line 1, column 9/u,
           ],
+          [
+            "double (__stdcall *total)(int a)",
+            /function-pointer declarator at line 1, column 19/u,
+          ],
+          [
+            "double (__stdcall *total[2])(int a)",
+            /function-pointer declarator at line 1, column 19/u,
+          ],
+          [
+            "double (__stdcall *total(int *a))(int b)",
+            /function-pointer declarator at line 1, column 19/u,
+          ],
+          ["double total[3](int a)", /array declarator at line 1, column 13/u],
+          [
+            "double (__stdcall total[3])(int a)",
+            /array declarator at line 1, column 24/u,
+          ],
+          [
+            "double (total)[3](int a)",
+            /array declarator at line 1, column 15/u,
+          ],
+          [
+            "double total(int *a)(int b)",
+            /returns a function at line 1, column 21/u,
+          ],
+          [
+            "double total(int)(int b)",
+            /returns a function at line 1, column 18/u,
+          ],
+          [
+            "double (total)(int a)(int b)",
+            /returns a function at line 1, column 22/u,
+          ],
+          ["int first(void), second(int *p)", /found 2 function declarators/u],
+          [
+            "int first(void), (second)(int *p)",
+            /found 2 function declarators/u,
+          ],
           ["double total(int a[4])", /applied a different prototype/u],
           [
             "void total(int a) __attribute__((noreturn))",
@@ -882,6 +920,36 @@ struct rea_after { char c; int i; };`;
       },
     );
     await phase(
+      "a parenthesized function name applies like the plain spelling",
+      async () => {
+        for (const [grouped, plain, parameters] of [
+          ["double (total)(int *a)", "double total(int *a)", "int * a"],
+          [
+            "double (__stdcall total)(int *a, char b)",
+            "double __stdcall total(int *a, char b)",
+            "int * a, char b",
+          ],
+        ]) {
+          const applied = await first.call("annotate_native_function", {
+            procedure,
+            signature: grouped,
+          });
+          assert.equal(
+            applied.annotations.signature,
+            `double ${baseline.name}(${parameters})`,
+          );
+          assert.equal(applied.annotations.signature_source, "user_defined");
+          assert.notEqual(applied.annotations.calling_convention, "unknown");
+          const expected = await first.call("annotate_native_function", {
+            procedure,
+            signature: plain,
+          });
+          assert.deepEqual(applied.annotations, expected.annotations);
+        }
+        return {};
+      },
+    );
+    await phase(
       "an applied signature is read back and changes the cached decompilation",
       async () => {
         const updated = await first.call("annotate_native_function", {
@@ -1411,7 +1479,7 @@ struct rea_after { char c; int i; };`;
               signature_max_utf16: 4096,
             }),
           ).code,
-          "resource_constraint",
+          "invalid_request",
         );
         assert.equal(
           requireMcpToolError(
@@ -1421,7 +1489,7 @@ struct rea_after { char c; int i; };`;
               signature_max_utf16: 4096,
             }),
           ).code,
-          "resource_constraint",
+          "invalid_request",
         );
         assert.equal(
           requireMcpToolError(
@@ -1431,7 +1499,7 @@ struct rea_after { char c; int i; };`;
               signature_max_utf16: 4096,
             }),
           ).code,
-          "resource_constraint",
+          "invalid_request",
         );
         assert.equal(
           requireMcpToolError(
@@ -1441,7 +1509,7 @@ struct rea_after { char c; int i; };`;
               signature_max_utf16: 4096,
             }),
           ).code,
-          "resource_constraint",
+          "invalid_request",
         );
         assert.equal(
           requireMcpToolError(
@@ -1461,7 +1529,7 @@ struct rea_after { char c; int i; };`;
               signature_max_utf16: 4096,
             }),
           ).code,
-          "resource_constraint",
+          "invalid_request",
         );
         const incomplete = requireMcpToolError(
           await flood.raw("annotate_native_function", {
@@ -1508,7 +1576,7 @@ struct rea_after { char c; int i; };`;
               declarations_max_utf16: max,
             }),
           ).code,
-          "resource_constraint",
+          "invalid_request",
         );
         assert.equal(
           requireMcpToolError(

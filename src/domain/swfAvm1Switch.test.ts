@@ -60,6 +60,67 @@ it("evaluates a call selector once and groups shared target labels", () => {
     ].join("\n"),
   });
 });
+it("groups labels that share a body after a different case", () => {
+  expect(
+    infer([
+      ...mode,
+      ...test(integer(0), 36),
+      ...test(integer(1), 28),
+      ...test(integer(2), 6),
+      0x17,
+      ...jump(14),
+      0x17,
+      7,
+      ...jump(7),
+      0x17,
+      6,
+      ...jump(0),
+      4,
+    ]),
+  ).toEqual({
+    status: "inferred",
+    source: [
+      "switch (mode) {",
+      "  case 0:",
+      "  case 2:",
+      "    stop();",
+      "    break;",
+      "  case 1:",
+      "    play();",
+      "    break;",
+      "}",
+      "nextFrame();",
+    ].join("\n"),
+  });
+});
+it("keeps cases whose bodies appear in the opposite order", () => {
+  expect(
+    infer([
+      ...mode,
+      ...test(integer(0), 39),
+      ...test(integer(1), 17),
+      ...otherwise,
+      ...actions,
+      4,
+    ]),
+  ).toEqual({
+    status: "inferred",
+    source: [
+      "switch (mode) {",
+      "  case 1:",
+      "    stop();",
+      "    break;",
+      "  case 0:",
+      "    play();",
+      "    break;",
+      "  default:",
+      '    trace("other");',
+      "    break;",
+      "}",
+      "nextFrame();",
+    ].join("\n"),
+  });
+});
 it("uses the current constant pool for one label", () => {
   const pool = [0x88, 4, 0, 1, 0, 65, 0];
   expect(
@@ -108,7 +169,6 @@ it.each([
   [...test(integer(0), 32), ...test(integer(0), 24), ...otherwise, ...actions],
   [...choices, ...otherwise, 0x17, 7, ...jump(1), 0x17, 6],
   [...choices, ...otherwise, 0x17, 7, 7, 7, 7, 7, 7, 0x17, 6],
-  [...test(integer(0), 39), ...test(integer(1), 17), ...otherwise, ...actions],
   [0x4c, 0x96, 255, 255, 0],
   [0x4c, ...integer(1), 0x66, 0x9d, 2, 0, 6],
   [0x4c, ...integer(1), 0x49, 0x9d, 2, 0, 6, 0, 0x17, ...jump(2), 0x17, 7],
