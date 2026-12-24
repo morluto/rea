@@ -38,6 +38,7 @@ import type { ExclusiveLimitOrRemediation } from "../domain/analysisErrorBase.js
 import { projectAnalysisErrorWithoutPartialObservation } from "../domain/analysisErrorProjection.js";
 import { mcpInputRefusal } from "./mcpInputRefusal.js";
 import { failureEvidence } from "../domain/agentBudgetFailure.js";
+import { isDigest } from "../domain/digests.js";
 import { ownedJsonObjectSchema, type JsonValue } from "../domain/jsonValue.js";
 import {
   mcpResponseOverflowProjection,
@@ -246,6 +247,9 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
       const name = message.params["name"];
       owner.toolName = name;
       owner.validation = new McpToolRequest(message.id, name);
+      const digest = message.params._meta?.["rea.tools/known-metadata"];
+      if (this.outputPresentation === undefined && isDigest(digest))
+        owner.validation.knownMetadata = { digest };
       return;
     }
     if (message.method === "tools/list") {
@@ -423,12 +427,22 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
       message.id !== undefined
         ? paginateToolsList(message, toolList.cursor, this.toolsListPageBudget)
         : message;
-    if (
-      !isJSONRPCResultResponse(paged) ||
-      !isCallToolResult(paged.result) ||
-      paged.result.isError !== true
-    ) {
+    if (!isJSONRPCResultResponse(paged) || !isCallToolResult(paged.result)) {
       await this.transport.send(paged, options);
+      return;
+    }
+    if (paged.result.isError !== true) {
+      const known = request?.knownMetadata;
+      if (known?.retainedId === undefined) {
+        await this.transport.send(paged, options);
+        return;
+      }
+      const result = this.delivery.presentKnownMetadata(
+        paged.result,
+        known.retainedId,
+        known.digest,
+      );
+      await this.transport.send({ ...paged, result }, options);
       return;
     }
     const { structuredContent: _diagnostic, ...result } = paged.result;

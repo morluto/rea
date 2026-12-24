@@ -8,6 +8,7 @@ import type { ToolContract } from "../contracts/toolContractTypes.js";
 import { summaryParentReference } from "../application/EvidenceInputResolver.js";
 import type { EvidenceWriter } from "../application/investigation/InvestigationRecordPort.js";
 import type { Evidence } from "../domain/evidence.js";
+import { digestCanonicalValue } from "../domain/canonicalDigest.js";
 import { safeParseEvidence } from "../domain/evidenceValidation.js";
 import {
   omitUnretainedEvidenceFromError,
@@ -449,6 +450,14 @@ export class ToolResultDelivery {
         ? contractOverflow(contract, facts)
         : { kind: "stateless", next: CONTINUATION_NEXT_CALL, facts };
     };
+    const request = currentMcpToolRequest();
+    if (
+      recorded?.ok === true &&
+      evidence.analysis_profile !== null &&
+      request?.knownMetadata !== undefined &&
+      request.deliverySelection?.detail === undefined
+    )
+      request.knownMetadata.retainedId = evidence.evidence_id;
     return this.successResult(
       evidence,
       contract,
@@ -458,6 +467,39 @@ export class ToolResultDelivery {
         ? retainedSummaryExample(evidence, contract)
         : undefined,
     );
+  }
+
+  presentKnownMetadata(
+    result: CallToolResult,
+    retainedId: string,
+    digest: string,
+  ): CallToolResult {
+    const [first, ...rest] = result.content;
+    const evidence = result.structuredContent;
+    if (
+      first?.type !== "text" ||
+      !isRecord(evidence) ||
+      evidence.evidence_id !== retainedId
+    )
+      return result;
+    const { analysis_profile, provider_selection, limitations, ...observed } =
+      evidence;
+    if (
+      digestCanonicalValue({
+        analysis_profile,
+        provider_selection,
+        limitations,
+      }) !== digest
+    )
+      return result;
+    const structuredContent = { ...observed, session_metadata_ref: digest };
+    const encoded = encodeToolResult(structuredContent, this.resultBudgetBytes);
+    if (!encoded.ok) return result;
+    return {
+      ...result,
+      structuredContent,
+      content: [{ ...first, text: encoded.text }, ...rest],
+    };
   }
 
   toSelectedViewToolResult(

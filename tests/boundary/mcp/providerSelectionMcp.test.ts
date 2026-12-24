@@ -17,6 +17,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { jsonObjectSchema } from "../../../src/domain/jsonValue.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
+import { digestCanonicalValue } from "../../../src/domain/canonicalDigest.js";
 import { sha256Hex } from "../../../src/kernel/sha256Hex.js";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -1340,6 +1341,95 @@ const structured = (result: CallToolResult): Record<string, unknown> =>
   result.isError === true
     ? parseMcpToolError(result)
     : z.record(z.string(), z.unknown()).parse(result.structuredContent);
+
+it.each(["off", "compact"])(
+  "references only acknowledged metadata and retains complete Evidence with output schemas %s",
+  async (profile) => {
+    const target = await createStubHopperProject("rea-known-metadata-");
+    const provider = candidate("hopper", []);
+    const session = composeBinarySession(
+      new AnalysisProviderRegistry([
+        {
+          ...provider,
+          capabilities: () => [
+            { ...capability(provider.identity()), operation: "search_strings" },
+          ],
+          createClient: (_target, profile) => ({
+            execute: async () =>
+              ok(
+                createAnalysisExecution(
+                  [],
+                  profile?.provider ?? provider.identity(),
+                  { limitations: ["Defined strings only"] },
+                ),
+              ),
+            close: async () => ok(null),
+          }),
+        },
+      ]),
+    );
+    const { client } = await createApplicationMcpHarness({
+      session,
+      testDelivery: "budgeted",
+      serverOptions: {
+        environment: { REA_MCP_OUTPUT_SCHEMA_PROFILE: profile },
+      },
+    });
+    await client.callTool({ name: "open_binary", arguments: { path: target } });
+    const query = { name: "search_strings", arguments: { pattern: "first" } };
+    const first = await client.callTool(query);
+    const { analysis_profile, provider_selection, limitations } = parseEvidence(
+      first.structuredContent,
+    );
+    expect(analysis_profile).not.toBeNull();
+    expect(provider_selection).toBeDefined();
+    const metadata = { analysis_profile, provider_selection, limitations };
+    const digest = digestCanonicalValue(metadata);
+    const next = { ...query, arguments: { pattern: "next" } };
+    const lookup = (known: string) =>
+      client.callTool({
+        ...next,
+        _meta: { "rea.tools/known-metadata": known },
+      });
+    const reply = await lookup(digest);
+    const read = await client.readResource({
+      uri: `rea://evidence/${String(structured(reply).evidence_id)}`,
+    });
+    const full = await client.callTool(next);
+    const evidence = parseEvidence(full.structuredContent);
+    expect(read.contents[0]).toMatchObject({
+      text: JSON.stringify(full.structuredContent),
+    });
+    expect(reply._meta).toEqual(full._meta);
+    if (profile === "compact") {
+      expect(reply).toEqual(full);
+      return;
+    }
+    const { session_metadata_ref, ...observed } = structured(reply);
+    expect(session_metadata_ref).toBe(digest);
+    expect(Object.keys(observed)).not.toContain("analysis_profile");
+    expect(Object.keys(observed)).not.toContain("provider_selection");
+    expect(Object.keys(observed)).not.toContain("limitations");
+    expect({ ...observed, ...metadata }).toEqual(evidence);
+    expect(reply.content[0]).toEqual({
+      type: "text",
+      text: JSON.stringify(reply.structuredContent),
+    });
+    expect(
+      await client.callTool({
+        ...next,
+        arguments: { ...next.arguments, detail: "complete" },
+        _meta: { "rea.tools/known-metadata": digest },
+      }),
+    ).toEqual(full);
+    for (const changed of [
+      { ...metadata, provider_selection: undefined },
+      { ...metadata, limitations: ["different"] },
+      { ...metadata, analysis_profile: null },
+    ])
+      expect(await lookup(digestCanonicalValue(changed))).toEqual(full);
+  },
+);
 
 it.each(["compact"] as const)(
   "keeps provider-owned release verification bound to the selected session (%s)",

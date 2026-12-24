@@ -22,6 +22,7 @@ const currentRequest = new AsyncLocalStorage<McpToolRequest>();
 
 export class McpToolRequest {
   readonly cancellation = new AbortController();
+  knownMetadata?: { readonly digest: string; retainedId?: string };
   projectedErrorEncoding?: ProjectedErrorEncoding | undefined;
   readonly #parameterSelections = new WeakMap<
     object,
