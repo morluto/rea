@@ -978,6 +978,7 @@
 * **ghidra:** show WSL2 recovery when Windows Ghidra rejects ELF ([#19390](https://github.com/morluto/rea/issues/19390)) ([fa8611f](https://github.com/morluto/rea/commit/fa8611f7a707e731c26e2d50c8663c288a2c2162))
 * **ghidra:** stage sibling dSYM beside target snapshot for DWARF analysis ([#10768](https://github.com/morluto/rea/issues/10768)) ([1b5f1c5](https://github.com/morluto/rea/commit/1b5f1c5376e88fc3d93432f531f2bf95bcdcd6da))
 * **ghidra:** stage the sibling dSYM for x86_64 slices with the LIB64 capability bit ([#23852](https://github.com/morluto/rea/issues/23852)) ([f12e861](https://github.com/morluto/rea/commit/f12e8610e471c10220c10828b1a582bb79b04230))
+* **ghidra:** stop matching functions by the loader's entry name ([#24011](https://github.com/morluto/rea/issues/24011)) ([2dc96f4](https://github.com/morluto/rea/commit/2dc96f471e95f03821e564792bc8c75a94d83618))
 * **ghidra:** stop MIPS function lists changing between runs ([#23485](https://github.com/morluto/rea/issues/23485)) ([bb9ab82](https://github.com/morluto/rea/commit/bb9ab822b96b2bdf8dec70c92fabb46686dd09c6))
 * **ghidra:** suggest a larger payload only when the payload ran out ([728dfa3](https://github.com/morluto/rea/commit/728dfa3503002f899219c68c562fc1837575b51e))
 * **ghidra:** suggest a retry when the Java probe times out ([57bc88d](https://github.com/morluto/rea/commit/57bc88d45cff1719d8630e62d346dee62f3b167d))
