@@ -51,7 +51,9 @@ const staticFunctions = (
   { definition, names, owner }: ClassExport,
   { maxStack, methodCount }: ExportLimits,
   lexical: (text: string) => string,
+  strings: readonly string[],
 ) => {
+  cursor.skipDebug(strings);
   if (cursor.reader.bytes[cursor.offset] !== 0x2a) return [];
   const shadows = (name: string | null) =>
     name === "AVM2" || name === "Function";
@@ -105,6 +107,7 @@ const staticFunctions = (
     const line = `  static var ${slot}:Function = ${lexical("AVM2")}.newfunction(${method});`;
     source.charge(line);
     lines.push(line);
+    cursor.skipDebug(strings);
   }
   return lines;
 };
@@ -115,18 +118,17 @@ export const classDeclaration = (
   record: ClassExport,
   limits: ExportLimits,
   lexical: (text: string) => string,
+  strings: readonly string[],
 ): boolean => {
   const { index, definition, names } = record;
   const bytes = input.reader.bytes;
-  if (
-    bytes[0] !== 0xd0 ||
-    bytes[1] !== 0x30 ||
-    bytes[2] !== 0x64 ||
-    limits.parameterNames?.length
-  )
+  if (bytes[0] !== 0xd0 || bytes[1] !== 0x30 || limits.parameterNames?.length)
     return false;
   const cursor = new AbcCursor(input.reader);
-  cursor.offset = 3;
+  cursor.offset = 2;
+  cursor.skipDebug(strings);
+  if (cursor.byte() !== 0x64) return false;
+  const setup = cursor.offset;
   const { name, base, interfaces, is_sealed, is_final } = definition;
   const isInterface = definition.kind === "interface";
   if (!name || !names.get(name) || (is_final && !is_sealed)) return false;
@@ -149,13 +151,14 @@ export const classDeclaration = (
   if (cursor.byte() !== 0x58 || cursor.uint() !== index) return false;
   const functions = isInterface
     ? []
-    : staticFunctions(cursor, source, record, limits, lexical);
+    : staticFunctions(cursor, source, record, limits, lexical, strings);
   if (
     (!isInterface && cursor.byte() !== 0x1d) ||
     cursor.byte() !== 0x68 ||
     cursor.uint() !== names.get(name)
   )
     return false;
+  cursor.skipDebug(strings);
   const start = cursor.offset;
   const next = cursor.byte();
   if (
@@ -164,14 +167,14 @@ export const classDeclaration = (
   )
     return false;
   if (limits.maxStack < 2 || limits.scopeLimit < (isInterface ? 1 : 2))
-    throw new ScriptStop("malformed", 3);
+    throw new ScriptStop("malformed", setup);
   const seen = new Set<string>();
   const identifier = (text: string | null) => {
     if (!text || !names.get(text) || seen.has(text))
-      throw new ScriptStop("unsupported", 3);
+      throw new ScriptStop("unsupported", setup);
     source.charge(text);
     seen.add(text);
-    for (const part of text.split(".")) scriptIdentifier(part, 3);
+    for (const part of text.split(".")) scriptIdentifier(part, setup);
     return lexical(text);
   };
   const modifier = is_final ? "final " : is_sealed ? "" : "dynamic ";

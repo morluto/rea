@@ -261,6 +261,54 @@ it("charges all three segments to one allowance", () => {
 });
 
 const protectedReturn = [0xd1, 0x48];
+it.each([false, true])(
+  "keeps a return of the catch binding across debug positions (typed %s)",
+  (typed) => {
+    const options = { typed, body: protectedReturn, tail: [0xd3, 0x48] };
+    const expected = {
+      status: "inferred",
+      source: `try {\n  return arg1;\n} catch (caught3:${typed ? "Error" : "*"}) {\n  return caught3;\n}`,
+    };
+    expect(read(options)).toEqual(expected);
+    expect(
+      read({
+        ...options,
+        fallback: [0xf1, 1, 0xef, 1, 1, 3, 0, 0xf0, 0x80, 1],
+      }),
+    ).toEqual(expected);
+  },
+);
+it("keeps the catch return inside a handler with only a line before the jump target", () => {
+  const options = { body: protectedReturn, tail: [0xf0, 106, 0x27, 0x48] };
+  expect(read({ ...options, fallback: [0xf0, 101] })).toEqual({
+    status: "inferred",
+    source: "try {\n  return arg1;\n} catch (caught3:*) {\n  return false;\n}",
+  });
+});
+it("keeps a real join after debug positions outside the catch", () => {
+  expect(read({ fallback: [0xf0, 7] })).toEqual(joined("\nreturn 4;"));
+  expect(read({ fallback: [0xf0, 7], tail: [0xd3, 0x48] })).toMatchObject({
+    status: "unsupported",
+  });
+  expect(
+    read({
+      body: protectedReturn,
+      fallback: [0xf0, 7, ...caughtCall],
+      tail: [0xd3, 0x48],
+    }),
+  ).toMatchObject({
+    status: "unsupported",
+  });
+});
+it("rejects a jump into the line number after the catch binding", () => {
+  expect(
+    read({
+      body: protectedReturn,
+      fallback: [0xf0, 0x80, 1],
+      adjustment: -1,
+    }),
+  ).toEqual({ status: "malformed", offset: 23 });
+});
 it("keeps a discarded null in the catch before a fallback return", () => {
   expect(read({ body: protectedReturn, fallback: [0x20, 0x82, 0x29] })).toEqual(
     {

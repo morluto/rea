@@ -51,7 +51,9 @@ three units, `--offset 1 --limit 1` selects the second. If that unit starts
 the third unit, pass `--offset 2` using `page.next_offset`. This works even
 when compression leaves `units[0].file_offset` null.
 
-`total_units` counts every framed unit in this file. `page.next_offset` is
+`total_units` counts every framed unit in `.debug_info`. DWARF 5 keeps type
+units there too. DWARF 4 stores them in `.debug_types`, which is not read, so
+they are missing from the count. `page.next_offset` is
 null when the page reaches that total. Each unit row gives its byte offset
 inside decompressed `.debug_info`, DWARF version, unit
 type when the header has one, address size, name, `comp_dir`, producer,
@@ -84,9 +86,11 @@ fact resolved. `partial` means a later length could not frame the next unit, a d
 `.debug_info` section was not read, or attribute decoding used up its shared
 work allowance. Each form read and each `DW_FORM_indirect` hop costs one step
 of that allowance; units read after it runs out report `decode_budget`. A `.dwo` object is `partial` because its
-`.debug_info.dwo` is not read. `debug_info` is `absent` when this file declares
-no `.debug_info`, or declares one that stores no bytes; coverage is then
-`complete` with no units. That does not establish that a separate debug file
+`.debug_info.dwo` is not read. An image whose `.debug_types` section stores bytes,
+as `-gdwarf-4 -fdebug-types-section` writes, is also `partial`, and
+`omissions` names the section. `debug_info` is `absent` when this file declares
+no `.debug_info`, or declares one that stores no bytes. The report then lists no units, and
+coverage is `complete` unless type units were left unread. That does not establish that a separate debug file
 is absent. For ELF and PE, the limitations then name
 whether `.gnu_debuglink` was observed. `.gnu_debuglink` contents and GNU build-id
 notes are not decoded here.

@@ -326,14 +326,15 @@ describe("Mach-O metadata span mapping", () => {
     );
   });
 
-  it.each(["unmapped", "pagezero"])(
+  it.each(["inaccessible zero-size", "read-only zero-size", "pagezero"])(
     "does not expose %s file bytes as metadata pointers",
     (kind) => {
       const segment = mappingSegment(0x1000n, 0, 128);
-      if (kind === "unmapped") {
+      if (kind === "pagezero") segment.write("__PAGEZERO", 8, "ascii");
+      else {
         segment.writeBigUInt64LE(0n, 32);
-        segment.writeUInt32LE(0, 60);
-      } else segment.write("__PAGEZERO", 8, "ascii");
+        if (kind === "inaccessible zero-size") segment.writeUInt32LE(0, 60);
+      }
       const bytes = mappingImage([segment]);
       const layout = layoutFor(bytes, "arm64");
       expect(layout.segments).toHaveLength(1);
