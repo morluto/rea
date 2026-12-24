@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { once } from "node:events";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { jadxBridgeIdentity } from "../../../dist/android/JadxRelease.js";
 import { completeEvidenceClient } from "../../lib/complete-evidence.mjs";
+import { createVerifierCommands } from "../../lib/verify-commands.mjs";
 
 const STDERR_TAIL_BYTES = 64 * 1024;
 const EOF_EXIT_MS = 60_000;
@@ -138,21 +137,20 @@ export const verifyAndroidBridgeEarlyEof = async ({
   repository,
   jvmArguments = [],
 }) => {
-  const child = spawn(java, [...jvmArguments, "-classpath", jar, bridge], {
-    cwd: repository,
-    stdio: ["pipe", "ignore", "ignore"],
-  });
-  const timer = setTimeout(() => child.kill("SIGKILL"), EOF_EXIT_MS);
+  const commands = await createVerifierCommands();
   try {
-    child.stdin.end();
-    const [code, signal] = await once(child, "exit");
-    assert.deepEqual(
-      { code, signal },
-      { code: 0, signal: null },
-      "The bridge must exit when its client disconnects before initialize",
-    );
+    await commands.exec(java, [...jvmArguments, "-classpath", jar, bridge], {
+      cwd: repository,
+      stdin: "closed-pipe",
+      timeout: EOF_EXIT_MS,
+    });
     console.log("PASS real bridge exits on early client disconnect");
+  } catch (cause) {
+    throw new Error(
+      "The bridge must exit when its client disconnects before initialize",
+      { cause },
+    );
   } finally {
-    clearTimeout(timer);
+    await commands.close();
   }
 };
