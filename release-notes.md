@@ -1464,6 +1464,7 @@
 * **setup:** preserve the explicitly selected Vineflower launcher ([#22027](https://github.com/morluto/rea/issues/22027)) ([bb20c96](https://github.com/morluto/rea/commit/bb20c96149eef667a6cafedc5bcbd1cbf1c8e7cd))
 * **setup:** prevent duplicate cleanup during synchronous child shutdown ([#19839](https://github.com/morluto/rea/issues/19839)) ([9470d1f](https://github.com/morluto/rea/commit/9470d1f9379846f3945454cc602a5c526424bf3b))
 * **setup:** register Claude Desktop in its Claude-Data configuration ([#19245](https://github.com/morluto/rea/issues/19245)) ([96623cf](https://github.com/morluto/rea/commit/96623cfdb1fcf4fa72675515351e7c886f86f76a))
+* **setup:** report blocked Windows skill paths before installation ([#23083](https://github.com/morluto/rea/issues/23083)) ([15bf233](https://github.com/morluto/rea/commit/15bf233b4c96125a00f85ad6984fd61b9bf8575b))
 * **setup:** report Gemini servers disabled with gemini mcp disable ([#23770](https://github.com/morluto/rea/issues/23770)) ([dda3a22](https://github.com/morluto/rea/commit/dda3a225a46b02030aee47953d70ec9fb4f625e5))
 * **setup:** resolve Microsoft Store Claude Desktop's Claude-Data configuration ([#19237](https://github.com/morluto/rea/issues/19237)) ([b54f988](https://github.com/morluto/rea/commit/b54f988afaf7ca19cb36338ff9d61474356c2747))
 * **setup:** resolve user-owned config symlinks on Windows via native ownership check ([#19502](https://github.com/morluto/rea/issues/19502)) ([b7f2ece](https://github.com/morluto/rea/commit/b7f2ecef2c5aa582996cd701e01d2dcb848b0e64))
