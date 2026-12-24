@@ -540,6 +540,68 @@ print -r -- "association=\${+_comps[rea]}"
 );
 
 workspaceCliTest.skipIf(process.platform === "win32")(
+  "uses native Zsh filename completion only when no REA suggestion matches",
+  async ({ processes, workspace, skip }) => {
+    try {
+      const version = await processes.run("zsh", ["--version"]);
+      expect(version.exitCode, version.stderr).toBe(0);
+    } catch (cause) {
+      if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
+        skip("Zsh is not installed");
+      throw cause;
+    }
+
+    const result = await processes.run(
+      "zsh",
+      [
+        "-f",
+        "-c",
+        `
+rea() { "$REA_TEST_NODE" "$REA_TEST_DISPATCHER" "$@"; }
+autoload -Uz compinit
+compinit -i -D
+hook=$(rea completions zsh) && eval "$hook" || exit 1
+_files() { print -r -- "file-fallback"; }
+_describe() { print -rl -- "\${completions[@]}"; }
+print -r -- "path:"
+words=(rea inspect-byte-entropy sam)
+CURRENT=3
+_incur_complete_rea
+print -r -- "format:"
+words=(rea inspect-byte-entropy --format y)
+CURRENT=4
+_incur_complete_rea
+print -r -- "command:"
+words=(rea inspect-byte-ent)
+CURRENT=2
+_incur_complete_rea
+print -r -- "flag:"
+words=(rea inspect-byte-entropy --nonexistent)
+CURRENT=3
+_incur_complete_rea
+print -r -- "done"
+`,
+      ],
+      {
+        cwd: workspace.root,
+        env: {
+          ...process.env,
+          ...workspace.environment,
+          REA_LOG_LEVEL: "silent",
+          REA_TEST_NODE: process.execPath,
+          REA_TEST_DISPATCHER: resolve("scripts/rea.mjs"),
+        },
+      },
+    );
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(result.stderr).toBe("");
+    expect(result.stdout).toMatch(
+      /^path:\nfile-fallback\nformat:\nyaml\ncommand:\ninspect-byte-entropy:[^\n]+\nflag:\ndone\n$/u,
+    );
+  },
+);
+
+workspaceCliTest.skipIf(process.platform === "win32")(
   "runs generated Bash completion with valid MCP scope and incomplete global values through the public launcher",
   async ({ processes, workspace }) => {
     const result = await processes.run(
