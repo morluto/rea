@@ -851,8 +851,11 @@ const delimitedMetadata = (
   format: "csv" | "tsv",
   metadata: CliResultOutputMetadata,
 ): Readonly<Record<string, unknown>> => {
+  const rowKey = selection.path.at(-1);
   const ownerOf = (key: string) =>
-    selection.ancestors.findLast((owner) => Object.hasOwn(owner, key));
+    key === rowKey
+      ? undefined
+      : selection.ancestors.findLast((owner) => Object.hasOwn(owner, key));
   const projectOwnFields = (
     keys: readonly string[],
   ): Readonly<Record<string, unknown>> =>

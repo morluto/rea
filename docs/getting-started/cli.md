@@ -1567,9 +1567,12 @@ rea inspect-analysis-view request.json --format csv \
 
 The first line is a REA metadata record,
 `# rea-delimited-v1 <JSON>`. It carries the selected path, view request, limitations and unknowns,
-coverage, source coverage and completeness, command, and duration. A metadata
-value of `null` means that the selected row collection did not provide that
-fact; it does not mean complete coverage. For example, when exporting
+coverage, source coverage and completeness, command, and duration. When the
+selected array is itself a metadata field, the table is the only copy of those
+rows. For example, selecting `normalized_result.unknowns` with `--columns kind`
+leaves `unknowns` set to `null` in the metadata and omits the statements.
+A `null` value can also mean the result did not provide that fact. It does not
+establish complete coverage. When exporting
 `guidance` matches, check `pagination.has_more` and pass
 `pagination.next_cursor` to `--cursor` with the same query to continue.
 `pagination.total_matches` counts matches across all pages.

@@ -348,6 +348,27 @@ it.each(["csv", "tsv"] as const)(
   },
 );
 
+it("does not substitute an outer field for a selected metadata collection", async () => {
+  const output = await runFilteredCli(
+    {
+      unknowns: [{ kind: "outer" }],
+      limitations: ["Partial capture"],
+      page: { unknowns: [{ kind: "inner", statement: "not selected" }] },
+    },
+    "csv",
+    "page.unknowns",
+    ["kind"],
+  );
+  const [metadata, ...rows] = output.trimEnd().split("\r\n");
+  expect(
+    JSON.parse(metadata!.slice("# rea-delimited-v1 ".length)),
+  ).toMatchObject({
+    unknowns: null,
+    limitations: ["Partial capture"],
+  });
+  expect(rows).toEqual(["kind", "inner"]);
+});
+
 it("retains owning-view metadata when rows are selected through a nested page", async () => {
   const value = {
     normalized_result: {
