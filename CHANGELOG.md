@@ -774,6 +774,8 @@
 
 - Count type-wrapped authored budget refusals in the fixed-ceiling CI guard. [#21504](https://github.com/morluto/rea/pull/21504). Thanks @XiaoBinGan.
 
+- Report GitHub App installation tokens in the longer `ghs_APPID_JWT` format, including Actions `GITHUB_TOKEN` values, as `github.token` in `rea audit-release-exposure`. Thanks @mvanhorn.
+
 - Reject empty fixed-ceiling registry entries so removed declarations cannot leave stale paths. [#21554](https://github.com/morluto/rea/pull/21554). Thanks @XiaoBinGan.
 
 - Identify truncated gzip payloads when inspecting macOS installer packages. [#21248](https://github.com/morluto/rea/pull/21248). Thanks @XiaoBinGan.
