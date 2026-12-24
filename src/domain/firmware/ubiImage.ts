@@ -880,6 +880,7 @@ export interface UbiImage {
   readonly staleLebCopyCount: number;
   readonly interruptedCopyCount: number;
   readonly ignoredLebCount: number;
+  readonly trailingDataPebCount: number;
   readonly minEraseCounter: number | null;
   readonly maxEraseCounter: number | null;
   readonly volumeTable: UbiVolumeTable;
@@ -1136,11 +1137,17 @@ const counterRange = (
   return { min: safe(min), max: safe(max) };
 };
 
+interface UbiTrailingData {
+  readonly pebCount: number;
+  readonly firstOffset: number | null;
+}
+
 const assembleUbiImage = (
   geometry: UbiGeometry,
   pebs: readonly UbiPeb[],
   volumeTable: UbiVolumeTable,
   verifiedCopies: ReadonlySet<number>,
+  trailingData: UbiTrailingData,
 ): UbiImage => {
   const { lebs, stale, interrupted } = winningLebs(pebs, verifiedCopies);
   const used = new Set<string>();
@@ -1183,6 +1190,7 @@ const assembleUbiImage = (
     ),
     interruptedCopyCount: interrupted,
     ignoredLebCount,
+    trailingDataPebCount: trailingData.pebCount,
     minEraseCounter: min,
     maxEraseCounter: max,
     volumeTable,
@@ -1192,6 +1200,11 @@ const assembleUbiImage = (
       ...(corruptPebCount > 0 ? [UBI_IMAGE_LIMITATIONS.corruptPebs] : []),
       ...(ignoredLebCount > 0 ? [UBI_IMAGE_LIMITATIONS.ignoredLebs] : []),
       ...(interrupted > 0 ? [UBI_IMAGE_LIMITATIONS.interruptedCopy] : []),
+      ...(trailingData.firstOffset === null
+        ? []
+        : [
+            `${String(trailingData.pebCount)} physical eraseblock(s) hold bytes after a static volume payload or in data_pad padding that do not match the zero and erased padding a producer leaves there, first at offset ${String(trailingData.firstOffset)}; those bytes are not part of any extracted volume.`,
+          ]),
       ...new Set(volumes.flatMap((volume) => volume.limitations)),
     ],
   };
@@ -1275,6 +1288,7 @@ const judgeUbiPebCandidate = async (
     verifiedPebs,
     table.value,
     verifiedCopies,
+    await findUbiTrailingData(ctx, geometry, verifiedPebs),
   );
   if (undersized !== -1) {
     const peb = pebs[undersized];
@@ -1339,6 +1353,7 @@ interface UbiParseContext {
   readonly validEcHeaderOffsetSet: Set<number>;
   readonly pendingCandidateHeaders: Map<number, UbiEcHeader>;
   readonly smallerGridPositions: Map<number, boolean>;
+  readonly trailingDataOffsets: Map<string, number | null>;
   readonly first: UbiEcHeader;
   readonly read: UbiImageRead;
   readonly checkpoint:
@@ -1683,6 +1698,78 @@ const mergeSortedNumbers = (
     },
   );
 
+const findUbiTrailingDataInPeb = async (
+  ctx: UbiParseContext,
+  geometry: UbiGeometry,
+  index: number,
+  vid: UbiVidHeader,
+): Promise<number | null> => {
+  const pebStart = index * geometry.pebSize;
+  const usableEnd = pebStart + geometry.pebSize - vid.dataPad;
+  const regions: readonly {
+    readonly start: number;
+    readonly end: number;
+    readonly zeroPadding: boolean;
+  }[] = [
+    ...(vid.volType === VOLUME_TYPE_STATIC
+      ? [
+          {
+            start: pebStart + geometry.dataOffset + vid.dataSize,
+            end: usableEnd,
+            zeroPadding: true,
+          },
+        ]
+      : []),
+    { start: usableEnd, end: pebStart + geometry.pebSize, zeroPadding: false },
+  ];
+  let erasedSeen = false;
+  let chunks = 0;
+  for (const region of regions) {
+    for (
+      let offset = region.start;
+      offset < region.end;
+      offset += SCAN_CHUNK_BYTES, chunks += 1
+    ) {
+      await ctx.checkpoint?.(chunks % 16 === 0);
+      const length = Math.min(SCAN_CHUNK_BYTES, region.end - offset);
+      const chunk = await ctx.read(offset, length);
+      if (chunk.length < length) return offset + chunk.length;
+      for (let i = 0; i < chunk.length; i += 1) {
+        const byte = chunk[i]!;
+        if (byte === 0xff) erasedSeen = true;
+        else if (!(region.zeroPadding && byte === 0 && !erasedSeen))
+          return offset + i;
+      }
+    }
+  }
+  return null;
+};
+
+const findUbiTrailingData = async (
+  ctx: UbiParseContext,
+  geometry: UbiGeometry,
+  pebs: readonly UbiPeb[],
+): Promise<UbiTrailingData> => {
+  let pebCount = 0;
+  let firstOffset: number | null = null;
+  for (const [index, peb] of pebs.entries()) {
+    if (peb.state !== "mapped") continue;
+    if (peb.vid.volType !== VOLUME_TYPE_STATIC && peb.vid.dataPad === 0)
+      continue;
+    const key = `${String(geometry.pebSize)}/${String(index)}`;
+    let offset = ctx.trailingDataOffsets.get(key);
+    if (offset === undefined) {
+      offset = await findUbiTrailingDataInPeb(ctx, geometry, index, peb.vid);
+      ctx.trailingDataOffsets.set(key, offset);
+    }
+    if (offset !== null) {
+      pebCount += 1;
+      firstOffset ??= offset;
+    }
+  }
+  return { pebCount, firstOffset };
+};
+
 const verifyErasedPebBodies = async (
   ctx: UbiParseContext,
   geometry: UbiGeometry,
@@ -1962,6 +2049,7 @@ export const parseUbiImage = async (
     validEcHeaderOffsetSet: new Set(),
     pendingCandidateHeaders: new Map(),
     smallerGridPositions: new Map(),
+    trailingDataOffsets: new Map(),
     first: first.value,
     read,
     checkpoint: options?.checkpoint,

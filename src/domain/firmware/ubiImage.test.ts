@@ -143,6 +143,74 @@ it("decodes the volume table and per-volume facts of a two-volume image", async 
   ]);
 });
 
+it("reports bytes after a static payload that are not zero then erased padding", async () => {
+  const records: UbiFixtureVolumeRecord[] = [
+    { id: 0, name: "kernel", type: "static", reservedPebs: 1 },
+  ];
+  const build = (tail: Buffer): Buffer => {
+    const bytes = ubiImage([
+      ...ubiLayoutPebs(records),
+      {
+        kind: "leb",
+        volId: 0,
+        lnum: 0,
+        data: Buffer.concat([Buffer.from("static payload"), tail]),
+        sqnum: 2n,
+        volType: "static",
+        usedEbs: 1,
+        dataSize: 14,
+      },
+    ]);
+    return bytes;
+  };
+  const clean = await image(build(Buffer.from([0, 0, 0])));
+  expect(clean.trailingDataPebCount).toBe(0);
+  expect(clean.limitations).toEqual([]);
+  for (const [tail, offset] of [
+    [Buffer.from("HIDDEN"), 4238],
+    [Buffer.from([0xff, 0]), 4239],
+  ] as const) {
+    const parsed = await image(build(tail));
+    expect(parsed.trailingDataPebCount).toBe(1);
+    expect(parsed.limitations).toEqual([
+      expect.stringContaining(`first at offset ${String(offset)}`),
+    ]);
+    expect(parsed.volumes[0]?.extractRefusal).toBeNull();
+  }
+});
+
+it("reports bytes in data_pad padding of an aligned volume", async () => {
+  const records: UbiFixtureVolumeRecord[] = [
+    {
+      id: 0,
+      name: "rootfs",
+      type: "dynamic",
+      reservedPebs: 1,
+      alignment: 1024,
+      dataPad: 896,
+    },
+  ];
+  const bytes = ubiImage([
+    ...ubiLayoutPebs(records),
+    {
+      kind: "leb",
+      volId: 0,
+      lnum: 0,
+      data: Buffer.from("ROOTFS"),
+      sqnum: 2n,
+      dataPad: 896,
+    },
+  ]);
+  expect((await image(bytes)).trailingDataPebCount).toBe(0);
+  const hidden = Buffer.from(bytes);
+  hidden[hidden.length - 1] = 0x41;
+  const parsed = await image(hidden);
+  expect(parsed.trailingDataPebCount).toBe(1);
+  expect(parsed.limitations).toEqual([
+    expect.stringContaining(`first at offset ${String(hidden.length - 1)}`),
+  ]);
+});
+
 it("keeps the highest sqnum copy of a LEB and truncates a static volume at data_size", async () => {
   const bytes = twoVolumeUbiImage();
   expect((await reassemble(bytes, "kernel")).equals(UBI_FIXTURE_KERNEL)).toBe(
