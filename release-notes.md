@@ -4518,6 +4518,7 @@
 * follow the host in the Hopper doctor and SQLite view fixtures ([#19484](https://github.com/morluto/rea/issues/19484)) ([757a639](https://github.com/morluto/rea/commit/757a63968c8578fc65378a14ea6bf0c42925d5e1))
 * **freebuff:** share the disabled registration fixture ([#19370](https://github.com/morluto/rea/issues/19370)) ([c41fbf1](https://github.com/morluto/rea/commit/c41fbf182ffeba4b4b80976738d1264cf3b31eb2))
 * **frida:** mark the CLI and MCP boundary suites as distinct adapters ([#20798](https://github.com/morluto/rea/issues/20798)) ([697c849](https://github.com/morluto/rea/commit/697c8491b945045049ba7df4b5450762dc514958))
+* **ghidra:** force new work before the decompile deadline checks ([#24007](https://github.com/morluto/rea/issues/24007)) ([dfa529a](https://github.com/morluto/rea/commit/dfa529a0e7bab6e5d6c423dc47f0133babf997a9))
 * **ghidra:** repair main's real-Ghidra verifier lanes ([#16930](https://github.com/morluto/rea/issues/16930)) ([1e7691d](https://github.com/morluto/rea/commit/1e7691d5ef43cc69d75e796cc3f61983cbed9076))
 * **ghidra:** report MCP startup fixture cleanup failures ([#20594](https://github.com/morluto/rea/issues/20594)) ([195446d](https://github.com/morluto/rea/commit/195446d85340ed534b2bcb08292e2b4ca9cb3135))
 * **ghidra:** reuse the shared DOL verifier workspace ([#18469](https://github.com/morluto/rea/issues/18469)) ([3d8e89d](https://github.com/morluto/rea/commit/3d8e89d7a37b46d68ed9474af4657cba529309eb))
