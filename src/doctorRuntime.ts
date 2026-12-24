@@ -33,6 +33,37 @@ import {
   inspectKunaProvider,
   kunaSettingAffectsProbe,
 } from "./kuna/KunaDoctor.js";
+import {
+  RADARE2_DOCTOR_SETTINGS,
+  inspectRadare2Provider,
+  radare2SettingAffectsProbe,
+} from "./radare2/Radare2Doctor.js";
+import { R2_COMMAND_SETTING } from "./radare2/SuiteCommand.js";
+import {
+  RABIN2_DOCTOR_SETTINGS,
+  inspectRabin2Provider,
+  rabin2SettingAffectsProbe,
+} from "./radare2/Rabin2Doctor.js";
+import {
+  RASM2_DOCTOR_SETTINGS,
+  inspectRasm2Provider,
+  rasm2SettingAffectsProbe,
+} from "./radare2/Rasm2Doctor.js";
+import {
+  RAFIND2_DOCTOR_SETTINGS,
+  inspectRafind2Provider,
+  rafind2SettingAffectsProbe,
+} from "./radare2/Rafind2Doctor.js";
+import {
+  RAHASH2_DOCTOR_SETTINGS,
+  inspectRahash2Provider,
+  rahash2SettingAffectsProbe,
+} from "./radare2/Rahash2Doctor.js";
+import {
+  RASIGN2_DOCTOR_SETTINGS,
+  inspectRasign2Provider,
+  rasign2SettingAffectsProbe,
+} from "./radare2/Rasign2Doctor.js";
 import { readIdaConfiguration } from "./ida/IdaConfiguration.js";
 import { selectLinuxPrivateDisplayStrategy } from "./hopper/LinuxPrivateDisplayProbe.js";
 import {
@@ -244,6 +275,12 @@ const PROVIDER_SETTINGS: Readonly<Record<string, readonly string[]>> = {
   "binary-ninja": BINARY_NINJA_DOCTOR_SETTINGS,
   jadx: JADX_DOCTOR_SETTINGS,
   kuna: KUNA_DOCTOR_SETTINGS,
+  radare2: RADARE2_DOCTOR_SETTINGS,
+  rabin2: RABIN2_DOCTOR_SETTINGS,
+  rasm2: RASM2_DOCTOR_SETTINGS,
+  rafind2: RAFIND2_DOCTOR_SETTINGS,
+  rahash2: RAHASH2_DOCTOR_SETTINGS,
+  rasign2: RASIGN2_DOCTOR_SETTINGS,
 };
 
 export const settingAffectsProbe = (
@@ -266,6 +303,18 @@ export const settingAffectsProbe = (
       );
     case "kuna":
       return kunaSettingAffectsProbe(name, environment, platform);
+    case "radare2":
+      return radare2SettingAffectsProbe(name, environment, platform);
+    case "rabin2":
+      return rabin2SettingAffectsProbe(name, environment, platform);
+    case "rasm2":
+      return rasm2SettingAffectsProbe(name, environment, platform);
+    case "rafind2":
+      return rafind2SettingAffectsProbe(name, environment, platform);
+    case "rahash2":
+      return rahash2SettingAffectsProbe(name, environment, platform);
+    case "rasign2":
+      return rasign2SettingAffectsProbe(name, environment, platform);
     default:
       return true;
   }
@@ -303,6 +352,12 @@ const PROVIDER_CONFIGURATION_KEYS: Readonly<Record<string, string>> = {
   "binary-ninja": BINARY_NINJA_DOCTOR_SETTINGS[0],
   jadx: "REA_JADX_MCP_JAR",
   kuna: "REA_KUNA_COMMAND",
+  radare2: R2_COMMAND_SETTING,
+  rabin2: R2_COMMAND_SETTING,
+  rasm2: R2_COMMAND_SETTING,
+  rafind2: R2_COMMAND_SETTING,
+  rahash2: R2_COMMAND_SETTING,
+  rasign2: R2_COMMAND_SETTING,
 };
 
 const providerConfigurationPresent = (
@@ -630,40 +685,14 @@ export const createSystemDoctorHost = (
             failure,
           ),
         );
-      const ghidraUnresolved = unresolvedProvider(
-        "ghidra",
-        unresolved,
-        inspectionEnvironment,
-        platform,
-      );
-      const idaUnresolved = unresolvedProvider(
-        "ida",
-        unresolved,
-        inspectionEnvironment,
-        platform,
-      );
-      const binaryNinjaUnresolved = unresolvedProvider(
-        "binary-ninja",
-        unresolved,
-        inspectionEnvironment,
-        platform,
-      );
-      const jadxUnresolved = unresolvedProvider(
-        "jadx",
-        unresolved,
-        inspectionEnvironment,
-        platform,
-      );
-      const kunaUnresolved = unresolvedProvider(
-        "kuna",
-        unresolved,
-        inspectionEnvironment,
-        platform,
-      );
-      const inspections = await settleConcurrent([
-        ghidraUnresolved !== undefined
-          ? Promise.resolve(ghidraUnresolved)
-          : withProbeResourceScope(
+      const probes: ReadonlyArray<{
+        readonly id: string;
+        readonly inspect: () => Promise<DoctorProviderInspection>;
+      }> = [
+        {
+          id: "ghidra",
+          inspect: () =>
+            withProbeResourceScope(
               resourceScope,
               "ghidra-doctor",
               (probeScope) =>
@@ -673,9 +702,11 @@ export const createSystemDoctorHost = (
                   inspectionSignal,
                 ),
             ),
-        idaUnresolved !== undefined
-          ? Promise.resolve(idaUnresolved)
-          : withProbeResourceScope(resourceScope, "ida-doctor", (probeScope) =>
+        },
+        {
+          id: "ida",
+          inspect: () =>
+            withProbeResourceScope(resourceScope, "ida-doctor", (probeScope) =>
               inspectIdaRegistration(
                 inspectionEnvironment.REA_IDA_MCP_CONFIG,
                 probeScope,
@@ -689,9 +720,11 @@ export const createSystemDoctorHost = (
                     ),
               ),
             ),
-        binaryNinjaUnresolved !== undefined
-          ? Promise.resolve(binaryNinjaUnresolved)
-          : withProbeResourceScope(
+        },
+        {
+          id: "binary-ninja",
+          inspect: () =>
+            withProbeResourceScope(
               resourceScope,
               "binary-ninja-doctor",
               (probeScope) =>
@@ -709,9 +742,11 @@ export const createSystemDoctorHost = (
                       ),
                 ),
             ),
-        jadxUnresolved !== undefined
-          ? Promise.resolve(jadxUnresolved)
-          : withProbeResourceScope(resourceScope, "jadx-doctor", (probeScope) =>
+        },
+        {
+          id: "jadx",
+          inspect: () =>
+            withProbeResourceScope(resourceScope, "jadx-doctor", (probeScope) =>
               inspectJadxProvider(
                 inspectionEnvironment,
                 probeScope,
@@ -719,15 +754,73 @@ export const createSystemDoctorHost = (
                 inspectionSignal,
               ),
             ),
-        kunaUnresolved !== undefined
-          ? Promise.resolve(kunaUnresolved)
-          : withProbeResourceScope(resourceScope, "kuna-doctor", (probeScope) =>
+        },
+        {
+          id: "kuna",
+          inspect: () =>
+            withProbeResourceScope(resourceScope, "kuna-doctor", (probeScope) =>
               inspectKunaProvider(inspectionEnvironment, platform, {
                 resourceScope: probeScope,
                 signal: inspectionSignal,
               }),
             ),
-      ]);
+        },
+        {
+          id: "radare2",
+          inspect: () =>
+            inspectRadare2Provider(inspectionEnvironment, {
+              signal: inspectionSignal,
+            }),
+        },
+        {
+          id: "rabin2",
+          inspect: () =>
+            inspectRabin2Provider(inspectionEnvironment, {
+              signal: inspectionSignal,
+            }),
+        },
+        {
+          id: "rasm2",
+          inspect: () =>
+            inspectRasm2Provider(inspectionEnvironment, {
+              signal: inspectionSignal,
+            }),
+        },
+        {
+          id: "rafind2",
+          inspect: () =>
+            inspectRafind2Provider(inspectionEnvironment, {
+              signal: inspectionSignal,
+            }),
+        },
+        {
+          id: "rahash2",
+          inspect: () =>
+            inspectRahash2Provider(inspectionEnvironment, {
+              signal: inspectionSignal,
+            }),
+        },
+        {
+          id: "rasign2",
+          inspect: () =>
+            inspectRasign2Provider(inspectionEnvironment, {
+              signal: inspectionSignal,
+            }),
+        },
+      ];
+      const inspections = await settleConcurrent(
+        probes.map((probe) => {
+          const unresolvedInspection = unresolvedProvider(
+            probe.id,
+            unresolved,
+            inspectionEnvironment,
+            platform,
+          );
+          return unresolvedInspection !== undefined
+            ? Promise.resolve(unresolvedInspection)
+            : probe.inspect();
+        }),
+      );
       return inspections.map((inspection) =>
         providerSettingOrigins(
           inspection,

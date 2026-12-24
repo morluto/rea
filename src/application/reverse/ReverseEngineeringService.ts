@@ -1,6 +1,7 @@
 import { addAbortListener } from "node:events";
 import { unknownTarget } from "../../domain/targetIdentity.js";
 import { capturedProviderOutput } from "../../process/capturedProviderOutput.js";
+import { posix } from "node:path";
 import { HOST_PLATFORM } from "../../platform/HostPlatform.js";
 import { nativeDeadlineRecovery } from "../../domain/native/nativeDeadlines.js";
 import { Budget } from "../../domain/budget.js";
@@ -18,10 +19,22 @@ import {
   processInspectionFailure,
   processInspectionCancellationError,
 } from "../../providers/OwnedCommandCleanup.js";
+import {
+  classifyProviderFailure,
+  type ProviderFailureDialect,
+} from "../../providers/classifyProviderFailure.js";
 import { createHash, randomUUID } from "node:crypto";
-import { createReadStream } from "node:fs";
-import { stat as statPath } from "node:fs/promises";
-import type { Stats } from "node:fs";
+import {
+  createReadStream,
+  constants as fsConstants,
+  type Stats,
+} from "node:fs";
+import { access, stat as statPath } from "node:fs/promises";
+import {
+  DEFAULT_POSIX_SEARCH_PATH,
+  posixPathCandidates,
+  windowsPathCandidates,
+} from "../../process/executableSearch.js";
 
 import {
   requireAnalysisViewRetention,
@@ -34,29 +47,50 @@ import {
   AnalysisInputError,
   AnalysisResourceConstraintError,
   AnalysisTimeoutError,
+  occupiedHostCapacityConstraint,
   AnalysisOutputError,
   cancelledBy,
   carriedReason,
+  isAborted,
   OwnerCancellation,
 } from "../../domain/analysisErrorCore.js";
 import {
   AnalysisError,
   type AnalysisCleanupObservation,
   type AnalysisErrorOptions,
+  type OwnedPartialObservation,
 } from "../../domain/analysisErrorBase.js";
+import { withInheritedCleanupOwnership } from "../../domain/analysisErrorCleanup.js";
 import { AnalysisCleanupRelease } from "../../domain/analysisCleanupRelease.js";
 import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
-import { createEvidence, type Evidence } from "../../domain/evidence.js";
+import {
+  createEvidence,
+  type Evidence,
+  type EvidenceSubjectInput,
+} from "../../domain/evidence.js";
 import { analysisInputErrorFromIssues } from "../../domain/inputIssueProjection.js";
 import { jsonValueSchema, type JsonValue } from "../../domain/jsonValue.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import {
   DEFAULT_REVERSE_COMMAND_TIMEOUT_MS,
   DEFAULT_REVERSE_COMMAND_OUTPUT_BYTES,
+  VERSION_BANNER_TEXT_BYTES,
   reverseCommandOutputLimit,
   objdumpInputSchema,
   type ProviderToolIdentification,
+  type Radare2FunctionInput,
+  radare2FunctionInputSchema,
+  radare2InspectInputSchema,
+  radare2InputSchema,
+  radiff2InputSchema,
+  rabin2InputSchema,
+  rafind2InputSchema,
+  rahash2InputSchema,
+  rasign2InputSchema,
+  rasm2InputSchema,
   rizinInputSchema,
+  type Radare2Input,
+  type Radiff2Input,
   type RizinInput,
 } from "../../domain/reverseEngineering.js";
 import type {
@@ -89,7 +123,11 @@ import {
   systemProcessOwnershipHost,
 } from "../../process/ProcessOwnershipObservation.js";
 import { ProcessAdmissionError } from "../../process/ProcessAdmissionError.js";
-import type { ProviderProcessSupervisor } from "../../process/ProviderProcess.js";
+import type {
+  OwnedProviderProcessSpawnOptions,
+  ProviderProcessSnapshot,
+  ProviderProcessSupervisor,
+} from "../../process/ProviderProcess.js";
 import { utf8HeadExcerpt } from "../../domain/utf8HeadExcerpt.js";
 import {
   lookupExecutable,
@@ -111,10 +149,24 @@ import { parseAnalysisInput } from "../AnalysisInput.js";
 import { analysisErrorWithCancellation } from "../../domain/analysisErrorCancellation.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
 import { RetryableClose } from "../../kernel/RetryableClose.js";
+import {
+  FUNCTION_ANALYSIS_PROVIDER_ID,
+  type Radare2FunctionAnalysis,
+  type Radare2FunctionAnalysisPort,
+} from "./Radare2FunctionAnalysisPort.js";
 
 export type ReverseEngineeringOperation =
   | "inspect_with_objdump"
-  | "execute_rizin_command";
+  | "execute_rizin_command"
+  | "execute_radare2_command"
+  | "compare_with_radiff2"
+  | "inspect_with_rabin2"
+  | "execute_rasm2"
+  | "inspect_with_rafind2"
+  | "execute_rahash2"
+  | "inspect_with_rasign2"
+  | "inspect_with_radare2"
+  | "analyze_function_with_radare2";
 
 export interface CommandProviderLaunchFailure {
   readonly reason: string;
@@ -152,6 +204,7 @@ export interface ReverseEngineeringServiceOptions {
   readonly processes?: ReverseEngineeringProcesses;
   readonly digest?: typeof digestFile;
   readonly stat?: (path: string) => Promise<Stats>;
+  readonly functionAnalysis?: Radare2FunctionAnalysisPort;
 }
 
 export interface ReverseEngineeringProcesses {
@@ -206,10 +259,45 @@ export const resolveRizinCommandRequest = (
       );
 };
 
+export const resolveRadare2CommandRequest = (
+  input: unknown,
+): Result<Radare2Input, AnalysisInputError> => {
+  const parsed = radare2InputSchema.safeParse(input);
+  return parsed.success
+    ? ok(parsed.data)
+    : err(
+        analysisInputErrorFromIssues(
+          "execute_radare2_command",
+          parsed.error.issues,
+          input,
+          { cause: parsed.error },
+        ),
+      );
+};
+
+export const resolveRadiff2ComparisonRequest = (
+  input: unknown,
+): Result<Radiff2Input, AnalysisInputError> => {
+  const parsed = radiff2InputSchema.safeParse(input);
+  return parsed.success
+    ? ok(parsed.data)
+    : err(
+        analysisInputErrorFromIssues(
+          "compare_with_radiff2",
+          parsed.error.issues,
+          input,
+          { cause: parsed.error },
+        ),
+      );
+};
+
 interface ReverseCommandObservation {
   readonly operation: ReverseEngineeringOperation;
   readonly profile: ReverseEngineeringProviderCommand;
   readonly path: string | undefined;
+  readonly pathField?: "path" | "path_a";
+  readonly secondPath?: string;
+  readonly secondPathField?: "path_b";
   readonly parameters: Readonly<Record<string, JsonValue>>;
   readonly signal: AbortSignal | undefined;
   readonly timeoutMs: number;
@@ -249,13 +337,85 @@ const reverseCommandUnavailable = (
   );
 };
 
+const probeSpawn = (
+  path: string,
+  environment: Readonly<NodeJS.ProcessEnv>,
+): OwnedProviderProcessSpawnOptions => ({
+  command: path,
+  arguments: ["-v"],
+  runId: randomUUID(),
+  expectedCommand: null,
+  env: { ...environment },
+  hostEnvironment: {},
+  sweepTokenOwnedProcesses: true,
+});
+
+const signalled = (
+  snapshot: ProviderProcessSnapshot,
+): snapshot is ProviderProcessSnapshot & { signal: NodeJS.Signals } =>
+  snapshot.signal !== null && snapshot.signal !== undefined;
+
+const PROBE_LAUNCH_CAPACITY_CODES: readonly string[] = [
+  "EAGAIN",
+  "EMFILE",
+  "ENFILE",
+  "ENOMEM",
+];
+
+const PROBE_PATH_STOPPING_CODES: readonly string[] = ["EPERM", "ELOOP"];
+
+const isProbeOutcome = (
+  outcome:
+    | "runs"
+    | "missing"
+    | "timeout"
+    | "cancelled"
+    | "broken"
+    | "not_a_helper"
+    | "capacity"
+    | "stopping"
+    | "preparation",
+): outcome is
+  | "runs"
+  | "broken"
+  | "not_a_helper"
+  | "timeout"
+  | "capacity"
+  | "stopping"
+  | "preparation" =>
+  outcome === "runs" ||
+  outcome === "broken" ||
+  outcome === "not_a_helper" ||
+  outcome === "timeout" ||
+  outcome === "capacity" ||
+  outcome === "stopping" ||
+  outcome === "preparation";
+
+type PendingCleanupDomains = {
+  owners: readonly object[];
+  inspection: boolean;
+  dossier: readonly object[];
+};
+
+const domainsChanged = (
+  before: PendingCleanupDomains,
+  after: PendingCleanupDomains,
+): boolean =>
+  before.owners.length !== after.owners.length ||
+  before.owners.some((owner) => !after.owners.includes(owner)) ||
+  before.inspection !== after.inspection ||
+  before.dossier.length !== after.dossier.length ||
+  before.dossier.some((owner) => !after.dossier.includes(owner));
+
 export class ReverseEngineeringService {
   readonly #environment: Readonly<NodeJS.ProcessEnv>;
   readonly #commands: ReverseEngineeringCommandPort;
   readonly #lookup: typeof lookupExecutable;
   readonly #run: ReverseEngineeringCommandRunner;
+  readonly #runOwnedProbe: typeof runOwnedCommand;
   readonly #digest: typeof digestFile;
   readonly #stat: (path: string) => Promise<Stats>;
+  readonly #functionAnalysis: Radare2FunctionAnalysisPort | undefined;
   readonly #inspectionResources = new ArtifactResourceScope();
   readonly #pendingCleanup = new Map<
     RetainedCleanupOwner,
@@ -284,25 +444,25 @@ export class ReverseEngineeringService {
     const processes = options.processes ?? HOST_PROCESSES;
     this.#lookup = processes.lookup;
     this.#run = runOwnedCommandOutput(processes.runOwned, (owner, cleanup) =>
-      this.#pendingCleanup.set(owner, {
-        observation: cleanup,
-        release:
-          this.#pendingCleanup.get(owner)?.release ??
-          new AnalysisCleanupRelease(),
-      }),
+      this.#retainCleanupOwner(owner, cleanup),
     );
+    this.#runOwnedProbe = processes.runOwned;
     this.#digest = options.digest ?? digestFile;
     this.#stat = options.stat ?? statPath;
+    this.#functionAnalysis = options.functionAnalysis;
   }
 
   async retryCleanup(
     operation = "reverse_engineering_cleanup",
   ): Promise<Result<null, AnalysisError>> {
     let failure: AnalysisError | undefined;
+    const dossierCleanup = await this.#functionAnalysis?.retryCleanup();
+    if (dossierCleanup !== undefined && !dossierCleanup.ok)
+      failure ??= dossierCleanup.error;
     try {
       await this.#inspectionResources.retryCleanup();
     } catch (cause: unknown) {
-      failure = new AnalysisOutputError(
+      const inspectionFailure = new AnalysisOutputError(
         operation,
         "Process inspection cleanup remains incomplete.",
         {
@@ -313,7 +473,8 @@ export class ReverseEngineeringService {
           },
         },
       );
-      bindArtifactFileCleanup(cause, failure);
+      bindArtifactFileCleanup(cause, inspectionFailure);
+      failure ??= inspectionFailure;
     }
     // A stop await yields. Commands that already passed admission can register
     // another owner during that yield, and a concurrent retry can confirm one
@@ -334,44 +495,117 @@ export class ReverseEngineeringService {
       }
       for (const owner of owners) {
         visited.add(owner);
-        let stopped: Awaited<ReturnType<ProviderProcessSupervisor["stop"]>>;
-        try {
-          stopped = await owner.stop();
-        } catch (cause) {
-          stopped = {
-            status: "incomplete",
-            reason: errorMessage(cause),
-          };
+        const stopped = await this.#stopRetainedOwner(owner, operation);
+        if (failure === undefined && stopped !== undefined) failure = stopped;
+      }
+    }
+    if (failure === undefined) {
+      for (;;) {
+        const pendingBefore = this.#pendingCleanupDomains();
+        const rechecked = await this.#functionAnalysis?.retryCleanup();
+        if (rechecked !== undefined && !rechecked.ok) {
+          failure ??= rechecked.error;
         }
-        const current = this.#pendingCleanup.get(owner);
-        if (stopped.status === "incomplete") {
-          if (current === undefined) continue;
-          const observation = {
-            reason: stopped.reason,
-            resources: current.observation.resources,
-          };
-          const retryFailure =
-            current.retryFailure ??
-            current.release.bind(
-              new AnalysisOutputError(
-                operation,
-                "A previous provider process still requires cleanup.",
-                { cleanup: observation },
-              ),
-            );
-          this.#pendingCleanup.set(owner, {
-            observation,
-            release: current.release,
-            retryFailure,
-          });
-          if (failure === undefined) failure = retryFailure;
-        } else {
-          current?.release.confirm();
-          this.#pendingCleanup.delete(owner);
+        try {
+          await this.#inspectionResources.retryCleanup();
+        } catch (cause: unknown) {
+          const inspectionFailure = new AnalysisOutputError(
+            operation,
+            "Process inspection cleanup remains incomplete.",
+            {
+              cause,
+              cleanup: {
+                reason: "Process inspection cleanup remains incomplete.",
+                resources: this.#inspectionResources.cleanupResources,
+              },
+            },
+          );
+          bindArtifactFileCleanup(cause, inspectionFailure);
+          failure ??= inspectionFailure;
+        }
+        const fresh = [...this.#pendingCleanup.keys()].filter(
+          (owner) => !visited.has(owner),
+        );
+        if (fresh.length === 0) {
+          const pendingAfter = this.#pendingCleanupDomains();
+          if (
+            pendingAfter.owners.length === 0 &&
+            !pendingAfter.inspection &&
+            pendingAfter.dossier.length === 0
+          ) {
+            failure = undefined;
+            break;
+          }
+          if (domainsChanged(pendingBefore, pendingAfter)) {
+            continue;
+          }
+          failure ??= new AnalysisOutputError(
+            operation,
+            "Reverse-engineering cleanup remains incomplete across retained owners.",
+          );
+          break;
+        }
+        for (const owner of fresh) {
+          visited.add(owner);
+          const stopped = await this.#stopRetainedOwner(owner, operation);
+          if (failure === undefined && stopped !== undefined) failure = stopped;
         }
       }
     }
     return failure === undefined ? ok(null) : err(failure);
+  }
+
+  #pendingCleanupDomains(): {
+    owners: readonly RetainedCleanupOwner[];
+    inspection: boolean;
+    dossier: readonly object[];
+  } {
+    return {
+      owners: [...this.#pendingCleanup.keys()],
+      inspection: this.#inspectionResources.hasPending,
+      dossier: this.#functionAnalysis?.pendingCleanupOwners() ?? [],
+    };
+  }
+
+  async #stopRetainedOwner(
+    owner: RetainedCleanupOwner,
+    operation: string,
+  ): Promise<AnalysisError | undefined> {
+    let stopped: Awaited<ReturnType<ProviderProcessSupervisor["stop"]>>;
+    try {
+      stopped = await owner.stop();
+    } catch (cause) {
+      stopped = {
+        status: "incomplete",
+        reason: errorMessage(cause),
+      };
+    }
+    const current = this.#pendingCleanup.get(owner);
+    if (stopped.status === "incomplete") {
+      if (current === undefined) return undefined;
+      const observation = {
+        reason: stopped.reason,
+        resources: current.observation.resources,
+      };
+      const retryFailure =
+        current.retryFailure ??
+        current.release.bind(
+          new AnalysisOutputError(
+            operation,
+            "A previous provider process still requires cleanup.",
+            { cleanup: observation },
+          ),
+        );
+      this.#pendingCleanup.set(owner, {
+        observation,
+        release: current.release,
+        retryFailure,
+      });
+      return retryFailure;
+    }
+    current?.release.confirm();
+    this.#pendingCleanup.delete(owner);
+    return undefined;
   }
 
   #outcome(operation: ReverseEngineeringOperation): CommandLaunchOutcome {
@@ -526,6 +760,431 @@ export class ReverseEngineeringService {
     });
   }
 
+  executeRadare2Command(
+    rawInput: unknown,
+    options: { readonly signal?: AbortSignal } = {},
+  ): Promise<Result<Evidence, AnalysisError>> {
+    const parsed = resolveRadare2CommandRequest(rawInput);
+    return parsed.ok
+      ? this.executeRadare2CommandValidated(parsed.value, options)
+      : Promise.resolve(parsed);
+  }
+
+  executeRadare2CommandValidated(
+    request: Radare2Input,
+    options: { readonly signal?: AbortSignal } = {},
+  ): Promise<Result<Evidence, AnalysisError>> {
+    const {
+      command_timeout_ms: commandTimeoutMs,
+      max_output_bytes: maxOutputBytes,
+      ...input
+    } = request;
+    return this.#observe({
+      operation: "execute_radare2_command",
+      selection: this.#commands.radare2(input),
+      path: input.path,
+      parameters: request,
+      signal: options.signal,
+      timeoutMs: commandTimeoutMs ?? DEFAULT_REVERSE_COMMAND_TIMEOUT_MS,
+      outputBudgetBytes: maxOutputBytes ?? DEFAULT_REVERSE_COMMAND_OUTPUT_BYTES,
+    });
+  }
+
+  compareWithRadiff2(
+    rawInput: unknown,
+    options: { readonly signal?: AbortSignal } = {},
+  ): Promise<Result<Evidence, AnalysisError>> {
+    const parsed = resolveRadiff2ComparisonRequest(rawInput);
+    return parsed.ok
+      ? this.compareWithRadiff2Validated(parsed.value, options)
+      : Promise.resolve(parsed);
+  }
+
+  #observeParsed<
+    T extends {
+      readonly command_timeout_ms?: number;
+      readonly max_output_bytes?: number;
+    } & Record<string, JsonValue>,
+  >(
+    operation: ReverseEngineeringOperation,
+    value: T,
+    select: (input: T) => ReverseEngineeringCommandSelection,
+    pathOf: (input: T) => string | undefined,
+    options: { readonly signal?: AbortSignal },
+  ): Promise<Result<Evidence, AnalysisError>> {
+    return this.#observe({
+      operation,
+      selection: select(value),
+      path: pathOf(value),
+      parameters: value,
+      signal: options.signal,
+      timeoutMs: value.command_timeout_ms ?? DEFAULT_REVERSE_COMMAND_TIMEOUT_MS,
+      outputBudgetBytes:
+        value.max_output_bytes ?? DEFAULT_REVERSE_COMMAND_OUTPUT_BYTES,
+    });
+  }
+
+  async inspectWithRabin2(
+    rawInput: unknown,
+    options: { readonly signal?: AbortSignal } = {},
+  ): Promise<Result<Evidence, AnalysisError>> {
+    const parsed = parseAnalysisInput(
+      "inspect_with_rabin2",
+      rawInput,
+      rabin2InputSchema,
+    );
+    if (!parsed.ok) return parsed;
+    return this.#observeParsed(
+      "inspect_with_rabin2",
+      parsed.value,
+      (input) => this.#commands.rabin2(input),
+      (input) => input.path,
+      options,
+    );
+  }
+
+  async executeRasm2(
+    rawInput: unknown,
+    options: { readonly signal?: AbortSignal } = {},
+  ): Promise<Result<Evidence, AnalysisError>> {
+    const parsed = parseAnalysisInput(
+      "execute_rasm2",
+      rawInput,
+      rasm2InputSchema,
+    );
+    if (!parsed.ok) return parsed;
+    return this.#observeParsed(
+      "execute_rasm2",
+      parsed.value,
+      (input) => this.#commands.rasm2(input),
+      () => undefined,
+      options,
+    );
+  }
+
+  async inspectWithRafind2(
+    rawInput: unknown,
+    options: { readonly signal?: AbortSignal } = {},
+  ): Promise<Result<Evidence, AnalysisError>> {
+    const parsed = parseAnalysisInput(
+      "inspect_with_rafind2",
+      rawInput,
+      rafind2InputSchema,
+    );
+    if (!parsed.ok) return parsed;
+    return this.#observeParsed(
+      "inspect_with_rafind2",
+      parsed.value,
+      (input) => this.#commands.rafind2(input),
+      (input) => input.path,
+      options,
+    );
+  }
+
+  async executeRahash2(
+    rawInput: unknown,
+    options: { readonly signal?: AbortSignal } = {},
+  ): Promise<Result<Evidence, AnalysisError>> {
+    const parsed = parseAnalysisInput(
+      "execute_rahash2",
+      rawInput,
+      rahash2InputSchema,
+    );
+    if (!parsed.ok) return parsed;
+    return this.#observeParsed(
+      "execute_rahash2",
+      parsed.value,
+      (input) => this.#commands.rahash2(input),
+      (input) => (input.operation === "string_hash" ? undefined : input.path),
+      options,
+    );
+  }
+
+  async inspectWithRasign2(
+    rawInput: unknown,
+    options: { readonly signal?: AbortSignal } = {},
+  ): Promise<Result<Evidence, AnalysisError>> {
+    const parsed = parseAnalysisInput(
+      "inspect_with_rasign2",
+      rawInput,
+      rasign2InputSchema,
+    );
+    if (!parsed.ok) return parsed;
+    return this.#observeParsed(
+      "inspect_with_rasign2",
+      parsed.value,
+      (input) => this.#commands.rasign2(input),
+      (input) => input.path,
+      options,
+    );
+  }
+
+  async inspectWithRadare2(
+    rawInput: unknown,
+    options: { readonly signal?: AbortSignal } = {},
+  ): Promise<Result<Evidence, AnalysisError>> {
+    const parsed = parseAnalysisInput(
+      "inspect_with_radare2",
+      rawInput,
+      radare2InspectInputSchema,
+    );
+    if (!parsed.ok) return parsed;
+    return this.#observeParsed(
+      "inspect_with_radare2",
+      parsed.value,
+      (input) => this.#commands.radare2Inspect(input),
+      (input) => input.path,
+      options,
+    );
+  }
+
+  async analyzeFunctionWithRadare2(
+    rawInput: unknown,
+    options: { readonly signal?: AbortSignal } = {},
+  ): Promise<Result<Evidence, AnalysisError>> {
+    const parsed = parseAnalysisInput(
+      "analyze_function_with_radare2",
+      rawInput,
+      radare2FunctionInputSchema,
+    );
+    if (!parsed.ok) return parsed;
+    const analysis = this.#functionAnalysis;
+    if (analysis === undefined)
+      return err(
+        new AnalysisCapabilityUnavailableError(
+          FUNCTION_ANALYSIS_PROVIDER_ID,
+          "analyze_function_with_radare2",
+          "The radare2 function dossier workflow is not configured.",
+        ),
+      );
+    const { command_timeout_ms: commandTimeoutMs, ...input } = parsed.value;
+    if (options.signal?.aborted)
+      return err(cancelledBy("analyze_function_with_radare2", options.signal));
+    if (this.#closing)
+      return err(
+        new AnalysisOutputError(
+          "analyze_function_with_radare2",
+          "Reverse-engineering service is closed.",
+        ),
+      );
+    if (
+      this.#activeOperations.size >=
+      MAX_CONCURRENT_REVERSE_ENGINEERING_OPERATIONS
+    )
+      return err(
+        this.#capacityRefusal("analyze_function_with_radare2", undefined),
+      );
+    return this.#track(
+      "analyze_function_with_radare2",
+      options.signal,
+      (signal) =>
+        this.#analyzeFunctionDossier(
+          parsed.value,
+          input,
+          analysis,
+          signal,
+          commandTimeoutMs,
+        ),
+    );
+  }
+
+  async #analyzeFunctionDossier(
+    parameters: Radare2FunctionInput,
+    input: Radare2FunctionInput,
+    analysis: Radare2FunctionAnalysisPort,
+    signal: AbortSignal,
+    commandTimeoutMs: number | undefined,
+  ): Promise<Result<Evidence, AnalysisError>> {
+    const absolutePath = absoluteCallerPath(input.path);
+    const cleanup = await this.retryCleanup("analyze_function_with_radare2");
+    if (!cleanup.ok) return cleanup;
+    let subject: EvidenceSubjectInput = unknownTarget("not-observed");
+    let analyzedDigest: string | undefined;
+    try {
+      analyzedDigest = await this.#digest(absolutePath, {
+        signal,
+        timeoutMs: commandTimeoutMs ?? DEFAULT_REVERSE_COMMAND_TIMEOUT_MS,
+        stat: this.#stat,
+      });
+      subject = {
+        path: absolutePath,
+        sha256: analyzedDigest,
+        format: "unknown",
+      };
+    } catch (cause) {
+      if (cause instanceof AnalysisTimeoutError) return err(cause);
+      if (cause instanceof AnalysisCancelledError) return err(cause);
+      if (
+        typeof cause === "object" &&
+        cause !== null &&
+        (cause as { code?: unknown }).code === "ETIMEDOUT"
+      )
+        return err(
+          new AnalysisTimeoutError(
+            "analyze_function_with_radare2",
+            commandTimeoutMs ?? DEFAULT_REVERSE_COMMAND_TIMEOUT_MS,
+            { cause },
+          ),
+        );
+      if (signal.aborted)
+        return err(cancelledBy("analyze_function_with_radare2", signal));
+      if (
+        typeof cause === "object" &&
+        cause !== null &&
+        (cause as { code?: unknown }).code === "EINVAL"
+      )
+        return err(
+          new AnalysisInputError("analyze_function_with_radare2", {
+            conformsToInputContract: true,
+            userMessage: `The dossier target is not a regular file: ${absolutePath}.`,
+            remediationAction: "Choose a regular file to analyze.",
+          }),
+        );
+    }
+    const analyzed = await analysis.analyze({
+      path: input.path,
+      function: input.function,
+      signal,
+      ...(commandTimeoutMs === undefined ? {} : { commandTimeoutMs }),
+    });
+    if (!analyzed.ok) {
+      if (
+        analyzed.error instanceof AnalysisOutputError &&
+        analyzed.error.partialObservation !== undefined
+      ) {
+        const carried = analyzed.error.partialObservation as
+          | { function_analysis?: Radare2FunctionAnalysis }
+          | undefined;
+        const value = carried?.function_analysis;
+        if (value !== undefined) {
+          let afterDigest: string | undefined;
+          if (analyzedDigest !== undefined) {
+            try {
+              afterDigest = await this.#digest(absolutePath, {
+                signal,
+                timeoutMs:
+                  commandTimeoutMs ?? DEFAULT_REVERSE_COMMAND_TIMEOUT_MS,
+                stat: this.#stat,
+              });
+            } catch {
+              afterDigest = undefined;
+            }
+          }
+          const evidenceSubject =
+            analyzedDigest !== undefined && afterDigest !== analyzedDigest
+              ? unknownTarget("not-observed")
+              : subject;
+          const evidence = createEvidence(evidenceSubject, value.provider, {
+            predicateType: "rea.reverse-engineering.function-analysis",
+            operation: "analyze_function_with_radare2",
+            parameters,
+            result: value,
+            limitations: [
+              "The function dossier ran in an ephemeral radare2 session; plugin-visible inputs and network access are not bound to Evidence.",
+              "Function names and addresses are resolved by the installed radare2 build and its analysis.",
+              ...(analyzedDigest === undefined
+                ? ["The analyzed artifact identity could not be established."]
+                : afterDigest === undefined
+                  ? [
+                      "The pre-run and post-run digests detect artifact changes across the analysis but cannot prove the exact bytes the session consumed.",
+                      "The artifact could not be re-read after analysis; whether the analyzed bytes are still at the path is unknown.",
+                    ]
+                  : [
+                      "The pre-run and post-run digests detect artifact changes across the analysis but cannot prove the exact bytes the session consumed.",
+                    ]),
+            ],
+          });
+          const bound = new AnalysisOutputError(
+            "analyze_function_with_radare2",
+            analyzed.error.reason,
+            {
+              cause: analyzed.error,
+              cleanupOnly: analyzed.error.cleanupOnly,
+              partialObservation:
+                evidence as unknown as OwnedPartialObservation,
+            },
+          );
+          return err(withInheritedCleanupOwnership(bound, analyzed.error));
+        }
+      }
+      return analyzed;
+    }
+    if (signal.aborted)
+      return err(cancelledBy("analyze_function_with_radare2", signal));
+    let afterDigest: string | undefined;
+    let recheckFailed = false;
+    if (analyzedDigest !== undefined) {
+      try {
+        afterDigest = await this.#digest(absolutePath, {
+          signal,
+          timeoutMs: commandTimeoutMs ?? DEFAULT_REVERSE_COMMAND_TIMEOUT_MS,
+          stat: this.#stat,
+        });
+      } catch (cause) {
+        if (signal.aborted || cause instanceof AnalysisCancelledError)
+          return err(cancelledBy("analyze_function_with_radare2", signal));
+        recheckFailed = true;
+      }
+    }
+    if (signal.aborted)
+      return err(cancelledBy("analyze_function_with_radare2", signal));
+    const changed =
+      analyzedDigest !== undefined &&
+      afterDigest !== undefined &&
+      afterDigest !== analyzedDigest;
+    if (changed || recheckFailed) subject = unknownTarget("not-observed");
+    return ok(
+      createEvidence(subject, analyzed.value.provider, {
+        predicateType: "rea.reverse-engineering.function-analysis",
+        operation: "analyze_function_with_radare2",
+        parameters,
+        result: analyzed.value,
+        limitations: [
+          "The function dossier ran in an ephemeral radare2 session; plugin-visible inputs and network access are not bound to Evidence.",
+          "Function names and addresses are resolved by the installed radare2 build and its analysis.",
+          ...(analyzedDigest === undefined
+            ? ["The analyzed artifact identity could not be established."]
+            : [
+                "The pre-run and post-run digests detect artifact changes across the analysis but cannot prove the exact bytes the session consumed.",
+              ]),
+          ...(changed
+            ? [
+                `The artifact changed during analysis (before sha256 ${String(analyzedDigest)}, after sha256 ${String(afterDigest)}); the analyzed version cannot be identified.`,
+              ]
+            : []),
+          ...(recheckFailed
+            ? [
+                `The artifact could not be re-read after analysis (pre-run sha256 ${String(analyzedDigest)}), so a concurrent change is unknown and the analyzed file is not identified.`,
+              ]
+            : []),
+        ],
+      }),
+    );
+  }
+
+  compareWithRadiff2Validated(
+    request: Radiff2Input,
+    options: { readonly signal?: AbortSignal } = {},
+  ): Promise<Result<Evidence, AnalysisError>> {
+    const {
+      command_timeout_ms: commandTimeoutMs,
+      max_output_bytes: maxOutputBytes,
+      ...input
+    } = request;
+    return this.#observe({
+      operation: "compare_with_radiff2",
+      selection: this.#commands.radiff2(input),
+      path: input.path_a,
+      pathField: "path_a",
+      secondPath: input.path_b,
+      secondPathField: "path_b",
+      parameters: request,
+      signal: options.signal,
+      timeoutMs: commandTimeoutMs ?? DEFAULT_REVERSE_COMMAND_TIMEOUT_MS,
+      outputBudgetBytes: maxOutputBytes ?? DEFAULT_REVERSE_COMMAND_OUTPUT_BYTES,
+    });
+  }
+
   #observe({
     selection,
     ...request
@@ -556,50 +1215,754 @@ export class ReverseEngineeringService {
     }
     if (
       this.#activeOperations.size >=
-        MAX_CONCURRENT_REVERSE_ENGINEERING_OPERATIONS ||
-      !this.#reservedOutput.tryCharge(outputBudgetBytes)
+      MAX_CONCURRENT_REVERSE_ENGINEERING_OPERATIONS
     )
       return Promise.resolve(
-        err(
-          new AnalysisResourceConstraintError(
-            operation,
-            "transport",
-            `Reverse-engineering capture capacity reached (${String(MAX_CONCURRENT_REVERSE_ENGINEERING_OPERATIONS)} operations or ${String(MAX_ACTIVE_CAPTURE_BYTES)} reserved output bytes).`,
+        err(this.#capacityRefusal(operation, outputBudgetBytes)),
+      );
+    if (!this.#reservedOutput.tryCharge(outputBudgetBytes))
+      return Promise.resolve(
+        err(this.#capacityRefusal(operation, outputBudgetBytes)),
+      );
+    return this.#track(
+      operation,
+      signal,
+      (operationSignal) =>
+        this.#observeProvider({
+          ...request,
+          profile: selection.value,
+          signal: operationSignal,
+        }),
+      () => this.#reservedOutput.refund(outputBudgetBytes),
+    );
+  }
+
+  #probeHelperBanner(
+    path: string,
+    environment: Readonly<NodeJS.ProcessEnv>,
+    signal: AbortSignal | undefined,
+    timeoutMs: number,
+  ): Promise<{
+    banner: string | undefined;
+    bannerInvalidUtf8: boolean;
+    bannerTruncated: boolean;
+    retained: ProbeRetention | undefined;
+    capacity: boolean;
+  }> {
+    return (async () => {
+      try {
+        const snapshot = await this.#runOwnedProbe(
+          probeSpawn(path, environment),
+          { timeoutMs, diagnosticBytes: 64 * 1024, acceptNonZeroExit: true },
+          { signal },
+        );
+        if (snapshot.exitCode !== 0)
+          return {
+            banner: undefined,
+            bannerInvalidUtf8: false,
+            bannerTruncated: false,
+            retained: undefined,
+            capacity: false,
+          };
+        if (signalled(snapshot))
+          return {
+            banner: undefined,
+            bannerInvalidUtf8: false,
+            bannerTruncated: false,
+            retained: undefined,
+            capacity: false,
+          };
+        return {
+          banner: capturedProviderOutput(snapshot).stdout,
+          bannerInvalidUtf8: snapshot.stdout.invalidUtf8 === true,
+          bannerTruncated: snapshot.diagnosticTruncated === true,
+          retained: undefined,
+          capacity: false,
+        };
+      } catch (cause: unknown) {
+        const retained = this.#retainProbeCleanup(cause);
+        const code =
+          cause instanceof OwnedCommandFailure &&
+          cause.reason === "process" &&
+          cause.snapshot === null &&
+          cause.cause instanceof Error
+            ? Reflect.get(cause.cause, "code")
+            : undefined;
+        return {
+          banner: undefined,
+          bannerInvalidUtf8: false,
+          bannerTruncated: false,
+          retained,
+          capacity:
+            retained === undefined &&
+            typeof code === "string" &&
+            PROBE_LAUNCH_CAPACITY_CODES.includes(code),
+        };
+      }
+    })();
+  }
+
+  #probeHelperLaunch(
+    path: string,
+    environment: Readonly<NodeJS.ProcessEnv>,
+    signal: AbortSignal | undefined,
+    deadlineAt?: number,
+    onRetained?: (retained: ProbeRetention) => void,
+  ): Promise<
+    | "runs"
+    | "broken"
+    | "not_a_helper"
+    | "timeout"
+    | "capacity"
+    | "stopping"
+    | "preparation"
+  > {
+    return (async () => {
+      let fsTimer: ReturnType<typeof setTimeout> | undefined;
+      const fsDeadline = new Promise<"timeout">((resolve) => {
+        fsTimer = setTimeout(
+          () => resolve("timeout"),
+          deadlineAt === undefined
+            ? 5_000
+            : Math.max(Math.ceil(deadlineAt - performance.now()), 1),
+        );
+      });
+      try {
+        const checked = await (async () => {
+          let onAbort: (() => void) | undefined;
+          const cancelled = new Promise<"cancelled">((resolve) => {
+            if (signal?.aborted) {
+              resolve("cancelled");
+              return;
+            }
+            if (signal === undefined) return;
+            onAbort = () => resolve("cancelled");
+            signal.addEventListener("abort", onAbort, { once: true });
+          });
+          try {
+            return await Promise.race([
+              (async () => {
+                try {
+                  await access(path, fsConstants.X_OK);
+                  if (!(await statPath(path)).isFile()) return "not_a_helper";
+                  return undefined;
+                } catch (cause: unknown) {
+                  const code =
+                    cause instanceof Error
+                      ? Reflect.get(cause, "code")
+                      : undefined;
+                  return typeof code === "string" &&
+                    PROBE_PATH_STOPPING_CODES.includes(code)
+                    ? "stopping"
+                    : "not_a_helper";
+                }
+              })(),
+              fsDeadline,
+              cancelled,
+            ]);
+          } finally {
+            if (onAbort !== undefined)
+              signal?.removeEventListener("abort", onAbort);
+          }
+        })();
+        if (checked === "cancelled") return "not_a_helper";
+        if (checked === "timeout") return "timeout";
+        if (checked === "stopping") return "stopping";
+        if (checked === "not_a_helper") return "not_a_helper";
+        if (signal?.aborted) return "not_a_helper";
+        if (deadlineAt !== undefined && performance.now() >= deadlineAt)
+          return "timeout";
+        try {
+          const snapshot = await this.#runOwnedProbe(
+            probeSpawn(path, environment),
             {
-              max_concurrent_operations:
-                MAX_CONCURRENT_REVERSE_ENGINEERING_OPERATIONS,
-              active_operations: this.#activeOperations.size,
+              timeoutMs:
+                deadlineAt === undefined
+                  ? 5_000
+                  : Math.max(Math.ceil(deadlineAt - performance.now()), 1),
+              diagnosticBytes: 64 * 1024,
+              acceptNonZeroExit: true,
+            },
+            { signal },
+          );
+          if (signalled(snapshot)) return "broken";
+          return snapshot.exitCode === 0 ? "runs" : "broken";
+        } catch (cause: unknown) {
+          const retained = this.#retainProbeCleanup(cause);
+          if (retained !== undefined) onRetained?.(retained);
+          if (retained?.preparation !== undefined) return "preparation";
+          if (cause instanceof OwnedCommandFailure) {
+            if (cause.reason === "timeout") return "timeout";
+            if (cause.reason === "cancelled") return "broken";
+            if (cause.reason === "process" && cause.snapshot === null) {
+              const code =
+                cause.cause instanceof Error
+                  ? Reflect.get(cause.cause, "code")
+                  : undefined;
+              if (
+                typeof code === "string" &&
+                PROBE_LAUNCH_CAPACITY_CODES.includes(code)
+              )
+                return "capacity";
+              if (
+                typeof code === "string" &&
+                PROBE_PATH_STOPPING_CODES.includes(code)
+              )
+                return "stopping";
+              return typeof code === "string" && code !== "ETIMEDOUT"
+                ? "not_a_helper"
+                : "broken";
+            }
+            return "broken";
+          }
+          return "not_a_helper";
+        }
+      } finally {
+        if (fsTimer !== undefined) clearTimeout(fsTimer);
+      }
+    })();
+  }
+
+  #retainProbeCleanup(cause: unknown): ProbeRetention | undefined {
+    const preparation = ownershipPreparationFailure(cause);
+    if (
+      !(cause instanceof OwnedCommandFailure) ||
+      cause.cleanupOwner === undefined ||
+      cause.cleanupFailure === null
+    )
+      return preparation === undefined
+        ? undefined
+        : {
+            owner: undefined,
+            reason: undefined,
+            resources: undefined,
+            preparation,
+            terminated: undefined,
+          };
+    const retained: ProbeRetention = {
+      owner: cause.cleanupOwner,
+      reason: cause.cleanupFailure,
+      resources: cause.resources,
+      preparation,
+      terminated: cause.reason,
+    };
+    this.#retainCleanupOwner(retained.owner, {
+      reason: retained.reason,
+      resources: retained.resources,
+    });
+    return retained;
+  }
+
+  #withProbeRetention(
+    retained: ProbeRetention | undefined,
+    failure: (cleanup: AnalysisCleanupObservation | undefined) => AnalysisError,
+    operation: ReverseEngineeringOperation,
+  ): AnalysisError {
+    const error = failure(
+      retained?.owner === undefined
+        ? undefined
+        : { reason: retained.reason, resources: retained.resources },
+    );
+    const bound =
+      retained?.preparation === undefined
+        ? error
+        : retainProcessInspectionCleanup(
+            retained.preparation.inspection,
+            error,
+            this.#inspectionResources,
+            operation,
+          );
+    return this.#registerCleanupFailure(bound, retained?.owner);
+  }
+
+  #probePreparationRefusal(
+    retained: ProbeRetention,
+    operation: ReverseEngineeringOperation,
+    timeoutMs: number,
+    repair: ReverseEngineeringCommandRepair,
+  ): AnalysisError {
+    const preparation = retained.preparation;
+    return this.#withProbeRetention(
+      retained,
+      () =>
+        (preparation === undefined
+          ? undefined
+          : ownershipPreparationError(
+              preparation,
+              commandFailureCode(preparation.cause),
+              operation,
+              timeoutMs,
+              repair,
+            )) ??
+        new AnalysisCapabilityUnavailableError(
+          "process-ownership",
+          "prepare_owned_process",
+          "Process ownership preparation failed before the helper probe started.",
+          { cause: preparation?.cause },
+        ),
+      operation,
+    );
+  }
+
+  async #probeCommandDependency(
+    operation: ReverseEngineeringOperation,
+    profile: ReverseEngineeringProviderCommand,
+    environment: Readonly<NodeJS.ProcessEnv>,
+    signal: AbortSignal | undefined,
+    timeoutMs: number,
+    deadlineAt: number,
+  ): Promise<AnalysisError | undefined> {
+    const probe = profile.dependencyProbe;
+    if (probe === undefined) return undefined;
+    const remainingBudgetMs = (): number =>
+      Math.ceil(deadlineAt - performance.now());
+    if (probe.helperBannerVersion !== undefined) {
+      if (remainingBudgetMs() <= 0)
+        return new AnalysisTimeoutError(operation, timeoutMs, {
+          ...reverseCommandTimeoutGuidance(profile.repair.provider, timeoutMs),
+        });
+      const probed = await this.#probeHelperBanner(
+        profile.executable,
+        environment,
+        signal,
+        Math.max(remainingBudgetMs(), 1),
+      );
+      if (probed.capacity)
+        return occupiedHostCapacityConstraint(
+          operation,
+          `The ${probe.command} banner probe could not start (host exhaustion); the host lacked capacity to launch it.`,
+          {},
+          {
+            remediationAction:
+              "Retry the request; the host's process and file capacity freed as other work finished. Running fewer reverse-engineering operations at once avoids a repeat. No restart is required.",
+          },
+        );
+      if (probed.retained !== undefined) {
+        if (probed.retained.preparation !== undefined)
+          return this.#probePreparationRefusal(
+            probed.retained,
+            operation,
+            timeoutMs,
+            profile.repair,
+          );
+        if (probed.retained.terminated === "timeout")
+          return this.#withProbeRetention(
+            probed.retained,
+            (cleanup) =>
+              new AnalysisTimeoutError(operation, timeoutMs, {
+                ...reverseCommandTimeoutGuidance(
+                  profile.repair.provider,
+                  timeoutMs,
+                ),
+                ...(cleanup === undefined ? {} : { cleanup }),
+              }),
+            operation,
+          );
+        return this.#withProbeRetention(
+          probed.retained,
+          (cleanup) =>
+            new AnalysisOutputError(
+              operation,
+              `The ${probe.command} banner probe could not confirm its helper stopped; the request stops so the retained cleanup can be retried.`,
+              {
+                cleanup: cleanup ?? {
+                  reason:
+                    "The banner probe's helper stop stays unconfirmed; its owner is retained for the cleanup retry.",
+                  resources: [],
+                },
+              },
+            ),
+          operation,
+        );
+      }
+      const banner = probed.banner;
+      const match =
+        banner === undefined ||
+        probed.bannerInvalidUtf8 ||
+        probed.bannerTruncated
+          ? undefined
+          : probe.helperBannerVersion.pattern.exec(
+              banner.split(/\r?\n/u, 1)[0] ?? "",
+            );
+      if (match !== null && match !== undefined) {
+        const [, major, minor, patch] = match;
+        const floor = probe.helperBannerVersion.floor;
+        if (
+          Number(major) > floor.major ||
+          (Number(major) === floor.major && Number(minor) > floor.minor) ||
+          (Number(major) === floor.major &&
+            Number(minor) === floor.minor &&
+            Number(patch) >= floor.patch)
+        )
+          return undefined;
+      }
+    }
+    const remaining = remainingBudgetMs();
+    if (remaining <= 0)
+      return new AnalysisTimeoutError(operation, timeoutMs, {
+        ...reverseCommandTimeoutGuidance(profile.repair.provider, timeoutMs),
+      });
+    const { outcome, retained } = await this.#dependencyOnPath(
+      probe.command,
+      environment,
+      signal,
+      remaining,
+      deadlineAt,
+    );
+    const refuse = (
+      failure: (
+        cleanup: AnalysisCleanupObservation | undefined,
+      ) => AnalysisError,
+    ): AnalysisError => this.#withProbeRetention(retained, failure, operation);
+    if (outcome === "found") return undefined;
+    if (outcome === "preparation" && retained !== undefined)
+      return this.#probePreparationRefusal(
+        retained,
+        operation,
+        timeoutMs,
+        profile.repair,
+      );
+    if (outcome === "broken")
+      return refuse(
+        (cleanup) =>
+          new AnalysisCapabilityUnavailableError(
+            profile.identity.id,
+            operation,
+            `The ${probe.command} helper on the search path started but failed (nonzero exit or signal death); the search would run without a working helper.`,
+            {
+              cleanup,
+              remediationAction: `Inspect why ${probe.command} -v fails, then repair or remove that entry from the search path.`,
+            },
+          ),
+      );
+    if (outcome === "stopping")
+      return refuse(
+        (cleanup) =>
+          new AnalysisCapabilityUnavailableError(
+            profile.identity.id,
+            operation,
+            `The ${probe.command} search stopped at a search-path entry it could not enter (operation not permitted or a symlink loop); the native PATH search stops there too.`,
+            {
+              cleanup,
+              remediationAction:
+                "Repair or remove that search-path entry, then retry.",
+            },
+          ),
+      );
+    if (outcome === "capacity")
+      return refuse((cleanup) =>
+        occupiedHostCapacityConstraint(
+          operation,
+          `The ${probe.command} helper probe could not start (host exhaustion); the host lacked capacity to launch it.`,
+          {},
+          {
+            cleanup,
+            remediationAction:
+              "Retry the request; the host's process and file capacity freed as other work finished. Running fewer reverse-engineering operations at once avoids a repeat. No restart is required.",
+          },
+        ),
+      );
+    if (outcome === "cancelled") {
+      if (!isAborted(signal)) return new AnalysisInputError(operation);
+      return refuse((cleanup) => cancelledBy(operation, signal, { cleanup }));
+    }
+    if (outcome === "timeout")
+      return refuse(
+        (cleanup) =>
+          new AnalysisTimeoutError(operation, timeoutMs, {
+            cleanup,
+            ...reverseCommandTimeoutGuidance(
+              profile.repair.provider,
+              timeoutMs,
+            ),
+          }),
+      );
+    const refusal = reverseCommandUnavailable(operation, {
+      identity: profile.identity,
+      repair: probe.repair,
+      command: probe.command,
+      reason: { kind: "not_found" },
+    });
+    return refusal;
+  }
+
+  async #dependencyOnPath(
+    command: string,
+    environment: Readonly<NodeJS.ProcessEnv>,
+    signal: AbortSignal | undefined,
+    timeoutMs: number,
+    deadlineAt: number,
+  ): Promise<{
+    outcome:
+      | "found"
+      | "missing"
+      | "timeout"
+      | "cancelled"
+      | "broken"
+      | "capacity"
+      | "stopping"
+      | "preparation";
+    retained: ProbeRetention | undefined;
+  }> {
+    let retained: ProbeRetention | undefined;
+    const settled = (
+      outcome:
+        | "found"
+        | "missing"
+        | "timeout"
+        | "cancelled"
+        | "broken"
+        | "capacity"
+        | "stopping"
+        | "preparation",
+    ) => ({ outcome, retained });
+    if (signal?.aborted) return settled("cancelled");
+    const listed =
+      HOST_PLATFORM.platform === "win32"
+        ? windowsPathCandidates(command, environment)
+        : ok([
+            ...posixPathCandidates(
+              command,
+              environment.PATH ?? DEFAULT_POSIX_SEARCH_PATH,
+              {
+                relativeEntries: "resolve",
+              },
+            ),
+          ]);
+    if (!listed.ok) return settled("missing");
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<"timeout">((resolve) => {
+      timer = setTimeout(
+        () => resolve("timeout"),
+        Math.max(Math.ceil(deadlineAt - performance.now()), 1),
+      );
+    });
+    let onAbort: (() => void) | undefined;
+    const cancelledPromise =
+      signal === undefined || signal.aborted
+        ? undefined
+        : new Promise<"cancelled">((resolve) => {
+            onAbort = () => resolve("cancelled");
+            signal.addEventListener("abort", onAbort, { once: true });
+          });
+    try {
+      for (const candidate of listed.value) {
+        const probePromise = this.#probeHelperLaunch(
+          candidate.path,
+          environment,
+          signal,
+          deadlineAt,
+          (record) => {
+            retained = record;
+          },
+        );
+        const outcome = await Promise.race([
+          probePromise,
+          deadline,
+          ...(cancelledPromise === undefined ? [] : [cancelledPromise]),
+        ]);
+        if (isProbeOutcome(outcome) || outcome === "cancelled")
+          await probePromise;
+        if (outcome === "timeout") return settled("timeout");
+        if (outcome === "cancelled") return settled("cancelled");
+        if (outcome === "preparation") return settled("preparation");
+        if (outcome === "capacity") return settled("capacity");
+        if (outcome === "stopping") return settled("stopping");
+        if (outcome === "broken") return settled("broken");
+        if (outcome === "runs") return settled("found");
+      }
+      return settled("missing");
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+      if (onAbort !== undefined) signal?.removeEventListener("abort", onAbort);
+    }
+  }
+
+  async #resolveOnOriginalPath(
+    operation: ReverseEngineeringOperation,
+    profile: ReverseEngineeringProviderCommand,
+    command: string,
+    environment: Readonly<NodeJS.ProcessEnv>,
+    signal: AbortSignal | undefined,
+    timeoutMs: number,
+    deadlineAt: number,
+  ): Promise<Result<string, AnalysisError>> {
+    let retained: ProbeRetention | undefined;
+    const refuse = (
+      failure: (
+        cleanup: AnalysisCleanupObservation | undefined,
+      ) => AnalysisError,
+    ): Result<never, AnalysisError> =>
+      err(this.#withProbeRetention(retained, failure, operation));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<"timeout">((resolve) => {
+      timer = setTimeout(
+        () => resolve("timeout"),
+        Math.max(Math.ceil(deadlineAt - performance.now()), 1),
+      );
+    });
+    let onAbort: (() => void) | undefined;
+    const cancelledPromise =
+      signal === undefined || signal.aborted
+        ? undefined
+        : new Promise<"cancelled">((resolve) => {
+            onAbort = () => resolve("cancelled");
+            signal.addEventListener("abort", onAbort, { once: true });
+          });
+    try {
+      for (const candidate of posixPathCandidates(
+        command,
+        this.#environment.PATH ?? DEFAULT_POSIX_SEARCH_PATH,
+        { relativeEntries: "resolve" },
+      )) {
+        const probePromise = this.#probeHelperLaunch(
+          candidate.path,
+          environment,
+          signal,
+          deadlineAt,
+          (record) => {
+            retained = record;
+          },
+        );
+        const outcome = await Promise.race([
+          probePromise,
+          deadline,
+          ...(cancelledPromise === undefined ? [] : [cancelledPromise]),
+        ]);
+        if (isProbeOutcome(outcome) || outcome === "cancelled")
+          await probePromise;
+        if (outcome === "timeout")
+          return refuse(
+            (cleanup) =>
+              new AnalysisTimeoutError(operation, timeoutMs, {
+                cleanup,
+                ...reverseCommandTimeoutGuidance(
+                  profile.repair.provider,
+                  timeoutMs,
+                ),
+              }),
+          );
+        if (outcome === "cancelled" && isAborted(signal))
+          return refuse((cleanup) =>
+            cancelledBy(operation, signal, { cleanup }),
+          );
+        if (outcome === "capacity")
+          return refuse((cleanup) =>
+            occupiedHostCapacityConstraint(
+              operation,
+              `The ${command} helper probe could not start (host exhaustion); the host lacked capacity to launch it.`,
+              {},
+              {
+                cleanup,
+                remediationAction:
+                  "Retry the request; the host's process and file capacity freed as other work finished. Running fewer reverse-engineering operations at once avoids a repeat. No restart is required.",
+              },
+            ),
+          );
+        if (outcome === "runs") return ok(candidate.path);
+        if (outcome === "preparation" && retained !== undefined)
+          return err(
+            this.#probePreparationRefusal(
+              retained,
+              operation,
+              timeoutMs,
+              profile.repair,
+            ),
+          );
+        if (outcome === "broken")
+          return refuse(
+            (cleanup) =>
+              new AnalysisCapabilityUnavailableError(
+                profile.identity.id,
+                operation,
+                `The ${command} helper on the search path started but failed (nonzero exit or signal death); the search would run the same broken helper.`,
+                {
+                  cleanup,
+                  remediationAction: `Inspect why ${command} fails, then repair or remove that entry from the search path.`,
+                },
+              ),
+          );
+        if (outcome === "stopping")
+          return refuse(
+            (cleanup) =>
+              new AnalysisCapabilityUnavailableError(
+                profile.identity.id,
+                operation,
+                `The ${command} search stopped at a search-path entry it could not enter (operation not permitted or a symlink loop); the native PATH search stops there too.`,
+                {
+                  cleanup,
+                  remediationAction:
+                    "Repair or remove that search-path entry, then retry.",
+                },
+              ),
+          );
+      }
+      return err(
+        reverseCommandUnavailable(operation, {
+          identity: profile.identity,
+          repair: profile.repair,
+          command,
+          reason: { kind: "not_found" },
+        }),
+      );
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+      if (onAbort !== undefined) signal?.removeEventListener("abort", onAbort);
+    }
+  }
+  #capacityRefusal(
+    operation: string,
+    outputBudgetBytes: number | undefined,
+  ): AnalysisResourceConstraintError {
+    const withBudget = outputBudgetBytes !== undefined;
+    return new AnalysisResourceConstraintError(
+      operation,
+      "transport",
+      withBudget
+        ? `Reverse-engineering capture capacity reached (${String(MAX_CONCURRENT_REVERSE_ENGINEERING_OPERATIONS)} operations or ${String(MAX_ACTIVE_CAPTURE_BYTES)} reserved output bytes).`
+        : `Reverse-engineering active-operation capacity reached (${String(MAX_CONCURRENT_REVERSE_ENGINEERING_OPERATIONS)} operations).`,
+      {
+        max_concurrent_operations:
+          MAX_CONCURRENT_REVERSE_ENGINEERING_OPERATIONS,
+        active_operations: this.#activeOperations.size,
+        ...(withBudget
+          ? {
               max_active_capture_bytes: MAX_ACTIVE_CAPTURE_BYTES,
               reserved_output_bytes: this.#reservedOutput.used,
               requested_output_bytes: outputBudgetBytes,
-            },
-            {
-              retryable: true,
-              measuredExhaustion: true,
-              remediationAction: `Wait for active objdump or rizin work to finish, then retry, or lower max_output_bytes to fit the ${String(MAX_ACTIVE_CAPTURE_BYTES)}-byte aggregate capture admission. This live capacity has no runtime override; command_timeout_ms does not raise it. No restart is required.`,
-            },
-          ),
-        ),
-      );
+            }
+          : {}),
+      },
+      {
+        retryable: true,
+        measuredExhaustion: true,
+        remediationAction: withBudget
+          ? `Wait for active reverse-engineering work to finish, then retry, or lower max_output_bytes to fit the ${String(MAX_ACTIVE_CAPTURE_BYTES)}-byte aggregate capture admission. This live capacity has no runtime override; command_timeout_ms does not raise it. No restart is required.`
+          : "Wait for active reverse-engineering work to finish, then retry. This live capacity has no runtime override. No restart is required.",
+      },
+    );
+  }
+
+  #track(
+    operation: string,
+    caller: AbortSignal | undefined,
+    run: (signal: AbortSignal) => Promise<Result<Evidence, AnalysisError>>,
+    release?: () => void,
+  ): Promise<Result<Evidence, AnalysisError>> {
     const controller = new AbortController();
     let subscription: Disposable | undefined;
-    const relayAbort = (): void => controller.abort(signal?.reason);
-    if (signal instanceof AbortSignal) {
-      if (signal.aborted) relayAbort();
-      else subscription = addAbortListener(signal, relayAbort);
+    const relayAbort = (): void => controller.abort(caller?.reason);
+    if (caller instanceof AbortSignal) {
+      if (caller.aborted) relayAbort();
+      else subscription = addAbortListener(caller, relayAbort);
     }
     const operationSignal =
-      signal === undefined || signal instanceof AbortSignal
+      caller === undefined || caller instanceof AbortSignal
         ? controller.signal
-        : signal;
-    const running = this.#observeProvider({
-      ...request,
-      profile: selection.value,
-      signal: operationSignal,
-    });
-    const tracked = running
+        : caller;
+    const tracked = run(operationSignal)
       .then((result) =>
-        !result.ok && operationSignal?.aborted
+        !result.ok && operationSignal.aborted
           ? err(
               analysisErrorWithCancellation(
                 result.error,
@@ -611,7 +1974,7 @@ export class ReverseEngineeringService {
       .finally(() => {
         subscription?.[Symbol.dispose]();
         this.#activeOperations.delete(controller);
-        this.#reservedOutput.refund(outputBudgetBytes);
+        release?.();
       });
     this.#activeOperations.set(controller, tracked);
     return tracked;
@@ -624,100 +1987,172 @@ export class ReverseEngineeringService {
       operation,
       profile,
       path,
+      pathField,
+      secondPath,
       parameters,
       signal,
       timeoutMs,
       outputBudgetBytes,
     } = request;
-    const { executable: command, arguments: args } = profile;
+    const { executable: command } = profile;
     const { provider, setting } = profile.repair;
-    const hash = (file: string): Promise<string> =>
-      this.#digest(file, { signal, timeoutMs, stat: this.#stat });
     if (signal?.aborted) return err(cancelledBy(operation, signal));
+    const requestDeadlineAt = performance.now() + timeoutMs;
+    const remainingMs = (): number =>
+      Math.max(Math.ceil(requestDeadlineAt - performance.now()), 1);
     const cleanup = await this.retryCleanup(operation);
     if (!cleanup.ok) return cleanup;
-    const absolutePath =
-      path === undefined ? undefined : absoluteCallerPath(path);
-    let digest: string | undefined;
-    try {
-      if (absolutePath !== undefined) digest = await hash(absolutePath);
-    } catch (cause) {
-      const code = commandFailureCode(cause);
-      if (preflightCancelled(signal, cause, code))
-        return err(
-          cancelledBy(
-            operation,
-            carriedReason(callerCancellationCause(signal, cause)),
-          ),
-        );
-      if (code === "EACCES" || code === "EPERM") {
-        const deniedPath = absolutePath === undefined ? command : absolutePath;
-        return err(
-          new AnalysisAccessDeniedError(operation, deniedPath, code, {
-            cause,
-          }),
-        );
-      }
-      if (code === "ETIMEDOUT")
-        return err(
-          new AnalysisTimeoutError(operation, timeoutMs, {
-            cause,
-            ...reverseCommandTimeoutGuidance(provider, timeoutMs),
-          }),
-        );
-      if (
-        code !== "ENOENT" &&
-        code !== "ENOTDIR" &&
-        code !== "EINVAL" &&
-        code !== "ELOOP" &&
-        code !== "ENAMETOOLONG"
-      ) {
-        if (cause instanceof AnalysisError) return err(cause);
-        return err(
-          new ProviderAdapterError(profile.identity.id, operation, {
-            cause,
-            diagnostics: {
-              phase: "target_preflight",
-              ...(code === undefined ? {} : { system_code: code }),
-            },
-          }),
-        );
-      }
-      const targetReason =
-        code === "EINVAL"
-          ? "The selected target is not a regular file."
-          : code === "ELOOP"
-            ? "The selected target path contains a symbolic-link loop."
-            : code === "ENAMETOOLONG"
-              ? "The selected target path is too long."
-              : "The selected target was not found.";
+    if (performance.now() >= requestDeadlineAt)
       return err(
-        new AnalysisInputError(
-          operation,
-          {
-            cause,
-            userMessage: `${targetReason} Selected path: ${absolutePath}. Check the path and choose a readable regular file before retrying.`,
-          },
-          [
-            {
-              path: ["path"],
-              reason: "invalid_value",
-              message: `${targetReason}${code === undefined ? "" : ` (host error ${code})`}`,
-            },
-          ],
-        ),
+        new AnalysisTimeoutError(operation, timeoutMs, {
+          ...reverseCommandTimeoutGuidance(provider, timeoutMs),
+        }),
       );
-    }
     const environment = {
       ...this.#environment,
       ...profile.environmentOverrides,
     };
-    const identified = await this.#identifyProvider(
+    const hash = (file: string): Promise<string> =>
+      this.#digest(file, {
+        signal,
+        timeoutMs: remainingMs(),
+        stat: this.#stat,
+      });
+    let launchProfile = profile;
+    if (
+      HOST_PLATFORM.platform !== "win32" &&
+      profile.environmentOverrides?.PATH !== undefined &&
+      !posix.isAbsolute(profile.executable) &&
+      !profile.executable.includes("/")
+    ) {
+      const resolved = await this.#resolveOnOriginalPath(
+        operation,
+        profile,
+        profile.executable,
+        environment,
+        signal,
+        timeoutMs,
+        requestDeadlineAt,
+      );
+      if (!resolved.ok) return resolved;
+      launchProfile = { ...profile, executable: resolved.value };
+    }
+    if (
+      profile.repair.provider === "rasm2" &&
+      (parameters as { bits?: unknown }).bits !== undefined
+    )
+      for (const key of Object.keys(environment))
+        if (key.toUpperCase() === "RASM2_BITS") delete environment[key];
+    const dependency = await this.#probeCommandDependency(
       operation,
-      profile,
+      launchProfile,
       environment,
       signal,
       timeoutMs,
+      requestDeadlineAt,
+    );
+    if (dependency !== undefined) return err(dependency);
+    const preflightDialect = (
+      field: "path" | "path_a" | "path_b",
+      absolute: string,
+    ): ProviderFailureDialect => ({
+      providerId: profile.identity.id,
+      operation,
+      recognise: (cause, details) => {
+        const code = commandFailureCode(cause);
+        if (preflightCancelled(signal, cause, code))
+          return cancelledBy(
+            operation,
+            carriedReason(callerCancellationCause(signal, cause)),
+          );
+        if (code === "EACCES" || code === "EPERM")
+          return new AnalysisAccessDeniedError(operation, absolute, code, {
+            cause,
+          });
+        if (code === "ETIMEDOUT")
+          return new AnalysisTimeoutError(operation, timeoutMs, {
+            cause,
+            ...reverseCommandTimeoutGuidance(provider, timeoutMs),
+          });
+        if (
+          code !== "ENOENT" &&
+          code !== "ENOTDIR" &&
+          code !== "EINVAL" &&
+          code !== "ELOOP" &&
+          code !== "ENAMETOOLONG"
+        )
+          return undefined;
+        const targetReason =
+          code === "EINVAL"
+            ? "The selected target is not a regular file."
+            : code === "ELOOP"
+              ? "The selected target path contains a symbolic-link loop."
+              : code === "ENAMETOOLONG"
+                ? "The selected target path is too long."
+                : "The selected target was not found.";
+        return new AnalysisInputError(
+          operation,
+          {
+            cause,
+            userMessage: `${targetReason} Selected ${field}: ${absolute}. Check the path and choose a readable regular file before retrying.`,
+          },
+          [
+            {
+              path: [field],
+              reason: "invalid_value",
+              message: `${targetReason}${code === undefined ? "" : ` (host error ${code})`}`,
+            },
+          ],
+        );
+      },
+      unclassified: (cause) => {
+        const code = commandFailureCode(cause);
+        return new ProviderAdapterError(profile.identity.id, operation, {
+          cause,
+          diagnostics: {
+            phase: "target_preflight",
+            ...(code === undefined ? {} : { system_code: code }),
+          },
+        });
+      },
+      file: { path: absolute, description: "the selected target" },
+    });
+    const absolutePath =
+      path === undefined ? undefined : absoluteCallerPath(path);
+    let digest: string | undefined;
+    let secondDigest: string | undefined;
+    let secondDigestPath: string | undefined;
+    try {
+      if (absolutePath !== undefined) digest = await hash(absolutePath);
+    } catch (cause) {
+      return err(
+        classifyProviderFailure(
+          cause,
+          preflightDialect(pathField ?? "path", absolutePath ?? command),
+        ),
+      );
+    }
+    if (secondPath !== undefined) {
+      const secondAbsolute = absoluteCallerPath(secondPath);
+      try {
+        secondDigest = await hash(secondAbsolute);
+        secondDigestPath = secondAbsolute;
+      } catch (cause) {
+        return err(
+          classifyProviderFailure(
+            cause,
+            preflightDialect("path_b", secondAbsolute),
+          ),
+        );
+      }
+    }
+    const identified = await this.#identifyProvider(
+      operation,
+      launchProfile,
+      environment,
+      signal,
+      timeoutMs,
+      requestDeadlineAt,
       outputBudgetBytes,
       hash,
     );
@@ -730,6 +2165,15 @@ export class ReverseEngineeringService {
     if (!identified.ok)
       return err(identified.error.retainDiagnostics(selection));
     const identification = identified.value;
+    const args = identification.arguments;
+    const launchBudgetMs = Math.ceil(requestDeadlineAt - performance.now());
+    if (launchBudgetMs <= 0)
+      return err(
+        new AnalysisTimeoutError(operation, timeoutMs, {
+          ...reverseCommandTimeoutGuidance(provider, timeoutMs),
+        }).retainDiagnostics({ ...selection, ...identification.parameters }),
+      );
+    const launchTimeoutMs = Math.max(launchBudgetMs, 1);
     let stdout = "";
     let stderr = "";
     let stdoutBytes = 0;
@@ -751,7 +2195,7 @@ export class ReverseEngineeringService {
       const output = await this.#run(identification.executable, args, {
         env: environment,
         signal,
-        timeout: timeoutMs,
+        timeout: launchTimeoutMs,
         maxBuffer: outputBudgetBytes,
       });
       stdout = output.stdout;
@@ -1132,6 +2576,14 @@ export class ReverseEngineeringService {
         digestAfterTimedOut = commandFailureCode(cause) === "ETIMEDOUT";
       }
     }
+    let secondDigestAfter: string | null = null;
+    if (secondDigestPath !== undefined && !cleanupIncomplete) {
+      try {
+        secondDigestAfter = await hash(secondDigestPath);
+      } catch {
+        secondDigestAfter = null;
+      }
+    }
     if (signal?.aborted && failure === undefined) {
       failure = cancelledBy(operation, signal, {
         capturedOutput: {
@@ -1148,6 +2600,12 @@ export class ReverseEngineeringService {
       exitCode = null;
       completionStatus = "unknown";
     }
+    const secondChanged =
+      secondDigest === undefined
+        ? null
+        : secondDigestAfter === null
+          ? null
+          : secondDigestAfter !== secondDigest;
     const artifactChanged =
       absolutePath === undefined
         ? null
@@ -1177,6 +2635,13 @@ export class ReverseEngineeringService {
       completion_status: completionStatus,
       artifact_sha256_after: absolutePath === undefined ? null : digestAfter,
       artifact_changed: absolutePath === undefined ? null : artifactChanged,
+      ...(secondDigest === undefined
+        ? {}
+        : {
+            path_b_sha256: secondDigest,
+            path_b_sha256_after: secondDigestAfter,
+            path_b_changed: secondChanged,
+          }),
       ...(rejection === undefined ? {} : { refusal: rejection.refusal }),
     };
     const limitations = [
@@ -1238,6 +2703,13 @@ export class ReverseEngineeringService {
                   : POST_RUN_ARTIFACT_UNREADABLE,
           ]
         : []),
+      ...(secondDigest !== undefined && secondDigestAfter === null
+        ? [
+            cleanupIncomplete
+              ? "The post-run digest of path_b was not captured because owned provider cleanup was incomplete at observation time; whether path_b changed during the call is unknown."
+              : "The post-run digest of path_b could not be captured; whether path_b changed during the call is unknown.",
+          ]
+        : []),
     ];
     const evidence = createEvidence(
       absolutePath === undefined || digest === undefined
@@ -1248,17 +2720,7 @@ export class ReverseEngineeringService {
         predicateType: "rea.reverse-engineering.command-observation",
         operation,
         parameters: {
-          ...(absolutePath === undefined
-            ? {
-                operation: "architectures",
-                ...(typeof parameters.max_output_bytes === "number"
-                  ? { max_output_bytes: parameters.max_output_bytes }
-                  : {}),
-                ...(typeof parameters.command_timeout_ms === "number"
-                  ? { command_timeout_ms: parameters.command_timeout_ms }
-                  : {}),
-              }
-            : parameters),
+          ...parameters,
           provider_executable: command,
           ...identification.parameters,
           command_arguments: [...args],
@@ -1292,16 +2754,19 @@ export class ReverseEngineeringService {
     environment: NodeJS.ProcessEnv,
     signal: AbortSignal | undefined,
     timeoutMs: number,
+    deadlineAt: number,
     outputBudgetBytes: number,
     hash: (file: string) => Promise<string>,
   ): Promise<Result<ProviderIdentification, AnalysisError>> {
     const probe = profile.versionProbe;
+    const remainingMs = (): number => Math.ceil(deadlineAt - performance.now());
     const unidentified = (
       reason: string,
       executable = profile.executable,
       observed?: Readonly<Record<string, JsonValue>>,
     ): ProviderIdentification => ({
       executable,
+      arguments: profile.arguments,
       identity: profile.identity,
       limitations: [
         `The executable implementation, version and supported formats are unknown because ${reason}.`,
@@ -1316,13 +2781,33 @@ export class ReverseEngineeringService {
           : { ...observed, provider_identity: "assumed" },
       observed: observed !== undefined,
     });
+    const refuseIfRequired = (
+      reason: string,
+      observed?: Readonly<Record<string, JsonValue>>,
+    ): Result<undefined, AnalysisError> => {
+      const refusal = probe?.requiresIdentification?.(profile.arguments);
+      if (refusal === undefined) return ok(undefined);
+      return err(
+        new AnalysisCapabilityUnavailableError(
+          profile.identity.id,
+          operation,
+          `the executable identity could not be established (${reason}): ${refusal.reason}`,
+          {
+            retry: "change_first",
+            userMessage: refusal.userMessage,
+            remediationAction: refusal.remediationAction,
+            diagnostics: observed ?? {},
+          },
+        ),
+      );
+    };
     if (probe === undefined)
       return ok(unidentified("no reliable identity probe was performed"));
     const lookup = await this.#lookup(
       profile.executable,
       () => process.cwd(),
       environment,
-      { signal, timeoutMs },
+      { signal, timeoutMs: Math.max(remainingMs(), 1) },
     );
     if (lookup.status === "interrupted") {
       const diagnostics = {
@@ -1349,7 +2834,12 @@ export class ReverseEngineeringService {
           `its lookup could not use PATHEXT entry ${JSON.stringify(lookup.extension)}`,
         ),
       );
-    if (lookup.status === "denied")
+    if (lookup.status === "denied") {
+      const refused = refuseIfRequired(
+        `the executable could not be inspected (${lookup.code})`,
+        { provider_executable_path: lookup.path },
+      );
+      if (!refused.ok) return refused;
       return ok(
         unidentified(
           `the executable could not be inspected (${lookup.code})`,
@@ -1357,6 +2847,7 @@ export class ReverseEngineeringService {
           { provider_executable_path: lookup.path },
         ),
       );
+    }
     if (lookup.status !== "found") {
       const missing = lookup.status === "missing" ? lookup : undefined;
       const stopped = missing?.stoppedAt;
@@ -1392,6 +2883,15 @@ export class ReverseEngineeringService {
                 : { executable_lookup_code: stopped.code }),
             }),
       };
+      const refused = refuseIfRequired(
+        lookup.status === "no-working-directory"
+          ? "the executable lookup needed the working directory, which could not be read"
+          : stopped === undefined
+            ? "the executable could not be located"
+            : `the executable lookup stopped at ${stopped.candidate}`,
+        Object.keys(observed).length === 0 ? undefined : observed,
+      );
+      if (!refused.ok) return refused;
       return ok(
         unidentified(
           lookup.status === "no-working-directory"
@@ -1434,6 +2934,11 @@ export class ReverseEngineeringService {
             ),
           }),
         );
+      const refused = refuseIfRequired(
+        `the executable could not be read${code === undefined ? "" : ` (${String(code)})`}`,
+        { provider_executable_path: lookup.path },
+      );
+      if (!refused.ok) return refused;
       return ok(
         unidentified(
           `the executable could not be read${code === undefined ? "" : ` (${String(code)})`}`,
@@ -1446,20 +2951,39 @@ export class ReverseEngineeringService {
       provider_executable_path: lookup.path,
       provider_executable_sha256: sha256,
     };
+    if (remainingMs() <= 0)
+      return err(
+        new AnalysisTimeoutError(operation, timeoutMs, {
+          ...reverseCommandTimeoutGuidance(profile.repair.provider, timeoutMs),
+        }),
+      );
     const outcome = await this.#runVersionProbe(
       operation,
       profile.identity.id,
       profile.repair,
       lookup.path,
       probe,
+      profile.arguments,
       environment,
       signal,
+      Math.max(remainingMs(), 1),
       timeoutMs,
-      outputBudgetBytes,
+      VERSION_PROBE_CAPTURE_BYTES,
     );
     if (!outcome.ok) return err(outcome.error.retainDiagnostics(parameters));
     const completed = outcome.value;
-    if (completed.status === "not-started")
+    if (completed.status === "not-started") {
+      const refused = refuseIfRequired(
+        `${lookup.path} did not start (${completed.code})`,
+        {
+          executable_lookup_candidate: lookup.path,
+          executable_lookup_code: completed.code,
+          ...(lookup.selectedPath === undefined
+            ? {}
+            : { executable_lookup_candidate_sha256: sha256 }),
+        },
+      );
+      if (!refused.ok) return refused;
       return ok(
         lookup.selectedPath === undefined
           ? unidentified(
@@ -1477,7 +3001,61 @@ export class ReverseEngineeringService {
               parameters,
             ),
       );
-    if (completed.status !== "read" && completed.status !== "unrecognized")
+    }
+    if (completed.status !== "read" && completed.status !== "unrecognized") {
+      if (completed.status === "timed-out") {
+        const probeDetail = `its version probe (${probe.arguments.join(" ")}) timed out`;
+        const refused = refuseIfRequired(probeDetail, {
+          ...parameters,
+          provider_version_probe: completed.diagnostics,
+        });
+        if (!refused.ok)
+          return err(
+            new AnalysisTimeoutError(operation, timeoutMs, {
+              cause: refused.error,
+              diagnostics: {
+                ...parameters,
+                provider_version_probe: completed.diagnostics,
+              },
+              ...reverseCommandTimeoutGuidance(
+                profile.repair.provider,
+                timeoutMs,
+              ),
+            }),
+          );
+        return ok(
+          unidentified(probeDetail, lookup.path, {
+            ...parameters,
+            provider_version_probe: completed.diagnostics,
+          }),
+        );
+      }
+      const probeCode = completed.diagnostics.error_code;
+      if (
+        completed.status === "failed" &&
+        typeof probeCode === "string" &&
+        ["EAGAIN", "EMFILE", "ENFILE", "ENOMEM"].includes(probeCode)
+      )
+        return err(
+          occupiedHostCapacityConstraint(
+            operation,
+            `The ${profile.identity.id} version probe could not start (${probeCode}); the host lacked capacity to launch it.`,
+            {
+              ...parameters,
+              provider_version_probe: completed.diagnostics,
+              error_code: probeCode,
+            },
+            {
+              remediationAction:
+                "Retry the request; the host's process and file capacity freed as other work finished. Running fewer reverse-engineering operations at once avoids a repeat. No restart is required.",
+            },
+          ),
+        );
+      const refused = refuseIfRequired(
+        `its version probe (${probe.arguments.join(" ")}) ${VERSION_PROBE_FAILURE_REASONS[completed.status]}`,
+        { ...parameters, provider_version_probe: completed.diagnostics },
+      );
+      if (!refused.ok) return refused;
       return ok(
         unidentified(
           `its version probe (${probe.arguments.join(" ")}) ${VERSION_PROBE_FAILURE_REASONS[completed.status]}`,
@@ -1485,22 +3063,43 @@ export class ReverseEngineeringService {
           { ...parameters, provider_version_probe: completed.diagnostics },
         ),
       );
+    }
     const banner = `its ${probe.arguments.join(" ")} banner`;
     const bannerParameters = {
       ...parameters,
       provider_version_banner: completed.banner,
       provider_version_banner_truncated: completed.bannerTruncated,
     };
-    if (completed.status === "unrecognized")
+    if (completed.status === "unrecognized") {
+      const refusal = probe.requiresIdentification?.(profile.arguments);
+      if (refusal !== undefined)
+        return err(
+          new AnalysisCapabilityUnavailableError(
+            profile.identity.id,
+            operation,
+            `${banner} did not identify the tool: ${refusal.reason}`,
+            {
+              retry: "change_first",
+              userMessage: refusal.userMessage,
+              remediationAction: refusal.remediationAction,
+              diagnostics: {
+                ...bannerParameters,
+                provider_version_probe: completed.diagnostics,
+              },
+            },
+          ),
+        );
       return ok(
         unidentified(`${banner} did not identify the tool`, lookup.path, {
           ...bannerParameters,
           provider_version_probe: completed.diagnostics,
         }),
       );
+    }
     const { identification } = completed;
     return ok({
       executable: lookup.path,
+      arguments: identification.arguments ?? profile.arguments,
       identity: identification.identity,
       limitations: [
         `The executable version comes from ${banner}; supported formats remain unknown.`,
@@ -1518,9 +3117,11 @@ export class ReverseEngineeringService {
     repair: ReverseEngineeringCommandRepair,
     executable: string,
     probe: NonNullable<ReverseEngineeringProviderCommand["versionProbe"]>,
+    commandArguments: readonly string[],
     environment: NodeJS.ProcessEnv,
     signal: AbortSignal | undefined,
     timeoutMs: number,
+    configuredTimeoutMs: number,
     outputBudgetBytes: number,
   ): Promise<Result<VersionProbeOutcome, AnalysisError>> {
     try {
@@ -1543,7 +3144,7 @@ export class ReverseEngineeringService {
       const identification =
         banner.truncated || output.outputTruncated === true
           ? undefined
-          : probe.identify(line.trim());
+          : probe.identify(line.trim(), commandArguments);
       return ok(
         identification === undefined
           ? {
@@ -1576,7 +3177,7 @@ export class ReverseEngineeringService {
                 preparation,
                 code,
                 operation,
-                timeoutMs,
+                configuredTimeoutMs,
                 repair,
               )
             : classifyLaunchFailure(capacity, {
@@ -1623,10 +3224,13 @@ export class ReverseEngineeringService {
         return err(
           this.#registerCleanupFailure(
             code === "ETIMEDOUT"
-              ? new AnalysisTimeoutError(operation, timeoutMs, {
+              ? new AnalysisTimeoutError(operation, configuredTimeoutMs, {
                   cause,
                   ...probeOutput,
-                  ...reverseCommandTimeoutGuidance(repair.provider, timeoutMs),
+                  ...reverseCommandTimeoutGuidance(
+                    repair.provider,
+                    configuredTimeoutMs,
+                  ),
                 })
               : new AnalysisOutputError(
                   operation,
@@ -1648,6 +3252,18 @@ export class ReverseEngineeringService {
     }
   }
 
+  #retainCleanupOwner(
+    owner: RetainedCleanupOwner,
+    cleanup: AnalysisCleanupObservation,
+  ): void {
+    this.#pendingCleanup.set(owner, {
+      observation: cleanup,
+      release:
+        this.#pendingCleanup.get(owner)?.release ??
+        new AnalysisCleanupRelease(),
+    });
+  }
+
   #registerCleanupFailure(
     failure: AnalysisError,
     cleanupOwner: RetainedCleanupOwner | undefined,
@@ -1660,6 +3276,7 @@ export class ReverseEngineeringService {
 
 interface ProviderIdentification {
   readonly executable: string;
+  readonly arguments: readonly string[];
   readonly identity: Evidence["provider"];
   readonly limitations: readonly string[];
   readonly parameters: Readonly<Record<string, JsonValue>>;
@@ -1700,7 +3317,9 @@ export const VERSION_PROBE_FAILURE_REASONS = {
   string
 >;
 
-const VERSION_PROBE_TEXT_BYTES = 2_048;
+const VERSION_PROBE_TEXT_BYTES = VERSION_BANNER_TEXT_BYTES;
+
+const VERSION_PROBE_CAPTURE_BYTES = 64 * 1024;
 
 const versionProbeDiagnostics = (
   code: string | number | null | undefined,
@@ -1749,6 +3368,27 @@ const versionProbeDiagnostics = (
 };
 
 type RetainedCleanupOwner = Pick<ProviderProcessSupervisor, "stop">;
+
+type ProbeRetention =
+  | {
+      readonly owner: RetainedCleanupOwner;
+      readonly reason: string;
+      readonly resources: readonly string[];
+      readonly preparation: OwnershipPreparationFailure | undefined;
+      readonly terminated:
+        | "cancelled"
+        | "timeout"
+        | "output-limit"
+        | "process"
+        | undefined;
+    }
+  | {
+      readonly owner: undefined;
+      readonly reason: undefined;
+      readonly resources: undefined;
+      readonly preparation: OwnershipPreparationFailure;
+      readonly terminated: undefined;
+    };
 
 interface OwnedOutputFailureOptions {
   readonly stdout: string;
@@ -1843,7 +3483,7 @@ const runOwnedCommandOutput =
         stdoutBytes: snapshot.stdout.bytes,
         stderrBytes: snapshot.stderr.bytes,
       };
-      if (snapshot.signal !== null && snapshot.signal !== undefined)
+      if (signalled(snapshot))
         throw new OwnedOutputFailure({
           ...output,
           code: captured.exit_code ?? null,
