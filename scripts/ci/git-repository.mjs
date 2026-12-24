@@ -46,6 +46,25 @@ export const gitRepository = (cwd = process.cwd()) => {
     }
     return contents;
   };
+  const filesByRevision = new Map();
+  const revisionFiles = (revision) => {
+    const cached = filesByRevision.get(revision);
+    if (cached !== undefined) return cached;
+    const files = new Map();
+    const tree = execFileSync("git", ["ls-tree", "-rz", revision], {
+      cwd,
+      encoding: "utf8",
+      maxBuffer,
+    });
+    for (const entry of tree.split("\0")) {
+      if (!entry || entry.includes("\uFFFD")) continue;
+      const tab = entry.indexOf("\t");
+      const [, , oid] = entry.slice(0, tab).split(" ");
+      files.set(entry.slice(tab + 1), oid);
+    }
+    filesByRevision.set(revision, files);
+    return files;
+  };
   return {
     mergeBase: (base, head) => git("merge-base", base, head),
     isAncestor: (ancestor, head) => isGitAncestor(ancestor, head, cwd),
@@ -92,24 +111,11 @@ export const gitRepository = (cwd = process.cwd()) => {
       readBlobs("diff", ids, ids, staged ? maxBuffer * 2 : maxBuffer),
     readFiles: (revision, paths) => {
       if (!paths.length) return new Map();
-      const objects = new Map();
       const smallSnapshot =
         paths.length <= 32 && /^[0-9a-f]{40}$/iu.test(revision);
-      if (!smallSnapshot) {
-        const tree = execFileSync("git", ["ls-tree", "-rz", revision], {
-          cwd,
-          encoding: "utf8",
-          maxBuffer,
-        });
-        for (const entry of tree.split("\0")) {
-          if (!entry || entry.includes("\uFFFD")) continue;
-          const tab = entry.indexOf("\t");
-          const [, , oid] = entry.slice(0, tab).split(" ");
-          objects.set(entry.slice(tab + 1), oid);
-        }
-      }
+      const objects = smallSnapshot ? undefined : revisionFiles(revision);
       const requests = paths.map(
-        (path) => objects.get(path) ?? `${revision}:${path}`,
+        (path) => objects?.get(path) ?? `${revision}:${path}`,
       );
       return readBlobs(revision, paths, requests);
     },
