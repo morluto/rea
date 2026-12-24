@@ -22,10 +22,29 @@ export const createSchemaClient = (name: string) =>
     { jsonSchemaValidator: createMcpSchemaValidation() },
   );
 
+export const linkFixtureClient = async (
+  server: McpServer,
+  identity: McpClientIdentity,
+): Promise<Client> => {
+  const client = new Client(identity, {
+    jsonSchemaValidator: createMcpSchemaValidation(),
+  });
+  const [clientTransport, serverTransport] =
+    InMemoryTransport.createLinkedPair();
+  try {
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+  } catch (cause: unknown) {
+    await Promise.allSettled([client.close(), server.close()]);
+    throw cause;
+  }
+  return client;
+};
+
 export const connectFixtureClient = async (
   server: McpServer,
   identity: McpClientIdentity,
-  resources: Array<{ close(): Promise<void> }>,
+  resources: Array<{ close(): Promise<unknown> }>,
 ): Promise<Client> => {
   const client = new Client(identity, {
     jsonSchemaValidator: createMcpSchemaValidation(),

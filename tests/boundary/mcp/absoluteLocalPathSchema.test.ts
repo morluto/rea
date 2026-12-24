@@ -1,4 +1,3 @@
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { resolve } from "node:path";
 import { expect, it } from "vitest";
 
@@ -6,7 +5,7 @@ import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { silentLogger } from "../../../src/logger.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 interface PathInputCase {
   readonly name: string;
@@ -34,12 +33,10 @@ const createMcp = async (firmwareCalls: string[], profile?: "compact") => {
       },
     },
   );
-  const client = new Client(
-    { name: "absolute-path-schema", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "absolute-path-schema",
+    version: "1",
+  });
 
   const close = async (): Promise<void> => {
     const failures: unknown[] = [];
@@ -59,8 +56,6 @@ const createMcp = async (firmwareCalls: string[], profile?: "compact") => {
   };
 
   try {
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
     return { client, close };
   } catch (cause: unknown) {
     await close();

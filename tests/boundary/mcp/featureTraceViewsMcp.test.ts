@@ -3,7 +3,6 @@ import { fileIdentity } from "../../fixtures/evidenceSubject.js";
 import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { afterAll, expect, it, onTestFinished } from "vitest";
 import { z } from "zod";
 import { JAVASCRIPT_FEATURE_TRACE_EXAMPLE } from "../../../src/contracts/javascript/javascriptApplicationWorkflowExamples.js";
@@ -29,6 +28,7 @@ import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { analyzeJavaScriptApplication } from "../../support/javascriptApplicationScope.js";
 import { structuredEvidence } from "../../support/mcp/toolResult.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
@@ -370,18 +370,14 @@ it("refuses a selected view before tracing when the server retains no Evidence",
     throw new Error("No deep provider");
   });
   const server = createServer({ kind: "fixed", analysis: session });
-  const client = new Client(
-    { name: "feature-trace-fixed", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "feature-trace-fixed",
+    version: "1",
+  });
   onTestFinished(async () => {
     await client.close();
     await server.close();
   });
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
   const refused = await client.callTool({
     name: "trace_application_feature",
     arguments: {

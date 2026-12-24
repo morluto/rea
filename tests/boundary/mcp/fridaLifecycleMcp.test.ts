@@ -47,6 +47,7 @@ import { phaseGate } from "../../support/lifecycleHarness.js";
 import { waitFor } from "../../support/testWait.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const nativeFixture = () => {
   const created: string[] = [];
@@ -802,17 +803,10 @@ const callPartialFridaLoadError = async (
     { frida: new FridaInstrumentationService(provider) },
     { logger: silentLogger, recordEvidence },
   );
-  const client = new Client(
-    {
-      name: "frida-partial-probe-client",
-      version: "1",
-    },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  const client = await linkFixtureClient(server, {
+    name: "frida-partial-probe-client",
+    version: "1",
+  });
   try {
     const response = await client.callTool({
       name: "load_frida_script",

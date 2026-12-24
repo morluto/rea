@@ -1,7 +1,6 @@
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import type {
   CallToolResult,
   ServerContext,
@@ -25,7 +24,7 @@ import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { toolRegistrationOptions } from "../../../src/server/toolRegistrationOptions.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createServer } from "../../../src/server/createServer.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const resources: Array<() => Promise<unknown>> = [];
 afterEach(async () => {
@@ -41,17 +40,13 @@ const connect = async (environment?: NodeJS.ProcessEnv) => {
     { kind: "session", session },
     environment === undefined ? {} : { environment },
   );
-  const client = new Client(
-    { name: "target-content-test", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "target-content-test",
+    version: "1",
+  });
   resources.push(() =>
     Promise.all([client.close(), server.close(), session.close()]),
   );
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
   return client;
 };
 
@@ -181,15 +176,11 @@ describe("MCP fixed-target scope guidance", () => {
       },
       { environment: { ...process.env, REA_MCP_TOOL_FAMILIES: scope } },
     );
-    const client = new Client(
-      { name: "fixed-target-scope", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
+    const client = await linkFixtureClient(server, {
+      name: "fixed-target-scope",
+      version: "1",
+    });
     resources.push(() => Promise.all([client.close(), server.close()]));
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
     return client;
   };
 
@@ -271,18 +262,11 @@ describe.each([
           return result;
         },
       );
-      const client = new Client(
-        {
-          name: "partial-provenance-client",
-          version: "1",
-        },
-        { jsonSchemaValidator: createMcpSchemaValidation() },
-      );
-      const [clientTransport, serverTransport] =
-        InMemoryTransport.createLinkedPair();
+      const client = await linkFixtureClient(server, {
+        name: "partial-provenance-client",
+        version: "1",
+      });
       try {
-        await server.connect(serverTransport);
-        await client.connect(clientTransport);
         const result = await client.callTool({
           name,
           arguments: contract.examples[0]?.input ?? {},

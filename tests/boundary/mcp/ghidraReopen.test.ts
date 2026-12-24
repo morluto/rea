@@ -5,7 +5,6 @@ import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { describe, expect, it } from "vitest";
 
 import { AnalysisProviderRegistry } from "../../../src/application/binary/AnalysisProviderRegistry.js";
@@ -25,7 +24,7 @@ import { createServer } from "../../../src/server/createServer.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { waitForExit } from "../../support/process/processFixture.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const fixturePath = fileURLToPath(
   new URL("../../fixtures/fakeGhidra.mjs", import.meta.url),
@@ -167,12 +166,10 @@ const connectGhidra = async () => {
     { kind: "session", session },
     { logger: silentLogger },
   );
-  const mcp = new Client(
-    { name: "ghidra-reopen", version: "1.0.0" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const mcp = await linkFixtureClient(server, {
+    name: "ghidra-reopen",
+    version: "1.0.0",
+  });
   const close = async () => {
     launcher.cleanupAllowed = true;
     await Promise.allSettled([mcp.close(), server.close()]);
@@ -192,8 +189,6 @@ const connectGhidra = async () => {
     expect(Buffer.compare(await readFile(target), source)).toBe(0);
   };
   try {
-    await server.connect(serverTransport);
-    await mcp.connect(clientTransport);
   } catch (cause) {
     await close();
     throw cause;
