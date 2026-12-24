@@ -1,3 +1,4 @@
+import { availableParallelism } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { cliOptionValueFlags } from "../../../src/cli/argvParser.js";
@@ -234,10 +235,10 @@ describe("lazy CLI execution", () => {
       ];
       const names = [...firstNames.values()];
       const diagnostics = new Map<string, unknown>();
-      const LAUNCHES = 4;
-      for (let start = 0; start < names.length; start += LAUNCHES)
+      const launches = Math.min(4, availableParallelism());
+      for (let start = 0; start < names.length; start += launches)
         await Promise.all(
-          names.slice(start, start + LAUNCHES).map(async (name) => {
+          names.slice(start, start + launches).map(async (name) => {
             const result = await processes.run(
               process.execPath,
               [
