@@ -131,6 +131,34 @@ describe("CLI human-TTY failure rendering", () => {
     expect(failure.endsWith(help)).toBe(true);
   });
 
+  it("renders an object-level validation issue without an empty argument label", async () => {
+    const { output } = captureFailureOutput(["fixture"], true);
+    const cli = createCommandCli(output);
+    registerCliCommand(cli, "fixture", {
+      options: z
+        .object({ first: z.string(), second: z.string() })
+        .superRefine((_value, context) => {
+          context.addIssue({ code: "custom", message: "Use one selector." });
+        }),
+      run: () => {
+        throw new Error("Unexpected command execution");
+      },
+    });
+    let failure = "";
+    let status: number | undefined;
+    await cli.serve(["fixture", "--first", "a", "--second", "b"], {
+      stdout: (text) => {
+        failure += text;
+      },
+      exit: (code) => {
+        status = code;
+      },
+    });
+    expect(status).toBe(1);
+    expect(failure).toMatch(/^Error: Use one selector\.\n/u);
+    expect(failure).not.toContain("<>");
+  });
+
   it("renders concise human text with CLI-only issue hint for unsupported_target on a TTY", async () => {
     const projection = unsupportedTargetProjection();
     expect(projection.code).toBe("unsupported_target");

@@ -107,6 +107,7 @@ const validationUsage = (
   fields: NonNullable<CliCommandFailure["fieldErrors"]>,
 ): string => {
   const lines = fields.map((field) => {
+    if (field.path === "") return `Error: ${field.message}`;
     const [head, ...tail] = field.path.split(".");
     const option =
       head !== undefined && entry.definition.options?.shape[head] !== undefined;
