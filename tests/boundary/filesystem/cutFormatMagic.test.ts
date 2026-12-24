@@ -105,7 +105,7 @@ describe.each(FORMATS)(
 
     it("stays unrecognized when the bytes diverge", () => {
       const prefix = magic.slice(0, -1);
-      for (const text of [`${prefix} notes`, `${prefix.slice(0, -1)}\x01`])
+      for (const text of [`${prefix}~notes`, `${prefix.slice(0, -1)}\x01`])
         expect(
           classifyArtifactBytesAtPath(name, Buffer.from(text, "latin1")).format,
         ).toBe("file");
