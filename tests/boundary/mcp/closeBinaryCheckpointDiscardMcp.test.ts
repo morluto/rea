@@ -7,6 +7,7 @@ import { expect, it, vi } from "vitest";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import {
   retainCloseOutcome,
+  type CloseValue,
   type EngineCloseReport,
 } from "../../../src/domain/engineCloseReport.js";
 import { err, ok } from "../../../src/domain/result.js";
@@ -31,6 +32,24 @@ const discarded: EngineCloseReport = {
     directory: "/checkpoints/target",
   },
 };
+
+it("keeps each close fact once when the snapshot receipt repeats them", () => {
+  const receipt = {
+    path: "/snapshots/checkpoint.rea",
+    bytes: 12,
+    session_edits: { edits: ["flag"] },
+  } as CloseValue;
+  const failure = retainCloseOutcome(
+    new ProviderCleanupError("rea", ["/runtime"], {
+      reason: "cleanup denied",
+    }),
+    ok(receipt),
+  );
+  expect(failure.partialObservation).toEqual({
+    saved_snapshot: { path: "/snapshots/checkpoint.rea", bytes: 12 },
+    session_edits: { edits: ["flag"] },
+  });
+});
 
 const discardingProvider = (
   refusal?: ProviderCleanupError,
@@ -235,6 +254,72 @@ it("refuses to replace a session whose edits would be released unsaved, until cl
       toolContract("close_binary").outputSchema.parse(closed.structuredContent)
         .result,
     ).toEqual(discarded);
+    expect((await call("open_binary", { path: second })).isError).not.toBe(
+      true,
+    );
+  } finally {
+    await dispose();
+  }
+});
+
+const sessionEdits: EngineCloseReport = {
+  session_edits: {
+    status: "discarded",
+    scope: "session-analysis-database",
+    edits: ["annotation", "type"],
+  },
+};
+
+const sessionEditsProvider = (closedTargets: string[]): AnalysisProvider => {
+  const provider = createCacheProvider([]);
+  return {
+    ...provider,
+    createClient: (target, ...args) => {
+      const client = provider.createClient(target, ...args);
+      let reported = false;
+      return {
+        ...client,
+        unsavedCloseReport: () => (reported ? null : sessionEdits),
+        close: () => {
+          closedTargets.push(target.path);
+          const report = reported ? null : sessionEdits;
+          reported = true;
+          return Promise.resolve(ok(report));
+        },
+      };
+    },
+  };
+};
+
+it("reports a close that released session-only edits, after refusing a transition until it did", async () => {
+  const closedTargets: string[] = [];
+  const { targets, call, dispose } = await connected(
+    sessionEditsProvider(closedTargets),
+  );
+  const [first, second] = targets;
+  try {
+    expect((await call("open_binary", { path: first })).isError).not.toBe(true);
+    expect(
+      (await call("address_name", { address: "0x1000" })).isError,
+    ).not.toBe(true);
+    const refused = await call("open_binary", { path: second });
+    expect(refused.isError).toBe(true);
+    expect(parseMcpToolError(refused).error).toMatchObject({
+      code: "capability_unavailable",
+      remediation: {
+        action: expect.stringMatching(/^Call close_binary first/),
+      },
+    });
+    expect(JSON.stringify(parseMcpToolError(refused).error)).toContain(
+      "annotation, type",
+    );
+    expect(closedTargets).toEqual([]);
+    const closed = await call("close_binary", {});
+    expect(closedTargets).toEqual([first]);
+    expect(
+      toolContract("close_binary").outputSchema.parse(closed.structuredContent)
+        .result,
+    ).toEqual(sessionEdits);
     expect((await call("open_binary", { path: second })).isError).not.toBe(
       true,
     );

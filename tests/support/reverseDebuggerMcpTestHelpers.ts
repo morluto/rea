@@ -20,6 +20,11 @@ export const waitForStartedFile = async (path: string): Promise<void> => {
     .toBe("started");
 };
 
+const envSingleQuoted = process.execPath
+  .replaceAll("\\", "\\\\")
+  .replaceAll("'", "'\\''");
+export const nodeExecutableShebang = `#!/usr/bin/env -S '${envSingleQuoted}'`;
+
 export const validateDebuggerStatusResponse = async (
   client: Client,
   name: "gdb_session_status" | "rizin_debug_session_status",
