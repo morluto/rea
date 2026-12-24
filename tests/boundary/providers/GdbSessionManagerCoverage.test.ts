@@ -4048,7 +4048,10 @@ process.stdin.on('data', (chunk) => {
   const joined = await manager.execute(started.value.session_id, "at-limit");
   expect(joined.ok).toBe(true);
 
-  const split = await manager.execute(started.value.session_id, "at-limit-split");
+  const split = await manager.execute(
+    started.value.session_id,
+    "at-limit-split",
+  );
   expect(split.ok).toBe(true);
 });
 

@@ -1515,8 +1515,7 @@ export class GdbSessionManager {
           : session.bufferTailBytes > 0 && session.bufferTail !== undefined
             ? session.bufferTail.at(session.bufferTailBytes - 1)
             : session.bufferChunks.at(-1)?.at(-1);
-      const lineBytes =
-        session.bufferBytes - (newline >= 0 && lastByte === 0x0d ? 1 : 0);
+      const lineBytes = session.bufferBytes - (lastByte === 0x0d ? 1 : 0);
       if (lineBytes > MAX_MI_LINE_BYTES) {
         const firstByte =
           session.bufferChunks[0]?.at(0) ??
