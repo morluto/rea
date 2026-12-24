@@ -2310,6 +2310,7 @@
 * **ci:** overlap Linux package install checks ([#21029](https://github.com/morluto/rea/issues/21029)) ([ed4d172](https://github.com/morluto/rea/commit/ed4d1728058b6921f386c2f88dd3413a5e284003))
 * **ci:** overlap package setup plans with isolated first-run checks ([#23582](https://github.com/morluto/rea/issues/23582)) ([6981fb1](https://github.com/morluto/rea/commit/6981fb1169ccb964d0148ac35982ccf7c8683920))
 * **ci:** overlap portable Windows file verification ([#21096](https://github.com/morluto/rea/issues/21096)) ([8d667b6](https://github.com/morluto/rea/commit/8d667b6908b780c3bee9c5515367f26c346313f2))
+* **ci:** overlap the package setup dry run with redirected output checks ([#23992](https://github.com/morluto/rea/issues/23992)) ([70acb8a](https://github.com/morluto/rea/commit/70acb8ad45032af3fddef7fc0ca0b2bddc09c9d0))
 * **ci:** pack dense coverage counters in shard reports ([#23372](https://github.com/morluto/rea/issues/23372)) ([db66cec](https://github.com/morluto/rea/commit/db66cec4eaf3d62fe05e200d6a237ad804764976))
 * **ci:** pack dense coverage locations in shard reports ([#23382](https://github.com/morluto/rea/issues/23382)) ([aaec92d](https://github.com/morluto/rea/commit/aaec92dfd969fc8b803204c3fedf0b860a520ca6))
 * **ci:** pack repeated coverage row metadata ([#23517](https://github.com/morluto/rea/issues/23517)) ([a3da1ae](https://github.com/morluto/rea/commit/a3da1aea1a9efd6a36a3e32bf1662e5321aae74a))
