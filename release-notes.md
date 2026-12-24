@@ -2354,6 +2354,7 @@
 * **ci:** batch locked platform extractions in package checks ([#23397](https://github.com/morluto/rea/issues/23397)) ([94662e5](https://github.com/morluto/rea/commit/94662e5a4618a3fe3cc59a0034f657b9473cf2bf))
 * **ci:** batch locked plugin platform archives ([#20117](https://github.com/morluto/rea/issues/20117)) ([a5f8780](https://github.com/morluto/rea/commit/a5f878065219c4af116a449707c5fcdf3efd0c91))
 * **ci:** batch plain passing JUnit cases without per-element escaping ([#23536](https://github.com/morluto/rea/issues/23536)) ([1fec861](https://github.com/morluto/rea/commit/1fec86135504be533c0455adb521986ef62669b1))
+* **ci:** batch plain skipped JUnit cases ([#24090](https://github.com/morluto/rea/issues/24090)) ([65e09b1](https://github.com/morluto/rea/commit/65e09b1af188e4bccca9f56408babd6be40602db))
 * **ci:** batch scheduled run reads for timing history ([#23378](https://github.com/morluto/rea/issues/23378)) ([04f6c40](https://github.com/morluto/rea/commit/04f6c4044b9a51daf6af9c2efd65efeabdab75e2))
 * **ci:** build the Windows OpenCode test package once ([#20564](https://github.com/morluto/rea/issues/20564)) ([8447efb](https://github.com/morluto/rea/commit/8447efbe47851510a2cd7948ed623c3d9bd63f96))
 * **ci:** build warm package outputs on Linux ARM64 ([#20377](https://github.com/morluto/rea/issues/20377)) ([4c552f6](https://github.com/morluto/rea/commit/4c552f6070fa80aff053c34ff0b1f6c48c967581))
