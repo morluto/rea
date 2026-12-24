@@ -3,7 +3,6 @@ import { MAX_BINARY_HARDENING_SYMBOL_NAME_BYTES as MAX_NAME_BYTES } from "../../
 
 export const STREAM_WINDOW_BYTES = 65536;
 
-/** Retain read-ahead bytes while leaving reads and scan accounting to the parser. */
 export class HardeningSymbolNameWindow {
   #start = 0;
   #bytes: Buffer = Buffer.alloc(0);

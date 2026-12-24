@@ -1,4 +1,3 @@
-/** Write one JSON line and wait for stdout to accept it. */
 export const writeWorkerControlFrame = (
   value: unknown,
   limit: number,

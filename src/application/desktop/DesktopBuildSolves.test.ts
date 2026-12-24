@@ -40,7 +40,6 @@ const measureBuildTask = (
   reader: HostFileReader = hostFiles.readHostFile,
 ) => measureTaskWithReader(req, solver, signal, reader, progress, resources);
 
-/** A bundle holding stand-in steps and verifiers for these tasks, and a README. */
 const bundleWith = async (...tasks: string[]) => {
   const bundle = await createTestTempDirectory("measured-");
   for (const task of tasks) {
@@ -69,7 +68,6 @@ const passed: SolveReport = {
   error: null,
 };
 
-/** A solver that passes every solve, counting its calls. */
 const counting = () => {
   const calls: string[] = [];
   const solver: Solver = async (request) => {
@@ -144,7 +142,6 @@ describe("measureBuildTask's record of a bundle", () => {
     ) as { tasks: Record<string, { usd: unknown }> };
     expect(recorded.tasks["add-eggs"]?.usd).toBeNull();
 
-    // The saved record with an unknown cost is read back, not refused.
     const second = await measureBuildTask(
       request(bundle, "add-bread"),
       counting().solver,

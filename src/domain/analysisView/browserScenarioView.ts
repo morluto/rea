@@ -96,7 +96,6 @@ const summaryStep = (
   completeness: step.completeness.status,
 });
 
-/** The first unsuccessful step explains a failure; otherwise the final screen does. */
 const focusAccessibility = (
   steps: readonly Step[],
 ): z.infer<typeof focusAccessibilitySchema> => {
@@ -169,7 +168,6 @@ const stepRow = (
   return { ...step, artifacts, omitted_artifacts: omitted };
 };
 
-/** Scan matching rows once and materialize only the requested page. */
 const selectedPage = <Collection extends string, Input, Row>(
   source: readonly Input[],
   view: {
@@ -204,7 +202,6 @@ const selectedPage = <Collection extends string, Input, Row>(
   });
 };
 
-/** Text offsets are UTF-16 positions in the exact digest-bound retained artifact. */
 const textPage = (
   capture: BrowserScenarioCapture,
   view: Extract<BrowserScenarioViewRequest, { collection: "text" }>,
@@ -246,7 +243,6 @@ const textPage = (
   });
 };
 
-/** One stable page of exact recorded facts; no whole-result filtering arrays. */
 const pageRecords = (
   capture: BrowserScenarioCapture,
   view: Exclude<BrowserScenarioViewRequest, { collection: "text" }>,
@@ -319,7 +315,6 @@ const pageRecords = (
   );
 };
 
-/** Project retained scenario Evidence without relaunching the browser or replaying actions. */
 export const projectBrowserScenarioView = (
   parent: AnalysisViewParent,
   admitted: AdmittedView,

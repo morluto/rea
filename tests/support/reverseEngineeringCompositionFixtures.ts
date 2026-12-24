@@ -26,7 +26,6 @@ export const providerSnapshot = (
   ...overrides,
 });
 
-/** What the owned supervisor returns for a provider process that ended. */
 export const ownedOutput = (
   stdout = "",
   stderr = "",
@@ -43,7 +42,6 @@ export const ownedOutput = (
   };
 };
 
-/** What the owned supervisor throws when a command does not finish normally. */
 export const ownedFailure = (
   reason: OwnedCommandFailure["reason"],
   snapshot: ProviderProcessSnapshot | null,
@@ -57,14 +55,12 @@ export const ownedFailure = (
     options,
   );
 
-/** Repair guidance for a test-built command profile. */
 export const fixtureCommandRepair = {
   provider: "fixture",
   setting: "REA_FIXTURE_COMMAND",
   remediationAction: "Configure the fixture command.",
 } as const;
 
-/** Profiles for failure tests that stub command execution. */
 export const unusedReverseEngineeringCommands = (
   path: string,
 ): ReverseEngineeringCommandPort => ({

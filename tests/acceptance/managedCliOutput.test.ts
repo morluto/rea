@@ -97,7 +97,6 @@ cliTest(
       code: "resource_constraint",
       details: {
         reported_limits: { max_snapshot_bytes: bytes.length - 1 },
-        // The provider names the field; the CLI adds the flag that sets it.
         limit: {
           control_kind: "parameter",
           parameter: "max_snapshot_bytes",
@@ -145,7 +144,6 @@ cliTest(
           },
         },
       },
-      // The CLI names its option for the recorded control outside the result.
       meta: {
         cli_controls: {
           max_metadata_representation_bytes:
@@ -245,8 +243,6 @@ cliTest(
       [0xd0, "ldtoken", "method"],
     ] as const) {
       const path = join(root, `${name}.dll`);
-      // Each body has one token operand; no call can trigger MethodSpec
-      // inspection on behalf of the non-call instruction under observation.
       const il = Buffer.from([opcode, 1, 0, 0, 0x2b, 0x2a]);
       await writeFile(
         path,
@@ -563,7 +559,6 @@ cliTest(
       arguments: [...argv, "--filter-output", "toString", "--token-count"],
     });
     expect(omittedCount.exitCode).toBe(0);
-    // A missing JSON selection delivers an empty object, which costs one token.
     expect(omittedCount.stdout).toBe("1\n");
     const jsonl = await cli.run({
       arguments: [
@@ -638,8 +633,6 @@ cliTest(
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-managed-virtual-size-");
     for (const virtualSectionSize of [0, 0x800, 0x801, 0x802]) {
-      // The two-byte tiny method starts at RVA 0x2800. Its header alone fits
-      // at size 0x801, and its full CIL fits exactly at size 0x802.
       const bytes = buildManagedPeFixture({
         virtualSectionSize,
         ilBody: Buffer.from([0x06, 0x2a]),

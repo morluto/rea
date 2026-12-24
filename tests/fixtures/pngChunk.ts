@@ -1,6 +1,5 @@
 import { crc32 } from "node:zlib";
 
-/** Encode a test PNG chunk with a four-byte ASCII name. */
 export const pngChunk = (type: string, data: Buffer): Buffer => {
   const chunk = Buffer.alloc(12 + data.length);
   chunk.writeUInt32BE(data.length, 0);
@@ -13,7 +12,6 @@ export const pngChunk = (type: string, data: Buffer): Buffer => {
   return chunk;
 };
 
-/** Frame compressed scanlines as an 8-bit PNG with a single IDAT chunk. */
 export const pngFromIdat = (
   width: number,
   height: number,

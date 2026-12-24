@@ -13,16 +13,11 @@ import {
 const uint = z.number().int().min(0).max(0xffffffff);
 const range = z.strictObject({ offset: uint, bytes: uint });
 
-/** Hard ceiling on the caller-selected input read budget. */
 export const MAX_INSPECT_ERLANG_BEAM_FILE_BYTES = 536870912;
-/** Hard ceiling on IFF chunks in one BEAM form. */
 export const MAX_INSPECT_ERLANG_BEAM_CHUNKS = 256;
-/** Hard ceiling on decoded atom-table entries. */
 export const MAX_INSPECT_ERLANG_BEAM_ATOMS = 65536;
-/** Hard ceiling on export, import, and lambda rows combined. */
 export const MAX_INSPECT_ERLANG_BEAM_TABLE_ROWS = 1_048_576;
 
-/** The per-call budgets of `inspect_erlang_beam`. */
 export const ERLANG_BEAM_BUDGETS = {
   max_file_bytes: {
     minimum: 16,
@@ -42,7 +37,6 @@ export const ERLANG_BEAM_BUDGETS = {
     default_value: 4096,
     unit: "count",
   },
-  /** Export, import and lambda rows combined; each is retained in the report. */
   max_table_rows: {
     minimum: 1,
     maximum: MAX_INSPECT_ERLANG_BEAM_TABLE_ROWS,
@@ -52,11 +46,9 @@ export const ERLANG_BEAM_BUDGETS = {
 } as const satisfies Record<string, ParameterBudget>;
 export type ErlangBeamBudget = keyof typeof ERLANG_BEAM_BUDGETS;
 
-/** The per-call budget that stopped a BEAM inspection. */
 export const erlangBeamBudgetLimit =
   parameterBudgetLimitFor<ErlangBeamBudget>(ERLANG_BEAM_BUDGETS);
 
-/** Complete bounded inspection of one Erlang BEAM IFF container. */
 export const inspectErlangBeamInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
     "Absolute filesystem path to a BEAM file",
@@ -114,7 +106,6 @@ const chunkSchema = z.strictObject({
   }),
 });
 
-/** Observed BEAM IFF form; missing optional tables stay null rather than empty-everywhere. */
 export const erlangBeamSchema = z.strictObject({
   artifact: artifactReportSourceSchema(uint),
   form: z.strictObject({
@@ -139,12 +130,9 @@ export const erlangBeamSchema = z.strictObject({
     .nullable(),
   module: z.string().nullable(),
   coverage: z.strictObject({
-    // "partial" when bytes trail the declared FOR1 form or a decoded table.
     status: knownCoverageStatusSchema,
     examined_chunks: uint,
     atoms: uint,
-    // Optional so Evidence retained by builds predating this field reparses
-    // as unknown rather than a fabricated zero; every new parse emits the count.
     trailing_bytes: uint.optional(),
   }),
   limitations: z.array(z.string()),

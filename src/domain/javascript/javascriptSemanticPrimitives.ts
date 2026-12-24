@@ -13,7 +13,6 @@ import {
   semanticResourceLimitUnknown,
 } from "./javascriptSemanticResourceLimits.js";
 
-/** Normalize one bounded collection of possible primitive values. */
 export const semanticPrimitiveSet = (
   values: readonly JavaScriptSemanticPrimitive[],
   precision: JavaScriptSemanticPrecision = JAVASCRIPT_SEMANTIC_PRECISION_DEFAULTS,
@@ -30,8 +29,6 @@ export const semanticPrimitiveSet = (
         status: "unknown",
         reason: "Negative zero cannot be preserved by JSON primitive evidence.",
       };
-    // The common literal path needs validation, but no deduplication, sorting
-    // or canonical-key allocation. Check strings before retaining the value.
     if (values.length === 1)
       return typeof value === "string" &&
         exceedsSemanticPrimitiveStringByteBudget([value], precision)
@@ -62,7 +59,6 @@ export const semanticPrimitiveSet = (
     : { status: "union", values: unique };
 };
 
-/** Read the primitive candidates retained in one lattice value. */
 export const semanticPrimitiveCandidates = (
   value: JavaScriptSemanticValue,
 ): readonly JavaScriptSemanticPrimitive[] | null =>

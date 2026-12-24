@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { parseEvidence } from "../../../dist/domain/evidence.js";
 import { requireMcpOutput } from "../../lib/mcp-verifier-results.mjs";
 
-/** Compare native selection with an explicit full-inventory oracle on one live session. */
 export const verifyAndroidClassSearch = async ({ client, path, sha256 }) => {
   const search = async (query, paging = {}) => {
     const input = { path, query, ...paging };
@@ -20,8 +19,6 @@ export const verifyAndroidClassSearch = async ({ client, path, sha256 }) => {
     assert.equal(result.query, query);
     return result;
   };
-  // The default page is a sample. Ask for all rows of the pinned fixture
-  // before comparing native filters with the complete class inventory.
   const first = await search("");
   const full =
     first.next_offset === null

@@ -12,16 +12,13 @@ import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_electron_fuses";
 
-/** Shared exact input validation and artifact-bound Evidence for CLI and MCP. */
 export class ElectronFuseService {
   constructor(readonly provider: ElectronFusePort) {}
 
-  /** Await and retry the reader's exact retained descriptor owners. */
   async close(): Promise<void> {
     await this.provider.close();
   }
 
-  /** Read fuse wires for one explicitly selected path without launching it. */
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,

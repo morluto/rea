@@ -86,7 +86,6 @@ const readRecord = (
     "Playwright trace",
     RETAINED_TRACE_TYPES,
     {
-      // Each parser node is charged against a share of the retained facts.
       maximumNodes: Math.floor(limits.facts_bytes / 256),
       maximumDepth: limits.nesting_depth,
       beforeMaterialize: () => ensureTraceHeapHeadroom(bytes.length, 64),
@@ -111,7 +110,6 @@ interface TraceStreamInput {
   readonly signal?: AbortSignal;
 }
 
-/** A member's facts remain provisional until its ZIP stream verifies CRC and size. */
 class TraceStreamRead {
   readonly stream: TraceStream;
   readonly pending: TraceEvent[] = [];
@@ -183,7 +181,6 @@ class TraceStreamRead {
         const { name, maximum } = cause.failure.limit;
         if (name !== "nesting-depth" && name !== "parser-nodes") throw cause;
         const nesting = name === "nesting-depth";
-        // Parser nodes are derived from facts_bytes, so that field recovers them.
         throw parseLimitConstraint(
           PLAYWRIGHT_TRACE_OPERATION,
           "memory",

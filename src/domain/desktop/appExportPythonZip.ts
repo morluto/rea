@@ -8,12 +8,6 @@ import {
 import { ZIP_CENTRAL_HEADER } from "../zip/zipCentralHeader.js";
 import { ZIP_EXTRA_FIELD } from "../zip/zipExtraFields.js";
 
-/**
- * The exported module's zip and gzip readers: the central directory read a
- * record at a time, entries read in bounded chunks, a gzip file's document
- * within an entry's limits, and each one's view by the rules a file's follow,
- * with REA's limits and wording. Part of the module's helpers.
- */
 export const PYTHON_ZIP_HELPERS = String.raw`
 ZIP_READ_CHUNK = 64 * 1024
 #: Small, since the end of each gzip member copies what is left of the piece it was read from.

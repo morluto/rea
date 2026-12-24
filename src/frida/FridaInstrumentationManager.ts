@@ -34,6 +34,7 @@ import {
   AnalysisTimeoutError,
   cancelledBy,
   carriedReason,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { isValidFridaRemoteAddress } from "../domain/fridaRemoteAddress.js";
@@ -65,11 +66,6 @@ import {
 
 const DEVICE_LOOKUP_TIMEOUT_MS = 1_000;
 
-/**
- * Frida Core 17.23.2 raises this from `getDeviceById` only after the supplied
- * timeout elapses without a match. A closed manager or backend failure uses a
- * different message and is not this deadline.
- */
 const FRIDA_DEVICE_LOOKUP_TIMEOUT_MESSAGE = "Device not found";
 
 const isFridaDeviceLookupTimeout = (cause: unknown): boolean =>
@@ -103,19 +99,12 @@ interface PendingStartupCleanup extends ManagedRemoteConnection {
   session: Session | undefined;
 }
 
-/**
- * Attachment lifecycle of one session. REA never sets `persistTimeout`, so
- * Frida's resumable `interrupted` state cannot occur; if it ever does,
- * `isDetached()` would report it as detached and this union must grow.
- */
 type FridaSessionPhase =
   | { readonly phase: "attached" }
   | { readonly phase: "detached"; readonly detachment: FridaDetachment }
   | {
-      /** Once close begins, this session is retained only for cleanup. */
       readonly phase: "closing";
       detachment: FridaDetachment | undefined;
-      /** A spawned target still paused when cleanup could not yet resume it. */
       resumeOwed: boolean;
     };
 
@@ -131,7 +120,6 @@ interface ManagedSession extends ManagedRemoteConnection {
   readonly scripts: Map<string, ManagedScript>;
   readonly messages: FifoQueue<CapturedMessage>;
   readonly scriptCaptures: Map<string, ScriptMessageCapture>;
-  /** The session's attachment lifecycle; target execution is tracked separately. */
   phase: FridaSessionPhase;
   targetResumeObserved: boolean;
   capturedBytes: number;
@@ -143,7 +131,6 @@ export interface FridaInstrumentationManagerOptions {
   readonly deviceManagerLoader?: () => Promise<DeviceManager>;
 }
 
-/** Owns Frida sessions and their scripts without owning target process lifetime. */
 export class FridaInstrumentationManager implements FridaInstrumentationPort {
   readonly #sessions = new Map<string, ManagedSession>();
   readonly #pendingStartups = new Set<PendingStartupCleanup>();
@@ -397,9 +384,6 @@ export class FridaInstrumentationManager implements FridaInstrumentationPort {
       session.detached.connect((reason, crash) => {
         recordDetachment(managed, fridaDetachment(reason, crash, input.remote));
       });
-      // A target can exit while metadata lookup/attach is pending, before
-      // Frida installs this listener. Subscribe first, then reconcile the
-      // current provider state so an already-emitted detach is not lost.
       reconcileDetachment(managed);
       this.#sessions.set(id, managed);
       return ok(sessionObservation(managed));
@@ -421,8 +405,6 @@ export class FridaInstrumentationManager implements FridaInstrumentationPort {
           spawnedPid,
           session,
         };
-        // Keep the original provider handles until every acquired resource is
-        // released, including failures before a session can be registered.
         this.#pendingStartups.add(pending);
         pendingCleanup = pending;
         cleanupFailures = await this.#cleanupStartup(pending);
@@ -460,7 +442,7 @@ export class FridaInstrumentationManager implements FridaInstrumentationPort {
     source: FridaScriptSource,
     signal?: AbortSignal,
   ): Promise<Result<FridaScriptObservation, AnalysisError>> {
-    if (signal?.aborted)
+    if (isAborted(signal))
       return err(cancelledOperation("load_frida_script", signal));
     const admitted = this.#admitSessionWork(sessionId, "load_frida_script");
     if (!admitted.ok) return admitted;
@@ -507,7 +489,7 @@ export class FridaInstrumentationManager implements FridaInstrumentationPort {
       );
     }
 
-    if (signal?.aborted)
+    if (isAborted(signal))
       return err(cancelledOperation("load_frida_script", signal));
     const scriptId = randomUUID();
     const capture: ScriptMessageCapture = {
@@ -533,14 +515,11 @@ export class FridaInstrumentationManager implements FridaInstrumentationPort {
       };
       managed.scripts.set(scriptId, entry);
       nativeScript.message.connect(onMessage);
-      if (!signal?.aborted) await nativeScript.load();
+      if (!isAborted(signal)) await nativeScript.load();
     } catch (cause: unknown) {
       nativeFailure = { cause };
     }
-    // Settle the primary outcome before cleanup: a later abort cannot replace
-    // an already observed native failure. Keep the capture through cleanup,
-    // including callbacks emitted while unload/disconnect are completing.
-    const cancellation = signal?.aborted
+    const cancellation = isAborted(signal)
       ? { reason: signal.reason }
       : undefined;
     let cleanupReason: string | undefined;
@@ -607,7 +586,7 @@ export class FridaInstrumentationManager implements FridaInstrumentationPort {
       "resume_frida_session",
       () =>
         this.#withSessionLock(sessionId, () =>
-          signal?.aborted
+          isAborted(signal)
             ? Promise.resolve(
                 err(cancelledOperation("resume_frida_session", signal)),
               )
@@ -710,7 +689,7 @@ export class FridaInstrumentationManager implements FridaInstrumentationPort {
       "unload_frida_script",
       () =>
         this.#withSessionLock(sessionId, () =>
-          signal?.aborted
+          isAborted(signal)
             ? Promise.resolve(
                 err(cancelledOperation("unload_frida_script", signal)),
               )
@@ -837,7 +816,6 @@ export class FridaInstrumentationManager implements FridaInstrumentationPort {
     }
     try {
       if (!managed.session.isDetached()) await managed.session.detach();
-      // Frida reports REA's own detach as application-requested.
       recordDetachment(managed, { reason: "application-requested" });
       parentSessionReleased = true;
     } catch (cause: unknown) {
@@ -854,8 +832,6 @@ export class FridaInstrumentationManager implements FridaInstrumentationPort {
         else scriptFailures.set(entry.id, failure);
       }
     }
-    // Resume waits for every script to be released. A retry may find the
-    // session already detached, so record the owed resume rather than lose it.
     if (shouldResumePausedSpawn && managed.scripts.size > 0)
       closing.resumeOwed = true;
     if (shouldResumePausedSpawn && managed.scripts.size === 0) {
@@ -1081,7 +1057,7 @@ export class FridaInstrumentationManager implements FridaInstrumentationPort {
         start = () => {
           try {
             resolve(
-              signal?.aborted
+              isAborted(signal)
                 ? err(cancelledOperation(name, signal))
                 : operation(),
             );
@@ -1141,8 +1117,6 @@ export class FridaInstrumentationManager implements FridaInstrumentationPort {
       const removed = managed.messages.shift();
       if (removed !== undefined) {
         managed.capturedBytes -= removed.charge;
-        // Both queues are in arrival order, so the globally oldest message is
-        // also the oldest one retained for its script.
         const scriptMessages = managed.scriptCaptures.get(
           removed.scriptId,
         )?.messages;
@@ -1308,8 +1282,6 @@ const remoteOptions = (remote: FridaRemoteConnection): RemoteDeviceOptions => ({
     : { keepaliveInterval: remote.keepaliveInterval }),
 });
 
-// Attachment and target execution have independent native observations. A
-// successful target resume cannot reattach a detached instrumentation session.
 const sessionState = (
   managed: ManagedSession,
 ): FridaSessionObservation["state"] =>
@@ -1319,7 +1291,6 @@ const sessionState = (
       ? "paused"
       : "running";
 
-/** The recorded detach, whether it happened before or during close. */
 const detachmentOf = (managed: ManagedSession): FridaDetachment | undefined => {
   switch (managed.phase.phase) {
     case "attached":
@@ -1332,7 +1303,6 @@ const detachmentOf = (managed: ManagedSession): FridaDetachment | undefined => {
   }
 };
 
-/** Keep the first detach Frida reported; a later observation adds nothing. */
 const recordDetachment = (
   managed: ManagedSession,
   detachment: FridaDetachment,
@@ -1351,7 +1321,6 @@ const recordDetachment = (
   }
 };
 
-/** Record a detach that `isDetached()` shows but no signal reported. */
 const reconcileDetachment = (managed: ManagedSession): void => {
   if (managed.session.isDetached())
     recordDetachment(managed, { reason: "unobserved" });
@@ -1370,7 +1339,6 @@ const beginClosing = (
   return closing;
 };
 
-/** Parse the `detached` signal arguments Frida passes across the native boundary. */
 const fridaDetachment = (
   reason: unknown,
   crash: { readonly summary?: unknown } | null,
@@ -1407,18 +1375,8 @@ const sanitizeError = (
 ): string =>
   boundedRedactedString(errorMessage(cause), 4096, remoteSecrets(remote)).value;
 
-/**
- * Frida reports a refused ptrace seize with this prefix. Only that request
- * is recognized: the reason carries no errno, so it does not say whether the
- * host lacks ptrace support or permissions refused this target, and discovery
- * can succeed where injection is refused.
- */
 const PTRACE_SEIZE_REFUSAL = /^Unable to perform ptrace seize\b/i;
 
-/**
- * Guidance for the Frida failures whose generic "choose another target"
- * remediation would send the operator the wrong way.
- */
 const providerFailureGuidance = (
   reason: string,
   remote: boolean,
@@ -1532,7 +1490,6 @@ const cancelledOperation = (
 interface CapturedMessage {
   readonly observation: JsonValue;
   readonly scriptId: string;
-  /** Serialized bytes charged against the session capture budget. */
   readonly charge: number;
 }
 

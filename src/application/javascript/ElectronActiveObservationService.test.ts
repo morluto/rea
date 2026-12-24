@@ -16,7 +16,6 @@ import { captureElectronScenario } from "./ElectronActiveObservationService.js";
 const SKIP_PERMISSIONS =
   process.platform === "win32" || process.getuid?.() === 0;
 
-/** A provider that records admitted input and never launches anything. */
 const recordingProvider = () => {
   const capture = vi.fn<ElectronActiveObservationPort["capture"]>(() =>
     Promise.resolve(

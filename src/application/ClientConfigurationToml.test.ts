@@ -33,7 +33,6 @@ describe("parseClientToml", () => {
   });
 
   it("rejects malformed TOML syntax", () => {
-    // smol-toml reports where the unterminated table header stops parsing.
     expect(() => parseClientToml("[unterminated\nkey = 1\n")).toThrow(
       expect.objectContaining({ line: 1, column: 14 }),
     );
@@ -73,7 +72,6 @@ describe("serializeCodexConfiguration", () => {
     expect(first).toContain('command = "keep-me"');
     expect(parseClientToml(first)).toEqual(updated);
 
-    // Repeating the same serialization must be idempotent.
     const second = serializeCodexConfiguration(updated, first);
     expect(second).toBe(first);
   });

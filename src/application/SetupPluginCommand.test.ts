@@ -267,8 +267,6 @@ it.runIf(process.platform !== "win32")(
       {
         env: process.env,
         cwd: process.cwd(),
-        // Ownership admission and two Node starts must finish before the
-        // deadline tests held output pipes rather than startup cancellation.
         timeoutMs: 5000,
         platform: process.platform,
         resources: scope(),

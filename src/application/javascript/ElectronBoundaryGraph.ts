@@ -7,7 +7,6 @@ import { addElectronDynamicCodeBoundaries } from "./ElectronBoundaryGraphDynamic
 import { addElectronWindowBoundaries } from "./ElectronBoundaryGraphWindows.js";
 import { addElectronCallPaths } from "./ElectronBoundaryGraphCallPaths.js";
 
-/** Add every static Electron process and security-boundary fact to the JAG. */
 export const addElectronBoundaries = (
   context: JavaScriptArtifactGraphContext,
   ipc: ElectronIpcContext,

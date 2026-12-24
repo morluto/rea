@@ -100,7 +100,6 @@ export const pluginCommandFailure = (
   return excerpt.text;
 };
 
-/** Shared supervised commands and runtime prerequisite for plugin installers. */
 export class SetupPluginCommands {
   constructor(
     protected readonly environment: Readonly<NodeJS.ProcessEnv>,

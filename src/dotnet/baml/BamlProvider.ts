@@ -23,7 +23,6 @@ import { artifactFileSizeConstraintFor } from "../../providers/offlineArtifactFa
 
 const OPERATION = "inspect_baml";
 
-/** The decoder's limits are named after the caller's budgets. */
 const isBudget = (name: string): name is BamlReadBudget =>
   name === "max_records" ||
   name === "max_elements" ||
@@ -72,7 +71,6 @@ const failureFor = (
   );
 };
 
-/** Portable BAML reader over one bounded, identity-checked regular file. */
 export class BamlProvider implements BamlPort {
   readonly identity = BAML_PROVIDER_IDENTITY;
   readonly #resources = new ArtifactResourceScope();

@@ -22,15 +22,9 @@ import {
 } from "./analysisViewPageBudget.js";
 import type { recordedArrayViewSchema } from "./analysisViewRequest.js";
 
-/**
- * Parent parameters sit on the Evidence root. This page stores them under
- * `normalized_result.source_parameters`, one level deeper. A parent that used
- * the whole depth budget is valid and still cannot be copied unchanged.
- */
 const exceedsEvidenceResultDepth = (result: JsonValue): boolean =>
   jsonValueValidationIssue({ normalized_result: result }) !== undefined;
 
-/** A row is nested under normalized_result.rows in the output Evidence. */
 const exceedsRecordedRowDepth = (row: JsonValue): boolean =>
   jsonValueValidationIssue({ normalized_result: { rows: [row] } }) !==
   undefined;
@@ -50,7 +44,6 @@ const recordedArrayDepthRefusal = () =>
     ),
   );
 
-/** Page an exact array within authenticated provider-recorded raw JSON. */
 export const projectRecordedArrayView = (
   parent: AnalysisViewParent,
   view: z.output<typeof recordedArrayViewSchema>,
@@ -94,8 +87,6 @@ export const projectRecordedArrayView = (
     ],
     unknowns: [],
   };
-  // Include the sealed digest and reserve the longest numeric coverage fields
-  // before adding rows. Output transport may impose a smaller separate limit.
   const pageBudget = () =>
     createRowByteBudget(
       { ...result, coverage: WIDEST_VIEW_PAGE_COVERAGE },
@@ -149,9 +140,6 @@ export const projectRecordedArrayView = (
       if (rows.length === 0) return tooLarge();
       break;
     }
-    // The fixed fields are checked separately. Validate only this row at its
-    // final nesting depth; previously accepted rows cannot change, so walking
-    // the growing page for every row repeats the same work quadratically.
     if (exceedsRecordedRowDepth(row)) {
       if (rows.length === 0) return recordedArrayDepthRefusal();
       break;

@@ -490,6 +490,19 @@
       "reason": "Bounds the serialized static facts one checkpoint may transfer from a JavaScript analysis worker. It is a resource policy awaiting a caller control."
     }
   },
+  "src/jvm/VineflowerFailure.ts": {
+    "\"The Vineflower diagnostic capture\"": {
+      "class": "pending",
+      "issue": 14237,
+      "reason": "The 4 MiB Vineflower command diagnostic capture is a producer budget without a per-call control. Java source files are published separately."
+    }
+  },
+  "src/jvm/VineflowerFiles.ts": {
+    "\"The JVM inventory metadata budget at REA startup\"": {
+      "class": "derived",
+      "reason": "The path inventory and manifest allowance is 1/32 of the Node.js heap limit at REA startup. It changes when REA starts with a different heap limit."
+    }
+  },
   "src/kuna/KunaCommand.ts": {
     "`The kuna ${subcommand} output buffer`": {
       "class": "pending",
@@ -587,13 +600,6 @@
       "reason": "The note text, hash and scan budget equals the admitted image length plus its decoded section names, so it grows with max_file_bytes and needs no control of its own."
     }
   },
-  "src/native/elf/ElfUnwindRangesProvider.ts": {
-    "\"The ELF unwind symbol-name text allowance\"": {
-      "class": "pending",
-      "issue": 14235,
-      "reason": "The 16 MiB symbol-name text decoded for one returned page is a resource policy; a smaller page (limit) stays within it."
-    }
-  },
   "src/native/parsers/lipo.ts": {
     "\"The lipo field retention allowance\"": {
       "class": "derived",
@@ -641,6 +647,12 @@
       "reason": "The decoded-JSON work across both tshark passes bounds the in-process parse; raising it needs a streaming decoder or a heap-aware control, so it stays fixed until then."
     }
   },
+  "src/process/LinuxLimiterAdmission.ts": {
+    "\"The Linux resource-limiter probe output allowance\"": {
+      "class": "protocol",
+      "reason": "Bounds only the util-linux prlimit `--version` and `--help` admission probes shared by the prlimit adapters, whose replies are short fixed-format text; each producer pass reports its own output allowance instead."
+    }
+  },
   "src/process/capture/ProcessSensitiveOutput.ts": {
     "\"Sensitive terminal redaction\"": {
       "class": "pending",
@@ -681,6 +693,20 @@
     "\"SQLite's result-column limit for this connection\"": {
       "class": "format",
       "reason": "SQLite's own result-column limit (SQLITE_LIMIT_COLUMN) for the private connection, reported by the engine with the reply; REA does not set it."
+    }
+  },
+  "src/application/cargoManifest/CargoManifestService.ts": {
+    "\"The Cargo manifest input allowance\"": {
+      "class": "pending",
+      "issue": 14236,
+      "reason": "The Cargo manifest input allowance bounds bytes read, a resource policy; max_file_bytes below the 32 MiB release maximum is the caller's control."
+    }
+  },
+  "src/domain/cargoManifest/parseCargoManifest.ts": {
+    "\"The Cargo manifest retained-facts allowance\"": {
+      "class": "pending",
+      "issue": 14236,
+      "reason": "The Cargo manifest retained-facts allowance bounds bytes retained by the offline parser, a resource policy without a per-call control."
     }
   },
   "src/vsix/VsixPackageProvider.ts": {
@@ -733,6 +759,16 @@
     "\"The Amiga Hunk symbol-byte allowance\"": {
       "class": "representation",
       "reason": "Bounds resident-library, hunk, symbol and object-file unit name bytes at 65536, charged before a name is decoded. This is a REA representation bound, not an AmigaDOS maximum, and this release has no runtime override."
+    }
+  },
+  "src/artifacts/ApplePefArtifactReader.ts": {
+    "\"The PEF section count allowance\"": {
+      "class": "representation",
+      "reason": "Bounds retained PEF section headers and positional entries on one container. Real Classic Mac OS PEF binaries carry a handful of sections, well below 256."
+    },
+    "\"The PEF loader section read allowance\"": {
+      "class": "representation",
+      "reason": "Bounds the contiguous loader section buffer read into memory for CFM table decoding (8 MiB) while inline library and symbol arrays are capped separately with explicit omission counts."
     }
   }
 }

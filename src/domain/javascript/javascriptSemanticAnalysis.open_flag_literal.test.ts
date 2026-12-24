@@ -3,16 +3,6 @@ import { expect, it } from "vitest";
 import { graphForJavaScript } from "../../../tests/fixtures/javascriptSemanticGraph.js";
 import { analyzeJavaScriptSemantics } from "./javascriptSemanticAnalysis.js";
 
-/**
- * `fs.open` and `fs.openSync` validate a literal flag string before touching the
- * filesystem and throw `ERR_INVALID_ARG_VALUE` synchronously, so no descriptor
- * exists and no resource is acquired. Node's accepted flag set is measured, not
- * guessed: `a`, `a+`, `as`, `as+`, `ax`, `ax+`, `r`, `r+`, `rs`, `rs+`, `sa`,
- * `sa+`, `sr`, `sr+`, `w`, `w+`, `wx`, `wx+`, `xa`, `xa+`, `xw`, `xw+`.
- *
- * A numeric flag is a platform bitmask and a computed value may still be a valid
- * flag, so only an exactly readable non-flag string is dropped.
- */
 const acquisitionsFor = (call: string) =>
   analyzeJavaScriptSemantics(
     `import { open, openSync, createReadStream } from "node:fs";\nimport { open as openPromise } from "node:fs/promises";\nfunction g(p, cb) { ${call}; }`,
@@ -44,10 +34,7 @@ it.each([
   ["an uppercase flag", `openSync(p, "R")`],
   ["a callback-form read flag", `open(p, "rb", cb)`],
   ["a promise-form read flag", `openPromise(p, "rb")`],
-  // Node also rejects every non-string flag that is not a nullish value or a
-  // usable bitmask integer.
   ["a fractional flag", `openSync(p, 1.5)`],
-  // A value outside the signed 32-bit range cannot be a bitmask at all.
   ["an int32-overflow flag", `openSync(p, 2147483648)`],
   ["an int32-underflow flag", `openSync(p, -2147483649)`],
   ["a negated fractional flag", `openSync(p, -1.5)`],
@@ -59,8 +46,6 @@ it.each([
   ["a false flag", `openSync(p, false)`],
   ["an object flag", `openSync(p, {})`],
   ["an array flag", `openSync(p, [])`],
-  // A unary operator is judged by its result, not by its operand: `!` yields a
-  // boolean and `~0` yields `-1`.
   ["a logical-not flag", `openSync(p, !0)`],
 ] as const)("emits no acquisition for %s", (_name, call) => {
   expect(acquisitionsFor(call)).toEqual([]);
@@ -84,15 +69,9 @@ it.each([
   // so the operand must never decide the outcome.
   ["a void flag over a fraction", `openSync(p, void 1.5)`],
   ["a void flag over a string", `openSync(p, void "r")`],
-  // `-0` is the valid zero bitmask, and `~-1` is `0`.
-  // The sign does not prove rejection: Node accepts some signed bitmasks such as
-  // `-2147483648` and rejects others such as `-1`, so an in-range negative is
-  // deliberately left undecided and keeps its acquisition.
   ["a minimum int32 bitmask", `openSync(p, -2147483648)`],
   ["a negative power-of-two bitmask", `openSync(p, -1073741824)`],
   ["an in-range negative bitmask", `openSync(p, -1)`],
-  // `~0` is `-1` and `~1` is `-2`. Node happens to reject both, but that is the
-  // same undecidable signed-bitmask question, so they stay undecided too.
   ["a bitwise-not of zero", `openSync(p, ~0)`],
   ["a bitwise-not of one", `openSync(p, ~1)`],
   ["a maximum int32 bitmask", `openSync(p, 2147483647)`],
@@ -100,13 +79,9 @@ it.each([
   ["a negative-zero expression flag", `openSync(p, -0.0)`],
   ["a unary-plus zero flag", `openSync(p, +0)`],
   ["a bitwise-not of negative one", `openSync(p, ~-1)`],
-  // A spread before the flag slot shifts the runtime position, so argument 1 is
-  // not provably the flag: `openSync(...args, "0600")` opens with a mode.
   ["a spread before the flag", `openSync(...args, "0600")`],
   ["a spread supplying every argument", `openSync(...args)`],
   ["a spread in the flag slot", `openSync(p, ...flags)`],
-  // A spread before the mode slot shifts the runtime position, and a spread in
-  // the mode slot hides the value, so the guard must keep the acquisition.
   [
     "a spread in the flag that shifts the mode slot",
     `openSync(...args, "r", "0600")`,
@@ -124,33 +99,12 @@ it("keeps the callback-form acquisition with an accepted flag", () => {
   ]);
 });
 
-/**
- * `fs.createReadStream` does not validate the flag synchronously: it returns a
- * stream and surfaces the failure on the stream's error event, so the stream
- * object is still acquired.
- */
 it("keeps a read stream whose flags option is invalid", () => {
   expect(acquisitionsFor(`createReadStream(p, { flags: "rb" })`)).toEqual([
     { kind: "acquire", method: "createReadStream" },
   ]);
 });
 
-/**
- * Node validates the `mode` in slot 2 before touching the filesystem. A numeric
- * mode must be an unsigned 32-bit integer and a string mode must be a canonical
- * octal digit string; anything else throws synchronously and no descriptor
- * exists. `null`, `undefined` and `void <expr>` default the mode, and a computed
- * value may still be valid, so those are kept.
- *
- *   fs.openSync(p, "r", -1)        -> THREW ERR_OUT_OF_RANGE
- *   fs.openSync(p, "r", 1.5)       -> THREW ERR_OUT_OF_RANGE
- *   fs.openSync(p, "r", true)      -> THREW ERR_INVALID_ARG_TYPE
- *   fs.openSync(p, "r", "8")       -> THREW ERR_INVALID_ARG_VALUE
- *   fs.openSync(p, "r", "")        -> THREW ERR_INVALID_ARG_VALUE
- *   fs.openSync(p, "r", 0o644)     -> ok
- *   fs.openSync(p, "r", "0644")    -> ok
- *   fs.openSync(p, "r", null)      -> ok
- */
 it.each([
   ["a negative mode", `openSync("x", "r", -1)`],
   ["a fractional mode", `openSync("x", "r", 1.5)`],
@@ -188,25 +142,6 @@ it.each([
   ]);
 });
 
-/**
- * Review findings on the mode guard.
- *
- * A no-expression template literal is exactly readable, so it is the same string
- * Node receives:
- *
- *   fs.openSync(p, `bad`)        -> THREW ERR_INVALID_ARG_VALUE
- *   fs.openSync(p, `r`)          -> ok
- *   fs.openSync(p, "r", `644`)   -> ok
- *   fs.openSync(p, "r", `8`)     -> THREW ERR_INVALID_ARG_VALUE
- *
- * An octal mode string above the uint32 maximum throws ERR_OUT_OF_RANGE, while the
- * maximum itself belongs to the range that aborts the process and so stays
- * undecided:
- *
- *   fs.openSync(p, "r", "37777777777")  -> 4294967295, abort, kept
- *   fs.openSync(p, "r", "40000000000")  -> 4294967296, THREW ERR_OUT_OF_RANGE
- *   fs.openSync(p, "r", "0644")         -> ok
- */
 it.each([
   ["a rejected template flag", `openSync("x", ` + "`bad`" + `)`],
   ["a rejected template mode", `openSync("x", "r", ` + "`8`" + `)`],
@@ -249,21 +184,6 @@ it.each([
   expect(acquisitionsFor(call)).toEqual([{ kind: "acquire", method }]);
 });
 
-/**
- * Two further review findings.
- *
- * Leading zeros pad an octal mode without changing its value, so the range bound
- * must read the significant digits:
- *
- *   fs.openSync(p, "r", "00000000000000644") -> ok  (420)
- *   fs.openSync(p, "r", "0000040000000000")  -> THREW ERR_OUT_OF_RANGE (2^32)
- *
- * A unary operator over a BigInt literal is still a BigInt, which Node rejects in
- * both slots:
- *
- *   fs.openSync(p, -1n)      -> THREW ERR_INVALID_ARG_TYPE
- *   fs.openSync(p, "r", -1n) -> THREW ERR_INVALID_ARG_TYPE
- */
 it.each([
   [
     "a zero-padded octal mode above uint32",
@@ -292,20 +212,6 @@ it.each([
   expect(acquisitionsFor(call)).toEqual([{ kind: "acquire", method }]);
 });
 
-/**
- * Two review findings.
- *
- * A regex literal is an object, which Node rejects in both slots, and a unary
- * operator applied to an unshadowed `NaN` or `Infinity` is the same non-finite
- * number the bare global is:
- *
- *   fs.openSync(p, /r/)          -> THREW ERR_INVALID_ARG_TYPE
- *   fs.openSync(p, -NaN)         -> THREW ERR_OUT_OF_RANGE
- *   fs.openSync(p, "r", -Infinity) -> THREW ERR_OUT_OF_RANGE
- *   --- accepted ---
- *   fs.openSync(p, void 0)       -> ok
- *   fs.openSync(p, -0)           -> ok
- */
 it.each([
   ["a regex flag", `openSync("x", /r/)`],
   ["a regex mode", `openSync("x", "r", /644/)`],
@@ -322,14 +228,6 @@ it("keeps the fs acquisition for a shadowed NaN flag", () => {
   ]);
 });
 
-/**
- * Review finding: a unary operator over an exact non-numeric primitive is coerced
- * by JavaScript, so the result is decidable rather than unknown:
- *
- *   fs.openSync(p, "r", -true)   -> mode -1, THREW ERR_OUT_OF_RANGE
- *   fs.openSync(p, "r", +"bad")  -> mode NaN, THREW ERR_OUT_OF_RANGE
- *   fs.openSync(p, +"bad")       -> flag NaN, THREW ERR_INVALID_ARG_VALUE
- */
 it.each([
   ["a negated boolean mode", `openSync("x", "r", -true)`],
   ["a unary-plus bad string mode", `openSync("x", "r", +"bad")`],
@@ -340,18 +238,6 @@ it.each([
   expect(acquisitionsFor(call)).toEqual([]);
 });
 
-/**
- * A nested unary chain resolves through its innermost readable operand, so the
- * conversion branch is actually exercised. Measured on Node 24.22.1:
- *
- *   ~-1       =  0   -> ok, `0` is the O_RDONLY bitmask
- *   ~~NaN     =  0   -> ok
- *   ~NaN      = -1   -> in-range negative, left undecided (some signed bitmasks and
- *                       `~NaN` itself return a descriptor on Linux)
- *   -(-1.5)   =  1.5 -> THREW ERR_OUT_OF_RANGE as a mode
- *   -(~NaN)   =  1   -> ok as a mode
- *   ~(-1.5)   = -1   -> in-range negative, left undecided
- */
 it.each([
   ["a negated fractional mode", `openSync("x", "r", -(-1.5))`],
   ["a double-negated fractional flag", `openSync("x", -(-1.5))`],
@@ -370,21 +256,11 @@ it.each([
 });
 
 it("leaves a bitwise-not NaN flag undecided", () => {
-  // `~NaN` is `-1`: in range, and a negative bitmask is accepted on Linux, so the
-  // guard must not claim it throws.
   expect(acquisitionsFor(`openSync("x", ~NaN)`)).toEqual([
     { kind: "acquire", method: "openSync" },
   ]);
 });
 
-/**
- * Review finding: `staticFlagBits` reports "not a bitmask" for `!`, `typeof` and
- * `delete` as `Number.NaN`. Recursing into that marker treated it as an operand value,
- * so `openSync(p, "r", +!0)` was rejected although it receives mode `1`.
- *
- * A nested boolean or string result is left undecided instead: `+!0` is `1` at
- * runtime, but deciding it needs the operand's truthiness rather than a bitmask read.
- */
 it.each([
   ["a unary-plus boolean mode", `openSync("x", "r", +!0)`],
   ["a unary-plus false mode", `openSync("x", "r", +!1)`],
@@ -403,18 +279,6 @@ it("leaves a negated boolean mode undecided", () => {
   ]);
 });
 
-/**
- * Review finding: a real `NaN` result and the "not a bitmask" answer must not share a
- * return slot. `staticFlagBits` reports a boolean or string operand as `Number.NaN`,
- * and `unaryOperandNumber` used `Object.is(nested, NaN)` to exclude it — which also
- * discarded an actual numeric `NaN`, so `-(-NaN)` kept a rejected acquisition.
- *
- * Measured on Node 24.22.1:
- *
- *   -(-NaN)  = NaN  -> THREW ERR_OUT_OF_RANGE
- *   +(~NaN)  = -1   -> THREW ERR_OUT_OF_RANGE
- *   ~~NaN    = 0    -> ok
- */
 it.each([
   ["a double-negated NaN mode", `openSync("x", "r", -(-NaN))`],
   ["a unary-plus bitwise-not NaN mode", `openSync("x", "r", +(~NaN))`],
@@ -434,26 +298,6 @@ it.each([
     { kind: "acquire", method: "openSync" },
   ]);
 });
-/**
- * `fs.createReadStream` and `fs.createWriteStream` validate their options object
- * before constructing the stream, so a refused member throws and no handle exists.
- *
- * Measured on Node 24.22.1, per member:
- *
- *   start / end   -1, 1.5, NaN, Infinity  -> THREW ERR_OUT_OF_RANGE
- *                 "10", null, true, 1n    -> THREW ERR_INVALID_ARG_TYPE
- *                 -0, 0, undefined        -> stream
- *   fd            -1, 1.5                 -> THREW ERR_OUT_OF_RANGE
- *                 "x"                     -> THREW ERR_INVALID_ARG_TYPE
- *                 null, 0                 -> stream
- *   highWaterMark -1, 1.5, "x"            -> THREW ERR_INVALID_ARG_VALUE
- *                 null, 0                 -> stream
- *   encoding      "nope", 1, true         -> THREW ERR_INVALID_ARG_VALUE
- *                 "utf8", "", null, 0, false -> stream
- *   start > end                            -> THREW ERR_OUT_OF_RANGE
- *   createWriteStream ignores `end`        -> stream even for `{end: -1}`
- *   flags / mode / autoClose are not validated eagerly
- */
 const streamRelationsFor = (options: string) =>
   graphForJavaScript(
     `const fs = require("node:fs"); const s = fs.createReadStream("i", ${options});`,
@@ -466,29 +310,16 @@ const streamAcquisitionsFor = (call: string) =>
     `import fs from "node:fs";\nfunction g(p, opts, n) { ${call}; }`,
   ).resourceOperations.map(({ kind, method }) => ({ kind, method }));
 
-/**
- * A unary operator over a BigInt literal is still a BigInt, and `import.meta` is
- * always an object, so Node refuses both in these members before a handle exists
- * — which is what separates them from a genuinely undecided member:
- *
- *   createReadStream(p, { start: -1n })         -> THREW ERR_INVALID_ARG_TYPE
- *   createReadStream(p, { start: import.meta }) -> THREW ERR_INVALID_ARG_TYPE
- *   createReadStream(p, { start: opts })        -> stream, acquisition retained
- */
 it.each([
   ["a negated BigInt start", `{ start: -1n }`],
   ["a unary-plus BigInt end", `{ end: +1n }`],
   ["an import.meta start", `{ start: import.meta }`],
 ] as const)("emits no stream acquisition for %s", (_name, options) => {
-  // A refused member throws before the handle exists, so no acquisition — not even
-  // a candidate — survives. A candidate here would be the undecided path.
   expect(streamRelationsFor(options)).not.toContain("acquires/candidate");
   expect(streamRelationsFor(options)).not.toContain("acquires/resolved");
 });
 
 it("keeps an undecided member as a candidate", () => {
-  // The control: an unreadable member must not be dropped, or the check above
-  // could pass by simply emitting nothing.
   expect(streamRelationsFor("{ start: opts }")).toContain("acquires/candidate");
 });
 
@@ -516,11 +347,6 @@ it.each([
 ] as const)(
   "retains %s when a shared Stream ancestor member is installed",
   (method, ancestor) => {
-    // `Readable` and `Writable` both extend `Stream`, so a member installed on that
-    // shared ancestor is inherited by the stream Node builds. Measured on Node
-    // 24.22.1: with `Stream.prototype.start` defined as a getter returning 0,
-    // `createReadStream(p, {start:-1})` returns a handle while the unmutated call
-    // throws `ERR_OUT_OF_RANGE`.
     const operations = analyzeJavaScriptSemantics(`
       const { Stream } = require("node:stream");
       const fs = require("node:fs");
@@ -538,10 +364,6 @@ it.each([
 );
 
 it("retains a read stream when Array.prototype is set to a FileHandle", () => {
-  // An array literal is normally not a valid `fd`, but `Object.setPrototypeOf` on
-  // `Array.prototype` makes it `instanceof FileHandle`. Measured on Node 24.22.1 with a
-  // real `FileHandle` as that prototype, `createReadStream(p, {fd: []})` constructs a
-  // stream and reads from the descriptor.
   const operations = analyzeJavaScriptSemantics(`
     const fs = require("node:fs");
     const handle = fs.openSync("input", "r");
@@ -557,10 +379,6 @@ it("retains a read stream when Array.prototype is set to a FileHandle", () => {
 });
 
 it("retains a read stream when RegExp.prototype is set to a FileHandle", () => {
-  // A regular-expression literal is not a valid `fd`, but `Object.setPrototypeOf` on
-  // `RegExp.prototype` makes it `instanceof FileHandle`. Measured on Node 24.22.1 with a
-  // real `FileHandle` as that prototype, `createReadStream(p, {fd: /x/})` constructs a
-  // stream and reads from the descriptor.
   const operations = analyzeJavaScriptSemantics(`
     const fs = require("node:fs");
     const handle = fs.openSync("input", "r");
@@ -605,9 +423,6 @@ it.each([
 ] as const)(
   "retains a read stream when the decoder is replaced through %s",
   (_label, setup) => {
-    // `fs.createReadStream` builds its `StringDecoder` from this module at first use.
-    // Measured on Node 24.22.1 with an admitting `Buffer.isEncoding`, replacing the
-    // export through an ESM default import constructs a handle from `{encoding:"nope"}`.
     const operations = analyzeJavaScriptSemantics(`
       ${setup}
       import fs from "node:fs";
@@ -619,10 +434,6 @@ it.each([
   },
 );
 it("retains a read stream mutated through the stream root export", () => {
-  // The CommonJS root export of `node:stream` *is* the constructor, so
-  // `const Stream = require("node:stream")` records its mutation at `["prototype", …]`
-  // rather than under the named slot. Measured on Node 24.22.1, both spellings construct
-  // a handle from `{start:-1}` while the unmutated call throws `ERR_OUT_OF_RANGE`.
   const operations = analyzeJavaScriptSemantics(`
     const Stream = require("node:stream");
     const fs = require("node:fs");
@@ -644,10 +455,6 @@ it("retains a read stream mutated through the stream root export", () => {
   );
 });
 it("retains a read stream mutated through the events root export", () => {
-  // The CommonJS root export of `node:events` *is* the constructor, so
-  // `const EventEmitter = require("node:events")` records its mutation at
-  // `["prototype", …]` rather than under the named slot. Measured on Node 24.22.1, both
-  // spellings construct a handle from `{start:-1}`.
   const operations = analyzeJavaScriptSemantics(`
     const EventEmitter = require("node:events");
     const fs = require("node:fs");
@@ -693,9 +500,6 @@ it.each([
 ] as const)(
   "read stream encoding acceptance with %s",
   (_label, setup, expectKept) => {
-    // Measured on Node 24.22.1: a read stream throws from whichever gate runs first, so
-    // it still rejects while either the decoder or `Buffer.isEncoding` is Node's own.
-    // Only replacing both lifts the rejection.
     const operations = analyzeJavaScriptSemantics(`
       ${setup}
       const fs = require("node:fs");
@@ -716,11 +520,6 @@ it.each([
 ] as const)(
   "retains a read stream mutated through %s",
   (_label, importLine, ancestor) => {
-    // `Readable` and `Writable` extend `Stream`, which extends `EventEmitter`, so a
-    // member installed on either ancestor is inherited by the stream Node builds.
-    // Measured on Node 24.22.1, defining `start` on either prototype makes
-    // `createReadStream(p, {start:-1})` return a handle while the unmutated call
-    // throws `ERR_OUT_OF_RANGE`.
     const operations = analyzeJavaScriptSemantics(`
       ${importLine}
       import fs from "node:fs";
@@ -745,12 +544,6 @@ it.each([
   },
 );
 it("retains a write stream when Buffer is mutated through its prototype constructor", () => {
-  // `Buffer.prototype.constructor` is `Buffer`, so a write through that route replaces
-  // the same predicate the encoding check calls. Measured on Node 24.22.1, with a named
-  // `Buffer as B` import, `B.prototype.constructor.isEncoding = () => true` makes
-  // `createWriteStream(p, {encoding:"nope"})` return a handle. The stream itself is
-  // real, so only the acquisition and its release are asserted, as the neighbouring
-  // validator-mutation cases do.
   const operations = analyzeJavaScriptSemantics(`
     const { Buffer: B } = require("node:buffer");
     const fs = require("node:fs");
@@ -1236,21 +1029,6 @@ it.each([
     },
   ]);
 });
-/**
- * Five shapes where the stream-option filter disagreed with Node 24.22.1:
- *
- * 1. A write stream ignores `end`, so neither its own check nor the `start > end`
- *    ordering applies: `createWriteStream(p, {start: 10, end: 2})` creates a handle.
- * 2. `end: Infinity` is a valid unlimited end on a read stream, while `start: Infinity`
- *    is out of range and `end: -Infinity` and `end: NaN` throw.
- * 3. A unary member is not always `+`: `~0` is `-1` and throws, `~-1` is `0` and does
- *    not, and `!0`, `!1` and `typeof 1` yield a boolean or a string Node refuses.
- * 4. Each integer member has its own upper bound: `start` and `end` stop at
- *    `Number.MAX_SAFE_INTEGER`, `fd` at `2_147_483_647`, and `highWaterMark` has none
- *    (`1e21` is accepted, `Infinity` is not).
- * 5. An object, array, function or regular expression member throws
- *    `ERR_INVALID_ARG_TYPE`.
- */
 it.each([
   [`fs.createReadStream(p, {start: 10, end: 2})`],
   [`fs.createReadStream(p, {start: Infinity})`],
@@ -1318,19 +1096,6 @@ it.each([
 ] as const)("keeps the stream acquisition for %s", (_name, call) => {
   expect(streamAcquisitionsFor(call)).toHaveLength(1);
 });
-/**
- * A getter in the options literal runs while Node enumerates and copies the object, so
- * it can replace another member before that member is read. Measured on Node 24.22.1:
- *
- *   createReadStream(p, {get reset(){this.start=0}, start:-1})  -> stream
- *   createReadStream(p, {get reset(){}, start:-1})              -> stream
- *   createReadStream(p, {set x(v){}, start:-1})                 -> THREW
- *   createReadStream(p, {reset(){this.start=0}, start:-1})      -> THREW (methods are not invoked)
- *   createReadStream(p, {start:-1, get z(){}})                  -> THREW (the getter runs after)
- *
- * A `set` accessor and a plain method do not run during the copy, so a bad member there
- * is still decided.
- */
 it.each([
   [`fs.createReadStream(p, {get reset(){this.start=0}, start:-1})`],
   [`fs.createReadStream(p, {get reset(){}, start:-1})`],
@@ -1351,13 +1116,6 @@ it.each([
     expect(streamAcquisitionsFor(call)).toEqual([]);
   },
 );
-/**
- * A computed string key does not stop a getter from running while Node copies the
- * literal. Measured on Node 24.22.1:
- *
- *   createReadStream(p, {get ["reset"](){this.start=0}, start:-1})  -> stream
- *   createReadStream(p, {get ["reset"](){}, start:-1})              -> stream
- */
 it("treats a computed string-key getter as eager", () => {
   expect(
     streamAcquisitionsFor(
@@ -1371,12 +1129,6 @@ it("treats a computed string-key getter as eager", () => {
   ).toHaveLength(1);
 });
 
-/**
- * A method written in shorthand reaches the reader as an `ObjectMethod`, and a class
- * expression has the same runtime type as a function. Measured on Node 24.22.1, all of
- * `{start(){}}`, `{start: function(){}}`, `{start: class{}}` and `{start: function*(){}}`
- * throw `ERR_INVALID_ARG_TYPE`, and `{encoding(){}}` throws `ERR_INVALID_ARG_VALUE`.
- */
 it.each([
   [`fs.createReadStream(p, {start(){}})`],
   [`fs.createReadStream(p, {end(){}})`],
@@ -1389,12 +1141,6 @@ it.each([
   expect(streamAcquisitionsFor(call)).toEqual([]);
 });
 
-/**
- * Any truthy non-string `encoding` reaches Node's check and is refused; a falsy one is
- * skipped first. Measured on Node 24.22.1: `-1`, `1.5`, `Infinity`, `-Infinity`, `{}`
- * and `[]` throw `ERR_INVALID_ARG_VALUE`, while `0`, `-0`, `""`, `false`, `0n` and `NaN`
- * all construct a stream.
- */
 it.each([
   [`fs.createReadStream(p, {encoding: -1})`],
   [`fs.createReadStream(p, {encoding: 1.5})`],
@@ -1418,19 +1164,6 @@ it.each([
 ] as const)("keeps the acquisition for a falsy encoding: %s", (call) => {
   expect(streamAcquisitionsFor(call)).toHaveLength(1);
 });
-/**
- * `encoding` truthiness is a separate question from the numeric bounds. Measured on
- * Node 24.22.1:
- *
- *   {encoding: !1}        -> false, skipped          -> stream
- *   {encoding: !0}        -> true,  refused          -> THREW ERR_INVALID_ARG_VALUE
- *   {encoding: ~-1}       -> 0,     skipped          -> stream
- *   {encoding: ~0}        -> -1,    refused          -> THREW
- *   {encoding: typeof 1}  -> "number", refused       -> THREW
- *   {encoding: `utf8`}                               -> stream
- *   {encoding: `ut${"f8"}`}                          -> stream (interpolated, undecided)
- *   {encoding: `nope${"x"}`}                         -> THREW, but undecided here
- */
 it.each([
   [`fs.createReadStream(p, {encoding: !1})`],
   [`fs.createReadStream(p, {encoding: ~-1})`],
@@ -1448,7 +1181,6 @@ it.each([
   [`fs.createReadStream(p, {encoding: !0})`],
   [`fs.createReadStream(p, {encoding: ~0})`],
   [`fs.createReadStream(p, {encoding: typeof 1})`],
-  // A regular expression is an object at runtime, and Node refuses it as an encoding.
   [`fs.createReadStream(p, {encoding: /x/})`],
   [`fs.createWriteStream(p, {encoding: /x/})`],
 ] as const)(
@@ -1458,14 +1190,6 @@ it.each([
   },
 );
 
-/**
- * `import.meta` is an object, so the member decides:
- *
- *   createReadStream(p, { encoding: import.meta }) -> THREW ERR_INVALID_ARG_VALUE
- *   createReadStream(p, { start: import.meta })    -> THREW ERR_INVALID_ARG_TYPE
- *
- * Both throw before a handle exists, so neither retains an acquisition.
- */
 it.each([
   ["an import.meta encoding", `{ encoding: import.meta }`],
   ["an import.meta start", `{ start: import.meta }`],
@@ -1473,14 +1197,6 @@ it.each([
   expect(streamRelationsFor(options)).not.toContain("acquires/candidate");
 });
 
-/**
- * A `+`/`-` chain over a BigInt literal is still a BigInt, so it is refused wherever a
- * Number is required, and it is truthy for `encoding` unless it is zero:
- *
- *   createReadStream(p, { start: -(-1n) })  -> THREW ERR_INVALID_ARG_TYPE
- *   createReadStream(p, { encoding: -1n })  -> THREW ERR_INVALID_ARG_VALUE
- *   createReadStream(p, { encoding: -0n })  -> accepted as "not given"
- */
 it.each([
   ["a nested unary BigInt start", `{ start: -(-1n) }`],
   ["a nested unary BigInt end", `{ end: +(+2n) }`],
@@ -1490,8 +1206,6 @@ it.each([
 });
 
 it("keeps a zero BigInt encoding as not given", () => {
-  // `-0n` is falsy, so Node skips the member and the stream is constructed. The graph
-  // fixtures report that as a candidate acquisition, the same as a valid literal option.
   expect(
     streamRelationsFor(`{ encoding: -0n }`).some((relation) =>
       relation.startsWith("acquires/"),
@@ -1499,10 +1213,6 @@ it("keeps a zero BigInt encoding as not given", () => {
   ).toBe(true);
 });
 
-/**
- * The chain is evaluated, not just read: `~0n` is `-1n` (truthy, refused for `encoding`)
- * and `~-1n` is `0n` (falsy, so the member is skipped). Unary `+` on a BigInt throws.
- */
 it.each([
   ["a bitwise-not zero encoding", `{ encoding: ~0n }`],
   ["a bitwise-not minus-one start", `{ start: ~-1n }`],
@@ -1519,15 +1229,6 @@ it("keeps a bitwise-not minus-one encoding, which evaluates to zero", () => {
   ).toBe(true);
 });
 
-/**
- * `fd` is the member where an object is legal, and `import.meta` is directly
- * re-prototypable:
- *
- *   Object.setPrototypeOf(import.meta, handle);
- *   fs.createReadStream(p, { fd: import.meta, autoClose: false })  -> constructs and reads
- *
- * That mutation names `import.meta`, not `Object.prototype`, so the member stays undecided.
- */
 it("keeps an fd supplied through import.meta", () => {
   expect(
     streamRelationsFor(`{ fd: import.meta, autoClose: false }`).some(

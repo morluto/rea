@@ -5,7 +5,6 @@ import { expect } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
-// A real child command exercises setup's CLI wiring and owned-process boundary.
 const clientSource = `import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { setupPluginOperation } from ${JSON.stringify(new URL("../../fixtures/setupPluginProtocol.mjs", import.meta.url).href)};

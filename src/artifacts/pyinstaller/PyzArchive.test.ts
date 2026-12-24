@@ -107,9 +107,6 @@ it.each([
 it.each([0x61, 0xe9])(
   "rejects a PYZ table whose back-references repeat one long row (byte %i)",
   async (byte) => {
-    // One namespace row with a 16 KiB name, flagged for reference, then 999
-    // back-references to it. The table is about 21 KiB but would expand to
-    // 16 or 32 MiB of UTF-8 entry names.
     const name = Buffer.alloc(16 * 1024, byte);
     const refs = 1_000;
     const row = Buffer.concat([
@@ -209,6 +206,42 @@ it.each([0, 0xffffffff])(
     });
   },
 );
+
+it.each([4, 8, 11])(
+  "reports a PYZ header cut to %i bytes after its magic as truncated",
+  async (size) => {
+    const header = Buffer.alloc(size);
+    header.write("PYZ\0", 0, "latin1");
+    PYTHON_39_MAGIC.copy(header, 4, 0, Math.max(0, Math.min(4, size - 4)));
+    expect(await readImage(header)).toMatchObject({
+      ok: false,
+      error: {
+        reason: "truncated",
+        message: `PYZ header needs 12 bytes; the archive has ${String(size)} bytes`,
+      },
+    });
+  },
+);
+
+it.each([0, 3])(
+  "keeps a %i-byte PYZ signature too short to be present malformed",
+  async (size) => {
+    expect(await readImage(Buffer.alloc(size))).toMatchObject({
+      ok: false,
+      error: {
+        reason: "malformed",
+        message: "PYZ archive magic does not match",
+      },
+    });
+  },
+);
+
+it("keeps a short foreign PYZ magic malformed", async () => {
+  expect(await readImage(Buffer.from("BAD\0", "latin1"))).toMatchObject({
+    ok: false,
+    error: { reason: "malformed", message: "PYZ archive magic does not match" },
+  });
+});
 
 it.each([
   ["PYZ\0", "truncated", /table.*truncated/iu],

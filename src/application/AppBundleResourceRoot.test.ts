@@ -162,7 +162,6 @@ it("binds the target's selection to a provider subject naming its bytes", () => 
     );
   const bound = bind(subject);
   expect(bound.ok && bound.value.subject).toEqual({ ...subject, selection });
-  // A different root (a member of the image) is not the target itself.
   const member = bind({ ...subject, format: "file" });
   expect(member.ok && member.value.subject).not.toHaveProperty("selection");
 });

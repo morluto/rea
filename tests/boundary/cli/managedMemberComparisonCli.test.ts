@@ -174,8 +174,6 @@ cliTest(
       },
     });
 
-    // The refusal names the malformed side by its own path; the arguments are
-    // not at fault, so no request field is listed.
     for (const field of ["leftPath", "rightPath"] as const) {
       const side = join(directory, `${field}.dll`);
       await writeFile(side, malformed);
@@ -265,8 +263,6 @@ cliTest(
         arguments: ["compare-managed-members", path, peerPath, "--json"],
       });
       expect(compared.exitCode, compared.stderr).toBe(0);
-      // Identical bytes under separate paths provide distinct authenticated
-      // observations, as each comparison's Evidence inputs must differ.
       const mcpCompared = await call("compare_managed_members", {
         left: cliEvidence,
         right: mcpEvidence,
@@ -349,9 +345,6 @@ cliTest(
       expect.objectContaining({
         code: "resource-limit",
         scope: "metadata.representation",
-        // The fixture sits within a few hundred bytes of the 64 MiB budget, so
-        // whether a decoding row or the final projection is refused (and so
-        // the offset) follows the recovery envelope's size, not this workflow.
         limit: expect.objectContaining({
           parameter: "max_metadata_representation_bytes",
         }),
@@ -369,8 +362,6 @@ cliTest(
     });
     expect(whole.exitCode, whole.stderr).toBe(0);
     const envelope = whole.json as { data: unknown; meta: unknown };
-    // The source inspection option that raises the recorded budget is named
-    // by the comparison command, outside the record.
     expect(envelope.meta).toMatchObject({
       cli_controls: {
         max_metadata_representation_bytes:
@@ -559,8 +550,6 @@ it("retains the comparison and both sources' Evidence when interrupted as the co
     .spyOn(managedMemberComparisonResultSchema, "parse")
     .mockImplementation((...args) => {
       const parsed = parse(...args);
-      // An OS interrupt is delivered on a later turn, after the synchronous
-      // comparison has settled.
       setImmediate(() => process.emit("SIGINT"));
       return parsed;
     });

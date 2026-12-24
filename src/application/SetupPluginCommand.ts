@@ -22,22 +22,18 @@ import { throwIfSetupCancelled } from "./SetupCancellation.js";
 
 const PLUGIN_COMMAND_CAPTURE_LIMIT = 64 * 1024;
 
-/** Facts of one supervised client plugin command. */
 export interface SetupPluginCommandResult {
   readonly exitCode: string | number | null;
   readonly signal: string | null;
   readonly stdout: string;
-  /** Machine-readable consumers must reject an incomplete excerpt. */
   readonly stdoutTruncated?: boolean;
   readonly stderr: string;
   readonly timedOut: boolean;
   readonly spawnError?: string;
   readonly cleanupFailure?: string;
-  /** Terminal interrupt that was forwarded to the runner tree, if any. */
   readonly interruptedSignal?: string;
 }
 
-/** Launch shape shared with the supervised spawn so tests can observe it. */
 export type SetupPluginCommandLauncher = (
   command: string,
   arguments_: readonly string[],
@@ -49,13 +45,11 @@ export type SetupPluginCommandLauncher = (
     readonly resources: ArtifactResourceScope;
     readonly signal?: AbortSignal;
     readonly launcher?: typeof spawnOwnedProviderProcess;
-    /** Ownership preparation before the short command deadline; production uses prepareOwnedCommand. */
     readonly prepare?: (signal?: AbortSignal) => Promise<void>;
     readonly windowsVerbatimArguments?: boolean;
   },
 ) => Promise<SetupPluginCommandResult>;
 
-/** Own the launcher and token-marked descendants until cleanup is verified. */
 export const launchSetupPluginCommand: SetupPluginCommandLauncher = (
   command,
   arguments_,
@@ -93,8 +87,6 @@ export const launchSetupPluginCommand: SetupPluginCommandLauncher = (
     );
     for (const [signal, handler] of signalHandlers) process.on(signal, handler);
     try {
-      // Cold macOS helper compilation has its own deadline; keep it outside the
-      // short client/Node command timer used for inventory and runtime checks.
       await (options.prepare ?? prepareOwnedCommand)(options.signal);
       throwIfSetupCancelled(options.signal);
       timer = setTimeout(() => {
@@ -187,5 +179,4 @@ export const launchSetupPluginCommand: SetupPluginCommandLauncher = (
   });
 };
 
-/** Terminal interrupts must also stop the owned plugin command tree. */
 const FORWARD_SIGNALS: readonly NodeJS.Signals[] = ["SIGINT", "SIGTERM"];

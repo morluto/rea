@@ -9,7 +9,6 @@ import {
   systemLinuxHopperInstallHost,
 } from "./LinuxHopper.js";
 
-/** Package transactions that install Hopper before any runtime library repair. */
 const debCommands = 2;
 
 const missingPython = {

@@ -14,23 +14,15 @@ import {
   type GhidraSessionFailureFactory,
 } from "./GhidraSessionError.js";
 
-/** Result settled by one queued Ghidra Program request. */
 type GhidraQueuedRequestResult = Result<JsonValue, GhidraSessionError>;
-/** Socket execution seam used after a request reaches the queue head. */
 type GhidraRequestExecutor = (
   method: string,
   parameters: JsonValue,
   options: GhidraRequestOptions,
 ) => Promise<GhidraQueuedRequestResult>;
-/** Stop the provider session when an admitted operation is cancelled. */
 type GhidraActiveCancellationHandler = () => Promise<
   Result<null, AnalysisError>
 >;
-/**
- * Which active requests are first asked to stop, and for how long. Edits are
- * never asked to stop: a reply racing the cancel could leave a committed
- * change behind a cancelled call.
- */
 interface GhidraRequestInterruption {
   readonly interruptible: (method: string) => boolean;
   readonly grace: GhidraCancelGrace;
@@ -44,7 +36,6 @@ interface QueuedRequest {
   abortListener: Disposable | undefined;
 }
 
-/** FIFO that admits one Ghidra Program request at a time. */
 export class GhidraRequestQueue {
   readonly #queue: QueuedRequest[] = [];
   #active = false;
@@ -57,7 +48,6 @@ export class GhidraRequestQueue {
     private readonly interruption?: GhidraRequestInterruption,
   ) {}
 
-  /** Queue one request until it completes, is cancelled, or the session closes. */
   run(
     method: string,
     parameters: JsonValue,
@@ -85,7 +75,6 @@ export class GhidraRequestQueue {
     });
   }
 
-  /** Fail requests that have not crossed the socket during session cleanup. */
   failQueued(failure: GhidraSessionError): void {
     this.#closedFailure = failure;
     for (const entry of this.#queue.splice(0)) {
@@ -94,7 +83,6 @@ export class GhidraRequestQueue {
     }
   }
 
-  /** Admit requests after the owning client completes a new session startup. */
   reopen(): void {
     this.#closedFailure = undefined;
   }
@@ -122,8 +110,6 @@ export class GhidraRequestQueue {
     entry: QueuedRequest,
   ): Promise<GhidraQueuedRequestResult> {
     const signal = entry.options.signal;
-    // An interruptible request is first asked to stop: `interrupt` writes the
-    // cancel, and the wire keeps waiting for the reply until `abandon` fires.
     const interruption =
       signal !== undefined &&
       this.interruption?.interruptible(entry.method) === true
@@ -158,8 +144,6 @@ export class GhidraRequestQueue {
       );
       cancellation = {
         failure: this.#cancelled(signal),
-        // Capture rejection immediately, including a synchronous callback throw.
-        // Execution and finalization may settle in either order.
         cleanup: Promise.resolve()
           .then(() => this.onActiveCancellation())
           .then(
@@ -218,12 +202,9 @@ export class GhidraRequestQueue {
         if (result.ok || isGhidraRemoteCancellation(result.error))
           return err(this.#cancelled(signal));
         if (result.error.kind === "remote") return result;
-        // No reply was observed, so nothing shows the bridge stopped.
         closeSession();
       }
       if (cancellation === undefined) return result;
-      // An observed bridge reply stays primary, but it must carry the session
-      // close so its projection does not promise that the session is usable.
       const primary = result.ok
         ? cancellation.failure
         : result.error.kind === "remote"

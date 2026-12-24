@@ -42,9 +42,7 @@ export interface XarTocFile {
   readonly id: string | null;
   readonly path: string;
   readonly type: string;
-  /** The `<type>` element's `link` attribute: `original` or a file id for hard links. */
   readonly typeLink: string | null;
-  /** Octal `<mode>` as a uint32, or null when absent, malformed or out of range. */
   readonly mode: number | null;
   readonly data: XarFileData | null;
   readonly link: string | null;
@@ -66,7 +64,6 @@ export interface XarTocRefusal {
   readonly error: MacosPkgParseError;
 }
 
-/** A heap byte range the TOC declares, relative to the start of the heap. */
 export interface XarHeapRange {
   readonly offset: number;
   readonly size: number;
@@ -75,17 +72,12 @@ export interface XarHeapRange {
 export interface XarToc {
   readonly files: readonly XarTocFile[];
   readonly signatures: readonly XarTocSignature[];
-  /**
-   * Heap ranges other than file data: the TOC checksum, signature blobs and
-   * extended attribute data. A record whose extent is unreadable is omitted.
-   */
   readonly metadataRanges: readonly XarHeapRange[];
   readonly refusals: readonly XarTocRefusal[];
 }
 
 const UINT32_MAX = 0xffffffff;
 
-/** Read `<mode>` octal text once; anything that is not a uint32 stays unknown. */
 const parseMode = (text: string | undefined): number | null => {
   const trimmed = text?.trim();
   if (trimmed === undefined || !/^[0-7]+$/u.test(trimmed)) return null;
@@ -158,7 +150,6 @@ const parseData = (
   });
 };
 
-/** Read an `<offset>` and a size field; an unreadable extent stays undeclared. */
 const heapRange = (
   element: Element,
   sizeField: "size" | "length",
@@ -225,7 +216,6 @@ const unsafeName = (name: string): boolean =>
 const decodeName = (element: Element): string | null => {
   const text = element.textContent ?? "";
   if (element.getAttribute("enctype") !== "base64") return text;
-  // xar wraps the encoded text, while the decoded bytes are filename data.
   const bytes = decodePaddedBase64(text.replace(/[ \t\r\n]+/gu, ""));
   return bytes === undefined ? null : decodeUtf8PreservingBomOrNull(bytes);
 };
@@ -254,7 +244,6 @@ const walkFiles = (
         ),
       );
     state.visitedFiles += 1;
-    // Extended attribute data occupies heap bytes even when the file is refused.
     for (const ea of childElements(file, "ea")) {
       const range = heapRange(ea, "length");
       if (range !== undefined) state.metadataRanges.push(range);
@@ -276,7 +265,6 @@ const walkFiles = (
       });
       continue;
     }
-    // Account for repeated parent prefixes before allocating the joined path.
     const nameBytes = Buffer.byteLength(name, "utf8");
     const pathBytes =
       prefixBytes === 0 ? nameBytes : prefixBytes + 1 + nameBytes;
@@ -316,7 +304,6 @@ const walkFiles = (
   return ok(undefined);
 };
 
-/** Decode zlib-uncompressed TOC XML into file records and signature declarations. */
 export const parseXarTocXml = (
   xmlBytes: Buffer,
 ): Result<XarToc, MacosPkgParseError> => {
@@ -331,7 +318,6 @@ export const parseXarTocXml = (
       }),
     );
   }
-  // Count nodes while streaming so ignored elements cannot build an unbounded DOM.
   const document = parseXmlDocumentWithinNodeLimit(text, {
     maximumNodes: MACOS_PKG_MAX_TOC_XML_NODES,
     lineEndings: "preserve",
@@ -390,7 +376,6 @@ const parseXarTocDocument = (
     parseSignature(signature, "signature"),
     parseSignature(xSignature, "x-signature"),
   ].filter((record): record is XarTocSignature => record !== null);
-  // The TOC checksum and each signature blob are stored at declared heap ranges.
   for (const element of [
     childElement(toc, "checksum"),
     signature,
@@ -408,7 +393,6 @@ const parseXarTocDocument = (
   });
 };
 
-/** A regular file, or the original member of a hard-link set, carries heap data. */
 export const xarRecordCarriesData = (
   file: Pick<XarTocFile, "type" | "typeLink">,
 ): boolean =>

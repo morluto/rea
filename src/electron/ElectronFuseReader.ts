@@ -24,6 +24,7 @@ import {
   electronFuseName,
   electronFuseState,
   ELECTRON_FUSE_SENTINEL,
+  ELECTRON_FUSE_SENTINEL_PREFIX_MIN_BYTES,
   type ElectronFuseSentinel,
   type ElectronFuseSlice,
 } from "../domain/electron/electronFuses.js";
@@ -39,7 +40,6 @@ import {
   readFailureError,
 } from "../resources/index.js";
 
-/** Admission and search bounds for one Electron executable. */
 export const ELECTRON_FUSE_LIMITS = {
   maximumFileBytes: 1024 * 1024 * 1024,
   chunkBytes: 256 * 1024,
@@ -49,7 +49,6 @@ export const ELECTRON_FUSE_LIMITS = {
 
 const SENTINEL = Buffer.from(ELECTRON_FUSE_SENTINEL, "ascii");
 
-/** Container identity and per-slice fuse wires. Offsets are file-absolute. */
 export interface ElectronFuseImage {
   readonly sha256: string;
   readonly bytes: number;
@@ -67,7 +66,6 @@ interface SliceRange {
   readonly hidden?: boolean;
 }
 
-/** A measured bound was hit before a complete fuse report could be returned. */
 export class ElectronFuseResourceFailure extends ParseFailureError<"limit"> {
   constructor(
     readonly limit: LimitRef & {
@@ -80,10 +78,6 @@ export class ElectronFuseResourceFailure extends ParseFailureError<"limit"> {
   }
 }
 
-/**
- * Hash one admitted regular file and search each slice for the fuse sentinel.
- * The search keeps only a sentinel-sized overlap between chunks.
- */
 export const readElectronFuseImage = async (
   path: string,
   options?: {
@@ -175,7 +169,6 @@ export const readElectronFuseImage = async (
   );
 };
 
-/** Sentence describing the file and sentinel bounds enforced by this reader. */
 export const electronFuseReadLimitation = (): string =>
   `The selected file is admitted as one regular file of at most 1 GiB. Sentinel search uses ${ELECTRON_FUSE_LIMITS.chunkBytes}-byte windows, and each slice keeps at most ${ELECTRON_FUSE_LIMITS.maximumSentinelsPerSlice} sentinels.`;
 
@@ -302,6 +295,10 @@ const scanSlices = async (
     position += read.bytesRead;
   }
   if (position !== size) throw new RegularFileChangedError(path);
+  for (const state of states) {
+    const offset = trailingSentinelPrefix(state, size);
+    if (offset !== undefined) recordSentinelHit(state, offset);
+  }
   const slices: ElectronFuseSlice[] = [];
   for (const state of states) {
     const sentinels: ElectronFuseSentinel[] = [];
@@ -331,6 +328,37 @@ const scanSlices = async (
 };
 
 const BOUNDARY_BRIDGE = Buffer.allocUnsafe(2 * (SENTINEL.length - 1));
+
+const trailingSentinelPrefix = (
+  state: {
+    readonly slice: SliceRange;
+    readonly carry: Buffer;
+    readonly hits: readonly number[];
+  },
+  fileSize: number,
+): number | undefined => {
+  const sliceEnd = state.slice.fileOffset + state.slice.size;
+  if (sliceEnd !== fileSize) return undefined;
+  for (
+    let length = Math.min(state.carry.length, SENTINEL.length - 1);
+    length >= ELECTRON_FUSE_SENTINEL_PREFIX_MIN_BYTES;
+    length -= 1
+  ) {
+    if (
+      !state.carry
+        .subarray(state.carry.length - length)
+        .equals(SENTINEL.subarray(0, length))
+    )
+      continue;
+    const offset = sliceEnd - length;
+    if (
+      state.hits.some((hit) => offset >= hit && offset < hit + SENTINEL.length)
+    )
+      return undefined;
+    return offset;
+  }
+  return undefined;
+};
 
 const recordSentinelHit = (
   state: {
@@ -368,8 +396,6 @@ const absorbChunk = (
     if (start >= end) continue;
     const piece = chunk.subarray(start - position, end - position);
     const carryLength = state.carry.length;
-    // Scan only the small carry+prefix bridge for boundary-straddling matches,
-    // then scan `piece` directly without copying the full chunk.
     if (carryLength > 0) {
       const bridgePieceLength = Math.min(piece.length, tail);
       const bridgeLength = carryLength + bridgePieceLength;
@@ -502,8 +528,6 @@ const identifyPe = async (
   const confirmed = observeMzWindowsHeader(prefix, size, { offset, bytes });
   if (confirmed.state !== "declared" || confirmed.signature !== "PE")
     return undefined;
-  // A signature establishes the existing scan boundary; only a complete COFF
-  // header establishes its machine. Managed OS overrides need separate proof.
   const coff = readPeCoffHeader(bytes.subarray(4));
   const machine =
     bytes.length === 24 && coff.ok

@@ -24,17 +24,6 @@ import { importVerifierSource } from "./verifier-source-loader.mjs";
  */
 /** @typedef {typeof import("../../src/process/PrivateRuntimeRoot.js")} PrivateRuntimeRootModule */
 
-/**
- * One verifier fixture root and everything that may still use files under it.
- *
- * The root is a `PrivateRuntimeRoot` from `src/process`. MCP clients and
- * transports, sessions, sentinels and checks that need the files register
- * with `releaseAfter`. `release` attempts each one in registration order and
- * removes the root only when all of them have confirmed. If any fails, the
- * root stays, the failure names it and carries the fixture as its
- * `cleanupLeases`. A later `release` retries only the cleanups that have not
- * confirmed, then the root.
- */
 export class VerifierFixture {
   /** @type {VerifierFixtureRoot} */
   #root;
@@ -43,8 +32,6 @@ export class VerifierFixture {
   #released = false;
   /** @type {Promise<void> | undefined} */
   #releasing;
-  // Closed when the first release starts and never reopened: a resource that
-  // joined after others had closed would be released out of order.
   #registrationClosed = false;
 
   /**
@@ -81,7 +68,6 @@ export class VerifierFixture {
           }),
       });
     }
-    // The loader imports the TypeScript source this module type describes.
     const { PrivateRuntimeRoot } = /** @type {PrivateRuntimeRootModule} */ (
       await importVerifierSource(
         new URL("../../src/process/PrivateRuntimeRoot.ts", import.meta.url)
@@ -118,7 +104,6 @@ export class VerifierFixture {
     return this.#root.path;
   }
 
-  /** True once every registered cleanup and the root removal have confirmed. */
   get released() {
     return this.#released;
   }
@@ -183,7 +168,6 @@ export class VerifierFixture {
     return new Error(message, options);
   }
 
-  /** Concurrent callers share one attempt; a failed attempt can be retried. */
   release() {
     return this.#settle(true);
   }
@@ -235,7 +219,6 @@ export class VerifierFixture {
           `Retained verifier fixture ${this.path} because a cleanup that may still use it did not confirm.`,
         ),
       ]);
-    // A kept root stays allocated; it is not released.
     if (!removeRoot) return;
     try {
       await this.#root.close();
@@ -248,8 +231,6 @@ export class VerifierFixture {
     this.#released = true;
   }
 
-  // The failure carries this fixture as its cleanup lease, so whoever holds
-  // the failure can retry the release.
   /** @param {readonly unknown[]} errors */
   #retained(errors) {
     return Object.assign(
@@ -335,8 +316,6 @@ export async function withVerifierFixture(fixture, operation, options = {}) {
           : fixture.release(),
     ]);
   } catch (cause) {
-    // The caller holds this failure, so it carries the retained fixture as
-    // its own cleanup lease rather than only on a nested cleanup error.
     if (!fixture.released && typeof cause === "object" && cause !== null)
       Object.assign(cause, { cleanupLeases: [fixture] });
     throw cause;

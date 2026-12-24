@@ -6,14 +6,6 @@ import { TOOL_CONTRACTS } from "../../../src/contracts/toolContracts.js";
 import { GHIDRA_MUTATING_OPERATIONS } from "../../../src/ghidra/GhidraSessionValues.js";
 import { hopperCapabilities } from "../../../src/hopper/HopperProviderCapabilities.js";
 
-/**
- * Provider mutating-operation sets are hand-kept beside the tool contracts
- * that declare mutatesTarget. A provider set naming an operation whose
- * contract does not declare the mutation would let read-only sessions and
- * client annotations disagree about the same call, so each provider set
- * must stay within the contract set. The Ghidra Java bridge keeps its own
- * copy of the Ghidra set and must match the TypeScript one exactly.
- */
 const contractMutatingOperations: ReadonlySet<string> = new Set(
   TOOL_CONTRACTS.filter((contract) => contract.effects.mutatesTarget).map(
     (contract) => contract.name,

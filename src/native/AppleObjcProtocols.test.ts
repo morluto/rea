@@ -92,8 +92,6 @@ describe("Objective-C protocol pointer diagnostics", () => {
   });
 
   it("bounds diagnostic presentation and reports omitted text", () => {
-    // Small source-reader values exercise the display budget without an
-    // oversized file or runtime memory exhaustion.
     const readSymbol = vi.fn(
       (field: bigint) => `Protocol_${field.toString(16)}_${"x".repeat(300)}`,
     );

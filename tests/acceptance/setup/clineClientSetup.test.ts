@@ -33,8 +33,6 @@ cliTest(
     const first = await setupCline(cli, home);
     expect(first.exitCode, first.stdout).toBe(0);
     const configured = await readFile(config, "utf8");
-    // Setup forwards the selected provider paths and raises Cline's
-    // 60-second default to REA's recommended deadline.
     expect(JSON.parse(configured)).toEqual({
       mcpServers: {
         peer: { command: "peer" },
@@ -281,7 +279,6 @@ cliTest(
     const refreshed = await setupCline(cli, home);
     expect(refreshed.exitCode, refreshed.stdout).toBe(0);
     const after = await readFile(config, "utf8");
-    // Setup adds Cline's per-server deadline beside the retained transport.
     expect(JSON.parse(after)).toEqual({
       ...nested,
       mcpServers: {

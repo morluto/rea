@@ -48,7 +48,6 @@ const sharedManifest = z.object({
   }),
 });
 
-/** Cursor's supported local import consumes a complete, version-pinned npm runtime. */
 export class CursorLocalPlugin extends SetupPluginCommands {
   readonly command = "npm";
   readonly directory: string;
@@ -65,7 +64,6 @@ export class CursorLocalPlugin extends SetupPluginCommands {
     super(environment, commands, platform, launch);
     this.directory = join(home, ".cursor", "plugins", "local", "rea");
     resources.addCloseHook(async () => {
-      // End the manager lifetime only when setup closes, after installer cleanup.
       await commands.close();
       await this.staging?.close();
     });
@@ -267,7 +265,6 @@ export class CursorLocalPlugin extends SetupPluginCommands {
       await writeFile(join(staged, ".rea-local-plugin.json"), json(receipt), {
         flag: "wx",
       });
-      // Recheck after the download; never replace an existing plugin directory.
       const beforePublish = await this.inspect();
       if (beforePublish.status !== "available")
         return beforePublish.remediation;

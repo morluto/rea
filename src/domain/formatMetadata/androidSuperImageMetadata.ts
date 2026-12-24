@@ -86,7 +86,6 @@ export const androidSuperImageMetadataSchema = z.strictObject({
   metadata_max_size: offset,
   metadata_slot_count: offset,
   logical_block_size: offset,
-  // Older Evidence predates per-copy failure and extent availability reporting.
   failed_copies: z.array(copyFailureSchema).exactOptional(),
   copies: z.array(
     z.strictObject({

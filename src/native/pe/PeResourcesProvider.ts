@@ -34,7 +34,6 @@ import {
 
 const PE_HEADER_PREFIX_BYTES = 4096;
 
-/** Portable parser over one bounded, identity-checked regular file. */
 export class PeResourcesProvider implements PeResourcesPort {
   readonly identity = PE_RESOURCES_PROVIDER;
   readonly #resources = new ArtifactResourceScope();
@@ -99,11 +98,6 @@ export class PeResourcesProvider implements PeResourcesPort {
   }
 }
 
-/**
- * Remediation for a caller-selected budget refusal. At the schema ceiling
- * there is no value left to raise the bound to, so the advice names the
- * ceiling instead of an impossible raise.
- */
 const peResourcesFailure = (
   cause: unknown,
   input: InspectPeResourcesInput,
@@ -154,8 +148,6 @@ const peResourcesFailure = (
                 maximum_metadata_bytes: limit.maximum,
               },
               retryable: false,
-              // The result is measured until it passes the budget, so its
-              // complete size is unknown.
               limit: peResourceMetadataLimit(limit.maximum),
             });
           if (boundary === "capacity")
@@ -178,8 +170,6 @@ const peResourcesFailure = (
             failure.boundary ?? "memory",
             failure.message,
             reportedLimitContext,
-            // A reader limit other than the read allowance and the file
-            // ceiling is an exhaustion the reader observed.
             { cause: failure, measuredExhaustion: true },
           );
         return undefined;

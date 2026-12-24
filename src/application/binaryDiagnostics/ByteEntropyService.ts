@@ -26,7 +26,6 @@ import {
 
 const OPERATION = "inspect_byte_entropy";
 
-/** Offline byte observations shared by CLI and MCP, with one file-wide read. */
 export class ByteEntropyService {
   readonly #inspection;
 
@@ -77,10 +76,11 @@ export class ByteEntropyService {
             );
           const blocks: ByteEntropy["blocks"] = [];
           const counts = wholeFileByteCounts();
-          const computeBlockEntropy = createBlockEntropyCalculator(counts);
+          const computeBlockEntropy = createBlockEntropyCalculator(
+            counts,
+            selectedBlocks > 1 ? input.block_size : undefined,
+          );
           return {
-            // Every admitted power-of-two block size divides the shared
-            // physical read size, so only the window's final block is short.
             chunk: (bytes, position, selected) => {
               if (!selected) {
                 countByteValues(bytes, counts);

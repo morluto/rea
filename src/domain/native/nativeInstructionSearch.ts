@@ -1,10 +1,8 @@
 import { z } from "zod";
 import { nativeSearchFields } from "./nativeSearch.js";
 
-/** Maximum matches delivered by one instruction-search page. */
 export const MAX_INSTRUCTION_SEARCH_MATCHES = 1000;
 
-/** Runtime setting that bounds the instructions one page examines. */
 export const INSTRUCTION_SEARCH_BUDGET_SETTING =
   "ghidra.instruction_search_max_instructions";
 
@@ -13,11 +11,6 @@ const UNSIGNED_64_MAXIMUM = 2n ** 64n - 1n;
 const SCALAR_SYNTAX = /^-?(?:0[xX][0-9a-fA-F]+|[0-9]+)$/u;
 const MASK_SYNTAX = /^0[xX][0-9a-fA-F]+$/u;
 
-/**
- * Parse one caller scalar: decimal or 0x-prefixed hexadecimal, optionally
- * negated. The value must be representable as a signed or unsigned 64-bit
- * integer; undefined reports any other spelling.
- */
 export const parseInstructionScalar = (text: string): bigint | undefined => {
   if (!SCALAR_SYNTAX.test(text)) return undefined;
   const negative = text.startsWith("-");
@@ -34,11 +27,6 @@ const parseScalarMask = (text: string): bigint | undefined => {
   return value === 0n || value > UNSIGNED_64_MAXIMUM ? undefined : value;
 };
 
-/**
- * Query fields shared by the public contract and the provider request. At
- * least one of mnemonic, operand and scalar must be supplied; supplied
- * criteria must all match one instruction.
- */
 export const instructionQueryFields = {
   mnemonic: z
     .string()
@@ -55,8 +43,6 @@ export const instructionQueryFields = {
       "Operand text. literal mode finds this text inside one operand's provider representation (for example TPIDR_EL0 or fs:); regex mode searches each operand.",
     ),
   mode: nativeSearchFields.mode,
-  // Ghidra matches instruction text, so describe its folding rather than the
-  // shared multi-provider wording.
   case_sensitive: nativeSearchFields.case_sensitive.describe(
     "Whether mnemonic and operand matching distinguishes case; scalar is unaffected. Case-insensitive literal matching uses Unicode simple case folding, one character at a time. Regex mode uses Java regular expressions with Unicode-aware case-insensitive matching.",
   ),
@@ -74,7 +60,6 @@ export const instructionQueryFields = {
     ),
 };
 
-/** Semantic checks shared by public and provider inputs. */
 export const validateInstructionSearch = (
   value: {
     readonly mnemonic?: string | undefined;
@@ -134,7 +119,6 @@ export const validateInstructionSearch = (
 
 const scopeRange = z.strictObject({ start: z.string(), end: z.string() });
 
-/** One page of analyzed instructions that matched every supplied criterion. */
 export const instructionSearchResultSchema = z
   .strictObject({
     matches: z

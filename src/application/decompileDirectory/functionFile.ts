@@ -17,7 +17,6 @@ export interface FunctionBodyRanges {
 
 export type FunctionBody = FunctionBodyFact | FunctionBodyRanges;
 
-/** Line-comment header plus the provider text. A block comment would close early inside pseudocode. */
 export const encodeFunctionFile = (input: {
   readonly procedure: {
     readonly address: string;
@@ -52,7 +51,6 @@ export const encodeFunctionFile = (input: {
   const bytes = Buffer.from(`${header}\n\n${input.pseudocode}`, "utf8");
   return {
     bytes,
-    // Only an existing file on resume needs the old header digest. Reuse the body bytes.
     legacyDigest: () =>
       createHash("sha256")
         .update(`${commonHeader}\n${limitations}\n${disclosure}\n\n`)
@@ -108,6 +106,5 @@ const pseudocodeSourceLine = (
 ): string =>
   source?.status === "reported" ? source.source.kind : "unavailable";
 
-/** Keep a provider string on one header line without control characters. */
 const headerValue = (value: string): string =>
   value.replace(/[\u0000-\u001f\u007f]/gu, " ").slice(0, 2_000);

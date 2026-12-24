@@ -45,7 +45,6 @@ describe("Electron option keys in reconstructed application graphs", () => {
       expect(result.electron_summary.preload_entrypoints).toBe(0);
       expect(result.electron_summary.explicit_web_preferences).toBe(0);
 
-      // A nested literal cannot bypass the unresolved options owner.
       expect(
         result.graph.nodes.filter(({ kind }) => kind === "electron-preload"),
       ).toEqual([]);
@@ -136,8 +135,6 @@ describe("Electron option keys in reconstructed application graphs", () => {
 });
 
 describe("Electron utility-process options in reconstructed application graphs", () => {
-  // Electron's fork(modulePath[, args][, options]) treats a non-array object in
-  // the args slot as the options and then ignores the third argument.
   it.each([
     ["second-slot options", `{ serviceName: "gpu" }`, "gpu", "complete"],
     ["explicit argv", `[], { serviceName: "gpu" }`, "gpu", "complete"],
@@ -182,7 +179,6 @@ describe("Electron utility-process options in reconstructed application graphs",
         ({ kind }) => kind === "electron-utility",
       );
       expect(utilities).toHaveLength(1);
-      // Observation order follows content identity, so select by operation.
       const fork = utilities[0]?.observations.find(
         ({ evidence }) =>
           evidence.extractor.operation === "observe-utility-process-fork",

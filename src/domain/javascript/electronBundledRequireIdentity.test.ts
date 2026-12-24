@@ -8,8 +8,6 @@ import {
 import { parseJavaScriptSource } from "./javascriptSourceParser.js";
 import { analyzeCommonJsStaticFixture as analyzeJavaScriptStaticSource } from "../../../tests/fixtures/javascriptCommonJsAnalysis.js";
 
-// Webpack 5 standalone bootstrap with an Electron external, as emitted for
-// `target: "electron-main"`.
 const bootstrap = (external: string, consumer: string, entry = "n(100);") =>
   `(()=>{var m={45840:${external},100:(e,t,n)=>{"use strict";${consumer}}},c={};` +
   `function n(t){var r=c[t];if(void 0!==r)return r.exports;var o=c[t]={exports:{}};` +
@@ -27,8 +25,6 @@ const electronOf = (source: string) =>
 const expectUnresolved = (source: string) => {
   const electron = electronOf(source);
   expect(electron.browser_windows).toEqual([]);
-  // Only direct observations come from this identity; the separate
-  // wrapper-substitution path keeps its own resolution basis.
   expect(
     electron.ipc.filter(
       ({ resolution_basis: basis }) => basis !== "wrapper-substitution",
@@ -69,7 +65,6 @@ describe("Electron identity through Webpack externals", () => {
 
   it.each([
     ["a top-level entry", "n(100);"],
-    // Webpack runs an entry that waits for split chunks in this callback.
     ["an onChunksLoaded entry", "var r=n.O(void 0,[736],()=>n(100));r=n.O(r);"],
     [
       "an onChunksLoaded entry drained in a comma expression",
@@ -353,8 +348,6 @@ describe("Webpack loader alias bounds", () => {
 });
 
 it("reports the alias budget when a destructured external alias chain exceeds it", () => {
-  // 520 const hops exceed the default 512 alias selections; the origin is not
-  // claimed, and the walk reports its limit instead of a silent absence.
   const hops = Array.from(
     { length: 520 },
     (_, index) => `const a${index + 1}=a${index};`,
@@ -634,7 +627,6 @@ describe("Webpack externals through the loader's completion paths", () => {
   const missPath = (tail: string) =>
     bootstrap(EXTERNAL, CONSUMER).replace(MISS_RETURN, tail);
 
-  // Falling off the end returns undefined, not the dispatched exports.
   it.each([
     ["returns only cached exports", missPath("m[t](o,o.exports,n)}")],
     [

@@ -17,7 +17,6 @@ const authoredSkill = async (
   root: string,
   files: Readonly<Record<string, string>>,
 ) => {
-  // The shipped specifier is pinned from package.json, so the fixture owns one.
   await writeFile(
     join(root, "package.json"),
     JSON.stringify({ name: "rea-agents", version: "9.9.9" }),

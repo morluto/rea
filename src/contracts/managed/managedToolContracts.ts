@@ -9,7 +9,6 @@ import { distinctItems } from "../../domain/schemaConstraints.js";
 import { analysisDetailSchema } from "../analysisDetail.js";
 import { managedInspectionBudgetShape } from "../../domain/managed/managedInspectionLimits.js";
 
-/** Exact caller boundary for execution-free PE/CLI triage and identity. */
 export const managedTargetInputSchema = z.strictObject({
   ...managedInspectionBudgetShape,
   path: absoluteLocalPathStringSchema
@@ -19,12 +18,10 @@ export const managedTargetInputSchema = z.strictObject({
     .optional(),
 });
 
-/** Delivery selection belongs to artifact and member inspection, not native queries. */
 export const managedArtifactInputSchema = managedTargetInputSchema.extend({
   detail: analysisDetailSchema,
 });
 
-/** Member inspection may select declaring types before members are decoded. */
 export const managedMembersInputSchema = managedArtifactInputSchema.extend({
   type_names: distinctItems(
     z
@@ -58,7 +55,6 @@ const nativeBoundaryOutputSchema = requireOutputSchema(
   "inspect_managed_native_boundaries",
 );
 
-/** Read-only managed artifact contracts. */
 export const MANAGED_TOOL_CONTRACTS = [
   {
     name: "inspect_managed_artifact",
@@ -66,7 +62,7 @@ export const MANAGED_TOOL_CONTRACTS = [
     retainedSummary: { evidenceParameters: "omit-detail" },
     ...toolContractMetadata("inspect_managed_artifact", evidenceEffects),
     description:
-      "Inspect PE/CLI identity, classification and metadata inventories from an explicit path, or the open target when it is a managed PE, without loading or executing code. Omitted detail returns all producer facts within the agent result budget, else the retained summary; detail summary retains them and returns identity, assembly/MVID, frameworks, coverage and counts. Page references/resources/attributes with inspect_analysis_view kind managed and normalized_result.parent_evidence_id. Counts cover returned rows; partial, malformed and unavailable metadata stay explicit. Tokens are build-local. Use inspect_managed_members for methods, signatures and CIL anchors.",
+      "Inspect PE/CLI identity, classification and metadata inventories from an explicit path, or the open target when it is a managed PE, without loading or executing code. Omitted detail returns all producer facts within the agent result budget. Above it, a retaining MCP session that offers inspect_analysis_view returns the retained summary when it fits and can be retained; if the summary exceeds the budget or cannot be retained, the call returns resource_constraint with details.reported_limits.agent_budget.next to page the retained record. The CLI returns delivery facts when the summary exceeds the budget. Follow delivery.next to page saved Evidence or delivery.rerun to recover an unsaved result. Other MCP sessions return complete Evidence within the transport limit. detail complete requests inline Evidence within that limit. detail summary requires a retaining MCP session or CLI --evidence_output and returns identity, assembly/MVID, frameworks, coverage and counts. Page references/resources/attributes with inspect_analysis_view kind managed and normalized_result.parent_evidence_id. Counts cover returned rows; partial, malformed and unavailable metadata stay explicit. Tokens are build-local. Use inspect_managed_members for methods, signatures and CIL anchors.",
     kind: "managed-provider",
     inputSchema: managedArtifactInputSchema,
     outputSchema,
@@ -88,7 +84,7 @@ export const MANAGED_TOOL_CONTRACTS = [
     retainedSummary: { evidenceParameters: "omit-detail" },
     ...toolContractMetadata("inspect_managed_members", evidenceEffects),
     description:
-      "Inspect PE/CLI types, members, signatures, CIL hashes/instruction tuples, exception regions, static calls, field accesses and loaded #US strings without executing code. type_names selects exact declaring types and narrows every collection to them: member_refs to rows their bodies use, exported_types to selected names. Tokens remain local to artifact SHA-256/MVID; tuple hashes do not resolve them or fully commit control flow. Omitted detail returns collections when they fit the agent result budget and the retained summary otherwise; detail complete returns them inline; detail summary retains them for inspect_analysis_view kind managed-members using parent_evidence_id. Page types/exported_types/fields/methods/member_refs/call_edges/field_accesses/user_strings or unresolved_definitions for checked rows with failed name columns. Exact names/declaring_types and fields narrow supported rows. Omit body to avoid IL anchors. Unmatched names and incomplete coverage stay explicit.",
+      "Inspect PE/CLI types, members, signatures, CIL hashes/instruction tuples, exception regions, static calls, field accesses and loaded #US strings without executing code. type_names selects exact declaring types and narrows every collection to them: member_refs to rows their bodies use, exported_types to selected names. Tokens remain local to artifact SHA-256/MVID; tuple hashes do not resolve them or fully commit control flow. Omitted detail returns collections when they fit the agent result budget. Above it, a retaining MCP session that offers inspect_analysis_view returns the retained summary when it fits and can be retained; if the summary exceeds the budget or cannot be retained, the call returns resource_constraint with details.reported_limits.agent_budget.next to page the retained record. The CLI returns delivery facts without a summary when the summary does not fit. Other MCP sessions return complete Evidence within the transport limit. detail complete requests inline Evidence within that limit; detail summary retains complete Evidence and returns its summary for inspect_analysis_view kind managed-members using parent_evidence_id. Page types/exported_types/fields/methods/member_refs/call_edges/field_accesses/user_strings or unresolved_definitions for checked rows with failed name columns. Exact names/declaring_types and fields narrow supported rows. Omit body to avoid IL anchors. Unmatched names and incomplete coverage stay explicit.",
     kind: "managed-provider",
     inputSchema: managedMembersInputSchema,
     outputSchema: memberOutputSchema,
@@ -135,9 +131,7 @@ export const MANAGED_TOOL_CONTRACTS = [
   },
 ] as const satisfies readonly ToolContract[];
 
-/** Names of execution-free managed static operations. */
 export type ManagedToolName = (typeof MANAGED_TOOL_CONTRACTS)[number]["name"];
 
-/** Parse whether an analysis operation belongs to the managed static tools. */
 export const isManagedToolName = (name: string): name is ManagedToolName =>
   MANAGED_TOOL_CONTRACTS.some((contract) => contract.name === name);

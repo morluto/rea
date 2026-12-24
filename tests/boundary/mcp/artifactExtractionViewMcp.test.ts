@@ -9,7 +9,6 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { artifactExtractionResultSchema } from "../../../src/domain/artifactGraph.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 
-/** An archive whose written-file list exceeds the default agent result budget. */
 const ENTRIES = [
   "AndroidManifest.xml",
   ...Array.from(
@@ -29,7 +28,6 @@ const connect = async () => {
     onTestFinished,
     {},
     undefined,
-    // These cases cover the budget's choice for an omitted detail.
     "budgeted",
   );
   const opened = await call("open_binary", { path });
@@ -68,7 +66,6 @@ it("retains a large extraction behind its summary and pages written files", asyn
     },
   });
   expect(summary.normalized_result).not.toHaveProperty("summary.artifacts");
-  // The files themselves are written whatever the delivery.
   expect(
     await readFile(join(root, "out", "lib/x86_64/libapp.so"), "utf8"),
   ).toBe("evidence\n");

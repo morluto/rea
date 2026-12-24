@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { execFile } from "node:child_process";
 import { chmod, rm, writeFile } from "node:fs/promises";
@@ -64,11 +65,6 @@ import { errorMessage } from "../kernel/errorMessage.js";
 
 const execFileAsync = promisify(execFile);
 const HOPPER_BACKGROUND_STARTUP_MS = 5_000;
-/**
- * Bound for the Linux demo helper's orderly shutdown during teardown.
- * The helper stops Hopper and Xvfb with SIGTERM (up to 2s each in
- * stop_process); Xvfb removes its /tmp/.X<n>-lock on that clean exit.
- */
 const LINUX_DEMO_ORDERLY_SHUTDOWN_GRACE_MS = 10_000;
 
 const bindRetainedArtifactCleanup = (
@@ -84,7 +80,6 @@ const bindRetainedArtifactCleanup = (
     error.bindCleanupDependencies([cause]);
 };
 
-/** Coordinates for one private bridge session. */
 export interface BridgeSession {
   readonly directory: string;
   readonly socketPath: string;
@@ -92,21 +87,15 @@ export interface BridgeSession {
   readonly runId: string;
 }
 
-/** Process handle returned by a bridge launcher. */
 export type BridgeLaunch = {
-  /** Verified publisher and sealed native-helper identity; omission is unknown. */
   readonly nativeHelperVerified?: true;
-  /** Only literal native-helper arguments support a pre-handoff denial conclusion. */
   readonly authorizationDenialBeforeHandoff?: true;
-  /** Release application/target exclusivity only after verified document and process cleanup. */
   readonly releaseLease?: () => Promise<void>;
-  /** Exact launch command retained in local ownership metadata. */
   readonly launcherCommand?: string;
 } & (
   | (ProviderProcessLaunch & {
       readonly shutdownMode: "bridge-request";
       readonly preparedImagePath?: string;
-      /** The owned helper may hand off to an external GUI application. */
       readonly providerLifetime: "launcher-process" | "external-application";
     })
   | (Extract<ProviderProcessLaunch, { readonly ownsProcessLifetime: true }> & {
@@ -117,9 +106,7 @@ export type BridgeLaunch = {
     })
 );
 
-/** Application-owned capability that starts the in-Hopper bridge. */
 export interface BridgeLauncher {
-  /** Retry owned pre-launch resources even when no application was started. */
   cleanup?(): Promise<Result<null, ProviderCleanupError>>;
   launch(
     session: BridgeSession,
@@ -137,11 +124,9 @@ interface SharedHopperApplicationLauncherOptions {
   readonly launcherPath: string;
   readonly targetPath: string;
   readonly targetKind: "executable" | "database";
-  /** Selected artifact identity; provider-created executable launches always supply it. */
   readonly targetSha256?: string;
   readonly loaderArgs: readonly string[];
   readonly bridgeScriptPath: string;
-  /** Caller-selected request ceiling. Omitted or source default leaves the bridge at 16 MiB. */
   readonly bridgeMaxRequestBytes?: BridgeMaxRequestBytes;
   readonly preparedImage?: {
     readonly image: HopperMachOImage;
@@ -149,7 +134,6 @@ interface SharedHopperApplicationLauncherOptions {
   };
 }
 
-/** Explicit launcher contract; the Linux adapter verifies its pinned Hopper build before execution. */
 export type HopperApplicationLauncherOptions =
   | (SharedHopperApplicationLauncherOptions & {
       readonly launchMode: "native";
@@ -163,10 +147,6 @@ export type HopperApplicationLauncherOptions =
 export interface HopperApplicationLauncherDependencies {
   readonly imageFileSystem?: HopperImageCopyFileSystem;
   readonly verifyNativeHelper?: typeof verifyMacHopperNativeHelper;
-  /**
-   * Linux launcher authentication, supplied by composition. Without it a
-   * Linux demo launch is refused before the launcher runs.
-   */
   readonly verifyLinuxLauncher?: LinuxHopperLauncherVerification["inspect"];
   readonly retryPublisherCleanup?: LinuxHopperLauncherVerification["retryCleanup"];
   readonly platform?: NodeJS.Platform;
@@ -177,27 +157,9 @@ export interface HopperApplicationLauncherDependencies {
     readonly helperPath: string;
     readonly signal?: AbortSignal;
   }) => Promise<LinuxPrivateDisplaySelection>;
-  /**
-   * How long teardown waits for the Linux demo helper's orderly shutdown
-   * (stdin EOF → SIGTERM to Hopper and Xvfb) before the process-group kill.
-   */
   readonly demoOrderlyShutdownGraceMs?: number;
 }
 
-/**
- * Launches Hopper through its documented CLI and injects only REA's owned bridge.
- *
- * Hopper's `hopper` helper internally issues an AppleScript `activate` command.
- * Consequently, opening a target may bring Hopper to the foreground even though
- * REA first asks macOS to start the application hidden and in the background.
- * REA cannot reliably suppress that activation without replacing Hopper's
- * supported launcher; callers must treat possible foreground UI as an upstream
- * Hopper constraint, not as evidence that analysis failed.
- *
- * REA owns only the short-lived launcher helper's run-token-authenticated
- * process group. It does not claim ownership of the Hopper GUI process that
- * macOS LaunchServices may create or reuse.
- */
 export class HopperApplicationLauncher implements BridgeLauncher {
   readonly #preparedImageResources = new ArtifactResourceScope();
   readonly #probeResources = new ArtifactResourceScope();
@@ -209,7 +171,6 @@ export class HopperApplicationLauncher implements BridgeLauncher {
     this.#platform = dependencies.platform ?? HOST_PLATFORM.platform;
   }
 
-  /** The host Hopper runs on; defaults to the running host. */
   readonly #platform: NodeJS.Platform;
 
   async cleanup(): Promise<Result<null, ProviderCleanupError>> {
@@ -234,7 +195,6 @@ export class HopperApplicationLauncher implements BridgeLauncher {
     }
     if (usesLinuxDemo(this.options)) {
       try {
-        // Without a verification owner nothing was verified, so nothing is retained.
         await this.dependencies.retryPublisherCleanup?.();
       } catch (cause: unknown) {
         const observation = ArtifactReaderFailure.cleanupObservation(
@@ -253,7 +213,6 @@ export class HopperApplicationLauncher implements BridgeLauncher {
     }
     if (failures.length === 0) return ok(null);
     if (failures.length === 1) return err(failures[0]!);
-    // Match the parts, which use ProviderCleanupError's default operation.
     return err(
       providerCleanupErrorFromFailures(
         "hopper",
@@ -399,11 +358,8 @@ export class HopperApplicationLauncher implements BridgeLauncher {
     ];
     let launched = false;
     try {
-      if (signal?.aborted === true) return err(hopperCancelledBySignal(signal));
+      if (isAborted(signal)) return err(hopperCancelledBySignal(signal));
       if (this.#platform === "darwin") {
-        // The vendor helper embeds argv in AppleScript quoted literals. Check
-        // the actual prepared paths before even starting the application. Do
-        // not rewrite caller names or double-escape values passed to the helper.
         const rejected = [
           this.options.launcherPath,
           ...argumentsForTarget,
@@ -511,7 +467,6 @@ export class HopperApplicationLauncher implements BridgeLauncher {
             ...(nativeHelperVerified
               ? { nativeHelperVerified: true as const }
               : {}),
-            // Argument admission above established literal handoff semantics.
             ...(this.#platform === "darwin"
               ? { authorizationDenialBeforeHandoff: true as const }
               : {}),
@@ -519,9 +474,6 @@ export class HopperApplicationLauncher implements BridgeLauncher {
     } catch (cause: unknown) {
       return err(hopperLaunchFailure(cause, signal));
     } finally {
-      // Remove the token-bearing bootstrap file on every non-success path.
-      // This is best effort: the caller owns session.directory and performs
-      // authoritative private-runtime cleanup, retaining it when removal fails.
       if (!launched)
         await rm(bootstrapPath, { force: true }).catch(() => undefined);
     }
@@ -589,7 +541,6 @@ export class HopperApplicationLauncher implements BridgeLauncher {
       await chmod(bootstrapPath, 0o600);
       return ok(bootstrapPath);
     } catch (cause: unknown) {
-      // Best effort; the caller also owns cleanup of the private runtime root.
       await rm(bootstrapPath, { force: true }).catch(() => undefined);
       return err(new HopperStartError({ cause }));
     }
@@ -632,15 +583,14 @@ export class HopperApplicationLauncher implements BridgeLauncher {
               ]),
             ],
           };
-    const error =
-      signal?.aborted === true
-        ? new HopperCancelledError(signal.reason, { cleanup })
-        : selection.ok
-          ? undefined
-          : new HopperProcessError(selection.exitCode, {
-              diagnostic: selection.diagnostic,
-              cleanup,
-            });
+    const error = isAborted(signal)
+      ? new HopperCancelledError(signal.reason, { cleanup })
+      : selection.ok
+        ? undefined
+        : new HopperProcessError(selection.exitCode, {
+            diagnostic: selection.diagnostic,
+            cleanup,
+          });
     if (error === undefined)
       return {
         ok: true,
@@ -652,7 +602,6 @@ export class HopperApplicationLauncher implements BridgeLauncher {
   }
 }
 
-/** Bootstrap assignments Hopper execs before the bridge module. Exported for the ceiling regression. */
 export const bridgeBootstrapSource = (
   session: BridgeSession,
   options: SharedHopperApplicationLauncherOptions,
@@ -707,7 +656,6 @@ const launchHopperProcess = async (input: {
       runId: input.session.runId,
       expectedCommand: ownershipCommand,
       hostEnvironment: input.options.environment,
-      // The helper observes EOF when this REA process exits, including SIGKILL.
       stdin: "pipe",
       ...(input.signal === undefined ? {} : { signal: input.signal }),
     });
@@ -770,7 +718,6 @@ export const linuxDemoLaunch = (
   };
 };
 
-/** Refuse a Linux launcher when no verification owner was supplied. */
 const unverifiableLinuxLauncher: LinuxHopperLauncherVerification["inspect"] =
   () =>
     Promise.resolve(
@@ -788,7 +735,7 @@ const cancelledLauncherVerification = (
   signal: AbortSignal | undefined,
   error: Error,
 ): HopperCancelledError => {
-  if (signal?.aborted === true) return new HopperCancelledError(signal.reason);
+  if (isAborted(signal)) return new HopperCancelledError(signal.reason);
   return Object.hasOwn(error, "cause")
     ? new HopperCancelledError(error.cause)
     : new HopperCancelledError();
@@ -798,21 +745,10 @@ const hopperLaunchFailure = (
   cause: unknown,
   signal: AbortSignal | undefined,
 ): HopperCancelledError | HopperStartError =>
-  signal?.aborted === true
+  isAborted(signal)
     ? new HopperCancelledError(signal.reason)
     : new HopperStartError({ cause });
 
-/**
- * Shut down a launched Hopper session, asking the Linux demo helper to stop
- * orderly before the process-group kill.
- *
- * The helper treats stdin EOF as its shutdown signal (OwnerLifetime): its
- * run_launch finally block then stops Hopper and Xvfb with SIGTERM, and Xvfb
- * removes its /tmp/.X<n>-lock on that clean exit. SIGKILLing the group first
- * orphans the lock, and later startups count each orphan as an
- * address_collision. Anything still alive after the grace period is reaped by
- * the token-verified group cleanup, so a stuck helper cannot hang teardown.
- */
 const cleanupHopperLauncherSession = async (input: {
   readonly helper: ProviderProcessHandle | undefined;
   readonly ownership: OwnedProcessGroup;
@@ -834,7 +770,6 @@ const cleanupHopperLauncherSession = async (input: {
   return cleanupOwnedProcessGroup(input.ownership);
 };
 
-/** Wait for the helper's exit, giving up after the grace period. */
 const waitForHelperExit = (
   helper: ProviderProcessHandle,
   timeoutMs: number,
@@ -856,7 +791,6 @@ const waitForHelperExit = (
     helper.once("exit", onExit);
   });
 
-/** Select the publisher-verified demo adapter from the caller's explicit launch mode. */
 export const usesLinuxDemo = (
   options: HopperApplicationLauncherOptions,
 ): options is HopperApplicationLauncherOptions & {
@@ -870,12 +804,10 @@ const prepareHopperApplication = async (
   signal?: AbortSignal,
 ): Promise<boolean> => {
   const appBundle = hopperApplicationBundle(launcherPath);
-  if (appBundle === undefined) return signal?.aborted !== true;
+  if (appBundle === undefined) return isAborted(signal) !== true;
   const executablePath = join(appBundle, "Contents/MacOS/Hopper Disassembler");
   if (await processIsRunning(executablePath, environment))
-    return signal?.aborted !== true;
-  // This reduces activation when Hopper is cold, but the vendor launcher that
-  // follows may still activate its window. See HopperApplicationLauncher.
+    return isAborted(signal) !== true;
   await execFileAsync(
     "/usr/bin/open",
     ["--hide", "--background", "-a", appBundle],
@@ -907,7 +839,6 @@ const processIsRunning = async (
       .split("\n")
       .some((command) => command.trim() === executablePath);
   } catch (cause: unknown) {
-    // best-effort cleanup: optional process probing; failure means not running.
     void cause;
     return false;
   }

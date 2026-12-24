@@ -29,7 +29,6 @@ const invalidRange = (field: string, message: string): AnalysisInputError =>
     { path: [field], reason: "invalid_value", message },
   ]);
 
-/** Portable ESP-IDF Non-Volatile Storage (NVS v1/v2) partition decoder. */
 export class EspNvsProvider implements EspNvsPort {
   readonly identity = ESP_NVS_PROVIDER;
   readonly #resources = new ArtifactResourceScope();

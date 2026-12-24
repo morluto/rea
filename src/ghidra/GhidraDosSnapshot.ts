@@ -23,7 +23,6 @@ const cancelled = (reason: unknown): Error =>
     cause: reason,
   });
 
-/** The caller owns admission, state validation and descriptor finalization. */
 export const attestGhidraDosSnapshot = async (
   handle: FileHandle,
   fileBytes: number,
@@ -52,8 +51,6 @@ export const attestGhidraDosSnapshot = async (
   const extent = dosMzDeclaredImageByteLength(declarations.value);
   if (!extent.ok) return extent;
   if (extent.value > fileBytes) return err("truncated DOS MZ load module");
-  // Retain the complete initialized image and the Windows-pointer header only.
-  // The unsigned 16-bit page count bounds this allocation independently of overlays.
   const captureBytes = Math.max(headerBytes, extent.value);
   const prefix = Buffer.allocUnsafe(captureBytes);
   header.copy(prefix);

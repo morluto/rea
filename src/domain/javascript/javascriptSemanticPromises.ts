@@ -67,7 +67,6 @@ interface PromiseOwnershipContext {
   ) => string | null;
 }
 
-/** Recover explicit Promise construction, chaining, aggregation, and ownership. */
 export const collectJavaScriptSemanticPromises = (
   program: t.Program,
   state: JavaScriptSemanticAnalysisState,
@@ -99,15 +98,6 @@ export const collectJavaScriptSemanticPromises = (
   });
 };
 
-/**
- * Node's `Promise` constructor calls the executor synchronously and throws a
- * `TypeError` when it is not callable, before any promise object exists. An
- * exactly readable literal that cannot be a function — or a missing argument —
- * is therefore not a promise construction, while an identifier, a call result or
- * a spread may still supply a function and keeps its operation.
- *
- * A class expression is callable enough to pass Node's own check, so it is kept.
- */
 const rejectsPromiseExecutor = (
   node: t.Node,
   state: JavaScriptSemanticAnalysisState,
@@ -120,17 +110,12 @@ const rejectsPromiseExecutor = (
   if (t.isFunctionExpression(value) || t.isArrowFunctionExpression(value))
     return false;
   if (t.isClassExpression(value)) return false;
-  // `NaN` and `Infinity` are unshadowed globals rather than literals, and neither
-  // is callable.
   if (
     t.isIdentifier(value) &&
     (value.name === "NaN" || value.name === "Infinity") &&
     isUnmodifiedGlobalReference(value, state, value.name)
   )
     return true;
-  // Every unary operator yields a primitive, and a primitive is never callable.
-  // A numeric literal is read directly rather than through the exact-value
-  // reader, which refuses to price a non-finite literal such as `1e309`.
   return (
     t.isUnaryExpression(value) ||
     t.isNumericLiteral(value) ||

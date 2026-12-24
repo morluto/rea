@@ -220,8 +220,6 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
         expectedPreload: null,
         preferencesStatus: "object-literal",
       },
-      // Conditional literal spreads after webPreferences can replace only
-      // the keys their branches copy.
       {
         sourceLine:
           'new BrowserWindow({webPreferences:{preload:"./first.js",sandbox:true},...(process.platform==="darwin"&&{titleBarStyle:"hidden"})});',
@@ -246,8 +244,6 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
         expectedPreload: null,
         preferencesStatus: "dynamic",
       },
-      // A falsy unresolved `&&` operand is copied itself; document.all can
-      // carry an expando with any key.
       {
         sourceLine:
           'new BrowserWindow({webPreferences:{preload:"./first.js"},...(isMac&&{titleBarStyle:"hidden"})});',

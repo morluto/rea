@@ -127,7 +127,6 @@ it("gives a call's place back at its deadline while a file stat it gave up on ha
     answer = resolve;
   });
   let stalling = true;
-  // As an unresponsive mount, the stat holds each file until the test answers it.
   const held: Promise<unknown>[] = [];
   const service = new TestReverseEngineeringService({
     run: async () => ({ stdout: "", stderr: "" }),
@@ -150,7 +149,6 @@ it("gives a call's place back at its deadline while a file stat it gave up on ha
         ok: false,
         error: { _tag: "AnalysisTimeoutError" },
       });
-    // The stalled stats still run, but none of the eight calls keeps its place.
     stalling = false;
     await expect(
       service.inspectWithObjdump({

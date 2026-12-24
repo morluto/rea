@@ -516,8 +516,6 @@ it("charges many sections sharing one huge __ksymtab name to the entry budget", 
     reason: "limit",
     boundary: "capacity",
   });
-  // The shared name decodes once; per-section decoding exceeds the 16 MiB
-  // section-name budget and refuses this module.
   const report = await parse(bytes, { max_entries: 65_536 });
   const huge = report.ksymtab?.sections.slice(1) ?? [];
   expect(huge).toHaveLength(8192);
@@ -1035,7 +1033,6 @@ it.each(
       kcrctab: crc32Array([0x12345678], true),
     };
     const bytes = kernelModuleFixture(fixtureInput);
-    // Empty CRCs retain the names scan without entering per-entry hashing.
     const scanBytes = kernelModuleFixture({
       ...fixtureInput,
       ...(sectionName === "__version_ext_names"

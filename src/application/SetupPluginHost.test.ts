@@ -301,7 +301,6 @@ it.each([1, 2, 3, 4, 5])(
     expect(closed).toBe(true);
     expect(f.calls).toHaveLength(at);
     expect(f.base.doctorCalls).toBe(f.doctorsAtInterrupt());
-    // The final verification happens after the earlier approved Gemini write.
     expect(f.base.configurations).toBe(at === 5 ? 1 : 0);
   },
 );

@@ -95,7 +95,6 @@ const verifiedDownload = async (name, path) => {
 
   const downloaded = await fetchBytes(name);
   if (digest(downloaded) !== expected) throw mismatch();
-  // Publish verified bytes in one rename, so readers never see a partial write.
   const staging = await mkdtemp(join(dirname(path), ".node-headers-"));
   try {
     const stagedArchive = join(staging, name);
@@ -121,9 +120,6 @@ if (!(await exists(join(headers, "node_api.h")))) {
   headers = join(cache, `node-v${nodeVersion}`, "include", "node");
 }
 const artifact = WINDOWS_NATIVE_ARTIFACT.artifact;
-// MSVC short-import libraries do not produce a correct Node import table with
-// GNU ld. Generate a GNU delay-import library for the exact stable Node-API
-// symbols; addon.cc binds it to the host executable, whatever its file name.
 const sources = [
   "addon.cc",
   "filesystem.cc",
@@ -153,7 +149,6 @@ try {
     definition,
     `LIBRARY node.exe\nEXPORTS\n${symbols.join("\n")}\n`,
   );
-  // dlltool derives PE symbols from the output operand, so pass its basename.
   run(
     "x86_64-w64-mingw32-dlltool",
     ["-d", "node-api.def", "-y", "libnode-api.a"],

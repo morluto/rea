@@ -16,16 +16,6 @@ import {
 } from "../config/mcpToolsListPageBudget.js";
 import { measureMcpResultWithinBudget } from "./toolResultEncoding.js";
 
-/**
- * One tools/list page must fit a single SSE event under the strictest known
- * client limit: FastMCP's default 1,048,576-byte event cap (#9093). The
- * default budget covers the whole serialized JSON-RPC response and leaves
- * 128 KiB of headroom for SSE framing and transport-added fields. Catalogs
- * that fit are returned in one response, exactly as before; only oversized
- * catalogs page. `REA_MCP_TOOLS_LIST_PAGE_BYTES` overrides the budget.
- */
-
-/** Opaque tools/list cursor: an offset into one snapshot of the catalog. */
 type ToolListCursor = {
   readonly v: 1;
   readonly offset: number;
@@ -57,11 +47,6 @@ const decodeToolListCursor = (raw: string): ToolListCursor | undefined => {
   }
 };
 
-/**
- * Snapshot identity for one advertised catalog. The digest covers each tool's
- * full definition, including its schema, so a schema change invalidates a
- * cursor even when the tool name is unchanged.
- */
 const toolListDigest = (tools: readonly unknown[]): string =>
   digestCanonicalValue(tools, "tools/list");
 
@@ -78,7 +63,6 @@ const toolsListCursorError = (
 const advertisedToolName = (tool: unknown): string =>
   isRecord(tool) && typeof tool.name === "string" ? tool.name : "unknown";
 
-/** One tool still exceeds the page budget, so tools/list cannot return it. */
 const toolsListPageBudgetError = (
   message: JSONRPCResultResponse,
   budget: McpToolsListPageBudget,
@@ -123,86 +107,46 @@ const pageToolsListMessage = (
     },
   }) as JSONRPCMessage;
 
-/** Drop trailing tools until the assembled page measures within budget. */
-const verifiedPage = (
-  message: JSONRPCResultResponse,
-  tools: readonly unknown[],
-  offset: number,
-  end: number,
-  digest: string,
-  budget: McpToolsListPageBudget,
-): JSONRPCMessage => {
-  let pageEnd = end;
-  let paged = pageToolsListMessage(
-    message,
-    tools.slice(offset, pageEnd),
-    pageEnd < tools.length
-      ? encodeToolListCursor({ v: 1, offset: pageEnd, digest })
-      : undefined,
-  );
-  while (
-    !measureMcpResultWithinBudget(paged, budget.bytes).ok &&
-    pageEnd - offset > 1
-  ) {
-    pageEnd -= 1;
-    paged = pageToolsListMessage(
-      message,
-      tools.slice(offset, pageEnd),
-      encodeToolListCursor({ v: 1, offset: pageEnd, digest }),
-    );
-  }
-  if (!measureMcpResultWithinBudget(paged, budget.bytes).ok) {
-    // A resumed listing's remaining tools may still fit as one final page
-    // without a cursor even when the first tool plus a cursor does not.
-    const finalPage = pageToolsListMessage(
-      message,
-      tools.slice(offset),
-      undefined,
-    );
-    if (measureMcpResultWithinBudget(finalPage, budget.bytes).ok)
-      return finalPage;
-    return toolsListPageBudgetError(
-      message,
-      budget,
-      advertisedToolName(tools[offset]),
-    );
-  }
-  return paged;
-};
-
-/** Greedily fill one page from the offset, keeping at least one tool. */
 const pageFromOffset = (
   message: JSONRPCResultResponse,
   tools: readonly unknown[],
-  offset: number,
-  digest: string,
+  { offset, digest }: Pick<ToolListCursor, "offset" | "digest">,
   budget: McpToolsListPageBudget,
 ): JSONRPCMessage => {
-  const dummyCursor = encodeToolListCursor({
-    v: 1,
-    offset: 999_999,
-    digest,
-  });
-  let bytes = jsonByteLength(pageToolsListMessage(message, [], dummyCursor));
+  const available =
+    budget.bytes - jsonByteLength(pageToolsListMessage(message, [], undefined));
   let end = offset;
+  let bytes = 0;
   while (end < tools.length) {
-    const toolSize = jsonByteLength(tools[end] ?? null);
-    const nextBytes = bytes + toolSize + (end === offset ? 0 : 1);
-    if (nextBytes > budget.bytes && end > offset) break;
-    bytes = nextBytes;
-    end += 1;
-    if (bytes > budget.bytes) break;
+    const separator = Number(end > offset);
+    const remaining = available - bytes - separator;
+    if (remaining < 0) break;
+    const size = jsonByteLength(tools[end] ?? null, remaining);
+    if (size > remaining) break;
+    bytes += size + separator;
+    end++;
   }
-  return verifiedPage(message, tools, offset, end, digest, budget);
+  if (end === tools.length && end > offset)
+    return pageToolsListMessage(message, tools.slice(offset), undefined);
+  while (end > offset) {
+    const nextCursor = encodeToolListCursor({ v: 1, offset: end, digest });
+    const cursorBytes = jsonByteLength({ nextCursor }) - 1;
+    if (bytes + cursorBytes <= available)
+      return pageToolsListMessage(
+        message,
+        tools.slice(offset, end),
+        nextCursor,
+      );
+    end--;
+    if (end > offset) bytes -= jsonByteLength(tools[end] ?? null) + 1;
+  }
+  return toolsListPageBudgetError(
+    message,
+    budget,
+    advertisedToolName(tools[offset]),
+  );
 };
 
-/**
- * Page one tools/list result per the MCP cursor contract. A missing cursor
- * returns the whole catalog when it fits, exactly as before. A cursor
- * resumes from its offset against the same catalog snapshot; a catalog
- * change or an out-of-range cursor is an invalid-params error so the client
- * restarts the listing instead of receiving a silently wrong page.
- */
 export const paginateToolsList = (
   message: JSONRPCMessage,
   cursor: string | undefined,
@@ -215,6 +159,11 @@ export const paginateToolsList = (
   )
     return message;
   const tools = message.result.tools as readonly unknown[];
+  if (
+    cursor === undefined &&
+    measureMcpResultWithinBudget(message, budget.bytes).ok
+  )
+    return message;
   const digest = toolListDigest(tools);
   let offset = 0;
   if (cursor !== undefined) {
@@ -236,9 +185,9 @@ export const paginateToolsList = (
       );
     offset = parsed.offset;
   }
-  if (offset === 0) {
+  if (cursor !== undefined && offset === 0) {
     const fits = measureMcpResultWithinBudget(message, budget.bytes);
     if (fits.ok) return message;
   }
-  return pageFromOffset(message, tools, offset, digest, budget);
+  return pageFromOffset(message, tools, { offset, digest }, budget);
 };

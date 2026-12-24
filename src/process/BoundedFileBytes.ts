@@ -7,7 +7,6 @@ export interface BoundedFileReadOptions {
   readonly operationFailure?: ((cause: unknown) => Error) | undefined;
 }
 
-/** Read through EOF, returning undefined on overflow; leave the handle open. */
 export const readBoundedFileBytes = async (
   handle: FileHandle,
   maxBytes: number,
@@ -65,7 +64,6 @@ export const readBoundedFileBytes = async (
       }
       total += bytesRead;
       if (total > maxBytes) return undefined;
-      // Keep one entry per full buffer even when reads return a byte at a time.
       filled += bytesRead;
       if (filled === buffer.length) {
         chunks.push(Buffer.from(buffer));
@@ -74,15 +72,18 @@ export const readBoundedFileBytes = async (
     }
   };
   if (expectedSize === undefined) return readChunks([], 0);
-  // Allocate one extra probe byte so an unchanged file is read in a single
-  // buffer without Buffer.concat while still proving EOF (or detecting growth).
   const buffer = Buffer.allocUnsafe(expectedSize + 1);
   let total = 0;
   for (;;) {
     assertActive();
     const { bytesRead } = await read(buffer, total, buffer.length - total);
     assertActive();
-    if (bytesRead === 0) return buffer.subarray(0, total);
+    if (bytesRead === 0) {
+      const bytes = buffer.subarray(0, total);
+      return buffer.buffer.byteLength > Math.max(Buffer.poolSize, 2 * total)
+        ? Buffer.from(bytes)
+        : bytes;
+    }
     total += bytesRead;
     if (total > maxBytes) return undefined;
     if (total === buffer.length) return readChunks([buffer], total);

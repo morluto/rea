@@ -133,13 +133,11 @@ it.each([
       evidenceOwner: owner,
     });
     if (mode === "reused") {
-      // A replacement process cannot inherit the original child's history.
       expect(result.cleaned).toBe(true);
       expect(owner.candidates).not.toContainEqual(
         expect.objectContaining({ pid: child.pid }),
       );
     } else {
-      // The original child stays live even though its parent has exited.
       expect(result.cleaned).toBe(false);
       expect(owner.candidates).toContainEqual(
         expect.objectContaining({
@@ -202,8 +200,6 @@ it("shares native exit waiting before signaling healthy groups in one cleanup at
     );
     expect(result.cleaned).toBe(false);
     expect(firstSignalAt).toBeDefined();
-    // Controlled native-observation time, not a wall-clock timeout: three
-    // stuck helpers must not each add another full second before root signal.
     expect(firstSignalAt).toBeLessThan(2_000);
   } finally {
     nativeClock.mockRestore();

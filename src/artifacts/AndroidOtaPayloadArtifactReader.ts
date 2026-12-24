@@ -17,7 +17,6 @@ import {
   ArtifactReaderFailure,
   copyArtifactEntry,
   malformedArtifactFor,
-  truncatedArtifact,
   assertProducedEntry,
   type ArtifactEntry,
   type ArtifactReader,
@@ -51,7 +50,6 @@ type AndroidOtaEntry = ArtifactEntry & {
   readonly formatMetadata: AndroidOtaPartitionMetadata;
 };
 
-/** Inventory a CrAU v2 payload without applying delta operations or verifying signatures. */
 export class AndroidOtaPayloadArtifactReader implements ArtifactReader {
   readonly format = "android-ota-payload" as const;
   readonly #scope = new ArtifactResourceScope();
@@ -159,9 +157,6 @@ export class AndroidOtaPayloadArtifactReader implements ArtifactReader {
         (offset, length) =>
           blob.get(`${String(offset)}:${String(length)}`) ?? new Uint8Array(),
         () => yieldArtifactRead(signal),
-        // A SHA-256 claim on the entry is checked by the shared scanner under
-        // the caller's integrity policy, so record-and-continue can keep the
-        // observed bytes. Without that claim the reader checks it here.
         { verifyDeclaredHash: stored.declaredIntegrity === null },
       );
       if (!reconstructed.ok) throw reconstructFailure(reconstructed.error);
@@ -247,7 +242,9 @@ export class AndroidOtaPayloadArtifactReader implements ArtifactReader {
     if (parsed.ok) {
       this.#payload = parsed.value;
       this.#coverageStatus =
-        parsed.value.blobTruncated || parsed.value.unclaimedSuffixBytes > 0
+        parsed.value.blobTruncated ||
+        parsed.value.unclaimedSuffixBytes > 0 ||
+        parsed.value.unclaimedInteriorBytes > 0
           ? "unknown"
           : "complete";
       this.#limitations = [...parsed.value.limitations];
@@ -316,16 +313,15 @@ const parseFailure = (
         cause: failure,
       });
     case "truncated":
-      return truncatedArtifact(FORMAT, failure.message, { cause: failure });
+      return new ArtifactReaderFailure("truncated", failure.message, {
+        cause: failure,
+        parseFailure: failure.failure,
+      });
     case "malformed":
       return formatFailure(failure.message, { cause: failure });
   }
 };
 
-/**
- * Inventory and reconstruction can both establish why a partition's content
- * is unavailable. Keep the refusal on the member so the partition table stays available.
- */
 const refusedContent = (
   refusal: NonNullable<AndroidOtaPartition["extractRefusal"]>,
   failure: AndroidOtaPayloadReconstructError,

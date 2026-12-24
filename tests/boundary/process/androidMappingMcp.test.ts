@@ -23,7 +23,6 @@ import { createTestMcp } from "../../support/mcp/mcpFixture.js";
 
 const it = test.skipIf(process.platform === "win32");
 
-/** One MCP client over the production server and a real owned fake JADX child. */
 const connect = async () => {
   const fixture = await createJadxProtocolFixture();
   const session = createTestBinarySession(() => {
@@ -117,7 +116,6 @@ it("keeps exact class and selected-method facts in summaries with readable compl
     if (name === "inspect_android_method")
       expect(result.summary).toEqual(parent.normalized_result);
     else {
-      // The class summary counts members; the mapping symbols page in full.
       const complete = androidResultSchemas.inspect_android_class.parse(
         parent.normalized_result,
       );
@@ -256,7 +254,6 @@ it("annotates class inspection with a caller-selected mapping and reuses one eng
     ).toBe(malformed.length > 0);
   }
   expect(launches).toHaveLength(1);
-  // Content changes invalidate the mapping without restarting the APK engine.
   await writeFile(second, mappingText("com.example.Updated"));
   const refreshed = await inspect(second);
   expect(refreshed.isError).not.toBe(true);
@@ -313,7 +310,6 @@ it.each([
       expect(error.details).toMatchObject({
         issues: [{ path: ["mapping_path"], reason }],
       });
-    // The advertised schema refuses a relative path before Android admission.
     if (scenario === "relative")
       expect(error.details).toMatchObject({
         issues: [

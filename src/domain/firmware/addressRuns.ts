@@ -6,14 +6,12 @@ interface SourceSpan {
   lastSource: number;
 }
 
-/** A run of source records that wrote consecutive bytes in the arena. */
 export interface ArenaRun extends SourceSpan {
   readonly address: number;
   readonly offset: number;
   length: number;
 }
 
-/** An address-contiguous range with inclusive endpoints. */
 interface MergedRuns<Run extends ArenaRun> extends Readonly<SourceSpan> {
   readonly start: number;
   readonly end: number;
@@ -21,10 +19,8 @@ interface MergedRuns<Run extends ArenaRun> extends Readonly<SourceSpan> {
   readonly head: Run;
 }
 
-/** The first address two overlapping runs write with different values. */
 export interface RunConflict<Run extends ArenaRun> {
   readonly address: number;
-  /** The earlier covering run in address order, which supplied the kept byte. */
   readonly writer: Run;
   readonly run: Run;
   readonly existing: number;
@@ -33,11 +29,6 @@ export interface RunConflict<Run extends ArenaRun> {
 
 const runEnd = (run: ArenaRun): number => run.address + run.length;
 
-/**
- * Merge runs into address-contiguous ranges, never filling gaps. Runs in
- * different address spaces never merge; `space` orders them before address.
- * Overlapping runs must repeat the same bytes, which count as duplicates.
- */
 export const mergeArenaRuns = <Run extends ArenaRun>(
   runs: readonly Run[],
   arena: Uint8Array,
@@ -77,7 +68,6 @@ export const mergeArenaRuns = <Run extends ArenaRun>(
   return ok({ ranges, duplicateBytes });
 };
 
-/** Copy one contiguous group; written addresses always form [start, written). */
 const mergeRange = <Run extends ArenaRun>(
   group: readonly Run[],
   head: Run,

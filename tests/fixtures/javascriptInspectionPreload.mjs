@@ -3,7 +3,6 @@ import { appendFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { basename } from "node:path";
 
-// Deny only post-analysis inspection. Startup and the real inert worker run normally.
 let completed = false;
 let interrupted = false;
 const write = process.stderr.write.bind(process.stderr);

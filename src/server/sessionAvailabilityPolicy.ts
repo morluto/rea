@@ -6,7 +6,6 @@ import {
 } from "../contracts/toolAvailability.js";
 import type { CapabilityAvailabilityFacts } from "../application/CapabilityAvailability.js";
 
-/** Either the caller or the observed host can mark an integration unsupported. */
 const combineHostUnsupported = (
   configured: AvailabilityPolicy["hostUnsupported"],
   observed: NonNullable<AvailabilityPolicy["hostUnsupported"]>,
@@ -18,11 +17,9 @@ const combineHostUnsupported = (
   return combined;
 };
 
-/** Select configured availability reporting or the target-free defaults. */
 export const sessionAvailabilityPolicy = (
   configured: (() => AvailabilityPolicy) | undefined,
   defaults: CapabilityAvailabilityFacts,
-  /** The host process capture plans for and runs on. */
   platform: NodeJS.Platform,
 ): (() => AvailabilityPolicy) => {
   const captureRefusal = processCaptureHostRefusal(platform);
@@ -55,8 +52,6 @@ export const sessionAvailabilityPolicy = (
           features.v8InspectorObservationEnabled ?? false,
       };
     });
-  // Observed host support also bounds a configured policy: no policy lets the
-  // default providers pass their execution host checks.
   return () => {
     const value: AvailabilityPolicy = policy();
     return {

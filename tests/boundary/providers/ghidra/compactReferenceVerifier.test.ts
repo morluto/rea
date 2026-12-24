@@ -10,7 +10,6 @@ import {
 import { completeEvidenceToolInput } from "../../../../scripts/lib/complete-evidence.mjs";
 import { verifyGhidraCompactReferences } from "../../../../scripts/lib/real-ghidra-compact-references.mjs";
 
-// The encoded Windows fixtures have data, read, write, indexed and call references.
 const observations = (x86: boolean) => {
   const base = x86 ? 0x400000n : 0x1_4000_0000n;
   const address = (offset: number) =>

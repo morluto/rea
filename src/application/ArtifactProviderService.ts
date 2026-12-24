@@ -1,4 +1,3 @@
-/** Carry the artifact provider and delegate its required close operation. */
 export abstract class ArtifactProviderService<
   Provider extends { close(): Promise<void> },
 > {

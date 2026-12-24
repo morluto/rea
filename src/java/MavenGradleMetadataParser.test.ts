@@ -315,6 +315,42 @@ it("reads Gradle component coordinates, variants, exclusions and platform constr
   expect(report.limitations.join(" ")).toMatch(/available-at coordinates/u);
 });
 
+it("keeps a dependency's requested category separate from its containing variant", () => {
+  const report = parse(
+    JSON.stringify({
+      formatVersion: "1.1",
+      component: {
+        group: "org.junit.jupiter",
+        module: "junit-jupiter-api",
+        version: "5.11.0",
+      },
+      variants: ["apiElements", "runtimeElements"].map((name) => ({
+        name,
+        attributes: { "org.gradle.category": "library" },
+        dependencies: [
+          {
+            group: "org.junit",
+            module: "junit-bom",
+            version: { requires: "5.11.0" },
+            attributes: { "org.gradle.category": "platform" },
+          },
+          { group: "org.junit.platform", module: "junit-platform-commons" },
+        ],
+      })),
+    }),
+  );
+  for (const variant of ["apiElements", "runtimeElements"]) {
+    const rows = report.dependencies.filter((row) => row.variant === variant);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({
+      artifact_id: "junit-bom",
+      platform: false,
+      requested_category: "platform",
+    });
+    expect(rows[1]).not.toHaveProperty("requested_category");
+  }
+});
+
 it("lists every property in a compound CI-friendly version", () => {
   const report = parse(`<project>
   <groupId>com.example</groupId>
@@ -842,7 +878,6 @@ it("refuses unreadable Gradle version, available-at and artifact selector values
   expectFailure(selected("linux-x86_64"), "malformed");
   expectFailure(selected({ artifactSelector: [] }), "malformed");
   expectFailure(selected({ artifactSelector: "lib" }), "malformed");
-  // A classifier REA cannot read is not the absence of one.
   expectFailure(
     selected({ artifactSelector: { name: "lib", type: "jar", classifier: 1 } }),
     "malformed",
@@ -926,8 +961,6 @@ it("does not present a partial repeated-name count as the full required budget",
   }
 });
 
-// A 1,000-character variant name on 5,000 dependency rows repeats 5,000,000
-// characters, past the fixed allowance, from about 300 KB of input.
 const repeatedVariantModule = () =>
   JSON.stringify({
     formatVersion: "1.1",
@@ -1013,7 +1046,6 @@ it.each([
           action: expect.stringContaining(`report_limits.${boundary}`),
         },
       });
-      // The same document is reported once the caller raises the control.
       const raised = await provider.inspect({
         path,
         max_file_bytes: 1024 * 1024,
@@ -1121,6 +1153,132 @@ it.for([
     expectFailure(source, "malformed");
   },
 );
+
+it("keeps the capabilities that Gradle variants offer and dependencies request", () => {
+  const component = { group: "example", module: "lib" };
+  const capability = (name: string) => ({ group: "example", name });
+  const report = parse(
+    gradleModule(
+      [
+        {
+          name: "runtimeElements",
+          dependencies: [
+            component,
+            {
+              ...component,
+              requestedCapabilities: [capability("lib-test-fixtures")],
+            },
+            { ...component, requestedCapabilities: [] },
+          ],
+          dependencyConstraints: [
+            { ...component, requestedCapabilities: [capability("ignored")] },
+          ],
+        },
+        {
+          name: "testFixturesRuntimeElements",
+          capabilities: [
+            { ...capability("m-test-fixtures"), version: "1" },
+            { ...capability("unversioned"), version: null },
+          ],
+          "available-at": {
+            url: "../../m-jvm/1/m-jvm-1.module",
+            group: "example",
+            module: "m-jvm",
+            version: "1",
+          },
+        },
+      ]
+        .map((variant) => JSON.stringify(variant))
+        .join(","),
+    ),
+  );
+  expect(report.dependencies).toHaveLength(3);
+  expect(report.dependencies[0]).not.toHaveProperty("requested_capabilities");
+  expect(report.dependencies[1]).toMatchObject({
+    requested_capabilities: [
+      { group: "example", name: "lib-test-fixtures", version: null },
+    ],
+  });
+  expect(report.dependencies[2]).toMatchObject({ requested_capabilities: [] });
+  expect(report.dependency_management).toHaveLength(1);
+  expect(report.dependency_management[0]).not.toHaveProperty(
+    "requested_capabilities",
+  );
+  const [runtime, fixtures] = report.gradle?.variants ?? [];
+  expect(runtime).not.toHaveProperty("capabilities");
+  expect(fixtures?.capabilities).toEqual([
+    { group: "example", name: "m-test-fixtures", version: "1" },
+    { group: "example", name: "unversioned", version: null },
+  ]);
+});
+
+it.each([
+  ["an object", { group: "example", name: "fixtures" }],
+  ["a non-object entry", ["example:fixtures"]],
+  ["a numeric group", [{ group: 1, name: "fixtures" }]],
+  ["a null name", [{ group: "example", name: null }]],
+  ["a numeric version", [{ group: "example", name: "fixtures", version: 1 }]],
+])("refuses Gradle capabilities written as %s", (_shape, capabilities) => {
+  expectFailure(
+    gradleModule(JSON.stringify({ name: "v", capabilities })),
+    "malformed",
+  );
+  expectFailure(
+    gradleModule(
+      JSON.stringify({
+        name: "v",
+        dependencies: [
+          { group: "a", module: "b", requestedCapabilities: capabilities },
+        ],
+      }),
+    ),
+    "malformed",
+  );
+});
+
+it("counts offered and requested capabilities against one report allowance", async () => {
+  const capability = { group: "example", name: "fixtures" };
+  const path = join(
+    await createTestTempDirectory("rea-gradle-capabilities-"),
+    "demo.module",
+  );
+  await writeFile(
+    path,
+    gradleModule(
+      JSON.stringify({
+        name: "v",
+        capabilities: [capability, capability],
+        dependencies: [
+          { group: "a", module: "b", requestedCapabilities: [capability] },
+        ],
+        dependencyConstraints: [
+          { group: "a", module: "b", requestedCapabilities: [capability] },
+        ],
+      }),
+    ),
+  );
+  const provider = new MavenGradleMetadataProvider();
+  const inspect = (capabilities: number) =>
+    provider.inspect({
+      path,
+      max_file_bytes: 4096,
+      report_limits: { capabilities },
+    });
+  try {
+    const refused = await inspect(2);
+    if (refused.ok) throw new Error("Expected a capability count refusal");
+    expect(projectAnalysisError(refused.error).details?.limit).toMatchObject({
+      parameter: "report_limits.capabilities",
+      effective_value: 2,
+      default_value: 65_536,
+      required_value: 3,
+    });
+    const admitted = await inspect(3);
+    if (!admitted.ok) throw admitted.error;
+  } finally {
+    await provider.close();
+  }
+});
 
 it("reads Gradle version rejects and dependency exclusions", () => {
   const report = parse(
@@ -1308,6 +1466,12 @@ it("rejects malformed decoded Gradle text without restricting unrelated variant 
   for (const value of [null, 42, false, {}, []]) {
     expectFailure(moduleText({}, { version: value }), "malformed");
     expectFailure(moduleText({ "available-at": { url: value } }), "malformed");
+    expectFailure(
+      moduleText({
+        dependencies: [{ attributes: { "org.gradle.category": value } }],
+      }),
+      "malformed",
+    );
     for (const key of ["org.gradle.category", "org.gradle.usage"])
       expectFailure(moduleText({ attributes: { [key]: value } }), "malformed");
   }

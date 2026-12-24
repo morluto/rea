@@ -14,7 +14,6 @@ export async function collectArtifactTraversal<Value>(
   return values;
 }
 
-/** Collect the entries a reader yields, in their original order. */
 export async function collectEntries(
   reader: ArtifactReader,
   options?: ArtifactTraversalOptions,
@@ -26,7 +25,6 @@ export async function collectEntries(
   return collectArtifactTraversal(traversal);
 }
 
-/** Collect ordered entries and coverage from a caller-owned reader. */
 export async function collectEntriesWithCoverage(
   reader: Pick<ArtifactReader, "entries">,
   onIterationFailure?: (cause: unknown) => void,
@@ -52,7 +50,6 @@ type ArtifactReaderWithMetadata<Metadata> = Pick<
   formatMetadata(): Metadata;
 };
 
-/** Capture a reader's ordered entries, coverage and bytes, then close it. */
 export async function readArtifactEntries<Metadata>(
   reader: ArtifactReaderWithMetadata<Metadata>,
   onIterationFailure?: (cause: unknown) => void,
@@ -71,7 +68,6 @@ export async function readArtifactEntries<Metadata>(
   }
 }
 
-/** Keep entries yielded before traversal fails, alongside the failure. */
 export async function readArtifactEntriesWithFailure<Metadata>(
   reader: ArtifactReaderWithMetadata<Metadata>,
 ) {

@@ -3,7 +3,6 @@ import { jsonValueSchema, type JsonValue } from "../domain/jsonValue.js";
 import { assertSetupActive } from "../domain/setupCancellation.js";
 import { SetupSkillInstallError } from "./SetupSkill.js";
 
-/** Setup effect results contain caller-visible recovery facts, never ambient state. */
 export const setupOutcomeSnapshot = (value: unknown): JsonValue =>
   jsonValueSchema.parse(
     JSON.parse(
@@ -30,11 +29,6 @@ export const throwIfSetupCancelled = (signal?: AbortSignal): void => {
   assertSetupActive(signal);
 };
 
-/**
- * Finish admitted transactions, but never admit later work after cancellation.
- * A settled effect is returned, not discarded, so the workflow can record its
- * outcome before it observes the cancellation.
- */
 export const withSetupCancellation = (
   host: SetupHost,
   signal?: AbortSignal,

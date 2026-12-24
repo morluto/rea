@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  traceAbc,
   swfBinaryData,
   swfMovie,
   swfTag,
@@ -11,12 +12,8 @@ import {
 } from "./artifactReaderLimits.js";
 import type { RegionDecodeFailure } from "./firmware/regionDecoder.js";
 import type { Result } from "./result.js";
+import { formatMetadataDeclaration } from "./artifactFormatMetadata.js";
 import { createSwfDecoder } from "./swfMovie.js";
-
-// The public SWF acceptance test covers decoded metadata, embedded data and
-// most admission limits. These cases pin what it cannot reach: exact framing
-// refusals, stage widths and limits at their edges, and how the decoder handles
-// bytes that arrive in pieces.
 
 const END = 0;
 const SHOW_FRAME = 1;
@@ -26,7 +23,6 @@ const DEFINE_BINARY_DATA = 87;
 
 const FWS = swfMovie([]);
 const CWS = swfMovie([], "CWS");
-/** Header plus the fixture's 4-byte RECT, frame rate and frame count. */
 const TAGS_OFFSET = 8 + 4 + 2 + 2;
 
 const decode = (
@@ -42,13 +38,12 @@ const decode = (
   if (!decoder.ok) return decoder;
   const written = decoder.value.write(bytes);
   if (!written.ok) return written;
-  return decoder.value.finish();
+  const result = decoder.value.finish();
+  if (!result.ok) return result;
+  if ("lzma" in result.value) throw new Error("Expected FWS or CWS");
+  return { ok: true, value: result.value } as const;
 };
 
-/**
- * A result's structured outcome without its explanatory message, so refusal
- * checks pin the failure facts and leave the wording free to change.
- */
 const outcome = <T>(result: Result<T, RegionDecodeFailure>) => {
   if (result.ok) return { ok: true };
   const { message, ...facts } = result.error;
@@ -56,7 +51,6 @@ const outcome = <T>(result: Result<T, RegionDecodeFailure>) => {
   return { ok: false, error: facts };
 };
 
-/** A copy of `bytes` with `edit` applied, leaving the shared fixture alone. */
 const patched = (bytes: Buffer, edit: (copy: Buffer) => void): Buffer => {
   const copy = Buffer.from(bytes);
   edit(copy);
@@ -66,13 +60,11 @@ const patched = (bytes: Buffer, edit: (copy: Buffer) => void): Buffer => {
 const declaring = (bytes: Buffer, declaredBytes: number): Buffer =>
   patched(bytes, (copy) => copy.writeUInt32LE(declaredBytes, 4));
 
-/** An FWS movie holding `tags` with its closing End tag removed. */
 const unterminated = (tags: readonly Buffer[]): Buffer => {
   const bytes = swfMovie(tags).subarray(0, -2);
   return declaring(bytes, bytes.length);
 };
 
-/** RECT: UB[5] Nbits, then Xmin, Xmax, Ymin, Ymax as SB[Nbits], MSB first. */
 const rect = (bits: number, twips: readonly number[]): Buffer => {
   const stream = [
     bits.toString(2).padStart(5, "0"),
@@ -92,7 +84,6 @@ const rect = (bits: number, twips: readonly number[]): Buffer => {
   );
 };
 
-/** The shared FWS movie with its 4-byte stage RECT replaced. */
 const withStage = (bits: number, twips: readonly number[]): Buffer => {
   const bytes = Buffer.concat([
     FWS.subarray(0, 8),
@@ -109,7 +100,10 @@ const truncated = (availableBytes: number, requiredBytes: number) =>
 interface RefusalCase {
   readonly name: string;
   readonly bytes: Buffer;
-  readonly expected: typeof malformed | ReturnType<typeof truncated>;
+  readonly expected:
+    | typeof malformed
+    | ReturnType<typeof truncated>
+    | { readonly kind: "truncated" };
 }
 
 const FRAMING_REFUSALS: readonly RefusalCase[] = [
@@ -124,14 +118,11 @@ const FRAMING_REFUSALS: readonly RefusalCase[] = [
     expected: malformed,
   },
   {
-    // Compressed movies first appeared in SWF 6.
     name: "a compressed movie below version 6",
     bytes: patched(CWS, (copy) => (copy[3] = 5)),
     expected: malformed,
   },
   {
-    // Fourteen bytes leave six for a body that needs at least seven; read
-    // anyway, the body would fail later as a truncation instead.
     name: "a declared length too small for the movie header",
     bytes: Buffer.concat([declaring(FWS.subarray(0, 8), 14), Buffer.alloc(6)]),
     expected: malformed,
@@ -142,8 +133,6 @@ const FRAMING_REFUSALS: readonly RefusalCase[] = [
     expected: truncated(FWS.length, FWS.length + 3),
   },
   {
-    // The declared length stops before End, so the movie is complete only if
-    // the bytes past that length are read.
     name: "an End tag past the declared length",
     bytes: declaring(FWS, FWS.length - 2),
     expected: malformed,
@@ -152,6 +141,11 @@ const FRAMING_REFUSALS: readonly RefusalCase[] = [
     name: "a zlib stream shorter than the declared length",
     bytes: declaring(CWS, FWS.length + 1),
     expected: malformed,
+  },
+  {
+    name: "a compressed body cut before the zlib stream ends",
+    bytes: CWS.subarray(0, -1),
+    expected: { kind: "truncated" } as const,
   },
   {
     name: "a zlib stream longer than the declared length",
@@ -164,7 +158,6 @@ const FRAMING_REFUSALS: readonly RefusalCase[] = [
     expected: malformed,
   },
   {
-    // Thirty-one-bit coordinates need 17 RECT bytes; the body has 7.
     name: "a stage rectangle that runs past the body",
     bytes: Buffer.concat([
       declaring(FWS.subarray(0, 8), 15),
@@ -201,8 +194,6 @@ const TAG_REFUSALS: readonly RefusalCase[] = [
     expected: truncated(TAGS_OFFSET + 4, TAGS_OFFSET + 6),
   },
   {
-    // Taken as a length, -1 would step back one byte and read the rest as an
-    // empty long tag before End, so only the sign check refuses this movie.
     name: "a negative long tag length",
     bytes: swfMovie([
       Buffer.of(0x7f, 0x00, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0),
@@ -210,7 +201,6 @@ const TAG_REFUSALS: readonly RefusalCase[] = [
     expected: malformed,
   },
   {
-    // A short ShowFrame header that declares five payload bytes.
     name: "a tag payload that runs past the movie",
     bytes: unterminated([Buffer.of((SHOW_FRAME << 6) | 5, 0, 1, 2)]),
     expected: truncated(TAGS_OFFSET + 4, TAGS_OFFSET + 7),
@@ -297,7 +287,6 @@ describe("SWF tag stream", () => {
 describe("SWF decoding at the edges", () => {
   it.for([
     { bits: 0, twips: [0, 0, 0, 0] },
-    // SB[1] holds only 0 and -1.
     { bits: 1, twips: [-1, 0, 0, -1] },
     { bits: 16, twips: [-32_768, 32_767, -1, 1] },
     { bits: 31, twips: [-(2 ** 30), 2 ** 30 - 1, -123_456_789, 987_654_321] },
@@ -309,12 +298,114 @@ describe("SWF decoding at the edges", () => {
       const [x_min, x_max, y_min, y_max] = twips;
       expect(result.value.metadata).toMatchObject({
         stage_twips: { x_min, x_max, y_min, y_max },
-        // The frame fields follow the RECT's whole bytes, whatever its width.
         frame_rate: 24.5,
         frame_count: 1,
       });
     },
   );
+
+  it.each(["FWS", "CWS"])(
+    "isolates script ranges in %s without interpreting their names as paths",
+    (signature) => {
+      const actions = Buffer.from([7, 0]);
+      const abc = Buffer.from([16, 0, 46, 0]);
+      const tags = [
+        swfTag(12, actions),
+        swfTag(59, Buffer.from([0x34, 0x12, 7, 0])),
+        swfTag(72, abc),
+        swfTag(82, Buffer.concat([Buffer.from("\x01\0\0\0../Ω\0"), abc])),
+      ];
+      const normalized = swfMovie(tags);
+      const result = decode(swfMovie(tags, signature));
+      if (!result.ok) throw new Error(result.error.message);
+      const scripts = result.value.scripts;
+      expect(
+        scripts.map(({ bytes }) => Buffer.from(bytes).toString("hex")),
+      ).toEqual(["0700", "0700", "10002e00", "10002e00"]);
+      expect(scripts.map(({ metadata }) => metadata)).toMatchObject([
+        { tag_code: 12, normalized_payload_offset: 18 },
+        { tag_code: 59, init_sprite_id: 0x1234, normalized_payload_offset: 24 },
+        { tag_code: 72, abc_name: null, abc_flags: null },
+        {
+          tag_code: 82,
+          abc_name: "../Ω",
+          abc_flags: 1,
+          normalized_payload_offset: normalized.lastIndexOf(abc),
+        },
+      ]);
+    },
+  );
+
+  it.each([
+    swfTag(59, Buffer.from([1])),
+    swfTag(82, Buffer.alloc(4)),
+    swfTag(82, Buffer.from([0, 0, 0, 0, 0xff, 0])),
+    swfTag(82, Buffer.from([0, 0, 0, 0, 65])),
+  ])(
+    "refuses incomplete script framing without reading into the next tag",
+    (tag) => {
+      expect(outcome(decode(swfMovie([tag, swfTag(1)])))).toEqual({
+        ok: false,
+        error: malformed,
+      });
+    },
+  );
+
+  it("reconstructs a constant pool, variable, expression and trace from initializer bytecode", () => {
+    const actions = Buffer.from([
+      0x88, 4, 0, 1, 0, 120, 0, 0x96, 12, 0, 8, 0, 7, 2, 0, 0, 0, 7, 3, 0, 0, 0,
+      0x47, 0x3c, 0x96, 2, 0, 8, 0, 0x1c, 0x26, 0x07, 0,
+    ]);
+    const result = decode(
+      swfMovie(
+        [swfTag(59, Buffer.concat([Buffer.from([1, 0]), actions]))],
+        "CWS",
+      ),
+    );
+    if (!result.ok) throw new Error(result.error.message);
+    expect(result.value.scripts[0]?.metadata.reconstruction).toEqual({
+      status: "inferred",
+      source: "var x = (2 + 3);\ntrace(x);\nstop();",
+    });
+    expect(Buffer.from(result.value.scripts[0]!.bytes).equals(actions)).toBe(
+      true,
+    );
+  });
+
+  it.each([
+    [[7, 0x99, 2, 0, 0, 0, 0], "unsupported", 1],
+    [[0x26, 0], "malformed", 0],
+    [[0x96, 2, 0, 8, 1, 0], "malformed", 0],
+    [[0x96, 2, 0, 0, 65, 0], "malformed", 0],
+    [[0x07], "malformed", 1],
+    [[0, 0x06], "malformed", 0],
+  ] as const)(
+    "keeps raw bytes but withholds partial source for %j",
+    (input, status, offset) => {
+      const bytes = Buffer.from(input);
+      const result = decode(swfMovie([swfTag(12, bytes)]));
+      if (!result.ok) throw new Error(result.error.message);
+      expect(result.value.scripts[0]?.metadata.reconstruction).toEqual({
+        status,
+        offset,
+      });
+      expect(Buffer.from(result.value.scripts[0]!.bytes).equals(bytes)).toBe(
+        true,
+      );
+    },
+  );
+
+  it("reads word-swapped AVM1 doubles without rounding to single precision", () => {
+    const bytes = Buffer.from([
+      0x96, 9, 0, 6, 0, 0, 0xf8, 0x3f, 0, 0, 0, 0, 0x26, 0,
+    ]);
+    const result = decode(swfMovie([swfTag(12, bytes)]));
+    if (!result.ok) throw new Error(result.error.message);
+    expect(result.value.scripts[0]?.metadata.reconstruction).toEqual({
+      status: "inferred",
+      source: "trace(1.5);",
+    });
+  });
 
   it("merges a character's names across SymbolClass tags", () => {
     const result = decode(
@@ -350,6 +441,185 @@ describe("SWF decoding at the edges", () => {
   });
 });
 
+describe("AVM1 button handlers", () => {
+  const character = [1, 9, 0, 1, 0, 0];
+  const button2 = (...actions: number[]) =>
+    swfTag(34, Buffer.from([1, 0, 0, 10, 0, ...character, 0, 0, ...actions]));
+  it.each([
+    [3, 0, "on (rollOver, rollOut)"],
+    [0, 0, undefined],
+    [8, 7, undefined],
+    [0x100, 0, undefined],
+    [0x81, 0, undefined],
+    [0, 1, 'on (keyPress "<Left>")'],
+    [0, 19, 'on (keyPress "<Escape>")'],
+    [0, 65, 'on (keyPress "A")'],
+    [0, 34, 'on (keyPress "\\"")'],
+    [4, 92, 'on (press, keyPress "\\\\")'],
+    [0, 127, undefined],
+  ] as const)(
+    "renders only complete button conditions %i and key %i",
+    (bits, key, expected) => {
+      const flags = bits | (key << 9);
+      const result = decode(
+        swfMovie([button2(0, 0, flags & 255, flags >> 8, 7, 0)]),
+      );
+      if (!result.ok) throw new Error(result.error.message);
+      const metadata = result.value.scripts[0]!.metadata;
+      expect(metadata).toMatchObject({
+        button: { conditions: flags },
+        reconstruction: { source: "stop();" },
+      });
+      expect(metadata.handler_header).toBe(expected);
+      const declaration = formatMetadataDeclaration(metadata);
+      expect(declaration).toMatchObject({ facts: { button: metadata.button } });
+      expect(declaration).toEqual(
+        formatMetadataDeclaration({
+          ...metadata,
+          handler_header: "different presentation",
+        }),
+      );
+    },
+  );
+
+  it("gives all action bodies priority when only one header fits", () => {
+    const bytes = swfMovie([button2(5, 0, 4, 0, 0, 0, 0, 8, 0, 7, 0)]);
+    const decoder = createSwfDecoder(bytes.length, {
+      ...DEFAULT_SWF_READER_LIMITS,
+      symbol_bytes: 3 + "stop();\n".length + "on (press)".length,
+    });
+    if (!decoder.ok) throw new Error(decoder.error.message);
+    expect(decoder.value.write(bytes).ok).toBe(true);
+    const result = decoder.value.finish();
+    if (!result.ok || !("scripts" in result.value))
+      throw new Error("Missing action lists");
+    const [first, second] = result.value.scripts;
+    expect(first?.metadata.handler_header).toBe("on (press)");
+    expect(second?.metadata.reconstruction).toEqual({
+      status: "inferred",
+      source: "stop();",
+    });
+    expect(second?.metadata).not.toHaveProperty("handler_header");
+  });
+
+  it.each(["FWS", "CWS"])(
+    "keeps the tag offset and individual handler bytes in %s",
+    (signature) => {
+      const tags = [
+        swfTag(7, Buffer.from([5, 0, ...character, 0, 7, 0])),
+        button2(6, 0, 4, 0, 6, 0, 0, 0, 8, 26, 7, 0),
+      ];
+      const normalized = swfMovie(tags);
+      const movie = decode(swfMovie(tags, signature));
+      if (!movie.ok) throw new Error(movie.error.message);
+      const scripts = movie.value.scripts;
+      expect(scripts.map((row) => row.metadata)).toMatchObject([
+        {
+          tag_code: 7,
+          handler_header: "on (release)",
+          button: {
+            character_id: 5,
+            conditions: null,
+            key_code: null,
+            events: ["release"],
+          },
+          reconstruction: { source: "stop();" },
+        },
+        {
+          tag_code: 34,
+          handler_header: "on (press)",
+          button: {
+            character_id: 1,
+            conditions: 4,
+            key_code: null,
+            events: ["press"],
+          },
+          reconstruction: { source: "play();" },
+        },
+        {
+          tag_code: 34,
+          handler_header: 'on (release, keyPress "<Enter>")',
+          button: {
+            character_id: 1,
+            conditions: 6664,
+            key_code: 13,
+            events: ["release"],
+          },
+          reconstruction: { source: "stop();" },
+        },
+      ]);
+      expect(scripts[1]!.metadata.normalized_tag_offset).toBe(
+        scripts[2]!.metadata.normalized_tag_offset,
+      );
+      for (const script of scripts) {
+        const start = script.metadata.normalized_payload_offset;
+        expect(normalized.subarray(start, start + 2).equals(script.bytes)).toBe(
+          true,
+        );
+      }
+    },
+  );
+  it("compares button conditions even when handlers share their bytecode", () => {
+    const result = decode(
+      swfMovie([button2(6, 0, 4, 0, 7, 0, 0, 0, 8, 0, 7, 0)]),
+    );
+    if (!result.ok) throw new Error(result.error.message);
+    const [press, release] = result.value.scripts;
+    expect(Buffer.from(press!.bytes).equals(release!.bytes)).toBe(true);
+    expect(formatMetadataDeclaration(press!.metadata)).not.toEqual(
+      formatMetadataDeclaration(release!.metadata),
+    );
+  });
+  it("skips scale and rotate matrix bits before a legacy handler", () => {
+    const bytes = Buffer.from([1, 0, 1, 2, 0, 1, 0, 0x84, 0x84, 0, 0, 6, 0]);
+    const result = decode(swfMovie([swfTag(7, bytes)]));
+    if (!result.ok) throw new Error(result.error.message);
+    expect(result.value.scripts[0]?.metadata.reconstruction).toEqual({
+      status: "inferred",
+      source: "play();",
+    });
+  });
+  it("does not turn a button with no actions into a script", () => {
+    const result = decode(
+      swfMovie([swfTag(34, Buffer.from([2, 0, 0, 0, 0, ...character, 0, 0]))]),
+    );
+    if (!result.ok) throw new Error(result.error.message);
+    expect(result.value.scripts).toEqual([]);
+  });
+  it.each([
+    swfTag(7, Buffer.from([1, 0, 1, 2, 0, 1, 0, 0xff])),
+    swfTag(7, Buffer.from([1, 0, 1, 2])),
+    swfTag(34, Buffer.from([1, 0, 0, 6, 0, 0])),
+    button2(1, 0, 8, 0, 6, 0),
+    button2(9, 0, 8, 0, 6, 0),
+    button2(6, 0, 8, 0, 6, 0),
+    button2(0, 0, 8, 0),
+  ])("rejects inconsistent button framing %#", (tag) => {
+    expect(outcome(decode(swfMovie([tag])))).toEqual({
+      ok: false,
+      error: malformed,
+    });
+  });
+  it("caps the number of action ranges independently of the number of tags", () => {
+    const bytes = swfMovie([
+      button2(5, 0, 4, 0, 0, 5, 0, 8, 0, 0, 0, 0, 4, 0, 0),
+    ]);
+    const decoder = createSwfDecoder(bytes.length, {
+      ...DEFAULT_SWF_READER_LIMITS,
+      tag_count: 2,
+    });
+    if (!decoder.ok) throw new Error(decoder.error.message);
+    expect(decoder.value.write(bytes).ok).toBe(true);
+    expect(decoder.value.finish()).toMatchObject({
+      ok: false,
+      error: {
+        kind: "limit",
+        readerLimit: { parameter: "artifact_limits.swf.tag_count" },
+      },
+    });
+  });
+});
+
 describe("SWF streaming decoder", () => {
   const limits = (movie_bytes: number): SwfReaderLimits => ({
     ...DEFAULT_SWF_READER_LIMITS,
@@ -367,6 +637,7 @@ describe("SWF streaming decoder", () => {
       expect(decoder.value.write(bytes.subarray(split)).ok).toBe(true);
       const parts = decoder.value.finish();
       if (!parts.ok) throw new Error(parts.error.message);
+      if ("lzma" in parts.value) throw new Error("Expected CWS");
       expect(parts.value.metadata).toEqual(whole.value.metadata);
       expect(parts.value.binaryData.map(({ metadata }) => metadata)).toEqual(
         whole.value.binaryData.map(({ metadata }) => metadata),
@@ -411,5 +682,241 @@ describe("SWF streaming decoder", () => {
       },
     });
     expect(createSwfDecoder(100, limits(100)).ok).toBe(true);
+  });
+});
+
+describe("embedded AVM2 bytecode", () => {
+  const inspect = (bytes: Buffer) => {
+    const result = decode(swfMovie([swfTag(72, bytes)]));
+    if (!result.ok) throw new Error(result.error.message);
+    const script = result.value.scripts[0]!;
+    expect(Buffer.from(script.bytes).equals(bytes)).toBe(true);
+    return script.metadata.abc;
+  };
+
+  it("distinguishes class and instance traits even when method names are stripped", () => {
+    const bytes = traceAbc([0x47], {
+      withClass: true,
+      instanceTraits: [2, 1, 2, 0, 0, 1, 3, 0, 1],
+      classTraits: [1, 1, 6, 1, 1, 0],
+    });
+    expect(inspect(bytes)).toMatchObject({
+      classes: [
+        {
+          instance_traits: [
+            { kind: "getter", method_index: 0, name: "trace" },
+            { kind: "setter", method_index: 1 },
+          ],
+          class_traits: [
+            { kind: "const", declared_type: "trace", method_index: null },
+          ],
+        },
+      ],
+    });
+  });
+  it.each([
+    [1, 1, 1, 0, 3],
+    [1, 1, 4, 1, 1],
+    [1, 1, 65, 1, 1, 1, 0],
+  ])("checks trait references %#", (...instanceTraits) => {
+    expect(
+      inspect(traceAbc([0x47], { withClass: true, instanceTraits })),
+    ).toMatchObject({ status: "malformed" });
+  });
+  it("maps script and class initializers and method offsets into the original ABC", () => {
+    const bytes = traceAbc([0xd0, 0x49, 0, 0x47], { withClass: true });
+    expect(inspect(bytes)).toEqual({
+      status: "decoded",
+      major: 46,
+      minor: 16,
+      method_count: 3,
+      methods_without_bodies: [
+        { method_index: 1, name: null, parameters: [], return_type: null },
+        { method_index: 2, name: null, parameters: [], return_type: null },
+      ],
+      script_initializers: [2],
+      classes: [
+        {
+          name: "trace",
+          kind: "class",
+          is_sealed: false,
+          is_final: false,
+          base: null,
+          interfaces: [],
+          instance_initializer: 0,
+          class_initializer: 1,
+          instance_traits: [],
+          class_traits: [],
+        },
+      ],
+      methods: [
+        {
+          method_index: 0,
+          name: null,
+          parameters: [],
+          return_type: null,
+          code_offset: bytes.length - 6,
+          code_bytes: 4,
+          reconstruction: { status: "inferred", source: "super();" },
+        },
+      ],
+    });
+  });
+  it.each([
+    [[0x24, 255, 0x24, 3, 0xa0, 0x48], "return (-1 + 3);"],
+    [[0xd0, 0x2c, 2, 0x61, 1, 0x47], '(this).trace = "hello";'],
+    [[0x5e, 1, 0x2c, 2, 0x46, 1, 1, 0x48], 'return trace("hello");'],
+    [[0x60, 1, 0x66, 1, 0x48], "return (trace).trace;"],
+  ] as const)("infers straight-line instructions %j", (code, source) => {
+    expect(inspect(traceAbc(code))).toMatchObject({
+      methods: [{ reconstruction: { status: "inferred", source } }],
+    });
+  });
+  it.each([
+    [[0x47, 0x47], "unsupported"],
+    [[0x10, 0, 0, 0, 0x47], "unsupported"],
+    [[0x24, 0], "malformed"],
+    [[0x24, 0, 0x24, 1, 0x24, 2, 0x47], "malformed"],
+    [[0x5d, 1, 0x48], "unsupported"],
+    [[0x4f, 1, 0xff, 0xff, 0xff, 0xff, 3], "malformed"],
+    [[0x2c, 3, 0x48], "malformed"],
+    [[0x2c, 0x80], "malformed"],
+    [[0x48], "malformed"],
+    [[0x2c, 0, 0x48], "malformed"],
+  ] as const)("isolates method failures %j", (code, status) => {
+    expect(inspect(traceAbc(code))).toMatchObject({
+      status: "decoded",
+      methods: [{ reconstruction: { status } }],
+    });
+  });
+  it("withholds straight-line source in the presence of exception handlers", () => {
+    expect(
+      inspect(traceAbc([0x47], { exceptions: [1, 0, 1, 0, 0, 0] })),
+    ).toMatchObject({
+      methods: [{ reconstruction: { status: "unsupported", offset: 0 } }],
+    });
+    expect(
+      inspect(traceAbc([0x47], { exceptions: [1, 0, 1, 1, 0, 0] })),
+    ).toMatchObject({ status: "malformed" });
+  });
+  it("bounds constant pools, rejects trailing data and reports unknown versions", () => {
+    expect(
+      inspect(Buffer.from([16, 0, 46, 0, 255, 255, 255, 255, 4])),
+    ).toMatchObject({ status: "malformed" });
+    expect(
+      inspect(Buffer.from([16, 0, 46, 0, 255, 255, 255, 255, 3])),
+    ).toMatchObject({ status: "malformed" });
+    expect(
+      inspect(Buffer.concat([traceAbc(), Buffer.from([1])])),
+    ).toMatchObject({ status: "malformed" });
+    expect(inspect(Buffer.from([17, 0, 46, 0]))).toEqual({
+      status: "unsupported",
+      offset: 0,
+    });
+  });
+});
+
+const sprite = (id: number, ...tags: Buffer[]) =>
+  swfTag(39, Buffer.concat([Buffer.of(id, 0, 2, 0), ...tags, swfTag(0)]));
+
+describe("SWF sprite timelines", () => {
+  it.each(["FWS", "CWS"])(
+    "associates action lists with their own frame and sprite in %s",
+    (signature) => {
+      const actions = swfTag(12, Buffer.of(7, 0));
+      const tags = [
+        swfTag(1),
+        sprite(
+          23,
+          actions,
+          swfTag(1),
+          swfTag(222, Buffer.alloc(64)),
+          actions,
+          swfTag(1),
+        ),
+        actions,
+        sprite(24, swfTag(1), actions, swfTag(1)),
+        swfTag(1),
+      ];
+      const normalized = swfMovie(tags);
+      const result = decode(swfMovie(tags, signature));
+      if (!result.ok) throw new Error(result.error.message);
+      expect(result.value.metadata.top_level_tag_counts).toEqual([
+        { code: 0, count: 1 },
+        { code: 1, count: 2 },
+        { code: 12, count: 1 },
+        { code: 39, count: 2 },
+      ]);
+      const scripts = result.value.scripts;
+      expect(scripts.map(({ metadata }) => metadata.timeline)).toEqual([
+        { sprite_id: 23, frame: 1 },
+        { sprite_id: 23, frame: 2 },
+        { sprite_id: null, frame: 2 },
+        { sprite_id: 24, frame: 2 },
+      ]);
+      let offset = 0;
+      for (const { metadata, bytes } of scripts) {
+        offset = normalized.indexOf(actions, offset);
+        expect(metadata.normalized_tag_offset).toBe(offset);
+        expect(metadata.normalized_payload_offset).toBe(offset + 2);
+        expect(metadata.reconstruction).toEqual({
+          status: "inferred",
+          source: "stop();",
+        });
+        expect(Buffer.of(7, 0).equals(bytes)).toBe(true);
+        offset += actions.length;
+      }
+      expect(
+        new Set(
+          scripts.map(({ metadata }) =>
+            JSON.stringify(formatMetadataDeclaration(metadata)),
+          ),
+        ).size,
+      ).toBe(4);
+    },
+  );
+  it.each([
+    Buffer.of(0, 0, 1, 0, 0, 0),
+    Buffer.of(1, 0, 1),
+    Buffer.of(1, 0, 1, 0),
+    Buffer.of(1, 0, 1, 0, 0),
+    Buffer.of(1, 0, 1, 0, 0, 0, 0, 0),
+    Buffer.of(1, 0, 1, 0, 0x02, 3, 7),
+    Buffer.of(1, 0, 1, 0, 0x3f, 3, 8, 0),
+    Buffer.of(1, 0, 1, 0, 0x3f, 3, 6, 0, 0, 0, 7, 0),
+    Buffer.concat([Buffer.of(1, 0, 1, 0), sprite(2), swfTag(0)]),
+  ])(
+    "does not read past a sprite boundary or descend into a second definition %#",
+    (bytes) => {
+      const result = decode(
+        swfMovie([swfTag(39, bytes), swfTag(12, Buffer.of(6, 0))]),
+      );
+      expect(result).toMatchObject({ ok: false, error: { kind: "malformed" } });
+    },
+  );
+  it("charges the two tag streams against one tag allowance", () => {
+    const bytes = swfMovie([
+      sprite(2, swfTag(12, Buffer.of(6, 0)), swfTag(1), swfTag(1)),
+    ]);
+    const run = (tag_count: number) => {
+      const result = createSwfDecoder(bytes.length, {
+        ...DEFAULT_SWF_READER_LIMITS,
+        tag_count,
+      });
+      if (!result.ok) return result;
+      const written = result.value.write(bytes);
+      return written.ok ? result.value.finish() : written;
+    };
+    expect(run(6).ok).toBe(true);
+    expect(run(5)).toMatchObject({
+      ok: false,
+      error: {
+        kind: "limit",
+        readerLimit: {
+          parameter: "artifact_limits.swf.tag_count",
+          effective: 5,
+        },
+      },
+    });
   });
 });

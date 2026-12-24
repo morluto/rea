@@ -21,7 +21,11 @@ const archive = async () => {
 it.each([75, 76, 77])(
   "reads all members when the first CEN is %i bytes",
   async (firstRecordBytes) => {
-    for (const comment of [Buffer.alloc(0), Buffer.from("archive comment")]) {
+    for (const comment of [
+      Buffer.alloc(0),
+      Buffer.from("archive comment"),
+      Buffer.alloc(0xffff, 0x61),
+    ]) {
       for (const extensionBytes of [0, 6]) {
         const fixture = optionalZip64Archive(await archive(), {
           firstRecordBytes,

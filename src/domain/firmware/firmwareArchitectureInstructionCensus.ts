@@ -402,7 +402,6 @@ const projectCensusProfiles = (
     });
 };
 
-/** Cooperative instruction prologue/return signature census over `bytes[0..limit)`. */
 export const runInstructionSignatureCensus = async (
   bytes: Buffer,
   limit: number,

@@ -6,7 +6,6 @@ import { ok } from "../result.js";
 import { AnalysisOutputError } from "../analysisErrorCore.js";
 import { invalidNativeOutput } from "./nativeProviderOutput.js";
 
-/** Canonical named native observations; same-address alternatives stay separate. */
 export const addressedValueSchema = z.object({
   address: z.string(),
   value: z.string(),
@@ -35,7 +34,6 @@ export const addressedValueSchema = z.object({
     ),
 });
 
-/** Canonical row arrays shared by complete delivery and retained source validation. */
 export const nativeInventoryRowsSchemas = {
   names: z.array(addressedValueSchema),
   strings: z.array(analysisStringSchema),
@@ -51,7 +49,6 @@ export interface AddressedName {
   readonly objc_class_label?: "hopper_legacy_class_object";
 }
 
-/** An analyzed bookmark retains a missing provider label as null. */
 export const analysisBookmarkSchema = z.strictObject({
   address: z.string(),
   name: z.string().nullable(),

@@ -73,7 +73,6 @@ it("retains each written function's producer across an export resume", async () 
   if (first?.relative_path === undefined)
     throw new Error("missing initial file");
   const before = digest(await readFile(join(output, first.relative_path)));
-  // Simulate an interrupted append after the committed failed observation.
   await appendFile(join(output, "decompile-journal.jsonl"), '{"kind":"func');
   await setFakeKunaBehavior(kuna, {
     functions: FUNCTIONS.map(({ name, addr }) => ({ name, addr })),
@@ -121,8 +120,6 @@ it("retains each written function's producer across an export resume", async () 
       provider_source: failed?.provider_source,
     }),
   );
-  // The descriptor is historical: the source cache can disappear while the
-  // verified output and its recorded source facts remain unchanged.
   await unlink(oldSource.source.path);
   const afterSourceRemoval = await run("clean", true);
   expect(
@@ -149,8 +146,6 @@ it("retains each written function's producer across an export resume", async () 
   expect(restored.functions.find((item) => item.address === "0x1000")).toEqual(
     first,
   );
-  // A file published before a journal append can be adopted on resume, but
-  // matching bytes do not identify the run that originally wrote the file.
   const journalPath = join(output, "decompile-journal.jsonl");
   const header = (await readFile(journalPath, "utf8")).split("\n")[0];
   await writeFile(journalPath, `${header}\n`);

@@ -35,7 +35,6 @@ const claudePlugins = z.array(
   }),
 );
 
-/** Client commands own plugin state; never infer it from a cache directory. */
 export class SetupPluginClient extends SetupPluginCommands {
   constructor(
     readonly command: PluginClientCommand,

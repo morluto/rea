@@ -21,15 +21,9 @@ interface PluginSetupOptions {
   readonly signal?: AbortSignal;
   readonly preferPlugins: boolean;
   readonly cursorPlugin?: boolean;
-  /** Keys merged from `rea.json`; they do not request direct registration. */
   readonly savedDefaults?: ReadonlySet<string>;
 }
 
-/**
- * Prefer client plugins only when every requested registration setting can live
- * there. Catalog profile, tool families, desktop build client environments, and
- * explicit skill destinations require the direct registration path.
- */
 export const preferPluginSetup = (options: {
   readonly skill?: boolean | undefined;
   readonly skillClientIds?: readonly string[] | undefined;
@@ -48,7 +42,6 @@ export const preferPluginSetup = (options: {
 type ClientRoute =
   | {
       readonly mode: "direct";
-      /** Only automatic fallback retains the read-only plugin absence probe. */
       readonly recheckPlugin?: () => Promise<PluginInspection>;
     }
   | { readonly mode: "blocked"; readonly remediation: string }
@@ -59,7 +52,6 @@ type ClientRoute =
       readonly enabled: boolean;
     };
 
-/** Keep approval, ownership and recovery in setup; delegate plugin state to its client. */
 class PluginSetupHost {
   private readonly launch: SetupPluginCommandLauncher;
   private readonly resources = new ArtifactResourceScope();
@@ -68,7 +60,6 @@ class PluginSetupHost {
     { close: () => this.resources.close() },
   ]);
   private providerSettings = false;
-  /** Non-default config home that direct registration must record. */
   private configHomeFallback: string | undefined;
   private readonly approvedPluginClients = new Set<string>();
   private readonly pending = new Map<string, Promise<ClientRoute>>();
@@ -116,7 +107,6 @@ class PluginSetupHost {
   }
   private configHomeRepairGuidance = (configHome: string): string =>
     `REA settings are stored under XDG_CONFIG_HOME=${configHome}. The installed plugin does not record that location for desktop clients that omit it. Remove the REA plugin and rerun setup so direct registration can preserve the config location, or export XDG_CONFIG_HOME=${configHome} in the desktop client environment.`;
-  /** Inventory and support only; does not check the plugin Node prerequisite. */
   private inventoryPluginRoute = async (id: string): Promise<ClientRoute> => {
     const commands: Readonly<Record<string, "codex" | "claude" | "cursor">> = {
       codex: "codex",
@@ -134,7 +124,6 @@ class PluginSetupHost {
       {},
       this.host.registrationCommand,
     );
-    // A plugin manager can create settings without adding a direct REA server.
     if (
       direct.status === "invalid" ||
       direct.status === "already_current" ||
@@ -157,7 +146,6 @@ class PluginSetupHost {
             this.host.platform,
             this.launch,
           );
-    // Claude inventory can migrate settings; the other inventory paths are read-only.
     const state = command !== "claude" ? await manager.inspect() : undefined;
     if (state?.status === "unsupported") return { mode: "direct" };
     if (state?.status === "invalid")
@@ -171,7 +159,6 @@ class PluginSetupHost {
       enabled: state?.enabled ?? false,
     };
   };
-  /** Inventory plus the Node prerequisite for a route that will install a plugin. */
   private inspectPluginRoute = async (id: string): Promise<ClientRoute> => {
     const selected = await this.inventoryPluginRoute(id);
     if (selected.mode !== "plugin") return selected;
@@ -181,19 +168,15 @@ class PluginSetupHost {
     return selected;
   };
   private inspectRoute = async (id: string): Promise<ClientRoute> => {
-    // Explicit direct setup must not launch a client that can migrate its settings.
     if (!this.options.preferPlugins) return { mode: "direct" };
     const configHome = this.configHomeFallback;
     if (configHome !== undefined) {
-      // Inventory only: Node is a plugin prerequisite, not required for direct
-      // registration that preserves a non-default config home under Bun.
       const selected = await this.inventoryPluginRoute(id);
       if (selected.mode === "plugin" && selected.installed)
         return {
           mode: "blocked",
           remediation: this.configHomeRepairGuidance(configHome),
         };
-      // New installs that need the locator use direct registration.
       return selected.mode === "blocked" ? selected : { mode: "direct" };
     }
     if (this.providerSettings) return { mode: "direct" };
@@ -216,14 +199,12 @@ class PluginSetupHost {
       if ((await this.route(id)).mode !== "plugin") selected.push(id);
     return selected;
   };
-  /** Commands disclosed in the approved plan for this plugin route. */
   private plannedPluginCommands(
     id: string,
     selected: Extract<ClientRoute, { readonly mode: "plugin" }>,
   ): readonly (readonly string[])[] {
     if (selected.manager instanceof CursorLocalPlugin)
       return selected.manager.commands(false);
-    // Claude defers inventory until approval, so the plan discloses both paths.
     if (id === "claude_code")
       return [
         ["plugin", "list", "--json"],
@@ -392,7 +373,6 @@ class PluginSetupHost {
         detail: `${state.remediation} Update the client, or explicitly choose direct setup with --skill=false.`,
       };
     if (state.installed && state.enabled) return { status: "configured" };
-    // Fail closed when post-approval inventory needs commands the plan did not show.
     const planned = this.plannedPluginCommands(client.name, selected);
     const needed =
       selected.manager instanceof CursorLocalPlugin
@@ -482,8 +462,6 @@ class PluginSetupHost {
         ? scope
         : {
             ...scope,
-            // Drop direct-registration checks for plugin clients, but keep MCP
-            // startup admission required through pluginClients.
             clients: (scope?.clients ?? []).filter(
               (id) => !pluginIds.includes(id),
             ),

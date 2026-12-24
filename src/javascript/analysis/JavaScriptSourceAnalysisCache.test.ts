@@ -8,6 +8,7 @@ import {
 import { completeSteps } from "../../../tests/support/completeSteps.js";
 import {
   lstat,
+  mkdtemp,
   readdir,
   readFile,
   rename,
@@ -34,6 +35,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   return {
     ...actual,
     readFile: vi.fn(actual.readFile),
+    mkdtemp: vi.fn(actual.mkdtemp),
     rename: vi.fn(actual.rename),
     unlink: vi.fn(actual.unlink),
   };
@@ -165,7 +167,6 @@ describe("JavaScriptSourceAnalysisCache", () => {
       expect(firstMeta).toBeDefined();
       const entryPath = firstMeta!.path;
 
-      // Use real reads and renames, delaying only their submission to fix the order.
       vi.mocked(readFile).mockImplementationOnce(async (...args) => {
         readStarted.resolve();
         await oldFileRemoved.promise;
@@ -272,6 +273,32 @@ describe("JavaScriptSourceAnalysisCache", () => {
       release.resolve();
       await Promise.allSettled(writes);
       serialize.mockRestore();
+      await cache.close();
+    }
+  });
+
+  it("charges replacements once and preserves exact-fit entries on LRU promotion", async () => {
+    const entry = sampleResult("export const value = 123;");
+    const first = "1".repeat(64);
+    const second = "2".repeat(64);
+    const third = "3".repeat(64);
+    const bytes = Buffer.byteLength(
+      JSON.stringify({ version: 1, key: first, result: entry }),
+    );
+    const cache = new JavaScriptSourceAnalysisCache({
+      maxTotalBytes: bytes * 2,
+    });
+    try {
+      await cache.set(first, entry);
+      await cache.set(second, entry);
+      await cache.set(first, entry);
+      expect(await cache.get(second)).toEqual(entry);
+      expect(cache.peek(first)?.bytes).toBe(bytes);
+      await cache.set(third, entry);
+      expect(cache.peek(first)).toBeUndefined();
+      expect(cache.peek(second)?.bytes).toBe(bytes);
+      expect(cache.peek(third)?.bytes).toBe(bytes);
+    } finally {
       await cache.close();
     }
   });
@@ -533,3 +560,20 @@ it.each([false, true])(
     }
   },
 );
+
+it("retries cache creation after temporary storage becomes available", async () => {
+  const cache = new JavaScriptSourceAnalysisCache();
+  const result = sampleResult("export const example = 1;");
+  const key = "a".repeat(64);
+  vi.mocked(mkdtemp).mockRejectedValueOnce(
+    new Error("temporary directory unavailable"),
+  );
+  try {
+    await cache.set(key, result);
+    expect(cache.directory).toBeUndefined();
+    await cache.set(key, result);
+    expect(await cache.get(key)).toEqual(result);
+  } finally {
+    await cache.close();
+  }
+});

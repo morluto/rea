@@ -391,7 +391,6 @@ const runScenario = async (
   return completeCapture();
 };
 
-/** Controlled Playwright/CDP scenario driver with exact process ownership. */
 export class PlaywrightBrowserScenarioProvider implements BrowserScenarioCapturePort {
   readonly #closeState = new QueuedProviderClose();
   readonly #pendingCleanup = new Map<
@@ -443,7 +442,6 @@ export class PlaywrightBrowserScenarioProvider implements BrowserScenarioCapture
               OPERATION,
               { cause },
             );
-      // A lease the failed attempt already released is not retained cleanup.
       for (const lease of retained)
         if (lease.released) this.#pendingCleanup.delete(lease);
       const unreleased = retained.filter((lease) => !lease.released);

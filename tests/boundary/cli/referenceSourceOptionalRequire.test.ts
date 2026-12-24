@@ -61,8 +61,6 @@ cliTest.skipIf(process.platform === "win32")(
       ),
     );
 
-    // Resolve-only Node controls confirm the equivalent spellings without loading
-    // the throwing dependency. REA only reads these self-authored fixtures.
     for (const [index] of resolverCallees.entries()) {
       const executed = await promisify(execFile)(
         process.execPath,

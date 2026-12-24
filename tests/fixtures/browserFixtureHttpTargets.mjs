@@ -116,7 +116,6 @@ await withVerifierCleanup(async () => {
     assert.equal(localhost.status, 200);
     assert(localhost.body.includes('id="main-report"'));
     console.log("storage: IPv4 loopback binding verified; localhost served");
-    // Windows firewalls can drop self-connects instead of refusing them.
     if (process.platform !== "win32") {
       const address = Object.values(networkInterfaces())
         .flatMap((entries) => entries ?? [])

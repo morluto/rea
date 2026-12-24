@@ -26,7 +26,6 @@ import type {
   ClientPathFailure,
 } from "./SupportedClients.js";
 
-/** The system and managed files as one read-only layer, in load order. */
 const readUpperLayers = async (
   context: ClientPathContext,
 ): Promise<
@@ -58,8 +57,6 @@ const readUpperLayers = async (
     }
     if (read.value !== undefined) add(path, read.value);
   }
-  // Windows alone lets any local account create these files by default. Any
-  // of them may be what a message relies on, so the caution names them all.
   const system = documents.map(({ readOnlyPath }) => readOnlyPath);
   const caution =
     context.platform === "win32" && system.length > 0
@@ -82,10 +79,6 @@ const readUpperLayers = async (
   );
 };
 
-/**
- * The user files REA may write, beneath OpenCode's system files and macOS
- * managed preferences, which override them and which REA never edits.
- */
 export const openCodeLayeredLocation = async (
   context: ClientPathContext,
 ): Promise<Result<ClientLayeredLocation, ClientPathFailure>> => {
@@ -96,7 +89,6 @@ export const openCodeLayeredLocation = async (
     ...system,
     ...openCodeManagedPreferencePaths(context, currentUser()),
   ];
-  // A user path or link reaching one of these files would let REA edit it.
   const reached = await reachedReadOnlyFile(
     [configPath, ...configPaths],
     readOnlyFiles,
@@ -112,7 +104,6 @@ export const openCodeLayeredLocation = async (
   return ok({
     configPath,
     configPaths,
-    // Later reads use the scope of the operation that asks for them.
     readUpperLayers: (resources) => {
       const { resources: _selection, ...rest } = context;
       return readUpperLayers(

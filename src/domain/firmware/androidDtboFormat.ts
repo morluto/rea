@@ -3,7 +3,7 @@ import {
   type AndroidDtboReaderLimits,
   type ArtifactReaderLimitParameter,
 } from "../artifactReaderLimits.js";
-import { BinaryReader } from "../binaryContainer.js";
+import { BinaryReader, matchesMagic } from "../binaryContainer.js";
 import type { AndroidDtboCompressionMode } from "../formatMetadata/androidAndSystemMetadata.js";
 import {
   decodeLimit,
@@ -16,15 +16,10 @@ import { err, ok, type Result } from "../result.js";
 
 export const ANDROID_DTBO_FORMAT = "android-dtbo" as const;
 
-/**
- * Field layout of AOSP `system/libufdt` `utils/src/dt_table.h`. Every field is
- * a big-endian `uint32_t` (mkdtimg writes them with `cpu_to_fdt32`).
- */
 export const ANDROID_DTBO_MAGIC = 0xd7b7ab1e; // DT_TABLE_MAGIC
-export const ANDROID_DTBO_HEADER_MIN_SIZE = 32; // sizeof(struct dt_table_header)
-export const ANDROID_DTBO_ENTRY_MIN_SIZE = 32; // sizeof(struct dt_table_entry)
+export const ANDROID_DTBO_HEADER_MIN_SIZE = 32;
+export const ANDROID_DTBO_ENTRY_MIN_SIZE = 32;
 
-/** `struct dt_table_header` field offsets. */
 const HEADER = {
   magic: 0,
   totalSize: 4,
@@ -36,11 +31,6 @@ const HEADER = {
   version: 28,
 } as const;
 
-/**
- * `struct dt_table_entry` (version 0) and `struct dt_table_entry_v1` field
- * offsets. Version 1 replaces `custom[0]` with `flags`, whose four least
- * significant bits hold `enum dt_compression_info`.
- */
 const ENTRY = {
   dtSize: 0,
   dtOffset: 4,
@@ -102,19 +92,25 @@ export interface AndroidDtboTableEntry {
 export interface AndroidDtboParsedTable {
   readonly entries: readonly AndroidDtboTableEntry[];
   readonly limitations: readonly string[];
-  /** Ranges inside `total_size` that no header, table row or payload claims. */
   readonly unaccountedRanges: readonly (readonly [number, number])[];
 }
 
-export function hasAndroidDtboMagic(prefix: Uint8Array): boolean {
-  if (prefix.byteLength < 4) return false;
-  return (
-    prefix[0] === 0xd7 &&
-    prefix[1] === 0xb7 &&
-    prefix[2] === 0xab &&
-    prefix[3] === 0x1e
-  );
-}
+const ANDROID_DTBO_SIGNATURE = Buffer.from(
+  ANDROID_DTBO_MAGIC.toString(16),
+  "hex",
+);
+const CUT_ANDROID_DTBO_SIGNATURE = ANDROID_DTBO_SIGNATURE.subarray(0, -1);
+
+export const hasAndroidDtboMagic = (prefix: Uint8Array): boolean =>
+  matchesMagic(prefix, ANDROID_DTBO_SIGNATURE);
+
+export const hasTruncatedAndroidDtboMagic = (
+  prefix: Uint8Array,
+  fileSize: number,
+): boolean =>
+  fileSize === CUT_ANDROID_DTBO_SIGNATURE.length &&
+  prefix.byteLength === fileSize &&
+  matchesMagic(prefix, CUT_ANDROID_DTBO_SIGNATURE);
 
 export function decodeDtboCompression(
   flags: number,
@@ -160,7 +156,10 @@ export function parseAndroidDtboHeader(
   fileSize: number,
   limits: AndroidDtboReaderLimits = DEFAULT_ANDROID_DTBO_READER_LIMITS,
 ): Result<AndroidDtboHeader, AndroidDtboParseError> {
-  if (prefix.byteLength < 4 || fileSize < 4) {
+  if (
+    prefix.byteLength < ANDROID_DTBO_SIGNATURE.length ||
+    fileSize < ANDROID_DTBO_SIGNATURE.length
+  ) {
     return truncatedField(
       "Android DTBO image is smaller than the 4-byte magic.",
       { offset: 0, field: "magic" },
@@ -448,9 +447,6 @@ export function parseAndroidDtboEntries(
     const curr = orderedByOffset[i];
     if (!prev || !curr) continue;
     const prevEnd = prev.dtOffset + prev.dtSize;
-    // mkdtimg writes a repeated input file once and points every entry for
-    // it at the same payload (mkdtimg_core.c search_fdt_info), so an exactly
-    // shared range is valid. Any other intersection is malformed.
     if (prev.dtOffset === curr.dtOffset && prev.dtSize === curr.dtSize) {
       limitations.push(
         `DTBO entries ${prev.index} and ${curr.index} share the stored payload [${curr.dtOffset}, ${prevEnd}).`,
@@ -472,11 +468,6 @@ export function parseAndroidDtboEntries(
   });
 }
 
-/**
- * Byte ranges inside `total_size` that neither the header, the entry table
- * nor any entry payload claims. mkdtimg writes them contiguously, so a gap
- * may hold bytes no entry lists.
- */
 const unaccountedRanges = (
   header: AndroidDtboHeader,
   ordered: readonly AndroidDtboTableEntry[],

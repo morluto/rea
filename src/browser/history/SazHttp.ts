@@ -1,6 +1,5 @@
 import { CaptureFormatError } from "./CaptureFormatError.js";
 
-/** Locate the first blank line ending headers across CRLF, LF, or mixed line endings. */
 const findHeaderBoundary = (
   bytes: Buffer,
 ): { readonly headerEnd: number; readonly bodyStart: number } | null => {
@@ -28,10 +27,7 @@ const findHeaderBoundary = (
 const malformedHttp = (detail: string) =>
   new CaptureFormatError("malformed", `SAZ HTTP ${detail}.`);
 
-/** Preserve ordered HTTP fields and the stored body; never dechunk, decompress or fetch. */
 export const decodeSazHttp = (bytes: Buffer, request: boolean) => {
-  // The first blank line ends the headers. Later separators belong to the
-  // stored body, which may use different line endings or contain binary data.
   const boundary = findHeaderBoundary(bytes);
   if (boundary === null)
     throw malformedHttp("message has no header/body separator");
@@ -55,7 +51,6 @@ export const decodeSazHttp = (bytes: Buffer, request: boolean) => {
       continue;
     }
     const colon = line.indexOf(":");
-    // HTTP/2 pseudo-headers use the second colon as the delimiter.
     const delimiter = colon === 0 ? line.indexOf(":", 1) : colon;
     if (delimiter < 1) throw malformedHttp("header is malformed");
     const name = line.slice(0, delimiter);

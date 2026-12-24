@@ -106,7 +106,6 @@ const readFailure = (
   );
 };
 
-/** The existing owner verifies exactly the bytes whose SHA-256 the inventory cites. */
 export const readApiContract = async (
   input: ContractDocumentInput,
   resources: ArtifactResourceScope,
@@ -141,7 +140,6 @@ export const readApiContract = async (
   }
 };
 
-/** Sample heap headroom before expanding one verified document into text or a parsed tree. */
 export const apiContractParseMemoryFailure = (
   inputBytes: number,
   reason: string,

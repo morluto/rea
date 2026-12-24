@@ -17,6 +17,7 @@ import {
   readJsonInputFile,
   readJsonObjectFile,
   type JsonObjectMemberReader,
+  type JsonObjectFileReadOptions,
 } from "./JsonInputFile.js";
 import { NonRegularFileReadError } from "../filesystem/RegularFile.js";
 import {
@@ -36,8 +37,6 @@ import {
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-// The JSON read owner records the exact leases it binds; consumers never
-// infer cleanup ownership from matching resource labels.
 const jsonReadLeases = new WeakMap<
   EvidenceFileError,
   readonly AnalysisCleanupLease[]
@@ -53,7 +52,6 @@ const rememberJsonReadCleanup = (
   if (leases !== undefined) jsonReadLeases.set(error, leases);
 };
 
-/** Read JSON data without changing the caller's existing data-only contract. */
 export const readJsonFile = async (
   path: string,
   signal?: AbortSignal,
@@ -64,7 +62,6 @@ export const readJsonFile = async (
   return read.ok ? ok(read.value.data) : read;
 };
 
-/** Read data and the absolute selected path at the same owning regular-file boundary. */
 export const readJsonFileWithSource = (
   path: string,
   signal?: AbortSignal,
@@ -88,18 +85,25 @@ export const readJsonFileWithSource = (
     operation,
   );
 
-/** Read selected JSON members through the same regular-file error boundary. */
 export const readJsonObjectMembersFile = (
   path: string,
   scans: readonly ReadonlyMap<string, JsonObjectMemberReader>[],
   signal?: AbortSignal,
   resources?: ArtifactResourceScope,
   operation = "read_evidence_file",
+  options?: JsonObjectFileReadOptions,
 ): Promise<Result<void, JsonFileReadFailure>> =>
   readJsonFileInput(
     path,
     (selected) =>
-      readJsonObjectFile(selected, operation, scans, signal, resources),
+      readJsonObjectFile(
+        selected,
+        operation,
+        scans,
+        signal,
+        resources,
+        options,
+      ),
     signal,
     operation,
   );
@@ -123,7 +127,6 @@ const readJsonFileInput = async <Value>(
   try {
     return decodedJsonFileResult(await read(requestedPath), requestedPath);
   } catch (cause: unknown) {
-    // Caller reasons are opaque, including instances of lifecycle failure types.
     if (signal?.aborted === true && cause === signal.reason)
       return err(cancelledBy(operation, carriedReason(cause)));
     if (cause instanceof RegularFileCleanupFailure)
@@ -166,7 +169,6 @@ const readJsonFileInput = async <Value>(
   }
 };
 
-/** Parsing owns its typed refusal even when final descriptor cleanup fails. */
 const decodedJsonFileResult = <Value>(
   decoded: DecodedJsonInput<Value>,
   path: string,
@@ -214,7 +216,6 @@ const jsonFileReadFailure = (
   );
 };
 
-/** Translate the physical outcome once, binding the resulting Result to its owner. */
 const jsonFileCleanupError = <Value>(
   failure: RegularFileCleanupFailure<DecodedJsonInput<Value>>,
   path: string,

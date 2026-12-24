@@ -1,4 +1,3 @@
-/** Independent protocol oracle for the Codex and Claude setup fixtures. */
 export const setupPluginOperation = (
   /** @type {string} */ client,
   /** @type {readonly string[]} */ args,

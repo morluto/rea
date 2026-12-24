@@ -11,8 +11,6 @@ import {
   completeEvidenceClient,
 } from "./complete-evidence.mjs";
 
-// Bind parsed definitions to this connection. Hot/cold catalogs may add tools;
-// refresh a missing name once without throwing away already validated bindings.
 const toolBindings = new WeakMap();
 const readDefinitions = (client) =>
   client.listTools().then(({ tools }) => {
@@ -61,7 +59,6 @@ const advertisedTool = async (client, name) => {
   return tool;
 };
 
-/** Call an advertised tool with SDK output validation against its canonical contract. */
 export async function artifactMcpCall(client, parameters, options = {}) {
   options.signal?.throwIfAborted();
   assert.equal(
@@ -69,7 +66,6 @@ export async function artifactMcpCall(client, parameters, options = {}) {
     undefined,
     "Artifact verification owns the advertised schema; pass request options only",
   );
-  // tools/list omits output schemas by default; bind the canonical contract.
   const toolDefinition = withCanonicalOutputSchema(
     await advertisedTool(client, parameters.name),
   );
@@ -77,7 +73,6 @@ export async function artifactMcpCall(client, parameters, options = {}) {
   return client.callTool(parameters, { ...options, toolDefinition });
 }
 
-/** Retain the exact command owner when a verifier cannot finish cleanup. */
 class ArtifactVerifierCleanupError extends Error {
   constructor(cause, cleanupOwner) {
     super("Artifact verifier cleanup is incomplete", { cause });
@@ -107,12 +102,10 @@ const environment = () => {
       : {}),
     REA_LOG_LEVEL: "silent",
     REA_ANALYSIS_PROVIDER: "auto",
-    // Artifact workflows have no deep-provider prerequisite or GUI authority.
     HOPPER_LAUNCHER_PATH: "/rea-unconfigured-deep-provider/hopper",
   };
 };
 
-/** Execute the compiled CLI with production providers and no test adapters. */
 export async function artifactCli(
   command,
   target,
@@ -134,7 +127,6 @@ const executeArtifactCli = async (
     process.execPath,
     [
       fileURLToPath(new URL("../rea.mjs", import.meta.url)),
-      // These helpers return complete Evidence records, so they request them.
       ...(await completeEvidenceCliArguments([
         command,
         target,
@@ -150,7 +142,6 @@ const executeArtifactCli = async (
     },
   );
 
-/** Execute the compiled CLI and return its complete Evidence record. */
 export async function artifactCliEvidence(
   command,
   target,
@@ -175,11 +166,6 @@ export async function artifactCliEvidence(
   return evidence;
 }
 
-/**
- * Execute the compiled CLI in the same environment as `artifactCliEvidence`
- * for a run that must fail, and return its JSON error record. A run that
- * succeeds, or exits without a complete error record, is a failure.
- */
 export async function artifactCliFailure(
   command,
   target,
@@ -238,8 +224,6 @@ const withOpenedArtifactMcp = async (
   const closeClient = () =>
     (clientClose ??= Promise.resolve().then(() => client.close()));
   const abortTransport = () => {
-    // Keep the same promise for finalization; concurrent SDK closes can return
-    // before the first close has observed the child exit.
     void closeClient().catch(() => undefined);
   };
   options.signal?.addEventListener("abort", abortTransport, { once: true });
@@ -277,12 +261,10 @@ const withOpenedArtifactMcp = async (
   }
 };
 
-/** Run a real stdio MCP subprocess with an explicitly opened binary target. */
 export async function withArtifactMcp(target, verify, options = {}) {
   return withOpenedArtifactMcp(target, "open_binary", verify, options);
 }
 
-/** Run a real stdio MCP subprocess with an explicitly opened bundle resource root. */
 export async function withBundleResourcesMcp(target, verify, options = {}) {
   return withOpenedArtifactMcp(
     target,
@@ -292,7 +274,6 @@ export async function withBundleResourcesMcp(target, verify, options = {}) {
   );
 }
 
-/** Require a successful structured MCP tool result rather than its text rendering. */
 export async function artifactMcpResult(
   client,
   name,
