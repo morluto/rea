@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Use jadx-headless-mcp 0.9.0 for the Android bridge. Set `REA_JADX_MCP_JAR` to the 0.9.0 release JAR (SHA-256 `690e9e822dc28f004b12d15cc621a2876b81afc60f16c7a3d27350aeea6d6f00`); REA-facing Android tools and results are unchanged. [#23647](https://github.com/morluto/rea/issues/23647).
+
 - Start JavaScript analysis workers faster by keeping archive readers and runtime version checks out of the source analysis process.
 
 - Report measured `available_bytes` and `required_bytes` for truncated WebAssembly sections and section-size integers in `inspect-rust-binary` / `inspect_rust_binary`, and for short custom-section-name reads from direct `ByteSource` callers.

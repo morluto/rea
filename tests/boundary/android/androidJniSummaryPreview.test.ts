@@ -106,7 +106,7 @@ const report = (count: number, libraries: number, shared = false) => {
 it("previews a large JNI report within the default agent result budget", async () => {
   const parent = createEvidence(
     { path: "/artifacts/app.apk", sha256: "a".repeat(64), format: "apk" },
-    { id: "jadx", name: "JADX", version: "0.8.0" },
+    { id: "jadx", name: "JADX", version: "0.9.0" },
     {
       operation: "inspect_android_jni_bindings",
       parameters: { path: "/artifacts/app.apk" },
@@ -149,7 +149,7 @@ it("previews a large JNI report within the default agent result budget", async (
 it("previews no binding whose shared candidate would carry every declaration", async () => {
   const parent = createEvidence(
     { path: "/artifacts/app.apk", sha256: "a".repeat(64), format: "apk" },
-    { id: "jadx", name: "JADX", version: "0.8.0" },
+    { id: "jadx", name: "JADX", version: "0.9.0" },
     {
       operation: "inspect_android_jni_bindings",
       parameters: { path: "/artifacts/app.apk" },

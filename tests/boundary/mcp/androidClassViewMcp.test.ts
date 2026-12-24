@@ -12,10 +12,10 @@ import { listedEvidenceCaller } from "../../support/mcp/listedEvidenceCaller.js"
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { writeOrderedZip } from "../../fixtures/artifactEntryOrder.js";
 
-const identity = { id: "jadx", name: "JADX", version: "0.8.0" };
+const identity = { id: "jadx", name: "JADX", version: "0.9.0" };
 const engine = {
   name: "jadx-headless-mcp",
-  version: "0.8.0",
+  version: "0.9.0",
   artifact_sha256: "b".repeat(64),
   source_revision: null,
   worker_count: 1,
