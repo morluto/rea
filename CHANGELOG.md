@@ -432,6 +432,8 @@
 
 - Report a UF2 file cut inside its first 512-byte block after the start magic as truncated.
 
+- Read V8 code caches from Electron 45.8.2 and other builds whose header has a 32-byte source field, instead of refusing them as malformed. When that field holds a digest, the result reports an unknown source length. Thanks @mvanhorn.
+
 - Report a NuGet package cut inside its ZIP signature as truncated.
 
 - Include named npm install steps in CI job timing reports. Thanks @Plastic-time.
