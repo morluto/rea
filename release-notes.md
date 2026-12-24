@@ -1388,6 +1388,7 @@
 * **pyinstaller:** decode PYZ tables from Python 3.15 bundles ([#20440](https://github.com/morluto/rea/issues/20440)) ([a47c3ee](https://github.com/morluto/rea/commit/a47c3ee913578482676003e0c72d8307e9bcbc6e))
 * **pyinstaller:** report a cookie cut before its declared size as truncated ([#21191](https://github.com/morluto/rea/issues/21191)) ([9ec4973](https://github.com/morluto/rea/commit/9ec497329376266499c7b71e8b35a030a00fda7f))
 * **pyinstaller:** report a short PYZ header as truncated ([#21015](https://github.com/morluto/rea/issues/21015)) ([8553d1f](https://github.com/morluto/rea/commit/8553d1fdd3d301f695a84c1f55402c8cee8e6115))
+* **python-pyc:** keep code objects when bytes follow the marshal object ([#23191](https://github.com/morluto/rea/issues/23191)) ([e618066](https://github.com/morluto/rea/commit/e6180663e4a25f9c28db7f5402852f47915f7ffc))
 * **python-pyc:** report truncated pyc magic and header as truncated ([#20967](https://github.com/morluto/rea/issues/20967)) ([12402f6](https://github.com/morluto/rea/commit/12402f66d787793641bf350981bfdf6eb728ee2c))
 * **python-wheel:** report a cut ZIP signature as truncated ([#21720](https://github.com/morluto/rea/issues/21720)) ([f57a6cd](https://github.com/morluto/rea/commit/f57a6cdabf32e7bd58a4ed8ca58b985f2d11ccf4))
 * **python:** bound python-pyc pages by bytes ([#18599](https://github.com/morluto/rea/issues/18599)) ([b652fc5](https://github.com/morluto/rea/commit/b652fc54b592ce547365123de3a927dfcd09ca53))
