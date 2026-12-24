@@ -70,6 +70,12 @@ const inProcess = (
 const typedFailures = (path: string) =>
   covered(test(path, "returns typed resource and cancellation failures"));
 
+const SHARED_INSPECTION_CANCEL_TEST = test(
+  "src/application/ArtifactInspectionExecution.test.ts",
+  "retains completed Evidence when the caller cancels as the provider completes: %s",
+);
+const SHARED_INSPECTION_CANCEL = covered(SHARED_INSPECTION_CANCEL_TEST);
+
 const VINEFLOWER = "tests/boundary/jvm/VineflowerProvider.boundary.test.ts";
 
 const HISTORICAL_DECODER =
@@ -556,12 +562,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "delivers a Go CLI summary with its unchanged complete source bundle",
       ),
     ),
-    covered(
-      test(
-        "src/application/go/GoBinaryService.test.ts",
-        "honors cancellation before reading and after a completed observation",
-      ),
-    ),
+    SHARED_INSPECTION_CANCEL,
   ),
   "gpu-code-objects": inProcess(
     covered(
@@ -1342,12 +1343,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "inspects a relative DTB and preserves the source",
       ),
     ),
-    covered(
-      test(
-        "src/application/binaryDiagnostics/DevicetreeService.test.ts",
-        "retains a completed observation when the caller cancels as the provider completes",
-      ),
-    ),
+    SHARED_INSPECTION_CANCEL,
   ),
   "rea-dotnet-static": inProcess(
     covered(
@@ -1456,12 +1452,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "decodes an NVS slice inside a flash dump with CLI and advertised MCP parity",
       ),
     ),
-    covered(
-      test(
-        "src/application/binaryDiagnostics/EspNvsService.test.ts",
-        "honors cancellation before reading and retains completed Evidence on late cancellation",
-      ),
-    ),
+    SHARED_INSPECTION_CANCEL,
   ),
   "rea-solidity-metadata": inProcess(
     covered(
@@ -1510,10 +1501,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "src/firmware/vectorTable/FirmwareVectorTableProvider.test.ts",
         "returns typed resource, integrity, and cancellation failures",
       ),
-      test(
-        "src/application/binaryDiagnostics/FirmwareVectorTableService.test.ts",
-        "retains completed Evidence and caller selections on late cancellation",
-      ),
+      SHARED_INSPECTION_CANCEL_TEST,
     ),
   ),
   "rea-harmony-application": inProcess(
@@ -1647,12 +1635,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "advertises inspect_maven_gradle_metadata and reports a real POM",
       ),
     ),
-    covered(
-      test(
-        "src/application/java/MavenGradleMetadataService.test.ts",
-        "retains completed Evidence and selected parameters on late cancellation",
-      ),
-    ),
+    SHARED_INSPECTION_CANCEL,
   ),
   "rea-native-exports": inProcess(
     covered(
@@ -1838,12 +1821,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "summarizes a package over the agent result budget and keeps complete Evidence retained",
       ),
     ),
-    covered(
-      test(
-        "src/application/nuget/NugetNupkgService.test.ts",
-        "retains completed Evidence and caller selections on late cancellation",
-      ),
-    ),
+    SHARED_INSPECTION_CANCEL,
   ),
   "rea-python-wheel": inProcess(
     covered(
@@ -1852,12 +1830,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "advertises inspect_python_wheel and verifies members against RECORD",
       ),
     ),
-    covered(
-      test(
-        "src/application/python/PythonWheelService.test.ts",
-        "retains completed Evidence and caller selections on late cancellation",
-      ),
-    ),
+    SHARED_INSPECTION_CANCEL,
   ),
   "rea-vsix-package": inProcess(
     covered(
@@ -1866,12 +1839,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "advertises inspect_vsix_package and reads package identity (%j)",
       ),
     ),
-    covered(
-      test(
-        "src/application/vsix/VsixPackageService.test.ts",
-        "retains completed Evidence and caller selections on late cancellation",
-      ),
-    ),
+    SHARED_INSPECTION_CANCEL,
   ),
   "rea-uniffi-library": inProcess(
     covered(
@@ -1880,12 +1848,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "compares UniFFI interfaces across CLI and MCP at the export limit",
       ),
     ),
-    covered(
-      test(
-        "src/application/binaryDiagnostics/UniffiLibraryService.test.ts",
-        "retains completed Evidence and caller selections on late cancellation",
-      ),
-    ),
+    SHARED_INSPECTION_CANCEL,
   ),
   "rea-protobuf-descriptors": inProcess(
     covered(
@@ -1894,12 +1857,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "advertises recover_protobuf_descriptors and returns the same Evidence through CLI and MCP",
       ),
     ),
-    covered(
-      test(
-        "src/application/managed/ProtobufDescriptorsService.test.ts",
-        "retains completed Evidence and caller selections on late cancellation",
-      ),
-    ),
+    SHARED_INSPECTION_CANCEL,
   ),
   "rea-managed-feature-inventory": inProcess(
     covered(
@@ -1908,12 +1866,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "compares managed feature Evidence across CLI and MCP before and after row limit refusals",
       ),
     ),
-    covered(
-      test(
-        "src/application/managed/ManagedFeatureInventoryService.test.ts",
-        "retains completed Evidence and caller selections on late cancellation",
-      ),
-    ),
+    SHARED_INSPECTION_CANCEL,
   ),
   "rea-baml": inProcess(
     covered(
@@ -1922,12 +1875,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "advertises inspect_baml and matches CLI and MCP element limits on the same tree",
       ),
     ),
-    covered(
-      test(
-        "src/application/managed/BamlService.test.ts",
-        "retains completed Evidence and caller selections on late cancellation",
-      ),
-    ),
+    SHARED_INSPECTION_CANCEL,
   ),
   "rea-oci-image-layout": inProcess(
     covered(
@@ -1936,12 +1884,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "advertises inspect_oci_image_layout and matches CLI limits and recovery",
       ),
     ),
-    covered(
-      test(
-        "src/application/oci/OciImageLayoutService.test.ts",
-        "retains completed Evidence and caller selections on late cancellation",
-      ),
-    ),
+    SHARED_INSPECTION_CANCEL,
   ),
   "rea-python-pyc": inProcess(
     covered(
@@ -1954,12 +1897,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "rejects a truncated TYPE_INT64 payload",
       ),
     ),
-    covered(
-      test(
-        "src/application/python/PythonPycService.test.ts",
-        "retains completed pyc Evidence and the opaque caller reason on late cancellation",
-      ),
-    ),
+    SHARED_INSPECTION_CANCEL,
   ),
   "rea-release-exposure": inProcess(
     covered(
@@ -2138,10 +2076,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
     ),
     covered(
-      test(
-        "src/application/binaryDiagnostics/FirmwareArchitectureCandidatesService.test.ts",
-        "retains completed Evidence and caller selections on late cancellation",
-      ),
+      SHARED_INSPECTION_CANCEL_TEST,
       test(
         "tests/boundary/mcp/firmwareArchitectureCandidatesMcpCli.test.ts",
         "returns typed resource and cancellation failures",
@@ -2236,12 +2171,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "recovers the same complete Rust image after input and report budget changes",
       ),
     ),
-    covered(
-      test(
-        "src/application/rust/RustBinaryService.test.ts",
-        "retains completed Rust Evidence on late cancellation and keeps output failure precedence",
-      ),
-    ),
+    SHARED_INSPECTION_CANCEL,
   ),
   "sigrok-recording": {
     ownership: "process",
