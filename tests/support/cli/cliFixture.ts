@@ -1,4 +1,4 @@
-import { isAbsolute, resolve } from "node:path";
+import { resolve } from "node:path";
 import { tmpdir } from "node:os";
 import {
   classifyCliEntrypoint,
@@ -12,6 +12,7 @@ import {
   createTestWorkspace,
   removeTestWorkspace,
 } from "../workspace/workspaceFixture.js";
+import { actionsCompileCache } from "../actionsCompileCache.js";
 import { processTest, type TestProcesses } from "../process/processFixture.js";
 import {
   createCliCommandSession,
@@ -193,21 +194,6 @@ export const createTestCli = (
     return withParsedStdout(result);
   },
 });
-
-export const actionsCompileCache = (
-  environment: NodeJS.ProcessEnv,
-): string | undefined => {
-  const cache = environment.NODE_COMPILE_CACHE;
-  if (
-    environment.GITHUB_ACTIONS === "true" &&
-    cache !== undefined &&
-    isAbsolute(cache) &&
-    environment.NODE_V8_COVERAGE === undefined &&
-    environment.NODE_DISABLE_COMPILE_CACHE !== "1"
-  )
-    return cache;
-  return undefined;
-};
 
 export const withCliCompileCache = async (
   environment: NodeJS.ProcessEnv,

@@ -546,10 +546,11 @@ and preparing the compiled runtime; full qualification runs it from the deep
 static job. These producer tests do not establish real LLDB engine coverage.
 
 Vitest's persistent compile cache remains disabled. In complete fast CI runs,
-`cliTest` reuses the Actions job's temporary Node compile cache across workers.
-The job owns cleanup. Workers use a private cache outside Actions, without an
-absolute cache path, or when their environment requests coverage or disables
-caching. They remove private caches after test-scoped processes finish.
+`cliTest` and the local stdio MCP fixtures reuse the Actions job's temporary
+Node compile cache across workers. The job owns cleanup. Outside Actions, without
+an absolute cache path, or when the worker requests coverage or disables caching,
+standalone MCP fixtures omit the default cache. In those cases, `cliTest` uses
+a private cache and removes it after test-scoped processes finish.
 Explicit child settings take precedence. Children requesting `NODE_V8_COVERAGE`
 skip the fixture cache. Vitest excludes these subprocesses from aggregate
 coverage. Cold-start import checks launch independently without this fixture

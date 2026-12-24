@@ -6,7 +6,7 @@ import { zstdDecompressSync } from "node:zlib";
 import v8 from "@vitest/coverage-v8";
 import { BaseCoverageProvider } from "vitest/node";
 
-const { unpackRanges } = createRequire(import.meta.url)(
+const { hasDenseIds, unpackRanges } = createRequire(import.meta.url)(
   "./coverage-ranges.mjs",
 );
 
@@ -340,11 +340,10 @@ function createCoverageMerger(coverage) {
       return cached.size === size ? cached : undefined;
     const keys = Object.keys(table);
     if (keys.length !== size) return;
-    let dense = true;
+    const dense = hasDenseIds(keys);
     for (let i = 0; i < keys.length; i++) {
-      const key = keys[i];
+      const key = dense ? i : keys[i];
       if (!next[key] || current[key] !== next[key]) return;
-      if (key !== String(i)) dense = false;
     }
     const alignment = {
       locations: current,

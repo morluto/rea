@@ -2,7 +2,7 @@ import { constants, zstdCompressSync } from "node:zlib";
 import { hash } from "node:crypto";
 
 import { ReportersMap } from "vitest/node";
-import { packRanges } from "./coverage-ranges.mjs";
+import { hasDenseIds, packRanges } from "./coverage-ranges.mjs";
 
 function encode(value) {
   return zstdCompressSync(JSON.stringify(value), {
@@ -16,8 +16,7 @@ function encode(value) {
 function denseValues(counts) {
   if (!counts || typeof counts !== "object" || Array.isArray(counts)) return;
   const values = Object.keys(counts);
-  const last = values.length - 1;
-  if (last >= 0 && values[last] !== String(last)) return;
+  if (!hasDenseIds(values)) return;
   for (let i = 0; i < values.length; i++) {
     const value = counts[i];
     if (value === undefined) return;

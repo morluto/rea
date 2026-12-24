@@ -1181,19 +1181,25 @@ jobs:
           node scripts/verify/apple/legacy-simulator.mjs
           node scripts/verify/apple/dispatch.mjs
           node scripts/verify/apple/interface-builder.mjs
+      - name: Discover Apple test phases
+        id: apple-inventory
+        if: matrix.suite == 'tests'
+        run: node scripts/ci/apple-native-test-inventory.mjs --github-output >> "$GITHUB_OUTPUT"
       - name: Run native Apple, iNES, and process boundary regressions
         if: matrix.suite == 'tests'
-        run: |
-          tests="$(node scripts/ci/apple-native-test-inventory.mjs compiler)"
-          npm run test:focused -- $tests
+        env:
+          TEST_FILES: ${{ steps.apple-inventory.outputs.compiler }}
+        run: &apple-focused-tests |
+          read -r -a tests <<< "${TEST_FILES:?}"
+          npm run test:focused -- "${tests[@]}"
       - name: Build the packaged process ownership helper for the artifact tests
         if: matrix.suite == 'tests'
         run: node scripts/ci/prepare-apple-test-helper.mjs
       - name: Run macOS artifact tests with the packaged helper
         if: matrix.suite == 'tests'
-        run: |
-          tests="$(node scripts/ci/apple-native-test-inventory.mjs packaged)"
-          npm run test:focused -- $tests
+        env:
+          TEST_FILES: ${{ steps.apple-inventory.outputs.packaged }}
+        run: *apple-focused-tests
 
   reconstruction-readiness:
     name: Reconstruction readiness
