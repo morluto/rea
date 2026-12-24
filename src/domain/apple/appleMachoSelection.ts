@@ -269,7 +269,7 @@ const collectSegment = (
   state.segments.push({
     address: fileAddress,
     ...(fileAddress === address ? {} : { declaredAddress: address }),
-    size: fileSize,
+    size: unmapped ? 0n : fileSize,
     offset: state.slice + Number(fileOffset),
     executable: (protection & 4) !== 0,
   });

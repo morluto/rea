@@ -545,13 +545,16 @@ suite. Fast CI runs it from the selected Python job after installing dependencie
 and preparing the compiled runtime; full qualification runs it from the deep
 static job. These producer tests do not establish real LLDB engine coverage.
 
-Vitest's persistent compile cache remains disabled. The `cliTest` fixture shares
-a temporary Node compile cache among its fresh CLI subprocesses. The worker
-removes it after test-scoped processes finish. Explicit child environment
-settings take precedence; children requesting `NODE_V8_COVERAGE` do not receive
-the fixture cache. These subprocesses are outside aggregate Vitest coverage;
-subprocess coverage attachment remains disabled. Cold-start import checks launch
-independently without this fixture cache.
+Vitest's persistent compile cache remains disabled. In complete fast CI runs,
+`cliTest` and the local stdio MCP fixtures reuse the Actions job's temporary
+Node compile cache across workers. The job owns cleanup. Outside Actions, without
+an absolute cache path, or when the worker requests coverage or disables caching,
+standalone MCP fixtures omit the default cache. In those cases, `cliTest` uses
+a private cache and removes it after test-scoped processes finish.
+Explicit child settings take precedence. Children requesting `NODE_V8_COVERAGE`
+skip the fixture cache. Vitest excludes these subprocesses from aggregate
+coverage. Cold-start import checks launch independently without this fixture
+cache.
 
 `analyzeJavaScriptDirectory` stdio MCP cases in one `cliTest` file share one
 server and that compile cache. The first case pays startup; later cases reuse

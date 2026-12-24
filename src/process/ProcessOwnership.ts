@@ -150,7 +150,7 @@ export interface ProcessOwnershipHost {
   prepare?(
     signal?: AbortSignal,
     purpose?: ProcessInspectionPurpose,
-  ): Promise<void>;
+  ): Promise<readonly ProcessTableEntry[] | void>;
   close?(): Promise<void>;
   listProcesses(signal?: AbortSignal): Promise<readonly ProcessTableEntry[]>;
   environment(
