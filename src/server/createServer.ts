@@ -112,8 +112,11 @@ const createMcpServer = (
     {
       capabilities: {},
       maxToolInputElements: configured.value,
-      instructions: serverInstructions(session !== undefined, (tool) =>
-        isToolFamilyAdvertised(advertisedToolFamilies, toolFamilyId(tool)),
+      instructions: serverInstructions(
+        session !== undefined,
+        advertisedToolFamilies,
+        (tool) =>
+          isToolFamilyAdvertised(advertisedToolFamilies, toolFamilyId(tool)),
       ),
     },
     session === undefined
@@ -198,6 +201,7 @@ export const createServer = (
   });
   const {
     evmInterface,
+    solidityMetadata,
     sqliteDatabase,
     binaryLayout,
     recordedCrash,
@@ -474,6 +478,7 @@ export const createServer = (
         modelArtifact,
         gpuCodeObjects,
         evmInterface,
+        solidityMetadata,
         goBinary,
         il2cppMetadata,
         rustBinary,

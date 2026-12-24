@@ -29,7 +29,12 @@ Root `format_metadata` (`kind: "psx-exe"`) holds the header fields as stored:
   Preserve that numeric zero when reading the JSON. Only a zero **base**
   produces `initial_sp: null`, meaning the loader keeps its own stack
   regardless of the offset.
-- `region_marker`: printable ASCII from `0x4C` up to the first NUL.
+- `region_marker`: text from `0x4C` up to the first NUL. The reader replaces
+  each byte outside printable ASCII (`0x20` through `0x7E`) with `?`.
+  For example, `41 3f 42` and `41 ff 42` both display as `A?B`, while
+  `41 00 42` displays as `A`. To distinguish a literal question mark
+  from a replacement, check the bytes at `0x4C` in the extracted
+  `header.bin`.
   `region` is `north-america`, `japan` or `europe` when the marker is one of
   the three licensed region strings, and null otherwise.
 - `declared_file_bytes` (`0x800` plus the text size) and `size_agrees`,
@@ -40,15 +45,32 @@ image and inspect it on its own.
 
 ## Members
 
-| Path         | Holds                                                       |
-| ------------ | ----------------------------------------------------------- |
-| `header.bin` | The 2048-byte header                                        |
-| `text.bin`   | The text image from `0x800`. Omitted when the file has none |
+| Path         | Holds                                                        |
+| ------------ | ------------------------------------------------------------ |
+| `header.bin` | The 2048-byte header                                         |
+| `text.bin`   | The text image from `0x800`. Omitted when its length is zero |
 
 Each member's `format_metadata` (`kind: "psx-exe-entry"`) records `role`
 (`header` or `text`) and `load_address`, the RAM address of the member's
 first byte (null for the header). Both are stored ranges and count toward
 `artifact_limits.expanded_bytes`.
+
+### When extraction yields only the header
+
+Run `rea inspect-artifact ./PSX.EXE --detail complete --json` and check
+`file_bytes` and `text.size` in the root metadata. The length of
+`text.bin` is the smaller of `text.size` and `file_bytes - 2048`.
+A zero result omits the member entirely.
+
+| `file_bytes` | `text.size` | Extraction after `header.bin`                                     |
+| ------------ | ----------- | ----------------------------------------------------------------- |
+| 2048         | 2048        | No member. All declared text is missing.                          |
+| 2052         | 2048        | A four-byte `text.bin`. The remaining 2044 bytes are missing.     |
+| 4096         | 0           | No member. All 2048 trailing bytes lie outside the declared text. |
+
+All three cases report unknown inventory coverage. Recover a longer capture
+for the first two. In the last case, preserve the original file to examine
+the trailing bytes separately.
 
 ## Limitations
 

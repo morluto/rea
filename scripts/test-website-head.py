@@ -169,6 +169,37 @@ class SelfClosingStructureChecks(unittest.TestCase):
         hidden = '<nav hidden/><p class="breadcrumb"><a href="/">Home</a> / Guide</p>'
         self.assertIsNone(PREPARE.breadcrumb_list(hidden, url))
 
+    def test_closed_disclosure_breadcrumbs_do_not_replace_the_visible_trail(self):
+        url = "https://rea.tools/guides/setup/"
+        visible = '<p class="breadcrumb"><a href="/">Home</a> / Setup</p>'
+        hidden = (
+            '<details><summary>More</summary>'
+            '<p class="breadcrumb"><a href="/old/">Old</a> / Draft</p></details>'
+        )
+        self.assertIsNone(PREPARE.breadcrumb_list(hidden, url))
+        data = PREPARE.breadcrumb_list(hidden + visible, url)
+        self.assertEqual(data["itemListElement"], [
+            {"@type": "ListItem", "position": 1, "name": "Home", "item": "https://rea.tools/"},
+            {"@type": "ListItem", "position": 2, "name": "Setup"},
+        ])
+
+    def test_nested_closed_disclosure_breadcrumbs_are_not_visible(self):
+        url = "https://rea.tools/guide/"
+        source = (
+            '<details open><summary>Outer</summary><details><summary>Inner</summary>'
+            '<p class="breadcrumb"><a href="/old/">Old</a> / Draft</p></details></details>'
+        )
+        self.assertIsNone(PREPARE.breadcrumb_list(source, url))
+
+    def test_open_disclosure_breadcrumbs_remain_visible(self):
+        url = "https://rea.tools/guide/"
+        source = (
+            '<details open><summary>More</summary>'
+            '<p class="breadcrumb"><a href="/">Home</a> / Guide</p></details>'
+        )
+        data = PREPARE.breadcrumb_list(source, url)
+        self.assertEqual([item["name"] for item in data["itemListElement"]], ["Home", "Guide"])
+
 
 class OmittedHeadStartChecks(unittest.TestCase):
     def test_omitted_head_start_still_holds_language_markers(self):
@@ -245,8 +276,8 @@ class DuplicateSharingAttributeChecks(unittest.TestCase):
             '<link rel="help&#9;CANONICAL&#12;next" href="guide.html">'
             '<link rel="next&#13;Alternate" hreflang="de" href="de.html"></head>'
         )
-        self.assertNotIn(("ignored.png", False), page.references)
-        self.assertIn(("recognized.png", False), page.references)
+        self.assertNotIn(("ignored.png", False, False), page.references)
+        self.assertIn(("recognized.png", False, False), page.references)
         self.assertEqual(page.canonicals, ["guide.html"])
         self.assertEqual(page.alternates, {"de": "de.html"})
 
@@ -413,6 +444,31 @@ class TranslatedStyleReferenceChecks(unittest.TestCase):
                 output,
                 '<p style="background: url(&quot;../../assets/hero.png&quot;); invalid">Hero</p>',
             )
+
+
+    def test_localized_svg_presentation_attributes_rebase_local_urls(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            page = site / "guide/index.html"
+            (site / "assets").mkdir(parents=True)
+            (site / "assets/paint.svg").touch()
+            source = (
+                '<svg xmlns="http://www.w3.org/2000/svg">'
+                '<rect fill="url(../assets/paint.svg#tile)" marker-end="url(../assets/paint.svg#arrow)"/>'
+                '<rect fill="url(https://example.com/paint.svg#remote)"/>'
+                '<rect style="fill: url(../assets/paint.svg#tile)"/>'
+                '<svg fill="url(../assets/paint.svg#nested)"/></svg>'
+            )
+            output = I18N.rewrite_edition_tags(root, page, source, {"code": "fr"})
+        self.assertEqual(
+            output,
+            '<svg xmlns="http://www.w3.org/2000/svg">'
+            '<rect fill="url(&quot;../../assets/paint.svg#tile&quot;)" marker-end="url(&quot;../../assets/paint.svg#arrow&quot;)"/>'
+            '<rect fill="url(https://example.com/paint.svg#remote)"/>'
+            '<rect style="fill: url(&quot;../../assets/paint.svg#tile&quot;)"/>'
+            '<svg fill="url(&quot;../../assets/paint.svg#nested&quot;)"/></svg>',
+        )
 
 
 class OmittedTableGroupChecks(unittest.TestCase):

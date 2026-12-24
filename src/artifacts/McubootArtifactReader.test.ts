@@ -10,6 +10,7 @@ import { McubootArtifactReader } from "./McubootArtifactReader.js";
 import { extractArtifact } from "./extraction/ArtifactExtraction.js";
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
 import { MCUBOOT_INLINE_TLV_LIMIT } from "../domain/firmware/mcuboot.js";
+import { recognizeArtifactFormat } from "../domain/artifactFormatRecognition.js";
 import { buildMcubootImage } from "../domain/firmware/mcuboot.fixture.js";
 import {
   createTestTempDirectory,
@@ -367,8 +368,9 @@ it("distinguishes 0xff flash padding from non-erased swap-trailer bytes and boun
       value: Buffer.from([i & 0xff]),
     }),
   );
+  const padding = Buffer.alloc(64 * 1024 + 16, 0xff);
   const swapTrailer = Buffer.concat([
-    Buffer.alloc(16, 0xff),
+    padding,
     Buffer.from([0x77, 0xc2, 0x95, 0xf3]),
   ]);
   const swapImage = buildMcubootImage({
@@ -381,7 +383,21 @@ it("distinguishes 0xff flash padding from non-erased swap-trailer bytes and boun
   );
   try {
     const { coverage } = await collectEntriesWithCoverage(swapReader);
-    expect(coverage).toMatchObject([{ status: "unknown" }]);
+    const imageEnd = swapImage.length - swapTrailer.length;
+    const firstNonErased = imageEnd + padding.length;
+    expect(coverage).toMatchObject([
+      {
+        status: "unknown",
+        limitations: expect.arrayContaining([
+          expect.stringContaining(
+            `${String(swapTrailer.length)} trailing byte(s) starting at offset ${String(imageEnd)}`,
+          ),
+          expect.stringContaining(
+            `first non-erased byte at file offset ${String(firstNonErased)}`,
+          ),
+        ]),
+      },
+    ]);
     expect(swapReader.formatMetadata()).toMatchObject({
       trailing_bytes: swapTrailer.length,
       trailing_erased_only: false,
@@ -530,4 +546,50 @@ it("fails truncated payloads, truncated TLV areas, and inconsistent protected TL
   } finally {
     await r5Lenient.close();
   }
+});
+
+it("reports a file cut inside the MCUboot magic as truncated", async () => {
+  const magic = Buffer.from([0x3d, 0xb8, 0xf3]);
+  for (const length of [1, 2, 3]) {
+    const bytes = magic.subarray(0, length);
+    expect(
+      recognizeArtifactFormat({
+        prefix: bytes,
+        fileSize: bytes.length,
+        espFlashLayout: false,
+      }),
+    ).toMatchObject({ state: "recognized", format: "mcuboot" });
+    await expect(
+      scanCanonicalArtifactInventory(
+        await writeMcuboot(`cut-magic-${String(length)}.bin`, bytes),
+      ),
+    ).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "mcuboot",
+        offset: 0,
+        field: "image_header",
+        extent: { availableBytes: length, requiredBytes: 32 },
+      },
+    });
+  }
+});
+
+it("keeps MCUboot magic prefixes that are not the whole file unrecognized", () => {
+  const complete = Buffer.from([0x3d, 0xb8, 0xf3]);
+  expect(
+    recognizeArtifactFormat({
+      prefix: complete,
+      fileSize: 64,
+      espFlashLayout: false,
+    })?.format,
+  ).not.toBe("mcuboot");
+  expect(
+    recognizeArtifactFormat({
+      prefix: Buffer.from([0x3d, 0xb9]),
+      fileSize: 2,
+      espFlashLayout: false,
+    })?.format,
+  ).not.toBe("mcuboot");
 });

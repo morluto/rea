@@ -3,6 +3,7 @@ import { chmod, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { parseEnvironment } from "../config/environment.js";
 import { parseConfig } from "../config/parseConfig.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
@@ -168,13 +169,15 @@ describe("Ghidra language override configuration", () => {
   it.each(["ARM:BELE:32:v8", "/x86:LE:32:default", "x86:LE:32:default "])(
     "still refuses the malformed language ID %j",
     (languageId) => {
-      const parsed = parseConfig({ REA_GHIDRA_LANGUAGE_ID: languageId });
+      const parsed = parseEnvironment({ REA_GHIDRA_LANGUAGE_ID: languageId });
       expect(parsed.ok).toBe(false);
     },
   );
 
   it("requires a language for a compiler spec, as analyzeHeadless does", () => {
-    const parsed = parseConfig({ REA_GHIDRA_COMPILER_SPEC_ID: "borlandcpp" });
+    const parsed = parseEnvironment({
+      REA_GHIDRA_COMPILER_SPEC_ID: "borlandcpp",
+    });
     if (parsed.ok) throw new Error("Expected a configuration error");
     expect(projectAnalysisError(parsed.error)).toMatchObject({
       code: "configuration_invalid",
@@ -195,7 +198,7 @@ describe("Ghidra language override configuration", () => {
     ["REA_GHIDRA_LANGUAGE_ID", "x86:XE:32:default"],
     ["REA_GHIDRA_COMPILER_SPEC_ID", "borland cpp"],
   ])("rejects malformed %s %j without echoing it", (setting, value) => {
-    const parsed = parseConfig({
+    const parsed = parseEnvironment({
       REA_GHIDRA_LANGUAGE_ID: "x86:LE:32:default",
       [setting]: value,
     });

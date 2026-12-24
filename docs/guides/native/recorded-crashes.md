@@ -1,8 +1,8 @@
 # Recorded crash evidence
 
 `inspect_recorded_crash` / `rea inspect-recorded-crash` inspect a caller-selected
-Linux ELF64 little-endian core independently of an active binary target. Apple
-`.ips` crash reports use the separate [Apple IPS](../../apple-ips.md) workflow. Two
+Linux ELF64 little-endian core independently of an active binary target.
+Run the decoder on a Linux x86-64 host. Apple `.ips` crash reports use the separate [Apple IPS](../../apple-ips.md) workflow. Two
 architecture profiles are interpreted, x86-64 and AArch64; each binds registers
 to its own `NT_PRSTATUS` layout, and any other `e_machine` is refused as
 `unsupported_target` before note interpretation.
@@ -103,10 +103,13 @@ debugger context is `observed`.
 
 Initial Linux x64 limits: 32 MiB input, 64 MiB decoder reply, 1 MiB diagnostics per
 stage, 30 seconds owned wall deadline per stage, 3 GiB address-space soft ceiling
-and 30 seconds CPU soft ceiling. `REA_PWNTOOLS_MAX_INPUT_BYTES` is the runtime
-setting `pwntools.max_input_bytes`. Change the active value with
-`update_analysis_settings`. It raises the input bound alone, up to 1 GiB, and
-returns `provider_unavailable` when it is not a decimal integer in range.
+and 30 seconds CPU soft ceiling. `pwntools.max_input_bytes` is the runtime
+setting, seeded at launch by `REA_PWNTOOLS_MAX_INPUT_BYTES`; change the active
+value with `update_analysis_settings`. Values range from 1 to 1 GiB and raise
+the input bound alone. An invalid launch seed makes an inspection that relies
+on it fail with `provider_unavailable`, while `producer_limits.input_bytes`
+overrides that seed for the call. `update_analysis_settings` refuses an invalid
+value as `invalid_request`.
 Per-call `producer_limits` selects input/output/diagnostic,
 file/address-space bytes and CPU seconds; positive safe integers apply on the
 next call. `input_bytes` overrides the accepted setting, and the

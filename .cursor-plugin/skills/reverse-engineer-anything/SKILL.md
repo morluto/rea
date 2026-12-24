@@ -53,8 +53,13 @@ JADX, Kuna, Binwalk, or Unblob. Use existing prerequisites; do not install unrel
 software to repair MCP registration. For an unsupported client, use manual stdio
 registration with an existing installation’s absolute runtime and entry script, or continue through the CLI.
 
-When a person asks you to update REA, run `rea update` for a global npm or Bun
-installation. Otherwise, including a setup made with `npx rea-agents setup`, run
+When a person asks you to update REA, first identify the installation owner.
+For a Claude Code, Codex, or Cursor Marketplace plugin, use the
+[client update steps](references/connection-and-recovery.md#update-a-client-plugin)
+and then restart the agent. Reserve setup for setup-owned registrations.
+
+For a global npm or Bun installation, run `rea update`. For a setup made with
+`npx rea-agents setup`, run
 `npx rea-agents@latest setup` from a trusted directory outside the target
 project. Show its setup plan, apply it only after their approval, then ask them
 to restart this agent so it loads the new version.
@@ -177,8 +182,8 @@ explicit path or endpoint and do not need it.
   cleanup effects, and do not require a preliminary static session unless their
   own contract says so.
 - User-owned browser page already open: `list_browser_targets`.
-- Passive traffic capture of a SPA: the default scope is the page's own origin,
-  and data APIs usually live on another origin. Discover API origins from
+- Passive traffic capture of a SPA starts with the page's own origin. If the app
+  uses APIs on another origin, find those origins from
   absolute URLs in loaded bundles or script text via JavaScript analysis tools
   (another passive capture without those origins still scopes to the page
   origin, and `completeness.excluded` counts lack URLs). Pass both the page
@@ -207,9 +212,9 @@ explicit path or endpoint and do not need it.
 - Retained HAR/SAZ/native mitmproxy/aioquic qlog capture: `inspect_web_network_capture`. Select
   original record ordinals when useful; inspect producer fields and byte/number
   sidecars without fetching recorded URLs or claiming live attribution. HAR/SAZ/qlog
-  old-generation heap is `REA_CAPTURE_DECODER_OLD_GENERATION_MIB` (default 192 MiB,
-  floor 8, maximum 16384), set where REA starts. Host memory and `NODE_OPTIONS` do not
-  raise it. See
+  decoder heap for the next MCP call can be set with
+  `capture.decoder_old_generation_mib`. Use `REA_CAPTURE_DECODER_OLD_GENERATION_MIB`
+  to set the launch value. See
   [historical captures](https://github.com/morluto/rea/blob/main/docs/guides/web/web-network-captures.md) for the exact upstream
   profile and credential exclusions. Qlog support starts with aioquic 1.5.0
   JSON 0.3; stream coverage and endpoint loss declarations do not recover bodies
@@ -247,103 +252,67 @@ explicit path or endpoint and do not need it.
   `line_offset` / `line_limit`, or explicit null for all remaining output.
   Window counts are display lines, not annotations or samples. Preserve source digests across pages.
   This reads existing files; it does not acquire hardware signals.
-- Explicit local file in a format with a dedicated target-free tool: call that
-  tool with the file path. These tools need no active target or disassembler
-  unless their description names a caller-supplied host tool. Their descriptions
-  state supported layouts, defaults, paging and limits; the linked guides give
-  the workflow. Prefer `detail: "summary"` with retained `inspect_analysis_view`
-  pages when the tool offers them and the inventory is large. A missing table or
-  section is observed absence of that declaration in this file, not proof the
-  behavior or metadata never existed.
-  - WebAssembly: `inspect_wasm_artifact` with WABT through
-    `REA_WABT_BIN_DIRECTORY`; select JavaScript glue and candidate paths
-    explicitly ([WASM guide](https://github.com/morluto/rea/blob/main/docs/guides/wasm/wasm-artifacts.md)).
-  - APK, ZIP or AAB signing: `inspect_apk_signature`, identity and integrity
-    rather than a trust verdict ([APK signature guide](https://github.com/morluto/rea/blob/main/docs/apk-signature.md)).
-  - EVM bytecode: `inspect_evm_interface`; selectors, arguments and mutability
-    are inferred candidates ([EVM bytecode guide](https://github.com/morluto/rea/blob/main/docs/guides/evm/evm-bytecode.md)).
-  - Go build metadata or static `(ptr, len)` strings: `inspect_go_binary`
-    ([Go binary guide](https://github.com/morluto/rea/blob/main/docs/guides/native/go-binaries.md)).
-  - Rust cargo-auditable dependencies: `inspect_rust_binary`; for selected
-    crates, pass a `packages` `view` on the first call
-    ([Rust binary guide](https://github.com/morluto/rea/blob/main/docs/rust-binaries.md)).
-  - A Rust library with `uniffi_*` / `UNIFFI_META_*` exports:
-    `inspect_uniffi_library` recovers its objects, methods, functions and
-    checksums without loading it
-    ([UniFFI guide](https://github.com/morluto/rea/blob/main/docs/guides/native/uniffi-libraries.md)).
-  - Embedded CUDA/HIP code objects: `inspect_gpu_code_objects`; inventory
-    targets first, then decode selected payloads.
-  - GGUF or safetensors declarations: `inspect_model_artifact`; do not infer
-    model behavior from declared architecture or tensor types
-    ([model file guide](https://github.com/morluto/rea/blob/main/docs/model-artifacts.md)).
-  - Unity IL2CPP `global-metadata.dat`: `inspect_il2cpp_metadata`; pass the
-    matching native binary as `binary_path` to link method addresses
-    ([IL2CPP metadata guide](https://github.com/morluto/rea/blob/main/docs/il2cpp-metadata.md)).
-  - Maven `pom.xml` or Gradle `.module`: `inspect_maven_gradle_metadata`
-    ([Maven and Gradle guide](https://github.com/morluto/rea/blob/main/docs/maven-gradle-metadata.md)).
-  - PE tables: `inspect_pe_certificates`, `inspect_pe_imports`,
-    `inspect_pe_load_config` and `inspect_pe_resources`; PE or ELF exports:
-    `inspect_native_exports`. Signatures are not verified
-    ([certificates](https://github.com/morluto/rea/blob/main/docs/pe-certificates.md),
-    [imports](https://github.com/morluto/rea/blob/main/docs/pe-imports.md),
-    [load configuration](https://github.com/morluto/rea/blob/main/docs/pe-load-config.md)).
-  - Windows `.lnk` shortcut: `inspect_windows_shortcut`; the target is not
-    resolved ([shortcut guide](https://github.com/morluto/rea/blob/main/docs/guides/native/windows-shortcut.md)).
-  - ELF, PE and Mach-O hardening: `inspect_binary_hardening`; use
-    `inspect_signature` for Mach-O hardened runtime
-    ([hardening guide](https://github.com/morluto/rea/blob/main/docs/binary-hardening.md)).
-  - ELF declarations: `inspect_elf_notes`, `inspect_elf_debug_link` (pass
-    `candidate_path` only for a debug file you already selected),
-    `inspect_elf_dependencies` and `inspect_elf_unwind_ranges`. Relocatable
-    objects use `inspect_kernel_module`; core dumps use
-    `inspect_recorded_crash`
-    ([notes](https://github.com/morluto/rea/blob/main/docs/elf-notes.md),
-    [debug files](https://github.com/morluto/rea/blob/main/docs/guides/native/elf-debug-link.md),
-    [dependencies](https://github.com/morluto/rea/blob/main/docs/elf-dependencies.md),
-    [unwind ranges](https://github.com/morluto/rea/blob/main/docs/guides/native/elf-unwind-ranges.md)).
-  - DWARF compile units, including the DWARF file inside a `.dSYM`:
-    `inspect_dwarf_units` ([DWARF guide](https://github.com/morluto/rea/blob/main/docs/guides/native/dwarf-units.md)).
-  - Code that runs before `main` or at exit in ELF or Mach-O:
-    `inspect_native_initializers`
-    ([initializer guide](https://github.com/morluto/rea/blob/main/docs/guides/native/native-initializers.md)).
-  - Apple `.ips` crash report: `inspect_apple_ips`; `join_path` matches one
-    local Mach-O or dSYM ([Apple IPS guide](https://github.com/morluto/rea/blob/main/docs/apple-ips.md)).
-  - Linux kernel module: `inspect_kernel_module`; kernel version and
-    `CONFIG_*` options: `inspect_kernel_build_config`. Decompress unsupported
-    containers into a separate file with an external codec, then inspect the
-    result ([kernel modules](https://github.com/morluto/rea/blob/main/docs/kernel-modules.md),
-    [kernel build config](https://github.com/morluto/rea/blob/main/docs/guides/native/kernel-build-config.md)).
-  - Debian `.deb`: `inspect_deb_package` for control metadata and archive
-    inventory. See [Debian packages](references/native-and-artifacts.md#debian-packages).
-  - Python wheel `.whl`: `inspect_python_wheel` for metadata, tags, entry
-    points and per-member `RECORD` digest checks, without installing or
-    importing. See [Python wheels](references/native-and-artifacts.md#python-wheels).
-  - CPython `.pyc`: `inspect_python_pyc`; Erlang `.beam`:
-    `inspect_erlang_beam`; NuGet `.nupkg`: `inspect_nuget_nupkg`; VS Code
-    `.vsix`: `inspect_vsix_package`
-    ([pyc](https://github.com/morluto/rea/blob/main/docs/python-pyc.md),
-    [BEAM](https://github.com/morluto/rea/blob/main/docs/erlang-beam.md),
-    [NuGet](https://github.com/morluto/rea/blob/main/docs/guides/managed/nuget-nupkg.md),
-    [VSIX](https://github.com/morluto/rea/blob/main/docs/guides/managed/vsix-package.md)).
-  - YARA rules the caller supplies against one local file:
-    `inspect_yara_matches` with the file and `rule_paths`, run by the installed
-    `yara` command or YARA-X's `yr` ([YARA guide](https://github.com/morluto/rea/blob/main/docs/guides/native/yara-matches.md)).
-  - SQLite snapshot: `inspect_sqlite_database`; read the schema first and
-    supply a quiescent snapshot rather than a live database/WAL pair
-    ([SQLite guide](https://github.com/morluto/rea/blob/main/docs/guides/data/sqlite-databases.md)).
-  - OCI image-layout directory (`oci-layout`, `index.json`, `blobs/`):
-    `inspect_oci_image_layout` with the directory path. It does not unpack a
-    tar, decompress layers, execute the image or contact a registry; missing
-    blobs and digest mismatches are findings. Env values are kept unless
-    `include_env_values` is false
-    ([OCI image layouts guide](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/oci-image-layout.md)).
-  - Linux ELF layout, symbols, relocations or static mitigations:
-    `inspect_binary_layout` with caller-supplied pwntools
-    ([offline binary guide](https://github.com/morluto/rea/blob/main/docs/guides/native/binary-diagnostics.md)).
-  - Linux ELF core: `inspect_recorded_crash`; historical PIDs do not select
-    live processes. Request `include_debugger_context` only when core-only
-    mapping candidates help
-    ([recorded crash guide](https://github.com/morluto/rea/blob/main/docs/guides/native/recorded-crashes.md)).
+- For an explicit local path, use a target-free inspector when one supports
+  the format. Check its tool schema and guide for inputs, prerequisites, and
+  Evidence limits. Use a summary and retained views for large results where
+  supported.
+
+  - WebAssembly with WABT. `inspect_wasm_artifact`.
+    [WASM guide](https://github.com/morluto/rea/blob/main/docs/guides/wasm/wasm-artifacts.md).
+  - APK signing declarations. `inspect_apk_signature`.
+    [APK signature guide](https://github.com/morluto/rea/blob/main/docs/apk-signature.md).
+  - EVM bytecode interface. `inspect_evm_interface`.
+    [EVM bytecode guide](https://github.com/morluto/rea/blob/main/docs/guides/evm/evm-bytecode.md).
+  - Solidity metadata comparison. `verify_solidity_metadata`.
+    [metadata guide](https://github.com/morluto/rea/blob/main/docs/guides/evm/solidity-metadata.md).
+  - Go binaries. `inspect_go_binary`.
+    [Go binary guide](https://github.com/morluto/rea/blob/main/docs/guides/native/go-binaries.md).
+  - Rust binaries. `inspect_rust_binary`.
+    [Rust binary guide](https://github.com/morluto/rea/blob/main/docs/rust-binaries.md).
+  - UniFFI exports. `inspect_uniffi_library`.
+    [UniFFI guide](https://github.com/morluto/rea/blob/main/docs/guides/native/uniffi-libraries.md).
+  - CUDA or HIP code objects. `inspect_gpu_code_objects`.
+    [GPU code objects](https://github.com/morluto/rea/blob/main/docs/gpu-code-objects.md).
+  - GGUF or Safetensors. `inspect_model_artifact`.
+    [model file guide](https://github.com/morluto/rea/blob/main/docs/model-artifacts.md).
+  - Unity IL2CPP metadata. `inspect_il2cpp_metadata`.
+    [IL2CPP metadata guide](https://github.com/morluto/rea/blob/main/docs/il2cpp-metadata.md).
+  - Maven or Gradle metadata. `inspect_maven_gradle_metadata`.
+    [Maven and Gradle guide](https://github.com/morluto/rea/blob/main/docs/maven-gradle-metadata.md).
+  - PE tables and PE or ELF exports. `inspect_pe_certificates`, `inspect_pe_imports`, `inspect_pe_load_config`, `inspect_pe_resources`, `inspect_native_exports`.
+    [certificates](https://github.com/morluto/rea/blob/main/docs/pe-certificates.md), [imports](https://github.com/morluto/rea/blob/main/docs/pe-imports.md), [load configuration](https://github.com/morluto/rea/blob/main/docs/pe-load-config.md).
+  - Windows shortcuts. `inspect_windows_shortcut`.
+    [shortcut guide](https://github.com/morluto/rea/blob/main/docs/guides/native/windows-shortcut.md).
+  - ELF, PE or Mach-O hardening. `inspect_binary_hardening`. Use
+    `inspect_signature` after opening a Mach-O to check hardened-runtime state.
+    [hardening guide](https://github.com/morluto/rea/blob/main/docs/binary-hardening.md).
+  - ELF declarations. `inspect_elf_notes`, `inspect_elf_debug_link`, `inspect_elf_dependencies`, `inspect_elf_unwind_ranges`.
+    [notes](https://github.com/morluto/rea/blob/main/docs/elf-notes.md), [debug files](https://github.com/morluto/rea/blob/main/docs/guides/native/elf-debug-link.md), [dependencies](https://github.com/morluto/rea/blob/main/docs/elf-dependencies.md), [unwind ranges](https://github.com/morluto/rea/blob/main/docs/guides/native/elf-unwind-ranges.md).
+  - DWARF compile units. `inspect_dwarf_units`.
+    [DWARF guide](https://github.com/morluto/rea/blob/main/docs/guides/native/dwarf-units.md).
+  - Native initializers. `inspect_native_initializers`.
+    [initializer guide](https://github.com/morluto/rea/blob/main/docs/guides/native/native-initializers.md).
+  - Apple crash reports. `inspect_apple_ips`.
+    [Apple IPS guide](https://github.com/morluto/rea/blob/main/docs/apple-ips.md).
+  - Linux kernel modules and build configuration. `inspect_kernel_module`, `inspect_kernel_build_config`.
+    [kernel modules](https://github.com/morluto/rea/blob/main/docs/kernel-modules.md), [kernel build config](https://github.com/morluto/rea/blob/main/docs/guides/native/kernel-build-config.md).
+  - Debian packages. `inspect_deb_package`.
+    [Debian packages](references/native-and-artifacts.md#debian-packages).
+  - Python wheels. `inspect_python_wheel`.
+    [Python wheels](references/native-and-artifacts.md#python-wheels).
+  - Language bytecode and packages. `inspect_python_pyc`, `inspect_erlang_beam`, `inspect_nuget_nupkg`, `inspect_vsix_package`.
+    [pyc](https://github.com/morluto/rea/blob/main/docs/python-pyc.md), [BEAM](https://github.com/morluto/rea/blob/main/docs/erlang-beam.md), [NuGet](https://github.com/morluto/rea/blob/main/docs/guides/managed/nuget-nupkg.md), [VSIX](https://github.com/morluto/rea/blob/main/docs/guides/managed/vsix-package.md).
+  - YARA rules for a selected file. `inspect_yara_matches` with an installed YARA or YARA-X executable.
+    [YARA guide](https://github.com/morluto/rea/blob/main/docs/guides/native/yara-matches.md).
+  - SQLite snapshot. `inspect_sqlite_database`.
+    [SQLite guide](https://github.com/morluto/rea/blob/main/docs/guides/data/sqlite-databases.md).
+  - OCI image-layout directory. `inspect_oci_image_layout`.
+    [OCI image layouts guide](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/oci-image-layout.md).
+  - Offline ELF layout with pwntools. `inspect_binary_layout`.
+    [offline binary guide](https://github.com/morluto/rea/blob/main/docs/guides/native/binary-diagnostics.md).
+  - Recorded ELF core. `inspect_recorded_crash`.
+    [recorded crash guide](https://github.com/morluto/rea/blob/main/docs/guides/native/recorded-crashes.md).
+
 - Native executable, library, or analysis database: `open_binary`, then
   use focused analysis tools directly; call `binary_overview` when metadata or
   inventory context is useful and available from the selected provider. If
@@ -353,39 +322,12 @@ explicit path or endpoint and do not need it.
   `provider_id`. Without an active target, `binary_session({})` shows host
   availability and leaves target support unknown.
 
-For an existing IDA MCP configuration, use `open_binary` with the original
-input binary and `provider_id: "ida"`. Only the Hex-Rays (`hexrays`) profile
-also admits an existing `.idb` or `.i64`: pass the database path to start from
-its saved annotations instead of a fresh auto-analysis. REA analyzes a private
-copy and never writes the selected database.
-The native attached profile binds the already-open GUI input by SHA-256 and
-leaves its database open. The modern headless profile creates and closes an
-owned private database without saving; it reuses
-[mrexodia/ida-pro-mcp](https://github.com/mrexodia/ida-pro-mcp). See the
-[IDA provider guide](https://github.com/morluto/rea/blob/main/docs/providers/ida-provider.md).
-A registration naming the removed ida-pro-mcp 1.4 `"legacy"` protocol is
-refused; follow the guide's
-[legacy attached migration](https://github.com/morluto/rea/blob/main/docs/providers/ida-provider.md#migrate-a-legacy-attached-registration)
-instead of editing the protocol value. No IDA profile provides direct callers;
-check session availability and the guide's verification limits.
-Proceed directly to `analyze_function`, pseudocode, or function/string searches
-after opening; IDA does not supply `binary_overview`. Consult session availability
-when composing broader workflows. Modern direct callers and unsupported dossier
-facets remain unknown; live IDA results are not replayed from snapshots.
-
-With `REA_KUNA_COMMAND` configured, `provider_id: "kuna"` answers procedure
-lists, lookups, pseudocode, assembly and `analyze_function` from Kuna's cached
-whole-program export. Callers/callees use a separate body-free graph shared by
-the session; `xrefs` returns exact-address incoming sites and filters forwarding
-aliases. These queries and inventory lookups do not trigger a C export. Indirect
-targets remain unknown and can make relationship coverage partial. Reference
-caches expire on close; a fresh CLI process repeats the native reference walk.
-Typed references, CFG, raw-memory tools and annotations remain unsupported. A cold first
-answer can come from a single-function run (its limitations say so); assembly
-waits for the export. For pseudocode and assembly, `raw_result.source` names the
-cached `.c`/`.asm` file and byte span, which you may search directly instead of
-calling per function. See the
-[Kuna provider guide](https://github.com/morluto/rea/blob/main/docs/kuna-provider.md).
+For IDA, use `provider_id: "ida"` and check the
+[IDA provider guide](https://github.com/morluto/rea/blob/main/docs/providers/ida-provider.md)
+for database admission, profile selection, and legacy migration. For Kuna,
+set `REA_KUNA_COMMAND` and select `provider_id: "kuna"`. See the
+[Kuna provider guide](https://github.com/morluto/rea/blob/main/docs/kuna-provider.md)
+for cold and cached results and supported operations.
 
 If the user says only "my app" without a name, path, or target already selected
 for this task, ask which app before searching for artifacts. Paths in unrelated
@@ -393,22 +335,12 @@ saved reports and nearby test fixtures do not select the user's target. Resolve
 an actual human-readable app name to one clear installed artifact when possible;
 ask when matches are ambiguous. Never choose an example app on the user's behalf.
 
-In a target-free session, use `open_binary` to bind any archive/package or
-native target whose analysis tool operates on the active target. Do not call an
-unadvertised tool; inspect `binary_session` with `{}` and its
-`result.tool_availability` for availability reasons and remediation. Expand each
-group's `names` into entries, inheriting the inventory-level client requirements
-unless the group overrides them. The grouped name union is the complete tool
-inventory; use `tools/list` for canonical tool schemas. The default summary keeps
-each provider candidate's availability and target-support status, code and
-reason; `omitted_fields` lists what it leaves out. Request `{"detail": "complete"}`
-only when you need an unavailable candidate's remediation, provider
-diagnostics, candidate capability sets, or tool surface, effect and annotation
-flags; in those closed flag vocabularies, listed
-flags are true and omitted known flags are false. Provider candidate facts
-describe possible providers, while top-level session capabilities describe the
-current route and `analysis_provider_binding` names the selected provider. Do
-not treat those scopes as interchangeable.
+Use `open_binary` before calling an inspector that reads the active target.
+Check `binary_session` when selecting a provider or explaining an unavailable
+tool. Its summary gives provider status and reasons. Use `detail: "complete"`
+for remediation and capability details. Discover the advertised schema with
+`tools/list`. See [native session guidance](references/native-and-artifacts.md#native-targets)
+for inventory and capability scope.
 
 For editable Ghidra analysis that must survive a later agent process, select
 the [owned Program checkpoint workflow](references/native-and-artifacts.md#continue-editable-ghidra-analysis-across-processes)
@@ -423,11 +355,12 @@ server's launch environment instead requires a new REA process.
 
 ## Continue when no route recognizes the file
 
-A `file_format_rejected` refusal means no REA format route reads the file, not
-that it cannot be analyzed. Keep working and keep the facts attributable:
+Read the reason and remediation for a `file_format_rejected` refusal first. For
+example, obtain the real file when the reported input is a Git LFS pointer.
+If the refusal includes `details.file_bytes` and `details.leading_bytes` because
+REA could not recognize the format, continue with read-only inspection.
 
-1. Start from `details.file_bytes` and `details.leading_bytes`, and identify
-   the magic from published specifications where you can.
+1. Compare the observed leading bytes with published format specifications.
 2. Run `inspect_byte_entropy` for the SHA-256 and its high- and low-entropy
    ranges, as places to inspect. Entropy measures byte distribution only: it
    does not establish plaintext, compression or encryption.

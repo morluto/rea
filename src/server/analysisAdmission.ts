@@ -4,7 +4,7 @@ import {
   admitDeclaredTool,
   type SessionRefusal,
 } from "../application/binary/sessionAdmission.js";
-import type { AnalysisError } from "../domain/analysisErrorBase.js";
+import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { cancelledBy, isAborted } from "../domain/analysisErrorCore.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { currentMcpToolRequest } from "./McpToolRequest.js";
@@ -35,9 +35,7 @@ export const toolAdmission = (
       }
     : undefined;
 
-export const withAdmittedAnalysis = (
-  source: ServerAnalysisSource,
-): WithAdmittedAnalysis =>
+const runAdmission = (source: ServerAnalysisSource): WithAdmittedAnalysis =>
   source.kind === "session"
     ? (operationName, signal, operation) =>
         currentMcpToolRequest()?.admit(
@@ -51,3 +49,17 @@ export const withAdmittedAnalysis = (
         isAborted(signal)
           ? err(cancelledBy(operationName, signal))
           : ok(await operation(source.analysis));
+
+export const withAdmittedAnalysis = (
+  source: ServerAnalysisSource,
+): WithAdmittedAnalysis => {
+  const run = runAdmission(source);
+  return async (operationName, signal, operation) => {
+    try {
+      return await run(operationName, signal, operation);
+    } catch (cause: unknown) {
+      if (cause instanceof AnalysisError) return err(cause);
+      throw cause;
+    }
+  };
+};

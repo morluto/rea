@@ -24,18 +24,27 @@ function initializePercentDemo() {
       stage === "input" ? current : stage === "percent" ? percent : result,
     );
     equals.disabled = stage !== "percent";
-    status.textContent =
+    status.replaceChildren(
       stage === "input"
         ? t("Press % to see what happens to 10.")
         : stage === "percent"
           ? adding
             ? t("10% of 200 is 20. Press = to add it.")
             : t("For multiplication, 10 becomes 0.1. Press = to multiply.")
-          : `200 ${operator} ${percent} = ${result}.`;
+          : equation(`200 ${operator} ${percent} = ${result}.`),
+    );
   };
 
+  function equation(text) {
+    const value = document.createElement("bdi");
+    value.dir = "ltr";
+    value.textContent = text;
+    return value;
+  }
+
   operations.forEach((button) => {
-    button.addEventListener("click", () => {
+    button.addEventListener("click", (event) => {
+      if (event.defaultPrevented) return;
       operation = button.getAttribute("data-percent-operation");
       stage = "input";
       operations.forEach((candidate) => {
@@ -45,7 +54,8 @@ function initializePercentDemo() {
     });
   });
   demo.querySelectorAll("[data-percent-key]").forEach((button) => {
-    button.addEventListener("click", () => {
+    button.addEventListener("click", (event) => {
+      if (event.defaultPrevented) return;
       const key = button.getAttribute("data-percent-key");
       stage =
         key === "reset" ? "input" : key === "percent" ? "percent" : "result";
@@ -68,22 +78,29 @@ function initializePercentDemo() {
   );
 }
 
+function homeFragmentTarget(hash) {
+  const fragment = hash.slice(1).split(":~:", 1)[0];
+  if (!fragment) return null;
+  const exact = document.getElementById(fragment);
+  if (exact) return exact;
+  try {
+    return document.getElementById(decodeURIComponent(fragment));
+  } catch {
+    return null;
+  }
+}
+
 function initializeHomeNavigation() {
   const menu = document.querySelector("[data-home-nav]");
   if (menu === null) return;
   const currentLabel = menu.querySelector("[data-home-nav-current]");
   if (currentLabel === null) return;
   const entries = Array.from(menu.querySelectorAll('a[href^="#"]'))
-    .map((link) => {
-      const fragment = link.getAttribute("href").slice(1).split(":~:", 1)[0];
-      let target = document.getElementById(fragment);
-      if (target === null) {
-        try {
-          target = document.getElementById(decodeURIComponent(fragment));
-        } catch {}
-      }
-      return { link, target };
-    })
+    .filter((link) => window.isSameDocumentFragment?.(link))
+    .map((link) => ({
+      link,
+      target: homeFragmentTarget(link.getAttribute("href")),
+    }))
     .filter((entry) => entry.target !== null);
   if (entries.length === 0) return;
 
@@ -145,28 +162,11 @@ function initializeHomeNavigation() {
       updateLayout();
     });
   };
-  const sameTabTarget = (link) => {
-    const target =
-      link.getAttribute("target") ||
-      document.querySelector("base[target]")?.target;
-    return (
-      !target || ["_self", "_top", "_parent"].includes(target.toLowerCase())
-    );
-  };
-  const isPlainClick = (event) =>
-    !event.currentTarget.hasAttribute("download") &&
-    !event.defaultPrevented &&
-    sameTabTarget(event.currentTarget) &&
-    event.button === 0 &&
-    !event.metaKey &&
-    !event.ctrlKey &&
-    !event.shiftKey &&
-    !event.altKey;
   entries.forEach(({ link, target }) => {
     link.addEventListener("click", (event) => {
-      if (!isPlainClick(event)) return;
+      if (!window.isPlainFragmentClick?.(event)) return;
       if (!sidebarLayout) menu.open = false;
-      const heading = target.querySelector("h2") ?? target;
+      const heading = target.querySelector("h1, h2") ?? target;
       if (heading.tabIndex < 0 && !heading.hasAttribute("tabindex"))
         heading.setAttribute("tabindex", "-1");
       window.requestAnimationFrame(() =>
@@ -193,6 +193,12 @@ function initializeHomeNavigation() {
   window.addEventListener("hashchange", schedulePosition);
   window.addEventListener("load", schedulePosition);
   document.addEventListener("toggle", schedulePosition, true);
+  if ("ResizeObserver" in window) {
+    const observer = new ResizeObserver(schedulePosition);
+    entries.forEach(({ target }) =>
+      observer.observe(target, { box: "border-box" }),
+    );
+  }
   updateLayout();
 }
 
@@ -297,7 +303,21 @@ function initializeShowcaseTabs() {
     else play();
   });
   document.addEventListener("visibilitychange", syncVisibility);
+  const revealPanel = () => {
+    const target = homeFragmentTarget(window.location.hash);
+    if (!target || !root.contains(target)) return;
+    const index = tabs.findIndex(
+      (tab) =>
+        tab === target || tab.getAttribute("aria-controls") === target.id,
+    );
+    if (index < 0) return;
+    stopForInteraction();
+    select(index, false);
+    target.scrollIntoView({ block: "nearest" });
+  };
+  window.addEventListener("hashchange", revealPanel);
   tablist.hidden = false;
+  revealPanel();
   play();
 }
 

@@ -403,7 +403,7 @@ export const artifactReaderLimitsInputSchema = z.strictObject({
     })
     .exactOptional()
     .describe(
-      `SWF admission; omitted fields use ${JSON.stringify(DEFAULT_SWF_READER_LIMITS)}. Movie bytes bound the source and normalized SWF individually. Tag count bounds top-level traversal, binary-data count bounds entry rows, and symbol bytes bound aggregate SymbolClass tag contents.`,
+      `SWF admission; omitted fields use ${JSON.stringify(DEFAULT_SWF_READER_LIMITS)}. Movie bytes bound the source and normalized SWF individually. Tag count bounds movie and sprite traversal together and separately caps extracted scripts, binary-data count bounds DefineBinaryData rows, and symbol bytes bound aggregate SymbolClass tag contents and DoABC names.`,
     ),
   media_asset: z
     .strictObject({

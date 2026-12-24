@@ -20,8 +20,9 @@ By default, both the header CRC32 and payload CRC32 must match for
 inventory to succeed. `payload.bin` contains the complete stored payload.
 Multi-file images also expose `image-0.bin`, `image-1.bin`, and so on. These
 component names are generated from table order. Components follow the zero-terminated big-endian size table, with four-byte
-padding after every nonfinal component. Script images (`boot.scr`) carry the
-same table, so their script text is `image-0.bin`. Component physical source
+padding after every nonfinal component. Script images use the same table.
+When the table declares a first component, its stored script bytes appear
+in `image-0.bin`. Component physical source
 ranges and content hashes retain precise provenance. Extraction writes the complete
 payload and every component, so multi-file output can approach twice the input
 size. Compressed payloads remain compressed.
@@ -35,6 +36,22 @@ The fixed 32-byte name field is retained as `name_bytes_hex`. `name` contains
 the UTF-8 bytes before the first NUL, or null when those bytes cannot be decoded
 exactly. For example, a producer can truncate a multibyte character at the
 32-byte boundary; replacement characters do not establish a source name.
+
+## Check whether a script component exists
+
+Before selecting `image-0.bin`, check the root's `format_metadata.type_name`
+and `sub_image_count`. A file named `boot.scr` can have `complete` coverage
+and a verified CRC without exposing a script component.
+
+| Header type  | Stored payload                           | `sub_image_count` | Children                     |
+| ------------ | ---------------------------------------- | ----------------- | ---------------------------- |
+| `script` (6) | Four zero bytes                          | 0                 | `payload.bin`                |
+| `script` (6) | Size 5, zero terminator, five data bytes | 1                 | `payload.bin`, `image-0.bin` |
+| `kernel` (2) | Same 13 bytes as above                   | 0                 | `payload.bin`                |
+
+In the first case the first size word ends the table immediately. In the
+last case the reader uses the header type and leaves the payload intact,
+even though its bytes could be read as a component table.
 
 ## Extract one component by its file range
 
@@ -59,6 +76,19 @@ rea extract-artifact ./multi.img --occurrence-id "$component_id" --output-root "
 
 This writes only `selected/image-1.bin`. Extracting all three entries
 would write 23 bytes because the components overlap the stored payload.
+
+## Locate bytes after the last component
+
+Use the end of `payload.bin` to distinguish bytes inside the declared
+payload from bytes appended to the image. For example, a multi-image
+with one three-byte component uses eight bytes for the size and terminator.
+The component occupies offsets 72 through 74. Suppose two more bytes follow.
+
+- With `payload_size` 13, offsets 75 and 76 belong to `payload.bin` alone.
+  Coverage can be `complete` even though extracting `image-0.bin` omits them.
+- With `payload_size` 11, the same offsets fall outside the payload. Coverage
+  is `unknown` and the limitation identifies two bytes starting at offset 75.
+  Extracting `payload.bin` also omits them.
 
 ## Inspecting a payload after a CRC mismatch
 
@@ -92,7 +122,7 @@ selected integrity policy applies.
 Shared artifact identity hashing has separate cost. The
 same prefix participates in the native incremental CRC32 calculation; no
 custom bytewise CRC table or full-payload buffer is retained. Remaining CRC
-reads and member streams use 64 KiB chunks. Parsed facts are cached for one reader. Carrier state is checked during
+reads use 256 KiB chunks; member streams use 64 KiB chunks. Parsed facts are cached for one reader. Carrier state is checked during
 directory preparation, at member open and after stream completion; metadata
 getters return the retained facts. Close joins active member
 pipelines and final validation before releasing the descriptor; failed cleanup

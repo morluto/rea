@@ -19,7 +19,7 @@ features:
     link: /mcp-prompts
   - title: Inspect across formats
     details: Explore native binaries, JavaScript and Electron apps, .NET assemblies, Android packages, firmware, and websites.
-    link: /installation
+    link: /supported-targets
   - title: Keep the evidence
     details: Analysis runs locally and returns observations, limitations, and unknowns through the CLI and MCP.
     link: /mcp-contracts
@@ -64,8 +64,7 @@ For runtime instrumentation, see the [Frida guide](guides/runtime/frida-instrume
   partitions Verified Boot names, and the key and digest recorded for each.
 - [Report a PE overlay](guides/native/pe-overlay.md) to see where a Windows image ends on
   disk and what follows it.
-- [Read the evidence model](rea-guide.md) and the
-  [related architecture patterns](architecture-patterns.md).
+- [Read the evidence model](rea-guide.md).
 
 Browse the [documentation directory](README.md) for formats, provider
 prerequisites, and contributor references.

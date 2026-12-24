@@ -155,6 +155,9 @@ timpul execuției și în rețea. Consultă
 [țintele acceptate și cerințele](../reference/supported-targets.md) și
 [ghidurile](https://rea.tools/ro/guides/).
 
+Agentul poate privi și în interiorul unui program în timp ce rulează, de exemplu
+pentru a-i citi memoria, cu Frida sau, pe Linux, cu GDB ori Rizin.
+
 <a id="choosing-a-deep-analysis-provider"></a>
 
 Pentru decompilarea nativă, alege un furnizor care acceptă formatul țintei și

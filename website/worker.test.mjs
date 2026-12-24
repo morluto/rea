@@ -765,3 +765,53 @@ await test("retryable sidecar responses cannot cache HTML across Accept values",
     }
   }
 });
+
+await test("HTML precondition and range errors vary with the requested representation", async () => {
+  for (const [condition, status] of [
+    [{ "If-Match": '"markdown"' }, 412],
+    [{ Range: "bytes=30-" }, 416],
+  ]) {
+    const env = assets();
+    const fetch = env.ASSETS.fetch;
+    env.ASSETS.fetch = async (request) => {
+      if (
+        request.url.endsWith("/guide/") &&
+        request.headers.has(Object.keys(condition)[0])
+      )
+        return new Response(null, { status, headers: { Vary: "Origin" } });
+      if (request.headers.has("Range"))
+        return new Response("end", {
+          status: 206,
+          headers: { "Content-Range": "bytes 30-32/33" },
+        });
+      return fetch(request);
+    };
+    const request = (accept) =>
+      worker.fetch(
+        new Request("https://rea.tools/guide/", {
+          headers: { Accept: accept, ...condition },
+        }),
+        env,
+      );
+    const html = await request("text/html");
+    const markdown = await request("text/markdown");
+    assert.equal(markdown.status, status === 412 ? 200 : 206);
+    assert.equal(await markdown.text(), status === 412 ? "# Guide" : "end");
+    assert.equal(html.status, status);
+    assert.equal(html.headers.get("Vary"), "Origin, Accept");
+  }
+});
+
+await test("duplicate weights invalidate only the affected Accept range", async () => {
+  for (const [accept, body] of [
+    ["text/markdown;q=1;q=0, text/html;q=0.5", "<h1>Guide</h1>"],
+    ["text/html;q=1;Q=0, text/markdown;q=0.5", "# Guide"],
+    ["text/markdown;q=0;q=1, text/html;q=0, */*;q=1", "# Guide"],
+    ["text/markdown;q=1;q, text/html;q=0.5", "<h1>Guide</h1>"],
+  ]) {
+    const response = await fetchAsset("/guide/", {
+      headers: { Accept: accept },
+    });
+    assert.equal(await response.text(), body, accept);
+  }
+});
