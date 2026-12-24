@@ -17,6 +17,8 @@ const SHT_RELA = 4;
 const SHT_REL = 9;
 const ELF_RELOCATION_TYPES = new Set([SHT_RELA, SHT_REL, 20, 0x40000014]);
 const RECORDS_PER_PAUSE = 65_536;
+const SORTED_RECORDS_PER_PAUSE = 8_192;
+const WIDEST_RECORD = 8;
 
 export type RelocatedDwarfSection = Extract<
   DwarfSectionRole,
@@ -154,17 +156,19 @@ export const loadElfDebugRelocations = async (
     let match: { table: RelocationTable; record: number } | undefined;
     for (const table of tables.get(field.section) ?? []) {
       for (
-        let position = firstRecordAt(table, field.offset, bits, little);
+        let position = firstRecordAt(
+          table,
+          field.offset - WIDEST_RECORD + 1,
+          bits,
+          little,
+        );
         position < table.count;
         position += 1
       ) {
         const record = table.order?.[position] ?? position;
         const at = record * table.entrySize;
-        if (
-          recordOffset(table.bytes, at, bits, little) >=
-          field.offset + field.width
-        )
-          break;
+        const start = recordOffset(table.bytes, at, bits, little);
+        if (start >= field.offset + field.width) break;
         const entry = readElfRelocationEntryAt(
           table.bytes,
           at,
@@ -172,7 +176,9 @@ export const loadElfDebugRelocations = async (
           little,
           table.encoding,
         );
-        if (entry?.type === 0) continue;
+        if (entry === null) return null;
+        if (entry.type === 0) continue;
+        if (start + (widths?.get(entry.type) ?? 1) <= field.offset) continue;
         if (match !== undefined) return null;
         match = { table, record };
       }
@@ -264,14 +270,50 @@ const recordOrder = async (
   for (let record = 0; record < count; record += 1) {
     if (record % RECORDS_PER_PAUSE === 0) await pause();
     const offset = recordOffset(bytes, record * entrySize, bits, little);
-    if (offset < previous) {
-      const at = (index: number) =>
-        recordOffset(bytes, index * entrySize, bits, little);
-      return Uint32Array.from({ length: count }, (_, index) => index).sort(
-        (left, right) => at(left) - at(right),
+    if (offset < previous)
+      return sortRecords(
+        count,
+        (index) => recordOffset(bytes, index * entrySize, bits, little),
+        pause,
       );
-    }
     previous = offset;
   }
   return null;
+};
+
+const sortRecords = async (
+  count: number,
+  offsetOf: (record: number) => number,
+  pause: () => Promise<void>,
+): Promise<Uint32Array> => {
+  let sorted = new Uint32Array(count);
+  for (let start = 0; start < count; start += SORTED_RECORDS_PER_PAUSE) {
+    await pause();
+    const run = sorted.subarray(start, start + SORTED_RECORDS_PER_PAUSE);
+    for (let index = 0; index < run.length; index += 1)
+      run[index] = start + index;
+    run.sort((left, right) => offsetOf(left) - offsetOf(right));
+  }
+  let merged = new Uint32Array(count > SORTED_RECORDS_PER_PAUSE ? count : 0);
+  for (let width = SORTED_RECORDS_PER_PAUSE; width < count; width *= 2) {
+    for (let start = 0; start < count; start += width * 2) {
+      const middle = Math.min(start + width, count);
+      const end = Math.min(middle + width, count);
+      let left = start;
+      let right = middle;
+      for (let output = start; output < end; output += 1) {
+        if (output % SORTED_RECORDS_PER_PAUSE === 0) await pause();
+        const first = sorted[left] ?? 0;
+        const second = sorted[right] ?? 0;
+        const takeLeft =
+          right >= end ||
+          (left < middle && offsetOf(first) <= offsetOf(second));
+        merged[output] = takeLeft ? first : second;
+        if (takeLeft) left += 1;
+        else right += 1;
+      }
+    }
+    [sorted, merged] = [merged, sorted];
+  }
+  return sorted;
 };

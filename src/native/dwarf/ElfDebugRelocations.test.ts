@@ -390,7 +390,6 @@ it("finds records in tables that are not sorted by offset", async () => {
 
 it.each<[string, readonly RecordSpec[]]>([
   ["an undecoded kind", [{ offset: NAME_AT, symbol: 2, type: 21 }]],
-  ["a kind of another width", [{ offset: NAME_AT, symbol: 2, type: 1 }]],
   [
     "two records at one offset",
     [
@@ -398,7 +397,6 @@ it.each<[string, readonly RecordSpec[]]>([
       { offset: NAME_AT, symbol: 2, addend: 6 },
     ],
   ],
-  ["a record inside the field", [{ offset: NAME_AT + 2, symbol: 2 }]],
   ["a symbol in another section", [{ offset: NAME_AT, symbol: 1 }]],
   ["an undefined symbol", [{ offset: NAME_AT, symbol: 0 }]],
   ["a symbol outside the table", [{ offset: NAME_AT, symbol: 99 }]],
@@ -417,6 +415,48 @@ it.each<[string, readonly RecordSpec[]]>([
     "unapplied_relocation",
   ]);
 });
+
+it.each<[string, RecordSpec, readonly string[]]>([
+  [
+    "starts inside one field and ends in the next",
+    { offset: NAME_AT + 2, symbol: 2 },
+    ["name", "comp_dir"],
+  ],
+  [
+    "starts at one field and covers the next",
+    { offset: NAME_AT, symbol: 2, type: 1 },
+    ["name", "comp_dir"],
+  ],
+  [
+    "ends in the first byte of a field",
+    { offset: LINE_AT - 7, symbol: 2, type: 1 },
+    ["name", "comp_dir", "stmt_list"],
+  ],
+  [
+    "starts at the last byte of a field",
+    { offset: LINE_AT + 3, symbol: 2 },
+    ["stmt_list"],
+  ],
+])(
+  "leaves every field unresolved that a second record covers when it %s",
+  async (_, overlapping, affected) => {
+    const resolved = {
+      name: { state: "present", value: "main.c" },
+      comp_dir: { state: "present", value: "/src" },
+      stmt_list: { state: "present", value: 0x40 },
+    };
+    for (const records of [
+      [...RECORDS, overlapping].sort((a, b) => a.offset - b.offset),
+      [overlapping, ...[...RECORDS].reverse()],
+    ]) {
+      const { walk } = await read(stringImage(records));
+      expect(walk.units[0]).toMatchObject({
+        ...resolved,
+        ...Object.fromEntries(affected.map((field) => [field, UNRESOLVED])),
+      });
+    }
+  },
+);
 
 it("ignores R_NONE records", async () => {
   const { walk } = await read(
@@ -495,4 +535,44 @@ it("stops while indexing records when the caller cancels", async () => {
         : Promise.resolve();
     }),
   ).rejects.toThrow("cancelled");
+});
+
+it("orders a large unsorted table in steps that the caller can cancel", async () => {
+  const padding = Array.from({ length: 200_000 }, (_, index) => ({
+    offset: 1_000_000 - index,
+    symbol: 0,
+    type: 0,
+  }));
+  const unsorted = [...RECORDS].reverse();
+  const small = stringImage(unsorted);
+  const large = stringImage([...padding, ...unsorted]);
+  let pauses = 0;
+  const count = () => {
+    pauses += 1;
+    return Promise.resolve();
+  };
+  await read(small, count);
+  const beforeOrdering = pauses;
+  pauses = 0;
+  const { walk } = await read(large, count);
+  expect(walk.units[0]).toMatchObject({
+    name: { value: "main.c" },
+    comp_dir: { value: "/src" },
+    stmt_list: { value: 0x40 },
+    issues: [],
+  });
+  const total = pauses;
+  expect(total).toBeGreaterThan(beforeOrdering + 1);
+  for (const stop of [beforeOrdering + 1, total]) {
+    let calls = 0;
+    await expect(
+      read(large, () => {
+        calls += 1;
+        return calls === stop
+          ? Promise.reject(new Error("cancelled"))
+          : Promise.resolve();
+      }),
+    ).rejects.toThrow("cancelled");
+    expect(calls).toBe(stop);
+  }
 });
