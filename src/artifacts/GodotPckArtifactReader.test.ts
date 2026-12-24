@@ -595,6 +595,76 @@ describe("GodotPckArtifactReader", () => {
     },
   );
 
+  it.each([2, 3, 4] as const)(
+    "lists the stored delta of a format %s patch beside its whole files",
+    async (version) => {
+      const delta = "GDDL stored delta";
+      const patch = buildGodotPck(version, [
+        { path: "whole.gd", data: "one" },
+        { path: "changed.gd", data: delta, flags: 4 },
+        { path: "secret.gd", data: Buffer.alloc(48), size: 1n, flags: 5 },
+        { path: "unsummed.gd", data: "x", md5: Buffer.alloc(16), flags: 4 },
+        { path: "gone.gd", data: "", flags: 6 },
+      ]);
+      await withReader(patch, async (reader) => {
+        const {
+          entries: [whole, changed, secret, unsummed, ...rest],
+          coverage,
+        } = await collectEntriesWithCoverage(reader);
+        expect(rest).toEqual([]);
+        expect(whole).toMatchObject({ path: "whole.gd", limitations: [] });
+        expect(changed).toMatchObject({
+          path: "changed.gd",
+          encrypted: false,
+          declaredSize: delta.length,
+          declaredIntegrity: { algorithm: "md5" },
+          formatMetadata: { flags: 4 },
+          limitations: [expect.stringContaining("not the finished file")],
+        });
+        expect(await text(await reader.open(changed!))).toBe(delta);
+        expect(secret).toMatchObject({
+          path: "secret.gd",
+          encrypted: true,
+          limitations: [expect.stringContaining("not the finished file")],
+        });
+        expect(unsummed).toMatchObject({
+          path: "unsummed.gd",
+          declaredIntegrity: null,
+          limitations: [
+            expect.stringContaining("all-zero MD5"),
+            expect.stringContaining("not the finished file"),
+          ],
+        });
+        expect(coverage).toMatchObject([
+          {
+            status: "unknown",
+            limitations: expect.arrayContaining([
+              expect.stringContaining("1 Godot PCK patch removal"),
+              expect.stringContaining("3 Godot PCK member(s) store delta"),
+            ]),
+          },
+        ]);
+      });
+    },
+  );
+
+  it("keeps coverage complete when a patch only adds deltas", async () => {
+    const patch = buildGodotPck(3, [
+      { path: "changed.gd", data: "GDDL", flags: 4 },
+    ]);
+    await withReader(patch, async (reader) => {
+      const { coverage } = await collectEntriesWithCoverage(reader);
+      expect(coverage).toEqual([
+        {
+          status: "complete",
+          limitations: [
+            expect.stringContaining("1 Godot PCK member(s) store delta"),
+          ],
+        },
+      ]);
+    });
+  });
+
   it.each([
     [
       "unknown member flags",
