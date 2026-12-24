@@ -2399,6 +2399,7 @@
 * **ci:** serialize shared Vite graphs once per test shard ([#23416](https://github.com/morluto/rea/issues/23416)) ([c79168b](https://github.com/morluto/rea/commit/c79168be72eb2c8b28d3749fc8ce753ffd26a21f))
 * **ci:** share empty diagnostic lists in fast Vitest reports ([#23762](https://github.com/morluto/rea/issues/23762)) ([5e78429](https://github.com/morluto/rea/commit/5e78429a0343e5e65c976b29b710d1bf32065756))
 * **ci:** share empty diagnostic lists in full Vitest reports ([#23777](https://github.com/morluto/rea/issues/23777)) ([d497a2b](https://github.com/morluto/rea/commit/d497a2bbf4614c8db67a562298230e7a03cdf984))
+* **ci:** share warm npm heap settings across Linux ARM64 jobs ([#23963](https://github.com/morluto/rea/issues/23963)) ([1841832](https://github.com/morluto/rea/commit/18418321390f26b96ee8368052ada24d96fcfea1))
 * **ci:** shorten open-ended coverage ranges in shard reports ([#23563](https://github.com/morluto/rea/issues/23563)) ([12cbd0e](https://github.com/morluto/rea/commit/12cbd0e2b7361a39524b5a377ba9303f1a486e7d))
 * **ci:** shrink full coverage shards before upload ([#23943](https://github.com/morluto/rea/issues/23943)) ([46c2149](https://github.com/morluto/rea/commit/46c2149669d9b69acdccd53e8677e531b519f2f9))
 * **ci:** skip class parsing when a source has no extends keyword ([#22233](https://github.com/morluto/rea/issues/22233)) ([8cfed61](https://github.com/morluto/rea/commit/8cfed617f4962106d771c590cb5386784655be35))
