@@ -14,8 +14,11 @@ import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import type { Evidence } from "../../domain/evidence.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import { AnalysisOutputError } from "../../domain/analysisErrorCore.js";
-import { jsonValueSchema } from "../../domain/jsonValue.js";
+import { jsonObjectSchema, jsonValueSchema } from "../../domain/jsonValue.js";
 import { executeProviderOperation } from "../ProviderOperationExecution.js";
+import { createAnalysisExecutionEvidence } from "../../domain/analysisObservation.js";
+import { adbEvidenceParameters } from "../../domain/adb/adbEvidenceParameters.js";
+import { isAdbUiOperation } from "../../domain/adb/adbUiAnalysis.js";
 
 export class AdbDeviceAnalysisService {
   constructor(readonly provider: RequestAnalysisPort<AdbRequest>) {}
@@ -29,7 +32,13 @@ export class AdbDeviceAnalysisService {
       operation,
       input,
       options,
-      adbRequestSchema,
+      adbRequestSchema.transform((request) => {
+        if (!isAdbUiOperation(request.operation)) return request;
+        const callerInput = jsonObjectSchema.safeParse(input);
+        return callerInput.success
+          ? { ...request, callerInput: callerInput.data }
+          : request;
+      }),
       {
         execute: async (request, options) => {
           const result = await this.provider.execute(request, options);
@@ -45,6 +54,14 @@ export class AdbDeviceAnalysisService {
         },
       },
       "observed",
+
+      (request, execution) =>
+        createAnalysisExecutionEvidence(
+          operation,
+          adbEvidenceParameters(request, execution.result),
+          execution,
+          "observed",
+        ),
     );
   }
 }

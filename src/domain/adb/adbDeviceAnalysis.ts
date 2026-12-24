@@ -6,28 +6,21 @@ import { z } from "zod";
 import { knownCoverageStatusSchema } from "../coverage.js";
 import { localPathStringSchema } from "../localPath.js";
 import { IDENTIFIER_PATTERN } from "../stringPatterns.js";
+import {
+  adbClientIdentitySchema as client,
+  adbPackageNameSchema as packageNameSchema,
+  adbSerialSchema as deviceSerialSchema,
+} from "./adbIdentity.js";
+import {
+  adbUiInputSchemas,
+  adbUiResultSchemas,
+  type AdbUiOperation,
+  type AdbUiRequest,
+} from "./adbUiAnalysis.js";
 import type { EvidenceAuthority } from "../evidence.js";
 
 export const ADB_DEVICE_OBSERVATION_AUTHORITY: EvidenceAuthority =
   "external-service";
-
-const deviceSerialSchema = z
-  .string()
-  .min(1)
-  .max(256)
-  .regex(
-    /^[^\x00\s"']+(?: +[^\x00\s"']+)*$/u,
-    "Device serial cannot contain quotes, or whitespace other than inner spaces",
-  );
-
-const packageNameSchema = z
-  .string()
-  .min(1)
-  .max(256)
-  .regex(
-    /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)*$/u,
-    "Package name must be dot-separated Java identifiers",
-  );
 
 export const ADB_COMPONENT_PATTERN =
   /^[A-Za-z0-9._\x2d]+\/[A-Za-z0-9._$\x2d]+$/u;
@@ -80,6 +73,7 @@ const javaDecimalExtraValueSchema = (bits: 32 | 64) => {
     .describe(`Integer extra value as ${range} decimal text`);
 };
 export const MAX_ADB_ACTIVITY_EXTRAS = 16;
+
 const javaFloatValuePattern =
   /^[\x01-\x20]*(?:\+|-)?(?:NaN|Infinity|(?:(?:\d+(?:\.\d*)?|\.\d+)(?:[eE](?:\+|-)?\d+)?[fFdD]?|0[xX](?:[\da-fA-F]+(?:\.[\da-fA-F]*)?|\.[\da-fA-F]+)[pP](?:\+|-)?\d+[fFdD]?))[\x01-\x20]*$/u;
 const activityExtraBooleanPattern = /^(true|false)$/u;
@@ -198,6 +192,7 @@ const deviceSerialInputDescription =
   "Device serial exactly as `adb devices` reports it";
 
 export const adbInputSchemas = {
+  ...adbUiInputSchemas,
   inspect_adb_client: z.strictObject({}),
   list_adb_devices: z.strictObject({}),
   inspect_adb_device: z.strictObject({
@@ -392,14 +387,32 @@ export const adbInputSchemas = {
 } as const;
 
 export type AdbOperation = keyof typeof adbInputSchemas;
-export type AdbRequest = {
-  [Name in AdbOperation]: {
-    operation: Name;
-    input: z.infer<(typeof adbInputSchemas)[Name]>;
-  };
-}[AdbOperation];
+export type AdbRequest =
+  | AdbUiRequest
+  | {
+      [Name in Exclude<AdbOperation, AdbUiOperation>]: {
+        operation: Name;
+        input: z.infer<(typeof adbInputSchemas)[Name]>;
+      };
+    }[Exclude<AdbOperation, AdbUiOperation>];
 
 export const adbRequestSchema = z.discriminatedUnion("operation", [
+  z.strictObject({
+    operation: z.literal("inspect_adb_ui"),
+    input: adbInputSchemas.inspect_adb_ui,
+  }),
+  z.strictObject({
+    operation: z.literal("find_adb_ui_elements"),
+    input: adbInputSchemas.find_adb_ui_elements,
+  }),
+  z.strictObject({
+    operation: z.literal("wait_for_adb_ui"),
+    input: adbInputSchemas.wait_for_adb_ui,
+  }),
+  z.strictObject({
+    operation: z.literal("perform_adb_ui_action"),
+    input: adbInputSchemas.perform_adb_ui_action,
+  }),
   z.strictObject({
     operation: z.literal("inspect_adb_client"),
     input: adbInputSchemas.inspect_adb_client,
@@ -497,13 +510,6 @@ export const adbRequestSchema = z.discriminatedUnion("operation", [
     input: adbInputSchemas.stop_adb_app,
   }),
 ]);
-
-const client = z.strictObject({
-  binary_path: z.string().min(1),
-  path_source: z.enum(["environment", "path"]),
-  version: z.string().min(1).nullable(),
-  installed_path: z.string().min(1).nullable(),
-});
 
 export const adbDeviceObservationSchema = z.strictObject({
   serial: z.string().min(1).nullable(),
@@ -644,6 +650,7 @@ const adbListingResult = <Shape extends z.ZodRawShape>(fields: Shape) =>
   });
 
 export const adbResultSchemas = {
+  ...adbUiResultSchemas,
   inspect_adb_client: z.strictObject({
     client,
     contacted_adb_server: z.literal(false),

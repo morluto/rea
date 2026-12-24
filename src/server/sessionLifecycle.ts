@@ -23,6 +23,10 @@ export interface SessionLifecycleOptions {
   readonly logger: Logger;
   readonly artifactResources: ArtifactResourceScope;
   readonly closeProcessResources: () => Promise<Result<null, AnalysisError>>;
+
+  readonly reconcileRetainedAdbUi?: (
+    operation: string,
+  ) => Promise<Result<null, AnalysisError>>;
 }
 
 const closeResult = async <Value>(
@@ -97,14 +101,15 @@ export const resetCleanupRetry =
     {
       artifactResources,
       closeProcessResources,
+      reconcileRetainedAdbUi,
     }: Pick<
       SessionLifecycleOptions,
-      "artifactResources" | "closeProcessResources"
+      "artifactResources" | "closeProcessResources" | "reconcileRetainedAdbUi"
     >,
     operation: string,
   ) =>
   async (): Promise<Result<null, AnalysisError>> => {
-    const [process, artifacts] = await Promise.all([
+    const [process, artifacts, adbUi] = await Promise.all([
       closeProcessResources(),
       artifactResources.retryCleanup().then(
         () => ok(null),
@@ -123,14 +128,21 @@ export const resetCleanupRetry =
           return err(error);
         },
       ),
+      closeResult(async () =>
+        reconcileRetainedAdbUi === undefined
+          ? ok(null)
+          : reconcileRetainedAdbUi(operation),
+      ),
     ]);
-    if (!process.ok && !artifacts.ok)
-      return err(
-        analysisErrorWithCleanupDependencies(
-          process.error,
-          artifacts.error,
-          operation,
-        ),
+    const failures = [process, artifacts, adbUi].filter((result) => !result.ok);
+    const [firstFailure, ...restFailures] = failures;
+    if (firstFailure === undefined) return ok(null);
+    let combined = firstFailure.error;
+    for (const failure of restFailures)
+      combined = analysisErrorWithCleanupDependencies(
+        combined,
+        failure.error,
+        operation,
       );
-    return process.ok ? artifacts : process;
+    return err(combined);
   };

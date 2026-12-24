@@ -15,7 +15,10 @@ import { spawn, type ChildProcess } from "node:child_process";
 import type { EventEmitter } from "node:events";
 import type { Readable, Writable } from "node:stream";
 
-import { WindowsOwnedProcess } from "../windows/WindowsOwnedProcess.js";
+import {
+  WindowsOwnedProcess,
+  isWindowsExecutableLaunchFailure,
+} from "../windows/WindowsOwnedProcess.js";
 
 import {
   materializeProcessOutputToken,
@@ -74,6 +77,8 @@ export interface OwnedProviderProcessSpawnOptions {
   readonly memoryLimitBytes?: number;
   readonly sweepTokenOwnedProcesses?: boolean;
   readonly signal?: AbortSignal;
+
+  readonly onLaunchState?: (state: "attempting" | "not_started") => void;
 }
 
 export interface SpawnedOwnedProviderProcess {
@@ -282,19 +287,27 @@ export const spawnOwnedProviderProcess = async (
     platform,
   );
   if (platform === "win32" && HOST_PLATFORM.platform === "win32") {
-    const child = new WindowsOwnedProcess(
-      options.command,
-      options.arguments,
-      options.cwd,
-      environment,
-      options.windowsVerbatimArguments ?? false,
-      {
-        protocolStdin: options.stdin === "pipe",
-        ...(options.memoryLimitBytes === undefined
-          ? {}
-          : { memoryLimitBytes: options.memoryLimitBytes }),
-      },
-    );
+    options.onLaunchState?.("attempting");
+    let child: WindowsOwnedProcess;
+    try {
+      child = new WindowsOwnedProcess(
+        options.command,
+        options.arguments,
+        options.cwd,
+        environment,
+        options.windowsVerbatimArguments ?? false,
+        {
+          protocolStdin: options.stdin === "pipe",
+          ...(options.memoryLimitBytes === undefined
+            ? {}
+            : { memoryLimitBytes: options.memoryLimitBytes }),
+        },
+      );
+    } catch (cause) {
+      if (isWindowsExecutableLaunchFailure(cause))
+        options.onLaunchState?.("not_started");
+      throw cause;
+    }
     return {
       process: child,
       ownership: {
@@ -309,6 +322,7 @@ export const spawnOwnedProviderProcess = async (
   if (options.memoryLimitBytes !== undefined)
     throw new ProcessAdmissionError("memory_limit_unsupported");
   let child: ChildProcess;
+  options.onLaunchState?.("attempting");
   try {
     child = spawn(options.command, [...options.arguments], {
       shell: false,
@@ -319,10 +333,11 @@ export const spawnOwnedProviderProcess = async (
       env: environment,
       ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
     });
+    await waitForSpawn(child);
   } catch (cause: unknown) {
+    options.onLaunchState?.("not_started");
     throw nameSpawnedExecutable(cause, options.command);
   }
-  await waitForSpawn(child);
   const pid = child.pid;
   if (pid === undefined)
     throw new ProcessAdmissionError("launcher_pid_missing");

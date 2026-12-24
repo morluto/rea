@@ -31,6 +31,7 @@ afterAll(async () => {
 
 describe("compiled CLI JSON input failure status", () => {
   for (const [command, operation] of [
+    ["inspect-adb-ui", "inspect_adb_ui"],
     ["inspect-analysis-view", "inspect_analysis_view"],
     ["compare-javascript-export-shapes", "compare_javascript_export_shapes"],
   ] as const)

@@ -151,7 +151,7 @@ export const declaredCheckedPattern = <Schema extends z.ZodString>(
 
 export const declaredByPatterns = <Schema extends z.ZodString>(
   schema: Schema,
-  predicate: (value: string) => boolean,
+  predicate: ((value: string) => boolean) | RegExp,
   declaration: PatternDeclaration,
   check: { readonly message: string; readonly abort?: boolean },
 ): Schema => {
@@ -166,7 +166,10 @@ export const declaredByPatterns = <Schema extends z.ZodString>(
   if (allOf.length === 0)
     throw new TypeError("A pattern declaration needs at least one pattern");
   return annotatePatternDeclaration(
-    schema.refine(predicate, check).meta({ allOf }) as Schema,
+    (predicate instanceof RegExp
+      ? schema.regex(predicate, check)
+      : schema.refine(predicate, check)
+    ).meta({ allOf }) as Schema,
     declaration.relation,
   );
 };

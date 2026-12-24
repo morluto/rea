@@ -6,7 +6,7 @@ import type { BinarySessionPort } from "../application/binary/BinarySessionPort.
 import { ProcessCaptureResourceScope } from "../process/capture/ProcessCaptureLifecycle.js";
 import { ProcessCaptureError } from "../process/capture/ProcessCaptureError.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
-import { err, ok } from "../domain/result.js";
+import { err, ok, type Result } from "../domain/result.js";
 import type { Logger } from "pino";
 import type { ProviderAvailability } from "../ports/AnalysisProvider.js";
 import { registerServiceTools } from "./serviceToolBindings.js";
@@ -39,6 +39,10 @@ export interface SessionToolOptions extends Partial<CapabilityAvailabilityProbes
   readonly environment: Readonly<NodeJS.ProcessEnv>;
   readonly platform: NodeJS.Platform;
   readonly startedAt?: string;
+
+  readonly reconcileRetainedAdbUi?: (
+    operation: string,
+  ) => Promise<Result<null, AnalysisError>>;
   readonly availabilityPolicy?: () => AvailabilityPolicy;
   readonly createArtifactPathInspection?: () => Promise<ArtifactPathInspectionDependencies>;
 }

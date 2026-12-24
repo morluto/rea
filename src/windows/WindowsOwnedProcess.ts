@@ -30,6 +30,7 @@ const limitedPollSchema = pollSchema.extend({
   peakJobMemoryBytes: z.int().nonnegative().max(Number.MAX_SAFE_INTEGER),
 });
 
+const INPUT_SETTLE_MS = 5_000;
 export type WindowsJobCleanupResult =
   | { readonly cleaned: true; readonly signaled: boolean }
   | { readonly cleaned: false; readonly reason: string };
@@ -184,6 +185,10 @@ export class WindowsOwnedProcess extends EventEmitter {
   #peakJobMemoryBytes: number | undefined;
   #outputIncomplete = false;
 
+  #pendingWrite: Promise<void> | undefined;
+
+  #inputSettling = false;
+
   constructor(
     command: string,
     arguments_: readonly string[],
@@ -247,12 +252,22 @@ export class WindowsOwnedProcess extends EventEmitter {
     this.stdin = protocolStdin
       ? new Writable({
           write: (chunk: unknown, _encoding, callback) => {
-            void this.#writeInput(chunk).then(
-              () => callback(),
-              (cause: unknown) =>
+            const write = this.#writeInput(chunk);
+
+            this.#pendingWrite = write;
+            void write.then(
+              () => {
+                if (this.#pendingWrite === write)
+                  this.#pendingWrite = undefined;
+                callback();
+              },
+              (cause: unknown) => {
+                if (this.#pendingWrite === write)
+                  this.#pendingWrite = undefined;
                 callback(
                   cause instanceof Error ? cause : new Error(String(cause)),
-                ),
+                );
+              },
             );
           },
           final: (callback) => {
@@ -394,6 +409,7 @@ export class WindowsOwnedProcess extends EventEmitter {
   #schedule(delay = 25): void {
     if (
       this.#closed ||
+      this.#inputSettling ||
       this.#timer !== undefined ||
       this.#blockedOutput.size > 0
     )
@@ -442,10 +458,7 @@ export class WindowsOwnedProcess extends EventEmitter {
       try {
         this.#release();
       } catch (cause: unknown) {
-        const failure =
-          cause instanceof Error ? cause : new Error(String(cause));
-        this.#failure = failure.message;
-        if (this.listenerCount("error") > 0) this.emit("error", failure);
+        this.#reportLifecycleFailure(cause);
       }
       return;
     }
@@ -482,13 +495,18 @@ export class WindowsOwnedProcess extends EventEmitter {
         this.#release();
       } else this.#schedule(idle ? 25 : 0);
     } catch (cause: unknown) {
-      const failure = cause instanceof Error ? cause : new Error(String(cause));
-      const repeated = this.#failure !== undefined;
-      this.#failure = failure.message;
-      if (!repeated && this.listenerCount("error") > 0)
-        this.emit("error", failure);
+      this.#reportLifecycleFailure(cause);
       this.#schedule(POLL_RETRY_MS);
     }
+  }
+
+  #reportLifecycleFailure(cause: unknown): void {
+    const failure = cause instanceof Error ? cause : new Error(String(cause));
+    const repeated = this.#failure !== undefined;
+    this.#failure = failure.message;
+
+    if (!repeated && this.listenerCount("error") > 0)
+      this.emit("error", failure);
   }
 
   #writeOutput(stream: PassThrough, bytes: Buffer): void {
@@ -510,11 +528,40 @@ export class WindowsOwnedProcess extends EventEmitter {
   }
 
   #release(): void {
+    if (this.#closed || this.#inputSettling) return;
+    if (this.#timer !== undefined) clearTimeout(this.#timer);
+    this.#timer = undefined;
+    this.#clearBlockedWake();
+
+    const pending = this.#pendingWrite;
+    if (this.#releasePending || pending === undefined) {
+      this.#releaseStreams();
+      return;
+    }
+    this.#inputSettling = true;
+    const settled = pending.then(
+      () => undefined,
+      () => undefined,
+    );
+    let timer: NodeJS.Timeout | undefined;
+    const deadline = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, INPUT_SETTLE_MS);
+      timer.unref?.();
+    });
+    void Promise.race([settled, deadline]).then(() => {
+      if (timer !== undefined) clearTimeout(timer);
+      this.#inputSettling = false;
+      try {
+        this.#releaseStreams();
+      } catch (cause: unknown) {
+        this.#reportLifecycleFailure(cause);
+      }
+    });
+  }
+
+  #releaseStreams(): void {
     if (this.#closed) return;
     if (!this.#releasePending) {
-      if (this.#timer !== undefined) clearTimeout(this.#timer);
-      this.#timer = undefined;
-      this.#clearBlockedWake();
       this.stdin?.destroy();
       if (!this.stdout.destroyed) this.stdout.end();
       if (!this.stderr.destroyed) this.stderr.end();
