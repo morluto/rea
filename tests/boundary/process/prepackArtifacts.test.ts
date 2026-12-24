@@ -23,6 +23,7 @@ it("rejects incomplete artifacts when repacking without source", async () => {
     "scripts/plugin-mcp-launcher.mjs",
     "scripts/lib/cli-compiled-runtime.mjs",
     "scripts/lib/cli-process-environment.mjs",
+    "scripts/lib/cli-runtime-files.mjs",
     "scripts/lib/runtime-admission.mjs",
     ...["main", "mcp/main", "mcpDoctor", "cli", "cli/cliOutput"].map(
       (name) => `dist/${name}.js`,
