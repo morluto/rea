@@ -4521,6 +4521,7 @@
 * **browser:** synchronize source map admission with the first fetch ([#19354](https://github.com/morluto/rea/issues/19354)) ([e5776f4](https://github.com/morluto/rea/commit/e5776f4173bf92c803301feac679ccc2ce1a8b9e))
 * **bundle:** compare relative and absolute path evidence across adapters ([#20733](https://github.com/morluto/rea/issues/20733)) ([e51aa7b](https://github.com/morluto/rea/commit/e51aa7b6e6d6a6b2b1a8a174a5d3134067ddc5e6))
 * **capabilities:** derive the native session tool list from its contract groups ([#10608](https://github.com/morluto/rea/issues/10608)) ([aa975f2](https://github.com/morluto/rea/commit/aa975f2a5a547ebbacefdf0452402834dd66852e))
+* check duplicated acceptance rules at one level ([#24105](https://github.com/morluto/rea/issues/24105)) ([fc9be81](https://github.com/morluto/rea/commit/fc9be8162b161ff92efbec38d4ec4280a0e35541))
 * **ci:** align native profile download fixtures with ARM64 ([#20469](https://github.com/morluto/rea/issues/20469)) ([e6f387b](https://github.com/morluto/rea/commit/e6f387bb6b0487b6be59a1e7a6a0b885347600a7))
 * **ci:** check APT provisioning against the job budget ([#19221](https://github.com/morluto/rea/issues/19221)) ([9251b6b](https://github.com/morluto/rea/commit/9251b6bfdc69f4827142e9bcddb2a8ad917644e4))
 * **ci:** check hosted APT inputs and installation failure handling ([#19756](https://github.com/morluto/rea/issues/19756)) ([95fb866](https://github.com/morluto/rea/commit/95fb866bc53816f1755c1f585114c2b37bfe20e0))
