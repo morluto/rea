@@ -2889,6 +2889,7 @@
 * **tests:** reuse unchanged CI workflow YAML across assertions ([#23539](https://github.com/morluto/rea/issues/23539)) ([a8b343a](https://github.com/morluto/rea/commit/a8b343a63f4047129ab27d7a6a57894d2725868e))
 * **tests:** share CLI detail command names across fast acceptance workers ([#23315](https://github.com/morluto/rea/issues/23315)) ([8854ca9](https://github.com/morluto/rea/commit/8854ca9c3d5a925442511300b846aaef895b0fc8))
 * **tests:** skip bundle name construction for unrelated CLI imports ([#23370](https://github.com/morluto/rea/issues/23370)) ([d05581a](https://github.com/morluto/rea/commit/d05581a35a8c34e2bce75396f4c9710390ab62e0))
+* **tests:** speed up isolated CLI dispatcher fixture setup ([#24131](https://github.com/morluto/rea/issues/24131)) ([b1952f6](https://github.com/morluto/rea/commit/b1952f6cf955e0dae6090fd849f7797c24091839))
 * **tests:** speed up release canary fixture copies ([#24117](https://github.com/morluto/rea/issues/24117)) ([3de989b](https://github.com/morluto/rea/commit/3de989b9753dc1782e95d26daf43073d5e1016af))
 * **test:** trim JavaScript route checkpoint fixture ([#20298](https://github.com/morluto/rea/issues/20298)) ([64c73c8](https://github.com/morluto/rea/commit/64c73c83e9df9a8e3beb2c5dceb3883829f78989))
 * **uf2:** bound retained numbering diagnostics ([#17914](https://github.com/morluto/rea/issues/17914)) ([cd691d9](https://github.com/morluto/rea/commit/cd691d95da0b65b14610397046c599ade28b7ff2))
