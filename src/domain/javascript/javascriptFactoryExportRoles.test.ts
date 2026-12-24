@@ -90,6 +90,8 @@ const conventionExports = (factory: string): string[] => {
 
 it.each([
   "(e, t) { e.exports = {parse: value => value}; }",
+  "(e, t) { e.exports = { ...{spread: 1}, own: 2 }; }",
+  "(e, t) { t.exports = { ...{...{deep: 1}}, own: 2 }; }",
   "(e, t) { e.exports.member = 1; }",
   "(e, t) { e['exports']['computed'] = 1; }",
   "(e, t, n) { Object.defineProperty(e.exports, 'defined', {value: 1}); }",
@@ -200,6 +202,16 @@ it.each(
     exports: analysis.bundler_registrations[0]?.modules[0]?.exports,
     status: analysis.parse_status,
   }).toEqual({ exports: conventionExports(factory), status: "complete" });
+});
+
+it("reports an unreadable spread inside an export object as unknown", () => {
+  const analysis = analyzeJavaScriptStaticSource(
+    webpackChunk("(e, t) { e.exports = { ...readExports, own: 1 }; }"),
+  );
+  expect(analysis.bundler_registrations[0]?.modules[0]?.exports).toEqual([
+    "own",
+  ]);
+  expect(analysis.analysis_coverage.semantics.unknown_findings).toBe(1);
 });
 
 it.each([

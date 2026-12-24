@@ -9,6 +9,7 @@ import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import {
   stringValue,
   semanticStaticPropertyKey,
+  unwrapJavaScriptExpression,
 } from "./javascriptAstValues.js";
 import {
   withoutUnusedFactoryDefaults,
@@ -224,7 +225,8 @@ const collectAssignmentExports = (
     exportsAlias === "role" ? 1 : moduleAlias === "role" ? 2 : null;
   if (exportOffset === null) return;
   if (path.length === exportOffset) {
-    if (t.isObjectExpression(right)) collectObjectKeys(right, output);
+    if (t.isObjectExpression(right))
+      collectObjectKeys(right, output, unresolved);
     else addExport(output, "default");
     return;
   }
@@ -267,7 +269,7 @@ const collectCallExports = (
   }
   const declarations = call.arguments[1];
   if (!definePropertyCall && t.isObjectExpression(declarations)) {
-    collectObjectKeys(declarations, output);
+    collectObjectKeys(declarations, output, unresolved);
     return;
   }
   const name = stringValue(declarations);
@@ -288,8 +290,16 @@ const memberRoot = (node: t.Node | null | undefined): t.Node | null => {
 const collectObjectKeys = (
   object: t.ObjectExpression,
   output: Set<string>,
+  unresolved: () => void,
 ): void => {
   for (const property of object.properties) {
+    if (t.isSpreadElement(property)) {
+      const spread = unwrapJavaScriptExpression(property.argument).node;
+      if (t.isObjectExpression(spread))
+        collectObjectKeys(spread, output, unresolved);
+      else unresolved();
+      continue;
+    }
     if (!t.isObjectProperty(property) && !t.isObjectMethod(property)) continue;
     const name = semanticStaticPropertyKey(property.key, property.computed);
     if (
