@@ -10,6 +10,7 @@ import {
 import {
   GODOT_PCK_FIXED_HEADER_BYTES,
   GODOT_PCK_HEADER_PREFIX_BYTES,
+  GODOT_PCK_RESERVED_BYTES,
   godotPckDataStartsAfterHeader,
   godotPckHeaderEnd,
   observeGodotPckHeader,
@@ -144,7 +145,24 @@ export class GodotPckArtifactReader extends PositionalArtifactReader<GodotPckMet
       this.expandedBytes ??
         artifactExpansionBudgetBytes(header.pack_end - header.pack_start),
     );
+    const reservedStart =
+      godotPckHeaderEnd(header.pack_start, header.format_version) -
+      GODOT_PCK_RESERVED_BYTES;
+    const reserved = await readArtifactFileBytes(
+      "godot-pck",
+      handle,
+      reservedStart,
+      GODOT_PCK_RESERVED_BYTES,
+      header.pack_end,
+      signal,
+    );
+    const firstReserved = reserved.findIndex((byte) => byte !== 0);
     const coverageLimitations = [
+      ...(firstReserved === -1
+        ? []
+        : [
+            `${String(reserved.filter((byte) => byte !== 0).length)} nonzero byte(s) in the reserved Godot PCK header words, the first at offset ${String(reservedStart + firstReserved)}, were not interpreted or exposed as entries.`,
+          ]),
       ...(removalRecords === 0
         ? []
         : [
