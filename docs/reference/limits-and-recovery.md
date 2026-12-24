@@ -821,6 +821,9 @@ reads counted before a refusal, omits it and reports the bound in
 - A per-call control without a backing setting has only the per-call route.
 - When the control is already at its maximum, or `required_value` is above it,
   the recovery asks for a narrower request instead.
+- When a per-call control without a backing setting is above the largest value
+  that fits, as with the `inspect_file_strings` window `length`, the recovery
+  reads "Pass a smaller `<parameter>`" and gives the range that fits.
 - On the CLI, the per-call step names the command's flag and command; MCP
   names the contract field and tool.
 
