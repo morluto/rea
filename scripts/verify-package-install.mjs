@@ -12,7 +12,7 @@ export const packageInstallEnvironment = (environment) =>
     ? { ...environment, UV_THREADPOOL_SIZE: "4" }
     : environment;
 
-const tarballEnvironment = (environment) =>
+export const tarballEnvironment = (environment) =>
   isMacOSActions(environment)
     ? {
         ...environment,
