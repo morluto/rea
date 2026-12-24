@@ -1,16 +1,17 @@
+import {
+  createGhidraVerifierMcpOperations,
+  createGhidraVerifierMcpSession,
+} from "./lib/ghidra-verifier-mcp.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { parseEvidence } from "../dist/domain/evidence.js";
 import {
-  requireMcpOperationResult,
-  requireMcpOutput,
   requireMcpToolError,
+  requireMcpAnalysisEvidenceOrSessionResult,
 } from "./lib/mcp-verifier-results.mjs";
 import {
   assertVerifierCleanupComplete,
@@ -73,17 +74,14 @@ const env = {
   REA_PROCESS_RUN_ID: run.run_id,
 };
 const commands = await createVerifierCommands();
-const transport = new StdioClientTransport({
-  command: process.execPath,
-  args: [entrypoint, "mcp"],
+const { client, transport, readStderr } = createGhidraVerifierMcpSession(
+  entrypoint,
   env,
-  stderr: "pipe",
-});
-const client = new Client({ name: "rea-real-superh-proof", version: "1" });
-let stderr = "";
-transport.stderr?.on("data", (chunk) => {
-  stderr = (stderr + chunk.toString()).slice(-65536);
-});
+  "rea-real-superh-proof",
+);
+const call = createGhidraVerifierMcpOperations(client, {
+  timeout: 240000,
+}).decodedCall(requireMcpAnalysisEvidenceOrSessionResult);
 let report;
 let primaryFailure;
 try {
@@ -179,15 +177,24 @@ try {
   );
   assert.equal(fpu.normalized_result.mnemonic, "fadd");
   const pseudo = evidence(
-    await call("procedure_pseudo_code", { procedure: "0x20" }),
+    await call("procedure_pseudo_code", {
+      detail: "complete",
+      procedure: "0x20",
+    }),
   );
   assert.match(pseudo.normalized_result, /\+\s*(?:3|0x3)\b/u);
   const task = evidence(
-    await call("procedure_pseudo_code", { procedure: "0x100" }),
+    await call("procedure_pseudo_code", {
+      detail: "complete",
+      procedure: "0x100",
+    }),
   );
   assert.match(task.normalized_result, /return\s+(?:42|0x2a)\s*;/iu);
   const filePseudo = evidence(
-    await call("procedure_pseudo_code", { procedure: "file-offset:0x20" }),
+    await call("procedure_pseudo_code", {
+      detail: "complete",
+      procedure: "file-offset:0x20",
+    }),
   );
   assert.equal(filePseudo.normalized_result, pseudo.normalized_result);
   assert.ok(
@@ -237,6 +244,8 @@ try {
     [
       entrypoint,
       "inspect-native-load-image",
+      "--detail",
+      "complete",
       path,
       "--target-format",
       "raw-binary",
@@ -264,6 +273,8 @@ try {
     [
       entrypoint,
       "decompile",
+      "--detail",
+      "complete",
       path,
       "--file-offset=0x20",
       "--target-format",
@@ -316,6 +327,7 @@ try {
     runtime_cleanup: "complete",
   };
 } catch (cause) {
+  const stderr = readStderr();
   if (stderr) process.stderr.write(stderr);
   primaryFailure = cause;
 } finally {
@@ -380,16 +392,6 @@ await workspaceFixture.release();
 process.stdout.write(
   JSON.stringify({ verifier_run: verifierRun, ...report }) + "\n",
 );
-
-async function call(name, args = {}) {
-  const result = await client.callTool(
-    { name, arguments: args },
-    { timeout: 240000 },
-  );
-  if (["open_binary", "binary_session", "close_binary"].includes(name))
-    return requireMcpOperationResult(result, name);
-  return requireMcpOutput(result, name);
-}
 
 function evidence(value) {
   const result = parseEvidence(value);
