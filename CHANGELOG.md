@@ -570,6 +570,8 @@
 
 - Reject new website pages whose routes are already generated for a translation. [#21468](https://github.com/morluto/rea/pull/21468). Thanks @ShuaixinHuang.
 
+- Read Android DTBO version 2 entry tables, which the Android 17 `mkdtboimg` can write, with their flags and eleven custom words instead of refusing the image. Thanks @mvanhorn.
+
 - Report an APK cut inside its four-byte ZIP signature as truncated. Thanks @Plastic-time.
 
 - Require the default language link in each website translation group to point to its English edition. [#21558](https://github.com/morluto/rea/pull/21558). Thanks @ShuaixinHuang.
