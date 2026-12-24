@@ -1966,6 +1966,8 @@
 
 - Skip the timing history lookup and download when all selected portable tests run in one shard.
 
+- Keep analyzers named in `REA_GHIDRA_DISABLED_ANALYZERS` off when `REA_GHIDRA_SEED_FILE` is also set. Seeds were applied first and queued those analyzers before they were disabled.
+
 - Keep verified CI timing history available when GitHub repeats an artifact across adjacent inventory pages. [#21729](https://github.com/morluto/rea/pull/21729). Thanks @ShuaixinHuang.
 
 - Run affected workflow-policy tests in one shard for pull request title workflow changes.
