@@ -40,6 +40,21 @@ const occurrenceFacts = (inventory: ArtifactInventoryResult) =>
     );
 
 cliTest(
+  "keeps an ISO descriptor when its system area resembles a truncated cartridge",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-iso9660-claims-");
+    const path = join(root, "image.bin");
+    const { bytes } = buildIso9660Image();
+    bytes.set([0x4e, 0x45, 0x53, 0x1a, 255]);
+    await writeFile(path, bytes);
+    const { graph } = readArtifactInspection(
+      await cli.run({ arguments: ["inspect-artifact", path, "--json"] }),
+    );
+    expect(graph.manifest.root_format).toBe("iso9660");
+  },
+);
+
+cliTest(
   "compares Joliet ISO 9660 facts across CLI and MCP and extracts through CLI",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-iso9660-cli-");

@@ -46,7 +46,11 @@ if [[ "${actual%% *}" != "$checksum" ]]; then
   exit 1
 fi
 mkdir "$work/bin"
-tar -xJf "$work/$archive" -C "$work/bin" --strip-components=2 "$archive_root/bin/node"
+extract=(-xJf "$work/$archive" -C "$work/bin" --strip-components=2)
+if [[ $(tar --version) == *"GNU tar"* ]]; then
+  extract+=(--occurrence=1)
+fi
+tar "${extract[@]}" "$archive_root/bin/node"
 if [[ "$("$work/bin/node" --version)" != "v$version" ]]; then
   echo "The installed Node version does not match .nvmrc." >&2
   exit 1

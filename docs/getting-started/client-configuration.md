@@ -187,13 +187,26 @@ count). Some apps limit how many tools a model can see at once:
   individual tools on or off on each server's settings page
   ([Windsurf docs](https://docs.windsurf.com/windsurf/cascade/mcp)).
 
-If your app limits tools, or answers get worse with many tools, give REA fewer
-tools. Either rerun setup with only the tool families you need, for example
-`rea setup --client <id> --tool-families electron,javascript-runtime`
-(this sets `REA_MCP_TOOL_FAMILIES`; see
-[tool family scope](../reference/mcp-contracts.md#tool-family-advertising-scope)),
-or use a [hot/cold catalog](#hotcold-catalogs) if your app refreshes its tool
-list. You can also ask your agent to do this for you.
+If your app sends every tool to the model, a smaller set can leave more room
+for your conversation. For example, to work on web and Electron apps in
+Cursor, run the following command or ask your agent to run it for you.
+
+```sh
+npx rea-agents@latest setup --client cursor --tool-pack web
+```
+
+Replace `cursor` with your app's setup ID. Choose `android`, `web`, `dotnet`
+or `firmware` for the task at hand. Use `--tool-pack choose` for a guided
+choice in a terminal. Interactive setup offers this choice automatically
+when you select only Cline clients and have no explicit family or catalog
+setting. Press Enter to keep your settings. A new setup starts with all tools.
+
+Review the change, save any work you need from your session and restart your
+app. To switch back, rerun the command with `--tool-pack all`. Each choice
+replaces the previous set. For a mix of tasks, use
+[`--tool-families`](../reference/mcp-contracts.md#tool-family-advertising-scope)
+instead. If your app refreshes its tool list during a task, you can also use
+a [hot/cold catalog](#hotcold-catalogs).
 
 <a id="hotcold-catalogs"></a>
 
@@ -232,9 +245,8 @@ in the planned action before applying it.
 
 Changing the profile leaves the family selection in place. For example, if you
 previously selected `--tool-families session`, switching to `full` still exposes
-only session tools. To restore all families, remove `REA_MCP_TOOL_FAMILIES`
-from REA's registration and restart the client. Omitting `--tool-families`
-during setup preserves the saved selection.
+only session tools. Use `--tool-pack all` to restore all current families.
+Omit both family options to preserve your selection.
 
 Setup does not infer refresh from a client name or enable experimental client
 features. The verified Codex trial below covers one version with an explicit

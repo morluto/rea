@@ -5,6 +5,7 @@ import {
 } from "../../support/workflowGit.js";
 import {
   conditionValue,
+  readWorkflow,
   stepConditionValue,
   stepsSchema,
 } from "../../support/workflowSteps.js";
@@ -12,7 +13,6 @@ import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
-import { parse } from "yaml";
 import { z } from "zod";
 
 import {
@@ -23,7 +23,7 @@ import { testShards } from "../../../scripts/ci/test-selection.mjs";
 import { npmInvocation } from "../../../scripts/lib/npm-invocation.mjs";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-const workflow = async (filename = "ci.yml") =>
+const workflow = async (filename?: string) =>
   z
     .object({
       jobs: z.record(
@@ -37,14 +37,7 @@ const workflow = async (filename = "ci.yml") =>
           .passthrough(),
       ),
     })
-    .parse(
-      parse(
-        await readFile(
-          new URL(`../../../.github/workflows/${filename}`, import.meta.url),
-          "utf8",
-        ),
-      ),
-    ).jobs;
+    .parse(await readWorkflow(filename)).jobs;
 
 const evaluateCondition = (
   condition: string,
@@ -602,6 +595,22 @@ it("collects basic CI telemetry independently of optional failure attribution", 
     expect(evaluate(install.if, context), scenario).toBe(installs);
     expect(evaluate(report.if, context), scenario).toBe(reports);
     expect(evaluate(diagnostics.if, context), scenario).toBe(!cancelled);
+  }
+});
+
+it("limits job-local Node bytecode reuse to the complete fast suite", async () => {
+  const jobs = await workflow();
+  for (const [job, id] of [
+    ["test-source", "source"],
+    ["test-shard", "built"],
+    ["test-shard-broad", "built"],
+  ] as const) {
+    const cached = jobs[job]?.steps?.filter(
+      (step) => step.env?.NODE_COMPILE_CACHE !== undefined,
+    );
+    expect(cached, job).toMatchObject([
+      { id, env: { NODE_COMPILE_CACHE: "${{ runner.temp }}/vitest-bytecode" } },
+    ]);
   }
 });
 

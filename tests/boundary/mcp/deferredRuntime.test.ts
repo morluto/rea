@@ -2,6 +2,7 @@ import { z } from "zod";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { spawnSync } from "node:child_process";
+import { cpSync } from "node:fs";
 import {
   appendFile,
   cp,
@@ -855,7 +856,6 @@ it.each([
     const directory = await createTestTempDirectory("rea-deferred-startup-");
     const stub = join(directory, "eager-stub.mjs");
     const hook = join(directory, "register-eager-hook.mjs");
-    const resolver = join(directory, "resolve-eager.mjs");
     await writeFile(
       stub,
       `export const runEager = async (dependencies) => {
@@ -868,22 +868,18 @@ it.each([
 `,
     );
     await writeFile(
-      resolver,
-      `import { pathToFileURL } from "node:url";
-const stub = pathToFileURL(${JSON.stringify(stub)}).href;
-export async function resolve(specifier, context, next) {
-  const fromDeferred = context.parentURL?.includes("/dist/main/deferredRuntime.js") === true;
-  const eager = specifier === "./eagerRuntime.js" || specifier.endsWith("/main/eagerRuntime.js");
-  if (fromDeferred && eager) return { url: stub, shortCircuit: true };
-  return next(specifier, context);
-}
-`,
-    );
-    await writeFile(
       hook,
-      `import { register } from "node:module";
+      `import { registerHooks } from "node:module";
 import { pathToFileURL } from "node:url";
-register(pathToFileURL(${JSON.stringify(resolver)}).href, import.meta.url);
+const stub = pathToFileURL(${JSON.stringify(stub)}).href;
+registerHooks({
+  resolve(specifier, context, next) {
+    const fromDeferred = context.parentURL?.includes("/dist/main/deferredRuntime.js") === true;
+    const eager = specifier === "./eagerRuntime.js" || specifier.endsWith("/main/eagerRuntime.js");
+    if (fromDeferred && eager) return { url: stub, shortCircuit: true };
+    return next(specifier, context);
+  },
+});
 `,
     );
     const child = spawnSync(
@@ -1008,7 +1004,7 @@ it("runs the real static artifact workflow after deferred initialization", async
 
 const copyCompiledPackage = async (prefix: string): Promise<string> => {
   const directory = await createTestTempDirectory(prefix);
-  await cp(resolve("dist"), join(directory, "dist"), { recursive: true });
+  cpSync(resolve("dist"), join(directory, "dist"), { recursive: true });
   await mkdir(join(directory, "scripts/lib"), { recursive: true });
   await cp(resolve("scripts/rea.mjs"), join(directory, "scripts/rea.mjs"));
   const manifest = JSON.parse(await readFile("package.json", "utf8")) as {

@@ -24,6 +24,7 @@ export const bundleRuntime = async (root) => {
         cli: "cli.js",
         cliOneShot: "cliOneShot.js",
         cliBuiltinArguments: "cliBuiltinArguments.js",
+        cliResources: "cli/cliResources.js",
         cliResultOutput: "cli/cliResultOutput.js",
         mcpDoctor: "mcpDoctor.js",
       },

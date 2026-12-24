@@ -43,6 +43,7 @@ import { SQLITE_SIDECARS } from "./stateFormats.js";
 import { SEED_HOME } from "./hostIdentity.js";
 import {
   capturedFileUrl,
+  type EmbeddedSeedArgument,
   type LaunchDocument,
   type TraversingSeedPath,
 } from "./seedDocument.js";
@@ -507,6 +508,7 @@ export const launchCommand = (
   capturedHome: string,
   workingDirectory: string,
   envWorkingDirectory?: string,
+  embeddedSeed?: EmbeddedSeedArgument,
 ): readonly string[] => {
   const homeUrl = (value: string): string | undefined => {
     const parsed = capturedFileUrl(value);
@@ -548,8 +550,15 @@ export const launchCommand = (
         : `${shellQuote(argument.slice(0, equals + 1))}${value}`)
     );
   };
-  const respelled = argv.map(respell);
-  const command = `exec ${argv.map((argument, index) => respelled[index] ?? shellQuote(argument)).join(" ")}`;
+  const rendered = argv.map((argument, index) => {
+    if (embeddedSeed?.index === index) {
+      const path = underHome(embeddedSeed.path);
+      if (path !== undefined)
+        return `${shellQuote(embeddedSeed.prefix)}${path}${shellQuote(embeddedSeed.suffix)}`;
+    }
+    return respell(argument) ?? shellQuote(argument);
+  });
+  const command = `exec ${rendered.join(" ")}`;
   const directory = underHome(workingDirectory) ?? shellQuote(workingDirectory);
   const requiredDirectory =
     envWorkingDirectory !== undefined &&
