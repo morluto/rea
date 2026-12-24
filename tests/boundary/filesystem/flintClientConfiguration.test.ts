@@ -10,6 +10,7 @@ import {
   clientSkillDirectories,
   supportedClients,
 } from "../../../src/application/SupportedClients.js";
+import { HOST_PLATFORM } from "../../../src/platform/HostPlatform.js";
 import { clearClientLocationEnvironment } from "../../fixtures/clientEnvironment.js";
 import { detectClients } from "../../../src/application/SetupHost.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -29,7 +30,7 @@ afterEach(() => vi.unstubAllEnvs());
 const flint = (
   home: string,
   env: NodeJS.ProcessEnv = {},
-  platform: NodeJS.Platform = "linux",
+  platform: NodeJS.Platform = HOST_PLATFORM.platform,
 ) => {
   const client = supportedClients(home, platform, env).find(
     ({ name }) => name === "flint",
@@ -38,9 +39,17 @@ const flint = (
   return client;
 };
 
-const linuxHome = async () => {
+const APPLICATION_DATA: Partial<Record<NodeJS.Platform, readonly string[]>> = {
+  win32: ["AppData", "Roaming"],
+  darwin: ["Library", "Application Support"],
+};
+
+const hostHome = async () => {
   const home = await createTestTempDirectory("rea-flint-");
-  const root = join(home, ".local", "share");
+  const root = join(
+    home,
+    ...(APPLICATION_DATA[HOST_PLATFORM.platform] ?? [".local", "share"]),
+  );
   const jan = join(root, "Jan");
   const own = join(root, "Flint");
   await mkdir(join(jan, "data"), { recursive: true });
@@ -86,7 +95,7 @@ describe("Flint data folder resolution", () => {
   });
 
   it("follows a saved custom folder and falls back when it is gone", async () => {
-    const { home, own, save } = await linuxHome();
+    const { home, own, save } = await hostHome();
     const custom = await createTestTempDirectory("rea-flint-custom-");
     await save(custom);
     expect(flint(home).configPath).toBe(join(custom, "mcp_config.json"));
@@ -95,7 +104,7 @@ describe("Flint data folder resolution", () => {
   });
 
   it("uses Jan's folder only when Flint does", async () => {
-    const { home, jan, own, save } = await linuxHome();
+    const { home, jan, own, save } = await hostHome();
     const janConfig = join(jan, "data", "mcp_config.json");
     const ownConfig = join(own, "data", "mcp_config.json");
     const decide = (decision: string) =>
@@ -123,7 +132,7 @@ describe("Flint data folder resolution", () => {
   });
 
   it("reports unreadable settings and relative overrides", async () => {
-    const { home, jan } = await linuxHome();
+    const { home, jan } = await hostHome();
     await writeFile(join(jan, "settings.json"), "{");
     expect(flint(home).configPathError).toContain("settings.json");
     expect(
@@ -132,11 +141,13 @@ describe("Flint data folder resolution", () => {
   });
 
   it("does not detect a Jan-only installation", async () => {
-    const { home, jan, own, save } = await linuxHome();
+    const { home, jan, own, save } = await hostHome();
     await save(join(jan, "data"));
     await writeFile(join(jan, "data", "mcp_config.json"), "{}");
     const names = async () =>
-      (await detectClients(home, "linux")).map(({ name }) => name);
+      (await detectClients(home, HOST_PLATFORM.platform, {})).map(
+        ({ name }) => name,
+      );
     expect(await names()).not.toContain("flint");
     await writeFile(join(own, "data", "flint-profile.json"), "{}");
     expect(await names()).toContain("flint");
@@ -148,7 +159,7 @@ describe("Flint registration", () => {
     const home = await createTestTempDirectory("rea-flint-setup-");
     const data = await createTestTempDirectory("rea-flint-data-");
     const env = { FLINT_DATA_FOLDER: data };
-    const client = flint(home, env, process.platform);
+    const client = flint(home, env, HOST_PLATFORM.platform);
     const other = { command: "npx", args: ["other"], env: {}, active: false };
     const mcpSettings = { toolCallTimeoutSeconds: 120 };
     await writeFile(
@@ -158,7 +169,7 @@ describe("Flint registration", () => {
     const state = async () =>
       (
         await readClientRegistrationStatuses(home, undefined, {
-          platform: process.platform,
+          platform: HOST_PLATFORM.platform,
           environment: env,
         })
       ).find(({ client: name }) => name === "flint")?.state;
