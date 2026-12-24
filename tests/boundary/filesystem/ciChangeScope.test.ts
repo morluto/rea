@@ -898,6 +898,39 @@ it.for([
 const portableTest = 'it("runs everywhere", () => {});';
 const macOSTest = 'it.skipIf(process.platform !== "darwin")("runs", () => {});';
 
+it("checks macOS gate candidates without listing unrelated repository files", async () => {
+  const { directory } = await fixture();
+  const unrelated = Array.from(
+    { length: 20 },
+    (_, index) => `tests/boundary/filesystem/unrelated${index}.test.ts`,
+  );
+  for (const file of unrelated) {
+    const absolute = join(directory, file);
+    await mkdir(dirname(absolute), { recursive: true });
+    await writeFile(absolute, `${portableTest}\n`);
+  }
+  const base = await commit(directory);
+  const test = "tests/boundary/filesystem/gated.test.ts";
+  const head = await change(directory, [test], `${macOSTest}\n`);
+  const repository = gitRepository(directory);
+  const listedAtHead: (readonly string[])[] = [];
+  const plan = await Promise.resolve().then(() =>
+    planChanges(
+      { event: "pull_request", full: false, skipFull: false, base, head },
+      {
+        ...repository,
+        listFiles: (revision, directories) => {
+          const files = repository.listFiles(revision, directories);
+          if (revision === head) listedAtHead.push(files);
+          return files;
+        },
+      },
+    ),
+  );
+  expect(listedAtHead).toEqual([[test]]);
+  expect(plan).toMatchObject({ apple: true, appleTestFiles: [test] });
+});
+
 it.for([
   [[macOSTest], true],
   [[portableTest], false],

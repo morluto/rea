@@ -151,7 +151,7 @@ const readChangedTests = (repository, head, files) => {
     /^(src|tests)\/.*\.test\.ts$/u.test(file),
   );
   if (changedTests.length === 0) return new Map();
-  const present = new Set(repository.listFiles(head, []));
+  const present = new Set(repository.listFiles(head, changedTests));
   return repository.readFiles(
     head,
     changedTests.filter((file) => present.has(file)),
