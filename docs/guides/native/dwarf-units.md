@@ -119,12 +119,26 @@ names the form code.
 regardless of attribute order. `dwo_name` reads `DW_AT_dwo_name` and the GNU
 `DW_AT_GNU_dwo_name`.
 
-An ET_REL image whose debug relocations are unapplied holds placeholders in its
-relocated fields. `DW_AT_stmt_list`, `DW_AT_str_offsets_base`, and `DW_FORM_strp`,
-`DW_FORM_line_strp`, `DW_FORM_strx`, and `DW_FORM_GNU_str_index` values stay
-unresolved. The abbreviation offset selects a table only when `.debug_abbrev`
-holds one table. Otherwise, as in `ld -r` output, `abbrev_offset` is null, the
-unit reports `unapplied_relocation`, and its DIE is not read.
+An ET_REL image (a `.o` file, a kernel module, or `ld -r` output) stores
+placeholders in its relocated fields. The reader resolves the fields it reports
+through the SHT_REL and SHT_RELA tables of `.debug_info` and
+`.debug_str_offsets`: abbreviation offsets, `DW_AT_stmt_list`,
+`DW_AT_str_offsets_base`, `DW_FORM_strp`, `DW_FORM_line_strp`, and the string
+offsets that `DW_FORM_strx` and `DW_FORM_GNU_str_index` select. Each unit of an
+`ld -r` output is then read with its own abbreviation table. File bytes are not
+changed.
+
+A field stays unresolved with the unit issue `unapplied_relocation` when its
+record is not a plain absolute relocation of the field's width, when several
+records cover it, or when its symbol is not defined in the section the field
+refers to. Other fields in the unit are still read.
+
+When a whole table cannot be decoded, the limitations name it. This applies to
+SHT_CREL tables, MIPS64 compound relocations, machines without a known absolute
+relocation, and malformed tables. The fields that depend on it stay unresolved.
+The abbreviation offset then selects a table only when `.debug_abbrev` holds one
+table. Otherwise `abbrev_offset` is null, the unit reports
+`unapplied_relocation`, and its DIE is not read.
 
 The [verification record](../../verification/dwarf-units-2026-10-31.md) lists the
 compiled variants compared with a DWARF dumper.
