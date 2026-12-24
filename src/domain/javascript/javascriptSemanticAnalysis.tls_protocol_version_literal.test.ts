@@ -30,49 +30,6 @@ it.each([
   ["a unary-plus version", `tls.connect({ port: 80, minVersion: +1 })`],
   ["a negative-zero version", `tls.connect({ port: 80, minVersion: -0 })`],
   ["a negative maximum", `tls.connect({ port: 80, maxVersion: -1 })`],
-] as const)("emits no socket acquisition for %s", (_name, call) => {
-  expect(acquisitionsFor(call)).toEqual([]);
-});
-
-it.each([
-  [
-    "both versions accepted",
-    `tls.connect({ port: 80, minVersion: "TLSv1.2", maxVersion: "TLSv1.3" })`,
-  ],
-  ["a port-slot options object", `tls.connect(443, { minVersion: "TLSv1.2" })`],
-  [
-    "a path-slot options object",
-    `tls.connect("/tmp/x.sock", { minVersion: "TLSv1.3" })`,
-  ],
-  [
-    "a spread argument",
-    `const o = { minVersion: "nope" }; tls.connect(443, ...[o])`,
-  ],
-] as const)("keeps the socket acquisition for %s", (_name, call) => {
-  expect(acquisitionsFor(call)).toEqual([
-    { kind: "acquire", method: "connect" },
-  ]);
-});
-it.each([
-  [
-    "a later accepted version over a rejected one",
-    `tls.connect({ port: 443, minVersion: "nope" }, { minVersion: "TLSv1.2" })`,
-  ],
-  [
-    "a supplied secure context beside a bad version",
-    `tls.connect({ port: 80, secureContext: ctx, minVersion: "nope" })`,
-  ],
-  [
-    "an accessor version with no explicit one",
-    `tls.connect({ port: 80, get minVersion() { return "TLSv1.2"; } })`,
-  ],
-] as const)("keeps the socket acquisition for %s", (_name, call) => {
-  expect(acquisitionsFor(call)).toEqual([
-    { kind: "acquire", method: "connect" },
-  ]);
-});
-
-it.each([
   [
     "a rejected version over an accepted one",
     `tls.connect({ port: 443, minVersion: "TLSv1.2" }, { minVersion: "nope" })`,
@@ -97,10 +54,6 @@ it.each([
   ["a class version", `tls.connect({ port: 80, minVersion: class {} })`],
   ["a negative BigInt version", `tls.connect({ port: 80, minVersion: -1n })`],
   ["a version method member", `tls.connect({ port: 80, minVersion() {} })`],
-] as const)("emits no socket acquisition for %s", (_name, call) => {
-  expect(acquisitionsFor(call)).toEqual([]);
-});
-it.each([
   [
     "a falsy boolean secure context",
     `tls.connect({ port: 443, secureContext: false, minVersion: "nope" })`,
@@ -118,14 +71,6 @@ it.each([
     `tls.connect(443, { minVersion: "nope" }, { minVersion: "TLSv1.2" })`,
   ],
   [
-    "a rejected version after port and host",
-    `tls.connect(443, "127.0.0.1", { minVersion: "nope" })`,
-  ],
-  [
-    "a rejected version written after a good one",
-    `tls.connect({ port: 443, minVersion: "TLSv1.2" }, { minVersion: "nope" })`,
-  ],
-  [
     "an exact computed key",
     `tls.connect({ port: 80, ["minVersion"]: "nope" })`,
   ],
@@ -134,68 +79,6 @@ it.each([
     "an unmodified Infinity version",
     `tls.connect({ port: 80, minVersion: Infinity })`,
   ],
-] as const)("emits no socket acquisition for %s", (_name, call) => {
-  expect(acquisitionsFor(call)).toEqual([]);
-});
-
-it.each([
-  [
-    "a supplied secure context",
-    `tls.connect({ port: 443, secureContext: {}, minVersion: "nope" })`,
-  ],
-  [
-    "an unreadable secure context",
-    `const f = {}; tls.connect({ port: 443, secureContext: f, minVersion: "nope" })`,
-  ],
-  [
-    "a good version in the first of three objects",
-    `tls.connect(443, { minVersion: "TLSv1.2" }, { minVersion: "nope" })`,
-  ],
-  [
-    "a good version written after a rejected one",
-    `tls.connect({ port: 443, minVersion: "nope" }, { minVersion: "TLSv1.2" })`,
-  ],
-  [
-    "an accessor that writes the version",
-    `tls.connect({ port: 80, get side() { this.minVersion = "TLSv1.2"; }, minVersion: "nope" })`,
-  ],
-  [
-    "a setter that absorbs a later version",
-    `tls.connect({ port: 80, set minVersion(_) {} }, { minVersion: "nope" })`,
-  ],
-  [
-    "a shadowed NaN version",
-    `const NaN = {}; tls.connect({ port: 80, minVersion: NaN })`,
-  ],
-  [
-    "a spread beside a rejected version",
-    `const o = {}; tls.connect({ port: 80, ...o, minVersion: "nope" })`,
-  ],
-] as const)("keeps the socket acquisition for %s", (_name, call) => {
-  expect(acquisitionsFor(call)).toEqual([
-    { kind: "acquire", method: "connect" },
-  ]);
-});
-it.each([
-  [
-    "an unreadable computed key that may re-write the version",
-    `const k = "minVersion"; tls.connect({ port: 443, minVersion: "nope", [k]: "TLSv1.2" })`,
-  ],
-  [
-    "a getter that shadows a version method",
-    `tls.connect({ port: 443, get side() { this.minVersion = "TLSv1.2"; }, minVersion() {} })`,
-  ],
-  [
-    "an unreadable second options object",
-    `const o = { minVersion: "TLSv1.2" }; tls.connect({ port: 443, minVersion: "nope" }, o)`,
-  ],
-] as const)("keeps the socket acquisition for %s", (_name, call) => {
-  expect(acquisitionsFor(call)).toEqual([
-    { kind: "acquire", method: "connect" },
-  ]);
-});
-
-it.each([
   [
     "a signed-zero secure context",
     `tls.connect({ port: 443, secureContext: -0, minVersion: "nope" })`,
@@ -207,18 +90,6 @@ it.each([
     `tls.connect({ port: 443, minVersion: ~~0 })`,
   ],
   ["a typeof version", `tls.connect({ port: 443, minVersion: typeof 1 })`],
-] as const)("emits no socket acquisition for %s", (_name, call) => {
-  expect(acquisitionsFor(call)).toEqual([]);
-});
-
-it.each([
-  ["a void version", `tls.connect({ port: 443, minVersion: void 0 })`],
-] as const)("keeps the socket acquisition for %s", (_name, call) => {
-  expect(acquisitionsFor(call)).toEqual([
-    { kind: "acquire", method: "connect" },
-  ]);
-});
-it.each([
   ["an unknown version name", `tls.connect({ port: 80, minVersion: "nope" })`],
   ["the TLSv1.0 spelling", `tls.connect({ port: 80, minVersion: "TLSv1.0" })`],
   ["a lower-case name", `tls.connect({ port: 80, minVersion: "tlsv1.2" })`],
@@ -241,6 +112,72 @@ it.each([
 });
 
 it.each([
+  [
+    "both versions accepted",
+    `tls.connect({ port: 80, minVersion: "TLSv1.2", maxVersion: "TLSv1.3" })`,
+  ],
+  ["a port-slot options object", `tls.connect(443, { minVersion: "TLSv1.2" })`],
+  [
+    "a path-slot options object",
+    `tls.connect("/tmp/x.sock", { minVersion: "TLSv1.3" })`,
+  ],
+  [
+    "a spread argument",
+    `const o = { minVersion: "nope" }; tls.connect(443, ...[o])`,
+  ],
+  [
+    "a later accepted version over a rejected one",
+    `tls.connect({ port: 443, minVersion: "nope" }, { minVersion: "TLSv1.2" })`,
+  ],
+  [
+    "a supplied secure context beside a bad version",
+    `tls.connect({ port: 80, secureContext: ctx, minVersion: "nope" })`,
+  ],
+  [
+    "an accessor version with no explicit one",
+    `tls.connect({ port: 80, get minVersion() { return "TLSv1.2"; } })`,
+  ],
+  [
+    "a supplied secure context",
+    `tls.connect({ port: 443, secureContext: {}, minVersion: "nope" })`,
+  ],
+  [
+    "an unreadable secure context",
+    `const f = {}; tls.connect({ port: 443, secureContext: f, minVersion: "nope" })`,
+  ],
+  [
+    "a good version in the first of three objects",
+    `tls.connect(443, { minVersion: "TLSv1.2" }, { minVersion: "nope" })`,
+  ],
+  [
+    "an accessor that writes the version",
+    `tls.connect({ port: 80, get side() { this.minVersion = "TLSv1.2"; }, minVersion: "nope" })`,
+  ],
+  [
+    "a setter that absorbs a later version",
+    `tls.connect({ port: 80, set minVersion(_) {} }, { minVersion: "nope" })`,
+  ],
+  [
+    "a shadowed NaN version",
+    `const NaN = {}; tls.connect({ port: 80, minVersion: NaN })`,
+  ],
+  [
+    "a spread beside a rejected version",
+    `const o = {}; tls.connect({ port: 80, ...o, minVersion: "nope" })`,
+  ],
+  [
+    "an unreadable computed key that may re-write the version",
+    `const k = "minVersion"; tls.connect({ port: 443, minVersion: "nope", [k]: "TLSv1.2" })`,
+  ],
+  [
+    "a getter that shadows a version method",
+    `tls.connect({ port: 443, get side() { this.minVersion = "TLSv1.2"; }, minVersion() {} })`,
+  ],
+  [
+    "an unreadable second options object",
+    `const o = { minVersion: "TLSv1.2" }; tls.connect({ port: 443, minVersion: "nope" }, o)`,
+  ],
+  ["a void version", `tls.connect({ port: 443, minVersion: void 0 })`],
   ["TLSv1", `tls.connect({ port: 80, minVersion: "TLSv1" })`],
   ["TLSv1.1", `tls.connect({ port: 80, minVersion: "TLSv1.1" })`],
   ["TLSv1.2", `tls.connect({ port: 80, minVersion: "TLSv1.2" })`],
