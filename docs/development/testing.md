@@ -1659,6 +1659,9 @@ revision and selects:
 - the boundary tests of a changed leaf adapter (the owner table in the same
   file), which reach their sources through the built CLI, the MCP server or a
   fake provider process;
+- the verifier CDP command inventory test, when present, for changes to
+  `.js`, `.mjs` or `.ts` files under `scripts/`. It scans the whole tree.
+  If no other test matches, the complete suite still runs;
 - tests whose text names a changed path;
 - for a removed test file, the test-project inventory test
   (`tests/boundary/filesystem/ciTestProjects.test.ts`) and the tests beside the
