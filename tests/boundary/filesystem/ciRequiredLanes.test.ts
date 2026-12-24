@@ -1717,6 +1717,7 @@ it("binds each canonical lane to its explicit fast and full workflow jobs", asyn
       ].map((name) => [name, { fast: [name], full: [name] }]),
     ),
   };
+  const sharedJobs = new Set(["static", "build", "windows-native-build"]);
   const flags = Object.keys(expected);
   expect(Object.keys(CI_LANES).sort()).toEqual([...flags].sort());
   const plan = (
@@ -1729,7 +1730,6 @@ it("binds each canonical lane to its explicit fast and full workflow jobs", asyn
     tier,
     test_mode: "full",
     test_shard_job: "test-shard",
-    windows_test_candidates: "",
   });
   const full = plan("full", flags);
   const empty = plan("fast", []);
@@ -1747,7 +1747,7 @@ it("binds each canonical lane to its explicit fast and full workflow jobs", asyn
       const condition = z.string().parse(job?.if);
       for (const [scenario, outputs, admitted] of [
         ["only", only, required.fast.includes(name)],
-        ["others", others, name === "static" || name === "build"],
+        ["others", others, sharedJobs.has(name)],
         ["empty", empty, name === "static"],
         ["full", full, required.full.includes(name)],
       ] as const) {

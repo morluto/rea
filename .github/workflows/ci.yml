@@ -966,8 +966,8 @@ jobs:
 
   windows-native-build:
     name: Build bundled Windows x64 native controls
-    needs: [changes, static]
-    if: needs.changes.outputs.runtime == 'true' || needs.changes.outputs.windows_test_candidates != ''
+    needs: [changes, static, build]
+    if: needs.changes.outputs.runtime == 'true' || needs.build.outputs.windows_curated == 'true'
     runs-on: ubuntu-26.04-arm
     timeout-minutes: 10
     steps:
@@ -1036,7 +1036,7 @@ jobs:
             .cache/windows-process-boundary/
           key: ${{ steps.windows-native-cache.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: &windows-curated-artifacts needs.changes.outputs.package == 'true' || needs.changes.outputs.windows_test_candidates != ''
+        if: &windows-curated-artifacts needs.build.outputs.windows_curated == 'true'
         with:
           name: windows-native-inspection-fixture
           path: .cache/windows-native-inspection-fixture/
