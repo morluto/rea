@@ -503,6 +503,8 @@
 
 - Report truncated NSO segments with their file offset and available and required byte counts. [#21392](https://github.com/morluto/rea/pull/21392). Thanks @XiaoBinGan.
 
+- Count zero mip padding as level alignment in KTX2 files that use PVRTC, ASTC 3D, A8, single-plane 4:2:2, packed 16-bit or ARM extension formats, so their coverage is no longer reported as unknown. Thanks @mvanhorn.
+
 - Report Android DTBO files cut before the final signature byte as truncated. [#21577](https://github.com/morluto/rea/pull/21577). Thanks @XiaoBinGan.
 
 - Report a kernel configuration as incomplete when its embedded gzip signature ends after the first byte. [#21681](https://github.com/morluto/rea/pull/21681). Thanks @XiaoBinGan.
