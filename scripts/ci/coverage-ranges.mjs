@@ -341,6 +341,11 @@ function transform([statements, functions, branches], convert, format) {
   return true;
 }
 
+export function hasDenseIds(keys) {
+  const lastIndex = keys.length - 1;
+  return lastIndex < 0 || keys[lastIndex] === String(lastIndex);
+}
+
 export function packRanges(tables) {
   const lines = { previous: 0 };
   return transform(tables, (range) => pack(range, lines), "pack");

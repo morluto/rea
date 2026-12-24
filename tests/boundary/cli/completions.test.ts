@@ -441,6 +441,50 @@ it("refuses a second shell", async () => {
 });
 
 workspaceCliTest(
+  "honors structured output for completion argument errors",
+  async ({ processes, workspace }) => {
+    const run = (args: string[]) =>
+      processes.run(process.execPath, [resolve("scripts/rea.mjs"), ...args], {
+        env: { ...process.env, ...workspace.environment },
+      });
+
+    for (const args of [
+      ["--json", "completions", "bogus"],
+      ["completions", "bogus", "--json"],
+    ]) {
+      const reply = await run(args);
+      expect(reply.exitCode).toBe(1);
+      expect(reply.stderr).toBe("");
+      expect(JSON.parse(reply.stdout)).toEqual({
+        code: "INVALID_SHELL",
+        message: "Unknown shell 'bogus'. Supported: bash, fish, nushell, zsh",
+      });
+    }
+
+    const extraShell = await run(["completions", "bash", "fish", "--json"]);
+    expect(extraShell.exitCode).toBe(1);
+    expect(extraShell.stderr).toBe("");
+    expect(JSON.parse(extraShell.stdout)).toMatchObject({
+      code: "PARSE_ERROR",
+    });
+
+    const lines = await run(["completions", "bogus", "--format", "jsonl"]);
+    expect(lines.exitCode).toBe(1);
+    expect(lines.stderr).toBe("");
+    expect(JSON.parse(lines.stdout)).toMatchObject({
+      type: "error",
+      ok: false,
+      result: { code: "INVALID_SHELL" },
+    });
+
+    const script = await run(["completions", "bash"]);
+    expect(script.exitCode).toBe(0);
+    expect(script.stderr).toBe("");
+    expect(script.stdout).toContain('export COMPLETE="bash"');
+  },
+);
+
+workspaceCliTest(
   "explains zsh completion initialization in public help",
   async ({ processes, workspace }) => {
     const environment = {
@@ -563,6 +607,60 @@ printf 'doctor=%s\\n' "\${COMPREPLY[*]}"
     expect(result.stdout).toContain(
       "doctor=--format --json --full-output --help --timings\n",
     );
+  },
+);
+
+workspaceCliTest.skipIf(process.platform === "win32")(
+  "falls back to filenames in Fish without mixing them into explicit candidates",
+  async ({ processes, workspace, skip }) => {
+    try {
+      const version = await processes.run("fish", ["--version"]);
+      expect(version.exitCode, version.stderr).toBe(0);
+    } catch (cause) {
+      if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
+        skip("Fish is not installed");
+      throw cause;
+    }
+
+    for (const path of [
+      "sample file.txt",
+      "yaml-backup",
+      "inspect-byte-entropy-draft",
+    ])
+      await workspace.write(path, "fixture");
+    const result = await processes.run(
+      "fish",
+      [
+        "--no-config",
+        "-c",
+        `
+function rea
+    "$REA_TEST_NODE" "$REA_TEST_DISPATCHER" $argv
+end
+rea completions fish | source; or exit 1
+printf 'path=%s\n' (complete -C 'rea inspect-byte-entropy sam')
+printf 'format=%s\n' (complete -C 'rea inspect-byte-entropy --format y')
+complete -C 'rea inspect-byte-ent'
+`,
+      ],
+      {
+        cwd: workspace.root,
+        env: {
+          ...process.env,
+          ...workspace.environment,
+          REA_LOG_LEVEL: "silent",
+          REA_TEST_NODE: process.execPath,
+          REA_TEST_DISPATCHER: resolve("scripts/rea.mjs"),
+        },
+      },
+    );
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(result.stderr).toBe("");
+    expect(result.stdout).toContain("path=sample file.txt\n");
+    expect(result.stdout).toContain("format=yaml\n");
+    expect(result.stdout).toContain("inspect-byte-entropy\t");
+    expect(result.stdout).not.toContain("yaml-backup");
+    expect(result.stdout).not.toContain("inspect-byte-entropy-draft");
   },
 );
 

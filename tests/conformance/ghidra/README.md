@@ -144,8 +144,10 @@ no-overwrite CLI delivery. It checks the target and project files for changes.
   and analyzes it through the real read-only TCP provider. The verifier starts
   the session with `REA_GHIDRA_DECOMPILE_TIMEOUT_SECONDS=20`, overriding any
   value in the caller's environment, and lowers the runtime setting
-  `ghidra.decompile_timeout_seconds` to 1 within the session. Ghidra's own
-  decompiler stops at that limit with no injection: `analyze_function` returns
+  `ghidra.decompile_timeout_seconds` to 1 within the session. The bridge still
+  returns a decompile it completed under the same payload limit, so the verifier
+  checks that reuse and then selects a payload limit it has not used. Ghidra's
+  own decompiler stops at the deadline with no injection: `analyze_function` returns
   the listing facets with pseudocode unavailable and a live cache policy,
   `procedure_pseudo_code` fails with a message naming the setting, and after
   the limit is restored to 20 the same session decompiles `rea_slow` and

@@ -151,6 +151,7 @@ import ghidra.program.model.pcode.VarnodeAST;
 import ghidra.program.util.ContextEvaluatorAdapter;
 import ghidra.program.util.SymbolicPropogator;
 import ghidra.program.util.VarnodeContext;
+import ghidra.util.SystemUtilities;
 import ghidra.util.UndefinedFunction;
 import ghidra.util.exception.CancelledException;
 import ghidra.util.task.TaskMonitor;
@@ -762,6 +763,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
             result.addProperty("existing_project", true);
         } else result.addProperty("analysis_complete", !timedOut);
         result.addProperty("analysis_timed_out", timedOut);
+        result.addProperty("analysis_threads", SystemUtilities.getDefaultThreadPoolSize());
         result.add("capabilities", GSON.toJsonTree(
             java.util.Arrays.stream(CAPABILITIES)
                 .filter(value -> !readOnly || !isMutatingOperation(value))
@@ -2391,7 +2393,8 @@ public final class ReaGhidraBridge extends HeadlessScript {
     private static final int MIN_C_PARENTHESIS_DEPTH = 1;
     private static final int DEFAULT_C_PARENTHESIS_DEPTH = 8;
     private static final int MAX_C_PARENTHESIS_DEPTH = 12;
-    private record ParsedCallerC(CParser parser, JsonArray droppedQualifiers, Set<String> soleParameterIdentifiers) {}
+    private record ParsedCallerC(CParser parser, JsonArray droppedQualifiers, Set<String> soleParameterIdentifiers,
+        CToken groupedName) {}
     private static final CategoryPath CALLER_DEFINED_TYPES = new CategoryPath("/rea_caller_defined");
     private record UnappliedCToken(Pattern spelling, String construct, String droppedQualifier) {
         boolean refused() { return droppedQualifier == null; }
@@ -2532,7 +2535,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
     }
 
     private record AdmittedCallerC(JsonArray droppedQualifiers, boolean terminated, boolean endsInLineComment,
-        Set<String> soleParameterIdentifiers) {}
+        Set<String> soleParameterIdentifiers, CToken groupedName) {}
 
     private static final Pattern PACK_VALUE = Pattern.compile("0|[1-9][0-9]*");
 
@@ -2689,6 +2692,24 @@ public final class ReaGhidraBridge extends HeadlessScript {
         };
     }
 
+    private static final String FUNCTION_RESULT = "a function that returns a function";
+
+    private static CToken groupedFunctionName(List<CToken> group, CToken opening, String field, String code) {
+        CToken name = null;
+        for (CToken token : group) {
+            if (token.is("(") || token.is(")") || C_CALLING_CONVENTION.matcher(token.text()).matches()) continue;
+            if (name == null && token.is("*"))
+                throw refusedConstruct(code, field, "a function-pointer declarator", token.line(), token.column());
+            if (name != null && token.is("["))
+                throw refusedConstruct(code, field, "an array declarator", token.line(), token.column());
+            if (name != null || !token.isIdentifier())
+                throw refusedConstruct(code, field, FUNCTION_RESULT, opening.line(), opening.column());
+            name = new CToken(token.text(), opening.line(), opening.column());
+        }
+        if (name == null) throw refusedConstruct(code, field, FUNCTION_RESULT, opening.line(), opening.column());
+        return name;
+    }
+
     private static AdmittedCallerC admitCallerC(
             String text, String field, boolean declarations, String code, int maxParenthesisDepth) {
         final int start = 0, tag = 1, named = 2, body = 3, afterBody = 4, typedef = 5;
@@ -2716,6 +2737,9 @@ public final class ReaGhidraBridge extends HeadlessScript {
         boolean functionParameters = false;
         List<CToken> slot = new ArrayList<>();
         Set<String> soleParameters = new HashSet<>();
+        List<CToken> group = new ArrayList<>();
+        CToken groupedName = null;
+        boolean severalDeclarators = false;
         for (CToken next = tokens.next(false); next != null; next = tokens.next(false)) {
             String token = next.text();
             int line = next.line(), column = next.column();
@@ -2775,6 +2799,15 @@ public final class ReaGhidraBridge extends HeadlessScript {
                     throw refusedConstruct(code, field, "a default argument or initializer", line, column);
                 if (previous.equals("(") && token.equals("*"))
                     throw refusedConstruct(code, field, "a function-pointer declarator", line, column);
+                if (parentheses == 0 && token.equals("["))
+                    throw refusedConstruct(code, field, "an array declarator", line, column);
+                if (slotOpen) group.add(next);
+                if (parentheses == 0 && token.equals(",")) severalDeclarators = true;
+                if (parentheses == 1 && previous.equals(")") && token.equals("(") && !severalDeclarators) {
+                    if (groupedName != null)
+                        throw refusedConstruct(code, field, FUNCTION_RESULT, line, column);
+                    groupedName = groupedFunctionName(group, next, field, code);
+                }
                 if (token.equals(";")) ended = true;
                 previous = token;
                 continue;
@@ -2881,7 +2914,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
             throw new RequestFailure("parenthesis_depth_limit", field + " nests parentheses " + deepest +
                 " levels deep, first beyond " + maxParenthesisDepth + " at line " + beyondLine + ", column " + beyondColumn,
                 null, deepest);
-        return new AdmittedCallerC(dropped, ended, tokens.endsInLineComment, soleParameters);
+        return new AdmittedCallerC(dropped, ended, tokens.endsInLineComment, soleParameters, groupedName);
     }
 
     private static final int MAX_C_TYPE_DEPTH = 256;
@@ -3027,7 +3060,8 @@ public final class ReaGhidraBridge extends HeadlessScript {
                 parser.getComposites(), parser.getEnums(), parser.getTypes(), parser.getFunctions()))
             for (Map.Entry<String, DataType> parsedType : parsedTypes.entrySet())
                 requireBoundedTypeDepth(parsedType.getValue(), parsedType.getKey(), field);
-        return new ParsedCallerC(parser, admitted.droppedQualifiers(), admitted.soleParameterIdentifiers());
+        return new ParsedCallerC(
+            parser, admitted.droppedQualifiers(), admitted.soleParameterIdentifiers(), admitted.groupedName());
     }
 
     private void requireUnambiguousType(DataType type) {
@@ -3088,6 +3122,9 @@ public final class ReaGhidraBridge extends HeadlessScript {
             !(functions.values().iterator().next() instanceof FunctionDefinitionDataType prototype))
             throw new RequestFailure(code, "signature must be one C function prototype without function-pointer parameters; found " +
                 functions.size() + " function declarators");
+        CToken grouped = parsed.groupedName();
+        if (grouped != null && !grouped.text().equals(prototype.getName()))
+            throw refusedConstruct(code, "signature", FUNCTION_RESULT, grouped.line(), grouped.column());
         requireCallerParameters(prototype, parsed.soleParameterIdentifiers(), "signature", code);
         for (ParameterDefinition parameter : prototype.getArguments())
             requireUnambiguousType(parameter.getDataType());
