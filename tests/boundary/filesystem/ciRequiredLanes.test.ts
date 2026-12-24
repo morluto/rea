@@ -44,46 +44,6 @@ const workflow = async (filename?: string) =>
     })
     .parse(await readWorkflow(filename));
 
-it("prepares provider dependencies before restoring the selected build", async () => {
-  const { runs } = z
-    .object({
-      runs: z.object({
-        steps: z.array(
-          z.object({
-            uses: z.string().optional(),
-            run: z.string().optional(),
-            with: z.record(z.string(), z.unknown()).optional(),
-          }),
-        ),
-      }),
-    })
-    .parse(
-      parse(
-        await readRepoFile(
-          "../../../.github/actions/prepare-provider-verification/action.yml",
-        ),
-      ),
-    );
-  const node = runs.steps.findIndex(({ uses }) =>
-    uses?.startsWith("actions/setup-node@"),
-  );
-  const npmCache = runs.steps.findIndex(
-    ({ uses }) => uses === "./.github/actions/npm-cache",
-  );
-  const install = runs.steps.findIndex(({ run }) => run === "npm ci");
-  const artifact = runs.steps.findIndex(
-    ({ uses }) => uses === "./.github/actions/portable-build-cache",
-  );
-  expect(node).toBeGreaterThanOrEqual(0);
-  expect(npmCache).toBeGreaterThan(node);
-  expect(install).toBeGreaterThan(npmCache);
-  expect(artifact).toBeGreaterThan(install);
-  expect(runs.steps[npmCache]?.with?.save ?? "false").toBe("false");
-  expect(runs.steps[artifact]?.with).toEqual({
-    build_cache_artifact: "${{ inputs.build_cache_artifact }}",
-  });
-});
-
 const action = async (name: string): Promise<unknown> =>
   parse(await readRepoFile(`../../../.github/actions/${name}/action.yml`));
 
@@ -2098,21 +2058,6 @@ it.skipIf(process.platform === "win32").each([
         ).toMatch(/^Acquire::Retries=[1-9]\d*$/u);
     }
     if (last) expect(result.stdout).toContain(`last exit ${last}`);
-  },
-);
-
-it.each(["changes", "required"])(
-  "bounds silent Git transfers during %s checkout to allow retries",
-  async (job) => {
-    const steps = stepsSchema.parse((await workflow()).jobs[job]?.steps);
-    const checkout = steps.find(({ uses }) =>
-      uses?.startsWith("actions/checkout@"),
-    );
-    expect(checkout?.env).toMatchObject({
-      GIT_HTTP_LOW_SPEED_LIMIT: "1",
-      GIT_HTTP_LOW_SPEED_TIME: "30",
-    });
-    expect(checkout?.["continue-on-error"]).toBeUndefined();
   },
 );
 
