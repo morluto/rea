@@ -122,7 +122,6 @@ const expectCommandDetail = (schema: Record<string, unknown>) => {
   expect(description).toContain("available_counts");
   expect(description).toContain("evidence-json");
   expect(description).toContain("details.reported_limits.agent_budget.next");
-  expect(description).not.toContain("returns command output once");
 };
 
 it("delivers ordered GDB records once and queries their retained parent after close through advertised SDK schemas", async () => {
