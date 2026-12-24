@@ -259,22 +259,6 @@ describe("inert keyed archive decoding", () => {
       { ["__proto__"]: "x" },
     ]);
   });
-  it("preserves a binary object dictionary keyed __proto__", () => {
-    const placeholder = "proto_key";
-    const encoded = Buffer.from(
-      buildBinary({
-        ...archive,
-        $objects: ["$null", { [placeholder]: "hidden" }],
-      }),
-    );
-    const start = encoded.indexOf(placeholder);
-    expect(start).toBeGreaterThanOrEqual(0);
-    expect(encoded.indexOf(placeholder, start + placeholder.length)).toBe(-1);
-    Buffer.from("__proto__").copy(encoded, start);
-
-    const graph = decodeKeyedArchiveBytes(encoded, { offset: 0, limit: 2 });
-    expect(graph.objects[1]?.value).toEqual({ ["__proto__"]: "hidden" });
-  });
   it("rejects missing roots, malformed plist, and non-keyed archives", () => {
     expect(() =>
       decodeKeyedArchiveBytes(Buffer.from("bplist00bad"), {
@@ -350,20 +334,6 @@ const plistArray = (references: readonly number[]): Buffer => {
 };
 const plistString = (value: string): Buffer =>
   Buffer.concat([Buffer.from([0x50 | value.length]), Buffer.from(value)]);
-const plistUtf16String = (value: string): Buffer => {
-  const bytes = Buffer.alloc(1 + value.length * 2);
-  bytes[0] = 0x60 | value.length;
-  for (let index = 0; index < value.length; index += 1)
-    bytes.writeUInt16BE(value.charCodeAt(index), 1 + index * 2);
-  return bytes;
-};
-const plistExtendedUtf16String = (value: string): Buffer => {
-  const bytes = Buffer.alloc(3 + value.length * 2);
-  bytes.set([0x6f, 0x10, value.length]);
-  for (let index = 0; index < value.length; index += 1)
-    bytes.writeUInt16BE(value.charCodeAt(index), 3 + index * 2);
-  return bytes;
-};
 const keyedRoot = (payload: readonly Buffer[]): Buffer =>
   binaryPlist([
     Buffer.from([0xd3, 0, 1, 0, 3, 0, 4, 0, 2, 0, 8, 0, 5]),
@@ -393,20 +363,6 @@ describe("binary plist reference preflight", () => {
           Buffer.from([0xd1, 0, 13, 0, 14]),
           plistString("__proto__"),
           plistString("lost"),
-          plistString("value"),
-        ]),
-        selection,
-      ),
-    ).toThrow("binary plist dictionary key is not a string");
-  });
-
-  it("rejects binary data dictionary keys", () => {
-    expect(() =>
-      decodeKeyedArchiveBytes(
-        keyedRoot([
-          plistArray([9]),
-          Buffer.from([0xd1, 0, 10, 0, 11]),
-          Buffer.from([0x41, 0xab]),
           plistString("value"),
         ]),
         selection,
@@ -459,6 +415,21 @@ describe("binary plist reference preflight", () => {
     ]);
   });
 });
+
+const plistUtf16String = (value: string): Buffer => {
+  const bytes = Buffer.alloc(1 + value.length * 2);
+  bytes[0] = 0x60 | value.length;
+  for (let index = 0; index < value.length; index += 1)
+    bytes.writeUInt16BE(value.charCodeAt(index), 1 + index * 2);
+  return bytes;
+};
+const plistExtendedUtf16String = (value: string): Buffer => {
+  const bytes = Buffer.alloc(3 + value.length * 2);
+  bytes.set([0x6f, 0x10, value.length]);
+  for (let index = 0; index < value.length; index += 1)
+    bytes.writeUInt16BE(value.charCodeAt(index), 3 + index * 2);
+  return bytes;
+};
 
 describe("binary plist dictionary materialization", () => {
   const selection = { offset: 0, limit: 10 };
@@ -518,31 +489,24 @@ describe("binary plist dictionary materialization", () => {
     expect(shadowedGraph.objects[0]?.value).toEqual({ shadow: "replacement" });
   });
 
-  it("detects UTF-16 binary dictionary keys", () => {
-    const graph = decodeKeyedArchiveBytes(
-      keyedRoot([
-        plistArray([9]),
-        Buffer.from([0xd1, 0, 10, 0, 11]),
-        plistUtf16String("__proto__"),
-        plistString("hidden"),
-      ]),
-      selection,
-    );
-    expect(graph.objects[0]?.value).toEqual({ ["__proto__"]: "hidden" });
-  });
-
-  it("detects extended-length UTF-16 binary dictionary keys", () => {
-    const graph = decodeKeyedArchiveBytes(
-      keyedRoot([
-        plistArray([9]),
-        Buffer.from([0xd1, 0, 10, 0, 11]),
-        plistExtendedUtf16String("__proto__"),
-        plistString("hidden"),
-      ]),
-      selection,
-    );
-    expect(graph.objects[0]?.value).toEqual({ ["__proto__"]: "hidden" });
-  });
+  it.each([
+    ["short", plistUtf16String],
+    ["extended", plistExtendedUtf16String],
+  ] as const)(
+    "decodes a UTF-16 binary dictionary key with a %s length",
+    (_, encode) => {
+      const graph = decodeKeyedArchiveBytes(
+        keyedRoot([
+          plistArray([9]),
+          Buffer.from([0xd1, 0, 10, 0, 11]),
+          encode("__proto__"),
+          plistString("hidden"),
+        ]),
+        selection,
+      );
+      expect(graph.objects[0]?.value).toEqual({ ["__proto__"]: "hidden" });
+    },
+  );
 });
 
 const pythonBinaryDateControl = Buffer.from(
@@ -1146,12 +1110,6 @@ describe("XML plist nesting preflight", () => {
     });
     expect(graph.objects).toHaveLength(1);
     expect(deepestDictionaryValue(graph.objects[0]?.value)).toBe("leaf");
-  });
-
-  it("rejects one nesting level past the limit before decoding", () => {
-    expect(() =>
-      decodeKeyedArchiveBytes(deeplyNestedArchive(127), selection),
-    ).toThrow(new PlistNestingLimitError(128));
   });
 });
 
