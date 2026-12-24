@@ -75,16 +75,39 @@ async function copyEntry(hash) {
   };
 }
 
+const MAX_CONCURRENT_COPIES = 4;
+
+async function copyEntries(hashes) {
+  const entries = new Map();
+  let failure;
+  let next = 0;
+  const workers = Array.from(
+    { length: Math.min(MAX_CONCURRENT_COPIES, hashes.length) },
+    async () => {
+      while (failure === undefined && next < hashes.length) {
+        const hash = hashes[next++];
+        try {
+          const entry = await copyEntry(hash);
+          if (entry) entries.set(hash, entry);
+        } catch (error) {
+          failure = error;
+        }
+      }
+    },
+  );
+  await Promise.all(workers);
+  if (failure !== undefined) throw failure;
+  return entries;
+}
+
 async function snapshot(tasks) {
   await mkdir(output, { recursive: true });
   let files = 0;
   let bytes = 0;
-  const available = new Set();
+  let available;
   try {
-    for (const hash of new Set(tasks.map((task) => task.hash))) {
-      const entry = await copyEntry(hash);
-      if (!entry) continue;
-      available.add(hash);
+    available = await copyEntries([...new Set(tasks.map((task) => task.hash))]);
+    for (const entry of available.values()) {
       files += entry.files;
       bytes += entry.bytes;
     }

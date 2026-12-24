@@ -233,6 +233,53 @@ it("records cold caches and omits whole entries with missing required companions
   }
 });
 
+it("copies independent cache entries concurrently while publishing the complete snapshot", async () => {
+  const root = await fixture();
+  const tasks = Array.from({ length: 8 }, (_, index) => ({
+    taskId: `task-${index}`,
+    hash: (index + 1).toString(16).padStart(16, "0"),
+  }));
+  for (const { hash } of tasks) await entry(root, hash);
+  const preload = join(root, "copy-concurrency.mjs");
+  const report = join(root, "copy-concurrency.json");
+  await writeFile(
+    preload,
+    `
+import fs from "node:fs/promises";
+import { writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+const copy = fs.copyFile;
+let active = 0;
+let max = 0;
+fs.copyFile = async (...args) => {
+  active++;
+  max = Math.max(max, active);
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  active--;
+  return copy(...args);
+};
+syncBuiltinESMExports();
+process.on("exit", () => writeFileSync(${JSON.stringify(report)}, JSON.stringify({ max })));
+`,
+  );
+  const result = run(
+    root,
+    "snapshot",
+    { tasks },
+    {
+      NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --import=${pathToFileURL(preload).href}`,
+    },
+  );
+  expect(result.status, result.stderr).toBe(0);
+  expect(JSON.parse(await readFile(report, "utf8")).max).toBeGreaterThan(1);
+  expect(JSON.parse(result.stdout)).toMatchObject({
+    tasks: 8,
+    files: 25,
+    missing_tasks: [],
+  });
+  expect(await payload(root)).toHaveLength(24);
+});
+
 it("rejects non-file cache companions and cleans up already copied entries", async () => {
   const root = await fixture();
   await entry(root, first.hash);
