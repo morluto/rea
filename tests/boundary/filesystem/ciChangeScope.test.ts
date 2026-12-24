@@ -695,6 +695,7 @@ it.each([
   "artifacts.d.mts",
   "artifacts.mjs",
   "coverage-blob-reporter.mjs",
+  "coverage-files-reporter.mjs",
   "coverage-merge-provider.mjs",
   "coverage-ranges.mjs",
   "failure-report.d.mts",
@@ -703,6 +704,7 @@ it.each([
   "github-api.mjs",
   "job-timings.mjs",
   "job-timings-batch.mjs",
+  "junit-reporter.mjs",
   "pr-ci-health.d.mts",
   "pr-ci-health.mjs",
   "test-progress-reporter.mjs",
@@ -807,6 +809,7 @@ it("retains runtime checks when the static task context recorder changes with th
 it.each([
   ["scripts/ci/static-check-report.mjs", "scripts/ci/plan.mjs"],
   ["scripts/ci/duplicate-report-path.mjs", "scripts/ci/new-qualification.mjs"],
+  ["scripts/ci/junit-reporter.mjs", "scripts/ci/other-reporter.mjs"],
 ])("retains runtime checks when %s changes with %s", async (file, shared) => {
   expect(await classifyPaths([file, shared])).toMatchObject({
     code: true,
