@@ -62,10 +62,7 @@ const addressNameFailure = z
 const addressNameConflict = z.strictObject({
   namespace: z.string().min(1).nullable(),
   name: z.string().min(1),
-  requested_by: z
-    .array(nativeAddressObservationSchema)
-    .min(1)
-    .refine(distinct, "Requesting addresses are distinct"),
+  requested_by: z.array(nativeAddressObservationSchema).min(1),
   held_by: z
     .array(nativeAddressObservationSchema)
     .refine(distinct, "Holding addresses are distinct"),
