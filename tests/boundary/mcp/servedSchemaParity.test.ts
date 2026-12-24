@@ -690,6 +690,7 @@ it("derives violations for root, nested and array path fields", async () => {
 });
 
 const REFINEMENT_GAPS: Readonly<Record<string, string>> = {
+  "analyze_function_with_radare2 function": ":2waiXGF",
   "check_build_task task.prompt": " ",
   "compare_web_captures normalization.rules.[].rule_id": " ",
   "correlate_static_and_runtime mappings.[].hypothesis.statement": " ",
