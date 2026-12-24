@@ -154,6 +154,8 @@ processTest.for([false, true])(
       loader,
       `import { registerHooks } from "node:module";
 registerHooks({ load(url, context, nextLoad) {
+  if (url.startsWith(${JSON.stringify(new URL("../../evaluation/model-evals/", import.meta.url).href)}))
+    throw new Error("Loaded evaluation modules before the version check passed");
   if (url === ${JSON.stringify(new URL("../../../dist/process/OwnedCommand.js", import.meta.url).href)})
     return { format: "module", shortCircuit: true, source: ${JSON.stringify(source)} };
   return nextLoad(url, context);

@@ -152,7 +152,9 @@ rea analyze /absolute/path/to/app.asar \
 REA inventories and verifies the complete artifact, including unselected bytes,
 but allocates source text and performs static analysis only for selected files.
 Include supporting manifests, HTML or source maps explicitly when needed;
-imports do not expand the selection. Paths must match relevant inventoried
+imports do not expand the selection. The one exception is the `package.json`
+nearest to a selected source: REA reads it only to tell whether the source is a
+CommonJS or an ES module, and a limitation names it. The file stays unselected. Paths must match relevant inventoried
 files exactly, including nested ASAR prefixes. Unknown paths, aliases and globs
 return an `invalid_request` correction. Selected files are analyzed in request
 order before unselected scopes are projected. Repeated paths preserve the
@@ -1195,7 +1197,7 @@ a `trace-javascript-semantics` query for the `Number` boundary can return
 trace the new Evidence. Use `--source-path` to narrow the analysis if needed.
 Changing only `--detail` changes delivery and cannot recover skipped analysis.
 
-Member-mutation analysis also has a work allowance of 524,288 alias states
+Member-mutation analysis also has a work allowance of 1,048,576 alias states
 per source, selected by the `javascript.member_mutation_alias_states` setting
 (1 to 8,388,608). Change it with `update_analysis_settings` on MCP, or with
 `REA_JAVASCRIPT_MEMBER_MUTATION_ALIAS_STATES` for CLI or future REA processes;
@@ -1203,9 +1205,9 @@ it applies to the next `analyze_javascript_application`, `analyze_web_bundle`
 or `import-reference-source` operation. It is not a `semantic_precision` field.
 A source whose alias histories exceed it is refused with a
 `resource_constraint` that names the setting, its effective value and source,
-instead of exhausting the worker heap. Each scheduled state retains about
-1–2 KiB of worker heap until its query finishes, so a raised allowance usually
-needs a larger `max_heap_mb` too. In `analyze_javascript_application`, a
+instead of exhausting the worker heap. The default covers a 5 MB, 1,153-module
+Webpack bundle within the default 1 GiB heap. An allowance well above it can
+need a larger `max_heap_mb` too. In `analyze_javascript_application`, a
 source refused during the semantic phase keeps its completed static facts. One
 refused during the static phase still counts as parsed and keeps its
 syntax-level facts: parse status `partial`, syntax coverage,

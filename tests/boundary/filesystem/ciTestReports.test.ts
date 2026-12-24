@@ -1586,9 +1586,10 @@ function readGroupedShard(report: string, firstLine: number) {
     .parse(report.split(":"));
   const decode = (value: string) =>
     zstdDecompressSync(Buffer.from(value, "base64")).toString();
+  const rawHits = decode(indexed);
   const [digest, order, rows] = z
     .tuple([z.string(), z.array(z.number()), z.array(z.unknown())])
-    .parse(JSON.parse(decode(indexed)));
+    .parse(JSON.parse(rawHits));
   const names = order.map((id) => ["first.ts", "second.ts"][id]!);
   expect(digest).toBe(hash("sha256", JSON.stringify(names)));
   const counters = Object.fromEntries(names.map((name, i) => [name, rows[i]]));
@@ -1601,11 +1602,23 @@ function readGroupedShard(report: string, firstLine: number) {
     [[], []],
     [[], []],
   ]);
-  const alternate = zstdCompressSync(raw, {
-    params: { [constants.ZSTD_c_checksumFlag]: 1 },
-  }).toString("base64");
+  const reframe = (data: string) =>
+    zstdCompressSync(data, {
+      params: { [constants.ZSTD_c_checksumFlag]: 1 },
+    }).toString("base64");
+  const alternate = reframe(raw);
+  const alternateHits = reframe(rawHits);
   expect(alternate).not.toBe(locations);
-  return { locations, hits, counters, reframed: `v20:${alternate}:${indexed}` };
+  expect(alternateHits).not.toBe(indexed);
+  return {
+    locations,
+    hits,
+    counters,
+    reframed: {
+      locations: `v20:${alternate}:${indexed}`,
+      counters: `v20:${locations}:${alternateHits}`,
+    },
+  };
 }
 
 it("shares coverage locations across file orders and refreshes changed locations", async () => {
@@ -1712,7 +1725,7 @@ it("shares coverage locations across file orders and refreshes changed locations
         ),
         ...[15, 16, 17, 18].map((version) => `v${version}:${keyedRanges}`),
         `v19:${locations}:${hits}`,
-        reframed,
+        ...Object.values(reframed),
       ],
     };
   };
@@ -1749,7 +1762,7 @@ it("shares coverage locations across file orders and refreshes changed locations
   await provider.mergeReports([backward.v2, forward.v2, moved.report]);
   const legacy = zstdCompressSync(JSON.stringify(second)).toString("base64");
   await provider.mergeReports([first, legacy, moved.report]);
-  const pair = [backward.reframed, forward.report];
+  const pair = [backward.reframed.locations, forward.report];
   await expectLocationReuse(provider, pair, moved.report);
   expect(results).toEqual([
     ...Array(backward.versions.length + 2).fill([{ 9: 33 }, { 1: 5, 2: 7 }]),
@@ -2319,6 +2332,12 @@ it("matches Istanbul for repeated hits and files that need location merging", as
       path: "duplicate-after-first.ts",
       statementMap: { 0: loc, 1: later, 2: other, 3: later },
       s: { 0: hits, 1: 100, 2: hits, 3: hits },
+    });
+    map.addFileCoverage({
+      ...file,
+      path: "duplicate-after-line-reversal.ts",
+      statementMap: { 0: loc, 1: other, 2: later, 3: loc },
+      s: { 0: 100, 1: hits, 2: hits, 3: hits },
     });
     map.addFileCoverage({
       ...file,
