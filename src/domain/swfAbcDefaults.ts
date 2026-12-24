@@ -18,6 +18,9 @@ export const abcDefaultValue = (
   let source: string | null = null;
   if (index !== 0) {
     switch (kind) {
+      case 0:
+        source = "undefined";
+        break;
       case 1: {
         const text = entry(pools.strings);
         source = stringValue(text, reserve).text;
@@ -44,9 +47,6 @@ export const abcDefaultValue = (
         break;
       case 12:
         source = "null";
-        break;
-      case 13:
-        source = "undefined";
         break;
       default:
         if ([5, 8, 22, 23, 24, 25, 26].includes(kind))
