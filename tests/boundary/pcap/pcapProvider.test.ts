@@ -429,7 +429,16 @@ it("reports a non-capture file as unsupported", async () => {
   });
 });
 
-it.for(["mime", "mp4", "json", "rfc7468", "ruby_marshal", "tnef"])(
+it.for([
+  "ber",
+  "mime",
+  "mp4",
+  "json",
+  "m_module",
+  "rfc7468",
+  "ruby_marshal",
+  "tnef",
+])(
   "refuses a file capinfos opens as the whole-file %s type",
   async (fileType) => {
     const launches = { capinfos: 0, tshark: 0 };

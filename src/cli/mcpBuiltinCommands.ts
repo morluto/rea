@@ -55,7 +55,7 @@ export const reportUnknownMcpSubcommand = (
   stdoutIsTerminal: boolean,
 ): boolean => {
   const started = performance.now();
-  const { arguments: arguments_, command } = global;
+  const { arguments: arguments_, command, globalsEnd } = global;
   const [entry, subcommand] = command;
   const outputValues = new Set(global.outputValues.map(({ index }) => index));
   if (
@@ -64,7 +64,9 @@ export const reportUnknownMcpSubcommand = (
     MCP_SUBCOMMANDS.has(subcommand) ||
     arguments_.some(
       (token, index) =>
-        !outputValues.has(index) && PRECEDING_BUILTIN_FLAGS.has(token),
+        index < globalsEnd &&
+        !outputValues.has(index) &&
+        PRECEDING_BUILTIN_FLAGS.has(token),
     )
   )
     return false;

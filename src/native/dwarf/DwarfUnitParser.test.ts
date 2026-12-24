@@ -40,7 +40,9 @@ const walk = (
       extra.infoFileOffset === undefined ? 0x100 : extra.infoFileOffset,
     pageOffset: extra.pageOffset ?? 0,
     pageLimit: extra.pageLimit ?? 32,
-    debugRelocationsUnapplied: extra.debugRelocationsUnapplied ?? false,
+    ...(extra.debugRelocationsUnapplied === true
+      ? { relocate: () => null }
+      : {}),
   });
 
 it.each([2, 3, 4])(

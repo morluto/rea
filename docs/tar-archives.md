@@ -7,8 +7,12 @@ which are gzip-compressed tar archives of `<guid>/asset`, `<guid>/asset.meta`
 and `<guid>/pathname` members.
 
 REA checks file bytes regardless of the file name. A tar inventory starts
-with a 512-byte ustar or GNU header with a valid checksum. For a gzip
-member (RFC 1952), REA checks the first decompressed block. A gzip stream
+with a 512-byte ustar or GNU header with a valid checksum. A validated
+header takes precedence over a ZIP, iNES or PlayStation signature in the
+first member name. If bytes in another archive resemble a damaged tar header,
+REA continues checking the other formats before reporting a tar error.
+
+For a gzip member (RFC 1952), REA checks the first decompressed block. A gzip stream
 that does not hold tar is not claimed. A gzip header that sets any reserved
 flag bit (`0x20`, `0x40` or `0x80`) is not claimed as tar, even when its
 decompressed payload holds a tar archive.

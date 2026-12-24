@@ -7,7 +7,8 @@ const pools = {
   unsigned: [0],
   doubles: [NaN],
   strings: [""],
-  names: [null, "saved1", "saved4", "read"],
+  names: [null, "saved1", "saved4", "read", null],
+  indexedNames: new Set([4]),
   qualifiedNames: new Set<number>(),
 };
 const infer = (code: readonly number[], name = "x", budget = 4096) =>
@@ -64,4 +65,82 @@ it("charges the snapshot statement", () => {
     status: "limited",
     offset: 1,
   });
+});
+
+it.each([
+  [
+    [0xd1, 0xd2, 0xc2, 2, 0x66, 4, 0x73, 0x48],
+    "var receiver2 = x;\nvar saved2 = y;\ny = int(int(y) + 1);\nreturn int((receiver2)[saved2]);",
+  ],
+  [
+    [0xd0, 0x46, 3, 0, 0xd1, 0xc3, 1, 0x66, 4, 0x48],
+    "var receiver5 = (this).read();\nvar saved5 = x;\nx = int(int(x) - 1);\nreturn (receiver5)[saved5];",
+  ],
+  [
+    [0xd1, 0xd1, 0xc2, 1, 0x66, 4, 0x48],
+    "var receiver2 = x;\nvar saved2 = x;\nx = int(int(x) + 1);\nreturn (receiver2)[saved2];",
+  ],
+] as const)(
+  "evaluates the receiver before updating a local index %#",
+  (code, source) => {
+    expect(infer(code)).toEqual({ status: "inferred", source });
+  },
+);
+it.each([
+  [[0xd1, 0xd2, 0xc2, 2, 0x66, 3, 0x48], "unsupported"],
+  [[0xd1, 0xd2, 0xc2, 2, 0x66, 0x80], "malformed"],
+  [[0xd1, 0xd2, 0xc2, 1, 0x66, 4, 0x48], "unsupported"],
+  [[0x5e, 3, 0xd1, 0xc2, 1, 0x66, 4, 0x48], "unsupported"],
+  [[0xd1, 0xd1, 0xd2, 0xc2, 2, 0x66, 4, 0x48], "unsupported"],
+] as const)(
+  "requires one complete indexed read after the local update %#",
+  (code, status) => {
+    expect(infer(code)).toMatchObject({ status });
+  },
+);
+it("reserves and charges the receiver before updating the local", () => {
+  const code = [0xd1, 0xd2, 0xc2, 2, 0x66, 4, 0x48];
+  expect(infer(code, "receiver2")).toEqual({
+    status: "unsupported",
+    offset: 2,
+  });
+  expect(infer(code, "x", 21)).toEqual({ status: "limited", offset: 2 });
+});
+
+const guardedReturn = [3, 0, 0, 0x24, 1, 0x48, 0x47];
+
+it.each([
+  [
+    [0xd0, 0x46, 3, 0, 0xd1, 0xc2, 1, 0x0e],
+    "var left5 = (this).read();\nvar saved5 = x;\nx = int(int(x) + 1);\nif ((left5 > saved5)) {\n  return 1;\n}",
+  ],
+  [
+    [0xd2, 0xd2, 0xc3, 2, 0x19],
+    "var left2 = y;\nvar saved2 = y;\ny = int(int(y) - 1);\nif (!((left2 === saved2))) {\n  return 1;\n}",
+  ],
+] as const)(
+  "captures both comparison operands before a postfix update %#",
+  (prefix, source) => {
+    expect(infer([...prefix, ...guardedReturn])).toEqual({
+      status: "inferred",
+      source,
+    });
+  },
+);
+
+it.each([
+  [0xd2, 0xd1, 0xc2, 2, 0x13],
+  [0xd1, 0xd2, 0xd1, 0xc2, 1, 0x0f],
+  [0x5e, 3, 0xd1, 0xc2, 1, 0x13],
+  [0xd2, 0xd1, 0xc2, 1, 0x12],
+])("rejects ambiguous comparison operands in case %#", (...code) => {
+  expect(infer([...code, ...guardedReturn])).toMatchObject({
+    status: "unsupported",
+  });
+});
+
+it("keeps comparison temporaries separate from parameters and charges for them", () => {
+  const code = [0xd2, 0xd1, 0xc2, 1, 0x13, ...guardedReturn];
+  expect(infer(code, "left2")).toEqual({ status: "unsupported", offset: 2 });
+  expect(infer(code, "x", 20)).toEqual({ status: "limited", offset: 2 });
 });

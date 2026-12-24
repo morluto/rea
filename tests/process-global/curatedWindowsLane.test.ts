@@ -124,6 +124,12 @@ describe("curated Windows test lane", () => {
     );
   });
 
+  it("keeps the Windows skill ancestor check in the lane", async () => {
+    expect(await explicitPaths("windows")).toContain(
+      "tests/acceptance/setup/skillPathRecoveryCli.test.ts",
+    );
+  });
+
   it("keeps packed bridge verification under the retained native runtime lease in the lane", async () => {
     expect(await explicitPaths("windows")).toContain(
       "tests/boundary/process/packedBridgeVerification.test.ts",

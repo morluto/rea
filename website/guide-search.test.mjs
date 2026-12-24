@@ -230,6 +230,38 @@ await test("Spanish guide search matches unaccented vowels", async (t) => {
   }
 });
 
+await test("French guide search matches unaccented queries", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ locale: "fr-FR" });
+  const origin = "https://rea.tools";
+  const files = new Map([
+    ["/fr/get-started/", "_site/fr/get-started/index.html"],
+    ["/fr/guide-search.json", "_site/fr/guide-search.json"],
+    ["/assets/guide-search.js", "public/assets/guide-search.js"],
+    ["/assets/i18n.js", "_site/assets/i18n.js"],
+  ]);
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    const file = url.origin === origin && files.get(url.pathname);
+    return file
+      ? route.fulfill({ path: fileURLToPath(new URL(file, import.meta.url)) })
+      : route.abort();
+  });
+  await page.goto(origin + "/fr/get-started/");
+  const input = page.getByRole("searchbox");
+  const result = page.locator(
+    '.guide-search a[href$="/fr/guides/rl-environments/#run"]',
+  );
+  for (const query of ["Exécuter", "EXECUTER", "Exécuter".normalize("NFD")]) {
+    await input.fill(query);
+    await result.waitFor({ timeout: 3000 });
+    assert.match(await result.textContent(), /^Exécuter l'environnement/);
+  }
+});
+
 await test("guide search displays results for a restored query", async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.REA_BROWSER_EXECUTABLE,

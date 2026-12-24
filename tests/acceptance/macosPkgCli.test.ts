@@ -85,6 +85,63 @@ cliTest(
 );
 
 cliTest(
+  "lists nested bundles and bundle-specific install scripts of a component package",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-macos-pkg-scripts-");
+    const source = join(root, "component.pkg");
+    await writeFile(
+      source,
+      buildXar({
+        files: [
+          {
+            path: "PackageInfo",
+            bytes: Buffer.from(`<pkg-info identifier="org.example">
+  <bundle path="./App.app" id="org.example.app">
+    <bundle path="./Contents/XPCServices/Helper.xpc" id="org.example.helper"/>
+  </bundle>
+  <scripts>
+    <postinstall file="./app-postinstall" component-id="org.example.app"/>
+    <postinstall file="./postinstall"/>
+  </scripts>
+</pkg-info>`),
+          },
+        ],
+      }),
+    );
+    const inspected = await cli.run({
+      arguments: ["inspect-artifact", source, "--json"],
+    });
+    const { graph } = readArtifactInspection(inspected);
+    expect(
+      graph.occurrences.find((row) => row.logical_path === ".")
+        ?.format_metadata,
+    ).toMatchObject({
+      kind: "macos-pkg",
+      archive_kind: "component",
+      packages: [
+        {
+          identifier: "org.example",
+          preinstall: null,
+          postinstall: "./postinstall",
+          bundles: [
+            { id: "org.example.app" },
+            { id: "org.example.helper", parent_index: 0 },
+          ],
+          install_scripts: [
+            {
+              kind: "postinstall",
+              file: "./app-postinstall",
+              component_id: "org.example.app",
+            },
+            { kind: "postinstall", file: "./postinstall", component_id: null },
+          ],
+        },
+      ],
+    });
+  },
+);
+
+cliTest(
   "extracts macOS package hard-link aliases without AppleDouble mix-ups",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-macos-pkg-hardlinks-");
