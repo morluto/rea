@@ -114,4 +114,27 @@ export const TOOL_EXAMPLE_OVERRIDES: Readonly<
     left_bundle_path: "/tmp/left-evidence.json",
     right_bundle_path: "/tmp/right-evidence.json",
   },
+  execute_radare2_command: { path: "/tmp/program", command: "ij" },
+  compare_with_radiff2: {
+    path_a: "/tmp/program-a",
+    path_b: "/tmp/program-b",
+    operation: "functions",
+  },
+  inspect_with_rabin2: { path: "/tmp/program", operation: "sections" },
+  execute_rasm2: {
+    operation: "disassemble",
+    input: "7f2303d5",
+    arch: "arm",
+    bits: 64,
+  },
+  inspect_with_rafind2: {
+    path: "/tmp/program",
+    operation: "string",
+    pattern: "needle",
+  },
+  execute_rahash2: { path: "/tmp/program", operation: "hash" },
+  inspect_with_rasign2: { path: "/tmp/program", operation: "list_signatures" },
+  inspect_with_radare2: { path: "/tmp/program", operation: "sections" },
+  analyze_function_with_radare2: { path: "/tmp/program", function: "main" },
+  start_radare2_session: { path: "/tmp/program" },
 };
