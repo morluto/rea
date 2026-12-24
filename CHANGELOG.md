@@ -1557,6 +1557,8 @@
 
 - Preserve complete Android vbmeta coverage for verified NUL padding. Report unexplained or unexamined trailing bytes with their count and starting offset while retaining parsed descriptors and stored children. [#20058](https://github.com/morluto/rea/pull/20058) Thanks @Plastic-time.
 
+- Report the source method when an R8 mapping wraps it in a frame marked `com.android.tools.r8.synthesized`. `inspect_android_class` and `inspect_android_method` showed an intermediate class or signature that is not in the source, or called the method ambiguous. Thanks @mvanhorn.
+
 - Reuse the session lookup for retained Evidence link inspection.
 
 - Describe rejected MCP arguments against the tool's input contract when the compact schema omits nested rules.
