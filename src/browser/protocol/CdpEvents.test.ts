@@ -174,7 +174,7 @@ describe("registered Target and WebMCP event payloads", () => {
     },
   );
 
-  it("reads an attached target's session, target ID and type", () => {
+  it("reads an attached target's session, target ID, type, debugger state, and context", () => {
     expect(
       receiveCdpEvent({
         method: "Target.attachedToTarget",
@@ -187,6 +187,55 @@ describe("registered Target and WebMCP event payloads", () => {
       sessionId: "child",
       targetId: "frame-1",
       targetType: "iframe",
+      waitingForDebugger: undefined,
+      browserContextId: undefined,
+      canAccessOpener: undefined,
+    });
+
+    expect(
+      receiveCdpEvent({
+        method: "Target.attachedToTarget",
+        params: {
+          sessionId: "popup-session",
+          waitingForDebugger: true,
+          targetInfo: {
+            targetId: "popup-1",
+            type: "page",
+            browserContextId: "ctx-1",
+            canAccessOpener: true,
+          },
+        },
+      }).registered?.payload,
+    ).toEqual({
+      sessionId: "popup-session",
+      targetId: "popup-1",
+      targetType: "page",
+      waitingForDebugger: true,
+      browserContextId: "ctx-1",
+      canAccessOpener: true,
+    });
+
+    expect(
+      receiveCdpEvent({
+        method: "Target.attachedToTarget",
+        params: {
+          sessionId: "popup-session",
+          waitingForDebugger: "true",
+          targetInfo: {
+            targetId: "popup-1",
+            type: "page",
+            browserContextId: 42,
+            canAccessOpener: "yes",
+          },
+        },
+      }).registered?.payload,
+    ).toEqual({
+      sessionId: "popup-session",
+      targetId: "popup-1",
+      targetType: "page",
+      waitingForDebugger: undefined,
+      browserContextId: undefined,
+      canAccessOpener: undefined,
     });
   });
 

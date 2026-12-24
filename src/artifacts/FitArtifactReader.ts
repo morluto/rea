@@ -150,6 +150,23 @@ export class FitArtifactReader extends PositionalArtifactReader<FitMetadata> {
     try {
       ({ totalsize } = readDevicetreeHeader(prefix).header);
     } catch (cause) {
+      if (
+        cause instanceof BinaryFormatFailure &&
+        cause.failure.kind === "truncated"
+      ) {
+        const extent = cause.failure.extent;
+        throw truncatedArtifactFor("fit", "FIT devicetree")(cause.message, {
+          cause,
+          offset: 0,
+          field: "devicetree-header",
+          ...(extent === undefined
+            ? {}
+            : {
+                availableBytes: extent.availableBytes,
+                requiredBytes: extent.requiredBytes,
+              }),
+        });
+      }
       if (cause instanceof BinaryFormatFailure)
         throw malformedArtifact(
           "fit",

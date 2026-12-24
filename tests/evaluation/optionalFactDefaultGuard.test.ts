@@ -144,6 +144,50 @@ it("exempts a default whose operand starts on an earlier line", () => {
   );
 });
 
+it("tracks the operand through non-null assertions", () => {
+  expectDefaultCount(
+    "// optional-fact-default: request default, not an observation\nconst offset = getOptions(\n  request,\n)!.offset ?? 0;",
+    0,
+  );
+  expectDefaultCount(
+    "const offset = getOptions(\n  request,\n)!.offset ?? 0;",
+    1,
+  );
+  expectDefaultCount(
+    "// optional-fact-default: request default, not an observation\nconst offset = pages[\n  index\n]?.options!.offset ?? 0;",
+    0,
+  );
+  expectDefaultCount(
+    "// optional-fact-default: request default, not an observation\nconst offset = parsed\n  .options!.offset ?? 0;",
+    0,
+  );
+});
+
+it.each(["getOptions!\n  (request).offset", "pages!\n  [index].offset"])(
+  "tracks an asserted callee or index receiver in %j",
+  (operand) => {
+    const statement = `const offset = ${operand} ?? 0;`;
+    expectDefaultCount(
+      `// optional-fact-default: request default, not an observation\n${statement}`,
+      0,
+    );
+    expectDefaultCount(statement, 1);
+  },
+);
+
+it("counts property reads asserted non-null before the default", () => {
+  expectDefaultCount("const n = report.count! ?? 0;", 1);
+  expectDefaultCount("const n = report?.count! ?? 0;", 1);
+  expectDefaultCount("const n = report?.count!! ?? 0;", 1);
+  expectDefaultCount("side?.omitted_fields! ?? [];", 1);
+  expectDefaultCount("const flag = result.complete! ?? false;", 1);
+  expectDefaultCount("const n = report.count!\n  ?? 0;", 1);
+  expectDefaultCount(
+    "// optional-fact-default: request default, not an observation\nconst n = report.count! ?? 0;",
+    0,
+  );
+});
+
 it("selects comparison, coverage and count files only", () => {
   expect(isComparisonOrCountFile("src/domain/artifactComparison.ts")).toBe(
     true,

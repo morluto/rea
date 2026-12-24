@@ -9,7 +9,10 @@ import {
   DEFAULT_ANDROID_SUPER_IMAGE_READER_LIMITS,
   type AndroidSuperImageReaderLimits,
 } from "../artifactReaderLimits.js";
-import { readAndroidSuperImage } from "./androidSuperImage.js";
+import {
+  hasAndroidSuperGeometry,
+  readAndroidSuperImage,
+} from "./androidSuperImage.js";
 
 const read = (bytes: Buffer, limits?: AndroidSuperImageReaderLimits) =>
   readAndroidSuperImage(
@@ -428,6 +431,18 @@ describe("Android super image metadata", () => {
     });
   });
 
+  it("recognizes a raw geometry cut after its magic so the reader reports truncated", async () => {
+    const bytes = Buffer.alloc(4096 + 4);
+    bytes.writeUInt32LE(0x616c4467, 4096);
+    expect(hasAndroidSuperGeometry(bytes)).toBe(true);
+    expect(await read(bytes)).toMatchObject({
+      ok: false,
+      error: {
+        failure: { kind: "truncated", field: "geometry", offset: 4096 },
+      },
+    });
+  });
+
   it("reports a truncated metadata-only template as a typed failure", async () => {
     expect(
       await read(androidSuperFixture("template").subarray(0, 4400)),
@@ -713,6 +728,28 @@ describe("Android super image metadata", () => {
       outcome: {
         ok: true,
         value: { partitions: [{ name: "A".repeat(36) }, { name: "vendor_a" }] },
+      },
+    },
+    {
+      name: "the -cow suffix of a Virtual A/B snapshot",
+      write: (bytes: Buffer, at: number) => {
+        bytes.fill(0, at, at + 36);
+        bytes.write("system_b-cow", at, "ascii");
+      },
+      outcome: {
+        ok: true,
+        value: { partitions: [{ name: "system_b-cow" }, { name: "vendor_a" }] },
+      },
+    },
+    {
+      name: "a path separator",
+      write: (bytes: Buffer, at: number) => {
+        bytes.fill(0, at, at + 36);
+        bytes.write("system/a", at, "ascii");
+      },
+      outcome: {
+        ok: false,
+        error: { failure: { kind: "malformed", field: "name", offset: 4352 } },
       },
     },
     {

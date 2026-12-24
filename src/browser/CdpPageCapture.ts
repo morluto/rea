@@ -5,6 +5,7 @@ import { BrowserObservationError } from "../domain/browserObservationError.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
   AnalysisCancelledError,
+  isAborted,
   OwnerCancellation,
 } from "../domain/analysisErrorCore.js";
 import type { BrowserObservationOperation } from "../domain/browserObservationErrors.js";
@@ -126,7 +127,7 @@ export const capturePage = async (
     return await captureAuthorizedPage(state);
   } catch (cause: unknown) {
     if (
-      context.signal?.aborted !== true &&
+      !isAborted(context.signal) &&
       !(cause instanceof AnalysisCancelledError) &&
       !(cause instanceof AnalysisError && cause.userCategory === "cancelled")
     )

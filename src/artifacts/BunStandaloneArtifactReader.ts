@@ -16,6 +16,7 @@ import {
   assertArtifactReadActive,
   ArtifactReaderFailure,
   type ArtifactEntry,
+  type ArtifactReaderTraversal,
   normalizeArtifactPath,
   ArtifactPathRegistry,
   artifactReaderLimitFailure,
@@ -34,6 +35,7 @@ import {
 import {
   decodeBunModuleGraph,
   type BunByteRange,
+  type BunDecodedGraph,
   type BunDecodedModule,
 } from "./bun/BunModuleGraphMembers.js";
 import { splitArtifactReaderAdmission } from "./ArtifactReaderAdmission.js";
@@ -201,11 +203,26 @@ export class BunStandaloneArtifactReader extends PositionalArtifactReader<
     this.#admission = undefined;
     return {
       entries: [...entries.values()],
-      coverage: { status: "complete", limitations: [] },
+      coverage: bunGraphCoverage(located.graph, decoded),
       formatMetadata: header,
     };
   }
 }
+
+const bunGraphCoverage = (
+  graph: LocatedBunGraph,
+  decoded: BunDecodedGraph,
+): ArtifactReaderTraversal => {
+  const { unaccounted } = decoded;
+  return unaccounted.firstOffset === null
+    ? { status: "complete", limitations: [] }
+    : {
+        status: "unknown",
+        limitations: [
+          `${String(unaccounted.bytes)} byte(s) in ${String(unaccounted.ranges)} range(s), the first at offset ${String(graph.payloadOffset + unaccounted.firstOffset)}, lie inside the declared Bun module graph outside every module, the module table, and compile_exec_argv and were not exposed as entries.`,
+        ],
+      };
+};
 
 const moduleEntry = (
   graph: LocatedBunGraph,

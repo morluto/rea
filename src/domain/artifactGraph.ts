@@ -12,7 +12,10 @@ import { z } from "zod";
 import { artifactReaderLimitsSchema } from "./artifactReaderLimits.js";
 import { prefixedDigestSchema } from "./../domain/digests.js";
 import { inesInventorySchema } from "./inesContainer.js";
-import { ZIP_APPLICATION_PACKAGE_FORMATS } from "./zipPackageFormat.js";
+import {
+  ZIP_APPLICATION_PACKAGE_FORMATS,
+  ZIP_JVM_ARCHIVE_FORMATS,
+} from "./zipPackageFormat.js";
 import { directoryRootDigestSchema } from "./directoryTreeDigest.js";
 
 export const artifactTraversalOmissionKindSchema = z.enum([
@@ -117,6 +120,7 @@ export const ARTIFACT_FORMAT_IDS = [
   "hopper",
   "analysis-database",
   ...ZIP_APPLICATION_PACKAGE_FORMATS,
+  ...ZIP_JVM_ARCHIVE_FORMATS,
   "plist",
   "entitlements",
   "directory",
@@ -132,6 +136,7 @@ export const ARTIFACT_FORMAT_IDS = [
   "bflt",
   "esp-flash-image",
   "fit",
+  "windows-prefetch",
   "swf",
   "mcuboot",
   "qualcomm-mbn",
@@ -147,6 +152,7 @@ export const ARTIFACT_FORMAT_IDS = [
   "sqlite",
   "windows-shortcut",
   "python-pyc",
+  "jvm-class",
   "baml",
   "devicetree",
   "esp-nvs",
@@ -205,6 +211,7 @@ const artifactContentFormatSchema = artifactFormatSchema.extract([
   "amiga-hunk",
   "bflt",
   "fit",
+  "windows-prefetch",
   "swf",
   "mcuboot",
   "qualcomm-mbn",
@@ -226,6 +233,7 @@ const artifactContentFormatSchema = artifactFormatSchema.extract([
   "sqlite",
   "windows-shortcut",
   "python-pyc",
+  "jvm-class",
   "baml",
   "devicetree",
   "esp-nvs",

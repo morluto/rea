@@ -25,6 +25,7 @@ import {
 
 const OPAQUE_ENTRY =
   "Stored bytes as found in the file. REA does not decode, decompress or decrypt them, and their encoding is unknown.";
+const GAP_SCAN_CHUNK_BYTES = 64 * 1024;
 
 export class MqlProgramArtifactReader extends PositionalArtifactReader<MqlProgramMetadata> {
   override readonly format = "mql-program" as const;
@@ -86,13 +87,66 @@ export class MqlProgramArtifactReader extends PositionalArtifactReader<MqlProgra
       0,
     );
     admitArtifactExpansion(declaredBytes, expansionBudget);
+    let remainingScan = expansionBudget;
+    const places = [
+      "outside the MQL resource slots",
+      "in MQL resource slot padding",
+    ] as const;
+    const scanned = places.map(() => ({
+      nonzeroBytes: 0,
+      firstNonzero: undefined as number | undefined,
+      uncheckedBytes: 0,
+      firstUnchecked: undefined as number | undefined,
+    }));
+    const ranges = [
+      ...layout.unclaimedRanges.map((range) => ({ ...range, place: 0 })),
+      ...layout.slotPaddingRanges.map((range) => ({ ...range, place: 1 })),
+    ].sort((left, right) => left.offset - right.offset);
+    for (const range of ranges) {
+      const stats = scanned[range.place];
+      if (stats === undefined) continue;
+      let cursor = range.offset;
+      const end = cursor + range.length;
+      while (cursor < end && remainingScan > 0) {
+        const chunk = await read(
+          cursor,
+          Math.min(end - cursor, remainingScan, GAP_SCAN_CHUNK_BYTES),
+        );
+        this.assertOpen(signal);
+        for (let index = 0; index < chunk.length; index += 1) {
+          if (chunk[index] !== 0) {
+            stats.nonzeroBytes += 1;
+            stats.firstNonzero ??= cursor + index;
+          }
+        }
+        cursor += chunk.length;
+        remainingScan -= chunk.length;
+      }
+      if (cursor < end) {
+        stats.uncheckedBytes += end - cursor;
+        stats.firstUnchecked ??= cursor;
+      }
+    }
+    const limitations = [...layout.limitations];
+    places.forEach((place, index) => {
+      const stats = scanned[index];
+      if (stats === undefined) return;
+      if (stats.nonzeroBytes > 0)
+        limitations.push(
+          `${String(stats.nonzeroBytes)} non-NUL byte(s) ${place}, the first at offset ${String(stats.firstNonzero)}, were not exposed as entries.`,
+        );
+      if (stats.uncheckedBytes > 0)
+        limitations.push(
+          `${String(stats.uncheckedBytes)} byte(s) ${place}, the first at offset ${String(stats.firstUnchecked)}, were not checked because the optional scan exhausted artifact_limits.expanded_bytes.`,
+        );
+    });
     return {
       entries: layout.regions.map((region) =>
         positionalRegionEntry(region, "mql-program", region.metadata, [
           OPAQUE_ENTRY,
         ]),
       ),
-      coverage: readerCoverageFromLimitations([...layout.limitations]),
+      coverage: readerCoverageFromLimitations(limitations),
       formatMetadata: layout.metadata,
     };
   }

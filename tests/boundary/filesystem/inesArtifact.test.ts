@@ -5,6 +5,7 @@ import {
   mkdir,
   open,
   readFile,
+  symlink,
   unlink,
   utimes,
   writeFile,
@@ -16,6 +17,7 @@ import { phaseGate, settledCause } from "../../support/lifecycleHarness.js";
 import { expect, it, vi } from "vitest";
 import { parseBinaryTarget } from "../../../src/application/BinaryTargetResolver.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { classifyArtifactBytesAtPath } from "../../fixtures/artifactClassification.js";
 import { inesFixture, nes2Fixture } from "../../fixtures/ines.js";
 import {
   inventoryArtifact,
@@ -43,6 +45,102 @@ const fileReadPrototype = async (
     await handle.close();
   }
 };
+
+it("recognizes an iNES header cut after the magic and reports it truncated", async () => {
+  const bytes = inesFixture().subarray(0, 8);
+  expect(classifyArtifactBytesAtPath("cut.nes", bytes)).toEqual({
+    kind: "container",
+    format: "ines",
+  });
+  const root = await createTestTempDirectory("rea-ines-cut-header-");
+  const path = join(root, "cut.nes");
+  await writeFile(path, bytes);
+  expect(await parseBinaryTarget(path)).toMatchObject({
+    ok: true,
+    value: { kind: "archive", format: "ines" },
+  });
+  await expect(inventoryArtifact(path)).rejects.toMatchObject({
+    reason: "truncated",
+    parseFailure: {
+      kind: "truncated",
+      format: "ines",
+      field: "header",
+      offset: 0,
+    },
+  });
+});
+
+it.each(["N", "NE", "NES"])(
+  "recognizes %j inside the NES signature as an iNES header cut before the fourth byte",
+  async (magic) => {
+    const bytes = Buffer.from(magic, "latin1");
+    expect(classifyArtifactBytesAtPath("cut.nes", bytes)).toEqual({
+      kind: "container",
+      format: "ines",
+    });
+    const root = await createTestTempDirectory("rea-ines-cut-signature-");
+    const path = join(root, "cut.nes");
+    await writeFile(path, bytes);
+    expect(await parseBinaryTarget(path)).toMatchObject({
+      ok: true,
+      value: { kind: "archive", format: "ines" },
+    });
+    await expect(inventoryArtifact(path)).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "ines",
+        field: "header",
+        offset: 0,
+      },
+    });
+  },
+);
+
+it("keeps the selected .nes name for a cut signature through a symlink", async () => {
+  const root = await createTestTempDirectory("rea-ines-cut-signature-alias-");
+  const target = join(root, "payload");
+  const path = join(root, "cut.NES");
+  await writeFile(target, Buffer.from("NES"));
+  await symlink(target, path);
+
+  const [resolved, inventory] = await Promise.allSettled([
+    parseBinaryTarget(path),
+    inventoryArtifact(path),
+  ]);
+  expect(resolved).toMatchObject({
+    status: "fulfilled",
+    value: { ok: true, value: { kind: "archive", format: "ines" } },
+  });
+  expect(inventory).toMatchObject({
+    status: "rejected",
+    reason: {
+      reason: "truncated",
+      parseFailure: { kind: "truncated", format: "ines", field: "header" },
+    },
+  });
+});
+
+it.each(["N", "NE", "NES"])(
+  "keeps %j in a text file or a partial read out of the iNES reader",
+  async (magic) => {
+    const bytes = Buffer.from(magic, "latin1");
+    const resource = { kind: "resource", format: "file" };
+    expect(classifyArtifactBytesAtPath("note.txt", bytes)).toEqual(resource);
+    expect(classifyArtifactBytesAtPath("prefix.nes", bytes, 16)).toEqual(
+      resource,
+    );
+    expect(
+      classifyArtifactBytesAtPath("other.nes", Buffer.from("NEZ")),
+    ).toEqual(resource);
+
+    const root = await createTestTempDirectory("rea-ines-short-text-");
+    const path = join(root, "note.txt");
+    await writeFile(path, bytes);
+    expect(await parseBinaryTarget(path)).toMatchObject({ ok: false });
+    expect((await inventoryArtifact(path)).manifest.root_format).toBe("file");
+  },
+);
 
 it("reuses scanned iNES region bytes for reconstruction without another full read", async () => {
   const root = await createTestTempDirectory("rea-ines-read-budget-");

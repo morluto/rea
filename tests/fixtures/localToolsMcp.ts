@@ -1,4 +1,4 @@
-import { withCanonicalOutputSchema } from "./canonicalOutputSchema.js";
+import { lazyCanonicalToolDefinition } from "./canonicalOutputSchema.js";
 import {
   Client,
   type CallToolRequestOptions,
@@ -78,14 +78,14 @@ export async function connectLocalToolsMcp(
   await client.connect(transport);
   const tools = (await client.listTools()).tools;
   const definitions = new Map(
-    tools.map((tool) => [tool.name, withCanonicalOutputSchema(tool)]),
+    tools.map((tool) => [tool.name, lazyCanonicalToolDefinition(tool)]),
   );
   const call = async (
     name: string,
     arguments_: Record<string, unknown>,
     options?: Pick<CallToolRequestOptions, "signal" | "onprogress">,
   ) => {
-    const definition = definitions.get(name);
+    const definition = definitions.get(name)?.();
     const response = await client.callTool(
       { name, arguments: arguments_ },
       {

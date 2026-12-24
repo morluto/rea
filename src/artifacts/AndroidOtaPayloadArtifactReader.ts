@@ -17,7 +17,6 @@ import {
   ArtifactReaderFailure,
   copyArtifactEntry,
   malformedArtifactFor,
-  truncatedArtifact,
   assertProducedEntry,
   type ArtifactEntry,
   type ArtifactReader,
@@ -243,7 +242,9 @@ export class AndroidOtaPayloadArtifactReader implements ArtifactReader {
     if (parsed.ok) {
       this.#payload = parsed.value;
       this.#coverageStatus =
-        parsed.value.blobTruncated || parsed.value.unclaimedSuffixBytes > 0
+        parsed.value.blobTruncated ||
+        parsed.value.unclaimedSuffixBytes > 0 ||
+        parsed.value.unclaimedInteriorBytes > 0
           ? "unknown"
           : "complete";
       this.#limitations = [...parsed.value.limitations];
@@ -312,7 +313,10 @@ const parseFailure = (
         cause: failure,
       });
     case "truncated":
-      return truncatedArtifact(FORMAT, failure.message, { cause: failure });
+      return new ArtifactReaderFailure("truncated", failure.message, {
+        cause: failure,
+        parseFailure: failure.failure,
+      });
     case "malformed":
       return formatFailure(failure.message, { cause: failure });
   }

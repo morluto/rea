@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import { desktopLibraryPolicy } from "../domain/desktop/libraryPolicy.js";
 import { lstat, realpath, stat } from "node:fs/promises";
@@ -412,16 +413,22 @@ const launchCommand = async (
     path: workingDirectory,
     ...fields
   } = entry;
+  const expanded = expandDesktopExec(
+    tokens.value,
+    {
+      icon: entry.icon,
+      name: entry.name,
+      location: located.value.path,
+    },
+    request.arguments,
+  );
+  if (!expanded.ok)
+    return err({
+      reason: "desktop_entry_invalid",
+      detail: `unknown field code ${expanded.error.code} in Exec ${JSON.stringify(entry.exec)}`,
+    });
   return ok({
-    argv: expandDesktopExec(
-      tokens.value,
-      {
-        icon: entry.icon,
-        name: entry.name,
-        location: located.value.path,
-      },
-      request.arguments,
-    ),
+    argv: expanded.value.argv,
     workingDirectory: workingDirectory || request.home,
     entry: {
       id: located.value.id,
@@ -453,7 +460,7 @@ const envApplicationDirectory = async (
     assertArtifactReadActive(signal);
     return directory.isDirectory() ? ok(physical) : err(invalidDirectory);
   } catch (cause: unknown) {
-    if (!isRefusedRead(cause) || signal?.aborted === true) throw cause;
+    if (!isRefusedRead(cause) || isAborted(signal)) throw cause;
     return err(invalidDirectory);
   }
 };

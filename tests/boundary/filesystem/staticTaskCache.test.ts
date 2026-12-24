@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
-import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -8,12 +8,20 @@ import { expect, it } from "vitest";
 import { z } from "zod";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import {
+  createTestWorkspace,
+  removeTestWorkspace,
+} from "../../support/workspace/workspaceFixture.js";
 import { workflowGit } from "../../support/workflowGit.js";
 import { resolveTypeScriptCompiler } from "../../../scripts/run-typescript.mjs";
 
 const repository = fileURLToPath(new URL("../../../", import.meta.url));
 const turbo = join(repository, "scripts/run-turbo.mjs");
 const reportScript = join(repository, "scripts/ci/static-check-report.mjs");
+const duplicateReportPathScript = join(
+  repository,
+  "scripts/ci/duplicate-report-path.mjs",
+);
 const rootConfigSchema = z.object({
   globalDependencies: z.array(z.string()).optional(),
   globalPassThroughEnv: z.array(z.string()).optional(),
@@ -213,6 +221,10 @@ it("restores a real lint report across cold, warm, and fresh consumer checkouts"
       join(root, "scripts/ci/static-check-report.mjs"),
       await readFile(reportScript, "utf8"),
     );
+    await writeFile(
+      join(root, "scripts/ci/duplicate-report-path.mjs"),
+      await readFile(duplicateReportPathScript, "utf8"),
+    );
     await workflowGit(root, ["init", "--initial-branch=main"]);
     await workflowGit(root, ["add", "."]);
     await workflowGit(root, ["commit", "-m", "test: seed static task cache"]);
@@ -376,7 +388,7 @@ it.each(["workflow", "action manifest"])(
   },
 );
 
-it.each([
+const compilerCases = [
   {
     label: "imported documentation helper",
     path: "docs/.vitepress/helper.ts",
@@ -475,23 +487,33 @@ it.each([
     diagnostic: "CommonJS",
     invalidatesCompile: false,
   },
-])(
-  "rejects a changed $label after warming real compiler tasks",
-  async ({ path, content, diagnostic, invalidatesCompile }) => {
-    const root = await createTestTempDirectory("rea-compiler-cache-inputs-");
-    const cache = await createTestTempDirectory("rea-compiler-cache-store-");
+];
+
+const compilerTasks = ["compile", "typecheck"];
+const linkCompilerDependencies = (root: string) =>
+  symlink(
+    join(repository, "node_modules"),
+    join(root, "node_modules"),
+    "junction",
+  );
+
+const compilerTest = it.extend(
+  "compilerBaseline",
+  { scope: "file" },
+  // oxlint-disable-next-line no-empty-pattern -- Vitest parses fixture dependencies from object destructuring.
+  async ({}, { onCleanup }) => {
+    const workspace = await createTestWorkspace("rea-compiler-baseline-");
+    onCleanup(() => removeTestWorkspace(workspace.root));
+    const root = await workspace.mkdir("project");
+    const cache = await workspace.mkdir("cache");
     await mkdir(join(root, "docs/.vitepress"), { recursive: true });
     await mkdir(join(root, ".github/actions"), { recursive: true });
     for (const directory of ["src", "tests", "scripts"])
       await mkdir(join(root, directory));
-    await symlink(
-      join(repository, "node_modules"),
-      join(root, "node_modules"),
-      "junction",
-    );
+    await linkCompilerDependencies(root);
     await writeTaskFixture(
       root,
-      ["compile", "typecheck"],
+      compilerTasks,
       {
         compile: await runtimeEmit(),
         typecheck: "node scripts/run-typescript.mjs --noEmit",
@@ -551,9 +573,8 @@ it.each([
     await workflowGit(root, ["init", "--initial-branch=main"]);
     await workflowGit(root, ["add", "."]);
     await workflowGit(root, ["commit", "-m", "test: seed compiler cache"]);
-    const tasks = ["compile", "typecheck"];
     const hashes = new Map<string, string>();
-    for (const task of tasks) {
+    for (const task of compilerTasks) {
       const cold = runTurbo(root, task, cache);
       expect(cold.error).toBeUndefined();
       expect(cold.status, cold.stdout + cold.stderr).toBe(0);
@@ -571,14 +592,34 @@ it.each([
         "export const generated = 1;\n",
       );
     }
-    for (const task of tasks) {
+    return { root, cache, hashes };
+  },
+);
+
+compilerTest.for(compilerCases)(
+  "rejects a changed $label after warming real compiler tasks",
+  async (
+    { path, content, diagnostic, invalidatesCompile },
+    { compilerBaseline },
+  ) => {
+    const root = await createTestTempDirectory("rea-compiler-cache-inputs-");
+    const cache = await createTestTempDirectory("rea-compiler-cache-store-");
+    const { hashes } = compilerBaseline;
+    await cp(compilerBaseline.root, root, {
+      recursive: true,
+      filter: (source) =>
+        source !== join(compilerBaseline.root, "node_modules"),
+    });
+    await linkCompilerDependencies(root);
+    await cp(compilerBaseline.cache, cache, { recursive: true });
+    for (const task of compilerTasks) {
       expect(taskHash(root, task, cache)).toBe(hashes.get(task));
       const warm = runTurbo(root, task, cache);
       expect(warm.status, warm.stdout + warm.stderr).toBe(0);
       expect(warm.stdout).toMatch(/Cached:\s+1 cached/u);
     }
     await writeFile(join(root, path), content);
-    for (const task of tasks) {
+    for (const task of compilerTasks) {
       const result = runTurbo(root, task, cache);
       expect(result.error).toBeUndefined();
       if (task === "typecheck") {
@@ -775,7 +816,7 @@ it.skipIf(resolveTypeScriptCompiler().name !== "tsrs")(
     await workflowGit(root, ["init", "--initial-branch=main"]);
     await workflowGit(root, ["add", "."]);
     await workflowGit(root, ["commit", "-m", "test: seed compiler isolation"]);
-    const run = (task: string, dryRun = false) =>
+    const run = (task: string, dryRun = false, env = process.env) =>
       execute(
         join(root, "scripts/run-turbo.mjs"),
         [
@@ -787,6 +828,7 @@ it.skipIf(resolveTypeScriptCompiler().name !== "tsrs")(
           cache,
         ],
         root,
+        env,
       );
     const hash = (task: string) => {
       const result = run(task, true);
@@ -826,6 +868,17 @@ it.skipIf(resolveTypeScriptCompiler().name !== "tsrs")(
       0,
     );
     expect(checkedAgain.stdout).toMatch(/Cached:\s+1 cached/u);
+
+    const missingChecker = {
+      ...process.env,
+      TSRS_BINARY: join(root, "missing-tsrs"),
+    };
+    const rejected = run("typecheck", false, missingChecker);
+    expect(rejected.status).not.toBe(0);
+    expect(rejected.stdout + rejected.stderr).toContain("TSRS_BINARY");
+    const unchanged = run("compile", false, missingChecker);
+    expect(unchanged.status, unchanged.stdout + unchanged.stderr).toBe(0);
+    expect(unchanged.stdout).toMatch(/Cached:\s+1 cached/u);
 
     await writeFile(join(root, "src/repro.ts"), "export const broken = ;");
     const invalid = run("compile");

@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 
-import { buildIso9660Image } from "./iso9660.fixture.js";
+import { bothEndian32, buildIso9660Image } from "./iso9660.fixture.js";
 import {
   decodeIso9660RecordDate,
   decodeIso9660VolumeDate,
@@ -261,6 +261,38 @@ it("reports image-wide tree coverage as unknown whenever another tree is not wal
   ]);
 });
 
+it("reports unknown coverage when the image size differs from the declared volume space", () => {
+  const { bytes, layout } = buildIso9660Image();
+  expect(descriptors(bytes)).toMatchObject({
+    ok: true,
+    value: { treeCoverage: "complete", limitations: [] },
+  });
+  for (const tail of [100, ISO9660_SECTOR_BYTES]) {
+    const appended = Buffer.concat([bytes, Buffer.alloc(tail, 0x41)]);
+    expect(descriptors(appended)).toMatchObject({
+      ok: true,
+      value: {
+        treeCoverage: "unknown",
+        limitations: [
+          `${String(tail)} byte(s) after the declared ISO 9660 volume space, starting at offset ${String(bytes.length)}, were not exposed as entries.`,
+        ],
+      },
+    });
+  }
+  const declared = Buffer.from(bytes);
+  const blocks = bytes.length / ISO9660_SECTOR_BYTES + 2;
+  bothEndian32(declared, layout.primaryDescriptor + 80, blocks);
+  expect(descriptors(declared)).toMatchObject({
+    ok: true,
+    value: {
+      treeCoverage: "unknown",
+      limitations: [
+        `The primary volume descriptor declares ${String(blocks)} blocks; the image holds ${String(bytes.length)} bytes.`,
+      ],
+    },
+  });
+});
+
 it("fails both-endian disagreement, block size and a missing terminator with their kinds", () => {
   const { bytes, layout } = buildIso9660Image();
   const mismatch = Buffer.from(bytes);
@@ -485,6 +517,13 @@ it("rejects conflicting self declarations and nonzero sector padding", () => {
   const member = layout.primaryRecords.get("a.txt")! - start;
   extent[member] = 0;
   check(member + 2, "directory_padding");
+
+  bytes.copy(extent, 0, start, start + extent.length);
+  const last = extent.length - 1;
+  extent[last] = 1;
+  check(last, "directory_padding");
+  extent[last - 71] = 1;
+  check(last - 71, "directory_padding");
 });
 
 it("includes the gap between an attribute unit and the first interleaved data unit", () => {
