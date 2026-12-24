@@ -253,7 +253,7 @@ describe("Ghidra ESP app loader", () => {
     { existingProject: { programName: "old.bin", projectName: "prior" } },
     { languageOverride: importLanguage },
     { seedPath: "/tmp/seeds.json" },
-    { platform: "darwin" as const },
+    { platform: "win32" as const },
   ])("rejects an incompatible import plan %o", (override) => {
     expect(() =>
       ghidraHeadlessArguments({

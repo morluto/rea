@@ -348,44 +348,42 @@ try {
     return result;
   };
 
-  if (process.platform === "linux") {
-    const esp_app_slots = await verifyEspAppSlots({
-      workspace,
-      call: async (name, args) => {
-        const result = await reply(name, args);
-        return ["open_binary", "close_binary"].includes(name)
-          ? requireMcpLifecycleResult(result, name)
-          : parseEvidence(requireMcpOutput(result, name));
-      },
-      readCli: async (path, occurrence, address) => {
-        const { stdout } = await execOwned(
-          process.execPath,
-          [
-            entrypoint,
-            "read-bytes",
-            path,
-            address,
-            "--length",
-            "4",
-            "--target-format",
-            "esp-app-program",
-            "--chip",
-            "esp32c3",
-            "--occurrence-id",
-            occurrence,
-            "--provider",
-            "ghidra",
-            "--detail",
-            "complete",
-            "--json",
-          ],
-          { env, timeout: 240000, maxBuffer: 16 * 1024 * 1024 },
-        );
-        return parseEvidence(JSON.parse(stdout));
-      },
-    });
-    reports.push({ esp_app_slots });
-  }
+  const esp_app_slots = await verifyEspAppSlots({
+    workspace,
+    call: async (name, args) => {
+      const result = await reply(name, args);
+      return ["open_binary", "close_binary"].includes(name)
+        ? requireMcpLifecycleResult(result, name)
+        : parseEvidence(requireMcpOutput(result, name));
+    },
+    readCli: async (path, occurrence, address) => {
+      const { stdout } = await execOwned(
+        process.execPath,
+        [
+          entrypoint,
+          "read-bytes",
+          path,
+          address,
+          "--length",
+          "4",
+          "--target-format",
+          "esp-app-program",
+          "--chip",
+          "esp32c3",
+          "--occurrence-id",
+          occurrence,
+          "--provider",
+          "ghidra",
+          "--detail",
+          "complete",
+          "--json",
+        ],
+        { env, timeout: 240000, maxBuffer: 16 * 1024 * 1024 },
+      );
+      return parseEvidence(JSON.parse(stdout));
+    },
+  });
+  reports.push({ esp_app_slots });
   const callSites = [];
   const typed = [];
   let farCalls;

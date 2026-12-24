@@ -417,7 +417,7 @@ it("recovers the selected occurrence in an unsupported-host or configured-projec
     {},
     {
       ...ghidraProfileInstallationHost,
-      platform: "darwin",
+      platform: "win32",
     },
   );
   const project = new GhidraProvider(

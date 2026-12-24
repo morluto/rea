@@ -332,7 +332,7 @@ cliTest(
   },
 );
 
-cliTest.runIf(process.platform === "linux")(
+cliTest.skipIf(process.platform === "win32")(
   "names the program format when an engine is asked to read an ESP flash container",
   async ({ cli }) => {
     const directory = await createTestTempDirectory("rea-esp-program-route-");

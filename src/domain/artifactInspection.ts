@@ -633,7 +633,7 @@ const espImageProbes = (
 const espAppProbe: ArtifactInspectionResult["next_probes"][number] = {
   operation: "open_binary",
   authority: "native-analysis-provider",
-  rationale: `To read an app as code with Ghidra on Linux, choose its partition by occurrence_id. Match the partition's logical_path to apps[].path for the declared chip (${espAppChipSchema.options.join(", ")}). Ask the caller if the slot is unclear. Reopen the dump with provider_id ghidra, format esp-app-program, chip, occurrence_id and the same flash_offset and partition_table_offset. Check placement with inspect_native_load_image. The running slot remains unknown.`,
+  rationale: `To read an app as code with Ghidra on Linux or macOS, choose its partition by occurrence_id. Match the partition's logical_path to apps[].path for the declared chip (${espAppChipSchema.options.join(", ")}). Ask the caller if the slot is unclear. Reopen the dump with provider_id ghidra, format esp-app-program, chip, occurrence_id and the same flash_offset and partition_table_offset. Check placement with inspect_native_load_image. The running slot remains unknown.`,
 };
 
 const espBuildProbe: ArtifactInspectionResult["next_probes"][number] = {

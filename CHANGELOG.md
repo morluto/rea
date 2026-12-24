@@ -991,7 +991,7 @@
 
 - Report the available and required bytes when a recognizable ESP-IDF NVS page ends early. [#21211](https://github.com/morluto/rea/pull/21211). Thanks @XiaoBinGan.
 
-- Open a selected ESP32-C3, ESP32-C6 or ESP32-H2 app from a flash dump in Ghidra on Linux. REA checks the imported segments, bytes and entry against the dump before answering.
+- Open a selected ESP32-C3, ESP32-C6 or ESP32-H2 app from a flash dump in Ghidra on Linux or macOS. REA checks the imported segments, bytes and entry against the dump before answering.
 
 - Place ESP32-C6 and ESP32-H2 segments past `0x42200000` when the app descriptor declares an MMU page size that covers them.
 

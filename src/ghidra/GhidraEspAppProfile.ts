@@ -58,15 +58,15 @@ export const ghidraEspAppUnsupportedReason = (
   target: BinaryTarget,
   platform: NodeJS.Platform,
 ): string | null =>
-  isEspAppTarget(target) && platform !== "linux"
-    ? "Ghidra opens selected ESP RISC-V app partitions on Linux. To inspect the dump on this host, open it as esp-flash-image with the same flash and partition table offsets."
+  isEspAppTarget(target) && platform === "win32"
+    ? "Ghidra opens selected ESP RISC-V app partitions on Linux and macOS. To inspect the dump on this host, open it as esp-flash-image with the same flash and partition table offsets."
     : null;
 
 export const ghidraContainerRecovery = (
   target: BinaryTarget,
   platform: NodeJS.Platform,
 ): string | undefined =>
-  target.format === "esp-flash-image" && platform === "linux"
+  target.format === "esp-flash-image" && platform !== "win32"
     ? espFlashProgramRecovery()
     : undefined;
 

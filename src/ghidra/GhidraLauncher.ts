@@ -961,7 +961,7 @@ export const ghidraHeadlessArguments = (
   const espApp = options.espApp;
   if (
     espApp !== undefined &&
-    ((options.platform ?? HOST_PLATFORM.platform) !== "linux" ||
+    ((options.platform ?? HOST_PLATFORM.platform) === "win32" ||
       existing !== undefined ||
       options.packedProgramPath !== undefined ||
       rawBinary !== undefined ||

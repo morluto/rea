@@ -273,7 +273,7 @@ bootloader does not read; REA does not look for images in them.
 ### Open one ESP app in Ghidra
 
 Use this to read an ESP32-C3, ESP32-C6 or ESP32-H2 app as code. It needs
-Ghidra on Linux. Open the **original flash dump**, not an extracted
+Ghidra on Linux or macOS. Open the **original flash dump**, not an extracted
 partition, so that every address keeps its position in the dump.
 
 1. Run `inspect_artifact` on the dump. Find the app under `apps[]` and check
