@@ -76,6 +76,53 @@ it.each([
     ).toEqual({ status: "inferred", source });
   },
 );
+it.each([
+  [create, [1, 2, 1, 0]],
+  [extend, [1, 0, 5, 0]],
+] as const)(
+  "keeps a class or interface export after file and line records %#",
+  (code, instanceHeader) => {
+    const options = { instanceHeader };
+    const source = read(code, options);
+    expect(source.status).toBe("inferred");
+    expect(read(code.toSpliced(2, 0, 0xf1, 2, 0xf0, 0x81, 1), options)).toEqual(
+      source,
+    );
+  },
+);
+
+it("recognizes a local debug record before the exported class", () => {
+  expect(read(create.toSpliced(2, 0, 0xef, 1, 2, 0, 0xac, 2))).toEqual(
+    read(create),
+  );
+});
+
+it("keeps the byte position of class setup after debug records", () => {
+  expect(
+    read(create.toSpliced(2, 0, 0xf1, 2, 0xf0, 1), { maxScope: 1 }),
+  ).toEqual({
+    status: "malformed",
+    offset: 7,
+  });
+});
+
+it.each([
+  [[0xd0, 0x30, 0xf0, 0x80], 4],
+  [create.toSpliced(2, 0, 0xf1, 0), 4],
+  [create.toSpliced(2, 0, 0xf1, 6), 4],
+] as const)(
+  "checks the position record before the export %#",
+  (code, offset) => {
+    expect(read([...code])).toEqual({ status: "malformed", offset });
+  },
+);
+
+it("does not skip an executable instruction mixed with debug records", () => {
+  expect(read(create.toSpliced(2, 0, 0xf1, 1, 0x26, 0xf0, 2)).status).not.toBe(
+    "inferred",
+  );
+});
+
 it.each([true, false])(
   "resolves an interface multiname with a separate QName present %s",
   (alias) => {
@@ -246,6 +293,38 @@ const fieldNames = ["", "Catalog", "Base", "label", "ready"];
 const ordinary = { instanceHeader: [1, 2, 1, 0] };
 const initialize = [0x60, 1, 0x2c, 5, 0x68, 3];
 
+it("continues past debug records between the class export and the first assignment", () => {
+  const withDebug = [
+    ...declaration,
+    0xf0,
+    0x80,
+    2,
+    0xef,
+    1,
+    2,
+    0,
+    0xac,
+    2,
+    ...initialize,
+    0x47,
+  ];
+  const expected = read(
+    [...declaration, ...initialize, 0x47],
+    ordinary,
+    fieldNames,
+  );
+  expect(expected.status).toBe("inferred");
+  expect(read(withDebug, ordinary, fieldNames)).toEqual(expected);
+});
+
+it("checks a debug file index after the class export", () => {
+  const code = [...declaration, 0xf1, 0, ...initialize, 0x47];
+  expect(read(code, ordinary, fieldNames)).toEqual({
+    status: "malformed",
+    offset: declaration.length + 2,
+  });
+});
+
 it("keeps class initialization statements after a public export in bytecode order", () => {
   expect(
     read(
@@ -354,5 +433,212 @@ it("withholds the listing when the declaration fits but the initializer does not
   });
   expect(
     read(code, ordinary, fieldNames, new Budget(budget.used)),
+  ).toMatchObject({ status: "limited" });
+});
+
+const staticWords = ["DynamicMethods", "Object", "first", "second", "Function"];
+const staticFields = [2, 3, 0, 1, 5, 0, 4, 0, 2, 5, 0];
+const installFirst = [0x2a, 0x40, 3, 0x68, 3];
+const installSecond = [0x2a, 0x40, 4, 0x68, 4];
+const staticScript = (
+  before: number[],
+  options: NonNullable<Parameters<typeof traceAbc>[1]> = {},
+  tail = create.slice(10),
+  words = staticWords,
+  budget?: Budget,
+) =>
+  read(
+    [...create.slice(0, 10), ...before, ...tail],
+    {
+      ...ordinary,
+      extraMethods: 4,
+      classTraits: staticFields,
+      maxStack: 4,
+      constantPool: [
+        1,
+        1,
+        1,
+        words.length + 1,
+        ...words.flatMap((name) => [name.length, ...Buffer.from(name)]),
+        2,
+        22,
+        0,
+        1,
+        words.length + 1,
+        ...words.flatMap((_, index) => [7, 1, index + 1]),
+      ],
+      ...options,
+    },
+    undefined,
+    budget,
+  );
+
+it("keeps function slots separate from later writes on the exported class", () => {
+  const after = [
+    ...create.slice(10, -1),
+    0x60,
+    1,
+    0x40,
+    5,
+    0x68,
+    3,
+    0x60,
+    1,
+    0x40,
+    6,
+    0x68,
+    4,
+    0x47,
+  ];
+  expect(staticScript([...installSecond, ...installFirst], {}, after)).toEqual({
+    status: "inferred",
+    source: [
+      "class DynamicMethods extends Object {",
+      "  static var second:Function = AVM2.newfunction(4);",
+      "  static var first:Function = AVM2.newfunction(3);",
+      "}",
+      "(DynamicMethods).first = AVM2.newfunction(5);",
+      "(DynamicMethods).second = AVM2.newfunction(6);",
+    ].join("\n"),
+  });
+});
+
+it("keeps static function exports after debug positions", () => {
+  const position = [0xf0, 1];
+  expect(
+    staticScript([...position, ...installFirst, ...position, ...installSecond]),
+  ).toEqual({
+    status: "inferred",
+    source: [
+      "class DynamicMethods extends Object {",
+      "  static var first:Function = AVM2.newfunction(3);",
+      "  static var second:Function = AVM2.newfunction(4);",
+      "}",
+    ].join("\n"),
+  });
+});
+
+it("accepts a single function installation with variable-length operands", () => {
+  expect(staticScript([0x2a, 0x40, 0x83, 0, 0x68, 0x83, 0])).toEqual({
+    status: "inferred",
+    source:
+      "class DynamicMethods extends Object {\n  static var first:Function = AVM2.newfunction(3);\n}",
+  });
+});
+
+it.each([
+  [installFirst.with(2, 7), 4, 11],
+  [installFirst, 3, 11],
+  [installFirst, 2, 10],
+])(
+  "checks function references and the stack at each push %#",
+  (code, maxStack, offset) => {
+    expect(staticScript(code, { maxStack })).toEqual({
+      status: "malformed",
+      offset,
+    });
+  },
+);
+
+it.each([
+  [0],
+  [1, 3, 6, 1, 5, 0],
+  [1, 3, 0, 1, 2, 0],
+  [1, 3, 0, 1, 5, 1, 12],
+  [1, 3, 1, 1, 5],
+  staticFields.with(6, 3),
+])(
+  "requires a single matching Function slot without a default %#",
+  (...classTraits) => {
+    expect(staticScript(installFirst, { classTraits })).toMatchObject({
+      status: "unsupported",
+    });
+  },
+);
+
+it.each(["class", "bad.name", "AVM2", "second", "Function"])(
+  "declines an ambiguous slot name %s",
+  (name) => {
+    expect(
+      staticScript(installFirst, {}, undefined, staticWords.with(2, name)),
+    ).toMatchObject({ status: "unsupported" });
+  },
+);
+
+it("does not mistake a static field for the AVM2 namespace", () => {
+  expect(
+    staticScript(installFirst, {}, undefined, staticWords.with(3, "AVM2")),
+  ).toMatchObject({ status: "unsupported" });
+});
+
+it.each([3, 5])(
+  "requires a public name for the slot and its type %#",
+  (custom) => {
+    const constantPool = [
+      1,
+      1,
+      1,
+      staticWords.length + 1,
+      ...staticWords.flatMap((name) => [name.length, ...Buffer.from(name)]),
+      3,
+      22,
+      0,
+      8,
+      0,
+      1,
+      staticWords.length + 1,
+      ...staticWords.flatMap((_, i) => [7, i + 1 === custom ? 2 : 1, i + 1]),
+    ];
+    expect(staticScript(installFirst, { constantPool })).toMatchObject({
+      status: "unsupported",
+    });
+  },
+);
+
+it.each([
+  installFirst.with(2, 0),
+  installFirst.with(2, 1),
+  installFirst.with(2, 2),
+  installFirst.with(4, 1),
+  installFirst.with(3, 0x61),
+  [...installFirst, ...installFirst],
+  [...installFirst, 0x2a, 0x26, 0x68, 4],
+])("requires direct, distinct assignments from new functions %#", (...code) => {
+  expect(staticScript(code)).toMatchObject({ status: "unsupported" });
+});
+
+it.each([
+  create.slice(11),
+  create.slice(10).with(2, 2),
+  [...create.slice(10, -1), 0x60, 1, 0xff, 0x47],
+])(
+  "withholds static functions when the class export or tail is incomplete %#",
+  (...tail) => {
+    expect(staticScript(installFirst, {}, tail)).toMatchObject({
+      status: "unsupported",
+    });
+  },
+);
+
+it("reports a truncated function index relative to the original body", () => {
+  expect(staticScript([0x2a, 0x40, 0x80], {}, [])).toEqual({
+    status: "malformed",
+    offset: 13,
+  });
+});
+
+it("charges function names and declarations to the shared output budget", () => {
+  const budget = new Budget(8192);
+  expect(staticScript([], {}, undefined, staticWords, budget)).toMatchObject({
+    status: "inferred",
+  });
+  expect(
+    staticScript(
+      installFirst,
+      {},
+      undefined,
+      staticWords,
+      new Budget(budget.used + 5),
+    ),
   ).toMatchObject({ status: "limited" });
 });

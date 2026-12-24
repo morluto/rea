@@ -10,6 +10,7 @@ const read = ({
   pkg = "",
   namespace = 22,
   names = [2, 7, 1, 1],
+  before = [] as number[],
   init = [0x86, 1],
   conversion = [0x80, 1],
   type = [1],
@@ -34,7 +35,18 @@ const read = ({
     1,
     ...names,
   ];
-  const start = [0xd0, 0x30, 0x57, 0x2a, 0xd6, 0x30, 0x20, ...init, 0xd7];
+  const start = [
+    0xd0,
+    0x30,
+    0x57,
+    0x2a,
+    0xd6,
+    0x30,
+    ...before,
+    0x20,
+    ...init,
+    0xd7,
+  ];
   const body = [...start, ...protectedCode];
   const handler = [0xd0, 0x30, 0xd2, 0x30, ...conversion, 0xd7, ...fallback];
   const code = [...body, 0x10, handler.length, 0, 0, ...handler, 0x47];
@@ -153,13 +165,18 @@ it("keeps a throw in the protected range and a rethrow in the handler", () => {
   });
 });
 
-it.each([
-  { protectedCode: [3] },
-  { fallback: [3] },
-  { fallback: [0x24, 3] },
-  { protectedCode: [0x24, 3] },
-])("rejects a missing throw operand or exit in case %#", (options) => {
-  expect(read(options)).toMatchObject({ status: "malformed" });
+it.each([{ protectedCode: [3] }, { fallback: [3] }, { fallback: [0x24, 3] }])(
+  "rejects a missing throw operand or exit in case %#",
+  (options) => {
+    expect(read(options)).toMatchObject({ status: "malformed" });
+  },
+);
+
+it("declines a protected pushbyte that leaves its literal on the stack at the join", () => {
+  expect(read({ protectedCode: [0x24, 3] })).toEqual({
+    status: "unsupported",
+    offset: 12,
+  });
 });
 
 it("leaves nonterminal and void handlers opaque", () => {
@@ -201,5 +218,17 @@ it("still reads a typed catch into a different register", () => {
   ).toMatchObject({
     status: "inferred",
     source: expect.stringContaining("arg1 = caught3;\n  throw arg1;"),
+  });
+});
+
+it("requires the typed placeholder in the actual catch slot", () => {
+  const before = [0x20, 0x86, 1, 0xd5];
+  expect(read({ before, protectedCode: [0xd1, 0x48] })).toEqual({
+    status: "inferred",
+    source:
+      "var local1 = (null as Error);\ntry {\n  return local1;\n} catch (caught3:Error) {\n  return caught3;\n}",
+  });
+  expect(read({ before, init: [0x82] })).toMatchObject({
+    status: "unsupported",
   });
 });

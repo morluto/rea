@@ -54,6 +54,31 @@ it.each([
   },
 );
 
+it.each([70, 94])(
+  "reads the key handler after the bitmap cache byte in tag %i",
+  (code) => {
+    for (const cache of [0, 1, 2, 255]) {
+      const file = movie(
+        [0x82, 0x26, 9, 0, 23, 0, 14, cache, 1, ...handler],
+        19,
+        code,
+      );
+      const result = decode(file);
+      if (!result.ok)
+        throw new Error(`BitmapCache ${cache}: ${result.error.message}`);
+      expect(result.value.scripts).toHaveLength(1);
+      const script = result.value.scripts[0]!;
+      expect(script.metadata).toMatchObject({
+        tag_code: code,
+        normalized_payload_offset: file.length - 8,
+        clip: { key_code: 65, events: ["keyPress"] },
+        reconstruction: { source: "stop();" },
+      });
+      expect(script.bytes).toEqual(Buffer.of(7, 0));
+    }
+  },
+);
+
 it("reads class, display, multiple filter and compositing fields in a sprite", () => {
   const data = Buffer.from([
     0xfe,
@@ -129,6 +154,47 @@ it("uses the character ID for an image from the same movie", () => {
   });
 });
 
+it("reads the implicit class name of an image without a character ID", () => {
+  const result = decode(
+    movie([0x80, 0x10, 9, 0, ...Buffer.from("Movie\0"), ...handler]),
+  );
+  if (!result.ok) throw new Error(result.error.message);
+  expect(result.value.scripts[0]!.metadata).toMatchObject({
+    tag_code: 70,
+    clip: { depth: 9, character_id: null, key_code: 65, events: ["keyPress"] },
+    reconstruction: { source: "stop();" },
+  });
+});
+
+it("extracts only the PlaceObject4 handler after the image class", () => {
+  const tail = [6, 5, 65, 66];
+  const file = movie(
+    [0x80, 0x10, 9, 0, ...Buffer.from("Movie\0"), ...handler, ...tail],
+    19,
+    94,
+  );
+  const result = decode(file);
+  if (!result.ok) throw new Error(result.error.message);
+  expect(result.value.scripts).toHaveLength(1);
+  const script = result.value.scripts[0]!;
+  expect(script.metadata).toMatchObject({
+    tag_code: 94,
+    clip: { character_id: null, key_code: 65, events: ["keyPress"] },
+    normalized_payload_offset: file.length - tail.length - 8,
+  });
+  expect(script.bytes).toEqual(Buffer.of(7, 0));
+});
+
+it("reads the explicit class before the character ID when both are present", () => {
+  const file = movie([0x82, 0x18, 9, 0, 67, 0, 23, 0, ...handler]);
+  expect(decode(file)).toMatchObject({
+    ok: true,
+    value: {
+      scripts: [{ metadata: { clip: { character_id: 23, key_code: 65 } } }],
+    },
+  });
+});
+
 it("keeps PlaceObject4 data after the action terminator out of the script", () => {
   for (const tail of [[], [6, 5, 65, 66]]) {
     const result = decode(movie([...plain, ...handler, ...tail], 19, 94));
@@ -156,7 +222,11 @@ it.each([
   [[0x82, 1, 9, 0, 23, 0, 1, 5, 255, 255, ...handler], 13, 70],
   [[0x82, 1, 9, 0, 23, 0, 1, 6, ...handler], 13, 70],
   [[0x82, 8, 9, 0, 65, 66], 13, 70],
+  [[0x80, 16, 9, 0, 65, 66], 13, 70],
+  [[0x80, 16, 9, 0, 65, 0, ...handler.slice(0, -1)], 19, 94],
   [[0x82, 2, 9, 0, 23, 0, 15, ...handler], 13, 70],
+  [[0x82, 4, 9, 0, 23, 0, ...handler], 8, 70],
+  [[0x82, 4, 9, 0, 23, 0, ...handler], 19, 94],
   [[0x82, 32, 9, 0, 23, 0, 2, ...handler], 13, 70],
   [[...plain, ...handler, 6, 1], 13, 70],
   [[...plain, ...handler.slice(0, -1)], 19, 94],

@@ -1048,9 +1048,10 @@ Only a successful mapping consumes the shared allowance; failed mappings leave
 it available to later slices. Each slice's `range` is end-exclusive in slice and input-file
 coordinates and maps to file-backed segment fragments, VM addresses and the
 overlapping nonempty sections; bytes outside every segment remain unmapped
-fragments. An unmapped file-only segment (`vmsize` and `initprot` both zero) keeps its file
-bytes as fragments with null VM addresses. A segment whose file size exceeds its
-VM size, whose VM range leaves the address space, or whose segment or section
+fragments. An unmapped file-only segment (zero `vmsize`, whatever its
+protection) keeps its file bytes as fragments with null VM addresses. A segment
+whose file size exceeds its nonzero VM size, whose VM range leaves the address
+space, or whose segment or section
 file range extends past the slice makes the mapping `unknown` with a reason
 while the slice keeps its encryption status. `architecture` is the lipo name of the record at the same offset,
 size and CPU identity, and is null when no single record matches. A ciphertext
@@ -1897,6 +1898,7 @@ changes nothing:
 | Unnamed enum; unnamed struct or union other than `typedef struct { } name`                                                                                                     | refused            | refused                                                                                                                                                                 |
 | Repeated parameter or member name; struct, union or enum without members (Ghidra invents one for an undefined tag)                                                             | refused            | refused                                                                                                                                                                 |
 | Array parameter (Ghidra stores a pointer)                                                                                                                                      | refused            | not applicable                                                                                                                                                          |
+| Array of functions, such as `int f[2](void)`; function that returns a function, such as `int f(int)(void)` (Ghidra stores `int f(void)`)                                       | refused            | not applicable                                                                                                                                                          |
 | A type name the database holds as different types                                                                                                                              | refused            | refused                                                                                                                                                                 |
 | Anything Ghidra's parser reports a diagnostic for, such as a repeated enumerator name                                                                                          | refused            | refused                                                                                                                                                                 |
 | An enum value, array size or bit-field width other than one decimal or hex integer literal, optionally negated, without suffixes; a value or implicit enumerator outside `int` | not applicable     | refused                                                                                                                                                                 |

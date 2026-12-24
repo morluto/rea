@@ -398,3 +398,143 @@ it("preserves function locals declared without a value", () => {
     status: "unsupported",
   });
 });
+
+const protect = (
+  index = 2,
+  caught = [...read(index), 0x26],
+  cleanup = [7],
+  guarded = [...read(1), 0x2a],
+) => [
+  0x8f,
+  8,
+  0,
+  7,
+  guarded.length,
+  0,
+  caught.length,
+  0,
+  cleanup.length,
+  0,
+  index,
+  ...guarded,
+  ...caught,
+  ...cleanup,
+];
+const catchBody = (body: number[], param = "msg") =>
+  fn(3, 0, [[1, param]], body, "show");
+const returning = [...read(1), 0x3e];
+
+it("binds an unused register for the catch and restores the enclosing scope", () => {
+  expect(infer(catchBody([...protect(), ...returning]))).toEqual({
+    status: "inferred",
+    source:
+      "var show = function(msg) {\n  try {\n    throw msg;\n  } catch (caught2) {\n    trace(caught2);\n  } finally {\n    stop();\n  }\n  return msg;\n};",
+  });
+});
+it("binds a catch to the final allocated register", () => {
+  expect(infer(catchBody(protect(3)))).toEqual({
+    status: "inferred",
+    source:
+      "var show = function(msg) {\n  try {\n    throw msg;\n  } catch (caught3) {\n    trace(caught3);\n  } finally {\n    stop();\n  }\n};",
+  });
+});
+it.each([1, 255])(
+  "accepts the last free register in a frame of size %i",
+  (count) => {
+    const body = protect(
+      count,
+      [...read(count), 0x26],
+      [7],
+      [...literal("error"), 0x2a],
+    );
+    expect(infer(fn(count, 0, [], body))).toMatchObject({
+      status: "inferred",
+      source: expect.stringContaining(
+        `catch (caught${count}) {\n    trace(caught${count});`,
+      ),
+    });
+  },
+);
+it("keeps the exception available inside a conditional rethrow", () => {
+  const body = [...read(1), 0x9d, 2, 0, 6, 0, ...read(2), 0x2a];
+  expect(infer(catchBody(protect(2, body)))).toMatchObject({
+    status: "inferred",
+    source: expect.stringContaining(
+      "if (!(msg)) {\n      throw caught2;\n    }",
+    ),
+  });
+});
+it("allows another handler to reuse the register after the catch", () => {
+  const abc = infer(catchBody([...protect(), ...protect()]));
+  if (abc.status !== "inferred") throw new Error(abc.status);
+  expect(abc.source.split("catch (caught2)")).toHaveLength(3);
+});
+it("keeps an assignment and its read within the handler", () => {
+  const body = [...read(1), ...store(2), 0x17, ...read(2), 0x26];
+  expect(infer(catchBody(protect(2, body)))).toMatchObject({
+    status: "inferred",
+    source: expect.stringContaining("caught2 = msg;\n    trace(caught2);"),
+  });
+});
+it("permits an independent declaration after the handler", () => {
+  expect(
+    infer(
+      catchBody([
+        ...protect(),
+        ...read(1),
+        ...store(2),
+        0x17,
+        ...read(2),
+        0x3e,
+      ]),
+    ),
+  ).toMatchObject({
+    status: "inferred",
+    source: expect.stringContaining(
+      "var register2 = msg;\n  return register2;",
+    ),
+  });
+});
+it.each([
+  protect(),
+  catchBody(protect(0)),
+  catchBody(protect(1)),
+  catchBody(protect(4)),
+  fn(
+    3,
+    0,
+    [
+      [1, "msg"],
+      [3, "item"],
+    ],
+    protect(3),
+  ),
+  catchBody([...read(1), ...store(3), 0x17, ...protect(3)]),
+  catchBody([...protect(3), ...read(3), 0x3e]),
+  fn(3, 1, [], protect(1)),
+  catchBody([...read(1), ...store(2), 0x17, ...protect()]),
+  catchBody(protect(), "caught2"),
+  catchBody(protect(2, [...literal("caught2"), 0x1c, 0x26])),
+  catchBody(protect(2, [...read(2), 0x26], [...read(2), 0x26])),
+  catchBody([...protect(), ...read(2), 0x3e]),
+  catchBody(protect(2, protect())),
+  catchBody(protect(2, fn(3, 0, [], [...read(2), 0x3e], "inner"))),
+])("declines an ambiguous or escaping catch register %#", (...code) => {
+  expect(infer(code)).toMatchObject({ status: "unsupported" });
+});
+it("rejects a register catch with an oversized header", () => {
+  const action = protect();
+  action[1] = 9;
+  action.splice(11, 0, 0);
+  expect(infer(catchBody(action))).toEqual({ status: "malformed", offset: 20 });
+});
+it("charges register catches to the enclosing output budget", () => {
+  const code = Buffer.from([...catchBody(protect()), 0]);
+  const budget = new Budget(8192);
+  const result = inferAvm1(code, 7, budget);
+  expect(result.status).toBe("inferred");
+  expect(inferAvm1(code, 7, new Budget(budget.used))).toEqual(result);
+  expect(inferAvm1(code, 7, new Budget(budget.used - 1))).toMatchObject({
+    status: "limited",
+  });
+});
