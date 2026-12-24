@@ -41,7 +41,6 @@ import { locateNodeSea } from "./nodeSea/NodeSeaLocation.js";
 import * as nodeSeaLocation from "./nodeSea/NodeSeaLocation.js";
 import { observeNodeSeaFuseMatches } from "./nodeSea/NodeSeaBlob.js";
 import { MAX_INSPECT_PE_FILE_BYTES } from "../domain/native/peResources.js";
-import { openRegularFile } from "../filesystem/RegularFile.js";
 import {
   createTestTempDirectory,
   createTestTempFile,
@@ -163,14 +162,14 @@ it("applies selected aggregate work before yielding SEA members", async () => {
     path,
     undefined,
     DEFAULT_NODE_SEA_READER_LIMITS,
-    9,
+    4,
   );
   try {
     await expect(collectEntries(refused)).rejects.toMatchObject({
       reason: "limit",
       readerLimit: {
         parameter: "artifact_limits.expanded_bytes",
-        effective_value: 9,
+        effective_value: 4,
         required_value: 10,
       },
     });

@@ -53,7 +53,7 @@ const projectFields = (
     } else {
       for (const issue of group) mapped.push(issue);
       const explainedByIssues =
-        raw.code === "unrecognized_keys" &&
+        (raw.code === "unrecognized_keys" || raw.code === "invalid_union") &&
         group.length > 0 &&
         group.every((item) => item.message !== undefined);
       if (!explainedByIssues)

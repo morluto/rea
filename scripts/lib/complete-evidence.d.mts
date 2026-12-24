@@ -1,3 +1,5 @@
+export function completeDetailCommands(): Promise<readonly string[]>;
+
 export function completeEvidenceCliArguments(
   arguments_: readonly string[],
   cwd?: string,

@@ -1,5 +1,6 @@
 import type { RegisteredTool } from "@modelcontextprotocol/server";
 import type { z } from "zod";
+import { excerptEnd } from "../domain/excerpt.js";
 import {
   AnalysisInputError,
   AnalysisResourceConstraintError,
@@ -33,7 +34,7 @@ const catalogListing = (registered: RegisteredTool): CatalogListing => {
   const fullDescription = registered.description ?? "";
   return {
     registered,
-    description: fullDescription.slice(0, 240),
+    description: fullDescription.slice(0, excerptEnd(fullDescription, 240)),
     fullDescription,
   };
 };

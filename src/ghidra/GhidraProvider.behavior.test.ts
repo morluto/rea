@@ -211,6 +211,42 @@ const createElfClient = async (ghidra: GhidraProvider) => {
   return ghidra.createClient(target, resolved.value.profile);
 };
 
+it("refuses every entry point while its launch settings are invalid", async () => {
+  const ghidra = provider(
+    {
+      ...installationHost(),
+      probeJava: () => {
+        throw new Error("a refused provider must not inspect the installation");
+      },
+    },
+    () => {
+      throw new Error("a refused provider must not launch Ghidra");
+    },
+    { REA_GHIDRA_PROJECT_PATH: "/projects/packed.gzf" },
+  );
+  const target = executableTarget("elf", "x86_64");
+  const { availability, capabilities } =
+    await ghidra.inspectReadinessSnapshot();
+  expect(availability).toMatchObject({
+    status: "unavailable",
+    code: "open_options_invalid",
+    remediation: expect.stringContaining("REA_GHIDRA_PROJECT_PATH"),
+  });
+  expect(capabilities).toEqual(ghidra.capabilities());
+  expect(capabilities.some(({ available }) => available)).toBe(false);
+  const profile = await ghidra.resolveAnalysisProfile(target);
+  const executed = await ghidra
+    .createClient(target)
+    .execute("procedure_info", { procedure: "main" });
+  for (const result of [profile, executed]) {
+    if (result.ok) throw new Error("Expected a configuration refusal");
+    expect(projectAnalysisError(result.error)).toMatchObject({
+      code: "configuration_invalid",
+      details: { settings: [{ setting: "REA_GHIDRA_PROJECT_PATH" }] },
+    });
+  }
+});
+
 it.each(["mixed-inspection", "held-inspection", "ordinary-launch"] as const)(
   "preserves public %s failure through a real client",
   async (kind) => {
@@ -4944,6 +4980,24 @@ const createElfClientWithResult = (result: JsonValue) =>
 const referenceObservation = (value: JsonValue) => ({ value, limitations: [] });
 
 describe("Ghidra empty reference diagnostics", () => {
+  it.each([
+    ghidraEmptyXrefsLimitation,
+    ghidraEmptyIncomingReferencesLimitation,
+    ghidraEmptyDossierIncomingLimitation,
+  ])("points an empty result at checks this provider offers", (limitation) => {
+    const offered = new Set<string>(
+      provider()
+        .capabilities()
+        .filter(({ available }) => available)
+        .map(({ operation }) => operation),
+    );
+    const named = limitation.match(/\bsearch_\w+/gu) ?? [];
+    expect(new Set(named)).toEqual(
+      new Set(["search_bytes", "search_instructions"]),
+    );
+    expect(named.filter((operation) => !offered.has(operation))).toEqual([]);
+  });
+
   it("names unresolved references in the limitations of an empty xrefs result", async () => {
     const client = await createElfClientWithResult([]);
     try {

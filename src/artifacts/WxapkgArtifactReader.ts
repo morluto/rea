@@ -1,14 +1,13 @@
 import { readerCoverageFromLimitations } from "./ArtifactTraversalObservation.js";
 import { ArtifactPreparation } from "./ArtifactPreparation.js";
 import { Budget } from "../domain/budget.js";
-import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
+import { StoredArtifactExpansion } from "./artifactExpansionAdmission.js";
 import type { FileHandle } from "node:fs/promises";
 import { setImmediate } from "node:timers/promises";
 import type { Readable } from "node:stream";
 import {
   ArtifactReaderFailure,
   artifactFixedLimitFailure,
-  artifactReaderLimitFailure,
   copyArtifactEntry,
   assertProducedEntry,
   type ArtifactEntry,
@@ -184,23 +183,13 @@ export class WxapkgArtifactReader implements ArtifactReader {
       this.limits,
       signal,
     );
-    const budget =
-      this.expandedBytes ?? artifactExpansionBudgetBytes(initial.size);
     const entries = new Map<string, WxapkgEntry>();
-    let declaredBytes = 0n;
+    const expansion = new StoredArtifactExpansion();
     for (let index = 0; index < members.length; index++) {
       if (index % 256 === 0) await setImmediate();
       this.#assertOpen(signal);
       const member = members[index]!;
-      declaredBytes += BigInt(member.size);
-      if (declaredBytes > BigInt(budget))
-        throw artifactReaderLimitFailure(
-          "artifact_limits.expanded_bytes",
-          budget,
-          "bytes",
-          undefined,
-          "memory",
-        );
+      expansion.add(member.size);
       const adapterKey = `wxapkg-entry:${String(index)}`;
       entries.set(adapterKey, {
         path: member.path,
@@ -223,12 +212,10 @@ export class WxapkgArtifactReader implements ArtifactReader {
         },
       });
     }
+    const declaredBytes = expansion.admit(initial.size, this.expandedBytes);
     const admittedReadOperations =
       4 *
-      Math.max(
-        1024,
-        members.length + Math.ceil(Number(declaredBytes) / CHUNK_BYTES),
-      );
+      Math.max(1024, members.length + Math.ceil(declaredBytes / CHUNK_BYTES));
     const unaccounted = unaccountedBytes(rowsEnd, initial.size, members);
     await this.#source.read(signal);
     this.#assertOpen(signal);

@@ -105,6 +105,14 @@ export const run = async (
     dependencies.writeStderr(`${projectAnalysisError(config.error).message}\n`);
     return 1;
   }
+  for (const [provider, failure] of [
+    ["Ghidra", config.value.ghidraConfigurationFailure],
+    ["IDA", config.value.idaConfigurationFailure],
+  ] as const)
+    if (failure !== undefined)
+      dependencies.writeStderr(
+        `${provider} is unavailable until its settings are corrected; other REA tools still work. ${projectAnalysisError(failure).message}\n`,
+      );
   const recordedOutputCatalog = true;
   const scopedProgressiveCatalog =
     config.value.mcpToolFamilies !== undefined &&

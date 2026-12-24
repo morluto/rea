@@ -19,6 +19,9 @@ const workflowSchema = z.object({
           z.object({
             id: z.string().optional(),
             name: z.string().optional(),
+            env: z
+              .object({ REA_CI_WINDOWS_CURATED: z.string().optional() })
+              .optional(),
             if: z.unknown().optional(),
             run: z.string().optional(),
             with: z.object({ name: z.string().optional() }).optional(),
@@ -118,6 +121,12 @@ describe("curated Windows test lane", () => {
         "tests/boundary/filesystem/clientConfigurationLayeredEnvironment.test.ts",
         "tests/acceptance/setup/registrationRuntimeEnvironmentCli.test.ts",
       ]),
+    );
+  });
+
+  it("keeps the Windows skill ancestor check in the lane", async () => {
+    expect(await explicitPaths("windows")).toContain(
+      "tests/acceptance/setup/skillPathRecoveryCli.test.ts",
     );
   });
 
@@ -315,7 +324,9 @@ it("schedules Windows capability, compiler, installed package, and portable chec
   expect(conditionOf("tests/process-global/runnerCancellation.test.ts")).toBe(
     curatedCapabilities,
   );
-  expect(conditionOf("node scripts/ci/test-group.mjs selected 1/1")).toBe(
+  expect(
+    conditionOf("node scripts/ci/test-group.mjs windows-selected 1/1"),
+  ).toBe(
     "matrix.suite == 'capabilities' && needs.build.outputs.windows_test_selection != ''",
   );
   const portableCommandSteps = steps.filter((step) =>
@@ -324,6 +335,9 @@ it("schedules Windows capability, compiler, installed package, and portable chec
   expect(portableCommandSteps.map((step) => step.if)).toEqual([
     curatedCapabilities,
   ]);
+  expect(
+    steps.filter((step) => step.env?.REA_CI_WINDOWS_CURATED === "1"),
+  ).toEqual(portableCommandSteps);
   expect(portableCommandSteps[0]?.name).toBe(
     "Run curated Windows capability tests",
   );

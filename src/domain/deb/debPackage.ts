@@ -515,6 +515,11 @@ const md5CrossCheckSchema = z
     present: uint,
     missing_from_inventory: uint,
     missing_from_md5sums: uint,
+    conffiles_missing_from_md5sums: z.exactOptional(
+      uint.describe(
+        "How many of missing_from_md5sums the package declares as conffiles. Debian packaging tools leave conffiles out of md5sums, so these are expected. Absent when conffiles is not readable text.",
+      ),
+    ),
   })
   .nullable();
 

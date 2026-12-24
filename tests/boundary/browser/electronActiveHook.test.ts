@@ -428,6 +428,78 @@ it("blocks shell effects, preserves return contracts, and keeps argument values 
     expect(evidence).not.toContain(value);
 });
 
+it.each([true, false])(
+  "denies main-process media consent requests and leaves status reads alone (askForMediaAccess present: %s)",
+  async (macOS) => {
+    const root = await createTestTempDirectory("rea-electron-hook-media-");
+    await writeElectronFixture(
+      root,
+      electronModuleSource +
+        `
+globalThis.__nativeMediaAccess = [];
+module.exports.systemPreferences = {
+  getMediaAccessStatus: () => "granted",
+  ...(${String(macOS)} ? { askForMediaAccess: (mediaType) => { globalThis.__nativeMediaAccess.push(mediaType); return Promise.resolve(true); } } : {}),
+};
+`,
+    );
+    const script = join(root, "media.cjs");
+    await writeFile(
+      script,
+      `const { systemPreferences } = require("electron");
+(async () => {
+  const ask = systemPreferences.askForMediaAccess;
+  const requests = typeof ask === "function" ? [ask("microphone"), ask("camera")] : [];
+  const invalid = typeof ask === "function" ? await Promise.allSettled([ask("screen")]) : [];
+  console.log(JSON.stringify({
+    present: typeof ask === "function",
+    promises: requests.map(request => request instanceof Promise),
+    granted: await Promise.all(requests),
+    invalid: invalid.map(outcome => ({
+      status: outcome.status,
+      name: outcome.status === "rejected" ? outcome.reason.name : null,
+      message: outcome.status === "rejected" ? outcome.reason.message : null,
+    })),
+    status: systemPreferences.getMediaAccessStatus("microphone"),
+    nativeCalls: globalThis.__nativeMediaAccess,
+    snapshot: globalThis.__reaElectronActiveSnapshot(),
+  }));
+})();
+`,
+    );
+    const execution = await runNode(script, root);
+    expect(execution.code, execution.stderr).toBe(0);
+    const { snapshot, ...outcomes } = JSON.parse(execution.stdout) as {
+      snapshot: { hook_error: boolean; events: unknown };
+    } & Record<string, unknown>;
+    expect(outcomes).toEqual({
+      present: macOS,
+      promises: macOS ? [true, true] : [],
+      granted: macOS ? [false, false] : [],
+      invalid: macOS
+        ? [{ status: "rejected", name: "Error", message: "Invalid media type" }]
+        : [],
+      status: "granted",
+      nativeCalls: [],
+    });
+    expect(snapshot.hook_error).toBe(false);
+    const events = electronActiveTimelineEventSchema
+      .array()
+      .parse(snapshot.events);
+    expect(events.filter(({ kind }) => kind === "permission")).toEqual(
+      Array.from({ length: macOS ? 3 : 0 }, () =>
+        expect.objectContaining({
+          event: "askForMediaAccess",
+          phase: "blocked",
+          argument_shapes: ["string"],
+          error: true,
+        }),
+      ),
+    );
+    expect(JSON.stringify(snapshot)).not.toMatch(/microphone|camera|screen/);
+  },
+);
+
 it.each([
   { held: true, refused: false },
   { held: false, refused: true },

@@ -84,6 +84,7 @@ type AmigaHunkLimitationKind =
   | "relocation-target"
   | "relocation-offset"
   | "trailing-bytes"
+  | "padding"
   | "header"
   | "missing-body";
 
@@ -1216,6 +1217,14 @@ class AmigaHunkParser {
       this.failTruncated(this.offset, "relocation padding");
       return false;
     }
+    const slice = this.bytes.subarray(this.offset, this.offset + pad);
+    const nonzero = slice.findIndex((byte) => byte !== 0);
+    if (nonzero !== -1)
+      this.note(
+        "padding",
+        this.offset + nonzero,
+        `Nonzero Amiga Hunk relocation alignment padding (${String(pad)} byte(s), first nonzero byte at offset ${String(this.offset + nonzero)}) is not exposed as an entry.`,
+      );
     this.offset += pad;
     return true;
   }

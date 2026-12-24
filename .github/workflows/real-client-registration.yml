@@ -163,12 +163,14 @@ jobs:
           New-Item -ItemType Directory -Force -Path $packageDirectory | Out-Null
           $source = (git rev-parse HEAD).Trim()
           if ($source -ne $env:EXPECTED_SHA) { throw 'Unexpected package source revision' }
-          $packed = corepack npm pack --json --silent --pack-destination $packageDirectory | ConvertFrom-Json
+          $packageName = 'rea-agents'
+          $packed = corepack npm pack --json --silent --pack-destination $packageDirectory | ConvertFrom-Json -NoEnumerate
+          if ($packed.Count -ne 1 -or $packed[0].name -cne $packageName) { throw 'Unexpected runtime package' }
           $tarball = Join-Path $packageDirectory $packed[0].filename
           $digest = (Get-FileHash $tarball -Algorithm SHA256).Hash.ToLowerInvariant()
-          corepack npm install --prefix $runtimePrefix --no-package-lock --no-save --no-audit --no-fund $tarball
+          corepack npm install --prefix $runtimePrefix --no-package-lock --no-save --no-audit --no-fund "$packageName@$tarball"
           corepack npm install --prefix $clientPrefix --no-package-lock --no-audit --no-fund '@opencode/cli@2.2.7'
-          $env:REA_VERIFY_RUNTIME_ROOT = Join-Path $runtimePrefix 'node_modules/rea-agents'
+          $env:REA_VERIFY_RUNTIME_ROOT = Join-Path $runtimePrefix "node_modules/$packageName"
           $env:REA_VERIFY_OPENCODE_DIALECT = 'v2'
           $env:REA_VERIFY_OPENCODE_COMMAND = Join-Path $clientPrefix 'node_modules/.bin/opencode.cmd'
           node scripts/verify-opencode-client.mjs call | Tee-Object -FilePath (Join-Path $proof 'call.jsonl')

@@ -38,9 +38,14 @@ function initializeGuideSearch() {
       .replaceAll(/[‘’]/g, "'")
       .replaceAll(/«\s?|\s?»|[“”„「」]/gu, '"')
       .toLocaleLowerCase(locale());
+    if (/^el(?:-|$)/i.test(locale()))
+      return normalized
+        .normalize("NFD")
+        .replaceAll(/[\u0300-\u036f]/gu, "")
+        .replaceAll("ς", "σ");
     return /^ru(?:-|$)/i.test(locale())
       ? normalized.replaceAll("ё", "е")
-      : normalized;
+      : foldLatinAccents(normalized, locale());
   };
   let revision = 0;
   let query = "";
@@ -180,4 +185,15 @@ function englishLabel(message, { count } = {}) {
 function persianSearchText(text) {
   const joined = text.replaceAll("\u200c", "");
   return joined.replaceAll("ي", "ی").replaceAll("ك", "ک");
+}
+
+function foldLatinAccents(text, locale) {
+  const accents = /^fr(?:-|$)/i.test(locale)
+    ? /[àâäçéèêëîïôöùûüÿ]/gu
+    : /^es(?:-|$)/i.test(locale)
+      ? /[áéíóú]/gu
+      : null;
+  return accents
+    ? text.replaceAll(accents, (letter) => letter.normalize("NFD")[0])
+    : text;
 }

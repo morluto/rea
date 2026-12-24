@@ -1,7 +1,15 @@
-import { lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import {
+  lstatSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { valid } from "semver";
 import { z } from "zod";
 
+import { isExecutableFileSync } from "../filesystem/regularFileProbe.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { isEnoentError } from "./ClientConfigPath.js";
 import { npxCache, packageRunnerSegments } from "./PackageRunnerCachePath.js";
@@ -65,12 +73,9 @@ const NPX_LAUNCHER_LAYOUTS: readonly (readonly string[])[] = [
   [PRODUCT_IDENTITY.packageName, "scripts", "rea.mjs"],
 ];
 
-export const removedNpxReaScript = (
-  path: string,
-  platform: NodeJS.Platform,
-): boolean => {
+const npxReaScript = (path: string, platform: NodeJS.Platform): boolean => {
   const segments = packageRunnerSegments(path, platform);
-  const matches = NPX_LAUNCHER_LAYOUTS.some((layout) => {
+  return NPX_LAUNCHER_LAYOUTS.some((layout) => {
     const modules = segments.length - layout.length - 1;
     return (
       segments[modules] === "node_modules" &&
@@ -80,11 +85,126 @@ export const removedNpxReaScript = (
       npxCache(segments, modules)
     );
   });
-  if (!matches) return false;
+};
+
+const absent = (path: string): boolean => {
   try {
     lstatSync(path);
     return false;
   } catch (cause) {
     return isEnoentError(cause);
   }
+};
+
+const nixBin =
+  /^(\/nix\/store\/[0-9abcdfghijklmnpqrsvwxyz]{32}-(rea-nodejs|rea-agents)-(\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?))\/bin\/(node|rea|rea-agents)$/u;
+
+const nixBinPath = (path: string) => {
+  const match = nixBin.exec(path);
+  if (!match || valid(match[3]) !== match[3]) return undefined;
+  return { root: match[1]!, name: match[2], bin: match[4] };
+};
+
+const nixProfile =
+  /^(?:\/nix\/store\/[0-9abcdfghijklmnpqrsvwxyz]{32})-(?:home-manager-path|profile|user-environment|system-path)$/u;
+
+const nixLauncher = (
+  path: string,
+  interpreter: string,
+): { kind: "profile" | "result"; path: string } | undefined => {
+  const bin = dirname(path);
+  if (
+    basename(bin) !== "bin" ||
+    (basename(path) !== PRODUCT_IDENTITY.cliBinary &&
+      basename(path) !== PRODUCT_IDENTITY.packageName)
+  )
+    return undefined;
+  const directory = dirname(bin);
+  const target = resolvedScript(directory);
+  if (!target) return undefined;
+  const profile = nixProfile.test(target);
+  if (!profile && !/^result(?:-[0-9]+)?$/u.test(basename(directory)))
+    return undefined;
+  const script = resolvedScript(path);
+  const suffix =
+    "/lib/node_modules/" + PRODUCT_IDENTITY.packageName + "/scripts/rea.mjs";
+  if (!script?.endsWith(suffix)) return undefined;
+  const root = script.slice(0, -suffix.length);
+  const installed = join(root, "bin", basename(path));
+  const launcher = nixBinPath(installed);
+  if (
+    launcher?.name !== PRODUCT_IDENTITY.packageName ||
+    !isExecutableFileSync(script) ||
+    scriptPackageEvidence(script) !== "verified"
+  )
+    return undefined;
+  try {
+    if (
+      statSync(script).size > 64 * 1024 ||
+      !readFileSync(script, "utf8").startsWith("#!" + interpreter + "\n")
+    )
+      return undefined;
+    if (profile) return { kind: "profile", path };
+    if (target === launcher.root && resolvedScript(installed) === script)
+      return { kind: "result", path: installed };
+    return undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+export const nixRegistrationLauncher = (
+  path: string | undefined,
+  interpreter: string,
+  platform: NodeJS.Platform,
+): { kind: "profile" | "result"; path: string } | undefined => {
+  if (
+    platform !== "linux" ||
+    !path ||
+    !isAbsolute(path) ||
+    path.startsWith("/nix/store/")
+  )
+    return undefined;
+  const runtime = nixBinPath(interpreter);
+  if (runtime?.name !== "rea-nodejs" || runtime.bin !== "node")
+    return undefined;
+  let current = path;
+  const seen = new Set<string>();
+  for (let hops = 0; hops < 8; hops++) {
+    if (seen.has(current) || current.startsWith("/nix/store/"))
+      return undefined;
+    const launcher = nixLauncher(current, interpreter);
+    if (launcher !== undefined) return launcher;
+    seen.add(current);
+    try {
+      const target = readlinkSync(current);
+      current = isAbsolute(target)
+        ? target
+        : join(realpathSync(dirname(current)), target);
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+};
+
+export const removedReaInstallation = (
+  interpreter: string,
+  script: string,
+  platform: NodeJS.Platform,
+): "npx" | "nix" | undefined => {
+  if (npxReaScript(script, platform) && absent(script)) return "npx";
+  if (platform !== "linux") return undefined;
+  const runtime = nixBinPath(interpreter);
+  if (runtime?.name !== "rea-nodejs" || runtime.bin !== "node")
+    return undefined;
+  const launcher = nixBinPath(script);
+  if (
+    launcher?.name === PRODUCT_IDENTITY.packageName &&
+    (launcher.bin === PRODUCT_IDENTITY.cliBinary ||
+      launcher.bin === PRODUCT_IDENTITY.packageName) &&
+    absent(launcher.root)
+  )
+    return "nix";
+  return undefined;
 };

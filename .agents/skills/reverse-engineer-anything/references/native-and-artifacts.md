@@ -430,7 +430,7 @@ question is which kernel version it is or how it was configured. No
 equivalent is `inspect-kernel-build-config PATH`; pass `name` for one exact
 `CONFIG_*` option and `offset`/`limit` to page the rest. Preserve the banner
 version, builder, and compiler, the config SHA-256 and option count, and each
-entry's value kind (`y`, `m`, `string`, `number`, `not_set`). A config is
+entry's value kind (`y`, `m`, `string`, `number`, `empty`, `not_set`). A config is
 accepted only when `IKCFG_ST` is immediately followed by a valid gzip member
 and `IKCFG_ED`, so an ordinary `IKCFG_ST` string is not a config. Offsets with
 `space: "inflated_payload"` are positions in an inflated bzImage payload, not
