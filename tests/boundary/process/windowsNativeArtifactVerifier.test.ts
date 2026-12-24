@@ -1,5 +1,12 @@
 import { createHash } from "node:crypto";
-import { access, copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import {
+  access,
+  copyFile,
+  cp,
+  mkdir,
+  readFile,
+  writeFile,
+} from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "@babel/parser";
@@ -321,19 +328,75 @@ for (const mode of ["preinstall source", "packed source-free"]) {
   );
 }
 
+const prepareNativeBuild = async () => {
+  const root = await createTestTempDirectory("rea-native-build-");
+  const entry = "scripts/build-windows-native.mjs";
+  await copyModuleGraph(root, entry);
+  await copyModuleGraph(root, "src/domain/windowsNativeArtifact.ts");
+  await writeFile(
+    join(root, "package.json"),
+    '{"type":"module","version":"1.0.0"}',
+  );
+
+  const cache = join(root, ".cache", "rea-windows-native");
+  const bin = join(root, "bin");
+  await mkdir(cache, { recursive: true });
+  await mkdir(bin);
+  const env = {
+    ...process.env,
+    HOME: root,
+    PATH: `${bin}:${process.env.PATH ?? ""}`,
+  };
+  return { root, entry: join(root, entry), cache, bin, env };
+};
+
+processTest.skipIf(process.platform !== "linux")(
+  "links both Windows addons with checkout-independent output paths",
+  async ({ processes }) => {
+    const { root, entry, bin, env } = await prepareNativeBuild();
+    const headers = join(root, ".cache/node-gyp/22.19.0/include/node");
+    await mkdir(headers, { recursive: true });
+    await writeFile(join(headers, "node_api.h"), "");
+    const sources = "native/windows/src";
+    await cp(join(repository, sources), join(root, sources), {
+      recursive: true,
+    });
+    await writeFile(join(root, "compiled.node"), delayImportFixture().bytes);
+    await writeFile(
+      join(bin, "x86_64-w64-mingw32-dlltool"),
+      "#!/bin/sh\nexit 0\n",
+      { mode: 0o755 },
+    );
+    await writeFile(
+      join(bin, "x86_64-w64-mingw32-g++"),
+      `#!/bin/sh
+[ "$1" = "--version" ] && exit 0
+while [ "$#" -gt 1 ] && [ "$1" != "-o" ]; do shift; done
+echo "$2" > link-output
+exec cp compiled.node "$2"
+`,
+      { mode: 0o755 },
+    );
+    for (const [args, directory] of [
+      [[], "native/windows/build"],
+      [["--inspection-fixture"], ".cache/windows-native-inspection-fixture"],
+    ] as const) {
+      const result = await processes.run(process.execPath, [entry, ...args], {
+        cwd: bin,
+        env,
+      });
+      expect(result.exitCode, result.stderr).toBe(0);
+      expect((await readFile(join(root, "link-output"), "utf8")).trim()).toBe(
+        join(directory, "rea-windows-x64.node"),
+      );
+    }
+  },
+);
+
 processTest.skipIf(process.platform !== "linux")(
   "repairs an invalid Node header cache with a verified download",
   async ({ processes }) => {
-    const root = await createTestTempDirectory("rea-native-build-cache-");
-    const entry = "scripts/build-windows-native.mjs";
-    await copyModuleGraph(root, entry);
-    await copyModuleGraph(root, "src/domain/windowsNativeArtifact.ts");
-    await writeFile(join(root, "package.json"), '{"type":"module"}');
-
-    const cache = join(root, ".cache", "rea-windows-native");
-    const bin = join(root, "bin");
-    await mkdir(cache, { recursive: true });
-    await mkdir(bin);
+    const { root, entry, cache, bin, env } = await prepareNativeBuild();
     const name = "node-v22.19.0-headers.tar.gz";
     const archive = join(cache, name);
     const validBytes = "verified header archive fixture";
@@ -362,19 +425,10 @@ processTest.skipIf(process.platform !== "linux")(
       };\n`,
     );
     const run = (download: string) =>
-      processes.run(
-        process.execPath,
-        ["--import", preload, join(root, entry)],
-        {
-          cwd: root,
-          env: {
-            ...process.env,
-            HOME: root,
-            PATH: `${bin}:${process.env.PATH ?? ""}`,
-            HEADER_DOWNLOAD: download,
-          },
-        },
-      );
+      processes.run(process.execPath, ["--import", preload, entry], {
+        cwd: root,
+        env: { ...env, HEADER_DOWNLOAD: download },
+      });
 
     const invalid = await run("bad upstream content");
     expect(invalid.exitCode).not.toBe(0);

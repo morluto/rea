@@ -697,6 +697,21 @@ it("reports unknown coverage when the central directory leaves bytes unaccounted
   ).toBe(true);
 });
 
+it("reports unknown coverage for bytes appended after the EOCD", async () => {
+  const packed = Buffer.from(await pythonWheelFixture());
+  const bytes = Buffer.concat([packed, Buffer.alloc(64, 0xaa)]);
+  const report = await parse(bytes);
+  expect(report.coverage.status).toBe("unknown");
+  expect(report.record_states.verified).toBe(6);
+  expect(
+    report.limitations.some((line) =>
+      line.includes(
+        `does not account for 64 byte(s) in 1 range(s) after the central directory records, first at offset ${String(packed.length)}`,
+      ),
+    ),
+  ).toBe(true);
+});
+
 it("reports cancellation during member hashing with the caller's reason", async () => {
   const bytes = await pythonWheelFixture({ deflate: true });
   const source = bufferByteSource(bytes);

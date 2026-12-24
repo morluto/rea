@@ -842,15 +842,19 @@ describe("Ghidra disabled analyzers", () => {
     scriptLogPath: "/tmp/script.log",
   };
 
-  it("applies the analyzer options after seeds and before analysis scripts", () => {
+  it("applies every analyzer setting before seeds can queue analysis", () => {
     const arguments_ = ghidraHeadlessArguments({
       ...base,
       dosCom: { loader: "ComLoader" },
       seedPath: posix.join("/tmp/runtime/seeds", "seeds.tsv"),
       disabledAnalyzersPath: "/tmp/runtime/disabled-analyzers.txt",
+      analyzerOptionsPath: "/tmp/runtime/analyzer-options.json",
     });
     const options = arguments_.indexOf(
       posix.join("/package/bridge", "ReaGhidraAnalysisOptions.java"),
+    );
+    const subOptions = arguments_.indexOf(
+      posix.join("/package/bridge", "ReaGhidraAnalyzerOptions.java"),
     );
     expect(arguments_[options - 1]).toBe("-preScript");
     expect(arguments_[options + 1]).toBe("/tmp/runtime/disabled-analyzers.txt");
@@ -861,9 +865,10 @@ describe("Ghidra disabled analyzers", () => {
       posix.join("/package/bridge", "ReaGhidraApplySeeds.java"),
     );
     expect(prepare).toBeGreaterThanOrEqual(0);
-    expect(prepare).toBeLessThan(seeds);
-    expect(seeds).toBeLessThan(options);
-    expect(options).toBeLessThan(arguments_.indexOf("-postScript"));
+    expect(prepare).toBeLessThan(options);
+    expect(options).toBeLessThan(subOptions);
+    expect(subOptions).toBeLessThan(seeds);
+    expect(seeds).toBeLessThan(arguments_.indexOf("-postScript"));
   });
 
   it("passes the analyzer-option file after disabling analyzers and before analysis scripts", () => {

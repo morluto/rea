@@ -460,6 +460,7 @@ const PATH_SCOPES = {
     "src/android/JadxWorkspaceRoot.ts",
     "scripts/rea-android-workspace-guardian.mjs",
     "tests/acceptance/setup/homeDirectoryFallback.test.ts",
+    "tests/acceptance/setup/skillPathRecoveryCli.test.ts",
     "tests/boundary/filesystem/javascriptApplicationWorkflows.test.ts",
     "src/domain/javascript/javascriptRuntimeStaticCandidates.ts",
     "tests/boundary/filesystem/webScriptManifestPaths.test.ts",
@@ -656,6 +657,7 @@ const PATH_SCOPES = {
     "scripts/verify-evm-interface.mjs",
     "scripts/verify-solidity-metadata.mjs",
     "scripts/fixtures/evm-interface.sol",
+    "scripts/fixtures/evm-fixture-toolchain/**",
     "third_party/evmole/**",
   ],
   apk_signature: [
@@ -705,6 +707,7 @@ const PATH_SCOPES = {
   ],
   recorded_crash: [
     ".github/workflows/real-recorded-crash.yml",
+    ".github/actions/install-verifier-package/**",
     "bridge/pwntools/**",
     "bridge/pwndbg/**",
     "src/native/pwntools/**",
@@ -732,6 +735,8 @@ const PATH_SCOPES = {
   ],
   web_network: [
     ".github/workflows/real-web-network-captures.yml",
+    "scripts/ci/install-npm-toolchain.mjs",
+    "scripts/ci/npm-toolchain-integrity.json",
     "bridge/mitmproxy/**",
     "src/browser/history/**",
     "src/domain/webNetworkCapture*.ts",
@@ -799,6 +804,7 @@ const PATH_SCOPES = {
     "scripts/lib/browser-nested-source-map-e2e.mjs",
     "scripts/lib/browser-runtime-fixture-lifecycle.mjs",
     "scripts/fixtures/browser-source-map-site.mjs",
+    "scripts/fixtures/web-source-map-toolchain/**",
     "src/javascript/sourceMaps/**",
     "src/browser/assets/**",
     "src/domain/webSource*.ts",

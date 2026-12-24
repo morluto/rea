@@ -411,6 +411,10 @@ const graphLimitations = (
       : [
           `Caller-selected source analysis leaves ${String(context.fileSet.source_selection?.unselected_files)} inventoried files outside analysis scope. Inventory identity covers the complete artifact; relationships through unselected sources remain unknown.`,
         ]),
+    ...(context.fileSet.module_type_manifests ?? []).map(
+      ({ path }) =>
+        `${path} is outside the caller-selected source_paths; it was read only to tell whether selected sources are CommonJS or ES modules.`,
+    ),
     ...context.snapshot.limitations,
     ...emptyInputLimitations(context),
     ...context.fileSet.files.flatMap(({ kind, path }) =>
