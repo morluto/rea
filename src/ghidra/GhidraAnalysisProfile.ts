@@ -152,7 +152,7 @@ export const ghidraContainerRecovery = (
   target: BinaryTarget,
   platform: NodeJS.Platform,
 ): string | undefined =>
-  target.format === "intel-hex" && platform === "linux"
+  target.format === "intel-hex" && platform !== "win32"
     ? intelHexProgramRecovery()
     : undefined;
 
@@ -161,8 +161,8 @@ export const ghidraIntelHexUnsupportedReason = (
   platform: NodeJS.Platform,
 ): string | null => {
   if (target.format !== "intel-hex-program") return null;
-  if (platform !== "linux")
-    return "Ghidra opens Intel HEX programs on Linux. To inspect the original file, use open_binary with only its path, then inspect_artifact.";
+  if (platform === "win32")
+    return "Ghidra opens Intel HEX programs on Linux and macOS. To inspect the original file, use open_binary with only its path, then inspect_artifact.";
   if (target.intelHex.regions.length > INTEL_HEX_PROGRAM_MAX_REGIONS)
     return (
       "Ghidra supports up to " +

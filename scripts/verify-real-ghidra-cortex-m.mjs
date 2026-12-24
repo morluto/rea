@@ -180,8 +180,7 @@ try {
     }),
   );
   const identity = await verifyIdentityAndSnapshots();
-  const intelHex =
-    process.platform === "linux" ? await verifyIntelHexProgram() : undefined;
+  const intelHex = await verifyIntelHexProgram();
   assert.deepEqual(
     (await readdir(runtime)).filter((name) => name.startsWith("rea-ghidra-")),
     [],
@@ -196,7 +195,7 @@ try {
     oracle: "llvm",
     cases,
     identity,
-    ...(intelHex === undefined ? {} : { intel_hex_program: intelHex }),
+    intel_hex_program: intelHex,
     transport: { cli: true, stdio_mcp: true },
     original_unchanged: true,
   };

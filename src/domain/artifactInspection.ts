@@ -567,7 +567,7 @@ const intelHexProgramProbes = (
         {
           operation: "open_binary",
           rationale:
-            "To follow Cortex-M startup across regions with Ghidra 12.2 on Linux, find the architecture variant from the device's chip. Ask the caller which device the file is for if unknown. " +
+            "To follow Cortex-M startup across regions with Ghidra 12.2 on Linux or macOS, find the architecture variant from the device's chip. Ask the caller which device the file is for if unknown. " +
             "If they choose Ghidra, open the original file with provider_id ghidra, format intel-hex-program, architecture arm, and that architecture_variant. " +
             "Supply an explicit vector_table_address and omit base_address and entry_point. " +
             vectorTableSuggestion(tables) +

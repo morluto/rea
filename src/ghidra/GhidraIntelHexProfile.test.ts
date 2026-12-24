@@ -257,7 +257,7 @@ it("keeps the legacy RAW and DOL coordinate commitments", async () => {
 
 it.each([
   ["linux", "intel-hex", true],
-  ["darwin", "intel-hex", false],
+  ["darwin", "intel-hex", true],
   ["win32", "intel-hex", false],
   ["linux", "srec", false],
   ["linux", "zip", false],

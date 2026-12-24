@@ -96,7 +96,7 @@ Object ownership, immutable snapshots, and the no-mutation policy still apply.
 ## Intel HEX programs
 
 For Cortex-M code that references another initialized region, you can open a
-complete Intel HEX file as one static program with Ghidra 12.2 on Linux.
+complete Intel HEX file as one static program with Ghidra 12.2 on Linux or macOS.
 The import supports up to 1024 initialized regions with flat addressing,
 using unextended data or type `04` bases.
 

@@ -739,7 +739,7 @@ also checks:
 - snapshot reuse across base spellings, and refusal across variants;
 - unchanged source bytes and owned cleanup.
 
-On Linux the verifier also opens a sparse Intel HEX file twice. Two vector
+The verifier also opens a sparse Intel HEX file twice. Two vector
 tables share Reset and point to different IRQ 0 handlers. The checks compare
 the guidance with the stored vector words and handler bytes, follow a call
 across a gap, and verify that a snapshot belongs to the selected table.

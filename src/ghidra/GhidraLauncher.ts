@@ -978,7 +978,7 @@ export const ghidraHeadlessArguments = (
       gamecubeDol !== undefined ||
       override !== undefined ||
       options.elfImageBase !== undefined ||
-      (options.platform ?? HOST_PLATFORM.platform) !== "linux" ||
+      (options.platform ?? HOST_PLATFORM.platform) === "win32" ||
       options.psp === true ||
       options.mipsSoftFloat === true ||
       options.xtensaCall0 === true ||

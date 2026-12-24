@@ -44,7 +44,7 @@ export const decompileAnalysisSelection = decompileAnalysisSchema
     "Select standalone analysis. independent_fresh requires independent_decompile. call_destination requires call_destination_decompile and an exact address.",
   );
 
-export const NATIVE_LOAD_IMAGE_GUIDANCE = `Inspect mappings and entry points. On Linux, Ghidra checks selected Cortex-M (${nativeIntelHexLoadImageSchema.shape.format.value}) programs. Verification cannot confirm the hardware.`;
+export const NATIVE_LOAD_IMAGE_GUIDANCE = `Inspect mappings and entry points. On Linux and macOS, Ghidra checks selected Cortex-M (${nativeIntelHexLoadImageSchema.shape.format.value}) programs. Verification cannot confirm the hardware.`;
 
 const OFFICIAL_CLI_CONTRACTS: ReadonlySet<string> = new Set([
   "annotate_native_function",

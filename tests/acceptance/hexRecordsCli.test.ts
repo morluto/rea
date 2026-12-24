@@ -428,7 +428,7 @@ cliTest.for([false, true])(
   },
 );
 
-cliTest.runIf(process.platform === "linux")(
+cliTest.skipIf(process.platform === "win32")(
   "names the program format when an engine is asked to read an Intel HEX container",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-hex-program-route-");

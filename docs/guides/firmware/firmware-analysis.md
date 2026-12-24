@@ -605,7 +605,7 @@ For a Cortex-M Intel HEX update, keep the original file together so you can
 follow a call from one region into another. If you know the processor
 variant and vector table address, give both to your agent for that file.
 The table holds the address of the startup routine, called Reset. See
-[how to find Reset with Ghidra on Linux](../../providers/raw-binary.md#intel-hex-programs).
+[how to find Reset with Ghidra](../../providers/raw-binary.md#intel-hex-programs).
 
 ## Inspect uClinux bFLT flat executables
 
