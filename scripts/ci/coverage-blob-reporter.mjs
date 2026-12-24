@@ -4,11 +4,12 @@ import { hash } from "node:crypto";
 import { ReportersMap } from "vitest/node";
 import { hasDenseIds, packRanges } from "./coverage-ranges.mjs";
 
-function encode(value) {
+function encode(value, params) {
   return zstdCompressSync(JSON.stringify(value), {
     params: {
       [constants.ZSTD_c_compressionLevel]: 9,
       [constants.ZSTD_c_minMatch]: 6,
+      ...params,
     },
   }).toString("base64");
 }
@@ -73,7 +74,8 @@ function encodeCoverage(locations, counters) {
       files.map((name) => ids.get(name)),
       files.map((name) => counters[name]),
     ];
-    return `v20:${encode(columns)}:${encode(hits)}`;
+    const counterParams = { [constants.ZSTD_c_hashLog]: 12 };
+    return `v20:${encode(columns)}:${encode(hits, counterParams)}`;
   }
   const maps = Object.fromEntries(names.map((name, i) => [name, rows[i]]));
   return `v18:${encode(maps)}:${encode(counters)}`;
