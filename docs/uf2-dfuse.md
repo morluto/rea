@@ -92,6 +92,7 @@ Root `format_metadata` (`uf2`) records:
 | `flash_block_count`                                        | Valid main-flash blocks, the only source of region bytes                                                                              |
 | `not_main_flash_block_count`, `file_container_block_count` | Blocks with flag `0x1000` as file containers, otherwise blocks with flag `0x1` as not main flash; both still contribute numbering     |
 | `md5_block_count`, `extension_tag_block_count`             | Blocks that declare an MD5 flash region (`0x4000`) or extension tags (`0x8000`)                                                       |
+| `undefined_flag_block_count`                               | Blocks setting flag bits the UF2 specification does not define                                                                        |
 | `family_count`, `family_name_registry`                     | Distinct familyIDs among main-flash blocks, and the registry revision of `family_name`                                                |
 | `numbering_group_count`                                    | Groups of valid blocks that share a familyID (or none) and a declared block count                                                     |
 | `missing_block_count`                                      | Block numbers below a group's block count that no valid block carries                                                                 |
@@ -149,22 +150,23 @@ second block adds no new bytes.
 
 ## UF2 facts, limitations and failures
 
-| Situation                                                     | Outcome                                                                                        |
-| ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| Blocks out of address order                                   | Sorted into regions                                                                            |
-| Blocks numbered at or below the previous block of their group | Counted in `out_of_order_block_count`; the spec lets blocks arrive in any order                |
-| An address written twice with the same value in one family    | Accepted and counted in `duplicate_bytes`                                                      |
-| An address written twice with different values in one family  | Fails, naming the family, the address and the block spans of both writes                       |
-| The same addresses in different families                      | Separate regions; never a conflict                                                             |
-| Numbered blocks absent from a group                           | Regions are returned; coverage is unknown and a limitation names the groups                    |
-| Reused numbers at unequal address counts                      | Regions are returned; coverage is unknown and a limitation names the groups                    |
-| An invalid block                                              | Excluded; coverage is unknown and a limitation names the first one and its offset              |
-| A partial final block                                         | Excluded; coverage is unknown and the file may be truncated                                    |
-| Block numbers at or above the block count                     | Payloads are kept; coverage is unknown                                                         |
-| Not-main-flash blocks (`0x1`)                                 | Excluded from regions; count and bytes are reported; their numbering can still change coverage |
-| File-container blocks (`0x1000`)                              | Excluded from regions; their files are not reconstructed, so coverage is unknown               |
-| MD5 (`0x4000`) and extension-tag (`0x8000`) blocks            | Counted and reported as a limitation; neither is decoded or verified                           |
-| Nonzero bytes after the payload of an ordinary block (below)  | Not examined; coverage is unknown and a limitation names the byte count and the first offset   |
+| Situation                                                     | Outcome                                                                                             |
+| ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| Blocks out of address order                                   | Sorted into regions                                                                                 |
+| Blocks numbered at or below the previous block of their group | Counted in `out_of_order_block_count`; the spec lets blocks arrive in any order                     |
+| An address written twice with the same value in one family    | Accepted and counted in `duplicate_bytes`                                                           |
+| An address written twice with different values in one family  | Fails, naming the family, the address and the block spans of both writes                            |
+| The same addresses in different families                      | Separate regions; never a conflict                                                                  |
+| Numbered blocks absent from a group                           | Regions are returned; coverage is unknown and a limitation names the groups                         |
+| Reused numbers at unequal address counts                      | Regions are returned; coverage is unknown and a limitation names the groups                         |
+| An invalid block                                              | Excluded; coverage is unknown and a limitation names the first one and its offset                   |
+| A partial final block                                         | Excluded; coverage is unknown and the file may be truncated                                         |
+| Block numbers at or above the block count                     | Payloads are kept; coverage is unknown                                                              |
+| Not-main-flash blocks (`0x1`)                                 | Excluded from regions; count and bytes are reported; their numbering can still change coverage      |
+| File-container blocks (`0x1000`)                              | Excluded from regions; their files are not reconstructed, so coverage is unknown                    |
+| MD5 (`0x4000`) and extension-tag (`0x8000`) blocks            | Counted and reported as a limitation; neither is decoded or verified                                |
+| A block with flag bits the specification does not define      | Still decoded; coverage is unknown and a limitation names the bit count and the first block's flags |
+| Nonzero bytes after the payload of an ordinary block (below)  | Not examined; coverage is unknown and a limitation names the byte count and the first offset        |
 
 After recognition, REA excludes and reports individual blocks with invalid
 framing. Each block carries its own framing and address, so its neighbours
@@ -185,6 +187,12 @@ File-container blocks store their file name there, and MD5 and extension-tag
 blocks store their structures there. In every other block, not-main-flash
 blocks included, a nonzero byte after the payload is data that REA does not
 read.
+
+REA recognizes the five flags defined by the UF2 specification: `0x1`,
+`0x1000`, `0x2000`, `0x4000`, and `0x8000`. A block that sets any other bit is
+still decoded, because the five defined flags each change how a block reads
+and an undefined bit may do the same. The result reports the count and the
+first such block's flags and leaves coverage unknown.
 
 ## DfuSe regions and metadata
 

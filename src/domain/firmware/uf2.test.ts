@@ -99,6 +99,7 @@ it("joins one family's numbered blocks into a region across chunk boundaries", (
     file_container_block_count: 0,
     md5_block_count: 0,
     extension_tag_block_count: 0,
+    undefined_flag_block_count: 0,
     family_count: 1,
     family_name_registry: "microsoft/uf2 cf3bd7f9 utils/uf2families.json",
     numbering_group_count: 1,
@@ -698,6 +699,73 @@ it("counts MD5 and extension-tag flags as declared, unverified facts", () => {
     expect.stringMatching(
       /1.*MD5.*0x4000.*1.*extension.*0x8000.*not decoded or verified/iu,
     ),
+  ]);
+});
+
+it("decodes a block with an undefined flag bit but leaves coverage unknown", () => {
+  const decoded = image(
+    uf2File([
+      uf2Block({
+        address: 0x1000_0000,
+        payload: [1, 2, 3, 4],
+        blockNo: 0,
+        numBlocks: 2,
+        familyId: RP2040_FAMILY,
+      }),
+      uf2Block({
+        address: 0x1000_0004,
+        payload: [5, 6, 7, 8],
+        blockNo: 1,
+        numBlocks: 2,
+        familyId: RP2040_FAMILY,
+        flags: 0x2,
+      }),
+    ]),
+  );
+  expect(decoded.metadata).toMatchObject({
+    flash_block_count: 2,
+    undefined_flag_block_count: 1,
+    region_count: 1,
+    data_bytes: 8,
+  });
+  expect(decoded.complete).toBe(false);
+  expect(decoded.limitations).toEqual([
+    expect.stringMatching(
+      /1 UF2 block.*undefined flag bit.*first declares 0x00002002/u,
+    ),
+  ]);
+});
+
+it("counts undefined flag bits across ordinary and not-main-flash blocks", () => {
+  const decoded = image(
+    uf2File([
+      uf2Block({
+        address: 0x1000_0000,
+        payload: [1],
+        blockNo: 0,
+        numBlocks: 2,
+        flags: UF2_FLAGS.notMainFlash | 0x3,
+      }),
+      uf2Block({
+        address: 0x1000_0004,
+        payload: [2],
+        blockNo: 1,
+        numBlocks: 2,
+        flags: 0x2,
+      }),
+    ]),
+  );
+  expect(decoded.metadata).toMatchObject({
+    not_main_flash_block_count: 1,
+    undefined_flag_block_count: 2,
+    region_count: 1,
+  });
+  expect(decoded.complete).toBe(false);
+  expect(decoded.limitations).toEqual([
+    expect.stringMatching(
+      /2 UF2 block.*2 undefined flag bit.*first declares 0x00000003/u,
+    ),
+    expect.stringMatching(/not main flash.*0x1/u),
   ]);
 });
 

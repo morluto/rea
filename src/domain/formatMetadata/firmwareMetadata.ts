@@ -32,6 +32,7 @@ export const uf2MetadataSchema = z.strictObject({
   file_container_block_count: offset,
   md5_block_count: offset,
   extension_tag_block_count: offset,
+  undefined_flag_block_count: offset,
   family_count: offset,
   family_name_registry: z.string(),
   numbering_group_count: offset,

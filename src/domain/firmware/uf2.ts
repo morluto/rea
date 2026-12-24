@@ -32,6 +32,12 @@ const UF2_FLAG_FILE_CONTAINER = 0x0000_1000;
 const UF2_FLAG_FAMILY_ID = 0x0000_2000;
 const UF2_FLAG_MD5 = 0x0000_4000;
 const UF2_FLAG_EXTENSION_TAGS = 0x0000_8000;
+const UF2_DEFINED_FLAGS =
+  UF2_FLAG_NOT_MAIN_FLASH |
+  UF2_FLAG_FILE_CONTAINER |
+  UF2_FLAG_FAMILY_ID |
+  UF2_FLAG_MD5 |
+  UF2_FLAG_EXTENSION_TAGS;
 const ADDRESS_SPACE = 0x1_0000_0000;
 const NAMED_GROUPS = 4;
 
@@ -92,6 +98,16 @@ const magicFault = (block: Uint8Array): string | undefined =>
     : readUint32At(block, UF2_BLOCK_BYTES - 4, true) !== UF2_MAGIC_END
       ? "end magic number does not match"
       : undefined;
+
+const popcount32 = (value: number): number => {
+  let remaining = value >>> 0;
+  let count = 0;
+  while (remaining !== 0) {
+    remaining = (remaining & (remaining - 1)) >>> 0;
+    count += 1;
+  }
+  return count;
+};
 
 const isRp2350Workaround = (block: Uint8Array): boolean => {
   const flags = readUint32At(block, 8, true);
@@ -224,6 +240,10 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
   #fileContainer = 0;
   #md5 = 0;
   #extensionTags = 0;
+  #undefinedFlagBlocks = 0;
+  #undefinedFlagBits = 0;
+  #firstUndefinedFlags: number | undefined;
+  #firstUndefinedOffset = 0;
   #slackBlocks = 0;
   #slackBytes = 0;
   #firstSlack: number | undefined;
@@ -322,6 +342,15 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
     }
     const familyId =
       (flags & UF2_FLAG_FAMILY_ID) !== 0 ? readUint32At(block, 28, true) : null;
+    const undefinedFlags = (flags & ~UF2_DEFINED_FLAGS) >>> 0;
+    if (undefinedFlags !== 0) {
+      this.#undefinedFlagBlocks += 1;
+      this.#undefinedFlagBits += popcount32(undefinedFlags);
+      if (this.#firstUndefinedFlags === undefined) {
+        this.#firstUndefinedFlags = flags;
+        this.#firstUndefinedOffset = index * UF2_BLOCK_BYTES;
+      }
+    }
     if ((flags & UF2_FLAG_MD5) !== 0) this.#md5 += 1;
     if ((flags & UF2_FLAG_EXTENSION_TAGS) !== 0) this.#extensionTags += 1;
     if (
@@ -493,6 +522,10 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
         );
         break;
       }
+    if (this.#firstUndefinedFlags !== undefined)
+      unknown.push(
+        `${String(this.#undefinedFlagBlocks)} UF2 block(s) set ${String(this.#undefinedFlagBits)} undefined flag bit(s) that the UF2 specification does not define; the decoded payload may not be what the producer meant, and the first declares ${hex32(this.#firstUndefinedFlags)} at byte offset ${String(this.#firstUndefinedOffset)}.`,
+      );
     if (this.#blockLength > 0)
       unknown.push(
         `UF2 file ends with ${String(this.#blockLength)} bytes after its last complete 512-byte block; the file may be truncated.`,
@@ -549,6 +582,7 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
       file_container_block_count: this.#fileContainer,
       md5_block_count: this.#md5,
       extension_tag_block_count: this.#extensionTags,
+      undefined_flag_block_count: this.#undefinedFlagBlocks,
       family_count: this.#families.size - (this.#families.has(null) ? 1 : 0),
       family_name_registry: UF2_FAMILY_REGISTRY,
       numbering_group_count: this.#groups.size,
