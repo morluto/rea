@@ -22,10 +22,12 @@ import {
   createTestWorkspace,
   removeTestWorkspace,
 } from "../../support/workspace/workspaceFixture.js";
+import { planChanges } from "../../../scripts/ci/change-plan.mjs";
+import { gitRepository } from "../../../scripts/ci/git-repository.mjs";
 import {
-  gitRepository,
-  planChanges,
-} from "../../../scripts/ci/change-plan.mjs";
+  parseTestSelection,
+  SELECTION_CAP,
+} from "../../../scripts/ci/test-selection.mjs";
 import {
   executeWorkflowFixture as execFileAsync,
   workflowGit as git,
@@ -34,8 +36,10 @@ import {
 
 async function commit(directory: string) {
   await git(directory, ["add", "."]);
-  // Git names the full commit in its summary line ("[main 0123…] subject"),
-  // so the case needs no separate rev-parse process.
+  return commitIndex(directory);
+}
+
+async function commitIndex(directory: string) {
   const summary = await git(directory, [
     "-c",
     "core.abbrev=no",
@@ -62,22 +66,17 @@ async function change(
   return commit(directory);
 }
 
-// Every case owns its copied repository and output files, so cases run
-// concurrently; each one mostly waits on Git and plan subprocesses.
 const it = sequentialIt.concurrent;
 
 let seed:
   | { readonly root: string; readonly directory: string; readonly base: string }
   | undefined;
-// Owned from creation, so a failed seed setup is still removed.
 let workspaceRoot: string | undefined;
 
 beforeAll(async () => {
   const workspace = await createTestWorkspace("rea-ci-scope-seed-");
   workspaceRoot = workspace.root;
   const directory = await workspace.mkdir("repository");
-  // No template: every case copies this repository, and sample hooks are
-  // never run (fixture Git disables hooks).
   await git(directory, ["init", "--initial-branch=main", "--template="]);
   const base = await change(
     directory,
@@ -87,8 +86,6 @@ beforeAll(async () => {
   seed = { root: workspace.root, directory, base };
 });
 
-// Case repositories live in the seed workspace and are removed with it. A
-// per-case cleanup hook would bind to whichever concurrent case is current.
 afterAll(async () => {
   if (workspaceRoot !== undefined) await removeTestWorkspace(workspaceRoot);
 });
@@ -98,19 +95,21 @@ async function fixture() {
   if (initial === undefined)
     throw new Error("CI scope seed was not initialized");
   const directory = await mkdtemp(join(initial.root, "case-"));
-  // Copy the pristine object database, refs and index; each case owns its mutations.
   await cp(initial.directory, directory, { recursive: true });
   return { directory, base: initial.base };
 }
 
-/** Run the CI entrypoint as the workflow does, writing GITHUB_OUTPUT. */
 async function runPlanScript(
   directory: string,
   base: string,
   head: string,
-  event = "pull_request",
-  full = false,
-  skipFull = false,
+  {
+    event = "pull_request",
+    full = false,
+    skipFull = false,
+    commentMerge = "",
+    summaryPath = "",
+  } = {},
 ) {
   const output = join(directory, "scope-output");
   await writeFile(output, "");
@@ -124,18 +123,213 @@ async function runPlanScript(
         BASE_SHA: base,
         HEAD_SHA: head,
         GITHUB_SHA: head,
+        CI_COMMENT_MERGE: commentMerge,
         CI_RECORD_TEST_SHADOW: "true",
         GITHUB_EVENT_NAME: event,
         CI_FULL: String(full),
         CI_SKIP_FULL: String(skipFull),
         GITHUB_OUTPUT: output,
+        GITHUB_STEP_SUMMARY: summaryPath,
       },
     },
   );
   return z.record(z.string(), z.unknown()).parse(JSON.parse(result.stdout));
 }
 
-/** Plan against the fixture repository's real Git history, in process. */
+it("plans documentation changes before npm install", async () => {
+  const { directory, base } = await fixture();
+  const head = await change(directory, ["README.md"]);
+  const { stdout } = await execFileAsync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `
+        import { registerHooks } from "node:module";
+        registerHooks({
+          resolve(specifier, context, next) {
+            const result = next(specifier, context);
+            if (result.url.includes("/node_modules/"))
+              throw new Error("Planner loaded an installed package: " + specifier);
+            return result;
+          },
+        });
+        await import(process.argv[1]);
+      `,
+      new URL("../../../scripts/ci/plan.mjs", import.meta.url).href,
+    ],
+    {
+      cwd: directory,
+      env: workflowFixtureEnvironment({
+        BASE_SHA: base,
+        HEAD_SHA: head,
+        GITHUB_EVENT_NAME: "pull_request",
+      }),
+    },
+  );
+  expect(JSON.parse(stdout)).toMatchObject({ docs: true, code: false });
+});
+
+it("keeps line breaks in changed paths out of the selected-lanes summary", async ({
+  skip,
+}) => {
+  skip(
+    process.platform === "win32",
+    "the fixture uses a newline in a filename",
+  );
+  const { directory, base } = await fixture();
+  const path = "src/provider\nfixture.ts";
+  const head = await change(directory, [path]);
+  const summaryPath = join(directory, "step-summary.md");
+  const result = await runPlanScript(directory, base, head, { summaryPath });
+  const plan = z
+    .object({
+      reasons: z.array(z.string()),
+      testSelection: z.object({ mode: z.literal("full"), reason: z.string() }),
+    })
+    .parse(result);
+
+  expect(plan.reasons).toContain("Unowned runtime source: " + path);
+  expect(plan.testSelection.reason).toBe(
+    "Input is not traced to tests: " + path,
+  );
+  const lines = (await readFile(summaryPath, "utf8")).split("\n");
+  expect(lines).toContain("Unowned runtime source: src/provider fixture.ts");
+  expect(lines).toContain(
+    "Portable tests (full): Input is not traced to tests: src/provider fixture.ts",
+  );
+});
+
+it("prepares the parser only for regular TypeScript files losing lines", async () => {
+  const { directory } = await fixture();
+  const paths = ["src/provider.ts"];
+  const base = await change(directory, paths, "// prose\nexport {};\n");
+  const head = await change(directory, paths, "export {};\n");
+  const workflow = stepRuns.parse(await workflowFile("ci.yml"));
+  const script = z
+    .string()
+    .parse(
+      workflow.jobs.changes?.steps?.find((step) =>
+        step.run?.includes("git diff --no-renames --raw"),
+      )?.run,
+    );
+  const prepare = async (sha: string) => {
+    const output = join(directory, ".git", "comment-output");
+    await writeFile(output, "");
+    await execFileAsync(
+      "bash",
+      [
+        "-eo",
+        "pipefail",
+        "-c",
+        'npm() { test "$*" = "ci --omit=dev --ignore-scripts --no-audit --no-fund"; }\n' +
+          script,
+      ],
+      {
+        cwd: directory,
+        env: workflowFixtureEnvironment({
+          BASE_SHA: base,
+          GITHUB_SHA: sha,
+          GITHUB_OUTPUT: output,
+        }),
+      },
+    );
+    return (await readFile(output, "utf8")).trim();
+  };
+  expect(await prepare(head)).toBe(`merge=${head}`);
+  await git(directory, ["update-index", "--chmod=+x", "src/provider.ts"]);
+  await git(directory, ["commit", "-m", "fixture mode"]);
+  expect(await prepare("HEAD")).toBe("");
+  expect(
+    await prepare(await change(directory, paths, "export const a = 1;\n")),
+  ).toBe("");
+  await rm(join(directory, "src/provider.ts"));
+  expect(await prepare(await commit(directory))).toBe("");
+});
+
+it("keeps static validation but omits runtime work for verified prose deletions on fast PRs", async () => {
+  const { directory } = await fixture();
+  const paths = ["src/provider.ts", "tests/example.test.ts"];
+  const code = "export const example = 1;\n";
+  const base = await change(
+    directory,
+    paths,
+    "// prose\n/** more\n * prose */\n\n" + code,
+  );
+  const head = await change(directory, paths, code);
+  const plan = await runPlanScript(directory, base, head, {
+    commentMerge: head,
+  });
+  expect(plan).toMatchObject({
+    code: false,
+    runtime: false,
+    apple: false,
+    files: paths,
+    tier: "fast",
+  });
+  expect(plan.reasons).toContain(
+    "Verified standalone TypeScript comment removals",
+  );
+  expect(
+    await runPlanScript(directory, base, head, {
+      full: true,
+      commentMerge: head,
+    }),
+  ).toMatchObject({ code: true, tier: "full" });
+  expect(
+    await runPlanScript(directory, base, head, {
+      event: "push",
+      commentMerge: head,
+    }),
+  ).toMatchObject({ code: true });
+  await rm(join(directory, "scope-output"));
+  const merge = await change(directory, paths, "export const example = 2;\n");
+  expect(
+    await runPlanScript(directory, base, head, { commentMerge: merge }),
+  ).toMatchObject({ code: true });
+});
+
+it("recognizes a removed CRLF blank line following standalone prose", async () => {
+  const { directory } = await fixture();
+  const paths = ["src/provider.ts"];
+  const code = "export const example = 1;\r\n";
+  await mkdir(join(directory, ".git/info"), { recursive: true });
+  await writeFile(
+    join(directory, ".git/info/attributes"),
+    "src/provider.ts -text\n",
+  );
+  const base = await change(directory, paths, "// prose\r\n\r\n" + code);
+  expect(await git(directory, ["show", `${base}:src/provider.ts`])).toContain(
+    "// prose\r\n\r\nexport",
+  );
+  const head = await change(directory, paths, code);
+  expect(
+    await runPlanScript(directory, base, head, { commentMerge: head }),
+  ).toMatchObject({ code: false, runtime: false });
+});
+
+it.each([
+  ["directive", "// @ts-expect-error fixture\n", ""],
+  ["reason marker", "// sample-cap: representative only\n", ""],
+  ["template", "const text = `\n// data\n`;\n", "const text = `\n`;\n"],
+  ["executable code", "// prose\nrun();\n", ""],
+  ["partial block", "/* keep\nremove\n*/\n", "/* keep\n*/\n"],
+  ["compiler reference", '/// <reference types="node" />\n', ""],
+  ["legal notice", "/* Copyright 2025 */\n", ""],
+  ["invalid syntax", "// prose\nconst =\n", "const =\n"],
+])(
+  "keeps the normal plan for a deletion involving %s",
+  async (_, before, after) => {
+    const { directory } = await fixture();
+    const paths = ["src/provider.ts"];
+    const base = await change(directory, paths, before + "export {};\n");
+    const head = await change(directory, paths, after + "export {};\n");
+    expect(
+      await runPlanScript(directory, base, head, { commentMerge: head }),
+    ).toMatchObject({ code: true });
+  },
+);
+
 function classify(
   directory: string,
   base: string,
@@ -155,12 +349,6 @@ function classify(
 const PATH_BASE = "1".repeat(40);
 const PATH_HEAD = "2".repeat(40);
 
-/**
- * Plan a commit that adds or edits only `paths`. Git's diff for such a commit
- * is exactly those paths, so these cases skip the repository; `packageJson`
- * holds package.json at the base and head when the commit edits it.
- * Deletions, renames, malformed metadata and history keep the Git fixture.
- */
 function classifyCommit(
   paths: readonly string[],
   event = "pull_request",
@@ -174,7 +362,6 @@ function classifyCommit(
         mergeBase: (base) => base,
         isAncestor: () => true,
         changedFiles: () => paths,
-        // No test reaches these synthetic paths; selection falls back to all.
         listFiles: () => [],
         readFiles: () => new Map(),
         readFile: (revision, path) => {
@@ -195,11 +382,59 @@ const classifyPaths = (
   full?: boolean,
 ) => classifyCommit(paths, event, full);
 
+it("preserves Node glob results when selecting lanes by directory", async () => {
+  for (const path of [
+    "scripts/verify-package-platform.mjs",
+    "other/verify-package-platform.mjs",
+    "other/../scripts/verify-package-platform.mjs",
+    "README_fr.md",
+    "other/README_fr.md",
+    "other/../README_fr.md",
+  ]) {
+    expect(await classifyPaths([path]), path).toMatchObject({
+      package: matchesGlob(path, "scripts/verify-package-*"),
+      website: matchesGlob(path, "README*.md"),
+    });
+  }
+});
+
+it("keeps packaged schema validation for inputs beyond fast PR test files", async () => {
+  const testPath = "tests/boundary/filesystem/elfDebugLink.test.ts";
+  const sourceTest = "src/domain/elfFormat.test.ts";
+  expect(await classifyPaths([testPath, sourceTest])).toMatchObject({
+    tier: "fast",
+    code: true,
+    advertisedSchemaChecks: false,
+  });
+
+  for (const input of [
+    "src/domain/elfFormat.spec.ts",
+    "src/contracts/toolContracts.ts",
+    "scripts/verify-advertised-schemas.mjs",
+    "scripts/verify/advertised-schemas/requirements.txt",
+    "package-lock.json",
+    ".github/workflows/ci.yml",
+  ]) {
+    expect(await classifyPaths([testPath, input]), input).toMatchObject({
+      code: true,
+      advertisedSchemaChecks: true,
+    });
+  }
+
+  expect(await classifyPaths([testPath], "pull_request", true)).toMatchObject({
+    tier: "full",
+    advertisedSchemaChecks: true,
+  });
+  expect(await classifyPaths([testPath], "schedule")).toMatchObject({
+    tier: "full",
+    advertisedSchemaChecks: true,
+  });
+});
+
 const classifyPackage = (before: string, after: string) =>
   classifyCommit(["package.json"], "pull_request", false, { before, after });
 
 it.each([
-  // Shared resource owners moved from src/artifacts keep their lanes.
   ["src/resources/AnalysisCleanupLease.ts", "apk_signature"],
   ["src/resources/readStableArtifact.ts", "sqlite"],
   ["src/resources/readStableArtifact.ts", "browser"],
@@ -214,10 +449,8 @@ it.each([
   ["src/resources/ArtifactReader.ts", "binary_layout"],
   ["src/resources/ArtifactReader.ts", "evm"],
   ["src/resources/ArtifactReader.ts", "web_network"],
-  // Hopper launcher discovery moved out of config; the packaged Hopper
-  // baseline still checks the launcher it selects.
+  ["src/ports/WebNetworkCapturePort.ts", "web_network"],
   ["src/hopperPaths/HopperLauncherDiscovery.ts", "package"],
-  // The pwntools input bound moved from src/native/pwntools to src/config.
   ["src/config/pwntoolsInputLimit.ts", "binary_layout"],
   ["src/config/pwntoolsInputLimit.ts", "recorded_crash"],
   ["bridge/native/rea_lldb_tracer.py", "python"],
@@ -238,7 +471,14 @@ it.each([
   ["scripts/lib/browser-nested-source-map-e2e.mjs", "web_source_map"],
   ["scripts/lib/browser-runtime-fixture-lifecycle.mjs", "web_source_map"],
   ["src/cli/browserScenarioCommands.ts", "browser"],
+  ["src/cli/webScriptCommands.ts", "browser"],
+  ["src/cli/browserScenarioCommands.ts", "web_source_map"],
+  ["src/cli/webScriptCommands.ts", "web_source_map"],
   ["src/application/BrowserScenarioCaptureService.ts", "browser"],
+  ["src/application/PublishWebScripts.ts", "browser"],
+  ["src/application/WebScriptExportService.ts", "browser"],
+  ["src/application/PublishWebScripts.ts", "web_source_map"],
+  ["src/application/WebScriptExportService.ts", "web_source_map"],
   ["src/composition/browserScenario.ts", "browser"],
   ["src/cli/environmentCommands.ts", "browser"],
   ["src/application/environment/environmentBuild.ts", "browser"],
@@ -263,7 +503,6 @@ it.each([
   ["src/process/LinuxResourceLimits.ts", "signal_recording"],
   ["scripts/ci/require-provider-tests.mjs", "packet_capture"],
   ["scripts/ci/require-provider-tests.mjs", "signal_recording"],
-  // Provider ports moved from src/application keep their provider lanes.
   ["src/ports/sqlite/SqliteDatabasePort.ts", "sqlite"],
   ["src/ports/BrowserScenarioCapturePort.ts", "browser"],
   ["src/ports/WebModulePorts.ts", "browser"],
@@ -277,8 +516,6 @@ it.each([
   ["src/server/browserToolBindings.ts", "web_runtime"],
   ["src/go/GoBinaryProvider.ts", "go_binary"],
   ["scripts/verify-go-binary.mjs", "go_binary"],
-  // The real Rizin gates' own helpers import this shared process owner, so
-  // it selects the Rizin lane even on the fast tier's shared boundary.
   ["src/process/ownedDebuggerSession.ts", "rizin_provider"],
   ["src/process/ownedDebuggerSession.ts", "reverse_tools"],
   ["bridge/android/ReaJadxBridge.java", "android_metadata"],
@@ -332,6 +569,38 @@ it.each(["src/domain/webCaptureDiffSchemas.ts", "src/domain/webScreenshot.ts"])(
     });
   },
 );
+
+it.each([
+  "src/server/captures/packetCaptureToolBindings.ts",
+  "src/cli/pcapCommands.ts",
+  "src/composition/pcap.ts",
+  "src/domain/analysisView/summarySchemas/pcapCaptureSummarySchema.ts",
+])("selects the packet-capture lane for %s", async (path) => {
+  expect(await classifyPaths([path])).toMatchObject({
+    packet_capture: true,
+    signal_recording: false,
+  });
+});
+
+it("selects only the signal capture lane for its MCP bindings", async () => {
+  expect(
+    await classifyPaths(["src/server/signals/signalRecordingToolBindings.ts"]),
+  ).toMatchObject({
+    signal_recording: true,
+    packet_capture: false,
+  });
+});
+
+it("selects real source-map verification for its MCP binding", async () => {
+  expect(
+    await classifyPaths(["src/server/webSourceLocationToolBindings.ts"]),
+  ).toMatchObject({
+    web_source_map: true,
+    browser: false,
+    web_runtime: false,
+    web_network: false,
+  });
+});
 
 it("reuses only scheduled qualification and preserves every explicit full request", async () => {
   const { directory, base } = await fixture();
@@ -425,6 +694,9 @@ it("selects code checks for documentation filenames containing line separators",
 it.each([
   "artifacts.d.mts",
   "artifacts.mjs",
+  "coverage-blob-reporter.mjs",
+  "coverage-merge-provider.mjs",
+  "coverage-ranges.mjs",
   "failure-report.d.mts",
   "failure-report.mjs",
   "github-api.d.mts",
@@ -433,6 +705,7 @@ it.each([
   "job-timings-batch.mjs",
   "pr-ci-health.d.mts",
   "pr-ci-health.mjs",
+  "test-progress-reporter.mjs",
   "test-report.mjs",
   "test-timing-reporter.mjs",
   "test-history.mjs",
@@ -446,6 +719,136 @@ it.each([
       if (flag !== "code") expect(plan[flag]).toBe(false);
   },
 );
+
+it("keeps Markdown summary formatting portable without narrowing changes to the planner", async () => {
+  const summary = "scripts/ci/summary-text.mjs";
+  const planner = "scripts/ci/plan.mjs";
+  expect(
+    await classifyPaths([
+      summary,
+      "tests/boundary/filesystem/ciSummaryText.test.ts",
+    ]),
+  ).toMatchObject({
+    code: true,
+    runtime: false,
+    testSelection: { mode: "full" },
+  });
+  for (const paths of [[planner], [summary, planner]]) {
+    expect(await classifyPaths(paths)).toMatchObject({
+      code: true,
+      runtime: true,
+    });
+  }
+});
+
+it.each([
+  "scripts/ci/static-check-report.mjs",
+  "scripts/ci/duplicate-report-path.mjs",
+])(
+  "keeps static check input %s on code checks and portable tests",
+  async (file) => {
+    expect(
+      await classifyPaths([
+        file,
+        "tests/boundary/filesystem/staticCheckReports.test.ts",
+      ]),
+    ).toMatchObject({
+      code: true,
+      runtime: false,
+      package: false,
+      testSelection: { mode: "full" },
+    });
+  },
+);
+
+it.each([
+  "scripts/ci/static-task-context.mjs",
+  "scripts/ci/static-task-context.d.mts",
+])(
+  "keeps the static task context input %s on code checks without native qualification",
+  async (file) => {
+    expect(
+      await classifyPaths([
+        file,
+        "tests/boundary/filesystem/ciFeedback.test.ts",
+      ]),
+    ).toMatchObject({
+      code: true,
+      runtime: false,
+      package: false,
+      testSelection: { mode: "full" },
+    });
+  },
+);
+
+it("retains runtime checks for unknown static task context inputs", async () => {
+  expect(
+    await classifyPaths(["scripts/ci/static-task-context.reader.mjs"]),
+  ).toMatchObject({
+    code: true,
+    runtime: true,
+    testSelection: { mode: "full" },
+  });
+});
+
+it("retains runtime checks when the static task context recorder changes with the planner", async () => {
+  expect(
+    await classifyPaths([
+      "scripts/ci/static-task-context.mjs",
+      "scripts/ci/plan.mjs",
+    ]),
+  ).toMatchObject({
+    code: true,
+    runtime: true,
+    testSelection: { mode: "full" },
+  });
+});
+
+it.each([
+  ["scripts/ci/static-check-report.mjs", "scripts/ci/plan.mjs"],
+  ["scripts/ci/duplicate-report-path.mjs", "scripts/ci/new-qualification.mjs"],
+])("retains runtime checks when %s changes with %s", async (file, shared) => {
+  expect(await classifyPaths([file, shared])).toMatchObject({
+    code: true,
+    runtime: true,
+    testSelection: { mode: "full" },
+  });
+});
+
+it("selects PR CI health tests while preserving the full suite for shared CI inputs", async () => {
+  const { directory } = await fixture();
+  await mkdir(join(directory, ".git", "info"), { recursive: true });
+  await writeFile(join(directory, ".git", "info", "exclude"), "scope-output\n");
+  const owners = [
+    "tests/boundary/filesystem/ciChangeScope.test.ts",
+    "tests/boundary/filesystem/ciFeedback.test.ts",
+    "tests/boundary/filesystem/ciPrHealth.test.ts",
+    "tests/boundary/filesystem/ciPrHealthHeadLookup.test.ts",
+  ];
+  const shared = "scripts/ci/plan.mjs";
+  const reporter = [
+    "scripts/ci/pr-ci-health.d.mts",
+    "scripts/ci/pr-ci-health.mjs",
+  ];
+  const base = await change(directory, [...owners, shared, ...reporter]);
+  const head = await change(directory, reporter, "Reporter update\n");
+  expect(await runPlanScript(directory, base, head)).toMatchObject({
+    code: true,
+    runtime: false,
+    testSelection: { mode: "selected", files: owners, shards: 1 },
+    testShards: ["1/1"],
+  });
+  expect(
+    await runPlanScript(directory, base, head, { full: true }),
+  ).toMatchObject({
+    testSelection: { mode: "full" },
+  });
+  const mixed = await change(directory, [shared], "Shared update\n");
+  expect(await runPlanScript(directory, base, mixed)).toMatchObject({
+    testSelection: { mode: "full", reason: "Shared boundary: " + shared },
+    testShards: expect.arrayContaining(["10/10"]),
+  });
+});
 
 it("preserves a provider lane when a portable CI reporter changes with provider source", async () => {
   expect(
@@ -475,7 +878,6 @@ it("keeps unknown CI scripts on the fast Linux baseline", async () => {
   for (const flag of CI_FLAGS) expect(full[flag]).toBe(true);
 });
 
-// Linux lanes skip a test gated to macOS; changing one runs the macOS lane.
 it.for([
   [`it.skipIf(process.platform !== "darwin")("runs", () => {});\n`, true],
   [`it.skipIf(process.platform === "linux")("runs", () => {});\n`, true],
@@ -488,45 +890,265 @@ it.for([
     const head = await change(directory, [test], source);
     expect(await classify(directory, base, head)).toMatchObject({
       apple,
-      confirmAppleTests: apple,
+      appleTestFiles: apple ? [test] : [],
     });
   },
 );
 
-// Linux may skip every module of such a selection; the macOS lane runs them.
+const portableTest = 'it("runs everywhere", () => {});';
+const macOSTest = 'it.skipIf(process.platform !== "darwin")("runs", () => {});';
+
 it.for([
-  [`it.skipIf(process.platform !== "darwin")("runs", () => {});\n`, true],
-  [`it("runs everywhere", () => {});\n`, false],
+  [[macOSTest], true],
+  [[portableTest], false],
+  [[portableTest, macOSTest], true],
 ] as const)(
-  "selects the macOS lane when every affected test may be gated to it: %j",
-  async ([gate, apple]) => {
+  "checks for macOS coverage when a source change selects %j",
+  async ([tests, apple]) => {
     const { directory } = await fixture();
     const source = "src/example/Probe.ts";
-    const test = "tests/boundary/filesystem/probe.test.ts";
+    const files = tests.map(
+      (_, index) => `tests/boundary/filesystem/probe${index}.test.ts`,
+    );
+    for (const [index, file] of files.entries())
+      await change(
+        directory,
+        [file],
+        `import "../../../src/example/Probe.js";\n${tests[index]}\n`,
+      );
+    const base = await change(directory, [source]);
+    const head = await change(directory, [source], "changed\n");
+    expect(await classify(directory, base, head)).toMatchObject({
+      apple,
+      appleTestFiles: files.filter((_, index) => tests[index] === macOSTest),
+      testSelection: { mode: "selected", files },
+    });
+  },
+);
+
+it.for([
+  [portableTest, false],
+  [macOSTest, true],
+] as const)(
+  "uses test gates to select macOS for a Lua parser change: %j",
+  async ([body, apple]) => {
+    const { directory } = await fixture();
+    const source = "src/domain/luaBytecode.ts";
+    const test = "src/artifacts/LuaBytecodeArtifactReader.test.ts";
     await change(
       directory,
       [test],
-      `import { value } from "../../../src/example/Probe.js";\nvoid value;\n${gate}`,
+      'import "../domain/luaBytecode.js";\n' + body,
     );
     const base = await change(directory, [source]);
     const head = await change(directory, [source], "changed\n");
     expect(await classify(directory, base, head)).toMatchObject({
       apple,
+      appleTestFiles: apple ? [test] : [],
+      runtime: true,
       testSelection: { mode: "selected", files: [test] },
     });
   },
 );
 
-it("keeps explicit Apple coverage when a changed test also looks gated", async () => {
+it.for([
+  [`const example = '${macOSTest}';`, false],
+  [macOSTest, true],
+] as const)(
+  "confirms changed macOS candidates even when the portable plan is full: %j",
+  async ([body, gated]) => {
+    const { directory, base } = await fixture();
+    await change(directory, [".github/workflows/ci.yml"]);
+    const test = "tests/boundary/filesystem/changedGate.test.ts";
+    const head = await change(directory, [test], body);
+    const scopes = await runPlanScript(directory, base, head);
+    expect(scopes).toMatchObject({
+      apple: true,
+      appleTestFiles: [test],
+      testSelection: { mode: "full" },
+    });
+    const outputs = Object.fromEntries(
+      (await readFile(join(directory, "scope-output"), "utf8"))
+        .trimEnd()
+        .split("\n")
+        .map((line) => [
+          line.slice(0, line.indexOf("=")),
+          line.slice(line.indexOf("=") + 1),
+        ]),
+    );
+    expect(outputs.confirm_apple_tests).toBe("true");
+    const result = await execFileAsync(
+      process.execPath,
+      [
+        fileURLToPath(
+          new URL(
+            "../../../scripts/ci/darwin-gated-tests.mjs",
+            import.meta.url,
+          ),
+        ),
+        "--confirm-selected",
+      ],
+      {
+        cwd: directory,
+        env: {
+          ...workflowFixtureEnvironment(),
+          CI_TEST_SELECTION: outputs.apple_test_selection,
+        },
+      },
+    );
+    expect(result.stdout).toBe(`apple=${gated}\n`);
+  },
+);
+
+async function confirmWindowsCandidates(directory: string) {
+  const outputs = await readFile(join(directory, "scope-output"), "utf8");
+  const candidates =
+    /^windows_test_candidates=(.+)$/mu.exec(outputs)?.[1] ?? "";
+  const confirmed = await execFileAsync(
+    process.execPath,
+    [
+      fileURLToPath(
+        new URL("../../../scripts/ci/darwin-gated-tests.mjs", import.meta.url),
+      ),
+      "--confirm-selected-windows",
+    ],
+    {
+      cwd: directory,
+      env: {
+        ...workflowFixtureEnvironment(),
+        CI_TEST_SELECTION: candidates,
+      },
+    },
+  );
+  return {
+    candidates: parseTestSelection(candidates),
+    confirmed: parseTestSelection(
+      confirmed.stdout.trim().slice("selection=".length),
+    ),
+  };
+}
+
+it("selects only affected Windows candidates from a mixed test plan", async () => {
+  const { directory } = await fixture();
+  const source = "src/example/WindowsProbe.ts";
+  const portable = "tests/boundary/filesystem/probe.test.ts";
+  const windows = "tests/boundary/filesystem/probeWindows.test.ts";
+  const sourceImport = 'import "../../../src/example/WindowsProbe.js";\n';
+  await change(
+    directory,
+    [portable],
+    sourceImport +
+      'export const example = "win32";\nit.runIf(true)("runs everywhere", () => {});\n',
+  );
+  await change(
+    directory,
+    [windows],
+    sourceImport +
+      'it.runIf(process.platform === "win32")("runs on Windows", () => {});\n',
+  );
+  const base = await change(directory, [source]);
+  const head = await change(directory, [source], "changed\n");
+  expect(await runPlanScript(directory, base, head)).toMatchObject({
+    package: false,
+    testSelection: { mode: "selected", files: [portable, windows] },
+    windowsTestFiles: [portable, windows],
+  });
+  expect(await confirmWindowsCandidates(directory)).toMatchObject({
+    candidates: { mode: "selected", files: [portable, windows], shards: 1 },
+    confirmed: { mode: "selected", files: [windows], shards: 1 },
+  });
+});
+
+const windowsOnlyTest =
+  'it.skipIf(process.platform !== "win32")("runs on Windows", () => {});\n';
+
+it("queues changed Windows-gated tests when the portable suite uses a full plan", async () => {
+  const { directory } = await fixture();
+  const shared = "src/process/ExecutableLookup.ts";
+  const windows =
+    "src/process/capture/ProcessScenarioRuntimeValidation.test.ts";
+  const portable = "src/process/ExecutableLookup.test.ts";
+  const unchanged = "tests/boundary/filesystem/unchangedWindows.test.ts";
+  const deleted = "tests/boundary/filesystem/deletedWindows.test.ts";
+  await change(directory, [unchanged, deleted], windowsOnlyTest);
+  const base = await change(directory, [shared]);
+  await rm(join(directory, deleted));
+  await change(directory, [portable], portableTest);
+  await change(directory, [windows], windowsOnlyTest);
+  const head = await change(directory, [shared], "changed\n");
+
+  expect(await runPlanScript(directory, base, head)).toMatchObject({
+    package: false,
+    testSelection: { mode: "full", reason: "Shared boundary: " + shared },
+    windowsTestFiles: [windows],
+  });
+});
+
+it.for([
+  [false, "selected"],
+  [true, "full"],
+] as const)(
+  "routes Windows candidate overflow with confirmed mode %s / %s",
+  async ([windowsGated, expected]) => {
+    const { directory } = await fixture();
+    const shared = "src/process/ExecutableLookup.ts";
+    const windows = "tests/boundary/filesystem/nativeWindows.test.ts";
+    const base = await change(directory, [shared, windows], windowsOnlyTest);
+    const candidates = Array.from(
+      { length: SELECTION_CAP + 1 },
+      (_, index) => `tests/boundary/filesystem/candidate${index}.test.ts`,
+    );
+    await change(
+      directory,
+      candidates,
+      windowsGated
+        ? windowsOnlyTest
+        : 'export const os = "win32";\nit.runIf(true)("runs everywhere", () => {});\n',
+    );
+    const head = await change(directory, [shared]);
+
+    expect(await runPlanScript(directory, base, head)).toMatchObject({
+      package: false,
+      testSelection: { mode: "full" },
+      windowsTestFiles: candidates.toSorted(),
+    });
+    expect(await confirmWindowsCandidates(directory)).toMatchObject({
+      candidates: { mode: "full" },
+      confirmed:
+        expected === "full"
+          ? {
+              mode: "full",
+              reason: "Confirmed Windows tests exceed the selection cap",
+            }
+          : { mode: "selected", files: [windows], shards: 1 },
+    });
+  },
+);
+
+it("uses selected Apple tests only for fast test-only pull requests", async () => {
   const { directory, base } = await fixture();
+  const test = "tests/boundary/filesystem/inesArtifact.test.ts";
+  const source = "src/domain/inesContainer.ts";
   const head = await change(
     directory,
-    ["tests/boundary/filesystem/inesArtifact.test.ts"],
-    'it.skipIf(process.platform === "linux")("runs", () => {});\n',
+    [test],
+    'import "../../../src/domain/inesContainer.js";\nit.skipIf(process.platform === "linux")("runs", () => {});\n',
   );
   expect(await classify(directory, base, head)).toMatchObject({
     apple: true,
-    confirmAppleTests: false,
+    appleTestFiles: [],
+    appleSuites: ["selected"],
+  });
+  const runtimeHead = await change(directory, [source]);
+  expect(await classify(directory, base, runtimeHead)).toMatchObject({
+    apple: true,
+    appleSuites: ["tests", "formats"],
+    testSelection: { mode: "selected", files: [test] },
+  });
+  expect(
+    await runPlanScript(directory, base, head, { full: true }),
+  ).toMatchObject({
+    appleSuites: ["tests", "formats"],
   });
 });
 
@@ -631,9 +1253,64 @@ it("traces an exact template import alongside an unrelated changed test", async 
   });
 });
 
+it.for([
+  [
+    "src/domain/zipPackageFormat.ts",
+    [
+      "tests/boundary/filesystem/artifactZipIntegrity.test.ts",
+      "tests/boundary/filesystem/zipDetection.test.ts",
+    ],
+  ],
+  [
+    "src/resources/ZipArtifactReader.ts",
+    ["tests/boundary/filesystem/artifactZipIntegrity.test.ts"],
+  ],
+  [
+    "src/resources/AsarHeader.ts",
+    ["tests/boundary/filesystem/zipDetection.test.ts"],
+  ],
+] as const)(
+  "keeps container inventory consumers selected when %s changes",
+  async ([input, consumers]) => {
+    const { directory } = await fixture();
+    const producer = "tests/boundary/filesystem/containerProducer.test.ts";
+    const module = input.replace(/\.ts$/u, ".js");
+    await change(directory, [producer], `import "../../../${module}";\n`);
+    const base = await change(directory, [input, ...consumers]);
+    const head = await change(directory, [input], "Container reader update\n");
+    expect(await runPlanScript(directory, base, head)).toMatchObject({
+      testSelection: {
+        mode: "selected",
+        files: [...consumers, producer].sort(),
+        shards: 1,
+      },
+      testShards: ["1/1"],
+    });
+  },
+);
+
+it.for([
+  "src/domain/jsonStringByteLength.ts",
+  "src/domain/jsonValueByteLength.ts",
+  "src/domain/jsonSerialization.ts",
+])(
+  "runs the full portable suite for shared JSON sizing changes in %s",
+  async (path) => {
+    const { directory } = await fixture();
+    const owner = path.replace(/\.ts$/u, ".test.ts");
+    const module = posix.basename(path, ".ts");
+    await change(directory, [owner], 'import "./' + module + '.js";\n');
+    const base = await change(directory, [path], "export const value = 1;\n");
+    const head = await change(directory, [path], "export const value = 2;\n");
+    expect(await runPlanScript(directory, base, head)).toMatchObject({
+      testSelection: { mode: "full", reason: "Shared boundary: " + path },
+      testShards: expect.arrayContaining(["10/10"]),
+    });
+  },
+);
+
 it("selects the tests a pull request affects and runs everything when it cannot decide", async () => {
   const { directory } = await fixture();
-  // The entrypoint's output file is not part of the change.
   await mkdir(join(directory, ".git", "info"), { recursive: true });
   await writeFile(join(directory, ".git", "info", "exclude"), "scope-output\n");
   const write = async (path: string, content: string) => {
@@ -649,7 +1326,6 @@ it("selects the tests a pull request affects and runs everything when it cannot 
     "tests/support/evmHelper.ts",
     imports("../../src/evm/Example.js"),
   );
-  // Through a test-only helper, through the leaf owner, and by name.
   await write(
     "tests/composition/helped.test.ts",
     imports("../support/evmHelper.js"),
@@ -684,16 +1360,16 @@ it("selects the tests a pull request affects and runs everything when it cannot 
   expect(output).toContain("test_shard_job=test-shard\n");
   expect(output).toContain('test_shards=["1/1"]\n');
 
-  // ci:full, main pushes and shared or untraced inputs run the complete suite.
   expect(
-    await runPlanScript(directory, base, head, "pull_request", true),
+    await runPlanScript(directory, base, head, { full: true }),
   ).toMatchObject({
     testSelection: { version: 3, mode: "full" },
     testShards: expect.arrayContaining(["12/12"]),
   });
   expect(await classify(directory, base, head, "push")).toMatchObject({
+    tier: "fast",
     testSelection: { mode: "full" },
-    testShards: expect.arrayContaining(["12/12"]),
+    testShards: expect.arrayContaining(["10/10"]),
   });
   let previous = head;
   for (const path of [
@@ -710,14 +1386,16 @@ it("selects the tests a pull request affects and runs everything when it cannot 
       "test_shard_job=test-shard-broad\n",
     );
   }
-  // A leaf owner's boundary tests cover its other modules.
   const unreached = await change(
     directory,
     ["src/evm/Other.ts"],
     "export const value = 4;\n",
   );
   expect(await classify(directory, previous, unreached)).toMatchObject({
-    testSelection: { mode: "selected" },
+    testSelection: {
+      mode: "selected",
+      files: ["tests/boundary/evm/cli.test.ts"],
+    },
   });
   const isolated = await change(directory, ["src/unowned/Lonely.ts"]);
   expect(await classify(directory, unreached, isolated)).toMatchObject({
@@ -726,13 +1404,29 @@ it("selects the tests a pull request affects and runs everything when it cannot 
       reason: "No test imports, names or sits beside a changed path",
     },
   });
-  // Above the cap, selection gives way to the complete suite.
+});
+
+it("records an over-cap prediction separately and shards a smaller change", async () => {
+  const { directory, base } = await fixture();
+  const commitTests = async (paths: readonly string[], content: string) => {
+    const source = join(directory, ".git", "test-content");
+    await writeFile(source, content);
+    const blob = (await git(directory, ["hash-object", "-w", source])).trim();
+    const stage = execFileAsync("git", ["update-index", "--index-info"], {
+      cwd: directory,
+    });
+    stage.child.stdin?.end(
+      paths.map((path) => `100644 ${blob}\t${path}\n`).join(""),
+    );
+    await stage;
+    return commitIndex(directory);
+  };
   const many = Array.from(
     { length: 401 },
     (_, index) => `tests/composition/many${String(index)}.test.ts`,
   );
-  const wide = await change(directory, many);
-  const widePlan = await runPlanScript(directory, isolated, wide);
+  const wide = await commitTests(many, "// initial\n");
+  const widePlan = await runPlanScript(directory, base, wide);
   const activeSelection = {
     version: 3,
     mode: "full",
@@ -756,7 +1450,7 @@ it("selects the tests a pull request affects and runs everything when it cannot 
     sha: wide,
     files: [...many].sort(),
   });
-  const capped = await change(directory, many.slice(0, 101), "// edited\n");
+  const capped = await commitTests(many.slice(0, 101), "// edited\n");
   expect(await classify(directory, wide, capped)).toMatchObject({
     testSelection: { mode: "selected" },
     testShards: ["1/3", "2/3", "3/3"],
@@ -826,8 +1520,6 @@ it("passes the workflow environment through the entrypoint unchanged", async () 
   const { directory, base } = await fixture();
   const head = await change(directory, ["src/evm/Example.ts"]);
   const { CI_FLAGS } = await loadScopes();
-  // Fast and reused plans exercise BASE_SHA/HEAD_SHA and CI_SKIP_FULL; the
-  // entrypoint must answer exactly as the in-process planner does.
   for (const [event, skipFull, tier] of [
     ["pull_request", false, "fast"],
     ["push", false, "fast"],
@@ -843,7 +1535,7 @@ it("passes the workflow environment through the entrypoint unchanged", async () 
     );
     expect(expected.tier).toBe(tier);
     expect(
-      await runPlanScript(directory, base, head, event, false, skipFull),
+      await runPlanScript(directory, base, head, { event, skipFull }),
     ).toEqual(expected);
     const output = await readFile(join(directory, "scope-output"), "utf8");
     for (const flag of CI_FLAGS)
@@ -1049,7 +1741,7 @@ it.each(["", "not-a-commit"])(
       package: false,
       evm: false,
       browser: false,
-      reasons: expect.arrayContaining([expect.stringContaining("baseline")]),
+      reasons: ["No valid successful baseline ancestor"],
     });
     const { CI_FLAGS } = await loadScopes();
     for (const flag of CI_FLAGS)
@@ -1087,13 +1779,57 @@ it.for([
     includeBase: true,
     calls: [5, 100],
   },
+  {
+    scenario: "last push already checked",
+    push: "current",
+    sameHeadRuns: 0,
+    includeBase: true,
+    calls: [5],
+  },
+  {
+    scenario: "cancelled push outside the shallow checkout",
+    push: "gap",
+    sameHeadRuns: 0,
+    includeBase: true,
+    calls: [5, 1],
+  },
+  {
+    scenario: "successful push on divergent history",
+    push: "diverged",
+    sameHeadRuns: 0,
+    includeBase: true,
+    calls: [5, 1],
+  },
+  {
+    scenario: "unverified merge base for an earlier push",
+    push: "mismatch",
+    sameHeadRuns: 0,
+    includeBase: true,
+    calls: [5, 1],
+  },
 ])(
   "looks up the trusted CI baseline for $scenario",
-  async ({ sameHeadRuns, includeBase, calls }, { skip }) => {
+  async ({ sameHeadRuns, includeBase, calls, push }, { skip }) => {
     skip(process.platform === "win32", "the fake gh uses a POSIX shebang");
     const { directory, base } = await fixture();
     const foreignBase = await change(directory, ["README.md"]);
     const head = await change(directory, ["src/evm/client.ts"]);
+    let checkout = directory;
+    if (push) {
+      checkout = join(directory, "classifier");
+      await git(directory, [
+        "clone",
+        "--no-local",
+        "--depth=1",
+        "--template=",
+        ".",
+        checkout,
+      ]);
+      expect(await git(checkout, ["rev-list", "HEAD"])).toBe(head);
+      await expect(
+        git(checkout, ["cat-file", "-e", base]),
+      ).rejects.toMatchObject({ code: 1 });
+    }
     const bin = join(directory, "fake-bin");
     await mkdir(bin);
     const gh = join(bin, "gh");
@@ -1103,7 +1839,11 @@ it.for([
 const fs = require("node:fs");
 const size = Number(process.argv.find((arg) => arg.startsWith("per_page=")).slice(9));
 fs.appendFileSync(process.env.GH_REQUEST_LOG, size + "\\n");
-console.log(JSON.stringify({ workflow_runs: JSON.parse(process.env.GH_FIXTURE_RUNS).slice(0, size) }));
+if (process.argv.includes(process.env.GH_COMPARE_PATH)) {
+  console.log(process.env.GH_COMPARISON);
+} else {
+  console.log(JSON.stringify({ workflow_runs: JSON.parse(process.env.GH_FIXTURE_RUNS).slice(0, size) }));
+}
 `,
     );
     await chmod(gh, 0o755);
@@ -1136,12 +1876,20 @@ console.log(JSON.stringify({ workflow_runs: JSON.parse(process.env.GH_FIXTURE_RU
         ),
       ],
       {
-        cwd: directory,
+        cwd: checkout,
         env: {
           ...workflowFixtureEnvironment(),
           PATH: `${bin}:${process.env.PATH}`,
           GH_FIXTURE_RUNS: JSON.stringify(runs),
           GH_REQUEST_LOG: log,
+          GH_COMPARE_PATH: `repos/owner/repo/compare/${base}...${foreignBase}`,
+          GH_COMPARISON: JSON.stringify({
+            status: push === "diverged" ? "diverged" : "ahead",
+            merge_base_commit: { sha: push === "mismatch" ? head : base },
+          }),
+          ...(push && {
+            CI_PUSH_BEFORE: push === "current" ? base : foreignBase,
+          }),
           CI_REPOSITORY: "owner/repo",
           CI_DEFAULT_BRANCH: "main",
           HEAD_SHA: head,
@@ -1149,7 +1897,13 @@ console.log(JSON.stringify({ workflow_runs: JSON.parse(process.env.GH_FIXTURE_RU
         },
       },
     );
-    const expectedBase = includeBase && runs.length <= 100 ? base : "";
+    const expectedBase =
+      includeBase &&
+      runs.length <= 100 &&
+      push !== "diverged" &&
+      push !== "mismatch"
+        ? base
+        : "";
     const reason = expectedBase
       ? ""
       : "No trusted successful CI push baseline is an ancestor of this head";
@@ -1246,11 +2000,18 @@ it("retains native Inspector verification on every documented package host", asy
         ),
       ),
     );
-  const packageLane = workflow.jobs["package-e2e"];
-  const packageInspector = stepSchema.parse(
-    packageLane.steps.find((step) => step.run === "npm run verify:inspector"),
+  const inspector = "node scripts/verify/inspector/runtime-observation.mjs";
+  const packageSteps = workflow.jobs["package-e2e"].steps;
+  const verifyPackage = packageSteps.findIndex(
+    ({ run }) => run === "npm run verify:package",
   );
-  expect(packageInspector.if).toBeUndefined();
+  expect(verifyPackage).toBeGreaterThanOrEqual(0);
+  expect(packageSteps[verifyPackage]?.if).toBeUndefined();
+  const packageInspector = packageSteps.findIndex(
+    ({ run }) => run === inspector,
+  );
+  expect(packageInspector).toBeGreaterThan(verifyPackage);
+  expect(packageSteps[packageInspector]?.if).toBeUndefined();
   expect(
     (await classify((await fixture()).directory, "", "", "workflow_dispatch"))
       .matrix,
@@ -1267,16 +2028,22 @@ it("retains native Inspector verification on every documented package host", asy
     (step) => step.run === "npm run build:cached",
   );
   expect(windowsBuild).toBeGreaterThanOrEqual(0);
-  expect(windowsSteps[windowsBuild]?.if).toBeUndefined();
+  expect(windowsSteps[windowsBuild]?.if).toBe("matrix.suite != 'typecheck'");
   for (const [verifier, condition] of [
-    ["node scripts/verify/inspector/runtime-observation.mjs", undefined],
+    [
+      inspector,
+      "matrix.suite == 'capabilities' && needs.changes.outputs.package == 'true'",
+    ],
     ["node scripts/verify-windows-package.mjs", "matrix.suite == 'package'"],
-  ] as const) {
+  ]) {
     const step = windowsSteps.findIndex(({ run }) => run === verifier);
     expect(step).toBeGreaterThan(windowsBuild);
     expect(windowsSteps[step]?.if).toBe(condition);
   }
 });
+
+const scopeCases = (expected: Record<string, boolean>, ...paths: string[]) =>
+  paths.map((path): [string, Record<string, boolean>] => [path, expected]);
 
 const appleVerificationCase = (path: string) =>
   [
@@ -1315,46 +2082,28 @@ it.each([
     "tests/module/example.test.ts",
     { code: true, runtime: false, browser: false, package: false },
   ],
-  // The darwin package baseline is the CI run of packaged Hopper commands
-  // against the fake bridge and the reply contracts.
-  [
+  ...scopeCases(
+    { code: true, runtime: true, package: true },
     "tests/process-global/curatedWindowsLane.test.ts",
-    { code: true, runtime: true, package: true },
-  ],
-  [
     "tests/fixtures/fakeHopper.mjs",
-    { code: true, runtime: true, package: true },
-  ],
-  [
     "tests/fixtures/fakeHopperReplies.mjs",
-    { code: true, runtime: true, package: true },
-  ],
-  [
     "src/hopper/HopperReplyContracts.ts",
-    { code: true, runtime: true, package: true },
-  ],
-  [
     "src/domain/native/nativeSegments.ts",
+  ),
+  ...scopeCases(
     { code: true, runtime: true, package: true },
-  ],
-  // Schemas the contracts import transitively.
-  [
     "src/domain/native/functionBody.ts",
-    { code: true, runtime: true, package: true },
-  ],
-  [
     "src/domain/native/nativeSymbol.ts",
-    { code: true, runtime: true, package: true },
-  ],
+  ),
   ["src/domain/native/functionBody.test.ts", { code: true, package: false }],
-  ["scripts/lib/release-proposal.mjs", { code: true, package: true }],
-  ["scripts/lib/release-proposal.d.mts", { code: true, package: true }],
-  ["scripts/lib/release-pull-request.mjs", { code: true, package: true }],
-  ["patches/release-please+17.11.2.patch", { code: true, package: true }],
-  [
-    "tests/boundary/filesystem/releaseProposal.test.ts",
+  ...scopeCases(
     { code: true, package: true },
-  ],
+    "scripts/lib/release-proposal.mjs",
+    "scripts/lib/release-proposal.d.mts",
+    "scripts/lib/release-pull-request.mjs",
+    "patches/release-please+17.11.2.patch",
+    "tests/boundary/filesystem/releaseProposal.test.ts",
+  ),
   ["website/src/index.ts", { code: false, website: true, package: false }],
   [
     "website/public/examples/notes-electron/preload.js",
@@ -1369,8 +2118,17 @@ it.each([
     { code: false, website: true, package: false },
   ],
   ["scripts/website_i18n.py", { code: false, website: true, package: false }],
+  [
+    "docs/assets/rea-showcases.svg",
+    { code: false, docs: true, website: true, package: false },
+  ],
+  [
+    "docs/assets/rea-showcases-dark.svg",
+    { code: false, docs: true, website: false, package: false },
+  ],
   ["scripts/read-authored-skill-manifest.mjs", { website: true }],
   ["src/domain/skillManifest.ts", { website: true }],
+  ["src/domain/safeNonNegativeInteger.ts", { website: true }],
   [
     "docs/readme/README_ja.md",
     { code: false, docs: true, website: true, package: false },
@@ -1379,17 +2137,51 @@ it.each([
     ".github/workflows/website-pages.yml",
     { code: false, website: true, package: false },
   ],
-  [
-    "src/process/ProviderProcess.ts",
+  ...scopeCases(
     {
       code: true,
       runtime: true,
-      package: false,
+      package: true,
+      apple: true,
       evm: false,
       browser: false,
       sqlite: false,
     },
+    "src/platform/HostPlatform.ts",
+    "src/process/ProviderProcess.ts",
+    "src/process/OwnedCommand.ts",
+    "src/process/ProcessOwnership.ts",
+    "src/process/ProcessOwnershipObservation.ts",
+    "src/providers/ownedProcessAvailability.ts",
+    "src/process/capture/ProcessCaptureCapability.ts",
+  ),
+  ...scopeCases(
+    { code: true, runtime: true, apple: true, package: false },
+    "src/process/DarwinProcessRunTokenReader.ts",
+    "src/process/DarwinHelperCache.ts",
+    "src/process/packagedDarwinHelper.ts",
+    "src/process/ProcessRunTokenObservations.ts",
+    "src/process/capture/ProcessHarness.ts",
+  ),
+  [
+    "src/process/capture/ProcessCaptureLifecycle.ts",
+    {
+      code: true,
+      runtime: true,
+      apple: true,
+      web_network: true,
+      package: false,
+    },
   ],
+  ...scopeCases(
+    { code: true, runtime: true, package: true, apple: false },
+    "src/process/WindowsAuthority.ts",
+    "src/process/JavaScriptWorkerMemoryLimit.ts",
+    "src/process/PrivateRuntimeRoot.ts",
+    "src/process/WindowsBatchCommand.ts",
+    "src/application/DoctorDiagnostics.ts",
+    "src/ghidra/GhidraNativePlatform.ts",
+  ),
   [
     "package-lock.json",
     {
@@ -1426,50 +2218,26 @@ it.each([
       browser: false,
     },
   ],
-  [
+  ...scopeCases(
+    { code: true, ghidra_bridge: true, runtime: false, package: false },
     "scripts/verify-real-ghidra-arm.mjs",
-    { code: true, ghidra_bridge: true, runtime: false, package: false },
-  ],
-  [
     "tests/conformance/ghidra/arm-fixture.mjs",
-    { code: true, ghidra_bridge: true, runtime: false, package: false },
-  ],
+  ),
   [
     "src/application/ArmElfAttributes.ts",
     { code: true, ghidra_bridge: true, runtime: true, package: false },
   ],
-  [
+  ...scopeCases(
+    { code: true, ghidra_bridge: true, runtime: false, package: false },
     "scripts/verify-ghidra-bridge-sources.mjs",
-    { code: true, ghidra_bridge: true, runtime: false, package: false },
-  ],
-  [
     "scripts/verify-real-ghidra-project-coverage.mjs",
-    { code: true, ghidra_bridge: true, runtime: false, package: false },
-  ],
-  [
     "tests/conformance/ghidra/selected-project-coverage.c",
-    { code: true, ghidra_bridge: true, runtime: false, package: false },
-  ],
-  [
     "tests/conformance/ghidra/ReaSelectedProjectSeeds.java",
-    { code: true, ghidra_bridge: true, runtime: false, package: false },
-  ],
-  [
     "scripts/verify-ghidra-loader-relocation.mjs",
-    { code: true, ghidra_bridge: true, runtime: false, package: false },
-  ],
-  [
     "scripts/verify-ghidra-prototype-conflicts.mjs",
-    { code: true, ghidra_bridge: true, runtime: false, package: false },
-  ],
-  [
     "tests/conformance/ghidra/ReaLoaderRelocationProbe.java",
-    { code: true, ghidra_bridge: true, runtime: false, package: false },
-  ],
-  [
     "tests/conformance/ghidra/loader-relocation-provider.c",
-    { code: true, ghidra_bridge: true, runtime: false, package: false },
-  ],
+  ),
   [
     "src/ghidra/GhidraBridgeSources.ts",
     { code: true, ghidra_bridge: true, runtime: true, package: true },
@@ -1486,22 +2254,13 @@ it.each([
     ".github/workflows/ghidra-bridge-sources.yml",
     { code: false, ghidra_bridge: true, runtime: false, package: false },
   ],
-  [
+  ...scopeCases(
+    { ghidra_bridge: true, runtime: false, package: false },
     "tests/conformance/ghidra/ReaInstructionContextProbe.java",
-    { ghidra_bridge: true, runtime: false, package: false },
-  ],
-  [
     "tests/conformance/ghidra/ReaComputedCallCoverageProbe.java",
-    { ghidra_bridge: true, runtime: false, package: false },
-  ],
-  [
     "tests/conformance/ghidra/ReaDecodeProbe.java",
-    { ghidra_bridge: true, runtime: false, package: false },
-  ],
-  [
     "tests/conformance/ghidra/ReaPrototypeConflictProbe.java",
-    { ghidra_bridge: true, runtime: false, package: false },
-  ],
+  ),
   [
     "bridge/ghidra/Example.java",
     {
@@ -1512,14 +2271,11 @@ it.each([
       apple: false,
     },
   ],
-  [
+  ...scopeCases(
+    { code: true, runtime: true, apple: true, package: false, evm: false },
     "src/native/AppleExample.ts",
-    { code: true, runtime: true, apple: true, package: false, evm: false },
-  ],
-  [
     "src/artifacts/NativeDmgArtifactReader.ts",
-    { code: true, runtime: true, apple: true, package: false, evm: false },
-  ],
+  ),
   appleVerificationCase(
     "tests/acceptance/artifactDmgAttachmentRecoveryCli.test.ts",
   ),
@@ -1528,57 +2284,51 @@ it.each([
     "tests/boundary/providers/native/nativeDmgArtifactReader.test.ts",
   ),
   appleVerificationCase("scripts/verify/apple/example.mjs"),
-  [
+  ...scopeCases(
+    { code: true, apple: true, package: false, runtime: true },
+    "scripts/ci/apple-native-test-inventory.mjs",
+    "scripts/ci/prepare-apple-test-helper.mjs",
+  ),
+  ...scopeCases(
+    { code: true, runtime: true, package: true },
     "src/process/WindowsExecutable.ts",
-    { code: true, runtime: true, package: true },
-  ],
-  [
     "src/process/WindowsExecutable.test.ts",
-    { code: true, runtime: true, package: true },
-  ],
-  ["src/adb/AdbConfiguration.ts", { code: true, runtime: true, package: true }],
-  [
+    "src/adb/AdbConfiguration.ts",
     "src/application/binaryDiagnostics/ByteEntropyService.ts",
-    { code: true, runtime: true, package: true },
-  ],
-  [
     "tests/acceptance/byteEntropyWindowsIdentity.test.ts",
-    { code: true, runtime: true, package: true },
-  ],
-  [
     "src/apktool/ApktoolConfiguration.ts",
-    { code: true, runtime: true, package: true },
-  ],
-  [
     "src/application/UpdateCommandRunner.ts",
-    { code: true, runtime: true, package: true },
-  ],
-  [
     "tests/boundary/process/windowsExecutableSelection.test.ts",
-    { code: true, runtime: true, package: true },
-  ],
-  ["src/hopper/BridgeLauncher.ts", { code: true, apple: true }],
-  ["src/hopper/HopperErrors.ts", { code: true, apple: true }],
-  [
+  ),
+  ...scopeCases(
+    { code: true, apple: true },
+    "src/hopper/BridgeLauncher.ts",
+    "src/hopper/HopperErrors.ts",
     "tests/boundary/providers/hopper/hopperMacLaunchArguments.test.ts",
-    { code: true, apple: true },
-  ],
-  [
     "tests/boundary/providers/hopper/hopperClient.helperFailure.test.ts",
-    { code: true, apple: true },
-  ],
+  ),
   [
     "src/windows/Example.ts",
     { code: true, runtime: true, package: true, apple: false, evm: false },
   ],
-  [
+  ...scopeCases(
+    { code: true, runtime: true, package: true },
     "src/domain/windowsNativeArtifact.ts",
-    { code: true, runtime: true, package: true },
-  ],
-  [
     ".github/actions/windows-cross-compiler/action.yml",
-    { code: true, runtime: true, package: true },
-  ],
+  ),
+  ...scopeCases(
+    {
+      code: true,
+      runtime: false,
+      workflows: true,
+      browser: true,
+      web_runtime: true,
+      web_source_map: true,
+      evm: false,
+    },
+    ".github/actions/prepare-google-chrome/action.yml",
+    ".github/actions/prepare-google-chrome/action.yaml",
+  ),
   [
     ".github/actions/ubuntu-archive/action.yml",
     { code: true, runtime: true, package: true, binary_layout: true },
@@ -1591,53 +2341,41 @@ it.each([
       package: true,
       binary_layout: true,
       signal_recording: true,
+      browser: true,
+      web_runtime: true,
+      web_source_map: true,
       workflows: true,
     },
   ],
-  [
+  ...scopeCases(
+    {
+      code: true,
+      runtime: true,
+      package: true,
+      binary_layout: true,
+      signal_recording: true,
+      browser: true,
+      web_runtime: true,
+      web_source_map: true,
+      packet_capture: true,
+      recorded_crash: false,
+      workflows: true,
+    },
     ".github/actions/host-apt-packages/action.yml",
-    {
-      code: true,
-      runtime: true,
-      package: true,
-      binary_layout: true,
-      signal_recording: true,
-      packet_capture: true,
-      recorded_crash: false,
-      workflows: true,
-    },
-  ],
-  [
     ".github/actions/host-apt-packages/action.yaml",
-    {
-      code: true,
-      runtime: true,
-      package: true,
-      binary_layout: true,
-      signal_recording: true,
-      packet_capture: true,
-      recorded_crash: false,
-      workflows: true,
-    },
-  ],
+  ),
   ["src/domain/peCoffHeader.ts", { code: true, runtime: true, package: true }],
   ["src/domain/dosMz.ts", { code: true, runtime: true, package: true }],
   [
     "scripts/lib/verifier-source-loader.mjs",
     { code: true, runtime: true, package: true },
   ],
-  [
+  ...scopeCases(
+    { code: true, package: true },
     "tests/boundary/process/windowsNativeArtifactVerifier.test.ts",
-    { code: true, package: true },
-  ],
-  [
     "scripts/lib/windows-native-inspection-workspace.mjs",
-    { code: true, package: true },
-  ],
-  [
     "tests/boundary/process/windowsNativeInspectionWorkspace.test.ts",
-    { code: true, package: true },
-  ],
+  ),
   [
     "src/domain/javascript/javascriptRuntimeStaticCandidates.ts",
     { code: true, runtime: true, package: true, javascript_recovery: true },
@@ -1715,7 +2453,8 @@ it.each([
   appleVerificationCase("tests/acceptance/inesContainer.test.ts"),
   appleVerificationCase("tests/boundary/filesystem/inesArtifact.test.ts"),
   appleVerificationCase("tests/boundary/filesystem/inesCancellation.test.ts"),
-  ...[
+  ...scopeCases(
+    { code: true, package: true, runtime: true, apple: false },
     "scripts/ci/qualified-package-envelope.mjs",
     "scripts/ci/prepare-npm-publication.mjs",
     "scripts/ci/npm-release-state.mjs",
@@ -1730,49 +2469,34 @@ it.each([
     "src/application/ClientConfigurationFiles.ts",
     "src/application/ClientConfigurationPublication.ts",
     "src/application/ClientConfigurationCleanup.ts",
+    "src/application/SupportedClients.ts",
+    "src/application/SupportedClientLocations.ts",
+    "src/application/ClientConfigRoots.ts",
+    "src/application/MsixPackageStorage.ts",
+    "scripts/lib/packaged-skill.mjs",
+    "scripts/lib/plugin-package.mjs",
+    "scripts/lib/verify-package-commands.mjs",
+    "scripts/lib/verify-package-listing.mjs",
+    "scripts/lib/verifier-cleanup.mjs",
+    "scripts/lib/verifier-fixture.mjs",
+    "scripts/lib/verifier-run.mjs",
     "src/application/DshCordisPatch.ts",
     "src/application/DshCordisYaml.ts",
     "src/desktop/AgentEnvBridgeSources.ts",
-  ].map(
-    (path) =>
-      [
-        path,
-        { code: true, package: true, runtime: true, apple: false },
-      ] satisfies [string, Record<string, boolean>],
   ),
-  [
+  ...scopeCases(
+    {
+      code: true,
+      package: true,
+      runtime: true,
+      apple: false,
+      evm: false,
+      browser: false,
+    },
     "scripts/verify-packed-bridge.mjs",
-    {
-      code: true,
-      package: true,
-      runtime: true,
-      apple: false,
-      evm: false,
-      browser: false,
-    },
-  ],
-  [
     "scripts/verify-packed-bridge.d.mts",
-    {
-      code: true,
-      package: true,
-      runtime: true,
-      apple: false,
-      evm: false,
-      browser: false,
-    },
-  ],
-  [
     "tests/boundary/process/packedBridgeVerification.test.ts",
-    {
-      code: true,
-      package: true,
-      runtime: true,
-      apple: false,
-      evm: false,
-      browser: false,
-    },
-  ],
+  ),
   [
     "src/process/ProcessOwnership.test.ts",
     { code: true, package: true, apple: false, evm: false, browser: false },
@@ -1781,34 +2505,17 @@ it.each([
     "src/sqlite/SqliteDatabaseProvider.ts",
     { code: true, sqlite: true, runtime: true, package: false },
   ],
-  [
+  ...scopeCases(
+    { code: true, sqlite: true, runtime: false },
     "src/application/sqlite/SqliteDatabaseService.test.ts",
-    { code: true, sqlite: true, runtime: false },
-  ],
-  [
     "tests/boundary/sqlite/sqliteDatabaseProvider.test.ts",
-    { code: true, sqlite: true, runtime: false },
-  ],
-  [
     "tests/fixtures/sqlite/database.ts",
-    { code: true, sqlite: true, runtime: false },
-  ],
+  ),
   ["tests/acceptance/sqliteDatabaseCli.test.ts", { code: true, sqlite: true }],
   [
     "tests/boundary/mcp/serverLifecycleMcp.test.ts",
     { code: true, sqlite: true },
   ],
-  [
-    "src/process/OwnedCommand.ts",
-    {
-      code: true,
-      sqlite: false,
-      runtime: true,
-      package: false,
-      browser: false,
-    },
-  ],
-  // One lane names it; others reach it only through `src/process/**`.
   [
     "src/process/RegularFileRead.ts",
     {
@@ -1831,26 +2538,18 @@ it.each([
       package: false,
     },
   ],
-  [
+  ...scopeCases(
+    {
+      code: true,
+      sqlite: false,
+      runtime: true,
+      package: false,
+      browser: false,
+    },
+    "src/process/ProviderDeadline.ts",
     "src/server/createServer.ts",
-    {
-      code: true,
-      sqlite: false,
-      runtime: true,
-      package: false,
-      browser: false,
-    },
-  ],
-  [
     "src/contracts/toolContracts.ts",
-    {
-      code: true,
-      sqlite: false,
-      runtime: true,
-      package: false,
-      browser: false,
-    },
-  ],
+  ),
   [
     "src/domain/analysisErrorProjection.ts",
     { code: true, sqlite: true, runtime: true },
@@ -1869,22 +2568,13 @@ it.each([
     "scripts/verify-agentenv-environment.mjs",
     { code: true, agentenv: true, runtime: false, package: false },
   ],
-  [
+  ...scopeCases(
+    { code: true, agentenv: true, runtime: true, package: false },
     "src/domain/analysisView/scenarioCaptureRecords.ts",
-    { code: true, agentenv: true, runtime: true, package: false },
-  ],
-  [
     "src/domain/analysisView/WebNetworkProjectionAccumulator.ts",
-    { code: true, agentenv: true, runtime: true, package: false },
-  ],
-  [
     "src/domain/analysisView/analysisViewDataAdmission.ts",
-    { code: true, agentenv: true, runtime: true, package: false },
-  ],
-  [
     "src/application/OwnedJsonInput.ts",
-    { code: true, agentenv: true, runtime: true, package: false },
-  ],
+  ),
   [
     "src/resources/SafeOutputTree.ts",
     { code: true, agentenv: true, runtime: true },
@@ -1987,6 +2677,107 @@ it.each(
   ).toMatchObject({ code: true, [scope]: true, runtime: false });
 });
 
+function workflowScriptNames(
+  runs: readonly string[],
+  scripts: Readonly<Record<string, string>>,
+) {
+  const commands = [...runs];
+  const names = new Set<string>();
+  for (const command of commands) {
+    const npmNames = [
+      ...command.matchAll(
+        /\bnpm\s+run(?:-script)?\s+(?:--?[\w-]+\s+)*["']?([\w][\w:-]*)/gu,
+      ),
+    ].map((match) => match[1]);
+    const turboNames = [
+      ...command.matchAll(
+        /scripts\/run-turbo\.mjs\s+run\s+([\w][\w:-]*(?:[ \t]+[\w][\w:-]*)*)/gu,
+      ),
+    ].flatMap((match) => match[1]?.trim().split(/\s+/u) ?? []);
+    for (const name of [...npmNames, ...turboNames]) {
+      if (name === undefined || names.has(name)) continue;
+      const script = scripts[name];
+      if (script === undefined)
+        throw new Error(`Workflow uses missing package script: ${name}`);
+      names.add(name);
+      commands.push(
+        script,
+        scripts[`pre${name}`] ?? "",
+        scripts[`post${name}`] ?? "",
+      );
+    }
+  }
+  return [...names].sort();
+}
+
+async function expectJobScriptsSelected(job: string, scope: string) {
+  const workflow = stepRuns.parse(await workflowFile("ci.yml"));
+  const scripts = z
+    .object({ scripts: z.record(z.string(), z.string()) })
+    .parse(
+      JSON.parse(
+        await readFile(
+          new URL("../../../package.json", import.meta.url),
+          "utf8",
+        ),
+      ),
+    ).scripts;
+  const shared =
+    scope === "readiness"
+      ? workflowScriptNames(["npm run build:cached"], scripts)
+      : [];
+  const names = workflowScriptNames(
+    (workflow.jobs[job]?.steps ?? []).flatMap(({ run }) => run ?? []),
+    scripts,
+  ).filter((name) => !shared.includes(name));
+  expect(names.length).toBeGreaterThan(0);
+  if (scope === "readiness")
+    expect(names).toEqual(
+      expect.arrayContaining(["build:fixtures", "verify:fixtures"]),
+    );
+  for (const name of names) {
+    for (const key of [name, `pre${name}`, `post${name}`]) {
+      expect(
+        await classifyPackage(
+          JSON.stringify({ scripts }),
+          JSON.stringify({
+            scripts: {
+              ...scripts,
+              [key]: `${scripts[key] ?? "true"} && true`,
+            },
+          }),
+        ),
+        key,
+      ).toMatchObject({ code: true, [scope]: true });
+    }
+  }
+}
+
+it.each([
+  ["docs", "docs"],
+  ["reconstruction-readiness", "readiness"],
+] as const)(
+  "selects %s for its job-specific package scripts",
+  expectJobScriptsSelected,
+  30_000,
+);
+
+it.each([
+  ["docs:check", { docs: true }],
+  ["verify:fixtures", { readiness: true }],
+  ["verify:readiness", { readiness: true }],
+] as const)(
+  "keeps the owning jobs selected if a metadata edit also removes %s",
+  async (name, expected) => {
+    expect(
+      await classifyPackage(
+        JSON.stringify({ scripts: { [name]: "node check.mjs" } }),
+        JSON.stringify({ description: "Updated", scripts: {} }),
+      ),
+    ).toMatchObject({ code: true, runtime: true, ...expected });
+  },
+);
+
 it("keeps unrelated test script changes off the SQLite runtime matrix", async () => {
   expect(
     await classifyPackage(
@@ -1997,8 +2788,24 @@ it("keeps unrelated test script changes off the SQLite runtime matrix", async ()
     ),
   ).toMatchObject({
     code: true,
+    docs: false,
+    readiness: false,
     sqlite: false,
     evm: false,
+  });
+});
+
+it("selects all consumers when only provider preparation changes", async () => {
+  const plan = await classifyCommit([
+    ".github/actions/prepare-provider-verification/action.yml",
+  ]);
+  expect(plan).toMatchObject({
+    apk_signature: true,
+    binary_layout: true,
+    browser: true,
+    web_runtime: true,
+    web_source_map: true,
+    web_network: false,
   });
 });
 
@@ -2119,14 +2926,11 @@ it.each([
     ".github/workflows/real-termux.yml",
     { workflows: true, code: false, package: false, website: false },
   ],
-  [
+  ...scopeCases(
+    { workflows: true, code: true, runtime: true, package: false },
     ".github/actions/npm-cache/action.yml",
-    { workflows: true, code: true, runtime: true, package: false },
-  ],
-  [
     ".github/actions/example/nested/action.yaml",
-    { workflows: true, code: true, runtime: true, package: false },
-  ],
+  ),
   [
     ".github/actions/publish-mcp/registry-state.mjs",
     { workflows: false, code: true, runtime: true, package: true },
@@ -2193,79 +2997,45 @@ it.each([
     ".github/workflows/release.yml",
     { workflows: true, code: true, package: false, website: false },
   ],
-  [
+  ...scopeCases(
+    { workflows: true, code: true, runtime: false, package: false },
     ".github/workflows/codeql.yml",
-    { workflows: true, code: true, runtime: false, package: false },
-  ],
-  [
     ".github/codeql/production.yml",
-    { workflows: true, code: true, runtime: false, package: false },
-  ],
+  ),
   [
     ".github/workflows/real-ghidra-windows.yml",
     { workflows: true, code: true, package: false, website: false },
   ],
-  [
+  ...scopeCases(
+    { code: true, readiness: true, package: false },
     "tests/conformance/c/fixture.c",
-    { code: true, fixtures: true, readiness: true, package: false },
-  ],
-  [
     "scripts/lib/conformance-fixtures.mjs",
-    { code: true, fixtures: true, readiness: true, package: false },
-  ],
-  [
     "scripts/build-conformance-fixtures.mjs",
-    { code: true, fixtures: true, readiness: true, package: false },
-  ],
-  [
     "scripts/verify-conformance-fixtures.mjs",
-    { code: true, fixtures: true, readiness: true, package: false },
-  ],
-  [
     "tests/conformance/swift/fixture.swift",
-    { code: true, fixtures: true, readiness: true, package: false },
-  ],
+  ),
   [
     "tests/conformance/readiness/javascript-cli/package.json",
-    { code: true, fixtures: false, readiness: true, package: false },
+    { code: true, readiness: true, package: false },
   ],
-  [
+  ...scopeCases(
+    {
+      code: true,
+      readiness: true,
+      runtime: false,
+      package: false,
+    },
     "scripts/verify-reconstruction-readiness.mjs",
-    {
-      code: true,
-      readiness: true,
-      fixtures: false,
-      runtime: false,
-      package: false,
-    },
-  ],
-  [
     "tests/conformance/readiness/report/reconstructionReadiness.ts",
-    {
-      code: true,
-      readiness: true,
-      fixtures: false,
-      runtime: false,
-      package: false,
-    },
-  ],
-  [
     "tests/conformance/readiness/report/reconstructionReadinessExample.ts",
-    {
-      code: true,
-      readiness: true,
-      fixtures: false,
-      runtime: false,
-      package: false,
-    },
-  ],
+  ),
   [
     "tests/conformance/readiness/report/reconstructionReadiness.test.ts",
     { code: true, readiness: false, runtime: false, package: false },
   ],
   [
     "tests/conformance/ghidra/no-return.c",
-    { code: true, fixtures: false, readiness: false, package: false },
+    { code: true, readiness: false, package: false },
   ],
 ])("preserves scope boundaries for %s", async (path, expected) => {
   expect(await classifyPaths([path])).toMatchObject(expected);
@@ -2283,6 +3053,18 @@ it.each([
     runtime: true,
     javascript_recovery: true,
     readiness: false,
+  });
+});
+
+it("selects the Windows package lane for ADB snapshot ownership coverage", async () => {
+  const { directory, base } = await fixture();
+  const head = await change(directory, [
+    "tests/boundary/providers/adb/adbInputSnapshotOwnership.test.ts",
+  ]);
+  expect(await classify(directory, base, head)).toMatchObject({
+    code: true,
+    runtime: true,
+    package: true,
   });
 });
 
@@ -2351,6 +3133,7 @@ it.each(["knip:production", "lint:typed"])(
     ).toMatchObject({
       code: true,
       runtime: false,
+      docs: false,
       package: false,
       evm: false,
       browser: false,
@@ -2518,23 +3301,36 @@ it("owns every explicit native-host test path with the lane that runs it", async
     (ci.jobs[job]?.steps ?? [])
       .flatMap((step) => step.run?.split(/\s+/) ?? [])
       .filter((token) => token.endsWith(".test.ts"));
-  const unowned = (job: string, scope: string) =>
-    listed(job).filter(
-      (path) =>
-        !(CI_LANES[scope]?.paths ?? []).some((pattern) =>
-          matchesGlob(path, pattern),
-        ),
+  const { requiredAppleTests } = z
+    .object({ requiredAppleTests: z.array(z.string()) })
+    .parse(
+      await import(
+        new URL(
+          "../../../scripts/ci/apple-native-test-inventory.mjs",
+          import.meta.url,
+        ).href
+      ),
     );
-  expect(listed("apple-artifacts").length).toBeGreaterThan(0);
-  expect(listed("windows-curated").length).toBeGreaterThan(0);
-  expect(listed("windows-curated")).toContain(
+  const appleTests = [...requiredAppleTests, ...listed("apple-artifacts")];
+  const windowsTests = listed("windows-curated");
+  const unowned = (tests: readonly string[], scope: string) =>
+    tests.filter(
+      (path) =>
+        ![
+          ...(CI_LANES[scope]?.paths ?? []),
+          ...(CI_LANES[scope]?.earlyInputs ?? []),
+        ].some((pattern) => matchesGlob(path, pattern)),
+    );
+  expect(appleTests.length).toBeGreaterThan(0);
+  expect(windowsTests.length).toBeGreaterThan(0);
+  expect(windowsTests).toContain(
     "tests/process-global/portableCommand.test.ts",
   );
-  expect(listed("windows-curated")).toContain(
+  expect(windowsTests).toContain(
     "tests/process-global/portableInventory.test.ts",
   );
-  expect(unowned("apple-artifacts", "apple")).toEqual([]);
-  expect(unowned("windows-curated", "package")).toEqual([]);
+  expect(unowned(appleTests, "apple")).toEqual([]);
+  expect(unowned(windowsTests, "package")).toEqual([]);
 });
 
 it("never runs a manual-only verifier from an automatic workflow", async () => {
@@ -2582,10 +3378,12 @@ it("never runs a manual-only verifier from an automatic workflow", async () => {
   }
   expect(files.size).toBeGreaterThan(0);
   expect(
-    [...files].filter((file) =>
-      AUTOMATIC_VERIFIERS.some((pattern) => matchesGlob(file, pattern)),
-    ),
-  ).toEqual(AUTOMATIC_VERIFIERS);
+    [...files]
+      .filter((file) =>
+        AUTOMATIC_VERIFIERS.some((pattern) => matchesGlob(file, pattern)),
+      )
+      .sort(),
+  ).toEqual([...AUTOMATIC_VERIFIERS].sort());
   expect(
     [...files].filter(
       (file) =>
@@ -2696,7 +3494,6 @@ it("reads blobs at the requested revision with tabs and newlines in their paths"
 it("keeps a non-UTF-8 Git name distinct from a literal replacement character", async () => {
   const { directory, base } = await fixture();
   const blob = await git(directory, ["rev-parse", `${base}:README.md`]);
-  // Write the raw tree object so this also runs on UTF-8-only filesystems.
   await writeFile(
     join(directory, "raw-tree"),
     Buffer.concat([
@@ -2713,7 +3510,6 @@ it("keeps a non-UTF-8 Git name distinct from a literal replacement character", a
     "tree",
     "raw-tree",
   ]);
-  // Exercise both a small read and a full-tree index lookup.
   for (const revision of [tree, `${tree}^{tree}`])
     expect(() =>
       gitRepository(directory).readFiles(revision, ["\uFFFD.ts"]),

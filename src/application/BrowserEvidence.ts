@@ -12,6 +12,7 @@ import {
 import {
   browserUrlTargetIdentity,
   sanitizeBrowserUrl,
+  FILE_PAGE_ORIGIN,
 } from "../domain/browserObservation.js";
 import type {
   InspectWebPageInput,
@@ -49,11 +50,9 @@ import type {
 
 import type { JsonValue } from "../domain/jsonValue.js";
 
-/** The own JSON source and the facts admitted by its named output contract. */
 export interface BrowserEvidenceReport {
   readonly source: JsonValue;
   readonly facts: BrowserEvidenceResult;
-  /** Retained Evidence a comparison read its captures from. */
   readonly evidenceLinks?: readonly string[];
 }
 
@@ -94,7 +93,6 @@ const isBundleAcquisition = (
 ): result is WebBundleAcquisitionPartialObservation =>
   "kind" in result && result.kind === "web-bundle-acquisition";
 
-/** Create Evidence for one request-scoped external browser observation. */
 export const createBrowserEvidence = (
   operation: BrowserEvidenceOperation,
   input: BrowserEvidenceInput,
@@ -147,10 +145,6 @@ export const createBrowserEvidence = (
   });
 };
 
-/**
- * The document one page observation is about: the URL the provider reported
- * for it. Target lists and comparisons observe no single document.
- */
 const browserSubject = (
   operation: BrowserEvidenceOperation,
   observed: Exclude<
@@ -164,8 +158,6 @@ const browserSubject = (
     case "compare_web_screenshots":
       return unknownTarget("not-observed");
     case "analyze_web_bundle":
-      // A completed analysis reports its captured page; an acquisition that
-      // stopped before analysis reports the page inspection itself.
       if ("capture" in observed && "target_url" in observed.capture)
         return browserUrlTargetIdentity(observed.capture.target_url);
       if ("target" in observed && "url" in observed.target)
@@ -214,6 +206,9 @@ const browserParameters = (
         before_artifact_sha256: input.before.sha256,
         after_artifact_sha256: input.after.sha256,
         channel_threshold: input.channel_threshold,
+        region_cell_pixels: input.region_cell_pixels,
+        max_regions: input.max_regions,
+        include_diff_image: input.include_diff_image,
         ...(input.regions === undefined ? {} : { regions: input.regions }),
         ...(input.max_region_pixel_visits === undefined
           ? {}
@@ -227,9 +222,14 @@ const browserParameters = (
     allowed_origins:
       input.allowed_origins.length > 0
         ? input.allowed_origins
-        : "target_id" in input && observedOrigin !== undefined
+        : "target_id" in input &&
+            observedOrigin !== undefined &&
+            observedOrigin !== FILE_PAGE_ORIGIN
           ? [observedOrigin]
           : [],
+    ...("allowed_file_paths" in input && input.allowed_file_paths.length > 0
+      ? { allowed_file_paths: input.allowed_file_paths }
+      : {}),
     ...("discovery_timeout_ms" in input &&
     input.discovery_timeout_ms !== undefined
       ? { discovery_timeout_ms: input.discovery_timeout_ms }

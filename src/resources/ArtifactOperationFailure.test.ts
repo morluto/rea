@@ -172,7 +172,6 @@ it.each([
     expectPending();
     await scope.close();
     expect(descriptor.fd).toBe(-1);
-    // Malformed, truncated and unsupported bytes are all target refusals.
     expect(projectAnalysisError(selected)).toMatchObject({
       code: "unsupported_target",
       category: "unsupported_target",
@@ -185,8 +184,6 @@ it.each([
         partial_observation: observation,
       },
     });
-    // An inventory refusal of the same bytes is the same target failure of
-    // the selected path, with the format owner's facts.
     expect(projectAnalysisError(generic)).toMatchObject({
       code: "unsupported_target",
       category: "unsupported_target",
@@ -265,7 +262,6 @@ it("preserves adjustable reader admission facts and gives cleanup priority", () 
     "inspect_artifact",
     failure,
   );
-  // The same arguments hit the same limit: the caller raises it first.
   expect(adjustable).toMatchObject({
     code: "resource_constraint",
     retryable: false,
@@ -493,9 +489,6 @@ it("keeps the named integrity check through descriptor cleanup", async () => {
   await scope.close();
 });
 
-// A changed check is retryable after backoff; any other check, such as a
-// session target that no longer matches its admitted digest, fails the same
-// way on an unchanged retry and keeps the reader's reopen recovery.
 it("reports a reader integrity failure as changed only for a changed check", () => {
   const failure = new ArtifactReaderFailure("integrity", "container moved", {
     integrityCheck: "container-identity",
@@ -548,8 +541,6 @@ it("reports a reader integrity failure as changed only for a changed check", () 
   expect(stale.retry_class).not.toBe("same_call");
 });
 
-// A reader's target reasons mean the bytes; only `path` names the
-// caller's selection. A non-regular source is a path-kind refusal at its owner.
 it("keeps only a path-kind reader refusal a selection error", () => {
   const operation = "inspect_erlang_beam";
   const path = "/artifacts/app.beam";
@@ -576,7 +567,6 @@ it("keeps only a path-kind reader refusal a selection error", () => {
   });
 });
 
-/** One owner failure of each format kind, with every shared fact set. */
 const formatFailure = (
   kind: (typeof FORMAT_TARGET_FAILURE_KINDS)[number],
 ): FormatTargetFailure => {

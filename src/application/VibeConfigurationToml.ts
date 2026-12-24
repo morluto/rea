@@ -1,7 +1,6 @@
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 
-/** Refusal when a surgical Vibe TOML edit cannot preserve unrelated text. */
 export class VibeConfigurationEditError extends ConfigurationError {}
 import {
   clientConfigurationRecordSchema,
@@ -28,6 +27,7 @@ import {
   withoutTrailingLineFeeds,
   type InlinePair,
   type TomlStringMode,
+  type TomlTableHeader,
 } from "./ClientConfigurationToml.js";
 
 const VIBE_ENTRY_FIELD_ORDER = ["name", "transport", "command", "args"];
@@ -92,13 +92,11 @@ const stringifyVibeSection = (
   return sections.join("\n");
 };
 
-/** Serialize a Vibe TOML document with `[[table]]` array-of-tables sections. */
 export const stringifyVibeToml = (
   table: Record<string, unknown>,
   path = "",
 ): string => stringifyVibeSection(Object.entries(table), path);
 
-/** All `[[mcp_servers]]` table entries in `document` whose `name` matches `serverKey`. */
 export const vibeServerEntries = (
   document: Record<string, unknown>,
   serverKey: string,
@@ -113,18 +111,17 @@ export const vibeServerEntries = (
   return matches;
 };
 
-const isVibeServerArrayHeader = (header: {
-  readonly path: readonly string[];
-  readonly array: boolean;
-}): boolean =>
-  header.array && header.path.length === 1 && header.path[0] === "mcp_servers";
+type VibeServerSection = "entry" | "subtable";
 
-const isVibeServerSubtableHeader = (header: {
-  readonly path: readonly string[];
-  readonly array: boolean;
-}): boolean => header.path.length > 1 && header.path[0] === "mcp_servers";
+const vibeServerSection = ({
+  array,
+  path,
+}: TomlTableHeader): VibeServerSection | undefined => {
+  if (path[0] !== "mcp_servers") return undefined;
+  if (path.length > 1) return "subtable";
+  return array ? "entry" : undefined;
+};
 
-/** End line (exclusive) of one TOML table section up to the next header. */
 const vibeSectionRange = (
   lines: readonly string[],
   startIndex: number,
@@ -142,7 +139,6 @@ const vibeSectionRange = (
     mode = tomlStringModeAfter(line, "none");
     index += 1;
   }
-  // Keep trailing comments and blank lines attached to the following section.
   let end = index;
   while (
     end > startIndex + 1 &&
@@ -247,7 +243,6 @@ interface VibeEditState {
   readonly pending: string[];
   replaced: boolean;
   inlineArray: boolean;
-  /** Whether the most recent `[[mcp_servers]]` header belongs to `serverKey`. */
   currentServerIsTarget: boolean;
 }
 
@@ -273,56 +268,47 @@ interface VibeEditContext {
   readonly state: VibeEditState;
 }
 
-const handleVibeServerBlock = (
-  lineIndex: number,
-  context: VibeEditContext,
-): number => {
-  const { lines, serverKey, entry, crlf, state } = context;
-  const endIndex = vibeSectionRange(lines, lineIndex);
-  const blockLines = lines.slice(lineIndex, endIndex);
-  const blockText = blockLines.map(stripCarriageReturn).join("\n");
-  const isTarget = vibeBlockServerName(blockText) === serverKey;
-  state.currentServerIsTarget = isTarget;
-  if (!isTarget) {
-    flushPending(state);
-    for (const line of blockLines) state.kept.push(line);
-    return endIndex;
-  }
+const editVibeTargetSection = (
+  blockText: string,
+  replacement: Record<string, unknown> | undefined,
+  { state, crlf }: VibeEditContext,
+): void => {
   const comments = tomlCommentLines(blockText);
-  if (entry !== undefined && !state.replaced) {
-    flushPending(state);
-    appendVibeLines(state.kept, comments, crlf);
-    for (const line of formatVibeEntryLines(entry, crlf)) state.kept.push(line);
-    state.replaced = true;
-  } else if (comments.length > 0) {
-    flushPending(state);
-    appendVibeLines(state.kept, comments, crlf);
-  } else {
+  if (replacement === undefined && comments.length === 0) {
     state.pending.length = 0;
+    return;
   }
-  return endIndex;
+  flushPending(state);
+  appendVibeLines(state.kept, comments, crlf);
+  if (replacement !== undefined) {
+    for (const line of formatVibeEntryLines(replacement, crlf))
+      state.kept.push(line);
+    state.replaced = true;
+  }
 };
 
-const handleVibeServerSubtable = (
+const handleVibeServerSection = (
   lineIndex: number,
-  context: Pick<VibeEditContext, "lines" | "crlf" | "state">,
+  kind: VibeServerSection,
+  context: VibeEditContext,
 ): number => {
-  const { lines, crlf, state } = context;
+  const { lines, serverKey, entry, state } = context;
   const endIndex = vibeSectionRange(lines, lineIndex);
   const blockLines = lines.slice(lineIndex, endIndex);
-  if (!state.currentServerIsTarget) {
-    flushPending(state);
-    for (const line of blockLines) state.kept.push(line);
-    return endIndex;
+  if (kind === "entry" || state.currentServerIsTarget) {
+    const blockText = blockLines.map(stripCarriageReturn).join("\n");
+    if (kind === "entry")
+      state.currentServerIsTarget =
+        vibeBlockServerName(blockText) === serverKey;
+    if (state.currentServerIsTarget) {
+      const replacement =
+        kind === "entry" && !state.replaced ? entry : undefined;
+      editVibeTargetSection(blockText, replacement, context);
+      return endIndex;
+    }
   }
-  const blockText = blockLines.map(stripCarriageReturn).join("\n");
-  const comments = tomlCommentLines(blockText);
-  if (comments.length > 0) {
-    flushPending(state);
-    appendVibeLines(state.kept, comments, crlf);
-  } else {
-    state.pending.length = 0;
-  }
+  flushPending(state);
+  for (const line of blockLines) state.kept.push(line);
   return endIndex;
 };
 
@@ -395,6 +381,7 @@ const upsertVibeServerSection = (
     inlineArray: false,
     currentServerIsTarget: false,
   };
+  const context = { lines, serverKey, entry, crlf, state };
   let mode: TomlStringMode = "none";
   let tablePath: readonly string[] = [];
   let lineIndex = 0;
@@ -410,22 +397,9 @@ const upsertVibeServerSection = (
     const header = parseTomlTableHeader(line);
     if (header !== undefined) {
       tablePath = header.path;
-      if (isVibeServerArrayHeader(header)) {
-        lineIndex = handleVibeServerBlock(lineIndex, {
-          lines,
-          serverKey,
-          entry,
-          crlf,
-          state,
-        });
-        continue;
-      }
-      if (isVibeServerSubtableHeader(header)) {
-        lineIndex = handleVibeServerSubtable(lineIndex, {
-          lines,
-          crlf,
-          state,
-        });
+      const section = vibeServerSection(header);
+      if (section !== undefined) {
+        lineIndex = handleVibeServerSection(lineIndex, section, context);
         continue;
       }
       flushPending(state);
@@ -436,14 +410,10 @@ const upsertVibeServerSection = (
     const assignment = parseAssignment(line);
     if (assignment !== undefined) {
       lineIndex = handleVibeAssignment(lineIndex, assignment, {
+        ...context,
         source,
-        lines,
         lineStarts,
         tablePath,
-        serverKey,
-        entry,
-        crlf,
-        state,
       });
       mode = "none";
       continue;
@@ -482,11 +452,6 @@ const withoutEmptyVibeServerArray = (
   return rest;
 };
 
-/**
- * Keep an existing Mistral Vibe `config.toml` intact aside from REA's
- * `[[mcp_servers]]` entry. Refuses the edit instead of silently rewriting
- * unrelated text if the surgical result would alter any other parsed value.
- */
 export const serializeVibeConfiguration = (
   document: Record<string, unknown>,
   originalText: string | undefined,

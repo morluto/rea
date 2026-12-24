@@ -42,6 +42,8 @@ import {
 } from "../../domain/native/nativeToolchain.js";
 import { inspectByteEntropyInputSchema } from "../../domain/native/byteEntropy.js";
 import { byteEntropyOutputSchema } from "./byteEntropyOutputSchema.js";
+import { inspectFileStringsInputSchema } from "../../domain/native/fileStrings.js";
+import { fileStringsOutputSchema } from "./fileStringsOutputSchema.js";
 import {
   inspectPeOverlayInputSchema,
   peOverlaySchema,
@@ -134,7 +136,6 @@ import {
   inspectFirmwareVectorTableInputSchema,
 } from "../../domain/firmware/firmwareVectorTable.js";
 
-/** Caller-selected delivery of completed binary layout Evidence. */
 export const inspectBinaryLayoutRequestSchema =
   inspectBinaryLayoutInputSchema.extend({ detail: analysisDetailSchema });
 
@@ -144,11 +145,15 @@ export const inspectNativeExportsRequestSchema =
 export const inspectElfDependenciesRequestSchema =
   inspectElfDependenciesInputSchema.extend({ detail: analysisDetailSchema });
 
-/** Public byte-entropy input retains the producer schema's closed-object policy. */
 export const inspectByteEntropyRequestSchema =
   inspectByteEntropyInputSchema.extend({ detail: analysisDetailSchema });
 
-/** Offline binary diagnostics are independent of macOS process/UI providers. */
+export const inspectFileStringsRequestSchema =
+  inspectFileStringsInputSchema.extend({ detail: analysisDetailSchema });
+
+export const FIRMWARE_VECTOR_TABLE_DESCRIPTION =
+  "Decode an ARM M-profile, ARM A/R, RISC-V mtvec, Atmel AVR, or Motorola 68000 interrupt/exception vector table from local firmware without opening a session or executing code. AVR base, slot and target addresses are in bytes.";
+
 export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
   {
     name: "inspect_devicetree",
@@ -157,7 +162,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_devicetree", evidenceEffects),
     kind: "native-provider",
     description:
-      "Inspect an explicit local flattened devicetree blob (FDT v16, v17 and later versions backwards compatible with v17) without execution or external tools. Returns validated header, memory reservations, full node/property tree with bounded raw hex, derived standard strings, cells and parent-sized reg tuples, aliases and selected single-cell phandle references with unresolved targets. Binding-specific arrays, overlays and runtime hardware remain unknown. Malformed structure or exhausted named budgets fails without partial success. Complete detail returns all Evidence inline; summary retains it for inspect_analysis_view kind devicetree, collections nodes, properties (requires exact path), reservations and references, with offset/limit pagination.",
+      "Inspect an explicit local flattened devicetree blob (FDT v16, v17 and later versions backwards compatible with v17) without execution or external tools. Returns validated header, memory reservations, full node/property tree with bounded raw hex, derived standard strings, cells and parent-sized reg tuples, aliases and selected single-cell phandle references with unresolved targets. Binding-specific arrays, overlays and runtime hardware remain unknown. Malformed structure or exhausted named budgets fails without partial success. Omitted detail follows the agent result budget when the session retains Evidence and offers inspect_analysis_view, with a summary or a paging call above the budget. detail complete requests full inline delivery subject to the transport limit. Explicit summary retains complete Evidence for inspect_analysis_view kind devicetree, collections nodes, properties (requires exact path), reservations and references, with offset/limit pagination.",
     inputSchema: inspectDevicetreeInputSchema.extend({
       detail: analysisDetailSchema,
     }),
@@ -283,7 +288,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("identify_native_toolchain", evidenceEffects),
     kind: "native-provider",
     description:
-      "Identify whether a local ELF, PE or Mach-O image was built by Nim, Zig, Haskell (GHC), OCaml or D, including stripped images without DWARF, without executing it or needing the compiler. Searches up to max_scan_bytes of the image, data sections before code, for listed runtime symbol names, runtime messages, mangled names, source paths and producer strings, and returns each observed marker with file offset, section or segment, and matched text. The verdict is derived from those markers only: a language needs two distinct markers, one strong; more than one supported language, too few markers, or none is unknown. A version is reported only when a marker states it. examined_bytes, partial coverage and stopped_by show what was searched and which of max_scan_bytes or max_version_bytes stopped it. Universal Mach-O requires architecture. Go and Rust use inspect_go_binary and inspect_rust_binary; DWARF producers use inspect_dwarf_units.",
+      "Identify whether a local ELF, PE or Mach-O image was built by Nim, Zig, Haskell (GHC), OCaml, D or Fortran (gfortran, Intel or LLVM Flang), including stripped images without DWARF, without executing it or needing the compiler. Searches up to max_scan_bytes of the image, data sections before code, for listed runtime symbol names, runtime messages, mangled names, source paths and producer strings, and returns each observed marker with file offset, section or segment, and matched text. The verdict is derived from those markers only: a language needs two distinct markers, one strong; more than one supported language, too few markers, or none is unknown. A version is reported only when a marker states it. examined_bytes, partial coverage and stopped_by show what was searched and which of max_scan_bytes or max_version_bytes stopped it. Universal Mach-O requires architecture. Go and Rust use inspect_go_binary and inspect_rust_binary; DWARF producers use inspect_dwarf_units.",
     inputSchema: identifyNativeToolchainInputSchema,
     outputSchema: evidenceResultOf(nativeToolchainSchema),
     examples: [
@@ -403,7 +408,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_kernel_module", evidenceEffects),
     kind: "native-provider",
     description:
-      "Inspect an uncompressed local ELF32/64 ET_REL Linux kernel module for ordered .modinfo entries, symbol CRCs, module/export/init/exit section facts and appended signature ranges/digests. No execution, struct module decoding or certificate validation. Missing known sections describe this image only. gzip/xz/zstd require external decompression; extract_artifact does not decode those module containers. Malformed headers or exhausted entry budgets fail without partial success. Portable on supported Node hosts.",
+      "Inspect an uncompressed local ELF32/64 ET_REL Linux kernel module for ordered .modinfo entries, classic __versions and CONFIG_EXTENDED_MODVERSIONS (__version_ext_names/__version_ext_crcs) CRCs, __ksymtab_strings and raw __kcrctab/__kcrctab_gpl section ranges/digests with unproven layout, module/init/exit section facts and appended signature ranges/digests. No execution, struct module decoding, struct kernel_symbol PREL32/pointer relocation resolution or certificate validation. Missing known sections describe this image only. gzip/xz/zstd require external decompression; extract_artifact does not decode those module containers. Malformed headers or exhausted entry budgets fail without partial success. Portable on supported Node hosts.",
     inputSchema: inspectKernelModuleInputSchema,
     outputSchema: evidenceResultOf(kernelModuleSchema),
     examples: [
@@ -421,7 +426,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_elf_dependencies", evidenceEffects),
     kind: "native-provider",
     description:
-      "Inspect one explicit local ELF32/ELF64 ET_EXEC or ET_DYN image's load-time dynamic dependencies without executing it, invoking the dynamic loader, or opening a disassembler. Returns ordered DT_NEEDED libraries (duplicates preserved), DT_SONAME, DT_RPATH and DT_RUNPATH as written including $ORIGIN/$LIB/$PLATFORM tokens, decoded DT_FLAGS and DT_FLAGS_1, PT_INTERP, GNU version requirements and definitions, derived per-namespace version maxima, and undefined .dynsym imports joined to library@version when known. A missing PT_DYNAMIC is an observed empty inventory. Relocatable objects use inspect_kernel_module; core dumps use inspect_recorded_crash. Reads a stable regular file; cyclic version chains and exhausted named budgets return no partial success. Unreadable strings or missing tables are reported as partial coverage with issues; complete coverage never retains issues. Omitted/complete detail preserves inline delivery. Select detail summary to retain complete Evidence and return identity, counts and source coverage. Query inspect_analysis_view kind elf-dependencies, collection needed, versions, definitions, maxima or imports, with exact names, name_prefixes, original indices, fields and matching-row pagination (coverage.total counts every match); collection issues takes original indices and pagination only. Portable on supported Node hosts.",
+      "Inspect one explicit local ELF32/ELF64 ET_EXEC or ET_DYN image's load-time dynamic dependencies without executing it, invoking the dynamic loader, or opening a disassembler. Returns ordered DT_NEEDED libraries (duplicates preserved), DT_SONAME, DT_RPATH and DT_RUNPATH as written including $ORIGIN/$LIB/$PLATFORM tokens, decoded DT_FLAGS and DT_FLAGS_1, PT_INTERP, GNU version requirements and definitions, derived per-namespace version maxima, and undefined .dynsym imports joined to library@version when known. A missing PT_DYNAMIC is an observed empty inventory. Relocatable objects use inspect_kernel_module; core dumps use inspect_recorded_crash. Reads a stable regular file; cyclic version chains and exhausted named budgets return no partial success. Unreadable strings or missing tables are reported as partial coverage with issues; complete coverage never retains issues. Omitted detail uses the agent result budget and can return a retained summary. Detail complete requests the full Evidence inline. Select detail summary to retain complete Evidence and return identity, counts and source coverage. Query inspect_analysis_view kind elf-dependencies, collection needed, versions, definitions, maxima or imports, with exact names, name_prefixes, original indices, fields and matching-row pagination (coverage.total counts every match); collection issues takes original indices and pagination only. Portable on supported Node hosts.",
     inputSchema: inspectElfDependenciesRequestSchema,
     outputSchema: analysisDetailOutputSchemaOf(
       elfDependenciesSchema,
@@ -481,6 +486,33 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
           length: 65536,
           block_size: 4096,
           detail: "summary",
+        },
+      },
+    ],
+  },
+  {
+    name: "inspect_file_strings",
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata("inspect_file_strings", evidenceEffects),
+    kind: "native-provider",
+    description:
+      'List printable strings in one explicit local file offline, in any format, without a provider session, execution or external tools. Returns file-wide SHA-256 and each string with its file offset, byte length, encoding and character count, for an optional offset/length window. Encodings: utf-8 (ASCII included), utf-16le and utf-16be (default utf-8 and utf-16le); UTF-16 is scanned at both byte alignments and admits only printable Latin-1 code units. Decoding is strict: an ill-formed sequence ends a string and nothing is replaced. min_length counts characters (default 4). A value keeps at most 256 characters. Complete Evidence has one row per string; omitted detail returns it only within the agent result budget and otherwise the retained summary: string count per encoding and the first 64 strings. inspect_analysis_view view {kind:"file-strings",offset,limit} pages the retained strings by index. A window is limited to 32,768 strings; the refusal names a window length that fits. The entire file is read even for a window. Use list_strings for analyzed binaries with cross-references.',
+    inputSchema: inspectFileStringsRequestSchema,
+    outputSchema: fileStringsOutputSchema,
+    examples: [
+      {
+        title: "List strings in an unrecognized file",
+        input: { path: "/artifacts/unknown.dat" },
+      },
+      {
+        title: "Read longer UTF-16LE strings in a header window",
+        input: {
+          path: "/artifacts/program.ex5",
+          encodings: ["utf-16le"],
+          min_length: 6,
+          offset: 0,
+          length: 4096,
         },
       },
     ],
@@ -674,7 +706,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_esp_nvs", evidenceEffects),
     kind: "native-provider",
     description:
-      "Decode an ESP-IDF v1/v2 Non-Volatile Storage (NVS) flash partition or a 4096-byte aligned slice of a raw ESP flash dump without executing code or decrypting keys. Verifies page-header, item-header, and variable-payload IEEE CRC32 checksums (seeded with 0xFFFFFFFF), reconstructs namespace tables, primitive integers (u8..u64, i8..i64), UTF-8 strings (sz), v1 single-page blobs, and v2 multi-chunk BLOB_IDX/BLOB_DATA records, recovers slot-by-slot past damaged item headers, and flags corrupt or XTS-AES encrypted pages explicitly. Complete detail returns all decoded entries inline; summary (or omitted detail over the agent result budget) retains complete Evidence for inspect_analysis_view kind esp-nvs (collections entries, pages, namespaces, anomalies) or evidence-json.",
+      "Decode an ESP-IDF v1/v2 Non-Volatile Storage (NVS) flash partition or a 4096-byte aligned slice of a raw ESP flash dump without executing code or decrypting keys. Verifies page-header, item-header, and variable-payload IEEE CRC32 checksums (seeded with 0xFFFFFFFF), reconstructs namespace tables, primitive integers (u8..u64, i8..i64), UTF-8 strings (sz), v1 single-page blobs, and v2 multi-chunk BLOB_IDX/BLOB_DATA records, recovers slot-by-slot past damaged item headers, and flags corrupt or XTS-AES encrypted pages explicitly. Complete detail returns decoded entries inline, up to max_entries if supplied. Summary detail, including automatic summaries over the agent result budget, retains complete Evidence for inspect_analysis_view kind esp-nvs (collections entries, pages, namespaces, anomalies) or evidence-json.",
     inputSchema: inspectEspNvsInputSchema.extend({
       detail: analysisDetailSchema,
     }),
@@ -708,7 +740,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ),
     kind: "native-provider",
     description:
-      "Propose ranked CPU family, word-size, byte-order, and Cortex-M load-base candidates for a local firmware blob or container without opening a disassembler session or changing open_binary's explicit-choice contract. Combines CRC-verified U-Boot uImage headers (keeping raw ih_arch beside its name and qualifying payload-relative load/entry addresses), validated embedded ELF e_machine censuses (reporting mixed when no strict majority exists), 128-byte aligned ARM M-profile vector-table load-base candidates, and instruction prologue/return signature censuses with alignment, hit counts, and runner-up margins. Reports explicit unknown with examined detector coverage when nothing qualifies, and states whether each candidate is admitted by open_binary format=raw-binary today.",
+      "Propose ranked CPU family, word-size, byte-order, and Cortex-M load-base candidates for a local firmware blob or container without opening a disassembler session or changing open_binary's explicit-choice contract. Combines CRC-verified U-Boot uImage headers (keeping raw ih_arch beside its name and qualifying payload-relative load/entry addresses), validated embedded ELF e_machine censuses (reporting mixed when no strict majority exists), 128-byte aligned ARM M-profile vector-table load-base candidates, instruction prologue/return signature censuses with alignment, hit counts, and runner-up margins, and ELF dynamic tables left in headerless images (such as objcopy -O binary output from a PIE link) with the load base, dynamic symbols, and relocations they imply. Reports explicit unknown with examined detector coverage when nothing qualifies, and states whether each candidate is admitted by open_binary format=raw-binary today.",
     inputSchema: inspectFirmwareArchitectureCandidatesInputSchema,
     outputSchema: evidenceResultOf(firmwareArchitectureCandidatesSchema),
     examples: [
@@ -724,8 +756,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     cli: true,
     ...toolContractMetadata("inspect_firmware_vector_table", evidenceEffects),
     kind: "native-provider",
-    description:
-      "Decode an ARM M-profile (armv6-m, armv7-m, armv7e-m, armv8-m.base, armv8-m.main, armv8.1-m.main), classic ARM A/R (arm-a-r), RISC-V mtvec (riscv), Atmel AVR (avr), or Motorola 68000 (m68k) interrupt/exception vector table from a local firmware binary at an explicit base_address and optional vector_table_offset without opening a session or executing code. Reports InitialSP/InitialSSP, profile-specific architectural system exceptions, ARM A/R A32 B/LDR pc,[pc,#imm12]/MOV pc,#imm exception instructions (resolving in-slice literal pool handler pointers and Thumb bit-0 interworking), RISC-V JAL/C.J/AUIPC+JALR jump slots with trap_entry_address, AVR 2-byte RJMP and 4-byte JMP/RETI flash jump slots, M68000 big-endian exception/autovector/TRAP/user device vectors (flagging odd code/stack addresses), and shared default-handler stubs. Optional svd_xml binds external IRQ numbers to CMSIS-SVD peripheral interrupt names within max_svd_xml_nodes and max_svd_expanded_chars; unmapped IRQs keep name: null. Complete detail returns all decoded slots inline; summary (or omitted detail over the agent result budget) retains complete Evidence for inspect_analysis_view kind firmware-vector-table (collections arm_entries, arm_ar_slots, riscv_slots, avr_slots, m68k_entries, shared_handler_groups, anomalies) or evidence-json.",
+    description: `${FIRMWARE_VECTOR_TABLE_DESCRIPTION} Supply base_address and optionally vector_table_offset. Supported profiles include armv6-m, armv7-m, armv7e-m, armv8-m.base, armv8-m.main, armv8.1-m.main, arm-a-r, riscv, avr and m68k. Reports InitialSP/InitialSSP, profile-specific architectural system exceptions, ARM A/R A32 B/LDR pc,[pc,#imm12]/MOV pc,#imm exception instructions (resolving in-slice literal pool handler pointers and Thumb bit-0 interworking), RISC-V JAL/C.J/AUIPC+JALR jump slots with trap_entry_address, AVR 2-byte RJMP and 4-byte JMP/RETI flash jump slots, M68000 big-endian exception/autovector/TRAP/user device vectors (flagging odd code/stack addresses), and shared default-handler stubs. Optional svd_xml binds external IRQ numbers to CMSIS-SVD peripheral interrupt names within max_svd_xml_nodes and max_svd_expanded_chars; unmapped IRQs keep name: null. Omitted detail returns complete Evidence inline when it fits the agent result budget. For larger results, CLI output includes delivery facts and the summary when it fits. Page a saved result using delivery.next, or use delivery.rerun.complete or delivery.rerun.retained if no copy was saved. MCP sessions that retain Evidence and offer inspect_analysis_view return a summary when it fits and can be retained. If it is withheld, follow details.reported_limits.agent_budget.next from the MCP resource_constraint error. Other MCP sessions return complete Evidence within the transport limit. Explicit detail complete returns all decoded slots inline. Explicit detail summary returns the summary with complete Evidence retained in the MCP session or saved in the CLI --evidence_output bundle. Page retained Evidence with inspect_analysis_view kind firmware-vector-table (collections arm_entries, arm_ar_slots, riscv_slots, avr_slots, m68k_entries, shared_handler_groups, anomalies) or evidence-json.`,
     inputSchema: inspectFirmwareVectorTableInputSchema.extend({
       detail: analysisDetailSchema,
     }),
@@ -759,7 +790,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_firmware_mmio", evidenceEffects),
     kind: "native-provider",
     description:
-      "Find the MMIO peripheral addresses a raw firmware image accesses, by linear disassembly at an explicit base_address without executing code. arm-thumb, arm-a32 and xtensa resolve PC-relative literal-pool loads (LDR, LDR.W, L32R) to in-image 32-bit pointers; riscv32/riscv64, mips32le/mips32be, ppc32be and arm64 pair high and low immediates (LUI/AUIPC, LIS, ADRP with ADDI/ORI/ADD or a load/store) into loads, stores and address materializations, with MIPS KSEG1 physical addresses. Addresses are classified by optional CMSIS-SVD svd_xml peripherals and registers, image bounds, and architectural maps (Cortex-M PPB/SCS blocks and peripheral bus, Espressif buses, RISC-V/PowerPC/ARM64 apertures) and grouped by peripheral. mmio_only (default true) drops RAM, flash and unclassified addresses. Summary retains complete Evidence for inspect_analysis_view kind firmware-mmio, collections accesses, peripheral_groups and anomalies.",
+      "Find the MMIO peripheral addresses a raw firmware image accesses, by linear disassembly at an explicit base_address without executing code. arm-thumb, arm-a32 and xtensa resolve PC-relative literal-pool loads (LDR, LDR.W, L32R) to in-image 32-bit pointers; riscv32/riscv64, mips32le/mips32be, ppc32be and arm64 pair high and low immediates (LUI/AUIPC, LIS, ADRP with ADDI/ORI/ADD or a load/store) into loads, stores and address materializations, with MIPS KSEG1 physical addresses. Addresses are classified by optional CMSIS-SVD svd_xml peripherals and registers, image bounds, and architectural maps (Cortex-M PPB/SCS blocks and peripheral bus, Espressif buses, RISC-V/PowerPC/ARM64 apertures) and grouped by peripheral. mmio_only (default true) drops RAM, flash and unclassified addresses. Omitted detail follows the agent result budget when the session retains Evidence and offers inspect_analysis_view. Oversized results return a retained summary when it fits and can be retained, or paging instructions. detail complete requests the full Evidence inline. detail summary retains complete Evidence for inspect_analysis_view kind firmware-mmio, collections accesses, peripheral_groups and anomalies.",
     inputSchema: inspectFirmwareMmioInputSchema.extend({
       detail: analysisDetailSchema,
     }),

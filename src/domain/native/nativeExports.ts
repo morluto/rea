@@ -13,7 +13,6 @@ import {
 } from "../parameterBudget.js";
 import { maxStructureBytesSchema } from "./nativeStructureBudget.js";
 
-/** ELF strings declare bytes rather than an encoding; Latin-1 is only a lossless display fallback. */
 export const decodeElfExportName = (bytes: Buffer) => {
   const utf8 = isUtf8(bytes);
   return {
@@ -27,20 +26,13 @@ export const decodeElfExportName = (bytes: Buffer) => {
 
 const uint = z.number().int().min(0).max(0xffffffff);
 const address = z.string().regex(/^0x[0-9a-f]+$/u);
-// PE ordinals are the DWORD OrdinalBase plus an index into the DWORD-sized
-// export address table. The last valid index is one less than its entry count.
 const MAX_PE_EXPORT_ORDINAL = 0xffffffff + 0xfffffffe;
 
-/** Hard ceiling on the caller-selected input read budget. */
 export const MAX_INSPECT_NATIVE_EXPORTS_FILE_BYTES = 536870912;
-/** Default allowance for the bytes the export reader reads. */
 export const DEFAULT_NATIVE_EXPORTS_READ_BYTES = 268435456;
-/** `max_entries` when omitted: export rows and declared symbol counts. */
 export const DEFAULT_NATIVE_EXPORT_ROWS = 262144;
-/** `max_text_bytes` when omitted: export names and versions retained across rows. */
 export const DEFAULT_NATIVE_EXPORT_TEXT_BYTES = 16 * 1024 * 1024;
 
-/** The per-call inventory budgets of `inspect_native_exports`. */
 export const NATIVE_EXPORT_BUDGETS = {
   max_entries: {
     minimum: 1,
@@ -57,11 +49,9 @@ export const NATIVE_EXPORT_BUDGETS = {
 } as const satisfies Record<string, ParameterBudget>;
 export type NativeExportBudget = keyof typeof NATIVE_EXPORT_BUDGETS;
 
-/** The per-call budget that stopped an export inventory. */
 export const nativeExportBudgetLimit =
   parameterBudgetLimitFor<NativeExportBudget>(NATIVE_EXPORT_BUDGETS);
 
-/** One explicitly selected PE or ELF library or executable. */
 export const inspectNativeExportsInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
     "Absolute filesystem path to a PE or ELF image",
@@ -91,10 +81,6 @@ export type InspectNativeExportsInput = z.infer<
   typeof inspectNativeExportsInputSchema
 >;
 
-/**
- * One PE export-address-table slot as the export directory states it. A
- * forwarder has no address in this image; an ordinal-only export has no name.
- */
 const peExportSchema = z.strictObject({
   name: z.string().min(1).nullable(),
   ordinal: z.number().int().min(0).max(MAX_PE_EXPORT_ORDINAL),
@@ -111,19 +97,10 @@ const peExportSchema = z.strictObject({
   forwarder: z.string().min(1).nullable(),
 });
 
-/**
- * One defined, default- or protected-visibility global, weak or unique
- * dynamic symbol. `version` is null when the
- * symbol carries no version and "unknown" when the version table could not be
- * read; a hidden version is not the default one a by-name lookup selects.
- */
 const elfExportSchema = z.strictObject({
   name: z.string().min(1),
-  /** Exact name bytes when any is non-ASCII; null means `name` is ASCII. ELF string tables do not declare text encoding. */
   name_bytes_base64: canonicalBase64Schema.nullable(),
-  /** Whether the name bytes are valid UTF-8; otherwise `name` is their Latin-1 display. */
   name_utf8_decodable: z.boolean(),
-  /** `st_value` as stored; on 32-bit ARM, bit 0 of a function marks Thumb code. */
   value: address,
   size: z.string().regex(/^[0-9]+$/u),
   type: z.enum(["function", "ifunc", "object", "tls", "other"]),
@@ -135,16 +112,13 @@ const elfExportSchema = z.strictObject({
     z.strictObject({
       index: z.number().int().min(2).max(0x7fff),
       name: z.string().min(1).nullable(),
-      /** Exact version-name bytes when any is non-ASCII; ELF strings do not declare encoding. */
       name_bytes_base64: canonicalBase64Schema.nullable(),
-      /** Whether the version-name bytes are valid UTF-8; null exactly when `name` is unresolved. */
       name_utf8_decodable: z.boolean().nullable(),
       hidden: z.boolean(),
     }),
   ]),
 });
 
-/** Parsed table issue; rows it affects are counted, not silently dropped. */
 const nativeExportIssueSchema = z.strictObject({
   code: z.enum([
     "malformed_entry",
@@ -163,21 +137,18 @@ const artifactSchema = z.strictObject({
 });
 
 const coverageSchema = z.strictObject({
-  /** complete: every table entry was read; partial: issues name the gaps. */
   status: z.enum([...knownCoverageStatusSchema.options, "unsupported"]),
   reason: z.string().min(1).nullable(),
   examined_entries: uint,
   exports: uint,
 });
 
-/** Static export inventory of one PE or ELF image, read without execution. */
 export const peNativeExportsSchema = z.strictObject({
   artifact: artifactSchema,
   format: z.literal("pe"),
   architecture: z.string().min(1),
   bits: z.union([z.literal(32), z.literal(64)]),
   image_base: peImageBaseSchema,
-  /** Null when the image declares no export directory. */
   export_directory: z
     .strictObject({
       rva: uint,
@@ -192,7 +163,6 @@ export const peNativeExportsSchema = z.strictObject({
     .max(NATIVE_EXPORT_BUDGETS.max_entries.maximum),
   coverage: coverageSchema,
   issues: z.array(nativeExportIssueSchema),
-  /** Evidence saved before this field existed omits it. */
   header_anomalies: peHeaderAnomaliesSchema.optional(),
   limitations: z.array(z.string().min(1)),
 });
@@ -230,8 +200,6 @@ export const nativeExportsSchema = z
       },
       path: (string | number)[],
     ) => {
-      // Encoding facts must agree with the producer's UTF-8-or-Latin-1 display
-      // interpretation; an unresolved version name has none.
       const expected =
         row.name === null
           ? { name: null, name_bytes_base64: null, name_utf8_decodable: null }

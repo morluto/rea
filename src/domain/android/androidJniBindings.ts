@@ -39,7 +39,6 @@ export const androidJniSelectionSchema = z.strictObject({
   library_paths: z.array(z.string().min(1)).exactOptional(),
 });
 export type AndroidJniSelection = z.infer<typeof androidJniSelectionSchema>;
-/** One selection owner supports early archive admission and in-memory composition. */
 export const compileAndroidJniLibrarySelection = (
   selection: AndroidJniSelection,
 ): ((library: { readonly abi: string; readonly path: string }) => boolean) => {
@@ -54,7 +53,6 @@ export const compileAndroidJniLibrarySelection = (
     (paths === undefined || paths.has(library.path));
 };
 
-/** Physical member occurrence and authenticated bytes; paths are never keys alone. */
 export const androidJniLibraryIdentitySchema = z.strictObject({
   library_id: z.string(),
   source_index: count,
@@ -67,10 +65,6 @@ export const androidJniLibraryIdentitySchema = z.strictObject({
   declared_size: count.nullable(),
   compressed_size: count.nullable(),
 });
-/**
- * Why one selected library has no facts. An `integrity` failure names the
- * reader check it violated in `integrity_check`; no other kind carries one.
- */
 const androidJniLibraryFailureSchema = z.union([
   z.strictObject({
     kind: z.literal("integrity"),
@@ -113,7 +107,6 @@ export const androidJniLibraryInventorySchema = z.strictObject({
   selected_libraries: count,
   unknowns: z.array(z.string()),
 });
-/** Parsed, JSON-only checkpoint captured before a live ZIP reader is finalized. */
 export const androidJniLibraryCheckpointSchema = z.strictObject({
   scan_state: z.enum(["completed", "interrupted"]),
   libraries: z.array(androidJniLibraryObservationSchema),
@@ -161,7 +154,6 @@ export const androidJniBindingSchema = z.strictObject({
   declaration_id: z.string(),
   abi: z.string(),
   status: z.enum(["matched", "unmatched", "ambiguous", "unknown"]),
-  /** Status describes observed candidates; partial coverage never establishes uniqueness or absence. */
   coverage: status,
   candidate_ids: z.array(z.string()),
   unknowns: z.array(z.string()),
@@ -169,8 +161,6 @@ export const androidJniBindingSchema = z.strictObject({
 export const androidJniReportSchema = z.strictObject({
   apk: z.strictObject({ path: z.string(), sha256: digest }),
   selection: androidJniSelectionSchema,
-  // Reports saved before the bridge read split facts omit them; live
-  // inventories always carry them.
   native_inventory: androidNativeDeclarationsSchema
     .omit({ methods: true })
     .extend({ manifest_splits: androidManifestSplitsSchema.exactOptional() }),
@@ -187,7 +177,6 @@ export const ANDROID_JNI_REPORT_BYTES = 16 * 1024 * 1024;
 const id = (kind: string, parts: readonly unknown[]): string =>
   `${kind}_${sha256Hex(JSON.stringify(parts))}`;
 
-/** JNI escaping is over UTF-16 code units; it can fail for non-Java-source names. */
 export const expectedJniNames = (
   className: string,
   method: string,
@@ -249,10 +238,6 @@ export const expectedJniNames = (
 };
 
 type ProjectionFailure = { readonly kind: "capacity" };
-/**
- * An APK whose manifest requires splits, or whose requirements are unknown, may
- * keep native libraries in split APKs this inventory never examined.
- */
 const withSplitRequirements = (
   inventory: AndroidJniReport["library_inventory"],
   splits: AndroidNativeDeclarations["manifest_splits"],
@@ -272,7 +257,6 @@ const withSplitRequirements = (
       };
 };
 
-/** Join once against the COMPLETE declaration inventory before applying selection. */
 export const projectAndroidJniBindings = (input: {
   readonly apk: AndroidJniReport["apk"];
   readonly selection: AndroidJniSelection;

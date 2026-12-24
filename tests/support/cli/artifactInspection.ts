@@ -5,7 +5,6 @@ import { artifactInspectionResultSchema } from "../../../src/domain/artifactInsp
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import type { CliResult } from "./cliResult.js";
 
-/** Read the inspection and first inventory substep from a successful CLI response. */
 export const readArtifactInspection = (response: CliResult) => {
   expect(response.exitCode, response.stdout + response.stderr).toBe(0);
   const inspection = artifactInspectionResultSchema.parse(

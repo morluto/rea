@@ -10,7 +10,6 @@ import {
 import type { ToolContract } from "../toolContractTypes.js";
 import { evidenceEffects, toolContractMetadata } from "../toolEffects.js";
 
-/** Static Debian package inspection is independent of dpkg, apt, and active native providers. */
 export const DEB_PACKAGE_TOOL_CONTRACTS = [
   {
     name: "inspect_deb_package",

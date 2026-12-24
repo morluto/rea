@@ -47,8 +47,6 @@ import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js
 
 const execute = promisify(execFile);
 let cliSession: CliCommandSession | undefined;
-// Analysis requests are stateless; retain one compiled server and its SDK
-// validators while every scenario still owns a separate application directory.
 const mcpTransport = new StdioClientTransport({
   command: process.execPath,
   args: [resolve("scripts/rea.mjs"), "mcp"],
@@ -280,8 +278,6 @@ describe("Electron alias identity through stdio MCP", () => {
         ),
       ]);
       const result = await analyzeThroughStdioMcp(root);
-      // Keep CLI parity for both module formats; the other rows vary only AST
-      // semantics already exercised by the same public analysis workflow.
       if (cliParity) await expectCliAnalysisParity(root, result);
       expect(result.summary).toMatchObject({
         browser_windows: 1,
@@ -558,7 +554,6 @@ it("preserves source-map declarations while decoding each path once through CLI 
       properties: { resolved_path: "worker file.js" },
     }),
   );
-  // A service worker script URL is relative to the unestablished document base.
   const serviceWorker = graph.nodes.find(
     (node) => node.kind === "service-worker",
   );
@@ -1314,20 +1309,16 @@ describe("application workflow CLI and MCP capture lifetimes", () => {
         ...Object.fromEntries(fields.map((field) => [field, "UPDATED"])),
       })}; }`,
     ];
-    // Retain a complete CLI analysis-to-comparison journey alongside MCP parity.
     const [left, right] = await Promise.all(
       (await writeComparisonSources(root, sources)).map((applicationRoot) =>
         runCli(["analyze-javascript-application", applicationRoot, "--json"]),
       ),
     );
-    // Execute the authored fixtures independently of static analysis.
     for (const [index, value] of ["TOKEN", "UPDATED"].entries()) {
       const { stdout } = await execute(process.execPath, [
         "--input-type=module",
         "--eval",
         "const module = await import(process.argv[1]); console.log(JSON.stringify(module.default()));",
-        // ESM import() takes a URL specifier; a Windows drive path parses as a
-        // `c:` URL scheme and is rejected.
         pathToFileURL(join(root, String(index), "parser.mjs")).href,
       ]);
       expect(JSON.parse(stdout)).toEqual({
@@ -1705,7 +1696,6 @@ it("retains bundled isolated-world contextBridge APIs through dedicated and gene
             api_status: "object-literal",
             members: ["ping"],
             unknown_members: 0,
-            // The proven Webpack bootstrap resolves `load(2)` directly.
             resolution_basis: "direct-syntax",
             ...(loader === "unknown" ? { loader_authority: "candidate" } : {}),
           }),
@@ -1743,12 +1733,6 @@ const runCli = async (
   return result.json;
 };
 
-/**
- * Pass a request carrying complete Evidence through the CLI's file-backed JSON
- * input. Serialized Evidence exceeds the Windows command-line limit when it is
- * passed as one argument, so spawn fails with ENAMETOOLONG before the workflow
- * starts. Inline JSON transport keeps its own coverage in the parity tests.
- */
 const runCliWithRequestFile = async (
   root: string,
   command: string,
@@ -1766,7 +1750,6 @@ const inspectSavedEvidenceView = (path: string, view: unknown) =>
     "--json",
   ]);
 
-/** The CLI keeps complete trace JSON; the shared view owner selects from the saved file. */
 const assertTraceFileView = async (root: string, traced: unknown) => {
   const parent = parseEvidence(traced);
   const artifact = {
@@ -1800,7 +1783,6 @@ const assertTraceFileView = async (root: string, traced: unknown) => {
       coverage: { total: 2, exhausted: false },
     },
   });
-  // Without a session ledger the CLI cannot retain a parent for a selected view.
   expect(
     await runCli(
       [

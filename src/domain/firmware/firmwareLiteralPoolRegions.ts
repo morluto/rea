@@ -10,7 +10,11 @@ import {
   xmlFirstChildNamed,
   xmlFirstChildTrimmedText,
 } from "../xmlDocument.js";
-import { readSvdDeviceElement } from "./firmwareSvdXml.js";
+import {
+  createSvdExpansionCharge,
+  readSvdDeviceElement,
+  svdDimNames,
+} from "./firmwareSvdXml.js";
 import {
   formatHexAddress,
   stripSvdLeadingZeros,
@@ -29,7 +33,6 @@ export interface SvdAddressInterval {
 export interface SvdDisjointSegment {
   readonly startAddress: number;
   readonly endAddress: number;
-  /** Null when two distinct peripherals declare equal-width overlapping blocks. */
   readonly match: {
     readonly name: string;
     readonly baseAddress: number;
@@ -57,7 +60,6 @@ export type SvdPeripheralParseError =
 
 export interface ConstantClassification {
   readonly regionKind: FirmwareMmioRegionKind;
-  /** Competing equal-width CMSIS-SVD peripherals cover the constant, so none is named. */
   readonly svdAmbiguous: boolean;
   readonly architecturalBlock: string | null;
   readonly svdPeripheral: string | null;
@@ -541,42 +543,6 @@ const MAX_MEASURABLE_SVD_WORK =
 const MAX_SVD_DERIVED_ITEM_DEPTH = 64;
 const MAX_INDEXED_DIM_LOOKUP_COUNT = 1_024;
 
-const expandTemplateDimTokens = (
-  dim: number,
-  dimIndexRaw: string | null,
-): string[] => {
-  if (dimIndexRaw !== null && dimIndexRaw.length > 0) {
-    if (dimIndexRaw.includes(",")) {
-      const parts = dimIndexRaw.split(",", dim + 1);
-      if (parts.length === dim) return parts.map((p) => p.trim());
-    }
-    const numMatch = /^(\d+)-(\d+)$/u.exec(dimIndexRaw.trim());
-    if (numMatch?.[1] && numMatch[2]) {
-      const start = Number(numMatch[1]);
-      const end = Number(numMatch[2]);
-      if (end >= start && end - start + 1 === dim) {
-        return Array.from({ length: dim }, (_, i) => String(start + i));
-      }
-    }
-    const alphaMatch = /^([A-Za-z])-([A-Za-z])$/u.exec(dimIndexRaw.trim());
-    if (alphaMatch?.[1] && alphaMatch[2]) {
-      const start = alphaMatch[1].codePointAt(0)!;
-      const end = alphaMatch[2].codePointAt(0)!;
-      if (end >= start && end - start + 1 === dim) {
-        return Array.from({ length: dim }, (_, i) =>
-          String.fromCodePoint(start + i),
-        );
-      }
-    }
-  }
-  return Array.from({ length: dim }, (_, i) => String(i));
-};
-
-const formatTemplateDimName = (rawName: string, token: string): string =>
-  rawName.includes("%s")
-    ? rawName.replaceAll("%s", () => token)
-    : `${rawName}${token}`;
-
 interface ScopeLookupHit {
   readonly item: SvdRegItemTemplate;
   readonly matchedExpandedInstance: boolean;
@@ -623,9 +589,9 @@ const buildScopeLookupMap = (
       dimCount > 0 &&
       dimCount <= MAX_INDEXED_DIM_LOOKUP_COUNT
     ) {
-      const tokens = expandTemplateDimTokens(dimCount, item.dimIndex);
-      for (const token of tokens) {
-        const expanded = formatTemplateDimName(item.name, token);
+      const names = svdDimNames(item.name, dimCount, item.dimIndex);
+      for (let idx = 0; idx < dimCount; idx += 1) {
+        const expanded = names.nameAt(idx);
         if (!map.has(expanded)) {
           map.set(expanded, {
             item,
@@ -1631,8 +1597,59 @@ function* buildDisjointSegmentsSteps(
   return segments;
 }
 
+interface SvdPeripheralArrayAdmission {
+  readonly maxSvdNodes: number;
+  readonly remainingInstances: number;
+  readonly chargeExpandedChars: (
+    chars: number,
+  ) => ParseFailureError<"limit"> | null;
+}
+
+const svdPeripheralArrayInstances = (
+  periphEl: Element,
+  name: string,
+  baseAddress: number,
+  admission: SvdPeripheralArrayAdmission,
+):
+  | readonly { readonly name: string; readonly baseAddress: number }[]
+  | "invalid"
+  | ParseFailureError<"limit"> => {
+  const dimText = xmlFirstChildTrimmedText(periphEl, "dim");
+  if (dimText === null) return [{ name, baseAddress }];
+  const dim = parseUnsigned32(dimText);
+  const incText = xmlFirstChildTrimmedText(periphEl, "dimIncrement");
+  const dimIncrement = incText === null ? null : parseUnsigned32(incText);
+  if (dim === null || dim === 0) return "invalid";
+  if (dim > 1 && (dimIncrement === null || dimIncrement === 0)) {
+    return "invalid";
+  }
+  if (dim > admission.remainingInstances) {
+    return decodeLimit(
+      "cmsis-svd",
+      `svd_xml peripheral arrays expand to more than max_svd_xml_nodes (${String(admission.maxSvdNodes)}) peripherals.`,
+      { name: "max_svd_xml_nodes", maximum: admission.maxSvdNodes },
+    );
+  }
+  const names = svdDimNames(
+    name,
+    dim,
+    xmlFirstChildTrimmedText(periphEl, "dimIndex"),
+  );
+  const instances: { name: string; baseAddress: number }[] = [];
+  for (let idx = 0; idx < dim; idx += 1) {
+    const instanceBase = baseAddress + idx * (dimIncrement ?? 0);
+    if (instanceBase > 0xffff_ffff) break;
+    const limitErr = admission.chargeExpandedChars(names.lengthAt(idx));
+    if (limitErr !== null) return limitErr;
+    instances.push({ name: names.nameAt(idx), baseAddress: instanceBase });
+  }
+  return instances;
+};
+
 function* collectRawSvdPeripheralsSteps(
   peripheralsEl: Element,
+  maxSvdNodes: number,
+  chargeExpandedChars: SvdPeripheralArrayAdmission["chargeExpandedChars"],
   cursor: SvdCooperativeCursor,
 ): Generator<
   "step",
@@ -1647,6 +1664,7 @@ function* collectRawSvdPeripheralsSteps(
 > {
   const rawEntries: RawSvdPeripheral[] = [];
   const byName = new Map<string, RawSvdPeripheral>();
+  const arrayTemplates = new Map<string, RawSvdPeripheral>();
 
   for (
     let node = peripheralsEl.firstChild;
@@ -1667,14 +1685,13 @@ function* collectRawSvdPeripheralsSteps(
     if (name === null || baseText === null) continue;
     const baseAddress = parseUnsigned32(baseText);
     if (baseAddress === null) continue;
-    if (byName.has(name)) {
-      return err(
-        malformedInput(
-          "cmsis-svd",
-          `CMSIS-SVD declares duplicate <peripheral> name ${JSON.stringify(name)}.`,
-        ),
-      );
-    }
+    const instances = svdPeripheralArrayInstances(periphEl, name, baseAddress, {
+      maxSvdNodes,
+      remainingInstances: maxSvdNodes - rawEntries.length,
+      chargeExpandedChars,
+    });
+    if (instances === "invalid") continue;
+    if ("kind" in instances) return err(instances);
     const rawDerived = periphEl.getAttribute("derivedFrom") as string | null;
     const derivedAttr = (rawDerived ?? "").trim();
     const derivedFrom = derivedAttr.length > 0 ? derivedAttr : null;
@@ -1690,17 +1707,33 @@ function* collectRawSvdPeripheralsSteps(
       ownRegTemplates = yield* parseRegisterTemplatesSteps(registersEl, cursor);
     }
 
-    const entry: RawSvdPeripheral = {
-      name,
-      baseAddress,
-      derivedFrom,
-      ownSizeBits,
-      hasDeclaredBlocks,
-      ownBlocks,
-      ownRegTemplates,
-    };
-    rawEntries.push(entry);
-    byName.set(name, entry);
+    for (const instance of instances) {
+      if (byName.has(instance.name)) {
+        return err(
+          malformedInput(
+            "cmsis-svd",
+            `CMSIS-SVD declares duplicate <peripheral> name ${JSON.stringify(instance.name)}.`,
+          ),
+        );
+      }
+      const entry: RawSvdPeripheral = {
+        name: instance.name,
+        baseAddress: instance.baseAddress,
+        derivedFrom,
+        ownSizeBits,
+        hasDeclaredBlocks,
+        ownBlocks,
+        ownRegTemplates,
+      };
+      rawEntries.push(entry);
+      byName.set(instance.name, entry);
+      if (instance.name !== name && !arrayTemplates.has(name)) {
+        arrayTemplates.set(name, entry);
+      }
+    }
+  }
+  for (const [templateName, firstInstance] of arrayTemplates) {
+    if (!byName.has(templateName)) byName.set(templateName, firstInstance);
   }
   return ok({ rawEntries, byName });
 }
@@ -1829,6 +1862,13 @@ function* measurePeripheralWorkSteps(
     }
   }
 
+  for (const [name, entry] of byName) {
+    const resolved = state.memo.get(entry.name);
+    if (name !== entry.name && resolved !== undefined) {
+      state.memo.set(name, resolved);
+    }
+  }
+
   const caches = {
     treeCache: new WeakMap<PersistentRegNode, Map<number, bigint>>(),
     itemCache: new WeakMap<SvdRegItemTemplate, Map<number, bigint>>(),
@@ -1872,10 +1912,11 @@ function* measurePeripheralWorkSteps(
   };
 }
 
-/** Cooperative generator parsing CMSIS-SVD `<peripheral>` spans and multi-hop `derivedFrom` chains. */
 export function* parseSvdPeripheralSpansSteps(
   svdXml: string,
   maxSvdNodes: number = SVD_PARAMETER_BUDGETS.max_svd_xml_nodes.default_value,
+  maxExpandedChars: number = SVD_PARAMETER_BUDGETS.max_svd_expanded_chars
+    .default_value,
 ): Generator<
   "step",
   Result<SvdPeripheralProfile, SvdPeripheralParseError>,
@@ -1891,7 +1932,16 @@ export function* parseSvdPeripheralSpansSteps(
     devSizeText !== null ? parseUnsigned32(devSizeText) : null;
 
   const cursor: SvdCooperativeCursor = { stepsSinceYield: 0 };
-  const rawResult = yield* collectRawSvdPeripheralsSteps(peripheralsEl, cursor);
+  const rawResult = yield* collectRawSvdPeripheralsSteps(
+    peripheralsEl,
+    maxSvdNodes,
+    createSvdExpansionCharge(
+      maxExpandedChars,
+      () =>
+        `CMSIS-SVD peripheral array names exceeded max_svd_expanded_chars (${String(maxExpandedChars)}).`,
+    ),
+    cursor,
+  );
   if (!rawResult.ok) return rawResult;
   const { rawEntries, byName } = rawResult.value;
   const memo = new Map<string, ResolvedPeripheralLayout>();
@@ -1950,12 +2000,17 @@ export function* parseSvdPeripheralSpansSteps(
   });
 }
 
-/** Synchronous drain of `parseSvdPeripheralSpansSteps` for callers without an event loop. */
 export const parseSvdPeripheralSpans = (
   svdXml: string,
   maxSvdNodes: number = SVD_PARAMETER_BUDGETS.max_svd_xml_nodes.default_value,
+  maxExpandedChars: number = SVD_PARAMETER_BUDGETS.max_svd_expanded_chars
+    .default_value,
 ): Result<SvdPeripheralProfile, SvdPeripheralParseError> => {
-  const steps = parseSvdPeripheralSpansSteps(svdXml, maxSvdNodes);
+  const steps = parseSvdPeripheralSpansSteps(
+    svdXml,
+    maxSvdNodes,
+    maxExpandedChars,
+  );
   let next = steps.next();
   while (!next.done) next = steps.next();
   return next.value;
@@ -1967,7 +2022,6 @@ const CORTEX_M_EXACT_REGISTERS: ReadonlyMap<number, string> = new Map([
   [0xe000_ed88, "SCB.CPACR"],
 ]);
 
-/** Architecturally defined ARMv7-M / ARMv8-M PPB & SCS register blocks; reserved gaps stay unnamed. */
 const CORTEX_M_PPB_RANGES: readonly {
   readonly start: number;
   readonly end: number;
@@ -2016,7 +2070,6 @@ const classifyCortexMPpbBlock = (value: number): string | null => {
   return null;
 };
 
-/** A unique CMSIS-SVD peripheral at an address, or coverage by competing equal-width peripherals. */
 export type LiteralPoolSvdMatch =
   | { readonly name: string; readonly baseAddress: number }
   | "ambiguous";
@@ -2150,7 +2203,6 @@ const isWithinMappedImage = (
   return target >= start && target < end;
 };
 
-/** Classify a 32-bit literal-pool constant by SVD profile, mapped bounds, and ISA memory map. */
 export const classifyLoadedConstant = (options: {
   readonly value: number;
   readonly isa: FirmwareLiteralPoolArchitecture;
@@ -2161,7 +2213,6 @@ export const classifyLoadedConstant = (options: {
   const u32 = options.value >>> 0;
   const svdMatch = findSvdMatch(u32, options.svdProfile);
   if (svdMatch === "ambiguous") {
-    // The SVD establishes peripheral space even when it cannot name one owner.
     const ppb =
       options.isa === "arm-thumb"
         ? classifyThumbArchitecturalFallback(u32)
@@ -2200,7 +2251,6 @@ export const classifyLoadedConstant = (options: {
   return nonMmioClassification("other");
 };
 
-/** Create a bounded per-scan memoizing constant classifier. */
 export const createConstantClassifier = (context: {
   readonly isa: FirmwareLiteralPoolArchitecture;
   readonly baseAddress: number;

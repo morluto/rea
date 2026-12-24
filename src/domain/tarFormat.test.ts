@@ -1,7 +1,11 @@
+import { gzipSync } from "node:zlib";
+
 import { describe, expect, it } from "vitest";
-import { tarHeader } from "../../tests/fixtures/tar.js";
+import { tarHeader, withGzipExtraField } from "../../tests/fixtures/tar.js";
 
 import {
+  gzipTarProbePrefixBytes,
+  hasGzipTarPrefix,
   parsePaxRecords,
   parseTarNumber,
   tarHeaderChecksumMatches,
@@ -43,6 +47,17 @@ describe("parseTarNumber", () => {
     ).toBe(-1n);
     expect(parseTarNumber(Buffer.from("07x5\0"))).toBeUndefined();
   });
+
+  it.each([17, 18, 36])(
+    "parses %i octal digits exactly and rejects digits after a terminator",
+    (width) => {
+      const digits = "7".repeat(width);
+      expect(parseTarNumber(Buffer.from(`  ${digits}\0 `))).toBe(
+        (1n << BigInt(width * 3)) - 1n,
+      );
+      expect(parseTarNumber(Buffer.from(`${digits}\0 1`))).toBeUndefined();
+    },
+  );
 });
 
 describe("tarHeaderChecksumMatches and tarHeaderDialect", () => {
@@ -55,6 +70,13 @@ describe("tarHeaderChecksumMatches and tarHeaderDialect", () => {
       block[0] = 0xff;
     }, true);
     expect(tarHeaderChecksumMatches(signed)).toBe(true);
+
+    const binaryChecksum = Buffer.from(signed);
+    const checksum = parseTarNumber(signed.subarray(148, 156));
+    if (checksum === undefined) throw new Error("Missing fixture checksum");
+    binaryChecksum.writeBigInt64BE(checksum, 148);
+    binaryChecksum[148] = binaryChecksum[148]! | 0x80;
+    expect(tarHeaderChecksumMatches(binaryChecksum)).toBe(true);
 
     const bad = Buffer.from(ustar);
     bad[0] = (bad[0] ?? 0) ^ 1;
@@ -101,7 +123,10 @@ describe("walkPaxRecords and parsePaxRecords", () => {
       Buffer.from("11 uname="),
       Buffer.from([0xff, 0x0a]),
     ]);
-    const payload = Buffer.concat([valid, nonUtf8, Buffer.alloc(4)]);
+    const records = Buffer.concat([valid, nonUtf8, Buffer.alloc(4)]);
+    const backing = new Uint8Array(records.length + 2).fill(0xff);
+    backing.set(records, 1);
+    const payload = backing.subarray(1, -1);
     const seen: [string, Uint8Array][] = [];
     const error = walkPaxRecords(payload, (key, value) => {
       seen.push([Buffer.from(key).toString("utf8"), value]);
@@ -121,7 +146,6 @@ describe("walkPaxRecords and parsePaxRecords", () => {
       latin1: ["uname"],
       binary: false,
     });
-    // Only the keywords that may hold raw bytes are decoded as Latin-1.
     const comment = Buffer.concat([
       Buffer.from("13 comment="),
       Buffer.from([0xff, 0x0a]),
@@ -139,5 +163,36 @@ describe("walkPaxRecords and parsePaxRecords", () => {
       offset: valid.length,
       reason: "pax record length exceeds its extended header",
     });
+  });
+  it("lets a later hdrcharset record override an earlier BINARY declaration", () => {
+    const payload = Buffer.from(
+      "21 hdrcharset=BINARY\n20 hdrcharset=UTF-8\n12 path=abc\n",
+    );
+    expect(parsePaxRecords(payload)).toEqual({
+      records: new Map([
+        ["hdrcharset", "UTF-8"],
+        ["path", "abc"],
+      ]),
+      latin1: [],
+      binary: false,
+    });
+    const binaryLast = Buffer.from(
+      "20 hdrcharset=UTF-8\n21 hdrcharset=BINARY\n12 path=abc\n",
+    );
+    expect(parsePaxRecords(binaryLast)).toMatchObject({ binary: true });
+  });
+});
+
+describe("hasGzipTarPrefix", () => {
+  it("does not claim a gzip member with reserved header flags", () => {
+    const member = withGzipExtraField(gzipSync(buildHeader()), 1);
+    expect(hasGzipTarPrefix(member)).toBe(true);
+    expect(gzipTarProbePrefixBytes(member)).toBeGreaterThan(member.length);
+    for (const reserved of [0x20, 0x40, 0x80]) {
+      const flagged = Buffer.from(member);
+      flagged[3] = (flagged[3] ?? 0) | reserved;
+      expect(hasGzipTarPrefix(flagged)).toBe(false);
+      expect(gzipTarProbePrefixBytes(flagged)).toBe(0);
+    }
   });
 });

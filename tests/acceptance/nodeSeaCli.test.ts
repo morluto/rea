@@ -16,6 +16,7 @@ import {
   artifactExtractionResultSchema,
   artifactInventoryResultSchema,
 } from "../../src/domain/artifactGraph.js";
+// distinct-adapter: CLI checks real Node-produced SEA blobs, empty-body asset-table refusal and outer ELF fallback limitations. MCP checks PE parser budget reporting when Node SEA inventory exhausts.
 
 cliTest.for(["elf", "mach-o", "pe"] as const)(
   "inventories and extracts %s SEA through the compiled CLI",
@@ -105,7 +106,6 @@ cliTest(
     ]);
     expect(generated.exitCode, generated.stdout + generated.stderr).toBe(0);
     const source = join(root, "application");
-    // Node produces the blob; only its ELF carrier is synthetic.
     await writeFile(source, nodeSeaElf({ blob: await readFile(blobPath) }));
     const inspected = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
@@ -142,7 +142,6 @@ cliTest(
       { name: "data/café.txt", body: "composed key" },
       { name: "data/cafe\u0301.txt", body: "decomposed key" },
     ];
-    // The SEA blob follows Node's format; nodeSeaElf supplies a synthetic carrier.
     await writeFile(
       source,
       nodeSeaElf({

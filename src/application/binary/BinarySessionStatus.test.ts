@@ -194,8 +194,10 @@ const projectStatus = async (
     router,
     runtimeUnavailability: options.runtimeUnavailability ?? new Map(),
     runId: undefined,
+    sessionResets: [],
     runtimeLineageSnapshots: [],
     requestActivitySnapshots: [],
+    cleanup: undefined,
     ...(options.detail === undefined ? {} : { detail: options.detail }),
   });
 };
@@ -417,15 +419,11 @@ describe("binary session provider capability projection", () => {
       ),
     );
 
-    // The complete facts remain available for availability checks: a composed
-    // tool can depend on an operation the public report hides.
     expect(
       expandCanonicalCapabilities(status.capabilities).map(
         ({ operation }) => operation,
       ),
     ).toContain("read_bytes");
-    // A scoped registration hides these tools from `tools/list`, so naming
-    // them in the public report would direct the agent to a failing call.
     expect(
       expandCanonicalCapabilities(restricted.capabilities).map(
         ({ operation }) => operation,
@@ -650,7 +648,6 @@ it("keeps host unavailability ahead of target applicability", async () => {
   ]);
 });
 
-/** A rejected candidate whose diagnostic text must not reach the summary. */
 const unavailableReport = {
   provider: providerB,
   status: {
@@ -779,7 +776,6 @@ describe("binary session summary projection", () => {
       },
     ]);
     expect(JSON.stringify(raw)).not.toContain("diagnostics");
-    // Complete detail keeps the owner's repair copy on each rejection.
     expect(complete.analysis_provider_candidates[1]?.rejections).toEqual([
       {
         provider_id: providerB.id,
@@ -797,12 +793,10 @@ describe("binary session summary projection", () => {
         diagnostics: { architecture: "arm64" },
       },
     ]);
-    // Complete detail keeps the owner's repair; summary omits it.
     expect(
       complete.analysis_provider_candidates[1]?.availability,
     ).toMatchObject({ remediation: status.remediation });
     expect(JSON.stringify(raw)).not.toContain("PROVIDER_B_HOME;");
-    // Summary keeps every rejection code and reason but never its repair text.
     expect(
       summary.analysis_provider_candidates[1]?.rejections.map(
         ({ origin, code, reason }) => ({ origin, code, reason }),
@@ -898,9 +892,7 @@ it("groups readiness repairs exactly and drops one replaced by a runtime observa
   expect(inventory.get("procedure_info")?.remediation).toBe(
     "Correct REA_FIXTURE_CONFIG.",
   );
-  // A static or runtime-only refusal has no separate repair to prefer.
   expect(inventory.get("xrefs")?.remediation).toBe("Runtime operation failure");
-  // A scoped registration narrows operations without dropping their repair.
   const scoped = projectedStatusSchema.parse(
     restrictAdvertisedCapabilities(
       status,
@@ -1037,8 +1029,6 @@ it("preserves an unsupported resolver host alongside unavailable value flow", as
 });
 
 it("carries the recovery instruction the refusing owner published", async () => {
-  // A runtime refusal states its observed reason; the repair instruction is a
-  // separate field the owner publishes, so it must not be folded into reason.
   const remediation = "Restart Ghidra from a host that provides Java 21.";
   const status = await project(
     selectedCapabilities,

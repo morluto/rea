@@ -83,8 +83,6 @@ vi.mock("../../../../src/filesystem/RegularFile.js", async (importOriginal) => {
       async (...args: Parameters<typeof original.openRegularFile>) => {
         const descriptor = await original.openRegularFile(...args);
         const { handle } = descriptor;
-        // Test teardown retains native release separately from the producer's
-        // injected close behavior, including when an assertion fails early.
         const nativeClose = handle.close.bind(handle);
         injected.nativeCloses.set(handle, nativeClose);
         const isInstallation = String(args[0]) === injected.installationPath;
@@ -937,7 +935,7 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
-it.skipIf(process.platform === "win32")(
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
   "drains shared cache cleanup outside a retired client's target key",
   async () => {
     const fixture = await session("rea-kuna-session-cache-cleanup-");
@@ -951,7 +949,6 @@ it.skipIf(process.platform === "win32")(
     const client = fixture.open();
     try {
       await run(client, "procedure_assembly", { procedure: "main" });
-      // Target-key cleanup cannot release maintenance retained for another key.
       expect(await client.close()).toEqual({ ok: true, value: null });
       expect(await binary.close()).toMatchObject({
         ok: false,

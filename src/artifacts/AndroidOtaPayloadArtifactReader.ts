@@ -6,7 +6,10 @@ import type {
   AndroidOtaPartitionMetadata,
   AndroidOtaPayloadMetadata,
 } from "../domain/formatMetadata/androidAndSystemMetadata.js";
-import { readArtifactFileBytes } from "./ArtifactFileRange.js";
+import {
+  createExactArtifactRead,
+  readArtifactFileBytes,
+} from "./ArtifactFileRange.js";
 import {
   assertArtifactReadActive,
   yieldArtifactRead,
@@ -14,7 +17,6 @@ import {
   ArtifactReaderFailure,
   copyArtifactEntry,
   malformedArtifactFor,
-  truncatedArtifact,
   assertProducedEntry,
   type ArtifactEntry,
   type ArtifactReader,
@@ -48,14 +50,16 @@ type AndroidOtaEntry = ArtifactEntry & {
   readonly formatMetadata: AndroidOtaPartitionMetadata;
 };
 
-/** Inventory a CrAU v2 payload without applying delta operations or verifying signatures. */
 export class AndroidOtaPayloadArtifactReader implements ArtifactReader {
   readonly format = "android-ota-payload" as const;
   readonly #scope = new ArtifactResourceScope();
   readonly #entries = new Map<string, AndroidOtaEntry>();
   readonly #streams = new Set<Readable>();
   readonly #source: ArtifactFileSource;
-  readonly #preparation = new ArtifactPreparation();
+  readonly #preparation = new ArtifactPreparation(
+    (signal) => this.#prepare(signal),
+    (signal) => this.#assertOpen(signal),
+  );
   #payload: AndroidOtaPayload | undefined;
   #coverageStatus: "complete" | "unknown" = "complete";
   #limitations: string[] = [];
@@ -85,11 +89,7 @@ export class AndroidOtaPayloadArtifactReader implements ArtifactReader {
   ): AsyncIterable<ArtifactEntry> {
     await this.#scope.run(async () => {
       this.#assertOpen(signal);
-      await this.#preparation.run(
-        signal,
-        () => this.#prepare(signal),
-        () => this.#assertOpen(signal),
-      );
+      await this.#preparation.run(signal);
       await this.#source.read(signal);
     });
     this.#assertOpen(signal);
@@ -157,9 +157,6 @@ export class AndroidOtaPayloadArtifactReader implements ArtifactReader {
         (offset, length) =>
           blob.get(`${String(offset)}:${String(length)}`) ?? new Uint8Array(),
         () => yieldArtifactRead(signal),
-        // A SHA-256 claim on the entry is checked by the shared scanner under
-        // the caller's integrity policy, so record-and-continue can keep the
-        // observed bytes. Without that claim the reader checks it here.
         { verifyDeclaredHash: stored.declaredIntegrity === null },
       );
       if (!reconstructed.ok) throw reconstructFailure(reconstructed.error);
@@ -208,24 +205,22 @@ export class AndroidOtaPayloadArtifactReader implements ArtifactReader {
 
   async #prepare(signal?: AbortSignal): Promise<void> {
     const { handle, initial } = await this.#source.read(signal);
-    const headerBytes = await readArtifactFileBytes(
+    const readBytes = createExactArtifactRead(
       "android-ota-payload",
       handle,
-      0,
-      Math.min(initial.size, ANDROID_OTA_HEADER_V2_BYTES),
       initial.size,
       signal,
+    );
+    const headerBytes = await readBytes(
+      0,
+      Math.min(initial.size, ANDROID_OTA_HEADER_V2_BYTES),
     );
     const header = parseAndroidOtaHeader(headerBytes, initial.size);
     if (!header.ok) throw parseFailure(header.error);
     const { manifestOffset, metadataPrefixEnd } = header.value;
-    const metadata = await readArtifactFileBytes(
-      "android-ota-payload",
-      handle,
+    const metadata = await readBytes(
       manifestOffset,
       metadataPrefixEnd - manifestOffset,
-      initial.size,
-      signal,
     );
     const payload = parseAndroidOtaPayload(
       header.value,
@@ -237,14 +232,7 @@ export class AndroidOtaPayloadArtifactReader implements ArtifactReader {
     const payloadSignature =
       signatureRange === null
         ? undefined
-        : await readArtifactFileBytes(
-            "android-ota-payload",
-            handle,
-            signatureRange.offset,
-            signatureRange.bytes,
-            initial.size,
-            signal,
-          );
+        : await readBytes(signatureRange.offset, signatureRange.bytes);
     await this.#source.read(signal);
     this.#assertOpen(signal);
     const parsed =
@@ -254,7 +242,9 @@ export class AndroidOtaPayloadArtifactReader implements ArtifactReader {
     if (parsed.ok) {
       this.#payload = parsed.value;
       this.#coverageStatus =
-        parsed.value.blobTruncated || parsed.value.unclaimedSuffixBytes > 0
+        parsed.value.blobTruncated ||
+        parsed.value.unclaimedSuffixBytes > 0 ||
+        parsed.value.unclaimedInteriorBytes > 0
           ? "unknown"
           : "complete";
       this.#limitations = [...parsed.value.limitations];
@@ -323,16 +313,15 @@ const parseFailure = (
         cause: failure,
       });
     case "truncated":
-      return truncatedArtifact(FORMAT, failure.message, { cause: failure });
+      return new ArtifactReaderFailure("truncated", failure.message, {
+        cause: failure,
+        parseFailure: failure.failure,
+      });
     case "malformed":
       return formatFailure(failure.message, { cause: failure });
   }
 };
 
-/**
- * Inventory and reconstruction can both establish why a partition's content
- * is unavailable. Keep the refusal on the member so the partition table stays available.
- */
 const refusedContent = (
   refusal: NonNullable<AndroidOtaPartition["extractRefusal"]>,
   failure: AndroidOtaPayloadReconstructError,

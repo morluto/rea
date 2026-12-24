@@ -4,7 +4,6 @@ import { createSummaryReportProjector } from "./analysisViewParent.js";
 import { boundedViewLimitations } from "./analysisViewCoverage.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 
-/** Summarize computed facts; row arrays remain in the complete retained parent. */
 export const projectArtifactFamilyClusteringView = createSummaryReportProjector(
   artifactFamilyClusteringResultSchema,
   "Clustering supports summary; use evidence-json to read complete rows.",

@@ -296,7 +296,6 @@ it("charges indirect form chains against a shared decode allowance", () => {
 
 it("stays complete when a walk uses exactly the decode allowance", () => {
   const abbrev = compileUnitAbbrev([{ name: 0x03, form: 0x16 }]);
-  // One step for the read and one per DW_FORM_indirect hop: hops + 2 steps.
   const chain = (hops: number) =>
     compileUnit({
       attributes: [Buffer.alloc(hops, 0x16), uleb(0x08), Buffer.from("a.c\0")],
@@ -624,6 +623,20 @@ it("decodes every unit of a page whose abbreviation tables exceed one table's bu
   expect(whole.units.flatMap((unit) => unit.issues)).toEqual([]);
   const last = walk(info, abbrev, { pageOffset: 2, pageLimit: 1 });
   expect(last.units[0]).toEqual(whole.units[2]);
+});
+
+it("counts and pages units past 100000 framed units", () => {
+  const count = 100_003;
+  const parsed = walk(Buffer.alloc(count * 4), null, {
+    pageOffset: 100_001,
+    pageLimit: 32,
+  });
+  expect(parsed.total_units).toBe(count);
+  expect(parsed.coverage).toEqual({ status: "complete", reason: null });
+  expect(parsed.units.map((unit) => unit.offset)).toEqual([
+    100_001 * 4,
+    100_002 * 4,
+  ]);
 });
 
 it("names an unavailable .debug_abbrev instead of a malformed table", () => {

@@ -11,6 +11,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Client configuration and troubleshooting](getting-started/client-configuration.md)
 - [CLI and Evidence](getting-started/cli.md)
 - [Guided MCP prompts and completion](getting-started/mcp-prompts.md)
+- [A temporary MCP session](getting-started/temporary-mcp-session.md)
 
 ## Desktop applications
 
@@ -45,6 +46,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Windows Shell Link shortcuts](guides/native/windows-shortcut.md)
 - [UniFFI libraries](guides/native/uniffi-libraries.md)
 - [Acquired NTFS metadata](guides/native/ntfs-metadata.md)
+- [Windows Prefetch files](guides/native/windows-prefetch.md)
 - [Binary hardening](binary-hardening.md)
 - [ELF note tables](elf-notes.md)
 - [ELF dependency tables](elf-dependencies.md)
@@ -54,6 +56,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [PE TLS callbacks and load configuration](pe-load-config.md)
 - [PE x64 exception-directory function ranges](guides/native/pe-unwind-ranges.md)
 - [PE overlay](guides/native/pe-overlay.md)
+- [Amiga Hunk executables](guides/native/amiga-hunk-executables.md)
 - [Match native functions across builds](native-function-matching.md)
 - [Rust binary dependency metadata](rust-binaries.md)
 - [LabVIEW RSRC containers](guides/native/labview-analysis.md)
@@ -101,6 +104,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 
 - [Apple Application Inventory Projection](guides/apple/apple-application-analysis.md)
 - [Apple IPS crash reports](apple-ips.md)
+- [Classic Mac OS PEF containers](guides/apple/pef-containers.md)
 
 ## .NET assemblies
 
@@ -125,6 +129,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Android Verified Boot vbmeta images](guides/firmware/android-vbmeta.md)
 - [Android sparse images](guides/firmware/android-sparse-image.md)
 - [UBI images](guides/firmware/ubi-images.md)
+- [Linux romfs images](guides/firmware/romfs-images.md)
 - [Flattened devicetree inspection](devicetree.md)
 - [ESP flash images](esp-flash-image.md)
 - [ESP-IDF NVS partitions](guides/firmware/esp-nvs.md)
@@ -149,6 +154,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 
 - [Offline API contract inventory](api-contracts.md)
 - [CycloneDX dependencies](guides/native/cyclonedx-view.md)
+- [Export Java source with Vineflower](guides/artifacts/jvm-analysis.md)
 - [Maven POM and Gradle module metadata](maven-gradle-metadata.md)
 - [OCI image layouts](guides/artifacts/oci-image-layout.md)
 - [Release exposure](release-exposure.md)
@@ -156,6 +162,8 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Python packaged applications](python-packaged-applications.md)
 - [Debian package inspection](deb-package.md)
 - [CPython pyc inspection](python-pyc.md)
+- [Python wheel inspection](guides/artifacts/python-wheel.md)
+- [Reconstruct source for one JVM class](guides/artifacts/jvm-selected-class.md)
 - [Lua precompiled chunks](guides/artifacts/lua-bytecode.md)
 - [Erlang BEAM files](erlang-beam.md)
 - [Godot PCK archives](godot-pck.md)
@@ -184,17 +192,20 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 ## EVM contracts
 
 - [Offline EVM bytecode](guides/evm/evm-bytecode.md)
+- [Solidity metadata verification](guides/evm/solidity-metadata.md)
 
 ## Databases and recorded packets
 
 - [SQLite database snapshots](guides/data/sqlite-databases.md)
 - [Recorded packet capture inspection](guides/data/packet-captures.md)
 - [Packet capture summaries](guides/data/pcap-analysis.md)
+- [Offline Cargo manifests](guides/data/cargo-manifests.md)
 - [Offline Windows event logs](guides/data/evtx-archives.md)
 
 ## Audit logs
 
 - [Kubernetes audit logs](guides/artifacts/kubernetes-audit-logs.md)
+- [Linux auditd logs](guides/artifacts/linux-auditd-logs.md)
 
 ## Process capture and instrumentation
 
@@ -226,6 +237,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Directory identity](reference/directory-identity.md)
 - [Reconstruction obligation ledgers](reference/reconstruction-obligation-ledgers.md)
 - [Reconstruction coverage](reconstruction-coverage.md)
+- [How REA records evidence](rea-guide.md)
 
 ## Development and verification
 

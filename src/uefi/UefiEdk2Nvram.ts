@@ -3,35 +3,16 @@ import { BinaryReader } from "../domain/binaryContainer.js";
 import { formatGuidLittleEndian, guidBytesLittleEndian } from "./UefiGuid.js";
 import { UEFI_FIRMWARE_LIMITS } from "../domain/uefi/uefiLimits.js";
 
-/**
- * TianoCore EDK2 / OVMF variable-store cartography.
- *
- * Regions signed by `gEfiVariableGuid` or `gEfiAuthenticatedVariableGuid`
- * follow UEFI PI / EDK2 `VariableFormat.h`. This module reports store headers
- * and variable records as observations; it never interprets variable bytes.
- */
-
-/** EDK2 `gEfiVariableGuid` store signature (VariableFormat.h). */
 const EFI_VARIABLE_GUID = "ddcf3616-3275-4164-98b6-fe85707ffe7d";
-/** EDK2 `gEfiAuthenticatedVariableGuid` store signature (VariableFormat.h). */
 const EFI_AUTHENTICATED_VARIABLE_GUID = "aaf32c78-947b-439a-a180-2e144ec37792";
 
-/** `VARIABLE_STORE_HEADER`: Signature, Size, Format, State, Reserved, Reserved1. */
 const VARIABLE_STORE_HEADER_BYTES = 28;
 const STORE_HEADER_FIELD = { size: 16, format: 20, state: 21 } as const;
 
-/** Field offsets shared by both variable header forms (VariableFormat.h). */
 const VARIABLE_HEADER_FIELD = { startId: 0, state: 2, attributes: 4 } as const;
 
-/**
- * The two variable header layouts. The store signature selects one: an
- * authenticated store inserts MonotonicCount, TimeStamp and PubKeyIndex
- * before NameSize, so every later field moves by 28 bytes.
- */
 const VARIABLE_HEADER_LAYOUT = {
-  /** `VARIABLE_HEADER`. */
   plain: { nameSize: 8, dataSize: 12, vendorGuid: 16, bytes: 32 },
-  /** `AUTHENTICATED_VARIABLE_HEADER`. */
   authenticated: { nameSize: 36, dataSize: 40, vendorGuid: 44, bytes: 60 },
 } as const;
 const VARIABLE_DATA_START_ID = 0x55aa;
@@ -51,24 +32,17 @@ const EFI_AUTHENTICATED_VARIABLE_GUID_BYTES = guidBytesLittleEndian(
   EFI_AUTHENTICATED_VARIABLE_GUID,
 );
 
-/**
- * EDK2 `gEdkiiWorkingBlockSignatureGuid` (SystemNvDataGuid.h): the
- * fault-tolerant-write working block that sits beside the variable store.
- */
 const EDKII_WORKING_BLOCK_SIGNATURE_GUID =
   "9e58292b-7c68-497d-a0ce-6500fd9f1b95";
 const EDKII_WORKING_BLOCK_SIGNATURE_BYTES = guidBytesLittleEndian(
   EDKII_WORKING_BLOCK_SIGNATURE_GUID,
 );
-/** `EFI_FAULT_TOLERANT_WORKING_BLOCK_HEADER`: Signature, Crc, flags, Reserved3[3], WriteQueueSize. */
 const FTW_WORKING_BLOCK_HEADER_BYTES = 32;
-/** Signature matches reported individually before the rest are counted. */
 const REPORTED_SIGNATURE_MATCHES = 8;
 
 const alignUp = (value: number, alignment: number): number =>
   (value + (alignment - 1)) & ~(alignment - 1);
 
-/** Observed EDK2 variable State after erase-polarity bit clearing. */
 export type Edk2VariableState =
   | "added"
   | "in-deleted-transition"
@@ -90,7 +64,6 @@ const classifyEdk2VariableState = (state: number): Edk2VariableState => {
   return "unknown";
 };
 
-/** One parsed EDK2 variable header; data bytes stay uninterpreted. */
 export interface Edk2NvramVariable {
   readonly offset: number;
   readonly name: string | null;
@@ -103,7 +76,6 @@ export interface Edk2NvramVariable {
   readonly endOffset: number;
 }
 
-/** One EDK2 `VARIABLE_STORE_HEADER` region and its variable records. */
 export interface Edk2NvramStore {
   readonly offset: number;
   readonly storeGuid: string;
@@ -114,23 +86,11 @@ export interface Edk2NvramStore {
   readonly variables: readonly Edk2NvramVariable[];
 }
 
-/** Outcome of scanning an image for EDK2 variable stores. */
 export interface Edk2NvramScan {
   readonly stores: readonly Edk2NvramStore[];
   readonly coverage: "complete" | "partial";
   readonly limitations: readonly string[];
-  /**
-   * Store signatures outside every reported store whose header lacks the
-   * formatted marker or a header-sized extent. Such a match may be a damaged
-   * store or only the GUID constant inside a driver, so a scan with matches
-   * here has not established that no store exists.
-   */
   readonly rejectedSignatures: number;
-  /**
-   * True when the image was fully searched, every candidate was examined, and
-   * no EDK2 store was found. False when the search stopped early or only
-   * rejected signatures were seen, so absence has not been established.
-   */
   readonly absent: boolean;
 }
 
@@ -294,18 +254,10 @@ interface Edk2StoreWalk {
   readonly stores: Edk2NvramStore[];
   readonly noteOmission: (detail: string) => void;
   readonly noteRejected: (detail: string) => void;
-  /** A fact about how to read a reported store; coverage is unaffected. */
   readonly noteCaveat: (detail: string) => void;
   stop: boolean;
 }
 
-/**
- * Facts about how to read a store that do not change its coverage. EDK2
- * GetVariableStoreStatus treats a formatted store that is not healthy as
- * invalid, while UEFITool still walks it, so its variables are reported with
- * EDK2's verdict rather than hidden. HEADER_ALIGN aligns the mapped address,
- * which equals the image offset only when the image maps at an aligned base.
- */
 const storeCaveats = (offset: number, storeState: number): string[] => [
   ...(storeState === VARIABLE_STORE_HEALTHY
     ? []
@@ -319,12 +271,6 @@ const storeCaveats = (offset: number, storeState: number): string[] => [
       ]),
 ];
 
-/**
- * Walk the variable headers of one admitted store. The walk ends at the
- * first erased StartId, at the first invalid header, or at the store end;
- * `claimedEnd` covers only bytes it examined and accepted, so a later store
- * signature after damage is still inspected.
- */
 const walkStoreVariables = (
   walk: Edk2StoreWalk,
   offset: number,
@@ -402,7 +348,6 @@ const collectStoreAt = (
     walk.stop = true;
     return;
   }
-  // A signature inside an already-claimed store extent is variable data.
   if (
     rangeOccupied(occupied, {
       start: offset,
@@ -413,8 +358,6 @@ const collectStoreAt = (
   const storeFormat = reader.u8(offset + STORE_HEADER_FIELD.format);
   const storeState = reader.u8(offset + STORE_HEADER_FIELD.state);
   const declaredSize = reader.u32(offset + STORE_HEADER_FIELD.size);
-  // Without the formatted marker and a header-sized extent this is not a
-  // store header, for example a GUID constant inside a driver.
   if (
     storeFormat !== VARIABLE_STORE_FORMATTED ||
     declaredSize < VARIABLE_STORE_HEADER_BYTES
@@ -461,15 +404,6 @@ const collectStoreAt = (
   });
 };
 
-/**
- * Report each EDK2 fault-tolerant-write working block whose write queue is in
- * use. FTW is how EDK2 reclaims a full store: an interrupted reclaim leaves
- * live variables in the FTW spare area, which REA does not reconstruct, so
- * the reported store may be the stale copy. An erased queue means no write
- * was recorded and needs no caveat. The header filter follows
- * FtwInitWorkSpaceHeader, which fills the header with 0xff before writing it,
- * so a bare GUID constant inside a driver is not mistaken for a working block.
- */
 const noteFaultTolerantWriteQueues = (
   reader: BinaryReader,
   checkpoint: () => void,
@@ -491,7 +425,6 @@ const noteFaultTolerantWriteQueues = (
       reader.u8(hit + 21) === 0xff &&
       reader.u8(hit + 22) === 0xff &&
       reader.u8(hit + 23) === 0xff;
-    // UINT64 WriteQueueSize; BinaryReader reads 64-bit fields signed.
     const queueSize = BigInt.asUintN(64, reader.i64(hit + 24));
     if (
       !reservedErased ||
@@ -507,7 +440,6 @@ const noteFaultTolerantWriteQueues = (
   }
 };
 
-/** Scan a raw image for EDK2 / OVMF `VARIABLE_STORE_HEADER` regions. */
 export const scanEdk2VariableStores = (
   image: Buffer,
   maxStores: number,
@@ -535,7 +467,6 @@ export const scanEdk2VariableStores = (
       partial = true;
       keep(detail);
     },
-    // Not an omission: the header was examined and is not a usable store.
     noteRejected: (detail) => {
       rejectedSignatures += 1;
       if (rejectedSignatures <= REPORTED_SIGNATURE_MATCHES) keep(detail);
@@ -544,8 +475,6 @@ export const scanEdk2VariableStores = (
     stop: false,
   };
 
-  // Merge both GUID searches in ascending offset order so an enclosing store
-  // is always inspected before an embedded signature inside its variable data.
   const last = image.length - VARIABLE_STORE_HEADER_BYTES;
   let nextAuth =
     last >= 0 ? image.indexOf(EFI_AUTHENTICATED_VARIABLE_GUID_BYTES, 0) : -1;

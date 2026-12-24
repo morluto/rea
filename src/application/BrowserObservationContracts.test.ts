@@ -163,7 +163,6 @@ it("refuses a page inspection without the storage fingerprint algorithm", async 
     ),
     inspectWebPageInputSchema.parse(selected),
   );
-  // The refusal names the missing field, not some other schema issue.
   expect(result).toMatchObject({
     ok: false,
     error: {

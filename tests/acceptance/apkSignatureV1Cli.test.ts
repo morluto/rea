@@ -264,8 +264,6 @@ cliTest(
   "keeps a subjectKeyIdentifier v1 signer out of the posture match, as apksig cannot resolve it",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-apk-v1-ski-");
-    // The same key in v1 and v2, but the JAR block names it by
-    // subjectKeyIdentifier, which apksig cannot resolve.
     const keyIdentified = join(root, "v1-ski-v2.apk");
     await writeFile(
       keyIdentified,
@@ -313,7 +311,6 @@ cliTest(
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-apk-v1-entry-");
     const block = "META-INF/CERT.EC";
-    // apksigner writes local headers with sizes, not data descriptors.
     const signed = await zipWith(
       [
         { name: "classes.dex", data: "dex" },
@@ -347,8 +344,6 @@ cliTest(
       bytes.writeUInt16LE(bytes.readUInt16LE(central + 8) | 1, central + 8);
       bytes.writeUInt16LE(bytes.readUInt16LE(local + 6) | 1, local + 6);
     };
-    // apksig ignores the encryption flag: plain bytes still decode, and
-    // bytes that really are scrambled fail to decode.
     const flagged = await mutated(
       "encrypted-flag.apk",
       (bytes, { central, local }) => {
@@ -393,8 +388,6 @@ cliTest(
         "Zip64 entry sizes are not read",
       ],
     ] as const;
-    // Bytes after the ContentInfo are ignored, as apksig ignores them, and
-    // reported as a limitation rather than refusing the block.
     const paddedPath = join(root, "trailing-bytes.apk");
     await writeFile(paddedPath, padded);
     const paddedResult = await cli.run({
@@ -431,7 +424,6 @@ cliTest(
         expect(signer?.certificate?.sha256_fingerprint, path).toBe(LEAF_SHA256);
         continue;
       }
-      // Unknown, not absent: the signer stays listed without a certificate.
       expect(report.schemes.v1.present, path).toBe(true);
       expect(signer?.certificate, path).toBeNull();
       if (typeof decodeError === "string")
@@ -446,8 +438,6 @@ cliTest(
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-apk-v1-duplicate-");
     const block = "META-INF/CERT.EC";
-    // Two blocks with one name: apksig rejects the v1 signature
-    // ("Duplicate entry"); REA keeps one signer for the name, unknown.
     const duplicated = join(root, "duplicate-names.apk");
     const twoBlocks = Buffer.from(
       await zipWith(
@@ -483,9 +473,6 @@ cliTest(
       `holds 1 name more than once ("${block}")`,
     );
 
-    // apksig rejects the v1 signature for any duplicate name: a duplicated
-    // manifest makes every signer unknown, and a duplicate outside the signing
-    // names is reported while the signers stay as declared.
     const renamed = async (name: string, from: string, to: string) => {
       const archive = Buffer.from(
         await zipWith(
@@ -539,7 +526,6 @@ cliTest(
   },
 );
 
-/** A central directory with no entry data, ended by a classic or Zip64 EOCD. */
 const directoryOnly = (names: readonly Buffer[]): Buffer => {
   const cd = Buffer.concat(
     names.flatMap((name) => {
@@ -591,7 +577,6 @@ cliTest(
     };
     const latin1 = (text: string) => Buffer.from(text, "latin1");
 
-    // apksigner: "Duplicate entry: dup\uFFFD" (Java decodes both as dup + U+FFFD).
     expect(
       await limitationsOf("malformed.apk", [
         latin1("dup\xff"),
@@ -600,12 +585,10 @@ cliTest(
     ).toEqual([
       expect.stringContaining('holds 1 name more than once ("dup\uFFFD")'),
     ]);
-    // apksigner: "Duplicate entry: " (the empty name).
     expect(
       await limitationsOf("empty.apk", [Buffer.alloc(0), Buffer.alloc(0)]),
     ).toEqual([expect.stringContaining('holds 1 name more than once ("");')]);
 
-    // Long names are cut at 256 bytes with their stored length; the count stays exact.
     const long = [
       "L".repeat(0xffff),
       ...[..."ABCDEF"].map((c) => c.repeat(60_000)),
@@ -618,7 +601,6 @@ cliTest(
       "… (60000-byte name) and 2 more); apksig rejects",
     );
 
-    // apksig reads only the classic EOCD's 65,535 records of a Zip64 directory.
     const many = Array.from({ length: 70_000 }, (_, i) =>
       latin1(`f${String(i)}`),
     );
@@ -644,8 +626,6 @@ cliTest(
   "reads a v1 block whose local and central names differ only in malformed bytes Java decodes alike",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-apk-v1-malformed-name-");
-    // apksig compares the decoded names: CERT\xff and CERT\xfe are both
-    // CERT + U+FFFD, which also pairs the block with CERT�.SF.
     const archive = Buffer.from(
       await zipWith(
         [

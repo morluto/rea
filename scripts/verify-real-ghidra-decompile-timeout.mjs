@@ -27,9 +27,6 @@ import {
   withVerifierFixture,
 } from "./lib/verifier-fixture.mjs";
 
-// Volatile straight-line work produces a natural native response above 1 MiB
-// and a decompile above one second, without the old branch-heavy fixture.
-// Admit the generated source before allocating its line array.
 const LIMIT_SECONDS = 1;
 const RECOVERY_SECONDS = 20;
 const FIXTURE_SOURCE_BYTES = 1024 * 1024;
@@ -127,8 +124,6 @@ const outerDeadline = setTimeout(
 outerDeadline.unref();
 let cleaned = true;
 let report;
-// The workspace stays while an owned Ghidra process or server may still use
-// it: this cleanup confirms only once their cleanup was verified.
 workspaceFixture.releaseAfter(() => {
   clearTimeout(outerDeadline);
   if (!cleaned)

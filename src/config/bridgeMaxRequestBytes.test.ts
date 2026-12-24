@@ -12,6 +12,8 @@ import { runWithAnalysisOperationSnapshot } from "../domain/analysisOperationSna
 import {
   BRIDGE_MAX_REQUEST_BYTES_SETTING,
   DEFAULT_BRIDGE_MAX_REQUEST,
+  bridgeRequestLimitMismatchError,
+  bridgeRequestOversizeError,
   parseBridgeMaxRequestBytes,
 } from "./bridgeMaxRequestBytes.js";
 import {
@@ -198,4 +200,84 @@ it.each([
   expect(() => parseBridgeMaxRequestBytes(value)).not.toThrow();
   if (parseBridgeMaxRequestBytes(value).ok)
     throw new Error(`Bridge parser accepted ${JSON.stringify(value)}`);
+});
+
+it.each(["Cutter", "Hopper"] as const)(
+  "aligns unequal %s ceilings without claiming budget exhaustion",
+  (peer) => {
+    for (const [client, bridge] of [
+      [8192, 16384],
+      [16384, 8192],
+    ] as const) {
+      const error = bridgeRequestLimitMismatchError(
+        "cutter_command",
+        configured(client),
+        bridge,
+        peer,
+      );
+      const projected = projectAnalysisError(error);
+      expect(error).toBeInstanceOf(ConfigurationError);
+      expect(error.limit).toBeUndefined();
+      expect(projected).toMatchObject({
+        code: "configuration_invalid",
+        category: "invalid_input",
+        details: {
+          diagnostics: {
+            operation: "cutter_command",
+            reported_limits: {
+              bridge_max_request_bytes: bridge,
+              client_max_request_bytes: client,
+            },
+            request_sent: false,
+          },
+        },
+      });
+      expect(projected.details).not.toHaveProperty("limit");
+      expect(projected.details).not.toHaveProperty("refusal");
+      expect(projected.remediation.action).toContain(
+        `Set bridge.max_request_bytes to ${String(bridge)}`,
+      );
+      expect(projected.remediation.action).toContain(
+        "update_analysis_settings",
+      );
+      expect(projected.remediation.action).toContain(
+        `REA_BRIDGE_MAX_REQUEST_BYTES to ${String(client)}`,
+      );
+      expect(projected.remediation.action).toContain("restart");
+    }
+  },
+);
+
+it("does not recommend an unadmitted peer ceiling", () => {
+  const projected = projectAnalysisError(
+    bridgeRequestLimitMismatchError(
+      "cutter_command",
+      configured(8192),
+      1,
+      "Cutter",
+    ),
+  );
+  expect(projected.remediation.action).toContain("outside the admitted range");
+  expect(projected.remediation.action).toContain(
+    "REA_BRIDGE_MAX_REQUEST_BYTES to 8192",
+  );
+  expect(projected.remediation.action).not.toContain(
+    "Set bridge.max_request_bytes to 1 ",
+  );
+});
+
+it("retains an adjustable budget for an oversized bridge request", () => {
+  const projected = projectAnalysisError(
+    bridgeRequestOversizeError(
+      "cutter_command",
+      configured(8192),
+      8193,
+      "Cutter",
+    ),
+  );
+  expect(projected.details).toMatchObject({
+    request_sent: false,
+    limit: { setting: "bridge.max_request_bytes", effective_value: 8192 },
+    refusal: { kind: "adjustable_budget" },
+  });
 });

@@ -19,7 +19,6 @@ import { BinarySession } from "./BinarySession.js";
 import { AnalysisProviderRegistry } from "./AnalysisProviderRegistry.js";
 import { SessionProviderRouter } from "./SessionProviderRouter.js";
 
-/** A deep provider declaring exactly the scenario's operations. */
 const deepProvider = (
   id: string,
   declared: readonly {
@@ -70,7 +69,6 @@ const deepProvider = (
   };
 };
 
-/** Open a target under `selected`, leaving `sibling` configured but unselected. */
 const openWithSibling = async (
   selected: AnalysisProviderCandidate,
   sibling: AnalysisProviderCandidate,
@@ -86,7 +84,6 @@ const openWithSibling = async (
   onTestFinished(async () => {
     expect(await session.close()).toEqual({ ok: true, value: null });
   });
-  // Request the provider by ID so the sibling can never win automatic selection.
   const opened = await session.open(target, {
     providerId: selected.identity().id,
     ...(loadSelection === undefined ? {} : { loadSelection }),
@@ -162,7 +159,6 @@ describe("capability refusal names a configured provider that offers it", () => 
     const sibling = deepProvider("ghidra", [
       { operation: "search_bytes", available: true },
     ]);
-    // Headerless COM bytes: only an explicit dos-com selection admits them.
     const session = await openWithSibling(selected, sibling, {
       format: "dos-com",
     });

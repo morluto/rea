@@ -2,7 +2,6 @@ import type { FileHandle } from "node:fs/promises";
 import type { ElfDeclarationRead } from "../domain/elfDeclaredRanges.js";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 
-/** Drive bounded ELF reads from one descriptor; the consumer owns cancellation. */
 export const readElfDeclarations = async <T>(
   handle: FileHandle,
   prefix: Buffer,

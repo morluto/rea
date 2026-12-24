@@ -94,7 +94,6 @@ cliTest.for([
           normalized_result: { slices: [{ sentinel_count: 1 }] },
         });
     }
-    // The probe releases only residue which production did not recover.
     expect(
       trace.filter((entry) => entry.kind === "probe-final-release"),
     ).toHaveLength(mode === "deny-until-allowed" ? 1 : 0);

@@ -5,13 +5,17 @@ import { buffer } from "node:stream/consumers";
 import { expect, it, vi } from "vitest";
 import { createTestTempFile } from "../../../tests/fixtures/temporaryDirectory.js";
 import { phaseGate } from "../../../tests/support/lifecycleHarness.js";
-import { collectArtifactTraversal as collect } from "../../../tests/fixtures/artifactEntries.js";
+import {
+  collectArtifactTraversal as collect,
+  collectEntriesWithCoverage,
+} from "../../../tests/fixtures/artifactEntries.js";
 import * as artifactPaths from "../../resources/ArtifactPaths.js";
 import { BunStandaloneArtifactReader } from "../BunStandaloneArtifactReader.js";
 import { inventoryArtifact } from "../inventory/ArtifactInventory.js";
 import { ArtifactResourceScope } from "../../resources/ArtifactResourceScope.js";
 import { resolveArtifactReaderLimits } from "../../domain/artifactReaderLimits.js";
 import {
+  BUN_FIXTURE_GRAPH_SUFFIX_BYTES,
   bunModuleGraphPayload,
   bunPrefixedPayload,
   elfBunSection,
@@ -54,7 +58,6 @@ it.each(["close", "cancel"] as const)(
 it.each([9, 12, 13])(
   "does not use a %i-module budget to resolve an ambiguous Bun layout",
   async (moduleCount) => {
-    // 468 bytes admit thirteen 36-byte records and nine 52-byte records.
     const path = await writeAppendedBunGraph("rea-bun-layout-budget-", {
       modules: [{ loader: 0, moduleFormat: 0 }],
       tableLength: 468,
@@ -101,13 +104,108 @@ it("admits a unique nine-module layout at its exact budget", async () => {
   }
 });
 
+it.each([
+  ["bun-1.3.3", 0x5a],
+  ["bun-1.3.9", 0x5a],
+  ["bun-1.3.9", 0],
+] as const)(
+  "reports unknown coverage for %s graph bytes (fill %i) no module references",
+  async (revision, fill) => {
+    const payload = bunModuleGraphPayload({
+      revision,
+      modules: [
+        {
+          name: "/$bunfs/root/main.js",
+          contents: Buffer.from("console.log(1)"),
+        },
+      ],
+    });
+    const dataLength = payload.length - BUN_FIXTURE_GRAPH_SUFFIX_BYTES;
+    const gapped = Buffer.concat([
+      payload.subarray(0, dataLength),
+      Buffer.alloc(4096, fill),
+      payload.subarray(dataLength),
+    ]);
+    gapped.writeBigUInt64LE(BigInt(dataLength + 4096), dataLength + 4096);
+    const path = await createTestTempFile(
+      "rea-bun-graph-gap-",
+      "app",
+      elfAppendedBunPayload(gapped),
+    );
+    const reader = new BunStandaloneArtifactReader(path);
+    try {
+      const { entries, coverage } = await collectEntriesWithCoverage(reader);
+      expect(entries.map((entry) => entry.path)).toEqual([
+        "$bunfs/root/main.js",
+      ]);
+      expect(coverage).toEqual([
+        {
+          status: "unknown",
+          limitations: [
+            `4096 byte(s) in 1 range(s), the first at offset ${String(elfPrefix().length + dataLength)}, lie inside the declared Bun module graph outside every module, the module table, and compile_exec_argv and were not exposed as entries.`,
+          ],
+        },
+      ]);
+    } finally {
+      await reader.close();
+    }
+  },
+);
+
+it("reports unknown coverage for an interior Bun graph gap beside a shared range", async () => {
+  const path = await writeAppendedBunGraph("rea-bun-graph-interior-gap-", {
+    modules: [
+      {
+        name: "a.js",
+        contents: Buffer.from("hidden"),
+        contentsPointer: { offset: 17, length: 4 },
+      },
+      { name: "b.js", contents: Buffer.from("body") },
+    ],
+  });
+  const reader = new BunStandaloneArtifactReader(path);
+  try {
+    const { entries, coverage } = await collectEntriesWithCoverage(reader);
+    expect(entries.map((entry) => entry.path)).toEqual(["a.js", "b.js"]);
+    expect(coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          `7 byte(s) in 1 range(s), the first at offset ${String(elfPrefix().length + 5)}, lie inside the declared Bun module graph outside every module, the module table, and compile_exec_argv and were not exposed as entries.`,
+        ],
+      },
+    ]);
+  } finally {
+    await reader.close();
+  }
+});
+
+it("reports complete coverage when every Bun graph byte is referenced", async () => {
+  const path = await writeAppendedBunGraph("rea-bun-graph-complete-", {
+    compileExecArgv: "--smol",
+    modules: [
+      {
+        name: "/$bunfs/root/main.js",
+        contents: Buffer.from("console.log(1)"),
+        sourcemap: Buffer.from("map"),
+        bytecode: Buffer.from([1, 2]),
+        moduleInfo: Buffer.from([3]),
+        bytecodeOrigin: "origin",
+      },
+      { name: "empty.js", contents: Buffer.alloc(0) },
+    ],
+  });
+  const reader = new BunStandaloneArtifactReader(path);
+  try {
+    const { coverage } = await collectEntriesWithCoverage(reader);
+    expect(coverage).toEqual([{ status: "complete", limitations: [] }]);
+  } finally {
+    await reader.close();
+  }
+});
+
 const LINKED_BYTECODE_PAYLOAD = 1 << 13;
 
-/**
- * Bun's linked bytecode payload: every module's bytecode runs from its cache
- * entry to the end of one payload, which `payload.bin` stores. `data.json` has
- * no bytecode. `separateLast` gives `c.js` bytecode outside the payload.
- */
 const linkedBytecodeGraph = (
   flags: number,
   separateLast = false,
@@ -145,7 +243,6 @@ it("charges and extracts a linked Bun bytecode payload once", async () => {
     "rea-bun-linked-bytecode-",
     linkedBytecodeGraph(LINKED_BYTECODE_PAYLOAD),
   );
-  // Five contents bytes plus one copy of the 16-byte payload.
   const reader = new BunStandaloneArtifactReader(
     path,
     undefined,
@@ -153,7 +250,8 @@ it("charges and extracts a linked Bun bytecode payload once", async () => {
     21,
   );
   try {
-    const entries = await collect(reader.entries());
+    const { entries, coverage } = await collectEntriesWithCoverage(reader);
+    expect(coverage).toEqual([{ status: "complete", limitations: [] }]);
     const bytecode = entries.filter((entry) =>
       entry.path.endsWith(".bytecode"),
     );

@@ -12,7 +12,6 @@ import {
 } from "../filesystem/OwnedRegularFile.js";
 import { retryRegularFileCleanupFailures } from "../process/RegularFileRead.js";
 
-/** Completion and exact staging owner retained when publication cleanup fails. */
 export class ClientConfigurationPublicationFailure<
   Value = unknown,
 > extends ArtifactResourceRetryFailure {
@@ -53,7 +52,6 @@ export const isClientConfigurationCleanupFailure = (
   cause instanceof RegularFileCleanupFailure ||
   cause instanceof ClientConfigurationPublicationFailure;
 
-/** Adopt only capabilities carried by explicit operation outcomes, never opaque causes. */
 export const retryClientConfigurationCleanup = async (
   failure: ClientConfigurationCleanupFailure,
   resources: ArtifactResourceScope,

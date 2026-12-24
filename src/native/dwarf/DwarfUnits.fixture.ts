@@ -1,3 +1,4 @@
+import { concatBytes as concat } from "../../../tests/fixtures/bufferConcat.js";
 import { writeElfFixturePrefix } from "../elf/ElfHeader.fixture.js";
 import {
   write16,
@@ -9,9 +10,6 @@ import {
 import { deflateSync, zstdCompressSync } from "node:zlib";
 import { MAX_DWARF_DECOMPRESSED_SECTION_BYTES } from "../../domain/native/dwarfUnits.js";
 
-const concat = (...parts: Buffer[]): Buffer => Buffer.concat(parts);
-
-/** Unsigned LEB128. Values stay inside the ten-byte DWARF cap. */
 export const uleb = (value: number): Buffer => {
   const bytes: number[] = [];
   let rest = value;
@@ -24,14 +22,12 @@ export const uleb = (value: number): Buffer => {
   return Buffer.from(bytes);
 };
 
-/** Signed LEB128 for small abbreviation constants. */
 export const sleb = (value: number): Buffer => {
   const bytes: number[] = [];
   writeSleb(value, (byte) => bytes.push(byte));
   return Buffer.from(bytes);
 };
 
-/** Frame one unit payload with a DWARF32 or DWARF64 initial length. */
 export const frameUnit = (
   payload: Buffer,
   little = true,
@@ -61,7 +57,6 @@ export interface AbbrevEntrySpec {
   readonly attributes: readonly AbbrevAttributeSpec[];
 }
 
-/** One abbreviation table, including its terminating code. */
 export const abbrevTable = (entries: readonly AbbrevEntrySpec[]): Buffer =>
   concat(
     ...entries.flatMap((entry) => [
@@ -79,7 +74,6 @@ export const abbrevTable = (entries: readonly AbbrevEntrySpec[]): Buffer =>
     uleb(0),
   );
 
-/** A single leaf compile-unit abbreviation with code 1. */
 export const compileUnitAbbrev = (
   attributes: readonly AbbrevAttributeSpec[],
 ): Buffer => abbrevTable([{ code: 1, tag: 0x11, children: false, attributes }]);
@@ -96,11 +90,9 @@ export interface CompileUnitSpec {
   readonly dwarf64?: boolean;
   readonly code?: number;
   readonly attributes?: readonly Buffer[];
-  /** When set, the framed payload is these bytes and the header fields are ignored. */
   readonly payload?: Buffer;
 }
 
-/** DWARF 2–4 or DWARF 5 unit header plus one abbreviation code and attribute bytes. */
 export const compileUnit = (spec: CompileUnitSpec = {}): Buffer => {
   const little = spec.little ?? true;
   const offsetSize = spec.offsetSize ?? (spec.dwarf64 ? 8 : 4);
@@ -158,7 +150,6 @@ export interface NamedUnitOptions {
   readonly abbrevOffset?: number;
 }
 
-/** One compile unit whose unit DIE carries inline strings and an optional dwo_name. */
 export const namedUnit = (
   options: NamedUnitOptions = {},
 ): {
@@ -197,10 +188,6 @@ export const namedUnit = (
   return { info, abbrev };
 };
 
-/**
- * DWARF 5 unit whose `DW_FORM_strx` name appears before `DW_AT_str_offsets_base`.
- * The base is 8, after the DWARF32 contribution header in `.debug_str_offsets`.
- */
 export const strxBeforeBase = (): {
   readonly info: Buffer;
   readonly abbrev: Buffer;
@@ -235,13 +222,11 @@ export interface ElfSectionSpec {
   readonly info?: number;
 }
 
-/** Minimal ELF32/ELF64 relocatable image with the supplied sections and `.shstrtab`. */
 export const elfImage = (
   options: {
     readonly bits?: 32 | 64;
     readonly little?: boolean;
     readonly machine?: number;
-    /** ELF `e_type`. Defaults to `ET_REL`. */
     readonly type?: number;
     readonly sections?: readonly ElfSectionSpec[];
   } = {},
@@ -320,7 +305,6 @@ export const elfImage = (
   return bytes;
 };
 
-/** ELF `SHF_COMPRESSED` payload. The declared size is checked before inflation. */
 export const elfCompressedBody = (
   plain: Buffer,
   compression: "zlib" | "zstd",
@@ -337,7 +321,6 @@ export const elfCompressedBody = (
   return concat(header, payload);
 };
 
-/** Legacy GNU `.zdebug_*` payload: `ZLIB`, big-endian size, zlib stream. */
 export const gnuZdebugBody = (
   plain: Buffer,
   declaredSize = plain.length,
@@ -348,7 +331,6 @@ export const gnuZdebugBody = (
   return concat(header, deflateSync(plain));
 };
 
-/** Declared uncompressed size one byte past the DWARF section allowance. */
 export const decompressionBombBody = (
   bits: 32 | 64 = 64,
   little = true,
@@ -364,11 +346,9 @@ export const decompressionBombBody = (
 export interface MachoSectionSpec {
   readonly name: string;
   readonly body: Buffer;
-  /** Defaults to `__DWARF`. */
   readonly segment?: string;
 }
 
-/** Thin little-endian Mach-O 64. An empty section list is a valid object with no commands. */
 export const macho64 = (options: {
   readonly cpuType: number;
   readonly cpuSubtype?: number;
@@ -413,7 +393,6 @@ export const macho64 = (options: {
   return bytes;
 };
 
-/** PE32+ image. Section names longer than eight bytes use the COFF string table. */
 export const peImage = (
   sections: readonly { readonly name: string; readonly body: Buffer }[],
   machine = 0x8664,
@@ -471,7 +450,6 @@ export const peImage = (
   return bytes;
 };
 
-/** Place the standard debug sections into an ELF image. */
 export const elfDebugImage = (
   parts: {
     readonly info: Buffer;

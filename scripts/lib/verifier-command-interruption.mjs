@@ -34,22 +34,12 @@ export function bindVerifierCommandInterruption(commands) {
     throwIfInterrupted: () => {
       if (signal.aborted) throw signal.reason;
     },
-    /**
-     * The interrupt reason without removing the handlers. Fixture release still
-     * needs them so a late signal cannot skip cleanup.
-     */
     reason: () => (signal.aborted ? signal.reason : undefined),
-    /** Remove the handlers after fixture release has finished. */
     finish: () => {
       process.off("SIGINT", interrupt);
       process.off("SIGTERM", interrupt);
       return signal.aborted ? signal.reason : undefined;
     },
-    /**
-     * Register this after every other release callback. It runs after those
-     * checks and before the fixture root is removed, so a signal during
-     * finalization keeps the diagnostic workspace.
-     */
     retainWorkspaceIfInterrupted: (fixture) => {
       fixture.releaseAfter(() => {
         if (signal.aborted) throw signal.reason;
@@ -65,9 +55,6 @@ export function bindVerifierCommandInterruption(commands) {
           settle(value);
         };
         const onAbort = () => finish(reject, signal.reason);
-        // The caller starts `promise` before this check. Observe it even when
-        // the signal is already aborted so its later rejection cannot end the
-        // process. The interrupt wins.
         if (signal.aborted) finish(reject, signal.reason);
         else signal.addEventListener("abort", onAbort, { once: true });
         Promise.resolve(promise).then(

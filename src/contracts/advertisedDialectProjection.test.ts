@@ -14,7 +14,6 @@ const project = (properties: Record<string, unknown>, root = {}) =>
     ...root,
   });
 
-/** Every canonical-valid value stays valid; the projection only widens. */
 const expectWidening = (
   canonical: Record<string, unknown>,
   values: readonly unknown[],
@@ -33,6 +32,32 @@ const expectWidening = (
   return schema.properties as Record<string, unknown>;
 };
 
+it("keeps the outer property scope when flattening conditional allOf rules", () => {
+  const { schema } = project(
+    {
+      table: { type: "string" },
+      owner: { type: "string" },
+      include_bytecode: { type: "boolean" },
+    },
+    {
+      allOf: [
+        {
+          if: { required: ["owner"] },
+          then: { properties: { table: { const: "references" } } },
+        },
+        {
+          if: { required: ["include_bytecode"] },
+          then: { properties: { table: { const: "methods" } } },
+        },
+      ],
+    },
+  );
+  const validate = new Ajv2020({ strict: false }).compile(schema);
+  expect(validate({ table: "references", owner: "app/Example" })).toBe(true);
+  expect(validate({ table: "methods", include_bytecode: true })).toBe(true);
+  expect(validate({ table: "methods", path: "Example.class" })).toBe(false);
+});
+
 it("does not move a closed allOf member's property scope onto another member", () => {
   expectWidening(
     {
@@ -50,7 +75,6 @@ it("does not move a closed allOf member's property scope onto another member", (
 });
 
 it("does not join negated classes into a range neither member declared", () => {
-  // `[^a-]` and `[^z]` both admit `b`; joined raw they would form `[^a-z]`.
   const properties = expectWidening(
     {
       type: "string",
@@ -256,7 +280,6 @@ describe("portable advertised dialect projection", () => {
       },
       limit: { anyOf: [{ type: "integer", minimum: 1 }, { type: "null" }] },
     });
-    // A nullable value is a typed branch or null, within the dialect.
     expect(
       advertisedInputDialectViolations({ name: "probe", inputSchema: schema }),
     ).toEqual([]);
@@ -325,7 +348,6 @@ it("names the literals of a dropped enum or const in tool guidance", () => {
       type: "object",
       properties: { mode: { type: "integer", const: 0 } },
     },
-    // A portable string enum stays in the schema and needs no sentence.
     kind: { type: "string", enum: ["a", "b"] },
   });
   expect(projection.guidance).toEqual([
@@ -377,13 +399,11 @@ describe("product-union factoring and safe-integer bounds", () => {
         ],
       },
       collapsed: {
-        oneOf: [
-          ...["fast", "deep"].map((mode) => ({
-            type: "object",
-            properties: { mode: { const: mode }, limit: { type: "integer" } },
-            required: ["mode"],
-          })),
-        ],
+        oneOf: ["fast", "deep"].map((mode) => ({
+          type: "object",
+          properties: { mode: { const: mode }, limit: { type: "integer" } },
+          required: ["mode"],
+        })),
       },
     });
     expect(schema.properties).toEqual({

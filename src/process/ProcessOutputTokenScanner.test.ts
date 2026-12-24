@@ -1,6 +1,6 @@
 import { EventEmitter, once } from "node:events";
 import { PassThrough } from "node:stream";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ProcessOutputTokenScanner } from "./ProcessOutputTokenScanner.js";
 import { ProviderProcessSupervisor } from "./ProviderProcess.js";
 
@@ -227,4 +227,34 @@ it("preserves invalid UTF-8 uncertainty in bounded token context", () => {
     line: `${MARKER}: \ufffd`,
     invalidUtf8: true,
   });
+});
+
+it("avoids joining diagnostic context when no split token is possible", () => {
+  const scanner = new ProcessOutputTokenScanner(MARKER);
+  const chunk = Buffer.from("journal progress ");
+  scanner.scan(chunk, 0);
+  const concat = vi.spyOn(Buffer, "concat");
+  try {
+    scanner.scan(chunk, chunk.length);
+    expect(concat).not.toHaveBeenCalled();
+  } finally {
+    concat.mockRestore();
+  }
+});
+
+it("keeps context across every byte split of a multibyte marker", () => {
+  const marker = "échecX";
+  const prefix = "p".repeat(EXPECTED_CONTEXT_BYTES);
+  const text = Buffer.from(`${prefix}${marker}: details\n`);
+  for (let index = 1; index < Buffer.byteLength(marker); index++) {
+    const scanner = new ProcessOutputTokenScanner(marker);
+    const split = prefix.length + index;
+    scanner.scan(text.subarray(0, split), 0);
+    scanner.scan(text.subarray(split), split);
+    expect(scanner.latestWithin(0, text.length)).toEqual({
+      offset: prefix.length,
+      line: `${prefix}${marker}: details`,
+      truncated: false,
+    });
+  }
 });

@@ -1,5 +1,4 @@
 import { ok as javaProbeOk } from "../../../../src/domain/result.js";
-import type { GhidraJavaObservation } from "../../../../src/ghidra/GhidraJavaProbe.js";
 import {
   mkdir,
   stat,
@@ -28,6 +27,7 @@ import { createTestArtifactResourceScope } from "../../../fixtures/artifactResou
 import { OwnedFileHandle } from "../../../../src/filesystem/OwnedFileHandle.js";
 import { AnalysisCancelledError } from "../../../../src/domain/analysisErrorCore.js";
 
+import { ghidraJavaObservation } from "../../../fixtures/ghidraJavaObservation.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 import { createGhidraDiagnostics } from "../../../../src/ghidra/GhidraDiagnostics.js";
 import {
@@ -169,7 +169,8 @@ const args = process.argv.slice(2);
 const probe = args.at(-1);
 if (probe !== "-envvars" && probe !== "-vmargs") process.exit(64);
 const mode = ${JSON.stringify(mode)};
-if (mode === "non-hotspot" && args.some(arg => arg.startsWith("-Xlog:"))) process.exit(65);
+if (mode === "non-hotspot" && args.some(arg => arg.startsWith("-Xlog:") || arg === "-XX:-UsePerfData")) process.exit(65);
+if (mode === "success" && !args.includes("-XX:-UsePerfData")) process.exit(66);
 const warning = ${JSON.stringify(warning)};
 const stream = args.includes("-Xlog:disable") && args.includes("-Xlog:all=warning:stderr") ? process.stderr : process.stdout;
 if (mode !== "quiet" && mode !== "non-hotspot") stream.write(probe + ": " + warning + "\\n");
@@ -331,7 +332,6 @@ describe.skipIf(process.platform === "win32")(
       expect(
         analysisArguments[0]?.filter((argument) => argument.startsWith("-Xmx")),
       ).toEqual(["-Xmx128M", "-Xmx1G"]);
-      // LaunchSupport's environment supplies GHIDRA_MAXMEM in this fixture.
       expect(launched.value.configuredMaxHeap).toEqual({
         value: "1G",
         source: "GHIDRA_MAXMEM",
@@ -363,6 +363,7 @@ describe.skipIf(process.platform === "win32")(
         });
         if (!launched.ok) throw launched.error;
         expect(analysisArguments).toHaveLength(1);
+        expect(analysisArguments[0]).not.toContain("-XX:-UsePerfData");
         expect(launched.value.launchSupport).toBeUndefined();
       },
     );
@@ -372,7 +373,7 @@ describe.skipIf(process.platform === "win32")(
       "Java HotSpot(TM) 64-Bit Server VM",
       "OpenJDK 64-Bit Zero VM",
     ])(
-      "preserves redirected warnings for %s while keeping the analysis JVM arguments clean",
+      "isolates %s helpers and analysis from shared performance files and redirects only helper warnings",
       async (javaVmName) => {
         const { session, launcher, analysisArguments, resources } =
           await fixture("success", javaVmName);
@@ -382,6 +383,7 @@ describe.skipIf(process.platform === "win32")(
         if (!launched.ok) throw launched.error;
         expect(analysisArguments[0]).toContain("-Dfile.encoding=UTF8");
         expect(analysisArguments[0]).toContain("-Xmx1G");
+        expect(analysisArguments[0]).toContain("-XX:-UsePerfData");
         expect(
           analysisArguments[0]?.some(
             (argument) =>
@@ -943,21 +945,7 @@ describe.skipIf(process.platform === "win32")(
             readText: () =>
               "application.version=12.2\napplication.java.min=25\n",
             executable: () => true,
-            probeJava: () =>
-              javaProbeOk<GhidraJavaObservation>({
-                osArch: process.arch === "arm64" ? "aarch64" : "amd64",
-                osName:
-                  process.platform === "darwin"
-                    ? "Mac OS X"
-                    : process.platform === "win32"
-                      ? "Windows 11"
-                      : "Linux",
-                version: "25.0.1",
-                major: 25,
-                home: "/fixture/jdk",
-                bits: 64,
-                runtime: "jdk",
-              }),
+            probeJava: () => javaProbeOk(ghidraJavaObservation()),
           },
           (options) => new GhidraClient({ ...options, launcher }),
         );

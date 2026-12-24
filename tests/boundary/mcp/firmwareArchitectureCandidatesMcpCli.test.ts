@@ -60,7 +60,7 @@ mcpTest(
     await writeFile(
       blobPath,
       buildUImage({
-        arch: 2, // arm
+        arch: 2,
         compression: 0,
         loadAddress: 0x80008000,
         entryPoint: 0x80008000,
@@ -167,16 +167,15 @@ it("returns typed resource and cancellation failures", async () => {
   expect(cancelled.error._tag).toBe("AnalysisCancelledError");
   expect(cancelled.error.cause).toBe("stop-scan");
 
-  // Mid-census cancellation retains already-completed uImage/ELF/Cortex-M observations rather than discarding them.
   const largePath = join(dir, "large-firmware.uimage");
   await writeFile(
     largePath,
     buildUImage({
       arch: 5, // IH_ARCH_MIPS
-      compression: 3, // lzma
+      compression: 3,
       loadAddress: 0x80010000,
       entryPoint: 0x80010400,
-      payload: Buffer.alloc(70_000, 0),
+      payload: Buffer.alloc(1_048_640, 0),
     }),
   );
   const midController = new AbortController();
@@ -184,8 +183,10 @@ it("returns typed resource and cancellation failures", async () => {
   const censusSpy = vi
     .spyOn(censusModule, "runInstructionSignatureCensus")
     .mockImplementationOnce(async (bytes, limit, checkActive) => {
-      midController.abort("stop-mid-census");
-      return realCensus(bytes, limit, checkActive);
+      return realCensus(bytes, limit, () => {
+        midController.abort("stop-mid-census");
+        checkActive?.();
+      });
     });
   try {
     const midCancelled = await service.inspect(
@@ -220,5 +221,59 @@ it("returns typed resource and cancellation failures", async () => {
     ).toBe("cancelled");
   } finally {
     censusSpy.mockRestore();
+  }
+});
+
+it("retains a completed instruction census when dynamic scanning is cancelled", async () => {
+  const dir = await createTestTempDirectory("rea-fw-arch-census-");
+  const path = join(dir, "mips.bin");
+  const bytes = Buffer.alloc(128);
+  for (let index = 0; index < 6; index += 1) {
+    bytes.writeUInt32BE(0x27bdffe0, index * 12);
+    bytes.writeUInt32BE(0x03e00008, index * 12 + 4);
+  }
+  await writeFile(path, bytes);
+  const service = new FirmwareArchitectureCandidatesService(
+    new FirmwareArchitectureCandidatesProvider(),
+  );
+  onTestFinished(() => service.close());
+  const controller = new AbortController();
+  const census = censusModule.runInstructionSignatureCensus;
+  const spy = vi
+    .spyOn(censusModule, "runInstructionSignatureCensus")
+    .mockImplementationOnce(async (...args) => {
+      const result = await census(...args);
+      controller.abort("stop-after-census");
+      return result;
+    });
+  try {
+    const result = await service.inspect(
+      { path },
+      { signal: controller.signal },
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error._tag).toBe("AnalysisCancelledError");
+    const observation = result.error.partialObservation;
+    if (observation === undefined || !("normalized_result" in observation))
+      throw new Error("Expected retained firmware Evidence");
+    const report = firmwareArchitectureCandidatesSchema.parse(
+      observation.normalized_result,
+    );
+    expect(report.coverage.status).toBe("partial");
+    expect(report.instruction_census.leader_profile_id).toBe("mips-be");
+    expect(report.candidates).toContainEqual(
+      expect.objectContaining({
+        cpu_family: "mips",
+        detector: "instruction-signature-census",
+      }),
+    );
+    expect(
+      report.detectors
+        .filter((detector) => detector.status === "cancelled")
+        .map((detector) => detector.detector),
+    ).toEqual(["elf-dynamic-table"]);
+  } finally {
+    spy.mockRestore();
   }
 });

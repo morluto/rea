@@ -1,3 +1,4 @@
+import { recreateArtifactSummary } from "../../../tests/fixtures/artifactEvidence.js";
 import { fileSubjectTarget } from "../../../tests/fixtures/evidenceSubject.js";
 import { expect, it } from "vitest";
 
@@ -35,38 +36,6 @@ const artifactSummary = async () => {
   );
   if (!summary.ok) throw summary.error;
   return { parent, summary: summary.value };
-};
-
-const recreateSummary = (
-  summary: Evidence,
-  normalizedResult: Evidence["normalized_result"],
-  parameters: Evidence["parameters"] = summary.parameters,
-): Evidence => {
-  if (summary.subject === null)
-    throw new Error("artifact summary fixture must identify its subject");
-  return createEvidence(
-    evidenceSubjectTarget(summary.subject)!,
-    summary.provider,
-    {
-      predicateType: summary.predicate_type,
-      operation: summary.operation,
-      parameters,
-      result: normalizedResult,
-      ...(summary.analysis_profile === null
-        ? {}
-        : { analysisProfile: summary.analysis_profile }),
-      rawResult: summary.raw_result,
-      confidence: summary.confidence,
-      authority: summary.authority,
-      environment: summary.environment,
-      limitations: summary.limitations,
-      ...(summary.relationship_coverage === null
-        ? {}
-        : { relationshipCoverage: summary.relationship_coverage }),
-      locations: summary.locations,
-      evidenceLinks: summary.evidence_links,
-    },
-  );
 };
 
 it("resolves a retained Evidence ID to the retained inventory", async () => {
@@ -177,7 +146,13 @@ it("rejects summary facts that do not reproject from the complete parent", async
       },
     },
   };
-  const forged = recreateSummary(summary, normalizedResult);
+  if (summary.subject === null)
+    throw new Error("artifact summary fixture must identify its subject");
+  const forged = recreateArtifactSummary(
+    evidenceSubjectTarget(summary.subject)!,
+    summary,
+    normalizedResult,
+  );
   const resolved = await resolveMember(forged, (evidenceId) =>
     evidenceId === parent.evidence_id ? parent : undefined,
   );

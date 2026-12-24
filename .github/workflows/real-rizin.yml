@@ -25,10 +25,6 @@ permissions:
 env:
   NODE_OPTIONS: --max-old-space-size=768
   HUSKY: "0"
-  # A called workflow sees the caller event, so workflow_call is not an event
-  # name here. Writes when remote_cache_write is set, or on the default branch
-  # for push, schedule, and manual dispatch. Open pull requests stay empty-token
-  # and use the local cache only.
   TURBO_TOKEN: "${{ (inputs.remote_cache_write == true || (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'))) && secrets.TURBO_TOKEN || '' }}"
   TURBO_TEAM: ${{ vars.TURBO_TEAM }}
   TURBO_CACHE: "${{ (inputs.remote_cache_write == true || (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'))) && 'local:rw,remote:rw' || 'local:rw' }}"
@@ -41,11 +37,6 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Official static Linux x86_64 releases from github.com/rizinorg/rizin.
-        # Rizin publishes no signature or checksum file. 0.9.1's hash is the
-        # digest GitHub shows for the release asset; 0.7.4's asset has no
-        # digest, so its hash comes from a contributor's download (see
-        # docs/testing-lanes.md).
         include:
           - version: "0.9.1"
             sha256: 9102249a9f0b6319c5334a2e5cf8d9cc3f2035e1d3def027c41f6a90f647e8cf
@@ -53,7 +44,7 @@ jobs:
             sha256: db51f7c2def9c5c09df4e4102e9e294a030c77bd92a319ced6ec216293064d63
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
           node-version-file: .nvmrc
@@ -101,8 +92,6 @@ jobs:
             printf -- '- Banner: `%s`\n' "$banner"
             printf -- '- Archive SHA-256: `%s`\n' "$RIZIN_SHA256"
           } >> "$GITHUB_STEP_SUMMARY"
-      # REA_REQUIRE_RIZIN makes a missing Rizin, or another version first on
-      # PATH, fail these gates instead of skipping them.
       - name: Run the decoder and map input gate
         env:
           REA_REQUIRE_RIZIN: ${{ matrix.version }}

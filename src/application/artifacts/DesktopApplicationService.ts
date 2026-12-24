@@ -11,7 +11,6 @@ import {
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import type { Result } from "../../domain/result.js";
 
-/** One input, interpretation and Evidence boundary shared by CLI, MCP and embedders. */
 export class DesktopApplicationService {
   constructor(readonly reader: DesktopApplicationPort) {}
   close(): Promise<void> {

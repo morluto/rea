@@ -22,8 +22,6 @@ import { cliTest } from "../../support/cli/cliFixture.js";
 const sha256 = (bytes: Buffer | string): string =>
   createHash("sha256").update(bytes).digest("hex");
 
-// These scripts exercise the public adapters with WABT-shaped responses. They
-// do not establish how the real WABT release classifies the selected bytes.
 cliTest.runIf(process.platform !== "win32")(
   "retains selected, candidate, and glue facts after simulated WABT rejection through CLI and stdio MCP",
   async ({ cli }) => {

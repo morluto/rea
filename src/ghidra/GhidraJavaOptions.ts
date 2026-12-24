@@ -11,10 +11,8 @@ import { RegularFileOperationCancelled } from "../filesystem/RegularFile.js";
 import { readBoundedFileBytes } from "../process/BoundedFileBytes.js";
 import { writeGhidraRuntimeFile } from "./GhidraRuntimeFile.js";
 
-/** One launch's admitted argument-file contents and expanded environment stay within the helper capture budget. */
 const OPTIONS_BYTES = 64 * 1024;
 
-/** Environment quoting does not have the escape/comment rules of an argument file. */
 export const jvmEnvironmentArguments = (value: string): readonly string[] => {
   const args: string[] = [];
   let token = "";
@@ -46,7 +44,6 @@ export const rejectJvmPlatformOverrides = (args: readonly string[]): void => {
     throw new GhidraAdmissionError("platform_override");
 };
 
-/** Java launcher argfile grammar: quotes, escapes inside quotes, comments and line continuation are one parse. */
 const argumentFileTokens = (value: string): readonly string[] => {
   const args: string[] = [];
   let prefix = "",
@@ -95,7 +92,6 @@ const argumentFileTokens = (value: string): readonly string[] => {
     ) {
       if (active) finish();
     } else if (quote === undefined && character === "#") {
-      // Unquoted text adjoining a comment is discarded by the launcher; completed quoted fragments remain pending.
       segment = "";
       active = false;
       comment = true;
@@ -118,14 +114,12 @@ const argumentFileTokens = (value: string): readonly string[] => {
 
 const fileReference = (value: string): boolean =>
   value.startsWith("@") && !value.startsWith("@@");
-/** JDK environment quotes concatenate; protect literal quote characters without shell interpretation. */
 export const encodeJvmEnvironmentArgument = (value: string): string =>
   value
     .split("'")
     .map((part) => `'${part}'`)
     .join('"\'"');
 
-/** The file owner retains read/parse failure independently of final-close failure. */
 const readArgumentFile = (
   path: string,
   resources: ArtifactResourceScope,

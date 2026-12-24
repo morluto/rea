@@ -1,3 +1,4 @@
+import { cliOutcomeFromResult } from "../cliLogging.js";
 import { cliPublicationInvocation } from "./cliEvidencePublication.js";
 import type { Logger } from "pino";
 
@@ -15,7 +16,7 @@ import { dispatchQueuedInterrupts } from "../process/queuedInterrupts.js";
 import { finalizedResult, runOwned } from "../providers/runOwned.js";
 import {
   ArtifactResourceScope,
-  closeArtifactResources,
+  closeArtifactScope,
 } from "../resources/index.js";
 import {
   deliverCliAnalysisEvidence,
@@ -28,12 +29,8 @@ import type {
 } from "./contractCommand.js";
 import { finishAnalysisCommand } from "./finishAnalysisCommand.js";
 import { cliProgressReporter } from "./cliProgress.js";
-import {
-  projectCliAnalysisResult,
-  projectCliInputFields,
-} from "./projectCliAnalysisResult.js";
+import { projectCliInputFields } from "./projectCliAnalysisResult.js";
 
-/** A closeable one-shot service that inspects one contract input. */
 export interface EvidenceInspectionService {
   inspect(
     input: unknown,
@@ -42,7 +39,6 @@ export interface EvidenceInspectionService {
   close(): Promise<void>;
 }
 
-/** Bind a provider operation to the CLI runner that closes its owner. */
 export const bindProviderInspection =
   <Operation>(
     service: {
@@ -59,7 +55,6 @@ export const bindProviderInspection =
     close: () => provider.close(),
   });
 
-/** Own a fresh artifact scope for one CLI inspection. */
 export const createArtifactInspectionService = (
   provider: { readonly id: string },
   operation: string,
@@ -72,16 +67,10 @@ export const createArtifactInspectionService = (
   const resources = new ArtifactResourceScope();
   return {
     inspect: (input, { signal }) => inspect(input, resources, signal),
-    close: () =>
-      closeArtifactResources(() => resources.close(), provider, operation),
+    close: () => closeArtifactScope(resources, provider, operation),
   };
 };
 
-/**
- * The caller's spelling of the primary caller-path field (`path` unless the
- * command names another), and of each other caller-path field keyed by its
- * contract field name.
- */
 const callerSpellings = (
   context: ContractCommandContext,
   primary = "path",
@@ -100,11 +89,6 @@ const callerSpellings = (
   };
 };
 
-/**
- * Inspect through a closeable service, finish its cleanup, and record the
- * caller's spelling of each selected path in the Evidence; `primary` names
- * the contract field recorded as the Evidence's caller input path.
- */
 export const inspectWithService =
   (
     service: () =>
@@ -124,15 +108,9 @@ export const inspectWithService =
       context.operation,
       context.signal,
       spellings.others,
-    ).then(projectCliAnalysisResult);
+    ).then(cliOutcomeFromResult);
   };
 
-/**
- * Open the session target as an MCP session would hold it, with the opening
- * fields the caller selected, and run the contract operation on the
- * remaining input. A projection with `evidenceDelivery` delivers complete
- * Evidence or a summary beside its bundle.
- */
 export const runOnSessionTarget =
   (
     runProviderAnalysis: DirectAnalysis["runProviderAnalysis"],
@@ -142,7 +120,6 @@ export const runOnSessionTarget =
     const { sessionTarget, operation, signal, delivery, opening } = context;
     if (sessionTarget === undefined)
       throw new Error(`${operation} declares no session target`);
-    // Argv values are decoded text, and absent options are left out.
     const values = input as Readonly<Record<string, JsonValue>>;
     const result = await (Object.keys(opening).length === 0
       ? runProviderAnalysis(
@@ -154,38 +131,29 @@ export const runOnSessionTarget =
         )
       : runProviderAnalysis(
           sessionTarget,
-          // Only artifact operations take an opening selection.
           operation as ArtifactAnalysisOperation,
           values,
           logger,
           signal,
           openBinaryTargetSelection(opening),
         ));
-    if (delivery === undefined) return projectCliAnalysisResult(result);
+    if (delivery === undefined) return cliOutcomeFromResult(result);
     return publishCliAnalysisEvidence(result, {
       operation,
       signal,
-      detail: delivery.detail,
-      evidenceOutput: delivery.evidenceOutput,
-      rerunRecoversResult: delivery.rerunRecoversResult,
-      ...(delivery.view === undefined ? {} : { view: delivery.view }),
+      callerInputPath: sessionTarget,
+      ...delivery,
     });
   };
 
-/** Operations `runProviderAnalysis` runs on an opened session target. */
 type SessionTargetOperation = Parameters<
   DirectAnalysis["runProviderAnalysis"]
 >[1];
 
-/** Operations `runDirectAnalysis` runs on a target it opens. */
 type DirectAnalysisOperation = Parameters<
   DirectAnalysis["runDirectAnalysis"]
 >[1];
 
-/**
- * The one-shot open the caller selected with `open_binary` fields: its
- * target interpretation, provider and analysis snapshot.
- */
 const directAnalysisOpening = ({
   provider_id: providerId,
   snapshot_path: snapshotPath,
@@ -200,13 +168,6 @@ const directAnalysisOpening = ({
     : { snapshotPath: snapshotPath as string }),
 });
 
-/**
- * Open the session target for one operation with the `open_binary` fields
- * the caller selected, run it, and release the provider. A projection with
- * `evidenceDelivery` delivers complete Evidence or a summary beside its
- * bundle. `requireSourceEvidence` refuses a bundle whose composed result did
- * not return the source Evidence it cites.
- */
 export const runDirectOnTarget =
   (
     runDirectAnalysis: DirectAnalysis["runDirectAnalysis"],
@@ -221,15 +182,12 @@ export const runDirectOnTarget =
     const result = await runDirectAnalysis(
       sessionTarget,
       operation as DirectAnalysisOperation,
-      // Argv values are decoded text, and absent options are left out.
       input as Readonly<Record<string, JsonValue>>,
       {
         logger,
         signal,
         progress: cliProgressReporter,
         ...directAnalysisOpening(opening),
-        // A bundle needs the sources its record cites: a requested one, or
-        // the retained-Evidence cache an over-budget result may go to.
         ...(evidenceOutput !== undefined ||
         (delivery !== undefined &&
           delivery.detail === undefined &&
@@ -238,7 +196,7 @@ export const runDirectOnTarget =
           : {}),
       },
     );
-    if (delivery === undefined) return projectCliAnalysisResult(result);
+    if (delivery === undefined) return cliOutcomeFromResult(result);
     if (
       options.requireSourceEvidence === true &&
       result.ok &&
@@ -254,19 +212,13 @@ export const runDirectOnTarget =
     return publishCliAnalysisEvidence(result, {
       operation,
       signal,
+      callerInputPath: sessionTarget,
       detail: delivery.detail,
       evidenceOutput,
       rerunRecoversResult: delivery.rerunRecoversResult,
     });
   };
 
-/**
- * Run the source contract on each Evidence target in argv order with the
- * source fields the caller selected, then compose the contract from that
- * Evidence. A target's failure names its positional; any failure retains
- * each completed target's Evidence under its contract field beside the
- * failure's own partial observation.
- */
 export const runOnEvidenceTargets =
   (
     runSource: (
@@ -285,7 +237,6 @@ export const runOnEvidenceTargets =
     const { evidenceTargets, operation, signal } = context;
     if (evidenceTargets === undefined)
       throw new Error(`${operation} declares no Evidence targets`);
-    // Argv values are decoded text, and absent options are left out.
     const parameters = context.opening as Readonly<Record<string, JsonValue>>;
     const sources: Record<string, Evidence> = {};
     const retainSources = (failure: AnalysisError) => {
@@ -309,9 +260,6 @@ export const runOnEvidenceTargets =
         );
       sources[field] = source.value;
     }
-    // A cancellation that arrives as the composition settles keeps its
-    // most complete Evidence. The composition owns no resource of its own,
-    // so its close only lets queued interrupts reach the signal first.
     const result = finalizedResult(
       await runOwned(
         async (): Promise<Result<Evidence, AnalysisError>> => {
@@ -321,7 +269,6 @@ export const runOnEvidenceTargets =
               { ...context, evidenceTargets },
             );
           } catch (cause: unknown) {
-            // The completed source Evidence outlives a defect in the composition.
             return {
               ok: false,
               error: new AnalysisOutputError(
@@ -348,10 +295,6 @@ export const runOnEvidenceTargets =
     };
   };
 
-/**
- * Run an analysis that selects no target path through a closeable service
- * and finish its cleanup.
- */
 export const analyzeWithService =
   (service: () => EvidenceInspectionService, providerId: string) =>
   (input: unknown, context: ContractCommandContext) => {
@@ -364,14 +307,9 @@ export const analyzeWithService =
       providerId,
       context.operation,
       context.signal,
-    ).then(projectCliAnalysisResult);
+    ).then(cliOutcomeFromResult);
   };
 
-/**
- * Inspect through a closeable service, then deliver complete Evidence or a
- * summary with its bundle, recording the caller's spelling of each selected
- * path.
- */
 export const deliverWithService =
   (
     service: () =>
@@ -395,14 +333,10 @@ export const deliverWithService =
       providerId,
       operation: context.operation,
       signal: context.signal,
-      detail: delivery.detail,
-      evidenceOutput: delivery.evidenceOutput,
-      rerunRecoversResult: delivery.rerunRecoversResult,
-      ...(delivery.view === undefined ? {} : { view: delivery.view }),
+      ...delivery,
     });
   };
 
-/** Request complete Evidence when the CLI owns summary and bundle delivery. */
 export const deliverCompleteWithService = (
   ...args: Parameters<typeof deliverWithService>
 ) => {

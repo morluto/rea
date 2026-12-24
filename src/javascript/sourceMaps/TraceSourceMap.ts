@@ -24,6 +24,7 @@ import {
 } from "../../domain/sourceMapFormat.js";
 import { decodeValidatedSourceMapLeaves } from "../../domain/decodedSourceMap.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
+import { partitionPoint } from "../../kernel/partitionPoint.js";
 
 const traceMappingVersion = z
   .object({ version: z.string().min(1) })
@@ -31,7 +32,6 @@ const traceMappingVersion = z
     createRequire(import.meta.url)("@jridgewell/trace-mapping/package.json"),
   ).version;
 
-/** Decode with the pinned upstream codec; preserve every equal-position candidate. */
 export const traceSourceMap = (
   text: string,
   url: string,
@@ -84,8 +84,6 @@ export const traceSourceMap = (
     source_map_sha256: sha256Hex(text),
     url_context: url,
     engine: { id: "jridgewell-trace-mapping", version: traceMappingVersion },
-    // Bun reports V8-shaped heap statistics but ignores the codec's heap flags.
-    // Its launcher applies the same runtime policy, and the parent verifies it.
     runtime:
       runtime.id === "node"
         ? {
@@ -116,7 +114,6 @@ export const traceSourceMap = (
   });
 };
 
-/** Compare validated leaf positions without a second, clipping flatten operation. */
 const greatestPosition = (
   leaves: ReturnType<typeof decodeValidatedSourceMapLeaves>,
   position: WebSourcePosition,
@@ -130,7 +127,6 @@ const greatestPosition = (
       const lineOffset = line === 0 ? leaf.offset.column : 0;
       let column: number | undefined;
       if (line < localLine) {
-        // Rows from @jridgewell/trace-mapping are sorted by column; the last entry is greatest.
         column = row[row.length - 1]![0] + lineOffset;
       } else {
         const target = position.column - lineOffset;
@@ -153,19 +149,11 @@ const greatestPosition = (
   return matched;
 };
 
-/** First index whose generated column is at least the target, or row length. */
 const lowerBoundSegmentIndex = (
   row: readonly SourceMapSegment[],
   target: number,
 ): number => {
-  let low = 0;
-  let high = row.length;
-  while (low < high) {
-    const mid = low + ((high - low) >> 1);
-    if (row[mid]![0] < target) low = mid + 1;
-    else high = mid;
-  }
-  return low;
+  return partitionPoint(row.length, (mid) => row[mid]![0] < target);
 };
 
 const originalMatch = (

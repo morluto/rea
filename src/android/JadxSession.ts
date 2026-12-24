@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { throwIfJadxInterrupted } from "./JadxInterruption.js";
 import { OwnedMcpClient } from "../process/OwnedMcpClient.js";
 import { createAnalysisExecution } from "../ports/AnalysisProvider.js";
@@ -35,7 +36,10 @@ import {
   type AndroidJniLibraries,
 } from "./AndroidJniLibraries.js";
 import type { ArtifactResourceScope } from "../resources/index.js";
-import { jadxOperationTimeoutGuidance } from "./JadxOperationTimeout.js";
+import {
+  JADX_STARTUP_HANDSHAKE_MS,
+  jadxOperationTimeoutGuidance,
+} from "./JadxOperationTimeout.js";
 import { JadxMcpTransport, type JadxLauncher } from "./JadxMcpTransport.js";
 import {
   parseJadxClassPage,
@@ -67,7 +71,6 @@ type JadxCallObservation = {
   inline?: JsonValue;
 };
 
-/** One owned engine connection; its wire protocol stays inside the Android adapter. */
 export class JadxSession {
   readonly transport: JadxMcpTransport;
   readonly #client = new OwnedMcpClient({
@@ -108,19 +111,15 @@ export class JadxSession {
     this.transport = new JadxMcpTransport(options, launcher);
   }
 
-  /** Analyze one admitted immutable APK, checking producer identity and selectors. */
   async execute(context: {
     readonly request: AndroidRequest;
     readonly target: BinaryTarget;
     readonly snapshot: string;
     readonly jarHash: string;
     readonly bridgeHash: string;
-    /** Identity read from the packaged bridge before the child was launched. */
     readonly bridgeIdentity: JadxBridgeIdentity;
     readonly signal: AbortSignal;
-    /** Selected whole-operation deadline; also bounds each upstream call. */
     readonly timeoutMs: number;
-    /** Caller-selected mapping, read before this request reached the queue. */
     readonly mapping?: AndroidMappingSource | undefined;
     readonly resources: ArtifactResourceScope;
     readonly deadline: AbortSignal;
@@ -162,16 +161,21 @@ export class JadxSession {
     this.#serverName = null;
     this.#serverVersion = null;
     this.#engineVersion = null;
+    const toolController = new AbortController();
     const abort = () => {
+      toolController.abort(signal.reason);
       void this.transport.interrupt(signal.reason).catch(() => undefined);
     };
-    signal.addEventListener("abort", abort, { once: true });
+    const subscription = signal.aborted
+      ? (abort(), undefined)
+      : addAbortListener(signal, abort);
     try {
-      if (signal.aborted) abort();
       throwIfJadxInterrupted(signal);
       this.transport.beginOperation();
       if (!this.#connected) {
-        await this.#client.connect(this.transport, { timeout: 30_000 });
+        await this.#client.connect(this.transport, {
+          timeout: JADX_STARTUP_HANDSHAKE_MS,
+        });
         this.#connected = true;
       }
       const server = this.#client.getServerVersion();
@@ -184,7 +188,12 @@ export class JadxSession {
           request.operation,
           `Expected ${expected.name} ${expected.version}; server reported ${server?.name ?? "unknown"} ${server?.version ?? "unknown"}.`,
         );
-      const tools = this.#tools(request, target, signal, timeoutMs);
+      const tools = this.#tools(
+        request,
+        target,
+        toolController.signal,
+        timeoutMs,
+      );
       const runtime =
         this.#runtime ??
         jadxRuntimeSchema.parse(await tools.json("rea_jvm_status", {}));
@@ -194,7 +203,6 @@ export class JadxSession {
           "jadx",
           request.operation,
           `Expected engine ${JADX_RELEASE.version}; JAR reported ${runtime.engine_reported_version}.`,
-          // The partial observation already carries the JAR hash and engine version.
           {
             remediationAction: JADX_JAR_CONFIGURATION_REMEDIATION,
             retry: "change_first",
@@ -335,11 +343,10 @@ export class JadxSession {
           }
         : execution;
     } finally {
-      signal.removeEventListener("abort", abort);
+      subscription?.[Symbol.dispose]();
     }
   }
 
-  /** Facts and upstream replies retained if a later request step fails. */
   partialObservation(): AndroidPartialObservation | undefined {
     const context = this.#partialContext;
     if (context === undefined) return undefined;
@@ -368,12 +375,10 @@ export class JadxSession {
     };
   }
 
-  /** Whether the selected Java runtime established the REA bridge protocol. */
   initialized(): boolean {
     return this.#connected;
   }
 
-  /** Join owned cleanup even if SDK connection teardown itself fails. */
   async close(): Promise<void> {
     try {
       await this.#client.close();
@@ -393,7 +398,6 @@ export class JadxSession {
       input: Readonly<Record<string, JsonValue>>,
     ) => {
       throwIfJadxInterrupted(signal);
-      // Keep an explicit bound: omitting it falls back to the SDK's 60-second default.
       const response = await this.#client.callTool(
         { name, arguments: input },
         { timeout: timeoutMs, signal },
@@ -429,8 +433,6 @@ export class JadxSession {
                 memory_area: failure.memory_area,
               },
               {
-                // The JVM exhausted the heap it was given; that is measured
-                // occupancy, not a request above a configured budget.
                 measuredExhaustion: true,
                 retryable: false,
                 remediationAction:
@@ -455,8 +457,6 @@ export class JadxSession {
               },
             ]);
         }
-        // jadx answered, so its own reply, not provider readiness, explains
-        // the failure; doctor cannot repair a reported per-request error.
         throw new ProviderAdapterError("jadx", request.operation, {
           userMessage: `jadx reported an error for ${name} that REA did not classify; its reason is in details.diagnostics.reason.`,
           remediationAction: JADX_REPORTED_FAILURE_REMEDIATION,

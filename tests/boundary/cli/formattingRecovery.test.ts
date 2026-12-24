@@ -12,11 +12,7 @@ import { parse as parseYaml } from "yaml";
 
 import { parseCliOutputArguments } from "../../../src/cli/cliOutput.js";
 import { createCliResultOutput } from "../../../src/cli/cliResultOutput.js";
-import {
-  cliOperationFailureIdentity,
-  cliOperationFailurePayload,
-  logCliCommand,
-} from "../../../src/cliLogging.js";
+import { logProjected } from "../../../src/cliLogging.js";
 import { analysisErrorProjectionSchema } from "../../../src/domain/analysisErrorProjectionSchema.js";
 import { ArtifactOperationError } from "../../../src/domain/artifactOperationError.js";
 import { silentLogger } from "../../../src/logger.js";
@@ -28,7 +24,6 @@ import {
 
 const metadata = { command: "fixture", duration: "1ms" };
 
-/** Fail at the formatter boundary after the command has returned its result. */
 const formattingFailureValue = (
   cause = new RangeError("Invalid string length"),
 ) =>
@@ -112,7 +107,7 @@ describe("CLI formatting stage admission", () => {
   it("captures thrown integrity failures without re-reading diagnostics during recovery", async () => {
     const previousExitCode = process.exitCode;
     try {
-      const value = await logCliCommand(silentLogger, "fixture", async () => {
+      const value = await logProjected(silentLogger, "fixture", async () => {
         throw new ArtifactOperationError("inspect_artifact", "integrity", {
           logicalPath: "entry.js",
           declaredSha256: "a".repeat(64),
@@ -120,15 +115,15 @@ describe("CLI formatting stage admission", () => {
           unpacked: false,
         });
       });
-      // A second traversal would be observable here. The producer already
-      // classified this exact projection before the formatter sees it.
-      Object.defineProperty(value, "details", {
+      Object.defineProperty(value.value as object, "details", {
         get() {
           throw new Error("Diagnostics were interpreted again");
         },
       });
-      expect(cliOperationFailurePayload(value)).toBe(value);
-      expect(cliOperationFailureIdentity(value)).toEqual({
+      expect(value.failurePayload).toBe(value.value);
+      expect(
+        value.failure?.kind === "analysis" && value.failure.identity,
+      ).toEqual({
         code: "artifact_integrity_mismatch",
         category: "integrity_mismatch",
         retryable: false,
@@ -244,11 +239,36 @@ describe("CLI formatting recovery outcomes", () => {
     expect(await output?.recoverFormattingFailure(cause)).toBe(false);
   });
 
+  it.each([
+    { code: "ENOSPC", retryable: true },
+    { code: "EDQUOT", retryable: true },
+    { code: "EFBIG", retryable: false },
+  ] as const)(
+    "classifies TOON $code staging exhaustion",
+    async ({ code, retryable }) => {
+      const cause = Object.assign(new Error("TOON staging failed"), { code });
+      const { output } = captureResultOutput(["--format", "toon"]);
+      if (output === undefined) throw new Error("Missing output owner");
+
+      expect(await output.write(formattingFailureValue(cause), metadata)).toBe(
+        true,
+      );
+      expect(output.error).toMatchObject({
+        code: "resource_constraint",
+        retryable,
+        details: {
+          resource: "capacity",
+          reported_limits: { system_code: code },
+        },
+      });
+    },
+  );
+
   it("retains the original failure identity and ignores large details on recovery", async () => {
     const { output, text: readOutput } = captureResultOutput([]);
     const previousExitCode = process.exitCode;
     try {
-      const value = await logCliCommand(silentLogger, "fixture", async () => ({
+      const value = await logProjected(silentLogger, "fixture", async () => ({
         code: "target_unavailable",
         category: "unavailable",
         message: "The operation did not complete.",
@@ -256,7 +276,7 @@ describe("CLI formatting recovery outcomes", () => {
         remediation: { action: "Check the selected path." },
         details: { partial_observation: { text: "captured" } },
       }));
-      Object.defineProperty(value, "details", {
+      Object.defineProperty(value.value as object, "details", {
         get() {
           throw new RangeError("Invalid string length");
         },
@@ -289,10 +309,6 @@ describe("CLI formatting recovery outcomes", () => {
   });
 });
 
-// Every CLI presentation recovers a post-result string-capacity failure the
-// same way. tests/acceptance/cliFormattingCapacity.test.ts keeps one real
-// process per encoder boundary and outcome; this table checks each
-// presentation's recovery document in process.
 describe("CLI formatting capacity recovery for each presentation", () => {
   const presentations = [
     { name: "default TOON", arguments: [] },
@@ -314,11 +330,10 @@ describe("CLI formatting capacity recovery for each presentation", () => {
     },
   ] as const;
 
-  /** A completed command failure whose details exceed a runtime string. */
   const oversizedFailure = async () => {
     const previousExitCode = process.exitCode;
     try {
-      const value = await logCliCommand(silentLogger, "fixture", async () => ({
+      const value = await logProjected(silentLogger, "fixture", async () => ({
         code: "target_unavailable",
         category: "unavailable",
         message: "The operation did not complete.",
@@ -326,7 +341,7 @@ describe("CLI formatting capacity recovery for each presentation", () => {
         remediation: { action: "Check the selected path." },
         details: {},
       }));
-      Object.defineProperty(value, "details", {
+      Object.defineProperty(value.value as object, "details", {
         get() {
           throw new RangeError("Invalid string length");
         },
@@ -354,9 +369,7 @@ describe("CLI formatting capacity recovery for each presentation", () => {
       if (output === undefined) throw new Error("Missing output owner");
       const value =
         outcome === "success"
-          ? // The envelope reads the result's top level; only encoding
-            // reaches the nested value.
-            { result: formattingFailureValue() }
+          ? { result: formattingFailureValue() }
           : await oversizedFailure();
       const previousExitCode = process.exitCode;
       try {
@@ -382,15 +395,26 @@ describe("CLI formatting capacity recovery for each presentation", () => {
                 }
               : {}),
           },
+          refusal: {
+            kind: "fixed_ceiling",
+            operation: "fixture",
+            allowance: "The JavaScript runtime single-string length limit",
+            allowance_kind: "output",
+          },
         },
       });
+      expect(output.error?.remediation.action).toContain(
+        "This refusal may leave a completed report or Evidence record to retrieve",
+      );
+      expect(output.error?.remediation.action).toContain(
+        "complete CLI JSON can stream the result without this allowance",
+      );
       const text = readOutput();
       expect(text).toContain("resource_constraint");
       expect(text).toContain("--format json");
       expect(text).toContain("formatted_characters");
       expect(text).not.toContain("[truncated:");
       if (outcome === "failure") expect(text).toContain("target_unavailable");
-      // Only the full-output envelope carries the invocation's meta.duration.
       if (options.fullOutput) expect(text).toContain(metadata.duration);
       else expect(text).not.toContain(metadata.duration);
       if (options.format === "yaml") {

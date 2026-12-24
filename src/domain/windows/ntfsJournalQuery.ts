@@ -15,18 +15,12 @@ export const NTFS_JOURNAL_PROVIDER = {
   version: "1",
 } as const;
 
-/**
- * `max_file_bytes`: the per-call working-set allowance for each in-memory
- * acquisition (MFT and journal), independent of page size. Acquisitions are
- * held in memory, so host heap is an independent constraint.
- */
 export const NTFS_JOURNAL_FILE_BYTES = {
   minimum: 1,
   maximum: Number.MAX_SAFE_INTEGER,
   default_value: 64 * 1024 * 1024,
 } as const;
 
-/** The per-call control that stopped an acquisition read. */
 export const ntfsJournalFileBytesLimit = (
   effectiveValue: number,
 ): AnalysisParameterLimit =>

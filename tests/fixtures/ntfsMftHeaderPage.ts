@@ -5,7 +5,6 @@ import {
   residentMftAttribute,
 } from "./ntfsMftExtension.js";
 
-/** 40 FILE records across 42 physical slots; the gaps are not header rows. */
 export const mftHeaderPageFixture = (): Buffer =>
   Buffer.concat(
     Array.from({ length: 42 }, (_, slot) =>
@@ -15,11 +14,6 @@ export const mftHeaderPageFixture = (): Buffer =>
     ),
   );
 
-/**
- * Same 42-slot map as mftHeaderPageFixture. FILE ordinal 32 is physical slot
- * 34, a base record whose attribute list names the extension in slot 1. Slot 2
- * carries a resident name that a later page does not retain.
- */
 export const mftAttributedHeaderPageFixture = (): Buffer =>
   Buffer.concat(
     Array.from({ length: 42 }, (_, slot) => {

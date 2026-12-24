@@ -8,6 +8,8 @@ import {
   statSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { HOST_PLATFORM } from "../platform/HostPlatform.js";
+import { isExecutableFileSync } from "../filesystem/regularFileProbe.js";
 import { appendCallerPath } from "../filesystem/callerPath.js";
 
 // Pin the POSIX v2 generator instead of trusting its uninstall marker.
@@ -40,9 +42,9 @@ const SHIM_HELPERS = [
 ];
 const SHIM_SIBLING = "$basedir/node";
 
-const shimWrapper = (exec: string): string =>
+const shimWrapper = (exec: string, helpers = SHIM_HELPERS): string =>
   [
-    ...SHIM_HELPERS,
+    ...helpers,
     'rea_node="$1"',
     "shift",
     exec,
@@ -50,11 +52,17 @@ const shimWrapper = (exec: string): string =>
     '. "$0"',
   ].join("\n");
 
+const ADAPTIVE_EXEC = `rea_exec() { if [ "$1" = "${SHIM_SIBLING}" ] && [ -x "$1" ]; then command exec "$@"; fi; shift; command exec "$rea_node" "$@"; }`;
+const helperNames = ["dirname", "readlink"] as const;
+const nixHelper = (name: (typeof helperNames)[number]) =>
+  `/run/current-system/sw/bin/${name}`;
+
 const SHIM_WRAPPERS = {
-  adaptive: shimWrapper(
-    `rea_exec() { if [ "$1" = "${SHIM_SIBLING}" ] && [ -x "$1" ]; then command exec "$@"; fi; shift; command exec "$rea_node" "$@"; }`,
+  adaptive: shimWrapper(ADAPTIVE_EXEC),
+  nixos: shimWrapper(
+    ADAPTIVE_EXEC,
+    helperNames.map((name) => `${name}() { ${nixHelper(name)} "$@"; }`),
   ),
-  // Keep the earlier saved commands readable so setup can repair their bindings.
   legacy_sibling: shimWrapper(
     'rea_exec() { if [ "$1" = node ]; then shift; command exec "$rea_node" "$@"; fi; command exec "$@"; }',
   ),
@@ -63,22 +71,26 @@ const SHIM_WRAPPERS = {
   ),
 };
 
+type CurrentWrapper = "adaptive" | "nixos";
+
 export interface AubeShimLauncher {
+  readonly wrapper: CurrentWrapper;
   readonly shim: string;
   readonly fallbackRuntime: string;
 }
 
-interface RegisteredAubeShim extends AubeShimLauncher {
+interface RegisteredAubeShim extends Omit<AubeShimLauncher, "wrapper"> {
   readonly wrapper: keyof typeof SHIM_WRAPPERS;
 }
 
 export const aubeShimRegistration = ({
+  wrapper,
   shim,
   fallbackRuntime,
 }: AubeShimLauncher): readonly string[] => [
   SHIM_SHELL,
   "-c",
-  SHIM_WRAPPERS.adaptive,
+  SHIM_WRAPPERS[wrapper],
   shim,
   fallbackRuntime,
   "mcp",
@@ -105,7 +117,6 @@ export const registeredAubeShim = (
     : { shim, fallbackRuntime: argument, wrapper };
 };
 
-/** The shell walks symlinks at the supplied name without canonicalizing its parent. */
 const shellShimPath = (path: string): string => {
   let link = path;
   for (let hops = 0; lstatSync(link).isSymbolicLink(); hops += 1) {
@@ -128,10 +139,25 @@ const executable = (path: string): boolean => {
   }
 };
 
-const shellHelpersAvailable = (): boolean =>
-  ["dirname", "readlink"].every((name) =>
-    [`/usr/bin/${name}`, `/bin/${name}`].some(executable),
+const standardHelpers = (available: typeof isExecutableFileSync) =>
+  helperNames.every(
+    (name) => available(`/usr/bin/${name}`) || available(`/bin/${name}`),
   );
+
+const nixHelpers = (
+  platform: NodeJS.Platform,
+  available: typeof isExecutableFileSync,
+) =>
+  platform === "linux" &&
+  helperNames.every((name) => available(nixHelper(name)));
+
+export const selectAubeWrapper = (
+  platform: NodeJS.Platform,
+  available = isExecutableFileSync,
+): CurrentWrapper | undefined => {
+  if (standardHelpers(available)) return "adaptive";
+  return nixHelpers(platform, available) ? "nixos" : undefined;
+};
 
 const readShim = (path: string): string | undefined => {
   try {
@@ -159,15 +185,11 @@ const sameFile = (left: string, right: string): boolean => {
 
 interface AubeShimFacts {
   readonly target: string;
-  /** The sibling slot, before any symlink at that file is followed. */
   readonly siblingRuntime: string;
-  /** Exact spelling of the generated sibling operand before resolving links. */
   readonly siblingOperand: string;
-  /** Present only for a verified host-bound template. */
   readonly boundRuntime?: string;
 }
 
-/** Interpret the supported shell templates once and retain their interpreter facts. */
 const readAubeShim = (shim: string): AubeShimFacts | undefined => {
   if (!isAbsolute(shim)) return undefined;
   const lines = readShim(shim)?.split("\n");
@@ -221,7 +243,6 @@ const readAubeShim = (shim: string): AubeShimFacts | undefined => {
   try {
     const parent = dirname(shellShimPath(shim));
     return {
-      // Node normalizes the script argument, while the shell selects Node natively.
       target: resolve(parent, target),
       siblingRuntime: appendCallerPath(realpathSync.native(parent), "node"),
       siblingOperand: `${parent}/node`,
@@ -245,7 +266,7 @@ const aubeRuntime = (
   const useSaved =
     wrapper === "legacy_saved" ||
     operand === "node" ||
-    (wrapper === "adaptive" &&
+    ((wrapper === "adaptive" || wrapper === "nixos") &&
       (operand !== siblingOperand || !siblingAvailable));
   return useSaved ? fallbackRuntime : operand;
 };
@@ -254,7 +275,6 @@ export interface AubeShimInspection {
   readonly target: string;
   readonly siblingRuntime: string;
   readonly durableWrapper: boolean;
-  /** Whether the shim starts its target with the runtime the caller named. */
   readonly runtime: "current" | "other";
 }
 
@@ -267,7 +287,6 @@ const runtimeMissing = (path: string): boolean => {
   }
 };
 
-/** Keep verified ownership for an earlier wrapper that can be refreshed after Node disappears. */
 export const inspectAubeShim = (
   shim: string,
   runtime: string,
@@ -286,24 +305,31 @@ export const inspectAubeShim = (
   return {
     target: facts.target,
     siblingRuntime: facts.siblingRuntime,
-    durableWrapper: wrapper === "adaptive" || wrapper === "legacy_saved",
+    durableWrapper:
+      wrapper === "nixos"
+        ? nixHelpers(HOST_PLATFORM.platform, isExecutableFileSync)
+        : (wrapper === "adaptive" || wrapper === "legacy_saved") &&
+          standardHelpers(isExecutableFileSync),
     runtime:
       activeInterpreterMatches || recoverableBinding ? "current" : "other",
   };
 };
 
 interface AubeShimLocation {
+  readonly wrapper: CurrentWrapper;
   readonly shim: string;
   readonly siblingRuntime: string;
 }
 
-/** The outer generated shim that selects the running installation's script. */
 export const aubeShimLauncher = (
   entrypoint: string,
   name: string,
   installedRuntime: string,
+  platform: NodeJS.Platform,
 ): AubeShimLocation | undefined => {
-  if (!isAbsolute(entrypoint) || !shellHelpersAvailable()) return undefined;
+  if (!isAbsolute(entrypoint)) return undefined;
+  const wrapper = selectAubeWrapper(platform);
+  if (!wrapper) return undefined;
   let launcher: AubeShimLocation | undefined;
   for (
     let directory = dirname(entrypoint);
@@ -320,7 +346,7 @@ export const aubeShimLauncher = (
         ? runtimeMatches(aubeRuntime(facts, installedRuntime), installedRuntime)
         : runtimeMatches(boundRuntime, installedRuntime) ||
           runtimeMissing(boundRuntime);
-    if (compatible) launcher = { shim, siblingRuntime };
+    if (compatible) launcher = { wrapper, shim, siblingRuntime };
   }
   return launcher;
 };

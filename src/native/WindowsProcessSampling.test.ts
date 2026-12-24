@@ -1,6 +1,10 @@
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
+import {
+  windowsObservationAuthority as authorityWith,
+  windowsObservationPeTarget,
+} from "../../tests/fixtures/windowsNativeObservation.js";
 
 import { currentRouteCapability } from "../application/binary/BinarySessionStatus.js";
 import {
@@ -29,16 +33,7 @@ import {
   type NativeWindowsProcessSampleSnapshot,
 } from "./WindowsProcessSampling.js";
 
-const peTarget: BinaryTarget = {
-  path: "C:\\Program Files\\Demo\\Demo.exe",
-  sha256: "c".repeat(64),
-  kind: "executable",
-  format: "pe",
-  architecture: "x86_64",
-  availableArchitectures: ["x86_64"],
-  executableRole: "application",
-  managed: false,
-};
+const peTarget = windowsObservationPeTarget("c".repeat(64));
 
 const machOTarget: BinaryTarget = {
   path: "/Applications/Demo.app/Contents/MacOS/Demo",
@@ -48,36 +43,6 @@ const machOTarget: BinaryTarget = {
   architecture: "arm64",
   availableArchitectures: ["arm64"],
 };
-
-const authorityWith = (
-  options: {
-    readonly processSample?: true;
-    readonly protocolStdin?: true;
-  } = {},
-  call = vi.fn(),
-): WindowsNativeAuthority => ({
-  call,
-  inspection: {
-    abiVersion: 1,
-    nodeApiVersion: 8,
-    architecture: "x64",
-    filesystem: {
-      requestedPath: "C:\\Temp\\probe",
-      finalPath: "\\\\?\\C:\\Temp\\probe",
-      filesystem: "NTFS",
-      volumeSerial: "0123456789abcdef",
-      fileId: "0123456789abcdef0123456789abcdef",
-      size: 0,
-      directory: true,
-    },
-    privateDacl: true,
-    privateBridgeDescriptorAccess: true,
-    atomicJobAssignment: true,
-    killOnOwnerClose: true,
-    ...(options.protocolStdin === true ? { protocolStdin: true } : {}),
-    ...(options.processSample === true ? { processSample: true } : {}),
-  },
-});
 
 const makeSnapshot = (
   overrides: Partial<NativeWindowsProcessSampleSnapshot> = {},
@@ -461,8 +426,6 @@ describe("Windows read-only process sampling", () => {
             };
           }
           if (calls === 2) {
-            // Intermediate probe takes longer than remaining duration_ms, so loop exits
-            // after this sample with modules_available: false.
             fakeTime = 520;
             return {
               ok: true,
@@ -485,7 +448,6 @@ describe("Windows read-only process sampling", () => {
           return {
             ok: true,
             result: makeSnapshot({
-              // Lower memory on module-only probe must NOT replace the 180 MiB peak sample.
               memory: {
                 private_usage_bytes: 30_000_000,
                 working_set_bytes: 35_000_000,
@@ -522,7 +484,6 @@ describe("Windows read-only process sampling", () => {
       }),
     ]);
 
-    // A non-exit error on the final module probe must fail with partialObservation.
     let errTime = 0;
     let errCalls = 0;
     const failedFinalMod = await sampleWindowsProcess(
@@ -704,6 +665,9 @@ describe("Windows read-only process sampling", () => {
 
   it("stops waiting immediately on abort when a worker probe hangs and preserves the abort reason", async () => {
     const controller = new AbortController();
+    controller.signal.addEventListener("abort", (event) => {
+      event.stopImmediatePropagation();
+    });
     const reason = { phase: "stalled-backing-file-hash" };
     let cleaned = false;
     let markStarted: (() => void) | undefined;
@@ -725,7 +689,11 @@ describe("Windows read-only process sampling", () => {
     });
     const runtime = createWindowsProcessSampleRuntime(
       {},
-      () => authorityWith({ processSample: true, protocolStdin: true }),
+      () =>
+        authorityWith({
+          processSample: true,
+          protocolStdin: true,
+        }),
       launcher,
     );
     const pending = runtime.probe({ pid: 4242 }, controller.signal);
@@ -743,7 +711,10 @@ describe("Windows read-only process sampling", () => {
     let terminated = false;
     let closed = false;
     const authority: WindowsNativeAuthority = {
-      ...authorityWith({ processSample: true, protocolStdin: true }),
+      ...authorityWith({
+        processSample: true,
+        protocolStdin: true,
+      }),
       call: vi.fn((operation: string) => {
         if (operation === "process_spawn")
           return {
@@ -801,7 +772,11 @@ describe("Windows read-only process sampling", () => {
     const provider = new NativeWindowsProvider(
       {},
       "win32",
-      () => authorityWith({ processSample: true, protocolStdin: true }),
+      () =>
+        authorityWith({
+          processSample: true,
+          protocolStdin: true,
+        }),
       () => worker,
     );
     const client = provider.createClient(peTarget);
@@ -980,7 +955,11 @@ describe("Windows read-only process sampling", () => {
     const provider = new NativeWindowsProvider(
       {},
       "win32",
-      () => authorityWith({ processSample: true, protocolStdin: true }),
+      () =>
+        authorityWith({
+          processSample: true,
+          protocolStdin: true,
+        }),
       launcher,
     );
     const client = provider.createClient(peTarget);
@@ -1035,7 +1014,6 @@ describe("Windows read-only process sampling", () => {
         probe: async () => {
           calls += 1;
           if (calls === 1) {
-            // Setup + SHA-256 takes 1000 ms (> duration_ms of 250 ms).
             fakeTime += 1000;
             return {
               ok: true,
@@ -1120,9 +1098,7 @@ describe("Windows read-only process sampling", () => {
     );
     expect(res.ok).toBe(true);
     if (!res.ok) return;
-    // Initial was truncated -> cannot claim b.dll was newly loaded.
     expect(res.value.modules.loaded_during_sampling).toEqual([]);
-    // Final was complete -> can truthfully report a.dll unloaded.
     expect(res.value.modules.unloaded_during_sampling).toEqual([
       expect.objectContaining({ path: "C:\\Program Files\\Demo\\a.dll" }),
     ]);
@@ -1143,7 +1119,11 @@ describe("Windows read-only process sampling", () => {
     const provider = new NativeWindowsProvider(
       {},
       "win32",
-      () => authorityWith({ processSample: true, protocolStdin: true }),
+      () =>
+        authorityWith({
+          processSample: true,
+          protocolStdin: true,
+        }),
       launcher,
     );
     const client = provider.createClient(peTarget);
@@ -1181,7 +1161,6 @@ describe("Windows read-only process sampling", () => {
     const exitCode = await new Promise<number | null>((resolve, reject) => {
       child.once("error", reject);
       child.once("close", (code) => resolve(code));
-      // Send a bad JSON payload while intentionally keeping stdin open.
       child.stdin.write("{not-json\n");
     });
     expect(exitCode).toBe(1);
