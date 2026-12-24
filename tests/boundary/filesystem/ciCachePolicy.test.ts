@@ -699,6 +699,17 @@ printf '%s\n' 'C:\Users\runner with spaces\AppData\Local\npm-cache'
   });
 });
 
+const npmInstall = (name: string) => {
+  const jobs = workflows.find(({ file }) => file === "ci.yml")?.workflow.jobs;
+  const job = jobs?.[name];
+  const cache = job?.steps?.find(
+    (step) => step.uses === "./.github/actions/npm-cache",
+  );
+  const id = z.string().parse(cache?.id);
+  const install = job?.steps?.find((step) => step.run === "npm ci");
+  return { job, install, id };
+};
+
 it("limits npm workers to one only on exact Linux ARM64 cache hits", async () => {
   const action = await readAction();
   const hit = z.string().parse(action.outputs["cache-hit"]?.value);
@@ -717,7 +728,6 @@ it("limits npm workers to one only on exact Linux ARM64 cache hits", async () =>
     }
   }
 
-  const jobs = workflows.find(({ file }) => file === "ci.yml")?.workflow.jobs;
   for (const name of [
     "static",
     "static-deep",
@@ -730,12 +740,7 @@ it("limits npm workers to one only on exact Linux ARM64 cache hits", async () =>
     "reconstruction-readiness",
     "docs",
   ]) {
-    const job = jobs?.[name];
-    const cache = job?.steps?.find(
-      (step) => step.uses === "./.github/actions/npm-cache",
-    );
-    const id = z.string().parse(cache?.id);
-    const install = job?.steps?.find((step) => step.run === "npm ci");
+    const { job, install, id } = npmInstall(name);
     const { UV_THREADPOOL_SIZE: workers } = z
       .object({ UV_THREADPOOL_SIZE: z.string() })
       .parse(install?.env);
@@ -1228,6 +1233,31 @@ it("publishes each hosted npm download cache from one writer", async () => {
   });
 });
 
+it("limits the npm heap only on exact macOS download cache hits", () => {
+  for (const name of ["package-e2e", "apple-artifacts"]) {
+    const { job, install, id } = npmInstall(name);
+    const { NODE_OPTIONS: expression } = z
+      .object({ NODE_OPTIONS: z.string() })
+      .parse(install?.env);
+    const inherited = name === "package-e2e" ? "--max-old-space-size=1024" : "";
+    expect(job?.env?.NODE_OPTIONS ?? "").toBe(inherited);
+    const options = (os: string, hit: string) =>
+      evaluatePolicy(expression, {
+        env: { NODE_OPTIONS: inherited },
+        runner: { os },
+        steps: { [id]: { outputs: { "cache-hit": hit } } },
+      });
+    expect(options("macOS", "true")).toBe(
+      name === "package-e2e"
+        ? "--max-semi-space-size=16 --max-old-space-size=1024"
+        : "--max-semi-space-size=16",
+    );
+    expect(options("macOS", "false")).toBe(inherited);
+    expect(options("macOS", "")).toBe(inherited);
+    expect(options("Linux", "true")).toBe(inherited);
+  }
+});
+
 it("keeps the package verifier's worker pool independent of npm ci", () => {
   const ci = workflows.find(({ file }) => file === "ci.yml");
   const job = ci?.workflow.jobs?.["package-e2e"];
@@ -1236,6 +1266,7 @@ it("keeps the package verifier's worker pool independent of npm ci", () => {
     (step) => step.run === "npm run verify:package",
   );
   expect(verify).not.toHaveProperty("env.UV_THREADPOOL_SIZE");
+  expect(verify).not.toHaveProperty("env.NODE_OPTIONS");
 });
 
 it("passes the npm cache owner's selected path to package installation", async () => {
