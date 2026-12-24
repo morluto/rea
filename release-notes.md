@@ -4563,6 +4563,7 @@
 * **cli:** compare the host path in the alias diagnostic ([#20181](https://github.com/morluto/rea/issues/20181)) ([6643ebd](https://github.com/morluto/rea/commit/6643ebdfcd6c966eb1ffedb226b3bc1ca86fdc1a))
 * **cli:** cover nested cache cleanup and partial observations ([7173132](https://github.com/morluto/rea/commit/71731324d9d4ab7e1b93ca15167b80e4f19531b8))
 * **cli:** cover update notice version precedence and opt-outs ([#19029](https://github.com/morluto/rea/issues/19029)) ([b553e8b](https://github.com/morluto/rea/commit/b553e8bb83e8224afc194f76b049a40d0a3ebaba))
+* **cli:** drop repeated process launches ([#24095](https://github.com/morluto/rea/issues/24095)) ([6509837](https://github.com/morluto/rea/commit/65098378753ec90210c1e21fe59afa9471f63ce4))
 * **cli:** exercise linked cache directories with Windows junctions ([d838aa8](https://github.com/morluto/rea/commit/d838aa8717181c56d2a8490e3e15e1bc08b21dd5))
 * **cli:** exercise YAML document formatting capacity ([#22736](https://github.com/morluto/rea/issues/22736)) ([4f79258](https://github.com/morluto/rea/commit/4f792580986929039cd2a0bb7ab11c8ef9a26849))
 * **cli:** expect the keyed archive paging default ([#19399](https://github.com/morluto/rea/issues/19399)) ([a92e07a](https://github.com/morluto/rea/commit/a92e07ae460c215825200c09a00e5dac7b18f9b3))
