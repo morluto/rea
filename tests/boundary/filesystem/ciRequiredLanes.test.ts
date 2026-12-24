@@ -574,15 +574,20 @@ it("delivers the built distribution to both shard jobs and SQLite while keeping 
   );
   expect(new Set(restore).size).toBe(1);
   const root = await createTestTempDirectory("rea-ci-dist-");
-  const prepare = async (source: string) => {
+  const prepare = async (source: string, setup = "") => {
     const output = join(root, source || "ci");
-    await executeWorkflowFixture("bash", ["-ec", z.string().parse(pack.run)], {
-      cwd: root,
-      env: workflowFixtureEnvironment({
-        RELEASE_SOURCE: source,
-        GITHUB_OUTPUT: output,
-      }),
-    });
+    await writeFile(output, "");
+    await executeWorkflowFixture(
+      "bash",
+      ["-ec", setup + z.string().parse(pack.run)],
+      {
+        cwd: root,
+        env: workflowFixtureEnvironment({
+          RELEASE_SOURCE: source,
+          GITHUB_OUTPUT: output,
+        }),
+      },
+    );
     return (await readFile(output, "utf8")).trim();
   };
   const run = () =>
@@ -593,13 +598,25 @@ it("delivers the built distribution to both shard jobs and SQLite while keeping 
   await writeFile(join(root, file), "export default 42;");
   expect(await prepare("release")).toBe("path=dist/");
   expect(await readdir(root)).not.toContain("rea-test-dist.tar");
+  const isolated = `
+    PATH=/dev/null
+    tar() {
+      if [[ $1 == --use-compress-program=zstd* ]]; then zstd
+      else [[ $1 == -cf ]]; fi
+    }
+  `;
+  expect(await prepare("", isolated)).toBe("path=rea-test-dist.tar");
+  const withZstd = (status: number) =>
+    prepare("", isolated + `zstd() { return ${status}; }\n`);
+  await expect(withZstd(42)).rejects.toMatchObject({ code: 42 });
+  expect(await readFile(join(root, "ci"), "utf8")).toBe("");
+  const compressed = "zip_level=1\npath=rea-test-dist.tar";
+  expect(await withZstd(0)).toBe(compressed);
   const { stdout: zstd } = await executeWorkflowFixture("bash", [
     "-c",
     "command -v zstd || true",
   ]);
-  expect(await prepare("")).toBe(
-    zstd ? "zip_level=1\npath=rea-test-dist.tar" : "path=rea-test-dist.tar",
-  );
+  expect(await prepare("")).toBe(zstd ? compressed : "path=rea-test-dist.tar");
   if (zstd) {
     const archive = await readFile(join(root, "rea-test-dist.tar"));
     expect(archive.subarray(0, 4).toString("hex")).toBe("28b52ffd");
