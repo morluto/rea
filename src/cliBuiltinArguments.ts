@@ -48,6 +48,7 @@ const cliTimingFlagValue = (token: string): boolean | undefined =>
 
 export interface CliGlobalArguments {
   readonly arguments: readonly string[];
+  readonly globalsEnd: number;
   readonly command: readonly string[];
   readonly commandIndices: readonly number[];
   readonly flags: ReadonlySet<string>;
@@ -171,17 +172,13 @@ export const parseCliGlobalArguments = (
   const outputValues: { readonly flag: string; readonly index: number }[] = [];
   const timingIndices: number[] = [];
   let timings = false;
+  let globalsEnd = normalized.length;
   for (let index = 0; index < normalized.length; index += 1) {
     const argument = normalized[index]!;
     const next = normalized[index + 1];
-    if (!optionValues.has(index)) {
-      if (argument === "--") {
-        for (; index < normalized.length; index += 1) {
-          command.push(normalized[index]!);
-          commandIndices.push(index);
-        }
-        break;
-      }
+    if (index < globalsEnd && argument === "--" && !optionValues.has(index))
+      globalsEnd = index;
+    if (index < globalsEnd && !optionValues.has(index)) {
       const timing = cliTimingFlagValue(argument);
       if (timing !== undefined) {
         flags.add(argument);
@@ -208,6 +205,7 @@ export const parseCliGlobalArguments = (
   }
   return {
     arguments: normalized,
+    globalsEnd,
     command,
     commandIndices,
     flags,
