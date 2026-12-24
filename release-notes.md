@@ -2368,6 +2368,7 @@
 * **ci:** reuse the packaged process helper in Apple tests ([#21164](https://github.com/morluto/rea/issues/21164)) ([74db565](https://github.com/morluto/rea/commit/74db56554562794ed3051e3333a653d249f22989))
 * **ci:** reuse timing history from verified portable jobs ([#20656](https://github.com/morluto/rea/issues/20656)) ([dbe769f](https://github.com/morluto/rea/commit/dbe769f04511248dca3c95008c2d237d1354e0ad))
 * **ci:** reuse validated coverage locations across matching shards ([#23519](https://github.com/morluto/rea/issues/23519)) ([86ba099](https://github.com/morluto/rea/commit/86ba099080ce5b5b65dd69541c2724ffbe5526ec))
+* **ci:** reuse Vitest discovery for exact test runs ([#23988](https://github.com/morluto/rea/issues/23988)) ([5f3db08](https://github.com/morluto/rea/commit/5f3db084f30d2fa1c54700dcfe1e85937e99ca90))
 * **ci:** reuse warm ARM64 install settings across CI jobs ([#23937](https://github.com/morluto/rea/issues/23937)) ([65b2d6d](https://github.com/morluto/rea/commit/65b2d6dbaf81e3c567fa48c1e10534ed6e4466f3))
 * **ci:** reuse worker loads when scoring test shards ([#23640](https://github.com/morluto/rea/issues/23640)) ([6759d70](https://github.com/morluto/rea/commit/6759d70a7feba72d60a4fcacb73ae90aef2c130d))
 * **ci:** run affected Apple tests for test-only pull requests ([#20779](https://github.com/morluto/rea/issues/20779)) ([fe43bca](https://github.com/morluto/rea/commit/fe43bca4f833603dde3ed9f8da2d7f12b7a664fa))
