@@ -3,18 +3,24 @@ import { expect, it } from "vitest";
 import { verifyPackageInstall } from "../../../scripts/verify-package-install.mjs";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
+const oldSpace = "--max-old-space-size=1024";
+const callerChoice = "--max-semi-space-size=24";
+
+const macOS = { GITHUB_ACTIONS: "true", RUNNER_OS: "macOS" };
+
 it.each([
-  ["true", "macOS", "4", "--max-semi-space-size=16 --max-old-space-size=1024"],
-  ["true", "Linux", "2", "--max-old-space-size=1024"],
-  ["false", "macOS", "2", "--max-old-space-size=1024"],
+  [macOS, undefined, "4", "--max-semi-space-size=16"],
+  [macOS, oldSpace, "4", `--max-semi-space-size=16 ${oldSpace}`],
+  [macOS, callerChoice, "4", `--max-semi-space-size=16 ${callerChoice}`],
+  [{ ...macOS, RUNNER_OS: "Linux" }, oldSpace, "2", oldSpace],
+  [{ ...macOS, GITHUB_ACTIONS: "false" }, oldSpace, "2", oldSpace],
 ])(
-  "scopes package install and repack settings to npm (Actions %s, %s)",
-  async (actions, os, workers, nodeOptions) => {
+  "scopes package install and repack settings to npm (%j, NODE_OPTIONS %s)",
+  async (runner, inherited, workers, nodeOptions) => {
     const workspace = await createTestTempDirectory("rea-install-");
     const environment = Object.freeze({
-      GITHUB_ACTIONS: actions,
-      RUNNER_OS: os,
-      NODE_OPTIONS: "--max-old-space-size=1024",
+      ...runner,
+      ...(inherited === undefined ? {} : { NODE_OPTIONS: inherited }),
       UV_THREADPOOL_SIZE: "2",
       HOME: workspace,
     });
