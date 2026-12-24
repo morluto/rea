@@ -99,6 +99,7 @@ import {
   isUnmodifiedImportMetaUrl,
 } from "./javascriptSemanticGlobalReference.js";
 import { semanticConsumerMemo } from "./javascriptSemanticConsumer.js";
+import { receiverMayBeHostModule } from "./javascriptCommonJsHostModule.js";
 import { evaluateSemanticExpressionProvenance } from "./javascriptSemanticValues.js";
 
 const possibleCommonJsDelegateWriteStates =
@@ -1852,7 +1853,8 @@ const writesModuleRequire = (
     if (
       resolution === "possible" ||
       (resolution === "incomplete" &&
-        !hasClosedLocalReceiverSources(receiver, node, state))
+        !hasClosedLocalReceiverSources(receiver, node, state) &&
+        receiverMayBeHostModule(receiver, state))
     )
       writes.push(node);
   };
