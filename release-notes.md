@@ -4665,6 +4665,7 @@
 * **javascript:** move the last two socket-acquisition cases onto the shared fixture ([e4898d6](https://github.com/morluto/rea/commit/e4898d6da131fc2b327e9d1632026b4d0f8ed456))
 * **javascript:** reuse fingerprint order fixture ([#18851](https://github.com/morluto/rea/issues/18851)) ([b9596f9](https://github.com/morluto/rea/commit/b9596f9bebf20ae76e453c46aacea695f19ff952))
 * **javascript:** run cache worker cases after the build ([#19486](https://github.com/morluto/rea/issues/19486)) ([932ee53](https://github.com/morluto/rea/commit/932ee532ee8559c63de664900601c9797e97b076))
+* **javascript:** run each source scenario through one surface ([#24087](https://github.com/morluto/rea/issues/24087)) ([105cb53](https://github.com/morluto/rea/commit/105cb53506532b928d696b2388eb82b3b1634dd8))
 * **javascript:** run Supabase worker cases in the built suite ([#19450](https://github.com/morluto/rea/issues/19450)) ([3eb729b](https://github.com/morluto/rea/commit/3eb729b8db8836b60d3b94b731b9590201e1d770))
 * **javascript:** share socket resource analysis fixture ([4101cbe](https://github.com/morluto/rea/commit/4101cbe081f2dfa0f6470634bf6559d205131241))
 * **javascript:** share the socket acquisition helper across four cases ([#17603](https://github.com/morluto/rea/issues/17603)) ([e4898d6](https://github.com/morluto/rea/commit/e4898d6da131fc2b327e9d1632026b4d0f8ed456))
