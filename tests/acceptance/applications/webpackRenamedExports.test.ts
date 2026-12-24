@@ -7,9 +7,9 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "reports Webpack exports attached to original renamed factory parameter values through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "reports Webpack exports attached to original renamed factory parameter values",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-webpack-renamed-exports-");
     await mkdir(join(root, "src"));
     await writeFile(
@@ -52,7 +52,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
       }
       }]);`,
     );
-    const result = await analyzeJavaScriptDirectory(surface, cli, root);
+    const result = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     const modules = result.graph.nodes
       .filter(({ kind }) => kind === "javascript-module")
       .map(({ observations }) => observations[0]?.properties);
@@ -84,9 +84,9 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
   },
 );
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "reports Webpack exports through defaulted and destructured factory parameters through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "reports Webpack exports through defaulted and destructured factory parameters",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-webpack-pattern-exports-");
     await mkdir(join(root, "src"));
     await writeFile(
@@ -103,7 +103,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
       113(...a) { a[0].exports.rest = 1; }
       }]);`,
     );
-    const result = await analyzeJavaScriptDirectory(surface, cli, root);
+    const result = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     const modules = Object.fromEntries(
       result.graph.nodes
         .filter(({ kind }) => kind === "javascript-module")

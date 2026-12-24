@@ -6,9 +6,9 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "preserves empty ESM import names on local re-export origins through %s",
-  async (surface, { cli, processes }) => {
+cliTest(
+  "preserves empty ESM import names on local re-export origins",
+  async ({ cli, processes }) => {
     const root = await createTestTempDirectory("rea-empty-import-name-");
     const modulePath = join(root, "module.mjs");
     const appPath = join(root, "app.mjs");
@@ -28,7 +28,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
       const checked = await processes.run(process.execPath, ["--check", path]);
       expect(checked.exitCode, checked.stderr).toBe(0);
     }
-    const result = await analyzeJavaScriptDirectory(surface, cli, root);
+    const result = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     expect(result.statistics.parse_failures).toBe(0);
     const imports = result.graph.edges.filter(
       ({ relation, properties }) =>

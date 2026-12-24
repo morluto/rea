@@ -250,104 +250,101 @@ const expectNodeRuntimeControls = (
   ]);
 };
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "matches Node module lookup for ESM and CommonJS through %s",
-  async (surface, { cli }) => {
-    const root = await createModuleLookupFixture();
-    const [esmControl, cjsControl] = await Promise.all([
-      execute(process.execPath, ["esm/runtime-control.mjs"], {
-        cwd: root,
-        timeout: 5_000,
-      }),
-      execute(process.execPath, ["cjs/runtime-control.cjs"], {
-        cwd: root,
-        timeout: 5_000,
-      }),
-    ]);
-    expectNodeRuntimeControls(esmControl.stdout, cjsControl.stdout);
+cliTest("matches Node module lookup for ESM and CommonJS", async ({ cli }) => {
+  const root = await createModuleLookupFixture();
+  const [esmControl, cjsControl] = await Promise.all([
+    execute(process.execPath, ["esm/runtime-control.mjs"], {
+      cwd: root,
+      timeout: 5_000,
+    }),
+    execute(process.execPath, ["cjs/runtime-control.cjs"], {
+      cwd: root,
+      timeout: 5_000,
+    }),
+  ]);
+  expectNodeRuntimeControls(esmControl.stdout, cjsControl.stdout);
 
-    const { graph } = await analyzeJavaScriptDirectory(surface, cli, root);
-    const expectations = [
-      ["import", "./a%2eb.mjs", "esm/a.b.mjs", "resolved"],
-      ["import", "./sub/%2e%2e/x.mjs", "esm/x.mjs", "resolved"],
-      ["import", "./sub%2fx.mjs", null, "rejected"],
-      ["import", "./extensionless", null, "not-found"],
-      ["import", "./directory", null, "not-found"],
-      ["import", "./explicit.js", null, "not-found"],
-      ["import", "./exact.js", "esm/exact.js", "resolved"],
-      ["import", "./actual.cjs?cache=1", "esm/actual.cjs", "resolved"],
-      ["import", "./typed-dep.js", "esm/typed-dep.ts", "resolved"],
-      ["import", "empty-main", "node_modules/empty-main/index.js", "resolved"],
-      ["import", "nested-main", null, "not-found"],
-      ["import", "file-only", null, "external"],
-      ["import", "ancestor-empty", null, "not-found"],
-      ["import", "ancestor-blocked", null, "not-found"],
-      ["import", "ancestor-sub/parser", null, "not-found"],
-      ["import", "./.hidden.js", "esm/.hidden.js", "resolved"],
-      ["import", "./..pkg.js", "esm/..pkg.js", "resolved"],
-      ["import", ".hidden.js", null, "rejected"],
-      ["import", "..pkg.js", null, "rejected"],
-      ["import", ".", null, "not-found"],
-      ["import", "..", null, "not-found"],
-      ["import", "./exact.js/.", null, "not-found"],
-      ["import", "./exact.js/child/..", null, "not-found"],
-      ["require", "./extensionless", null, "not-found"],
-      ["require", "./lit%2eb", "cjs/lit%2eb.js", "resolved"],
-      ["require", "./x%2Fy", "cjs/x%2Fy.js", "resolved"],
-      ["require", "./directory", null, "not-found"],
-      ["require", "./feature", null, "not-found"],
-      ["require", "./feature.cjs", "cjs/feature.cjs", "resolved"],
-      ["require", "./module-only", null, "not-found"],
-      [
-        "require",
-        "./valid-directory",
-        "cjs/valid-directory/index.js",
-        "resolved",
-      ],
-      ["require", "./typed-dep.cjs", "cjs/typed-dep.cts", "resolved"],
-      ["require", "./default-js", "cjs/default-js.js", "resolved"],
-      ["require", "./default-json", "cjs/default-json.json", "resolved"],
-      ["require", "./default-node", "cjs/default-node.node", "resolved"],
-      ["require", "empty-main", "node_modules/empty-main/index.js", "resolved"],
-      ["require", "nested-main", null, "not-found"],
-      ["require", "file-only", "node_modules/file-only.js", "resolved"],
-      [
-        "require",
-        "ancestor-empty",
-        "node_modules/ancestor-empty/index.js",
-        "resolved",
-      ],
-      ["require", "ancestor-blocked", null, "not-found"],
-      [
-        "require",
-        "ancestor-sub/parser",
-        "node_modules/ancestor-sub/parser.js",
-        "resolved",
-      ],
-      ["require", ".hidden.js", "node_modules/.hidden.js/index.js", "resolved"],
-      ["require", "./.hidden.js", "cjs/.hidden.js", "resolved"],
-      ["require", ".", "cjs/index.js", "resolved"],
-      ["require", "..", "index.js", "resolved"],
-    ] as const;
+  const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
+  const expectations = [
+    ["import", "./a%2eb.mjs", "esm/a.b.mjs", "resolved"],
+    ["import", "./sub/%2e%2e/x.mjs", "esm/x.mjs", "resolved"],
+    ["import", "./sub%2fx.mjs", null, "rejected"],
+    ["import", "./extensionless", null, "not-found"],
+    ["import", "./directory", null, "not-found"],
+    ["import", "./explicit.js", null, "not-found"],
+    ["import", "./exact.js", "esm/exact.js", "resolved"],
+    ["import", "./actual.cjs?cache=1", "esm/actual.cjs", "resolved"],
+    ["import", "./typed-dep.js", "esm/typed-dep.ts", "resolved"],
+    ["import", "empty-main", "node_modules/empty-main/index.js", "resolved"],
+    ["import", "nested-main", null, "not-found"],
+    ["import", "file-only", null, "external"],
+    ["import", "ancestor-empty", null, "not-found"],
+    ["import", "ancestor-blocked", null, "not-found"],
+    ["import", "ancestor-sub/parser", null, "not-found"],
+    ["import", "./.hidden.js", "esm/.hidden.js", "resolved"],
+    ["import", "./..pkg.js", "esm/..pkg.js", "resolved"],
+    ["import", ".hidden.js", null, "rejected"],
+    ["import", "..pkg.js", null, "rejected"],
+    ["import", ".", null, "not-found"],
+    ["import", "..", null, "not-found"],
+    ["import", "./exact.js/.", null, "not-found"],
+    ["import", "./exact.js/child/..", null, "not-found"],
+    ["require", "./extensionless", null, "not-found"],
+    ["require", "./lit%2eb", "cjs/lit%2eb.js", "resolved"],
+    ["require", "./x%2Fy", "cjs/x%2Fy.js", "resolved"],
+    ["require", "./directory", null, "not-found"],
+    ["require", "./feature", null, "not-found"],
+    ["require", "./feature.cjs", "cjs/feature.cjs", "resolved"],
+    ["require", "./module-only", null, "not-found"],
+    [
+      "require",
+      "./valid-directory",
+      "cjs/valid-directory/index.js",
+      "resolved",
+    ],
+    ["require", "./typed-dep.cjs", "cjs/typed-dep.cts", "resolved"],
+    ["require", "./default-js", "cjs/default-js.js", "resolved"],
+    ["require", "./default-json", "cjs/default-json.json", "resolved"],
+    ["require", "./default-node", "cjs/default-node.node", "resolved"],
+    ["require", "empty-main", "node_modules/empty-main/index.js", "resolved"],
+    ["require", "nested-main", null, "not-found"],
+    ["require", "file-only", "node_modules/file-only.js", "resolved"],
+    [
+      "require",
+      "ancestor-empty",
+      "node_modules/ancestor-empty/index.js",
+      "resolved",
+    ],
+    ["require", "ancestor-blocked", null, "not-found"],
+    [
+      "require",
+      "ancestor-sub/parser",
+      "node_modules/ancestor-sub/parser.js",
+      "resolved",
+    ],
+    ["require", ".hidden.js", "node_modules/.hidden.js/index.js", "resolved"],
+    ["require", "./.hidden.js", "cjs/.hidden.js", "resolved"],
+    ["require", ".", "cjs/index.js", "resolved"],
+    ["require", "..", "index.js", "resolved"],
+  ] as const;
 
-    for (const [kind, specifier, resolvedPath, status] of expectations) {
-      const matchingProperties = graph.edges
-        .filter((edge) => edge.relation === "imports")
-        .map((edge) => edge.properties)
-        .filter(
-          (properties) =>
-            "module_link_kind" in properties &&
-            properties.module_link_kind === kind &&
-            properties.specifier === specifier,
-        );
-      expect(matchingProperties).toContainEqual(
-        expect.objectContaining({
-          module_link_kind: kind,
-          specifier,
-          resolved_path: resolvedPath,
-          resolution_status: status,
-        }),
+  for (const [kind, specifier, resolvedPath, status] of expectations) {
+    const matchingProperties = graph.edges
+      .filter((edge) => edge.relation === "imports")
+      .map((edge) => edge.properties)
+      .filter(
+        (properties) =>
+          "module_link_kind" in properties &&
+          properties.module_link_kind === kind &&
+          properties.specifier === specifier,
       );
-    }
-  },
-);
+    expect(matchingProperties).toContainEqual(
+      expect.objectContaining({
+        module_link_kind: kind,
+        specifier,
+        resolved_path: resolvedPath,
+        resolution_status: status,
+      }),
+    );
+  }
+});

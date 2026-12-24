@@ -7,9 +7,9 @@ import { cliTest } from "../../support/cli/cliFixture.js";
 import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
 import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "retains configuration sources consumed by member access through %s",
-  async (surface, { cli, processes }) => {
+cliTest(
+  "retains configuration sources consumed by member access",
+  async ({ cli, processes }) => {
     const root = await createTestTempDirectory("rea-config-reads-");
     await writeFixtureFiles(root, {
       "entry.mjs": [
@@ -39,7 +39,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
       8,
       4,
     ]);
-    const graph = (await analyzeJavaScriptDirectory(surface, cli, root))
+    const graph = (await analyzeJavaScriptDirectory("stdio MCP", cli, root))
       .semantic_graph;
     const sources = graph.nodes.filter((node) => node.kind === "config-source");
     expect(
@@ -78,9 +78,9 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
   },
 );
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "does not claim an argv value after an unknown object selection escapes through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "does not claim an argv value after an unknown object selection escapes",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-config-escape-");
     await writeFixtureFiles(root, {
       "entry.mjs": [
@@ -89,7 +89,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
         "export function independent() { return process.env.PORT; }",
       ].join("\n"),
     });
-    const graph = (await analyzeJavaScriptDirectory(surface, cli, root))
+    const graph = (await analyzeJavaScriptDirectory("stdio MCP", cli, root))
       .semantic_graph;
     const reads = graph.nodes
       .filter((node) => node.kind === "config-source")

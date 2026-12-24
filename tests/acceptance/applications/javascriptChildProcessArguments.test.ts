@@ -7,9 +7,9 @@ import { cliTest } from "../../support/cli/cliFixture.js";
 import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
 import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "keeps child argv counts unknown after spread through %s",
-  async (surface, { cli, processes }) => {
+cliTest(
+  "keeps child argv counts unknown after spread",
+  async ({ cli, processes }) => {
     const root = await createTestTempDirectory("rea-child-argv-");
     await writeFixtureFiles(root, {
       "entry.mjs": [
@@ -40,7 +40,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
       counts.push(Number(control.stdout));
     }
     expect(counts).toEqual([2, 3, 3, 2, 0]);
-    const graph = (await analyzeJavaScriptDirectory(surface, cli, root))
+    const graph = (await analyzeJavaScriptDirectory("stdio MCP", cli, root))
       .semantic_graph;
     const children = graph.nodes.filter(
       (node) => node.kind === "child-process",

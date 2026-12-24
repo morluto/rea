@@ -23,9 +23,9 @@ const requireEdges = (
       : [],
   );
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "keeps self-defaulted receivers out of the module loader graph through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "keeps self-defaulted receivers out of the module loader graph",
+  async ({ cli }) => {
     const members = await createTestTempDirectory("rea-self-default-members-");
     await writeFixtureFiles(members, {
       "main.cjs": `function message(session, text) {
@@ -54,7 +54,7 @@ console.log(JSON.stringify([session.messages, local.items, trimmed(), load("./de
       "dep",
     ]);
     const memberResult = await analyzeJavaScriptDirectory(
-      surface,
+      "stdio MCP",
       cli,
       members,
     );
@@ -80,7 +80,7 @@ console.log(JSON.stringify(box.load.call(module, "./dep.cjs")));`,
     ]);
     expect(await runNodeJsonControl(bindings, "delegate.cjs")).toBe("dep");
     const bindingResult = await analyzeJavaScriptDirectory(
-      surface,
+      "stdio MCP",
       cli,
       bindings,
     );

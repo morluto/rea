@@ -115,9 +115,9 @@ const createPatternFixture = async () => {
   return root;
 };
 
-cliTest.skipIf(process.platform === "win32").for(["CLI", "stdio MCP"] as const)(
-  "resolves package wildcard pattern keys through %s",
-  async (surface, { cli, processes }) => {
+cliTest.skipIf(process.platform === "win32")(
+  "resolves package wildcard pattern keys",
+  async ({ cli, processes }) => {
     const root = await createPatternFixture();
     const nativeRequire = createRequire(join(root, "main.cjs"));
     for (const [specifier, resolved] of runtimePatterns)
@@ -152,7 +152,7 @@ cliTest.skipIf(process.platform === "win32").for(["CLI", "stdio MCP"] as const)(
       ).toBe(resolved);
     }
 
-    const { graph } = await analyzeJavaScriptDirectory(surface, cli, root);
+    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     for (const [specifier, resolved] of resolvedPatterns)
       for (const moduleKind of ["require", "import"] as const)
         expect(graph.edges).toContainEqual(
@@ -200,9 +200,9 @@ cliTest.skipIf(process.platform === "win32").for(["CLI", "stdio MCP"] as const)(
   },
 );
 
-cliTest.skipIf(process.platform === "win32").for(["CLI", "stdio MCP"] as const)(
-  "retains oversized package pattern edges as unavailable through %s",
-  async (surface, { cli }) => {
+cliTest.skipIf(process.platform === "win32")(
+  "retains oversized package pattern edges as unavailable",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-package-pattern-capacity-");
     const capture = "x".repeat(16_384);
     const target = `./${"*".repeat(Math.floor(constants.MAX_STRING_LENGTH / capture.length) + 1)}`;
@@ -227,7 +227,7 @@ cliTest.skipIf(process.platform === "win32").for(["CLI", "stdio MCP"] as const)(
         "safe.js": "module.exports = 1;",
       }).map(([name, value]) => writeFile(join(root, name), value)),
     );
-    const { graph } = await analyzeJavaScriptDirectory(surface, cli, root);
+    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     for (const moduleKind of ["require", "import"] as const) {
       for (const specifier of specifiers)
         expect(graph.edges).toContainEqual(

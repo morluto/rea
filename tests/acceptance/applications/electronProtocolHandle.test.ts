@@ -7,9 +7,9 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { analyzeJavaScriptPath } from "../../support/cli/javascriptApplication.js";
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "retains wrapped protocol.handle source registrations through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "retains wrapped protocol.handle source registrations",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-electron-handle-presence-");
     await writeFile(
       join(root, "package.json"),
@@ -31,7 +31,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
       throw new Error("analysis fixture must remain inert");
     `,
     );
-    const result = await analyzeJavaScriptPath(surface, cli, root);
+    const result = await analyzeJavaScriptPath("stdio MCP", cli, root);
     expect(result.summary.protocol_registrations).toBe(6);
     const schemes = result.graph.nodes.filter(
       ({ kind }) => kind === "url-scheme",

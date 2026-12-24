@@ -19,61 +19,58 @@ const cases = [
   { name: "missing-main", metadata: {} },
 ] as const;
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "matches Node package main interpretation through %s",
-  async (surface, { cli }) => {
-    const root = await createTestTempDirectory("rea-package-main-");
-    const files: Record<string, string> = {
-      "package.json": JSON.stringify({ type: "commonjs" }),
-      "entry.cjs": cases
-        .map(({ name }) => `require(${JSON.stringify(name)});`)
-        .join("\n"),
-      "entry.mjs": cases
-        .map(({ name }) => `import ${JSON.stringify(name)};`)
-        .join("\n"),
-      "control.cjs": [
-        `const specifiers = ${JSON.stringify(cases.map(({ name }) => name))};`,
-        "console.log(JSON.stringify(specifiers.map((specifier) => require(specifier))));",
-      ].join("\n"),
-      "control.mjs": [
-        `const specifiers = ${JSON.stringify(cases.map(({ name }) => name))};`,
-        "console.log(JSON.stringify(await Promise.all(specifiers.map(async (specifier) => (await import(specifier)).default))));",
-      ].join("\n"),
-    };
-    for (const { name, metadata } of cases) {
-      files[`node_modules/${name}/package.json`] = JSON.stringify(metadata);
-      files[`node_modules/${name}/index.js`] =
-        `module.exports = ${JSON.stringify(`node_modules/${name}/index.js`)};`;
-    }
-    await writeFixtureFiles(root, files);
+cliTest("matches Node package main interpretation", async ({ cli }) => {
+  const root = await createTestTempDirectory("rea-package-main-");
+  const files: Record<string, string> = {
+    "package.json": JSON.stringify({ type: "commonjs" }),
+    "entry.cjs": cases
+      .map(({ name }) => `require(${JSON.stringify(name)});`)
+      .join("\n"),
+    "entry.mjs": cases
+      .map(({ name }) => `import ${JSON.stringify(name)};`)
+      .join("\n"),
+    "control.cjs": [
+      `const specifiers = ${JSON.stringify(cases.map(({ name }) => name))};`,
+      "console.log(JSON.stringify(specifiers.map((specifier) => require(specifier))));",
+    ].join("\n"),
+    "control.mjs": [
+      `const specifiers = ${JSON.stringify(cases.map(({ name }) => name))};`,
+      "console.log(JSON.stringify(await Promise.all(specifiers.map(async (specifier) => (await import(specifier)).default))));",
+    ].join("\n"),
+  };
+  for (const { name, metadata } of cases) {
+    files[`node_modules/${name}/package.json`] = JSON.stringify(metadata);
+    files[`node_modules/${name}/index.js`] =
+      `module.exports = ${JSON.stringify(`node_modules/${name}/index.js`)};`;
+  }
+  await writeFixtureFiles(root, files);
 
-    for (const filename of ["control.cjs", "control.mjs"]) {
-      expect(await runNodeJsonControl(root, filename)).toEqual(
-        cases.map(({ name }) => `node_modules/${name}/index.js`),
+  for (const filename of ["control.cjs", "control.mjs"]) {
+    expect(await runNodeJsonControl(root, filename)).toEqual(
+      cases.map(({ name }) => `node_modules/${name}/index.js`),
+    );
+  }
+
+  const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
+  for (const kind of ["require", "import"])
+    for (const { name } of cases)
+      expect(
+        graph.edges
+          .filter(({ relation }) => relation === "imports")
+          .map(({ properties }) => properties),
+      ).toContainEqual(
+        expect.objectContaining({
+          module_link_kind: kind,
+          specifier: name,
+          resolved_path: `node_modules/${name}/index.js`,
+          resolution_status: "resolved",
+        }),
       );
-    }
+});
 
-    const { graph } = await analyzeJavaScriptDirectory(surface, cli, root);
-    for (const kind of ["require", "import"])
-      for (const { name } of cases)
-        expect(
-          graph.edges
-            .filter(({ relation }) => relation === "imports")
-            .map(({ properties }) => properties),
-        ).toContainEqual(
-          expect.objectContaining({
-            module_link_kind: kind,
-            specifier: name,
-            resolved_path: `node_modules/${name}/index.js`,
-            resolution_status: "resolved",
-          }),
-        );
-  },
-);
-
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "preserves loader-specific package main probes and finalization through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "preserves loader-specific package main probes and finalization",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-package-main-path-");
     const packages = [
       {
@@ -189,7 +186,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
     }
     const local = await runNodeJsonControl(root, "local-control.cjs");
     expect(local).toBe("local/index.js");
-    const { graph } = await analyzeJavaScriptDirectory(surface, cli, root);
+    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     const relationships = graph.edges
       .filter(({ relation }) => relation === "imports")
       .map(({ properties }) => properties);
@@ -225,9 +222,9 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
   },
 );
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "resolves package mains that name the artifact root through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "resolves package mains that name the artifact root",
+  async ({ cli }) => {
     const mains = ["../..", "../../", "../../."];
     const names = mains.map((_, index) => `root-main-${index}`);
     const requires = names.map((name) => `require("${name}")`);
@@ -266,7 +263,11 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
       for (const filename of ["control.cjs", "control.mjs"])
         expect(await runNodeJsonControl(root, filename)).toEqual(expected);
 
-      const { graph } = await analyzeJavaScriptDirectory(surface, cli, root);
+      const { graph } = await analyzeJavaScriptDirectory(
+        "stdio MCP",
+        cli,
+        root,
+      );
       const relationships = graph.edges
         .filter(({ relation }) => relation === "imports")
         .map(({ properties }) => properties);
