@@ -342,6 +342,53 @@ export const elf32RelativeInitializers = (): Buffer => {
   return file;
 };
 
+export const elfArmRelocatableInitializers = (
+  slots: readonly { readonly kind: number; readonly symbol: 1 | 2 | 3 }[],
+): Buffer => {
+  const file = Buffer.alloc(0x400);
+  const strtab = cStringTable(["arm_ctor", "thumb_ctor", "external_ctor"]);
+  const shstr = cStringTable([
+    ".text",
+    ".init_array",
+    ".rel.init_array",
+    ".symtab",
+    ".strtab",
+    ".shstrtab",
+  ]);
+  elfIdent(file, 32, 1, 40);
+  file.writeUInt32LE(0x280, 32);
+  file.writeUInt16LE(52, 40);
+  file.writeUInt16LE(40, 46);
+  file.writeUInt16LE(7, 48);
+  file.writeUInt16LE(6, 50);
+  slots.forEach(({ kind, symbol }, index) => {
+    file.writeUInt32LE(index * 4, 0xa0 + index * 8);
+    file.writeUInt32LE((symbol << 8) | kind, 0xa4 + index * 8);
+  });
+  [
+    { value: 4, section: 1 },
+    { value: 9, section: 1 },
+    { value: 0, section: 0 },
+  ].forEach(({ value, section }, index) => {
+    const at = 0xd0 + index * 16;
+    file.writeUInt32LE(strtab.offsets[index] ?? 0, at);
+    file.writeUInt32LE(value, at + 4);
+    file.writeUInt8(section === 0 ? 0x10 : 0x12, at + 12);
+    file.writeUInt16LE(section, at + 14);
+  });
+  strtab.bytes.copy(file, 0x110);
+  shstr.bytes.copy(file, 0x150);
+  const name = (index: number): number => shstr.offsets[index] ?? 0;
+  shdr32(file, 1, name(0), 1, 6, 0, 0x60, 16);
+  shdr32(file, 2, name(1), 14, 3, 0, 0x80, slots.length * 4);
+  shdr32(file, 3, name(2), 9, 0x40, 0, 0xa0, slots.length * 8, 4, 8);
+  file.writeUInt32LE(2, 0x280 + 3 * 40 + 28);
+  shdr32(file, 4, name(3), 2, 0, 0, 0xc0, 64, 5, 16);
+  shdr32(file, 5, name(4), 3, 0, 0, 0x110, strtab.bytes.length);
+  shdr32(file, 6, name(5), 3, 0, 0, 0x150, shstr.bytes.length);
+  return file;
+};
+
 export const elfRelocatableCtors = (): Buffer => {
   const file = Buffer.alloc(0x740);
   const strtab = cStringTable(["ctor", "init_b"]);

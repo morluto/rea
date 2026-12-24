@@ -756,12 +756,27 @@ describe("Electron members destructured from a Webpack external binding", () => 
     ["a renamed pattern", "const{BrowserWindow:W}=s;new W"],
     ["a two-hop alias", "const w=s;const{BrowserWindow}=w;new BrowserWindow"],
     ["a plain alias", "const w=s;new w.BrowserWindow"],
+    ["a member read", "const W=s.BrowserWindow;new W"],
+    ["a member read of an alias", "const w=s;const W=w.BrowserWindow;new W"],
   ])("follows the window class through %s", (_name, consumer) => {
-    expect(
-      electronOf(
-        bootstrap(EXTERNAL, `const s=n(45840);${consumer}({${WINDOW}});`),
-      ).browser_windows,
-    ).toMatchObject([{ preload_path: "./p.js" }]);
+    const source = bootstrap(
+      EXTERNAL,
+      `const s=n(45840);${consumer}({${WINDOW}});`,
+    );
+    let windows = 0;
+    runInNewContext(source, {
+      require: () => ({
+        BrowserWindow: class {
+          constructor() {
+            windows += 1;
+          }
+        },
+      }),
+    });
+    expect(windows).toBe(1);
+    expect(electronOf(source).browser_windows).toMatchObject([
+      { preload_path: "./p.js" },
+    ]);
   });
 
   it.each([
@@ -772,6 +787,10 @@ describe("Electron members destructured from a Webpack external binding", () => 
     [
       "a guarded registration in a nested function",
       'const s=n(45840);const{app,ipcMain}=s;const init=()=>{if(!ipcMain||!app)return;ipcMain.on("chan",()=>{})};init();',
+    ],
+    [
+      "member reads in one var declaration",
+      'var s=n(45840),i=s.ipcMain;i.handle("chan",async()=>[]);',
     ],
   ])("follows destructured IPC through %s", (_name, consumer) => {
     expect(directIpc(bootstrap(EXTERNAL, consumer))).toMatchObject([
@@ -801,6 +820,23 @@ describe("Electron members destructured from a Webpack external binding", () => 
     [
       "a rebindable binding exposed to direct eval",
       "let s=n(45840);eval(code);const{BrowserWindow}=s;",
+    ],
+    [
+      "a member read of a reassigned external binding",
+      "let s=n(45840);s=other;const BrowserWindow=s.BrowserWindow;",
+    ],
+    [
+      "a member read of an overwritten class member",
+      "const s=n(45840);s.BrowserWindow=class{};const BrowserWindow=s.BrowserWindow;",
+    ],
+    ["a computed member read", "const s=n(45840);const BrowserWindow=s[key];"],
+    [
+      "a member read of a different table key",
+      "const s=n(45841);const BrowserWindow=s.BrowserWindow;",
+    ],
+    [
+      "a member read of an alias read before its source is initialized",
+      "var BrowserWindow=s.BrowserWindow;var s=n(45840);",
     ],
   ])("keeps %s unresolved", (_name, prefix) => {
     expect(

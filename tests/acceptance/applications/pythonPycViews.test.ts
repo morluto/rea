@@ -13,6 +13,7 @@ import {
   pythonPycSchema,
   type PythonPyc,
 } from "../../../src/domain/python/pythonPyc.js";
+import { createEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
 import { digestCanonicalValue } from "../../../src/domain/canonicalDigest.js";
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
 import {
@@ -268,6 +269,55 @@ cliTest(
     expect(offline.exitCode, offline.stderr).toBe(0);
     expect(viewContract.outputSchema.parse(offline.json)).toEqual(page);
     await assertSparseSelectors(call, source);
+
+    const { trailing_bytes: trailingBytes, ...legacyCoverage } =
+      completeReport.coverage;
+    expect(trailingBytes).toBe(0);
+    const legacy = createEvidence(
+      fileSubjectTarget(parent.subject),
+      parent.provider,
+      {
+        operation: parent.operation,
+        parameters: parent.parameters,
+        confidence: parent.confidence,
+        locations: parent.locations,
+        limitations: parent.limitations,
+        result: { ...completeReport, coverage: legacyCoverage },
+      },
+    );
+    const legacyBundle = join(root, "legacy.bundle.json");
+    await writeFile(
+      legacyBundle,
+      JSON.stringify(createEvidenceBundle([legacy])),
+    );
+    const legacyOffline = await run({
+      arguments: inspectViewBundleArgs(
+        {
+          source: {
+            kind: "retained-evidence",
+            evidence_id: legacy.evidence_id,
+          },
+          view,
+        },
+        legacyBundle,
+      ),
+    });
+    expect(
+      legacyOffline.exitCode,
+      legacyOffline.stdout + legacyOffline.stderr,
+    ).toBe(0);
+    const legacyMcp = await call("inspect_analysis_view", {
+      source: { kind: "inline", evidence: legacy },
+      view,
+    });
+    expect(legacyMcp.isError).not.toBe(true);
+    for (const evidence of [legacyOffline.json, legacyMcp.structuredContent])
+      expect(
+        viewContract.outputSchema.parse(evidence).normalized_result,
+      ).toMatchObject({
+        pyc: { coverage: { status: "complete", trailing_bytes: 0 } },
+        items: [{ source_index: 1, name: "same", qualname: "First.same" }],
+      });
 
     await assertImpossibleMarshalCounts(call, parent, completeReport);
   },

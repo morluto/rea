@@ -4980,6 +4980,24 @@ const createElfClientWithResult = (result: JsonValue) =>
 const referenceObservation = (value: JsonValue) => ({ value, limitations: [] });
 
 describe("Ghidra empty reference diagnostics", () => {
+  it.each([
+    ghidraEmptyXrefsLimitation,
+    ghidraEmptyIncomingReferencesLimitation,
+    ghidraEmptyDossierIncomingLimitation,
+  ])("points an empty result at checks this provider offers", (limitation) => {
+    const offered = new Set<string>(
+      provider()
+        .capabilities()
+        .filter(({ available }) => available)
+        .map(({ operation }) => operation),
+    );
+    const named = limitation.match(/\bsearch_\w+/gu) ?? [];
+    expect(new Set(named)).toEqual(
+      new Set(["search_bytes", "search_instructions"]),
+    );
+    expect(named.filter((operation) => !offered.has(operation))).toEqual([]);
+  });
+
   it("names unresolved references in the limitations of an empty xrefs result", async () => {
     const client = await createElfClientWithResult([]);
     try {

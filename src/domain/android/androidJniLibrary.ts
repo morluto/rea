@@ -78,6 +78,7 @@ const decodeJniModifiedUtf8 = (bytes: Uint8Array): string | undefined => {
 
 const methodName = (name: string): boolean =>
   name !== "" && !/[.;[/<>\0]/u.test(name);
+const FAST_JNI_PREFIX = "!";
 const methodDescriptor = (descriptor: string): boolean => {
   if (
     !dexDescriptorSchema.safeParse(descriptor).success ||
@@ -429,9 +430,13 @@ export const inspectAndroidJniLibrary = async (
             continue;
           const decodedName = stringAt(name.value);
           if (decodedName === undefined || !methodName(decodedName)) continue;
-          const descriptor = stringAt(signature.value);
-          if (descriptor === undefined || !methodDescriptor(descriptor))
-            continue;
+          const decodedSignature = stringAt(signature.value);
+          if (decodedSignature === undefined) continue;
+          const fastJni = decodedSignature.startsWith(FAST_JNI_PREFIX);
+          const descriptor = fastJni
+            ? decodedSignature.slice(FAST_JNI_PREFIX.length)
+            : decodedSignature;
+          if (!methodDescriptor(descriptor)) continue;
           if (++entries > MAXIMUM_TABLE_ENTRIES)
             throw new BinaryResourceFailure(
               "structure",
@@ -470,6 +475,7 @@ export const inspectAndroidJniLibrary = async (
             entry_index: table.entries.length,
             name: decodedName,
             descriptor,
+            ...(fastJni ? { signature_prefix: FAST_JNI_PREFIX } : {}),
             function_address: hex(fn.value),
             code_address: hex(code),
             function_file_offset: codeOffset,

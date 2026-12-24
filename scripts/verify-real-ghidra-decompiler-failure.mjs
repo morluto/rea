@@ -213,10 +213,7 @@ await withVerifierFixture(workspaceFixture, async () => {
   assert.equal(degraded.value.cachePolicy, "live");
   const dossier = degraded.value.value;
   assert.equal(dossier.facet_availability.pseudocode.available, false);
-  assert.ok(
-    dossier.facet_availability.pseudocode.reason.startsWith(`${injected}. `),
-    dossier.facet_availability.pseudocode.reason,
-  );
+  assert.equal(dossier.facet_availability.pseudocode.reason, `${injected}.`);
   assert.equal(dossier.pseudocode, "");
   assert.equal(dossier.native_api.available, false);
   assert.equal(dossier.native_value_flow.available, false);

@@ -19,7 +19,7 @@ import {
   javaClassFile,
   javaClassFileWithSize,
 } from "../fixtures/javaClassFile.js";
-import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
+import { lazyLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { readArtifactInspection } from "../support/cli/artifactInspection.js";
 import { cliTest } from "../support/cli/cliFixture.js";
@@ -28,6 +28,8 @@ import {
   parseArtifactInspectionEvidence,
   parseArtifactInventorySubstep,
 } from "../support/parseArtifactInspectionEvidence.js";
+
+const sharedMcp = lazyLocalToolsMcp();
 
 cliTest(
   "reports the class identity limit separately from verified member hashes through CLI and MCP",
@@ -48,7 +50,7 @@ cliTest(
     const { graph } = readArtifactInspection(
       await cli.run({ arguments: ["inspect-artifact", path, "--json"] }),
     );
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     const mcp = await callOk(call, "inspect_artifact", { path });
     expect(
       parseArtifactInventorySubstep(
@@ -85,7 +87,7 @@ cliTest.for(["jar", "zip"])(
   "distinguishes JVM classes from universal Mach-O files in %s inventory",
   async (extension, { cli }) => {
     const root = await createTestTempDirectory("rea-class-inventory-");
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     const large = javaClassFile(32_768, true);
     const classes = [
       ["Hello.class", javaClassFile()],
