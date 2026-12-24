@@ -16,8 +16,7 @@ const hitMaps = [
   ["b", "branchMap"],
 ];
 
-function matchingCounts(left, right, branch) {
-  if (!branch) return Number.isSafeInteger(left) && Number.isSafeInteger(right);
+function matchingBranchCounts(left, right) {
   if (
     !Array.isArray(left) ||
     !Array.isArray(right) ||
@@ -116,9 +115,20 @@ function alignedIds(merged, map, counters, { firstPair, packed, counterIds }) {
     );
     if (!table) return;
     ids[hits] = table;
-    for (let i = 0; i < table.size; i++) {
-      const key = counterId(table, i);
-      if (!matchingCounts(current[key], next[key], hits === "b")) return;
+    if (hits === "b") {
+      for (let i = 0; i < table.size; i++) {
+        const key = counterId(table, i);
+        if (!matchingBranchCounts(current[key], next[key])) return;
+      }
+    } else {
+      for (let i = 0; i < table.size; i++) {
+        const key = counterId(table, i);
+        if (
+          !Number.isSafeInteger(current[key]) ||
+          !Number.isSafeInteger(next[key])
+        )
+          return;
+      }
     }
     if (
       firstPair &&
