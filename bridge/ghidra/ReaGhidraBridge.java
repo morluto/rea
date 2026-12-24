@@ -265,6 +265,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
     private Integer decompileMaxPayloadMiB;
     private static final int MAX_DECOMPILE_PAYLOAD_MIB = Integer.MAX_VALUE >> 20;
     private static final String PAYLOAD_EXHAUSTED_DIAGNOSTIC = "Response buffer size exceeded";
+    private static final String UNSTRUCTURED_PTRSUB_DIAGNOSTIC = "PTRSUB off of non structured pointer type";
     private ValueFlowLimits valueFlowLimits = defaultValueFlowLimits();
     private List<String> entryContextRegisters = List.of();
     private static final Set<String> ENTRY_CONTEXT_REGISTERS = Set.of("TMode");
@@ -6350,6 +6351,11 @@ public final class ReaGhidraBridge extends HeadlessScript {
         if (diagnostic.contains(PAYLOAD_EXHAUSTED_DIAGNOSTIC))
             return " The effective native decompiler payload allowance is " +
                 decompiler.getOptions().getMaxPayloadMBytes() + " MiB. " + decompilePayloadRecovery();
+        if (diagnostic.contains(UNSTRUCTURED_PTRSUB_DIAGNOSTIC))
+            return " This is a defect in Ghidra's decompiler, not a limit REA can raise. Ghidra 12.2 is known to fail this way when " +
+                "one variable is used as both a structure pointer and a function pointer (NationalSecurityAgency/ghidra#10375). " +
+                "If this session allows annotations, changing this function's structure-pointer parameters to void * with the " +
+                "annotate_native_function signature field and decompiling again may avoid it.";
         return "";
     }
 

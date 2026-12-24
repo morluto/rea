@@ -695,6 +695,16 @@ public class ReaDecompilerFailureProbe extends GhidraScript {
                 exhaustedMessage.startsWith("Ghidra decompilation failed: " + exhausted + ". The effective native decompiler payload allowance is ") &&
                 exhaustedMessage.contains("raise ghidra.decompile_max_payload_mib"));
 
+            String unstructured = "Low-level Error: PTRSUB off of non structured pointer type";
+            ((Map<?, ?>) completed.get(bridge)).clear();
+            decompiler.set(bridge, failing(target, DisposeState.NOT_DISPOSED, unstructured));
+            String unstructuredMessage = decompileFailure(pseudocode, bridge, pseudocodeQuery);
+            require("unstructured_ptrsub_names_ghidra_defect",
+                unstructuredMessage.startsWith("Ghidra decompilation failed: " + unstructured + ". ") &&
+                unstructuredMessage.contains("NationalSecurityAgency/ghidra#10375") &&
+                unstructuredMessage.contains("annotate_native_function") &&
+                !unstructuredMessage.contains("payload"));
+
             ((Map<?, ?>) completed.get(bridge)).clear();
             decompiler.set(bridge, failing(target, DisposeState.DISPOSED_ON_CANCEL));
             try {
