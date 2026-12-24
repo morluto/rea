@@ -375,7 +375,7 @@ const STORAGE_METHOD_SPECS: ReadonlyMap<string, StorageMethodSpec> = new Map<
   ],
 ]);
 
-const VALID_IDENTIFIER_TARGET = /^[A-Za-z_][A-Za-z0-9_.-]*$/u;
+const VALID_IDENTIFIER_TARGET = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/u;
 const VALID_FUNCTION_TARGET = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/u;
 const VALID_BUCKET_TARGET = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
 const HTTP_METHODS: ReadonlySet<string> = new Set([

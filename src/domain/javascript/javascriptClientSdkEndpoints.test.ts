@@ -1540,3 +1540,38 @@ it("keeps the endpoint and distinct payload keys for a generated bulk insert", (
     }),
   );
 });
+
+it("keeps Supabase tables, columns and RPCs whose names start with a digit", () => {
+  const found = sdkEndpoints(`
+    import {createClient} from "@supabase/supabase-js";
+    const client = createClient("https://proj123.supabase.co", "public");
+    await client.from("2fa_codes").select("*").eq("1st_factor", one);
+    await client.rpc("2fa_verify", { code });
+    await client.from("3d_models").select("*");
+    await client.from("bad/table").select("*");
+  `);
+  expect(found).toHaveLength(3);
+  expect(found).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        value: "https://proj123.supabase.co/rest/v1/2fa_codes",
+        method: "GET",
+        mechanism: "sdk:supabase-js:from.select",
+        target_name: "2fa_codes",
+        argument_keys: ["1st_factor"],
+      }),
+      expect.objectContaining({
+        value: "https://proj123.supabase.co/rest/v1/rpc/2fa_verify",
+        method: "POST",
+        mechanism: "sdk:supabase-js:rpc",
+        target_name: "2fa_verify",
+      }),
+      expect.objectContaining({
+        value: "https://proj123.supabase.co/rest/v1/3d_models",
+        method: "GET",
+        mechanism: "sdk:supabase-js:from.select",
+        target_name: "3d_models",
+      }),
+    ]),
+  );
+});
