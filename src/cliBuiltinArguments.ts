@@ -81,6 +81,7 @@ const optionValuePositions = (
   let commandFound = false;
   for (let index = 0; index < arguments_.length; index += 1) {
     const argument = arguments_[index]!;
+    if (argument === "--") break;
     if (VALUED_OUTPUT_FLAGS.has(argument)) {
       index += 1;
       continue;
@@ -119,6 +120,11 @@ const normalizeCliArguments = (
       normalized.push(argument);
       continue;
     }
+    if (argument === "--")
+      return {
+        arguments: normalized.concat(arguments_.slice(index)),
+        optionValues: values,
+      };
     const outputValue = spacedOutputValue(argument, arguments_[index + 1]);
     if (outputValue !== undefined) {
       normalized.push(argument, outputValue);
@@ -163,54 +169,47 @@ export const parseCliGlobalArguments = (
   const commandIndices: number[] = [];
   const flags = new Set<string>();
   const outputValues: { readonly flag: string; readonly index: number }[] = [];
+  const timingIndices: number[] = [];
+  let timings = false;
   for (let index = 0; index < normalized.length; index += 1) {
     const argument = normalized[index]!;
     const next = normalized[index + 1];
-    if (optionValues.has(index)) {
-      command.push(argument);
-      commandIndices.push(index);
-      continue;
-    }
-    if (
-      (CLI_BUILTIN_FLAGS.has(argument) && argument !== "--timings") ||
-      (argument === "--version" && (next === undefined || next.startsWith("-")))
-    ) {
-      flags.add(argument);
-      continue;
-    }
-    if (spacedOutputValue(argument, next) !== undefined) {
-      outputValues.push({ flag: argument, index: index + 1 });
-      index += 1;
-      continue;
+    if (!optionValues.has(index)) {
+      if (argument === "--") {
+        for (; index < normalized.length; index += 1) {
+          command.push(normalized[index]!);
+          commandIndices.push(index);
+        }
+        break;
+      }
+      const timing = cliTimingFlagValue(argument);
+      if (timing !== undefined) {
+        flags.add(argument);
+        timings = timing;
+        timingIndices.push(index);
+        continue;
+      }
+      if (
+        CLI_BUILTIN_FLAGS.has(argument) ||
+        (argument === "--version" &&
+          (next === undefined || next.startsWith("-")))
+      ) {
+        flags.add(argument);
+        continue;
+      }
+      if (spacedOutputValue(argument, next) !== undefined) {
+        outputValues.push({ flag: argument, index: index + 1 });
+        index += 1;
+        continue;
+      }
     }
     command.push(argument);
     commandIndices.push(index);
   }
-  let globalsEnded = false;
-  let timings = false;
-  const remaining: string[] = [];
-  const remainingIndices: number[] = [];
-  const timingIndices: number[] = [];
-  command.forEach((token, position) => {
-    const index = commandIndices[position]!;
-    if (token === "--" && !optionValues.has(index)) globalsEnded = true;
-    const value =
-      globalsEnded || optionValues.has(index)
-        ? undefined
-        : cliTimingFlagValue(token);
-    if (value === undefined) {
-      remaining.push(token);
-      remainingIndices.push(index);
-      return;
-    }
-    flags.add(token);
-    timings = value;
-    timingIndices.push(index);
-  });
   return {
     arguments: normalized,
-    command: remaining,
-    commandIndices: remainingIndices,
+    command,
+    commandIndices,
     flags,
     optionValueIndices: optionValues,
     outputValues,
