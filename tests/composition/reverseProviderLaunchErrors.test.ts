@@ -864,6 +864,12 @@ it("restricts Linux process ownership prerequisite remediation to missing ps and
     stderrBytes: 0,
   });
   const emptyTableHost = createSystemProcessOwnershipHost("linux", {});
+  await expect(emptyTableHost.captureBaseline?.()).rejects.toMatchObject({
+    diagnostics: {
+      boundary: "process-ownership",
+      admission_code: "current_process_unreported",
+    },
+  });
   const unreportedFailure = (await emptyTableHost
     .prepare?.()
     .catch((error: unknown) => error)) as LinuxOwnedProcessPrerequisiteError;

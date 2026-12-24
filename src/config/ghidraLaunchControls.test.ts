@@ -68,3 +68,72 @@ describe.each([
     expect(seeds).not.toContain(setting);
   });
 });
+
+const PROJECT = { REA_GHIDRA_PROJECT_PATH: "/tmp/packed.gzf" };
+
+describe("Ghidra launch settings", () => {
+  it.each([
+    [
+      "an unusable project with otherwise valid settings",
+      {
+        ...PROJECT,
+        GHIDRA_INSTALL_DIR: "/opt/ghidra",
+        JAVA_HOME: "/opt/jdk",
+        REA_GHIDRA_PROGRAM_NAME: "selected",
+      },
+      ["REA_GHIDRA_PROJECT_PATH"],
+    ],
+    [
+      "individually valid settings that conflict",
+      {
+        REA_GHIDRA_PROJECT_PATH: "/tmp/saved.gpr",
+        REA_GHIDRA_CHECKPOINT_DIR: "/tmp/checkpoints",
+      },
+      ["REA_GHIDRA_PROJECT_PATH"],
+    ],
+    ["a relative Java home", { JAVA_HOME: "jdk" }, ["JAVA_HOME"]],
+  ])(
+    "keeps %s out of the configuration as one refused unit",
+    (_name, settings, refused) => {
+      const config = parseConfig({
+        ...settings,
+        REA_MCP_TOOL_FAMILIES: "pcap",
+      });
+      if (!config.ok) throw config.error;
+      const { ghidraConfigurationFailure, ...rest } = config.value;
+      expect(
+        ghidraConfigurationFailure?.settings.map(({ setting }) => setting),
+      ).toEqual(refused);
+      expect(rest.mcpToolFamilies).toEqual(["pcap"]);
+      expect(rest.ghidraInstallDir).toBeUndefined();
+      expect(rest.ghidraJavaHome).toBeUndefined();
+      expect(rest).not.toHaveProperty("ghidraExistingProject");
+      expect(rest).not.toHaveProperty("ghidraCheckpointDirectory");
+      expect(
+        inspectNativeAnalysisConfiguration(settings).issues.map(
+          ({ setting }) => setting,
+        ),
+      ).toEqual(refused);
+      expect(
+        validateRegistrationEnvironment(
+          settings,
+          new Set(),
+          "effective",
+          "linux",
+        ).ok,
+      ).toBe(false);
+    },
+  );
+
+  it.each([
+    ["REA_LOG_LEVEL", "loud"],
+    ["REA_MCP_TOOL_FAMILIES", "no-such-family"],
+    ["HOPPER_LOADER_ARGS_JSON", "not-json"],
+  ])("still refuses an invalid %s next to them", (setting, value) => {
+    const config = parseConfig({ ...PROJECT, [setting]: value });
+    if (config.ok) throw new Error("shared settings must stay valid");
+    expect(config.error.settings).toContainEqual(
+      expect.objectContaining({ setting }),
+    );
+  });
+});

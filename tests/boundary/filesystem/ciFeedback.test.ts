@@ -5,6 +5,7 @@ import {
 } from "../../support/workflowGit.js";
 import {
   conditionValue,
+  readWorkflow,
   stepConditionValue,
   stepsSchema,
 } from "../../support/workflowSteps.js";
@@ -12,7 +13,6 @@ import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
-import { parse } from "yaml";
 import { z } from "zod";
 
 import {
@@ -23,7 +23,7 @@ import { testShards } from "../../../scripts/ci/test-selection.mjs";
 import { npmInvocation } from "../../../scripts/lib/npm-invocation.mjs";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-const workflow = async (filename = "ci.yml") =>
+const workflow = async (filename?: string) =>
   z
     .object({
       jobs: z.record(
@@ -37,14 +37,7 @@ const workflow = async (filename = "ci.yml") =>
           .passthrough(),
       ),
     })
-    .parse(
-      parse(
-        await readFile(
-          new URL(`../../../.github/workflows/${filename}`, import.meta.url),
-          "utf8",
-        ),
-      ),
-    ).jobs;
+    .parse(await readWorkflow(filename)).jobs;
 
 const evaluateCondition = (
   condition: string,

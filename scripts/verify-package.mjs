@@ -6,7 +6,7 @@ import { PRODUCT_IDENTITY } from "../dist/identity.js";
 import { resolveMcpStartupBudgets } from "../dist/config/mcpStartupBudgets.js";
 import * as prompts from "./verify-package-prompts.mjs";
 import { verifyPackageArtifactAndElectron } from "./verify-package-artifact.mjs";
-import { verifyPackageCapabilitiesAndSearch } from "./verify-package-capabilities.mjs";
+import { verifyPackageCapabilities } from "./verify-package-capabilities.mjs";
 import { verifyPackageDiscovery } from "./verify-package-discovery.mjs";
 import { verifyPackageEnvironment } from "./verify-package-environment.mjs";
 import { verifyPackageEvidence } from "./verify-package-evidence.mjs";
@@ -20,6 +20,7 @@ import { verifyRepositorySkill } from "./verify-repository-skill.mjs";
 import { verifyManaged } from "./verify-package-managed.mjs";
 import { verifyUnknownProvider } from "./verify-package-unknown-provider.mjs";
 import { createPackageVerifierCommands } from "./lib/verify-package-commands.mjs";
+import { runSettledConcurrent } from "./lib/verify-package-core.mjs";
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
 import { completeVerifierRun, createVerifierRun } from "./lib/verifier-run.mjs";
 import {
@@ -91,13 +92,24 @@ await withVerifierCleanup(async () => {
         throw cause;
     });
   }
-  repositorySkill = await runStage("repository skill", () =>
-    verifyRepositorySkill({ commands, root, workspace }),
+  let archive;
+  await runSettledConcurrent(
+    [
+      async () => {
+        repositorySkill = await runStage("repository skill", () =>
+          verifyRepositorySkill({ commands, root, workspace }),
+        );
+      },
+      async () => {
+        archive = await runStage("package archive", () =>
+          verifyPackagePack({ commands, root, workspace, extractPlugin: true }),
+        );
+      },
+    ],
+    process.platform === "linux" ? 2 : 1,
+    (prepare) => prepare(),
   );
-  const { tarball, installSpec, extractedCli } = await runStage(
-    "package archive",
-    () => verifyPackagePack({ commands, root, workspace, extractPlugin: true }),
-  );
+  const { tarball, installSpec, extractedCli } = archive;
   const environmentData = await runStage("package environment", () =>
     verifyPackageEnvironment({
       root,
@@ -166,51 +178,33 @@ await withVerifierCleanup(async () => {
         environment: cliEnvironment,
       }),
   );
-  const { artifactArchive } = await runStage("artifact and Electron CLI", () =>
-    verifyPackageArtifactAndElectron({
-      commands,
-      cli,
-      workspace,
-      environment: cliEnvironment,
-    }),
-  );
-  await runStage("managed analysis CLI", () =>
-    verifyManaged({
-      commands,
-      cli,
-      workspace,
-      environment: cliEnvironment,
-    }),
-  );
-  await runStage("unknown provider CLI", () =>
-    verifyUnknownProvider({
-      commands,
-      cli,
-      environment: cliEnvironment,
-    }),
-  );
-  await runStage("platform CLI", () =>
-    verifyPackagePlatform({
-      commands,
-      cli,
-      environment: cliEnvironment,
-    }),
-  );
-  await runStage("capabilities and search CLI", () =>
-    verifyPackageCapabilitiesAndSearch({
-      commands,
-      cli,
-      environment: cliEnvironment,
-    }),
-  );
-  await runStage("evidence CLI", () =>
-    verifyPackageEvidence({
-      commands,
-      cli,
-      evidenceRoot,
-      referenceRoot,
-      environment: cliEnvironment,
-    }),
+  const installed = { commands, cli, workspace, environment: cliEnvironment };
+  let artifactArchive;
+  await runSettledConcurrent(
+    [
+      () => runStage("platform CLI", () => verifyPackagePlatform(installed)),
+      async () => {
+        const artifact = await runStage("artifact and Electron CLI", () =>
+          verifyPackageArtifactAndElectron(installed),
+        );
+        artifactArchive = artifact.artifactArchive;
+      },
+      () => runStage("managed analysis CLI", () => verifyManaged(installed)),
+      () =>
+        runStage("unknown provider CLI", () =>
+          verifyUnknownProvider(installed),
+        ),
+      () =>
+        runStage("evidence CLI", () =>
+          verifyPackageEvidence({ ...installed, evidenceRoot, referenceRoot }),
+        ),
+      () =>
+        runStage("capabilities and providers CLI", () =>
+          verifyPackageCapabilities(installed),
+        ),
+    ],
+    2,
+    (check) => check(),
   );
   await runStage("setup and uninstall CLI", () =>
     verifyPackageSetup({

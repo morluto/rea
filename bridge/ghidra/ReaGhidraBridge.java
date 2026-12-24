@@ -264,6 +264,8 @@ public final class ReaGhidraBridge extends HeadlessScript {
     private int decompileTimeoutSeconds;
     private Integer decompileMaxPayloadMiB;
     private static final int MAX_DECOMPILE_PAYLOAD_MIB = Integer.MAX_VALUE >> 20;
+    private static final String PAYLOAD_EXHAUSTED_DIAGNOSTIC = "Response buffer size exceeded";
+    private static final String UNSTRUCTURED_PTRSUB_DIAGNOSTIC = "PTRSUB off of non structured pointer type";
     private ValueFlowLimits valueFlowLimits = defaultValueFlowLimits();
     private List<String> entryContextRegisters = List.of();
     private static final Set<String> ENTRY_CONTEXT_REGISTERS = Set.of("TMode");
@@ -6112,12 +6114,10 @@ public final class ReaGhidraBridge extends HeadlessScript {
             );
         }
         if (!results.decompileCompleted()) {
+            String diagnostic = diagnosticMessage(results.getErrorMessage());
             throw new RequestFailure(
                 "decompile_failed",
-                "Ghidra decompilation failed: " + diagnosticMessage(results.getErrorMessage()) +
-                ". The effective native decompiler payload allowance is " +
-                decompiler.getOptions().getMaxPayloadMBytes() +
-                " MiB. " + decompilePayloadRecovery()
+                "Ghidra decompilation failed: " + diagnostic + "." + decompileFailureRecovery(diagnostic)
             );
         }
         decompileResults.put(key, new SoftReference<>(results));
@@ -6347,11 +6347,23 @@ public final class ReaGhidraBridge extends HeadlessScript {
         Integer maxPayloadMiB
     ) {}
 
+    private String decompileFailureRecovery(String diagnostic) {
+        if (diagnostic.contains(PAYLOAD_EXHAUSTED_DIAGNOSTIC))
+            return " The effective native decompiler payload allowance is " +
+                decompiler.getOptions().getMaxPayloadMBytes() + " MiB. " + decompilePayloadRecovery();
+        if (diagnostic.contains(UNSTRUCTURED_PTRSUB_DIAGNOSTIC))
+            return " This is a defect in Ghidra's decompiler, not a limit REA can raise. Ghidra 12.2 is known to fail this way when " +
+                "one variable is used as both a structure pointer and a function pointer (NationalSecurityAgency/ghidra#10375). " +
+                "If this session allows annotations, changing this function's structure-pointer parameters to void * with the " +
+                "annotate_native_function signature field and decompiling again may avoid it.";
+        return "";
+    }
+
     private String decompilePayloadRecovery() {
         int effective = decompiler.getOptions().getMaxPayloadMBytes();
         if (effective >= MAX_DECOMPILE_PAYLOAD_MIB)
-            return "If the diagnostic reports payload exhaustion, the native payload allowance is already at its supported maximum; no higher value is accepted. Use analyze_function for available listing facts or explicitly select a smaller function for decompilation.";
-        return "If the diagnostic reports payload exhaustion, in MCP raise ghidra.decompile_max_payload_mib with update_analysis_settings " +
+            return "The native payload allowance is already at its supported maximum; no higher value is accepted. Use analyze_function for available listing facts or explicitly select a smaller function for decompilation.";
+        return "In MCP, raise ghidra.decompile_max_payload_mib with update_analysis_settings " +
             "(integer MiB from 1 to " + MAX_DECOMPILE_PAYLOAD_MIB +
             ") and repeat the selected operation on this Program without restarting REA. " +
             "For a one-shot CLI retry, set REA_GHIDRA_DECOMPILE_MAX_PAYLOAD_MIB to a larger MiB value in the environment that starts the next rea invocation, then repeat the selected operation; the previous invocation's Program is no longer active. " +

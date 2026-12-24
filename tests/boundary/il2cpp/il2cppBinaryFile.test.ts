@@ -1315,6 +1315,12 @@ it("ignores unrelated unaligned Mach-O binds while finding module records", () =
   expect(linked.method_addresses).toEqual(expectedAddresses);
 });
 
+it("links past Mach-O binds overlapping a false registration candidate's count fields", () => {
+  const linked = link(createIl2cppDyldBindFixture(0n, [0x6fc, 0x710]));
+  expect(linked.types_field).toBe(FIXTURE_BINARY_BASE + 0x830n);
+  expect(linked.method_addresses).toEqual(expectedAddresses);
+});
+
 it("refuses an unresolved inner type value instead of rendering its stored placeholder", () => {
   expect(
     failure(createIl2cppDyldBindFixture(FIXTURE_BINARY_BASE + 0x990n, 0x980)),
