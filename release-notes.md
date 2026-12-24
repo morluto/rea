@@ -2372,6 +2372,7 @@
 * **ci:** defer ancestry and checkout requests until static diagnostics match ([#21712](https://github.com/morluto/rea/issues/21712)) ([fce688f](https://github.com/morluto/rea/commit/fce688ff42c6baeb26b9b040a352d2e50663908f))
 * **ci:** defer blob reads until failure diagnostics match ([#20727](https://github.com/morluto/rea/issues/20727)) ([186a5c3](https://github.com/morluto/rea/commit/186a5c328d4216cbc9ef364fda11c0d3039107a2))
 * **ci:** defer buffering the package update archive until download ([#23547](https://github.com/morluto/rea/issues/23547)) ([b96f5be](https://github.com/morluto/rea/commit/b96f5bec71dadfea81ac71b550f7f91819976c81))
+* **ci:** defer coverage line indexing for ordered ranges ([#24031](https://github.com/morluto/rea/issues/24031)) ([8feef47](https://github.com/morluto/rea/commit/8feef47a9cb2c20aab440a370f4bd2f9c04c12ea))
 * **ci:** derive matching binary coverage spans from their operands ([#23877](https://github.com/morluto/rea/issues/23877)) ([13992ed](https://github.com/morluto/rea/commit/13992ed38c96a584ae1a21a14b946708f52cf46d))
 * **ci:** discover Apple test phases in one pass ([#24002](https://github.com/morluto/rea/issues/24002)) ([7d21227](https://github.com/morluto/rea/commit/7d21227d3b323126757d1382f703d2a0d2ac24a1))
 * **ci:** encode coverage lines as per-file deltas ([#23407](https://github.com/morluto/rea/issues/23407)) ([7003cff](https://github.com/morluto/rea/commit/7003cff8708c8932cfe202ebe5724e895dba2506))
