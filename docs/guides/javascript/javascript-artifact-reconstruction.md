@@ -34,8 +34,17 @@ Generic `rea analyze` selects this static provider for directories and `.asar`
 paths when neither `--provider` nor `--snapshot` is supplied. With `--detail`
 omitted, both CLI routes use the agent result budget to choose whether to print
 complete Evidence or a summary. See [Read the analysis](#read-the-analysis).
-Native targets, single JavaScript files, `.app` bundles, and explicit
+Native files, single JavaScript files, `.app` bundles, and explicit
 deep-provider or snapshot requests retain the native deep-analysis route.
+
+Selecting a native build directory differs from selecting its executable.
+If the complete directory inventory contains files but no recognized
+JavaScript application inputs, both commands return `unsupported_target`.
+Check `details.diagnostics.entries_by_format` for counts such as `pe` or
+`mach-o-universal`. To identify candidate executables, run
+[`rea inspect-desktop-application`](../../desktop-applications.md) on the
+directory. For a complete inventory with no files, analysis instead
+succeeds with a no-input warning in `normalized_result.limitations`.
 
 Both CLI routes emit `rea_progress` JSON lines on stderr as inventory, source
 parsing, graph construction, validation, and Evidence hashing begin. Per-source
@@ -97,12 +106,32 @@ facts for that selection. Read declarations for source metadata and load edges
 for the selected candidate; there is no derived package `renderer` alias.
 Previously retained Evidence keeps its original properties.
 
+### Diagnose a missing renderer entry
+
+When a package names a nonempty `renderer`, REA selects it before it resolves
+the path. A missing file leaves the edge unresolved. An empty `renderer` can
+let `browser` supply the candidate instead. Find the package entry in
+`normalized_result.graph.edges` and check the `loads` edge's
+`properties.source_field`, `declared_path`, `resolution_status` and
+`resolved_path`. A resolved `main` edge describes the main process.
+
 ## Select sources before analysis
 
 Explicit `source_paths` retain the acquisition owner's requested order, including
 selected dependency files. First-party priority applies only to unscoped analysis.
 Recovered syntax or incomplete semantic examination keeps Electron coverage
 partial even when useful windows or IPC facts were retained.
+
+When both `browser_windows` and `ipc.operations` are zero, check
+`normalized_result.summary.electron_semantics`. Three single-file examples
+give the same two counts:
+
+- With only `require("node:path")`, the field is absent.
+- With only `require("electron")`, it is `empty`. REA found an Electron
+  reference but recovered no boundary facts.
+- If that file also exposes a literal API through Electron's
+  `contextBridge.exposeInMainWorld`, it can report `recovered` with
+  `context_bridge_apis: 1`. The two zero counts alone would miss that API.
 
 For a question about known entry sources, supply exact artifact-relative file
 paths in `source_paths`, or repeat `--source-path` on either CLI route:
@@ -147,8 +176,27 @@ The result and summary retain `source_selection.requested_paths` and
 `source_selection.unselected_files`. Selecting every relevant file leaves this
 count at zero and adds no unselected-source caveat. Every relevant file keeps its
 original inventory identity; unselected files report `text_status:
-"outside-analysis-scope"`. Their relationships remain unknown, and application
-coverage is partial while any file remains outside scope. Selection does not
+"outside-analysis-scope"`. Application coverage is partial while any file
+remains outside scope.
+
+To inventory Electron bridge APIs across a large application, try
+`--semantic-analysis structure-only` without a path filter first. Suppose
+`preload.cjs` and `extra.cjs` each call `contextBridge.exposeInMainWorld`
+with a different literal key. Adding `--source-path preload.cjs` leaves
+only the first `context-bridge-api` node in `normalized_result.graph.nodes`.
+If `source_selection.unselected_files` is positive, widen the selection
+before treating the list as complete. Switching to full semantic analysis
+with the same path filter still skips the second file.
+
+An import from a selected source can still resolve to an unselected file.
+For example, suppose `main.js` imports `./dep.js` and `dep.js` imports
+`./leaf.js`. With only `--source-path main.js`, an `imports` edge can report
+`resolved_path: "dep.js"` and `resolution_status: "resolved"` from the
+inventory. The imports declared inside `dep.js` remain unknown. Add
+`--source-path dep.js` to the same command to follow the next link to
+`leaf.js`.
+
+Selection does not
 claim whole-application completeness or change integrity policy. Summary detail
 only reduces delivery; source selection reduces text acquisition and analysis.
 Explicit native provider or snapshot routing rejects `--source-path` and
@@ -370,6 +418,15 @@ of its own. Preload associations retain the parsed constructor's mechanism rathe
 than labeling every view as a BrowserWindow. These are static associations, not
 proof that a renderer or preload executed.
 
+The `summary.preload_entrypoints` count includes declarations whose files
+are missing. Check the preload's `loads` edge for its declared path and
+resolution status.
+
+An Electron `handles` edge records a static protocol registration call.
+`protocol.handle` can produce an edge with an omitted or nullish handler.
+Legacy `registerStringProtocol` calls with those handlers are excluded.
+Read the URL scheme observation's limitations before assessing reachability.
+
 The projector reuses the content-addressed artifact inventory and safe artifact
 readers. It retains canonical artifact-relative paths, exact byte counts,
 SHA-256 digests, inventory IDs, ASAR container identity, and `.asar.unpacked`
@@ -429,6 +486,15 @@ utility-process runtime paths retain the runtime filename selected by the caller
 Application `.js` and `.ts` sources use the nearest readable, same-container
 `package.json` type; explicit module/CommonJS suffixes keep their own meaning.
 The parser applies this context to grammar as well as dependency identity.
+
+Check the importing file's suffix when an inventoried dependency appears
+unresolved. In a package with `"type": "commonjs"`, a call to
+`require("./dep.cjs")` in `lower.js` can resolve to its sibling `dep.cjs`.
+REA also analyzes `entry.JS`, but the uppercase suffix leaves the loader
+uncertain. The same call there produces `imports` edges with
+`loader_authority: "candidate"` and `resolved_path: null` even when
+`dep.cjs` is present.
+
 CommonJS JavaScript retains wrapper-only `return` and `new.target` syntax and
 sloppy-mode diagnostics; a detected script in an untyped `.js` package follows
 the same rule. Module sources retain their module-only errors, including an
@@ -525,6 +591,25 @@ Selected bounded text is then parsed as inert data to recover:
   visible check enforces a complete policy;
 - utility-process entrypoints and native `.node` binding requests without
   parsing or executing the add-on.
+
+Two `storage` nodes can name the same SQLite database. For example,
+`new Database("shared")` with `import Database from "better-sqlite3"` yields
+an `observed` constructor call with `exact` confidence. Inside a function
+whose parameter shadows `Database`, the same expression yields a separate
+`inferred` observation with `low` confidence and
+`properties.interpretation: "candidate"`. Check the binding and evidence
+before counting databases. Neither observation proves that a file was opened.
+
+A network endpoint can appear even when request construction would
+fail. For example, `fetch("https://example.test/a", { body: "x" })`
+uses the default GET method, which disallows a body. In the complete
+application result, `normalized_result.graph.nodes` retains an `endpoint`
+observation with `mechanism: "call:fetch"`. The corresponding
+`normalized_result.semantic_graph.nodes` include a `call-site` but no
+`request` for that call. Adding `method: "POST"` produces a `request`
+node for the same endpoint. Its `properties.method` is `"fetch"`, the
+API name. Check the call options for the HTTP method. Neither graph
+establishes that traffic was sent.
 
 Electron's `net.fetch` and `net.request` contribute network endpoint
 observations when Electron API identity proves the `net` export at the call
@@ -677,6 +762,22 @@ status, candidate paths and resolution limitations remain separate; an unresolve
 path never becomes a resolved file. Opaque inventoried cache bytes can remain
 unavailable to the JavaScript resolver even when their occurrence is known.
 
+A null `resolved_cache_path` alone cannot tell you whether a preload
+cache is missing. In `normalized_result.graph.nodes`, find the `unknown`
+node whose observation has `properties.compilation_boundary: "v8-cached-data"`.
+For example, a wrapper that supplies
+`fs.readFileSync(path.join(__dirname, "preload.bundle.cache"))` as
+`cachedData` to `new vm.Script` can produce either result:
+
+- `resolution_status: "not-found"` when the exact file is absent.
+- `resolution_status: "unavailable"` when `resolution_limitations` identifies
+  the inventoried file by digest but the JavaScript resolver cannot analyze
+  its bytes. Inspect the file separately with
+  [`inspect-v8-code-cache`](v8-code-cache.md).
+
+Both cases contribute one to `summary.v8_cached_data_compilations` and
+retain the same `candidate_cache_path`.
+
 ## Authority and unknowns
 
 API identity is a derivation: a familiar method or property name does not
@@ -727,6 +828,14 @@ with `state: unavailable`; it is not treated as evidence that modules or source
 are absent.
 
 Source-map contents are parsed as local input. The graph stores original source names and optional content digests, not raw `sourcesContent` text.
+
+A `source-module` node can survive a mapping error. For example, in a
+version 3 map with `sources: ["answer.ts"]`, replacing `mappings: "AAAA"`
+with `mappings: "!"` still leaves `answer.ts` in the graph. Check
+`normalized_result.graph.coverage.status` and the `unknown` node for
+`parse-local-source-map`. Coverage becomes `partial` and the limitation
+identifies `mappings`. The retained source name alone cannot establish
+an original position.
 
 When a local `.map` file starts with the anti-XSSI prefix `)]}'`, open the
 complete result with `--detail complete`. In
@@ -862,8 +971,8 @@ seed such as `desktop.copy` can trace an exposed member through a unique IPC
 pairing to an external API call. `addListener` is normalized to `on`. Semantic
 projection retains these boundary paths before bulk function definitions, within
 the existing per-file node budget; omitted general semantics remain explicitly
-partial. Wrapper expansion is bounded by one million visits/substitutions and
-128 nested substitutions, with exhaustion reported as unknown coverage.
+partial. The [semantic precision settings](#bounds-and-coverage) set the
+wrapper visit and nesting budgets. Exhaustion leaves coverage unknown.
 
 Electron API identity follows proven lexical module aliases. Namespace interop
 also preserves identity when the complete Rolldown helper operations, lexical
@@ -921,6 +1030,22 @@ channel; a renderer send pairs only with one unique `ipcMain.on`/`once`/`addList
 candidate. Dynamic channels are never paired, and multiple compatible handlers
 are reported as ambiguous without adding a caller-to-handler edge. A matching
 channel still does not prove registration order, reachability, or runtime use.
+
+In `normalized_result.summary.ipc`, the pairing counts can add up to
+less than `renderer_transmissions`. For example, consider these calls
+with only an `ipcMain.handle("save", handler)` registration:
+
+```js
+ipcRenderer.send("save");
+ipcRenderer.invoke("save");
+ipcRenderer.send(process.env.CHANNEL);
+```
+
+All three count as transmissions. The invocation pairs, the literal send
+is unpaired, and the dynamic send falls outside the literal pairing counts.
+Adding `ipcMain.on(process.env.CHANNEL, listener)` moves the literal send
+from `unpaired_literal_renderer_transmissions` to
+`ambiguous_renderer_transmissions`. The invocation stays paired.
 
 Native-addon call bindings consume the same loader identity and normalized
 arguments as dependency analysis, including optional calls. Local methods or
@@ -1041,18 +1166,24 @@ spreads use iterative syntax traversal.
 `complete`, parses, static-analyzes and semantic-analyzes every selected
 source. `structure-only` returns the static and application-graph facts —
 package and Electron roles, preload and renderer structure, IPC and route
-structure — without building semantic IR, semantic graph content, semantic
-traces, or the application-graph source-module and export-binding nodes those
-facts feed. Each file's semantic coverage is recorded as not examined with
-that reason. The application graph's `coverage` is `partial`, with
+structure — without extracting semantic relations or the application-graph
+source-module and export-binding nodes those facts feed. The result can still
+include a `semantic_graph` that records the coverage gap. Each file's semantic
+coverage is recorded as not examined for that reason.
+
+The application graph's `coverage` is `partial`, with
 `truncated: false`, `omitted_count: null` and no extra limits: the number of
 omitted module and export nodes is not known, so a comparison reports those
 nodes as unknown rather than removed or added. The result states the omission
 once in `limitations`.
-Use it for a first pass over a large application when the structural surface
-is the question; request `complete` analysis afterwards, narrowed with
-`source_paths`, for semantic detail. The selection stays in Evidence
-parameters. The CLI accepts `--semantic-analysis structure-only`.
+
+Use `--semantic-analysis structure-only` for a first pass over a large
+application. For example, even if a selected function calls `Number(raw)`,
+a `trace-javascript-semantics` query for the `Number` boundary can return
+`status: "partial"` and `seed_node_ids: []` on that first pass. Rerun
+`analyze-javascript-application` with `--semantic-analysis complete`, then
+trace the new Evidence. Use `--source-path` to narrow the analysis if needed.
+Changing only `--detail` changes delivery and cannot recover skipped analysis.
 
 Member-mutation analysis also has a work allowance of 524,288 alias states
 per source, selected by the `javascript.member_mutation_alias_states` setting
@@ -1159,6 +1290,15 @@ stopped retention. A relation requires both endpoints to be retained. If the
 node ceiling omits endpoints, even an empty relation list leaves relationship
 coverage unknown. The graph reports `coverage.omitted_relations: null` when the
 node ceiling stops retention.
+
+When comparing partial graphs, keep the order of `--source-path` flags
+fixed. For example, let `a.mjs` and `b.mjs` each export one constant.
+With `--source-path a.mjs --source-path b.mjs --max-semantic-nodes 1`,
+the only node in `normalized_result.semantic_graph.nodes` is the module
+for `a.mjs`. Reversing the paths gives that slot to `b.mjs` even though
+both files are unchanged. Replacing the application limit with
+`--max-semantic-nodes-per-file 1` retains one module node per file in
+either order. Semantic coverage remains partial in all four runs.
 
 Unknown records have independent defaults of 100000 across the application and
 20000 per source. Select `max_semantic_unknowns` and
@@ -1298,6 +1438,21 @@ from unmatched nested targets rather than reporting array indices.
 For imports and requires, the active Node conditions include `module-sync`;
 earlier active conditions retain precedence over later ones.
 
+To check which target an array selected for `import "demo"`, find the
+`imports` edge with `properties.kind: "static-import"` and
+`properties.specifier: "demo"` in `normalized_result.graph.edges`.
+The same statement can also produce a module link with
+`properties.module_link_kind: "import"`. Counting both as separate
+attempts would overstate how many targets REA tried.
+
+For example, suppose the package contains only `package.json` and
+`ok.mjs`. With `"exports": ["../missing.mjs", "./ok.mjs"]`, the invalid
+first target is skipped and `properties.resolved_path` points to
+`node_modules/demo/ok.mjs`. Changing just the first entry to
+`"./missing.mjs"` selects a valid but absent file. The edge then reports
+`resolution_status: "not-found"` and `resolved_path: null`, even though
+`ok.mjs` is still present.
+
 Package self-references use the importer's enclosing package scope before
 installed dependencies. ESM requires the parsed package name to equal the
 metadata name; a scope-only name such as `@scope` cannot capture `@scope/pkg`.
@@ -1323,6 +1478,15 @@ URL targets before selecting a later package-local file; an unsupported bare
 package or recursive alias keeps its unresolved outcome rather than selecting
 a later fallback.
 
+Keep the original specifier when investigating a relative CommonJS
+`require()`. A trailing `/` or `/.` requests a directory. For example, if
+`dep.js` and `dep/index.js` are both present and `dep` has no package
+manifest, `require("./dep")` resolves to `dep.js`, while `require("./dep/")`
+and `require("./dep/.")` resolve to `dep/index.js`. With only `dep.js`
+present, the directory requests report `resolution_status: "not-found"`.
+Compare `properties.specifier` with `properties.resolved_path` on the
+`imports` edges before normalizing paths.
+
 For a proven `createRequire(new URL(relativeFile, import.meta.url))` call,
 relative `require()` edges use the selected filename's directory and retain the
 source-relative `resolution_base_path` on the graph edge. This follows Node's
@@ -1340,6 +1504,14 @@ call-site Evidence. Resolve-only edges do not propagate application ownership or
 create executable-import gaps when their targets are missing. A modified
 `.resolve` member remains an uncertain `load`, because its replacement may execute
 code. These static facts do not establish that a call runs at runtime.
+
+For `require("./package.json")`, the edge's `resolution_status: "resolved"`
+means the file was located. Compare its `properties.target_json_status` with
+`properties.parse_status` on the `package` observation for the same path.
+A file containing `[]` is valid JSON, so the edge reports `included`, but
+package metadata requires an object and the observation reports `invalid`.
+Malformed JSON such as a lone `{` yields `invalid` in both places even when
+the path resolves.
 
 ESM relative module paths, legacy package subpaths without exports, and selected
 package exports targets use URL suffix handling and one percent-decoding pass.
@@ -1373,7 +1545,16 @@ Opaque identities never stand in for inventory paths and cannot collide with
 literal base, target or capture text.
 
 HTML script references resolve to exact inventoried files after applying the
-document base and query/fragment rules. As in a browser, the script URL and base
+base in effect at each script and the query/fragment rules. A later
+`<base href>` does not change an earlier reference. For example, suppose
+`index.html` at the artifact root contains `<script src="app.js"></script>`
+both before and after `<base href="./assets/">`. If both files exist, the
+earlier script resolves to `app.js` and the later one to `assets/app.js`.
+Compare `properties.base_href` and `properties.resolved_path` on the
+`loads` edges in `normalized_result.graph.edges` to distinguish references
+with the same `script_path`.
+
+As in a browser, the script URL and base
 href are read without surrounding whitespace or embedded tabs and newlines, and
 their percent-encoded path bytes are decoded; encoded dot and separator bytes
 are still rejected. CommonJS module lookups retain extension and directory

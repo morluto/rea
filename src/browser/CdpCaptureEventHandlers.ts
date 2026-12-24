@@ -193,6 +193,19 @@ const sourceMapForScript = (
       budgetExhausted: false,
     };
   }
+  if (/^data:/iu.test(rawUrl)) {
+    if (stringByteLength(rawUrl) + stringByteLength("data:") > remainingBytes)
+      return {
+        sourceMapUrl: null,
+        sourceMapRawUrl: null,
+        budgetExhausted: true,
+      };
+    return {
+      sourceMapUrl: "data:",
+      sourceMapRawUrl: rawUrl,
+      budgetExhausted: false,
+    };
+  }
   const sanitized = allowedSanitizedUrl(rawUrl, state.allowedOrigins);
   if (sanitized !== undefined) {
     if (

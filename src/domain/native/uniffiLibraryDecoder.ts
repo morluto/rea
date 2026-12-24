@@ -4,7 +4,7 @@ import {
   BinaryReader,
   createFileMappingIndex,
   DEFAULT_NATIVE_STRUCTURE_BYTES,
-  hasElfMagic,
+  claimsElfImage,
   imageFileMappings,
 } from "../binaryContainer.js";
 import { readElfImage } from "./elfImage.js";
@@ -599,7 +599,7 @@ export const readUniffiLibrary = (
 ): UniffiLibrary => {
   const structureBytes =
     limits.max_structure_bytes ?? DEFAULT_NATIVE_STRUCTURE_BYTES;
-  const container = hasElfMagic(bytes)
+  const container = claimsElfImage(bytes, bytes.length)
     ? readElfImage(bytes, "inspect_uniffi_library", { structureBytes })
     : readBinaryContainer(bytes, "inspect_uniffi_library");
   if (container.format !== "pe" && container.format !== "elf")

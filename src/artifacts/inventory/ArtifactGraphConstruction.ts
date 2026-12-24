@@ -1,3 +1,4 @@
+import { isTruncatedInesSelection } from "../../domain/inesContainer.js";
 import { groupByNonNullKey } from "../../domain/appendToMapList.js";
 import { artifactFormatDescriptor } from "../artifactFormats.js";
 import {
@@ -567,7 +568,12 @@ export const classifyArtifactContent = (
         asarHeader.extents?.headerBytes,
       );
     role = { kind: "container", format: "asar" };
-  } else role = artifactRoleForFormat(path, contentFormat, byPath);
+  } else if (
+    contentFormat === "file" &&
+    isTruncatedInesSelection(path, prefix, fileSize)
+  )
+    role = { kind: "container", format: "ines" };
+  else role = artifactRoleForFormat(path, contentFormat, byPath);
   return { ...role, contentFormat, contentArchitecture, ...observations };
 };
 

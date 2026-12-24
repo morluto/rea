@@ -29,6 +29,8 @@ export interface AppConfig {
   readonly mcpToolCatalogProfile?: McpToolCatalogProfile;
   readonly analysisProvider: AnalysisProviderSelector;
   readonly idaMcpConfigPath?: string;
+  readonly idaConfigurationFailure?: ConfigurationError;
+  readonly ghidraConfigurationFailure?: ConfigurationError;
   readonly ghidraInstallDir: string | undefined;
   readonly ghidraJavaHome: string | undefined;
   readonly ghidraStartupTimeoutMs: number;

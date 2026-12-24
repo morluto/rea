@@ -60,6 +60,7 @@ import { isSafeByteRange } from "../../kernel/isSafeByteRange.js";
 
 const BUN_TRAILER = Buffer.from("\n---- Bun! ----\n");
 const BUN_TRAILER_BYTES = BUN_TRAILER.length;
+const BUN_TRAILER_CUT_MIN_BYTES = 10;
 const BUN_OFFSETS_BYTES = 32;
 const BUN_GRAPH_SUFFIX_BYTES = BUN_OFFSETS_BYTES + BUN_TRAILER_BYTES;
 export const BUN_LENGTH_PREFIX_BYTES = 8;
@@ -403,6 +404,28 @@ const evaluateSection = async (
   };
 };
 
+const truncatedTrailerPrefixLength = (trailer: Buffer): number | undefined => {
+  for (
+    let length = BUN_TRAILER_CUT_MIN_BYTES;
+    length < BUN_TRAILER_BYTES;
+    length += 1
+  )
+    if (
+      trailer
+        .subarray(BUN_TRAILER_BYTES - length)
+        .equals(BUN_TRAILER.subarray(0, length))
+    )
+      return length;
+  return undefined;
+};
+
+const truncatedTrailer = (
+  trailer: Buffer | null,
+): BunStandaloneProbe | undefined =>
+  trailer !== null && truncatedTrailerPrefixLength(trailer) !== undefined
+    ? presentFailure(bunTruncatedFailure("trailer is truncated"))
+    : undefined;
+
 const evaluateAppendedTrailer = async (
   source: BunProbeSource,
   rejectedSlices: readonly FatSliceDeclaration[],
@@ -431,15 +454,18 @@ const evaluateAppendedTrailer = async (
     );
     return trailer.equals(BUN_TRAILER)
       ? presentFailure(bunTruncatedFailure("trailer is truncated"))
-      : { status: "absent" };
+      : (truncatedTrailer(trailer) ?? { status: "absent" });
   }
   let graphEnd = fileSize;
-  let trailer = await readTrailer(graphEnd);
+  const tailTrailer = await readTrailer(graphEnd);
+  let trailer = tailTrailer;
   if (!trailer?.equals(BUN_TRAILER)) {
-    if (fileSize < BUN_GRAPH_SUFFIX_BYTES + 8) return { status: "absent" };
+    if (fileSize < BUN_GRAPH_SUFFIX_BYTES + 8)
+      return truncatedTrailer(tailTrailer) ?? { status: "absent" };
     graphEnd -= 8;
     trailer = await readTrailer(graphEnd);
-    if (!trailer?.equals(BUN_TRAILER)) return { status: "absent" };
+    if (!trailer?.equals(BUN_TRAILER))
+      return truncatedTrailer(tailTrailer) ?? { status: "absent" };
     const length = await readExact(input, graphEnd, 8, signal);
     if (
       new BinaryReader(length, true, "bun-standalone").word(0, 64) !==

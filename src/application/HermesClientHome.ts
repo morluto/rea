@@ -5,6 +5,10 @@ import {
   absoluteCallerPath,
   appendCallerPath,
 } from "../filesystem/callerPath.js";
+import {
+  environmentKey,
+  snapshotEnvironment,
+} from "../process/snapshotEnvironment.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 
 /** An unresolved Hermes profile must not be configured as the default home. */
@@ -39,18 +43,21 @@ const expandedDirectory = (
 ): string | undefined => {
   const override = env.HERMES_HOME?.trim();
   if (!override) return undefined;
+  const selected =
+    platform === "win32" ? snapshotEnvironment(env, platform) : env;
+  const lookup = (name: string) => selected[environmentKey(name, platform)];
   const variables = override.replace(
     /\$(\w+|\{[^}]*\})/gu,
     (match, variable: string) => {
       const key = variable.startsWith("{") ? variable.slice(1, -1) : variable;
-      return env[key] ?? match;
+      return lookup(key) ?? match;
     },
   );
   const expanded =
     platform === "win32"
       ? variables.replace(
           /%([^%]+)%/gu,
-          (match, variable: string) => env[variable] ?? match,
+          (match, variable: string) => lookup(variable) ?? match,
         )
       : variables;
   if (expanded === "~") return home;

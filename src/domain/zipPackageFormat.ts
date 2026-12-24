@@ -60,7 +60,7 @@ export const ZIP_SIGNATURES = [
   [0x50, 0x4b, 0x07, 0x08],
 ] as const;
 
-const ZIP_SIGNATURE_BYTES = ZIP_SIGNATURES[0].length;
+export const ZIP_SIGNATURE_BYTES = ZIP_SIGNATURES[0].length;
 
 export const hasZipLocalHeader = (bytes: Uint8Array): boolean =>
   ZIP_SIGNATURES[0].every((byte, index) => bytes[index] === byte);
@@ -123,6 +123,40 @@ export const zipRecordShortfall = async (
         ? { label, availableBytes: fileSize, requiredBytes }
         : undefined;
   return undefined;
+};
+
+export const zipPackageTruncation = async (
+  prefix: Uint8Array,
+  fileSize: number,
+): Promise<
+  | {
+      readonly reason: string;
+      readonly extent: {
+        readonly availableBytes: number;
+        readonly requiredBytes: number;
+      };
+    }
+  | undefined
+> => {
+  const signature = zipSignatureShortfall(prefix, fileSize);
+  if (signature !== undefined)
+    return {
+      reason: "ends inside its four-byte ZIP signature",
+      extent: signature,
+    };
+  if (!hasZipSignature(prefix)) return undefined;
+  const record = await zipRecordShortfall(fileSize, (position, length) =>
+    Promise.resolve(prefix.subarray(position, position + length)),
+  );
+  return record === undefined
+    ? undefined
+    : {
+        reason: `ends inside its ${String(record.requiredBytes)}-byte ${record.label}`,
+        extent: {
+          availableBytes: record.availableBytes,
+          requiredBytes: record.requiredBytes,
+        },
+      };
 };
 
 export type PositionalRead = (

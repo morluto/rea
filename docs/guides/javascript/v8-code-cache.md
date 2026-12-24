@@ -25,7 +25,7 @@ defines seven little-endian 32-bit words followed by pointer-alignment padding.
 Four-byte alignment produces a 28-byte header. Eight-byte alignment produces a
 32-byte header with a zero padding word. The reader derives the candidate header
 extent from the container length and declared payload length. Each observed word
-appears in `header.fields` with its byte offset, value, role, and confidence.
+appears in `header.fields` with its byte offset, value, role, and status.
 
 | Offset         | Role           | Status      |
 | -------------- | -------------- | ----------- |
@@ -56,10 +56,25 @@ header needs no alignment padding on either pointer width.
 | `0x10` | payload length | confirmed   |
 | `0x14` | reserved       | unconfirmed |
 
-The six-word roles come from that source definition. No producer of those releases was
-measured, so only the magic and the payload-length relation, which admission checks on
-the container itself, are confirmed. A result for such a container says so in
-`limitations`.
+The six-word roles come from that source definition. The reader's
+six-word fixtures are synthetic. Only the magic and payload-length
+relation are confirmed by admission checks on the container itself.
+The result explains this in `limitations`.
+
+To check the layout of a cache from an older Node installation, read
+`normalized_result.header.header_bytes` and `payload.offset` together.
+For example, caches produced from `new vm.Script("1 + 1").createCachedData()`
+on macOS arm64 gave these results with `inspect-v8-code-cache`:
+
+| Node version | File bytes | Payload offset | Payload bytes |
+| ------------ | ---------- | -------------- | ------------- |
+| 20.20.2      | 288        | 24             | 264           |
+| 22.23.4      | 336        | 32             | 304           |
+
+Both reported a source length of 5. Its field at offset 8 is still
+`inferred` for the six-word layout. Applying the newer layout to the
+Node 20 sample would read the reserved zero at `0x14` as the payload
+length and miss all 264 bytes.
 
 Admission requires the V8 magic high half `0xc0de` and a declared payload
 that reaches the end of the file: from a 28- or 32-byte header when read from the word
@@ -75,10 +90,23 @@ fixtures test reader admission. Runtime compatibility remains unverified for a 3
 producer and for a V8 8.8 through 11.7 producer.
 
 `header.source_length` is the producer's recorded source length in UTF-16 code units.
-V8's serializer calls this field the source hash; on the producers measured here its value
-equals the source length exactly, including sources whose UTF-8 byte length differs, so the
-reader reports it under the name the measurement supports. Treat that name as an
-observation, not as a claim about what any other build stores there.
+V8's serializer calls the word at offset 8 the source hash.
+The `header.fields` entry at offset 8 has role `source_length`, but its
+`value` preserves the raw word, including producer flags. Use
+`header.source_length` for the length after masking those flags.
+
+For example, on Node.js 24.24.0, compiling the source `"🍐"` (including
+the quotes, with no newline) gives the following results from
+`rea inspect-v8-code-cache module.jsc --json` under `normalized_result`.
+
+| Cache producer       | Raw word at offset 8     | `header.producer`  | `header.source_length` |
+| -------------------- | ------------------------ | ------------------ | ---------------------- |
+| `vm.Script`          | 4                        | `unknown`          | 4                      |
+| `vm.compileFunction` | 536870916 (`0x20000004`) | `compile_function` | 4                      |
+
+The source occupies six UTF-8 bytes. The two quotes each contribute one
+UTF-16 code unit and the pear character contributes two.
+
 `header.producer` names the producer family from the flag bits in that word. Bit 29
 marks `vm.compileFunction` (`compile_function`); bit 30 marks `vm.SourceTextModule`
 (`module`). V8 before 13.4, including Node 22, marks a module with bit 31 instead,
@@ -98,10 +126,15 @@ Descriptor cleanup remains owned for retry if finalization fails.
 
 ## Embedded byte patterns
 
-`embedded_strings` lists printable runs found in the payload, each with its absolute byte
-offset in the selected file and its observed byte length. `min_string_bytes` (default 4)
-sets the shortest reported run; `max_strings` caps how many may be reported, and exceeding
-it fails without partial success.
+`embedded_strings` lists runs of printable ASCII bytes and tabs in the
+payload, each with its absolute file offset and byte length. The minimum
+run length (`--min-string-bytes`) accepts 4 to 256 bytes and defaults to 4.
+Exceeding the `max_strings` count fails without partial success.
+
+For example, `abc` and `def` separated by one tab form a single seven-byte
+run even across a file read boundary. Replacing the tab with a newline or
+the UTF-8 bytes of `é` leaves two three-byte runs. Neither appears in the
+result, and the CLI rejects `--min-string-bytes 3` before inspection.
 
 These are **byte-pattern observations inside serialized V8 heap data, not parsed heap
 objects**. A reported run is not proof V8 retained it as a string. A literal that is absent
@@ -151,8 +184,25 @@ and identical payload digests.
   application; it does not decode the embedded code cache.
 - A cache embedded in a Node single-executable application or an Electron app must be
   **extracted first**: this reader admits a container whose magic is at byte zero, so
-  passing the surrounding ELF/PE executable here returns `unsupported_target`. Run
-  `extract_artifact` on the application, then pass the extracted `.jsc` path to this tool.
-- `inspect_artifact` inventories the file without decoding V8 structures.
+  passing the surrounding ELF/PE executable here returns `unsupported_target`.
+  For an Electron archive, pass the extracted cache file to this tool.
+  A [Node SEA](../../node-sea.md) with a code cache stores it at
+  `__node_sea__/code-cache` under the extraction root. Searching for
+  `*.jsc` misses this extensionless file.
+
+  ```bash
+  rea extract-artifact ./application --detail complete --json > extraction.json
+  root=$(jq -er '.normalized_result.output_root' extraction.json)
+  rea inspect-v8-code-cache "$root/__node_sea__/code-cache" --json
+  ```
+
+- For a standalone cache, go directly to `inspect_v8_code_cache`.
+  `inspect_artifact` can return `target_unavailable` for a valid cache
+  because the generic artifact reader does not recognize its format.
+  For example, the same `vm.Script.createCachedData()` output can fail
+  generic inspection as both `module.jsc` and `module.bin` while
+  `rea inspect-v8-code-cache module.jsc --json` reports its header and
+  payload. If only the first 20 bytes survive, the dedicated command
+  reports a truncated header and the 24-byte minimum.
 - This tool is in the same family as `inspect_python_pyc`, `inspect_erlang_beam`, and
   `inspect_kernel_module`: one explicit local file, bounded parsing, no execution.

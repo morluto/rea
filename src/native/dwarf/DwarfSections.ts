@@ -10,7 +10,7 @@ import {
 import { ParseFailureError } from "../../domain/parseFailure.js";
 import { peSubjectArchitecture } from "../../domain/peMachine.js";
 import {
-  hasElfMagic,
+  claimsElfImage,
   BinaryFormatFailure,
   BinaryReader,
   exactBinaryNumber,
@@ -178,7 +178,8 @@ export const locateDwarfSectionsFromHandle = async (
     structureBytes,
   };
   const magic = await readSourceSlice(source, 0, Math.min(4, source.size));
-  if (hasElfMagic(magic)) return finish(await locateElf(source, budget, pause));
+  if (claimsElfImage(magic, source.size))
+    return finish(await locateElf(source, budget, pause));
   if (hasDosMzMagic(magic)) return finish(await locatePe(source, budget));
   if (
     magic.length >= 4 &&

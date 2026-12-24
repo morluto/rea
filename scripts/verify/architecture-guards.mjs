@@ -91,7 +91,10 @@ const check = (label, selected, pattern, allow = []) => {
 
 check(
   "completeness defaulted to true (leave it unknown or require the producer to state it)",
-  files,
+  files.filter(
+    ({ content }) =>
+      content.includes("true") && /complete|exhaustive/iu.test(content),
+  ),
   /\b(?:complete|exhaustive|\w+Complete|\w+Exhaustive|\w+_complete|\w+_exhaustive)\w*\s*(?:\?\?\s*true\b|(?::\s*boolean\s*)?=\s*true\s*[,)])/u,
 );
 
@@ -478,7 +481,10 @@ const inlineErrorMessage =
 checkCounted(
   "inline error-to-message conversion (use errorMessage from src/kernel/errorMessage)",
   "inline-error-message",
-  files,
+  files.filter(
+    ({ content }) =>
+      content.includes("String(") && content.includes(".message"),
+  ),
   (content, { path }) =>
     Math.max(
       0,
