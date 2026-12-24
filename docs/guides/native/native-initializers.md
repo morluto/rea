@@ -163,6 +163,11 @@ table reaches only the section named by its `sh_info`. In a linked image, a relo
 linker, so the slot's stored word is used rather than applying the record
 again.
 
+When a slot's section relocation has an unknown width, as with `R_MIPS_32`
+or `R_PPC_ADDR32`, coverage is `unknown`. A limitation counts the affected
+slots. A reference to an undefined symbol keeps its `unresolved_import`
+status and any observed import name. Other affected slots are `unresolved`.
+
 Relocation ownership follows virtual addresses in linked images and section
 identity plus offset in relocatable objects. Distinct slots that share source
 file bytes keep independent values and overlap checks; a write to one does not

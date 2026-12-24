@@ -93,6 +93,7 @@ export class AsarArtifactReader implements ArtifactReader {
     const generation = this.#snapshotGeneration;
     let paths: readonly AsarListedEntry[];
     let extents: AsarHeaderExtents | undefined;
+    let firstNonzeroPadding: number | undefined;
     try {
       await this.prepareContainer(undefined, signal);
       paths = await this.#withSnapshotOperation(async () => {
@@ -106,6 +107,7 @@ export class AsarArtifactReader implements ArtifactReader {
           jsonBytes: admitted.jsonBytes,
         };
         this.#extents = extents;
+        firstNonzeroPadding = admitted.firstNonzeroPadding;
         assertAsarReadActive(signal);
         try {
           return await readAsarListing(
@@ -166,7 +168,7 @@ export class AsarArtifactReader implements ArtifactReader {
       yield entry;
     }
     this.#assertInventoryActive(generation, signal);
-    options?.onCoverage?.(asarCoverage(paths, extents));
+    options?.onCoverage?.(asarCoverage(paths, extents, firstNonzeroPadding));
   }
 
   #assertInventoryActive(generation: number, signal?: AbortSignal): void {
@@ -183,9 +185,8 @@ export class AsarArtifactReader implements ArtifactReader {
     let admission:
       | {
           readonly ok: true;
-          readonly value: Awaited<ReturnType<typeof admitAsarHeader>> & {
-            readonly header: unknown;
-          };
+          readonly value: AsarHeaderExtents &
+            Awaited<ReturnType<typeof readAsarHeader>>;
         }
       | { readonly ok: false; readonly cause: unknown };
     try {
@@ -200,7 +201,7 @@ export class AsarArtifactReader implements ArtifactReader {
         ok: true,
         value: {
           ...extents,
-          header: await readAsarHeader(headerHandle, extents, signal),
+          ...(await readAsarHeader(headerHandle, extents, signal)),
         },
       };
     } catch (cause: unknown) {
@@ -850,6 +851,7 @@ const packedStart = (
 const asarCoverage = (
   listed: readonly AsarListedEntry[],
   extents: AsarHeaderExtents | undefined,
+  firstNonzeroPadding: number | undefined,
 ): ArtifactReaderTraversal => {
   if (extents === undefined)
     return {
@@ -875,6 +877,11 @@ const asarCoverage = (
   );
   const headerSlack = asarHeaderSlack(extents);
   const limitations = [
+    ...(firstNonzeroPadding === undefined
+      ? []
+      : [
+          `The first nonzero byte in ASAR JSON alignment padding is at file offset ${String(firstNonzeroPadding)}.`,
+        ]),
     ...(headerSlack === null
       ? []
       : [

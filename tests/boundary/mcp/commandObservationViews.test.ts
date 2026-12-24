@@ -113,9 +113,22 @@ const connect = async (retain = true) => {
   return { client, ledger, execute, run };
 };
 
+const expectCommandDetail = (schema: Record<string, unknown>) => {
+  const description = z
+    .object({
+      properties: z.object({ detail: z.object({ description: z.string() }) }),
+    })
+    .parse(schema).properties.detail.description;
+  expect(description).toContain("available_counts");
+  expect(description).toContain("evidence-json");
+  expect(description).toContain("details.reported_limits.agent_budget.next");
+  expect(description).not.toContain("returns command output once");
+};
+
 it("delivers ordered GDB records once and queries their retained parent after close through advertised SDK schemas", async () => {
   const { client, ledger } = await connect();
   const schemas = await advertisedMcpToolSchemas(client, "gdb_console");
+  expectCommandDetail(schemas.inputSchema);
   const viewSchemas = await advertisedMcpToolSchemas(
     client,
     "inspect_analysis_view",
@@ -184,6 +197,7 @@ it("keeps pathless objdump observations subjectless and preserves the default co
     client,
     "inspect_with_objdump",
   );
+  expectCommandDetail(schemas.inputSchema);
   expect(
     schemas.ajv.validate(schemas.inputSchema, {
       operation: "architectures",
@@ -220,6 +234,7 @@ it("keeps pathless objdump observations subjectless and preserves the default co
     },
   });
   expect(summary.normalized_result).not.toHaveProperty("summary.stdout");
+  expect(summary.normalized_result).not.toHaveProperty("summary.stderr");
   expect(summary.raw_result).toBeNull();
   expect(summary.subject.identity.kind).toBe("unknown");
   expect(ledger.get(parent.evidence_id)).toEqual(parent);

@@ -29,6 +29,7 @@ import {
   AnalysisProtocolError,
   AnalysisResourceConstraintError,
   cancelledBy,
+  unsupportedTarget,
 } from "../domain/analysisErrorCore.js";
 import {
   AnalysisError,
@@ -56,6 +57,7 @@ import {
 } from "./PcapConfiguration.js";
 import {
   finalizeTsharkWithDns,
+  isWiresharkWholeFileType,
   parseCapinfosOutput,
   prepareTsharkBaseOutput,
 } from "./PcapOutput.js";
@@ -1181,6 +1183,13 @@ export class PcapProvider {
             "capinfos output was parsed from a complete bounded stream, but process-tree cleanup remains unconfirmed; tshark was not run",
           ],
         ),
+      );
+    if (isWiresharkWholeFileType(metadata.fileType))
+      throw unsupportedTarget(
+        "inspect_pcap_capture",
+        path,
+        "pcap",
+        `capinfos opened the file as the Wireshark "${metadata.fileType}" file type, which presents a whole non-capture file as one record; it is not a packet capture`,
       );
     const dissected = await this.run(
       "inspect_pcap_capture",

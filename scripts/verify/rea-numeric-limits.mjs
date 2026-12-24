@@ -3,12 +3,14 @@ import { join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript6";
 import { mapWithConcurrency } from "./bounded-file-reads.mjs";
+import { mayContainStringText } from "./string-literal-guard.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const definitionsPath = join(root, "src/domain/analysisSettingDefinitions.ts");
 const NUMERIC_LIMIT_DECLARATION = "src/domain/numericLimitRegistry.ts";
 const registryPath = join(root, NUMERIC_LIMIT_DECLARATION);
 const ENVIRONMENT_PROPERTY = "env";
+const ENVIRONMENT_TOKEN = new RegExp(`\\b${ENVIRONMENT_PROPERTY}\\b`, "u");
 const LIMIT_NAME_PREFIX = "REA_";
 const LIMIT_NAME_PATTERN = new RegExp(`^${LIMIT_NAME_PREFIX}[A-Z0-9_]+$`, "u");
 
@@ -527,9 +529,8 @@ const remember = (discovered, path, name, node, force = false) => {
 };
 
 const mayContainNumericLimit = (source) =>
-  source.includes(LIMIT_NAME_PREFIX) ||
-  source.includes(ENVIRONMENT_PROPERTY) ||
-  source.includes("\\");
+  ENVIRONMENT_TOKEN.test(source) ||
+  mayContainStringText(source, LIMIT_NAME_PREFIX);
 
 export const discoverNumericLimitUses = (files) => {
   const discovered = new Map();

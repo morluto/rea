@@ -9,7 +9,6 @@ import {
   type createCatalogIdentity,
 } from "../contracts/catalog/catalogIdentity.js";
 import { toolFamilyId } from "../contracts/toolFamilies.js";
-import { isToolFamilyAdvertised } from "../contracts/toolFamilyIds.js";
 import type { ToolResultDelivery } from "./ToolResultDelivery.js";
 import { EvidenceMcpServerCore } from "./EvidenceMcpServerCore.js";
 import type { CompactInputSchemaPresentation } from "../contracts/compactInputSchema.js";
@@ -50,16 +49,9 @@ export class EvidenceMcpServer extends EvidenceMcpServerCore {
           outputSchemaProfile,
           advertisedToolFamilies,
         ),
-      advertisedToolFamilies,
+      { families: advertisedToolFamilies, familyForTool: toolFamilyId },
       undefined,
       toolsListPageBudget,
-    );
-  }
-
-  override advertisesTool(name: string): boolean {
-    return isToolFamilyAdvertised(
-      this.advertisedToolFamilies,
-      toolFamilyId(name),
     );
   }
 }

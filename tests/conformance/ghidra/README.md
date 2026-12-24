@@ -115,7 +115,10 @@ no-overwrite CLI delivery. It checks the target and project files for changes.
   that `analyze_function` still returns that function's assembly, callers,
   callees, references and basic blocks unchanged, marks pseudocode, native API
   and p-code value flow unavailable with the decompiler's reason, and that
-  cancellation still ends the request. It also injects read-ahead workers and
+  cancellation still ends the request. It checks that only a payload-exhaustion
+  diagnostic names the payload setting, that the unstructured `PTRSUB`
+  diagnostic names the Ghidra defect, and that any other diagnostic is reported
+  without added recovery. It also injects read-ahead workers and
   checks that the carrying request decompiles its own function without waiting
   for workers to start; that workers match the queued work and none start for a
   single function; that a queued function is decompiled by its own request; that
