@@ -2122,6 +2122,9 @@ it("uses coordinated Chromium launch only when non-cookie storage seeds exist", 
     "ws://127.0.0.1:42424/devtools/browser/abc-123",
   );
   expect(openedSeeded.storageStartupCoordinator).toBe(seededStub.coordinator);
+  await expect(
+    access(join(openedSeeded.profilePath!, SCENARIO_PROFILE_OWNER_FILE)),
+  ).resolves.toBeUndefined();
   await openedSeeded.cleanup.close();
   expect(seededStub.coordinator.releaseAll).toHaveBeenCalledOnce();
   expect(seededStub.contextClose).toHaveBeenCalledOnce();

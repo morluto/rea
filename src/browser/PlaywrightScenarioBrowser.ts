@@ -1292,6 +1292,20 @@ export const openPlaywrightScenarioBrowser = async (
     "rea-browser-scenario-",
   );
   const artifactsDir = join(profilePath, "playwright-artifacts");
+  const markerSignal = AbortSignal.any([
+    ...(options.signal === undefined ? [] : [options.signal]),
+    AbortSignal.timeout(SCENARIO_PROFILE_OWNER_TIMEOUT_MS),
+  ]);
+  await withPlaywrightExecutionBoundary(
+    () =>
+      writeScenarioProfileOwner(profilePath, {
+        platform,
+        signal: markerSignal,
+        retainFailedClose: retainMarkerClose,
+      }),
+    SCENARIO_PROFILE_OWNER_TIMEOUT_MS,
+    markerSignal,
+  ).catch(() => undefined);
   const needsStorageCdp =
     scenario.storage.local_storage.length > 0 ||
     scenario.storage.session_storage.length > 0;
@@ -1320,20 +1334,6 @@ export const openPlaywrightScenarioBrowser = async (
   let launchStarted = false;
   try {
     await chmod(profilePath, 0o700);
-    const markerSignal = AbortSignal.any([
-      ...(options.signal === undefined ? [] : [options.signal]),
-      AbortSignal.timeout(SCENARIO_PROFILE_OWNER_TIMEOUT_MS),
-    ]);
-    await withPlaywrightExecutionBoundary(
-      () =>
-        writeScenarioProfileOwner(profilePath, {
-          platform,
-          signal: markerSignal,
-          retainFailedClose: retainMarkerClose,
-        }),
-      SCENARIO_PROFILE_OWNER_TIMEOUT_MS,
-      markerSignal,
-    ).catch(() => undefined);
     await mkdir(artifactsDir, { mode: 0o700 });
     const profilePreparationElapsedMs = Math.max(
       0,
