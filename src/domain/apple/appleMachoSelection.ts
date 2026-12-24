@@ -4,6 +4,7 @@ import {
   truncatedInput,
   unsupportedInput,
 } from "../parseFailure.js";
+import { readMachoHeaderPrefixFacts } from "./machoContainer.js";
 import { LC } from "./machoLoadCommandCodes.js";
 import type { FileMapping, ZeroFillMapping } from "../virtualFileMapping.js";
 import {
@@ -73,19 +74,34 @@ export const parseMachoLayout = (
   bytes: Buffer,
   selected: SelectedNativeImage,
 ): MachoLayout => {
-  if (bytes.length < 4)
-    throw truncatedInput("macho", "Truncated Mach-O header");
   const slice = selected.fileOffset;
   const sliceEnd = slice + selected.bytes.length;
-  if (slice + 4 > sliceEnd)
-    throw truncatedInput("macho", "Truncated Mach-O header");
   const selectedBytes = bytes.subarray(slice, sliceEnd);
+  if (selectedBytes.length < 4)
+    throw truncatedInput("macho", "Truncated Mach-O header", {
+      field: "magic",
+      offset: slice,
+      extent: { availableBytes: selectedBytes.length, requiredBytes: 4 },
+    });
   const declarations = readMachoLoadCommandDeclarations(
     selectedBytes,
     selectedBytes.length,
   );
-  if (!declarations.ok)
-    throw truncatedInput("macho", "Truncated Mach-O header");
+  if (!declarations.ok) {
+    const { format } = readMachoHeaderPrefixFacts(selectedBytes);
+    throw truncatedInput("macho", "Truncated Mach-O header", {
+      field: "header",
+      offset: slice,
+      ...(format === null
+        ? {}
+        : {
+            extent: {
+              availableBytes: selectedBytes.length,
+              requiredBytes: format.headerSize,
+            },
+          }),
+    });
+  }
   if (declarations.value === null) {
     if (selectedBytes.length < 32)
       throw truncatedInput("macho", "Truncated Mach-O header");
@@ -122,13 +138,20 @@ export const parseMachoLayout = (
       },
     );
   const issue = machoCommandTableIssue(table, selectedBytes.length);
-  if (issue !== null)
-    throw malformedInput(
+  if (issue?.kind === "extent")
+    throw truncatedInput(
       "macho",
-      issue.kind === "extent"
-        ? "Malformed Mach-O command bounds"
-        : issue.message,
+      "Truncated Mach-O load command table in selected image",
+      {
+        field: "load_commands",
+        offset: slice + table.headerSize,
+        extent: {
+          availableBytes: selectedBytes.length - table.headerSize,
+          requiredBytes: table.commandBytes,
+        },
+      },
     );
+  if (issue !== null) throw malformedInput("macho", issue.message);
   const state: LayoutState = {
     slice,
     sliceEnd,
