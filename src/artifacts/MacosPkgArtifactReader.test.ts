@@ -3610,3 +3610,45 @@ it("refuses zlib XAR members with trailing bytes and reports unknown coverage in
     await trailing.reader.close();
   }
 });
+
+it.each(["stored", "gzip"])(
+  "stops before a malformed %s odc pathname",
+  async (encoding) => {
+    for (const name of ["x\0y", "xyz"]) {
+      const archive = buildCpioOdc(
+        ["good", name, "later"].map((name) => ({ name, mode: 0o100644 })),
+      );
+      if (name === "xyz") archive[archive.indexOf("xyz") + 3] = 0x21;
+      const { reader, coverage, entries } = await entriesOf(
+        buildXar({
+          files: [
+            {
+              path: "Payload",
+              bytes: encoding === "gzip" ? gzipSync(archive) : archive,
+            },
+          ],
+        }),
+        "bad-name.pkg",
+      );
+      try {
+        expect(
+          entries
+            .map((entry) => entry.path)
+            .filter((path) => path.startsWith("Payload/")),
+        ).toEqual(["Payload/good"]);
+        expect(reader.formatMetadata()?.refusals).toEqual([
+          expect.objectContaining({
+            path: "Payload",
+            code: "cpio-malformed",
+            message: expect.stringContaining(
+              "member name is not exactly NUL-terminated",
+            ),
+          }),
+        ]);
+        expect(coverage).toEqual(unknownCoverage());
+      } finally {
+        await reader.close();
+      }
+    }
+  },
+);
