@@ -2,7 +2,7 @@
 ---
 
 
-## [7.2.0](https://github.com/morluto/rea/compare/rea-agents-7.1.0...rea-agents-7.2.0) (2026-12-23)
+## [7.2.0](https://github.com/morluto/rea/compare/rea-agents-7.1.0...rea-agents-7.2.0) (2026-12-24)
 
 
 ### ⚠ BREAKING CHANGES
@@ -2410,6 +2410,7 @@
 * **ci:** skip timing history for single-shard test selections ([#20521](https://github.com/morluto/rea/issues/20521)) ([ab10f7f](https://github.com/morluto/rea/commit/ab10f7f48724fb541bacb897a0735028a861b736))
 * **ci:** skip unrelated files in the fixed ceiling guard ([#22225](https://github.com/morluto/rea/issues/22225)) ([d1e7f87](https://github.com/morluto/rea/commit/d1e7f87f023f43148d0c89fa479671589dfb3384))
 * **ci:** skip unrelated source files in numeric limit discovery ([#22176](https://github.com/morluto/rea/issues/22176)) ([29f0299](https://github.com/morluto/rea/commit/29f02993ff765b62c74ab5823c0dc8353442cea4))
+* **ci:** skip unrelated TypeScript parses in lint guards ([#23939](https://github.com/morluto/rea/issues/23939)) ([278fef0](https://github.com/morluto/rea/commit/278fef0c2e4fad6a32d88cce239ad10dce76d7f9))
 * **ci:** skip unrelated TypeScript work in the named enum guard ([#22122](https://github.com/morluto/rea/issues/22122)) ([2c525ce](https://github.com/morluto/rea/commit/2c525ce83c06132f82341e55de8b33374039a0bf))
 * **ci:** speed up repository skill snapshots ([#21195](https://github.com/morluto/rea/issues/21195)) ([7156f54](https://github.com/morluto/rea/commit/7156f54931c18d961a1e4dd915053de389e212c4))
 * **ci:** stage the packaged runtime during dependency installation ([#23522](https://github.com/morluto/rea/issues/23522)) ([b9727a6](https://github.com/morluto/rea/commit/b9727a652bfee5be9b390286d86369186d43f95f))
