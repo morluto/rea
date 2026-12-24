@@ -5,6 +5,7 @@ import {
   isPureJavaScriptLiteralExpression,
   semanticMemberChain,
   semanticStaticPropertyKey,
+  staticJavaScriptTruthiness,
   staticObjectOwnMethodReader,
   staticObjectProperty,
   staticObjectPropertyReader,
@@ -649,4 +650,21 @@ it("bounds conditional copy sources by the keys their branches may copy", () => 
   );
   expect(unresolved("minVersion")).toEqual({ status: "dynamic" });
   expect(unresolved("maxVersion")).toEqual({ status: "dynamic" });
+});
+
+it("reads void and negated literal truthiness", () => {
+  expect(
+    staticJavaScriptTruthiness(t.unaryExpression("void", t.numericLiteral(0))),
+  ).toBe(false);
+  expect(
+    staticJavaScriptTruthiness(t.unaryExpression("!", t.numericLiteral(1))),
+  ).toBe(false);
+  expect(
+    staticJavaScriptTruthiness(t.unaryExpression("!", t.numericLiteral(0))),
+  ).toBe(true);
+  expect(
+    staticJavaScriptTruthiness(
+      t.unaryExpression("!", t.unaryExpression("!", t.numericLiteral(0))),
+    ),
+  ).toBe(false);
 });

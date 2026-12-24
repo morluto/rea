@@ -237,12 +237,15 @@ export const staticJavaScriptTruthiness = (
       return undefined;
     }
   }
-  if (
-    t.isUnaryExpression(value) &&
-    value.operator === "-" &&
-    t.isNumericLiteral(value.argument)
-  )
-    return value.argument.value !== 0 && !Number.isNaN(value.argument.value);
+  if (t.isUnaryExpression(value)) {
+    if (value.operator === "void") return false;
+    if (value.operator === "!") {
+      const argument = staticJavaScriptTruthiness(value.argument);
+      return argument === undefined ? undefined : !argument;
+    }
+    if (value.operator === "-" && t.isNumericLiteral(value.argument))
+      return value.argument.value !== 0 && !Number.isNaN(value.argument.value);
+  }
   if (
     t.isObjectExpression(value) ||
     t.isArrayExpression(value) ||

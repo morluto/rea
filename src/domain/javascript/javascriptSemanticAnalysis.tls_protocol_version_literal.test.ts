@@ -63,6 +63,10 @@ it.each([
     `tls.connect({ port: 443, secureContext: 0, minVersion: "nope" })`,
   ],
   [
+    "a minified falsy secure context",
+    `tls.connect({ port: 443, secureContext: !1, minVersion: "nope" })`,
+  ],
+  [
     "an empty-string secure context",
     `tls.connect({ port: 443, secureContext: "", minVersion: "nope" })`,
   ],
