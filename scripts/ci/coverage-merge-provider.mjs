@@ -16,8 +16,7 @@ const hitMaps = [
   ["b", "branchMap"],
 ];
 
-function matchingCounts(left, right, branch) {
-  if (!branch) return Number.isSafeInteger(left) && Number.isSafeInteger(right);
+function matchingBranchCounts(left, right) {
   if (
     !Array.isArray(left) ||
     !Array.isArray(right) ||
@@ -34,7 +33,7 @@ function matchingCounts(left, right, branch) {
   return true;
 }
 
-function recordRange(range, firstByLine, additionalRanges) {
+function recordRange(range, seen) {
   const { start, end } = range ?? {};
   if (
     !Number.isSafeInteger(start?.line) ||
@@ -43,10 +42,18 @@ function recordRange(range, firstByLine, additionalRanges) {
     (end.column !== null && !Number.isSafeInteger(end.column))
   )
     return false;
-  const first = firstByLine.get(start.line);
-  if (first === undefined) {
-    firstByLine.set(start.line, range);
+  let first = seen.last;
+  if (seen.byLine) {
+    first = seen.byLine.get(start.line);
+    if (!first) {
+      seen.byLine.set(start.line, range);
+      return true;
+    }
+  } else if (!first || start.line > first.start.line) {
+    seen.last = range;
     return true;
+  } else if (start.line < first.start.line) {
+    return undefined;
   }
   if (
     first.start.column === start.column &&
@@ -55,8 +62,8 @@ function recordRange(range, firstByLine, additionalRanges) {
   )
     return false;
   const key = `${start.line}:${start.column}-${end.line}:${end.column}`;
-  if (additionalRanges.has(key)) return false;
-  additionalRanges.add(key);
+  if (seen.additionalRanges.has(key)) return false;
+  seen.additionalRanges.add(key);
   return true;
 }
 
@@ -67,8 +74,14 @@ function counterId(table, index) {
 function hasCanonicalLocations(hits, map, { size, sparse }) {
   if (sparse || Array.isArray(map) || Object.keys(map).length !== size)
     return false;
-  const firstByLine = new Map();
-  const additionalRanges = new Set();
+  return (
+    checkLocations(hits, map, size) ??
+    checkLocations(hits, map, size, new Map())
+  );
+}
+
+function checkLocations(hits, map, size, byLine) {
+  const seen = { last: undefined, byLine, additionalRanges: new Set() };
   const names = new Set();
   for (let id = 0; id < size; id++) {
     const entry = map[id];
@@ -80,7 +93,8 @@ function hasCanonicalLocations(hits, map, { size, sparse }) {
     } else if (hits === "b") {
       range = entry.locations?.[0];
     }
-    if (!recordRange(range, firstByLine, additionalRanges)) return false;
+    const valid = recordRange(range, seen);
+    if (valid !== true) return valid;
   }
   return true;
 }
@@ -101,9 +115,20 @@ function alignedIds(merged, map, counters, { firstPair, packed, counterIds }) {
     );
     if (!table) return;
     ids[hits] = table;
-    for (let i = 0; i < table.size; i++) {
-      const key = counterId(table, i);
-      if (!matchingCounts(current[key], next[key], hits === "b")) return;
+    if (hits === "b") {
+      for (let i = 0; i < table.size; i++) {
+        const key = counterId(table, i);
+        if (!matchingBranchCounts(current[key], next[key])) return;
+      }
+    } else {
+      for (let i = 0; i < table.size; i++) {
+        const key = counterId(table, i);
+        if (
+          !Number.isSafeInteger(current[key]) ||
+          !Number.isSafeInteger(next[key])
+        )
+          return;
+      }
     }
     if (
       firstPair &&
@@ -199,7 +224,7 @@ function decodeLocations(raw, packed) {
   return maps;
 }
 
-function unpackBranchHits(values, branchPairs) {
+function unpackBranchHits(values, branchPairs, reuse) {
   let written = 0;
   for (let i = 0; i < values.length; i++) {
     const left = values[i];
@@ -212,9 +237,14 @@ function unpackBranchHits(values, branchPairs) {
     const right = values[++i];
     if (!Number.isSafeInteger(left) || !Number.isSafeInteger(right))
       throw new Error("Invalid coverage counters");
-    const pair = (branchPairs[written] ??= [0, 0]);
-    pair[0] = left;
-    pair[1] = right;
+    let pair = branchPairs[written];
+    if (pair) {
+      pair[0] = left;
+      pair[1] = right;
+    } else {
+      pair = [left, right];
+      if (reuse) branchPairs[written] = pair;
+    }
     values[written++] = pair;
   }
   values.length = written;
@@ -230,7 +260,7 @@ function mergeFile(
   if (packed && (counts.length !== 3 || !counts.every(Array.isArray)))
     throw new Error("Invalid coverage counters");
   const hits = packed ? { s: counts[0], f: counts[1], b: counts[2] } : counts;
-  if (packed && pairs) unpackBranchHits(hits.b, branchPairs);
+  if (packed && pairs) unpackBranchHits(hits.b, branchPairs, !!target);
   if (target && !target.all && !map.all && !target.bT && !map.bT) {
     const ids = alignedIds(target, map, hits, {
       firstPair,

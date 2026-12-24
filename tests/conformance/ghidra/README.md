@@ -88,6 +88,10 @@ no-overwrite CLI delivery. It checks the target and project files for changes.
   alias, and an interior label. The native CLI/MCP lane verifies entry selection,
   procedure search and feature tracing by the secondary name, annotation,
   interior-label rejection, and unchanged source bytes.
+- `scripts/lib/real-ghidra-loader-entry.mjs` writes four minimal x86-64 ELF
+  files. The native MCP lane compares two different entry functions without a
+  symbol table, which must stay ambiguous, and two whose symbol table names the
+  function `entry`, which must match by symbol.
 - `cross-format.c` is freestanding so the verifier can produce AArch64 ELF,
   x86-64 PE, and x86-64 Mach-O targets from the same semantics. It preserves an
   exported entry, direct and indirect calls, a volatile string reference, and a

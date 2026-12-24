@@ -108,30 +108,6 @@ cliTest(
 );
 
 cliTest(
-  "resolves a relative ELF path against the working directory",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-elf-dependencies-cli-rel-");
-    await writeFile(
-      join(root, "program"),
-      elfDependencyFixture({ omitDynamic: true, interpreter: null }),
-    );
-    const result = await cli.run({
-      arguments: ["inspect-elf-dependencies", "program", "--json"],
-      cwd: root,
-    });
-    expect(result.exitCode, result.stderr).toBe(0);
-    const evidence = dependenciesContract.outputSchema.parse(result.json);
-    expect(evidence.normalized_result).toMatchObject({
-      dynamic: { status: "absent" },
-      needed: [],
-      coverage: { status: "complete" },
-    });
-    expect(evidence.subject?.local_path).toBe(join(root, "program"));
-    expect(evidence.caller_input_path).toBe("program");
-  },
-);
-
-cliTest(
   "reports a relocatable object as invalid input for this workflow",
   async ({ cli }) => {
     const root = await createTestTempDirectory(

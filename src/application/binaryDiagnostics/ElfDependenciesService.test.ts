@@ -52,6 +52,19 @@ it("rejects a relative path and extra arguments before reading", () =>
     (inspect) => new ElfDependenciesService({ identity, inspect }),
   ));
 
+it("preserves the early cancellation cause before validating input", async () => {
+  const reason = { caller: "selected task" };
+  const result = await new ElfDependenciesService({
+    identity,
+    inspect: () => {
+      throw new Error("A cancelled request must not reach its provider");
+    },
+  }).inspect(null, { signal: AbortSignal.abort(reason) });
+  if (result.ok) throw new Error("Expected early cancellation");
+  expect(result.error._tag).toBe("AnalysisCancelledError");
+  expect(result.error.cause).toBe(reason);
+});
+
 it("records an empty PT_DYNAMIC inventory and its x86_64 architecture", async () => {
   const result = await new ElfDependenciesService({
     identity,
