@@ -172,6 +172,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
     private static final Pattern WHITESPACE_RUN = Pattern.compile("\\s+");
     private final Map<FileBytes, Boolean> targetSourceIdentity = new IdentityHashMap<>();
     private final Map<FileBytes, String> originalFileBytesSha256 = new IdentityHashMap<>();
+    private Boolean artifactLacksEntryName;
     private final NavigableMap<Address, LoaderInitializedRelocation> loaderInitializedRelocations =
         new TreeMap<>();
     private String admittedTargetSha256;
@@ -4307,7 +4308,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         return GSON.toJsonTree(canonicalAddress(resolveProcedure(requireString(params, "procedure")).getEntryPoint()));
     }
 
-    private JsonObject containingProcedure(JsonObject params) {
+    private JsonObject containingProcedure(JsonObject params) throws Exception {
         requireKeys(params, Set.of("document", "address"));
         requireDocument(params);
         Address query = requireAddress(params, "address");
@@ -4770,7 +4771,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         return functionAtOrContaining(address) == null ? address : null;
     }
 
-    private JsonObject nonProcedureIdentity(Address address) {
+    private JsonObject nonProcedureIdentity(Address address) throws Exception {
         JsonObject result = new JsonObject();
         result.addProperty("address", canonicalAddress(address));
         Symbol symbol = currentProgram.getSymbolTable().getPrimarySymbol(address);
@@ -6961,7 +6962,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         return scope;
     }
 
-    private JsonArray referenceEdges(List<Reference> references) {
+    private JsonArray referenceEdges(List<Reference> references) throws Exception {
         return referenceEdges(references, new HashMap<>(), new HashMap<>());
     }
 
@@ -6969,7 +6970,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         List<Reference> references,
         Map<Address, Function> resolvedFunctions,
         Map<Address, JsonObject> procedureIdentities
-    ) {
+    ) throws Exception {
         JsonArray result = new JsonArray();
         for (Reference reference : references) {
             result.add(referenceEdge(reference, resolvedFunctions, procedureIdentities));
@@ -6981,7 +6982,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         Reference reference,
         Map<Address, Function> resolvedFunctions,
         Map<Address, JsonObject> procedureIdentities
-    ) {
+    ) throws Exception {
         JsonObject result = new JsonObject();
         Address fromAddress = reference.getFromAddress();
         Address toAddress = reference.getToAddress();
@@ -7010,7 +7011,8 @@ public final class ReaGhidraBridge extends HeadlessScript {
         return cache.get(address);
     }
 
-    private static JsonObject cachedProcedureIdentity(Map<Address, JsonObject> cache, Function function) {
+    private JsonObject cachedProcedureIdentity(Map<Address, JsonObject> cache, Function function)
+        throws Exception {
         Address entry = function.getEntryPoint();
         JsonObject identity = cache.get(entry);
         if (identity == null) {
@@ -7083,7 +7085,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         return result;
     }
 
-    private JsonArray procedureIdentities(Set<Function> functions) {
+    private JsonArray procedureIdentities(Set<Function> functions) throws Exception {
         List<Function> ordered = new ArrayList<>(functions);
         ordered.sort(Comparator.comparing(Function::getEntryPoint));
         JsonArray result = new JsonArray();
@@ -7740,7 +7742,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         return result;
     }
 
-    private static JsonObject procedureIdentity(Function function) {
+    private JsonObject procedureIdentity(Function function) throws Exception {
         JsonObject result = new JsonObject();
         result.addProperty("address", canonicalAddress(function.getEntryPoint()));
         result.addProperty("name", procedureName(function));
@@ -7996,17 +7998,34 @@ public final class ReaGhidraBridge extends HeadlessScript {
         });
     }
 
-    private static SymbolFacts symbolFacts(Symbol symbol) {
+    private SymbolFacts symbolFacts(Symbol symbol) throws Exception {
         return new SymbolFacts(
             symbol.isPrimary(),
             symbol.isDynamic(),
             symbol.isExternal(),
             normalizedSymbolType(symbol),
-            normalizedSource(symbol.getSource())
+            normalizedSource(symbol.getSource()),
+            namedByLoader(symbol) ? ReaGhidraLoaderEntry.ROLE : null
         );
     }
 
-    private static JsonObject symbolMetadata(Symbol symbol) {
+    private boolean namedByLoader(Symbol symbol) throws Exception {
+        if (symbol.getSource() != SourceType.IMPORTED || !symbol.isGlobal() ||
+            !ReaGhidraLoaderEntry.NAME.equals(symbol.getName()) ||
+            !currentProgram.getSymbolTable().isExternalEntryPoint(symbol.getAddress())) return false;
+        if (artifactLacksEntryName == null) {
+            artifactLacksEntryName = false;
+            for (FileBytes source : currentProgram.getMemory().getAllFileBytes())
+                if (isTargetSource(source)) {
+                    artifactLacksEntryName = ReaGhidraLoaderEntry.artifactLacksName(
+                        currentProgram.getExecutableFormat(), source);
+                    break;
+                }
+        }
+        return artifactLacksEntryName;
+    }
+
+    private JsonObject symbolMetadata(Symbol symbol) throws Exception {
         return symbolFacts(symbol).toJson();
     }
 
@@ -8581,7 +8600,8 @@ public final class ReaGhidraBridge extends HeadlessScript {
         boolean dynamic,
         boolean external,
         String type,
-        String source
+        String source,
+        String loaderRole
     ) implements InventoryFacts {
         @Override
         public JsonObject toJson() {
@@ -8591,6 +8611,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
             facts.addProperty("external", external);
             facts.addProperty("type", type);
             facts.addProperty("source", source);
+            if (loaderRole != null) facts.addProperty("loader_role", loaderRole);
             return facts;
         }
 
@@ -8602,6 +8623,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
             out.name("external").value(external);
             out.name("type").value(type);
             out.name("source").value(source);
+            if (loaderRole != null) out.name("loader_role").value(loaderRole);
             out.endObject();
         }
     }
