@@ -1048,6 +1048,7 @@
 * **javascript:** resolve retained application summaries in graph workflows ([#19418](https://github.com/morluto/rea/issues/19418)) ([5d175bd](https://github.com/morluto/rea/commit/5d175bd9c093602117dc4e248a2173eb85027432))
 * **javascript:** skip export bindings when selecting a verifier module seed ([#20647](https://github.com/morluto/rea/issues/20647)) ([90eece3](https://github.com/morluto/rea/commit/90eece3e4087977c60f9c45f0cf808ac7b260737))
 * **javascript:** stop cancelled artifact inventory indexing ([#22629](https://github.com/morluto/rea/issues/22629)) ([d4d33aa](https://github.com/morluto/rea/commit/d4d33aad706e5e089be288f6288f79ee6421c3d9))
+* **javascript:** stop matching a removed source to another source's unchanged file ([#23881](https://github.com/morluto/rea/issues/23881)) ([06e0e03](https://github.com/morluto/rea/commit/06e0e03b64cc1291e6d9913881c5438da68766bc))
 * **json:** check escape expansion before allocating a sizing chunk ([#20761](https://github.com/morluto/rea/issues/20761)) ([01f6932](https://github.com/morluto/rea/commit/01f6932fef40c794b229d50886f5156528fba781))
 * **jvm:** validate Code exception_table bounds and catch_type entries ([#22840](https://github.com/morluto/rea/issues/22840)) ([544824b](https://github.com/morluto/rea/commit/544824b87bb299f331f56fd08afe864fc72a47ff))
 * **kernel-build-config:** report a cut gzip magic after IKCFG_ST as truncated ([#21681](https://github.com/morluto/rea/issues/21681)) ([e1f0b4c](https://github.com/morluto/rea/commit/e1f0b4ce67115d0e80acc3ddda0eecbe5c51f0dc))
