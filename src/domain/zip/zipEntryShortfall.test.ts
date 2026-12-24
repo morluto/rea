@@ -272,6 +272,37 @@ it("requires the declared EOCD comment when the fixed end record fits", async ()
   });
 });
 
+it("requires the declared EOCD comment when an empty archive starts with the end record", async () => {
+  const writer = new ZipWriter(new Uint8ArrayWriter(), {
+    dataDescriptor: false,
+    level: 0,
+  });
+  const zip = Buffer.from(
+    await writer.close(new TextEncoder().encode("x".repeat(100))),
+  );
+  expect(zip.length).toBe(122);
+  for (const length of [25, 30])
+    expect(await shortfallAt(zip, length)).toEqual({
+      detail: `ZIP EOCD record at offset 0 needs 122 bytes; ${String(length)} remain`,
+      offset: 0,
+      field: "directory",
+      extent: { availableBytes: length, requiredBytes: 122 },
+    });
+});
+
+it("requires the declared ZIP64 end record, locator and EOCD when an empty archive starts with the ZIP64 end record", async () => {
+  const bytes = Buffer.alloc(22);
+  bytes.writeUInt32LE(0x06064b50, 0);
+  bytes.writeBigUInt64LE(44n, 4);
+  expect(await shortfallAt(bytes, bytes.length)).toEqual({
+    detail:
+      "ZIP64 end of central directory at offset 0 needs 98 bytes; 22 remain",
+    offset: 0,
+    field: "directory",
+    extent: { availableBytes: 22, requiredBytes: 98 },
+  });
+});
+
 it("reports a cut entry whose stored data holds a ZIP64 end signature", async () => {
   const zip = await zipArchive({
     payload: "PK\u0006\u0006" + "y".repeat(200),
