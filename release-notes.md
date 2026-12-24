@@ -1080,6 +1080,7 @@
 * **javascript:** observe proven Electron net.fetch and net.request targets ([#9534](https://github.com/morluto/rea/issues/9534)) ([1441280](https://github.com/morluto/rea/commit/144128070069f55cea808d2fa08b753ec47f8e95))
 * **javascript:** preserve endpoint findings for generated bulk inserts ([#19789](https://github.com/morluto/rea/issues/19789)) ([b088a54](https://github.com/morluto/rea/commit/b088a54f9a98167bac1807af2ddcffb475bbb413))
 * **javascript:** queue stored source alternatives without argument overflow ([#20033](https://github.com/morluto/rea/issues/20033)) ([3ee31e9](https://github.com/morluto/rea/commit/3ee31e9c4c3d12db18a07862e84a9e60b9b73cae))
+* **javascript:** read iterator receivers where their pattern acquires them ([#24027](https://github.com/morluto/rea/issues/24027)) ([3737bc5](https://github.com/morluto/rea/commit/3737bc500b683ed2040534cbacdd67bc68ddb937))
 * **javascript:** read webpack 4 named export getters in module factories ([#23271](https://github.com/morluto/rea/issues/23271)) ([2f5af86](https://github.com/morluto/rea/commit/2f5af86e511f577253904eae89386882f7b6ec58))
 * **javascript:** recognize GraphQL operations that carry descriptions ([#23856](https://github.com/morluto/rea/issues/23856)) ([ed6f00f](https://github.com/morluto/rea/commit/ed6f00f5c2e88af39769ede7596831c87b095f40))
 * **javascript:** recover source caching after temporary directory creation fails ([#19822](https://github.com/morluto/rea/issues/19822)) ([545d3ed](https://github.com/morluto/rea/commit/545d3ed4dfc6c9b4ac37ad7d4a3042d5767f8f1d))
