@@ -2343,6 +2343,7 @@
 * **ci:** reuse macOS install workers during package staging ([#23805](https://github.com/morluto/rea/issues/23805)) ([d395c5d](https://github.com/morluto/rea/commit/d395c5da698136d488222d207f18edbb74644f6b))
 * **ci:** reuse macOS install workers for package update checks ([#23725](https://github.com/morluto/rea/issues/23725)) ([96750cc](https://github.com/morluto/rea/commit/96750cc7638cf35199f3ab70fcf8bb50ab658cef))
 * **ci:** reuse mergeability from verified PR head queries ([#20726](https://github.com/morluto/rea/issues/20726)) ([d93a9a4](https://github.com/morluto/rea/commit/d93a9a462b0c976f5762bda535d5fb7d2d5462dc))
+* **ci:** reuse Node bytecode across fast test workers ([#23950](https://github.com/morluto/rea/issues/23950)) ([0c63e0c](https://github.com/morluto/rea/commit/0c63e0cfe508546b8e46b75328295480687d6ada))
 * **ci:** reuse Node bytecode for installed CLI package checks ([#23348](https://github.com/morluto/rea/issues/23348)) ([45bfb99](https://github.com/morluto/rea/commit/45bfb99853a730715bbfc8f9fd606242dfa0d170))
 * **ci:** reuse normalized paths when loading shard timings ([#23560](https://github.com/morluto/rea/issues/23560)) ([79486b1](https://github.com/morluto/rea/commit/79486b118a0b8b2bee5636eb1090d9d884fb3154))
 * **ci:** reuse packed branch location arrays during coverage merges ([#23548](https://github.com/morluto/rea/issues/23548)) ([0102260](https://github.com/morluto/rea/commit/010226079946c3b147d4e9cb1feb7d768fc2917c))
