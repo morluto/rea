@@ -442,6 +442,28 @@ const registerSignatureInputAdmissionCases = () => {
     },
   );
 
+  it.each([4, 21, 22, 29])(
+    "reports a ZIP local header cut at byte %i before looking for the directory",
+    async (length) => {
+      const bytes = Buffer.from(await zipOf(["entry.txt"])).subarray(0, length);
+      const result = await provider.inspect({
+        path: await write("cut-local.apk", bytes),
+      });
+      expect(result).toMatchObject({
+        ok: false,
+        error: {
+          failure: {
+            kind: "truncated",
+            format: "zip",
+            offset: 0,
+            field: "header",
+            extent: { availableBytes: length, requiredBytes: 30 },
+          },
+        },
+      });
+    },
+  );
+
   it("keeps a short file that starts with a ZIP signature prefix unrecognized", async () => {
     const result = await provider.inspect({
       path: await write("near-signature.apk", "PK example"),

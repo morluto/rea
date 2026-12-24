@@ -431,6 +431,30 @@ it("binds an unused register for the catch and restores the enclosing scope", ()
       "var show = function(msg) {\n  try {\n    throw msg;\n  } catch (caught2) {\n    trace(caught2);\n  } finally {\n    stop();\n  }\n  return msg;\n};",
   });
 });
+it("binds a catch to the final allocated register", () => {
+  expect(infer(catchBody(protect(3)))).toEqual({
+    status: "inferred",
+    source:
+      "var show = function(msg) {\n  try {\n    throw msg;\n  } catch (caught3) {\n    trace(caught3);\n  } finally {\n    stop();\n  }\n};",
+  });
+});
+it.each([1, 255])(
+  "accepts the last free register in a frame of size %i",
+  (count) => {
+    const body = protect(
+      count,
+      [...read(count), 0x26],
+      [7],
+      [...literal("error"), 0x2a],
+    );
+    expect(infer(fn(count, 0, [], body))).toMatchObject({
+      status: "inferred",
+      source: expect.stringContaining(
+        `catch (caught${count}) {\n    trace(caught${count});`,
+      ),
+    });
+  },
+);
 it("keeps the exception available inside a conditional rethrow", () => {
   const body = [...read(1), 0x9d, 2, 0, 6, 0, ...read(2), 0x2a];
   expect(infer(catchBody(protect(2, body)))).toMatchObject({
@@ -475,8 +499,18 @@ it.each([
   protect(),
   catchBody(protect(0)),
   catchBody(protect(1)),
-  catchBody(protect(3)),
   catchBody(protect(4)),
+  fn(
+    3,
+    0,
+    [
+      [1, "msg"],
+      [3, "item"],
+    ],
+    protect(3),
+  ),
+  catchBody([...read(1), ...store(3), 0x17, ...protect(3)]),
+  catchBody([...protect(3), ...read(3), 0x3e]),
   fn(3, 1, [], protect(1)),
   catchBody([...read(1), ...store(2), 0x17, ...protect()]),
   catchBody(protect(), "caught2"),

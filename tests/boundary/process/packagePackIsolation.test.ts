@@ -18,11 +18,13 @@ async function checkPackIsolation({
   mcpName,
   expectedFailure,
   extractPlugin,
+  runnerOS,
 }: {
   name: string;
   mcpName: string;
   expectedFailure: string;
   extractPlugin: boolean;
+  runnerOS: string;
 }) {
   const testRoot = await createTestTempDirectory("rea-pack-isolation-");
   const packageRoot = join(testRoot, "source");
@@ -41,6 +43,7 @@ async function checkPackIsolation({
         name,
         version: "6.0.0",
         mcpName,
+        scripts: { prepack: "node prepack.cjs" },
         bin: { rea: "scripts/rea.mjs", "rea-agents": "scripts/rea.mjs" },
         dependencies: {},
       }),
@@ -55,6 +58,15 @@ async function checkPackIsolation({
           "": { name, version: "6.0.0", dependencies: {} },
         },
       }),
+    ),
+    writeFile(
+      join(packageRoot, "prepack.cjs"),
+      `const assert = require("node:assert/strict");
+const mac = process.env.RUNNER_OS === "macOS";
+assert.equal(process.env.NODE_OPTIONS, mac
+  ? "--max-semi-space-size=16 --max-old-space-size=1024"
+  : "--max-old-space-size=1024");
+assert.equal(process.env.UV_THREADPOOL_SIZE, "2");`,
     ),
     writeFile(archivePath, sentinel),
     writeFile(join(packageRoot, "payload.txt"), "from the packed plugin"),
@@ -110,6 +122,11 @@ process.stdout.write(JSON.stringify({ failure }));
       env: {
         ...process.env,
         npm_config_cache: npmCache,
+        GITHUB_ACTIONS: "true",
+        RUNNER_OS: runnerOS,
+        RUNNER_ARCH: "X64",
+        NODE_OPTIONS: "--max-old-space-size=1024",
+        UV_THREADPOOL_SIZE: "2",
         npm_config_allow_scripts: "rea-test-control",
         TEMP: npmCache,
         TMP: npmCache,
@@ -130,29 +147,38 @@ it.each([
     name: "rea-agents",
     mcpName: "invalid-owner",
     extractPlugin: true,
+    runnerOS: "macOS",
     expectedFailure: "package did not retain its MCP Registry ownership marker",
   },
   {
     name: "unexpected-package",
     mcpName: "io.github.morluto/rea",
     extractPlugin: false,
+    runnerOS: "Linux",
     expectedFailure: "Packed package name differs from the product identity",
   },
-])("isolates the archive when validation rejects $name", checkPackIsolation);
+])(
+  "isolates the archive and npm settings when validation rejects $name",
+  checkPackIsolation,
+);
 
-it("retains both runtime copy and dependency install failures", async () => {
+it("scopes macOS staging workers to npm and retains both preparation failures", async () => {
   const workspace = await createTestTempDirectory("rea-pack-failure-");
   const harness = `
 import assert from "node:assert/strict";
 import { verifyPackagePack } from ${JSON.stringify(packerUrl)};
 const installError = new Error("install failed");
+let installWorkers;
 const files = [{ path: "dist/missing-runtime-fixture.js" }];
 await assert.rejects(verifyPackagePack({
   root: process.cwd(),
   workspace: ${JSON.stringify(workspace)},
   commands: {
     execNpm: async () => ({ stdout: JSON.stringify([{ files }]) }),
-    installWithoutScripts: async () => { throw installError; },
+    installWithoutScripts: async (_operation, _args, options) => {
+      installWorkers = (options.env ?? process.env).UV_THREADPOOL_SIZE;
+      throw installError;
+    },
   },
 }), (error) => {
   assert(error instanceof AggregateError);
@@ -161,10 +187,19 @@ await assert.rejects(verifyPackagePack({
   assert(error.errors.some((cause) => cause.code === "ENOENT" && cause.syscall === "copyfile"));
   return true;
 });
+assert.equal(installWorkers, "4");
+assert.equal(process.env.UV_THREADPOOL_SIZE, "2");
 `;
-  await execFileAsync(process.execPath, [
-    "--input-type=module",
-    "--eval",
-    harness,
-  ]);
+  await execFileAsync(
+    process.execPath,
+    ["--input-type=module", "--eval", harness],
+    {
+      env: {
+        ...process.env,
+        GITHUB_ACTIONS: "true",
+        RUNNER_OS: "macOS",
+        UV_THREADPOOL_SIZE: "2",
+      },
+    },
+  );
 });

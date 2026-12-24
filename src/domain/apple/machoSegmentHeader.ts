@@ -64,11 +64,11 @@ const malformedSegment = <Code extends keyof typeof segmentMessages>(
 ) => err({ kind: "malformed" as const, code, message: segmentMessages[code] });
 
 export const admitMachoSegmentMapping = (
-  segment: MachoSegmentMemoryFields & { readonly protection: number },
+  segment: MachoSegmentMemoryFields,
   bits: 32 | 64,
 ) => {
-  const { address, memorySize, fileSize, protection } = segment;
-  const unmapped = memorySize === 0n && protection === 0;
+  const { address, memorySize, fileSize } = segment;
+  const unmapped = memorySize === 0n;
   if (!unmapped && fileSize > memorySize)
     return malformedSegment("file-exceeds-vm");
   if (address + memorySize > 1n << BigInt(bits))
