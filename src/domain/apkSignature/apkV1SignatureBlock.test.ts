@@ -31,6 +31,15 @@ const MAX_ASN1_ELEMENTS = 65_536;
 const sha256 = (bytes: Uint8Array): string =>
   createHash("sha256").update(bytes).digest("hex");
 
+const CONSTRUCTED_EXTN_PRIMITIVE_KEY_ID =
+  "MIIBcDCCARagAwIBAgICEjQwCgYIKoZIzj0EAwIwJjEWMBQGA1UEAwwNUkVBIFRlc3QgUm9vdDEMMAoGA1UECgwDUkVBMCAXDTI2MTAxNzEyMTMxOFoYDzIxMjYwOTIzMTIxMzE4WjA1MRgwFgYDVQQDDA9SRUEgVGVzdCBTaWduZXIxDDAKBgNVBAoMA1JFQTELMAkGA1UEBhMCUFQwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAATGFItDQ8IkJ0NGd9sM72grl0tW7m+86cN02S7okjsg7Pk0YLJ3bD6QRDBRxfE97ykcOik6ytLtIcj+rkJE1JoroyMwITAfBgNVHQ4kGAQWBBTu7kykJel1DXq5VCmrzHxmoQhp+DAKBggqhkjOPQQDAgNIADBFAiBK+JDsYMxUxMn/muezuLuaEuqqP+lMX63jVfRBiv+ppwIhAMC4V7i2jnwbRosuD9qNRaydLRO3NtXW8IXzbAhtxOdp";
+const CONSTRUCTED_EXTN_CONSTRUCTED_KEY_ID =
+  "MIIBcjCCARigAwIBAgICEjQwCgYIKoZIzj0EAwIwJjEWMBQGA1UEAwwNUkVBIFRlc3QgUm9vdDEMMAoGA1UECgwDUkVBMCAXDTI2MTAxNzEyMTMxOFoYDzIxMjYwOTIzMTIxMzE4WjA1MRgwFgYDVQQDDA9SRUEgVGVzdCBTaWduZXIxDDAKBgNVBAoMA1JFQTELMAkGA1UEBhMCUFQwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAATGFItDQ8IkJ0NGd9sM72grl0tW7m+86cN02S7okjsg7Pk0YLJ3bD6QRDBRxfE97ykcOik6ytLtIcj+rkJE1JoroyUwIzAhBgNVHQ4kGgQYJBYEFO7uTKQl6XUNerlUKavMfGahCGn4MAoGCCqGSM49BAMCA0gAMEUCIEr4kOxgzFTEyf+a57O4u5oS6qo/6UxfreNV9EGK/6mnAiEAwLhXuLaOfBtGiy4P2o1FrJ0tE7c21dbwhfNsCG3E52k=";
+const CONSTRUCTED_EXTN_SPLIT_KEY_ID =
+  "MIIBcjCCARigAwIBAgICEjQwCgYIKoZIzj0EAwIwJjEWMBQGA1UEAwwNUkVBIFRlc3QgUm9vdDEMMAoGA1UECgwDUkVBMCAXDTI2MTAxNzEyMTMxOFoYDzIxMjYwOTIzMTIxMzE4WjA1MRgwFgYDVQQDDA9SRUEgVGVzdCBTaWduZXIxDDAKBgNVBAoMA1JFQTELMAkGA1UEBhMCUFQwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAATGFItDQ8IkJ0NGd9sM72grl0tW7m+86cN02S7okjsg7Pk0YLJ3bD6QRDBRxfE97ykcOik6ytLtIcj+rkJE1JoroyUwIzAhBgNVHQ4kGgQDBBTuBBPuTKQl6XUNerlUKavMfGahCGn4MAoGCCqGSM49BAMCA0gAMEUCIEr4kOxgzFTEyf+a57O4u5oS6qo/6UxfreNV9EGK/6mnAiEAwLhXuLaOfBtGiy4P2o1FrJ0tE7c21dbwhfNsCG3E52k=";
+const constructedSkiCertificate = (value: string): Uint8Array =>
+  Uint8Array.from(Buffer.from(value, "base64"));
+
 const decoded = (bytes: Uint8Array) => {
   const result = decodeV1SignatureBlock(bytes);
   if (!result.ok) throw new Error(JSON.stringify(result.error));
@@ -266,6 +275,31 @@ it.each([
         signatureAlgorithmOid: OID_ECDSA_SHA256,
       },
     ]);
+  },
+);
+
+it.each([
+  ["a primitive keyIdentifier", CONSTRUCTED_EXTN_PRIMITIVE_KEY_ID],
+  ["a constructed keyIdentifier", CONSTRUCTED_EXTN_CONSTRUCTED_KEY_ID],
+  ["a keyIdentifier split across fragments", CONSTRUCTED_EXTN_SPLIT_KEY_ID],
+])(
+  "resolves a signer from its certificate through %s in a constructed extnValue",
+  (_label, certificateValue) => {
+    const block = decoded(
+      signedDataBlock({
+        certificates: [constructedSkiCertificate(certificateValue)],
+        signerInfos: [
+          signerInfo({
+            names: LEAF_CERTIFICATE,
+            identifier: tlv(0xa0, tlv(0x04, LEAF_KEY_IDENTIFIER)),
+          }),
+        ],
+      }),
+    );
+    expect(block.signerInfos[0]).toMatchObject({
+      identifiedBy: "subject-key-identifier",
+      certificateIndex: 0,
+    });
   },
 );
 

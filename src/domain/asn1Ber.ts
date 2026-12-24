@@ -212,6 +212,15 @@ export class Asn1BerReader {
   }
 
   read(offset = 0, end = this.bytes.length, depth = 0): Asn1BerNode {
+    return this.readBytes(this.bytes, offset, end, depth);
+  }
+
+  readBytes(
+    bytes: Buffer,
+    offset = 0,
+    end = bytes.length,
+    depth = 0,
+  ): Asn1BerNode {
     if (depth > this.maxDepth)
       return fail(`ASN.1 nesting exceeds ${String(this.maxDepth)} levels.`, {
         resource: "depth",
@@ -223,7 +232,7 @@ export class Asn1BerReader {
         { resource: "nodes", limit: this.maxNodes },
       );
     this.#budget.remaining -= 1;
-    const header = readAsn1BerHeader(this.bytes, offset, end);
+    const header = readAsn1BerHeader(bytes, offset, end);
     const { tag, tagClass, tagNumber, constructed } = header;
     const indefinite = header.length === null;
     const contentStart = offset + header.headerLength;
@@ -242,7 +251,7 @@ export class Asn1BerReader {
     if (constructed) {
       let at = contentStart;
       while (at < childEnd) {
-        if (indefinite && this.bytes[at] === 0) {
+        if (indefinite && bytes[at] === 0) {
           if (at + 1 === childEnd)
             return truncated(
               "Truncated ASN.1 end-of-contents marker.",
@@ -251,12 +260,12 @@ export class Asn1BerReader {
               "value",
               end - offset + 1,
             );
-          if (this.bytes[at + 1] === 0) {
+          if (bytes[at + 1] === 0) {
             contentEnd = at;
             break;
           }
         }
-        const child = this.read(at, childEnd, depth + 1);
+        const child = this.readBytes(bytes, at, childEnd, depth + 1);
         children.push(child);
         at = child.end;
       }
@@ -279,7 +288,7 @@ export class Asn1BerReader {
       contentStart,
       contentEnd,
       end: indefinite ? contentEnd + 2 : contentEnd,
-      content: this.bytes.subarray(contentStart, contentEnd),
+      content: bytes.subarray(contentStart, contentEnd),
       children,
     };
   }

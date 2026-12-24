@@ -67,8 +67,21 @@ class ApkBerReader {
   }
 
   read(at: number, limit: number, depth: number): Asn1BerNode {
+    return this.#guard(() => this.#reader.read(at, limit, depth));
+  }
+
+  readBytes(
+    bytes: Buffer,
+    at = 0,
+    limit = bytes.length,
+    depth = 0,
+  ): Asn1BerNode {
+    return this.#guard(() => this.#reader.readBytes(bytes, at, limit, depth));
+  }
+
+  #guard(operation: () => Asn1BerNode): Asn1BerNode {
     try {
-      return this.#reader.read(at, limit, depth);
+      return operation();
     } catch (cause: unknown) {
       if (!(cause instanceof Asn1BerFailure)) throw cause;
       if (cause.constraint !== null)
@@ -114,6 +127,11 @@ const octetStringFragments = (tlv: Asn1BerNode, what: string): Uint8Array => {
   }
   return Buffer.concat(pieces);
 };
+
+const octetStringBytes = (tlv: Asn1BerNode, what: string): Buffer =>
+  Buffer.from(
+    tlv.tag === TAG.octetString ? tlv.content : octetStringFragments(tlv, what),
+  );
 
 const expectOctetString = (
   tlv: Asn1BerNode | undefined,
@@ -274,13 +292,12 @@ const certificateIdentity = (
           throw malformed(
             "tbsCertificate declares subjectKeyIdentifier more than once",
           );
-        const value = expectTag(parts.at(-1), TAG.octetString, "extnValue");
-        const inner = reader.read(value.contentStart, value.contentEnd, 0);
-        subjectKeyIdentifier = expectTag(
-          inner,
-          TAG.octetString,
+        const value = expectOctetString(parts.at(-1), "extnValue");
+        const inner = reader.readBytes(octetStringBytes(value, "extnValue"));
+        subjectKeyIdentifier = octetStringBytes(
+          expectOctetString(inner, "keyIdentifier"),
           "keyIdentifier",
-        ).content;
+        );
       }
     }
     return {
