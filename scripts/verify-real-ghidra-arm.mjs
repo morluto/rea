@@ -569,6 +569,66 @@ try {
       );
       compatibility.push({ ...variant, sha256: resolved.value.sha256 });
     }
+    const callbackTarget = compatibility.find(
+      ({ name }) => name === "armv7-base-float-shared",
+    );
+    assert.ok(callbackTarget);
+    const callbackTransport = new VerifierStdioTransport({
+      command: process.execPath,
+      args: [entrypoint, "mcp"],
+      env,
+      stderr: "pipe",
+    });
+    const callbackClient = completeEvidenceClient(
+      new Client({ name: "rea-real-arm-callback", version: "1" }),
+    );
+    const callCallback = async (name, args = {}) =>
+      requireMcpOperationResult(
+        await callbackClient.callTool(
+          { name, arguments: args },
+          { timeout: 180000, signal: commandInterruption.signal },
+        ),
+        name,
+      );
+    let callbackConnection;
+    try {
+      callbackConnection = await commandInterruption.untilInterrupted(
+        connections.open(callbackClient, callbackTransport),
+      );
+      await callCallback("open_binary", {
+        path: callbackTarget.path,
+        provider_id: "ghidra",
+      });
+      const { types } = await callCallback("define_native_data_types", {
+        declarations:
+          "typedef float (*rea_arm_callback)(float value); typedef float __stdcall (*rea_arm_explicit_callback)(float value);",
+      });
+      for (const [name, convention] of [
+        ["rea_arm_callback", "__stdcall_softfp"],
+        ["rea_arm_explicit_callback", "__stdcall"],
+      ]) {
+        const alias = await callCallback("inspect_native_data_type", {
+          type: types.find((type) => type.name === name)?.id,
+        });
+        const pointer = await callCallback("inspect_native_data_type", {
+          type: alias.referenced_type,
+        });
+        const callback =
+          pointer.kind === "function"
+            ? pointer
+            : await callCallback("inspect_native_data_type", {
+                type: pointer.referenced_type,
+              });
+        assert.equal(
+          callback.function_definition?.calling_convention,
+          convention,
+        );
+      }
+      await callCallback("close_binary");
+    } finally {
+      if (callbackConnection !== undefined)
+        await connections.closeConnection(callbackConnection);
+    }
     reports.push({
       ...fixture,
       independent_reader: independent,
@@ -581,6 +641,7 @@ try {
         "typed refusals for EABI3, BE8, v8-A, Realtime profile, and absent attributes",
         "header-selected analysis of the hard-float PIE, soft-float ARMv5TE, and EABI4 fixtures",
         "base float convention in the unlabeled ARMv7-A object, executable, and shared library",
+        "base float convention in callback types defined during the session, with explicit conventions kept",
         stripReceipt,
         "snapshot round-trip and CLI parity",
       ],

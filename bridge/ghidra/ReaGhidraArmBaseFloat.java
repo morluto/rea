@@ -1,8 +1,12 @@
+import com.google.gson.JsonParser;
 import ghidra.app.script.GhidraScript;
 import ghidra.program.model.data.DataType;
 import ghidra.program.model.data.FunctionDefinition;
+import ghidra.program.model.data.FunctionDefinitionDataType;
+import ghidra.program.model.lang.CompilerSpec;
 import ghidra.program.model.listing.Function;
 import ghidra.program.model.listing.Program;
+import ghidra.util.exception.InvalidInputException;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
@@ -12,6 +16,21 @@ public final class ReaGhidraArmBaseFloat extends GhidraScript {
   static final String POLICY = "softfp-prototype-v1";
   static final String PROTOTYPE = "__stdcall_softfp";
   static final String ENTRY_PROTOTYPE = "processEntry";
+
+  static void applyDefault(Program program, FunctionDefinitionDataType definition)
+      throws InvalidInputException {
+    String report = program.getOptions(Program.PROGRAM_INFO).getString(REPORT_KEY, null);
+    if (report == null ||
+        !POLICY.equals(JsonParser.parseString(report).getAsJsonObject().get("policy").getAsString()))
+      return;
+    String convention = definition.getCallingConventionName();
+    if (!CompilerSpec.isUnknownCallingConvention(convention) &&
+        !CompilerSpec.CALLING_CONVENTION_default.equals(convention)) return;
+    definition.setCallingConvention(PROTOTYPE);
+    if (!PROTOTYPE.equals(definition.getCallingConventionName()))
+      throw new IllegalStateException(
+          "REA softfp prototype did not apply to " + definition.getPathName());
+  }
 
   @Override
   public void run() throws Exception {

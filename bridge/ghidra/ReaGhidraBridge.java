@@ -3224,8 +3224,10 @@ public final class ReaGhidraBridge extends HeadlessScript {
                 throw new RequestFailure(code, "declarations define no struct, union, enum or typedef");
             Map<String, FunctionDefinitionDataType> functionTypes = callerFunctionTypes(
                 defined, parser, parsedDeclarations.soleParameterIdentifiers(), code);
-            for (FunctionDefinitionDataType definition : functionTypes.values())
+            for (FunctionDefinitionDataType definition : functionTypes.values()) {
                 ReaGhidraXtensaCall0.applyDefault(currentProgram, definition);
+                ReaGhidraArmBaseFloat.applyDefault(currentProgram, definition);
+            }
             DataTypeManager types = currentProgram.getDataTypeManager();
             Set<DataType> parsed = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
             parsed.addAll(defined.values());

@@ -62,7 +62,8 @@ is nonzero.
 Ghidra's default ARM prototype expects typed `float` and `double` values in VFP
 registers. After a fresh import's analysis, REA assigns `__stdcall_softfp` to
 every function, external function and function definition, except program entry
-points. The profile records `elf32-le-eabi5-v7-base-float` and
+points. Function types defined later in the session get it too, unless they name
+a convention. The profile records `elf32-le-eabi5-v7-base-float` and
 `softfp-prototype-v1`. In existing-project mode (`REA_GHIDRA_PROJECT_PATH`), REA
 reads the project as the caller left it and reports that as a limitation.
 
