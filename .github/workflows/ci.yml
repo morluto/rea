@@ -449,6 +449,9 @@ jobs:
         if: ${{ !cancelled() && (success() || steps.source.outcome == 'failure') }}
         with:
           name: vitest-report-source
+          compression-level: &report-compression >-
+            ${{ needs.changes.outputs.tier == 'full' && 4 ||
+                needs.changes.outputs.test_mode == 'full' && 5 || 6 }}
           overwrite: true
           path: .vitest/blob/*
           include-hidden-files: true
@@ -536,7 +539,7 @@ jobs:
           steps.built.outcome == 'failure' || steps.selected.outcome == 'failure')
         with:
           name: vitest-report-built-${{ strategy.job-index }}
-          compression-level: &report-compression ${{ needs.changes.outputs.tier == 'full' && 4 || 6 }}
+          compression-level: *report-compression
           path: .vitest/blob/*
           include-hidden-files: true
           if-no-files-found: error
