@@ -17,13 +17,15 @@ import type { JsonValue } from "../domain/jsonValue.js";
 import { redactRecordedTransportUrl } from "../domain/recordedTransportUrl.js";
 import {
   isTarDirectoryHeader,
+  isTarExtensionTypeflag,
   isZeroBlock,
-  parseTarNumber,
+  readTarHeaderFields,
   TAR_BLOCK_BYTES,
   TAR_TYPEFLAGS,
-  tarHeaderChecksumMatches,
-  tarHeaderDialect,
+  TarExtensionState,
   tarPaddedSize,
+  tarSafeByteCount,
+  tarSafeNonNegativeInt,
   tarStoredDataBytes,
   walkPaxRecords,
 } from "../domain/tarFormat.js";
@@ -113,27 +115,11 @@ const tarValueText = (
     : { text: strict, undecodable: false };
 };
 
-const tarText = (
-  bytes: Uint8Array,
-): { readonly text: string; readonly undecodable: boolean } => {
-  const end = bytes.indexOf(0);
-  return tarValueText(end === -1 ? bytes : bytes.subarray(0, end));
-};
-
 const parseDecimal = (text: string): number | null => {
   const trimmed = text.trim();
   if (!/^\d+$/u.test(trimmed)) return null;
   const value = Number(trimmed);
   return Number.isSafeInteger(value) ? value : null;
-};
-
-const MAX_SAFE_TAR_NUMBER = BigInt(Number.MAX_SAFE_INTEGER);
-
-const nonNegativeTarNumber = (bytes: Uint8Array): number | null => {
-  const value = parseTarNumber(bytes);
-  if (value === undefined || value < 0n || value > MAX_SAFE_TAR_NUMBER)
-    return null;
-  return Number(value);
 };
 
 const tarType = (flag: number): DebTarEntry["type"] => {
@@ -180,12 +166,6 @@ const PAX_KEYS = [
 ] as const;
 
 const GLOBAL_PAX_TEXT_KEYS = ["path", "linkpath", "uname", "gname"] as const;
-
-const paxId = (value: string | undefined): number | undefined => {
-  if (value === undefined || !/^[0-9]+$/u.test(value)) return undefined;
-  const id = Number(value);
-  return Number.isSafeInteger(id) ? id : undefined;
-};
 
 const logicalTarPath = (name: string): string =>
   trimTrailing(
@@ -362,41 +342,29 @@ const parseTar = (
     trailingNonZeroBytes: 0,
   };
   let offset = 0;
-  let longname: ReturnType<typeof tarText> | undefined;
-  let longlink: ReturnType<typeof tarText> | undefined;
-  const pax: Partial<Record<(typeof PAX_KEYS)[number], string>> = {};
+  const extensions = new TarExtensionState();
   let extensionHeaders = 0;
-  let pendingMemberHeader: number | undefined;
-  const pendingExtensionTypes = new Set<number>();
   const finish = (): TarParse =>
-    pendingMemberHeader === undefined
+    extensions.pendingPerFileOffset === undefined
       ? result
       : {
           ...result,
           error: new DebPackageFormatFailure(
             "malformed",
-            `Tar per-file extension at offset ${String(pendingMemberHeader)} in ${memberName} has no following member.`,
+            `Tar per-file extension at offset ${String(extensions.pendingPerFileOffset)} in ${memberName} has no following member.`,
           ),
         };
-  const paxUndecodable = new Set<string>();
-  const globalPax: Partial<Record<(typeof PAX_KEYS)[number], string>> = {};
-  const globalUndecodable = new Set<string>();
-  const paxText = (key: PaxKey): string | undefined => {
-    const local = pax[key];
-    return local === "" ? undefined : (local ?? globalPax[key]);
-  };
-  let globalUid: number | undefined;
-  let globalGid: number | undefined;
-  let globalSize: { readonly value: number } | "invalid" | undefined;
   let charged = bytes.length;
   while (offset + TAR_BLOCK_BYTES <= bytes.length) {
-    const header = bytes.subarray(offset, offset + TAR_BLOCK_BYTES);
-    if (isZeroBlock(header)) {
+    const parsed = readTarHeaderFields(
+      bytes.subarray(offset, offset + TAR_BLOCK_BYTES),
+    );
+    if (parsed.state === "zero") {
       for (const byte of bytes.subarray(offset + TAR_BLOCK_BYTES))
         if (byte !== 0) result.trailingNonZeroBytes += 1;
       return finish();
     }
-    if (!tarHeaderChecksumMatches(header))
+    if (parsed.state === "invalid")
       return {
         ...result,
         error: new DebPackageFormatFailure(
@@ -404,18 +372,15 @@ const parseTar = (
           `tar header checksum failed in ${memberName} at offset ${String(offset)}.`,
         ),
       };
-    const typeFlag = header[156] ?? 0;
+    const { header } = parsed;
+    const typeFlag = header.typeflag;
     if (typeFlag === TAR_TYPEFLAGS.gnuSparse)
       return {
         ...result,
         error: sparseTarFailure(memberName, offset),
       };
-    const extension =
-      typeFlag === TAR_TYPEFLAGS.gnuLongName ||
-      typeFlag === TAR_TYPEFLAGS.gnuLongLink ||
-      typeFlag === TAR_TYPEFLAGS.paxLocal ||
-      typeFlag === TAR_TYPEFLAGS.paxGlobal;
-    if (pendingExtensionTypes.has(typeFlag))
+    const extension = isTarExtensionTypeflag(typeFlag);
+    if (extensions.isRepeatedPerFileExtension(typeFlag))
       return {
         ...result,
         error: new DebPackageFormatFailure(
@@ -423,53 +388,29 @@ const parseTar = (
           `Tar per-file extension at offset ${String(offset)} in ${memberName} follows another of the same type before its member.`,
         ),
       };
-    const localSize = pax.size;
-    let size: number | null;
-    if (!extension && localSize !== undefined && localSize !== "") {
-      const parsedSize = paxId(localSize);
-      if (parsedSize === undefined)
-        return {
-          ...result,
-          error: new DebPackageFormatFailure(
-            "malformed",
-            `PAX size record is not a decimal byte count in ${memberName} at offset ${String(offset)}.`,
-          ),
-        };
-      size = parsedSize;
-    } else if (
-      !extension &&
-      localSize === undefined &&
-      globalSize !== undefined
-    ) {
-      if (globalSize === "invalid")
-        return {
-          ...result,
-          error: new DebPackageFormatFailure(
-            "malformed",
-            `PAX size record is not a decimal byte count in ${memberName} at offset ${String(offset)}.`,
-          ),
-        };
-      size = globalSize.value;
-    } else {
-      size = nonNegativeTarNumber(header.subarray(124, 136));
-    }
-    if (size === null)
+    const declaredSize = extensions.resolveDeclaredSize(typeFlag, header.size);
+    const size = declaredSize.ok ? tarSafeByteCount(declaredSize.value) : null;
+    if (!declaredSize.ok || size === null) {
+      const paxSizeFailure = declaredSize.ok
+        ? declaredSize.source === "pax"
+        : declaredSize.error === "invalid-pax-size";
       return {
         ...result,
         error: new DebPackageFormatFailure(
           "malformed",
-          `tar size field is unreadable in ${memberName} at offset ${String(offset)}.`,
+          paxSizeFailure
+            ? `PAX size record is not a decimal byte count in ${memberName} at offset ${String(offset)}.`
+            : `tar size field is unreadable in ${memberName} at offset ${String(offset)}.`,
         ),
       };
-    const prefix =
-      tarHeaderDialect(header) === "ustar"
-        ? tarText(header.subarray(345, 500))
-        : { text: "", undecodable: false };
-    const rawName = tarText(header.subarray(0, 100));
-    const headerName =
-      prefix.text.length > 0 ? `${prefix.text}/${rawName.text}` : rawName.text;
-    const paxPath = paxText("path");
-    const rawPath = paxPath ?? longname?.text ?? headerName;
+    }
+    const headerName = tarValueText(header.name);
+    const longName =
+      extensions.longName === undefined
+        ? undefined
+        : tarValueText(extensions.longName);
+    const paxPath = extensions.paxValue("path");
+    const rawPath = paxPath ?? longName?.text ?? headerName.text;
     const storedSize = extension
       ? size
       : tarStoredDataBytes(typeFlag, rawPath, size);
@@ -484,10 +425,6 @@ const parseTar = (
       };
     const payload = bytes.subarray(dataStart, dataStart + storedSize);
     if (extension) {
-      if (typeFlag !== TAR_TYPEFLAGS.paxGlobal) {
-        pendingExtensionTypes.add(typeFlag);
-        pendingMemberHeader = offset;
-      }
       extensionHeaders += 1;
       if (extensionHeaders > MAX_TAR_EXTENSION_HEADERS)
         return {
@@ -498,22 +435,15 @@ const parseTar = (
             `${memberName} has more than ${String(MAX_TAR_EXTENSION_HEADERS)} extension headers before an entry at offset ${String(offset)}.`,
           ),
         };
-    }
-    if (
-      typeFlag === TAR_TYPEFLAGS.gnuLongName ||
-      typeFlag === TAR_TYPEFLAGS.gnuLongLink
-    ) {
-      const decoded = tarText(payload);
-      if (typeFlag === TAR_TYPEFLAGS.gnuLongName) longname = decoded;
-      else longlink = decoded;
-      offset = dataStart + tarPaddedSize(size);
-      continue;
-    }
-    if (
-      typeFlag === TAR_TYPEFLAGS.paxLocal ||
-      typeFlag === TAR_TYPEFLAGS.paxGlobal
-    ) {
-      const fields: Partial<Record<PaxKey, string>> = {};
+      if (
+        typeFlag === TAR_TYPEFLAGS.gnuLongName ||
+        typeFlag === TAR_TYPEFLAGS.gnuLongLink
+      ) {
+        extensions.applyGnuLong(typeFlag, payload, offset);
+        offset = dataStart + tarPaddedSize(size);
+        continue;
+      }
+      const fields = new Map<string, string>();
       const undecodable = new Set<string>();
       let sparse = false;
       const paxError = walkPaxRecords(payload, (keyBytes, valueBytes) => {
@@ -521,7 +451,7 @@ const parseTar = (
         if (key.startsWith("GNU.sparse.")) sparse = true;
         if (!isPaxKey(key)) return;
         const decoded = tarValueText(valueBytes);
-        fields[key] = decoded.text;
+        fields.set(key, decoded.text);
         if (decoded.undecodable) undecodable.add(key);
         else undecodable.delete(key);
       });
@@ -538,31 +468,9 @@ const parseTar = (
           ...result,
           error: sparseTarFailure(memberName, offset),
         };
-      const isGlobal = typeFlag === TAR_TYPEFLAGS.paxGlobal;
-      const target = isGlobal ? globalPax : pax;
-      const targetUndecodable = isGlobal ? globalUndecodable : paxUndecodable;
-      for (const key of PAX_KEYS) {
-        const value = fields[key];
-        if (value === undefined) continue;
-        if (isGlobal && value.length === 0) {
-          delete target[key];
-          targetUndecodable.delete(key);
-          continue;
-        }
-        target[key] = value;
-        if (undecodable.has(key)) targetUndecodable.add(key);
-        else targetUndecodable.delete(key);
-      }
-      if (isGlobal) {
-        globalUid = paxId(globalPax.uid);
-        globalGid = paxId(globalPax.gid);
-        if (globalPax.size === undefined) globalSize = undefined;
-        else {
-          const parsedSize = paxId(globalPax.size);
-          globalSize =
-            parsedSize === undefined ? "invalid" : { value: parsedSize };
-        }
-      }
+      if (typeFlag === TAR_TYPEFLAGS.paxGlobal)
+        extensions.applyGlobalPax(fields, undecodable);
+      else extensions.applyLocalPax(fields, offset, undecodable);
       offset = dataStart + tarPaddedSize(size);
       continue;
     }
@@ -578,7 +486,7 @@ const parseTar = (
         ),
       };
     for (const key of GLOBAL_PAX_TEXT_KEYS) {
-      const inherited = pax[key] === undefined ? globalPax[key] : undefined;
+      const inherited = extensions.inheritedGlobalValue(key);
       if (inherited !== undefined) charged += inherited.length;
     }
     if (charged > byteBudget.maximum)
@@ -590,37 +498,36 @@ const parseTar = (
           `global PAX text repeated into ${memberName} entries exceeds the selected ${byteBudget.resource} budget of ${String(byteBudget.maximum)} at offset ${String(offset)}.`,
         ),
       };
-    const undecodableField = (key: PaxKey) =>
-      pax[key] !== undefined
-        ? paxUndecodable.has(key)
-        : globalUndecodable.has(key);
     const path = logicalTarPath(rawPath);
-    const headerLink = tarText(header.subarray(157, 257));
-    const paxLink = paxText("linkpath");
-    const linkText = paxLink ?? longlink?.text ?? headerLink.text;
+    const headerLink = tarValueText(header.linkname);
+    const longLink =
+      extensions.longLink === undefined
+        ? undefined
+        : tarValueText(extensions.longLink);
+    const paxLink = extensions.paxValue("linkpath");
+    const linkText = paxLink ?? longLink?.text ?? headerLink.text;
     const link = linkText.length === 0 ? null : linkText;
     const nameUndecodable =
       paxPath !== undefined
-        ? undecodableField("path")
-        : (longname?.undecodable ??
-          (rawName.undecodable || prefix.undecodable));
+        ? extensions.isPaxNonUtf8("path")
+        : (longName?.undecodable ?? headerName.undecodable);
     const linkUndecodable =
       paxLink !== undefined
-        ? undecodableField("linkpath")
-        : (longlink?.undecodable ?? headerLink.undecodable);
+        ? extensions.isPaxNonUtf8("linkpath")
+        : (longLink?.undecodable ?? headerLink.undecodable);
     if (nameUndecodable || linkUndecodable) result.undecodableNames += 1;
-    const mode = nonNegativeTarNumber(header.subarray(100, 108));
+    const mode = tarSafeNonNegativeInt(header.mode);
     const uid =
-      (pax.uid === undefined ? globalUid : paxId(pax.uid)) ??
-      nonNegativeTarNumber(header.subarray(108, 116));
+      tarSafeNonNegativeInt(extensions.resolveUid(undefined)) ??
+      tarSafeNonNegativeInt(header.uid);
     const gid =
-      (pax.gid === undefined ? globalGid : paxId(pax.gid)) ??
-      nonNegativeTarNumber(header.subarray(116, 124));
+      tarSafeNonNegativeInt(extensions.resolveGid(undefined)) ??
+      tarSafeNonNegativeInt(header.gid);
     const user = nonempty(
-      paxText("uname") ?? tarText(header.subarray(265, 297)).text,
+      extensions.paxValue("uname") ?? tarValueText(header.uname).text,
     );
     const group = nonempty(
-      paxText("gname") ?? tarText(header.subarray(297, 329)).text,
+      extensions.paxValue("gname") ?? tarValueText(header.gname).text,
     );
     const type = isTarDirectoryHeader(typeFlag, rawPath)
       ? "directory"
@@ -638,13 +545,8 @@ const parseTar = (
     });
     if (type === "file")
       fileBodies?.set(path.length === 0 ? "." : path, payload);
-    longname = undefined;
-    longlink = undefined;
-    for (const key of PAX_KEYS) delete pax[key];
+    extensions.consumeMember();
     extensionHeaders = 0;
-    pendingMemberHeader = undefined;
-    pendingExtensionTypes.clear();
-    paxUndecodable.clear();
     offset = dataStart + tarPaddedSize(storedSize);
   }
   if (offset !== bytes.length)

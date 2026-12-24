@@ -6,12 +6,16 @@ import { malformedInput, truncatedInput } from "../../domain/parseFailure.js";
 import { isStrictUtf8 } from "../../domain/strictUtf8.js";
 import {
   isTarDirectoryHeader,
+  isTarExtensionTypeflag,
   parsePaxRecords,
   parseTarHeaderBlock,
   TAR_BLOCK_BYTES,
   TAR_TYPEFLAGS,
+  TarExtensionState,
   tarHeaderDialect,
   tarPaddedSize,
+  tarSafeByteCount,
+  tarSafeSignedInt,
   tarStoredDataBytes,
   type TarHeaderDialect,
   type TarPaxRecords,
@@ -89,17 +93,6 @@ const decodeName = (
   return view.toString("latin1");
 };
 
-const safeNumber = (value: bigint): number | null =>
-  value <= BigInt(Number.MAX_SAFE_INTEGER) &&
-  value >= BigInt(Number.MIN_SAFE_INTEGER)
-    ? Number(value)
-    : null;
-
-const paxSeconds = (value: string | undefined): bigint | undefined =>
-  value !== undefined && /^-?[0-9]+(?:\.[0-9]+)?$/u.test(value)
-    ? BigInt(value.split(".")[0]!)
-    : undefined;
-
 const GNU_SPARSE_HEADER_EXTENDED_OFFSET = 482;
 const GNU_SPARSE_EXTENSION_EXTENDED_OFFSET = 504;
 
@@ -115,58 +108,6 @@ const skipGnuSparseExtensions = async (
     extended = block[GNU_SPARSE_EXTENSION_EXTENDED_OFFSET] !== 0;
   }
   return "complete";
-};
-
-const paxValue = (
-  base: TarPaxRecords,
-  records: TarPaxRecords | undefined,
-  key: string,
-): string | undefined => {
-  const value = records?.get(key);
-  return value === "" ? undefined : (value ?? base.get(key));
-};
-
-const invalidPaxNumber = (
-  base: TarPaxRecords,
-  records: TarPaxRecords | undefined,
-): string | undefined => {
-  for (const key of ["size", "uid", "gid"] as const) {
-    const value = paxValue(base, records, key);
-    if (value !== undefined && decimal(value) === undefined) return key;
-  }
-  const mtime = paxValue(base, records, "mtime");
-  return mtime !== undefined && paxSeconds(mtime) === undefined
-    ? "mtime"
-    : undefined;
-};
-
-const applyPaxInPlace = (
-  target: Map<string, string>,
-  records: TarPaxRecords,
-): number => {
-  let sparseDelta = 0;
-  for (const [key, value] of records) {
-    if (key.startsWith("GNU.sparse."))
-      sparseDelta += Number(value !== "") - Number(target.has(key));
-    if (value === "") target.delete(key);
-    else target.set(key, value);
-  }
-  return sparseDelta;
-};
-
-const hasSparsePax = (
-  base: TarPaxRecords,
-  globalSparseKeywords: number,
-  records: TarPaxRecords | undefined,
-): boolean => {
-  let remaining = globalSparseKeywords;
-  if (records !== undefined)
-    for (const [key, value] of records) {
-      if (!key.startsWith("GNU.sparse.")) continue;
-      if (value !== "") return true;
-      if (base.has(key)) remaining--;
-    }
-  return remaining > 0;
 };
 
 const paxRecordBytes = (key: string, value: string): number =>
@@ -186,9 +127,6 @@ const mergedPaxBytesDelta = (
   }
   return bytes;
 };
-
-const decimal = (value: string | undefined): bigint | undefined =>
-  value !== undefined && /^[0-9]+$/u.test(value) ? BigInt(value) : undefined;
 
 const typeflagText = (typeflag: number): string =>
   typeflag === 0 ? "\u0000" : String.fromCharCode(typeflag);
@@ -260,16 +198,10 @@ export const walkTar = async (
   let paxHeaders = 0;
   const retained = new Budget(limits.metadata_bytes);
   const metadataLimit = retainedMetadataLimit(limits);
-  const global = new Map<string, string>();
-  let globalSparseKeywords = 0;
+  const extensions = new TarExtensionState();
   let chargedGlobalPax = 0;
-  let local: TarPaxRecords | undefined;
-  let globalLinkIsLatin1 = false;
-  let localLinkIsLatin1 = false;
   let localLimitations: string[] = [];
   let chargedLocalLimitations = 0;
-  let longName: Uint8Array | undefined;
-  let longLink: Uint8Array | undefined;
   let endState: TarEndState | undefined;
   let endOffset = 0;
   let firstNonzeroPadding: number | undefined;
@@ -355,11 +287,7 @@ export const walkTar = async (
             headerOffset,
             `Tar end-of-archive marker at offset ${String(headerOffset)} has a non-zero second block.`,
           );
-        } else if (
-          local !== undefined ||
-          longName !== undefined ||
-          longLink !== undefined
-        ) {
+        } else if (extensions.hasPendingPerFileExtension) {
           stopMalformedMember(
             headerOffset,
             "per-file extension has no following member",
@@ -387,15 +315,10 @@ export const walkTar = async (
       const header = parsed.header;
       dialects.add(header.dialect);
       const typeflag = header.typeflag;
-      const extension =
-        typeflag === TAR_TYPEFLAGS.paxLocal ||
-        typeflag === TAR_TYPEFLAGS.paxGlobal ||
-        typeflag === TAR_TYPEFLAGS.gnuLongName ||
-        typeflag === TAR_TYPEFLAGS.gnuLongLink;
-      const records = local;
+      const extension = isTarExtensionTypeflag(typeflag);
       const invalidPax = extension
         ? undefined
-        : invalidPaxNumber(global, records);
+        : extensions.invalidPaxNumberField();
       if (invalidPax !== undefined) {
         stop(
           "malformed",
@@ -404,11 +327,15 @@ export const walkTar = async (
         );
         break;
       }
-      const declaredSize =
-        (extension ? undefined : decimal(paxValue(global, records, "size"))) ??
-        header.size;
-      const size = safeNumber(declaredSize);
-      if (size === null || tarPaddedSize(size) > Number.MAX_SAFE_INTEGER) {
+      const declaredSizeResult = extensions.resolveDeclaredSize(
+        typeflag,
+        header.size,
+      );
+      const declaredSize = declaredSizeResult.ok
+        ? declaredSizeResult.value
+        : header.size;
+      const size = tarSafeByteCount(declaredSize);
+      if (size === null) {
         const detail = `member size ${String(declaredSize)} is not a safe byte count`;
         if (headerOffset === 0) throw tarFormatFailure(detail, 0);
         stopMalformedMember(headerOffset, detail);
@@ -416,11 +343,7 @@ export const walkTar = async (
       }
       const dataOffset = stream.position;
       if (extension) {
-        if (
-          (typeflag === TAR_TYPEFLAGS.paxLocal && local !== undefined) ||
-          (typeflag === TAR_TYPEFLAGS.gnuLongName && longName !== undefined) ||
-          (typeflag === TAR_TYPEFLAGS.gnuLongLink && longLink !== undefined)
-        ) {
+        if (extensions.isRepeatedPerFileExtension(typeflag)) {
           stopMalformedMember(
             headerOffset,
             "per-file extension follows another of the same type before its member",
@@ -460,59 +383,63 @@ export const walkTar = async (
             latin1Bytes += bytes;
             return `${prefix}${raw.toString("hex")}.`;
           });
+          const nonUtf8Keys = new Set(pax.latin1);
           if (typeflag === TAR_TYPEFLAGS.paxGlobal) {
             const nextBytes = Math.max(
               0,
-              chargedGlobalPax + mergedPaxBytesDelta(global, pax.records),
+              chargedGlobalPax +
+                mergedPaxBytesDelta(extensions.globalRecords, pax.records),
             );
             if (nextBytes > chargedGlobalPax)
               retained.charge(nextBytes - chargedGlobalPax, metadataLimit);
             else if (nextBytes < chargedGlobalPax)
               retained.refund(chargedGlobalPax - nextBytes);
             chargedGlobalPax = nextBytes;
-            globalSparseKeywords += applyPaxInPlace(global, pax.records);
-            if (pax.records.has("linkpath"))
-              globalLinkIsLatin1 = pax.latin1.includes("linkpath");
+            extensions.applyGlobalPax(pax.records, nonUtf8Keys);
             limitations.push(...latin1);
           } else {
             chargedLocalLimitations = latin1Bytes;
-            local = pax.records;
-            localLinkIsLatin1 = pax.latin1.includes("linkpath");
+            extensions.applyLocalPax(pax.records, headerOffset, nonUtf8Keys);
             localLimitations = latin1;
           }
         } else {
-          const end = data.indexOf(0);
-          const value = data.subarray(0, end === -1 ? data.length : end);
-          if (typeflag === TAR_TYPEFLAGS.gnuLongName) longName = value;
-          else longLink = value;
+          extensions.applyGnuLong(typeflag, data, headerOffset);
         }
         continue;
       }
       const memberLimitations = localLimitations;
       const chargedMemberLimitations = chargedLocalLimitations;
       const name =
-        paxValue(global, records, "path") ??
-        decodeName(longName ?? header.name, "name", memberLimitations);
-      const linkBytes = longLink ?? header.linkname;
-      const paxLink = paxValue(global, records, "linkpath");
-      const paxLinkIsLatin1 =
-        local?.has("linkpath") === true
-          ? localLinkIsLatin1
-          : globalLinkIsLatin1;
+        extensions.paxValue("path") ??
+        decodeName(
+          extensions.longName ?? header.name,
+          "name",
+          memberLimitations,
+        );
+      const linkBytes = extensions.longLink ?? header.linkname;
+      const paxLink = extensions.paxValue("linkpath");
+      const paxLinkIsLatin1 = extensions.isPaxNonUtf8("linkpath");
       const linkName =
         paxLink ??
         (linkBytes.length === 0
           ? null
           : decodeName(linkBytes, "link name", memberLimitations));
-      const sparse = hasSparsePax(global, globalSparseKeywords, local);
-      local = undefined;
+      const sparse = extensions.hasSparsePax();
+      const uid = tarSafeSignedInt(extensions.resolveUid(header.uid));
+      const gid = tarSafeSignedInt(extensions.resolveGid(header.gid));
+      const mtime = tarSafeSignedInt(extensions.resolveMtime(header.mtime));
+      const paxUserRaw = extensions.paxValue("uname");
+      const paxGroupRaw = extensions.paxValue("gname");
+      extensions.consumeMember();
       localLimitations = [];
       chargedLocalLimitations = 0;
-      longName = undefined;
-      longLink = undefined;
       if (typeflag === TAR_TYPEFLAGS.gnuSparse && header.dialect === "gnu") {
-        const extensions = await skipGnuSparseExtensions(block, stream, signal);
-        if (extensions === "truncated") {
+        const sparseExtensions = await skipGnuSparseExtensions(
+          block,
+          stream,
+          signal,
+        );
+        if (sparseExtensions === "truncated") {
           stop(
             "truncated",
             headerOffset,
@@ -543,12 +470,8 @@ export const walkTar = async (
       if ("omit" in role || role.member === "root")
         retained.refund(chargedMemberLimitations);
       const keepsMetadata = "member" in role && role.member !== "root";
-      const paxUser = keepsMetadata
-        ? paxValue(global, records, "uname")
-        : undefined;
-      const paxGroup = keepsMetadata
-        ? paxValue(global, records, "gname")
-        : undefined;
+      const paxUser = keepsMetadata ? paxUserRaw : undefined;
+      const paxGroup = keepsMetadata ? paxGroupRaw : undefined;
       if ("omit" in role || role.member !== "root")
         retained.charge(
           MEMBER_OVERHEAD_BYTES +
@@ -570,15 +493,9 @@ export const walkTar = async (
           size: role.member === "file" ? stored : 0,
           typeflag: typeflagText(typeflag),
           mode: header.mode,
-          uid: safeNumber(
-            decimal(paxValue(global, records, "uid")) ?? header.uid,
-          ),
-          gid: safeNumber(
-            decimal(paxValue(global, records, "gid")) ?? header.gid,
-          ),
-          mtime: safeNumber(
-            paxSeconds(paxValue(global, records, "mtime")) ?? header.mtime,
-          ),
+          uid,
+          gid,
+          mtime,
           uname:
             paxUser ??
             (header.uname.length === 0

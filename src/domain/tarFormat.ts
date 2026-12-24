@@ -108,6 +108,57 @@ const fieldBytes = (block: Uint8Array, offset: number, length: number) => {
   return field.subarray(0, end === -1 ? field.length : end);
 };
 
+export interface TarRawHeaderBlock {
+  readonly dialect: TarHeaderDialect | undefined;
+  readonly name: Uint8Array;
+  readonly mode: bigint | undefined;
+  readonly uid: bigint | undefined;
+  readonly gid: bigint | undefined;
+  readonly size: bigint | undefined;
+  readonly mtime: bigint | undefined;
+  readonly typeflag: number;
+  readonly linkname: Uint8Array;
+  readonly uname: Uint8Array;
+  readonly gname: Uint8Array;
+}
+
+export type TarRawHeaderParse =
+  | { readonly state: "header"; readonly header: TarRawHeaderBlock }
+  | { readonly state: "zero" }
+  | { readonly state: "invalid"; readonly reason: string };
+
+export const readTarHeaderFields = (block: Uint8Array): TarRawHeaderParse => {
+  if (block.length !== TAR_BLOCK_BYTES)
+    return { state: "invalid", reason: "header block is incomplete" };
+  if (isZeroBlock(block)) return { state: "zero" };
+  if (!tarHeaderChecksumMatches(block))
+    return { state: "invalid", reason: "header checksum does not match" };
+  const dialect = tarHeaderDialect(block);
+  const number = (offset: number, length: number) =>
+    parseTarNumber(block.subarray(offset, offset + length));
+  const name = fieldBytes(block, 0, 100);
+  const prefix = dialect === "ustar" ? fieldBytes(block, 345, 155) : undefined;
+  return {
+    state: "header",
+    header: {
+      dialect,
+      name:
+        prefix === undefined || prefix.length === 0
+          ? name
+          : Buffer.concat([prefix, Buffer.from("/"), name]),
+      mode: number(100, 8),
+      uid: number(108, 8),
+      gid: number(116, 8),
+      size: number(124, 12),
+      mtime: number(136, 12),
+      typeflag: block[156]!,
+      linkname: fieldBytes(block, 157, 100),
+      uname: fieldBytes(block, 265, 32),
+      gname: fieldBytes(block, 297, 32),
+    },
+  };
+};
+
 export interface TarHeaderBlock {
   readonly dialect: TarHeaderDialect;
   readonly name: Uint8Array;
@@ -131,53 +182,38 @@ export const parseTarHeaderBlock = (block: Uint8Array): TarHeaderParse => {
   if (block.length !== TAR_BLOCK_BYTES)
     return { state: "invalid", reason: "header block is incomplete" };
   if (isZeroBlock(block)) return { state: "zero" };
-  const dialect = tarHeaderDialect(block);
-  if (dialect === undefined)
+  if (tarHeaderDialect(block) === undefined)
     return {
       state: "invalid",
       reason:
         "header has no ustar magic (pre-POSIX v7 headers are unsupported)",
     };
-  if (!tarHeaderChecksumMatches(block))
-    return { state: "invalid", reason: "header checksum does not match" };
-  const number = (offset: number, length: number) =>
-    parseTarNumber(block.subarray(offset, offset + length));
-  const mode = number(100, 8);
-  const uid = number(108, 8);
-  const gid = number(116, 8);
-  const size = number(124, 12);
-  const mtime = number(136, 12);
+  const parsed = readTarHeaderFields(block);
+  if (parsed.state !== "header") return parsed;
+  const { header } = parsed;
   if (
-    mode === undefined ||
-    uid === undefined ||
-    gid === undefined ||
-    size === undefined ||
-    mtime === undefined ||
-    mode < 0n ||
-    uid < 0n ||
-    gid < 0n ||
-    size < 0n
+    header.dialect === undefined ||
+    header.mode === undefined ||
+    header.uid === undefined ||
+    header.gid === undefined ||
+    header.size === undefined ||
+    header.mtime === undefined ||
+    header.mode < 0n ||
+    header.uid < 0n ||
+    header.gid < 0n ||
+    header.size < 0n
   )
     return { state: "invalid", reason: "header has a malformed numeric field" };
-  const name = fieldBytes(block, 0, 100);
-  const prefix = dialect === "ustar" ? fieldBytes(block, 345, 155) : undefined;
   return {
     state: "header",
     header: {
-      dialect,
-      name:
-        prefix === undefined || prefix.length === 0
-          ? name
-          : Buffer.concat([prefix, Buffer.from("/"), name]),
-      mode: Number(mode & 0o7777n),
-      uid,
-      gid,
-      size,
-      mtime,
-      typeflag: block[156]!,
-      linkname: fieldBytes(block, 157, 100),
-      uname: fieldBytes(block, 265, 32),
-      gname: fieldBytes(block, 297, 32),
+      ...header,
+      dialect: header.dialect,
+      mode: Number(header.mode & 0o7777n),
+      uid: header.uid,
+      gid: header.gid,
+      size: header.size,
+      mtime: header.mtime,
     },
   };
 };
@@ -417,3 +453,289 @@ export const tarStoredDataBytes = (
   isTarDirectoryHeader(flag, name) || HEADER_ONLY_TYPEFLAGS.has(flag)
     ? 0
     : size;
+
+export type TarExtensionTypeflag =
+  | typeof TAR_TYPEFLAGS.paxLocal
+  | typeof TAR_TYPEFLAGS.paxGlobal
+  | typeof TAR_TYPEFLAGS.gnuLongName
+  | typeof TAR_TYPEFLAGS.gnuLongLink;
+
+export const isTarExtensionTypeflag = (
+  flag: number,
+): flag is TarExtensionTypeflag =>
+  flag === TAR_TYPEFLAGS.paxLocal ||
+  flag === TAR_TYPEFLAGS.paxGlobal ||
+  flag === TAR_TYPEFLAGS.gnuLongName ||
+  flag === TAR_TYPEFLAGS.gnuLongLink;
+
+const parsePaxDecimal = (value: string | undefined): bigint | undefined =>
+  value !== undefined && /^[0-9]+$/u.test(value) ? BigInt(value) : undefined;
+
+const parsePaxSeconds = (value: string | undefined): bigint | undefined =>
+  value !== undefined && /^-?[0-9]+(?:\.[0-9]+)?$/u.test(value)
+    ? BigInt(value.split(".")[0]!)
+    : undefined;
+
+const MAX_SAFE_TAR_NUMBER = BigInt(Number.MAX_SAFE_INTEGER);
+const MIN_SAFE_TAR_NUMBER = BigInt(Number.MIN_SAFE_INTEGER);
+
+export const tarSafeSignedInt = (value: bigint | undefined): number | null =>
+  value !== undefined &&
+  value >= MIN_SAFE_TAR_NUMBER &&
+  value <= MAX_SAFE_TAR_NUMBER
+    ? Number(value)
+    : null;
+
+export const tarSafeNonNegativeInt = (
+  value: bigint | undefined,
+): number | null =>
+  value !== undefined && value >= 0n && value <= MAX_SAFE_TAR_NUMBER
+    ? Number(value)
+    : null;
+
+export const tarSafeByteCount = (value: bigint | undefined): number | null => {
+  const count = tarSafeNonNegativeInt(value);
+  return count !== null && tarPaddedSize(count) <= Number.MAX_SAFE_INTEGER
+    ? count
+    : null;
+};
+
+type CachedPaxBigInt = { readonly value: bigint } | "invalid" | undefined;
+
+const cachePaxBigInt = (
+  value: string | undefined,
+  parse: (text: string | undefined) => bigint | undefined,
+): CachedPaxBigInt => {
+  if (value === undefined) return undefined;
+  const parsed = parse(value);
+  return parsed === undefined ? "invalid" : { value: parsed };
+};
+
+export type TarDeclaredSizeResult =
+  | {
+      readonly ok: true;
+      readonly value: bigint;
+      readonly source: "pax" | "header";
+    }
+  | {
+      readonly ok: false;
+      readonly error: "invalid-pax-size" | "invalid-header-size";
+    };
+
+export class TarExtensionState {
+  readonly #global = new Map<string, string>();
+  readonly #globalNonUtf8 = new Set<string>();
+  #globalSparseKeywords = 0;
+  #globalSize: CachedPaxBigInt;
+  #globalUid: CachedPaxBigInt;
+  #globalGid: CachedPaxBigInt;
+  #globalMtime: CachedPaxBigInt;
+  #local: TarPaxRecords | undefined;
+  #localNonUtf8: ReadonlySet<string> | undefined;
+  #longName: Uint8Array | undefined;
+  #longLink: Uint8Array | undefined;
+  #pendingOffset: number | undefined;
+
+  get globalRecords(): TarPaxRecords {
+    return this.#global;
+  }
+
+  get longName(): Uint8Array | undefined {
+    return this.#longName;
+  }
+
+  get longLink(): Uint8Array | undefined {
+    return this.#longLink;
+  }
+
+  get hasPendingPerFileExtension(): boolean {
+    return (
+      this.#local !== undefined ||
+      this.#longName !== undefined ||
+      this.#longLink !== undefined
+    );
+  }
+
+  get pendingPerFileOffset(): number | undefined {
+    return this.#pendingOffset;
+  }
+
+  isRepeatedPerFileExtension(typeflag: number): boolean {
+    return (
+      (typeflag === TAR_TYPEFLAGS.paxLocal && this.#local !== undefined) ||
+      (typeflag === TAR_TYPEFLAGS.gnuLongName &&
+        this.#longName !== undefined) ||
+      (typeflag === TAR_TYPEFLAGS.gnuLongLink && this.#longLink !== undefined)
+    );
+  }
+
+  applyGnuLong(
+    typeflag:
+      | typeof TAR_TYPEFLAGS.gnuLongName
+      | typeof TAR_TYPEFLAGS.gnuLongLink,
+    payload: Uint8Array,
+    headerOffset: number,
+  ): void {
+    const end = payload.indexOf(0);
+    const value = end === -1 ? payload : payload.subarray(0, end);
+    if (typeflag === TAR_TYPEFLAGS.gnuLongName) this.#longName = value;
+    else this.#longLink = value;
+    this.#pendingOffset = headerOffset;
+  }
+
+  applyLocalPax(
+    records: TarPaxRecords,
+    headerOffset: number,
+    nonUtf8Keys?: ReadonlySet<string>,
+  ): void {
+    this.#local = records;
+    this.#localNonUtf8 = nonUtf8Keys;
+    this.#pendingOffset = headerOffset;
+  }
+
+  applyGlobalPax(
+    records: TarPaxRecords,
+    nonUtf8Keys?: ReadonlySet<string>,
+  ): void {
+    for (const [key, value] of records) {
+      if (key.startsWith("GNU.sparse."))
+        this.#globalSparseKeywords +=
+          Number(value !== "") - Number(this.#global.has(key));
+      if (value === "") {
+        this.#global.delete(key);
+        this.#globalNonUtf8.delete(key);
+      } else {
+        this.#global.set(key, value);
+        if (nonUtf8Keys?.has(key) === true) this.#globalNonUtf8.add(key);
+        else this.#globalNonUtf8.delete(key);
+      }
+      if (key === "size")
+        this.#globalSize = cachePaxBigInt(
+          this.#global.get("size"),
+          parsePaxDecimal,
+        );
+      else if (key === "uid")
+        this.#globalUid = cachePaxBigInt(
+          this.#global.get("uid"),
+          parsePaxDecimal,
+        );
+      else if (key === "gid")
+        this.#globalGid = cachePaxBigInt(
+          this.#global.get("gid"),
+          parsePaxDecimal,
+        );
+      else if (key === "mtime")
+        this.#globalMtime = cachePaxBigInt(
+          this.#global.get("mtime"),
+          parsePaxSeconds,
+        );
+    }
+  }
+
+  paxValue(key: string): string | undefined {
+    const value = this.#local?.get(key);
+    return value === "" ? undefined : (value ?? this.#global.get(key));
+  }
+
+  inheritedGlobalValue(key: string): string | undefined {
+    return this.#local?.has(key) === true ? undefined : this.#global.get(key);
+  }
+
+  isPaxNonUtf8(key: string): boolean {
+    if (this.#local?.has(key) === true)
+      return (
+        this.#local.get(key) !== "" && this.#localNonUtf8?.has(key) === true
+      );
+    return this.#globalNonUtf8.has(key);
+  }
+
+  hasSparsePax(): boolean {
+    let remaining = this.#globalSparseKeywords;
+    if (this.#local !== undefined)
+      for (const [key, value] of this.#local) {
+        if (!key.startsWith("GNU.sparse.")) continue;
+        if (value !== "") return true;
+        if (this.#global.has(key)) remaining--;
+      }
+    return remaining > 0;
+  }
+
+  #cachedGlobal(key: "size" | "uid" | "gid" | "mtime"): CachedPaxBigInt {
+    switch (key) {
+      case "size":
+        return this.#globalSize;
+      case "uid":
+        return this.#globalUid;
+      case "gid":
+        return this.#globalGid;
+      case "mtime":
+        return this.#globalMtime;
+    }
+  }
+
+  #resolvePaxNumber(
+    key: "size" | "uid" | "gid" | "mtime",
+    parse: (text: string | undefined) => bigint | undefined,
+  ): CachedPaxBigInt {
+    if (this.#local?.has(key) === true) {
+      const value = this.#local.get(key)!;
+      if (value === "") return undefined;
+      return cachePaxBigInt(value, parse);
+    }
+    return this.#cachedGlobal(key);
+  }
+
+  invalidPaxNumberField(): "size" | "uid" | "gid" | "mtime" | undefined {
+    for (const key of ["size", "uid", "gid"] as const)
+      if (this.#resolvePaxNumber(key, parsePaxDecimal) === "invalid")
+        return key;
+    if (this.#resolvePaxNumber("mtime", parsePaxSeconds) === "invalid")
+      return "mtime";
+    return undefined;
+  }
+
+  resolveDeclaredSize(
+    typeflag: number,
+    headerSize: bigint | undefined,
+  ): TarDeclaredSizeResult {
+    if (!isTarExtensionTypeflag(typeflag)) {
+      const paxSize = this.#resolvePaxNumber("size", parsePaxDecimal);
+      if (paxSize === "invalid")
+        return { ok: false, error: "invalid-pax-size" };
+      if (paxSize !== undefined)
+        return { ok: true, value: paxSize.value, source: "pax" };
+    }
+    if (headerSize === undefined || headerSize < 0n)
+      return { ok: false, error: "invalid-header-size" };
+    return { ok: true, value: headerSize, source: "header" };
+  }
+
+  resolveUid(headerUid: bigint | undefined): bigint | undefined {
+    const paxUid = this.#resolvePaxNumber("uid", parsePaxDecimal);
+    return paxUid !== undefined && paxUid !== "invalid"
+      ? paxUid.value
+      : headerUid;
+  }
+
+  resolveGid(headerGid: bigint | undefined): bigint | undefined {
+    const paxGid = this.#resolvePaxNumber("gid", parsePaxDecimal);
+    return paxGid !== undefined && paxGid !== "invalid"
+      ? paxGid.value
+      : headerGid;
+  }
+
+  resolveMtime(headerMtime: bigint | undefined): bigint | undefined {
+    const paxMtime = this.#resolvePaxNumber("mtime", parsePaxSeconds);
+    return paxMtime !== undefined && paxMtime !== "invalid"
+      ? paxMtime.value
+      : headerMtime;
+  }
+
+  consumeMember(): void {
+    this.#local = undefined;
+    this.#localNonUtf8 = undefined;
+    this.#longName = undefined;
+    this.#longLink = undefined;
+    this.#pendingOffset = undefined;
+  }
+}

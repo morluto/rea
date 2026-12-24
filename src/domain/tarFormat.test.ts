@@ -8,6 +8,9 @@ import {
   hasGzipTarPrefix,
   parsePaxRecords,
   parseTarNumber,
+  readTarHeaderFields,
+  TAR_TYPEFLAGS,
+  TarExtensionState,
   tarHeaderChecksumMatches,
   tarHeaderDialect,
   walkPaxRecords,
@@ -194,5 +197,87 @@ describe("hasGzipTarPrefix", () => {
       expect(hasGzipTarPrefix(flagged)).toBe(false);
       expect(gzipTarProbePrefixBytes(flagged)).toBe(0);
     }
+  });
+});
+
+describe("readTarHeaderFields and TarExtensionState", () => {
+  it("reads raw fields from ustar and gnu headers while leaving numeric policy to callers", () => {
+    const badMode = buildHeader((block) => {
+      block.write("07x5\0", 100);
+    });
+    const parsed = readTarHeaderFields(badMode);
+    expect(parsed.state).toBe("header");
+    if (parsed.state !== "header") return;
+    expect(parsed.header.dialect).toBe("ustar");
+    expect(parsed.header.mode).toBeUndefined();
+    expect(parsed.header.size).toBe(0n);
+
+    const gnuWithPrefix = buildHeader((block) => {
+      block.write("ustar  \0", 257, "latin1");
+      block.write("ignored-prefix\0", 345, "latin1");
+    });
+    const gnuParsed = readTarHeaderFields(gnuWithPrefix);
+    expect(gnuParsed.state).toBe("header");
+    if (gnuParsed.state !== "header") return;
+    expect(gnuParsed.header.dialect).toBe("gnu");
+    expect(Buffer.from(gnuParsed.header.name).toString("utf8")).toBe(
+      "hello.txt",
+    );
+  });
+
+  it("resolves global, local, cleared and repeated extensions consistently", () => {
+    const state = new TarExtensionState();
+    state.applyGlobalPax(
+      new Map([
+        ["size", "12"],
+        ["uid", "500"],
+        ["uname", "global-user"],
+        ["GNU.sparse.major", "1"],
+      ]),
+    );
+    expect(state.resolveDeclaredSize(0x30, 5n)).toEqual({
+      ok: true,
+      value: 12n,
+      source: "pax",
+    });
+    expect(state.resolveDeclaredSize(TAR_TYPEFLAGS.gnuLongName, 5n)).toEqual({
+      ok: true,
+      value: 5n,
+      source: "header",
+    });
+    expect(state.hasSparsePax()).toBe(true);
+
+    state.applyLocalPax(
+      new Map([
+        ["size", ""],
+        ["GNU.sparse.major", ""],
+      ]),
+      512,
+    );
+    expect(state.isRepeatedPerFileExtension(TAR_TYPEFLAGS.paxLocal)).toBe(true);
+    expect(state.hasPendingPerFileExtension).toBe(true);
+    expect(state.pendingPerFileOffset).toBe(512);
+    expect(state.resolveDeclaredSize(0x30, 5n)).toEqual({
+      ok: true,
+      value: 5n,
+      source: "header",
+    });
+    expect(state.hasSparsePax()).toBe(false);
+
+    state.consumeMember();
+    expect(state.hasPendingPerFileExtension).toBe(false);
+    expect(state.resolveDeclaredSize(0x30, 5n)).toEqual({
+      ok: true,
+      value: 12n,
+      source: "pax",
+    });
+    expect(state.hasSparsePax()).toBe(true);
+
+    state.applyGlobalPax(new Map([["size", "bad"]]));
+    expect(state.invalidPaxNumberField()).toBe("size");
+    expect(state.resolveDeclaredSize(0x30, 5n)).toEqual({
+      ok: false,
+      error: "invalid-pax-size",
+    });
   });
 });
