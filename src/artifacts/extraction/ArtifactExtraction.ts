@@ -608,8 +608,11 @@ const createExtractionResult = (
   const integrityContradictions = inventory.integrity_contradictions.filter(
     ({ occurrence_id: id }) => selectedIds.has(id) || id === rootId,
   );
-  const extractedContradictions =
-    integrityContradictions.length - (rootContradicted ? 1 : 0);
+  const extractedContradictions = new Set(
+    integrityContradictions
+      .filter(({ occurrence_id: id }) => id !== rootId)
+      .map(({ occurrence_id: id }) => id),
+  ).size;
   const files = extracted.map(({ limitations: _limitations, ...file }) => file);
   const limitedFiles = extracted.filter(
     ({ limitations }) => limitations.length > 0,

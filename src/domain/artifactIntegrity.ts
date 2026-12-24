@@ -31,9 +31,29 @@ export const artifactCrc32PairSchema = z.object({
   declared_crc32: crc32,
   observed_crc32: crc32,
 });
+export const artifactFnv1a32PairSchema = z.object({
+  algorithm: z.literal("fnv1a-32"),
+  declared_fnv1a32: crc32,
+  observed_fnv1a32: crc32,
+});
 export type ArtifactContainerIntegrityPair =
   | z.infer<typeof artifactDfuCrc32PairSchema>
-  | z.infer<typeof artifactCrc32PairSchema>;
+  | z.infer<typeof artifactCrc32PairSchema>
+  | z.infer<typeof artifactFnv1a32PairSchema>;
+
+export const containerIntegrityMatches = (
+  pair: ArtifactContainerIntegrityPair,
+): boolean =>
+  pair.algorithm === "fnv1a-32"
+    ? pair.declared_fnv1a32 === pair.observed_fnv1a32
+    : pair.declared_crc32 === pair.observed_crc32;
+
+export const containerIntegrityKey = (
+  pair: ArtifactContainerIntegrityPair,
+): string =>
+  pair.algorithm === "fnv1a-32"
+    ? `${pair.algorithm}:${pair.declared_fnv1a32}:${pair.observed_fnv1a32}`
+    : `${pair.algorithm}:${pair.declared_crc32}:${pair.observed_crc32}`;
 export type ArtifactIntegrityPair =
   | z.infer<typeof artifactSha256PairSchema>
   | z.infer<typeof artifactMd5PairSchema>
@@ -55,17 +75,23 @@ export const artifactIntegrityPairOf = (
       declared_sha256: pair.declared_sha256,
       observed_sha256: pair.observed_sha256,
     };
-  return pair.algorithm === "md5"
-    ? {
-        algorithm: pair.algorithm,
-        declared_md5: pair.declared_md5,
-        observed_md5: pair.observed_md5,
-      }
-    : {
-        algorithm: pair.algorithm,
-        declared_crc32: pair.declared_crc32,
-        observed_crc32: pair.observed_crc32,
-      };
+  if (pair.algorithm === "md5")
+    return {
+      algorithm: pair.algorithm,
+      declared_md5: pair.declared_md5,
+      observed_md5: pair.observed_md5,
+    };
+  if (pair.algorithm === "fnv1a-32")
+    return {
+      algorithm: pair.algorithm,
+      declared_fnv1a32: pair.declared_fnv1a32,
+      observed_fnv1a32: pair.observed_fnv1a32,
+    };
+  return {
+    algorithm: pair.algorithm,
+    declared_crc32: pair.declared_crc32,
+    observed_crc32: pair.observed_crc32,
+  };
 };
 
 export const signedAfterPackingExplanationSchema = z.strictObject({
@@ -103,6 +129,11 @@ export type ArtifactIntegrityDetails = {
       readonly declaredCrc32: string;
       readonly calculatedCrc32: string | null;
     }
+  | {
+      readonly algorithm: "fnv1a-32";
+      readonly declaredFnv1a32: string;
+      readonly calculatedFnv1a32: string | null;
+    }
 );
 
 export const artifactIntegrityDetails = (
@@ -130,13 +161,22 @@ export const artifactIntegrityDetails = (
 export const artifactContainerIntegrityDetails = (
   logicalPath: string,
   pair: ArtifactContainerIntegrityPair,
-): ArtifactIntegrityDetails => ({
-  logicalPath,
-  unpacked: false,
-  algorithm: pair.algorithm,
-  declaredCrc32: pair.declared_crc32,
-  calculatedCrc32: pair.observed_crc32,
-});
+): ArtifactIntegrityDetails =>
+  pair.algorithm === "fnv1a-32"
+    ? {
+        logicalPath,
+        unpacked: false,
+        algorithm: pair.algorithm,
+        declaredFnv1a32: pair.declared_fnv1a32,
+        calculatedFnv1a32: pair.observed_fnv1a32,
+      }
+    : {
+        logicalPath,
+        unpacked: false,
+        algorithm: pair.algorithm,
+        declaredCrc32: pair.declared_crc32,
+        calculatedCrc32: pair.observed_crc32,
+      };
 
 const projectedDigests = (details: ArtifactIntegrityDetails) => {
   if ("declaredSha256" in details)
@@ -147,17 +187,23 @@ const projectedDigests = (details: ArtifactIntegrityDetails) => {
         ? {}
         : { signing_explanation: details.signingExplanation }),
     };
-  return details.algorithm === "md5"
-    ? {
-        algorithm: details.algorithm,
-        declared_md5: details.declaredMd5,
-        calculated_md5: details.calculatedMd5,
-      }
-    : {
-        algorithm: details.algorithm,
-        declared_crc32: details.declaredCrc32,
-        calculated_crc32: details.calculatedCrc32,
-      };
+  if (details.algorithm === "md5")
+    return {
+      algorithm: details.algorithm,
+      declared_md5: details.declaredMd5,
+      calculated_md5: details.calculatedMd5,
+    };
+  if (details.algorithm === "fnv1a-32")
+    return {
+      algorithm: details.algorithm,
+      declared_fnv1a32: details.declaredFnv1a32,
+      calculated_fnv1a32: details.calculatedFnv1a32,
+    };
+  return {
+    algorithm: details.algorithm,
+    declared_crc32: details.declaredCrc32,
+    calculated_crc32: details.calculatedCrc32,
+  };
 };
 
 export const projectArtifactIntegrityDetails = (

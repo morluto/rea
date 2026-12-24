@@ -37,6 +37,7 @@ import {
 } from "../../../fixtures/espImage.js";
 import { espFlashDump } from "../../../../src/domain/firmware/espFlash.fixture.js";
 import { espIdfCrc32 } from "../../../../src/domain/firmware/espNvsItemDecoder.js";
+import { buildBekenRblImage } from "../../../../src/domain/firmware/bekenRbl.fixture.js";
 import { buildMcubootImage } from "../../../../src/domain/firmware/mcuboot.fixture.js";
 import { buildRomfsImage } from "../../../../src/domain/firmware/romfs.fixture.js";
 
@@ -824,4 +825,77 @@ it("routes an unencrypted MCUboot image payload to open_binary and omits the pro
   );
   expect(compressedInspection.subject.root_format).toBe("mcuboot");
   expect(compressedInspection.next_probes).toEqual([]);
+});
+
+it("routes a plain Beken RBL payload to open_binary and omits the probe when encrypted, compressed or unknown", async () => {
+  const directory = await createTestTempDirectory("rea-beken-rbl-boundary-");
+  const plainPayload = Buffer.from([0x01, 0x02, 0x03, 0x04]);
+  const plainPath = await writeBytes("app.rbl", () =>
+    buildBekenRblImage({ payload: plainPayload }),
+  )(directory);
+  const plainEvidence = parseEvidence(
+    await runProviderAnalysis(plainPath, "inspect_artifact", {}).then(
+      projectCliAnalysisResult,
+    ),
+  );
+  const plainInspection = artifactInspectionResultSchema.parse(
+    plainEvidence.normalized_result,
+  );
+  expect(plainInspection.subject.root_format).toBe("beken-rbl");
+  expect(plainInspection.next_probes).toEqual([
+    expect.objectContaining({
+      operation: "open_binary",
+      authority: "native-analysis-provider",
+      rationale: expect.stringMatching(/payload\.bin[\s\S]*raw-binary/u),
+    }),
+  ]);
+
+  const encryptedPath = await writeBytes("enc.rbl", () =>
+    buildBekenRblImage({ encryptionId: 2 }),
+  )(directory);
+  const encryptedInspection = artifactInspectionResultSchema.parse(
+    parseEvidence(
+      await runProviderAnalysis(encryptedPath, "inspect_artifact", {}).then(
+        projectCliAnalysisResult,
+      ),
+    ).normalized_result,
+  );
+  expect(encryptedInspection.subject.root_format).toBe("beken-rbl");
+  expect(encryptedInspection.next_probes).toEqual([]);
+
+  const compressedPath = await writeBytes("gzip.rbl", () =>
+    buildBekenRblImage({ compressionId: 1 }),
+  )(directory);
+  const compressedInspection = artifactInspectionResultSchema.parse(
+    parseEvidence(
+      await runProviderAnalysis(compressedPath, "inspect_artifact", {}).then(
+        projectCliAnalysisResult,
+      ),
+    ).normalized_result,
+  );
+  expect(compressedInspection.subject.root_format).toBe("beken-rbl");
+  expect(compressedInspection.next_probes).toEqual([]);
+
+  const badPath = await writeBytes("bad.rbl", () =>
+    buildBekenRblImage({ payloadCrc32: 0xbad0_0001, rawHash: 0x1234_5678 }),
+  )(directory);
+  const badInspection = artifactInspectionResultSchema.parse(
+    parseEvidence(
+      await runProviderAnalysis(badPath, "inspect_artifact", {
+        integrity_policy: "record-and-continue",
+      }).then(projectCliAnalysisResult),
+    ).normalized_result,
+  );
+  expect(badInspection.contradictions).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        algorithm: "crc32",
+        declared_crc32: "bad00001",
+      }),
+      expect.objectContaining({
+        algorithm: "fnv1a-32",
+        declared_fnv1a32: "12345678",
+      }),
+    ]),
+  );
 });

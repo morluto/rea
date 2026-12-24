@@ -96,6 +96,18 @@ const projectedErrors = z.discriminatedUnion("code", [
             unpacked: z.boolean(),
           })
           .catchall(jsonValueSchema),
+        z
+          .object({
+            logical_path: z.string(),
+            algorithm: z.literal("fnv1a-32"),
+            declared_fnv1a32: z.string().regex(/^[a-f0-9]{8}$/u),
+            calculated_fnv1a32: z
+              .string()
+              .regex(/^[a-f0-9]{8}$/u)
+              .nullable(),
+            unpacked: z.boolean(),
+          })
+          .catchall(jsonValueSchema),
       ]),
     })
     .strict(),

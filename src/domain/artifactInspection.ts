@@ -8,6 +8,7 @@ import {
 import {
   artifactCrc32PairSchema,
   artifactDfuCrc32PairSchema,
+  artifactFnv1a32PairSchema,
   artifactIntegrityPairOf,
   artifactSha256PairSchema,
   artifactMd5PairSchema,
@@ -80,6 +81,7 @@ const inspectionContradictionSchema = z.union([
   inspectionContradictionBaseSchema.extend(artifactMd5PairSchema.shape),
   inspectionContradictionBaseSchema.extend(artifactDfuCrc32PairSchema.shape),
   inspectionContradictionBaseSchema.extend(artifactCrc32PairSchema.shape),
+  inspectionContradictionBaseSchema.extend(artifactFnv1a32PairSchema.shape),
 ]);
 
 const nextProbeSchema = z.strictObject({
@@ -479,6 +481,30 @@ const formatProbes = (
             operation: "open_binary",
             rationale:
               'Extract payload.bin with extract_artifact, then open it as raw-binary (for ARM Cortex-M firmware, supply architecture: "arm", architecture_variant, and base_address set to ih_load_addr when ram-load is set or slot_base + header_size for XIP).',
+            authority: "native-analysis-provider",
+          },
+        ]
+      : [];
+  }
+  if (format === "beken-rbl") {
+    const rootMeta = artifactRootOccurrence(inventory)?.format_metadata;
+    const plainKnown =
+      rootMeta?.kind === "beken-rbl" &&
+      !rootMeta.encrypted &&
+      !rootMeta.compressed &&
+      rootMeta.unknown_algo_bits === 0;
+    return plainKnown &&
+      inventory.occurrences.some(
+        (row) =>
+          row.format_metadata?.kind === "beken-rbl-entry" &&
+          row.format_metadata.role === "payload" &&
+          !row.encrypted,
+      )
+      ? [
+          {
+            operation: "open_binary",
+            rationale:
+              "Extract payload.bin with extract_artifact, then open it as raw-binary with the target CPU architecture and load address.",
             authority: "native-analysis-provider",
           },
         ]

@@ -102,7 +102,7 @@ export interface PositionalArtifactEntries<
   readonly coverage: ArtifactReaderTraversal;
   readonly omissions?: readonly ArtifactTraversalOmission[];
   readonly formatMetadata?: Metadata;
-  readonly containerIntegrity?: ArtifactContainerIntegrityPair;
+  readonly containerIntegrity?: readonly ArtifactContainerIntegrityPair[];
   readonly terminalFailure?: ArtifactReaderFailure;
 }
 
@@ -159,7 +159,9 @@ export abstract class PositionalArtifactReader<
         readonly omissions: readonly ArtifactTraversalOmission[];
         readonly terminalFailure: ArtifactReaderFailure | undefined;
         readonly formatMetadata: Metadata | undefined;
-        readonly containerIntegrity: ArtifactContainerIntegrityPair | undefined;
+        readonly containerIntegrity:
+          | readonly ArtifactContainerIntegrityPair[]
+          | undefined;
       }
     | undefined;
 
@@ -202,9 +204,11 @@ export abstract class PositionalArtifactReader<
     return metadata === undefined ? undefined : copy(metadata);
   }
 
-  containerIntegrity(): ArtifactContainerIntegrityPair | undefined {
+  containerIntegrity(): readonly ArtifactContainerIntegrityPair[] | undefined {
     const integrity = this.#prepared?.containerIntegrity;
-    return integrity === undefined ? undefined : { ...integrity };
+    return integrity === undefined
+      ? undefined
+      : integrity.map((pair) => ({ ...pair }));
   }
 
   async prepareContainer(

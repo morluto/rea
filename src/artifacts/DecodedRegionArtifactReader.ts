@@ -40,7 +40,7 @@ export interface DecodedRegions {
   readonly metadata: ArtifactFormatMetadata;
   readonly regions: readonly DecodedRegion[];
   readonly coverage: ArtifactReaderTraversal;
-  readonly containerIntegrity?: ArtifactContainerIntegrityPair;
+  readonly containerIntegrity?: readonly ArtifactContainerIntegrityPair[];
 }
 
 interface ArtifactRegionDecoder<Image> {
@@ -108,9 +108,11 @@ export class DecodedRegionArtifactReader<Image> implements ArtifactReader {
     return metadata === undefined ? undefined : { ...metadata };
   }
 
-  containerIntegrity(): ArtifactContainerIntegrityPair | undefined {
+  containerIntegrity(): readonly ArtifactContainerIntegrityPair[] | undefined {
     const integrity = this.#described?.containerIntegrity;
-    return integrity === undefined ? undefined : { ...integrity };
+    return integrity === undefined
+      ? undefined
+      : integrity.map((pair) => ({ ...pair }));
   }
 
   async prepareContainer(

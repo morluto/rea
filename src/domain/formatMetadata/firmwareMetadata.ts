@@ -8,6 +8,10 @@ import {
 } from "../apple/image4.js";
 import { completeOrUnknownCoverageSchema } from "../coverage.js";
 import {
+  BEKEN_RBL_COMPRESSION_NAMES,
+  BEKEN_RBL_ENCRYPTION_NAMES,
+} from "../firmware/bekenRbl.js";
+import {
   MCUBOOT_FLAG_NAMES,
   MCUBOOT_INLINE_TLV_LIMIT,
   MCUBOOT_MAGIC,
@@ -795,6 +799,60 @@ export const mcubootEntryMetadataSchema = z.strictObject({
   role: z.enum(["payload", "protected-tlv", "tlv"]),
 });
 export type McubootEntryMetadata = z.infer<typeof mcubootEntryMetadataSchema>;
+
+const bekenRblCheckStatusSchema = z.enum(["valid", "invalid"]);
+const bekenRblRawHashStatusSchema = z.enum([
+  "valid",
+  "invalid",
+  "encrypted-unverified",
+  "compressed-unverified",
+  "unverified",
+]);
+
+export const bekenRblMetadataSchema = z.strictObject({
+  kind: z.literal("beken-rbl"),
+  algo: uint32,
+  encryption: z.enum(BEKEN_RBL_ENCRYPTION_NAMES),
+  encryption_id: uint8,
+  compression: z.enum(BEKEN_RBL_COMPRESSION_NAMES),
+  compression_id: uint8,
+  unknown_algo_bits: uint16,
+  encrypted: z.boolean(),
+  compressed: z.boolean(),
+  timestamp: uint32,
+  name: z.string(),
+  version: z.string(),
+  sn: z.string(),
+  size_raw: uint32,
+  size_package: uint32,
+  header_crc32: z.strictObject({
+    declared: uint32,
+    computed: uint32,
+    status: bekenRblCheckStatusSchema,
+  }),
+  payload_crc32: z.strictObject({
+    declared: uint32,
+    computed: uint32,
+    status: bekenRblCheckStatusSchema,
+  }),
+  raw_hash: z.strictObject({
+    declared: uint32,
+    computed: uint32.nullable(),
+    status: bekenRblRawHashStatusSchema,
+  }),
+  trailing_bytes: offset,
+  trailing_erased_only: z.boolean(),
+});
+export type BekenRblMetadata = z.infer<typeof bekenRblMetadataSchema>;
+
+export const bekenRblEntryMetadataSchema = z.strictObject({
+  kind: z.literal("beken-rbl-entry"),
+  role: z.literal("payload"),
+  encryption: z.enum(BEKEN_RBL_ENCRYPTION_NAMES),
+  compression: z.enum(BEKEN_RBL_COMPRESSION_NAMES),
+  raw_size: uint32,
+});
+export type BekenRblEntryMetadata = z.infer<typeof bekenRblEntryMetadataSchema>;
 
 export const romfsMetadataSchema = z.strictObject({
   kind: z.literal("romfs"),

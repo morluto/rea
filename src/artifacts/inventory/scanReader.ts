@@ -4,6 +4,8 @@ import {
   artifactContainerIntegrityDetails,
   artifactIntegrityPair,
   artifactIntegrityDetails,
+  containerIntegrityKey,
+  containerIntegrityMatches,
   type ArtifactContainerIntegrityPair,
   type ArtifactIntegrityPair,
   type SignedAfterPackingExplanation,
@@ -134,7 +136,7 @@ export const scanReader = async (
     readonly inesRegionScan: InesRegionScan | undefined;
     readonly parentResolution: ArtifactParentResolution;
     readonly traversal: ArtifactReaderTraversal;
-    readonly rootContradiction: ArtifactContainerIntegrityPair | undefined;
+    readonly rootContradictions: readonly ArtifactContainerIntegrityPair[];
     readonly rootDigest: DirectoryRootDigest | undefined;
     readonly terminalFailure: ArtifactTraversalTerminalFailure | undefined;
   }
@@ -150,7 +152,7 @@ export const scanReader = async (
         limitations: [],
       },
       traversal: { status: "complete", limitations: [] },
-      rootContradiction: undefined,
+      rootContradictions: [],
       rootDigest: undefined,
       terminalFailure: undefined,
     };
@@ -187,7 +189,7 @@ export const scanReader = async (
         : undefined,
   };
   const terminalFailure = await visitArtifactEntries(context, reader, "");
-  const rootContradiction = containerContradiction(reader, integrity);
+  const rootContradictions = containerContradictions(reader, integrity);
   const { occurrences } = entries;
   const parentResolution = resolveOccurrenceParents(
     occurrences,
@@ -206,27 +208,34 @@ export const scanReader = async (
           },
     parentResolution,
     traversal: context.traversal.snapshot(),
-    rootContradiction,
+    rootContradictions,
     rootDigest: context.tree?.finish(),
     terminalFailure,
   };
 };
 
-const containerContradiction = (
+const containerContradictions = (
   reader: ArtifactReader,
   integrity: ArtifactIntegrityPolicyName,
-): ArtifactContainerIntegrityPair | undefined => {
-  const pair = reader.containerIntegrity?.();
-  if (pair === undefined || pair.declared_crc32 === pair.observed_crc32)
-    return undefined;
-  if (integrity === "fail")
+): readonly ArtifactContainerIntegrityPair[] => {
+  const pairs = reader.containerIntegrity?.() ?? [];
+  const seen = new Set<string>();
+  const mismatched: ArtifactContainerIntegrityPair[] = [];
+  for (const pair of pairs) {
+    if (containerIntegrityMatches(pair)) continue;
+    const key = containerIntegrityKey(pair);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    mismatched.push(pair);
+  }
+  if (mismatched.length > 0 && integrity === "fail")
     throw new ArtifactReaderFailure(
       "integrity",
       "Artifact integrity metadata disagrees with content: .",
       { integrityCheck: "declared-digest" },
-      artifactContainerIntegrityDetails(".", pair),
+      artifactContainerIntegrityDetails(".", mismatched[0]!),
     );
-  return pair;
+  return mismatched;
 };
 
 class InventoryAcquisitionLimit extends ArtifactReaderFailure {
