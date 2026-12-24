@@ -666,6 +666,12 @@
       "reason": "REA bounds each MCP message an upstream HTTP server (IDA, JEB, agentenv driver) sends, the whole JSON body or one SSE event, at the consumer's fixed message size before the SDK buffers or parses it, matching the stdio frame bound; the transport, not the analysis, sets it."
     }
   },
+  "src/radare2/Radare2SessionManager.ts": {
+    "\"The radare2 request line allowance\"": {
+      "class": "protocol",
+      "reason": "Bounds one r2pipe2 request line: radare2 reads a prompt line through a 4096-byte buffer and, on 5.9.8 and 6.2.6 alike, does not run a longer one; its transport, not the analysis, sets it."
+    }
+  },
   "src/resources/artifactReadBudget.ts": {
     "ceiling.name": {
       "class": "forwarding",
