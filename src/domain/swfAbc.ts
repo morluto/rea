@@ -104,7 +104,11 @@ const readPools = (
           return null;
         }
         if (ns.kind !== 22 && ns.kind !== 8) return null;
-        if (!budget.tryCharge(ns.name.length + name.length + 1))
+        if (
+          !budget.tryCharge(
+            Buffer.byteLength(ns.name) + Buffer.byteLength(name) + 1,
+          )
+        )
           throw new ScriptStop("limited", input.offset);
         if (ns.builtin) builtinNames.set(id, name);
         if (ns.kind === 22 && !ns.name && isScriptKeyword(name))

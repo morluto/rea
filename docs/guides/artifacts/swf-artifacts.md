@@ -565,6 +565,11 @@ operations are `callpropvoid`, `constructprop`, `initproperty` and
 `deleteproperty`. A parameter or local binding named `AVM2` prevents the
 reader from using this notation.
 
+Class slot reads and writes use `AVM2.getslot(value, 1)` and
+`AVM2.setslot(value, 1, nextvalue)`. The slot number is the non-zero
+index stored in the instruction and matches the trait `slot_id`.
+The write keeps the receiver before the stored value.
+
 A package reference can retain its full name. For example, a
 method that looks up `flash.Lib` and calls its public `trace` method can
 produce `(flash.Lib).trace("hello");`. A public member with a reserved

@@ -31,6 +31,21 @@ const operators = new Map<number, string>([
   [0x67, ">"],
 ]);
 
+const operatorVersions = new Map<number, number>([
+  [0x3f, 5],
+  [0x47, 5],
+  [0x48, 5],
+  [0x49, 5],
+  [0x60, 5],
+  [0x61, 5],
+  [0x62, 5],
+  [0x63, 5],
+  [0x64, 5],
+  [0x65, 5],
+  [0x66, 6],
+  [0x67, 6],
+]);
+
 const timeline = new Map<number, string>([
   [0x04, "nextFrame"],
   [0x05, "prevFrame"],
@@ -602,6 +617,9 @@ export const inferAvm1 = (
               code === 0x50 ||
               code === 0x51)
           )
+            throw new ScriptStop("unsupported", offset);
+          const requiredVersion = operatorVersions.get(code);
+          if (requiredVersion !== undefined && version < requiredVersion)
             throw new ScriptStop("unsupported", offset);
           const assignment = readAction(code, source, bindings);
           if (assignment) write = assignment;
