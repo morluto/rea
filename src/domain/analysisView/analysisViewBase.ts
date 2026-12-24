@@ -1,3 +1,5 @@
+import { evidenceSubjectTarget } from "../evidence.js";
+import { invalidAnalysisViewSubject } from "./analysisViewErrors.js";
 import { z } from "zod";
 import { ok } from "../result.js";
 import { digestSchema, prefixedDigestSchema } from "../digests.js";
@@ -20,7 +22,6 @@ export const artifactSchema = z.strictObject({
   sha256: digestSchema.nullable(),
 });
 
-/** Domain-neutral fields shared by every projected view result. */
 export const viewResultBaseFields = {
   parent_evidence_id: prefixedDigestSchema("ev"),
   parent_digest: digestSchema,
@@ -37,7 +38,6 @@ export const summaryViewResultBase = {
   ...viewResultBaseFields,
 } as const;
 
-/** Bind a producer's retained summary to its operation and the shared Evidence fields. */
 export const producerSummarySchema = <
   Operation extends string,
   Summary extends z.ZodType,
@@ -51,7 +51,6 @@ export const producerSummarySchema = <
     summary,
   });
 
-/** Keep common kind dispatch and validate the ordered page variants. */
 export const viewPageVariants = <
   Kind extends string,
   const Pages extends readonly z.ZodType<unknown, { kind: Kind }>[],
@@ -60,7 +59,20 @@ export const viewPageVariants = <
   ...pages: Pages
 ) => z.object({ kind }).passthrough().pipe(z.union(pages));
 
-/** Publish one complete report summary with its retained view context. */
+export const subjectContext = <Operation extends string>(
+  parent: AnalysisViewParent,
+  operation: Operation,
+  missingSubject: string,
+) => {
+  const subject = evidenceSubjectTarget(parent.subject);
+  if (subject === undefined) return invalidAnalysisViewSubject(missingSubject);
+  return ok({
+    ...viewParentIdentity(parent, operation),
+    artifact: { path: subject.path, sha256: subject.sha256 },
+    limitations: boundedViewLimitations(parent),
+  });
+};
+
 export const completeSummaryView = <Context extends object, Summary>(
   context: Context,
   view: z.output<typeof summaryViewSchema>,
@@ -75,7 +87,6 @@ export const completeSummaryView = <Context extends object, Summary>(
     coverage: completeWithinViewCoverage(examined),
   });
 
-/** Publish a selected report page with its retained context and matching coverage. */
 export const selectedReportView = <
   Context extends object,
   View extends { readonly kind: string; readonly offset: number },
@@ -97,7 +108,6 @@ export const selectedReportView = <
   });
 };
 
-/** Project artifact identity, summary context, and coverage of retained members. */
 export const artifactSummaryViewFields = <
   Context extends { readonly artifact: z.output<typeof artifactSchema> },
 >(
@@ -112,7 +122,6 @@ export const artifactSummaryViewFields = <
   coverage: completeWithinViewCoverage(examined),
 });
 
-/** Publish a retained artifact summary with the producer's bounded limitations. */
 export const artifactSummaryView = <
   Operation extends string,
   Summary extends { readonly artifact: z.output<typeof artifactSchema> },

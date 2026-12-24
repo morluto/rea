@@ -64,7 +64,6 @@ it.each(["CLINE_MCP_SETTINGS_PATH", "CLINE_DATA_DIR", "CLINE_DIR"])(
   "refuses a relative %s instead of resolving it against REA's directory",
   (variable) => {
     const client = cline("/home/x", "linux", {
-      // A lower-precedence absolute override must not hide the refusal.
       CLINE_DIR: "/ignored",
       [variable]: "relative/cline",
     });

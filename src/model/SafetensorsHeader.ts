@@ -33,7 +33,6 @@ type HeaderValue =
   | HeaderValue[]
   | { [key: string]: HeaderValue };
 
-/** The format's restricted JSON header, with duplicate keys and exact integer checks at its owner. */
 class HeaderJson {
   #position = 0;
   #nodes = 0;
@@ -65,8 +64,6 @@ class HeaderJson {
           const value: unknown = parseJsonStringLiteral(raw);
           if (typeof value !== "string")
             return rejectModel("Invalid JSON string");
-          // `text` was decoded via strict UTF-8, so only `\u` escapes can
-          // introduce unpaired UTF-16 surrogates.
           if (raw.includes("\\u") && hasUnpairedSurrogate(value))
             rejectModel("Safetensors JSON contains an unpaired surrogate");
           return value;
@@ -147,7 +144,6 @@ class HeaderJson {
       | { readonly kind: "array"; readonly value: HeaderValue[] };
     const stack: Frame[] = [];
     let root: HeaderValue | undefined;
-    // Iterative descent avoids allocating a JS Generator frame per JSON value.
     parseValue: while (true) {
       if (++this.#nodes % 4096 === 0) yield;
       this.#space();
@@ -191,7 +187,6 @@ class HeaderJson {
       } else {
         value = this.#number();
       }
-      // Attach the completed value to its parent container and advance.
       while (stack.length > 0) {
         const frame = stack[stack.length - 1]!;
         if (frame.kind === "object") frame.value[frame.key] = value;
@@ -251,9 +246,16 @@ const exactOffset = (value: bigint): number => {
   return Number(value);
 };
 
+const SAFETENSORS_LENGTH_PREFIX_BYTES = 8;
+
+const notModelHeader = () =>
+  unrecognizedInput(
+    MODEL_FORMAT,
+    "File does not contain a GGUF or safetensors header",
+  );
+
 export const readSafetensorsHeader = async (
   reader: ModelHeaderReader,
-  first: Buffer,
 ): Promise<{
   version: null;
   byte_order: "little";
@@ -264,23 +266,15 @@ export const readSafetensorsHeader = async (
   limitations: string[];
 }> => {
   const budget = new ModelReportBudget();
-  const second = await reader.take(4);
+  if (reader.size <= SAFETENSORS_LENGTH_PREFIX_BYTES) throw notModelHeader();
+  const prefix = await reader.take(SAFETENSORS_LENGTH_PREFIX_BYTES);
   reader.excludeSafetensorsLengthPrefix();
-  // first and second are exact four-byte takes of the little-endian u64 prefix.
-  const length =
-    new BinaryReader(first, true, "safetensors").word(0, 32) +
-    (new BinaryReader(second, true, "safetensors").word(0, 32) << 32n);
+  const length = new BinaryReader(prefix, true, "safetensors").word(0, 64);
   const brace = length === 0n ? undefined : (await reader.take(1))[0];
-  // Neither GGUF magic nor a safetensors JSON header: another format's bytes, not a damaged model.
-  if (brace !== 0x7b)
-    throw unrecognizedInput(
-      MODEL_FORMAT,
-      "File does not contain a GGUF or safetensors header",
-    );
-  reader.requireFileExtent(8, length);
+  if (brace !== 0x7b) throw notModelHeader();
+  reader.requireFileExtent(8, length, { offset: 0, field: "header" });
   const size = Number(length);
   reader.guarantee(size - 1);
-  // Native UTF-8 decode and the bounded JSON parser both retain header text.
   budget.charge(2 * size);
   let text: string;
   try {
@@ -345,7 +339,10 @@ export const readSafetensorsHeader = async (
     const rawEnd = offsets[1] ?? 0n;
     if (rawStart < 0n || rawEnd < rawStart)
       rejectModel(`Safetensors tensor ${name} has an invalid data range`);
-    reader.requireFileExtent(tensor_data_offset, rawEnd);
+    reader.requireFileExtent(tensor_data_offset, rawEnd, {
+      offset: tensor_data_offset,
+      field: `tensors.${name}.data_offsets`,
+    });
     const start = exactOffset(rawStart);
     const end = exactOffset(rawEnd);
     let parameters = 1n;

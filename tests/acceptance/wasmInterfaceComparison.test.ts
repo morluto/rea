@@ -43,8 +43,6 @@ cliTest(
           },
         ],
       };
-      // The left source predates optional-metadata coverage fields and the
-      // tolerant custom-section profile. Portable Evidence remains readable.
       const {
         debug_name_metadata: _debugNames,
         custom_section_warnings: _warnings,

@@ -11,7 +11,6 @@ export const WINDOWS_PROCESS_SAMPLE_MAX_THREADS = 4_096;
 export const WINDOWS_PROCESS_SAMPLE_MAX_MODULES = 4_096;
 export const WINDOWS_PROCESS_SAMPLE_OUTPUT_BUDGET_BYTES = 64 * 1024 * 1024;
 
-/** Caller-selected read-only sampling scope for one running Windows PE process. */
 export const windowsProcessSamplingInputSchema = z.strictObject({
   pid: z
     .int()
@@ -68,7 +67,7 @@ export const windowsProcessSamplingInputSchema = z.strictObject({
     .boolean()
     .default(true)
     .describe(
-      "Enumerate loaded modules (EnumProcessModulesEx + GetModuleFileNameExW) at start and end to classify system vs third-party DLLs and load/unload deltas.",
+      "Enumerate loaded modules and their backing-file paths at start and end to classify system vs third-party DLLs and load/unload deltas.",
     ),
 });
 
@@ -215,7 +214,6 @@ export type WindowsProcessSamplingResult = z.infer<
   typeof windowsProcessSamplingResultSchema
 >;
 
-/** Provider-neutral domain observation types passed into pure aggregation. */
 export interface WindowsProcessObservedThread {
   readonly tid: number;
   readonly creation_time: number | null;
@@ -286,7 +284,6 @@ const parentDirectoryPrefix = (filePath: string): string | null => {
   return normalized.slice(0, slash + 1);
 };
 
-/** Classify a Windows module path into system, target-directory, third-party, or unknown. */
 export const classifyWindowsModule = (
   modulePath: string | null,
   executablePath: string,
@@ -314,12 +311,6 @@ interface CounterSeriesStats {
   readonly recededFromPeak: number | null;
 }
 
-/**
- * Summarize an ordered counter series without substituting inner readings for
- * missing endpoints: `initial` is strictly sample 0, `final` is strictly the
- * last sample, and `delta`/`recededFromPeak` remain null when a required
- * endpoint reading is missing.
- */
 const summarizeCounterSeries = (
   values: readonly (number | null)[],
 ): CounterSeriesStats => {
@@ -366,7 +357,6 @@ const moduleIdentityKey = (item: {
     ? null
     : `${normalizeWindowsPath(item.path)}@${item.base_address}`;
 
-/** Aggregate ordered Windows process observations into deltas, thread attribution, and module diffs. */
 export const aggregateWindowsProcessSamples = (args: {
   readonly targetSha256: string;
   readonly input: WindowsProcessSamplingInput;
@@ -422,7 +412,6 @@ export const aggregateWindowsProcessSamples = (args: {
     ),
   ).peak;
 
-  // CPU deltas require BOTH exact endpoint readings; missing endpoints remain null.
   let kernelDeltaMs: number | null = null;
   let userDeltaMs: number | null = null;
   let totalCpuDeltaMs: number | null = null;
@@ -461,8 +450,6 @@ export const aggregateWindowsProcessSamples = (args: {
     timedSamples.map((s) => s.observation.total_threads),
   );
 
-  // Per-thread CPU delta attribution keyed by (tid, creation_time) so TID reuse
-  // never conflates distinct threads.
   interface ThreadTracker {
     readonly tid: number;
     name: string | null;
@@ -568,7 +555,6 @@ export const aggregateWindowsProcessSamples = (args: {
       return left.tid - right.tid;
     });
 
-  // Module inventory & start-to-end delta classification.
   const endModSource: WindowsProcessModuleObservation =
     finalModuleObservation ?? {
       available: last.observation.modules_available,

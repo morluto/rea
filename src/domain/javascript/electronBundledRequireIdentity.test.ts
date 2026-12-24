@@ -8,8 +8,6 @@ import {
 import { parseJavaScriptSource } from "./javascriptSourceParser.js";
 import { analyzeCommonJsStaticFixture as analyzeJavaScriptStaticSource } from "../../../tests/fixtures/javascriptCommonJsAnalysis.js";
 
-// Webpack 5 standalone bootstrap with an Electron external, as emitted for
-// `target: "electron-main"`.
 const bootstrap = (external: string, consumer: string, entry = "n(100);") =>
   `(()=>{var m={45840:${external},100:(e,t,n)=>{"use strict";${consumer}}},c={};` +
   `function n(t){var r=c[t];if(void 0!==r)return r.exports;var o=c[t]={exports:{}};` +
@@ -27,8 +25,6 @@ const electronOf = (source: string) =>
 const expectUnresolved = (source: string) => {
   const electron = electronOf(source);
   expect(electron.browser_windows).toEqual([]);
-  // Only direct observations come from this identity; the separate
-  // wrapper-substitution path keeps its own resolution basis.
   expect(
     electron.ipc.filter(
       ({ resolution_basis: basis }) => basis !== "wrapper-substitution",
@@ -67,10 +63,22 @@ describe("Electron identity through Webpack externals", () => {
     },
   );
 
-  it("follows the default-export getter produced by webpack n.n", () => {
+  it.each([
+    ["a top-level entry", "n(100);"],
+    ["an onChunksLoaded entry", "var r=n.O(void 0,[736],()=>n(100));r=n.O(r);"],
+    [
+      "an onChunksLoaded entry drained in a comma expression",
+      "var r=n.O(void 0,[736],()=>n(100));r=n.O(r),globalThis.result=r;",
+    ],
+    [
+      "a startup assigned and dispatched in a comma expression",
+      "n.x=()=>n(100),n.x();",
+    ],
+  ])("follows the n.n default-export getter from %s", (_name, entry) => {
     const source = bootstrap(
       EXTERNAL,
       'const s=n.n(n(45840));new (s().BrowserWindow)({webPreferences:{contextIsolation:false}});s().ipcMain.handle("ready",()=>{});',
+      entry,
     );
     const electron = electronOf(source);
     expect(electron.browser_windows).toHaveLength(1);
@@ -340,8 +348,6 @@ describe("Webpack loader alias bounds", () => {
 });
 
 it("reports the alias budget when a destructured external alias chain exceeds it", () => {
-  // 520 const hops exceed the default 512 alias selections; the origin is not
-  // claimed, and the walk reports its limit instead of a silent absence.
   const hops = Array.from(
     { length: 520 },
     (_, index) => `const a${index + 1}=a${index};`,
@@ -621,7 +627,6 @@ describe("Webpack externals through the loader's completion paths", () => {
   const missPath = (tail: string) =>
     bootstrap(EXTERNAL, CONSUMER).replace(MISS_RETURN, tail);
 
-  // Falling off the end returns undefined, not the dispatched exports.
   it.each([
     ["returns only cached exports", missPath("m[t](o,o.exports,n)}")],
     [
@@ -751,12 +756,27 @@ describe("Electron members destructured from a Webpack external binding", () => 
     ["a renamed pattern", "const{BrowserWindow:W}=s;new W"],
     ["a two-hop alias", "const w=s;const{BrowserWindow}=w;new BrowserWindow"],
     ["a plain alias", "const w=s;new w.BrowserWindow"],
+    ["a member read", "const W=s.BrowserWindow;new W"],
+    ["a member read of an alias", "const w=s;const W=w.BrowserWindow;new W"],
   ])("follows the window class through %s", (_name, consumer) => {
-    expect(
-      electronOf(
-        bootstrap(EXTERNAL, `const s=n(45840);${consumer}({${WINDOW}});`),
-      ).browser_windows,
-    ).toMatchObject([{ preload_path: "./p.js" }]);
+    const source = bootstrap(
+      EXTERNAL,
+      `const s=n(45840);${consumer}({${WINDOW}});`,
+    );
+    let windows = 0;
+    runInNewContext(source, {
+      require: () => ({
+        BrowserWindow: class {
+          constructor() {
+            windows += 1;
+          }
+        },
+      }),
+    });
+    expect(windows).toBe(1);
+    expect(electronOf(source).browser_windows).toMatchObject([
+      { preload_path: "./p.js" },
+    ]);
   });
 
   it.each([
@@ -767,6 +787,10 @@ describe("Electron members destructured from a Webpack external binding", () => 
     [
       "a guarded registration in a nested function",
       'const s=n(45840);const{app,ipcMain}=s;const init=()=>{if(!ipcMain||!app)return;ipcMain.on("chan",()=>{})};init();',
+    ],
+    [
+      "member reads in one var declaration",
+      'var s=n(45840),i=s.ipcMain;i.handle("chan",async()=>[]);',
     ],
   ])("follows destructured IPC through %s", (_name, consumer) => {
     expect(directIpc(bootstrap(EXTERNAL, consumer))).toMatchObject([
@@ -796,6 +820,23 @@ describe("Electron members destructured from a Webpack external binding", () => 
     [
       "a rebindable binding exposed to direct eval",
       "let s=n(45840);eval(code);const{BrowserWindow}=s;",
+    ],
+    [
+      "a member read of a reassigned external binding",
+      "let s=n(45840);s=other;const BrowserWindow=s.BrowserWindow;",
+    ],
+    [
+      "a member read of an overwritten class member",
+      "const s=n(45840);s.BrowserWindow=class{};const BrowserWindow=s.BrowserWindow;",
+    ],
+    ["a computed member read", "const s=n(45840);const BrowserWindow=s[key];"],
+    [
+      "a member read of a different table key",
+      "const s=n(45841);const BrowserWindow=s.BrowserWindow;",
+    ],
+    [
+      "a member read of an alias read before its source is initialized",
+      "var BrowserWindow=s.BrowserWindow;var s=n(45840);",
     ],
   ])("keeps %s unresolved", (_name, prefix) => {
     expect(

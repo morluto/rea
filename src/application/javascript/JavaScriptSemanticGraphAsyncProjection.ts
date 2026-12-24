@@ -5,6 +5,7 @@ import type {
   JavaScriptSemanticTimerOperation,
 } from "../../domain/javascript/javascriptSemanticIr.js";
 import {
+  indexRetainedSemanticNodes,
   retainSemanticGraphNode,
   addSemanticGraphRelation,
   addSemanticGraphUnknown,
@@ -20,7 +21,6 @@ import {
   type SemanticFlowProjectionContext,
 } from "./JavaScriptSemanticGraphFlowProjection.js";
 
-/** Project literal EventEmitter registrations, removals, and dispatches. */
 export const projectSemanticEvents = (
   context: SemanticFlowProjectionContext,
 ): void => {
@@ -133,14 +133,14 @@ const addEventUnknown = (
   });
 };
 
-/** Project Node timer scheduling and exact local handle cancellation. */
 export const projectSemanticTimers = (
   context: SemanticFlowProjectionContext,
 ): void => {
-  const timerNodes = new Map(
-    context.ir.timerOperations.flatMap((operation) => {
-      if (operation.kind !== "schedule") return [];
-      const timer = retainSemanticGraphNode(context.state, context.file, {
+  const timerNodes = indexRetainedSemanticNodes(
+    context.ir.timerOperations,
+    (operation) => {
+      if (operation.kind !== "schedule") return null;
+      return retainSemanticGraphNode(context.state, context.file, {
         kind: "timer",
         roleKey: operation.timerId,
         location: operation.location,
@@ -151,8 +151,7 @@ export const projectSemanticTimers = (
           method: operation.method,
         }),
       });
-      return timer === null ? [] : [[operation.timerId, timer] as const];
-    }),
+    },
   );
   for (const operation of context.ir.timerOperations)
     if (operation.kind === "schedule")

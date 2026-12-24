@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { boundedList } from "../boundedList.js";
+import { MCUBOOT_ENCRYPTION_TLV_TYPE_COUNT } from "../firmware/mcuboot.js";
 import {
   mcubootMetadataSchema,
   type McubootMetadata,
@@ -9,11 +10,6 @@ import { offset } from "../formatMetadata/primitives.js";
 
 export const MCUBOOT_SUMMARY_SAMPLE_LIMIT = 8;
 
-/**
- * Compact root facts for an MCUboot image's summary view, replacing full TLV,
- * signature, digest, and dependency arrays with exact counts and bounded samples
- * while complete details remain in retained Evidence.
- */
 export const mcubootSummaryMetadataSchema = mcubootMetadataSchema
   .omit({
     encryption_tlvs: true,
@@ -25,7 +21,9 @@ export const mcubootSummaryMetadataSchema = mcubootMetadataSchema
   })
   .extend({
     kind: z.literal("mcuboot-summary"),
-    encryption_tlv_types: z.array(z.string()).max(4),
+    encryption_tlv_types: z
+      .array(z.string())
+      .max(MCUBOOT_ENCRYPTION_TLV_TYPE_COUNT),
     digest_count: offset,
     valid_digest_count: offset,
     invalid_digest_count: offset,
@@ -46,7 +44,6 @@ export const mcubootSummaryMetadataSchema = mcubootMetadataSchema
     omitted_dependencies: offset,
   });
 
-/** Project compact MCUboot root metadata for summary views. */
 export const summarizeMcuboot = (
   metadata: McubootMetadata,
 ): z.infer<typeof mcubootSummaryMetadataSchema> => {

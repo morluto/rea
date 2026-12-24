@@ -4,7 +4,7 @@
       "command": "node",
       "args": [
         "./scripts/plugin-mcp-launcher.mjs",
-        "7.0.0"
+        "7.1.0"
       ],
       "cwd": ".",
       "startup_timeout_sec": 30

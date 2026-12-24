@@ -1,3 +1,8 @@
+import {
+  retryNativeRuntimeCleanup,
+  type NativeRuntimeCleanupFailure,
+} from "./retryNativeRuntimeCleanup.js";
+import { SerialTaskQueue } from "../kernel/SerialTaskQueue.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
@@ -5,6 +10,7 @@ import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCle
 import {
   AnalysisCapabilityUnavailableError,
   cancelledBy,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import type { WindowsProcessSamplingResult } from "../domain/native/windowsProcessSampling.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
@@ -39,7 +45,6 @@ import {
 
 const IDENTITY = NATIVE_WINDOWS_PROVIDER_IDENTITY;
 
-/** Windows-only read-only native process sampling provider. */
 export class NativeWindowsProvider implements AnalysisProvider {
   readonly #environment: Readonly<NodeJS.ProcessEnv>;
   readonly #capabilities: readonly CapabilityDescriptor[];
@@ -78,7 +83,7 @@ export class NativeWindowsProvider implements AnalysisProvider {
 
 class NativeWindowsClient implements AnalysisClient {
   readonly #pendingRuntimes = new Set<WindowsProcessSampleRuntime>();
-  #tail: Promise<void> = Promise.resolve();
+  readonly #operations = new SerialTaskQueue();
   #closed = false;
 
   constructor(
@@ -106,7 +111,7 @@ class NativeWindowsClient implements AnalysisClient {
           ),
         ),
       );
-    if (options?.signal?.aborted === true)
+    if (isAborted(options?.signal))
       return Promise.resolve(err(cancelledBy(operation, options.signal)));
     if (operation === "health") {
       return Promise.resolve(
@@ -144,7 +149,7 @@ class NativeWindowsClient implements AnalysisClient {
           ),
         ),
       );
-    return this.#serialize(async () => {
+    return this.#operations.run(async () => {
       if (this.#closed)
         return err(
           new AnalysisCapabilityUnavailableError(
@@ -153,7 +158,9 @@ class NativeWindowsClient implements AnalysisClient {
             "Native Windows provider client is closed",
           ),
         );
-      const earlierCleanupFailures = await this.#retryCleanup();
+      const earlierCleanupFailures = await retryNativeRuntimeCleanup(
+        this.#pendingRuntimes,
+      );
       if (earlierCleanupFailures.length > 0)
         return err(this.#cleanupFailure(earlierCleanupFailures, operation));
       const runtime =
@@ -217,8 +224,8 @@ class NativeWindowsClient implements AnalysisClient {
   }
 
   close(): Promise<Result<null, AnalysisError>> {
-    return this.#serialize(async () => {
-      const failures = await this.#retryCleanup();
+    return this.#operations.run(async () => {
+      const failures = await retryNativeRuntimeCleanup(this.#pendingRuntimes);
       if (failures.length > 0)
         return err(this.#cleanupFailure(failures, "close_binary"));
       this.#closed = true;
@@ -226,41 +233,8 @@ class NativeWindowsClient implements AnalysisClient {
     });
   }
 
-  #serialize<Value>(operation: () => Promise<Value>): Promise<Value> {
-    const call = this.#tail.then(operation, operation);
-    this.#tail = call.then(
-      () => undefined,
-      () => undefined,
-    );
-    return call;
-  }
-
-  async #retryCleanup(): Promise<
-    Array<{
-      readonly runtime: WindowsProcessSampleRuntime;
-      readonly cause: unknown;
-    }>
-  > {
-    const failures: Array<{
-      readonly runtime: WindowsProcessSampleRuntime;
-      readonly cause: unknown;
-    }> = [];
-    for (const runtime of this.#pendingRuntimes) {
-      try {
-        await runtime.close();
-        this.#pendingRuntimes.delete(runtime);
-      } catch (cause: unknown) {
-        failures.push({ runtime, cause });
-      }
-    }
-    return failures;
-  }
-
   #cleanupFailure(
-    failures: readonly {
-      readonly runtime: WindowsProcessSampleRuntime;
-      readonly cause: unknown;
-    }[],
+    failures: readonly NativeRuntimeCleanupFailure<WindowsProcessSampleRuntime>[],
     operation: string,
     partialObservation?: WindowsProcessSamplingResult,
   ): ProviderCleanupError {

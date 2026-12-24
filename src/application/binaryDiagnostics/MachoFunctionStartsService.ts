@@ -1,3 +1,4 @@
+import { BinaryDiagnosticService } from "./BinaryDiagnosticService.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { MachoFunctionStartsPort } from "../../ports/binaryDiagnostics/MachoFunctionStartsPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -13,20 +14,14 @@ import {
   type MachoFunctionStarts,
 } from "../../domain/native/machoFunctionStarts.js";
 import { metadataReportSubjectFacts } from "../../domain/apple/machoTargetSelection.js";
+import { fileOffsetRangeLocation } from "./artifactRange.js";
 import { observedFileEvidence } from "../observedFileEvidence.js";
 import type { Result } from "../../domain/result.js";
 import * as inspection from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_macho_function_starts";
 
-/** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
-export class MachoFunctionStartsService {
-  constructor(readonly provider: MachoFunctionStartsPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close?.() ?? Promise.resolve();
-  }
-
+export class MachoFunctionStartsService extends BinaryDiagnosticService<MachoFunctionStartsPort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
@@ -40,7 +35,6 @@ export class MachoFunctionStartsService {
         retainCompletedReport: true,
         invalidOutputMessage:
           "Mach-O function-start provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
         validateReport: inspection.reportAtPath(validReport),
         buildEvidence: (value, identity, parameters) =>
           observedFileEvidence(
@@ -58,12 +52,6 @@ export class MachoFunctionStartsService {
   }
 }
 
-/**
- * Observed file ranges of the two LINKEDIT tables, intersected with the
- * selected slice. A table that a malformed slice declares past its own end is
- * not evidence in the next slice's bytes; the command fields keep the declared
- * offsets.
- */
 const locations = (report: MachoFunctionStarts) => {
   const sliceStart = report.selected_slice?.offset ?? 0;
   const sliceEnd = Math.min(
@@ -78,7 +66,7 @@ const locations = (report: MachoFunctionStarts) => {
     const start = Math.max(command.file_offset, sliceStart);
     const end = Math.min(sliceEnd, command.file_offset + command.datasize);
     if (start >= end) continue;
-    ranges.push({ kind: "file-offset-range" as const, start, end });
+    ranges.push(fileOffsetRangeLocation(start, end));
   }
   return ranges;
 };
@@ -99,11 +87,9 @@ const commandAgrees = (
     : (command.dataoff === null) === (command.datasize === null) &&
       (command.dataoff === null || typeof command.in_linkedit === "boolean");
 
-/** A numeric kind must be one the shared table leaves unnamed. */
 const kindAgrees = (kind: MachoDataInCode["kind"]): boolean =>
   typeof kind === "string" || machoDataInCodeKind(kind) === kind;
 
-/** The counts and page the reader reports must agree with each other. */
 const validReport = (
   report: MachoFunctionStarts,
   input: InspectMachoFunctionStartsInput,

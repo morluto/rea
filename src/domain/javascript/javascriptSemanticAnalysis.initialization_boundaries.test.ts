@@ -261,7 +261,6 @@ it.each(["__proto__", '"__proto__"', "['__proto__']"])(
     `);
     const selected = onlyBinding(ir, "selected");
     if (key.startsWith("[")) {
-      // A computed key is an own data property, so it supplies no inherited exclusion.
       expect(selected.provenance.status).toBe("module");
     } else expect(selected.provenance.status).not.toBe("module");
   },

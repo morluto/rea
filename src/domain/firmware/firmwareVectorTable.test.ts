@@ -44,15 +44,14 @@ describe("parseFirmwareVectorTable ARM M-profile", () => {
     expect(svd.ok).toBe(true);
     if (!svd.ok) return;
 
-    // 48 slots = 16 system + 32 external IRQs (IRQ 0..31)
     const buf = Buffer.alloc(48 * 4, 0);
-    buf.writeUInt32LE(0x20020000, 0); // InitialSP
-    buf.writeUInt32LE(0x08000201, 4); // Reset (Thumb)
+    buf.writeUInt32LE(0x20020000, 0);
+    buf.writeUInt32LE(0x08000201, 4);
     buf.writeUInt32LE(0x08000301, 8); // NMI -> Default_Handler
-    buf.writeUInt32LE(0x08000301, 12); // HardFault -> Default_Handler
-    buf.writeUInt32LE(0x08000401, 28); // Slot 7 = SecureFault on armv8-m.main
-    buf.writeUInt32LE(0xdeadbeef, 32); // Slot 8 = Reserved non-zero anomaly
-    buf.writeUInt32LE(0x08000500, 15 * 4); // SysTick even address (Thumb bit 0 clear!)
+    buf.writeUInt32LE(0x08000301, 12);
+    buf.writeUInt32LE(0x08000401, 28);
+    buf.writeUInt32LE(0xdeadbeef, 32);
+    buf.writeUInt32LE(0x08000500, 15 * 4);
     buf.writeUInt32LE(0x08000601, (16 + 28) * 4); // IRQ 28 -> TIM2_IRQ
     buf.writeUInt32LE(0x08000701, (16 + 20) * 4); // IRQ 20 -> ambiguous in SVD
     buf.writeUInt32LE(0x08000301, (16 + 5) * 4); // IRQ 5 -> unmapped, shares Default_Handler
@@ -82,7 +81,6 @@ describe("parseFirmwareVectorTable ARM M-profile", () => {
     expect(report.trap_entry_address).toBeNull();
     expect(report.vtor_aligned).toBe(true);
 
-    // Slot 7 on armv8-m.main is SecureFault
     expect(report.arm_entries[7]).toMatchObject({
       kind: "system_exception",
       name: "SecureFault",
@@ -90,15 +88,12 @@ describe("parseFirmwareVectorTable ARM M-profile", () => {
       target_code_address: "0x8000400",
       status: "active",
     });
-    // Slot 8 non-zero reserved
     expect(report.arm_entries[8]?.status).toBe("nonzero_reserved");
-    // Slot 15 SysTick missing Thumb bit 0
     expect(report.arm_entries[15]).toMatchObject({
       name: "SysTick",
       thumb_bit_set: false,
       status: "invalid_even_thumb_address",
     });
-    // IRQ 28 mapped from SVD
     expect(report.arm_entries[16 + 28]).toMatchObject({
       kind: "external_irq",
       irq_number: 28,
@@ -107,7 +102,6 @@ describe("parseFirmwareVectorTable ARM M-profile", () => {
       peripheral_name: "TIM2",
       target_code_address: "0x8000600",
     });
-    // IRQ 20 ambiguous in SVD -> name stays null, candidates preserved
     expect(report.arm_entries[16 + 20]).toMatchObject({
       irq_number: 20,
       name: null,
@@ -132,15 +126,15 @@ describe("parseFirmwareVectorTable ARM M-profile", () => {
 
   it("treats slots 4, 5, 6, and 12 as architecturally reserved on armv6-m", () => {
     const buf = Buffer.alloc(16 * 4, 0);
-    buf.writeUInt32LE(0x20004000, 0); // InitialSP
-    buf.writeUInt32LE(0x08000101, 1 * 4); // Reset
-    buf.writeUInt32LE(0x08000201, 4 * 4); // Reserved on ARMv6-M (MemManage on v7-M)
-    buf.writeUInt32LE(0x08000201, 5 * 4); // Reserved on ARMv6-M (BusFault on v7-M)
-    buf.writeUInt32LE(0x08000201, 6 * 4); // Reserved on ARMv6-M (UsageFault on v7-M)
-    buf.writeUInt32LE(0x08000301, 11 * 4); // SVCall (present on ARMv6-M)
-    buf.writeUInt32LE(0x08000201, 12 * 4); // Reserved on ARMv6-M (DebugMonitor on v7-M)
-    buf.writeUInt32LE(0x08000401, 14 * 4); // PendSV
-    buf.writeUInt32LE(0x08000501, 15 * 4); // SysTick
+    buf.writeUInt32LE(0x20004000, 0);
+    buf.writeUInt32LE(0x08000101, 1 * 4);
+    buf.writeUInt32LE(0x08000201, 4 * 4);
+    buf.writeUInt32LE(0x08000201, 5 * 4);
+    buf.writeUInt32LE(0x08000201, 6 * 4);
+    buf.writeUInt32LE(0x08000301, 11 * 4);
+    buf.writeUInt32LE(0x08000201, 12 * 4);
+    buf.writeUInt32LE(0x08000401, 14 * 4);
+    buf.writeUInt32LE(0x08000501, 15 * 4);
 
     const parsed = parseFirmwareVectorTable({
       artifact: {
@@ -206,7 +200,6 @@ describe("parseFirmwareVectorTable ARM M-profile", () => {
   });
 
   it("deduplicates conflicting SVD IRQ declarations in linear time and bounds expanded SVD names", () => {
-    // 2,500 conflicting declarations on IRQ 0 plus exact duplicates
     const interruptsXml = Array.from(
       { length: 2500 },
       (_, idx) =>
@@ -221,7 +214,6 @@ describe("parseFirmwareVectorTable ARM M-profile", () => {
     expect(irq0?.ambiguousNames).toHaveLength(1250);
     expect(irq0?.ambiguousNames[0]).toBe("MUX:IRQ0_ALT_0");
 
-    // Repeated long peripheral name across many IRQs refuses before multiplying GBs of strings
     const longPeriph = "P".repeat(4096);
     const repeatedIrqs = Array.from(
       { length: 64 },
@@ -239,7 +231,6 @@ describe("parseFirmwareVectorTable ARM M-profile", () => {
       );
     }
 
-    // Node limit reports max_svd_xml_nodes
     const nodeRefused = parseSvdInterruptMap(SAMPLE_SVD, { maxXmlNodes: 5 });
     expect(nodeRefused.ok).toBe(false);
     if (!nodeRefused.ok && nodeRefused.error.failure.kind === "limit") {
@@ -249,7 +240,6 @@ describe("parseFirmwareVectorTable ARM M-profile", () => {
       });
     }
 
-    // Rejected <interrupt> and nameless <peripheral> diagnostics also charge max_svd_expanded_chars
     const invalidIrqs = Array.from(
       { length: 32 },
       () => `<interrupt><value>5</value></interrupt>`,
@@ -284,13 +274,10 @@ describe("parseFirmwareVectorTable ARM M-profile", () => {
 describe("parseFirmwareVectorTable RISC-V mtvec", () => {
   it("decodes JAL, C.J, and odd-immediate AUIPC+JALR slots while keeping reset_code_address null", () => {
     const buf = Buffer.alloc(20 * 4, 0);
-    // JAL x0, +0x200 -> imm=0x200: imm[10:1]=0x100 << 21 = 0x20000000 | 0x6f
-    buf.writeUInt32LE(0x2000006f, 0); // slot 0 (trap entry) -> base + 0x200
-    buf.writeUInt32LE(0x3000006f, 3 * 4); // slot 3 (MachineSoftwareInterrupt) -> slotAddr + 0x300
-    buf.writeUInt32LE(0x4000006f, 7 * 4); // slot 7 (MachineTimerInterrupt) -> slotAddr + 0x400
-    // Slot 11 (MachineExternalInterrupt): compressed C.J +0x10 -> b4=1 (bit 11): 0xa801
+    buf.writeUInt32LE(0x2000006f, 0);
+    buf.writeUInt32LE(0x3000006f, 3 * 4);
+    buf.writeUInt32LE(0x4000006f, 7 * 4);
     buf.writeUInt16LE(0xa801, 11 * 4);
-    // Slot 16 (local IRQ 16): auipc x5, 0x1 (0x00001297); jalr x0, 0x101(x5) -> clears bit 0 to +0x1100!
     buf.writeUInt32LE(0x00001297, 16 * 4);
     buf.writeUInt32LE((0x101 << 20) | (5 << 15) | 0x67, 17 * 4);
 
@@ -332,7 +319,6 @@ describe("parseFirmwareVectorTable RISC-V mtvec", () => {
       encoding: "c_j",
       target_code_address: "0x8000003c",
     });
-    // slot 16 slotAddress = 0x80000040; + 0x1000 + 0x101 = 0x80001141 -> & ~1 = 0x80001140
     expect(report.riscv_slots[16]).toMatchObject({
       cause_code: 16,
       encoding: "auipc_jalr",
@@ -342,10 +328,9 @@ describe("parseFirmwareVectorTable RISC-V mtvec", () => {
   });
 
   it("pairs AUIPC+JALR up to 0xfffffff8..0xffffffff and refuses pairs that cross 0xffffffff", () => {
-    const auipcX5 = 0x0000_0297; // auipc x5, 0
-    const jalrX0X5 = (0x10 << 20) | (5 << 15) | 0x67; // jalr x0, 0x10(x5)
+    const auipcX5 = 0x0000_0297;
+    const jalrX0X5 = (0x10 << 20) | (5 << 15) | 0x67;
 
-    // At 0xfffffff8, word 1 occupies 0xfffffff8..0xfffffffb and word 2 occupies 0xfffffffc..0xffffffff
     const fitsBuf = Buffer.alloc(16, 0);
     fitsBuf.writeUInt32LE(auipcX5, 0);
     fitsBuf.writeUInt32LE(jalrX0X5, 4);
@@ -373,7 +358,6 @@ describe("parseFirmwareVectorTable RISC-V mtvec", () => {
     });
     expect(fits.value.riscv_table_shape).toBe("single_entry_or_inline");
 
-    // At 0xfffffffc, word 2 in tableBytes would lie at 0x1_0000_0000 and must not be paired
     const wrapsBuf = Buffer.alloc(16, 0);
     wrapsBuf.writeUInt32LE(auipcX5, 0);
     wrapsBuf.writeUInt32LE(jalrX0X5, 4);
@@ -532,7 +516,7 @@ describe("parseFirmwareVectorTable variant rules", () => {
 describe("vector table size and SVD duplicate rules", () => {
   it("decodes a single-instruction RISC-V table and still requires InitialSP and Reset on ARM", () => {
     const jal = Buffer.alloc(4);
-    jal.writeUInt32LE(0x0080_006f, 0); // jal x0, +8
+    jal.writeUInt32LE(0x0080_006f, 0);
     const options = {
       artifact: { path: "/tmp/one.bin", sha256: "c".repeat(64), bytes: 4 },
       baseAddressHex: "0x40000000",
@@ -556,8 +540,8 @@ describe("vector table size and SVD duplicate rules", () => {
 
   it("records the full 8-byte AUIPC+JALR extent in table_file_range and coverage when max_entries is 1", () => {
     const pair = Buffer.alloc(16);
-    pair.writeUInt32LE(0x0000_1297, 4); // auipc x5, 0x1 at offset 4
-    pair.writeUInt32LE((0x20 << 20) | (5 << 15) | 0x67, 8); // jalr x0, 0x20(x5) at offset 8
+    pair.writeUInt32LE(0x0000_1297, 4);
+    pair.writeUInt32LE((0x20 << 20) | (5 << 15) | 0x67, 8);
     const parsed = parseFirmwareVectorTable({
       artifact: { path: "/tmp/pair.bin", sha256: "d".repeat(64), bytes: 12 },
       architecture: "riscv",
@@ -617,9 +601,9 @@ describe("stored vector-table slot counts", () => {
   it("counts active ARM entries and recognized RISC-V slots once, matching the slots", () => {
     const arm = Buffer.alloc(20 * 4);
     arm.writeUInt32LE(0x2000_8000, 0);
-    arm.writeUInt32LE(0x0800_0201, 4); // Reset, active
-    arm.writeUInt32LE(0x0800_0300, 8); // NMI, even: not active
-    arm.writeUInt32LE(0x0800_0301, 12); // HardFault, active
+    arm.writeUInt32LE(0x0800_0201, 4);
+    arm.writeUInt32LE(0x0800_0300, 8);
+    arm.writeUInt32LE(0x0800_0301, 12);
     arm.writeUInt32LE(0xffff_ffff, 16 * 4); // IRQ 0, erased
     arm.writeUInt32LE(0x0800_0401, 17 * 4); // IRQ 1, active
     const armReport = report("armv7-m", arm);
@@ -628,9 +612,9 @@ describe("stored vector-table slot counts", () => {
     expect(vectorTableCountsMatch(armReport)).toBe(true);
 
     const riscv = Buffer.alloc(4 * 4);
-    riscv.writeUInt32LE(0x0080_006f, 0); // jal x0, +8
-    riscv.writeUInt32LE(0x1234_5678, 4); // unrecognized
-    riscv.writeUInt32LE(0x0040_006f, 8); // jal x0, +4
+    riscv.writeUInt32LE(0x0080_006f, 0);
+    riscv.writeUInt32LE(0x1234_5678, 4);
+    riscv.writeUInt32LE(0x0040_006f, 8);
     const riscvReport = report("riscv", riscv);
     expect(riscvReport.recognized_riscv_slot_count).toBe(2);
     expect(riscvReport.active_arm_entry_count).toBe(0);
@@ -645,25 +629,15 @@ describe("stored vector-table slot counts", () => {
 describe("parseFirmwareVectorTable ARM A/R, AVR, and M68000", () => {
   it("disassembles classic ARM A/R B, LDR pc literal-pool loads (including Thumb interworking), self-loops, and exception returns", () => {
     const buf = Buffer.alloc(64, 0);
-    // Slot 0 (0x00 Reset): B 0x100 -> offset = (0x100 - 8) / 4 = 0x3e -> 0xea00003e
     buf.writeUInt32LE(0xea00_003e, 0);
-    // Slot 1 (0x04 Undefined): B . (self-loop 0xeafffffe)
     buf.writeUInt32LE(0xeaff_fffe, 4);
-    // Slot 2 (0x08 SVC): LDR pc, [pc, #0x18] -> pool at 0x08 + 8 + 0x18 = 0x28 -> 0xe59ff018
     buf.writeUInt32LE(0xe59f_f018, 8);
-    // Slot 3 (0x0c PrefetchAbort): LDR pc, [pc, #0x18] -> pool at 0x0c + 8 + 0x18 = 0x2c (shared handler)
     buf.writeUInt32LE(0xe59f_f018, 12);
-    // Slot 4 (0x10 DataAbort): LDR pc, [pc, #0x14] -> pool at 0x10 + 8 + 0x14 = 0x2c (shared handler)
     buf.writeUInt32LE(0xe59f_f014, 16);
-    // Slot 5 (0x14 Reserved): 0
     buf.writeUInt32LE(0x0000_0000, 20);
-    // Slot 6 (0x18 IRQ): SUBS pc, lr, #4 -> 0xe25ef004
     buf.writeUInt32LE(0xe25e_f004, 24);
-    // Slot 7 (0x1c FIQ): MOV pc, #0x400 -> imm8=1, rot=11 (ror 22 -> 0x400) -> 0xe3a0fb01
     buf.writeUInt32LE(0xe3a0_fb01, 28);
-    // Literal pool at 0x28: Thumb interworking target 0x00400201 -> code 0x400200
     buf.writeUInt32LE(0x0040_0201, 0x28);
-    // Literal pool at 0x2c: ARM target 0x00400300
     buf.writeUInt32LE(0x0040_0300, 0x2c);
 
     const parsed = parseFirmwareVectorTable({
@@ -724,24 +698,124 @@ describe("parseFirmwareVectorTable ARM A/R, AVR, and M68000", () => {
     ]);
   });
 
+  it.each([
+    ["ffcf", "0x7ffffe", 2, 1, 2, "0x7ffffe"],
+    ["ffcfffff0c940000", "0x7ffffe", 2, 1, 2, "0x7ffffe"],
+    ["ffcfffff0c940000", "0x7ffffc", null, 1, 4, "0x7ffffc"],
+    ["ffcfffff0c940000", "0x7ffff8", 4, 2, 8, "0x7ffff8"],
+    ["ffcfffff1234", "0x7fffff", null, 0, 0, null],
+  ] as const)(
+    "bounds AVR slot detection for %s at %s",
+    (hex, baseAddressHex, width, count, examined, reset) => {
+      const tableBytes = Buffer.from(hex, "hex");
+      const parsed = parseFirmwareVectorTable({
+        artifact: {
+          path: "/tmp/top.bin",
+          sha256: "e".repeat(64),
+          bytes: tableBytes.length + 2,
+        },
+        architecture: "avr",
+        baseAddressHex: "0x" + (Number(baseAddressHex) - 2).toString(16),
+        vectorTableOffset: 2,
+        maxEntries: 4,
+        tableBytes,
+        ...noSvdInput(),
+      });
+      if (!parsed.ok) throw parsed.error;
+      expect(parsed.value).toMatchObject({
+        avr_slot_bytes: width,
+        examined_entries: count,
+        reset_code_address: reset,
+        table_file_range: { start: 2, end: 2 + examined },
+        coverage: {
+          status: examined === tableBytes.length ? "complete" : "partial",
+          examined_bytes: examined,
+          available_from_offset_bytes: tableBytes.length,
+        },
+      });
+    },
+  );
+
+  it.each([
+    ["0xffffffe0", 32, "0x1000"],
+    ["0xffffffe2", 28, null],
+  ] as const)(
+    "bounds ARM A/R vector literal reads at %s",
+    (baseAddressHex, examined, target) => {
+      const tableBytes = Buffer.alloc(32);
+      tableBytes.writeUInt32LE(0xe59f_f014, 0);
+      tableBytes.writeUInt32LE(0x1000, 28);
+      const parsed = parseFirmwareVectorTable({
+        artifact: {
+          path: "/tmp/literal.bin",
+          sha256: "a".repeat(64),
+          bytes: tableBytes.length,
+        },
+        architecture: "arm-a-r",
+        baseAddressHex,
+        vectorTableOffset: 0,
+        maxEntries: 16,
+        tableBytes,
+        ...noSvdInput(),
+      });
+      if (!parsed.ok) throw parsed.error;
+      expect(parsed.value.reset_code_address).toBe(target);
+      expect(parsed.value.arm_ar_slots[0]?.literal_word).toBe(target);
+      expect(parsed.value.coverage.examined_bytes).toBe(examined);
+    },
+  );
+
+  it.each([
+    ["01c00000", 4, "0x4"],
+    ["01c01124", 4, "0x4"],
+    ["01c0000011241fbe", 6, "0x4"],
+    ["01c00000112400c0", 6, "0x4"],
+    ["01c0000001c01fbe", 8, "0x4"],
+    ["01c0000001c000c0", 8, "0x4"],
+    ["01c0ffff01c001c0", 8, "0x4"],
+    ["03c0000001c0000011241fbe", 10, "0x8"],
+  ] as const)("keeps AVR slot width ambiguous with %s", (hex, end, reset) => {
+    const tableBytes = Buffer.from(hex, "hex");
+    const parsed = parseFirmwareVectorTable({
+      artifact: {
+        path: "/tmp/padded.bin",
+        sha256: "e".repeat(64),
+        bytes: tableBytes.length,
+      },
+      architecture: "avr",
+      baseAddressHex: "0x0",
+      vectorTableOffset: 0,
+      maxEntries: 4,
+      tableBytes,
+      ...noSvdInput(),
+    });
+    if (!parsed.ok) throw parsed.error;
+    expect(parsed.value).toMatchObject({
+      avr_slot_bytes: null,
+      examined_entries: 1,
+      reset_code_address: reset,
+      coverage: { status: "partial", examined_bytes: end },
+    });
+    for (const messages of [parsed.value.anomalies, parsed.value.limitations]) {
+      expect(messages).toContainEqual(
+        expect.stringMatching(/avr_slot_bytes.*max_entries/),
+      );
+    }
+  });
+
   it("disassembles AVR 4-byte JMP and 2-byte RJMP/RETI flash interrupt vectors", () => {
     const svd = parseSvdInterruptMap(
       "<device><peripherals><peripheral><name>EXT</name><interrupt><name>INT0</name><value>0</value></interrupt></peripheral></peripherals></device>",
     );
     if (!svd.ok) throw svd.error;
 
-    // 4-byte ATmega328P-style vector slots
     const mega = Buffer.alloc(16, 0);
-    // Slot 0 RESET: JMP word 0x0040 -> byte 0x80 (0x940c, 0x0040)
     mega.writeUInt16LE(0x940c, 0);
     mega.writeUInt16LE(0x0040, 2);
-    // Slot 1 IRQ 0 (INT0): RJMP +0x20 words from PC+2 (4 + 2 + 64 = 70 = 0x46), padded with NOP 0x0000
     mega.writeUInt16LE(0xc020, 4);
     mega.writeUInt16LE(0x0000, 6);
-    // Slot 2 IRQ 1: JMP word 0x0050 -> byte 0xa0 (shared bad_interrupt)
     mega.writeUInt16LE(0x940c, 8);
     mega.writeUInt16LE(0x0050, 10);
-    // Slot 3 IRQ 2: RETI (0x9518, 0x0000)
     mega.writeUInt16LE(0x9518, 12);
     mega.writeUInt16LE(0x0000, 14);
 
@@ -790,14 +864,14 @@ describe("parseFirmwareVectorTable ARM A/R, AVR, and M68000", () => {
 
   it("decodes Motorola 68000 big-endian exception, autovector, TRAP, and user vectors while flagging odd addresses", () => {
     const buf = Buffer.alloc(68 * 4, 0);
-    buf.writeUInt32BE(0x00ff_fffe, 0); // Slot 0 InitialSSP (even)
-    buf.writeUInt32BE(0x0000_0400, 4); // Slot 1 Reset
-    buf.writeUInt32BE(0x0000_0500, 8); // Slot 2 BusError (shared default)
-    buf.writeUInt32BE(0x0000_0500, 12); // Slot 3 AddressError (shared default)
-    buf.writeUInt32BE(0x0000_0601, 4 * 4); // Slot 4 IllegalInstruction -> ODD address anomaly!
-    buf.writeUInt32BE(0x0000_0700, 28 * 4); // Slot 28 Level4Autovector (VBlank on Mega Drive)
-    buf.writeUInt32BE(0x0000_0800, 32 * 4); // Slot 32 TRAP0
-    buf.writeUInt32BE(0x0000_0900, 64 * 4); // Slot 64 User vector 0
+    buf.writeUInt32BE(0x00ff_fffe, 0);
+    buf.writeUInt32BE(0x0000_0400, 4);
+    buf.writeUInt32BE(0x0000_0500, 8);
+    buf.writeUInt32BE(0x0000_0500, 12);
+    buf.writeUInt32BE(0x0000_0601, 4 * 4);
+    buf.writeUInt32BE(0x0000_0700, 28 * 4);
+    buf.writeUInt32BE(0x0000_0800, 32 * 4);
+    buf.writeUInt32BE(0x0000_0900, 64 * 4);
 
     const parsed = parseFirmwareVectorTable({
       artifact: {
@@ -852,7 +926,6 @@ describe("parseFirmwareVectorTable ARM A/R, AVR, and M68000", () => {
       projectFirmwareVectorTableView,
     } = await import("../analysisView/firmwareVectorTableView.js");
 
-    // 1. Legacy saved ARM M-profile Evidence lacking newly added fields opens in both summary and page views
     const legacySaved = {
       artifact: {
         path: "/tmp/legacy.bin",
@@ -950,13 +1023,12 @@ describe("parseFirmwareVectorTable ARM A/R, AVR, and M68000", () => {
     );
     expect(pageRes.ok).toBe(true);
 
-    // 2. AVR 4-byte table with RJMP;NOP at RESET, zeroed IRQ0, and JMP at IRQ1 establishes 4-byte stride
     const avrMixed = Buffer.alloc(12, 0);
-    avrMixed.writeUInt16LE(0xc010, 0); // RESET: RJMP +0x20
+    avrMixed.writeUInt16LE(0xc010, 0);
     avrMixed.writeUInt16LE(0x0000, 2); // NOP
-    avrMixed.writeUInt16LE(0x0000, 4); // IRQ0: zeroed
+    avrMixed.writeUInt16LE(0x0000, 4);
     avrMixed.writeUInt16LE(0x0000, 6);
-    avrMixed.writeUInt16LE(0x940c, 8); // IRQ1: JMP 0x0080 (byte 0x100)
+    avrMixed.writeUInt16LE(0x940c, 8);
     avrMixed.writeUInt16LE(0x0080, 10);
     const avrMixedRes = parseFirmwareVectorTable({
       artifact: { path: "/tmp/mixed.bin", sha256: "1".repeat(64), bytes: 12 },
@@ -978,7 +1050,6 @@ describe("parseFirmwareVectorTable ARM A/R, AVR, and M68000", () => {
       });
     }
 
-    // 3. Ambiguous AVR bytes keep avr_slot_bytes: null (RESET only, partial coverage) until avrSlotBytes is supplied; upper-bound RJMP wrap leaves target null
     const avrAmb = Buffer.alloc(8, 0);
     avrAmb.writeUInt16LE(0xc000, 0); // RJMP .+0 at 0x7ffffe -> 0x800000 (wraps above 8 MiB!)
     const ambRes = parseFirmwareVectorTable({
@@ -992,8 +1063,11 @@ describe("parseFirmwareVectorTable ARM A/R, AVR, and M68000", () => {
     });
     expect(ambRes.ok).toBe(true);
     if (ambRes.ok) {
-      expect(ambRes.value.avr_slot_bytes).toBeNull();
-      expect(ambRes.value.coverage.status).toBe("partial");
+      expect(ambRes.value.avr_slot_bytes).toBe(2);
+      expect(ambRes.value.coverage).toMatchObject({
+        status: "partial",
+        examined_bytes: 2,
+      });
       expect(ambRes.value.avr_slots).toHaveLength(1);
       expect(ambRes.value.avr_slots[0]?.target_code_address).toBeNull();
     }
@@ -1010,11 +1084,8 @@ describe("parseFirmwareVectorTable ARM A/R, AVR, and M68000", () => {
     expect(explicit2.ok && explicit2.value.avr_slot_bytes).toBe(2);
     if (explicit2.ok) expect(explicit2.value.avr_slots).toHaveLength(4);
 
-    // 4. ARM A/R LDR pc, [pc, #imm] preserves literal destination 0x0
     const armZero = Buffer.alloc(40, 0xff);
-    // Reset at 0x00: LDR pc, [pc, #0x18] (0xe59ff018) -> reads 0x00 + 8 + 0x18 = 0x20
     armZero.writeUInt32LE(0xe59f_f018, 0);
-    // IRQ at 0x18: LDR pc, [pc, #0x00] (0xe59ff000) -> reads 0x18 + 8 + 0 = 0x20 (shared 0x0!)
     armZero.writeUInt32LE(0xe59f_f000, 0x18);
     armZero.writeUInt32LE(0x0000_0000, 0x20);
     const armZeroRes = parseFirmwareVectorTable({
@@ -1035,10 +1106,9 @@ describe("parseFirmwareVectorTable ARM A/R, AVR, and M68000", () => {
       ]);
     }
 
-    // 5. ARM A/R MOV pc, #imm with odd immediate (0xe3a0f081) keeps thumb_interworking and target_code_address null
     const armOddMov = Buffer.alloc(32, 0xff);
-    armOddMov.writeUInt32LE(0xe3a0_f081, 0); // Reset: mov pc, #0x81 (ARMv7 Thumb switch vs ARMv4-v6 unaligned)
-    armOddMov.writeUInt32LE(0xe3a0_f080, 4); // UndefinedInstruction: mov pc, #0x80 (unambiguous ARM target)
+    armOddMov.writeUInt32LE(0xe3a0_f081, 0);
+    armOddMov.writeUInt32LE(0xe3a0_f080, 4);
     const armOddRes = parseFirmwareVectorTable({
       artifact: { path: "/tmp/armodd.bin", sha256: "5".repeat(64), bytes: 32 },
       architecture: "arm-a-r",
@@ -1063,10 +1133,9 @@ describe("parseFirmwareVectorTable ARM A/R, AVR, and M68000", () => {
       });
     }
 
-    // 6. AVR auto-detection with maxEntries: 1 includes width-detection lookahead bytes in table_file_range and coverage.examined_bytes
     const avrLookahead = Buffer.alloc(4, 0);
-    avrLookahead.writeUInt16LE(0xc004, 0); // RESET: RJMP +8
-    avrLookahead.writeUInt16LE(0x9518, 2); // IRQ0: RETI (establishes 2-byte slots)
+    avrLookahead.writeUInt16LE(0xc004, 0);
+    avrLookahead.writeUInt16LE(0x9518, 2);
     const avrLookaheadRes = parseFirmwareVectorTable({
       artifact: {
         path: "/tmp/lookahead.bin",
@@ -1095,9 +1164,8 @@ describe("parseFirmwareVectorTable ARM A/R, AVR, and M68000", () => {
       });
     }
 
-    // 7. Truncated 2-byte AVR JMP prefix (missing second 16-bit target word) reports partial coverage and truncation anomaly/limitation
     const avrTruncatedJmp = Buffer.alloc(2, 0);
-    avrTruncatedJmp.writeUInt16LE(0x940c, 0); // First halfword of 32-bit JMP
+    avrTruncatedJmp.writeUInt16LE(0x940c, 0);
     const truncJmpRes = parseFirmwareVectorTable({
       artifact: {
         path: "/tmp/trunc-jmp.bin",
@@ -1128,9 +1196,8 @@ describe("parseFirmwareVectorTable ARM A/R, AVR, and M68000", () => {
       ).toBe(true);
     }
 
-    // 8. ARM A/R LDR pc with unaligned even literal (0x1002) keeps target_code_address null and is excluded from reset_code_address and shared_handler_groups
     const armUnalignedLdr = Buffer.alloc(36, 0xff);
-    armUnalignedLdr.writeUInt32LE(0xe59f_f018, 0); // Reset -> [0x20] = 0x1002
+    armUnalignedLdr.writeUInt32LE(0xe59f_f018, 0);
     armUnalignedLdr.writeUInt32LE(0xe59f_f000, 0x18); // IRQ -> [0x20] = 0x1002
     armUnalignedLdr.writeUInt32LE(0x0000_1002, 0x20);
     const unalignedLdrRes = parseFirmwareVectorTable({
@@ -1159,9 +1226,8 @@ describe("parseFirmwareVectorTable ARM A/R, AVR, and M68000", () => {
       });
     }
 
-    // 9. ARM A/R maxEntries: 1 on a 36-byte image whose Reset reads literal at 0x20 reports partial coverage because slots 1..7 were skipped
     const armPartial36 = Buffer.alloc(36, 0);
-    armPartial36.writeUInt32LE(0xe59f_f018, 0); // Reset -> [0x20] = 0x2000
+    armPartial36.writeUInt32LE(0xe59f_f018, 0);
     armPartial36.writeUInt32LE(0x0000_2000, 0x20);
     const armPartial36Res = parseFirmwareVectorTable({
       artifact: {

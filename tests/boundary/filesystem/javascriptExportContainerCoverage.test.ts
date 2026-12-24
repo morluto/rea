@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { parseApplicationGraphEvidence } from "../../../src/application/javascript/JavaScriptApplicationEvidenceGraph.js";
-import { analyzeJavaScriptApplication } from "../../support/javascriptApplicationScope.js";
+import { analyzeJavaScriptFixture } from "../../support/javascriptApplicationScope.js";
 import { compareJavaScriptExportShapesEvidence } from "../../../src/application/javascript/JavaScriptApplicationWorkflowService.js";
 import { projectedExportReturnShapesSchema } from "../../../src/domain/javascript/javascriptExportShapeComparisonSchemas.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -45,7 +45,6 @@ describe("JavaScript export container coverage through authenticated Evidence", 
       before: "",
       after: ", options: { nested: {} }",
       paths: ["/options", "/options/nested"],
-      // Complete root coverage proves the absent ancestor and its descendants.
       addedPaths: ["/options", "/options/nested"],
     },
     {
@@ -228,9 +227,8 @@ const analyzeReturn = async (root: string, properties: string) => {
   const expression = `{ type: "item"${properties} }`;
   const prefix = "export default () => (";
   await writeFixtureFiles(root, { "parser.mjs": `${prefix}${expression});\n` });
-  const analyzed = await analyzeJavaScriptApplication({ input_path: root });
-  if (!analyzed.ok) throw analyzed.error;
-  const parsed = parseApplicationGraphEvidence(analyzed.value);
+  const analyzed = await analyzeJavaScriptFixture(root);
+  const parsed = parseApplicationGraphEvidence(analyzed);
   if (!parsed.ok) throw new Error("Analysis Evidence must parse");
   const source = parsed.value;
   const observation = source.graph.nodes

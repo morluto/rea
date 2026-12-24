@@ -1,8 +1,7 @@
 import { mipsElfWriters } from "../../fixtures/mipsElfWriters.js";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { open, readFile, realpath, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { open, readFile, realpath } from "node:fs/promises";
 import { expect, it } from "vitest";
 import { parseBinaryTarget } from "../../../src/application/BinaryTargetResolver.js";
 import { AnalysisCancelledError } from "../../../src/domain/analysisErrorCore.js";
@@ -12,7 +11,7 @@ import {
   carveMipsElfBeforeSectionTable,
 } from "../../conformance/ghidra/mips-checks.mjs";
 import { jsonObjectSchema } from "../../../src/domain/jsonValue.js";
-import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { createTestTempFile } from "../../fixtures/temporaryDirectory.js";
 import { expectBinaryTargetError } from "../../fixtures/binaryTargetAdmission.js";
 import type { MipsElfMetadata } from "../../../src/domain/binaryTargetTypes.js";
 import {
@@ -31,7 +30,7 @@ const metadata = (little = true): MipsElfMetadata => ({
   type: 2,
   flags: 0x70001001,
 });
-const abiOffset = 8192; // Deliberately outside BinaryTargetResolver's 4 KiB probe.
+const abiOffset = 8192;
 const fixture = (little = true): Buffer => {
   const bytes = Buffer.alloc(abiOffset + 48);
   bytes.set([0x7f, 0x45, 0x4c, 0x46, 1, little ? 1 : 2, 1]);
@@ -95,7 +94,7 @@ const withGnuAttributes = (
   let payloadOffset = payloadStart;
   const { u16: write16, u32: write32 } = mipsElfWriters(bytes, little);
   write16(2 + payloads.length, 48);
-  write16(0, 50); // Section names are not needed for numeric-type detection.
+  write16(0, 50);
   payloads.forEach((payload, index) => {
     const header = 128 + (2 + index) * 40;
     write32(0x6ffffff5, header + 4);
@@ -106,12 +105,8 @@ const withGnuAttributes = (
   });
   return bytes;
 };
-const writeFixture = async (bytes: Buffer): Promise<string> => {
-  const directory = await createTestTempDirectory("rea-mips-abi-test-");
-  const path = join(directory, "fixture.elf");
-  await writeFile(path, bytes);
-  return path;
-};
+const writeFixture = (bytes: Buffer): Promise<string> =>
+  createTestTempFile("rea-mips-abi-test-", "fixture.elf", bytes);
 const resolveFixture = async (bytes: Buffer) => {
   const path = await writeFixture(bytes);
   const result = await parseBinaryTarget(path);
@@ -251,8 +246,6 @@ for (const little of [true, false]) {
         bytes,
         `truncated ELF section header table: declared file range ${sectionOffset}..${sectionOffset + 80} exceeds the ${bytes.length}-byte file`,
       );
-      // The specialized evidence reader may still inspect captured ABI facts.
-      // Its partial facts do not authorize opening this damaged target.
       const declarations = await inspectDeclarations(bytes, little);
       assert.ok(declarations.ok);
       assert.equal(declarations.value.abiFlags?.fpAbi, 5);
@@ -299,7 +292,7 @@ it("refuses uncaptured section declarations while retaining unknown ABI evidence
   const recordless = withoutSectionTable(bytes);
   recordless.writeUInt32LE(0, 28);
   recordless.writeUInt16LE(0, 44);
-  recordless.writeUInt32LE(0x50000001, 36); // Explicit legacy MIPS32 lane.
+  recordless.writeUInt32LE(0x50000001, 36);
   const resolved = await resolveFixture(recordless);
   assert.equal(resolved.mips.abiFlags, null);
   assert.equal(resolved.mips.limitations, undefined);
@@ -307,7 +300,7 @@ it("refuses uncaptured section declarations while retaining unknown ABI evidence
   const carvedRecordless = Buffer.from(bytes);
   carvedRecordless.writeUInt32LE(0, 28);
   carvedRecordless.writeUInt16LE(0, 44);
-  carvedRecordless.writeUInt32LE(0x50000001, 36); // Recordless legacy carve keeping truncated e_shoff.
+  carvedRecordless.writeUInt32LE(0x50000001, 36);
   const resolvedCarve = await resolveFixture(carvedRecordless);
   assert.equal(resolvedCarve.mips.abiFlags, null);
   assert.equal(resolvedCarve.mips.limitations?.length, 1);
@@ -325,13 +318,11 @@ it("refuses a partly captured recordless MIPS32 section table when a captured he
   const base = withoutSectionTable(fixture());
   base.writeUInt32LE(0, 28);
   base.writeUInt16LE(0, 44);
-  base.writeUInt32LE(0x50000001, 36); // Recordless legacy MIPS32 header.
-  // Place a 2-entry section table at EOF with 1 complete header and 7 trailing bytes.
+  base.writeUInt32LE(0x50000001, 36);
   const sectionOffset = base.length;
   const bytes = Buffer.concat([base, Buffer.alloc(47)]);
   bytes.writeUInt32LE(sectionOffset, 32);
   bytes.writeUInt16LE(2, 48);
-  // Captured section 0: SHT_PROGBITS with valid in-file payload is admitted with limitation.
   bytes.writeUInt32LE(1, sectionOffset + 4);
   bytes.writeUInt32LE(52, sectionOffset + 16);
   bytes.writeUInt32LE(16, sectionOffset + 20);
@@ -342,7 +333,6 @@ it("refuses a partly captured recordless MIPS32 section table when a captured he
     admitted.mips.limitations?.[0]?.message ?? "",
     /MIPS section header table at file offset .* examined 1 of 2 complete headers/u,
   );
-  // Captured section 0: SHT_PROGBITS pointing past EOF must be refused.
   const badPayloadOffset = bytes.length + 1;
   bytes.writeUInt32LE(badPayloadOffset, sectionOffset + 16);
   await refuseFixture(
@@ -352,8 +342,6 @@ it("refuses a partly captured recordless MIPS32 section table when a captured he
 });
 for (const little of [true, false]) {
   it(`matches the real MIPS lane's carved-copy refusal (${little ? "LE" : "BE"})`, async () => {
-    // Linker layout puts the section table last, so the lane's carve keeps
-    // every program header and payload while dropping the whole table.
     const original = fixture(little);
     const linked = Buffer.concat([original, original.subarray(128, 208)]);
     if (little) linked.writeUInt32LE(original.length, 32);
@@ -364,7 +352,6 @@ for (const little of [true, false]) {
     );
     const path = await writeFixture(carve.bytes);
     const error = expectBinaryTargetError(await parseBinaryTarget(path));
-    // The real lane applies the same check to MCP and CLI error projections.
     assertMipsCarvedTargetRefusal(
       projectAnalysisError(error),
       await realpath(path),
@@ -418,11 +405,11 @@ it("keeps absent ABI declarations unknown and refuses provider admission", async
   assert.match(
     ghidraMipsUnsupportedReason(target({ ...metadata(), abiFlags: null })) ??
       "",
-    /inspected ABI/u,
+    /requires an explicit, supported GNU floating-point ABI attribute/u,
   );
   assert.match(
     ghidraMipsUnsupportedReason(target(metadata())) ?? "",
-    /inspected ABI/u,
+    /ABI flags record has not been inspected/u,
   );
 });
 it("rejects contradictory program and section ABI declarations", async () => {
@@ -553,7 +540,10 @@ it("keeps missing ABI data unknown through the public target resolver", async ()
   bytes.writeUInt32LE(0, 172);
   const resolved = await resolveFixture(bytes);
   assert.equal(resolved.mips.abiFlags, null);
-  assert.match(ghidraMipsUnsupportedReason(resolved) ?? "", /inspected ABI/u);
+  assert.match(
+    ghidraMipsUnsupportedReason(resolved) ?? "",
+    /requires an explicit, supported GNU floating-point ABI attribute/u,
+  );
 });
 
 it("refuses a declared out-of-file ABI payload before specialized ABI inspection", async () => {
@@ -620,14 +610,14 @@ it.each([
   [1, null],
   [5, null],
   [2, /GNU floating-point ABI attribute/u],
-  [3, /GNU floating-point ABI attribute/u],
+  [3, /GNU soft-float declaration without a MIPS ABI flags record/u],
 ] as const)(
   "applies recordless admission to GNU FP value %i",
   async (fpAbi, reason) => {
     const bytes = fixture();
-    bytes.writeUInt32LE(0x50000001, 36); // Recordless MIPS32 legacy header.
-    bytes.writeUInt32LE(0, 52); // No PT_MIPS_ABIFLAGS.
-    bytes.writeUInt32LE(0, 172); // No SHT_MIPS_ABIFLAGS.
+    bytes.writeUInt32LE(0x50000001, 36);
+    bytes.writeUInt32LE(0, 52);
+    bytes.writeUInt32LE(0, 172);
     const withAttributes = withGnuAttributes(bytes, [
       attributeSection([4, fpAbi]),
     ]);
@@ -680,8 +670,8 @@ it("distinguishes a capped GNU attribute section from one extending past EOF", a
 
 it("uses section type and bounds the GNU attribute payload extent", async () => {
   const bytes = withGnuAttributes(fixture(), [attributeSection([4, 5])]);
-  bytes.writeUInt32LE(0xffffffff, 208); // Unknown name; type remains authoritative.
-  bytes.writeUInt16LE(0, 50); // No section-name string table is required.
+  bytes.writeUInt32LE(0xffffffff, 208);
+  bytes.writeUInt16LE(0, 50);
   bytes.writeUInt32LE(bytes.length + 1, 224);
   const result = await inspectDeclarations(bytes);
   assert.ok(!result.ok);
@@ -689,9 +679,11 @@ it("uses section type and bounds the GNU attribute payload extent", async () => 
 });
 
 it("preserves cancellation instead of turning it into malformed target data", async () => {
-  const directory = await createTestTempDirectory("rea-mips-resolution-");
-  const path = join(directory, "fixture.elf");
-  await writeFile(path, fixture());
+  const path = await createTestTempFile(
+    "rea-mips-resolution-",
+    "fixture.elf",
+    fixture(),
+  );
   const controller = new AbortController();
   controller.abort();
   const result = await parseBinaryTarget(path, { signal: controller.signal });
@@ -704,8 +696,8 @@ const legacyFixture = (little = true, flags = 0x50000001, type = 2): Buffer => {
   const { u16, u32 } = mipsElfWriters(bytes, little);
   u16(type, 16);
   u32(flags, 36);
-  u32(0, 52); // Clear PT_MIPS_ABIFLAGS so the image is recordless.
-  u32(0, 172); // Clear SHT_MIPS_ABIFLAGS.
+  u32(0, 52);
+  u32(0, 172);
   return bytes;
 };
 
@@ -754,7 +746,6 @@ for (const little of [true, false]) {
 }
 
 it("still fails closed on carved recordless non-ET_EXEC and fatal ELF framing errors", async () => {
-  // Recordless ET_REL with truncated section table stays refused at target opening.
   const rel = legacyFixture(true, 0x50000001, 1);
   rel.writeUInt32LE(rel.length + 1, 32);
   await refuseFixture(
@@ -762,7 +753,6 @@ it("still fails closed on carved recordless non-ET_EXEC and fatal ELF framing er
     `truncated ELF section header table: declared file range ${rel.length + 1}..${rel.length + 81} exceeds the ${rel.length}-byte file`,
   );
 
-  // Fatal framing: section header table overlapping fixed header.
   const overlap = legacyFixture(true);
   overlap.writeUInt32LE(16, 32);
   await refuseFixture(
@@ -770,7 +760,6 @@ it("still fails closed on carved recordless non-ET_EXEC and fatal ELF framing er
     "ELF section header table overlaps the fixed header",
   );
 
-  // Fatal framing: reserved direct section count e_shnum >= 0xff00.
   const reserved = legacyFixture(true);
   reserved.writeUInt16LE(0xff00, 48);
   await refuseFixture(
@@ -778,7 +767,6 @@ it("still fails closed on carved recordless non-ET_EXEC and fatal ELF framing er
     "ELF e_shnum uses a reserved direct section count",
   );
 
-  // Fatal framing: e_shstrndx >= e_shnum.
   const badNames = legacyFixture(true);
   badNames.writeUInt32LE(badNames.length + 1, 32);
   badNames.writeUInt16LE(2, 50);
@@ -787,7 +775,6 @@ it("still fails closed on carved recordless non-ET_EXEC and fatal ELF framing er
     "ELF section-name index lies outside the declared section table",
   );
 
-  // Fatal framing: extended numbering with uncaptured section zero.
   const extended = legacyFixture(true);
   extended.writeUInt32LE(extended.length + 1, 32);
   extended.writeUInt16LE(0, 48);
@@ -796,7 +783,6 @@ it("still fails closed on carved recordless non-ET_EXEC and fatal ELF framing er
     `truncated ELF section header table: declared file range ${extended.length + 1}..${extended.length + 41} exceeds the ${extended.length}-byte file`,
   );
 
-  // Fatal framing: truncated PT_LOAD program payload on a carved legacy MIPS32 ET_EXEC.
   const badProgram = legacyFixture(true);
   badProgram.writeUInt32LE(badProgram.length + 1, 32);
   badProgram.writeUInt32LE(1, 52); // PT_LOAD
@@ -807,7 +793,6 @@ it("still fails closed on carved recordless non-ET_EXEC and fatal ELF framing er
     `truncated ELF program 0: declared file range ${badProgram.length}..${badProgram.length + 16} exceeds the ${badProgram.length}-byte file`,
   );
 
-  // Complete section table with truncated SHT_PROGBITS section payload stays refused.
   const badPayload = legacyFixture(true);
   badPayload.writeUInt32LE(1, 172); // SHT_PROGBITS
   badPayload.writeUInt32LE(badPayload.length, 184);

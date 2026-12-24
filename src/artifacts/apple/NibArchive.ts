@@ -1,6 +1,6 @@
 import { BinaryReader } from "../../domain/binaryContainer.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
-import { hasNibArchiveSignature } from "../../domain/apple/appleArchiveFormat.js";
+import { hasNibArchiveMagicPrefix } from "../../domain/apple/appleArchiveFormat.js";
 import { isInterfaceBuilderConnectionClass } from "../../domain/apple/interfaceBuilderKeyedArchive.js";
 import {
   malformedInput,
@@ -18,7 +18,6 @@ import { trimTrailing } from "../../kernel/trimEdges.js";
 export const trimTrailingNul = (value: string): string =>
   trimTrailing(value, (character) => character === "\0");
 
-/** Read the numeric object table reference stored in a decoded NIB value. */
 export const nibObjectReference = (
   value: JsonValue | undefined,
 ): number | null => {
@@ -26,17 +25,16 @@ export const nibObjectReference = (
   return typeof reference === "number" ? reference : null;
 };
 
-/** Read the encoded bytes without decoding or charging the projection budget. */
 export const nibDataBase64 = (value: JsonValue | undefined): string | null => {
   const encoded = isRecord(value) ? value.$nib_data_base64 : undefined;
   return typeof encoded === "string" ? encoded : null;
 };
 
 const DEFAULT_DECODE_BUDGET_BYTES = 128 * 1024 * 1024;
-const MINIMUM_OBJECT_ROW_BYTES = 3; // Class index, value start, field count.
-const MINIMUM_KEY_ROW_BYTES = 1; // Name length.
-const MINIMUM_CLASS_ROW_BYTES = 2; // Name length and extension count.
-const MINIMUM_VALUE_ROW_BYTES = 2; // Key index and value tag.
+const MINIMUM_OBJECT_ROW_BYTES = 3;
+const MINIMUM_KEY_ROW_BYTES = 1;
+const MINIMUM_CLASS_ROW_BYTES = 2;
+const MINIMUM_VALUE_ROW_BYTES = 2;
 
 interface NibObjectRecord {
   readonly class_index: number;
@@ -49,7 +47,6 @@ interface NibValueRecord {
   readonly value: JsonValue;
 }
 
-/** Parsed NIBArchive payload with the original object indices preserved. */
 export interface NibArchiveDocument {
   readonly format_version: number;
   readonly coder_version: number;
@@ -58,7 +55,6 @@ export interface NibArchiveDocument {
   readonly objects: readonly {
     readonly id: number;
     readonly class_name: string;
-    /** Single-valued fields. Repeated serialized keys are disjoint below. */
     readonly values: Readonly<Record<string, JsonValue>>;
     readonly repeated_values?: Readonly<Record<string, readonly JsonValue[]>>;
   }[];
@@ -66,7 +62,6 @@ export interface NibArchiveDocument {
   readonly limitations: readonly string[];
 }
 
-/** Serialized collection members in source order; metadata fields are not members. */
 export const nibCollectionMembers = (
   object: NibArchiveDocument["objects"][number] | undefined,
 ): readonly JsonValue[] | undefined => {
@@ -87,17 +82,25 @@ export const nibCollectionMembers = (
   return object.repeated_values?.[key] ?? [object.values[key]!];
 };
 
+const NIB_ARCHIVE_HEADER_BYTES = 50;
+
 const malformedNib = (detail: string, site?: { cause: unknown }) =>
   malformedInput("nib-archive", `NIBArchive ${detail}`, site);
 
-/** Decode Apple's length-prefixed NIBArchive representation without loading UI classes. */
 export const decodeNibArchive = (
   bytes: Buffer,
   budget = new InterfaceBuilderDecodeBudget(DEFAULT_DECODE_BUDGET_BYTES),
 ): NibArchiveDocument => {
-  if (!hasNibArchiveSignature(bytes)) throw malformedNib("magic is invalid");
-  if (bytes.length < 50)
-    throw truncatedInput("nib-archive", "NIBArchive header is truncated");
+  if (!hasNibArchiveMagicPrefix(bytes)) throw malformedNib("magic is invalid");
+  if (bytes.length < NIB_ARCHIVE_HEADER_BYTES)
+    throw truncatedInput("nib-archive", "NIBArchive header is truncated", {
+      offset: 0,
+      field: "header",
+      extent: {
+        availableBytes: bytes.length,
+        requiredBytes: NIB_ARCHIVE_HEADER_BYTES,
+      },
+    });
 
   const header = new BinaryReader(bytes, true, "nib-archive");
   const formatVersion = header.u32(10);
@@ -124,8 +127,6 @@ export const decodeNibArchive = (
     valuesOffset,
     classesOffset,
   ]);
-  // Length-prefixed rows still have a minimum size on the wire. Prove each
-  // count can fit its own table before charging any projected representation.
   assertTableExtent(
     "object",
     objectCount,
@@ -223,7 +224,6 @@ export const decodeNibArchive = (
         });
         delete fields[key];
       } else
-        // Archive keys are data, including the legacy __proto__ setter name.
         Object.defineProperty(fields, key, {
           value: value.value,
           enumerable: true,
@@ -303,8 +303,6 @@ const readObjects = (
   };
 
   let projectedFields = 0;
-  // The first pass allocates no records. Overlapping references can make a
-  // small archive exceed the decoded allowance before any objects are needed.
   visitObjectRecords((_classIndex, _valueStart, fieldCount) => {
     projectedFields += fieldCount;
     if (
@@ -423,7 +421,6 @@ const parseValues = (
   return output;
 };
 
-/** Value table tags in wire order. Tag 4 is NO and tag 5 is YES. */
 const nibValueLayouts: readonly {
   readonly width: number | null;
   readonly decode: (
@@ -508,7 +505,11 @@ const readCount = (
 ): number => {
   const count = header.u32(offset);
   if (count > header.bytes.length)
-    throw malformedNib(`${label} count exceeds the archive length`);
+    throw truncatedInput(
+      "nib-archive",
+      `NIBArchive ${label} count ${String(count)} exceeds the ${String(header.bytes.length)}-byte archive`,
+      { offset, field: `${label} table count` },
+    );
   return count;
 };
 
@@ -518,8 +519,14 @@ const readOffset = (
   label: string,
 ): number => {
   const value = header.u32(offset);
-  if (value < 50 || value > header.bytes.length)
+  if (value < NIB_ARCHIVE_HEADER_BYTES)
     throw malformedNib(`${label} table offset is invalid`);
+  if (value > header.bytes.length)
+    throw truncatedInput(
+      "nib-archive",
+      `NIBArchive ${label} table offset ${String(value)} lies past the ${String(header.bytes.length)}-byte archive`,
+      { offset, field: `${label} table offset` },
+    );
   return value;
 };
 
@@ -530,7 +537,6 @@ const decodeUtf8 = (
   label: string,
 ): string => {
   try {
-    // These are length-prefixed names, not standalone text documents.
     return decodeStrictUtf8(bytes.subarray(start, end), "preserve");
   } catch (cause: unknown) {
     throw malformedNib(`${label} is not valid UTF-8`, { cause });
@@ -573,7 +579,7 @@ const checkedEnd = (
 };
 
 const assertOrderedOffsets = (length: number, offsets: readonly number[]) => {
-  let previous = 50;
+  let previous = NIB_ARCHIVE_HEADER_BYTES;
   for (const offset of offsets) {
     if (offset < previous || offset > length)
       throw malformedNib("table offsets are out of order");

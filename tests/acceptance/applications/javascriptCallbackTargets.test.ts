@@ -184,7 +184,6 @@ cliTest(
     expect(retainedResponse.structuredContent).toMatchObject({
       normalized_result: { parent_evidence_id: evidence.evidence_id },
     });
-    // Summary replies keep the complete Evidence available for subsequent queries.
     const retainedId = evidence.evidence_id;
     const selected = calls("choose")[0]!;
     const query = {

@@ -29,7 +29,6 @@ import {
 
 import { analysisErrorRemediationAction } from "../../domain/analysisErrorPresentation.js";
 
-/** Profile-resolution truth for one discovered provider candidate. */
 export interface AnalysisProviderCandidateEvaluation {
   readonly candidate: AnalysisProviderCandidate;
   readonly status: AnalysisProviderCandidateStatus;
@@ -40,7 +39,6 @@ export interface AnalysisProviderCandidateEvaluation {
   readonly profileError?: AnalysisError;
 }
 
-/** Resolve and validate one provider profile without starting its client. */
 export const evaluateAnalysisProviderCandidate = async (
   candidate: AnalysisProviderCandidate,
   status: AnalysisProviderCandidateStatus,
@@ -166,7 +164,6 @@ export const evaluateAnalysisProviderCandidate = async (
   }
 };
 
-/** Name doctor only for a provider whose installation it can check. */
 const profileRemediation = (candidate: AnalysisProviderCandidate): string => {
   const providerId = candidate.identity().id;
   return isDoctorProviderId(providerId)

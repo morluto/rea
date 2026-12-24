@@ -1,3 +1,4 @@
+import { appendToMapList } from "./appendToMapList.js";
 import { hasStableNativeSymbol } from "./native/nativeSymbol.js";
 import { canonicalJson } from "./comparisonSemantics.js";
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
@@ -191,11 +192,6 @@ export const nameAndSwiftProjection = (
     : sorted(values);
 };
 
-/**
- * A retained literal proves presence, not that every path through its site was examined.
- * A differing retained fact proves a change only when the opposite dossier is complete
- * and therefore establishes its absence.
- */
 export const swiftLiteralSitesConflict = (
   left: FunctionSnapshot,
   right: FunctionSnapshot,
@@ -223,7 +219,6 @@ export const swiftLiteralSitesConflict = (
   return false;
 };
 
-/** Omitted literal inventory differs from an observed empty inventory. */
 export const swiftLiteralCoverage = (
   snapshot: FunctionSnapshot,
 ): "absent" | "complete" | "partial" =>
@@ -240,19 +235,13 @@ const swiftLiteralSites = (snapshot: FunctionSnapshot) => {
     const offset = relativeAddress(sourceAddress, base);
     return offset === null ? null : canonicalJson([offset, registers]);
   };
-  // Keep the same literal facts the full strings_names projection compares.
   const values = new Map<string, string[]>();
   // optional-fact-default: swiftLiteralCoverage reports an absent inventory.
   for (const literal of snapshot.dossier.swift_string_literals ?? []) {
     const key = site(literal.source_address, literal.registers);
     if (key === null) continue;
-    values.set(
-      key,
-      [
-        ...(values.get(key) ?? []),
-        canonicalJson([literal.value, literal.representation]),
-      ].sort(compareUnicodeCodePoints),
-    );
+    const value = canonicalJson([literal.value, literal.representation]);
+    appendToMapList(values, key, value);
   }
   const complete = swiftLiteralCoverage(snapshot) === "complete";
   return { values, complete };

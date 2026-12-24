@@ -240,8 +240,12 @@ it("projects a CPU deadline separately from worker heap and gives context-specif
     regexMatchingDeadlineContinuingRecovery(deadline),
   );
   expect(continuing.remediation.action).toContain("update_analysis_settings");
+  expect(invocation.message).toContain(regexMatchingDeadlineRecovery(deadline));
+  expect(invocation.message).toContain(
+    "Simplify the ECMAScript Unicode regex or use literal mode",
+  );
   expect(invocation.remediation.action).toContain(
-    regexMatchingDeadlineRecovery(deadline),
+    "Set REA_REGEX_MATCHING_DEADLINE_MS",
   );
   expect(invocation.remediation.action).not.toContain(
     "update_analysis_settings",

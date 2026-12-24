@@ -1,8 +1,7 @@
-import type { JavaScriptApplicationGraph } from "./javascriptApplicationGraph.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
 import { uniqueSorted } from "../canonicalOrdering.js";
 import { countValues } from "../valueCounts.js";
-import { reconciliationInputCoverage } from "./javascriptRuntimeReconciliationGraph.js";
+import type { ReconciledApplicationGraphProjection } from "./javascriptRuntimeReconciliationGraph.js";
 import type { StaticLoadStateProjection } from "./javascriptRuntimeLoadState.js";
 import type { RuntimeMatchingProjection } from "./javascriptRuntimeReconciliationMatching.js";
 import type { ParsedStaticLayer } from "./javascriptRuntimeReconciliationParsing.js";
@@ -13,22 +12,19 @@ import {
 } from "./javascriptRuntimeReconciliationSchemas.js";
 import type { RuntimeProjection } from "./javascriptRuntimeReconciliationRuntime.js";
 
-interface ReconciliationProjection {
+interface ReconciliationProjection extends ReconciledApplicationGraphProjection {
   readonly layers: readonly ParsedStaticLayer[];
   readonly captures: readonly ParsedRuntimeCapture[];
   readonly runtime: RuntimeProjection;
   readonly matching: RuntimeMatchingProjection;
   readonly loadStates: StaticLoadStateProjection;
-  readonly graph: JavaScriptApplicationGraph;
-  readonly omittedGraphItems: number;
 }
 
 interface CompletionFlags {
   readonly outputTruncated: boolean;
-  readonly inputCoverage: ReturnType<typeof reconciliationInputCoverage>;
+  readonly inputCoverage: ReconciledApplicationGraphProjection["inputCoverage"];
 }
 
-/** Build and verify the deterministic caller-visible reconciliation result. */
 export const createJavaScriptRuntimeReconciliationResult = (
   input: ReconciliationProjection,
 ): JavaScriptRuntimeReconciliationResult => {
@@ -155,7 +151,6 @@ const reconciliationCoverage = (
         : completion.inputCoverage.status === "partial"
           ? "partial"
           : "complete-within-inputs",
-  // A known input truncation stays visible even when the status is unknown.
   truncated: completion.outputTruncated || completion.inputCoverage.truncated,
   omitted_runtime_entities: input.runtime.omittedEntities,
   omitted_reconciliation_items: input.matching.omittedItems,
@@ -169,7 +164,7 @@ const completionFlags = (input: ReconciliationProjection): CompletionFlags => ({
     input.matching.omittedItems > 0 ||
     input.loadStates.omittedStates > 0 ||
     input.omittedGraphItems > 0,
-  inputCoverage: reconciliationInputCoverage(input),
+  inputCoverage: input.inputCoverage,
 });
 
 const reconciliationLimitations = (completion: CompletionFlags): string[] =>

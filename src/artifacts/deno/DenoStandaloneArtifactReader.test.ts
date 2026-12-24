@@ -5,7 +5,11 @@ import { open } from "node:fs/promises";
 
 import { expect, it, vi } from "vitest";
 import { phaseGate } from "../../../tests/support/lifecycleHarness.js";
-import { collectArtifactTraversal as collect } from "../../../tests/fixtures/artifactEntries.js";
+import {
+  collectArtifactTraversal as collect,
+  collectEntriesWithCoverage,
+} from "../../../tests/fixtures/artifactEntries.js";
+import { writeMinimalElfHeader } from "../../../tests/fixtures/nativeHeaders.js";
 
 import {
   elfNote,
@@ -52,7 +56,6 @@ const malformedDenoContaining = (text: string) => ({
 
 it("keeps a confirmed Deno inventory when another pack recognizer is limited", async () => {
   const original = denoElf();
-  // Add a valid empty section table without changing the existing PT_NOTE.
   const bytes = Buffer.concat([original, Buffer.alloc(3 * 64)]);
   bytes.writeBigUInt64LE(BigInt(original.length), 40);
   bytes.writeUInt16LE(64, 58);
@@ -259,7 +262,7 @@ it("fails closed when a named section is truncated or lacks the opening marker",
       "truncated",
       denoMachO(Buffer.concat([DENO_FIXTURE_SECTION_MAGIC, Buffer.alloc(4)])),
     ),
-  ).rejects.toMatchObject({ reason: "malformed" });
+  ).rejects.toMatchObject({ reason: "truncated" });
   await expect(
     inventoryOf("unmarked", denoMachO(Buffer.from("not-a-deno-section!!"))),
   ).rejects.toMatchObject({ reason: "unavailable" });
@@ -471,6 +474,108 @@ it("reports unknown coverage when the virtual filesystem cannot be listed", asyn
       expect.stringContaining("virtual filesystem could not be listed"),
     ]),
   );
+  expect(snapshot.limitations).not.toContainEqual(
+    expect.stringContaining("outside every Deno virtual filesystem member"),
+  );
+});
+
+const vfsDataStart = (metadata: {
+  readonly section_offset: number;
+  readonly section_length: number;
+  readonly vfs_file_data_byte_length: number;
+}): number =>
+  metadata.section_offset +
+  metadata.section_length -
+  metadata.vfs_file_data_byte_length -
+  8;
+
+it("keeps complete coverage when listed members tile the virtual filesystem region", async () => {
+  const contents = Buffer.from("console.log('deno')\n");
+  const path = await writeCarrier(
+    "tiled-vfs",
+    denoElf(buildDenoSection({ vfsFileData: contents })),
+  );
+  const reader = new DenoStandaloneArtifactReader(path);
+  try {
+    const { entries, coverage } = await collectEntriesWithCoverage(reader);
+    expect(coverage).toEqual([{ status: "complete", limitations: [] }]);
+    const metadata = reader.formatMetadata();
+    const member = entries.find((entry) => entry.path === "main.ts");
+    expect(member).toMatchObject({
+      byteOffset: metadata && vfsDataStart(metadata),
+      declaredSize: contents.length,
+    });
+  } finally {
+    await reader.close();
+  }
+});
+
+it("reports virtual filesystem bytes outside every member as unaccounted", async () => {
+  const filler = Buffer.alloc(4096, 0x41);
+  const path = await writeCarrier(
+    "vfs-gap",
+    denoElf(
+      buildDenoSection({
+        vfsFileData: filler,
+        vfs: [{ File: { n: "main.ts", o: [0, 100], u: true } }],
+      }),
+    ),
+  );
+  const reader = new DenoStandaloneArtifactReader(path);
+  try {
+    const { entries, coverage } = await collectEntriesWithCoverage(reader);
+    const dataStart = vfsDataStart(reader.formatMetadata()!);
+    expect(coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          `${String(filler.length - 100)} byte(s) in 1 range(s), the first at offset ${String(dataStart + 100)}, lie outside every Deno virtual filesystem member and were not exposed as entries.`,
+        ],
+      },
+    ]);
+    const member = entries.find((entry) => entry.path === "main.ts");
+    expect(member).toMatchObject({ byteOffset: dataStart, declaredSize: 100 });
+    expect(
+      (await buffer(await reader.open(member!))).equals(
+        filler.subarray(0, 100),
+      ),
+    ).toBe(true);
+  } finally {
+    await reader.close();
+  }
+});
+
+it("reports the declared npm snapshot as bytes outside the inventory", async () => {
+  const contents = Buffer.from("console.log('deno')\n");
+  const npmSnapshot = Buffer.alloc(512, 0x41);
+  const path = await writeCarrier(
+    "npm-snapshot",
+    denoElf(buildDenoSection({ npmSnapshot, vfsFileData: contents })),
+  );
+  const reader = new DenoStandaloneArtifactReader(path);
+  try {
+    const { entries, coverage } = await collectEntriesWithCoverage(reader);
+    const metadata = reader.formatMetadata();
+    expect(metadata?.npm_snapshot_byte_length).toBe(npmSnapshot.length);
+    const snapshotStart =
+      metadata!.section_offset +
+      24 +
+      Buffer.byteLength(JSON.stringify(defaultDenoMetadata()));
+    expect(coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          `${String(npmSnapshot.length)} byte(s) of declared npm snapshot, starting at offset ${String(snapshotStart)}, were not decoded and were not exposed as entries.`,
+        ],
+      },
+    ]);
+    const member = entries.find((entry) => entry.path === "main.ts");
+    expect((await buffer(await reader.open(member!))).equals(contents)).toBe(
+      true,
+    );
+  } finally {
+    await reader.close();
+  }
 });
 
 it("indexes a remote specifier whose component exceeds the filesystem name limit", async () => {
@@ -773,7 +878,6 @@ const patched = (bytes: Buffer, write: (image: Buffer) => void): Buffer => {
   return image;
 };
 
-/** A relocatable object can hold more section headers than a linked image. */
 const sectionHeavyElf = (sections: number): Buffer => {
   const image = Buffer.alloc(64 + sections * 64);
   gnuElf("program").copy(image, 0, 0, 64);
@@ -952,15 +1056,8 @@ it("classifies repeated ELF note headers within the note ceiling's read budget",
   const phoff = headerSize;
   const noteOff = phoff + count * phent;
   const bytes = Buffer.alloc(noteOff + note.length);
-  bytes.writeUInt32LE(0x464c457f, 0);
-  bytes[4] = 2;
-  bytes[5] = 1;
-  bytes[6] = 1;
-  bytes.writeUInt16LE(2, 16);
-  bytes.writeUInt16LE(62, 18);
-  bytes.writeUInt32LE(1, 20);
+  writeMinimalElfHeader(bytes);
   bytes.writeBigUInt64LE(BigInt(phoff), 32);
-  bytes.writeUInt16LE(headerSize, 52);
   bytes.writeUInt16LE(phent, 54);
   bytes.writeUInt16LE(count, 56);
   bytes.writeUInt16LE(64, 58);
@@ -1045,7 +1142,6 @@ const intelApp = (entrypoint: string, contents: Buffer): Buffer =>
     vfsFileData: contents,
   });
 
-/** An outer app whose asset is an Intel Deno executable, past one search chunk. */
 const nestedIntelApp = (): {
   readonly outer: Buffer;
   readonly asset: Buffer;
@@ -1233,7 +1329,6 @@ it("fails closed when the enclosing Intel trailer is truncated around a nested a
   });
 });
 
-// The search starts at EOF and walks in 1 MiB chunks.
 const intelTrailerChunkEdge = 2 * 1024 * 1024;
 const intelTrailerChunkSize = 1024 * 1024;
 
@@ -1254,7 +1349,6 @@ it.each([
   const bytes = Buffer.alloc(intelTrailerChunkEdge + intelTrailerChunkSize);
   image.copy(bytes);
   trailer.copy(bytes, sentinelOffset);
-  // The valid trailer and 63 decoys use the entire candidate allowance.
   const decoys = rejectedIntelSentinels(63);
   decoys.copy(bytes, bytes.length - decoys.length);
 
@@ -1407,8 +1501,6 @@ it("fails closed when a readable D3N0L4ND resource sits beside an unreadable RT_
   await expect(
     locateDenoStandalone(bytesHandle(fixture.bytes), fixture.bytes.length),
   ).resolves.toMatchObject(presentLocation({ carrier: "pe" }));
-  // Turn the second root type entry into a duplicate RT_RCDATA branch whose
-  // names directory lies outside the resource tree.
   const duplicate = 0x400 + 16 + 8;
   fixture.bytes.writeUInt32LE(10, duplicate);
   fixture.bytes.writeUInt32LE(0xffff_fff0, duplicate + 4);
@@ -1429,8 +1521,6 @@ it("fails closed when a readable D3N0L4ND resource sits beside a non-directory R
     ],
     1024 * 1024,
   );
-  // Turn the second root type entry into a duplicate RT_RCDATA branch whose
-  // target is marked as data rather than a names directory.
   const duplicate = 0x400 + 16 + 8;
   fixture.bytes.writeUInt32LE(10, duplicate);
   fixture.bytes.writeUInt32LE(
@@ -1460,7 +1550,6 @@ it("fails closed when a D3N0L4ND payload is not file-backed", async () => {
 
 it("rejects a universal Deno image whose sibling slice cannot be read", async () => {
   const armImage = denoMachO(sectionFor(Buffer.from("arm\n")));
-  // Pad the arm64 slice so the x64 slice starts on its 2^12 alignment.
   const arm = Buffer.concat([
     armImage,
     Buffer.alloc(4096 - (armImage.length % 4096)),
@@ -1476,14 +1565,12 @@ it("rejects a universal Deno image whose sibling slice cannot be read", async ()
   await expect(
     locateDenoStandalone(bytesHandle(intact), intact.length),
   ).resolves.toMatchObject(malformedDenoContaining("declared more than once"));
-  // Only the x64 sizeofcmds changes, so its load commands overrun the slice.
   const overrun = Buffer.from(intel);
   overrun.writeUInt32LE(overrun.length, 20);
   const damaged = universal(overrun);
   await expect(
     locateDenoStandalone(bytesHandle(damaged), damaged.length),
   ).resolves.toMatchObject(malformedDenoContaining("slice 1 cannot be read"));
-  // With no Deno section confirmed, the unreadable slice stays native.
   const native = denoUniversal([denoMachO([]), overrun]);
   await expect(
     locateDenoStandalone(bytesHandle(native), native.length),
@@ -1491,8 +1578,6 @@ it("rejects a universal Deno image whose sibling slice cannot be read", async ()
 });
 
 it("fails closed when the d3n0l4nd section is zero-fill", async () => {
-  // The 64-bit fixture's first section_64 record follows the Mach-O header
-  // (32 bytes) and the segment command header (72 bytes); flags sit at 64.
   const flagsAt = 32 + 72 + 64;
   for (const type of [0x1, 0xc, 0x12]) {
     const image = denoMachO(buildDenoSection());
@@ -1542,8 +1627,6 @@ it("rejects a Deno section outside its segment virtual extent", async () => {
 });
 
 it("fails closed when the d3n0l4nd section exceeds its segment's file extent", async () => {
-  // The 64-bit fixture's segment command follows the Mach-O header (32
-  // bytes); its fileoff sits at 40 and its filesize at 48.
   const fileOffsetAt = 32 + 40;
   const fileSizeAt = 32 + 48;
   const shrunk = denoMachO(buildDenoSection());
@@ -1560,14 +1643,11 @@ it("fails closed when the d3n0l4nd section exceeds its segment's file extent", a
 });
 
 it("leaves a damaged __SUI segment without a d3n0l4nd section to native inventory", async () => {
-  // The 64-bit fixture's first section name sits after the Mach-O header
-  // (32 bytes) and the segment command header (72 bytes).
   const sectionNameAt = 32 + 72;
   const named = (name: string): Buffer => {
     const image = denoMachO(buildDenoSection());
     image.fill(0, sectionNameAt, sectionNameAt + 16);
     image.write(name, sectionNameAt, "latin1");
-    // ncmds declares a second command that the table does not hold.
     image.writeUInt32LE(2, 16);
     return image;
   };
@@ -1577,7 +1657,6 @@ it("leaves a damaged __SUI segment without a d3n0l4nd section to native inventor
   ).resolves.toEqual({ status: "absent" });
   const snapshot = await inventoryOf("notdeno", other);
   expect(snapshot.manifest.root_format).not.toBe("deno-standalone");
-  // A confirmed d3n0l4nd section beside the same damage still fails closed.
   const deno = named("d3n0l4nd");
   await expect(
     locateDenoStandalone(bytesHandle(deno), deno.length),
@@ -1588,8 +1667,6 @@ it("leaves a damaged __SUI segment without a d3n0l4nd section to native inventor
 
 it("rejects a universal Deno image whose sibling holds an unparseable segment command", async () => {
   const armImage = denoMachO(sectionFor(Buffer.from("arm\n")));
-  // sizeofcmds and the segment's cmdsize both say 8, so the table frames
-  // but the LC_SEGMENT_64 command cannot be parsed.
   armImage.writeUInt32LE(8, 20);
   armImage.writeUInt32LE(8, 32 + 4);
   const arm = Buffer.concat([
@@ -1603,7 +1680,6 @@ it("rejects a universal Deno image whose sibling holds an unparseable segment co
   await expect(
     locateDenoStandalone(bytesHandle(bytes), bytes.length),
   ).resolves.toMatchObject(malformedDenoContaining("slice 0"));
-  // Without a confirmed Deno sibling the same slice stays native.
   const native = denoUniversal([arm, denoMachO([], { architecture: "x64" })]);
   native.writeUInt32BE(0x01000007, 8 + 20);
   await expect(
@@ -1615,7 +1691,6 @@ it("fails closed on a confirmed SUI note whose descriptor size exceeds its table
   const oversized = (name: string): Buffer => {
     const bytes = denoElf();
     const owner = bytes.indexOf(Buffer.from("SUI\0", "latin1"));
-    // descsz is the second word of the 12-byte note header before the owner.
     bytes.writeUInt32LE(0x7fff_fff0, owner - 8);
     bytes.write(name, owner + 4 + 2, "latin1");
     return bytes;
@@ -1628,7 +1703,6 @@ it("fails closed on a confirmed SUI note whose descriptor size exceeds its table
       message: expect.stringMatching(/exceeds its table/iu),
     },
   });
-  // A SUI note naming another section keeps the damage native.
   const other = oversized("notdeno!");
   await expect(probeElf(other)).resolves.toEqual({ status: "absent" });
 });
@@ -1636,8 +1710,6 @@ it("fails closed on a confirmed SUI note whose descriptor size exceeds its table
 it("fails closed on a truncated __SUI section record that names d3n0l4nd", async () => {
   const truncated = (name: string): Buffer => {
     const image = denoMachO(buildDenoSection());
-    // cmdsize 104 keeps the segment header and both 16-byte section names,
-    // but not the rest of the one declared section record.
     image.writeUInt32LE(104, 20);
     image.writeUInt32LE(104, 32 + 4);
     const sectionNameAt = 32 + 72;
@@ -1665,7 +1737,6 @@ it("fails closed on nonzero bytes after the last note in a SUI note table", asyn
       ownership: "program",
       type: 2,
     });
-  // Eleven bytes are too few for another note header.
   const dirty = withTail(sui, Buffer.alloc(11, 0xff));
   await expect(probeElf(dirty)).resolves.toMatchObject({
     status: "present",
@@ -1678,7 +1749,6 @@ it("fails closed on nonzero bytes after the last note in a SUI note table", asyn
   await expect(probeElf(padded)).resolves.toMatchObject(
     presentLocation({ embedding: "elf-note" }),
   );
-  // Without a SUI note the same tail leaves the ELF to native inventory.
   const native = withTail(
     elfNote("GNU", 1, Buffer.from("build-id")),
     Buffer.alloc(11, 0xff),
@@ -1693,8 +1763,6 @@ it("rejects a universal Deno image whose FAT row misstates a slice's CPU", async
     Buffer.alloc(4096 - (armImage.length % 4096)),
   ]);
   const intel = denoIntelTrailer(sectionFor(Buffer.from("intel\n")));
-  // The x64 slice's FAT row keeps the fixture's arm64 CPU type, so only the
-  // slice's own header names x86_64.
   const bytes = denoUniversal([arm, intel]);
   bytes.writeUInt32BE(3, 8 + 24);
   await expect(
@@ -1707,7 +1775,6 @@ it("rejects a universal Deno image whose FAT row misstates a slice's CPU", async
 it("fails closed when the enclosing Intel trailer length is not a safe integer", async () => {
   const { outer } = nestedIntelApp();
   const bytes = denoIntelTrailer(outer);
-  // Only the outer length word changes; its d3n0l4nd marker stays readable.
   bytes.writeBigUInt64LE(2n ** 53n, bytes.length - outer.length - 8);
   await expect(
     locateDenoStandalone(bytesHandle(bytes), bytes.length),
@@ -1719,7 +1786,6 @@ it.each([0n, 7n])(
   async (claimed) => {
     const { outer } = nestedIntelApp();
     const bytes = denoIntelTrailer(outer);
-    // Only the outer length word changes; its d3n0l4nd marker stays readable.
     bytes.writeBigUInt64LE(claimed, bytes.length - outer.length - 8);
     await expect(
       locateDenoStandalone(bytesHandle(bytes), bytes.length),
@@ -1730,7 +1796,6 @@ it.each([0n, 7n])(
 );
 
 it("counts short ELF note tables against the note allowance", async () => {
-  // One PT_NOTE program header per distinct one-byte table.
   const count = MAX_INSPECT_ELF_NOTE_ENTRIES + 1;
   const phoff = 64;
   const dataAt = phoff + count * 56;
@@ -1762,7 +1827,6 @@ it("counts short ELF note tables against the note allowance", async () => {
       bytes.length,
     ),
   ).resolves.toEqual({ status: "absent" });
-  // The header reads are fixed; no table is read once the allowance is spent.
   expect(reads).toBeLessThan(count);
 });
 

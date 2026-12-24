@@ -1,3 +1,4 @@
+import { ArtifactProviderService } from "../ArtifactProviderService.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { V8CodeCachePort } from "../../ports/v8CodeCache/V8CodeCachePort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -10,17 +11,11 @@ import {
 import type { Result } from "../../domain/result.js";
 import { observedFileEvidence } from "../observedFileEvidence.js";
 import * as inspection from "../ArtifactInspectionExecution.js";
+import { artifactRangeLocation } from "../binaryDiagnostics/artifactRange.js";
 
 const OPERATION = "inspect_v8_code_cache";
 
-/** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
-export class V8CodeCacheService {
-  constructor(readonly provider: V8CodeCachePort) {}
-
-  close(): Promise<void> {
-    return this.provider.close();
-  }
-
+export class V8CodeCacheService extends ArtifactProviderService<V8CodeCachePort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
@@ -34,15 +29,10 @@ export class V8CodeCacheService {
         retainCompletedReport: true,
         invalidOutputMessage:
           "V8 code cache provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
         validateReport: inspection.reportAtPath(validReport),
         buildEvidence: (value, identity, parameters) =>
           observedFileEvidence(value, identity, OPERATION, parameters, [
-            {
-              kind: "file-offset-range",
-              start: value.payload.offset,
-              end: value.payload.offset + value.payload.bytes,
-            },
+            artifactRangeLocation(value.payload),
           ]),
       },
       rawInput,

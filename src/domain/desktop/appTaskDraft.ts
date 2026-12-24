@@ -8,11 +8,11 @@ import {
   generatedRecordId,
   isLikeDefault,
   jsonCounts,
-  outermost,
   ownNamesUnreadOtherwise,
   positionalNotes,
   recordGuards,
 } from "./appTaskDraftJson.js";
+import { outermostBy } from "./appTaskDraftSteps.js";
 import {
   fileNotes,
   generatedReferenceNotes,
@@ -40,52 +40,46 @@ import {
   keyEntryPointer,
 } from "./stateChanges.js";
 import { DRAFT_VIEW_CHARS } from "./valueCuts.js";
-import { resolvePointer } from "./viewPointer.js";
+import { withPairingCache } from "./memberPairing.js";
+import { withSiblingCache } from "./appTaskDraftAdded.js";
+import { resolvePointer, withPointerCache } from "./viewPointer.js";
 import { textViewLines } from "./desktopTextSyntax.js";
 import { isRecord } from "../../kernel/isRecord.js";
 
 type Version = DesktopStatePath["versions"][number];
 type Suggestion = DesktopTaskCheckInput;
 
-/** Suggestions per file; an author picks among them. */
 const MAX_SUGGESTIONS = 10;
 const MAX_ITEMS = 200;
 const MAX_CHARS = DRAFT_VIEW_CHARS;
-/** The most text checks a file gets, and the longest text one compares. */
 const LIMIT = { suggestions: MAX_SUGGESTIONS, chars: MAX_CHARS };
 
-/** The views at a file's two ends. */
 const versions = (baseline: Version, final: Version) => ({
   baseline: baseline.view,
   final: final.view,
 });
 
-/** A JSON value cut to a size an agent can read, and whether anything was cut. */
-const bounded = (
-  value: JsonValue | null,
-): { value: JsonValue | null; cut: boolean } => {
+const bounded = (value: JsonValue) => {
   let cut = false;
+  const keep = <Item>(items: readonly Item[]) => {
+    const kept = boundedList(items, MAX_ITEMS);
+    cut ||= kept.omitted > 0;
+    return kept.items;
+  };
   const visit = (node: JsonValue): JsonValue => {
     if (typeof node === "string" && node.length > MAX_CHARS) {
       cut = true;
       return ellipsisExcerpt(node, MAX_CHARS);
     }
-    if (Array.isArray(node)) {
-      const kept = boundedList(node, MAX_ITEMS);
-      cut ||= kept.omitted > 0;
-      return kept.items.map(visit);
-    }
+    if (Array.isArray(node)) return keep(node).map(visit);
     if (!isRecord(node)) return node;
-    const kept = boundedList(Object.entries(node), MAX_ITEMS);
-    cut ||= kept.omitted > 0;
     return Object.fromEntries(
-      kept.items.map(([key, item]) => [key, visit(item)]),
+      keep(Object.entries(node)).map(([key, item]) => [key, visit(item)]),
     );
   };
   return { value: value === null ? null : visit(value), cut };
 };
 
-/** A version as the draft shows it; views only for the files the suggestions cover. */
 const draftVersion = (version: Version, withView: boolean) => {
   const { value, cut } = bounded(withView ? version.view : null);
   return {
@@ -99,7 +93,6 @@ const draftVersion = (version: Version, withView: boolean) => {
 
 const linesOf = (version: Version) => textViewLines(version.view);
 
-/** Lines found at both ends whose number of occurrences changed. */
 const lineCounts = (baseline: readonly string[], final: readonly string[]) => {
   const before = countValues(baseline);
   return [...countValues(final)]
@@ -123,7 +116,6 @@ const textSuggestions = (
   const truncated = [baseline, final].some(
     (version) => isRecord(version.view) && version.view.truncated === true,
   );
-  // A count is decided only on views that hold the whole file.
   const gained =
     added.length > 0 && added.length <= MAX_SUGGESTIONS
       ? addedLineChecks(
@@ -153,7 +145,6 @@ const textSuggestions = (
   if (!truncated) {
     if (gone.length > 0 && gone.length <= MAX_SUGGESTIONS)
       suggestions.push({ kind: "lines_absent", file, lines: gone });
-    // A line of digits and punctuation is usually a value a rewrite renumbers, not something the user made.
     for (const { line, final: n } of lineCounts(
       baselineLines,
       afterLines,
@@ -168,7 +159,6 @@ const textSuggestions = (
   };
 };
 
-/** A file's draft: its suggested checks, the values its change holds, guards, and the facts its notes rest on. */
 interface FileDraft {
   readonly suggested: readonly Suggestion[];
   readonly values: readonly DraftValue[];
@@ -180,7 +170,6 @@ interface FileDraft {
 
 const NO_VALUES = { values: [], valuesCut: false, guards: [] } as const;
 
-/** A JSON or key file's change at pointers into its view, an absent end's view null; a key file's diff names `group/key`. */
 const plainChange = (
   format: "json" | "keyfile",
   baseline: Version,
@@ -197,25 +186,18 @@ const plainChange = (
   };
 };
 
-/** The values a JSON or key file's change holds; every pointer is the document's, and none is noise. */
 const plainValues = (
   change: ReturnType<typeof plainChange>,
-  baseline: Version,
-  final: Version,
+  ends: ReturnType<typeof versions>,
 ) =>
   draftValues(change, {
-    ends: versions(baseline, final),
+    ends,
     listed: () => true,
     noise: () => undefined,
     format: () => "json",
     referenceRoots: () => [],
   });
 
-/**
- * The values of a file created or deleted, apart from the check of its
- * presence: what its one end holds, added or removed, in an XML file,
- * archive, JSON or key file, within the limits a changed file's have.
- */
 const presenceOnly = (
   baseline: Version,
   final: Version,
@@ -232,8 +214,7 @@ const presenceOnly = (
       : format === "json" || format === "keyfile"
         ? plainValues(
             oneEnd(plainChange(format, baseline, final), created),
-            baseline,
-            final,
+            versions(baseline, final),
           )
         : { values: [], cut: false };
   return { values: listed.values, valuesCut: listed.cut };
@@ -256,24 +237,19 @@ const valueSuggestions = (
   }
   if (format !== "json" && format !== "keyfile")
     return { suggested: [], ...NO_VALUES };
-  // JSON records are named by an id field each holds, not their place.
   const change = diffStateViews(format, baseline.view, final.view, {
     named: true,
   });
   const pointer = (entry: string) =>
     format === "keyfile" ? keyEntryPointer(entry) : entry;
-  // Key file entries are flat; a group may hold `/`, so prefixes mean nothing there.
   const leaves = (entries: readonly string[]) =>
     format === "keyfile" ? entries : innermost(entries);
   const wholes = (entries: readonly string[]) =>
-    format === "keyfile" ? entries : outermost(entries);
+    format === "keyfile" ? entries : outermostBy(entries, (pointer) => pointer);
   const edits: Suggestion[] = [];
   const ends = versions(baseline, final);
   const generatedId =
     format === "json" ? generatedRecordId(ends, "json") : () => false;
-  // Array references to a newly added record cannot compare its generated id
-  // across runs. Only ids selected by record pairing qualify; an existing
-  // account or other scalar value remains an exact check.
   const newRecordIds = new Set(
     change.added.flatMap((entry) => {
       const at = pointer(entry);
@@ -281,7 +257,6 @@ const valueSuggestions = (
       return generatedId(at) && typeof value === "string" ? [value] : [];
     }),
   );
-  // A key file's entries hold no array, so no record of one is added whole.
   const added = new Set(change.added);
   const generatedReferences: string[] = [];
   for (const entry of leaves([...change.added, ...change.changed])) {
@@ -294,7 +269,6 @@ const valueSuggestions = (
         resolvePointer(final.view, at.replace(/\/[^/]+$/u, ""), format),
       );
     if (generatedReference) generatedReferences.push(at);
-    // An id the app generates, as TreeLine's uuid1 `uid`, holds nothing another save repeats.
     if (
       at !== "" &&
       value !== undefined &&
@@ -313,8 +287,7 @@ const valueSuggestions = (
   const suggestions = decisive(listed, ends);
   const { values, cut } = plainValues(
     plainChange(format, baseline, final),
-    baseline,
-    final,
+    ends,
   );
   if (format === "keyfile")
     return { suggested: suggestions, values, valuesCut: cut, guards: [] };
@@ -324,7 +297,6 @@ const valueSuggestions = (
     suggested,
     values,
     valuesCut: cut,
-    // The count guard sits outside the cap, as for XML.
     guards: [
       // generation-cap: suggested checks an author picks among
       ...recordGuards(file, suggested.slice(0, MAX_SUGGESTIONS), ends, added),
@@ -337,7 +309,6 @@ const valueSuggestions = (
   };
 };
 
-/** Checks that express how a file changed from its baseline to its final version, with the values, guards and facts beside them. */
 const suggestedChecks = (
   file: string,
   baseline: Version,
@@ -368,12 +339,9 @@ const suggestedChecks = (
   };
 };
 
-/** How a file changed from its baseline to its final version, or undefined when it ends as it began. */
 const netChange = (baseline: Version, final: Version) => {
-  // A file with one version never changed, however much of it its view holds.
   if (baseline.checkpoint_index === final.checkpoint_index) return undefined;
   if (!baseline.present && !final.present) return undefined;
-  // A database's hash leaves out its -wal sidecar, so equal hashes prove nothing about its rows.
   if (
     baseline.present &&
     final.present &&
@@ -393,20 +361,13 @@ const netChange = (baseline: Version, final: Version) => {
     return { kind: "unreadable" };
   if (baseline.format !== final.format) return { kind: "format" };
   if (final.format === "binary") return { kind: "content" };
-  // XML members are listed by the selectors naming them, as checks name them.
   const difference = diffStateViews(final.format, baseline.view, final.view, {
     named: true,
   });
-  if (
-    difference.added_count +
-      difference.removed_count +
-      difference.changed_count ===
-    0
-  )
-    // Views that hold only part of their file can match while the rest changed.
+  const { added_count, removed_count, changed_count } = difference;
+  if (added_count + removed_count + changed_count === 0)
     return difference.complete ? undefined : { kind: "content" };
   if (final.format !== "text") return difference;
-  // The diff lists text lines as a multiset; the draft lists each line once.
   return {
     ...difference,
     added: [...new Set(difference.added)],
@@ -415,7 +376,6 @@ const netChange = (baseline: Version, final: Version) => {
   };
 };
 
-/** One changed file an author writes checks about. */
 export interface TaskDraftFile {
   readonly file: string;
   readonly role: DesktopStatePath["role"];
@@ -423,17 +383,12 @@ export interface TaskDraftFile {
   readonly final: ReturnType<typeof draftVersion>;
   readonly change: NonNullable<ReturnType<typeof netChange>>;
   readonly suggested: readonly Suggestion[];
-  /** The values the change added, changed and removed, at the pointers a check names them by. */
   readonly values: readonly DraftValue[];
-  /** Whether a limit left values out. */
   readonly values_cut: boolean;
-  /** Checks that the rest stays as it was, for an author to add by choice. */
   readonly guards: readonly Suggestion[];
-  /** Why the file's suggestions are thin, when they are. */
   readonly notes: readonly FileNote[];
 }
 
-/** Each file `include` takes whose state differs between its versions at the seed and end checkpoints, by home path. */
 export const changedStateFiles = (
   files: ReadonlyMap<string, DesktopStatePath>,
   ends: StateEnds,
@@ -444,70 +399,67 @@ export const changedStateFiles = (
     .flatMap(([home, path]) => {
       const baseline = versionAt(path, ends.seed);
       const final = versionAt(path, ends.end);
-      const change =
-        baseline === undefined || final === undefined
-          ? undefined
-          : netChange(baseline, final);
-      return change === undefined ||
-        baseline === undefined ||
-        final === undefined
+      if (baseline === undefined || final === undefined) return [];
+      const change = netChange(baseline, final);
+      return change === undefined
         ? []
         : [{ home, path, baseline, final, change }];
     })
     .sort((left, right) => (left.home < right.home ? -1 : 1));
 
-/** The format a change's file has at its end, for its notes. */
 const changeShape = (change: TaskDraftFile["change"], final: Version) => ({
   kind: "kind" in change ? change.kind : "values",
   complete: "complete" in change ? change.complete : undefined,
   format: final.format,
 });
 
-/**
- * Each file under the owned paths whose state differs between its versions at
- * the seed and end checkpoints, with suggested checks, values, guards and
- * notes for the files the user worked on: documents, or the app's own state
- * when no document changed, excluding locks the export leaves out of the seed.
- * Values stay within the draft's byte budget, in
- * file order.
- */
 export const draftTaskFiles = (
   files: ReadonlyMap<string, DesktopStatePath>,
   served: (home: string) => boolean,
   ends: StateEnds,
-  /** The export owner's exclusion decision for each home path. */
+  isLeftOut: (home: string) => boolean,
+): readonly TaskDraftFile[] =>
+  withPairingCache(() =>
+    withSiblingCache(() =>
+      draftTaskFilesWithin(files, served, ends, isLeftOut),
+    ),
+  );
+
+const draftTaskFilesWithin = (
+  files: ReadonlyMap<string, DesktopStatePath>,
+  served: (home: string) => boolean,
+  ends: StateEnds,
   isLeftOut: (home: string) => boolean,
 ): readonly TaskDraftFile[] => {
   const changed = changedStateFiles(files, ends, served);
-  // A lock the seed leaves out is not the document the user worked on.
   const considered = changed.filter(({ home }) => !isLeftOut(home));
   const role = considered.some(({ path }) => path.role === "document")
     ? "document"
     : "application_state";
-  // A file absent from the seed cannot supply a useful check. The same owner
-  // keeps explicitly selected files, including a selected lock.
   return withinDraftBudget(
-    changed.map(({ home, path, baseline, final, change }) => {
-      const drafted = path.role === role && !isLeftOut(home);
-      const shape = changeShape(change, final);
-      const draft: FileDraft =
-        drafted && shape.kind !== "unreadable" && shape.kind !== "format"
-          ? suggestedChecks(home, baseline, final, role === "document")
-          : { suggested: [], ...NO_VALUES };
-      return {
-        file: home,
-        role: path.role,
-        baseline: draftVersion(baseline, drafted),
-        final: draftVersion(final, drafted),
-        change,
-        suggested: draft.suggested,
-        values: draft.values,
-        values_cut: draft.valuesCut,
-        guards: draft.guards,
-        notes: drafted
-          ? [...fileNotes(home, shape, draft.facts), ...(draft.notes ?? [])]
-          : [],
-      };
-    }),
+    withPointerCache(() =>
+      changed.map(({ home, path, baseline, final, change }) => {
+        const drafted = path.role === role && !isLeftOut(home);
+        const shape = changeShape(change, final);
+        const draft: FileDraft =
+          drafted && shape.kind !== "unreadable" && shape.kind !== "format"
+            ? suggestedChecks(home, baseline, final, role === "document")
+            : { suggested: [], ...NO_VALUES };
+        return {
+          file: home,
+          role: path.role,
+          baseline: draftVersion(baseline, drafted),
+          final: draftVersion(final, drafted),
+          change,
+          suggested: draft.suggested,
+          values: draft.values,
+          values_cut: draft.valuesCut,
+          guards: draft.guards,
+          notes: drafted
+            ? [...fileNotes(home, shape, draft.facts), ...(draft.notes ?? [])]
+            : [],
+        };
+      }),
+    ),
   );
 };

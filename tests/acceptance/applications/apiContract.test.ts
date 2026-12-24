@@ -7,7 +7,10 @@ import { expect, it, onTestFinished } from "vitest";
 import { z } from "zod";
 import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
+import {
+  connectLocalToolsMcp,
+  lazyLocalToolsMcp,
+} from "../../fixtures/localToolsMcp.js";
 import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
@@ -15,11 +18,22 @@ import { evidenceBundleSchema } from "../../../src/domain/evidenceBundle.js";
 import { apiContractSchema } from "../../../src/domain/apiContract/apiContract.js";
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
 
+const sharedMcp = lazyLocalToolsMcp({
+  REA_MCP_TOOL_FAMILIES: "application,session",
+});
+
 type McpCall = Awaited<ReturnType<typeof connectLocalToolsMcp>>["call"];
 const fixture = new URL(
   "../../fixtures/openapi/petstore.json.txt",
   import.meta.url,
 );
+const petstoreOperationSelection = {
+  kind: "api-contract",
+  collection: "operations",
+  methods: ["GET"],
+  limit: 2,
+} as const;
+
 const asView = (response: Awaited<ReturnType<McpCall>>) => {
   expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
   return analysisViewResultSchema.parse(
@@ -151,12 +165,6 @@ const checkCliPublication = async (
     JSON.parse(await readFile(bundlePath, "utf8")),
   );
   expect(bundle.records).toEqual([{ ...parent, caller_input_path: path }]);
-  const request = {
-    kind: "api-contract",
-    collection: "operations",
-    methods: ["GET"],
-    limit: 2,
-  };
   const inline = await run({
     arguments: [
       "inspect-api-contract",
@@ -164,7 +172,7 @@ const checkCliPublication = async (
       "--detail",
       "summary",
       "--view",
-      JSON.stringify(request),
+      JSON.stringify(petstoreOperationSelection),
       "--evidence_output",
       join(root, "selected.bundle.json"),
       "--json",
@@ -183,7 +191,7 @@ const checkCliPublication = async (
         path: bundlePath,
         evidence_id: parent.evidence_id,
       },
-      view: request,
+      view: petstoreOperationSelection,
     }),
   );
   await rm(path);
@@ -201,7 +209,7 @@ const checkCliPublication = async (
       "inspect-api-contract",
       path,
       "--view",
-      JSON.stringify(request),
+      JSON.stringify(petstoreOperationSelection),
       "--json",
     ],
   });
@@ -218,9 +226,7 @@ cliTest(
       "00441c05add60f28da55eb4563d3fb6bbda364ba8eb7b381e2e2c98613005c82",
     );
     await writeFile(path, bytes);
-    const { client, call } = await connectLocalToolsMcp({
-      REA_MCP_TOOL_FAMILIES: "application,session",
-    });
+    const { client, call } = await sharedMcp();
     const schemas = await advertisedMcpToolSchemas(
       client,
       "inspect_api_contract",
@@ -267,12 +273,7 @@ cliTest(
     const selected = await call("inspect_api_contract", {
       path,
       detail: "complete",
-      view: {
-        kind: "api-contract",
-        collection: "operations",
-        methods: ["GET"],
-        limit: 2,
-      },
+      view: petstoreOperationSelection,
     });
     expect(asView(selected)).toMatchObject({
       kind: "api-contract",
@@ -316,9 +317,7 @@ cliTest(
         },
       }),
     );
-    const { call } = await connectLocalToolsMcp({
-      REA_MCP_TOOL_FAMILIES: "application,session",
-    });
+    const { call } = await sharedMcp();
     const complete = await call("inspect_api_contract", {
       path,
       detail: "complete",
@@ -354,7 +353,6 @@ cliTest(
         },
       ],
     });
-    // Unresolved references stay findable without paging resolved ones.
     expect(
       await inspectRetainedView(call, retained(parent), {
         kind: "api-contract",
@@ -405,9 +403,7 @@ cliTest(
     value.servers = [{ url: reference }];
     const bytes = JSON.stringify(value);
     await writeFile(path, bytes);
-    const { call } = await connectLocalToolsMcp({
-      REA_MCP_TOOL_FAMILIES: "application,session",
-    });
+    const { call } = await sharedMcp();
     const complete = await call("inspect_api_contract", {
       path,
       detail: "complete",
@@ -565,9 +561,7 @@ it("pages an oversized retained OpenAPI row without losing its identity", async 
       },
     }),
   );
-  const { call } = await connectLocalToolsMcp({
-    REA_MCP_TOOL_FAMILIES: "application,session",
-  });
+  const { call } = await sharedMcp();
   const summary = asView(
     await call("inspect_api_contract", { path, detail: "summary" }),
   );

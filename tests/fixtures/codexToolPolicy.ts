@@ -25,7 +25,6 @@ export const codexToolPolicy = {
   },
 };
 
-/** The same client policy in native table and inline-table representations. */
 export const codexToolPolicySource = (
   layout: "tables" | "inline table",
   registrationCommand: readonly string[] = currentClientRegistrationCommand(),

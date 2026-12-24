@@ -4,25 +4,16 @@ import { localPathStringSchema } from "../localPath.js";
 import { knownCoverageStatusSchema } from "../coverage.js";
 import { digestSchema } from "../digests.js";
 import type { AnalysisParameterLimit } from "../analysisSettings.js";
-import { parameterBudgetLimit } from "../parameterBudget.js";
+import {
+  parameterBudgetDefaultsFor,
+  parameterBudgetLimit,
+} from "../parameterBudget.js";
 import { analysisParameterLimitSchema } from "../analysisSettingDefinitions.js";
 
-/** ZIP stores a member name length in a 16-bit field. */
 const ZIP_NAME_MAX_BYTES = 0xffff;
-/**
- * Inventory counts the decoded UTF-8 path. A stored byte decodes to at most
- * three UTF-8 bytes (a CP437 box-drawing character is U+25xx), so a valid
- * stored name needs at most three times its stored length.
- */
 const ZIP_NAME_MAX_DECODED_BYTES = 3 * ZIP_NAME_MAX_BYTES;
 const COUNT_MAXIMUM = 0x7fffffff;
 
-/**
- * Per-call APK admission for both Flutter operations: the bounds the schema
- * enforces and the omitted value of each `apk_limits` field. Byte budgets are
- * exact up to the safe-integer range; libraries and metadata are held in
- * memory, so host heap is an independent constraint.
- */
 export const FLUTTER_APK_LIMIT_BOUNDS = {
   apk_bytes: {
     default_value: 2 * 1024 * 1024 * 1024,
@@ -71,20 +62,10 @@ export const flutterApkLimitsSchema = z.strictObject({
   snapshot_hash_candidates: apkLimitField("snapshot_hash_candidates"),
 });
 
-/** Omitted fields resolve to their defaults; explicit values are kept. */
-export const flutterApkLimits = (
-  selected?: z.infer<typeof flutterApkLimitsSchema>,
-): FlutterApkLimits => {
-  const resolved: Record<string, number> = {};
-  for (const field of Object.keys(
-    FLUTTER_APK_LIMIT_BOUNDS,
-  ) as FlutterApkLimitField[])
-    resolved[field] =
-      selected?.[field] ?? FLUTTER_APK_LIMIT_BOUNDS[field].default_value;
-  return resolved as FlutterApkLimits;
-};
+export const flutterApkLimits = parameterBudgetDefaultsFor(
+  FLUTTER_APK_LIMIT_BOUNDS,
+);
 
-/** The per-call control that stopped an APK admission. */
 export const flutterApkLimit = (
   field: FlutterApkLimitField,
   limits: FlutterApkLimits,
@@ -95,7 +76,6 @@ export const flutterApkLimit = (
     limits[field],
   );
 
-/** Recovery for an exhausted `apk_limits` field. */
 export const flutterApkLimitRecovery = (
   field: FlutterApkLimitField,
   limits: FlutterApkLimits,
@@ -106,7 +86,6 @@ export const flutterApkLimitRecovery = (
 
 const APK_LIMITS_DESCRIPTION = `APK admission for this call; omitted fields use ${JSON.stringify(flutterApkLimits())}. apk_bytes bounds the private snapshot copy, metadata_read_bytes the ZIP directory reads, library_bytes each libapp.so/libflutter.so, extraction_bytes their total, abi_count and library_path_bytes the library inventory, and snapshot_hash_candidates distinct Dart snapshot hashes retained per libapp.so. A refusal reports the field in details.limit.`;
 
-/** Retained GNU build-ID descriptor budget, in bytes. */
 export const MAX_FLUTTER_BUILD_ID_BYTES = 64;
 const gnuBuildIdSchema = z
   .string()
@@ -114,21 +93,9 @@ const gnuBuildIdSchema = z
   .max(MAX_FLUTTER_BUILD_ID_BYTES * 2)
   .regex(/^(?:[0-9a-f]{2})+$/u);
 
-/**
- * A libapp label can occupy every remaining byte of an admitted path. Its
- * Unicode character count cannot exceed that byte count. The query permits
- * unmatched labels; inventory owns the exact UTF-8 byte check on real paths.
- */
 const ABI_SELECTOR_MAX_CHARACTERS =
   ZIP_NAME_MAX_BYTES - "lib/".length - "/libapp.so".length;
 
-/**
- * ZIP labels are literal names, including backslashes and controls. They are
- * never used as extraction paths. Count Unicode code points without copying
- * the label; Zod max() counts UTF-16 units. Advertise the same code-point
- * budget as JSON Schema maxLength, including every trailing line terminator.
- */
-/** Shared refusal for an ABI label that is not a lib/ directory name. */
 const ABI_SELECTOR_MESSAGE = `ABI must be the exact lib/ directory label: 1–${String(ABI_SELECTOR_MAX_CHARACTERS)} Unicode characters without '/'.`;
 const abiSelectorSchema = maxCodePoints(
   z.string().min(1, ABI_SELECTOR_MESSAGE),
@@ -136,7 +103,6 @@ const abiSelectorSchema = maxCodePoints(
   ABI_SELECTOR_MESSAGE,
 ).regex(/^[^\x2f]*$/u, ABI_SELECTOR_MESSAGE);
 
-/** Bounded printable-run selection, independent of snapshot structural coverage. */
 const DART_POOL_DEFAULTS = {
   uri_limit: 500,
   token_limit: 2000,
@@ -163,13 +129,8 @@ export type DartPoolPolicy = {
   readonly token_bytes: number;
   readonly contains?: string | undefined;
 };
-/** A string-pool budget a result can name as its per-call control. */
 export type DartPoolBudget = Exclude<keyof DartPoolPolicy, "contains">;
 
-/**
- * The per-call control of one string-pool budget, named by its contract
- * field; each adapter names the option that sets it.
- */
 export const dartPoolBudgetLimit = (
   budget: DartPoolBudget,
   policy: DartPoolPolicy,
@@ -193,17 +154,6 @@ export const dartPoolPolicy = (
   token_bytes: selected?.token_bytes ?? DART_POOL_DEFAULTS.token_bytes,
   ...(selected?.contains === undefined ? {} : { contains: selected.contains }),
 });
-
-/**
- * Caller intent for Flutter build identification. This family is pure
- * parsing: it reads an APK's `lib/<abi>/libapp.so` and `libflutter.so`
- * directly and runs no engine, tool, or device.
- */
-/**
- * Flutter results report known coverage: each producer derives `partial` from
- * the failures, caps and disagreements it recorded, so it never reports
- * `unknown`.
- */
 
 export const flutterInputSchemas = {
   identify_flutter_build: z.strictObject({
@@ -232,15 +182,12 @@ export const flutterInputSchemas = {
   }),
 } as const;
 
-/** Retained delivery is selected independently of the provider's ABI request. */
 export const dartAotInspectionInputSchema =
   flutterInputSchemas.inspect_dart_aot.extend({
     detail: z.enum(["complete", "summary"]).optional(),
   });
 
-/** Supported Flutter-backed operations. */
 export type FlutterOperation = keyof typeof flutterInputSchemas;
-/** Validated Flutter requests carry their selected operation. */
 export type FlutterRequest = {
   [Name in FlutterOperation]: {
     operation: Name;
@@ -248,7 +195,6 @@ export type FlutterRequest = {
   };
 }[FlutterOperation];
 
-/** Validate operation and input together so their types remain correlated. */
 export const flutterRequestSchema = z.discriminatedUnion("operation", [
   z.strictObject({
     operation: z.literal("identify_flutter_build"),
@@ -260,7 +206,6 @@ export const flutterRequestSchema = z.discriminatedUnion("operation", [
   }),
 ]);
 
-/** One hardware ABI's Flutter payload inside the APK. */
 export const flutterResultSchemas = {
   identify_flutter_build: z.strictObject({
     target: z.strictObject({
@@ -276,15 +221,11 @@ export const flutterResultSchemas = {
           present: z.boolean(),
           bytes: z.int().nonnegative().nullable(),
           sha256: digestSchema.nullable(),
-          /** Supported ELF header with table extents inside the library; table contents are not validated. */
           elf_header_valid: z.boolean().nullable(),
-          /** Number of Dart snapshot sections found (vm + isolate). */
           snapshot_hash_sources: z.int().nonnegative(),
-          /** Distinct hashes found; more than one means the sections disagree. */
           snapshot_hash_candidates: z.array(
             z.string().regex(/^[0-9a-f]{32}$/u),
           ),
-          /** The single hash when every snapshot section agrees. */
           snapshot_hash: z
             .string()
             .regex(/^[0-9a-f]{32}$/u)
@@ -312,9 +253,7 @@ export const flutterResultSchemas = {
               "Observed string matching the labeled 'Dart VM version' or unlabeled Dart Version::String() pattern; unlabeled matches are candidates rather than verified source identities",
             ),
           toolchain_lines: z.array(z.string().min(1)),
-          /** Dart labels omitted by grammar or single-version projection bounds. */
           dart_version_capped: z.boolean(),
-          /** Toolchain labels omitted by grammar or projection bounds. */
           toolchain_capped: z.boolean(),
         }),
       }),
@@ -338,9 +277,7 @@ export const flutterResultSchemas = {
         .string()
         .regex(/^[0-9a-f]{32}$/u)
         .nullable(),
-      /** Distinct hashes found; more than one means the sections disagree. */
       snapshot_hash_candidates: z.array(z.string().regex(/^[0-9a-f]{32}$/u)),
-      /** Distinct exported data headers with a valid hash at the header's fixed offset. */
       snapshot_hash_sources: z.int().nonnegative(),
       snapshot_profile: z
         .enum(["legacy-split", "unified"])
@@ -349,7 +286,6 @@ export const flutterResultSchemas = {
         .describe(
           "Export profile supported by the observed headers. Null means unresolved. Older Evidence may omit it.",
         ),
-      /** Snapshot symbols read from the dynamic symbol table. */
       sections: z.array(
         z.strictObject({
           name: z.string().min(1),
@@ -357,7 +293,6 @@ export const flutterResultSchemas = {
           size: z.int().nonnegative(),
           magic_valid: z.boolean(),
           kind: z.int().nonnegative().nullable(),
-          /** Raw declared snapshot length, excluding the four magic bytes. */
           header_length: z.int().nonnegative().nullable(),
         }),
       ),
@@ -367,17 +302,13 @@ export const flutterResultSchemas = {
       coverage: knownCoverageStatusSchema.describe(
         "Coverage of the bounded printable-run projection; independent of snapshot header validity",
       ),
-      /** Distinct package: source URIs, sorted, bounded. */
       package_uris: z.array(z.string().min(1)),
       package_uri_count_at_least: z.int().nonnegative(),
-      /** Distinct dart: SDK URIs, sorted, bounded. */
       dart_uris: z.array(z.string().min(1)),
       dart_uri_count_at_least: z.int().nonnegative(),
-      /** Identifier-like tokens, bounded; includes incidental matches. */
       class_like_tokens: z.array(z.string().min(1)),
       class_like_token_count_at_least: z.int().nonnegative(),
       printable_run_count: z.int().nonnegative(),
-      /** The budgets that left the projection partial, as request parameters. */
       limits: z.array(analysisParameterLimitSchema).min(1).exactOptional(),
     }),
     coverage: knownCoverageStatusSchema,

@@ -24,11 +24,12 @@ import {
   protobufHar,
   protobufHarRecordCliArguments,
   protobufHarRecordMcpArguments,
+  expectedProtobufDescriptorRefusal,
 } from "../../fixtures/protobufCapture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
-const body = Buffer.from("0a020801", "hex"); // Message { payload { value=1 } }
+const body = Buffer.from("0a020801", "hex");
 const descriptorDefinition = () =>
   create(FileDescriptorSetSchema, {
     file: [
@@ -139,18 +140,9 @@ cliTest(
         const text = protobufHar(captured, "application/x-protobuf");
         await writeFile(descriptor, bytes);
         await writeFile(capture, text);
-        const expected = {
-          code: "invalid_request",
-          details: {
-            issues: [
-              {
-                path: ["protobuf", "schema", "descriptor_set_path"],
-                reason: "invalid_format",
-                message: expect.stringContaining("Conflicting file identity"),
-              },
-            ],
-          },
-        };
+        const expected = expectedProtobufDescriptorRefusal(
+          "Conflicting file identity",
+        );
         if (change === "declarations" && !reverse) {
           const output = await cli.run({
             arguments: protobufHarRecordCliArguments(
@@ -252,7 +244,6 @@ cliTest(
   },
 );
 
-/** Reorder known FileDescriptorProto fields without changing their facts. */
 const reorderedSharedFile = () => {
   const shared = descriptorDefinition().file[0]!;
   return new BinaryWriter()
@@ -295,7 +286,6 @@ cliTest(
       writer
         .tag(1, WireType.LengthDelimited)
         .bytes(toBinary(FileDescriptorProtoSchema, definition.file[1]!));
-      // Repeated imported facts after their consumer must coalesce as well.
       writer.tag(1, WireType.LengthDelimited).bytes(duplicate);
       const bytes = writer.finish();
       const descriptor = join(root, `${mode}.pb`);

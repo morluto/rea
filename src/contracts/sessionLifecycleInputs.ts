@@ -20,17 +20,14 @@ import {
 } from "../domain/firmware/espFlashSelection.js";
 import { analysisProviderSelectorSchema } from "../domain/providerSelection.js";
 
-/** Caller-supplied analysis snapshot path; must name its destination absolutely. */
 const snapshotPathSchema = absoluteLocalPathStringSchema.describe(
   "Absolute local filesystem path for the analysis snapshot; relative paths are rejected.",
 );
 
-/** Caller-supplied analysis target path; must name the target absolutely. */
 const binaryTargetPathSchema = absoluteLocalPathStringSchema.describe(
   "Absolute local filesystem path for the analysis target; relative paths are rejected.",
 );
 
-/** Collect the open_binary load fields into the selection that target admission owns. */
 export const openBinaryLoadSelection = (input: {
   readonly format?: TargetFormatHint | undefined;
   readonly architecture?: NativeLoadSelection["architecture"] | undefined;
@@ -57,10 +54,8 @@ export const openBinaryLoadSelection = (input: {
     : { vectorTableAddress: input.vector_table_address }),
 });
 
-/** Explicit format selection, including the ESP flash archive interpretation. */
 const targetFormatHintSchema = z.enum(TARGET_FORMAT_HINTS);
 
-/** Input contract for opening a target with an optional staged snapshot. */
 export const openBinaryInputSchema = z
   .strictObject({
     path: binaryTargetPathSchema,
@@ -138,18 +133,15 @@ export const openBinaryInputSchema = z
     });
   });
 
-/** Open only app resources when no declared executable is available. */
 export const openBundleResourcesInputSchema = z.strictObject({
   path: binaryTargetPathSchema,
 });
 
-/** Input contract for closing a target after an optional atomic snapshot. */
 export const closeBinaryInputSchema = z.strictObject({
   snapshot_path: snapshotPathSchema.optional(),
   overwrite: z.boolean().default(false),
 });
 
-/** Optional complete checkpoint before explicitly ending the current investigation. */
 export const resetInvestigationInputSchema = z.strictObject({
   save_path: absoluteLocalPathStringSchema
     .describe(
@@ -159,11 +151,6 @@ export const resetInvestigationInputSchema = z.strictObject({
   overwrite: z.boolean().default(false),
 });
 
-/**
- * The target interpretation an `open_binary` input selects, in the spelling
- * every target open takes. MCP and CLI commands that open a target with these
- * fields share this mapping.
- */
 export const openBinaryTargetSelection = (
   input: Pick<
     z.output<typeof openBinaryInputSchema>,

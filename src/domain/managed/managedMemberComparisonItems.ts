@@ -57,7 +57,6 @@ interface ComparisonItemContext {
   readonly rightFieldAccessesByCaller: FieldAccessesByCaller;
 }
 
-/** Unpaired member names in one inventory. */
 interface UnpairedNames {
   readonly undecoded: ReadonlySet<string>;
   readonly unresolved: ReadonlySet<string>;
@@ -107,14 +106,7 @@ const methodDimensions = (
     left.body.status === "present" && left.body.truncated_instructions === 0;
   const rightBodyComplete =
     right.body.status === "present" && right.body.truncated_instructions === 0;
-  const bothAbsent =
-    left.body.status === "absent" && right.body.status === "absent";
-  if (
-    (left.body.status === "absent" && rightBodyComplete) ||
-    (right.body.status === "absent" && leftBodyComplete)
-  )
-    dimensions.push("availability");
-  if (bothAbsent)
+  if (left.body.status === "absent" && right.body.status === "absent")
     return {
       dimensions,
       bodyUnknown: false,
@@ -122,6 +114,11 @@ const methodDimensions = (
       fieldTargetUnknown: false,
       exceptionTargetUnknown: false,
     };
+  if (
+    (left.body.status === "absent" && rightBodyComplete) ||
+    (right.body.status === "absent" && leftBodyComplete)
+  )
+    dimensions.push("availability");
   const callTargets = compareReferenceTargets(
     left,
     right,
@@ -163,7 +160,6 @@ const methodDimensions = (
       exceptionTargetUnknown: exceptionTargets.unknown,
     };
   if (!callTargets.sameShape) dimensions.push("call-shape");
-  // The decoded fingerprint omits switch targets and is not exact CIL identity.
   if (
     left.body.il_sha256 !== right.body.il_sha256 ||
     left.body.normalized_il_sha256 !== right.body.normalized_il_sha256
@@ -285,7 +281,6 @@ const referenceAnchors = (
       anchor.operand_kind === kind,
   );
 
-/** Join each edge to its instruction site, then compare aligned instructions. */
 const compareReferenceTargets = <Edge extends ReferenceEdge>(
   left: Method,
   right: Method,
@@ -347,8 +342,6 @@ const compareReferenceTargets = <Edge extends ReferenceEdge>(
         changed = true;
       continue;
     }
-    // Same-artifact token equality requires both producers to establish the
-    // referenced row. Missing/historical facts or malformed operands stay unknown.
     if (
       sameArtifact &&
       leftTarget.target_row_resolved === true &&
@@ -402,64 +395,59 @@ const unmatchedComparison = (): UnmatchedComparison => ({
   candidate_right_tokens: [],
 });
 
-const oneSidedItem = <
+function* oneSidedItems<
   Member extends Method | Field,
   Identity,
   Columns extends object,
 >(
-  { item, identity, identityUnavailable }: Unpaired<Member>,
-  side: "left" | "right",
+  matches: UnpairedSources<Member>,
   inventory: "method" | "field",
   identify: (member: Member) => Identity,
-  columns: Columns,
+  columns: () => Columns,
   context: ComparisonItemContext,
-  undecoded: Readonly<Record<"left" | "right", UnpairedNames>>,
-) => {
-  const opposite = side === "left" ? "right" : "left";
-  const observes =
-    opposite === "left" ? context.scope.inLeft : context.scope.inRight;
-  const limitations = absenceLimitations(item, identity, {
-    oppositeComplete:
-      context.scope[opposite].inventoryComplete[inventory] && observes(item),
-    unpaired: undecoded[opposite],
-    ownIdentityUnavailable: identityUnavailable,
-    ownNameUnavailable: context.scope[side].emptyMemberNames.has(item),
-    opposite,
-    inventory,
-  });
-  const itemId = `mmc_${inventory}_${digestCanonicalValue({ token: item.token, side }, "Managed comparison")}`;
-  const sides =
-    side === "left"
-      ? ({
-          status: limitations.length === 0 ? "removed" : "unknown",
-          left: identify(item),
-          right: null,
-        } as const)
-      : ({
-          status: limitations.length === 0 ? "added" : "unknown",
-          left: null,
-          right: identify(item),
-        } as const);
-  return {
-    item_id: itemId,
-    ...sides,
-    match: unmatchedComparison(),
-    ...columns,
-    evidence_links: [context.leftEvidenceId, context.rightEvidenceId],
-    limitations,
-  };
-};
+) {
+  const undecoded = undecodedOneSidedNames(matches);
+  for (const side of ["left", "right"] as const) {
+    const members = side === "left" ? matches.leftOnly : matches.rightOnly;
+    const opposite = side === "left" ? "right" : "left";
+    const observes =
+      opposite === "left" ? context.scope.inLeft : context.scope.inRight;
+    for (const { item, identity, identityUnavailable } of members) {
+      const limitations = absenceLimitations(item, identity, {
+        oppositeComplete:
+          context.scope[opposite].inventoryComplete[inventory] &&
+          observes(item),
+        unpaired: undecoded[opposite],
+        ownIdentityUnavailable: identityUnavailable,
+        ownNameUnavailable: context.scope[side].emptyMemberNames.has(item),
+        opposite,
+        inventory,
+      });
+      const itemId = `mmc_${inventory}_${digestCanonicalValue({ token: item.token, side }, "Managed comparison")}`;
+      const sides =
+        side === "left"
+          ? ({
+              status: limitations.length === 0 ? "removed" : "unknown",
+              left: identify(item),
+              right: null,
+            } as const)
+          : ({
+              status: limitations.length === 0 ? "added" : "unknown",
+              left: null,
+              right: identify(item),
+            } as const);
+      yield {
+        item_id: itemId,
+        ...sides,
+        match: unmatchedComparison(),
+        ...columns(),
+        evidence_links: [context.leftEvidenceId, context.rightEvidenceId],
+        limitations,
+      };
+    }
+  }
+}
 
-/**
- * Why a one-sided member's absence from the other inventory was not
- * observed: that inventory is incomplete, the member's own signature was not
- * decoded, so no shape round could seek a changed counterpart, or the other
- * inventory has an unpaired (one-sided or ambiguous) same-named member whose
- * signature was not decoded, which may be this member with a changed
- * signature. A decoded signature that names a type REA could not name, while
- * the comparison otherwise keys resolved signatures, is compared by raw bytes
- * that name types by build-local row, so it is treated the same way.
- */
 const absenceLimitations = (
   member: Method | Field,
   identity: string,
@@ -529,12 +517,10 @@ const absenceLimitations = (
     : []),
 ];
 
-/** A known signature form whose type operands still compare by raw bytes. */
 const unresolved = (member: Method | Field): boolean =>
   member.signature.kind !== "unknown" &&
   member.signature.resolved_sha256 === null;
 
-/** Exact bytes retain a pair without establishing a valid or resolved signature. */
 const pairedSignatureLimitations = (
   left: Method | Field,
   right: Method | Field,
@@ -555,24 +541,22 @@ const pairedSignatureLimitations = (
     : [];
 };
 
-/**
- * Declared names of unpaired members whose signature was not decoded: one-sided
- * members and candidates of ambiguous groups, which also remain unpaired.
- */
 interface Unpaired<Member extends Method | Field = Method | Field> {
   readonly item: Member;
   readonly identity: string;
   readonly identityUnavailable: boolean;
 }
 
-const undecodedOneSidedNames = (members: {
-  readonly leftOnly: readonly Unpaired[];
-  readonly rightOnly: readonly Unpaired[];
+interface UnpairedSources<Member extends Method | Field = Method | Field> {
+  readonly leftOnly: readonly Unpaired<Member>[];
+  readonly rightOnly: readonly Unpaired<Member>[];
   readonly ambiguous: readonly {
     readonly left: readonly Unpaired[];
     readonly right: readonly Unpaired[];
   }[];
-}) => {
+}
+
+const undecodedOneSidedNames = (members: UnpairedSources) => {
   const collect = (side: "left" | "right", oneSided: readonly Unpaired[]) => {
     const unknownOwners = new Set<string>();
     const undecoded = new Set<string>();
@@ -593,10 +577,6 @@ const undecodedOneSidedNames = (members: {
   };
 };
 
-/**
- * Name only evidence shared by the whole group. Exact-signature ambiguities
- * include both declared-identity collisions and unresolved signature choices.
- */
 const ambiguityLimitation = (
   members: "methods" | "fields",
   basis: MethodItem["match"]["basis"],
@@ -627,7 +607,6 @@ const ambiguityLimitation = (
               "Multiple managed fields share the same signature; REA did not guess a token remap.",
             );
 
-/** Local signature bytes prove identity only without metadata or declaring-context dependencies. */
 const compareLocalSignatures = (
   left: Method,
   right: Method,
@@ -636,7 +615,6 @@ const compareLocalSignatures = (
   const leftPresent = left.body.local_var_sig_token !== null;
   const rightPresent = right.body.local_var_sig_token !== null;
   if (!leftPresent || !rightPresent) return { changed: false, unknown: false };
-  // The same method row of the same authenticated artifact names the same source bytes.
   if (sameArtifact && left.token === right.token)
     return { changed: false, unknown: false };
   const a = left.body.local_var_signature;
@@ -801,22 +779,14 @@ export const buildMethodItems = (
         dimensions: ["availability"] satisfies MethodItem["dimensions"],
       }),
     );
-  const undecoded = undecodedOneSidedNames(matches);
-  for (const side of ["left", "right"] as const) {
-    const members = side === "left" ? matches.leftOnly : matches.rightOnly;
-    for (const member of members)
-      items.push(
-        oneSidedItem(
-          member,
-          side,
-          "method",
-          methodIdentity,
-          { dimensions: ["availability"] satisfies MethodItem["dimensions"] },
-          context,
-          undecoded,
-        ),
-      );
-  }
+  for (const item of oneSidedItems(
+    matches,
+    "method",
+    methodIdentity,
+    () => ({ dimensions: ["availability"] satisfies MethodItem["dimensions"] }),
+    context,
+  ))
+    items.push(item);
   return items;
 };
 
@@ -852,21 +822,13 @@ export const buildFieldItems = (
   }
   for (const ambiguous of matches.ambiguous)
     items.push(ambiguousMemberItem(ambiguous, context, "field", {}));
-  const undecoded = undecodedOneSidedNames(matches);
-  for (const side of ["left", "right"] as const) {
-    const members = side === "left" ? matches.leftOnly : matches.rightOnly;
-    for (const member of members)
-      items.push(
-        oneSidedItem(
-          member,
-          side,
-          "field",
-          memberIdentity,
-          {},
-          context,
-          undecoded,
-        ),
-      );
-  }
+  for (const item of oneSidedItems(
+    matches,
+    "field",
+    memberIdentity,
+    () => ({}),
+    context,
+  ))
+    items.push(item);
   return items;
 };

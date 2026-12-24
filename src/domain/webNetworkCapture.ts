@@ -42,9 +42,6 @@ export const WEB_NETWORK_CAPTURE_LIMITS = {
   depth: 64,
 } as const;
 
-// Native/SAZ projections start at the reported record root. The complete
-// reply (value.records[0].reported) and Evidence envelope have four enclosing
-// edges; count them before admitting parser/projection nesting.
 const CAPTURE_REPORTED_RECORD_DEPTH = [
   "normalized_result",
   "records",
@@ -54,7 +51,6 @@ const CAPTURE_REPORTED_RECORD_DEPTH = [
 const MAX_WEB_NETWORK_CAPTURE_NESTING_DEPTH =
   MAX_JSON_DEPTH - CAPTURE_REPORTED_RECORD_DEPTH;
 
-/** One admitted capture's complete-input, complete-reply and parser policy. */
 export const webNetworkCaptureBudgetsSchema = z.strictObject({
   inputBytes: z.int().min(1),
   outputBytes: z.int().min(1),
@@ -74,7 +70,6 @@ export const selectedWebNetworkCaptureBudgets = (input: {
   depth: input.max_nesting_depth ?? WEB_NETWORK_CAPTURE_LIMITS.depth,
 });
 
-/** Explicit per-call budget facts; these controls do not mutate runtime defaults. */
 export const webNetworkCaptureBudgetFacts = (
   input: Parameters<typeof selectedWebNetworkCaptureBudgets>[0],
   parameter: "max_input_bytes" | "max_reply_bytes" | "max_nesting_depth",
@@ -104,7 +99,6 @@ export const webNetworkCaptureBudgetFacts = (
   };
 };
 
-/** Recovery follows the owning budget, rather than a different deadline or heap. */
 export const webNetworkCaptureBudgetRecovery = (
   input: Parameters<typeof selectedWebNetworkCaptureBudgets>[0],
   parameter: Parameters<typeof webNetworkCaptureBudgetFacts>[1],
@@ -119,7 +113,6 @@ export const webNetworkCaptureBudgetRecovery = (
   return `${next}. Effective ${parameter}: ${String(effective)} ${facts.unit} (source ${facts.source}, default ${String(facts.default_value)}, floor ${String(facts.minimum)}, maximum ${String(facts.maximum)}). No REA restart is required. Other capture budgets, worker limits and client limits remain separate. Selection and delivery do not recreate a completed report from a refused decode.`;
 };
 
-/** Capture deadline used when capture_timeout_ms is omitted. */
 export const DEFAULT_WEB_NETWORK_CAPTURE_TIMEOUT_MS =
   WEB_NETWORK_CAPTURE_LIMITS.timeoutMs;
 
@@ -128,7 +121,6 @@ export const selectedWebNetworkCaptureTimeoutMs = (
 ): number =>
   selectedBrowserDeadlineMs(selected, DEFAULT_WEB_NETWORK_CAPTURE_TIMEOUT_MS);
 
-/** Caller-visible capture deadline; byte/depth budgets have separate per-call controls. */
 export const webNetworkCaptureTimeoutRecovery = (
   timeoutMs: number,
 ): BrowserDeadlineRecovery => ({
@@ -148,7 +140,6 @@ export const WEB_NETWORK_CAPTURE_FORMATS = [
   "qlog",
 ] as const;
 
-/** Inspect an explicit retained capture without contacting its recorded destinations. */
 export const inspectWebNetworkCaptureInputSchema = z.strictObject({
   capture_path: absoluteLocalPathStringSchema.describe(
     "Absolute local HAR, mitmproxy, Fiddler SAZ or aioquic qlog capture path.",
@@ -188,7 +179,6 @@ export const inspectWebNetworkCaptureInputSchema = z.strictObject({
   ),
 });
 
-/** Read declarations through their owning schema for service and adapter failures. */
 export const captureSensitiveValues = (
   rawInput: unknown,
 ): readonly string[] => {
@@ -237,7 +227,6 @@ const redactedBinaryDescriptorSchema = z.strictObject({
   bytes: z.null(),
   sha256: z.null(),
 });
-/** Exact byte facts shared by complete records and previews that omit content. */
 export const webNetworkCaptureBinaryDescriptorSchema = z.discriminatedUnion(
   "state",
   [retainedBinaryDescriptorSchema, redactedBinaryDescriptorSchema],
@@ -257,8 +246,6 @@ const binarySchema = z.discriminatedUnion("state", [
         });
         return;
       }
-      // Quartet-aligned windows authenticate every retained byte without
-      // allocating a second whole body while the capture remains live.
       const hash = createHash("sha256");
       for (let offset = 0; offset < encoded.length; offset += 65536)
         hash.update(
@@ -280,7 +267,6 @@ const numberSchema = z.strictObject({
   literal: z.string(),
 });
 
-/** Preserve producer representations with independent sidecars rather than invented browser IDs. */
 export const webNetworkCaptureRecordSchema = z.strictObject({
   ordinal: z.int().nonnegative(),
   location: z.discriminatedUnion("kind", [
@@ -326,14 +312,12 @@ export const webNetworkCaptureRecordSchema = z.strictObject({
     ),
 });
 
-/** The selected offline parser profile, independent of authenticated producer identity. */
 export const webNetworkCaptureDecoderSchema = z.strictObject({
   id: z.string().min(1),
   name: z.string().min(1),
   version: z.string().min(1),
 });
 
-/** Source coverage is shared by every offline decoder. */
 export const protobufCaptureCoverageSchema = z
   .strictObject({
     status: knownCoverageStatusSchema,
@@ -382,14 +366,12 @@ const refineCoverage = (
     seen.add(record.ordinal);
   }
 };
-/** Strict alternatives prevent undefined-valued facets from entering JSON Evidence. */
 export const webNetworkCapturePayloadSchema = z
   .union([
     z.strictObject({ ...payloadShape, qlog: qlogCaptureFactsSchema }),
     z.strictObject(payloadShape),
   ])
   .superRefine(refineCoverage);
-/** Caller-selected file identity; explicit exclusions remain unknown. */
 export const webNetworkCaptureArtifactSchema = z.strictObject({
   path: z
     .string()
@@ -408,7 +390,6 @@ const artifactShape = {
   runtime_attribution: z.literal("unknown"),
   limitations: z.array(z.string()),
 };
-/** Qlog transport facts occur exactly on the qlog alternative. */
 export const webNetworkCaptureSchema = z
   .discriminatedUnion("format", [
     z.strictObject({
@@ -435,7 +416,6 @@ export type WebNetworkCaptureRecord = z.output<
 
 const validatedImmutableCaptures = new WeakMap<object, WebNetworkCapture>();
 
-/** Reuse an authenticated capture, sealing normalized copies before sharing. */
 export const safeParseOwnedWebNetworkCapture = (
   input: unknown,
 ): z.ZodSafeParseResult<WebNetworkCapture> => {
@@ -448,7 +428,6 @@ export const safeParseOwnedWebNetworkCapture = (
   const parsed = webNetworkCaptureSchema.safeParse(input);
   if (!parsed.success || !reusable) return parsed;
   if (canBorrowParsedJsonSnapshot(input, parsed.data)) {
-    // Borrow only when full validation preserves normalization and topology.
     validatedImmutableCaptures.set(input, input);
     return { success: true, data: input };
   }

@@ -25,14 +25,12 @@ const CRYPTO_KEY_NAME = "pyimod00_crypto_key";
 
 export type CarrierPathDialect = "posix" | "windows" | "unknown";
 
-/** Parsed facts and the descriptor identity used to locate a retained image. */
 export interface PyzImage {
   readonly archive: PyzArchive;
   readonly handle: FileHandle;
   readonly start: number;
 }
 
-/** Stable entry descriptions and bounded read plans; expanded member bytes are never retained. */
 export interface PyInstallerMember {
   readonly entry: ArtifactEntry;
   readonly read:
@@ -54,7 +52,6 @@ export interface PyInstallerMember {
     | undefined;
 }
 
-/** The producer's key is an importable, nonempty Python module, not a data filename. */
 export const hasEncryptionMarker = (
   entries: readonly CArchiveEntry[],
 ): boolean =>
@@ -105,7 +102,6 @@ export const projectStoredMember = (
       kind: symlink ? "symlink" : "file",
       declaredSize,
       compressedSize: entry.compressedSize,
-      // Only the POSIX bootloader sets S_IXUSR on extracted `b` members.
       executable: pathDialect === "posix" && entry.role === "binary",
       byteOffset: sourceByteOffset(entry, archiveStart),
       limitations,
@@ -136,7 +132,6 @@ export const projectPyzContainer = (
     declaredSize: entry.uncompressedSize,
     compressedSize: entry.compressedSize,
     byteOffset: sourceByteOffset(entry, archiveStart),
-    // Legacy encryption applies to inner payloads, never the PYZ image.
     encrypted: false,
     limitations: [
       opaque ? archive.limitation : `PyInstaller PYZ sha256 ${archive.sha256}.`,
@@ -258,13 +253,6 @@ export const projectPyzMember = (
   };
 };
 
-/**
- * CArchive and PYZ data names use the carrier's path dialect. The logical path is
- * canonical; the stored spelling is kept when that conversion changes it.
- * `source_location` is an offset plus declared size, so a compressed member
- * publishes a file span only when that size is the physical extent. Otherwise
- * the span stays unknown, as ZIP does for compressed entries.
- */
 const canonicalMemberPath = (
   storedName: string,
   pathDialect: CarrierPathDialect,
@@ -317,7 +305,6 @@ const projectEntry = (input: {
   formatMetadata: input.formatMetadata,
 });
 
-/** Stable entry stored for a later open(). */
 export const sealMember = (member: PyInstallerMember): PyInstallerMember => ({
   ...member,
   entry: copyArtifactEntry(member.entry),

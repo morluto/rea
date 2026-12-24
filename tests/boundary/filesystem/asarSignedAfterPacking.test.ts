@@ -290,7 +290,6 @@ it("skips the signing explanation when the acquisition byte budget is exhausted"
     undefined,
     "record-and-continue",
     undefined,
-    // First read consumes the whole allowance; the optional second read must skip.
     { maximumEntries: 10, maximumBytes: signed.length },
   );
   expect(opens).toBe(1);

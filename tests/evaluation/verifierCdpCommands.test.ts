@@ -30,8 +30,6 @@ function staticString(node: Node | undefined): string | undefined {
   return undefined;
 }
 
-// Guard literal sends in rarely run verifiers. The runtime send owners check
-// computed command names, and registered-event subscribers validate event names.
 function verifierCdpCalls(source: string) {
   const commands: { name: string; line: number }[] = [];
   const rawEvents: number[] = [];

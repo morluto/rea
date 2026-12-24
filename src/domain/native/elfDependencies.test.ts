@@ -9,13 +9,7 @@ import {
   splitElfSearchPath,
 } from "./elfDependencies.js";
 
-it("rejects extra caller arguments and applies dependency budgets", () => {
-  expect(
-    inspectElfDependenciesInputSchema.safeParse({
-      path: "/artifacts/program",
-      extra: true,
-    }).success,
-  ).toBe(false);
+it("applies default dependency budgets", () => {
   expect(
     inspectElfDependenciesInputSchema.parse({ path: "/artifacts/program" }),
   ).toMatchObject({

@@ -12,11 +12,6 @@ import { createIdaMcpConnection } from "../../../../src/ida/IdaMcpConnection.js"
 import { IdaSessionClient } from "../../../../src/ida/IdaSessionClient.js";
 import { idaConnectionDependencies } from "../../../support/idaConnectionDependencies.js";
 
-/**
- * A headless IDA supervisor over real stdio that answers the session
- * lifecycle, but rejects the first inventory after a close so cleanup fails
- * once and must be retried through the retained connection.
- */
 const FLAKY_INVENTORY_SUPERVISOR = `import { createInterface } from "node:readline";
 const tools = ["idb_open", "idb_list", "idb_close", "server_health", "list_funcs",
   "lookup_funcs", "find_regex", "decompile", "disasm", "callees", "xrefs_to"];
@@ -102,7 +97,6 @@ describe("retained headless IDA connection in a long-lived host", () => {
       process.env,
       idaConnectionDependencies(),
     );
-    // Close the supervisor even when an assertion fails before cleanup does.
     onTestFinished(() => connection.close().catch(() => undefined));
     const client = new IdaSessionClient(config, target, connection);
 
@@ -110,7 +104,6 @@ describe("retained headless IDA connection in a long-lived host", () => {
     const failed = await client.close();
     const retained = await readdir(workspaceRoot);
     expect(retained).toHaveLength(1);
-    // The failure names the private workspace it still owns.
     expect(failed).toMatchObject({
       ok: false,
       error: {
@@ -119,8 +112,6 @@ describe("retained headless IDA connection in a long-lived host", () => {
       },
     });
 
-    // The connection was detached when cleanup failed; it must still serve
-    // the retry that confirms release and removes the private workspace.
     expect((await client.close()).ok).toBe(true);
     expect(await readdir(workspaceRoot)).toEqual([]);
   });

@@ -1,3 +1,5 @@
+import { concatBytes as concat } from "../../../tests/fixtures/bufferConcat.js";
+import { writeElfFixturePrefix } from "./ElfHeader.fixture.js";
 import { write16, write32, writeWord } from "../BinaryInteger.fixture.js";
 import { deflateSync, zstdCompressSync } from "node:zlib";
 import {
@@ -6,17 +8,13 @@ import {
   notePadding,
 } from "../../domain/elfRecords.fixture.js";
 
-const concat = (...parts: Buffer[]): Buffer => Buffer.concat(parts);
-
 export { elfNote } from "../../domain/elfRecords.fixture.js";
 
-/** GNU NT_GNU_BUILD_ID note with a 20-byte descriptor. */
 export const gnuBuildIdNote = (
   hex = "0123456789abcdef0123456789abcdef01234567",
   little = true,
 ): Buffer => elfNote("GNU", 3, Buffer.from(hex, "hex"), little);
 
-/** GNU NT_GNU_ABI_TAG note: Linux 3.2.0. */
 export const gnuAbiTagNote = (little = true): Buffer => {
   const descriptor = Buffer.alloc(16);
   write32(descriptor, 0, 0, little);
@@ -26,7 +24,6 @@ export const gnuAbiTagNote = (little = true): Buffer => {
   return elfNote("GNU", 1, descriptor, little);
 };
 
-/** GNU NT_GNU_PROPERTY_TYPE_0 note with 8-byte table padding. */
 export const gnuPropertyNote = (little = true): Buffer => {
   const descriptor = Buffer.alloc(32);
   write32(descriptor, 0, 0xc0000002, little);
@@ -49,7 +46,6 @@ export interface ElfNoteImageOptions {
   readonly sectionName?: string;
 }
 
-/** Minimal ELF32/ELF64 image declaring PT_NOTE and/or SHT_NOTE. */
 export const elfNoteFixture = (options: ElfNoteImageOptions = {}): Buffer => {
   const bits = options.bits ?? 64;
   const little = options.little ?? true;
@@ -73,13 +69,8 @@ export const elfNoteFixture = (options: ElfNoteImageOptions = {}): Buffer => {
   const noteOff = alignTo(shoff + shnum * shent, pad);
   const strOff = noteOff + notes.length;
   const bytes = Buffer.alloc(strOff + (section ? shstrtab.length : 0));
-  bytes.writeUInt32LE(0x464c457f, 0);
-  bytes[4] = bits === 64 ? 2 : 1;
-  bytes[5] = little ? 1 : 2;
-  bytes[6] = 1;
-  write16(bytes, 0x10, options.type ?? 3, little);
-  write16(bytes, 0x12, options.machine ?? 62, little);
-  write32(bytes, 0x14, 1, little);
+  const machine = options.machine ?? 62;
+  writeElfFixturePrefix(bytes, bits, little, options.type ?? 3, machine);
   write16(bytes, bits === 64 ? 0x34 : 0x28, header, little);
   writeWord(
     bytes,
@@ -155,7 +146,6 @@ export const elfNoteFixture = (options: ElfNoteImageOptions = {}): Buffer => {
   return bytes;
 };
 
-/** A valid GNU note whose SHT_NOTE section-name lookup cannot be completed. */
 export const elfNoteWithUnreadableSectionNameFixture = (
   reason: "outside" | "unterminated",
 ): Buffer => {
@@ -185,7 +175,6 @@ export const elfCompressedNoteStorage = (
   return concat(header, deflateSync(notes));
 };
 
-/** A non-allocated SHT_NOTE whose stored bytes include an ELF compression header. */
 export const compressedElfNoteSectionFixture = (
   bits: 32 | 64 = 64,
   little = true,
@@ -213,7 +202,6 @@ export const compressedElfNoteSectionFixture = (
   return bytes;
 };
 
-/** Move an ELF64 little-endian fixture's existing section rows to a backed direct-count table. */
 export const withElf64DirectSectionCount = (
   image: Buffer,
   count: number,
@@ -230,7 +218,6 @@ export const withElf64DirectSectionCount = (
   return result;
 };
 
-/** Valid ELF64 section count stored in section header zero per the gABI. */
 export const elfExtendedSectionCountFixture = (): Buffer => {
   const count = 0xff00;
   const sectionOffset = 0x200;
@@ -270,7 +257,6 @@ export const elfExtendedSectionCountFixture = (): Buffer => {
   return bytes;
 };
 
-/** ELF note fixture with a compressed section-name string table. */
 export const compressedElfNoteFixture = (
   bits: 32 | 64 = 64,
   little = true,
@@ -309,52 +295,28 @@ export const compressedElfNoteFixture = (
     (compressionType === 2 ? zstdCompressSync(names) : deflateSync(names));
   const compressionHeaderBytes = wide ? 24 : 12;
   const replacement = Buffer.alloc(compressionHeaderBytes);
-  if (little) replacement.writeUInt32LE(compressionType, 0);
-  else replacement.writeUInt32BE(compressionType, 0);
-  if (wide) {
-    if (little) {
-      replacement.writeBigUInt64LE(BigInt(names.length), 8);
-      replacement.writeBigUInt64LE(1n, 16);
-    } else {
-      replacement.writeBigUInt64BE(BigInt(names.length), 8);
-      replacement.writeBigUInt64BE(1n, 16);
-    }
-  } else {
-    if (little) {
-      replacement.writeUInt32LE(names.length, 4);
-      replacement.writeUInt32LE(1, 8);
-    } else {
-      replacement.writeUInt32BE(names.length, 4);
-      replacement.writeUInt32BE(1, 8);
-    }
-  }
+  write32(replacement, 0, compressionType, little);
+  writeWord(replacement, wide ? 8 : 4, names.length, bits, little);
+  writeWord(replacement, wide ? 16 : 8, 1, bits, little);
   const result = concat(
     image.subarray(0, namesOffset),
     replacement,
     compressed,
     image.subarray(namesOffset + namesSize),
   );
-  const writeWord = (offset: number, value: number) => {
-    if (wide) {
-      if (little) result.writeBigUInt64LE(BigInt(value), offset);
-      else result.writeBigUInt64BE(BigInt(value), offset);
-    } else if (little) result.writeUInt32LE(value, offset);
-    else result.writeUInt32BE(value, offset);
-  };
   const flagsAt = namesHeader + 8;
-  writeWord(flagsAt, word(flagsAt) | 0x800);
+  writeWord(result, flagsAt, word(flagsAt) | 0x800, bits, little);
   writeWord(
+    result,
     namesHeader + (wide ? 32 : 20),
     compressionHeaderBytes + compressed.length,
+    bits,
+    little,
   );
-  writeWord(namesHeader + (wide ? 48 : 32), 1);
+  writeWord(result, namesHeader + (wide ? 48 : 32), 1, bits, little);
   return result;
 };
 
-/**
- * ELF64 whose only PT_NOTE declares 20 bytes. The file holds the 12-byte
- * header, 4-byte name, and 1-byte descriptor; the 3 alignment bytes are absent.
- */
 export const elfNoteTablePastEnd = (): Buffer => {
   const note = Buffer.alloc(17);
   write32(note, 0, 4, true);
@@ -363,13 +325,7 @@ export const elfNoteTablePastEnd = (): Buffer => {
   note.write("GNU\0", 12, "latin1");
   note[16] = 0x2a;
   const header = Buffer.alloc(64);
-  header.writeUInt32LE(0x464c457f, 0);
-  header[4] = 2;
-  header[5] = 1;
-  header[6] = 1;
-  write16(header, 0x10, 3, true);
-  write16(header, 0x12, 62, true);
-  write32(header, 0x14, 1, true);
+  writeElfFixturePrefix(header, 64, true, 3, 62);
   write16(header, 0x34, 64, true);
   writeWord(header, 0x20, 64, 64, true);
   write16(header, 0x36, 56, true);
@@ -398,11 +354,9 @@ export interface CorePrpsinfoOptions {
   readonly sid?: number;
   readonly fname?: string;
   readonly psargs?: string;
-  /** UID/GID byte width in the ELF32 descriptor. ELF64 always uses four bytes. */
   readonly idWidth?: 2 | 4;
 }
 
-/** Encode a full ELF32 Linux process record and a shortened record under the same ABI. */
 export const elf32ProcessIdentityFixture = (
   machine: number,
   little: boolean,
@@ -443,7 +397,6 @@ export const elf32ProcessIdentityFixture = (
   return { bytes, shortened, expected };
 };
 
-/** Descriptor bytes for a Linux NT_PRPSINFO note. */
 export const corePrpsinfoDescriptor = (
   options: CorePrpsinfoOptions = {},
 ): Buffer => {
@@ -510,7 +463,6 @@ export const corePrpsinfoDescriptor = (
   return desc;
 };
 
-/** Linux CORE NT_PRPSINFO note (type 3). */
 export const corePrpsinfoNote = (options: CorePrpsinfoOptions = {}): Buffer =>
   elfNote("CORE", 3, corePrpsinfoDescriptor(options), options.little ?? true);
 
@@ -521,7 +473,6 @@ export interface CoreFileMapping {
   readonly path: string;
 }
 
-/** Linux CORE NT_FILE note (type 0x46494c45). */
 export const coreFileNote = (
   mappings: readonly CoreFileMapping[],
   pageSize = 4096,
@@ -550,7 +501,6 @@ export const coreFileNote = (
   return elfNote("CORE", 0x46494c45, desc, little);
 };
 
-/** Linux CORE NT_SIGINFO note (type 0x53494749). */
 export const coreSiginfoNote = (
   signo = 11,
   code = 1,
@@ -570,7 +520,6 @@ export const coreSiginfoNote = (
   return elfNote("CORE", 0x53494749, desc, little);
 };
 
-/** Linux CORE NT_AUXV note (type 6). */
 export const coreAuxvNote = (
   entries: readonly [key: number, value: bigint | number][],
   bits: 32 | 64 = 64,
@@ -598,7 +547,6 @@ interface AndroidIdentNoteOptions {
   readonly alignment?: number;
 }
 
-/** Android NT_ANDROID_TYPE_IDENT (.note.android.ident) note (type 1). */
 export const androidIdentNote = (
   options: AndroidIdentNoteOptions = {},
 ): Buffer => {

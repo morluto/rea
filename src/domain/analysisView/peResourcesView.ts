@@ -5,26 +5,13 @@ import {
   type PeResourceIdentity,
   type PeResources,
 } from "../native/peResources.js";
-import { ok } from "../result.js";
-import { artifactSummaryViewFields } from "./analysisViewBase.js";
-import { boundedViewLimitations } from "./analysisViewCoverage.js";
-import {
-  createSummaryReportReader,
-  type AnalysisViewParent,
-} from "./analysisViewParent.js";
-import type { AdmittedView } from "./analysisViewShape.js";
-import { viewParentIdentity } from "./viewParentIdentity.js";
+import { artifactSummaryView } from "./analysisViewBase.js";
+import { createSummaryReportProjector } from "./analysisViewParent.js";
 
-/**
- * Serialized bytes each count list may use. Named types and languages are
- * caller bytes, so a list is bounded; the two lists together stay within half
- * the default 32 KiB agent result budget.
- */
 const COUNT_LIST_BYTES = 8 * 1024;
 
 const count = z.int().nonnegative();
 
-/** A resource identity without its file location: a numeric ID or exact UTF-16 name. */
 const identitySchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("id"), id: count }),
   z.strictObject({
@@ -42,7 +29,6 @@ const countList = <Row extends z.ZodType>(row: Row, description: string) =>
       `${description} in first-seen resource order, within ${String(COUNT_LIST_BYTES)} serialized bytes; omitted counts the rest, which inspect_analysis_view evidence-json pages with the complete Evidence`,
     );
 
-/** Image identity, coverage and counts; directory, resource and icon rows stay in the parent. */
 export const peResourcesSummarySchema = peResourcesSchema
   .pick({
     artifact: true,
@@ -66,11 +52,6 @@ export const peResourcesSummarySchema = peResourcesSchema
     limitation_count: count,
   });
 
-const readReport = createSummaryReportReader(
-  peResourcesSchema,
-  "PE resource Evidence supports the summary view.",
-);
-
 const summaryIdentity = (identity: PeResourceIdentity): Identity =>
   identity.kind === "id"
     ? identity
@@ -80,19 +61,15 @@ const summaryIdentity = (identity: PeResourceIdentity): Identity =>
         utf16le_hex: identity.utf16le_hex,
       };
 
-/** Count resources per identity; names are keyed by their exact UTF-16 bytes. */
 const countBy = <Key extends "type" | "language">(
   resources: PeResources["resources"],
   key: Key,
 ) => {
   type Row = Record<Key, Identity> & { resource_count: number };
-  const counts = new Map<string, Row>();
+  const counts = new Map<number | string, Row>();
   for (const resource of resources) {
     const identity = resource[key];
-    const id =
-      identity.kind === "id"
-        ? `id:${String(identity.id)}`
-        : `name:${identity.utf16le_hex}`;
+    const id = identity.kind === "id" ? identity.id : identity.utf16le_hex;
     const entry = counts.get(id);
     if (entry === undefined)
       counts.set(id, {
@@ -104,31 +81,28 @@ const countBy = <Key extends "type" | "language">(
   return byteBoundedList([...counts.values()], COUNT_LIST_BYTES);
 };
 
-/** Summarize retained PE resource facts without reopening the image. */
-export const projectPeResourcesView = (
-  parent: AnalysisViewParent,
-  admitted: AdmittedView,
-) => {
-  const parsed = readReport(parent, admitted);
-  if (!parsed.ok) return parsed;
-  const { view, report } = parsed.value;
-  const summary: z.output<typeof peResourcesSummarySchema> = {
-    artifact: report.artifact,
-    format: report.format,
-    machine: report.machine,
-    directory: report.directory,
-    coverage: report.coverage,
-    directory_count: report.directories.length,
-    resource_count: report.resources.length,
-    icon_group_count: report.icon_groups.length,
-    types: countBy(report.resources, "type"),
-    languages: countBy(report.resources, "language"),
-    limitation_count: report.limitations.length,
-  };
-  return ok({
-    ...viewParentIdentity(parent, "inspect_pe_resources"),
-    limitations: boundedViewLimitations(parent, report.limitations),
-    unknowns: [],
-    ...artifactSummaryViewFields(view, summary, report.resources.length),
-  });
-};
+export const projectPeResourcesView = createSummaryReportProjector(
+  peResourcesSchema,
+  "PE resource Evidence supports the summary view.",
+  (parent, view, report) => {
+    const summary: z.output<typeof peResourcesSummarySchema> = {
+      artifact: report.artifact,
+      format: report.format,
+      machine: report.machine,
+      directory: report.directory,
+      coverage: report.coverage,
+      directory_count: report.directories.length,
+      resource_count: report.resources.length,
+      icon_group_count: report.icon_groups.length,
+      types: countBy(report.resources, "type"),
+      languages: countBy(report.resources, "language"),
+      limitation_count: report.limitations.length,
+    };
+    return artifactSummaryView(parent, view, {
+      operation: "inspect_pe_resources",
+      summary,
+      examined: report.resources.length,
+      reportLimitations: report.limitations,
+    });
+  },
+);

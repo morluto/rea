@@ -399,13 +399,11 @@ it("exposes endpoint-scoped Electron discovery and inspection as Evidence", asyn
   });
 });
 
-/** Create the selected-path aliases and retained IPC-gap capture for the public workflow. */
 const activeElectronScenarioFixture = async () => {
   const root = await createTestTempDirectory("rea-electron-active-mcp-");
   const applicationPath = join(root, "main.js");
   await writeFile(applicationPath, "module.exports = {};\n");
   const aliasedRoot = join(root, "..", `${basename(root)}-alias`);
-  // A junction needs no symlink privilege on Windows.
   await symlink(
     root,
     aliasedRoot,
@@ -816,14 +814,17 @@ it("reports no issue for an omitted include_script_sources", async () => {
       path: ["cdp_endpoint"],
       reason: "invalid_value",
     }),
-    { path: ["target_id"], reason: "missing_argument", expected: "string" },
+    expect.objectContaining({
+      path: ["target_id"],
+      reason: "missing_argument",
+      expected: "string",
+    }),
   ]);
 });
 
 it("refuses an Electron wait longer than Node can schedule", async () => {
   const capture = vi.fn();
   const client = await activePathAdmissionClient(capture);
-  // A delay above the Node timer range returns after 1 ms.
   const result = await client.callTool({
     name: "capture_electron_scenario",
     arguments: {

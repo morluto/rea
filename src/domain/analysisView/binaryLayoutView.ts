@@ -1,4 +1,6 @@
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 import { appendToMapList } from "../appendToMapList.js";
+import { completeSummaryView } from "./analysisViewBase.js";
 import {
   analysisViewInputError,
   invalidAnalysisView,
@@ -6,7 +8,7 @@ import {
 import type { AnalysisError } from "../analysisErrorBase.js";
 import {
   immutableJsonSnapshotMember,
-  isImmutableJsonSnapshot,
+  cachedImmutableJsonIndex,
 } from "../immutableJson.js";
 import type { BinaryLayout } from "../native/binaryLayout.js";
 import { err, ok, type Result } from "../result.js";
@@ -23,7 +25,6 @@ import {
   artifactReportContext,
   boundedViewMessages,
   completeWithinViewCoverage as completeCoverage,
-  pageViewCoverage as pageCoverage,
 } from "./analysisViewCoverage.js";
 
 type LayoutName = BinaryLayout["sections"][number]["name"];
@@ -43,17 +44,10 @@ const layoutUnknowns = (layout: BinaryLayout): readonly string[] => {
   return unknowns;
 };
 
-const layoutNameIndexes = new WeakMap<
-  readonly object[],
-  ReadonlyMap<string, readonly number[]>
->();
-
-const layoutNameIndex = <Row extends { readonly name: LayoutName }>(
-  rows: readonly Row[],
-): ReadonlyMap<string, readonly number[]> | undefined => {
-  if (!isImmutableJsonSnapshot(rows)) return undefined;
-  let index = layoutNameIndexes.get(rows);
-  if (index === undefined) {
+const layoutNameIndex = cachedImmutableJsonIndex(
+  (
+    rows: readonly { readonly name: LayoutName }[],
+  ): ReadonlyMap<string, readonly number[]> => {
     const built = new Map<string, number[]>();
     for (let i = 0; i < rows.length; i += 1) {
       const row = rows[i]!;
@@ -61,18 +55,15 @@ const layoutNameIndex = <Row extends { readonly name: LayoutName }>(
         continue;
       appendToMapList(built, row.name.bytes_base64, i);
     }
-    index = built;
-    layoutNameIndexes.set(rows, index);
-  }
-  return index;
-};
+    return built;
+  },
+);
 
 const namedRowIndices = (
   rows: readonly { readonly name: LayoutName }[],
   name: string,
 ): readonly number[] => {
   const bytes = Buffer.from(name, "utf8");
-  // Display text may replace malformed source bytes or use provider formatting.
   if (bytes.toString("utf8") !== name) return [];
   const encoded = bytes.toString("base64");
   const indexed = layoutNameIndex(rows);
@@ -161,41 +152,30 @@ const layoutSummary = (layout: BinaryLayout) => ({
   limitation_count: layout.limitations.length,
 });
 
-/** Project one layout view without re-running the decoder. */
+const OTHER_VIEW_REQUIREMENTS: ReadonlyMap<AdmittedView["kind"], string> =
+  new Map([
+    ["native", "Native views require analyze_function Evidence."],
+    ["inventory", "Inventory views require artifact Evidence."],
+    ["wasm", "WASM views require inspect_wasm_artifact Evidence."],
+    ["evm", "EVM views require inspect_evm_interface Evidence."],
+  ]);
+
 export const projectBinaryLayoutView = (
   parent: AnalysisViewParent,
   layout: BinaryLayout,
   view: AdmittedView,
 ) => {
   const shared = parentFields(parent, layout);
-  if (view.kind === "native")
-    return invalidAnalysisView(
-      "Native views require analyze_function Evidence.",
-    );
-  if (view.kind === "inventory")
-    return invalidAnalysisView("Inventory views require artifact Evidence.");
-  if (view.kind === "wasm")
-    return invalidAnalysisView(
-      "WASM views require inspect_wasm_artifact Evidence.",
-    );
-  if (view.kind === "evm")
-    return invalidAnalysisView(
-      "EVM views require inspect_evm_interface Evidence.",
-    );
+  const requirement = OTHER_VIEW_REQUIREMENTS.get(view.kind);
+  if (requirement !== undefined) return invalidAnalysisView(requirement);
   if (view.kind === "summary") {
     assertOwnedView<SummaryAnalysisView>(view, "summary");
-    return ok({
-      kind: "summary" as const,
-      view,
-      summary: layoutSummary(layout),
-      coverage: completeCoverage(
-        layout.sections.length +
-          layout.segments.length +
-          layout.symbols.length +
-          layout.relocations.length,
-      ),
-      ...shared,
-    });
+    const examined =
+      layout.sections.length +
+      layout.segments.length +
+      layout.symbols.length +
+      layout.relocations.length;
+    return completeSummaryView(shared, view, layoutSummary(layout), examined);
   }
   if (view.kind === "facet") {
     assertOwnedView<FacetAnalysisView>(view, "facet");
@@ -216,8 +196,6 @@ export const projectBinaryLayoutView = (
     return invalidAnalysisView(
       "modules collection applies to analyze_javascript_application Evidence.",
     );
-  // The validated layout root carries the sealing proof for its collections.
-  // Register only the collection used by an exact-name lookup.
   if (view.kind === "item" && "name" in view.selector)
     immutableJsonSnapshotMember(layout, view.collection);
   const rows = layout[view.collection];
@@ -232,14 +210,16 @@ export const projectBinaryLayoutView = (
       ...shared,
     });
   }
-  const items = rows.slice(view.offset, view.offset + view.limit);
-  return ok({
-    kind: "page" as const,
+  const base = { kind: "page" as const, view, ...shared };
+  type Row = (typeof rows)[number];
+  const page = selectViewPageWithSingleRowFallback<Row, Row>(
+    rows,
     view,
-    items,
-    coverage: pageCoverage(view.offset, items.length, rows.length),
-    ...shared,
-  });
+    { matches: undefined, project: (row) => row },
+    base,
+    `binary layout ${view.collection}`,
+  );
+  return ok({ ...base, ...page });
 };
 
 const selectLayoutItem = (

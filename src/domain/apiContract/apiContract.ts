@@ -2,7 +2,6 @@ import { z } from "zod";
 import { digestSchema, prefixedDigestSchema } from "../digests.js";
 import { localPathStringSchema } from "../localPath.js";
 
-/** Resource allowances, not OpenAPI format limits. */
 export const API_CONTRACT_MAX_FILE_BYTES = 32 * 1024 * 1024;
 export const API_CONTRACT_FACT_BYTES = 32 * 1024 * 1024;
 export const API_CONTRACT_OPERATION = "inspect_api_contract" as const;
@@ -18,7 +17,6 @@ export const apiContractArtifactSchema = z.strictObject({
   bytes: z.int().nonnegative(),
 });
 
-/** Identity is source-scoped; operation_key separately survives source revisions. */
 export const apiContractOperationSchema = z.strictObject({
   operation_id: prefixedDigestSchema("api_operation"),
   operation_key: prefixedDigestSchema("api_operation_key"),
@@ -70,7 +68,7 @@ export const apiContractDiagnosticSchema = z.strictObject({
 
 export const apiContractSchema = z.strictObject({
   contract_id: prefixedDigestSchema("api_contract"),
-  format: z.literal("openapi-json"),
+  format: z.enum(["openapi-json", "openapi-yaml"]),
   openapi: z.string(),
   artifact: apiContractArtifactSchema,
   info: z.strictObject({
@@ -94,7 +92,7 @@ export const apiContractSchema = z.strictObject({
     path_entries_examined: z.int().nonnegative(),
     reference_resolution: z.enum(["not-attempted", "same-document-path-items"]),
     schema_validation: z.literal("not-performed"),
-    duplicate_json_members: z.literal("last-value-wins"),
+    duplicate_json_members: z.enum(["last-value-wins", "rejected"]),
   }),
   limitations: z.array(z.string()),
 });

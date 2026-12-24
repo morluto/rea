@@ -57,8 +57,6 @@ it("leaves existing tool summaries unchanged when a tool is added", () => {
     inputTool("inspect_a"),
     inputTool("inspect_new"),
   ]);
-  // The added tool touches only its own record, so two such PRs cannot
-  // conflict in another tool's file.
   expect(after.inspect_a).toEqual(before.inspect_a);
   expect(describeSummaryChanges(before, after)).toEqual([
     "1 tool schemas gained pattern /^//: inspect_new input",

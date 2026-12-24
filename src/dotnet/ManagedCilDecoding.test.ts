@@ -90,7 +90,6 @@ const fatBody = (il: Buffer) => {
     .methods[0]?.body;
 };
 
-/** Build a tiny method body whose declared IL extent matches its supplied bytes. */
 const tinyBody = (il: readonly number[]) => {
   const bytes = buildManagedPeFixture({
     ilBody: Buffer.from([(il.length << 2) | 0x02, ...il]),
@@ -341,10 +340,6 @@ describe("managed operand extent diagnostics", () => {
     },
   );
 
-  // A width declared too small still passes the extent check when no operand
-  // bytes are present, so the zero-byte cases above cannot catch it. Supplying
-  // one byte less than the real width makes a wrong width let the read run,
-  // which surfaces as the raw Buffer error rather than the diagnostic.
   it.each([
     ["wide variable", Buffer.from([0xfe, 0x09]), 2, "ldarg"],
     ["int32 constant", Buffer.from([0x20]), 4, "ldc.i4"],
@@ -458,12 +453,6 @@ describe("managed CIL prefix completion", () => {
 });
 
 describe("managed complete operand decoding", () => {
-  // The extent check must also reject nothing that fits, so every multi-byte
-  // width is exercised at exactly its own size with a known value. Each body
-  // ends at its operand, so a width declared too large turns a valid operand
-  // into the leaves-method-body diagnostic and these value assertions catch it.
-  // The -0 constants keep the floating-point sign fix covered through this same
-  // path.
   it.each([
     ["wide variable", [0xfe, 0x09], [0x01, 0x00], "variable", "1"],
     ["int32 constant", [0x20], [0x01, 0x00, 0x00, 0x00], "constant", "1"],
@@ -734,7 +723,6 @@ describe("managed exception region prefix boundaries", () => {
   });
 
   it("decodes the no. prefix and keeps it with its opcode", () => {
-    // ldarg.0; no. nullcheck; ldfld 0x04000001; pop; ret
     const il = Buffer.from([2, 0xfe, 0x19, 4, 0x7b, 1, 0, 0, 4, 0x26, 0x2a]);
     expect(
       managedBodyWithRegion({ il, tryLength: 10, handlerOffset: 10 }),

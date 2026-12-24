@@ -1,5 +1,5 @@
 import { appendToMapList } from "../appendToMapList.js";
-import { isImmutableJsonSnapshot } from "../immutableJson.js";
+import { cachedImmutableJsonIndex } from "../immutableJson.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
 import { uniqueSorted } from "../canonicalOrdering.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
@@ -33,7 +33,6 @@ import {
 } from "./javascriptFeatureTraversal.js";
 import { buildJavaScriptNativeHandoffs } from "./javascriptNativeHandoff.js";
 
-/** Pure, authenticated inputs projected by the application service. */
 export interface ApplicationFeatureTraceProjectionInput {
   readonly sourceEvidenceId: string;
   readonly graph: JavaScriptApplicationGraph;
@@ -44,7 +43,6 @@ export interface ApplicationFeatureTraceProjectionInput {
   readonly direction: TraceApplicationFeatureInput["direction"];
 }
 
-/** Trace a literal feature through its complete reachable, authority-preserving JAG. */
 export const traceApplicationFeature = (
   input: ApplicationFeatureTraceProjectionInput,
 ): ApplicationFeatureTraceResult => {
@@ -175,11 +173,6 @@ interface SemanticLabelIndex {
   insensitive?: SemanticLabelCaseCache;
 }
 
-const semanticLabelIndexes = new WeakMap<
-  JavaScriptSemanticGraph,
-  SemanticLabelIndex
->();
-
 const extractNodeLabelTexts = (node: JavaScriptSemanticGraphNode): string[] => {
   const texts: string[] = [];
   if (node.label !== null) texts.push(node.label);
@@ -188,12 +181,8 @@ const extractNodeLabelTexts = (node: JavaScriptSemanticGraphNode): string[] => {
   return texts;
 };
 
-const getSemanticLabelIndex = (
-  graph: JavaScriptSemanticGraph,
-): SemanticLabelIndex | undefined => {
-  if (!isImmutableJsonSnapshot(graph)) return undefined;
-  let index = semanticLabelIndexes.get(graph);
-  if (index === undefined) {
+const getSemanticLabelIndex = cachedImmutableJsonIndex(
+  (graph: JavaScriptSemanticGraph): SemanticLabelIndex => {
     const entries: IndexedSemanticNodeLabels[] = [];
     for (const node of graph.nodes) {
       const rawTexts = extractNodeLabelTexts(node);
@@ -207,11 +196,9 @@ const getSemanticLabelIndex = (
         rawTexts,
       });
     }
-    index = { entries };
-    semanticLabelIndexes.set(graph, index);
-  }
-  return index;
-};
+    return { entries };
+  },
+);
 
 const getSemanticLabelCaseCache = (
   index: SemanticLabelIndex,
@@ -257,7 +244,6 @@ const semanticDiscoveryPage = (
   matches,
 });
 
-/** Semantic discovery is independent of the application graph traversal. */
 const discoverSemanticLabels = (
   input: ApplicationFeatureTraceProjectionInput,
 ): ApplicationFeatureTraceResult["semantic_discovery"] => {

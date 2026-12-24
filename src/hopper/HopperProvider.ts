@@ -4,8 +4,11 @@ import {
   AnalysisCleanupLease,
   ArtifactReaderFailure,
   ArtifactResourceScope,
+  readMachoTargetEncryptionLimitations,
 } from "../resources/index.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
+import { AbortedWait } from "../process/AbortablePromise.js";
+import { MachoEncryptionObservation } from "../providers/MachoEncryptionObservation.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
 import { fileURLToPath } from "node:url";
 
@@ -36,7 +39,14 @@ import type { JsonValue } from "../domain/jsonValue.js";
 import type { Logger } from "pino";
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
-import { AnalysisCapabilityUnavailableError } from "../domain/analysisErrorCore.js";
+import {
+  AnalysisCapabilityUnavailableError,
+  cancelledBy,
+} from "../domain/analysisErrorCore.js";
+import {
+  machoTargetSliceOffset,
+  type MachoProgramInput,
+} from "../domain/apple/machoEncryptionLimitations.js";
 import { err, ok, type Result } from "../domain/result.js";
 import type { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
@@ -68,38 +78,34 @@ import {
   projectHopperAddressReferences,
 } from "./HopperCallerReconciliation.js";
 import { analysisClientFailureForOperation } from "../providers/AnalysisClientFailure.js";
+import {
+  providerSourceCleanupError,
+  sourceReadCleanupFailure,
+} from "../providers/sourceReadCleanupError.js";
+import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 
-import { hopperCapabilities } from "./HopperProviderCapabilities.js";
+import {
+  hopperCapabilities,
+  hopperOperationLimitations,
+} from "./HopperProviderCapabilities.js";
 import {
   HOPPER_LAUNCHER_MISSING_REMEDIATION,
   HOPPER_PROVIDER_IDENTITY,
 } from "./HopperProviderMetadata.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/** Concrete analysis provider backed by REA's private Hopper bridge. */
 export class HopperProvider implements AnalysisProviderCandidate {
   private readonly environment: Readonly<NodeJS.ProcessEnv>;
-  /** The configured launcher, else the one automatic discovery selected. */
   readonly #launcherSpelling: string;
   readonly #launcherPath: string;
   readonly #ownedResources = new ArtifactResourceScope();
   readonly #inspectionOwner = this.#ownedResources.forCloseOwners();
 
-  /**
-   * Host platform, injected so availability and launch-mode decisions can be
-   * exercised for any host rather than only the machine running the suite.
-   * Mirrors `GhidraProvider`, which already threads its installation host's
-   * platform the same way.
-   */
   constructor(
     private readonly config: AppConfig,
     private readonly logger: Logger,
     environment: Readonly<NodeJS.ProcessEnv>,
     private readonly platform: NodeJS.Platform = HOST_PLATFORM.platform,
-    /**
-     * Linux launcher authentication from Hopper setup, supplied by
-     * composition. Without it a Linux launch is refused before Hopper runs.
-     */
     private readonly linuxLauncherVerification?: LinuxHopperLauncherVerification,
   ) {
     this.environment = snapshotEnvironment(environment, platform);
@@ -108,7 +114,6 @@ export class HopperProvider implements AnalysisProviderCandidate {
       platform,
       environment,
     );
-    // Bind lookup once; retain the selected spelling for diagnostics.
     this.#launcherPath = absoluteCallerPath(this.#launcherSpelling);
   }
 
@@ -139,7 +144,6 @@ export class HopperProvider implements AnalysisProviderCandidate {
       };
     try {
       accessSync(this.#launcherPath, constants.X_OK);
-      // A searchable directory, such as an .app bundle, also passes X_OK.
       if (!statSync(this.#launcherPath).isFile())
         throw new TypeError("Hopper launcher is not a regular file");
       return {
@@ -149,7 +153,6 @@ export class HopperProvider implements AnalysisProviderCandidate {
         diagnostics,
       };
     } catch (cause: unknown) {
-      // best-effort cleanup: optional launcher probing; failure means unavailable.
       void cause;
       return {
         status: "unavailable",
@@ -397,14 +400,43 @@ export class HopperProvider implements AnalysisProviderCandidate {
         lease,
       });
     };
+    const machoProgram: MachoProgramInput =
+      this.config.hopperLoaderArgs.length > 0
+        ? {
+            kind: "other-program",
+            reason:
+              "Hopper loaded this image with configured loader arguments, which may rebase it",
+          }
+        : preparedImage !== undefined || target.format === "mach-o"
+          ? { kind: "rea-thin-image-unverified-base", engine: "Hopper" }
+          : { kind: "rea-universal-container", engine: "Hopper" };
+    const encryptionReads = new ArtifactResourceScope();
+    const encryption =
+      machoTargetSliceOffset(target) === undefined
+        ? undefined
+        : new MachoEncryptionObservation((signal) =>
+            encryptionReads.run(() =>
+              readMachoTargetEncryptionLimitations(
+                target,
+                machoProgram,
+                encryptionReads,
+                signal,
+              ),
+            ),
+          );
     const projectExecution = (
       operation: AnalysisOperation,
       normalized: JsonValue,
       rawResult: JsonValue | null = null,
-      reconciliationReason?: string,
+      {
+        reconciliationReason,
+        searchMode = "literal",
+      }: {
+        readonly reconciliationReason?: string | undefined;
+        readonly searchMode?: "literal" | "regex";
+      } = {},
     ) =>
       createAnalysisExecution(normalized, executionProvider, {
-        // Retain the source reply when an adapter-owned projection changes it.
         rawResult,
         ...(reconciliationReason === undefined
           ? {}
@@ -440,9 +472,13 @@ export class HopperProvider implements AnalysisProviderCandidate {
                   ? "REA loaded a digest-verified private executable copy. Evidence identifies the selected original source; Hopper document names describe the private image. The owned image and its Hopper document close together."
                   : "REA loaded a verified thin Mach-O image prepared from the original source. Identity and file offsets refer to the original file. The owned temporary image and its Hopper document close together, including on MCP shutdown.",
               ]),
-          ...(this.capabilities().find(
-            (descriptor) => descriptor.operation === operation,
-          )?.limitations ?? []),
+          ...(encryption?.limitations ?? []),
+          ...hopperOperationLimitations(
+            operation,
+            this.config.regexMatchingDeadline,
+            this.config.regexWorkerHeapRequest,
+            searchMode,
+          ),
           ...(operation === "read_bytes"
             ? [
                 "Hopper byte reads stop at the containing segment's exclusive end; a readable prefix is returned with complete=false when the requested range crosses it.",
@@ -467,6 +503,9 @@ export class HopperProvider implements AnalysisProviderCandidate {
                   "Hopper does not serve this operation.",
                 ),
               );
+            const observed = await encryption?.observe(options?.signal);
+            if (observed instanceof AbortedWait)
+              return err(cancelledBy(operation, observed));
             const willReconcile =
               operation === "procedure_callers" ||
               operation === "analyze_function" ||
@@ -478,7 +517,6 @@ export class HopperProvider implements AnalysisProviderCandidate {
                 : options),
               operation,
             };
-            // The client validates each reply against its method contract.
             const call = <M extends HopperReplyMethod>(method: M) =>
               client.callTool(method, parameters, callOptions);
             if (operation === "list_names") {
@@ -521,10 +559,6 @@ export class HopperProvider implements AnalysisProviderCandidate {
                   : operation === "analyze_function"
                     ? await call("analyze_function")
                     : await call("procedure_references");
-              // A reply outside its contract keeps its raw reply as partial
-              // reconciliation Evidence; other failures return directly.
-              // An address outside every procedure has no forward callers to
-              // reconcile: Hopper's recorded references are the observation.
               if (
                 native.ok &&
                 "target_kind" in native.value &&
@@ -534,9 +568,12 @@ export class HopperProvider implements AnalysisProviderCandidate {
                   projectExecution(
                     operation,
                     projectHopperAddressReferences(native.value),
-                    // Retain the target identity and completeness facts.
                     hopperReplyJson(native.value),
-                    hopperAddressReferencesReason(native.value),
+                    {
+                      reconciliationReason: hopperAddressReferencesReason(
+                        native.value,
+                      ),
+                    },
                   ),
                 );
               let nativeReply: Result<
@@ -570,28 +607,60 @@ export class HopperProvider implements AnalysisProviderCandidate {
                   operation,
                   reconciled.value.result,
                   reconciled.value.rawResult,
-                  reconciled.value.reason,
+                  { reconciliationReason: reconciled.value.reason },
                 ),
               );
             }
-            const result =
+            const usesRegex =
               (operation === "search_strings" ||
                 operation === "search_procedures") &&
-              parameters.mode === "regex"
-                ? await regexSearch.execute(operation, parameters, options)
-                : await call(hopperBridgeMethod(operation));
+              parameters.mode === "regex";
+            const result = usesRegex
+              ? await regexSearch.execute(operation, parameters, options)
+              : await call(hopperBridgeMethod(operation));
             if (!result.ok) return result;
             return ok(
-              projectExecution(operation, hopperReplyJson(result.value)),
+              projectExecution(operation, hopperReplyJson(result.value), null, {
+                searchMode: usesRegex ? "regex" : "literal",
+              }),
             );
           });
         } catch (cause: unknown) {
           if (!(cause instanceof ArtifactReaderFailure)) throw cause;
-          return err(hopperSourceCleanupError(cause, operation));
+          if (cause.cleanup !== undefined || cause.reason === "cancelled")
+            return err(
+              classifyProviderFailure(cause, {
+                providerId: HOPPER_PROVIDER_IDENTITY.id,
+                operation,
+                readCleanup: (read, primary) =>
+                  sourceReadCleanupFailure(
+                    HOPPER_PROVIDER_IDENTITY.id,
+                    read,
+                    primary,
+                    operation,
+                  ),
+                unclassified: () =>
+                  providerSourceCleanupError(
+                    HOPPER_PROVIDER_IDENTITY.id,
+                    cause,
+                    operation,
+                  ),
+              }),
+            );
+          return err(
+            providerSourceCleanupError(
+              HOPPER_PROVIDER_IDENTITY.id,
+              cause,
+              operation,
+            ),
+          );
         }
       },
       executeIfReady: async (operation, parameters, options) => {
-        if (operation !== "list_documents" && operation !== "list_procedures")
+        if (
+          (operation !== "list_documents" && operation !== "list_procedures") ||
+          (encryption !== undefined && encryption.limitations === undefined)
+        )
           return undefined;
         const result = await client.callToolIfReady(
           operation,
@@ -629,12 +698,25 @@ export class HopperProvider implements AnalysisProviderCandidate {
       close: async (options) => {
         await regexSearch.close();
         let descriptors: AnalysisError | undefined;
-        try {
-          await sourceReads.retryCleanup();
-        } catch (cause: unknown) {
-          if (!(cause instanceof ArtifactReaderFailure)) throw cause;
-          descriptors = hopperSourceCleanupError(cause, "close_binary");
-        }
+        for (const scope of [sourceReads, encryptionReads])
+          try {
+            await scope.retryCleanup();
+          } catch (cause: unknown) {
+            if (!(cause instanceof ArtifactReaderFailure)) throw cause;
+            const failure = providerSourceCleanupError(
+              HOPPER_PROVIDER_IDENTITY.id,
+              cause,
+              "close_binary",
+            );
+            descriptors =
+              descriptors === undefined
+                ? failure
+                : analysisErrorWithCleanupDependencies(
+                    descriptors,
+                    failure,
+                    "close_binary",
+                  );
+          }
         const closed = await client.close(options);
         if (descriptors === undefined) return closed;
         return closed.ok
@@ -650,21 +732,3 @@ export class HopperProvider implements AnalysisProviderCandidate {
     };
   }
 }
-
-/** Report descriptor cleanup that is still owned by this Hopper client. */
-const hopperSourceCleanupError = (
-  cause: ArtifactReaderFailure,
-  operation: string,
-): AnalysisError => {
-  const leases = cause.cleanupLeases ?? [];
-  const failure = new ProviderCleanupError(
-    HOPPER_PROVIDER_IDENTITY.id,
-    cause.cleanup?.resources ?? [
-      ...new Set(leases.flatMap((lease) => lease.cleanupResources ?? [])),
-    ],
-    { reason: cause.cleanup?.reason ?? cause.message },
-    { operation, cause },
-  );
-  bindArtifactFileCleanup(cause, failure);
-  return failure;
-};

@@ -1,4 +1,5 @@
 export function isGitHubId(value: unknown): value is string | number;
+export const isRecent: (value: unknown, now: number, maxAge: number) => boolean;
 export interface WorkflowPath {
   readonly file: string;
   readonly ref: string | null;

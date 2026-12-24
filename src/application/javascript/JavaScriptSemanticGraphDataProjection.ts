@@ -5,6 +5,7 @@ import type {
   JavaScriptSemanticRequestOperation,
 } from "../../domain/javascript/javascriptSemanticIr.js";
 import {
+  indexRetainedSemanticNodes,
   retainSemanticGraphNode,
   addSemanticGraphRelation,
   addSemanticGraphUnknown,
@@ -21,15 +22,12 @@ import {
 } from "./JavaScriptSemanticGraphFlowProjection.js";
 import { semanticResourceLimitReason } from "../../domain/javascript/javascriptSemanticResourceLimits.js";
 
-/** Project environment, argv, file, default, and precedence candidates. */
 export const projectSemanticConfiguration = (
   context: SemanticFlowProjectionContext,
 ): void => {
-  const configNodes = new Map(
-    context.ir.configurationOperations.flatMap((operation) => {
-      const node = addConfigurationNode(context, operation);
-      return node === null ? [] : [[operation.configId, node] as const];
-    }),
+  const configNodes = indexRetainedSemanticNodes(
+    context.ir.configurationOperations,
+    (operation) => addConfigurationNode(context, operation),
   );
   for (const operation of context.ir.configurationOperations) {
     const config = configNodes.get(operation.configId);
@@ -109,15 +107,12 @@ const configurationRelation = (
         ? "reads-config"
         : "defaults";
 
-/** Project request construction, field provenance, and response consumers. */
 export const projectSemanticRequests = (
   context: SemanticFlowProjectionContext,
 ): void => {
-  const requestNodes = new Map(
-    context.ir.requestOperations.flatMap((operation) => {
-      const node = addRequestNode(context, operation);
-      return node === null ? [] : [[operation.requestId, node] as const];
-    }),
+  const requestNodes = indexRetainedSemanticNodes(
+    context.ir.requestOperations,
+    (operation) => addRequestNode(context, operation),
   );
   for (const operation of context.ir.requestOperations) {
     const request = requestNodes.get(operation.requestId);
@@ -230,7 +225,6 @@ const projectResponseConsumer = (
   });
 };
 
-/** Project parse, coercion, and validation consumers as static boundaries. */
 export const projectSemanticBoundaries = (
   context: SemanticFlowProjectionContext,
 ): void => {
@@ -255,8 +249,6 @@ export const projectSemanticBoundaries = (
       relation,
       resolution,
     });
-    // The producer only supplies a scalar result binding when this call is
-    // the assigned value itself, rather than an operand of another expression.
     if (operation.resultBindingId !== null)
       addSemanticGraphRelation(context.state, {
         source: boundary,

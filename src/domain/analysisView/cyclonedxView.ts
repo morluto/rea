@@ -33,7 +33,6 @@ import {
   readRustMetadataReport,
 } from "./rustBinaryView.js";
 
-/** Serialized CycloneDX JSON allowance. This view does not page. */
 export const CYCLONEDX_DOCUMENT_BYTE_LIMIT = 1_048_576;
 
 const COMPOSITION_LIMITATION =
@@ -70,7 +69,6 @@ const dependencySchema = z.strictObject({
   dependsOn: z.array(z.string().min(1)),
 });
 
-/** One CycloneDX 1.6 document projected from a single parent. */
 export const cycloneDxDocumentSchema = z.strictObject({
   bomFormat: z.literal("CycloneDX"),
   specVersion: z.literal("1.6"),
@@ -102,12 +100,10 @@ export const cycloneDxDocumentSchema = z.strictObject({
   properties: z.array(propertySchema).min(1),
 });
 
-/** Caller-selected CycloneDX projection. The document is the whole view. */
 export const cycloneDxViewRequestSchema = z.strictObject({
   kind: z.literal("cyclonedx"),
 });
 
-/** Aggregate follows the producer. Records name whether an embedded list was present. */
 export const cycloneDxSourceCoverageSchema = z.strictObject({
   aggregate: z.enum(["incomplete", "unknown"]),
   records: z.enum(["absent", "partial", "present"]),
@@ -133,11 +129,6 @@ type GoModuleIdentity = {
 };
 type GoPackagePath = "qualified" | "no-namespace" | "path-only";
 
-/**
- * Component identity is the replacement when one is recorded, otherwise the
- * module. `original` is that module. Both keep the parsed path, version and
- * sum; a path that cannot name a Package URL does not drop the other fields.
- */
 type PublishedGoModule = {
   readonly component: GoModuleIdentity;
   readonly componentPath: GoPackagePath;
@@ -147,7 +138,6 @@ type PublishedGoModule = {
 
 const CRATES_IO_SOURCE = "crates.io";
 
-/** UUID version 8 derived from the first 16 bytes of the parent Evidence digest. */
 const cycloneDxSerialNumber = (evidenceDigest: string): string => {
   const bytes = Buffer.alloc(16);
   Buffer.from(evidenceDigest.slice(0, 32), "hex").copy(bytes);
@@ -159,9 +149,6 @@ const cycloneDxSerialNumber = (evidenceDigest: string): string => {
 
 const FILE_NAME_UNKNOWN =
   "The parent does not record artifact.file_name; the source host's filename semantics are unknown. The CycloneDX file component retains the complete recorded artifact path as its name.";
-
-const presentSum = (sum: string | null): string | undefined =>
-  sum !== null && sum.length > 0 ? sum : undefined;
 
 const bomRefsFor = (
   purls: readonly (string | undefined)[],
@@ -176,19 +163,9 @@ const bomRefsFor = (
   });
 };
 
-/** First-seen bom-refs, including a recorded self-edge. */
-const uniqueRefs = (refs: readonly (string | undefined)[]): string[] => {
-  const selected = new Set<string>();
-  for (const ref of refs) if (ref !== undefined) selected.add(ref);
-  return [...selected];
-};
-
-/** An empty, `.` or `..` segment: empty, rooted, relative or trailing-slash paths. */
 const UNUSABLE_GO_SEGMENT = /(?:^|\/)\.{0,2}(?:\/|$)/u;
-/** Windows drive-relative and absolute directory syntax. */
 const WINDOWS_DRIVE_PREFIX = /^[A-Za-z]:/u;
 
-/** The Go PURL type requires both a slash-separated namespace and name. */
 const classifyGoPackagePath = (path: string): GoPackagePath => {
   if (
     path.includes("\\") ||
@@ -199,10 +176,6 @@ const classifyGoPackagePath = (path: string): GoPackagePath => {
   return path.includes("/") ? "qualified" : "no-namespace";
 };
 
-/**
- * The parsed replacement is the component when present. Classify each recorded
- * path once so budgeting, references, and diagnostics use the same decision.
- */
 const publishedGoModule = (module: GoModule): PublishedGoModule => {
   const component = module.replacement ?? module;
   const original = module.replacement === null ? null : module;
@@ -215,7 +188,6 @@ const publishedGoModule = (module: GoModule): PublishedGoModule => {
   };
 };
 
-/** Show an empty recorded path instead of dropping it from the unknown. */
 const displayPath = (path: string): string => (path.length === 0 ? '""' : path);
 
 const goIdentityUnknowns = (
@@ -250,26 +222,21 @@ const goComponentProperties = (
   published: PublishedGoModule,
 ): CycloneDxProperty[] => {
   const properties: CycloneDxProperty[] = [];
-  const component = published.component;
-  const sum = presentSum(component.sum);
-  if (sum !== undefined) properties.push({ name: "rea:go:sum", value: sum });
-  const original = published.original;
+  const { component, original } = published;
+  if (component.sum)
+    properties.push({ name: "rea:go:sum", value: component.sum });
   if (original === null) return properties;
   if (published.originalPath === "qualified")
     properties.push({
       name: "rea:go:original",
       value: golangPackageUrl(original.path, original.version),
     });
-  // A Package URL lowercases the path, and a malformed path has none.
   properties.push(
     { name: "rea:go:original-path", value: original.path },
     { name: "rea:go:original-version", value: original.version },
   );
-  const originalSum = presentSum(original.sum);
-  if (originalSum !== undefined)
-    properties.push({ name: "rea:go:original-sum", value: originalSum });
-  // The component name is the replacement path, except an empty path, which
-  // cannot be a CycloneDX name. Keep the recorded path either way.
+  if (original.sum)
+    properties.push({ name: "rea:go:original-sum", value: original.sum });
   if (published.componentPath === "path-only")
     properties.push({
       name: "rea:go:local-replacement",
@@ -295,7 +262,6 @@ const libraryComponent = (
   ...(properties.length > 0 ? { properties: [...properties] } : {}),
 });
 
-/** UTF-8 bytes of a JSON string body. An escape counts as at least two bytes. */
 const jsonTextBytes = (value: string): number => {
   let bytes = Buffer.byteLength(value, "utf8");
   for (let index = 0; index < value.length; index += 1) {
@@ -305,19 +271,13 @@ const jsonTextBytes = (value: string): number => {
   return bytes;
 };
 
-/** The smallest serialized component, before its strings. */
 const EMPTY_COMPONENT_BYTES = JSON.stringify({
   type: "library",
   "bom-ref": "",
   name: "",
 }).length;
-/** A Package URL is the `purl`, the `bom-ref` and a composition entry. */
 const PACKAGE_URL_OCCURRENCES = 3;
 
-/**
- * Lower bound on document bytes, stopping once past the allowance. It reads
- * recorded fields only, so a refusal needs no Package URL or serialization.
- */
 const documentBytesAtLeast = <Row>(
   start: number,
   rows: readonly Row[],
@@ -351,10 +311,6 @@ const documentAllowanceExceeded = (
     ),
   );
 
-/**
- * The artifact hash names a whole universal file, while the inventory covers one
- * image of it. These properties keep that selection in an extracted document.
- */
 const selectedSliceProperties = (
   report: ReportSubject,
 ): CycloneDxProperty[] => {
@@ -390,7 +346,6 @@ const projectSizedDocument = (
   components: CycloneDxDocument["components"],
   dependencies: CycloneDxDocument["dependencies"],
   documentProperties: readonly CycloneDxProperty[],
-  /** Reader-recorded component the binary file is built from; never inferred. */
   subjectRef?: string,
 ): Result<
   {
@@ -423,8 +378,6 @@ const projectSizedDocument = (
   );
   const binaryRef = `sha256:${report.artifact.sha256}`;
   const componentRefs = components.map((component) => component["bom-ref"]);
-  // Use the recorded producer's identity. On collision, the tool-only
-  // prefix keeps the observed file, package, and dependency references intact.
   let tool: CycloneDxDocument["components"][number] | undefined;
   const provider = parent.provider;
   if (provider !== undefined) {
@@ -564,7 +517,6 @@ const projectGoCycloneDx = (
     );
   });
   const mainRef = main == null ? undefined : refs[0];
-  // Empty dependsOn claims absence. That claim is valid only when every module line parsed.
   const dependencies =
     mainRef === undefined ||
     (recorded?.complete === false && dependencyModules.length === 0)
@@ -572,7 +524,7 @@ const projectGoCycloneDx = (
       : [
           {
             ref: mainRef,
-            dependsOn: uniqueRefs(refs.slice(1)),
+            dependsOn: refs.slice(1),
           },
         ];
   const sourceCoverage: SourceCoverage =
@@ -612,25 +564,19 @@ const rustPackageBytes = (pkg: RustPackage): number =>
     ? PACKAGE_URL_OCCURRENCES * packageUrlBytes("cargo", pkg.name, pkg.version)
     : 0);
 
+const rustDependencyTargets = (pkg: RustPackage): number[] => [
+  ...new Set(pkg.dependencies),
+];
+
 const rustScope = (
   kind: RustPackage["kind"],
 ): "required" | "excluded" | undefined =>
   kind === "build" ? "excluded" : kind === "runtime" ? "required" : undefined;
 
-/** `pkg:cargo` resolves to crates.io, so only a crates.io record may claim one. */
 const cratesIoPackageUrl = (pkg: RustPackage): string | undefined =>
   pkg.source === CRATES_IO_SOURCE
     ? cargoPackageUrl(pkg.name, pkg.version)
     : undefined;
-
-const rustIdentityUnknowns = (packages: readonly RustPackage[]): string[] =>
-  packages.flatMap((pkg) =>
-    pkg.source === CRATES_IO_SOURCE
-      ? []
-      : [
-          `Rust package ${pkg.name} ${pkg.version} from source ${pkg.source} has no Package URL because pkg:cargo names a crates.io package.`,
-        ],
-  );
 
 const projectRustCycloneDx = (
   parent: AnalysisViewParent,
@@ -645,39 +591,42 @@ const projectRustCycloneDx = (
     return documentAllowanceExceeded(minimumBytes, "lower_bound");
   const purls = packages.map(cratesIoPackageUrl);
   const refs = bomRefsFor(purls, "rust-package");
-  // Edges expand small indices into full refs, so a report inside its own limit
-  // can describe a document far past V8's string limit. Count before expanding.
   const expandedBytes = documentBytesAtLeast(minimumBytes, packages, (pkg) =>
-    [...new Set(pkg.dependencies)].reduce(
-      (sum, target) => sum + (refs[target]?.length ?? 0),
+    rustDependencyTargets(pkg).reduce(
+      (sum, target) => sum + refs[target]!.length,
       0,
     ),
   );
   if (expandedBytes > CYCLONEDX_DOCUMENT_BYTE_LIMIT)
     return documentAllowanceExceeded(expandedBytes, "lower_bound");
-  const components = packages.map((pkg, index) =>
-    libraryComponent(
-      refs[index]!,
-      pkg.name,
-      pkg.version,
-      purls[index],
-      [
-        { name: "rea:cargo:source", value: pkg.source },
-        {
-          name: "rea:cargo:kind",
-          value: pkg.kind ?? "omitted",
-        },
-      ],
-      rustScope(pkg.kind),
-    ),
-  );
-  const dependencies =
-    packages.length === 0
-      ? undefined
-      : packages.map((pkg, index) => ({
-          ref: refs[index]!,
-          dependsOn: uniqueRefs(pkg.dependencies.map((target) => refs[target])),
-        }));
+  const components: CycloneDxDocument["components"] = [];
+  const dependencies: NonNullable<CycloneDxDocument["dependencies"]> = [];
+  const identityUnknowns: string[] = [];
+  for (const [index, pkg] of packages.entries()) {
+    const ref = refs[index]!;
+    const purl = purls[index];
+    if (purl === undefined)
+      identityUnknowns.push(
+        `Rust package ${pkg.name} ${pkg.version} from source ${pkg.source} has no Package URL because pkg:cargo names a crates.io package.`,
+      );
+    components.push(
+      libraryComponent(
+        ref,
+        pkg.name,
+        pkg.version,
+        purl,
+        [
+          { name: "rea:cargo:source", value: pkg.source },
+          { name: "rea:cargo:kind", value: pkg.kind ?? "omitted" },
+        ],
+        rustScope(pkg.kind),
+      ),
+    );
+    dependencies.push({
+      ref,
+      dependsOn: rustDependencyTargets(pkg).map((target) => refs[target]!),
+    });
+  }
   const metadata = report.auditable_metadata;
   const rootIndex = metadata?.root_package_index ?? null;
   const rootRef = rootIndex === null ? undefined : refs[rootIndex];
@@ -690,17 +639,16 @@ const projectRustCycloneDx = (
     metadata === null
       ? { aggregate: "unknown", records: "absent" }
       : { aggregate: "unknown", records: "present" },
-    [...reportedUnknowns.values, ...rustIdentityUnknowns(packages)],
+    [...reportedUnknowns.values, ...identityUnknowns],
     reportedUnknowns.required,
     [COMPOSITION_LIMITATION, RUST_KIND_LIMITATION],
     components,
-    dependencies,
+    dependencies.length === 0 ? undefined : dependencies,
     rootRef === undefined ? [] : [{ name: "rea:cargo:root", value: rootRef }],
     rootRef,
   );
 };
 
-/** Project one Go or Rust parent into one deterministic CycloneDX 1.6 document. */
 export const projectCycloneDxView = (
   parent: AnalysisViewParent,
   view: z.output<typeof cycloneDxViewRequestSchema>,

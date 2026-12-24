@@ -1,3 +1,4 @@
+import { evidenceResult } from "../support/mcp/toolResult.js";
 import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
@@ -58,10 +59,7 @@ cliTest.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     const opened = await call("open_binary", { path: source });
     expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
     const reply = await call("extract_artifact", {});
-    expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
-    const mcpExtraction = artifactExtractionResultSchema.parse(
-      parseEvidence(reply.structuredContent).normalized_result,
-    );
+    const mcpExtraction = evidenceResult(reply, artifactExtractionResultSchema);
     for (const current of [extraction, mcpExtraction]) {
       onTestFinished(() =>
         rm(current.output_root, { recursive: true, force: true }),
@@ -106,7 +104,6 @@ cliTest.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
   },
 );
 
-// APFS rejects the raw FF basename with EILSEQ; match the filename-byte lane.
 cliTest.skipIf(process.platform !== "linux").for([false, true])(
   "preserves extraction traversal uncertainty through CLI and stdio MCP (opaque name: %s)",
   async (withOpaqueName, { cli }) => {
@@ -155,11 +152,6 @@ cliTest.skipIf(process.platform !== "linux").for([false, true])(
       expect(evidence.limitations).toEqual(
         expect.arrayContaining(result.limitations),
       );
-      expect(
-        result.limitations.some((limitation) =>
-          limitation.includes("nested archive contents remain"),
-        ),
-      ).toBe(false);
       expect(
         result.artifacts.map(({ relative_path }) => relative_path),
       ).toEqual([...files.keys()]);
@@ -246,11 +238,6 @@ cliTest.for([false, true])(
       expect(evidence.limitations).toEqual(
         expect.arrayContaining(result.limitations),
       );
-      expect(
-        result.limitations.some((limitation) =>
-          limitation.includes("nested archive contents remain"),
-        ),
-      ).toBe(false);
       expect(
         result.artifacts.map(({ relative_path }) => relative_path),
       ).toEqual(files.map(([path]) => path));

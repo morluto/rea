@@ -110,8 +110,6 @@ cliTest(
     const app = join(root, "Fixture.app");
     const framework = "Contents/Frameworks/Core.framework";
     const machO = thinMach(0xcffaedfe, 0x0100000c);
-    // Electron and Gecko apps ship frameworks without Versions/: the binary,
-    // _CodeSignature/ and Resources/ sit directly in the .framework.
     const files: [string, string | Uint8Array][] = [
       [
         "Contents/Info.plist",

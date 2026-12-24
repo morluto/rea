@@ -75,10 +75,14 @@ job checks the advertised catalog with every client engine and, in full qualific
 
 To check the archive itself, for example when auditing a release or
 investigating a client report, install the exact qualified archive: the
-`package.tgz` in the release run's `verified-release-package` artifact, which
-the publish job uploads unchanged. A root `npm pack` is not that archive; it
-lacks the release manifest, `npm-shrinkwrap.json` and bundled dependencies. The
-check needs Go and Python 3.10 or later on the host. It runs in a subshell, so
+`package.tgz` in the release run's `verified-release-package` artifact.
+The Linux x64 `package-e2e` job uploads it during full qualification with
+seven days of retention. The npm publisher downloads that same archive.
+If the artifact is missing, check the qualification job and artifact expiry.
+A root `npm pack` lacks the release manifest, `npm-shrinkwrap.json` and bundled
+dependencies.
+
+The check needs Go and Python 3.10 or later on the host. It runs in a subshell, so
 its cleanup trap removes the archive, installed package and Python engines on
 success or failure without replacing your shell's own trap.
 

@@ -24,10 +24,6 @@ permissions:
 
 env:
   HUSKY: "0"
-  # A called workflow sees the caller event, so workflow_call is not an event
-  # name here. Writes when remote_cache_write is set, or on the default branch
-  # for push, schedule, and manual dispatch. Open pull requests stay empty-token
-  # and use the local cache only.
   TURBO_TOKEN: "${{ (inputs.remote_cache_write == true || (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'))) && secrets.TURBO_TOKEN || '' }}"
   TURBO_TEAM: ${{ vars.TURBO_TEAM }}
   TURBO_CACHE: "${{ (inputs.remote_cache_write == true || (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'))) && 'local:rw,remote:rw' || 'local:rw' }}"
@@ -37,11 +33,11 @@ env:
 jobs:
   real-agentenv:
     name: Export and run an environment bundle with the agentenv runner
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
           node-version-file: .nvmrc
@@ -55,17 +51,15 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      # The pinned framework builds its gateway and service-db images only when pulling them from
-      # ghcr.io fails, from public ECR base images; public ECR caps anonymous pulls by data per source
-      # IP and hosted runners share IPs, so such a build can fail here for hours. mirror.gcr.io serves
-      # the same Docker official images under the same digests, so each base image those Dockerfiles
-      # name is pulled there and named as its Dockerfile names it, as the framework's own CI does.
-      # Digest-pinned names are set in containerd, whose images Docker reads only on the containerd
-      # image store; switching stores restarts dockerd, so it happens before anything uses Docker.
       - name: Use the containerd image store
         run: |
           [ -s /etc/docker/daemon.json ] || echo '{}' | sudo tee /etc/docker/daemon.json >/dev/null
-          jq '.features["containerd-snapshotter"] = true' /etc/docker/daemon.json > "$RUNNER_TEMP/daemon.json"
+          jq '
+            .features["containerd-snapshotter"] = true |
+            .["registry-mirrors"] |= (
+              ["https://mirror.gcr.io"] + ((. // []) | map(select(. != "https://mirror.gcr.io")))
+            )
+          ' /etc/docker/daemon.json > "$RUNNER_TEMP/daemon.json"
           sudo mv "$RUNNER_TEMP/daemon.json" /etc/docker/daemon.json
           sudo systemctl restart docker
           docker info --format '{{json .DriverStatus}}' | grep -q io.containerd.snapshotter
@@ -96,5 +90,15 @@ jobs:
               case ${name%@*} in *:*) docker tag "$source" "${image%@*}" ;; esac
               case $image in *@*) sudo ctr --namespace moby images tag "$source" "$image" >/dev/null ;; esac
             done
+      - name: Prepare the exported bundle Node base image
+        shell: bash
+        run: |
+          image="node:$(cat .nvmrc)-bookworm-slim"
+          if docker image inspect "$image" >/dev/null 2>&1; then exit 0; fi
+          if ! docker pull --quiet "$image"; then
+            source="public.ecr.aws/docker/library/$image"
+            docker pull --quiet "$source"
+            docker tag "$source" "$image"
+          fi
       - name: Export a bundle from the source-owned capture and run it with the agentenv runner
         run: npm run verify:agentenv:environment

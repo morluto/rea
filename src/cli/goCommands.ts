@@ -2,13 +2,12 @@ import type { Logger } from "pino";
 
 import { createGoBinaryService } from "../composition/go.js";
 import { GO_TOOL_CONTRACTS } from "../contracts/go/goToolContracts.js";
-import { contractNamed } from "./contractCliDescription.js";
+import { contractNamed, pathWithEvidence } from "./contractCliDescription.js";
 import { registerContractCommand } from "./contractCommand.js";
 import { deliverWithService } from "./contractCommandRunners.js";
 import type { CliInstance } from "./types.js";
 import { UNIVERSAL_SLICE_ARCHITECTURE_FIELD } from "./universalSliceOption.js";
 
-/** Resolve caller paths and inspect static build metadata through the shared workflow. */
 export const registerGoCommands = (cli: CliInstance, logger: Logger): void => {
   const contract = contractNamed(GO_TOOL_CONTRACTS, "inspect_go_binary");
   registerContractCommand(
@@ -18,9 +17,7 @@ export const registerGoCommands = (cli: CliInstance, logger: Logger): void => {
     {
       description:
         "Inspect embedded Go compiler, modules, build settings and optional static (ptr, len) string literals without target execution",
-      positionals: ["path"],
-      callerPaths: ["path"],
-      evidenceDelivery: true,
+      ...pathWithEvidence,
       fields: {
         path: {
           description: "Local ELF, PE, thin Mach-O or universal Mach-O image",

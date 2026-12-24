@@ -1,3 +1,5 @@
+import { stringOrNull as text } from "../../../domain/stringOrNull.js";
+import { prefixedCanonicalId } from "../../../domain/canonicalDigest.js";
 import { decodeStrictUtf8 } from "../../../domain/strictUtf8.js";
 import { getHeapStatistics } from "node:v8";
 import { recordedJsonNumber } from "../../../domain/exactJsonNumber.js";
@@ -32,7 +34,7 @@ import {
   parseCaptureJsonForRetainedTypes,
   type SelectiveCaptureJsonResult,
 } from "../CaptureJson.js";
-import { TraceInventory, traceIdentity } from "./TraceInventory.js";
+import type { TraceInventory } from "./TraceInventory.js";
 import { traceLines, type TraceLineBudget } from "./TraceLines.js";
 import { projectTraceEvent } from "./TraceEventProjection.js";
 
@@ -45,7 +47,6 @@ const RETAINED_TRACE_TYPES: ReadonlySet<string> = new Set([
   "screencast-frame",
 ]);
 
-const text = (value: unknown) => (typeof value === "string" ? value : null);
 const number = (value: unknown) =>
   value instanceof LosslessNumber ? recordedJsonNumber(value.value) : null;
 
@@ -85,7 +86,6 @@ const readRecord = (
     "Playwright trace",
     RETAINED_TRACE_TYPES,
     {
-      // Each parser node is charged against a share of the retained facts.
       maximumNodes: Math.floor(limits.facts_bytes / 256),
       maximumDepth: limits.nesting_depth,
       beforeMaterialize: () => ensureTraceHeapHeadroom(bytes.length, 64),
@@ -110,7 +110,6 @@ interface TraceStreamInput {
   readonly signal?: AbortSignal;
 }
 
-/** A member's facts remain provisional until its ZIP stream verifies CRC and size. */
 class TraceStreamRead {
   readonly stream: TraceStream;
   readonly pending: TraceEvent[] = [];
@@ -120,7 +119,7 @@ class TraceStreamRead {
   constructor(readonly input: TraceStreamInput) {
     const { member, profileKnown } = input;
     this.stream = {
-      stream_id: traceIdentity("trace_stream", member.member_id),
+      stream_id: prefixedCanonicalId("trace_stream", member.member_id),
       member_id: member.member_id,
       role: member.path.endsWith(".network") ? "network" : "trace",
       version: profileKnown ? 10 : null,
@@ -182,7 +181,6 @@ class TraceStreamRead {
         const { name, maximum } = cause.failure.limit;
         if (name !== "nesting-depth" && name !== "parser-nodes") throw cause;
         const nesting = name === "nesting-depth";
-        // Parser nodes are derived from facts_bytes, so that field recovers them.
         throw parseLimitConstraint(
           PLAYWRIGHT_TRACE_OPERATION,
           "memory",
@@ -235,7 +233,10 @@ class TraceStreamRead {
       event = projectTraceEvent(
         raw,
         {
-          event_id: traceIdentity("trace_event", [member.member_id, line.line]),
+          event_id: prefixedCanonicalId("trace_event", [
+            member.member_id,
+            line.line,
+          ]),
           stream_id: this.stream.stream_id,
           ordinal: line.line - 1,
           source: {

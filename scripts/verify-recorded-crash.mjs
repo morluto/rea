@@ -67,7 +67,6 @@ try {
   const core = await createRecordedCore(options);
   sentinel = await startCoreSentinel(options);
   sentinel.assertAlive();
-  // Valid signed ELF PID, outside this Linux host's assignable PID range.
   const unlistedPid = 2 ** 31 - 1;
   const pidMaximum = Number(await readFile("/proc/sys/kernel/pid_max", "utf8"));
   assert.ok(Number.isSafeInteger(pidMaximum) && pidMaximum < unlistedPid);
@@ -174,7 +173,6 @@ try {
       "truncated-owner",
       "nonzero-note-tail",
     ]) {
-      // Damaged recordings are target failures, not invalid requests.
       const error = await basic.inspect(mode, fixtures[name], {
         category: "unsupported_target",
       });
@@ -297,8 +295,6 @@ try {
     ],
   ]) {
     if (name === "wrong-profile") {
-      // Source-owned failure injection changes only the in-memory reported version.
-      // The selected upstream checkout and its installed files remain unchanged.
       await writeFile(
         changes.REA_PWNDBG_GDBINIT,
         `from pathlib import Path\nentry = ${JSON.stringify(environment.REA_PWNDBG_GDBINIT)}\nexec(compile(Path(entry).read_bytes(), entry, 'exec'), {'__name__': '__main__', '__file__': entry})\nimport pwndbg.lib.version\npwndbg.lib.version.__version__ = '0.0.0-source-owned'\n`,
@@ -353,8 +349,6 @@ try {
 } catch (cause) {
   failures.push(cause);
 } finally {
-  // Sessions, the sentinel and any surviving descendant may still use files
-  // under the root, so it is released only after all of them are proven gone.
   for (const session of sessions) root.releaseAfter(() => session.close());
   if (sentinel) root.releaseAfter(() => sentinel.close());
   root.releaseAfter(async () => {
