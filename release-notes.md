@@ -1272,6 +1272,7 @@
 * **nib:** report a cut NIBArchive magic as truncated ([#22004](https://github.com/morluto/rea/issues/22004)) ([b8e58b1](https://github.com/morluto/rea/commit/b8e58b1be5a239b81293b3ef356c5552b0164ab1))
 * **nib:** report a NIBArchive cut before its tables as truncated ([#21243](https://github.com/morluto/rea/issues/21243)) ([7c9a806](https://github.com/morluto/rea/commit/7c9a80631b1c37553bdbd839b77b935a846ccfea))
 * **nix:** bind Node checksums to the pinned release archives ([#23696](https://github.com/morluto/rea/issues/23696)) ([5451fea](https://github.com/morluto/rea/commit/5451fea6eeb1698f69a7e1f554537a245d3cfa36))
+* **nix:** follow launcher symlinks to the selected profile ([#23999](https://github.com/morluto/rea/issues/23999)) ([97b0b5f](https://github.com/morluto/rea/commit/97b0b5f0125f4196bc0ec29ea13118ce61955bdd))
 * **nix:** follow profile generations when launching MCP ([#23631](https://github.com/morluto/rea/issues/23631)) ([eabead8](https://github.com/morluto/rea/commit/eabead8f1c0a3c2af2d54549a58c1bd3b0efda73))
 * **nix:** follow the selected profile when two launchers share a package ([#23722](https://github.com/morluto/rea/issues/23722)) ([69588aa](https://github.com/morluto/rea/commit/69588aa0961f28569bb2f636c8a941b8f720a8b3))
 * **nix:** keep MCP registrations independent of local build links ([#23704](https://github.com/morluto/rea/issues/23704)) ([8f0c9b7](https://github.com/morluto/rea/commit/8f0c9b7f0bfd78e58b801f4d8cf72a6984c9c3f9))
