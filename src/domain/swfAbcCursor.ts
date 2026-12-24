@@ -1,5 +1,5 @@
 import type { BinaryReader } from "./binaryContainer.js";
-import { ScriptStop } from "./swfActionSource.js";
+import { ScriptStop } from "./swfScriptExpressions.js";
 
 export class AbcCursor {
   offset = 0;
@@ -7,6 +7,26 @@ export class AbcCursor {
 
   byte(): number {
     return this.reader.u8(this.offset++);
+  }
+
+  readDebug(op: 0xef | 0xf0 | 0xf1, strings: readonly string[]): void {
+    if (op === 0xef) {
+      this.byte();
+      this.uint();
+      this.byte();
+      this.uint();
+    } else if (op === 0xf0) this.uint();
+    else this.index(strings, false);
+  }
+
+  skipDebug(strings: readonly string[], end = this.reader.bytes.length) {
+    while (this.offset < end) {
+      const op = this.reader.bytes[this.offset];
+      if (op !== 0xef && op !== 0xf0 && op !== 0xf1) return;
+      this.offset++;
+      this.readDebug(op, strings);
+      if (this.offset > end) throw new ScriptStop("malformed", end);
+    }
   }
 
   signed24(): number {

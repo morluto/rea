@@ -2,7 +2,7 @@ import { expect, it, vi } from "vitest";
 import { traceAbc } from "../../tests/fixtures/swfMovie.js";
 import { Budget } from "./budget.js";
 import { inspectAbc } from "./swfAbc.js";
-import { stringValue } from "./swfActionSource.js";
+import { stringValue } from "./swfScriptExpressions.js";
 import { swfScriptMetadataSchema } from "./formatMetadata/swfMetadata.js";
 
 const doubles = Buffer.alloc(24);

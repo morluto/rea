@@ -124,6 +124,18 @@ within both the program header’s `p_filesz` range and the file. A region that
 crosses either bound remains in declared metadata with a range limitation and
 is omitted from extraction.
 
+REA checks file ranges for active segments, including Qualcomm header
+and hash segments marked `PT_NULL`. Other `PT_NULL` rows are inactive.
+The section header table occupies its declared number of records at the
+declared stride, including any padding after each fixed record. A program
+header whose `p_offset` and `p_filesz` run past the file end, slack
+inside the hash segment after the declared MBN image, and bytes after
+the examined segment and header-table ranges are limitations with
+`unknown` coverage, matching the legacy layout's trailing-byte rule.
+Section contents are not walked, so bytes they declare past those
+ranges also keep coverage `unknown`. Keep the original file to examine
+bytes REA leaves outside the extracted regions.
+
 A program header count of 65535 (ELF extended numbering), an entry size
 that is not the ELF class size, or a table past the file end leaves the
 hash segment unknown, and the file stays ELF. A hash segment header that
@@ -143,4 +155,6 @@ a hash segment through inventory and extraction, a truncated hash-segment
 signature, a hash segment that is not an MBN header, program header count
 65535, a wrong entry size, a table past the file end, several hash segments,
 version 6 hash headers cut short, a version 5 segment with a reduced `p_filesz`,
-and a hash count that does not match. Tests use synthetic images.
+a hash count that does not match, ELF trailing bytes, hash-segment slack,
+inactive rows, segment ranges past the file end, padded section headers,
+and tables at and past the file end. Tests use synthetic images.

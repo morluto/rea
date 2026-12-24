@@ -1,6 +1,6 @@
 import type { Budget } from "./budget.js";
 import type { AbcCursor } from "./swfAbcCursor.js";
-import { ScriptStop } from "./swfActionSource.js";
+import { ScriptStop } from "./swfScriptExpressions.js";
 
 interface TypeName {
   base: number;
