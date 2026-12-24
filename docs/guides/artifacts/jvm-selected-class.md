@@ -33,6 +33,17 @@ rea extract-artifact /work/archives/classes.jar \
   --output-root /work/input --json
 ```
 
+If the CLI returns `VALIDATION_ERROR`, check `fieldErrors` before
+looking for a damaged archive. Each `path` identifies what to correct
+in the `--jar-class` argument.
+
+- `jarClass` can indicate malformed JSON, such as a missing closing brace.
+- `jarClass.internal_name` with `missing: false` means the name was
+  supplied. For example, replace `sample.Example` with `sample/Example`.
+- `jarClass.java_release` with `missing: true` means the key was omitted.
+  Explicit `null` gives the same `invalid_type` code with `missing: false`.
+  Supply the intended release as a number, such as `8`.
+
 With MCP, call `open_binary` with the archive path. Then call
 `extract_artifact` with the same selector as `jar_class` and a new
 `output_root`. For a JAR inside a WAR or EAR, extract that JAR by occurrence
@@ -52,6 +63,51 @@ class compiled with `javac --release 8`, expect `major_version` 52 and
 you which JDK ran the decompiler or why a method is missing. If inspection
 also fails, keep the diagnostic and the original digest. A short name or
 a failed export alone does not establish that the input is protected.
+
+### Check which release supplied the class
+
+Suppose a JAR contains `Hello.class` and
+`META-INF/versions/11/Hello.class`. Request the class by its internal
+name and check `normalized_result.artifacts[0].relative_path`.
+
+```sh
+rea extract-artifact demo.jar --jar-class '{"internal_name":"Hello","java_release":17}' \
+  --output-root /work/selected --json
+```
+
+| Main manifest setting  | `java_release` | Extracted relative path            |
+| ---------------------- | -------------- | ---------------------------------- |
+| `Multi-Release: true`  | 8              | `Hello.class`                      |
+| `Multi-Release: true`  | 17             | `META-INF/versions/11/Hello.class` |
+| `Multi-Release: false` | 17             | `Hello.class`                      |
+
+For the second row, inspect `/work/selected/META-INF/versions/11/Hello.class`.
+The output keeps the stored path even though the selector names release 17. Use a fresh output root for each comparison.
+
+### Check a damaged versioned entry after extraction
+
+A successful `--jar-class` extraction can still produce an unreadable
+class. For example, take a multi-release JAR with an intact Java 8
+`Demo.class` at the root and only the first 21 bytes of a Java 17 build
+at `META-INF/versions/17/Demo.class`. Both entries can have
+`hash_status: "verified"` in the archive inventory. Check their
+`artifact_format` values too. Here the base entry is `jvm-class` and the
+short entry is `file`.
+
+Selecting Java 17 writes the 21-byte entry without falling back to the
+base class. In this example, `inspect-jvm-members` on the extracted file
+returns `target_unavailable` with `details.constraint: "file_format_rejected"`.
+To examine the earlier implementation separately, select Java 8 in a
+fresh directory.
+
+```sh
+rea extract-artifact demo.jar --jar-class '{"internal_name":"Demo","java_release":8}' \
+  --output-root "$PWD/selected8" --json
+rea inspect-jvm-members ./selected8/Demo.class --table methods --name count --json
+```
+
+A recovered `count()I` declaration describes only the base class. Keep the
+Java 17 diagnostic with the archive evidence.
 
 ## Find the method
 
@@ -87,6 +143,12 @@ missing.
 | `bytecode.status` is `present` | The class-file offset, length, hex and SHA-256 of the original code array. The code digest excludes exception handlers and other attributes. |
 | `absent`                       | The declaration and flags. An abstract or native method can legitimately lack a `Code` attribute.                                            |
 | `unavailable`                  | The declaration, reported reason and any other readable rows.                                                                                |
+
+An invalid `Code` exception table yields `bytecode.status: "unavailable"`
+with `reason: "malformed-code"`, even when the code array itself is readable.
+The method declaration remains available. The
+[MCP reference](../../reference/mcp-contracts.md#offline-jvm-field-and-method-declarations)
+spells out the exception-table bounds.
 
 For example, in a Java 8 build of `sample/Example`, the instance method
 `public int read(int arg) { return arg + 3; }` produced `1b0660ac`. For a
@@ -229,14 +291,18 @@ arrays in `Document.class` stay the same across both views.
 ### A Java 8 bridge method
 
 For a class `sample/Word` that implements `Comparable<Word>`, check
-both forms of `compareTo` before reporting that one is missing.
+both forms of `compareTo` before reporting that one is missing. From
+the repository root, compile the fixture into a fresh directory. The
+`sample` package adds a directory under the `-d` output root.
 
 ```sh
-rea inspect-jvm-members ./input/Word.class --table methods --name compareTo --include-bytecode --json
+javac --release 8 -g:none -d ./input tests/fixtures/jvm/Word.java
+rea inspect-jvm-members ./input/sample/Word.class --table methods --name compareTo --include-bytecode --json
 ```
 
-In a fixture compiled with `javac --release 8 -g:none`, the typed method
-had descriptor `(Lsample/Word;)I`. The compiler also emitted a method with
+In `normalized_result.items`, compare `descriptor`, `access_flag_names`
+and `bytecode.byte_length` for the two rows. The typed method has
+descriptor `(Lsample/Word;)I`. The compiler also emitted a method with
 descriptor `(Ljava/lang/Object;)I` and flags `bridge` and `synthetic`.
 Its bytecode casts the argument to `Word` and calls the typed method.
 

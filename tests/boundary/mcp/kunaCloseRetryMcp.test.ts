@@ -1,15 +1,16 @@
-import { readFile, readdir, writeFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import type { Client } from "@modelcontextprotocol/client";
 import { expect, it as test, vi } from "vitest";
 
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { analysisErrorRemediationAction } from "../../../src/domain/analysisErrorPresentation.js";
 import { cleanupRetryRemediation } from "../../../src/domain/analysisErrorRecovery.js";
-import { silentLogger } from "../../../src/logger.js";
-import { createServer } from "../../../src/server/createServer.js";
+import { elfNoteFixture } from "../../../src/native/elf/ElfNotes.fixture.js";
+import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
 import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
+import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import {
@@ -18,50 +19,197 @@ import {
   unprovenCleanupLauncher,
 } from "../providers/kuna/kunaSessionFixture.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { fakeKunaCalls } from "../providers/kuna/fakeKuna.js";
 
 const it = test.skipIf(process.platform === "win32");
 
-const elfProgram = (): Buffer => {
-  const header = Buffer.alloc(64);
-  header.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1], 0);
-  header.writeUInt16LE(3, 16);
-  header.writeUInt16LE(0x3e, 18);
-  header.writeUInt32LE(1, 20);
-  header.writeUInt16LE(header.length, 52);
-  return header;
+const retainedCommand = async (
+  command: "decompile-graph" | "decompile-project" | "--version",
+  profile: "compact" | "off" = "off",
+  project: "hang" | "exit-failure" = "hang",
+) => {
+  let holdVersionStop = false;
+  const unproven = unprovenCleanupLauncher(command);
+  const fixture = await kunaSession(
+    "rea-kuna-close-retry-mcp-",
+    command === "decompile-graph" ? { graph: "hang" } : { project },
+    command === "decompile-graph" ? { REA_KUNA_PROJECT_TIMEOUT_MS: "500" } : {},
+    (options) =>
+      command === "--version" && !holdVersionStop
+        ? spawnOwnedProviderProcess(options)
+        : unproven.launcher(options),
+    undefined,
+    {
+      bytes: elfNoteFixture({ bits: 64, type: 2 }),
+      format: "elf",
+      architecture: "x86_64",
+    },
+  );
+  const { client } = await createApplicationMcpHarness({
+    session: createTestBinarySession(fixture.provider),
+    serverOptions: { environment: { REA_MCP_OUTPUT_SCHEMA_PROFILE: profile } },
+    schemaValidator: createMcpSchemaValidation(),
+  });
+  const call = (name: string, args: Record<string, unknown> = {}) =>
+    client.callTool({ name, arguments: args }, { timeout: 10000 });
+  return {
+    unproven,
+    fixture,
+    program: fixture.target.path,
+    client,
+    call,
+    holdProbe: () => {
+      holdVersionStop = true;
+    },
+  };
 };
 
-const sessionStatus = async (client: Client) =>
+const sessionStatus = async (
+  client: Client,
+  detail: "summary" | "complete" = "summary",
+) =>
   toolContract("binary_session").outputSchema.parse(
-    (await client.callTool({ name: "binary_session", arguments: {} }))
+    (await client.callTool({ name: "binary_session", arguments: { detail } }))
       .structuredContent,
   ).result;
 
+it.each([
+  ["procedure_callees", { procedure: "main" }, "compact"],
+  ["get_call_graph", { address: "0x1000", direction: "forward" }, "off"],
+  [
+    "trace_call_path",
+    { start: "main", goal: "parse", direction: "forward" },
+    "compact",
+  ],
+] as const)(
+  "reports the active command owner after %s cannot confirm a stop",
+  async (name, args, profile) => {
+    const { unproven, fixture, program, client, call } = await retainedCommand(
+      "decompile-graph",
+      profile,
+    );
+    try {
+      expect((await call("open_binary", { path: program })).isError).not.toBe(
+        true,
+      );
+      const initial = await sessionStatus(client);
+      expect(initial).toMatchObject({ open: true, cleanup_pending: false });
+      expect(initial).not.toHaveProperty("active_command_cleanup");
+      expect(parseMcpToolError(await call(name, args)).error.code).toBe(
+        "cleanup_incomplete",
+      );
+      const calls = await fakeKunaCalls(fixture.kuna);
+      expect(
+        calls.filter(({ argv }) => argv[0] === "decompile-graph"),
+      ).toHaveLength(1);
+      for (const detail of ["summary", "complete"] as const) {
+        const active = await sessionStatus(client, detail);
+        expect(active).toMatchObject({
+          open: true,
+          cleanup_pending: true,
+          active_command_cleanup: {
+            providers: [{ provider_id: "kuna", unconfirmed_stops: 1 }],
+            close_operation: "close_binary",
+          },
+        });
+        expect(active).not.toHaveProperty("cleanup_retry");
+      }
+      expect(await fakeKunaCalls(fixture.kuna)).toEqual(calls);
+      expect(parseMcpToolError(await call("close_binary")).error.code).toBe(
+        "cleanup_incomplete",
+      );
+      const retired = await sessionStatus(client);
+      expect(retired).toMatchObject({
+        open: false,
+        cleanup_pending: true,
+        cleanup_retry: { operation: "close_binary" },
+      });
+      expect(retired).not.toHaveProperty("active_command_cleanup");
+      unproven.release();
+      expect((await call("close_binary")).isError).not.toBe(true);
+      const done = await sessionStatus(client);
+      expect(done).toMatchObject({ open: false, cleanup_pending: false });
+      expect(done).not.toHaveProperty("active_command_cleanup");
+      expect(done).not.toHaveProperty("cleanup_retry");
+    } finally {
+      unproven.release();
+    }
+  },
+);
+
+it("observes the retained lazy version probe without issuing another probe", async () => {
+  const { unproven, fixture, program, client, call, holdProbe } =
+    await retainedCommand("--version", "compact");
+  try {
+    expect((await call("open_binary", { path: program })).isError).not.toBe(
+      true,
+    );
+    holdProbe();
+    const before = await fakeKunaCalls(fixture.kuna);
+    const result = await call("list_strings");
+    expect(result.isError).toBe(true);
+    const calls = await fakeKunaCalls(fixture.kuna);
+    expect(calls.slice(before.length).map(({ argv }) => argv[0])).toEqual([
+      "--version",
+    ]);
+    expect(await sessionStatus(client)).toMatchObject({
+      open: true,
+      cleanup_pending: true,
+      active_command_cleanup: {
+        providers: [{ provider_id: "kuna", unconfirmed_stops: 1 }],
+        close_operation: "close_binary",
+      },
+    });
+    expect(await fakeKunaCalls(fixture.kuna)).toEqual(calls);
+    expect((await call("close_binary")).isError).toBe(true);
+    unproven.release();
+    expect((await call("close_binary")).isError).not.toBe(true);
+    expect(await sessionStatus(client)).toMatchObject({
+      open: false,
+      cleanup_pending: false,
+    });
+  } finally {
+    unproven.release();
+  }
+});
+
+it("reports a retained background export for the active project before close", async () => {
+  const { unproven, fixture, program, client, call } = await retainedCommand(
+    "decompile-project",
+    "off",
+    "exit-failure",
+  );
+  try {
+    expect((await call("open_binary", { path: program })).isError).not.toBe(
+      true,
+    );
+    await call("procedure_pseudo_code", { procedure: "main" });
+    await expect
+      .poll(() => fixture.provider.hasPendingOwnedResources())
+      .toBe(true);
+    expect(await sessionStatus(client)).toMatchObject({
+      open: true,
+      cleanup_pending: true,
+      active_command_cleanup: {
+        providers: [{ provider_id: "kuna", unconfirmed_stops: 1 }],
+        close_operation: "close_binary",
+      },
+    });
+    expect(await exportsOf(fixture.kuna)).toHaveLength(1);
+    unproven.release();
+    expect((await call("close_binary")).isError).not.toBe(true);
+    expect(await sessionStatus(client)).toMatchObject({
+      open: false,
+      cleanup_pending: false,
+    });
+  } finally {
+    unproven.release();
+  }
+});
+
 it("names the same-connection close_binary retry for an unproven Kuna export stop", async () => {
-  const unproven = unprovenCleanupLauncher("decompile-project");
-  const fixture = await kunaSession(
-    "rea-kuna-close-retry-mcp-",
-    { project: "hang" },
-    {},
-    unproven.launcher,
-  );
-  const session = createTestBinarySession(fixture.provider);
-  const server = createServer(
-    { kind: "session", session },
-    { logger: silentLogger },
-  );
-  const client = new Client(
-    { name: "kuna-close-retry", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
-  const call = (name: string, arguments_: Record<string, unknown> = {}) =>
-    client.callTool({ name, arguments: arguments_ });
-  const program = join(fixture.root, "program.elf");
-  await writeFile(program, elfProgram());
+  const { unproven, fixture, program, client, call } =
+    await retainedCommand("decompile-project");
   const targetBytes = await readFile(program);
   const delivery = vi.spyOn(
     ToolResultDelivery.prototype,
@@ -135,9 +283,5 @@ it("names the same-connection close_binary retry for an unproven Kuna export sto
   } finally {
     delivery.mockRestore();
     unproven.release();
-    await client.close();
-    await server.close();
-    const closed = await session.close();
-    if (!closed.ok) throw closed.error;
   }
 });

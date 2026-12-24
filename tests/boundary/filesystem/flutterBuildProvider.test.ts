@@ -615,6 +615,38 @@ it("projects each payload shape through the owned snapshot", async () => {
   expect(negative.coverage).toBe("complete");
 });
 
+it("detects a Flutter build that ships the engine without an AOT payload", async () => {
+  const path = await buildApk("jit.apk", [
+    { path: "lib/arm64-v8a/libflutter.so", bytes: libflutter() },
+    {
+      path: "assets/flutter_assets/kernel_blob.bin",
+      bytes: Buffer.from("kernel"),
+    },
+  ]);
+  const provider = new FlutterBuildProvider();
+  onTestFinished(() => provider.close());
+  const result = await provider.execute({
+    operation: "identify_flutter_build",
+    input: { path },
+  });
+  if (!result.ok) throw result.error;
+  const value = flutterResultSchemas.identify_flutter_build.parse(
+    result.value.result,
+  );
+  expect(value.flutter_detected).toBe(true);
+  expect(value.coverage).toBe("partial");
+  expect(value.abis).toMatchObject([
+    {
+      abi: "arm64-v8a",
+      libapp: { present: false },
+      libflutter: { present: true },
+    },
+  ]);
+  expect(result.value.limitations).toContain(
+    "No lib/*/libapp.so was found; the target does not carry a Flutter AOT payload",
+  );
+});
+
 it("refuses an APK without a Dart payload", async () => {
   const apk = await buildApk("noflutter.apk", [
     { path: "classes.dex", bytes: Buffer.from("dex\n0123456789") },

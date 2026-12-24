@@ -7,6 +7,98 @@ import { cliTest } from "../../support/cli/cliFixture.js";
 import { registrationEnvironment } from "../../support/cli/registrationEnvironment.js";
 
 cliTest(
+  "bare help checks the saved configuration while explicit help remains available",
+  async ({ cli }) => {
+    const home = await createTestTempDirectory("rea-config-root-help-");
+    const xdg = join(home, ".config");
+    const file = join(xdg, "rea", "rea.json");
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, "{ broken");
+    const run = (args: readonly string[]) =>
+      cli.run({
+        arguments: args,
+        environment: { HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: xdg },
+        freshProcess: true,
+      });
+    const bare = await run([]);
+    expect(bare.exitCode).toBe(1);
+    expect(bare.stderr).toContain(file);
+    expect(bare.stdout).toBe("");
+    const help = await run(["--help"]);
+    expect(help.exitCode, help.stderr).toBe(0);
+    expect(help.stdout).toContain("Usage: rea <command>");
+  },
+);
+
+cliTest("rejects JSON Lines before creating a config file", async ({ cli }) => {
+  const home = await createTestTempDirectory("rea-config-jsonl-");
+  const xdg = join(home, ".config");
+  const result = await cli.run({
+    arguments: [
+      "config",
+      "--set",
+      `REA_WABT_BIN_DIRECTORY=${join(home, "bin")}`,
+      "--format=jsonl",
+    ],
+    cwd: home,
+    environment: { HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: xdg },
+    freshProcess: true,
+  });
+  expect(result.exitCode).toBe(1);
+  await expect(lstat(join(xdg, "rea", "rea.json"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+  expect(JSON.parse(result.stdout)).toMatchObject({
+    type: "error",
+    result: { error: { code: "UNSUPPORTED_OUTPUT_COMBINATION" } },
+  });
+});
+
+cliTest(
+  "rejects table output before removing a saved config setting",
+  async ({ cli }) => {
+    const home = await createTestTempDirectory("rea-config-table-");
+    const xdg = join(home, ".config");
+    const file = join(xdg, "rea", "rea.json");
+    const setting = "REA_WABT_BIN_DIRECTORY";
+    const original = JSON.stringify({ [setting]: join(home, "bin") });
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, original);
+    const run = (format: string, ...flags: string[]) =>
+      cli.run({
+        arguments: [
+          "config",
+          "--unset",
+          setting,
+          `--format=${format}`,
+          ...flags,
+        ],
+        cwd: home,
+        environment: { HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: xdg },
+        freshProcess: true,
+      });
+    for (const format of ["csv", "tsv"]) {
+      const result = await run(
+        format,
+        "--filter-output",
+        "removed",
+        "--columns",
+        "name",
+      );
+      expect(result.exitCode).toBe(1);
+      expect(await readFile(file, "utf8")).toBe(original);
+      expect(result.json).toMatchObject({
+        error: { code: "UNSUPPORTED_OUTPUT_COMBINATION" },
+        remediation: { action: expect.stringContaining("--format json") },
+      });
+    }
+    const retry = await run("json");
+    expect(retry.exitCode).toBe(0);
+    expect(retry.json).toMatchObject({ removed: [setting] });
+  },
+);
+
+cliTest(
   "persists the WABT directory and reports configuration origins",
   async ({ cli }) => {
     const home = await createTestTempDirectory("rea-wabt-config-");
@@ -171,7 +263,7 @@ cliTest(
       .soft((await run(["config", "--json"], emptyOverride)).json)
       .toMatchObject({ settings: { JAVA_HOME: effective } });
     const invalidJava = await run(["mcp"], emptyOverride);
-    expect(invalidJava.exitCode).toBe(1);
+    expect(invalidJava.exitCode).toBe(0);
     expect(invalidJava.stderr).toContain("JAVA_HOME");
 
     if (process.platform === "darwin" || process.platform === "linux") {
@@ -630,7 +722,11 @@ describe("rea config request recovery", () => {
     "distinguishes an invalid edit from environment and file errors",
     async ({ cli }) => {
       const home = await createTestTempDirectory("rea-config-origin-");
-      const run = (args: string[], java?: string) =>
+      const run = (
+        args: string[],
+        java?: string,
+        extra: NodeJS.ProcessEnv = {},
+      ) =>
         cli.run({
           arguments: [...args, "--json"],
           cwd: home,
@@ -639,6 +735,7 @@ describe("rea config request recovery", () => {
             USERPROFILE: home,
             XDG_CONFIG_HOME: home,
             JAVA_HOME: java,
+            ...extra,
           },
           freshProcess: true,
         });
@@ -666,13 +763,29 @@ describe("rea config request recovery", () => {
         source: "config",
       });
 
-      const environment = await run(["providers"], "relative");
+      const refused = await run(["providers"], "relative");
+      expect(refused.exitCode, refused.stderr).toBe(0);
+      expect(refused.json).toMatchObject({
+        analysis_provider_candidates: expect.arrayContaining([
+          expect.objectContaining({
+            provider: expect.objectContaining({ id: "ghidra" }),
+            availability: expect.objectContaining({
+              code: "open_options_invalid",
+              remediation: expect.stringContaining("JAVA_HOME"),
+            }),
+          }),
+        ]),
+      });
+
+      const environment = await run(["providers"], undefined, {
+        HOPPER_LOADER_ARGS_JSON: "{",
+      });
       expect(environment.exitCode).toBe(1);
       expect(environment.json).toMatchObject({
         error: {
           code: "configuration_invalid",
           remediation: { action: expect.stringContaining("environment") },
-          details: { settings: [{ setting: "JAVA_HOME" }] },
+          details: { settings: [{ setting: "HOPPER_LOADER_ARGS_JSON" }] },
         },
       });
       const path = join(home, "rea", "rea.json");

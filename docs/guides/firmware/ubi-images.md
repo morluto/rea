@@ -75,13 +75,28 @@ inventory names that limitation. With no valid copy the image is refused.
 
 Each volume is an occurrence at `volumes/<name>`. Names keep letters, digits,
 `.`, `_` and `-`; other runs become `_`, leading dots are dropped, an empty
-name becomes `volume-<id>`, and a repeated name gets a `-<n>` suffix. Volume
+name becomes `volume-<id>`, and a name that collides with an already used
+occurrence name gets a `-<n>` suffix. Volume
 `format_metadata` (kind `ubi-volume`) records the volume id, name, `dynamic`
 or `static` type, `reserved_pebs`, `alignment`, `data_pad`, the update marker,
 flags (with `autoresize`), the usable LEB size, `used_ebs` for static volumes,
 mapped, stale and missing LEB counts, and the reassembled `data_bytes`.
 Names are decoded as UTF-8; when that replaces invalid bytes,
 `name_bytes_hex` keeps the stored bytes, and it is null otherwise.
+
+### Repeated stored names are refused
+
+A volume table copy whose records repeat the same stored name is a layout
+error. The reason names both record ids, for example
+`records 0 and 1 have the same name`. When the other copy is valid, inventory
+uses it and reports that only one valid volume table copy was found. When
+neither copy is valid, inspection fails as `malformed` and reports each
+copy's reason, such as `no valid volume table (copy 0: ...; copy 1: ...)`.
+
+The `-<n>` suffix instead separates distinct stored names whose sanitized
+occurrence names collide. For example, the table may contain both `a/b` and
+`a_b`: they are written as `volumes/a_b` and `volumes/a_b-1`, while each
+volume's stored `name` keeps its original spelling.
 
 The summary view keeps the root scalars under kind `ubi-image-summary` and
 replaces the `volumes` array with `volume_count` and
@@ -91,14 +106,53 @@ replaces the `volumes` array with `volume_count` and
 
 For each `(vol_id, lnum)` the copy with the highest `sqnum` wins; older
 copies are counted as stale. Two copies with the same `sqnum` refuse the
-image, as in Linux UBI, since neither is newer. As in Linux UBI, a newer copy whose `copy_flag`
-marks a wear-leveling copy wins only when its data matches its VID
-`data_crc`; otherwise the older copy is used and the inventory names that
-limitation. A static volume holds LEBs `0` to
+image, as in Linux UBI, since neither is newer. A newer wear-leveling
+copy (`copy_flag` set) wins only when its data matches its VID `data_crc`.
+If it fails that check and the older block is also a wear-leveling copy,
+the older copy must pass its own check before REA can use it.
+
+A static volume holds LEBs `0` to
 `used_ebs - 1`, each contributing its VID `data_size` bytes, so the last LEB
 stops at its stored size. A dynamic volume holds full usable LEBs
 (`leb_size - data_pad`) from LEB 0 to its highest mapped LEB; trailing
 unmapped LEBs are not part of the output.
+
+### Check which wear-leveling copy survived
+
+A mapped LEB can still be unreadable. For example, take a dynamic volume
+with just LEB 0, stored in two wear-leveling copies at PEB 2 and PEB 3.
+PEB 3 has the higher `sqnum`. In each case below, `mapped_leb_count` is 1
+and `missing_leb_count` is 0.
+
+| Copies passing the data CRC check | `source_ranges` | `hash_status` |
+| --------------------------------- | --------------- | ------------- |
+| Both                              | PEB 3           | `verified`    |
+| Only PEB 2                        | PEB 2           | `verified`    |
+| Neither                           | Empty           | `unavailable` |
+
+When neither copy passes, the volume stays listed with `extractable: false`
+and `data_bytes: null`. Check those fields before treating a volume with
+no missing blocks as ready to extract.
+
+### Trace extracted bytes to physical eraseblocks
+
+A reassembled volume can have `source_location: null`. Check the
+volume's `format_metadata.source_ranges` for the physical offsets that
+contributed bytes. Follow logical block order (`lnum`) even when the
+offsets decrease.
+
+For example, a dynamic volume with two mapped LEBs of 1,920 usable bytes
+each can have these ranges after a stale copy of LEB 0 is discarded.
+
+| `lnum` | `peb` | Image `offset` | Offset in extracted volume |
+| ------ | ----- | -------------- | -------------------------- |
+| 0      | 7     | 14464          | 0                          |
+| 1      | 5     | 10368          | 1920                       |
+
+Byte 1,925 in the extracted volume comes from image offset 10,373.
+Sorting by physical offset would reverse the two blocks.
+
+### Missing or inconsistent blocks
 
 A missing LEB inside that range refuses the volume with a named limitation
 and `hash_status: unavailable`; REA does not fill the gap with `0xFF` or

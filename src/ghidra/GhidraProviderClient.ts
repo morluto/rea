@@ -200,6 +200,7 @@ export type GhidraProviderClientFactory = (
     Pick<
       GhidraClient,
       | "callToolIfReady"
+      | "cancellationResets"
       | "checkpointRestore"
       | "operationHealthSnapshot"
       | "unsavedCloseReport"
@@ -945,9 +946,7 @@ export const createGhidraProviderClient = (input: {
       signal,
     );
     if (!read.ok)
-      return read.error.cleanupFailure === undefined
-        ? {}
-        : { cleanupFailure: read.error.cleanupFailure };
+      return read.error.cleanupIncomplete ? { cleanupFailure: read.error } : {};
     if (read.value === undefined) return {};
     const { address, fileOffset } = read.value;
     const observed = await client.callTool(
@@ -961,9 +960,9 @@ export const createGhidraProviderClient = (input: {
       signal === undefined ? undefined : { signal },
     );
     if (!observed.ok)
-      return observed.error.cleanupFailure === undefined
-        ? {}
-        : { cleanupFailure: observed.error.cleanupFailure };
+      return observed.error.cleanupIncomplete
+        ? { cleanupFailure: observed.error }
+        : {};
     // This lookup can also resolve a containing function. Only its exact
     // entry can substantiate the candidate derived from LC_MAIN.
     if (observed.value !== address) return {};
@@ -1593,6 +1592,20 @@ export const createGhidraProviderClient = (input: {
     },
     operationHealthSnapshot: () => client.operationHealthSnapshot?.(),
     unsavedCloseReport: () => client.unsavedCloseReport?.() ?? null,
+    sessionResets: () => {
+      const count = client.cancellationResets ?? 0;
+      return count === 0
+        ? []
+        : [
+            {
+              provider_id: committedProfile.provider.id,
+              reason: "active_request_cancelled",
+              count,
+              remediation:
+                "Cancellation forced a Ghidra Program reset. Earlier Evidence is historical. Check the current names, comments and types before reapplying any missing unsaved edits.",
+            },
+          ];
+    },
     runtimeLineageSnapshots: () => {
       const observation = client.runtimeLineage?.() ?? null;
       return observation === null

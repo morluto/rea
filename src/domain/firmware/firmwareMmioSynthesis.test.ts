@@ -455,6 +455,53 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
       expect(overrideLimit.error.failure.kind).toBe("limit");
   });
 
+  it("expands CMSIS-SVD peripheral arrays, resolves derivedFrom by the array name, skips invalid arrays, and charges each instance", () => {
+    const svd = parseSvdPeripheralMap(`
+      <device><peripherals>
+        <peripheral>
+          <dim>2</dim><dimIncrement>0x1000</dimIncrement>
+          <name>CAN[%s]</name><baseAddress>0x40006000</baseAddress>
+          <registers><register><name>MCR</name><addressOffset>0x0</addressOffset></register></registers>
+        </peripheral>
+        <peripheral derivedFrom="CAN[%s]">
+          <name>CANFD</name><baseAddress>0x40009000</baseAddress>
+        </peripheral>
+        <peripheral>
+          <dim>2</dim>
+          <name>BAD[%s]</name><baseAddress>0x50000000</baseAddress>
+        </peripheral>
+      </peripherals></device>
+    `);
+    expect(svd.ok).toBe(true);
+    if (!svd.ok) return;
+    expect(svd.value.peripherals.map((p) => p.name)).toEqual([
+      "CAN[0]",
+      "CAN[1]",
+      "CANFD",
+    ]);
+    expect(svd.value.skipped).toEqual([
+      "Skipped CMSIS-SVD <peripheral> array BAD[%s] without a valid positive <dim> and <dimIncrement>.",
+    ]);
+    expect(matchSvdAddress(svd.value.peripherals, 0x4000_7000n)).toMatchObject({
+      peripheralName: "CAN[1]",
+      peripheralBase: 0x4000_7000n,
+      registerName: "MCR",
+    });
+    expect(matchSvdAddress(svd.value.peripherals, 0x4000_9000n)).toMatchObject({
+      peripheralName: "CANFD",
+      registerName: "MCR",
+    });
+
+    const oversized = parseSvdPeripheralMap(
+      `<device><peripherals><peripheral><dim>4294967295</dim><dimIncrement>4</dimIncrement><name>P[%s]</name><baseAddress>0</baseAddress></peripheral></peripherals></device>`,
+      { maxExpandedChars: 4096 },
+    );
+    expect(oversized.ok).toBe(false);
+    if (!oversized.ok) {
+      expect(oversized.error.failure.kind).toBe("limit");
+    }
+  });
+
   it("enforces producer age across ADDI chains, preserves zero immediates, tracks PowerPC r0/LWZU, and invalidates overwritten/branching state", () => {
     const chain = Buffer.alloc(24, 0);
     chain.writeUInt32LE(encodeRiscvU(0x37, 10, 0x40004), 0); // LUI a0, 0x40004 (age 0)

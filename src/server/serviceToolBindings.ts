@@ -4,7 +4,6 @@ import type {
   ApktoolResourceAnalysisService,
   FlutterBuildAnalysisService,
   JebAnalysisService,
-  PcapAnalysisService,
 } from "../application/ProviderOperationServices.js";
 import type { AdbDeviceAnalysisService } from "../application/adb/AdbDeviceAnalysisService.js";
 import type { AnalysisSettings } from "../application/AnalysisSettings.js";
@@ -29,17 +28,20 @@ import {
 import type { AnalysisViewRetention } from "../application/analysisView/AnalysisViewRetention.js";
 import { z } from "zod";
 import { analysisViewSourceSchema } from "../domain/analysisView/analysisViewRequest.js";
-import type { PacketCaptureService } from "../application/captures/PacketCaptureService.js";
+import {
+  bindPacketCaptureTools,
+  bindPcapAnalysisTools,
+} from "./captures/packetCaptureToolBindings.js";
 import type { FirmwareAnalysisService } from "../application/firmware/FirmwareAnalysisService.js";
 import { recordEvidenceSources } from "../application/investigation/recordEvidenceSources.js";
 import type { JavaScriptRecoveryService } from "../application/javascript/JavaScriptRecoveryService.js";
-import type { SignalRecordingService } from "../application/signals/SignalRecordingService.js";
+import { bindSignalRecordingTools } from "./signals/signalRecordingToolBindings.js";
 import { OFFLINE_INSPECTION_TOOL_BINDINGS } from "./offlineInspectionToolBindings.js";
 import type { BinarySessionPort } from "../application/binary/BinarySessionPort.js";
 import type { WorkflowSession } from "../application/SessionWorkflowEvidence.js";
 import type { WebModuleTraceService } from "../application/WebModuleTraceService.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
-import type { WebSourceLocationService } from "../application/WebSourceLocationService.js";
+import { bindWebSourceLocationTools } from "./webSourceLocationToolBindings.js";
 import { toolContract } from "../contracts/toolContracts.js";
 import { redactExplicitFailure } from "../domain/explicitSensitiveFailure.js";
 import { parseAnalysisInput } from "../application/AnalysisInput.js";
@@ -203,26 +205,8 @@ type Bind<Service> = (
 
 const SERVICE_TOOL_BINDINGS = {
   ...OFFLINE_INSPECTION_TOOL_BINDINGS,
-  packetCapture: ((service) => ({
-    inspect_packet_capture: {
-      admission: "application",
-      run: (input, options) => service.inspect(input, options),
-    },
-    inspect_packet_fields: {
-      admission: "sdk",
-      run: (input, options) => service.inspectFields(input, options),
-    },
-  })) satisfies Bind<PacketCaptureService>,
-  signalRecording: ((service) => ({
-    decode_signal_recording: {
-      admission: "application",
-      run: (input, options) => service.decode(input, options),
-    },
-    inspect_signal_decoders: {
-      admission: "sdk",
-      run: (input, options) => service.inspectDecoders(input, options),
-    },
-  })) satisfies Bind<SignalRecordingService>,
+  packetCapture: bindPacketCaptureTools,
+  signalRecording: bindSignalRecordingTools,
   firmwareAnalysis: ((service) =>
     contractServiceBindings(service, [
       "inspect_firmware_regions",
@@ -241,14 +225,7 @@ const SERVICE_TOOL_BINDINGS = {
         service.execute("extract_uefi_firmware", input, options),
     },
   })) satisfies Bind<UefiAnalysisService>,
-  pcapAnalysis: ((service) => ({
-    ...contractServiceBindings(service, ["inspect_pcap_client"]),
-    inspect_pcap_capture: {
-      admission: "application",
-      summary: (input, options) =>
-        service.execute("inspect_pcap_capture", input, options),
-    },
-  })) satisfies Bind<PcapAnalysisService>,
+  pcapAnalysis: bindPcapAnalysisTools,
   flutterAnalysis: ((service, retention) => ({
     ...contractServiceBindings(service, ["identify_flutter_build"]),
     inspect_dart_aot: {
@@ -401,12 +378,7 @@ const SERVICE_TOOL_BINDINGS = {
       run: (input, options) => service.trace(input, options),
     },
   })) satisfies Bind<WebModuleTraceService>,
-  webSourceLocation: ((service) => ({
-    trace_web_source_location: {
-      admission: "application",
-      summary: (input, options) => service.trace(input, options),
-    },
-  })) satisfies Bind<WebSourceLocationService>,
+  webSourceLocation: bindWebSourceLocationTools,
   webNetworkCapture: ((service, retention) => {
     const contract = toolContract("inspect_web_network_capture");
     const delivery = retainedSummaryDelivery(contract.name, retention);

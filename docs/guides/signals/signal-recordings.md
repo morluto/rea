@@ -123,17 +123,24 @@ Each decoding and discovery call accepts `producer_limits` with positive safe
 integer overrides: `input_bytes`, `output_bytes`, `command_timeout_ms`,
 `address_space_bytes`, `file_bytes`, and `cpu_seconds`. The wall-clock timeout
 is at most 2,147,483,647 milliseconds, matching Node timers. Omitted fields keep
-the defaults above. Decoder discovery accepts the same controls except
+the defaults above, except that an omitted `output_bytes` follows the shared
+[`producer.output_bytes`](../../reference/limits-and-recovery.md#session-default-for-producer-output) session setting: a per-call
+`producer_limits.output_bytes` wins, then the runtime override from
+`update_analysis_settings`, then the `REA_PRODUCER_OUTPUT_BYTES` launch seed,
+then the 4 MiB default. Decoder discovery accepts the same controls except
 `input_bytes`, since it does not read a recording.
 
 CLI supplies this object as JSON with `--producer-limits`, for example
 `--producer-limits '{"input_bytes":67108864,"output_bytes":8388608,"cpu_seconds":60}'`.
 Values apply to the next call without restarting REA. Effective native ceilings
 still preserve any tighter inherited soft and hard limit. Errors identify the
-exhausted producer control in `details.limit` (`parameter:
-"producer_limits.<field>"`, with its effective value and default) and retain
-partial output and cleanup status; follow
-that repair after cleanup settles. Raising producer budgets does not raise
+exhausted producer control in `details.limit` and retain partial output and
+cleanup status; follow that repair after cleanup settles. The other controls
+report `parameter: "producer_limits.<field>"` with their effective value and
+default. An exhausted `output_bytes` reports the `producer.output_bytes`
+setting with `parameter: "producer_limits.output_bytes"` and the source of the
+value in force, so its recovery names both the call field and the setting.
+Raising producer budgets does not raise
 separate parser representations, transport buffers or external client deadlines.
 Never truncate the selected artifact to fit an input budget.
 
