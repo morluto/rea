@@ -170,6 +170,8 @@
 
 - Preserve emoji and single-space lines in long double-quoted YAML output. [#22779](https://github.com/morluto/rea/pull/22779). Thanks @Plastic-time.
 
+- Apply `--filter-output` to command schemas and structured command manifests before counting or slicing tokens. [#23124](https://github.com/morluto/rea/pull/23124). Thanks @Plastic-time.
+
 - Report measured durations for `rea mcp add` and honor `--timings` on registration success and failure. [#22886](https://github.com/morluto/rea/pull/22886). Thanks @Plastic-time.
 
 - Load the TOON encoder only when the CLI encodes a TOON result. [#23235](https://github.com/morluto/rea/pull/23235). Thanks @XiaoBinGan.

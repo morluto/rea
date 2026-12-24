@@ -16,6 +16,7 @@ import {
   type ParsedCliOutputArguments,
 } from "./cliOutput.js";
 import { formatCliOutput } from "./cliOutputFormatter.js";
+import { applyCliOutputFilter, resolveOutputFilter } from "./outputFilter.js";
 import { estimateTokenCount } from "tokenx";
 import { jsonLinesErrorRecord } from "./jsonLines.js";
 import { formatTokenWindow } from "./tokenWindow.js";
@@ -192,6 +193,31 @@ const documentAnswer = (
   exitCode = 0,
 ): DiscoveryAnswer => ({ kind: "document", value, format, tokens, exitCode });
 
+const discoveryDocument = (
+  value: unknown,
+  format: CliOutputFormat,
+  { filterSelections }: ParsedCliOutputArguments,
+): DiscoveryAnswer => {
+  if (!filterSelections?.ok) return documentAnswer(value, format);
+  const selected = applyCliOutputFilter(
+    value,
+    resolveOutputFilter(value, filterSelections.value),
+  );
+  if (!selected.ok)
+    return renderedAnswer(
+      renderCliOutputArgumentError({
+        format: format === "jsonl" || format === "yaml" ? format : "json",
+        code: "INVALID_OUTPUT_FILTER",
+        message: selected.error,
+      }),
+      1,
+    );
+  return documentAnswer(
+    selected.value === undefined ? {} : selected.value,
+    format,
+  );
+};
+
 const presentDiscoveryAnswer = (
   result: DiscoveryAnswer,
   controls: ParsedCliOutputArguments,
@@ -235,7 +261,7 @@ const llmsPage = (
   );
   return typeof content === "string"
     ? markupAnswer(content)
-    : documentAnswer(content, controls.format);
+    : discoveryDocument(content, controls.format, controls);
 };
 
 const llmsAnswer = (
@@ -295,9 +321,10 @@ const schemaAnswer = (
   }
   if (!validation.ok)
     return renderedAnswer(renderCliOutputArgumentError(validation), 1);
-  return documentAnswer(
+  return discoveryDocument(
     commandSchemaDocument(entry, CLI_CUSTOM_GLOBAL_OPTIONS),
     formatExplicit ? format : "toon",
+    controls,
   );
 };
 
