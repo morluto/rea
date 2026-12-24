@@ -152,7 +152,9 @@ rea analyze /absolute/path/to/app.asar \
 REA inventories and verifies the complete artifact, including unselected bytes,
 but allocates source text and performs static analysis only for selected files.
 Include supporting manifests, HTML or source maps explicitly when needed;
-imports do not expand the selection. Paths must match relevant inventoried
+imports do not expand the selection. The one exception is the `package.json`
+nearest to a selected source: REA reads it only to tell whether the source is a
+CommonJS or an ES module, and a limitation names it. The file stays unselected. Paths must match relevant inventoried
 files exactly, including nested ASAR prefixes. Unknown paths, aliases and globs
 return an `invalid_request` correction. Selected files are analyzed in request
 order before unselected scopes are projected. Repeated paths preserve the
