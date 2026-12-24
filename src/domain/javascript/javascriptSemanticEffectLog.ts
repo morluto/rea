@@ -411,15 +411,32 @@ export const ambientPathMayObserveAt = (
   read: t.Node,
   path: readonly string[],
   observes: "value" | "contents" = "value",
+  ignoreEscape?: (effect: AmbientEffect) => boolean,
 ): boolean => {
   const { writes, escapes } = ambientPathEffects(state, path);
   const mayPrecede = ({ node }: AmbientEffect): boolean =>
     semanticEffectMayPrecede(state, read, node);
   return (
     writes.some(mayPrecede) ||
-    (observes === "contents" && escapes.some(mayPrecede))
+    (observes === "contents" &&
+      escapes.some((effect) => !ignoreEscape?.(effect) && mayPrecede(effect)))
   );
 };
+
+export const intrinsicPrototypeMemberMayHaveChanged = (
+  state: JavaScriptSemanticAnalysisState,
+  constructor: string,
+  member: string,
+  read?: t.Node,
+): boolean =>
+  [constructor, "Object"].some((owner) =>
+    [[member], ["__proto__", member]].some((suffix) => {
+      const path = ["global", owner, "prototype", ...suffix];
+      return read === undefined
+        ? ambientPathMayHaveChanged(state, path, "contents")
+        : ambientPathMayObserveAt(state, read, path, "contents");
+    }),
+  );
 
 export const ambientMemberReadMayChangeAt = (
   state: JavaScriptSemanticAnalysisState,
@@ -823,12 +840,26 @@ const sameLiteralPrefix = (
       String(key) === String(path[index]),
   );
 
+export const semanticBindingHasMemberEffectBelow = (
+  binding: JavaScriptSemanticBindingState,
+  path: SemanticAliasSelectionPath,
+  depth: number,
+): boolean =>
+  [binding.memberWrites, binding.escapedPaths].some((effects) =>
+    semanticSomeEffectPathCandidate(
+      effects,
+      path,
+      (effect) => effect.path.length > depth,
+    ),
+  );
+
 export const semanticBindingMemberWritesObservedAt = (
   state: JavaScriptSemanticAnalysisState,
   binding: JavaScriptSemanticBindingState,
   path: SemanticAliasSelectionPath,
   read: {
     readonly at: (depth: number) => t.Node;
+    readonly freshWithinActivation?: true;
     readonly capturedAt: ((depth: number) => t.Node | undefined) | undefined;
     readonly captured: readonly {
       readonly node: t.Node;
@@ -844,7 +875,9 @@ export const semanticBindingMemberWritesObservedAt = (
   readonly writes: readonly MemberWrite[];
   readonly replaced: boolean;
   readonly superseded: (effect: MemberWrite) => boolean;
-  readonly escapeMayPrecede: () => boolean;
+  readonly escapeMayPrecede: (
+    include?: (effect: MemberWrite) => boolean,
+  ) => boolean;
 } => {
   const { at, capturedAt, captured } = read;
   type PrefixReplacement = MemberWrite & {
@@ -886,6 +919,14 @@ export const semanticBindingMemberWritesObservedAt = (
         )
       );
     });
+  const followsFreshRead = (effect: MemberWrite) =>
+    read.freshWithinActivation === true &&
+    effect.node !== undefined &&
+    semanticReadPrecedesEffectWithinActivation(
+      at(effect.path.length),
+      effect.node,
+      state.parentsByNode,
+    );
   const matches = (effect: MemberWrite) =>
     semanticEffectPathMatches(effect.path, path) &&
     (effect.receiverInitializers === undefined ||
@@ -901,6 +942,7 @@ export const semanticBindingMemberWritesObservedAt = (
       )) &&
     semanticEffectTiming(at(effect.path.length), effect.node, state) !==
       "after" &&
+    !followsFreshRead(effect) &&
     !targetsReplacedPrefix(effect);
   const writes = semanticEffectPathCandidates(
     binding.memberWrites,
@@ -933,7 +975,14 @@ export const semanticBindingMemberWritesObservedAt = (
     replacement !== undefined &&
     effect.node !== undefined &&
     effect !== replacement &&
-    (semanticEffectTiming(replacement.node!, effect.node, state) === "before" ||
+    ((read.freshWithinActivation &&
+      semanticReadPrecedesEffectWithinActivation(
+        effect.node,
+        replacement.node!,
+        state.parentsByNode,
+      )) ||
+      semanticEffectTiming(replacement.node!, effect.node, state) ===
+        "before" ||
       (effect.node === replacement.node &&
         (effect.assignedSources?.[0]?.target?.start ?? -1) <
           (replacement.assignedSources?.[0]?.target?.start ?? -1)));
@@ -941,11 +990,12 @@ export const semanticBindingMemberWritesObservedAt = (
     writes,
     replaced: replacement !== undefined,
     superseded,
-    escapeMayPrecede: () =>
+    escapeMayPrecede: (include) =>
       semanticSomeEffectPathCandidate(
         binding.escapedPaths,
         path,
-        (effect) => matches(effect) && !superseded(effect),
+        (effect) =>
+          matches(effect) && !superseded(effect) && include?.(effect) !== false,
       ),
   };
 };

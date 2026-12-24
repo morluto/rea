@@ -986,6 +986,10 @@ member and destructuring projections are retained from proven results.
 Omitted or literal node-mode arguments preserve named exports; a module-valued
 default projection requires a truthy literal node mode. Computed or extra
 arguments remain unresolved.
+Node builtins also keep their identity through the complete `__importStar` and
+`__importDefault` helpers of TypeScript and the `__toESM` helpers of esbuild and
+Rolldown. Their `default` is the module itself. Around Electron and other
+packages these added forms stay unresolved, as do helpers imported from `tslib`.
 Recognition uses structure rather than emitted names; other helper bodies and ambiguous
 runtime fallbacks remain unresolved. Captured function identities survive later global-property
 replacement, including copies through initialized aliases. Reads before an

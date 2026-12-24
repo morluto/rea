@@ -57,6 +57,7 @@ import {
 import { semanticPropertyPathKeyMatches } from "./javascriptSemanticPropertyPaths.js";
 import { staticSourceRelativeUrlPath } from "./javascriptStaticAnalysisHelpers.js";
 import {
+  clearSemanticModuleConversions,
   createSemanticModuleInterop,
   semanticModuleInteropWithAmbientWrites,
 } from "./javascriptModuleInterop.js";
@@ -142,6 +143,7 @@ export const invalidateSemanticRequireDelegateWrites = (
 ): void => {
   moduleRequireWrites.delete(state);
   moduleReturnedReferences.delete(state);
+  clearSemanticModuleConversions(state);
   clearSemanticModuleSourceQueries(state);
 };
 
@@ -1909,17 +1911,31 @@ export const semanticOriginalGlobalProcessAt = (
   !ambientPathMayObserveAt(state, node, ["global", "process"]) &&
   !ambientBindingMayObserveWriteAt(state, node, "process");
 
-const globalProcessReaders =
-  semanticConsumerMemo<(site: t.Node) => GlobalReferenceRead>();
+type SharedGlobalBuiltin = "process" | "console";
 
-export const semanticEffectMayReachOriginalGlobalProcess = (
+const sharedGlobalBuiltin = (
+  name: string | undefined,
+): name is SharedGlobalBuiltin => name === "process" || name === "console";
+
+const globalBuiltinReaders =
+  semanticConsumerMemo<
+    Map<SharedGlobalBuiltin, (site: t.Node) => GlobalReferenceRead>
+  >();
+
+export const semanticEffectMayReachOriginalGlobalBuiltin = (
   node: t.Node,
   state: JavaScriptSemanticAnalysisState,
+  name: SharedGlobalBuiltin,
 ): boolean => {
-  let read = globalProcessReaders.get(state);
+  let readers = globalBuiltinReaders.get(state);
+  if (readers === undefined) {
+    readers = new Map();
+    globalBuiltinReaders.set(state, readers);
+  }
+  let read = readers.get(name);
   if (read === undefined) {
-    read = createGlobalPathReader(state, ["process"]);
-    globalProcessReaders.set(state, read);
+    read = createGlobalPathReader(state, [name]);
+    readers.set(name, read);
   }
   const fact = read(node);
   return (
@@ -1928,47 +1944,37 @@ export const semanticEffectMayReachOriginalGlobalProcess = (
   );
 };
 
-export type SemanticGlobalProcessUse = "read" | "effect";
-
-const globalProcessAt = (
-  node: t.Node,
-  state: JavaScriptSemanticAnalysisState,
-  use: SemanticGlobalProcessUse,
-): boolean =>
-  use === "read"
-    ? semanticOriginalGlobalProcessAt(node, state)
-    : semanticEffectMayReachOriginalGlobalProcess(node, state);
-
 export const semanticGlobalProcessOrigin = (
   node: t.Node,
   state: JavaScriptSemanticAnalysisState,
-  use: SemanticGlobalProcessUse = "read",
 ): JavaScriptModuleOrigin | undefined =>
   t.isIdentifier(node, { name: "process" }) &&
   semanticBindingLookupAt(state, node, "process").kind === "ambient" &&
-  globalProcessAt(node, state, use)
+  semanticOriginalGlobalProcessAt(node, state)
     ? { specifier: "node:process", importedPath: [], resolutionMode: "require" }
     : undefined;
 
-export const semanticGlobalProcessPathOrigin = (
+export const semanticGlobalBuiltinEffectOrigin = (
   node: t.Node,
   state: JavaScriptSemanticAnalysisState,
-  use: SemanticGlobalProcessUse = "read",
 ): JavaScriptModuleOrigin | undefined => {
   const chain = semanticMemberChain(node);
-  if (chain === undefined) return undefined;
-  const { root: current, members } = chain;
+  if (chain === undefined || !t.isIdentifier(chain.root)) return undefined;
+  const { root, members } = chain;
+  const ambientNamespace = ["globalThis", "global", "window", "self"].includes(
+    root.name,
+  );
+  if (!ambientNamespace && members.length > 0) return undefined;
+  const name = ambientNamespace ? members[0] : root.name;
   if (
-    !t.isIdentifier(current) ||
-    !["globalThis", "global", "window", "self"].includes(current.name) ||
-    semanticBindingLookupAt(state, current, current.name).kind !== "ambient" ||
-    members[0] !== "process" ||
-    !globalProcessAt(node, state, use)
+    !sharedGlobalBuiltin(name) ||
+    semanticBindingLookupAt(state, root, root.name).kind !== "ambient" ||
+    !semanticEffectMayReachOriginalGlobalBuiltin(node, state, name)
   )
     return undefined;
   return {
-    specifier: "node:process",
-    importedPath: members.slice(1),
+    specifier: "node:" + name,
+    importedPath: ambientNamespace ? members.slice(1) : [],
     resolutionMode: "require",
   };
 };
@@ -2071,29 +2077,52 @@ export const semanticRequireOrigin = (
   return result?.origin.loaderAuthority === "candidate" ? undefined : result;
 };
 
+const SELF_ALIAS_SLOTS: ReadonlyMap<string, string> = new Map([
+  ["events", "EventEmitter"],
+  ["stream", "Stream"],
+]);
+
 export const semanticRequireExportsIdentity = <Key>(
   specifier: string,
   path: readonly Key[],
+  {
+    visitAliasSlot,
+    contents = false,
+  }: {
+    readonly visitAliasSlot?: (specifier: string, slot: string) => void;
+    readonly contents?: boolean;
+  } = {},
 ): { readonly specifier: string; readonly path: readonly (Key | string)[] } => {
   const name = specifier.replace(/^node:/u, "");
   if (name === "fs/promises") return { specifier: name, path };
-  if (name === "events" && path[0] === "EventEmitter" && path.length > 1)
-    return { specifier: name, path: path.slice(1) };
+  const slotThreshold = contents ? 0 : 1;
+  const selfAlias = SELF_ALIAS_SLOTS.get(name);
+  if (selfAlias !== undefined) {
+    let remaining = path;
+    while (remaining.length > slotThreshold && remaining[0] === selfAlias) {
+      visitAliasSlot?.(name, selfAlias);
+      remaining = remaining.slice(1);
+    }
+    return { specifier: name, path: remaining };
+  }
   if (["path", "path/posix", "path/win32"].includes(name)) {
     let selected = name;
     let remaining = path;
-    while (
-      remaining.length > 1 &&
-      (remaining[0] === "posix" || remaining[0] === "win32")
-    ) {
-      selected = `path/${remaining[0]}`;
+    while (remaining.length > slotThreshold) {
+      const slot = remaining[0];
+      if (typeof slot !== "string" || (slot !== "posix" && slot !== "win32"))
+        break;
+      visitAliasSlot?.(selected, slot);
+      selected = `path/${slot}`;
       remaining = remaining.slice(1);
     }
     return { specifier: selected, path: remaining };
   }
-  return name === "fs" && path[0] === "promises" && path.length > 1
-    ? { specifier: "fs/promises", path: path.slice(1) }
-    : { specifier: name, path };
+  if (name === "fs" && path[0] === "promises" && path.length > slotThreshold) {
+    visitAliasSlot?.(name, "promises");
+    return { specifier: "fs/promises", path: path.slice(1) };
+  }
+  return { specifier: name, path };
 };
 
 const MUTABLE_BUILTIN_DEFAULTS = new Set([
@@ -2157,6 +2186,5 @@ export const semanticMutableBuiltinOrigin = <Key = never>(
     : undefined;
 };
 
-semanticRequireOriginReaders.origin = semanticRequireOrigin;
 semanticRequireOriginReaders.candidate = semanticRequireOriginCandidate;
 semanticRequireOriginReaders.loader = semanticRequireLoaderAt;
