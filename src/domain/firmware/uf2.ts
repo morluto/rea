@@ -32,6 +32,12 @@ const UF2_FLAG_FILE_CONTAINER = 0x0000_1000;
 const UF2_FLAG_FAMILY_ID = 0x0000_2000;
 const UF2_FLAG_MD5 = 0x0000_4000;
 const UF2_FLAG_EXTENSION_TAGS = 0x0000_8000;
+const UF2_KNOWN_FLAGS =
+  UF2_FLAG_NOT_MAIN_FLASH |
+  UF2_FLAG_FILE_CONTAINER |
+  UF2_FLAG_FAMILY_ID |
+  UF2_FLAG_MD5 |
+  UF2_FLAG_EXTENSION_TAGS;
 const ADDRESS_SPACE = 0x1_0000_0000;
 const NAMED_GROUPS = 4;
 
@@ -224,6 +230,9 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
   #fileContainer = 0;
   #md5 = 0;
   #extensionTags = 0;
+  #unknownFlagsBlocks = 0;
+  #unknownFlagsMask = 0;
+  #firstUnknownFlagsBlock: number | undefined;
   #slackBlocks = 0;
   #slackBytes = 0;
   #firstSlack: number | undefined;
@@ -322,6 +331,12 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
     }
     const familyId =
       (flags & UF2_FLAG_FAMILY_ID) !== 0 ? readUint32At(block, 28, true) : null;
+    const unknownFlags = (flags & ~UF2_KNOWN_FLAGS) >>> 0;
+    if (unknownFlags !== 0) {
+      this.#unknownFlagsBlocks += 1;
+      this.#unknownFlagsMask = (this.#unknownFlagsMask | unknownFlags) >>> 0;
+      this.#firstUnknownFlagsBlock ??= index;
+    }
     if ((flags & UF2_FLAG_MD5) !== 0) this.#md5 += 1;
     if ((flags & UF2_FLAG_EXTENSION_TAGS) !== 0) this.#extensionTags += 1;
     if (
@@ -522,6 +537,10 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
     if (this.#fileContainer > 0)
       unknown.push(
         `${String(this.#fileContainer)} UF2 block(s) belong to file containers (flag 0x1000); their files were not reconstructed.`,
+      );
+    if (this.#firstUnknownFlagsBlock !== undefined)
+      unknown.push(
+        `${String(this.#unknownFlagsBlocks)} UF2 block(s) set undefined flag bit(s) (${hex32(this.#unknownFlagsMask)}), the first is block ${String(this.#firstUnknownFlagsBlock)} at byte offset ${String(this.#firstUnknownFlagsBlock * UF2_BLOCK_BYTES)}; their meaning is unknown.`,
       );
     if (this.#notMainFlash > 0)
       known.push(
