@@ -4,7 +4,6 @@ import { getNodeValue, parseTree, stripComments, visit } from "jsonc-parser";
 import { addToMapSet } from "../domain/addToMapSet.js";
 import { isDirectoryPathForm } from "../domain/artifactPathSyntax.js";
 import { isRecord } from "../kernel/isRecord.js";
-import { accountZipMemberRegion } from "../domain/zip/zipMemberRegion.js";
 import {
   decodeLimit,
   hostRangeErrorKind,
@@ -30,8 +29,8 @@ import {
   Zip64TailReader,
   ZIP_ZSTANDARD_WINDOW_CEILING,
   zipEntryPath,
-  zipListingCoverage,
-  zipLocalRecord,
+  zipReaderListingCoverage,
+  zipListingRecord,
   isZipFileEntry,
   readBoundedZipMember,
   zipMemberSize,
@@ -802,15 +801,11 @@ export const parseVsixPackage = async (
       );
       return wrapZipFailure(cause, signal);
     }
-    const directoryOffset = reader.directoryOffset;
-    const listing = zipListingCoverage(
-      directoryOffset === undefined
-        ? undefined
-        : await accountZipMemberRegion(
-            entries.map(zipLocalRecord),
-            directoryOffset,
-            (at, length) => Promise.resolve(bytes.subarray(at, at + length)),
-          ),
+    const listing = await zipReaderListingCoverage(
+      reader,
+      entries.map(zipListingRecord),
+      bytes.length,
+      (at, length) => Promise.resolve(bytes.subarray(at, at + length)),
     );
     limitations.push(...listing.limitations);
     const files: InventoriedMember[] = [];

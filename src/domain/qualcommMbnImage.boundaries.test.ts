@@ -170,6 +170,207 @@ describe("hostile ELF program header tables", () => {
   });
 });
 
+describe("ELF layout ranges against the file end", () => {
+  const image = mbnElfWithHashSegment({ loads: 2 });
+  const hashRow = PHOFF + PHENT;
+  const loadRow = PHOFF + 2 * PHENT;
+
+  const coverageOf = (bytes: Buffer) => {
+    const inspection = inspectQualcommMbnImage(bytes);
+    if (inspection.kind !== "elf") throw new Error("not elf");
+    return {
+      coverage: qualcommMbnInventoryCoverage(inspection),
+      limitations: inspection.limitations,
+    };
+  };
+
+  it("keeps a clean ELF layout complete", () => {
+    expect(coverageOf(image)).toEqual({
+      coverage: "complete",
+      limitations: [],
+    });
+  });
+
+  it("ignores the unused file fields of an inactive PT_NULL row", () => {
+    const bytes = patched(image, (copy) => {
+      copy.writeUInt32LE(0, PHOFF + 24);
+      copy.writeUInt32LE(999_999, PHOFF + 4);
+      copy.writeUInt32LE(100_000, PHOFF + 16);
+    });
+    expect(coverageOf(bytes)).toEqual(coverageOf(image));
+  });
+
+  it("keeps the Qualcomm header role active on a PT_NULL row", () => {
+    const bytes = patched(image, (copy) => {
+      copy.writeUInt32LE(999_999, PHOFF + 4);
+      copy.writeUInt32LE(100_000, PHOFF + 16);
+    });
+    expect(coverageOf(bytes)).toEqual({
+      coverage: "unknown",
+      limitations: [
+        "program header 0 segment range 999999+100000 exceeds the 848-byte file",
+      ],
+    });
+  });
+
+  it("reports bytes appended after the last segment as unknown", () => {
+    expect(coverageOf(Buffer.concat([image, Buffer.alloc(64, 0x41)]))).toEqual({
+      coverage: "unknown",
+      limitations: [
+        "64 byte(s) after the examined MBN ELF segment and header-table ranges at offset 848 were not exposed as entries.",
+      ],
+    });
+  });
+
+  it("reports slack inside the hash segment past the declared image", () => {
+    const bytes = patched(image, (copy) =>
+      copy.writeUInt32LE(copy.readUInt32LE(hashRow + 16) + 64, hashRow + 16),
+    );
+    expect(coverageOf(bytes)).toEqual({
+      coverage: "unknown",
+      limitations: [
+        "64 byte(s) after the declared MBN image at offset 712 were not exposed as entries.",
+      ],
+    });
+  });
+
+  it("reports a load segment whose p_filesz runs past the file end", () => {
+    const bytes = patched(image, (copy) =>
+      copy.writeUInt32LE(100_000, loadRow + 16),
+    );
+    expect(coverageOf(bytes)).toEqual({
+      coverage: "unknown",
+      limitations: [
+        "program header 2 segment range 720+100000 exceeds the 848-byte file",
+      ],
+    });
+  });
+
+  it("reports a load segment whose p_offset is past the file end", () => {
+    const bytes = patched(image, (copy) =>
+      copy.writeUInt32LE(999_999, loadRow + 4),
+    );
+    expect(coverageOf(bytes)).toEqual({
+      coverage: "unknown",
+      limitations: [
+        "program header 2 segment range 999999+64 exceeds the 848-byte file",
+      ],
+    });
+  });
+
+  it.each([40, 44])(
+    "accounts a section header table with a %i-byte stride at EOF",
+    (stride) => {
+      const bytes = patched(
+        Buffer.concat([image, Buffer.alloc(2 * stride)]),
+        (copy) => {
+          copy.writeUInt32LE(image.length, 32);
+          copy.writeUInt16LE(stride, 46);
+          copy.writeUInt16LE(2, 48);
+        },
+      );
+      expect(coverageOf(bytes)).toEqual({
+        coverage: "complete",
+        limitations: [],
+      });
+    },
+  );
+
+  it("reports a section header table past the file end", () => {
+    const bytes = patched(image, (copy) => {
+      copy.writeUInt32LE(image.length - 10, 32);
+      copy.writeUInt16LE(1, 48);
+    });
+    expect(coverageOf(bytes)).toEqual({
+      coverage: "unknown",
+      limitations: [
+        "section header table range 838+40 exceeds the 848-byte file",
+      ],
+    });
+  });
+
+  it("reports a section header entry smaller than the fixed record", () => {
+    const bytes = patched(image, (copy) => {
+      copy.writeUInt32LE(image.length, 32);
+      copy.writeUInt16LE(39, 46);
+      copy.writeUInt16LE(1, 48);
+    });
+    expect(coverageOf(bytes)).toEqual({
+      coverage: "unknown",
+      limitations: ["invalid ELF section header table entry width"],
+    });
+  });
+
+  it.each([
+    [0, "ELF section table is missing"],
+    [PHOFF - 1, "ELF section header table overlaps the fixed header"],
+  ] as const)(
+    "rejects a declared section table at offset %i",
+    (offset, reason) => {
+      const bytes = patched(image, (copy) => {
+        copy.writeUInt32LE(offset, 32);
+        copy.writeUInt16LE(1, 48);
+      });
+      expect(coverageOf(bytes)).toEqual({
+        coverage: "unknown",
+        limitations: [reason],
+      });
+    },
+  );
+
+  it("names bytes past the examined ranges when section contents follow the table", () => {
+    const bytes = patched(
+      Buffer.concat([image, Buffer.alloc(80), Buffer.alloc(32, 0x41)]),
+      (copy) => {
+        copy.writeUInt32LE(image.length, 32);
+        copy.writeUInt16LE(2, 48);
+      },
+    );
+    expect(coverageOf(bytes)).toEqual({
+      coverage: "unknown",
+      limitations: [
+        "32 byte(s) after the examined MBN ELF segment and header-table ranges at offset 928 were not exposed as entries.",
+      ],
+    });
+  });
+
+  it("reports extended section numbering as unknown", () => {
+    const bytes = patched(image, (copy) =>
+      copy.writeUInt32LE(image.length, 32),
+    );
+    expect(coverageOf(bytes)).toEqual({
+      coverage: "unknown",
+      limitations: [
+        "section header count uses ELF extended numbering; the section header table is unknown",
+      ],
+    });
+  });
+
+  it("keeps layout findings when the hash header is refused early", () => {
+    const bytes = patched(image, (copy) => {
+      copy.writeUInt32LE(16, hashRow + 16);
+      copy.writeUInt32LE(100_000, loadRow + 16);
+    });
+    expect(coverageOf(bytes)).toEqual({
+      coverage: "unknown",
+      limitations: [
+        "hash segment program header 1 declares 16 file bytes, fewer than a 40-byte MBN header",
+        "program header 2 segment range 720+100000 exceeds the 848-byte file",
+      ],
+    });
+  });
+
+  it("ignores the p_offset of a zero-size segment", () => {
+    const bytes = patched(image, (copy) =>
+      copy.writeUInt32LE(999_999, PHOFF + 4),
+    );
+    expect(coverageOf(bytes)).toEqual({
+      coverage: "complete",
+      limitations: [],
+    });
+  });
+});
+
 describe("hash segment headers cut short", () => {
   const image = mbnElfWithHashSegment({ loads: 0, version: 6 });
   const hashOffset = 128;
@@ -185,6 +386,7 @@ describe("hash segment headers cut short", () => {
       facet: null,
       limitations: [
         "hash segment version 6 needs 48 header bytes; program header 1 declares 40 file bytes",
+        "424 byte(s) after the examined MBN ELF segment and header-table ranges at offset 168 were not exposed as entries.",
       ],
     });
   });
@@ -197,6 +399,7 @@ describe("hash segment headers cut short", () => {
       facet: null,
       limitations: [
         `hash segment version 6 needs 48 header bytes; the ${String(bytes.length)}-byte file ends 40 bytes after offset ${String(hashOffset)}`,
+        "program header 1 segment range 128+464 exceeds the 168-byte file",
       ],
     });
   });
@@ -246,7 +449,9 @@ it("reports v6 metadata that crosses the ELF hash segment boundary", () => {
   expect(control).toMatchObject({
     kind: "elf",
     facet: { ranges: { code: { offset: 164, length: 32 } } },
-    limitations: [],
+    limitations: [
+      "12 byte(s) after the examined MBN ELF segment and header-table ranges at offset 196 were not exposed as entries.",
+    ],
   });
   const bytes = patched(image, (copy) => copy.writeUInt32LE(56, PHOFF + 16));
   const inspection = inspectQualcommMbnImage(bytes);
@@ -257,6 +462,7 @@ it("reports v6 metadata that crosses the ELF hash segment boundary", () => {
       "image range 96+100 exceeds hash segment range 96+56 (p_filesz)",
       "metadata 1 range 152+12 exceeds hash segment range 96+56 (p_filesz)",
       "hash table range 164+32 exceeds hash segment range 96+56 (p_filesz)",
+      "56 byte(s) after the examined MBN ELF segment and header-table ranges at offset 152 were not exposed as entries.",
     ],
   });
   if (inspection.kind !== "elf") throw new Error("not elf");

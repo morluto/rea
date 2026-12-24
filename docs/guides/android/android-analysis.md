@@ -884,6 +884,13 @@ setup's derived [client tool timeout](../../getting-started/client-configuration
 this setting, so also raise the client timeout when selecting a longer
 deadline.
 
+If the bridge misses the 30-second handshake, REA reports
+`details.diagnostics.phase` as `startup_handshake` and
+`details.diagnostics.timeout_ms` as `30000`. No analysis call has been sent.
+Check the retained launcher output first. On Windows, a Java thread dump
+can show whether the JVM is still opening the copied `engine.jar` during
+initialization. The timeout alone does not establish why the bridge stalled.
+
 Decoded manifest and method text have a **1 MiB** upstream byte budget and report
 truncation. Class-name pages use indexed slices of up to 4,096 names without changing the
 complete, case-sensitive search contract. A protocol frame above **8 MiB**, or combined stdout/stderr above

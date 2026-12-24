@@ -11,6 +11,7 @@ const read = ({
   binding = [0x20, 0x82, 0xd7],
   init = defaults,
   main = call,
+  handlerDebug = [] as number[],
   fallback = [0xd3, 0x63, 4, 0x62, 4, 3],
   locals = 6,
   name = "String",
@@ -33,7 +34,16 @@ const read = ({
     ...init,
   ];
   const end = prefix.length + main.length;
-  const handler = [0xd0, 0x30, 0xd2, 0x30, 0x82, 0xd7, ...fallback];
+  const handler = [
+    0xd0,
+    0x30,
+    0xd2,
+    0x30,
+    ...handlerDebug,
+    0x82,
+    0xd7,
+    ...fallback,
+  ];
   const code = [
     ...prefix,
     ...main,
@@ -121,6 +131,8 @@ it.each([
   [[0x27], "false"],
   [[0x28], "NaN"],
   [[0x24, 0xff], "-1"],
+  [[0x25, 0xe8, 0x07], "1000"],
+  [[0x25, 0x80, 0x80, 0x02], "-32768"],
   [[0x20, 0x86, 1], "(null as String)"],
 ] as const)("retains a literal initializer %j", (ops, value) => {
   expect(
@@ -226,6 +238,14 @@ it.each([
     );
   },
 );
+it("reads the signed coercion alias in an initializer before try", () => {
+  expect(read({ init: computed.with(4, 0x83) })).toEqual(
+    read({ init: computed }),
+  );
+  expect(read({ init: computed.with(4, 0x88) })).toMatchObject({
+    status: "unsupported",
+  });
+});
 it("uses a previous local and checks its numbered register", () => {
   expect(
     read({ init: [...first, 0x62, 4, 0x24, 2, 0xc7, 0x73, 0x63, 5] }),
@@ -306,5 +326,30 @@ it.each([
     expect(read({ init: [], fallback: [0xd3, 3], ...options })).toMatchObject({
       status: "unsupported",
     });
+  },
+);
+
+const debugLocal = [0xef, 1, 2, 2, 0xac, 0x02];
+
+it.each([
+  { before: [0xf1, 2, 0xf0, 0x81, 1, ...debugLocal] },
+  { init: [...first, ...debugLocal, 0x24, 0, 0x63, 5, 0xf0, 0x7f] },
+  { handlerDebug: [...debugLocal, 0xf0, 0x87, 1] },
+])("keeps catch setup unchanged across debug records %#", (options) => {
+  const clean = read();
+  expect(clean.status).toBe("inferred");
+  expect(read(options)).toEqual(clean);
+});
+
+it.each<[Parameters<typeof read>[0], string]>([
+  [{ before: [0xf1, 0] }, "malformed"],
+  [{ handlerDebug: [0xf1, 4] }, "malformed"],
+  [{ init: [...defaults, ...debugLocal], startDelta: -1 }, "malformed"],
+  [{ handlerDebug: [...debugLocal, 0x26] }, "unsupported"],
+  [{ handlerDebug: [0xef, 1, 1, 2, 0xff, 0xff, 0xff, 0xff, 4] }, "malformed"],
+])(
+  "requires complete debug records inside the setup boundary %#",
+  (options, status) => {
+    expect(read(options)).toMatchObject({ status });
   },
 );
