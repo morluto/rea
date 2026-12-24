@@ -1,13 +1,95 @@
 import { CliOutcome } from "../../../src/cliLogging.js";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { z } from "zod";
 import { estimateTokenCount } from "tokenx";
 
-import { registerCliCommand } from "../../../src/cli/commandRegistry.js";
+import {
+  cliCommand,
+  registerCliCommand,
+} from "../../../src/cli/commandRegistry.js";
 import { createCliShell } from "../../../src/cli/cliShell.js";
 import { renderFailure } from "../../../src/cli/outputEnvelope.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
+
+import { CLI_COMMAND_REGISTRATIONS } from "../../../src/cli/cliCommandRegistrations.js";
+
+it.for([["setup", "--yes"], ["update"]])(
+  "rejects JSON Lines before running %j",
+  async (args) => {
+    const registration = CLI_COMMAND_REGISTRATIONS.setup;
+    const cli = createCliShell({
+      selectedEnvironment: {},
+      registrations: [{ registration, module: await registration.load() }],
+    });
+    const entry = cliCommand(cli, args[0]!)!;
+    const run = vi
+      .spyOn(entry.definition, "run")
+      .mockReturnValue(new CliOutcome({ status: "complete" }));
+    const reply = await serveInProcessCli(cli, [...args, "--format=jsonl"]);
+    expect(run).not.toHaveBeenCalled();
+    expect(reply.exitCode).toBe(1);
+    expect(JSON.parse(reply.stdout)).toMatchObject({
+      type: "error",
+      result: { error: { code: "UNSUPPORTED_OUTPUT_COMBINATION" } },
+    });
+    if (args[0] === "setup") {
+      await serveInProcessCli(cli, [...args, "--dry-run", "--format=jsonl"]);
+      expect(run).toHaveBeenCalledOnce();
+      run.mockClear();
+    }
+    await serveInProcessCli(cli, [...args, "--json"]);
+    expect(run).toHaveBeenCalledOnce();
+  },
+);
+
+cliTest.for([
+  ["evidence-export", "toon|json|yaml|md"],
+  ["update", "toon|json|yaml|md|csv|tsv"],
+  ["config", "toon|json|yaml|md|jsonl|csv|tsv"],
+  ["setup", "toon|json|yaml|md|jsonl|csv|tsv"],
+] as const)(
+  "advertises the supported report formats for %s",
+  async ([command, formats], { cli }) => {
+    const help = await cli.run({ arguments: [command, "--help"] });
+    expect(help.exitCode, help.stderr).toBe(0);
+    expect(help.stdout).toContain(`--format <${formats}>`);
+    const tables = formats.includes("csv");
+    expect(help.stdout.includes("--columns")).toBe(tables);
+    const complete = async (...words: string[]) => {
+      const reply = await cli.run({
+        arguments: ["--", "rea", command, ...words],
+        environment: { COMPLETE: "bash" },
+      });
+      expect(reply.exitCode, reply.stderr).toBe(0);
+      return reply.stdout;
+    };
+    expect(await complete("--format", "")).toBe(formats.split("|").join("\v"));
+    expect(await complete("--col")).toBe(tables ? "--columns" : "");
+  },
+);
+
+cliTest(
+  "completes spaced and inline --format values for --update",
+  async ({ cli }) => {
+    const formats = ["toon", "json", "yaml", "md", "csv", "tsv"];
+    for (const inline of [false, true]) {
+      const reply = await cli.run({
+        arguments: [
+          "--",
+          "rea",
+          "--update",
+          ...(inline ? ["--format="] : ["--format", ""]),
+        ],
+        environment: { COMPLETE: "bash" },
+      });
+      expect(reply.exitCode, reply.stderr).toBe(0);
+      expect(reply.stdout.split("\v")).toEqual(
+        inline ? formats.map((format) => "--format=" + format) : formats,
+      );
+    }
+  },
+);
 
 const shell = () =>
   createCliShell({
@@ -183,6 +265,8 @@ cliTest(
       [["--llms", "--format", "csv"], "--llms", "csv"],
       [["--llms-full", "--format", "tsv"], "--llms-full", "tsv"],
       [["doctor", "--schema", "--format", "csv"], "--schema", "csv"],
+      [["mcp", "add", "--schema", "--format", "csv"], "--schema", "csv"],
+      [["mcp", "add", "--schema", "--format", "tsv"], "--schema", "tsv"],
     ] as const) {
       const reply = await cli.run({ arguments: arguments_ });
       expect(reply.exitCode).toBe(1);
@@ -196,6 +280,10 @@ cliTest(
         },
       });
       expect(reply.stdout).not.toContain("--filter-output");
+      if (arguments_[0] === "mcp") {
+        expect(reply.stdout).not.toContain("jsonl");
+        expect(reply.stdout).toContain("--format json");
+      }
     }
   },
 );

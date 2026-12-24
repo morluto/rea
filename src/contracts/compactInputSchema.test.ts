@@ -827,6 +827,44 @@ it.each([
   },
 );
 
+it.each(["draft-2020-12", "draft-07"] as const)(
+  "keeps the embedded resource scope for a fragment target that contains a local reference in %s",
+  (dialect) => {
+    const source = {
+      $schema:
+        dialect === "draft-07"
+          ? "http://json-schema.org/draft-07/schema#"
+          : "https://json-schema.org/draft/2020-12/schema",
+      $id: "https://example.test/root.json",
+      type: "object",
+      definitions: {
+        leaf: { type: "string" },
+        nested: {
+          $id: "nested.json",
+          definitions: {
+            leaf: { type: "number" },
+            proxy: { $ref: "#/definitions/leaf" },
+          },
+        },
+      },
+      properties: {
+        child: { $ref: "nested.json#/definitions/proxy" },
+      },
+      required: ["child"],
+    };
+    const compact = compactAtAdvertisedBudget(source);
+    expect(compact.presentation).toBe("inline");
+    expect(JSON.stringify(compact.schema)).not.toContain('"$ref":');
+    const createAjv = () => validatorFor(dialect);
+    const canonical = createAjv().compile(source);
+    const advertised = createAjv().compile(compact.schema);
+    for (const value of [7, "seven", null]) {
+      const input = { child: value };
+      expect(advertised(input)).toBe(canonical(input));
+    }
+  },
+);
+
 it("decodes URI fragments and JSON Pointer escapes through schema arrays", () => {
   const source = {
     type: "object",
@@ -1318,3 +1356,79 @@ it("retains nested array item types when wide alternatives exceed the budget", (
     required: ["code"],
   });
 });
+
+it.each(["$defs", "definitions"])(
+  "inlines sibling references when %s declares a definition named $id",
+  (keyword) => {
+    const mode = { type: "string", enum: ["fast", "full"] };
+    const result = compactAtAdvertisedBudget({
+      type: "object",
+      [keyword]: { $id: { type: "string" }, mode },
+      properties: { selected: { $ref: `#/${keyword}/mode` } },
+    });
+    expect(result.presentation).toBe("inline");
+    expect(result.schema.properties).toEqual({ selected: mode });
+  },
+);
+
+it("distinguishes a property named $id from a resource named properties", () => {
+  const references = new JsonSchemaReferences({
+    properties: {
+      $id: { type: "string" },
+      properties: {
+        $id: "nested.json",
+        properties: { mode: { type: "string" } },
+      },
+    },
+  });
+  expect(
+    references.resolve(references.rootScope, "#/properties/$id"),
+  ).toMatchObject({
+    kind: "target",
+    value: { type: "string" },
+  });
+  expect(
+    references.resolve(
+      references.rootScope,
+      "#/properties/properties/properties/mode",
+    ),
+  ).toEqual({
+    kind: "unresolved",
+    reason: "resource-boundary",
+  });
+});
+
+it.each([
+  ["draft-2020-12", "$defs"],
+  ["draft-07", "definitions"],
+] as const)(
+  "inlines a reference to an embedded resource by its identifier in %s",
+  (dialect, keyword) => {
+    const source = {
+      $schema:
+        dialect === "draft-07"
+          ? "http://json-schema.org/draft-07/schema#"
+          : "https://json-schema.org/draft/2020-12/schema",
+      $id: "https://example.test/root.json",
+      type: "object",
+      [keyword]: {
+        nested: {
+          $id: "nested.json",
+          type: "object",
+          properties: { value: { type: "number" } },
+          required: ["value"],
+          additionalProperties: false,
+        },
+      },
+      properties: { child: { $ref: "nested.json" } },
+      required: ["child"],
+      additionalProperties: false,
+    };
+    const result = compactAtAdvertisedBudget(source);
+    expect(result.presentation).toBe("inline");
+    const canonical = validatorFor(dialect).compile(source);
+    const advertised = validatorFor(dialect).compile(result.schema);
+    for (const value of [{ child: { value: 7 } }, { child: { value: "x" } }])
+      expect(advertised(value)).toBe(canonical(value));
+  },
+);

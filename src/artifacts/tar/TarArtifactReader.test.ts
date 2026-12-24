@@ -16,7 +16,10 @@ import {
   materializeArtifactInventory,
   scanArtifactInventory,
 } from "../../../tests/fixtures/artifactInventory.js";
-import { recognizeTarPrefix } from "../../domain/tarFormat.js";
+import {
+  hasTruncatedTarHeader,
+  recognizeTarPrefix,
+} from "../../domain/tarFormat.js";
 import type {
   ArtifactEntry,
   ArtifactReaderTraversal,
@@ -136,20 +139,27 @@ it("honors cancellation when the next stored header is buffered", async () => {
 
 describe("tar recognition", () => {
   it("claims ustar, GNU and gzip-wrapped tar but not plain gzip", () => {
-    expect(recognizeTarPrefix(tarFixture(RELEASE_TAR_MEMBERS))).toBe("none");
+    expect(recognizeTarPrefix(tarFixture(RELEASE_TAR_MEMBERS))).toEqual({
+      state: "recognized",
+      compression: "none",
+    });
     expect(
       recognizeTarPrefix(tarFixture([{ name: "a", dialect: "gnu" }])),
-    ).toBe("none");
-    expect(recognizeTarPrefix(gzipTarFixture(RELEASE_TAR_MEMBERS))).toBe(
-      "gzip",
-    );
+    ).toEqual({ state: "recognized", compression: "none" });
+    expect(recognizeTarPrefix(gzipTarFixture(RELEASE_TAR_MEMBERS))).toEqual({
+      state: "recognized",
+      compression: "gzip",
+    });
     expect(recognizeTarPrefix(gzipSync(Buffer.alloc(2048, 7)))).toBeUndefined();
   });
 
-  it("does not claim a header whose checksum is wrong", () => {
+  it("reports the reason for a bad header checksum", () => {
     const bytes = tarFixture([{ name: "a.txt", data: "a" }]);
     bytes[0] = (bytes[0] ?? 0) ^ 1;
-    expect(recognizeTarPrefix(bytes)).toBeUndefined();
+    expect(recognizeTarPrefix(bytes)).toEqual({
+      state: "refused",
+      reason: "tar first header checksum does not match",
+    });
   });
 
   it.each([
@@ -160,12 +170,12 @@ describe("tar recognition", () => {
     ({ dialect, magicEnd }) => {
       const archive = tarFixture([{ name: "a.txt", data: "a", dialect }]);
       expect(
-        recognizeTarPrefix(archive.subarray(0, magicEnd - 1)),
-      ).toBeUndefined();
+        hasTruncatedTarHeader(archive.subarray(0, magicEnd - 1), magicEnd - 1),
+      ).toBe(false);
       for (const length of [magicEnd, magicEnd + 1, 320]) {
         const bytes = archive.subarray(0, length);
-        expect(recognizeTarPrefix(bytes)).toBe("none");
-        expect(recognizeTarPrefix(bytes, archive.length)).toBeUndefined();
+        expect(hasTruncatedTarHeader(bytes, length)).toBe(true);
+        expect(hasTruncatedTarHeader(bytes, archive.length)).toBe(false);
       }
     },
   );
@@ -402,6 +412,77 @@ describe.each([
     },
   );
 
+  it.each([
+    {
+      type: "x",
+      extension: (path: string): TarFixtureMember => ({
+        name: "PaxHeader",
+        type: "x",
+        data: paxRecords({ path }),
+      }),
+    },
+    { type: "L", extension: gnuLongNameMember },
+    {
+      type: "K",
+      extension: (path: string): TarFixtureMember => ({
+        name: "././@LongLink",
+        type: "K",
+        data: `${path}\u0000`,
+        dialect: "gnu",
+      }),
+    },
+  ])(
+    "reports a per-file extension ($type) that repeats before its member",
+    async ({ extension }) => {
+      const result = await read(
+        build([
+          { name: "prior", data: "ok" },
+          extension("first"),
+          extension("second"),
+          { name: "member", data: "body" },
+        ]),
+      );
+      expect(result.entries.map((entry) => entry.path)).toEqual(["prior"]);
+      expect(result.coverage[0]?.status).toBe("unknown");
+      expect(result.metadata).toMatchObject({
+        end_state: "malformed",
+        end_offset: 2048,
+      });
+    },
+  );
+
+  it("reads a long link, a long name and a pax path that describe one member", async () => {
+    const result = await read(
+      build([
+        {
+          name: "././@LongLink",
+          type: "K",
+          data: "long-target\u0000",
+          dialect: "gnu",
+        },
+        gnuLongNameMember("gnu-name"),
+        {
+          name: "PaxHeader",
+          type: "x",
+          data: paxRecords({ path: "pax-name" }),
+        },
+        { name: "link", type: "2", linkname: "ignored" },
+        { name: "after", data: "ok" },
+      ]),
+    );
+    expect(
+      result.entries.map(({ path, linkTarget }) => ({
+        path,
+        target: linkTarget?.text ?? null,
+      })),
+    ).toEqual([
+      { path: "pax-name", target: "long-target" },
+      { path: "after", target: null },
+    ]);
+    expect(result.coverage[0]?.status).toBe("complete");
+    expect(result.metadata).toMatchObject({ end_state: "end-marker" });
+  });
+
   it("accepts a trailing global pax header", async () => {
     const result = await read(
       build([
@@ -426,6 +507,38 @@ describe.each([
         end_offset: 1024,
       });
       expect(result.coverage[0]?.status).toBe("unknown");
+    },
+  );
+
+  it.each([
+    ["member", { name: "a", data: "x" }, 513],
+    [
+      "pax header",
+      { name: "Global", type: "g", data: paxRecords({ uname: "builder" }) },
+      1023,
+    ],
+  ] as const)(
+    "locates nonzero %s padding in the tar stream and keeps the next file",
+    async (_, first, offset) => {
+      const body = tarFixture([first, { name: "next", data: "ok" }]);
+      body[offset] = 0x41;
+      body[2047] = 0xff;
+      const result = await read(compression === "gzip" ? gzipSync(body) : body);
+      expect(result.contents.get("next")).toBe("ok");
+      if (first.name === "a") expect(result.contents.get("a")).toBe("x");
+      expect(result.metadata).toMatchObject({
+        end_state: "end-marker",
+        end_offset: 2048,
+        trailing_nonzero_bytes: 0,
+      });
+      expect(result.coverage).toEqual([
+        {
+          status: "unknown",
+          limitations: [
+            `The first nonzero byte in block padding is at tar stream offset ${String(offset)}. It is outside the declared data.`,
+          ],
+        },
+      ]);
     },
   );
 
@@ -1196,33 +1309,47 @@ describe("tar header edge cases", () => {
     const fifo = (index: number) =>
       tarHeader({ name: `fifo${String(index)}`, type: "6" }, 0);
     const count = Math.floor(metadataBytes / (2 * 8_000)) + 2;
-    const archives = [
-      Array.from({ length: count }, (_, index) =>
-        Buffer.concat([local, fifo(index)]),
-      ),
-      [...Array.from({ length: count }, () => local), fifo(0)],
-    ];
-    for (const [index, pieces] of archives.entries()) {
+    const limits = {
+      ...DEFAULT_TAR_READER_LIMITS,
+      metadata_bytes: metadataBytes,
+    };
+    const walk = async (name: string, pieces: Buffer[]) => {
       const reader = new TarArtifactReader(
-        await write(
-          `local-pax-binary-refund-${String(index)}.tar`,
-          Buffer.concat([...pieces, end]),
-        ),
+        await write(name, Buffer.concat([...pieces, end])),
         undefined,
         undefined,
-        { ...DEFAULT_TAR_READER_LIMITS, metadata_bytes: metadataBytes },
+        limits,
       );
       const omissions: ArtifactTraversalOmission[] = [];
+      const coverage: ArtifactReaderTraversal[] = [];
       try {
         for await (const entry of reader.entries(undefined, {
           onOmission: (value) => omissions.push(value),
+          onCoverage: (value) => coverage.push(value),
         }))
           void entry;
+        return { omissions, coverage, metadata: reader.formatMetadata() };
       } finally {
         await reader.close();
       }
-      expect(omissions.length).toBeGreaterThan(0);
-    }
+    };
+    const kept = await walk(
+      "local-pax-binary-refund.tar",
+      Array.from({ length: count }, (_, index) =>
+        Buffer.concat([local, fifo(index)]),
+      ),
+    );
+    expect(kept.omissions).toHaveLength(count);
+    const repeated = await walk("local-pax-binary-repeated.tar", [
+      ...Array.from({ length: count }, () => local),
+      fifo(0),
+    ]);
+    expect(repeated.omissions).toEqual([]);
+    expect(repeated.coverage[0]?.status).toBe("unknown");
+    expect(repeated.metadata).toMatchObject({
+      end_state: "malformed",
+      end_offset: local.length,
+    });
   });
 
   it("stops as malformed at a pax size that is not a number, keeping earlier members", async () => {
@@ -1257,7 +1384,10 @@ describe("tar header edge cases", () => {
       deflateRawSync(tar),
       trailer,
     ]);
-    expect(recognizeTarPrefix(bytes.subarray(0, 8192))).toBe("gzip");
+    expect(recognizeTarPrefix(bytes.subarray(0, 8192))).toEqual({
+      state: "recognized",
+      compression: "gzip",
+    });
     const result = await read(bytes);
     expect(result.entries.map((entry) => entry.path)).toEqual(["a.txt"]);
     expect(result.coverage[0]?.status).toBe("complete");
@@ -1362,7 +1492,10 @@ describe("tar header edge cases", () => {
       ]),
     );
     bytes[bytes.length - 8] = (bytes[bytes.length - 8] ?? 0) ^ 0xff;
-    expect(recognizeTarPrefix(bytes)).toBe("gzip");
+    expect(recognizeTarPrefix(bytes)).toEqual({
+      state: "recognized",
+      compression: "gzip",
+    });
     const result = await read(bytes);
     expect(result.entries.map((entry) => entry.path)).toEqual(["a.txt"]);
     expect(result.contents.get("a.txt")).toBe("a");
@@ -1422,7 +1555,10 @@ describe("tar header edge cases", () => {
               gzipSync(archive.subarray(1024)),
             ]);
       const bytes = Buffer.concat([gzip, Buffer.from("TRAILING-GARBAGE")]);
-      expect(recognizeTarPrefix(bytes)).toBe("gzip");
+      expect(recognizeTarPrefix(bytes)).toEqual({
+        state: "recognized",
+        compression: "gzip",
+      });
       const result = await read(bytes);
       expect(result.entries.map((entry) => entry.path)).toEqual([
         "a.txt",
@@ -1459,7 +1595,10 @@ describe("tar header edge cases", () => {
         { name: "z.txt", data: "z" },
       ]);
       const bytes = Buffer.concat(split(archive).map((part) => gzipSync(part)));
-      expect(recognizeTarPrefix(bytes)).toBe("gzip");
+      expect(recognizeTarPrefix(bytes)).toEqual({
+        state: "recognized",
+        compression: "gzip",
+      });
       const result = await read(bytes);
       expect(result.entries.map((entry) => entry.path)).toEqual([
         "a.txt",

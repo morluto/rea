@@ -166,7 +166,7 @@ const unsupportedParent = (
       conformsToInputContract: true,
       userMessage: `Parent Evidence operation ${JSON.stringify(parent.operation)} does not support the ${JSON.stringify(view.kind)} analysis view.`,
       remediationAction:
-        'To read this record, retry with view {"kind": "evidence-json"} and follow coverage.next_offset; the pages joined in offset order are the complete record. For a view record, use its normalized_result.parent_evidence_id.',
+        'Retry with view {"kind": "evidence-json"}. For a retained-evidence source, set top-level "retain_page": false on every request to read without storing page copies. Follow coverage.next_offset and join the pages in offset order for the complete record. For a view record, use its normalized_result.parent_evidence_id.',
     },
     [{ path: ["view", "kind"], reason: "invalid_value" }],
   );

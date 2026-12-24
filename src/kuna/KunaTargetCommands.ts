@@ -113,11 +113,8 @@ const KUNA_WORKSPACE_COPY_DIALECT: ProviderFailureDialect = {
 
 export class KunaTargetCommands {
   readonly #resources = new ArtifactResourceScope();
-  readonly #retained: {
-    readonly error: ProviderCleanupError;
-    readonly process: AnalysisCleanupLease;
-  }[] = [];
-  readonly #roots: WorkspaceRoot[] = [];
+  readonly #retained = new Map<AnalysisCleanupLease, ProviderCleanupError>();
+  readonly #roots = new Set<WorkspaceRoot>();
   #workspace: Promise<Result<Workspace, AnalysisError>> | undefined;
   #closeAttempt: Promise<Result<null, ProviderCleanupError>> | undefined;
   #closing = false;
@@ -130,6 +127,10 @@ export class KunaTargetCommands {
       readonly inputPrefix?: KunaInputPrefix;
     },
   ) {}
+
+  get unconfirmedStops(): number {
+    return this.#retained.size;
+  }
 
   run(
     request: KunaTargetCommandRequest,
@@ -234,7 +235,7 @@ export class KunaTargetCommands {
             process,
             workspace.value.cleanup,
           ]);
-          this.#retained.push({ error: outcome.error, process });
+          this.#retained.set(process, outcome.error);
           retained = true;
           return err(outcome.error);
         }
@@ -280,25 +281,24 @@ export class KunaTargetCommands {
       bindArtifactFileCleanup(cause, failure);
       failures.push(failure);
     }
-    for (const retained of [...this.#retained]) {
+    for (const [lease, error] of this.#retained) {
       try {
-        await retained.process.release();
-        this.#retained.splice(this.#retained.indexOf(retained), 1);
+        await lease.release();
+        this.#retained.delete(lease);
       } catch {
-        // The exact process lease remains available for the next retry.
+        failures.push(error);
       }
     }
-    failures.push(...this.#retained.map(({ error }) => error));
     const workspace = await this.#workspace;
-    if (this.#retained.length === 0) {
+    if (this.#retained.size === 0) {
       if (workspace?.ok === true) {
-        this.#roots.push(workspace.value);
+        this.#roots.add(workspace.value);
         this.#workspace = undefined;
       }
-      for (const owned of [...this.#roots])
+      for (const owned of this.#roots)
         try {
           await owned.cleanup.release();
-          this.#roots.splice(this.#roots.indexOf(owned), 1);
+          this.#roots.delete(owned);
         } catch (cause: unknown) {
           const failure = new ProviderCleanupError(
             KUNA_PROVIDER_ID,
@@ -440,7 +440,7 @@ export class KunaTargetCommands {
       try {
         await owned.cleanup.release();
       } catch (cause: unknown) {
-        this.#roots.push(owned);
+        this.#roots.add(owned);
         const cleanup = new ProviderCleanupError(
           KUNA_PROVIDER_ID,
           [owned.root.path],
