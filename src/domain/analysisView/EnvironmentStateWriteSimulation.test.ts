@@ -648,6 +648,162 @@ describe("insert rules", () => {
       checked_record_ordinals: [4, 5],
     });
   });
+
+  const task = (id: number, title: string) => ({ id, title });
+  const [old, plan, build] = [
+    task(9, "Old"),
+    task(10, "Plan"),
+    task(11, "Build"),
+  ];
+  const twoCreates = (
+    before: TimedCaptureRow[],
+    ...lists: JsonValue[]
+  ): TimedCaptureRow[] => [
+    ["GET", "/api/projects/1/tasks", [task(8, "Older")]],
+    ...before,
+    ["POST", "/api/projects/2/tasks", plan, 201, { title: "Plan" }],
+    ["GET", "/api/projects/2/tasks", [plan]],
+    ["POST", "/api/projects/2/tasks", build, 201, { title: "Build" }],
+    ...lists.map((list): TimedCaptureRow => [
+      "GET",
+      "/api/projects/2/tasks",
+      list,
+    ]),
+  ];
+  const empty: TimedCaptureRow[] = [["GET", "/api/projects/2/tasks", []]];
+  const emptied: TimedCaptureRow[] = [
+    ["GET", "/api/projects/2/tasks", [old]],
+    ["DELETE", "/api/projects/2/tasks/9", "", 204],
+  ];
+
+  it.each([
+    ["an empty collection", empty],
+    ["a collection whose only entity was deleted", emptied],
+  ])(
+    "places creates first when the first list of two in %s shows the newest first",
+    (_, before) => {
+      const list = before.length + 4;
+      expect(
+        gated(twoCreates(before, [build, plan]), "post_projects_tasks_by_id"),
+      ).toMatchObject({
+        served: true,
+        contradicted_by: null,
+        insert: { rule: "first" },
+        checked_record_ordinals: [list - 2, list],
+      });
+    },
+  );
+
+  it("keeps placing creates last when the first list of two shows the oldest first", () => {
+    expect(
+      gated(twoCreates(empty, [plan, build]), "post_projects_tasks_by_id"),
+    ).toMatchObject({
+      served: true,
+      insert: { rule: "last" },
+      checked_record_ordinals: [3, 5],
+    });
+  });
+
+  it("learns the sort later lists show after a list of one entity", () => {
+    const again = task(12, "Again");
+    const cook = task(13, "Cook");
+    expect(
+      gated(
+        [
+          ...twoCreates(empty, [build, plan]),
+          ["POST", "/api/projects/2/tasks", again, 201, { title: "Again" }],
+          ["GET", "/api/projects/2/tasks", [again, build, plan]],
+          ["POST", "/api/projects/2/tasks", cook, 201, { title: "Cook" }],
+          ["GET", "/api/projects/2/tasks", [again, build, cook, plan]],
+        ],
+        "post_projects_tasks_by_id",
+      ),
+    ).toMatchObject({
+      served: true,
+      insert: { rule: "sorted", field: "title", direction: "ascending" },
+      checked_record_ordinals: [3, 5, 7, 9],
+    });
+  });
+
+  it.each([
+    {
+      name: "still learns a sort whose tie another writer added",
+      first: ["Zebra", "Alpha"],
+      later: [task(11, "Alpha")],
+      write: task(10, "Beta"),
+      list: [task(11, "Alpha"), task(10, "Beta")],
+      expected: {
+        served: true,
+        insert: { rule: "sorted", field: "title", direction: "ascending" },
+        checked_record_ordinals: [4, 9],
+      },
+    },
+    {
+      name: "learns no sort the entities already listed do not follow",
+      first: ["Alpha", "Zebra"],
+      later: [task(11, "Beta"), task(12, "Middle")],
+      write: task(12, "Aardvark"),
+      list: [task(12, "Aardvark"), task(11, "Beta"), task(10, "Zebra")],
+      expected: {
+        served: false,
+        reason: "contradicted",
+        contradicted_by: 10,
+      },
+    },
+  ])(
+    "$name after a list of one updated entity",
+    ({ first, later, write, list, expected }) => {
+      const path = "/api/projects/2/tasks";
+      const [before, after] = first.map((title) => task(10, title));
+      const imported = later.flatMap((entry): TimedCaptureRow[] => [
+        ["POST", "/api/imports", { ok: true }, 200, { from: "x" }],
+        ["GET", `${path}/${entry.id}`, entry],
+      ]);
+      const patch = (entry: { id: number; title: string }): TimedCaptureRow => [
+        "PATCH",
+        `${path}/${entry.id}`,
+        entry,
+        200,
+        { title: entry.title },
+      ];
+      expect(
+        gated(
+          [
+            ["GET", "/api/projects/1/tasks", [task(8, "Older")]],
+            ["GET", path, [before!]],
+            ["GET", `${path}/10`, before!],
+            patch(after!),
+            ["GET", path, [after!]],
+            ...imported,
+            ...(later.length === 1
+              ? [["GET", path, [after!, ...later]] as TimedCaptureRow]
+              : []),
+            patch(write),
+            ["GET", path, list],
+          ],
+          "patch_projects_tasks_by_id_id_2",
+        ),
+      ).toMatchObject(expected);
+    },
+  );
+
+  it("contradicts a create once two lists of several entities disagree on its place", () => {
+    const third = task(12, "Again");
+    expect(
+      gated(
+        [
+          ...twoCreates(empty, [build, plan]),
+          ["POST", "/api/projects/2/tasks", third, 201, { title: "Again" }],
+          ["GET", "/api/projects/2/tasks", [build, third, plan]],
+        ],
+        "post_projects_tasks_by_id",
+      ),
+    ).toMatchObject({
+      served: false,
+      reason: "contradicted",
+      contradicted_by: 7,
+    });
+  });
 });
 
 describe("reads the served answer no longer matches", () => {
