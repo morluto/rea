@@ -16,6 +16,7 @@ The supported little-endian ELF32 shapes are:
 | EABI5 hard-float ARMv7-A `ET_DYN` with `PT_INTERP`         | Header-selected                              |
 | EABI5 soft-float ARMv5TE `ET_EXEC`, no Application profile | Header-selected                              |
 | EABI4 `ET_EXEC`                                            | Header-selected                              |
+| EABI5 ARMv7-A with neither float flag                      | Header-selected, base float convention       |
 
 The ARMv7-A cases require the ARMv7 Application profile. The soft-float
 ARMv5TE `ET_EXEC` row requires no `Tag_CPU_arch_profile` declaration or the
@@ -23,9 +24,10 @@ NUL `Not Applicable` profile; an Application profile is refused in the
 soft-float lane. Declarations of
 `Tag_DIV_use=2`, nonzero `Tag_T2EE_use`, or nonzero
 `Tag_Virtualization_use` still require separate verification. Big-endian
-and BE8 images, relocatable objects, `ET_DYN` without `PT_INTERP`, and
-conflicting float ABI flags are refused. An unexamined attributes declaration
-also prevents admission. REA bounds attributes inspection and refuses
+and BE8 images and conflicting float ABI flags are refused. Relocatable objects
+and `ET_DYN` without `PT_INTERP` are refused outside the last row, which is
+[described below](#files-with-neither-float-flag). An unexamined attributes
+declaration also prevents admission. REA bounds attributes inspection and refuses
 declaration ranges that overlap the ELF, section, or program headers.
 The interpreter declaration is a load-shape fact.
 REA performs static analysis of the ELF in a temporary project.
@@ -44,6 +46,26 @@ The profile records `elf32-exec-le-eabi5-v7-pinned` for the pinned import or
 raw header facts and declared float ABI. Ghidra's compiler specification
 supplies the calling-convention model.
 
+## Files with neither float flag
+
+Older GNU linkers, such as ld 2.21.1, set neither `EF_ARM_ABI_FLOAT_SOFT` nor
+`EF_ARM_ABI_FLOAT_HARD`. For executables and shared libraries, the
+[Arm ELF specification](https://github.com/ARM-software/abi-aa/blob/main/aaelf32/aaelf32.rst)
+says that two clear flags imply the base procedure-call standard, in which
+`float` and `double` travel in core registers. Relocatable objects do not use
+these flags; for them, an omitted
+[`Tag_ABI_VFP_args`](https://github.com/ARM-software/abi-aa/blob/main/addenda32/addenda32.rst)
+means the same convention. REA accepts these ARMv7-A files as `ET_REL`, `ET_EXEC` or
+`ET_DYN`, with or without `PT_INTERP`. It refuses them when `Tag_ABI_VFP_args`
+is nonzero.
+
+Ghidra's default ARM prototype expects typed `float` and `double` values in VFP
+registers. After a fresh import's analysis, REA assigns `__stdcall_softfp` to
+every function, external function and function definition, except program entry
+points. The profile records `elf32-le-eabi5-v7-base-float` and
+`softfp-prototype-v1`. In existing-project mode (`REA_GHIDRA_PROJECT_PATH`), REA
+reads the project as the caller left it and reports that as a limitation.
+
 ## Verification
 
 `npm run verify:ghidra:arm` builds a source-owned freestanding fixture with
@@ -57,7 +79,9 @@ instruction-set states, walks a snapshot round-trip, and proves typed
 refusals for EABI3, BE8, v8-A, Realtime-profile, and stripped
 attributes variants plus CLI/MCP parity. The same check decompiles a
 freestanding function in source-owned hard-float PIE and soft-float ARMv5TE
-fixtures, plus an EABI4 header variant of the latter. No third-party binary is analyzed
+fixtures, plus an EABI4 header variant of the latter. It also decompiles a
+function with a `float` parameter in an object, an executable and a shared
+library with neither float flag. No third-party binary is analyzed
 and no target code is executed. The build tools can be redirected with
 `REA_ARM_CLANG` and `REA_ARM_READELF`; `REA_ARM_OBJCOPY` is optional and, when
 set, is the only objcopy tried: its failure fails the lane. Without it, the

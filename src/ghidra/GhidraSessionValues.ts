@@ -16,6 +16,7 @@ import {
   GHIDRA_RISCV_LOAD_PREPARATION,
   GHIDRA_RISCV_REFUSAL_MAX_LENGTH,
 } from "./GhidraRiscvProfile.js";
+import { GHIDRA_ARM_BASE_FLOAT_PROTOTYPE } from "./GhidraArmProfile.js";
 import { GHIDRA_XTENSA_CALL0_PROTOTYPE } from "./GhidraXtensaProfile.js";
 import { isRecord } from "../kernel/isRecord.js";
 
@@ -107,6 +108,14 @@ const sessionInfoSchema = z
     mips_soft_float_storage: z
       .object({
         policy: z.literal(GHIDRA_MIPS_SOFT_FLOAT_STORAGE),
+        functions: z.int().nonnegative(),
+        definitions: z.int().nonnegative(),
+      })
+      .strict()
+      .optional(),
+    arm_calling_convention: z
+      .object({
+        policy: z.literal(GHIDRA_ARM_BASE_FLOAT_PROTOTYPE),
         functions: z.int().nonnegative(),
         definitions: z.int().nonnegative(),
       })

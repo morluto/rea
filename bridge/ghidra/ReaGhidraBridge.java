@@ -783,6 +783,9 @@ public final class ReaGhidraBridge extends HeadlessScript {
         String softFloat = currentProgram.getOptions(ghidra.program.model.listing.Program.PROGRAM_INFO)
             .getString("REA MIPS soft-float storage", null);
         if (softFloat != null) result.add("mips_soft_float_storage", JsonParser.parseString(softFloat));
+        String armFloat = currentProgram.getOptions(ghidra.program.model.listing.Program.PROGRAM_INFO)
+            .getString("REA ARM calling convention", null);
+        if (armFloat != null) result.add("arm_calling_convention", JsonParser.parseString(armFloat));
         String call0 = currentProgram.getOptions(ghidra.program.model.listing.Program.PROGRAM_INFO)
             .getString("REA Xtensa calling convention", null);
         if (call0 != null) result.add("xtensa_calling_convention", JsonParser.parseString(call0));

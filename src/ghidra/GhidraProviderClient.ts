@@ -124,6 +124,12 @@ import {
   ghidraRiscvLoadPreparationParameters,
 } from "./GhidraRiscvProfile.js";
 import {
+  GHIDRA_ARM_BASE_FLOAT_PROTOTYPE,
+  ghidraArmBaseFloatFailure,
+  ghidraArmBaseFloatLimitations,
+  isGhidraArmBaseFloatTarget,
+} from "./GhidraArmProfile.js";
+import {
   GHIDRA_XTENSA_CALL0_PROTOTYPE,
   ghidraXtensaCall0Failure,
   ghidraXtensaCall0Limitations,
@@ -504,6 +510,19 @@ export const createGhidraProviderClient = (input: {
       ),
     );
   const project = projectProfile.data;
+  const armBaseFloat =
+    project === undefined && isGhidraArmBaseFloatTarget(target);
+  if (
+    armBaseFloat !==
+    (committedProfile.parameters.arm_calling_convention ===
+      GHIDRA_ARM_BASE_FLOAT_PROTOTYPE)
+  )
+    return err(
+      ghidraProfileConflict(
+        "open_binary",
+        "Resolve the ARM calling-convention policy into the analysis profile before opening the session.",
+      ),
+    );
   const call0 = project === undefined && isGhidraXtensaCall0Target(target);
   if (
     call0 !==
@@ -805,6 +824,7 @@ export const createGhidraProviderClient = (input: {
         : {}),
       ...(softFloat ? { mipsSoftFloat: true as const } : {}),
       ...(call0 ? { xtensaCall0: true as const } : {}),
+      ...(armBaseFloat ? { armBaseFloat: true as const } : {}),
       ...(elfImageBase === undefined ? {} : { elfImageBase }),
       ...(riscvCallingConvention === undefined
         ? {}
@@ -907,6 +927,7 @@ export const createGhidraProviderClient = (input: {
     disabledAnalyzers !== undefined ||
     analyzerOptions !== undefined ||
     softFloat ||
+    armBaseFloat ||
     riscvCallingConvention !== undefined ||
     riscvLoadPreparation !== undefined;
   const lostProviderHealth = (): ProviderOperationHealth | undefined =>
@@ -1061,7 +1082,8 @@ export const createGhidraProviderClient = (input: {
           riscvCallingConvention,
           info.riscv_calling_convention,
         ) ??
-        ghidraXtensaCall0Failure(call0, info.xtensa_calling_convention);
+        ghidraXtensaCall0Failure(call0, info.xtensa_calling_convention) ??
+        ghidraArmBaseFloatFailure(armBaseFloat, info.arm_calling_convention);
       extensionFailure =
         ghidraExtensionFailure(
           extensions,
@@ -1192,6 +1214,7 @@ export const createGhidraProviderClient = (input: {
       ...softFloatLimitations,
       ...riscvPolicyLimitations,
       ...call0Limitations,
+      ...ghidraArmBaseFloatLimitations(target, project !== undefined),
       ...ghidraExtensionLimitations(extensions),
       ...seedLimitations,
       ...disabledAnalyzerLimitations,

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Open ARMv7-A programs, shared libraries and object files that set neither ELF float flag again in Ghidra, and read their `float` and `double` values from core registers. [#23989](https://github.com/morluto/rea/issues/23989).
+
 - Stop suggesting `raw-binary` and the any-file tools when an ELF, Mach-O or MZ header is cut short; the refusal now points at the reported truncation instead. [#23586](https://github.com/morluto/rea/issues/23586). Thanks @njagan04.
 
 - Locate nonzero block padding in plain and gzip tar archives and report unknown inventory coverage while retaining readable members. [#23551](https://github.com/morluto/rea/issues/23551).

@@ -538,7 +538,9 @@ try {
       assert.equal(evidence.subject?.identity.sha256, resolved.value.sha256);
       assert.equal(
         evidence.analysis_profile?.parameters.arm_support_lane,
-        "elf32-le-header-selected",
+        variant.baseFloat === true
+          ? "elf32-le-eabi5-v7-base-float"
+          : "elf32-le-header-selected",
       );
       assert.equal(
         evidence.analysis_profile?.parameters.language_id,
@@ -547,6 +549,17 @@ try {
       const dossier = functionDossierSchema.parse(evidence.normalized_result);
       assert.match(dossier.pseudocode, /\* 3\b/u);
       assert.match(dossier.pseudocode, /\+ 7\b/u);
+      if (variant.baseFloat === true) {
+        assert.equal(
+          evidence.analysis_profile?.parameters.arm_calling_convention,
+          "softfp-prototype-v1",
+        );
+        assert.doesNotMatch(
+          dossier.pseudocode,
+          /\b(?:in|extraout)_/u,
+          "The float parameter was not read from r0",
+        );
+      }
       assert.equal(
         createHash("sha256")
           .update(await readFile(variant.path))
@@ -567,6 +580,7 @@ try {
         "ARM and Thumb-2 probe encodings",
         "typed refusals for EABI3, BE8, v8-A, Realtime profile, and absent attributes",
         "header-selected analysis of the hard-float PIE, soft-float ARMv5TE, and EABI4 fixtures",
+        "base float convention in the unlabeled ARMv7-A object, executable, and shared library",
         stripReceipt,
         "snapshot round-trip and CLI parity",
       ],
