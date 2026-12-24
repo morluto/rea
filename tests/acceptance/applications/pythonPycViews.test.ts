@@ -13,16 +13,18 @@ import {
   pythonPycSchema,
   type PythonPyc,
 } from "../../../src/domain/python/pythonPyc.js";
+import { createEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
 import { digestCanonicalValue } from "../../../src/domain/canonicalDigest.js";
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
 import {
   marshalCode,
-  pythonPycHeader,
+  pythonPycWithCode,
 } from "../../../src/python/PythonPyc.fixture.js";
 import { fileSubjectTarget } from "../../fixtures/evidenceSubject.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest, type SharedMcpCall } from "../../support/cli/cliFixture.js";
+import { inspectViewBundleArgs } from "../../support/cli/inspectEvidenceView.js";
 
 const pycContract = toolContract("inspect_python_pyc");
 const viewContract = toolContract("inspect_analysis_view");
@@ -30,23 +32,20 @@ const viewContract = toolContract("inspect_analysis_view");
 const writeSameNamePyc = async (path: string): Promise<void> => {
   await writeFile(
     path,
-    Buffer.concat([
-      pythonPycHeader(3531),
-      marshalCode("py311", {
-        consts: [
-          marshalCode("py311", {
-            name: "same",
-            qualname: "First.same",
-            firstlineno: 11,
-          }),
-          marshalCode("py311", {
-            name: "same",
-            qualname: "Second.same",
-            firstlineno: 22,
-          }),
-        ],
-      }),
-    ]),
+    pythonPycWithCode(3531, "py311", {
+      consts: [
+        marshalCode("py311", {
+          name: "same",
+          qualname: "First.same",
+          firstlineno: 11,
+        }),
+        marshalCode("py311", {
+          name: "same",
+          qualname: "Second.same",
+          firstlineno: 22,
+        }),
+      ],
+    }),
   );
 };
 
@@ -265,17 +264,60 @@ cliTest(
     const { view_digest, ...content } = projected;
     expect(view_digest).toBe(digestCanonicalValue(content, "Analysis view"));
     const offline = await run({
-      arguments: [
-        "inspect-analysis-view",
-        JSON.stringify(request),
-        "--evidence-bundle",
-        bundle,
-        "--json",
-      ],
+      arguments: inspectViewBundleArgs(request, bundle),
     });
     expect(offline.exitCode, offline.stderr).toBe(0);
     expect(viewContract.outputSchema.parse(offline.json)).toEqual(page);
     await assertSparseSelectors(call, source);
+
+    const { trailing_bytes: trailingBytes, ...legacyCoverage } =
+      completeReport.coverage;
+    expect(trailingBytes).toBe(0);
+    const legacy = createEvidence(
+      fileSubjectTarget(parent.subject),
+      parent.provider,
+      {
+        operation: parent.operation,
+        parameters: parent.parameters,
+        confidence: parent.confidence,
+        locations: parent.locations,
+        limitations: parent.limitations,
+        result: { ...completeReport, coverage: legacyCoverage },
+      },
+    );
+    const legacyBundle = join(root, "legacy.bundle.json");
+    await writeFile(
+      legacyBundle,
+      JSON.stringify(createEvidenceBundle([legacy])),
+    );
+    const legacyOffline = await run({
+      arguments: inspectViewBundleArgs(
+        {
+          source: {
+            kind: "retained-evidence",
+            evidence_id: legacy.evidence_id,
+          },
+          view,
+        },
+        legacyBundle,
+      ),
+    });
+    expect(
+      legacyOffline.exitCode,
+      legacyOffline.stdout + legacyOffline.stderr,
+    ).toBe(0);
+    const legacyMcp = await call("inspect_analysis_view", {
+      source: { kind: "inline", evidence: legacy },
+      view,
+    });
+    expect(legacyMcp.isError).not.toBe(true);
+    for (const evidence of [legacyOffline.json, legacyMcp.structuredContent])
+      expect(
+        viewContract.outputSchema.parse(evidence).normalized_result,
+      ).toMatchObject({
+        pyc: { coverage: { status: "complete", trailing_bytes: 0 } },
+        items: [{ source_index: 1, name: "same", qualname: "First.same" }],
+      });
 
     await assertImpossibleMarshalCounts(call, parent, completeReport);
   },

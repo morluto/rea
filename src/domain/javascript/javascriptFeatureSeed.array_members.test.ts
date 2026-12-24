@@ -7,7 +7,7 @@ import {
 import type { ApplicationNode } from "./javascriptApplicationGraphSchemas.js";
 import {
   artifactEvidence,
-  completeCoverage,
+  graphForNode,
 } from "./javascriptApplicationGraph.fixture.js";
 import { findApplicationFeatureSeeds } from "./javascriptFeatureSeed.js";
 import { traceApplicationFeature } from "./javascriptFeatureTrace.js";
@@ -469,12 +469,5 @@ const contextBridgeGraph = () => {
     members: [...finding.members],
     unknown_members: finding.unknown_members,
   });
-  return createJavaScriptApplicationGraph({
-    schema: "JavaScriptApplicationGraph",
-    root_node_ids: [node.node_id],
-    nodes: [node],
-    edges: [],
-    coverage: completeCoverage,
-    limitations: [],
-  });
+  return graphForNode(node);
 };

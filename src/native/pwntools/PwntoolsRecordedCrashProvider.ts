@@ -2,6 +2,7 @@ import type { HostPlatform } from "../../platform/HostPlatform.js";
 import {
   AnalysisOutputError,
   cancelledBy,
+  isAborted,
 } from "../../domain/analysisErrorCore.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
@@ -80,7 +81,6 @@ const verifySnapshotBase64Bytes = (
     );
 };
 
-/** Preserve every recorded thread while optionally enriching the same owned snapshot. */
 export class PwntoolsRecordedCrashProvider
   extends PwntoolsDecoder<
     InspectRecordedCrashInput,
@@ -105,6 +105,7 @@ export class PwntoolsRecordedCrashProvider
           "../../../bridge/pwntools/recorded_crash.py",
           import.meta.url,
         ),
+        targetFormat: "elf-core",
         payloadSchema: recordedCrashPayloadSchema,
         project: ({ input, payload, snapshot, diagnostics }): RecordedCrash => {
           const checked = safeParseProjectedRecordedCrash(payload, {
@@ -166,7 +167,7 @@ export class PwntoolsRecordedCrashProvider
           if (!input.include_debugger_context) return value;
           const diagnostics = value.decoder_diagnostics;
           try {
-            if (options?.signal?.aborted)
+            if (isAborted(options?.signal))
               throw cancelledBy("inspect_recorded_crash", options.signal, {
                 capturedOutput: diagnostics,
               });

@@ -1,58 +1,43 @@
+import { bufferByteSource } from "../../domain/byteSource.js";
+import { lateCancellationEvidence } from "../../../tests/support/lateCancellationEvidence.js";
+import { expectInvalidInspectionInputs } from "../../../tests/support/expectInvalidInspectionInputs.js";
 import { createHash } from "node:crypto";
 import {
   peImportImage,
   peWithoutImportTableFixture,
 } from "../../../tests/fixtures/binaryDiagnostics/peImports.js";
-import { parsePeImports } from "../../native/pe/PeImportParser.js";
+import { parsePeImportsFromHandle } from "../../native/pe/PeImportParser.js";
 import {
   inspectPeImportsInputSchema,
   peImportsSchema,
   type PeImports,
 } from "../../domain/native/peImports.js";
-import { parseEvidence } from "../../domain/evidence.js";
 import { expect, it } from "vitest";
 import { PeImportsService } from "./PeImportsService.js";
 import { PE_IMPORTS_PROVIDER } from "../../domain/investigationProviders.js";
 import { ok } from "../../domain/result.js";
-import {
-  AnalysisCancelledError,
-  AnalysisInputError,
-  AnalysisOutputError,
-} from "../../domain/analysisErrorCore.js";
+import { AnalysisOutputError } from "../../domain/analysisErrorCore.js";
 
 const identity = PE_IMPORTS_PROVIDER;
 const path = "/artifacts/app.exe";
-const bytes = peWithoutImportTableFixture();
-const report = await parsePeImports(
-  bytes,
-  {
-    path,
-    sha256: createHash("sha256").update(bytes).digest("hex"),
-    bytes: bytes.length,
-  },
-  inspectPeImportsInputSchema.parse({ path }),
-);
-
-it("rejects a relative path and extra arguments before reading", async () => {
-  let calls = 0;
-  const service = new PeImportsService({
-    identity,
-    inspect: () => {
-      calls += 1;
-      return Promise.resolve(ok(report));
+const parseFixture = (bytes: Buffer) =>
+  parsePeImportsFromHandle(
+    bufferByteSource(bytes),
+    {
+      path,
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+      bytes: bytes.length,
     },
-  });
-  const relative = await service.inspect({ path: "app.exe" });
-  const extra = await service.inspect({
-    path: report.artifact.path,
-    extra: true,
-  });
-  expect(relative.ok).toBe(false);
-  expect(extra.ok).toBe(false);
-  if (!relative.ok) expect(relative.error).toBeInstanceOf(AnalysisInputError);
-  if (!extra.ok) expect(extra.error).toBeInstanceOf(AnalysisInputError);
-  expect(calls).toBe(0);
-});
+    inspectPeImportsInputSchema.parse({ path }),
+  );
+const report = await parseFixture(peWithoutImportTableFixture());
+
+it("rejects a relative path and extra arguments before reading", () =>
+  expectInvalidInspectionInputs(
+    report,
+    "app.exe",
+    (inspect) => new PeImportsService({ identity, inspect }),
+  ));
 
 it.each(["imports", "delay_imports", "examined_dlls"] as const)(
   "rejects contradictory complete %s coverage",
@@ -109,23 +94,12 @@ it.each(["import_directory", "delay_import_directory"] as const)(
 );
 
 it("retains a completed observation when the caller cancels as the provider completes", async () => {
-  const controller = new AbortController();
-  const reason = { request: "late PeImports cancellation" };
-  const service = new PeImportsService({
-    identity,
-    inspect: () => {
-      controller.abort(reason);
-      return Promise.resolve(ok(report));
-    },
-  });
-  const result = await service.inspect(
-    { path: report.artifact.path },
-    { signal: controller.signal },
+  const evidence = await lateCancellationEvidence(
+    report,
+    "late PeImports cancellation",
+    (inspect) => new PeImportsService({ identity, inspect }),
   );
-  if (result.ok) throw new Error("Expected late cancellation");
-  expect(result.error).toBeInstanceOf(AnalysisCancelledError);
-  expect(result.error.cause).toBe(reason);
-  expect(parseEvidence(result.error.partialObservation)).toMatchObject({
+  expect(evidence).toMatchObject({
     operation: "inspect_pe_imports",
     normalized_result: report,
   });
@@ -225,16 +199,7 @@ it("retains examined unsupported descriptors without inventing DLL rows", async 
   expect(normalized.delay_imports).toEqual([]);
 });
 
-const importBytes = peImportImage({ bits: 64 });
-const withImports = await parsePeImports(
-  importBytes,
-  {
-    path,
-    sha256: createHash("sha256").update(importBytes).digest("hex"),
-    bytes: importBytes.length,
-  },
-  inspectPeImportsInputSchema.parse({ path }),
-);
+const withImports = await parseFixture(peImportImage({ bits: 64 }));
 
 const withFirstSlot = (
   slot: { iat_va?: string },

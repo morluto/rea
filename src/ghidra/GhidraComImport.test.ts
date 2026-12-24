@@ -17,8 +17,6 @@ import {
 } from "./GhidraComImport.js";
 import { ghidraSnapshotFileName } from "./GhidraTargetSnapshot.js";
 
-// ComLoader scans only while i < length - 2, so the terminating INT must not
-// sit in the last two bytes. Sixteen bytes keeps both INT 21h opcodes in range.
 const recognized = Buffer.alloc(16, 0x90);
 recognized.set(Buffer.from("b409cd21b409cd21", "hex"));
 

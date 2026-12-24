@@ -2,9 +2,10 @@ import { expect, it } from "vitest";
 import {
   AnalysisInputError,
   AnalysisResourceConstraintError,
-  AnalysisUnsupportedTargetError,
+  AnalysisTargetFailureError,
 } from "../analysisErrorCore.js";
 import { createEvidence } from "../evidence.js";
+import { freezeOwnedJsonTreeSnapshot } from "../immutableJson.js";
 import { unknownTarget } from "../targetIdentity.js";
 import {
   goBinarySchema,
@@ -108,12 +109,7 @@ const projectGo = (report: GoBinary) => {
   return result.value;
 };
 
-const rustMetadata = (
-  packages: NonNullable<RustBinary["auditable_metadata"]>["packages"],
-  edges: NonNullable<RustBinary["auditable_metadata"]>["dependency_edges"],
-  cycles: number[],
-  root: number | null,
-) =>
+const rustReport = (auditableMetadata: RustBinary["auditable_metadata"]) =>
   rustBinarySchema.parse({
     artifact: {
       path: "/artifacts/rustapp",
@@ -127,18 +123,26 @@ const rustMetadata = (
     byte_order: "little",
     limitations: [],
     rustc_commit: null,
-    auditable_metadata: {
-      section_name: ".dep-v0",
-      file_offset: 32,
-      section_bytes: 64,
-      compressed_bytes: 64,
-      uncompressed_bytes: 128,
-      format_version: 1,
-      packages,
-      root_package_index: root,
-      dependency_edges: edges,
-      cyclic_dependency_indices: cycles,
-    },
+    auditable_metadata: auditableMetadata,
+  });
+
+const rustMetadata = (
+  packages: NonNullable<RustBinary["auditable_metadata"]>["packages"],
+  edges: NonNullable<RustBinary["auditable_metadata"]>["dependency_edges"],
+  cycles: number[],
+  root: number | null,
+) =>
+  rustReport({
+    section_name: ".dep-v0",
+    file_offset: 32,
+    section_bytes: 64,
+    compressed_bytes: 64,
+    uncompressed_bytes: 128,
+    format_version: 1,
+    packages,
+    root_package_index: root,
+    dependency_edges: edges,
+    cyclic_dependency_indices: cycles,
   });
 
 const refusedAllowance = (operation: string, report: unknown) => {
@@ -159,15 +163,25 @@ const cratesIoPackage = (name: string, dependencies: number[] = []) => ({
   root: false,
 });
 
-const goModuleList = (dependencies: GoModule[]) =>
+const completeGoReport = (
+  module: Pick<
+    NonNullable<NonNullable<GoBinary["build_info"]>["module"]>,
+    "path" | "main" | "dependencies"
+  >,
+) =>
   goReport({
-    path: "example.com/tool",
-    main: goModule("example.com/tool", "v0.0.0"),
-    dependencies,
+    ...module,
     settings: [],
     unparsed_lines: [],
     unparsed_line_bytes_base64: [],
     complete: true,
+  });
+
+const goModuleList = (dependencies: GoModule[]) =>
+  completeGoReport({
+    path: "example.com/tool",
+    main: goModule("example.com/tool", "v0.0.0"),
+    dependencies,
   });
 
 const propertyValues = (
@@ -178,7 +192,6 @@ const propertyValues = (
     property.name === name ? [property.value] : [],
   );
 
-/** Unknowns that carry this recorded value, without freezing their sentence. */
 const unknownsNaming = (unknowns: readonly string[], ...facts: string[]) =>
   unknowns.filter((message) => facts.every((fact) => message.includes(fact)));
 
@@ -194,7 +207,7 @@ const projectRust = (report: RustBinary) => {
 };
 
 it("projects Go modules with Package URLs, replacements and main-module edges", () => {
-  const report = goReport({
+  const report = completeGoReport({
     path: "example.com/tool/cmd/tool",
     main: goModule("example.com/tool", "(devel)"),
     dependencies: [
@@ -210,10 +223,6 @@ it("projects Go modules with Package URLs, replacements and main-module edges", 
       }),
       goModule("example.com/empty", ""),
     ],
-    settings: [],
-    unparsed_lines: [],
-    unparsed_line_bytes_base64: [],
-    complete: true,
   });
   const parent = {
     ...parentFor("inspect_go_binary", report),
@@ -455,14 +464,10 @@ it("does not report an embedded list for parse-complete GOPATH metadata", () => 
 
 it("retains parsed Go dependencies without inventing a main module", () => {
   const view = projectGo(
-    goReport({
+    completeGoReport({
       path: "example.com/tool",
       main: null,
       dependencies: [goModule("example.com/dep", "v1.0.0")],
-      settings: [],
-      unparsed_lines: [],
-      unparsed_line_bytes_base64: [],
-      complete: true,
     }),
   );
   expect(view.document.components.map(({ purl }) => purl)).toEqual([
@@ -503,14 +508,10 @@ it("omits an unparsed Go dependency list instead of claiming it is empty", () =>
   );
 
   const observedEmpty = projectGo(
-    goReport({
+    completeGoReport({
       path: "example.com/tool",
       main: goModule("example.com/tool", "v1.2.3"),
       dependencies: [],
-      settings: [],
-      unparsed_lines: [],
-      unparsed_line_bytes_base64: [],
-      complete: true,
     }),
   );
   expect(observedEmpty.source_coverage).toEqual({
@@ -552,14 +553,10 @@ it("refuses a CycloneDX version the specification cannot carry", () => {
   const result = projectAnalysisView(
     parentFor(
       "inspect_go_binary",
-      goReport({
+      completeGoReport({
         path: "example.com/tool",
         main: goModule("example.com/tool", "v".repeat(1025)),
         dependencies: [],
-        settings: [],
-        unparsed_lines: [],
-        unparsed_line_bytes_base64: [],
-        complete: true,
       }),
     ),
     VIEW,
@@ -666,7 +663,6 @@ it("refuses many small components before building any of them", () => {
 });
 
 it("never refuses early for a document inside the allowance", () => {
-  // The name and four Package URL copies land just under the allowance.
   const view = projectRust(
     rustMetadata([cratesIoPackage("n".repeat(208_000))], [], [], null),
   );
@@ -684,7 +680,6 @@ it("never refuses early for a document inside the allowance", () => {
 });
 
 it("refuses a dense Rust graph before expanding its edges", () => {
-  // Components fit the allowance, so only the edge check can refuse this.
   const count = 400;
   const indices = Array.from({ length: count }, (_, index) => index);
   const name = "n".repeat(200);
@@ -711,7 +706,7 @@ it("refuses a dense Rust graph before expanding its edges", () => {
 it("counts an original Go Package URL before building its property", () => {
   const error = refusedAllowance(
     "inspect_go_binary",
-    goReport({
+    completeGoReport({
       path: "example.com/tool",
       main: goModule("example.com/tool", "v1.0.0"),
       dependencies: [
@@ -721,10 +716,6 @@ it("counts an original Go Package URL before building its property", () => {
           sum: null,
         }),
       ],
-      settings: [],
-      unparsed_lines: [],
-      unparsed_line_bytes_base64: [],
-      complete: true,
     }),
   );
   expect(error.diagnostics).toMatchObject(LOWER_BOUND);
@@ -756,7 +747,7 @@ it("projects Rust edges, build scope and duplicate Package URLs", () => {
         version: "0.1.0",
         source: "local",
         kind: null,
-        dependencies: [0, 1],
+        dependencies: [1, 0, 1],
         features: null,
         root: true,
       },
@@ -772,6 +763,7 @@ it("projects Rust edges, build scope and duplicate Package URLs", () => {
     ],
     [
       { from_index: 1, to_index: 1 },
+      { from_index: 2, to_index: 1 },
       { from_index: 2, to_index: 0 },
       { from_index: 2, to_index: 1 },
     ],
@@ -808,7 +800,7 @@ it("projects Rust edges, build scope and duplicate Package URLs", () => {
     },
     {
       ref: "rust-package:2",
-      dependsOn: [serde, "rust-package:1"],
+      dependsOn: ["rust-package:1", serde],
     },
     { ref: `${serde}#1`, dependsOn: [] },
   ]);
@@ -862,21 +854,7 @@ it("links the binary to its recorded Rust root and leaves a null root unknown", 
 });
 
 it("keeps missing Rust metadata unknown instead of an empty inventory", () => {
-  const report = rustBinarySchema.parse({
-    artifact: {
-      path: "/artifacts/rustapp",
-      file_name: "rustapp",
-      sha256: SHA,
-      bytes: 512,
-    },
-    format: "elf",
-    architecture: "amd64",
-    bits: 64,
-    byte_order: "little",
-    limitations: [],
-    rustc_commit: null,
-    auditable_metadata: null,
-  });
+  const report = rustReport(null);
   const view = projectRust(report);
   expect(view.unknowns).toEqual(
     expect.arrayContaining([...rustBinaryUnknowns(report).values]),
@@ -912,14 +890,14 @@ it("refuses a CycloneDX view of a parent that is neither Go nor Rust", () => {
   );
   expect(result.ok).toBe(false);
   if (result.ok) throw new Error("Expected an unsupported parent");
-  expect(result.error).toBeInstanceOf(AnalysisUnsupportedTargetError);
+  expect(result.error).toBeInstanceOf(AnalysisTargetFailureError);
   expect(result.error.message).toContain(
     "inspect_go_binary or inspect_rust_binary",
   );
 });
 
 it("keeps a local Go path unknown and retains a module identity", () => {
-  const report = goReport({
+  const report = completeGoReport({
     path: "example.com/tool",
     main: goModule("example.com/tool", "(devel)"),
     dependencies: [
@@ -951,10 +929,6 @@ it("keeps a local Go path unknown and retains a module identity", () => {
       }),
       goModule("example.com/foo.bar", "v1.0.0"),
     ],
-    settings: [],
-    unparsed_lines: [],
-    unparsed_line_bytes_base64: [],
-    complete: true,
   });
   const view = projectGo(report);
   const serialized = JSON.stringify(view.document);
@@ -1035,7 +1009,7 @@ it("keeps a local Go path unknown and retains a module identity", () => {
 });
 
 it("keeps an empty Go path unknown and versions a replacement as itself", () => {
-  const report = goReport({
+  const report = completeGoReport({
     path: "example.com/tool",
     main: goModule("", "v1", "h1:main"),
     dependencies: [
@@ -1055,10 +1029,6 @@ it("keeps an empty Go path unknown and versions a replacement as itself", () => 
         sum: "h1:fork",
       }),
     ],
-    settings: [],
-    unparsed_lines: [],
-    unparsed_line_bytes_base64: [],
-    complete: true,
   });
   const view = projectGo(report);
   const fork = "pkg:golang/example.com/fork@v1.2.3";
@@ -1242,14 +1212,10 @@ it("retains the full path and names the missing filename fact in older Evidence"
 
 it("keeps a Go dependency whose Package URL matches the main module", () => {
   const view = projectGo(
-    goReport({
+    completeGoReport({
       path: "example.com/tool",
       main: goModule("example.com/tool", "v1.0.0"),
       dependencies: [goModule("example.com/tool", "v1.0.0")],
-      settings: [],
-      unparsed_lines: [],
-      unparsed_line_bytes_base64: [],
-      complete: true,
     }),
   );
   const purl = "pkg:golang/example.com/tool@v1.0.0";
@@ -1282,15 +1248,19 @@ it("names the parent input path when CycloneDX has no artifact path", () => {
   );
   expect(result.ok).toBe(false);
   if (result.ok) throw new Error("Expected an unsupported parent");
-  expect(result.error).toBeInstanceOf(AnalysisUnsupportedTargetError);
-  if (!(result.error instanceof AnalysisUnsupportedTargetError))
-    throw result.error;
+  expect(result.error).toBeInstanceOf(AnalysisTargetFailureError);
+  if (!(result.error instanceof AnalysisTargetFailureError)) throw result.error;
   expect(result.error.path).toBe("/artifacts/layout-input");
 });
 
-it("refuses a Go parent whose subject does not match the report", () => {
+it("checks the CycloneDX parent subject after the Go summary caches report facts", () => {
   const report = goReport(null);
-  const parent = parentFor("inspect_go_binary", report);
+  const parent = {
+    ...parentFor("inspect_go_binary", report),
+    normalizedResult: freezeOwnedJsonTreeSnapshot(report),
+    sealedResult: true,
+  };
+  expect(projectAnalysisView(parent, { kind: "summary" }).ok).toBe(true);
   const identity = parent.subject?.identity;
   if (identity?.kind !== "file") throw new Error("Expected a file subject");
   const result = projectAnalysisView(
@@ -1310,14 +1280,10 @@ it("refuses a Go parent whose subject does not match the report", () => {
 });
 
 it("names the parent's recorded provider, not the projecting build, as the tool", () => {
-  const report = goReport({
+  const report = completeGoReport({
     path: "example.com/tool/cmd/tool",
     main: goModule("example.com/tool", "(devel)"),
     dependencies: [],
-    settings: [],
-    unparsed_lines: [],
-    unparsed_line_bytes_base64: [],
-    complete: true,
   });
   const withProvider = projectAnalysisView(
     parentFor("inspect_go_binary", report),
@@ -1348,17 +1314,13 @@ it("names the parent's recorded provider, not the projecting build, as the tool"
 it("keeps a Go dependency with a backslash out of the Package URL namespace", () => {
   const path = String.raw`example.com/team\dep`;
   const view = projectGo(
-    goReport({
+    completeGoReport({
       path: "example.com/tool",
       main: goModule("example.com/tool", "v1.0.0"),
       dependencies: [
         goModule(path, "v1.2.3"),
         goModule("example.com/team/dep", "v1.2.3"),
       ],
-      settings: [],
-      unparsed_lines: [],
-      unparsed_line_bytes_base64: [],
-      complete: true,
     }),
   );
   expect(view.document.components[1]).toMatchObject({
@@ -1374,14 +1336,10 @@ it("keeps a Go dependency with a backslash out of the Package URL namespace", ()
 
 it("retains a single-segment Go module and its graph without inventing a Package URL", () => {
   const view = projectGo(
-    goReport({
+    completeGoReport({
       path: "standalone",
       main: goModule("standalone", "(devel)"),
       dependencies: [goModule("example.com/dep", "v1.2.3")],
-      settings: [],
-      unparsed_lines: [],
-      unparsed_line_bytes_base64: [],
-      complete: true,
     }),
   );
 

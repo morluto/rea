@@ -17,10 +17,9 @@ import { javascriptRecoveryResultSchema } from "../../../src/domain/javascript/j
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { RECOVERY_LIMITS } from "../../../src/javascript/recovery/WakaruRelease.js";
-import {
-  assertRecoveryCleanup,
-  recoveryFixture,
-} from "../../fixtures/javascript-recovery/provider.js";
+import { expectProviderLaunchCleanup } from "../../support/process/expectProviderLaunchCleanup.js";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { recoveryFixture } from "../../fixtures/javascript-recovery/provider.js";
 import { readWithoutFifoWriter } from "../../fixtures/fifoInput.js";
 import { injectPublishedDirectoryCloseFailure } from "../../support/publishedDirectoryCloseFailure.js";
 
@@ -57,7 +56,7 @@ const registerRecoveryProvenanceCases = () => {
       "module.exports = 42;",
     );
     expect(result.value.confidence).toBe("derived");
-    await assertRecoveryCleanup(fixture.launches);
+    await expectProviderLaunchCleanup(fixture.launches);
   });
 
   it.each([
@@ -106,7 +105,7 @@ const registerRecoveryProvenanceCases = () => {
       await expect(access(fixture.output)).rejects.toMatchObject({
         code: "ENOENT",
       });
-      await assertRecoveryCleanup(fixture.launches);
+      await expectProviderLaunchCleanup(fixture.launches);
     },
   );
 
@@ -120,7 +119,7 @@ const registerRecoveryProvenanceCases = () => {
     expect(JSON.stringify(projectAnalysisError(result.error))).toContain(
       "UTF-8 byte range",
     );
-    await assertRecoveryCleanup(fixture.launches);
+    await expectProviderLaunchCleanup(fixture.launches);
   });
 };
 
@@ -160,7 +159,7 @@ const registerRecoveryReleaseAndPartialCases = () => {
         message: "future warning",
       },
     ]);
-    await assertRecoveryCleanup(fixture.launches);
+    await expectProviderLaunchCleanup(fixture.launches);
   });
 
   it("retains valid partial output and exact failure diagnostics", async () => {
@@ -179,7 +178,7 @@ const registerRecoveryReleaseAndPartialCases = () => {
       warnings: [{ is_error: true, kind: "parse_error" }],
     });
     expect(value.modules).toHaveLength(1);
-    await assertRecoveryCleanup(fixture.launches);
+    await expectProviderLaunchCleanup(fixture.launches);
   });
 };
 
@@ -222,7 +221,7 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")(
       );
       const deadline = Date.now() + 10000;
       while (true) {
-        const run = fixture.launches[1];
+        const run = fixture.launches[3];
         if (
           run?.cwd !== undefined &&
           (await access(join(run.cwd, "recovery-started")).then(
@@ -242,7 +241,7 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")(
       await expect(access(fixture.output)).rejects.toMatchObject({
         code: "ENOENT",
       });
-      await assertRecoveryCleanup(fixture.launches);
+      await expectProviderLaunchCleanup(fixture.launches);
     });
 
     it("reports cleanup failure and retains the workspace named by the error", async () => {
@@ -280,7 +279,7 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")(
       expect(projectAnalysisError(result.error).code).toBe(
         "capability_unavailable",
       );
-      await assertRecoveryCleanup(fixture.launches);
+      await expectProviderLaunchCleanup(fixture.launches);
     });
   },
 );
@@ -368,7 +367,7 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")(
           failure.restore();
         }
       }
-      await assertRecoveryCleanup(fixture.launches);
+      await expectProviderLaunchCleanup(fixture.launches);
     });
 
     it("retains published recovery and its result while cleanup remains unresolved", async () => {
@@ -420,7 +419,7 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")(
       await expect(
         access(join(fixture.output, "manifest.json")),
       ).resolves.toBeUndefined();
-      await assertRecoveryCleanup(fixture.launches);
+      await expectProviderLaunchCleanup(fixture.launches);
     });
   },
 );
@@ -468,7 +467,7 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")(
           original_path: sources[index]!.path,
           original_sha256: sources[index]!.sha256,
         });
-      await assertRecoveryCleanup(fixture.launches);
+      await expectProviderLaunchCleanup(fixture.launches);
     });
   },
 );
@@ -549,7 +548,7 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")(
       }
       const manifest = JSON.parse(await readFile(value.manifest.path, "utf8"));
       expect(manifest.additional_sources).toEqual(value.additional_sources);
-      await assertRecoveryCleanup(fixture.launches);
+      await expectProviderLaunchCleanup(fixture.launches);
     });
 
     it.each([
@@ -584,7 +583,7 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")(
       await expect(access(fixture.output)).rejects.toMatchObject({
         code: "ENOENT",
       });
-      await assertRecoveryCleanup(fixture.launches);
+      await expectProviderLaunchCleanup(fixture.launches);
     });
 
     it("rejects aggregate input overflow before launching the engine", async () => {
@@ -651,6 +650,38 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")(
       await expect(access(fixture.output)).rejects.toMatchObject({
         code: "ENOENT",
       });
+    });
+  },
+);
+
+describe.skipIf(process.platform !== "linux" || process.arch !== "x64")(
+  "Wakaru limiter admission",
+  () => {
+    it("refuses a limiter that is not util-linux prlimit before running Wakaru", async () => {
+      const directory = await createTestTempDirectory("rea-wakaru-limiter-");
+      const limiter = join(directory, "prlimit");
+      await writeFile(limiter, '#!/bin/sh\necho "prlimit 1.0"\n', {
+        mode: 0o700,
+      });
+      const fixture = await recoveryFixture("normal", undefined, {
+        REA_JAVASCRIPT_PRLIMIT_COMMAND: limiter,
+      });
+      const result = await fixture.service.recover({
+        path: fixture.path,
+        output_directory: fixture.output,
+      });
+      if (result.ok) throw new Error("expected limiter refusal");
+      expect(result.error).toMatchObject({
+        _tag: "AnalysisCapabilityUnavailableError",
+        diagnostics: {
+          configuration_key: "REA_JAVASCRIPT_PRLIMIT_COMMAND",
+          configured: limiter,
+        },
+      });
+      expect(fixture.launches.map((launch) => launch.args)).toEqual([
+        ["--version"],
+      ]);
+      await expectProviderLaunchCleanup(fixture.launches);
     });
   },
 );

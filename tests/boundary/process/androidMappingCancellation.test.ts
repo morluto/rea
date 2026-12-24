@@ -5,10 +5,8 @@ import { expect, it, onTestFinished, vi } from "vitest";
 import { parseBinaryTarget } from "../../../src/application/BinaryTargetResolver.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
-import {
-  createJadxProtocolFixture,
-  verifyJadxFixtureCleanup,
-} from "../../fixtures/android/jadx.js";
+import { expectProviderLaunchCleanup } from "../../support/process/expectProviderLaunchCleanup.js";
+import { createJadxProtocolFixture } from "../../fixtures/android/jadx.js";
 
 it.each(
   (["caller", "deadline"] as const).flatMap((first) =>
@@ -26,7 +24,6 @@ it.each(
     const mapping = join(dirname(apk), "mapping.txt");
     const mappingText = "example.Original -> fixture.Target:\n";
     await writeFile(mapping, mappingText);
-    // Resolve the actual APK admission before the descriptor seam is active.
     const target = await parseBinaryTarget(apk);
     if (!target.ok) throw target.error;
     const identity = await stat(mapping);
@@ -42,8 +39,6 @@ it.each(
     const held = new Promise<void>((resolve) => {
       release = resolve;
     });
-    // Also release the gate if an assertion or the enclosing test times out,
-    // so the fixture's provider shutdown can join the owned file operation.
     onTestFinished(release);
     const owners: OwnedFileHandle[] = [];
     let failClose = cleanupFails;
@@ -72,8 +67,6 @@ it.each(
           throw cleanupCause;
         await originalClose.call(this);
       });
-    // Match the existing JADX startup deadline tests: control only the timer
-    // signal, while the real mapping reader, file and cleanup remain active.
     const clock = vi
       .spyOn(AbortSignal, "timeout")
       .mockReturnValueOnce(deadline.signal);
@@ -158,7 +151,7 @@ it.each(
       try {
         await pending;
         await provider.close();
-        await verifyJadxFixtureCleanup(launches);
+        await expectProviderLaunchCleanup(launches);
       } finally {
         close.mockRestore();
         clock.mockRestore();

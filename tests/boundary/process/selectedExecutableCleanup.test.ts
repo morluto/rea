@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdtemp, open, rm, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { open, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, expect, it, vi } from "vitest";
@@ -123,8 +122,6 @@ it("cancels during executable bytes without transferring descriptor cleanup or b
       vi.spyOn(handle, "read").mockImplementation(
         readAndCancel as typeof handle.read,
       );
-      // Exercise the same physical-read interleaving in the old native-stream
-      // implementation: abort after bytes arrive, while its iterator owns data.
       const stream = handle.createReadStream.bind(handle);
       vi.spyOn(handle, "createReadStream").mockImplementation((options) => {
         const source = stream(options);

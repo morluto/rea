@@ -1,3 +1,5 @@
+import type { JavaScriptSourceProjectionLimits } from "../../domain/javascript/javascriptSourceAnalysis.js";
+import { writeWorkerControlFrame } from "../../process/writeWorkerControlFrame.js";
 import {
   javaScriptMemberMutationAllowanceFromField,
   type JavaScriptMemberMutationAllowance,
@@ -31,7 +33,7 @@ import {
 import { javaScriptWorkerStaticAnalysisSchema } from "./JavaScriptAnalysisWorkerSchemas.js";
 import {
   JAVASCRIPT_ANALYSIS_WORKER_DEFAULTS as DEFAULTS,
-  javaScriptCheckpointCeilingRemediation,
+  javaScriptCheckpointFixedAllowanceOptions,
   javaScriptWorkerRequestSchema,
   javaScriptWorkerAdmissionSchema,
   javaScriptWorkerMessageSchema,
@@ -40,7 +42,6 @@ import {
 import { errorMessage } from "../../kernel/errorMessage.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 
-/** Trusted composition callback; this provider owns framing and temporary I/O. */
 export interface JavaScriptSourceWorkerAnalyzer {
   (
     file: JavaScriptArtifactFile,
@@ -50,14 +51,14 @@ export interface JavaScriptSourceWorkerAnalyzer {
         phase: "parse" | "static" | "semantic" | "projection",
       ) => Promise<void>;
       readonly checkpoint: (facts: JavaScriptStaticAnalysis) => Promise<number>;
-      /**
-       * Preload discovery computed these complete facts; keep their checkpoint
-       * so the normal pass of the same source can skip static analysis.
-       */
+      readonly projectionFit?: () =>
+        | {
+            readonly capacity: JavaScriptSemanticProjectionCapacity;
+            readonly maximumTransferBytes: number;
+          }
+        | undefined;
       readonly retainStatic: (facts: JavaScriptStaticAnalysis) => void;
-      /** Static facts that preload discovery retained for this exact request. */
       readonly reusedStatic: () => ReusedJavaScriptStatic | undefined;
-      /** Checkpoint retained facts exactly as the static phase would have. */
       readonly checkpointReused: (
         reused: ReusedJavaScriptStatic,
       ) => Promise<number>;
@@ -69,10 +70,10 @@ export interface JavaScriptSourceWorkerAnalyzer {
   ): Promise<{
     readonly module: JavaScriptModuleSemanticIr;
     readonly projection: JavaScriptSemanticFileProjection;
+    readonly sourceProjectionLimits?: JavaScriptSourceProjectionLimits;
   } | null>;
 }
 
-/** The facts the normal pass reads after a reused static checkpoint. */
 export interface ReusedJavaScriptStatic {
   readonly parse_status: JavaScriptStaticAnalysis["parse_status"];
   readonly call_paths: JavaScriptStaticAnalysis["electron"]["call_paths"];
@@ -89,81 +90,98 @@ export interface RetainedStaticCheckpoint extends ReusedJavaScriptStatic {
  * the key, so a reused checkpoint is byte-identical to a recomputed one. The
  * store keeps at most one eighth of the V8 heap limit and stays empty where
  * the runtime does not report one; a miss recomputes.
+ *
+ * Entries are keyed by source identity. The normal pass analyzes each source
+ * once and always removes its entry; it reuses the checkpoint only when the
+ * package type also matches. A discovered preload script is read as CommonJS
+ * after discovery read its package as ESM, and that entry must not outlive
+ * the pass that can no longer use it.
  */
-const retainedStatics = new Map<string, RetainedStaticCheckpoint>();
+interface RetainedStaticEntry {
+  readonly packageType: string;
+  readonly checkpoint: RetainedStaticCheckpoint;
+}
+const retainedStatics = new Map<string, RetainedStaticEntry>();
 let retainedStaticBytes = 0;
+
+export interface JavaScriptStaticReuseKey {
+  readonly source: string;
+  readonly packageType: string;
+}
 
 export const javaScriptStaticReuseKey = (
   request: ReturnType<typeof javaScriptWorkerRequestSchema.parse>,
-): string =>
-  JSON.stringify([
+): JavaScriptStaticReuseKey => ({
+  source: JSON.stringify([
     request.file.container_sha256,
     request.file.path,
     request.text_sha256,
-    request.package_type,
     request.semantic_precision ?? null,
     request.member_mutation_allowance,
-  ]);
+  ]),
+  packageType: request.package_type,
+});
 
 const staticReuseCapacityBytes = (): number =>
   javaScriptRuntime(process.versions).id === "node"
     ? Math.floor(getHeapStatistics().heap_size_limit / 8)
     : 0;
 
+const releaseRetainedStatic = (
+  source: string,
+): RetainedStaticEntry | undefined => {
+  const previous = retainedStatics.get(source);
+  if (previous === undefined) return undefined;
+  retainedStatics.delete(source);
+  retainedStaticBytes -= previous.checkpoint.retainedBytes;
+  return previous;
+};
+
 export const retainJavaScriptStaticCheckpoint = (
-  key: string,
+  key: JavaScriptStaticReuseKey,
   facts: JavaScriptStaticAnalysis,
 ): void => {
-  const previous = retainedStatics.get(key);
-  if (previous !== undefined) {
-    retainedStatics.delete(key);
-    retainedStaticBytes -= previous.retainedBytes;
-  }
-  // Skip encoding where reuse is disabled or no capacity remains.
+  releaseRetainedStatic(key.source);
   const capacity = staticReuseCapacityBytes();
   if (retainedStaticBytes >= capacity) return;
   let text: string;
   let retainedBytes: number;
   try {
     text = encodeJavaScriptStaticCheckpoint(facts);
-    // UTF-16 strings and the retained call-path objects, conservatively.
     retainedBytes =
       2 * text.length +
       2 * (JSON.stringify(facts.electron.call_paths) ?? "").length;
   } catch {
-    // Reuse is only an optimization: the normal pass recomputes and reports
-    // the same refusal, so retention never fails preload discovery.
     return;
   }
   if (retainedStaticBytes + retainedBytes > capacity) return;
-  retainedStatics.set(key, {
-    text,
-    retainedBytes,
-    parse_status: facts.parse_status,
-    call_paths: facts.electron.call_paths,
+  retainedStatics.set(key.source, {
+    packageType: key.packageType,
+    checkpoint: {
+      text,
+      retainedBytes,
+      parse_status: facts.parse_status,
+      call_paths: facts.electron.call_paths,
+    },
   });
   retainedStaticBytes += retainedBytes;
 };
 
 export const takeJavaScriptStaticCheckpoint = (
-  key: string,
+  key: JavaScriptStaticReuseKey,
 ): RetainedStaticCheckpoint | undefined => {
-  const retained = retainedStatics.get(key);
-  if (retained === undefined) return undefined;
-  retainedStatics.delete(key);
-  retainedStaticBytes -= retained.retainedBytes;
-  return retained;
+  const retained = releaseRetainedStatic(key.source);
+  return retained?.packageType === key.packageType
+    ? retained.checkpoint
+    : undefined;
 };
 
-/** Validate, fit and bound static facts as the checkpoint the parent reads. */
 export const encodeJavaScriptStaticCheckpoint = (
   facts: JavaScriptStaticAnalysis,
 ): string => {
   let value = javaScriptWorkerStaticAnalysisSchema.parse(facts);
   if (value.routes !== undefined) {
     const { routes, ...existing } = value;
-    // This is schema-checked, producer-owned JSON. Interface optional
-    // members can only make the size estimate conservative.
     const available =
       DEFAULTS.checkpointBytes -
       jsonValueByteLength(existing as JsonValue, DEFAULTS.checkpointBytes) -
@@ -183,30 +201,19 @@ export const encodeJavaScriptStaticCheckpoint = (
         checkpoint_bytes: bytes,
         checkpoint_limit_bytes: DEFAULTS.checkpointBytes,
       },
-      {
-        remediationAction: javaScriptCheckpointCeilingRemediation(
-          DEFAULTS.checkpointBytes,
-        ),
-      },
+      javaScriptCheckpointFixedAllowanceOptions(DEFAULTS.checkpointBytes),
     );
   return text;
 };
 
 const send = async (input: JavaScriptWorkerMessage): Promise<void> => {
-  const value = javaScriptWorkerMessageSchema.parse(input);
-  const frame = `${JSON.stringify(value)}\n`;
-  if (Buffer.byteLength(frame) > DEFAULTS.protocolBytes)
-    throw new RangeError(
-      "JavaScript worker control frame exceeds its byte budget",
-    );
-  await new Promise<void>((resolve, reject) => {
-    process.stdout.write(frame, (error) =>
-      error === null || error === undefined ? resolve() : reject(error),
-    );
-  });
+  await writeWorkerControlFrame(
+    javaScriptWorkerMessageSchema.parse(input),
+    DEFAULTS.protocolBytes,
+    "JavaScript worker control frame exceeds its byte budget",
+  );
 };
 
-/** Serve sequential inert-source requests from a parent-owned private runtime root. */
 export const serveJavaScriptAnalysisWorker = async (
   analyze: JavaScriptSourceWorkerAnalyzer,
 ): Promise<void> => {
@@ -235,7 +242,6 @@ export const serveJavaScriptAnalysisWorker = async (
       }
       const raw: unknown = JSON.parse(next.value.value);
       const request = javaScriptWorkerRequestSchema.parse(raw);
-      // Function scope releases source AST/IR/results before accepting another job.
       await analyzeJob(root, request, analyze, requests);
       if (
         process.memoryUsage().heapUsed >
@@ -256,13 +262,18 @@ const analyzeJob = async (
 ): Promise<void> => {
   try {
     let resultBudgetBytes = 0;
+    let projectionFit:
+      | {
+          readonly capacity: JavaScriptSemanticProjectionCapacity;
+          readonly maximumTransferBytes: number;
+        }
+      | undefined;
     const source = await readFile(join(root, `${request.id}.source`), "utf8");
     if (sha256Hex(source) !== request.text_sha256)
       throw new TypeError(
         "JavaScript worker source text digest does not match its request",
       );
     const reuseKey = javaScriptStaticReuseKey(request);
-    // Write one checkpoint and wait for the parent's semantic admission.
     const writeStaticCheckpoint = async (text: string): Promise<number> => {
       const bytes = Buffer.byteLength(text);
       await writeFile(join(root, `${request.id}.static.json`), text, {
@@ -294,6 +305,23 @@ const analyzeJob = async (
         throw new TypeError(
           "JavaScript worker admission names a different source job",
         );
+      projectionFit =
+        admission.projection_fit === undefined
+          ? undefined
+          : {
+              capacity: {
+                nodes: Math.min(
+                  request.node_budget,
+                  admission.projection_fit.capacity.nodes,
+                ),
+                unknowns: Math.min(
+                  request.unknown_budget,
+                  admission.projection_fit.capacity.unknowns,
+                ),
+              },
+              maximumTransferBytes:
+                admission.projection_fit.maximum_transfer_bytes,
+            };
       return admission.semantic_result_budget_bytes;
     };
     const result = await analyze(
@@ -304,6 +332,7 @@ const analyzeJob = async (
       { nodes: request.node_budget, unknowns: request.unknown_budget },
       {
         phase: async (phase) => send({ kind: "phase", id: request.id, phase }),
+        projectionFit: () => projectionFit,
         checkpoint: async (facts) =>
           (resultBudgetBytes = await writeStaticCheckpoint(
             encodeJavaScriptStaticCheckpoint(facts),
@@ -334,7 +363,16 @@ const analyzeJob = async (
             result.projection,
             javaScriptTransferByteBudget(resultBudgetBytes),
           );
-    await send({ kind: "complete", id: request.id, descriptor });
+    await send({
+      kind: "complete",
+      id: request.id,
+      descriptor,
+      ...(result?.sourceProjectionLimits === undefined
+        ? {}
+        : {
+            source_projection_limits: result.sourceProjectionLimits,
+          }),
+    });
   } catch (cause: unknown) {
     const hostLimit = isHostLimitFailure(cause);
     await send({
@@ -356,7 +394,6 @@ const analyzeJob = async (
         cause instanceof AnalysisResourceConstraintError
           ? cause.reportedLimits
           : null,
-      // The parent owns resource-error formatting; send its canonical reason.
       message:
         cause instanceof AnalysisResourceConstraintError
           ? cause.reason

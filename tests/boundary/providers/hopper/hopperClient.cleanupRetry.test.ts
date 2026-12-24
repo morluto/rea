@@ -32,6 +32,7 @@ import {
   type PhaseArrival,
 } from "../../../support/lifecycleHarness.js";
 import { testWaitDeadline } from "../../../support/testWait.js";
+import { stopProviderProcessFixture } from "../../../fixtures/providerProcess.js";
 
 class RetryCleanupLauncher implements BridgeLauncher {
   readonly sessions: BridgeSession[] = [];
@@ -40,7 +41,8 @@ class RetryCleanupLauncher implements BridgeLauncher {
 
   constructor(readonly externalDocument = false) {
     onTestFinished(async () => {
-      for (const process of this.processes) await stopFixture(process);
+      for (const process of this.processes)
+        await stopProviderProcessFixture(process);
       for (const session of this.sessions)
         await rm(session.directory, { recursive: true, force: true });
     });
@@ -76,22 +78,13 @@ class RetryCleanupLauncher implements BridgeLauncher {
                 cleaned: false,
                 reason: "fixture transient cleanup denial",
               };
-            await stopFixture(child);
+            await stopProviderProcessFixture(child);
             return { cleaned: true, signaled: true };
           },
         };
     return ok(launch);
   }
 }
-
-const stopFixture = async (child: ChildProcess): Promise<void> => {
-  if (child.exitCode !== null || child.signalCode !== null) return;
-  const exited = new Promise<void>((resolve) =>
-    child.once("exit", () => resolve()),
-  );
-  child.kill("SIGKILL");
-  await exited;
-};
 
 const expectStoppedFixture = (
   child: Pick<ChildProcess, "exitCode" | "signalCode">,
@@ -160,7 +153,6 @@ it("retains failed startup cleanup until an owned process and its backing image 
   const second = client.close();
   await expect(first).resolves.toEqual({ ok: true, value: null });
   await expect(second).resolves.toEqual({ ok: true, value: null });
-  // The successful retry confirms the cleanup the earlier failures reported.
   expect(closed.error.cleanupIncomplete).toBe(false);
   expect(startupFailure.cleanupIncomplete).toBe(false);
   expectStoppedFixture(child);
@@ -375,7 +367,13 @@ it("retries a failed lease release after document, process, and runtime cleanup 
   await expect(client.start()).resolves.toMatchObject({ ok: false });
   await expect(client.close()).resolves.toMatchObject({
     ok: false,
-    error: { cleanupResources: ["hopper-lease"] },
+    error: { cleanupIncomplete: true, cleanupResources: ["hopper-lease"] },
+  });
+  expect(fixture.processes).toHaveLength(1);
+  expect(fixture.sessions).toHaveLength(1);
+  expectStoppedFixture(fixture.processes[0]!);
+  await expect(access(fixture.sessions[0]!.directory)).rejects.toMatchObject({
+    code: "ENOENT",
   });
   await expect(client.start()).resolves.toMatchObject({
     ok: false,
@@ -392,8 +390,6 @@ it("retries a failed lease release after document, process, and runtime cleanup 
 it("reports a launcher aggregate released by its own owner while session cleanup still fails", async () => {
   const fixture = new RetryCleanupLauncher();
   fixture.allowCleanup = true;
-  // The launcher's aggregate follows its child failure, whose release the
-  // launcher confirms on its own retry.
   const imageRelease = new AnalysisCleanupRelease();
   const imageFailure = imageRelease.bind(
     new ProviderCleanupError("hopper", ["hopper-prepared-image"], {
@@ -438,7 +434,6 @@ it("reports a launcher aggregate released by its own owner while session cleanup
     ok: false,
     error: { cleanupIncomplete: true, cleanupResources: ["hopper-lease"] },
   });
-  // The launcher released its resources; only the session's lease remains.
   expect(launcherFailure.cleanupIncomplete).toBe(false);
   if (!first.ok) expect(first.error.cleanupResources).toEqual(["hopper-lease"]);
 });
@@ -459,7 +454,6 @@ it("releases a session part on its own retry while the launcher part still fails
         },
       });
     },
-    // An ownerless failure: only this client's retry can confirm it.
     cleanup: async () =>
       launcherReleases
         ? ok(null)
@@ -484,7 +478,6 @@ it("releases a session part on its own retry while the launcher part still fails
     ok: false,
     error: { cleanupIncomplete: true, cleanupResources: ["hopper-launcher"] },
   });
-  // The session part succeeded: the first failure reports only the launcher.
   expect(first.error.cleanupIncomplete).toBe(true);
   expect(first.error.cleanupResources).toEqual(["hopper-launcher"]);
 

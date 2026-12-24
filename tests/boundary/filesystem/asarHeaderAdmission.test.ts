@@ -75,7 +75,8 @@ it("admits a real serialized header only when its complete extent exists", async
       admit(archive),
       `truncated at byte ${length}`,
     ).rejects.toMatchObject({
-      reason: "format",
+      reason: "truncated",
+      parseFailure: { kind: "truncated", format: "asar" },
     });
   }
   await writeFile(archive, original.subarray(0, headerEnd));
@@ -103,7 +104,7 @@ it("rejects contradictory and unsigned-boundary extents before decoding", async 
         admit(archive),
         `uint32 at ${offset} = ${value}`,
       ).rejects.toMatchObject({
-        reason: "format",
+        reason: "malformed",
       });
     }
   }
@@ -118,7 +119,6 @@ const writeSparseHeaderArchive = async (
   prefix.writeUInt32LE(headerBytes, 4);
   prefix.writeUInt32LE(headerBytes - 4, 8);
   prefix.writeUInt32LE(2, 12);
-  // Supply the extent without allocating a header-sized buffer.
   await writeFile(archive, Buffer.concat([prefix, Buffer.from("{}")]));
   await truncate(archive, headerBytes + 8);
 };
@@ -161,11 +161,33 @@ it("checks the exact default and selected header limits before reading JSON", as
   ).resolves.toEqual(expected(raised));
 });
 
+it("reports an ASAR header cut inside its declared extent as truncated through inventory", async () => {
+  const { archive, original } = await createFixture();
+  const headerEnd = 8 + original.readUInt32LE(4);
+  for (const length of [headerEnd - 1, headerEnd - 8]) {
+    await writeFile(archive, original.subarray(0, length));
+    await expect(
+      inventoryArtifact(archive),
+      `header cut at byte ${length}`,
+    ).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: { kind: "truncated", format: "asar" },
+    });
+  }
+  await writeSparseHeaderArchive(archive, DEFAULT_ASAR_MAX_HEADER_BYTES + 4);
+  await truncate(archive, 18);
+  await expect(inventoryArtifact(archive)).rejects.toMatchObject({
+    reason: "truncated",
+    parseFailure: { kind: "truncated", format: "asar" },
+  });
+});
+
 it("names the default header admission budget and its setting when source selection cannot bypass it", async () => {
   const recovery = asarHeaderAdmissionRecovery(DEFAULT_ASAR_HEADER_ADMISSION);
+  const requiredHeaderBytes = DEFAULT_ASAR_MAX_HEADER_BYTES + 4;
   const root = await createTestTempDirectory("rea-asar-header-recovery-");
   const archive = join(root, "app.asar");
-  await writeSparseHeaderArchive(archive, DEFAULT_ASAR_MAX_HEADER_BYTES + 4);
+  await writeSparseHeaderArchive(archive, requiredHeaderBytes);
   let inventoryFailure: unknown;
   try {
     await inventoryArtifact(archive);
@@ -183,12 +205,20 @@ it("names the default header admission budget and its setting when source select
   expect(wrapped.message).toBe(recovery);
   expect(wrapped.admission).toEqual(inventoryFailure.admission);
   const inventory = projectAnalysisError(
-    translateArtifactFailure("inventory_artifact", inventoryFailure),
+    translateArtifactFailure(
+      "inventory_artifact",
+      "/selected/artifact",
+      inventoryFailure,
+    ),
   );
   expect(inventory).toMatchObject({
-    code: "truncated",
+    code: "partial",
     message: recovery,
-    remediation: { action: recovery },
+    remediation: {
+      action: expect.stringContaining(
+        "Raise asar.max_header_bytes with update_analysis_settings",
+      ),
+    },
     details: {
       reason: "limit",
       truncated: true,
@@ -200,6 +230,7 @@ it("names the default header admission budget and its setting when source select
       limit: {
         setting: "asar.max_header_bytes",
         effective_value: DEFAULT_ASAR_MAX_HEADER_BYTES,
+        required_value: requiredHeaderBytes,
         unit: "bytes",
         minimum: 1,
         maximum: MAXIMUM_ASAR_MAX_HEADER_BYTES,
@@ -213,8 +244,13 @@ it("names the default header admission budget and its setting when source select
     },
   });
   expect(
-    projectAnalysisError(translateArtifactFailure("inspect_artifact", wrapped))
-      .message,
+    projectAnalysisError(
+      translateArtifactFailure(
+        "inspect_artifact",
+        "/selected/artifact",
+        wrapped,
+      ),
+    ).message,
   ).toBe(recovery);
 
   const selected = await analyzeJavaScriptApplication({
@@ -229,13 +265,19 @@ it("names the default header admission budget and its setting when source select
     throw new Error("ASAR header admission succeeded");
   expect(projectAnalysisError(selected.error).message).toBe(recovery);
   expect(projectAnalysisError(unselected.error).message).toBe(recovery);
-  for (const failure of [selected.error, unselected.error])
-    expect(projectAnalysisError(failure).details?.limit).toEqual(
-      inventory.details?.limit,
-    );
-  expect(projectAnalysisError(selected.error).remediation.action).toBe(
-    recovery,
+  expect(inventory.remediation.action).toContain(
+    `at least ${requiredHeaderBytes} bytes; range 1..${MAXIMUM_ASAR_MAX_HEADER_BYTES} bytes`,
   );
+  for (const failure of [selected.error, unselected.error]) {
+    const projected = projectAnalysisError(failure);
+    expect(projected.details?.limit).toEqual(inventory.details?.limit);
+    expect(projected.remediation.action).toContain(
+      "Raise asar.max_header_bytes with update_analysis_settings",
+    );
+    expect(projected.remediation.action).toContain(
+      `at least ${requiredHeaderBytes} bytes; range 1..${MAXIMUM_ASAR_MAX_HEADER_BYTES} bytes`,
+    );
+  }
 });
 
 it("keeps unrelated artifact limit recovery distinct from header admission", () => {
@@ -263,8 +305,6 @@ it("applies the caller-selected environment, not the ambient one, to inventory a
     maximumBytes: headerBytes - 1,
     source: "setting",
   });
-  // An ambient value that would refuse the archive must not reach callers
-  // whose selected environment leaves the setting unset.
   vi.stubEnv("REA_ASAR_MAX_HEADER_BYTES", "1");
   for (const operation of ["inventory_artifact", "inspect_artifact"] as const) {
     await expect(
@@ -272,7 +312,7 @@ it("applies the caller-selected environment, not the ambient one, to inventory a
         .runProviderAnalysis(archive, operation, {})
         .then(projectCliAnalysisResult),
     ).resolves.toMatchObject({
-      code: "truncated",
+      code: "partial",
       message: recovery,
       details: {
         maximum_header_bytes: headerBytes - 1,
@@ -342,7 +382,6 @@ it("refuses invalid settings at startup validation and at each owner", async () 
       );
   }
 
-  // Owners refuse rather than falling back to the default.
   const { archive } = await createFixture();
   const invalid = { REA_ASAR_MAX_HEADER_BYTES: "0" };
   await expect(

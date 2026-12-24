@@ -5,8 +5,10 @@ import { analysisViewSourceSchema } from "../domain/analysisView/analysisViewReq
 import { evidenceSchema } from "../domain/evidence.js";
 import { evidenceBundleSchema } from "../domain/evidenceBundle.js";
 import {
+  declareBorrowedEvidenceInput,
   getEvidenceInputContract,
   isDeclaredEvidenceInput,
+  isEvidenceReferenceAlternative,
 } from "../domain/evidenceInputContract.js";
 import {
   evidenceFileReferenceSchema,
@@ -23,9 +25,7 @@ owners.add(evidenceSchema, { owner: "record" });
 owners.add(retainedEvidenceReferenceSchema, { owner: "reference" });
 for (const schema of [
   evidenceBundleSchema,
-  evidenceSourceInputSchema,
   evidenceFileReferenceSchema,
-  analysisViewSourceSchema,
   exportEnvironmentBundleInputSchema.shape.source,
 ])
   owners.add(schema, { owner: "source-or-bundle" });
@@ -36,7 +36,6 @@ type SchemaChild = readonly [
   uncompiledEdge?: string,
 ];
 
-/** Walk schema declarations only, including containers unsupported by the compiler. */
 const children = (schema: z.ZodType): readonly SchemaChild[] => {
   if (schema instanceof z.ZodObject)
     return [
@@ -116,15 +115,11 @@ const declarationIssues = (root: z.ZodType): string[] => {
     uncompiledEdges: readonly string[],
   ): void => {
     if (isDeclaredEvidenceInput(schema)) {
-      // A root may compile one supported field while losing a second field
-      // inside an unsupported container. Check the complete path, not just it.
       for (const owner of [...ancestors, schema])
         if (!getEvidenceInputContract(owner).hasEvidence)
           problems.add(
             `${path.join(".")}: declared Evidence hidden by unsupported ${owner.type}`,
           );
-      // A skipping default never records which borrowing union branch won.
-      // Use prefault when an authored default must enter source selection.
       const skippedDefault = ancestors.findIndex(
         (owner) => owner instanceof z.ZodDefault,
       );
@@ -143,7 +138,9 @@ const declarationIssues = (root: z.ZodType): string[] => {
         );
       return;
     }
-    const owner = owners.get(schema)?.owner;
+    const owner = isEvidenceReferenceAlternative(schema)
+      ? "source-or-bundle"
+      : owners.get(schema)?.owner;
     if (owner === "source-or-bundle") return;
     if (owner === "record" || owner === "reference") {
       problems.add(
@@ -217,7 +214,6 @@ describe("public Evidence input declarations", () => {
       expect(
         getEvidenceInputContract(schema).hasEvidenceReferenceAlternative,
       ).toBe(false);
-    // Reference guidance must not change the separately owned source parser.
     expect(
       getEvidenceInputContract(evidenceSourceInputSchema).hasEvidence,
     ).toBe(false);
@@ -245,5 +241,28 @@ describe("public Evidence input declarations", () => {
       "input.default.union[0].source: Evidence union selection requires prefault instead of a skipping default",
     ]);
     expect(declarationIssues(choice.prefault(fallback))).toEqual([]);
+  });
+
+  it("refuses to borrow a declaration that resolves by its parsed union branch", () => {
+    const choice = z.union([
+      z.strictObject({
+        kind: z.literal("source"),
+        source: evidenceInputSchema,
+      }),
+      z.strictObject({ kind: z.literal("none") }),
+    ]);
+    expect(() =>
+      getEvidenceInputContract(
+        declareBorrowedEvidenceInput(z.unknown().nonoptional(), choice),
+      ),
+    ).toThrow("cannot select union branches");
+    expect(
+      getEvidenceInputContract(
+        declareBorrowedEvidenceInput(
+          z.unknown().nonoptional(),
+          z.array(evidenceInputSchema),
+        ),
+      ).hasEvidence,
+    ).toBe(true);
   });
 });

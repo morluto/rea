@@ -1,12 +1,9 @@
 import { expect, it } from "vitest";
 import { analyzeJavaScriptSemantics } from "./javascriptSemanticAnalysis.js";
-import { onlyCallable } from "./javascriptSemanticAnalysis.fixture.js";
-
-const returned = (body: string) =>
-  onlyCallable(
-    analyzeJavaScriptSemantics(`export function observe() { ${body} }`),
-    "observe",
-  ).returnSites[0]?.value;
+import {
+  observedReturnValue as returned,
+  onlyCallable,
+} from "./javascriptSemanticAnalysis.fixture.js";
 
 it.each([
   "const copy = { ...state };",

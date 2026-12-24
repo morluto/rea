@@ -98,8 +98,6 @@ const fixture = async (
     ...payload
   } = value;
   const exits: (number | null | undefined)[] = [];
-  // Exercise the real projection and owned-process boundary on every host.
-  // The child authors debugger output; this does not establish GDB/pwndbg support.
   const project = async (signal: AbortSignal) =>
     provider.profile.enrich!({
       environment,
@@ -195,6 +193,7 @@ it.each([
         expect(result.error.partialObservation).toEqual(completed);
       }
     }
+    expect(replyClose.handles.length).toBeGreaterThan(0);
     expect(replyClose.handles.every((handle) => handle.fd === -1)).toBe(true);
   },
 );
@@ -250,6 +249,7 @@ it.each(["malformed JSON", "malformed UTF-8", "producer refusal"])(
     await selected.resources.close();
     expect(error.cleanupIncomplete).toBe(false);
     expect(error.cleanupResources).toEqual([]);
+    expect(replyClose.handles.length).toBeGreaterThan(0);
     expect(replyClose.handles.every((handle) => handle.fd === -1)).toBe(true);
   },
 );

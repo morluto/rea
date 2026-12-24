@@ -50,7 +50,6 @@ it("checks admitted language, compiler, and image base independently", () => {
     compiler_spec_id: "default",
     image_base: "0x0",
   });
-  // Each variation keeps run, target and profile identity intact.
   for (const changed of [
     { language_id: "x86:LE:32:default" },
     { compiler_spec_id: "windows" },
@@ -144,19 +143,62 @@ describe("Ghidra MIPS soft-float storage report", () => {
   });
 });
 
+describe("Ghidra Xtensa call0 prototype report", () => {
+  const valid = {
+    policy: "call0-prototype-v1",
+    functions: 3,
+    definitions: 0,
+  };
+  it("accepts the exact committed policy outcome", () => {
+    const parsed = parseGhidraSessionInfo(
+      { ...session(), xtensa_calling_convention: valid },
+      expected,
+    );
+    if (!parsed.ok) throw parsed.error;
+    expect(parsed.value.xtensa_calling_convention).toEqual(valid);
+  });
+  it.each([
+    ["another policy", { ...valid, policy: "o32-soft-float-prototype-v1" }],
+    ["a negative count", { ...valid, functions: -1 }],
+    ["a missing count", { policy: valid.policy, functions: 3 }],
+    ["an undeclared field", { ...valid, skipped: 0 }],
+  ])("rejects %s", (_label, report) => {
+    expect(
+      parseGhidraSessionInfo(
+        { ...session(), xtensa_calling_convention: report },
+        expected,
+      ).ok,
+    ).toBe(false);
+  });
+});
+
 describe("Ghidra RISC-V calling-convention report", () => {
   const valid = {
     policy: "ilp32-prototype-v1",
     functions: 11,
     definitions: 11,
   };
-  it("accepts the exact committed policy outcome", () => {
+  const single = {
+    policy: "ilp32f-prototype-v1",
+    functions: 17,
+    definitions: 16,
+  };
+  const refused = {
+    policy: "ilp32f-prototype-v1",
+    refused: "1 signature passes rea_riscv_abi_half (_Float16).",
+  };
+  it.each([
+    ["the ilp32 outcome", valid],
+    ["the ilp32f outcome", single],
+    ["an ilp32f refusal", refused],
+    ["an ilp32 refusal", { ...refused, policy: valid.policy }],
+  ])("accepts %s exactly", (_label, report) => {
     const parsed = parseGhidraSessionInfo(
-      { ...session(), riscv_calling_convention: valid },
+      { ...session(), riscv_calling_convention: report },
       expected,
     );
     if (!parsed.ok) throw parsed.error;
-    expect(parsed.value.riscv_calling_convention).toEqual(valid);
+    expect(parsed.value.riscv_calling_convention).toEqual(report);
   });
   it.each([
     ["the MIPS policy", { ...valid, policy: "o32-soft-float-prototype-v1" }],
@@ -165,6 +207,14 @@ describe("Ghidra RISC-V calling-convention report", () => {
     ["a missing count", { policy: valid.policy, functions: 2 }],
     ["an undeclared field", { ...valid, prototype: "__rea_ilp32" }],
     ["a non-object report", "ilp32-prototype-v1"],
+    ["a custom-storage count", { ...single, custom_storage: 1 }],
+    [
+      "a refusal of an unknown policy",
+      { ...refused, policy: "lp64-prototype-v1" },
+    ],
+    ["a refusal with counts", { ...refused, functions: 1 }],
+    ["an empty refusal", { ...refused, refused: "" }],
+    ["an unbounded refusal", { ...refused, refused: "x".repeat(2049) }],
   ])("rejects %s", (_label, report) => {
     expect(
       parseGhidraSessionInfo(
@@ -285,6 +335,7 @@ describe("Ghidra disabled analyzer report", () => {
 
 const databaseEdits = [
   "annotate_native_function",
+  "define_native_data_types",
   "set_address_name",
   "set_addresses_names",
 ] as const;

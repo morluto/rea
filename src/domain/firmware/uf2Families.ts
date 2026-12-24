@@ -9,7 +9,6 @@
  * reported by value only; a missing name never means an unknown family is
  * invalid.
  */
-/** The registry revision the names below come from, recorded with each inventory. */
 export const UF2_FAMILY_REGISTRY =
   "microsoft/uf2 cf3bd7f9 utils/uf2families.json";
 
@@ -48,6 +47,5 @@ const UF2_FAMILY_NAMES: ReadonlyMap<number, string> = new Map([
   [0xde12_70b7, "BL602"],
 ]);
 
-/** The registry short name for a family ID, or null when REA does not name it. */
 export const uf2FamilyName = (familyId: number): string | null =>
   UF2_FAMILY_NAMES.get(familyId) ?? null;

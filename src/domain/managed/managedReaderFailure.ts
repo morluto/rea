@@ -1,16 +1,12 @@
-import {
-  AnalysisMalformedTargetError,
-  AnalysisUnsupportedTargetError,
-} from "../analysisErrorCore.js";
+import { AnalysisTargetFailureError } from "../analysisErrorCore.js";
+import type { TargetFailureOf } from "../targetFailure.js";
 import type { ManagedParseIssue } from "./managedArtifact.js";
 
-/** Header facts admitted before an unsupported table layout was identified. */
 export interface ManagedMetadataHeaderFacts {
   readonly version: string;
   readonly streamNames: readonly string[];
 }
 
-/** Bounded format or applicability failure retained as managed coverage. */
 export class ManagedReaderFailure extends Error {
   readonly metadataHeader: ManagedMetadataHeaderFacts | null;
 
@@ -25,71 +21,53 @@ export class ManagedReaderFailure extends Error {
   }
 }
 
-/** Refuse a heap-dependent row whose shared stream issue is reported by layout inventory. */
 export class ManagedHeapAmbiguityFailure extends ManagedReaderFailure {}
 
-/**
- * Whether a reader stopped on a valid construct REA does not implement: a
- * metadata layout or signature form outside decoder coverage. Every other
- * code except `resource-limit` names a rule the bytes broke.
- */
 export const isManagedCoverageGap = (code: ManagedParseIssue["code"]) =>
   code === "unsupported-metadata" || code === "unsupported-signature";
-
-/**
- * Metadata status after a reader stopped. A budget or a construct outside
- * coverage leaves metadata unknown (`partial`); only a broken rule makes it
- * `malformed`.
- */
-export const managedMetadataFailureStatus = (
-  issue: ManagedParseIssue,
-): "partial" | "malformed" =>
-  issue.code === "resource-limit" || isManagedCoverageGap(issue.code)
-    ? "partial"
-    : "malformed";
 
 /** The ParseFailure format of a managed PE/CLI image and its ECMA-335 metadata. */
 export const MANAGED_PE_CLI_FORMAT = "pe-cli";
 
-/**
- * The selected file's refusal when a managed reader stopped on its bytes.
- * The issue code is the reader's own classification: a layout or signature
- * form outside decoder coverage is an unsupported target, so a newer valid
- * file is never called corrupt, and every other code names a rule the bytes
- * broke, a malformed target. The request that selected the file is not at
- * fault either way. A resource limit names a budget only its producer knows,
- * so it and any other cause return `undefined`.
- */
+export const managedIssueTargetFailure = ({
+  code,
+  scope,
+  offset,
+  detail,
+}: ManagedParseIssue):
+  | TargetFailureOf<"malformed" | "unsupported">
+  | undefined => {
+  if (code === "resource-limit") return undefined;
+  const facts = {
+    format: MANAGED_PE_CLI_FORMAT,
+    detail,
+    field: scope,
+    ...(offset === null ? {} : { offset }),
+  };
+  return isManagedCoverageGap(code)
+    ? { kind: "unsupported", ...facts, undecodedContent: true }
+    : { kind: "malformed", ...facts };
+};
+
+export const managedMetadataFailureStatus = (
+  issue: ManagedParseIssue,
+): "partial" | "malformed" =>
+  managedIssueTargetFailure(issue)?.kind === "malformed"
+    ? "malformed"
+    : "partial";
+
 export const managedInspectionTargetFailure = (
   operation: string,
   path: string,
   cause: unknown,
-):
-  | AnalysisMalformedTargetError
-  | AnalysisUnsupportedTargetError
-  | undefined => {
+): AnalysisTargetFailureError | undefined => {
   if (!(cause instanceof ManagedReaderFailure)) return undefined;
-  const { code, scope, offset, detail } = cause.issue;
-  if (code === "resource-limit") return undefined;
-  if (isManagedCoverageGap(code))
-    return new AnalysisUnsupportedTargetError(operation, path, detail, {
-      cause,
-    });
-  return new AnalysisMalformedTargetError(
-    operation,
-    path,
-    {
-      kind: "malformed",
-      format: MANAGED_PE_CLI_FORMAT,
-      detail,
-      field: scope,
-      ...(offset === null ? {} : { offset }),
-    },
-    { cause },
-  );
+  const failure = managedIssueTargetFailure(cause.issue);
+  return failure === undefined
+    ? undefined
+    : new AnalysisTargetFailureError(operation, path, failure, { cause });
 };
 
-/** Construct a typed managed parse failure at an exact byte location. */
 export const managedFailure = (
   code: ManagedParseIssue["code"],
   scope: string,
@@ -98,11 +76,6 @@ export const managedFailure = (
 ): ManagedReaderFailure =>
   new ManagedReaderFailure({ code, scope, offset, detail });
 
-/**
- * Retain one value's malformed or unsupported fact so independent values can
- * still be read. A budget or an unsupported metadata layout stops the whole
- * read, and unexpected failures still escape.
- */
 export const retainManagedValueFailure = (
   cause: unknown,
   issues: ManagedParseIssue[],
@@ -117,7 +90,6 @@ export const retainManagedValueFailure = (
   return cause;
 };
 
-/** Retain one malformed item's location while allowing independent items to be read. */
 export const readManagedValue = <Value>(
   operation: () => Value,
   issues: ManagedParseIssue[],
@@ -130,17 +102,12 @@ export const readManagedValue = <Value>(
   }
 };
 
-/** Preserve issue order while collapsing the same malformed producer fact across facets. */
 export const uniqueManagedParseIssues = (
   issues: readonly ManagedParseIssue[],
 ): readonly ManagedParseIssue[] => [
   ...new Map(issues.map((issue) => [JSON.stringify(issue), issue])).values(),
 ];
 
-/**
- * Append issue lists one issue at a time. Spreading a list into `push` passes
- * one argument per issue, which overflows the stack on large malformed inputs.
- */
 export const appendManagedParseIssues = (
   issues: ManagedParseIssue[],
   ...found: readonly (readonly ManagedParseIssue[])[]

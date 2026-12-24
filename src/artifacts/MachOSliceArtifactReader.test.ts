@@ -1,12 +1,18 @@
-import { EventEmitter, once } from "node:events";
+import { NativeFixtureRunner } from "../../tests/fixtures/nativeCommands.js";
+import {
+  collectEntries,
+  collectEntriesWithCoverage,
+} from "../../tests/fixtures/artifactEntries.js";
+import { EventEmitter, getEventListeners, once } from "node:events";
 import { PassThrough } from "node:stream";
 import { buffer } from "node:stream/consumers";
-import { truncate, writeFile } from "node:fs/promises";
+import { appendFile, truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { waitFor } from "../../tests/support/testWait.js";
 import { CPU, fatImage, machoImage } from "./apple/MachoImage.fixture.js";
 import { MachOSliceArtifactReader } from "./MachOSliceArtifactReader.js";
 import { err, ok } from "../domain/result.js";
@@ -19,7 +25,6 @@ import {
   phaseGate,
 } from "../../tests/support/lifecycleHarness.js";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
-import type { ArtifactEntry } from "../resources/ArtifactReader.js";
 
 const sliceOwnershipFixture = async (secondSlice = false) => {
   const root = await createTestTempDirectory("rea-slice-ownership-");
@@ -64,14 +69,6 @@ const sliceOwnershipFixture = async (secondSlice = false) => {
       }),
   };
   return { path, runner, bytes };
-};
-
-const sliceEntries = async (
-  reader: MachOSliceArtifactReader,
-): Promise<ArtifactEntry[]> => {
-  const entries: ArtifactEntry[] = [];
-  for await (const entry of reader.entries()) entries.push(entry);
-  return entries;
 };
 
 const cleanupOwner = (runId: string): ProviderProcessSupervisor => {
@@ -207,46 +204,30 @@ describe("Mach-O command cleanup lifecycle", () => {
   });
 });
 
+const hiddenArm64Fixture = () => {
+  const armv7 = { type: 12, subtype: 9 };
+  const armv7Image = machoImage({ cpu: armv7, wide: false });
+  const arm64Image = machoImage({ cpu: CPU.arm64 });
+  const bytes = Buffer.from(
+    fatImage([
+      { cpu: armv7, bytes: armv7Image },
+      { cpu: CPU.arm64, bytes: arm64Image },
+    ]),
+  );
+  bytes.writeUInt32BE(1, 4);
+  const stdout = `fat_magic 0xcafebabe\nnfat_arch 1 (+1 hidden)\narchitecture armv7\n cputype 12\n cpusubtype 9\n offset 4096\n size ${String(armv7Image.length)}\n align 2^12 (4096)\narchitecture arm64 (hidden)\n cputype 16777228\n cpusubtype 0\n offset 8192\n size ${String(arm64Image.length)}\n align 2^12 (4096)\n`;
+  return { bytes, runner: new NativeFixtureRunner({ lipo: stdout }) };
+};
+
 describe("MachOSliceArtifactReader hidden architectures", () => {
   it("retains Apple's hidden ARM64 row separately from the declared FAT count", async () => {
     const root = await createTestTempDirectory("rea-hidden-arm64-slices-");
     const binary = join(root, "fat");
-    const armv7 = { type: 12, subtype: 9 };
-    const armv7Image = machoImage({ cpu: armv7, wide: false });
-    const arm64Image = machoImage({ cpu: CPU.arm64 });
-    const bytes = Buffer.from(
-      fatImage([
-        { cpu: armv7, bytes: armv7Image },
-        { cpu: CPU.arm64, bytes: arm64Image },
-      ]),
-    );
-    bytes.writeUInt32BE(1, 4);
+    const { bytes, runner } = hiddenArm64Fixture();
     await writeFile(binary, bytes);
-    const stdout = `fat_magic 0xcafebabe\nnfat_arch 1 (+1 hidden)\narchitecture armv7\n cputype 12\n cpusubtype 9\n offset 4096\n size ${String(armv7Image.length)}\n align 2^12 (4096)\narchitecture arm64 (hidden)\n cputype 16777228\n cpusubtype 0\n offset 8192\n size ${String(arm64Image.length)}\n align 2^12 (4096)\n`;
-    const reader = new MachOSliceArtifactReader(
-      binary,
-      {},
-      {
-        run: async () =>
-          ok({
-            tool: "lipo",
-            executable: "/usr/bin/lipo",
-            executableSha256: "1".repeat(64),
-            toolVersion: null,
-            versionReason: "fixture",
-            arguments: [],
-            stdout,
-            stderr: "",
-            stdoutBytes: Buffer.byteLength(stdout),
-            stderrBytes: 0,
-            exitCode: 0,
-            signal: null,
-          }),
-      },
-    );
+    const reader = new MachOSliceArtifactReader(binary, {}, runner);
     onTestFinished(() => reader.close());
-    const entries = [];
-    for await (const entry of reader.entries()) entries.push(entry);
+    const entries = await collectEntries(reader);
     expect(entries.map(({ path }) => path)).toEqual([
       "slices/armv7",
       "slices/arm64",
@@ -256,47 +237,14 @@ describe("MachOSliceArtifactReader hidden architectures", () => {
   it("rejects a lipo hidden ARM64 claim when its physical header disagrees", async () => {
     const root = await createTestTempDirectory("rea-hidden-arm64-mismatch-");
     const binary = join(root, "fat");
-    const armv7 = { type: 12, subtype: 9 };
-    const armv7Image = machoImage({ cpu: armv7, wide: false });
-    const arm64Image = machoImage({ cpu: CPU.arm64 });
-    const bytes = Buffer.from(
-      fatImage([
-        { cpu: armv7, bytes: armv7Image },
-        { cpu: CPU.arm64, bytes: arm64Image },
-      ]),
-    );
-    bytes.writeUInt32BE(1, 4);
-    bytes.writeUInt32LE(7, 8196); // Hidden FAT row claims ARM64; thin header says x86.
+    const { bytes, runner } = hiddenArm64Fixture();
+    bytes.writeUInt32LE(7, 8196);
     await writeFile(binary, bytes);
-    const stdout = `fat_magic 0xcafebabe\nnfat_arch 1 (+1 hidden)\narchitecture armv7\n cputype 12\n cpusubtype 9\n offset 4096\n size ${String(armv7Image.length)}\n align 2^12 (4096)\narchitecture arm64 (hidden)\n cputype 16777228\n cpusubtype 0\n offset 8192\n size ${String(arm64Image.length)}\n align 2^12 (4096)\n`;
-    const reader = new MachOSliceArtifactReader(
-      binary,
-      {},
-      {
-        run: async () =>
-          ok({
-            tool: "lipo",
-            executable: "/usr/bin/lipo",
-            executableSha256: "1".repeat(64),
-            toolVersion: null,
-            versionReason: "fixture",
-            arguments: [],
-            stdout,
-            stderr: "",
-            stdoutBytes: Buffer.byteLength(stdout),
-            stderrBytes: 0,
-            exitCode: 0,
-            signal: null,
-          }),
-      },
-    );
+    const reader = new MachOSliceArtifactReader(binary, {}, runner);
     onTestFinished(() => reader.close());
-    const enumerate = async (): Promise<void> => {
-      for await (const _entry of reader.entries()) {
-        /* enumerate */
-      }
-    };
-    await expect(enumerate()).rejects.toMatchObject({ reason: "integrity" });
+    await expect(
+      reader.entries()[Symbol.asyncIterator]().next(),
+    ).rejects.toMatchObject({ reason: "integrity" });
   });
 });
 
@@ -314,30 +262,14 @@ describe("MachOSliceArtifactReader", () => {
     const reader = new MachOSliceArtifactReader(
       binary,
       {},
-      {
-        run: async () =>
-          ok({
-            tool: "lipo",
-            executable: "/usr/bin/lipo",
-            executableSha256: "1".repeat(64),
-            toolVersion: null,
-            versionReason: "fixture",
-            arguments: ["-detailed_info", binary],
-            stdout: "Fat header in: fixture\n",
-            stderr: "",
-            stdoutBytes: 23,
-            stderrBytes: 0,
-            exitCode: 0,
-            signal: null,
-          }),
-      },
+      new NativeFixtureRunner({ lipo: "Fat header in: fixture\n" }),
     );
     onTestFinished(() => reader.close());
 
     await expect(
       reader.entries()[Symbol.asyncIterator]().next(),
     ).rejects.toMatchObject({
-      reason: "format",
+      reason: "io",
       message: expect.stringMatching(
         /lipo.*readable architecture records.*no architectures/i,
       ),
@@ -359,7 +291,7 @@ it("keeps a borrowed source usable after idle and active cancelled slice reads",
     }
   });
 
-  const [entry] = await sliceEntries(reader);
+  const [entry] = await collectEntries(reader);
   if (entry === undefined) throw new Error("Expected an x86_64 slice");
   const idleController = new AbortController();
   const idle = await reader.open(entry, idleController.signal);
@@ -414,7 +346,7 @@ it("keeps a borrowed source usable after idle and active cancelled slice reads",
     }
   }
 
-  const [verified] = await sliceEntries(reader);
+  const [verified] = await collectEntries(reader);
   if (verified === undefined)
     throw new Error("Expected the same slice after cancellation");
   const reopened = await buffer(await reader.open(verified));
@@ -424,6 +356,11 @@ it("keeps a borrowed source usable after idle and active cancelled slice reads",
   const controller = new AbortController();
   const truncated = await reader.open(verified, controller.signal);
   const bufferedCaller = new AbortController();
+  bufferedCaller.signal.addEventListener(
+    "abort",
+    (event) => event.stopImmediatePropagation(),
+    { once: true },
+  );
   const buffered = await reader.open(verified, bufferedCaller.signal);
   await truncate(path, 4097);
   const incomplete = { reason: "integrity", integrityCheck: "declared-size" };
@@ -439,7 +376,6 @@ it("keeps a borrowed source usable after idle and active cancelled slice reads",
     };
     if (result.bytesRead === 0) {
       if (eofCount++ === 0) await eof.hold();
-      // After the real read returns, let the stream publish its coverage.
       else setImmediate(() => returnedEof.arrive());
     }
     return result;
@@ -463,6 +399,9 @@ it("keeps a borrowed source usable after idle and active cancelled slice reads",
     bufferedCaller.abort(null);
     expect(buffered.destroyed).toBe(true);
     await expect(failure).resolves.toMatchObject([incomplete]);
+    await waitFor(() =>
+      expect(getEventListeners(bufferedCaller.signal, "abort")).toEqual([]),
+    );
   } finally {
     eof.release();
     try {
@@ -475,7 +414,6 @@ it("keeps a borrowed source usable after idle and active cancelled slice reads",
 
 describe("universal slices outside the structural index", () => {
   const PPC = { type: 18, subtype: 0 } as const;
-  /** A minimal big-endian 32-bit Mach-O header, as a PowerPC slice stores it. */
   const bigEndianImage = (): Uint8Array => {
     const bytes = Buffer.alloc(32);
     bytes.writeUInt32BE(0xfeed_face, 0);
@@ -483,7 +421,6 @@ describe("universal slices outside the structural index", () => {
     bytes.writeUInt32BE(1, 12);
     return bytes;
   };
-  /** An arm64 image whose load commands claim more bytes than the slice holds. */
   const malformedImage = (): Uint8Array => {
     const bytes = machoImage({ cpu: CPU.arm64 });
     new DataView(bytes.buffer).setUint32(20, 4096, true);
@@ -548,9 +485,7 @@ describe("universal slices outside the structural index", () => {
       ),
     );
     onTestFinished(() => reader.close());
-    const entries = [];
-    for await (const entry of reader.entries()) entries.push(entry);
-    return entries;
+    return collectEntries(reader);
   };
 
   it("inventories every lipo range beside a big-endian slice", async () => {
@@ -600,6 +535,118 @@ describe("universal slices outside the structural index", () => {
   );
 });
 
+describe("Mach-O FAT alignment padding coverage", () => {
+  const paddingFixture = async (fill: (bytes: Buffer) => void) => {
+    const root = await createTestTempDirectory("rea-fat-padding-");
+    const binary = join(root, "fat");
+    const arm64 = machoImage({ cpu: CPU.arm64 });
+    const x86 = machoImage({ cpu: CPU.x86_64 });
+    const bytes = Buffer.from(
+      fatImage([
+        { cpu: CPU.arm64, bytes: arm64 },
+        { cpu: CPU.x86_64, bytes: x86 },
+      ]),
+    );
+    fill(bytes);
+    await writeFile(binary, bytes);
+    const stdout =
+      `architecture arm64\n cputype 16777228\n cpusubtype 0\n offset 4096\n size ${String(arm64.length)}\n align 2^12 (4096)\n` +
+      `architecture x86_64\n cputype 16777223\n cpusubtype 3\n offset 8192\n size ${String(x86.length)}\n align 2^12 (4096)\n`;
+    return { binary, runner: new NativeFixtureRunner({ lipo: stdout }) };
+  };
+
+  it("keeps all-zero alignment padding complete", async () => {
+    const { binary, runner } = await paddingFixture(() => undefined);
+    const reader = new MachOSliceArtifactReader(binary, {}, runner);
+    onTestFinished(() => reader.close());
+    const { entries, coverage } = await collectEntriesWithCoverage(reader);
+    expect(entries.map(({ path }) => path)).toEqual([
+      "slices/arm64",
+      "slices/x86_64",
+    ]);
+    expect(coverage).toEqual([{ status: "complete", limitations: [] }]);
+  });
+
+  it("downgrades nonzero padding before the first and between slices", async () => {
+    const { binary, runner } = await paddingFixture((bytes) => {
+      bytes.fill(0x41, 48, 4096);
+      bytes.fill(0x42, 4096 + 48, 8192);
+    });
+    const reader = new MachOSliceArtifactReader(binary, {}, runner);
+    onTestFinished(() => reader.close());
+    const { coverage } = await collectEntriesWithCoverage(reader);
+    expect(coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          `${String(4096 - 48 + (8192 - 4144))} nonzero byte(s) in Mach-O FAT alignment padding, the first at offset 48, were not exposed as entries.`,
+        ],
+      },
+    ]);
+  });
+
+  it("reports padding past the scan budget as unchecked", async () => {
+    const { binary, runner } = await paddingFixture(() => undefined);
+    const reader = new MachOSliceArtifactReader(
+      binary,
+      {},
+      runner,
+      undefined,
+      "fail",
+      16,
+    );
+    onTestFinished(() => reader.close());
+    const { coverage } = await collectEntriesWithCoverage(reader);
+    expect(coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          `${String(4096 - 48 + (8192 - 4144) - 16)} byte(s) of Mach-O FAT alignment padding, the first at offset 64, were not checked because the optional scan exhausted artifact_limits.expanded_bytes.`,
+        ],
+      },
+    ]);
+  });
+
+  it("downgrades nonzero padding on the record-and-continue path", async () => {
+    const root = await createTestTempDirectory("rea-fat-padding-report-");
+    const binary = join(root, "fat");
+    const arm64 = machoImage({ cpu: CPU.arm64 });
+    const bytes = Buffer.from(fatImage([{ cpu: CPU.arm64, bytes: arm64 }]));
+    bytes.fill(0x41, 28, 4096);
+    await writeFile(binary, bytes);
+    const stdout = `architecture arm64\n cputype 16777228\n cpusubtype 0\n offset 4096\n size 999\n align 2^12 (4096)\n`;
+    const reader = new MachOSliceArtifactReader(
+      binary,
+      {},
+      new NativeFixtureRunner({ lipo: stdout }),
+      undefined,
+      "record-and-continue",
+    );
+    onTestFinished(() => reader.close());
+    const { coverage } = await collectEntriesWithCoverage(reader);
+    expect(coverage[0]?.status).toBe("unknown");
+    expect(coverage[0]?.limitations).toContain(
+      "4068 nonzero byte(s) in Mach-O FAT alignment padding, the first at offset 28, were not exposed as entries.",
+    );
+  });
+
+  it("rejects a source changed after the last slice is yielded", async () => {
+    const { binary, runner } = await paddingFixture((bytes) => {
+      bytes.fill(0x41, 48, 4096);
+    });
+    const reader = new MachOSliceArtifactReader(binary, {}, runner);
+    onTestFinished(() => reader.close());
+    const iterator = reader.entries()[Symbol.asyncIterator]();
+    await iterator.next();
+    await iterator.next();
+    await appendFile(binary, "changed");
+    await expect(iterator.next()).rejects.toMatchObject({
+      reason: "integrity",
+      integrityCheck: "container-identity",
+    });
+  });
+});
+
 describe("Mach-O slice stream ownership", () => {
   it.each(["unread", "abandoned", "cancelled"] as const)(
     "retires an %s opened slice before closing its carrier",
@@ -611,7 +658,7 @@ describe("Mach-O slice stream ownership", () => {
         fixture.runner,
       );
       try {
-        const [entry] = await sliceEntries(reader);
+        const [entry] = await collectEntries(reader);
         const caller = new AbortController();
         const stream = await reader.open(entry!, caller.signal);
         await once(stream, "readable");
@@ -648,7 +695,7 @@ describe("Mach-O slice stream ownership", () => {
     let reads: { mockRestore(): void } | undefined;
     let consumed: Promise<Buffer> | undefined;
     try {
-      const [entry] = await sliceEntries(reader);
+      const [entry] = await collectEntries(reader);
       reads = vi.spyOn(source.handle, "read").mockImplementation((async (
         ...args: unknown[]
       ) => {
@@ -687,7 +734,7 @@ describe("Mach-O slice stream ownership", () => {
       {},
       fixture.runner,
     );
-    const [entry] = await sliceEntries(reader);
+    const [entry] = await collectEntries(reader);
     const stream = await reader.open(entry!);
     const failure = new Error("Mach-O descriptor close denied");
     const close = vi
@@ -710,7 +757,7 @@ describe("Mach-O slice stream ownership", () => {
       const fixture = await sliceOwnershipFixture();
       const reader = new MachOSliceArtifactReader(fixture.path, process.env);
       try {
-        const [entry] = await sliceEntries(reader);
+        const [entry] = await collectEntries(reader);
         const stream = await reader.open(entry!);
         await once(stream, "readable");
         await reader.close();

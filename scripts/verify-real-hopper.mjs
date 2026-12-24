@@ -38,8 +38,7 @@ import {
 import { openAndVerifyLargeFixture } from "./lib/real-hopper-exhaustive-search.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import {
-  assertVerifierCleanupComplete,
-  completeVerifierRun,
+  finalizeVerifierFixtureRun,
   createVerifierRun,
 } from "./lib/verifier-run.mjs";
 import { VerifierFixture } from "./lib/verifier-fixture.mjs";
@@ -52,9 +51,8 @@ import {
 import { startUnrelatedHopperSentinel } from "./lib/unrelated-hopper-sentinel.mjs";
 import { snapshotHopperRuntime } from "./lib/real-hopper-cleanup.mjs";
 import { verifyLinuxHopperOwnerExit } from "./lib/real-hopper-owner-exit.mjs";
+import { completeEvidenceClient } from "./lib/complete-evidence.mjs";
 const verifierRun = createVerifierRun();
-// ps and any later host commands share one owner, created before a tool or
-// workspace exists. A failed workspace allocation still closes the owner.
 const commands = await createVerifierCommands();
 const workspaceFixture = await VerifierFixture.open({
   prefix: "rea-real-hopper-",
@@ -181,7 +179,7 @@ try {
   const verifyCurrentTarget = async (client, options) => {
     const procedures = requireMcpEvidenceResult(
       await client.callTool(
-        { name: "list_procedures", arguments: {} },
+        { name: "list_procedures", arguments: { detail: "complete" } },
         options,
       ),
       "list_procedures",
@@ -202,7 +200,7 @@ try {
       await client.callTool(
         {
           name: "batch_decompile",
-          arguments: { addresses: [firstAddress] },
+          arguments: { detail: "complete", addresses: [firstAddress] },
         },
         options,
       ),
@@ -289,7 +287,9 @@ try {
     stderrBytes += chunk.length;
     stderrChunks.push(chunk.toString("utf8"));
   });
-  const client = new Client({ name: "real-hopper-verifier", version: "1.0.0" });
+  const client = completeEvidenceClient(
+    new Client({ name: "real-hopper-verifier", version: "1.0.0" }),
+  );
   const unrelatedHopper = await startUnrelatedHopperSentinel();
 
   try {
@@ -625,48 +625,14 @@ try {
 } catch (cause) {
   primaryFailure = cause;
 }
-let cleanupFailure;
-try {
-  await workspaceFixture.closeEarly([() => commands.close()]);
-} catch (cause) {
-  cleanupFailure = cause;
-}
-if (cleanupFailure !== undefined)
-  throw workspaceFixture.retainedError(
-    `Hopper command cleanup failed; retained diagnostic workspace: ${workspace}`,
-    {
-      cause:
-        primaryFailure === undefined
-          ? cleanupFailure
-          : new AggregateError(
-              [primaryFailure, cleanupFailure],
-              "Hopper verification and command cleanup both failed",
-            ),
-    },
-  );
-const completedVerifierRun = await completeVerifierRun(verifierRun);
-try {
-  assertVerifierCleanupComplete(completedVerifierRun.process_lineage);
-} catch (cause) {
-  throw workspaceFixture.retainedError(
-    `Cleanup unverified; retained diagnostic workspace: ${workspace}`,
-    {
-      cause:
-        primaryFailure === undefined
-          ? cause
-          : new AggregateError(
-              [primaryFailure, cause],
-              "Hopper verification failed and cleanup was unverified",
-            ),
-    },
-  );
-}
-if (primaryFailure !== undefined)
-  throw workspaceFixture.retainedError(
-    `Real-Hopper verification failed; retained workspace: ${workspace}`,
-    { cause: primaryFailure },
-  );
-await workspaceFixture.release();
+const completedVerifierRun = await finalizeVerifierFixtureRun({
+  run: verifierRun,
+  workspaceFixture: workspaceFixture,
+  closeCommands: () => commands.close(),
+  primaryFailure,
+  label: "Real-Hopper",
+  commandLabel: "Hopper",
+});
 await writeVerificationReport({
   verifier_run: completedVerifierRun,
   ...summary,

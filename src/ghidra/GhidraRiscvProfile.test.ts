@@ -23,7 +23,11 @@ import { parseBinaryTarget } from "../application/BinaryTargetResolver.js";
 import { GhidraProvider } from "./GhidraProvider.js";
 import type { GhidraProviderClientFactory } from "./GhidraProviderClient.js";
 import {
+  GHIDRA_RISCV_ERASED_TYPE_LIMITATION,
+  GHIDRA_RISCV_HIDDEN_REFERENCE_LIMITATION,
+  GHIDRA_RISCV_SOURCE_LANGUAGE_LIMITATION,
   ghidraRiscvCallingConvention,
+  ghidraRiscvCallingConventionFailure,
   ghidraRiscvLimitations,
   ghidraRiscvLoadPreparation,
   ghidraRiscvLoadPreparationFailure,
@@ -44,8 +48,6 @@ import {
 } from "./GhidraInstallation.fixture.js";
 import { ghidraPinnedLanguage } from "./GhidraAnalysisProfile.js";
 
-// Abbreviated from Ghidra 12.1.4 Processors/RISCV/data/languages/riscv.ldefs.
-// The release tree ships no big-endian or ELF-class-mismatched RISC-V language.
 const RISCV_LDEFS = `<?xml version="1.0" encoding="UTF-8"?>
 <language_definitions>
   <language processor="RISCV"
@@ -100,7 +102,6 @@ const target = (change: Partial<RiscvElfMetadata> = {}): BinaryTarget => ({
     ...change,
   },
 });
-// ESP-IDF's ESP32-C3 base string, as LLVM records it for the lane's fixture.
 const C3_ARCH = "rv32i2p1_m2p0_c2p0_zicsr2p0_zifencei2p0_zmmul1p0";
 const ilp32 = (
   arch: string = C3_ARCH,
@@ -112,6 +113,11 @@ const ilp32 = (
     isa: riscvIsaDeclaration(arch),
     ...change,
   });
+const H4_ARCH = "rv32i2p1_m2p0_a2p1_f2p2_c2p0_zicsr2p0_zifencei2p0_zmmul1p0";
+const ilp32f = (
+  arch: string = H4_ARCH,
+  change: Partial<RiscvElfMetadata> = {},
+): BinaryTarget => ilp32(arch, { flags: 0x3, ...change });
 
 let installDir = "";
 let disposeInstallDir: (() => Promise<void>) | undefined;
@@ -292,20 +298,17 @@ const registerRiscvPieAdmissionCases = () => {
     const phentsize = 56;
     const phnum = 2;
     const buffer = Buffer.alloc(fileSize);
-    buffer.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1]); // ELF64, little-endian, version 1
+    buffer.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1]);
     buffer.writeUInt16LE(3, 16); // ET_DYN
     buffer.writeUInt16LE(243, 18); // EM_RISCV
     buffer.writeUInt32LE(1, 20); // EV_CURRENT
-    buffer.writeBigUInt64LE(BigInt(phoff), 32); // e_phoff
-    buffer.writeUInt32LE(0x5, 48); // e_flags: double-float ABI | RVC
-    buffer.writeUInt16LE(64, 52); // e_ehsize
-    buffer.writeUInt16LE(phentsize, 54); // e_phentsize
-    buffer.writeUInt16LE(phnum, 56); // e_phnum
+    buffer.writeBigUInt64LE(BigInt(phoff), 32);
+    buffer.writeUInt32LE(0x5, 48);
+    buffer.writeUInt16LE(64, 52);
+    buffer.writeUInt16LE(phentsize, 54);
+    buffer.writeUInt16LE(phnum, 56);
 
-    // Program headers at phoff:
-    // Entry 0: PT_LOAD (1)
     buffer.writeUInt32LE(1, phoff);
-    // Entry 1: PT_INTERP (3), with an in-file pathname range.
     const interpreter = Buffer.from("/lib/ld-linux-riscv64-lp64d.so.1\0");
     const interpHeader = phoff + phentsize;
     const interpOffset = phoff + phnum * phentsize;
@@ -344,8 +347,11 @@ const registerRiscvAdmissionAndCapabilityCases = () => {
     [{ flags: 0x1 }, "soft-float ABI (lp64) declared by e_flags"],
     [{ flags: 0x3 }, "single-float ABI (lp64f)"],
     [{ flags: 0x7 }, "quad-float ABI (lp64q)"],
-    [{ elfClass: 32, flags: 0x3 }, "single-float ABI (ilp32f)"],
-    [{ elfClass: 32, flags: 0x7 }, "the quad-float ABI declared by e_flags"],
+    [
+      { elfClass: 32, flags: 0x7 },
+      "declare the double-float, soft-float or single-float ABI; the quad-float ABI declared by e_flags",
+    ],
+    [{ elfClass: 32, flags: 0x3 }, "which was not inspected"],
     [{ elfClass: 32, flags: 0x1 }, "which was not inspected"],
     [{ elfClass: 32, flags: 0x1, isa: { status: "absent" } }, "declares none"],
     [
@@ -366,8 +372,6 @@ const registerRiscvAdmissionAndCapabilityCases = () => {
     async (change, reason) => {
       const provider = ghidra();
       const value = target(change);
-      // The provider delivers the lane's own refusal, which names the
-      // offending declaration or value.
       expect(provider.inspectTargetSupport(value)).toMatchObject({
         status: "unsupported",
         code: "architecture_unsupported",
@@ -422,8 +426,6 @@ const registerRiscvAdmissionAndCapabilityCases = () => {
 
   it("states the linkage claim boundary in the lane limitations", () => {
     const notes = ghidraRiscvLimitations(target());
-    // Facts, independent of the owner's wording and order: the pinned
-    // language and the static-linkage boundary.
     expect(notes).toContainEqual(
       expect.stringContaining("RISCV:LE:64:default"),
     );
@@ -590,8 +592,6 @@ describe("RISC-V ilp32 admission", () => {
 
   it("states the declared ABI, the applied prototype and the declared ISA", () => {
     const notes = ghidraRiscvLimitations(ilp32());
-    // One note names the declared ABI, the ABI the pinned language models
-    // and the prototype REA applies, in any wording and order.
     expect(notes).toContainEqual(
       expect.stringMatching(
         /^(?=.*\(ilp32\))(?=.*\bilp32d\b)(?=.*`__rea_ilp32`)/su,
@@ -601,10 +601,131 @@ describe("RISC-V ilp32 admission", () => {
   });
 });
 
+describe("RISC-V ilp32f admission", () => {
+  it.each([
+    ["ESP32-H4 base", H4_ARCH],
+    [
+      "same base as GCC records it",
+      "rv32i2p1_m2p0_a2p1_f2p2_c2p0_zicsr2p0_zifencei2p0_zmmul1p0_zaamo1p0_zalrsc1p0_zca1p0_zcf1p0",
+    ],
+    ["bare F base", "rv32i2p1_f2p2_zicsr2p0"],
+  ])("admits the %s", (_label, arch) => {
+    const value = ilp32f(arch);
+    expect(ghidra().inspectTargetSupport(value).status).toBe("supported");
+    expect(ghidraPinnedLanguage(value)).toEqual({
+      languageId: "RISCV:LE:32:default",
+      compilerSpecId: "gcc",
+    });
+    expect(ghidraRiscvCallingConvention(value)).toBe("ilp32f-prototype-v1");
+  });
+
+  it.each([
+    [
+      "ESP-IDF's ESP32-P4 build with its PIE extension",
+      ilp32f(`${H4_ARCH}_xesppie1p0`),
+      "outside the set this lane decodes: xesppie.",
+    ],
+    [
+      "a declaration without F",
+      ilp32f(C3_ARCH),
+      `declares ${C3_ARCH} without f, which the single-float ABI (ilp32f) declared by e_flags requires.`,
+    ],
+    [
+      "the single-float ABI on D hardware",
+      ilp32f(
+        "rv32i2p1_m2p0_a2p1_f2p2_d2p2_c2p0_zicsr2p0_zmmul1p0_zca1p0_zcf1p0_zcd1p0",
+      ),
+      "with d, zcd: ilp32f then preserves only the low 32 bits of fs0-fs11",
+    ],
+    [
+      "Zcd declared without D",
+      ilp32f("rv32i2p1_f2p2_c2p0_zicsr2p0_zcd1p0"),
+      "with zcd: ilp32f then preserves only the low 32 bits of fs0-fs11",
+    ],
+    [
+      "an absent declaration",
+      ilp32f(H4_ARCH, { isa: { status: "absent" } }),
+      "declares none",
+    ],
+    [
+      "an RV64 string",
+      ilp32f("rv64i2p1_m2p0_a2p1_f2p2_c2p0"),
+      "requires the RV32I base",
+    ],
+  ])("refuses %s", async (_label, value, reason) => {
+    expect(ghidra().inspectTargetSupport(value)).toMatchObject({
+      status: "unsupported",
+      code: "architecture_unsupported",
+      reason: expect.stringContaining(reason),
+    });
+    expect((await ghidra().resolveAnalysisProfile(value)).ok).toBe(false);
+    expect(ghidraPinnedLanguage(value)).toBeUndefined();
+    expect(ghidraRiscvCallingConvention(value)).toBeUndefined();
+  });
+
+  it("commits the single-float lane, its declarations and its policy", async () => {
+    const resolved = await ghidra().resolveAnalysisProfile(ilp32f());
+    const soft = await ghidra().resolveAnalysisProfile(ilp32(H4_ARCH));
+    if (
+      !resolved.ok ||
+      !soft.ok ||
+      resolved.value.profile === null ||
+      soft.value.profile === null
+    )
+      throw new Error("expected ilp32f and ilp32 profiles");
+    const parameters = resolved.value.profile.parameters;
+    expect(parameters.riscv_elf).toEqual({
+      elf_class: 32,
+      byte_order: "little",
+      type: 2,
+      flags: 3,
+      float_abi_double: false,
+      float_abi: "single",
+      arch: H4_ARCH,
+      rvc_declared: true,
+      rve_declared: false,
+      tso_declared: false,
+    });
+    expect(parameters.riscv_calling_convention).toBe("ilp32f-prototype-v1");
+    expect(parameters.riscv_support_lane).toBe(
+      "elf32-exec-le-single-float-generic-v1",
+    );
+    expect(parameters.language_id).toBe("RISCV:LE:32:default");
+    expect(soft.value.profile.parameters.riscv_calling_convention).toBe(
+      "ilp32-prototype-v1",
+    );
+    expect(soft.value.profile.digest).not.toBe(resolved.value.profile.digest);
+  });
+
+  it("states the declared ABI and the applied prototype", () => {
+    const notes = ghidraRiscvLimitations(ilp32f());
+    expect(notes).toContainEqual(
+      expect.stringMatching(
+        /^(?=.*\(ilp32f\))(?=.*\bilp32d\b)(?=.*`__rea_ilp32f`)/su,
+      ),
+    );
+    expect(notes).toContainEqual(expect.stringContaining(H4_ARCH));
+  });
+});
 const report: GhidraRiscvCallingConventionReport = {
   policy: "ilp32-prototype-v1",
   functions: 11,
   definitions: 11,
+};
+const singleReport: GhidraRiscvCallingConventionReport = {
+  policy: "ilp32f-prototype-v1",
+  functions: 17,
+  definitions: 16,
+};
+const refusal: GhidraRiscvCallingConventionReport = {
+  policy: "ilp32f-prototype-v1",
+  refused:
+    "1 of 17 functions and 1 function-pointer definition pass by-value types that __rea_ilp32f cannot express: rea_riscv_abi_half (_Float16).",
+};
+const languageRefusal: GhidraRiscvCallingConventionReport = {
+  policy: "ilp32-prototype-v1",
+  refused:
+    "DWARF compile units define 3 functions in Rust (DW_AT_language 0x1c), such as rea_riscv_entry. Their calling convention is not the C psABI this lane models, so REA cannot verify their storage.",
 };
 const sessionInfo = (
   value: BinaryTarget,
@@ -693,6 +814,33 @@ describe("RISC-V calling-convention handshake", () => {
           "11 functions and 11 function definitions use __rea_ilp32.",
         ),
         expect.stringContaining("variadic call's arguments"),
+        GHIDRA_RISCV_SOURCE_LANGUAGE_LIMITATION,
+        GHIDRA_RISCV_HIDDEN_REFERENCE_LIMITATION,
+      ]),
+    );
+    expect(health.value.limitations).not.toContain(
+      GHIDRA_RISCV_ERASED_TYPE_LIMITATION,
+    );
+  });
+
+  it("launches the single-float policy and reports its outcome", async () => {
+    const { client, launches } = await session(ilp32f(), singleReport);
+    const health = await client.execute("health", {});
+    if (!health.ok) throw health.error;
+    expect(launches).toHaveLength(1);
+    expect(launches[0]?.launcher).toMatchObject({
+      options: { riscvCallingConvention: "ilp32f-prototype-v1" },
+    });
+    expect(health.value.limitations).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining(
+          "installs a program-specific `__rea_ilp32f` prototype",
+        ),
+        expect.stringContaining(
+          "17 functions and 16 function definitions use __rea_ilp32f.",
+        ),
+        GHIDRA_RISCV_SOURCE_LANGUAGE_LIMITATION,
+        GHIDRA_RISCV_ERASED_TYPE_LIMITATION,
       ]),
     );
   });
@@ -733,6 +881,18 @@ describe("RISC-V calling-convention handshake", () => {
       reported: report,
       operation: "list_procedures",
     },
+    {
+      reason: "an ilp32f refusal before any analysis call",
+      value: ilp32f(),
+      reported: refusal,
+      operation: "list_procedures",
+    },
+    {
+      reason: "an ilp32 refusal of another source language",
+      value: ilp32(),
+      reported: languageRefusal,
+      operation: "list_procedures",
+    },
   ] as const)("rejects $reason", async ({ value, reported, operation }) => {
     const { counts, client } = await session(value, reported);
     const failed = await client.execute(operation, {});
@@ -744,6 +904,13 @@ describe("RISC-V calling-convention handshake", () => {
         diagnostics: { reason: expect.any(String) },
       },
     });
+    if (!failed.ok)
+      expect(failed.error.userMessage).toBe(
+        ghidraRiscvCallingConventionFailure(
+          ghidraRiscvCallingConvention(value),
+          reported,
+        ),
+      );
     expect(counts).toEqual({ starts: 1, calls: 0, closes: 1 });
   });
 
@@ -759,7 +926,6 @@ describe("RISC-V calling-convention handshake", () => {
   });
 });
 
-// ESP-IDF v6.1 ESP32-C6 hello_world's sections, as the ELF reader records them.
 const C6_ARCH =
   "rv32i2p1_m2p0_a2p1_c2p0_zicsr2p0_zifencei2p0_zmmul1p0_zaamo1p0_zalrsc1p0_zca1p0";
 const espOverlap = {
@@ -778,7 +944,6 @@ const espOverlap = {
     size: "0x18000",
   },
 } as const;
-/** The same target before its section table is inspected. */
 const uninspected = (value: BinaryTarget): BinaryTarget => {
   if (value.kind !== "executable" || value.architecture !== "riscv")
     return value;
@@ -834,7 +999,6 @@ describe("RISC-V load preparation admission", () => {
   });
 
   it("refuses a PIE whose sections need the reservation preparation", () => {
-    // The ELF64 double-float lane admits PIE, so its overlap decides.
     const pie = target({
       type: 3,
       hasInterpreter: true,
@@ -1054,8 +1218,6 @@ describe("RISC-V load preparation handshake", () => {
     expect(launches[0]?.launcher).toMatchObject({
       options: { riscvLoadPreparation: ghidraRiscvLoadPreparation(esp()) },
     });
-    // The session reports the owning formatter's statements; each carries
-    // the sections, their coordinates and the bridge's counts.
     const [layout, outcome] = ghidraRiscvLoadPreparationLimitations(
       ghidraRiscvLoadPreparation(esp()),
       moved,
@@ -1082,7 +1244,6 @@ describe("RISC-V load preparation handshake", () => {
         "1",
       ),
     );
-    // The planned statement gives way to the reported outcome.
     expect(health.value.limitations).not.toContainEqual(
       ghidraRiscvLoadPreparationLimitations(
         ghidraRiscvLoadPreparation(esp()),

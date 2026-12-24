@@ -45,7 +45,11 @@ The inline Evidence result contains:
 - the selected path, the resolved regular file, its SHA-256, size, and container
   format (`mach-o`, `mach-o-universal`, `pe`, or `elf`);
 - one slice entry for a thin Mach-O, PE, or ELF file, and one entry per slice of
-  a universal Mach-O, with file-absolute `sentinel_offset` values;
+  a universal Mach-O, with file-absolute `sentinel_offset` values. A 32-bit
+  universal Mach-O can carry Apple's hidden ARM64 row immediately after the
+  declared fat-architecture table. REA reports that row as an additional slice
+  with `hidden: true`, after the declared slices, and scans it like any other
+  slice; a wide 64-bit header has no hidden row;
 - `wire_version`, `declared_length`, and ordered fuses `{ index, name, state, raw_byte }`;
 - `sentinel_count`, including zero and more than one;
 - `runtime_implications`, each marked `relationship: "derivation"` and tied to
@@ -57,6 +61,14 @@ Version 1 names, in index order, are `RunAsNode`, `EnableCookieEncryption`,
 `LoadBrowserProcessSpecificV8Snapshot`, `GrantFileProtocolExtraPrivileges`,
 and `WasmTrapHandlers`. An index past that table, or any index on another wire
 version, keeps `name: null` and the raw byte.
+
+Check `wire_version` before using a fuse state to predict Inspector behavior.
+For example, a complete wire with fuse bytes `31 30 30 31` in hex reports
+`state: "enabled"` at index 3 for both versions 1 and 2. With version 1,
+REA names the fuse `EnableNodeCliInspectArguments` and reports the
+`node_cli_inspect_arguments` outcome as `honored`. With version 2, the name
+is `null` and that wire contributes no rows to `runtime_implications`.
+The `complete` flag only tells you whether the declared wire was fully read.
 
 Wire bytes are `0x30` disabled, `0x31` enabled, and `0x72` removed. Any other
 byte is `unknown`. A removed fuse is not enabled: Inspector flags and
@@ -70,7 +82,14 @@ byte is preserved and the enforcement outcome is `unknown`.
 ## Unknown and multiple sentinels
 
 No sentinel means the fuse state is unknown. It does not mean the fuses are
-disabled. A wire that continues past the slice is reported as truncated, with
+disabled. Check `complete` on each entry in `sentinels` before interpreting
+`sentinel_count`. A slice ending at the end of the file can contain just the
+first 4 to 31 bytes of the 32-byte sentinel. That prefix counts as one
+sentinel with `complete: false`, `wire_version: null`, `declared_length: null`
+and an empty `fuses` list. A shorter prefix or a prefix at the end of an
+interior slice does not count.
+
+A wire that continues past the slice is reported as truncated, with
 only the fuse bytes that were present. Two or more sentinels in one slice are
 all reported. REA does not pick one.
 

@@ -50,7 +50,7 @@ it("refuses an unsupported source without hashing its bytes", async () => {
           await client.execute("extract_artifact", { output_root: output }),
         ).toMatchObject({
           ok: false,
-          error: { _tag: "AnalysisUnsupportedTargetError", path: source },
+          error: { _tag: "AnalysisTargetFailureError", path: source },
         });
         expect(hash).not.toHaveBeenCalled();
         await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
@@ -186,7 +186,6 @@ it.each([
           await rm(source);
           await mkdir(source);
         } else {
-          // Equal bytes do not establish that this is the admitted source.
           await rename(source, join(root, "original"));
           await writeFile(source, bytes);
         }
@@ -214,7 +213,6 @@ it.each([
             error: { _tag: "ArtifactOperationError", reason: "integrity" },
           });
           expect(hashesAtMutation).toBeDefined();
-          // Initial admission may hash; facts known stale after close must not.
           expect(hash).toHaveBeenCalledTimes(hashesAtMutation!);
           await expect(access(output)).rejects.toMatchObject({
             code: "ENOENT",
@@ -279,8 +277,6 @@ it.each([
     const hash = vi
       .spyOn(rootHash, "hashStableRootArtifactHandle")
       .mockImplementation((...arguments_) => {
-        // Observe the completed preflight plus classification work before reader
-        // materialization can perform its own independent source validation.
         probesBeforeHash ??= [
           pck.mock.calls.length,
           sea.mock.calls.length,
@@ -314,8 +310,6 @@ it.each([
           expect(extracted.manifest.root_format).toBe(format);
           expect(extracted.artifacts.length).toBeGreaterThan(0);
           expect(probesBeforeHash).toEqual(probes);
-          // Preflight's cookie supplies inventory and the transferred extraction
-          // admission; descriptor/path and digest checks still validate freshness.
           if (format === "pyinstaller")
             expect(pyInstaller).toHaveBeenCalledTimes(1);
         },
@@ -345,7 +339,6 @@ it("refuses an incomplete PyInstaller detection tail without reporting unsupport
   const detect = vi
     .spyOn(pyInstallerLocation, "observePyInstallerCookie")
     .mockImplementation(async (...arguments_) => {
-      // The admitted size is now larger than the bytes the descriptor can read.
       await truncate(source, 64);
       return observe(...arguments_);
     });
@@ -369,8 +362,8 @@ it("refuses an incomplete PyInstaller detection tail without reporting unsupport
           ok: false,
           error: {
             _tag: "ArtifactOperationError",
-            reason: "format",
-            detail: "CArchive tail is truncated",
+            reason: "integrity",
+            integrityCheck: "read-coverage",
           },
         });
         expect(detect).toHaveBeenCalledTimes(1);
@@ -419,7 +412,7 @@ it("keeps incidental rejected cookie signatures unsupported during native extrac
           await client.execute("extract_artifact", { output_root: output }),
         ).toMatchObject({
           ok: false,
-          error: { _tag: "AnalysisUnsupportedTargetError", path: source },
+          error: { _tag: "AnalysisTargetFailureError", path: source },
         });
         expect(hash).not.toHaveBeenCalled();
         await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });

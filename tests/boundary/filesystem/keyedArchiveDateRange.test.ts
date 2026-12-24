@@ -14,7 +14,6 @@ cliTest(
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-keyed-archive-date-");
     const path = join(root, "archive.plist");
-    // XML property-list dates use an extended ISO year in the public schema.
     const xml = build({
       $archiver: "NSKeyedArchiver",
       $version: 100000,

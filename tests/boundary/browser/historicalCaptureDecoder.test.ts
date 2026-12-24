@@ -30,6 +30,7 @@ import { historicalHar } from "../../fixtures/historicalHar.js";
 import { decodeHarCapture } from "../../../src/browser/history/HarCapture.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { primaryAnalysisError } from "../../../src/domain/analysisErrorBase.js";
+import { AnalysisCapabilityUnavailableError } from "../../../src/domain/analysisErrorCore.js";
 import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
 import { waitFor } from "../../support/testWait.js";
 
@@ -66,6 +67,23 @@ linux("allows a symlink to a regular mitmdump executable", async () => {
   ).resolves.toMatchObject({ command });
 });
 
+it("refuses an unsupported host before reading the mitmdump configuration", async () => {
+  const refusal: unknown = await new MitmproxyCaptureAdapter(
+    { REA_MITMDUMP_COMMAND: "/opt/mitmdump" },
+    "darwin",
+  )
+    .command("/unused/request.json", "/unused/runtime")
+    .catch((cause: unknown) => cause);
+  if (!(refusal instanceof AnalysisCapabilityUnavailableError))
+    throw new Error("Expected a capability refusal");
+  expect(projectAnalysisError(refusal)).toMatchObject({
+    code: "capability_unavailable",
+    remediation: {
+      action: expect.stringContaining("on a Linux host"),
+    },
+  });
+});
+
 it("keeps the admitted decoder environment across adapter preparation and refreshes it for the next call", async () => {
   const root = await createTestTempDirectory("rea-capture-environment-");
   const path = join(root, "capture.har");
@@ -80,7 +98,6 @@ it("keeps the admitted decoder environment across adapter preparation and refres
         format: "har",
         identity: HAR_CAPTURE_PROVIDER_IDENTITY,
         command: async (_, selectedRuntime) => {
-          // Adapter preparation can yield while callers reconfigure the next operation.
           await Promise.resolve();
           environment.REA_CAPTURE_TEST_VALUE = "changed-during-preparation";
           return {
@@ -150,7 +167,6 @@ fs.writeFileSync(request.reply_path, ${JSON.stringify(JSON.stringify({ ok: true,
         { mode: 0o700 },
       );
     }
-    // Exercise the Linux adapter gate while the actual owned inert child uses this host.
     const command = MitmproxyCaptureAdapter.prototype.command;
     vi.spyOn(MitmproxyCaptureAdapter.prototype, "command").mockImplementation(
       function (this: MitmproxyCaptureAdapter, request, runtime) {
@@ -902,7 +918,7 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
   },
 );
 
-it.each(["format", "process"])(
+it.each(["malformed", "process"])(
   "preserves the structured %s failure when runtime cleanup fails",
   async (kind) => {
     const root = await createTestTempDirectory("rea-historical-cleanup-");
@@ -914,12 +930,12 @@ it.each(["format", "process"])(
           format: "har",
           identity: HAR_CAPTURE_PROVIDER_IDENTITY,
           command: async (_, runtimePath) => {
-            if (kind === "format")
+            if (kind === "malformed")
               await writeFile(
                 join(runtimePath, "reply.json"),
                 JSON.stringify({
                   ok: false,
-                  reason: "format",
+                  reason: "malformed",
                   message: "Malformed retained record",
                   pointer: "/metadata/capture-private",
                 }),
@@ -928,7 +944,7 @@ it.each(["format", "process"])(
               command: process.execPath,
               arguments: [
                 "-e",
-                kind === "format"
+                kind === "malformed"
                   ? "process.exit(0)"
                   : 'process.stderr.write("Specific provider fault"); process.exit(3)',
               ],
@@ -959,7 +975,7 @@ it.each(["format", "process"])(
     );
     if (result.ok) throw new Error("Cleanup failure required");
     expect(result.error.cleanupPrimary?._tag).toBe(
-      kind === "format" ? "AnalysisInputError" : "ProviderAdapterError",
+      kind === "malformed" ? "AnalysisInputError" : "ProviderAdapterError",
     );
     const projected = projectAnalysisError(result.error);
     expect(projected).toMatchObject({
@@ -967,7 +983,7 @@ it.each(["format", "process"])(
       details: {
         diagnostics: {
           primary_error:
-            kind === "format"
+            kind === "malformed"
               ? {
                   category: "invalid_input",
                   details: {

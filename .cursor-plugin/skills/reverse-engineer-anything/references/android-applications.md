@@ -6,12 +6,31 @@ older server.
 
 Start with `inspect_android_package` on the caller's APK path for package
 identity, manifest declarations, coverage, and inline Evidence. Use
-`search_android_classes` to find candidates, `inspect_android_class` for one
-class's members, `inspect_android_method` for decompilation, and
+`search_android_classes` (`limit` defaults to 256; follow a non-null `next_offset`
+with the same query and stop when it is `null`) to find candidates, `inspect_android_class`
+for one class's members, `inspect_android_method` for decompilation, and
 `trace_android_references` for incoming static references. Each call takes its
 own APK path and explicit selectors; do not open a native session first.
 Choose an `overload_index` from the class inventory when methods are ambiguous
 instead of guessing.
+
+For package, class, method and reference inspection, omitted `detail` can
+return a summary when the complete result exceeds the agent result budget.
+Request `detail: "complete"` for a full inline result. Over MCP, request
+`detail: "summary"` to retain the complete Evidence and use
+`normalized_result.parent_evidence_id` with `inspect_analysis_view` for
+later pages. On the CLI, an explicit summary requires `--evidence_output`.
+This command writes a bundle and selects its component page.
+
+```sh
+rea inspect-android-package APK --detail summary --evidence_output PATH --view '{"kind":"android","facet":"components"}'
+```
+
+For a package summary, the `components` facet pages the component rows omitted
+from the counts. The `manifest` facet pages the manifest text. For class members,
+use `{"kind":"android-class","facet":"methods"}` or select `fields`,
+`inner-classes`, or `mapping-symbols` when a mapping was supplied. For individual
+static references, use `{"kind":"android-references","facet":"references"}`.
 
 For JNI implementations, discover `inspect_android_jni_bindings`. Select raw
 DEX class/method identities and optional descriptors, ABI or logical library
@@ -29,7 +48,7 @@ For an R8/ProGuard release build with its `mapping.txt`, pass the absolute
 `detail: "summary"` to receive normalized symbols or the selected body without
 duplicate raw class metadata. Complete Evidence stays retained under the linked
 parent ID and can be exported; CLI summary delivery requires `--evidence_output`.
-Omitted or complete detail preserves the full inline response. Keep
+Request complete detail when you need the full inline response. Keep
 selecting by observed names; the separate `mapping` block reports each symbol
 as `mapped`, `ambiguous` or `unmapped` after checking DEX types and prototypes.
 REA does not verify that the mapping belongs to the APK build.

@@ -1,6 +1,6 @@
+import { hasElfMagic } from "../domain/binaryContainer.js";
 import { observeMzWindowsHeader } from "../domain/dosMz.js";
 import {
-  malformedInput,
   unsupportedInput,
   ParseFailureError,
   type LimitRef,
@@ -14,6 +14,7 @@ import { lstat, type FileHandle } from "node:fs/promises";
 
 import { readMachoImage } from "../domain/apple/machoLoadCommandReader.js";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
+import { isMissingPathError } from "../filesystem/isMissingPathError.js";
 import {
   hasMachoMagic,
   readFatHeaderPrefix,
@@ -23,6 +24,7 @@ import {
   electronFuseName,
   electronFuseState,
   ELECTRON_FUSE_SENTINEL,
+  ELECTRON_FUSE_SENTINEL_PREFIX_MIN_BYTES,
   type ElectronFuseSentinel,
   type ElectronFuseSlice,
 } from "../domain/electron/electronFuses.js";
@@ -35,9 +37,9 @@ import {
   ArtifactResourceScope,
   assertArtifactReadActive,
   withArtifactRegularFile,
+  readFailureError,
 } from "../resources/index.js";
 
-/** Admission and search bounds for one Electron executable. */
 export const ELECTRON_FUSE_LIMITS = {
   maximumFileBytes: 1024 * 1024 * 1024,
   chunkBytes: 256 * 1024,
@@ -47,7 +49,6 @@ export const ELECTRON_FUSE_LIMITS = {
 
 const SENTINEL = Buffer.from(ELECTRON_FUSE_SENTINEL, "ascii");
 
-/** Container identity and per-slice fuse wires. Offsets are file-absolute. */
 export interface ElectronFuseImage {
   readonly sha256: string;
   readonly bytes: number;
@@ -65,7 +66,6 @@ interface SliceRange {
   readonly hidden?: boolean;
 }
 
-/** A measured bound was hit before a complete fuse report could be returned. */
 export class ElectronFuseResourceFailure extends ParseFailureError<"limit"> {
   constructor(
     readonly limit: LimitRef & {
@@ -78,10 +78,6 @@ export class ElectronFuseResourceFailure extends ParseFailureError<"limit"> {
   }
 }
 
-/**
- * Hash one admitted regular file and search each slice for the fuse sentinel.
- * The search keeps only a sentinel-sized overlap between chunks.
- */
 export const readElectronFuseImage = async (
   path: string,
   options?: {
@@ -100,7 +96,7 @@ export const readElectronFuseImage = async (
       assertArtifactReadActive(signal);
       return metadata;
     } catch (cause: unknown) {
-      if (selection !== undefined && isMissingPath(cause))
+      if (selection !== undefined && isMissingPathError(cause))
         throw new RegularFileChangedError(path);
       throw cause;
     }
@@ -173,7 +169,6 @@ export const readElectronFuseImage = async (
   );
 };
 
-/** Sentence describing the file and sentinel bounds enforced by this reader. */
 export const electronFuseReadLimitation = (): string =>
   `The selected file is admitted as one regular file of at most 1 GiB. Sentinel search uses ${ELECTRON_FUSE_LIMITS.chunkBytes}-byte windows, and each slice keeps at most ${ELECTRON_FUSE_LIMITS.maximumSentinelsPerSlice} sentinels.`;
 
@@ -205,7 +200,7 @@ const identifyContainer = async (
 }> => {
   const head = await readAt(0, Math.min(size, 8));
   if (hasMachoMagic(head)) return identifyMacho(readAt, size, head, path);
-  if (isElf(head)) {
+  if (hasElfMagic(head)) {
     const header = await readAt(0, 64);
     const parsed = readElfFixedHeader(Buffer.from(header), size);
     return {
@@ -245,13 +240,12 @@ const identifyMacho = async (
 }> => {
   const facts = await readMachoImage(readAt, size);
   if (facts.status !== "parsed") {
-    const reason =
-      facts.status === "not-mach-o"
-        ? `Selected artifact ${path} does not contain a Mach-O, ELF, or PE container.`
-        : facts.reason;
-    throw facts.status === "malformed"
-      ? malformedInput("macho", reason)
-      : unsupportedInput("macho", reason);
+    throw facts.status === "not-mach-o"
+      ? unsupportedInput(
+          "macho",
+          `Selected artifact ${path} does not contain a Mach-O, ELF, or PE container.`,
+        )
+      : readFailureError(facts.failure);
   }
   const fat = readFatHeaderPrefix(head);
   const format =
@@ -301,6 +295,10 @@ const scanSlices = async (
     position += read.bytesRead;
   }
   if (position !== size) throw new RegularFileChangedError(path);
+  for (const state of states) {
+    const offset = trailingSentinelPrefix(state, size);
+    if (offset !== undefined) recordSentinelHit(state, offset);
+  }
   const slices: ElectronFuseSlice[] = [];
   for (const state of states) {
     const sentinels: ElectronFuseSentinel[] = [];
@@ -330,6 +328,37 @@ const scanSlices = async (
 };
 
 const BOUNDARY_BRIDGE = Buffer.allocUnsafe(2 * (SENTINEL.length - 1));
+
+const trailingSentinelPrefix = (
+  state: {
+    readonly slice: SliceRange;
+    readonly carry: Buffer;
+    readonly hits: readonly number[];
+  },
+  fileSize: number,
+): number | undefined => {
+  const sliceEnd = state.slice.fileOffset + state.slice.size;
+  if (sliceEnd !== fileSize) return undefined;
+  for (
+    let length = Math.min(state.carry.length, SENTINEL.length - 1);
+    length >= ELECTRON_FUSE_SENTINEL_PREFIX_MIN_BYTES;
+    length -= 1
+  ) {
+    if (
+      !state.carry
+        .subarray(state.carry.length - length)
+        .equals(SENTINEL.subarray(0, length))
+    )
+      continue;
+    const offset = sliceEnd - length;
+    if (
+      state.hits.some((hit) => offset >= hit && offset < hit + SENTINEL.length)
+    )
+      return undefined;
+    return offset;
+  }
+  return undefined;
+};
 
 const recordSentinelHit = (
   state: {
@@ -367,8 +396,6 @@ const absorbChunk = (
     if (start >= end) continue;
     const piece = chunk.subarray(start - position, end - position);
     const carryLength = state.carry.length;
-    // Scan only the small carry+prefix bridge for boundary-straddling matches,
-    // then scan `piece` directly without copying the full chunk.
     if (carryLength > 0) {
       const bridgePieceLength = Math.min(piece.length, tail);
       const bridgeLength = carryLength + bridgePieceLength;
@@ -474,13 +501,6 @@ const readExact = async (
   return buffer;
 };
 
-const isElf = (head: Uint8Array): boolean =>
-  head.length >= 4 &&
-  head[0] === 0x7f &&
-  head[1] === 0x45 &&
-  head[2] === 0x4c &&
-  head[3] === 0x46;
-
 const identifyPe = async (
   readAt: ReadAt,
   size: number,
@@ -508,8 +528,6 @@ const identifyPe = async (
   const confirmed = observeMzWindowsHeader(prefix, size, { offset, bytes });
   if (confirmed.state !== "declared" || confirmed.signature !== "PE")
     return undefined;
-  // A signature establishes the existing scan boundary; only a complete COFF
-  // header establishes its machine. Managed OS overrides need separate proof.
   const coff = readPeCoffHeader(bytes.subarray(4));
   const machine =
     bytes.length === 24 && coff.ok
@@ -520,8 +538,3 @@ const identifyPe = async (
       machine?.nativeOsOverride === false ? machine.architecture : null,
   };
 };
-
-const isMissingPath = (cause: unknown): boolean =>
-  cause instanceof Error &&
-  "code" in cause &&
-  ["ENOENT", "ENOTDIR"].includes(String(cause.code));

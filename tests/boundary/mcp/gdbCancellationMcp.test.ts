@@ -1,6 +1,5 @@
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
-import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
@@ -174,9 +173,6 @@ process.stdin.on("data", async (chunk) => {
     const manager = new GdbSessionManager({
       platform: "linux",
       environment: { REA_GDB_COMMAND: provider },
-      // This fake debugger never starts an inferior. Its held MI command is
-      // unsynchronized after cancellation, so the real manager cannot infer
-      // that fixture fact from the debugger protocol.
       stopProcess: async (session, name) => {
         let owner = fixtureOwners.get(session);
         if (owner === undefined) {
@@ -232,7 +228,6 @@ process.stdin.on("data", async (chunk) => {
         ),
       });
       expect(status).toHaveProperty("diagnostics_truncated");
-      // A later command names the retained reason instead of an argument error.
       expect(
         parseMcpToolError(
           (await client.callTool({

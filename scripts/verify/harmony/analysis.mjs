@@ -1,15 +1,11 @@
+import { sha256File } from "../../lib/verifier-file-sha256.mjs";
 import { requireMcpOutput } from "../../lib/mcp-verifier-results.mjs";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
 import { access, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 
 import { parseEvidence } from "../../../dist/domain/evidence.js";
 import { harmonyApplicationProjectionResultSchema } from "../../../dist/domain/harmony/harmonyApplication.js";
@@ -18,6 +14,8 @@ import {
   VerifierFixture,
   withVerifierFixture,
 } from "../../lib/verifier-fixture.mjs";
+import { completeEvidenceCliArguments } from "../../lib/complete-evidence.mjs";
+import { withLoggedVerifierMcpClient } from "../../lib/verifier-mcp-owner.mjs";
 
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const hap = process.env.REA_HARMONY_TEST_HAP;
@@ -26,13 +24,8 @@ if (hap === undefined)
     "verify:harmony requires REA_HARMONY_TEST_HAP. Run npm run fixtures:harmony and set it to the downloaded file; see docs/guides/harmony/harmony-analysis.md.",
   );
 await access(hap);
-const hashFile = async (path) => {
-  const hash = createHash("sha256");
-  for await (const chunk of createReadStream(path)) hash.update(chunk);
-  return hash.digest("hex");
-};
 assert.equal(
-  await hashFile(hap),
+  await sha256File(hap),
   fixture.sha256,
   "Real HarmonyOS lane requires the pinned Harmony pipeline release fixture",
 );
@@ -48,7 +41,15 @@ const workspace = workspaceFixture.path;
 await withVerifierFixture(workspaceFixture, async () => {
   const inspectResponse = await execute(
     process.execPath,
-    [entrypoint, "inspect-artifact", path, "--format", "json"],
+    [
+      entrypoint,
+      ...(await completeEvidenceCliArguments([
+        "inspect-artifact",
+        path,
+        "--format",
+        "json",
+      ])),
+    ],
     { cwd: repository, timeout: 150_000, maxBuffer: 64 * 1024 * 1024 },
   );
   const inspection = parseEvidence(JSON.parse(inspectResponse.stdout));
@@ -143,23 +144,13 @@ await withVerifierFixture(workspaceFixture, async () => {
   );
   console.log("PASS CLI project_harmony_application_graph");
 
-  const transport = new StdioClientTransport({
-    command: process.execPath,
-    args: [entrypoint, "mcp"],
+  const mcpOptions = {
+    entrypoint,
     cwd: repository,
     env: process.env,
-    stderr: "pipe",
-  });
-  let stderr = "";
-  transport.stderr?.on("data", (chunk) => {
-    stderr += chunk.toString();
-  });
-  const client = new Client({
     name: "rea-real-harmony-verifier",
-    version: "1",
-  });
-  try {
-    await client.connect(transport, { timeout: 30_000 });
+  };
+  await withLoggedVerifierMcpClient(mcpOptions, async (client) => {
     await client.listTools();
     const opened = await client.callTool(
       { name: "open_binary", arguments: { path } },
@@ -176,7 +167,7 @@ await withVerifierFixture(workspaceFixture, async () => {
     assert.equal(status.structuredContent?.result?.open, true);
     assert.equal(status.structuredContent?.result?.format, "hap");
     const inspected = await client.callTool(
-      { name: "inspect_artifact", arguments: {} },
+      { name: "inspect_artifact", arguments: { detail: "complete" } },
       { timeout: 150_000 },
     );
     assert.notEqual(inspected.structuredContent, undefined);
@@ -216,15 +207,10 @@ await withVerifierFixture(workspaceFixture, async () => {
     assert.notEqual(empty.isError, true, JSON.stringify(empty));
     assert.equal(empty.structuredContent?.result?.open, false);
     assert.equal(
-      await hashFile(path),
+      await sha256File(path),
       fixture.sha256,
       "MCP workflow must preserve source bytes",
     );
     console.log("PASS MCP close and unchanged source bytes");
-  } catch (cause) {
-    process.stderr.write(stderr);
-    throw cause;
-  } finally {
-    await client.close();
-  }
+  });
 });

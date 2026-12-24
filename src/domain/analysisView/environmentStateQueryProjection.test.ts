@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { projectsFields, selectsSomeFields } from "./environmentStateRules.js";
-import { queryValues } from "./environmentStateVariants.js";
+import { queryValues, replayReason } from "./environmentStateVariants.js";
 
 it("uses decoded names while retaining every recorded query value in order", () => {
   expect(
@@ -30,5 +30,29 @@ it.each([
   (query, projects, selects) => {
     expect(projectsFields(query)).toBe(projects);
     expect(selectsSomeFields(query)).toBe(selects);
+  },
+);
+
+it.each([
+  [
+    "?fields=two+words",
+    "?fields=id",
+    "?fields=two%20words&fields=*",
+    undefined,
+  ],
+  ["?fields=*", "?fields=*", "?fields=*", "projection"],
+  ["?fields=id", "?select=*", "?fields=*", undefined],
+  ["?fields=id", "?fields=id", "?fields=id&fields=name", "projection"],
+] as const)(
+  "classifies %s and %s for the requested selection %s",
+  (checked, replayed, requested, expected) => {
+    const queries = [checked, replayed];
+    expect(
+      replayReason(
+        { checked_record_ordinals: [0], projected_record_ordinals: [1] },
+        queryValues(requested),
+        (ordinal) => queries[ordinal],
+      ),
+    ).toBe(expected);
   },
 );

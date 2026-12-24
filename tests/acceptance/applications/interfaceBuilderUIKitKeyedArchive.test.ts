@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 
@@ -7,25 +7,17 @@ import { expect } from "vitest";
 
 import { interfaceBuilderAnalysisSchema } from "../../../src/domain/apple/interfaceBuilderGraph.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
-import { thinMach } from "../../../src/domain/binaryTarget.fixture.js";
+import { writeInterfaceBuilderBundle } from "../../fixtures/interfaceBuilderBundle.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
-/** Write an app bundle whose only Interface Builder document is `Main.nib`. */
 const writeUIKitApp = async (prefix: string, nib: string | Buffer) => {
   const root = await createTestTempDirectory(prefix);
   const app = join(root, "UIKitFixture.app");
-  const contents = join(app, "Contents");
-  const resources = join(contents, "Resources");
-  await mkdir(resources, { recursive: true });
-  await mkdir(join(contents, "MacOS"));
-  await writeFile(
-    join(contents, "MacOS", "Fixture"),
-    thinMach(0xfeedfacf, 0x0100000c),
-  );
-  await writeFile(
-    join(contents, "Info.plist"),
+  const resources = await writeInterfaceBuilderBundle(
+    app,
+    "Fixture",
     "<plist><dict><key>CFBundleExecutable</key><string>Fixture</string></dict></plist>",
   );
   await writeFile(join(resources, "Main.nib"), nib);
@@ -97,7 +89,6 @@ cliTest(
 );
 
 const keyedNibIdentityFixture = (format: "xml" | "binary"): Buffer => {
-  // Source-derived keyed-nib records, not output from an Apple compiler.
   const uid = (value: number) =>
     format === "binary" ? { UID: value } : { CF$UID: value };
   const source = {
@@ -261,10 +252,6 @@ cliTest.for(["xml", "binary"] as const)(
 cliTest(
   "classifies UIKit keyed-archive objects by their declared superclasses through CLI",
   async ({ cli }) => {
-    // Class name and its archived `$classes` chain, with the expected kind.
-    // Neutral names classify only through their declared bases; controls also
-    // declare their view base. The constraint declares no framework base, so
-    // its name still classifies it.
     const cases = [
       ["UINavigationController", ["UIViewController"], "view_controller"],
       ["UITabBarController", ["UIViewController"], "view_controller"],

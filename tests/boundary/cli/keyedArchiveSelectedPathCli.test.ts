@@ -1,6 +1,6 @@
+import { xmlKeyedArchiveLeaf } from "../../fixtures/keyedArchiveXmlLeaf.js";
 import { symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { build } from "plist";
 import { expect } from "vitest";
 
 import { parseEvidence } from "../../../src/domain/evidence.js";
@@ -13,15 +13,7 @@ cliTest.skipIf(process.platform === "win32")(
     const root = await createTestTempDirectory("rea-keyed-selected-cli-");
     const stored = join(root, "stored.plist");
     const selected = join(root, "chosen.plist");
-    await writeFile(
-      stored,
-      build({
-        $archiver: "NSKeyedArchiver",
-        $version: 100000,
-        $objects: ["$null", "leaf"],
-        $top: { root: { CF$UID: 1 } },
-      }),
-    );
+    await writeFile(stored, xmlKeyedArchiveLeaf);
     await symlink(stored, selected);
     for (const selection of [undefined, "chosen.plist", "stored.plist"]) {
       const output = await cli.run({

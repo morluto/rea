@@ -505,7 +505,7 @@ it("passes decoder and map inputs to Rizin before the path and records them", as
     path,
     command: "pi 1",
     asm_arch: "arm",
-    asm_bits: 16,
+    asm_bits: 16 as const,
     asm_cpu: "cortexm",
     base_address: "0x08000000",
   };
@@ -530,7 +530,6 @@ it("passes decoder and map inputs to Rizin before the path and records them", as
     "pi 1",
     path,
   ];
-  // The command is the last launch; a provider probe may precede it.
   expect(calls.at(-1)).toEqual(argv);
   expect(result.value.parameters).toMatchObject({
     ...input,
@@ -539,7 +538,6 @@ it("passes decoder and map inputs to Rizin before the path and records them", as
   expect(result.value.limitations).toEqual(
     expect.arrayContaining([...rizinCommandLimitations(input)]),
   );
-  // Command validity stays unverified independently of decoder/map inputs.
   expect(rizinCommandLimitations(input)).toHaveLength(4);
   expect(
     rizinCommandLimitations({ path, command: "pi 1", asm_bits: 16 }),
@@ -568,7 +566,7 @@ it("passes decoder and map inputs to Rizin before the path and records them", as
   ).toHaveLength(1);
 });
 
-it("checks only the spelling and range of decoder and map inputs", async () => {
+it("checks the spelling of decoder and map inputs and the declared Rizin widths", async () => {
   const directory = await createTestTempDirectory("rea-rizin-load-input-");
   const path = join(directory, "image.bin");
   await writeFile(path, "image");
@@ -580,14 +578,14 @@ it("checks only the spelling and range of decoder and map inputs", async () => {
     },
   });
 
-  // Rizin's own names: digits first, dotted plugins, '+', '-' and case.
   for (const [selection, flags] of [
     [{ asm_arch: "6502", asm_bits: 8 }, ["-a", "6502", "-b", "8"]],
     [{ asm_arch: "x86.nasm", asm_bits: 64 }, ["-a", "x86.nasm", "-b", "64"]],
     [{ asm_cpu: "c55x+" }, ["-e", "asm.cpu=c55x+"]],
     [{ asm_cpu: "c166-generic" }, ["-e", "asm.cpu=c166-generic"]],
     [{ asm_cpu: "ATxmega128a4u" }, ["-e", "asm.cpu=ATxmega128a4u"]],
-    [{ asm_bits: 1 }, ["-b", "1"]],
+    [{ asm_arch: "i4004", asm_bits: 4 }, ["-a", "i4004", "-b", "4"]],
+    [{ asm_bits: 32 }, ["-b", "32"]],
     [{ base_address: "0x0" }, ["-n", "-m", "0x0"]],
     [
       { base_address: "0xFFFFFFFFFFFFFFFF" },
@@ -621,6 +619,9 @@ it("checks only the spelling and range of decoder and map inputs", async () => {
     ["asm_cpu", "?"],
     ["asm_cpu", "cortex=m"],
     ["asm_bits", 0],
+    ["asm_bits", 1],
+    ["asm_bits", 17],
+    ["asm_bits", 48],
     ["asm_bits", 65],
     ["asm_bits", 16.5],
     ["asm_bits", "16"],
@@ -688,7 +689,6 @@ it("retains partial Evidence when a provider command times out", async () => {
     );
     const projected = projectAnalysisError(result.error);
     expect(projected.message).toContain("command_timeout_ms");
-    // The deadline names the provider whose command it bounded.
     expect(projected.message).toContain("rizin command");
     expect(projected.message).not.toContain("objdump");
     expect(projected.message).toContain("120000 ms");
@@ -731,8 +731,6 @@ it("shares one preflight deadline across stat and digest", async () => {
       typeof import("node:fs").createReadStream
     >;
   };
-  // The 150 ms stat and the stalled digest share one 200 ms deadline on a
-  // fake clock: the digest must time out at 200 ms, not 150 + 200 ms.
   vi.useFakeTimers();
   onTestFinished(() => {
     vi.useRealTimers();
@@ -756,7 +754,6 @@ it("shares one preflight deadline across stat and digest", async () => {
   expect(outcome).toMatchObject({ code: "ETIMEDOUT" });
 });
 
-/** Joins a destroyed stream's close within a bound. */
 const joinClose = async (stream: Readable): Promise<void> => {
   if (stream.closed) return;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -775,11 +772,6 @@ const joinClose = async (stream: Readable): Promise<void> => {
   }
 };
 
-/**
- * A stream whose open stalls, as on an unresponsive mount, until the test
- * answers it. `release` answers the open, even after a failed assertion, and
- * joins the stream's close within a bound.
- */
 const stalledOpen = () => {
   let held: (() => void) | undefined;
   const stream = new Readable({
@@ -801,12 +793,6 @@ const stalledOpen = () => {
   return { stream, answer, release };
 };
 
-/**
- * A stream that opens and then holds a read, as an unresponsive mount can,
- * until the test answers it. Like a file stream, it closes only after the read
- * in flight returns. `release` answers the read, even after a failed
- * assertion, and joins the stream's close within a bound.
- */
 const stalledRead = () => {
   let held: (() => void) | undefined;
   const stream = new Readable({
@@ -829,11 +815,6 @@ const stalledRead = () => {
   return { stream, answer, release };
 };
 
-/**
- * A stream that reads its content and then holds its close, as an
- * unresponsive mount can, until the test answers it. `release` answers the
- * close, even after a failed assertion, and joins it within a bound.
- */
 const stalledClose = () => {
   let held: (() => void) | undefined;
   const stream = new Readable({
@@ -909,7 +890,6 @@ it.each([
     const stat = async (): Promise<Stats> => ({ isFile: () => true }) as Stats;
     let stalled: ReturnType<typeof stall> | undefined;
     const opened: Readable[] = [];
-    // The first stream stalls until the test answers it; a later one reads "x".
     const open = () => {
       const stream =
         opened.length === 0
@@ -926,7 +906,6 @@ it.each([
         digestFile(path, { stat, timeoutMs: 50, open }),
       ).rejects.toMatchObject({ code: "ETIMEDOUT" });
       expect(stalled?.stream.destroyed).toBe(true);
-      // Nothing tracks the stalled step, so the next hash does not wait for it.
       await expect(
         digestFile(path, { stat, timeoutMs: 1_000, open }),
       ).resolves.toBe(createHash("sha256").update("x").digest("hex"));
@@ -958,8 +937,6 @@ it("lets hashes of the same path read at the same time", async () => {
     digestFile(path, { stat, timeoutMs: 1_000, open }),
   ]);
   try {
-    // Neither hash waits for the other: both open the file before either
-    // reads it.
     await awaitAcknowledgement(bothOpened, digests, "the second hash's open");
     for (const stream of opened) {
       stream.push("x");
@@ -971,7 +948,6 @@ it("lets hashes of the same path read at the same time", async () => {
       { status: "fulfilled", value: expected },
     ]);
   } finally {
-    // A failed wait leaves the hashes reading; end them and join them.
     for (const stream of opened) stream.destroy(new Error("test finished"));
     await digests;
   }

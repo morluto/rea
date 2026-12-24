@@ -23,7 +23,7 @@ import {
 } from "../domain/managed/managedMetadataInventory.js";
 import { managedMetadataTypeNames } from "../domain/managed/managedMetadataInventoryRows.js";
 import { managedPeInspectionEnvelope } from "./ManagedPeInspectionEnvelope.js";
-import { readManagedMetadataLayout } from "../domain/managed/managedMetadataLayout.js";
+import { readManagedCliMetadataLayout } from "../domain/managed/managedMetadataLayout.js";
 import {
   appendManagedParseIssues,
   ManagedReaderFailure,
@@ -97,7 +97,6 @@ const unavailable = (
       member_refs: [],
       call_edges: [],
       field_accesses: [],
-      // Nothing was examined, so no requested name is known to be unmatched.
       selection:
         typeNames === undefined
           ? null
@@ -121,20 +120,24 @@ const readMemberLayout = (
   cli: ManagedCliHeader,
   maxRepresentationBytes?: number,
 ) => {
-  const rootOffset = pe.rvaToOffset(
-    cli.metadata.rva,
-    cli.metadata.size,
-    "cli.metadata",
-  );
-  const layout = readManagedMetadataLayout(
+  const layout = readManagedCliMetadataLayout(
     bytes,
-    rootOffset,
-    cli.metadata.size,
+    pe,
+    cli.metadata,
     maxRepresentationBytes,
   );
   const memberLists = readTypeMemberListFacts(bytes, layout);
   return { layout, memberLists };
 };
+
+/** ECMA-335 MemberRef table number. */
+const MEMBER_REF_TABLE = 0x0a;
+
+const exportedTypeName = (type: {
+  readonly namespace: string;
+  readonly name: string;
+}): string =>
+  type.namespace.length === 0 ? type.name : `${type.namespace}.${type.name}`;
 
 const selectTypes = (
   types: readonly DecodedTypeDefinition[],
@@ -165,12 +168,6 @@ const selectTypes = (
   };
 };
 
-/**
- * Inspect metadata members and method bodies without loading target code.
- * Selected type names restrict full decoding to members of those exact types.
- * A caller that never reads literals, such as member comparison, can skip
- * user strings; they are then reported as not examined.
- */
 export const inspectManagedMembersBytes = (
   bytes: Buffer,
   target: BinaryTarget,
@@ -182,7 +179,6 @@ export const inspectManagedMembersBytes = (
     maxRepresentationBytes,
   }: {
     readonly typeNames?: readonly string[];
-    /** Zero-based offset into MethodDef rows. */
     readonly methodOffset?: number;
     readonly methodLimit?: number;
     readonly userStrings?: boolean;
@@ -263,7 +259,7 @@ export const inspectManagedMembersBytes = (
       ...(selection === null
         ? []
         : [
-            "Types, fields, methods, call edges, field accesses, and user strings cover only the selected declaring types; coverage describes that selection. Edge targets outside it keep their names but are not described.",
+            "Types, fields, methods, member references, call edges, field accesses, and user strings cover only the selected declaring types; coverage describes that selection. Member references are the MemberRef rows the selected method bodies use, and exported types are the ExportedType rows whose full name was selected. Edge targets outside the selection keep their names but are not described.",
           ]),
       ...(unreadableNames === 0
         ? []
@@ -350,10 +346,6 @@ export const inspectManagedMembersBytes = (
       methodLimit,
     });
     appendManagedParseIssues(issues, fields.issues, methods.issues);
-    // Names for edge targets outside the selection come only from the rows
-    // selected method bodies actually reference. Unselected rows were
-    // skipped without reading them, so those names are recovered here
-    // instead of spending the budget on the whole assembly.
     const referenced = new Map<
       string,
       Pick<MetadataTokenFact, "table" | "row" | "token">
@@ -364,12 +356,13 @@ export const inspectManagedMembersBytes = (
       reference.table === 4
         ? !fields.core.has(reference.token)
         : reference.table === 6 && !methods.core.has(reference.token);
-    // Unscoped inspection already read every core. Selected members also
-    // retain their cores; only missing edge targets need the recovery pass.
+    const usedMemberRefs = selected === null ? null : new Set<string>();
     if (selected !== null)
       for (const { tokenInstructions } of methods.methods)
         for (const { opcode, reference } of tokenInstructions) {
           if (isManagedUserStringLoad(opcode)) continue;
+          if (reference.table === MEMBER_REF_TABLE)
+            usedMemberRefs?.add(reference.token);
           if (needsCore(reference)) referenced.set(reference.token, reference);
           else if (
             reference.table === 0x2b &&
@@ -384,11 +377,27 @@ export const inspectManagedMembersBytes = (
             if (
               generic !== undefined &&
               generic.kind === "valid" &&
+              generic.table === MEMBER_REF_TABLE
+            )
+              usedMemberRefs?.add(generic.token);
+            if (
+              generic !== undefined &&
+              generic.kind === "valid" &&
               needsCore(generic)
             )
               referenced.set(generic.token, generic);
           }
         }
+    const selectedMemberRefs =
+      usedMemberRefs === null
+        ? memberRefs.refs
+        : memberRefs.refs.filter((ref) => usedMemberRefs.has(ref.token));
+    const selectedExportedTypes =
+      selection === null || exportedTypes.exportedTypes === null
+        ? exportedTypes.exportedTypes
+        : exportedTypes.exportedTypes.filter((type) =>
+            selection.type_names.includes(exportedTypeName(type)),
+          );
     const referencedCores = readReferencedMemberCores(
       bytes,
       layout,
@@ -440,7 +449,7 @@ export const inspectManagedMembersBytes = (
       fields.fields.some(
         (member) => member.signature.parse_status !== "decoded",
       ) ||
-      memberRefs.refs.some(
+      selectedMemberRefs.some(
         (member) => member.signature.parse_status !== "decoded",
       ) ||
       resolvedMethods.some(
@@ -452,8 +461,6 @@ export const inspectManagedMembersBytes = (
     const budget = managedDecodeBudget(layout);
     const related = edges(methods.methods, targets.members, budget);
     const coverageIssues = uniqueManagedParseIssues(issues);
-    // Admit the member projection before reading #US literals so an overflow
-    // in #US preserves the already-decoded members without re-decoding them.
     const baseInspection = admitManagedProjection(
       {
         ...envelope,
@@ -465,10 +472,10 @@ export const inspectManagedMembersBytes = (
         types,
         signature_resolution: "type-names-v2",
         nesting_read: parsedTypes.nesting.complete,
-        exported_types: exportedTypes.exportedTypes,
+        exported_types: selectedExportedTypes,
         fields: fields.fields,
         methods: resolvedMethods,
-        member_refs: memberRefs.refs,
+        member_refs: selectedMemberRefs,
         call_edges: related.callEdges,
         field_accesses: related.fieldAccesses,
         user_strings: null,
@@ -513,7 +520,6 @@ export const inspectManagedMembersBytes = (
       );
     } catch (cause: unknown) {
       if (!(cause instanceof ManagedRepresentationFailure)) throw cause;
-      // Keep admitted member facts and report the #US overflow separately.
       if (
         coverageIssues.some(
           ({ code, scope }) =>

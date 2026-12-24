@@ -115,8 +115,6 @@ const compareViaCli = async (
   );
 };
 
-// Each omission is checked once, alternating which side lacks the worker: a
-// one-sided omission on either side, both sides, and neither.
 it.each([
   { missingWorker: "left", omittedRendered: "left" },
   { missingWorker: "right", omittedRendered: "right" },
@@ -199,7 +197,6 @@ it.each([
   },
 );
 
-// Each provider field is checked once; alternating sides covers both labels.
 it.each([
   { side: "left", change: { id: "unrelated-provider" } },
   { side: "right", change: { version: "1" } },
@@ -345,6 +342,69 @@ it("names the stale capture that exceeds max_capture_age_ms", async () => {
   });
 });
 
+it.each(["empty", "partial", "legacy"] as const)(
+  "reports unknown process event coverage once for %s saved samples",
+  async (kind) => {
+    const base = parseProcessCapture(EMPTY_PROCESS_CAPTURE_EXAMPLE);
+    const partial = kind === "partial";
+    const legacy =
+      "Process trees are sampled and may omit short-lived descendants.";
+    const specific = `${legacy} The last sample was unavailable.`;
+    const left = captureEvidence(
+      "left",
+      {},
+      PROCESS_PROVIDER,
+      kind === "legacy"
+        ? parseProcessCapture({
+            ...base,
+            limitations: [legacy, specific],
+            residual_unknowns: [{ scope: "process", reason: legacy }],
+          })
+        : base,
+    );
+    const details = base.truncation_details;
+    const observation = partial
+      ? parseProcessCapture({
+          ...base,
+          truncated: true,
+          truncation_details: {
+            ...details,
+            process: {
+              ...details.process,
+              sampling_partial: true,
+              sampling_failures: 1,
+              first_sampling_failure: "Source unavailable",
+            },
+          },
+          limitations: ["Source unavailable", "Source unavailable"],
+          residual_unknowns: [
+            { scope: "process", reason: "Source unavailable" },
+            { scope: "process", reason: "No later sample" },
+          ],
+        })
+      : base;
+    const right = captureEvidence("right", {}, PROCESS_PROVIDER, observation);
+    const cli = parseEvidence(await compareViaCli(left, right));
+    const client = await connect();
+    const result = await client.callTool({
+      name: "compare_process_captures",
+      arguments: { left, right },
+    });
+    expect(result.isError).not.toBe(true);
+    expect(parseEvidence(result.structuredContent)).toEqual(cli);
+    expect(cli.evidence_links).toEqual([left.evidence_id, right.evidence_id]);
+    expect(cli.normalized_result).toMatchObject({
+      process: kind === "empty" ? "unchanged" : "unknown",
+      limitations: cli.limitations,
+    });
+    expect(cli.limitations).toEqual([
+      ...(partial ? ["Source unavailable", "No later sample"] : []),
+      ...(kind === "legacy" ? [specific] : []),
+      expect.stringContaining("Process-tree event coverage is unknown"),
+    ]);
+  },
+);
+
 it("retains a selected max_capture_age_ms requirement in comparison Evidence parameters", async () => {
   const session = createTestBinarySession(() => {
     throw new Error("Process comparison must not launch a provider");
@@ -421,7 +481,6 @@ it("rejects a deep trace cycle as an input error through CLI and MCP", async () 
       unordered_groups: [{ events: events.map(({ id }) => id) }],
     },
   };
-  // The CLI names the issue by its argument; MCP reports the same message.
   const issue = {
     path: ["traceSpec", "language"],
     message: "happens-before graph must be acyclic",
@@ -439,8 +498,6 @@ it("rejects a deep trace cycle as an input error through CLI and MCP", async () 
     details: { issues: [issue] },
   });
 
-  // This 6,000-event graph intentionally exercises cycle validation beyond
-  // ordinary transport admission. Keep a finite explicit fixture allowance.
   const client = await connect(undefined, 131_072);
   const response = await client.callTool({
     name: "compare_process_captures",

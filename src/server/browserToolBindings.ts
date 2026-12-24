@@ -9,7 +9,10 @@ import { captureElectronScenario } from "../application/javascript/ElectronActiv
 import { analyzeJavaScriptApplicationValidated } from "../application/javascript/JavaScriptApplicationService.js";
 import { reconcileJavaScriptRuntimeEvidence } from "../application/javascript/JavaScriptRuntimeReconciliationService.js";
 import { javascriptSourceAnalysis } from "../composition/javascriptSourceAnalysis.js";
-import { projectRetainedAnalysis } from "../application/analysisView/AnalysisViewService.js";
+import {
+  projectRetainedAnalysis,
+  summarizeRetainedAnalysis,
+} from "../application/analysisView/AnalysisViewService.js";
 import {
   requireAnalysisViewRetention,
   type AnalysisViewRetention,
@@ -22,7 +25,7 @@ import {
   optionalProviderUnavailable,
   type OptionalProviderLoadFailure,
 } from "../ports/OptionalObservationProviders.js";
-import { browserScenarioSchema } from "../domain/browserScenario.js";
+import { admittedBrowserScenarioSchema } from "../domain/browserScenario.js";
 import type { BrowserScenarioCapturePort } from "../ports/BrowserScenarioCapturePort.js";
 import { captureBrowserScenario } from "../application/BrowserScenarioCaptureService.js";
 import type { JavaScriptRuntimeObservationPort } from "../ports/javascript/JavaScriptRuntimeObservationPort.js";
@@ -43,44 +46,37 @@ import {
 import type { ArtifactResourceScope } from "../resources/index.js";
 import type { ContractToolBindings } from "./contractToolBindings.js";
 
-/** The browser observation provider, or why it failed to load. */
 export interface BrowserObservationToolOptions {
   readonly browser: BrowserObservationPort | undefined;
   readonly loadFailure?: OptionalProviderLoadFailure | undefined;
 }
 
-/** Passive Electron observation is independent of active scenario capture. */
 export interface ElectronObservationToolOptions {
   readonly provider: ElectronObservationPort | undefined;
   readonly loadFailure?: OptionalProviderLoadFailure | undefined;
 }
 
-/** Existing owned Electron scenario execution and its independent load failure. */
 export interface ElectronScenarioToolOptions {
   readonly provider: ElectronActiveObservationPort | undefined;
   readonly loadFailure?: OptionalProviderLoadFailure | undefined;
 }
 
-/** Static JavaScript analysis needs local artifacts, never an Electron runtime. */
 export interface JavaScriptApplicationToolOptions {
   readonly resources: ArtifactResourceScope;
   readonly environment: Readonly<Record<string, string | undefined>>;
   readonly settings?: AnalysisSettingsReader;
 }
 
-/** The browser scenario provider, or why it failed to load. */
 export interface BrowserScenarioToolOptions {
   readonly provider: BrowserScenarioCapturePort | undefined;
   readonly loadFailure?: OptionalProviderLoadFailure | undefined;
 }
 
-/** The JavaScript runtime observation provider, or why it failed to load. */
 export interface JavaScriptRuntimeToolOptions {
   readonly runtime: JavaScriptRuntimeObservationPort | undefined;
   readonly loadFailure?: OptionalProviderLoadFailure | undefined;
 }
 
-/** Browser observation runs through an optional provider; when it failed to load, every call reports it unavailable before admission. */
 export const bindBrowserObservationTools = (
   { browser, loadFailure }: BrowserObservationToolOptions,
   retention: AnalysisViewRetention,
@@ -95,7 +91,19 @@ export const bindBrowserObservationTools = (
     inspect_web_page: {
       admission: "sdk",
       ...optional,
-      run: (input, options) => inspectWebPage(browser, input, options),
+      run: async ({ detail, ...request }, options) => {
+        if (detail === "summary") {
+          const ready = requireAnalysisViewRetention(
+            "inspect_web_page",
+            retention,
+          );
+          if (!ready.ok) return ready;
+        }
+        const inspected = await inspectWebPage(browser, request, options);
+        return inspected.ok && detail === "summary"
+          ? summarizeRetainedAnalysis(inspected.value, retention)
+          : inspected;
+      },
     },
     analyze_web_bundle: {
       admission: "sdk",
@@ -129,9 +137,8 @@ export const bindBrowserObservationTools = (
       run: (input, options) => discoverWebMcpTools(browser, input, options),
     },
     compare_web_captures: {
-      admission: "sdk",
-      ...optional,
-      run: (input) => compareWebCaptureEvidence(browser, input),
+      admission: "application",
+      run: (input) => compareWebCaptureEvidence(input, retention.evidenceById),
     },
     capture_web_screenshot: {
       admission: "sdk",
@@ -140,13 +147,11 @@ export const bindBrowserObservationTools = (
     },
     compare_web_screenshots: {
       admission: "sdk",
-      ...optional,
-      run: (input) => compareWebScreenshotEvidence(browser, input),
+      run: (input) => compareWebScreenshotEvidence(input),
     },
   };
 };
 
-/** Passive Electron observation tools. */
 export const bindElectronObservationTools = ({
   provider,
   loadFailure,
@@ -163,7 +168,6 @@ export const bindElectronObservationTools = ({
   },
 });
 
-/** Active Electron scenario capture tool. */
 export const bindElectronScenarioTools = ({
   provider,
   loadFailure,
@@ -175,7 +179,6 @@ export const bindElectronScenarioTools = ({
   },
 });
 
-/** Static JavaScript application analysis and runtime reconciliation tools. */
 export const bindJavaScriptApplicationTools = (
   { resources, environment, settings }: JavaScriptApplicationToolOptions,
   retention: AnalysisViewRetention,
@@ -228,7 +231,6 @@ export const bindJavaScriptApplicationTools = (
   },
 });
 
-/** Browser scenario capture tool with schema field-path diagnostics before provider checks. */
 export const bindBrowserScenarioTools = ({
   provider,
   loadFailure,
@@ -236,7 +238,7 @@ export const bindBrowserScenarioTools = ({
   capture_browser_scenario: {
     admission: "sdk",
     summary: async (input, options) => {
-      const scenario = browserScenarioSchema.safeParse(input);
+      const scenario = admittedBrowserScenarioSchema.safeParse(input);
       if (!scenario.success)
         return err(
           analysisInputErrorFromIssues(
@@ -258,7 +260,6 @@ export const bindBrowserScenarioTools = ({
   },
 });
 
-/** Passive JavaScript Inspector runtime observation tools. */
 export const bindJavaScriptRuntimeTools = ({
   runtime,
   loadFailure,

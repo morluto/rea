@@ -40,7 +40,6 @@ await importVerifierSource(new URL("./src/domain/skillManifest.ts", import.meta.
 processTest(
   "explains the development runtime requirement when TypeScript transform mode is unavailable",
   async ({ processes }) => {
-    // Node.js 26 removed `mode: "transform"`; owned source needs it.
     const source = `
 import module from "node:module";
 const strip = module.stripTypeScriptTypes;
@@ -62,8 +61,6 @@ await importVerifierSource(new URL("./src/domain/skillManifest.ts", import.meta.
   },
 );
 
-// Windows' root lineage observer explicitly reports unavailable; its command
-// owners and source loading are covered by the native Windows boundary lane.
 processTest.skipIf(process.platform === "win32")(
   "shares cold verifier commands and closes their compiler-free source graph",
   async ({ processes }) => {

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { sha256File } from "./lib/verifier-file-sha256.mjs";
 import { canonicalOutputSchema } from "./lib/canonical-output-schema.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -13,18 +14,23 @@ import { parseBinaryTarget } from "../dist/application/BinaryTargetResolver.js";
 import { parseAnalysisSnapshot } from "../dist/domain/analysisSnapshot.js";
 import { parseEvidence } from "../dist/domain/evidence.js";
 import { functionDossierSchema } from "../dist/domain/native/functionDossier.js";
-import { inspectVerifierGhidraInstallation } from "./lib/ghidra-installation-inspection.mjs";
+import { ghidraFixtureHome } from "./lib/ghidra-fixture-home.mjs";
+import { inspectVerifierGhidraFromEnvironment } from "./lib/ghidra-installation-inspection.mjs";
 import { SUPPORTED_GHIDRA_VERSION } from "../dist/ghidra/GhidraReleasePolicy.js";
 import {
   buildRiscvFixture,
+  relabelRiscvFixtureLanguage,
   stripRiscvFixture,
 } from "../tests/conformance/ghidra/riscv-fixture.mjs";
 import {
-  RISCV_ILP32_ABI,
-  assertRiscvIlp32CallSites,
-  assertRiscvIlp32Caller,
-  assertRiscvIlp32Storage,
+  RISCV_ABIS,
+  RISCV_FAR_CALLERS,
+  assertRiscvCallSites,
+  assertRiscvCaller,
+  assertRiscvFarCall,
+  assertRiscvStorage,
   inspectRiscvCallSites,
+  inspectRiscvFarCalls,
 } from "../tests/conformance/ghidra/riscv-checks.mjs";
 import {
   mcpTextValue,
@@ -32,15 +38,19 @@ import {
   requireMcpOutput,
   requireMcpToolError,
 } from "./lib/mcp-verifier-results.mjs";
+import { linkedSessionLimitationReader } from "./lib/linked-session-limitations.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { bindVerifierCommandInterruption } from "./lib/verifier-command-interruption.mjs";
 import {
-  assertVerifierCleanupComplete,
   createVerifierRun,
-  completeVerifierRun,
+  completeVerifierCommandCleanup,
 } from "./lib/verifier-run.mjs";
 import { VerifierFixture } from "./lib/verifier-fixture.mjs";
 import { requireLaneToolchain } from "../tests/conformance/ghidra/fixture-toolchain.mjs";
+import {
+  completeEvidenceCliArguments,
+  completeEvidenceClient,
+} from "./lib/complete-evidence.mjs";
 
 if (process.argv.length !== 2)
   throw new Error("Usage: node scripts/verify-real-ghidra-riscv.mjs");
@@ -53,23 +63,15 @@ for (const key of ["REA_GHIDRA_LANGUAGE_ID", "REA_GHIDRA_COMPILER_SPEC_ID"])
     throw new Error(
       `Unset ${key}: this lane verifies provider-pinned selection.`,
     );
-const installation = await inspectVerifierGhidraInstallation({
-  environment: process.env,
-  installDir: process.env.GHIDRA_INSTALL_DIR,
-  ...(process.env.JAVA_HOME === undefined
-    ? {}
-    : { javaHome: process.env.JAVA_HOME }),
-});
+const installation = await inspectVerifierGhidraFromEnvironment(process.env);
 assert.equal(installation.status, "available", JSON.stringify(installation));
 assert.equal(installation.providerVersion, SUPPORTED_GHIDRA_VERSION);
 
 const entrypoint = fileURLToPath(new URL("./rea.mjs", import.meta.url));
 const run = createVerifierRun();
-// Refuse a host without the fixture toolchain before allocating anything.
 await requireLaneToolchain("riscv");
 const workspaceFixture = await VerifierFixture.open({
   prefix: "rea-riscv-proof-",
-  // Ghidra children use the workspace as TMPDIR; a plain root admits them on every host.
   private: false,
 });
 const workspace = workspaceFixture.path;
@@ -86,7 +88,6 @@ const env = {
 };
 for (const key of ["GHIDRA_HEADLESS_MAXMEM", "GHIDRA_MAXMEM"])
   if (process.env[key] !== undefined) env[key] = process.env[key];
-// Public CLI launches share one command owner. A timeout stops that process group.
 const commands = await createVerifierCommands();
 const commandInterruption = bindVerifierCommandInterruption(commands);
 const execOwned = commandInterruption.exec;
@@ -98,26 +99,35 @@ const transport = new StdioClientTransport({
   env: env,
   stderr: "pipe",
 });
-const client = new Client({ name: "rea-real-riscv-proof", version: "1" });
+const client = completeEvidenceClient(
+  new Client({ name: "rea-real-riscv-proof", version: "1" }),
+);
 let stderr = "";
 transport.stderr?.on("data", (chunk) => {
   stderr = (stderr + chunk.toString()).slice(-65536);
 });
 
-/** The profile a fixture's lane must commit, from independent declarations. */
-const expectedLane = (fixture) => {
-  const soft = fixture.riscv.flags === 1;
+const FLOAT_ABIS = {
+  5: { floatAbi: "double" },
+  1: { floatAbi: "soft", abi: "ilp32", policy: "ilp32-prototype-v1" },
+  3: { floatAbi: "single", abi: "ilp32f", policy: "ilp32f-prototype-v1" },
+};
+
+const expectedLane = (fixture, flags = fixture.riscv.flags) => {
+  const { floatAbi, policy } = FLOAT_ABIS[flags];
   const pie = fixture.riscv.type === 3;
   return {
-    lane: `elf${fixture.riscv.elfClass}-${pie ? "pie" : "exec"}-le-${soft ? "soft" : "double"}-float-generic-v1`,
-    callingConvention: soft ? "ilp32-prototype-v1" : undefined,
+    lane: `elf${fixture.riscv.elfClass}-${pie ? "pie" : "exec"}-le-${floatAbi}-float-generic-v1`,
+    callingConvention: policy,
     riscvElf: {
       elf_class: fixture.riscv.elfClass,
       byte_order: "little",
       type: pie ? 3 : 2,
-      flags: fixture.riscv.flags,
-      float_abi_double: !soft,
-      ...(soft ? { float_abi: "soft", arch: fixture.riscv.isa.arch } : {}),
+      flags,
+      float_abi_double: floatAbi === "double",
+      ...(policy === undefined
+        ? {}
+        : { float_abi: floatAbi, arch: fixture.riscv.isa.arch }),
       rvc_declared: true,
       rve_declared: false,
       tso_declared: false,
@@ -134,7 +144,165 @@ const expectedLane = (fixture) => {
 };
 
 const OUTCOME =
-  /RISC-V calling-convention outcome: [1-9]\d* functions and (\d+) function definitions use __rea_ilp32\./u;
+  /RISC-V calling-convention outcome: [1-9]\d* functions and (\d+) function definitions use (__rea_ilp32f?)\./u;
+
+const verifyForeignLanguageRefusal = async (variant) => {
+  const built = await buildRiscvFixture(workspace, 32, {
+    variant,
+    execute: execOwned,
+  });
+  const fixture = await relabelRiscvFixtureLanguage(workspace, built, 0x1c);
+  const resolved = await parseBinaryTarget(fixture.path);
+  if (!resolved.ok) throw resolved.error;
+  assert.deepEqual(resolved.value.riscv, fixture.riscv);
+  const policy =
+    variant === "soft" ? "ilp32-prototype-v1" : "ilp32f-prototype-v1";
+  const reasons = [
+    `policy ${policy} refused this image`,
+    "in Rust (DW_AT_language 0x1c), such as ",
+  ];
+  const callTool = async (name, args = {}) => {
+    throwIfInterrupted();
+    return client.callTool(
+      { name, arguments: args },
+      { timeout: 240000, signal: commandInterruption.signal },
+    );
+  };
+  const opened = requireMcpLifecycleResult(
+    await callTool("open_binary", {
+      path: fixture.path,
+      provider_id: "ghidra",
+    }),
+    "open_binary",
+  );
+  assert.equal(opened.sha256, fixture.sha256);
+  const error = JSON.stringify(
+    requireMcpToolError(await callTool("list_procedures")),
+  );
+  for (const reason of reasons) assert.ok(error.includes(reason), error);
+  requireMcpLifecycleResult(await callTool("close_binary"), "close_binary");
+  return {
+    foreign_language: {
+      variant,
+      policy,
+      sha256: fixture.sha256,
+      relabelled: fixture.relabelled,
+    },
+  };
+};
+
+const verifyUnmodelledRefusal = async () => {
+  const fixture = await buildRiscvFixture(workspace, 32, {
+    variant: "unmodelled",
+    execute: execOwned,
+  });
+  const resolved = await parseBinaryTarget(fixture.path);
+  if (!resolved.ok) throw resolved.error;
+  assert.deepEqual(resolved.value.riscv, fixture.riscv);
+  const reasons = [
+    "policy ilp32f-prototype-v1 refused this image",
+    "8 functions and 1 function-pointer type pass by-value types whose psABI storage __rea_ilp32f cannot express",
+    "rea_riscv_abi_spread (returns rea_riscv_abi_spread, rea_riscv_abi_spread)",
+    "rea_riscv_abi_half (returns _Float16, _Float16)",
+    "rea_riscv_abi_empties (returns rea_riscv_abi_empties, rea_riscv_abi_empties)",
+    "rea_riscv_abi_flexible (rea_riscv_abi_flexible, rea_riscv_abi_erased)",
+    "rea_riscv_abi_padded (rea_riscv_abi_padded, rea_riscv_abi_unnamed, float)",
+    "rea_riscv_abi_vector (rea_riscv_abi_lanes)",
+    "rea_riscv_abi_complex (complex, rea_riscv_abi_wrapped, rea_riscv_abi_aligned)",
+    "rea_riscv_abi_member (returns rea_riscv_abi_member, rea_riscv_abi_member)",
+    "; and others.",
+  ];
+  const memberCalls = await inspectRiscvCallSites(
+    fixture.path,
+    ["rea_riscv_abi_member_caller"],
+    execOwned,
+  );
+  const memberCall = memberCalls.calls.filter(
+    (call) => call.target === "rea_riscv_abi_member",
+  );
+  assert.equal(
+    memberCall.length,
+    1,
+    "Expected one call to rea_riscv_abi_member",
+  );
+  assert.equal(
+    memberCall[0].words.a0?.word,
+    0x5a,
+    "The char is not at bit 0 of a0",
+  );
+  assert.equal(
+    memberCall[0].words.fa0?.word,
+    0x3fc00000,
+    "The float is not in fa0",
+  );
+  assert.equal(
+    memberCall[0].words.a1?.word,
+    7,
+    "The int does not follow in a1",
+  );
+  const callTool = async (name, args = {}) => {
+    throwIfInterrupted();
+    return client.callTool(
+      { name, arguments: args },
+      { timeout: 240000, signal: commandInterruption.signal },
+    );
+  };
+  const opened = requireMcpLifecycleResult(
+    await callTool("open_binary", {
+      path: fixture.path,
+      provider_id: "ghidra",
+    }),
+    "open_binary",
+  );
+  assert.equal(opened.sha256, fixture.sha256);
+  const error = JSON.stringify(
+    requireMcpToolError(await callTool("list_procedures")),
+  );
+  for (const reason of reasons) assert.ok(error.includes(reason), error);
+  assert.ok(!error.includes("rea_riscv_abi_elements"), error);
+  assert.ok(!error.includes("rea_riscv_abi_bits"), error);
+  assert.ok(!error.includes("rea_riscv_abi_complexes"), error);
+  assert.ok(!error.includes("rea_riscv_abi_float_first"), error);
+  assert.ok(!error.includes("rea_riscv_abi_wider"), error);
+  assert.ok(!error.includes("rea_riscv_abi_integer_first"), error);
+  requireMcpLifecycleResult(await callTool("close_binary"), "close_binary");
+  await assert.rejects(
+    execOwned(
+      process.execPath,
+      [
+        entrypoint,
+        "function",
+        fixture.path,
+        "rea_riscv_entry",
+        "--provider",
+        "ghidra",
+        "--json",
+      ],
+      { env, timeout: 240000, maxBuffer: 16 * 1024 * 1024 },
+    ),
+    (cause) => {
+      const output = `${cause?.snapshot?.stdout?.text ?? ""}\n${cause?.snapshot?.stderr?.text ?? ""}`;
+      return (
+        Number.isInteger(cause?.code) &&
+        cause.code !== 0 &&
+        reasons.every((reason) => output.includes(reason))
+      );
+    },
+  );
+  assert.equal(await sha256File(fixture.path), fixture.sha256);
+  return {
+    path: fixture.path,
+    sha256: fixture.sha256,
+    riscv: fixture.riscv,
+    toolchain: fixture.toolchain,
+    sources: fixture.sources,
+    lane: expectedLane(fixture).lane,
+    refused: reasons,
+    cli: true,
+    stdio_mcp: true,
+    original_unchanged: true,
+  };
+};
 
 const reports = [];
 let failure;
@@ -163,23 +331,68 @@ try {
     );
   }
 
-  const typedSoft = await buildRiscvFixture(workspace, 32, {
-    variant: "soft",
-    execute: execOwned,
-  });
-  const callSites = await inspectRiscvCallSites(typedSoft.path, execOwned);
-  assertRiscvIlp32CallSites(callSites.calls);
+  const callSites = [];
+  const typed = [];
+  let farCalls;
+  for (const variant of ["soft", "single"]) {
+    const fixture = await buildRiscvFixture(workspace, 32, {
+      variant,
+      execute: execOwned,
+    });
+    const abi = FLOAT_ABIS[fixture.riscv.flags].abi;
+    const sites = await inspectRiscvCallSites(
+      fixture.path,
+      RISCV_ABIS[abi].callers,
+      execOwned,
+    );
+    assertRiscvCallSites(abi, sites.calls);
+    if (variant === "soft") {
+      const { calls } = await inspectRiscvFarCalls(fixture.path, execOwned);
+      assert.deepEqual(
+        Object.fromEntries(
+          calls.map(({ caller, target, window, entered }) => [
+            caller,
+            { target: BigInt(target), window, entered },
+          ]),
+        ),
+        Object.fromEntries(
+          Object.entries(RISCV_FAR_CALLERS).map(
+            ([caller, { window, entered }]) => [
+              caller,
+              {
+                target: BigInt(fixture.symbols.rea_riscv_stop),
+                window,
+                entered,
+              },
+            ],
+          ),
+        ),
+      );
+      farCalls = { fixture: fixture.path, calls };
+    }
+    callSites.push({
+      abi,
+      fixture: fixture.path,
+      ...sites,
+      ...(variant === "soft" ? { far_calls: farCalls.calls } : {}),
+    });
+    typed.push(fixture);
+  }
   const fixtures = [
     await buildRiscvFixture(workspace, 32, { execute: execOwned }),
     await buildRiscvFixture(workspace, 64, { execute: execOwned }),
     await buildRiscvFixture(workspace, 32, { pie: true, execute: execOwned }),
     await buildRiscvFixture(workspace, 64, { pie: true, execute: execOwned }),
-    typedSoft,
-    await stripRiscvFixture(workspace, typedSoft, execOwned),
   ];
+  for (const fixture of typed)
+    fixtures.push(
+      fixture,
+      await stripRiscvFixture(workspace, fixture, execOwned),
+    );
   for (const fixture of fixtures) {
     const bits = fixture.riscv.elfClass;
-    const soft = fixture.riscv.flags === 1;
+    const { abi: abiName } = FLOAT_ABIS[fixture.riscv.flags];
+    const abi = abiName === undefined ? undefined : RISCV_ABIS[abiName];
     const pie = fixture.riscv.type === 3;
     const stripped = fixture.stripped === true;
     const expected = expectedLane(fixture);
@@ -203,10 +416,6 @@ try {
     const assertEvidence = (evidence) => {
       assert.equal(evidence.subject.identity.architecture, "riscv");
       assert.equal(evidence.subject.identity.sha256, fixture.sha256);
-      // Composed workflows such as inspect_native_api commit the Ghidra
-      // profile as their upstream profile. The residual-unknown registry
-      // records what they could not establish, such as the types of a
-      // stripped function's parameters, without a profile of its own.
       if (evidence.provider.id === "rea-workflow")
         assertProfile(
           evidence.analysis_profile.parameters.upstream_analysis_profile,
@@ -269,13 +478,13 @@ try {
       return `0x${(pie ? expectedBase + symbolAddress : symbolAddress).toString(16)}`;
     };
     const procedures = await call("list_procedures");
-    const names = soft
+    const names = abi
       ? [
           "rea_riscv_entry",
           "rea_riscv_probe",
           "rea_riscv_isa_probe",
-          "rea_riscv_abi_caller",
-          ...Object.keys(RISCV_ILP32_ABI),
+          ...abi.callers,
+          ...Object.keys(abi.functions),
         ]
       : [
           "rea_riscv_entry",
@@ -289,7 +498,6 @@ try {
         `${name} missing from the readelf symbols`,
       );
     for (const name of names) {
-      // A stripped image has no names; the typed twin's addresses locate it.
       const procedure = procedures.find((value) =>
         stripped
           ? BigInt(value.address) === BigInt(addressFor(name))
@@ -304,7 +512,7 @@ try {
     assert.equal(probe.status, "decoded");
     assert.equal(probe.architecture, expectedLanguage);
     assert.equal(probe.length, 4);
-    assert.equal(probe.bytes, "13051501"); // addi a0, a0, 17
+    assert.equal(probe.bytes, "13051501");
     const mapping = await call("address_to_file_offset", {
       address: addressFor("rea_riscv_probe"),
     });
@@ -316,11 +524,16 @@ try {
       probe.bytes,
     );
     const isaProbe = [];
-    if (soft) {
-      // ESP32-C3's -march declares Zifencei and Zicsr; both must decode.
+    if (abi) {
       for (const [offset, bytes, mnemonic] of [
         [0n, "0f100000", /^fence\.i$/iu],
         [4n, "f32200b0", /^csrr/iu],
+        ...(abiName === "ilp32f"
+          ? [
+              [8n, "530005f0", /^fmv\.w\.x$/iu],
+              [12n, "530500e0", /^fmv\.x\.w$/iu],
+            ]
+          : []),
       ]) {
         const instruction = await call("inspect_native_instruction", {
           address: `0x${(BigInt(addressFor("rea_riscv_isa_probe")) + offset).toString(16)}`,
@@ -337,10 +550,11 @@ try {
     });
     assert.equal(global.bytes_hex, "07000000");
     const callees = await call("procedure_callees", {
+      detail: "complete",
       procedure: addressFor("rea_riscv_entry"),
     });
-    for (const name of soft
-      ? ["rea_riscv_abi_caller", "rea_riscv_isa_probe", "rea_riscv_probe"]
+    for (const name of abi
+      ? [...abi.callers, "rea_riscv_isa_probe", "rea_riscv_probe"]
       : ["rea_riscv_leaf", "rea_riscv_probe"])
       assert.ok(
         callees.some((address) => BigInt(address) === BigInt(addressFor(name))),
@@ -355,29 +569,66 @@ try {
     assert.ok(dossier.pseudocode.trim().length > 0);
     if (!stripped) {
       const floatCode = await call("procedure_pseudo_code", {
-        procedure: addressFor(soft ? "rea_riscv_abi_wide" : "rea_riscv_float"),
+        procedure: addressFor(abi ? "rea_riscv_abi_wide" : "rea_riscv_float"),
       });
       assert.ok(typeof floatCode === "string" && floatCode.trim().length > 0);
       assert.match(floatCode, /\bdouble\b/u);
     }
-    let abi;
-    if (soft) {
+    let storage;
+    let noReturn;
+    if (abi) {
       const boundaries = {};
-      for (const name of Object.keys(RISCV_ILP32_ABI))
+      for (const name of Object.keys(abi.functions))
         boundaries[name] = (
           await call("inspect_native_api", { procedure: addressFor(name) })
         ).boundary;
-      assertRiscvIlp32Storage(boundaries, { stripped });
-      const caller = functionDossierSchema.parse(
-        await call("analyze_function", {
-          procedure: addressFor("rea_riscv_abi_caller"),
-          detail: "complete",
-        }),
-      );
-      assertRiscvIlp32Caller(caller.pseudocode, fixture.symbols, {
-        stripped,
-      });
-      abi = {
+      assertRiscvStorage(abiName, boundaries, { stripped });
+      for (const name of abi.callers) {
+        const caller = functionDossierSchema.parse(
+          await call("analyze_function", {
+            procedure: addressFor(name),
+            detail: "complete",
+          }),
+        );
+        assertRiscvCaller(abiName, name, caller.pseudocode, fixture.symbols, {
+          stripped,
+        });
+      }
+      if (fixture.path === farCalls.fixture) {
+        noReturn = [];
+        for (const far of farCalls.calls) {
+          const instruction = await call("inspect_native_instruction", {
+            address: far.jalr,
+          });
+          const caller = functionDossierSchema.parse(
+            await call("analyze_function", {
+              procedure: fixture.symbols[far.caller],
+              detail: "complete",
+            }),
+          );
+          assertRiscvFarCall({
+            call: far,
+            callee: {
+              name: "rea_riscv_stop",
+              address: fixture.symbols.rea_riscv_stop,
+            },
+            instruction,
+            dossier: caller,
+            terminal: RISCV_FAR_CALLERS[far.caller].terminal,
+          });
+          noReturn.push({
+            call: far,
+            listing_flow: instruction.flow.classification_evidence.map(
+              ({ value }) => value,
+            ),
+            limitations: caller.limitations.filter((value) =>
+              value.includes("rea_riscv_stop"),
+            ),
+          });
+        }
+      }
+      storage = {
+        abi: abiName,
         storage: Object.fromEntries(
           Object.entries(boundaries).map(([name, boundary]) => [
             name,
@@ -412,13 +663,14 @@ try {
       .filter((match) => match !== null);
     assert.equal(
       outcomes.length > 0,
-      soft,
-      "ilp32 prototype outcome missing from, or unexpected in, retained Evidence",
+      abi !== undefined,
+      "Prototype outcome missing from, or unexpected in, retained Evidence",
     );
-    // DWARF supplies the typed build's function definitions; stripping removes them.
-    if (soft)
-      for (const match of outcomes)
+    if (abi)
+      for (const match of outcomes) {
         assert.equal(Number(match[1]) > 0, !stripped, match[0]);
+        assert.equal(match[2], abi.prototype, match[0]);
+      }
     await call("open_binary", {
       path: fixture.path,
       provider_id: "ghidra",
@@ -438,12 +690,14 @@ try {
         process.execPath,
         [
           entrypoint,
-          command,
-          fixture.path,
-          ...arguments_,
-          "--provider",
-          "ghidra",
-          "--json",
+          ...(await completeEvidenceCliArguments([
+            command,
+            fixture.path,
+            ...arguments_,
+            "--provider",
+            "ghidra",
+            "--json",
+          ])),
         ],
         { env, timeout: 240000, maxBuffer: 16 * 1024 * 1024 },
       );
@@ -464,7 +718,6 @@ try {
     }
     const headers = [];
     if (pie) {
-      // Mutate program headers to clear PT_INTERP and verify shared library refusal.
       const is64 = bits === 64;
       const phoff = is64
         ? Number(sourceBytes.readBigUInt64LE(32))
@@ -503,26 +756,29 @@ try {
         reason: rejection.reason,
       });
     } else {
-      // Header-mutated copies test admission; they are not new compiler claims.
       for (const [flags, outcome] of stripped
         ? []
-        : soft
+        : abiName === "ilp32"
           ? [
-              [0x3, "single-float ABI (ilp32f)"],
+              [0x3, "without f, which the single-float ABI (ilp32f)"],
               [0x80000001, "(0x80000000)"],
             ]
-          : bits === 32
-            ? [
-                [0x1, "admitted"],
-                [0x80000005, "(0x80000000)"],
-              ]
-            : [
-                [0x1, "soft-float ABI (lp64)"],
-                [0x80000005, "(0x80000000)"],
-              ]) {
+          : abiName === "ilp32f"
+            ? [[0x80000003, "(0x80000000)"]]
+            : bits === 32
+              ? [
+                  [0x1, "admitted"],
+                  [0x3, "with d: ilp32f then preserves only the low 32 bits"],
+                  [0x80000005, "(0x80000000)"],
+                ]
+              : [
+                  [0x1, "soft-float ABI (lp64)"],
+                  [0x3, "single-float ABI (lp64f)"],
+                  [0x80000005, "(0x80000000)"],
+                ]) {
         const mutatedPath = join(
           workspace,
-          `rv${bits}${soft ? "-soft" : ""}-flags-${flags.toString(16)}.elf`,
+          `rv${bits}${abi ? `-${fixture.variant}` : ""}-flags-${flags.toString(16)}.elf`,
         );
         const mutatedBytes = Buffer.from(sourceBytes);
         mutatedBytes.writeUInt32LE(flags, bits === 32 ? 36 : 48);
@@ -536,12 +792,14 @@ try {
         );
         const cliArguments = [
           entrypoint,
-          "function",
-          mutatedPath,
-          "rea_riscv_entry",
-          "--provider",
-          "ghidra",
-          "--json",
+          ...(await completeEvidenceCliArguments([
+            "function",
+            mutatedPath,
+            "rea_riscv_entry",
+            "--provider",
+            "ghidra",
+            "--json",
+          ])),
         ];
         const cliOptions = {
           env,
@@ -549,8 +807,6 @@ try {
           maxBuffer: 16 * 1024 * 1024,
         };
         if (outcome === "admitted") {
-          // The double-float image now declares ilp32: refused before, admitted
-          // now through the soft-float lane with the image's own ISA string.
           assert.equal(
             requireMcpLifecycleResult(reply, "open_binary").sha256,
             createHash("sha256").update(mutatedBytes).digest("hex"),
@@ -562,17 +818,7 @@ try {
             ),
             "close_binary",
           );
-          const want = {
-            lane: "elf32-exec-le-soft-float-generic-v1",
-            callingConvention: "ilp32-prototype-v1",
-            riscvElf: {
-              ...expected.riscvElf,
-              flags,
-              float_abi_double: false,
-              float_abi: "soft",
-              arch: fixture.riscv.isa.arch,
-            },
-          };
+          const want = expectedLane(fixture, flags);
           const cli = await execOwned(
             process.execPath,
             cliArguments,
@@ -604,12 +850,7 @@ try {
         headers.push({ flags, outcome: "refused", reason: outcome });
       }
     }
-    assert.equal(
-      createHash("sha256")
-        .update(await readFile(fixture.path))
-        .digest("hex"),
-      fixture.sha256,
-    );
+    assert.equal(await sha256File(fixture.path), fixture.sha256);
     reports.push({
       path: fixture.path,
       sha256: fixture.sha256,
@@ -623,22 +864,22 @@ try {
       procedures: procedures.length,
       headers,
       ...(isaProbe.length === 0 ? {} : { isa_probe: isaProbe }),
-      ...(abi === undefined
+      ...(storage === undefined
         ? {}
         : {
-            abi,
+            abi: storage,
             prototype_outcome: outcomes.map((match) => match[0]),
           }),
+      ...(noReturn === undefined ? {} : { no_return: noReturn }),
       cli: true,
       stdio_mcp: true,
       snapshot_replay: true,
       original_unchanged: true,
     });
   }
-  // ESP-IDF's flash layout: the NOBITS .flash_rodata_dummy reserves
-  // .flash.text's addresses. Ghidra 12.2's loader puts such code in an overlay
-  // that DWARF import and default-space references never reach, unless REA
-  // prepares the memory map before analysis.
+  reports.push(await verifyUnmodelledRefusal());
+  for (const variant of ["soft", "single"])
+    reports.push(await verifyForeignLanguageRefusal(variant));
   const esp = await buildRiscvFixture(workspace, 32, {
     variant: "esp",
     execute: execOwned,
@@ -649,7 +890,6 @@ try {
   assert.deepEqual(resolvedEsp.value.riscv, esp.riscv);
   const { code, reservation } = esp.riscv.sectionOverlap;
   const plan = { policy: "nobits-reservation-overlay-v1", code, reservation };
-  // ESP-IDF's text bounds are absolute; the reservation's label is not.
   assert.equal(esp.linkerSymbols._text_start?.section, "ABS");
   assert.equal(esp.linkerSymbols._text_end?.section, "ABS");
   assert.equal(esp.linkerSymbols._etext?.section, code.index);
@@ -657,24 +897,27 @@ try {
     esp.linkerSymbols._flash_rodata_dummy_start?.section,
     reservation.index,
   );
-  /** MCP calls on an ESP layout, collecting the limitations Ghidra reports. */
-  const layoutCaller =
-    (fixture, limitations) =>
-    async (name, args = {}) => {
-      const reply = await client.callTool(
+  const layoutCaller = (fixture, limitations) => {
+    const reply = async (name, args) => {
+      const result = await client.callTool(
         { name, arguments: args },
         { timeout: 240000, signal: commandInterruption.signal },
       );
-      const lifecycle = ["open_binary", "close_binary"].includes(name);
-      const admitted = lifecycle
-        ? requireMcpLifecycleResult(reply, name)
-        : parseEvidence(requireMcpOutput(reply, name));
-      const validate = validators.get(name);
-      assert.ok(
-        validate(JSON.parse(mcpTextValue(reply))),
-        `${name}: ${JSON.stringify(validate.errors)}`,
-      );
-      if (lifecycle) return admitted;
+      if (result.isError !== true) {
+        const validate = validators.get(name);
+        assert.ok(
+          validate(JSON.parse(mcpTextValue(result))),
+          `${name}: ${JSON.stringify(validate.errors)}`,
+        );
+      }
+      return result;
+    };
+    const delivered = linkedSessionLimitationReader(reply);
+    return async (name, args = {}) => {
+      const result = await reply(name, args);
+      if (["open_binary", "close_binary"].includes(name))
+        return requireMcpLifecycleResult(result, name);
+      const admitted = parseEvidence(requireMcpOutput(result, name));
       assert.equal(admitted.subject.identity.sha256, fixture.sha256);
       if (admitted.provider.id === "ghidra") {
         assert.deepEqual(
@@ -685,11 +928,12 @@ try {
             reservation: fixture.riscv.sectionOverlap.reservation,
           },
         );
-        for (const limitation of admitted.limitations)
+        for (const limitation of await delivered(admitted))
           limitations.add(limitation);
       }
       return admitted.normalized_result;
     };
+  };
   const espLimitations = new Set();
   const espCall = layoutCaller(esp, espLimitations);
   await espCall("open_binary", { path: esp.path, provider_id: "ghidra" });
@@ -713,7 +957,6 @@ try {
     ),
     "Initialized executable code remains in an overlay",
   );
-  // Only the moved block maps any of the code's file bytes.
   assert.deepEqual(
     espImage.observations.mappings
       .filter(
@@ -725,9 +968,6 @@ try {
       .map((value) => value.block),
     [code.name],
   );
-  // Ghidra marks every global ELF symbol as an entry point. None remains in
-  // an overlay: flash entry points move with the code, and the reservation's
-  // label marks none.
   const entries = espImage.observations.entry_points;
   assert.ok(
     entries.every((value) => /^0x[\da-f]+$/u.test(value)),
@@ -753,20 +993,17 @@ try {
     espNames
       .filter((value) => value.value === name)
       .map((value) => value.address);
-  // Pinned absolute symbols keep their default-space addresses.
   assert.deepEqual(nameAt("_text_start"), [code.address]);
   assert.deepEqual(nameAt("_text_end"), [esp.linkerSymbols._text_end.address]);
   assert.equal(
     esp.linkerSymbols._text_end.address,
     `0x${codeEnd.toString(16)}`,
   );
-  // A label past the code's last byte leaves the code's overlay space too.
   assert.deepEqual(nameAt("_etext"), [esp.linkerSymbols._text_end.address]);
   assert.deepEqual(nameAt("_flash_rodata_dummy_start"), [
     `${reservation.name}:${reservation.address}`,
   ]);
   const espProcedures = await espCall("list_procedures");
-  // Every procedure, flash code included, keeps its ELF address in the default space.
   assert.ok(
     espProcedures.every((value) => /^0x[\da-f]+$/u.test(value.address)),
     JSON.stringify(espProcedures.map((value) => value.address)),
@@ -783,15 +1020,12 @@ try {
       esp.symbols[name],
       `${name} missing from the Ghidra inventory at its ELF address`,
     );
-  // The ELF address of flash code selects the procedure itself.
   const espMain = await espCall("procedure_pseudo_code", {
     procedure: esp.symbols.rea_riscv_esp_main,
   });
   assert.match(espMain, /\brea_riscv_esp_main\s*\(void\)/u);
   assert.match(espMain, /\brea_riscv_esp_restart\(\)/u);
-  // The no-return call ends the pseudocode before rea_riscv_esp_next's store.
   assert.doesNotMatch(espMain, /0x5a5a|23130/u);
-  // DWARF reaches flash code: the parameter names come from the image.
   assert.match(
     await espCall("procedure_pseudo_code", {
       procedure: esp.symbols.rea_riscv_esp_sum,
@@ -813,7 +1047,6 @@ try {
     BigInt(esp.symbols.rea_riscv_esp_main) -
     BigInt(code.address);
   assert.equal(BigInt(espMapping.file_offset), mainOffset);
-  // One block maps each file offset, so a file-offset selector is not ambiguous.
   assert.match(
     await espCall("procedure_pseudo_code", {
       procedure: `file-offset:0x${mainOffset.toString(16)}`,
@@ -835,7 +1068,6 @@ try {
   );
   const space = espImage.observations.default_address_space;
   const outcome = `RISC-V load preparation outcome: before analysis REA moved \`${code.name}\` from overlay space \`${code.name}\` into default space \`${space}\`, with the same file bytes and offsets, and kept \`${reservation.name}\` as uninitialized overlay space \`${reservation.name}\`. Functions in the moved block: 4; entry points: ${codeEntries}; labels in the overlay: 1.`;
-  // The fixture's four flash functions move; its IRAM entry stays.
   assert.ok(espLimitations.has(outcome), [...espLimitations].join("\n"));
   assert.ok(
     espSnapshot.evidence_bundle.records.some((record) =>
@@ -885,7 +1117,6 @@ try {
     espCli.analysis_profile.parameters.elf_load_preparation,
     plan,
   );
-  // A reservation smaller than the code is not the verified shape.
   const shrunkPath = join(workspace, "rv32-esp-short-reservation.elf");
   const shrunk = Buffer.from(await readFile(esp.path));
   shrunk.writeUInt32LE(
@@ -927,9 +1158,10 @@ try {
         refusal,
       ),
   );
-  // The pre-analysis script refuses a code block whose file mapping is not the
-  // committed one; REA's admission would never commit this plan. Ghidra then
-  // skips auto-analysis of the program REA discards.
+  const ghidraHome = await ghidraFixtureHome(
+    join(workspace, "ghidra-home"),
+    env,
+  );
   const javaRefusal = join(workspace, "java-refusal");
   await mkdir(join(javaRefusal, "tmp"), { recursive: true });
   const headless = await execOwned(
@@ -956,7 +1188,7 @@ try {
       "-deleteProject",
     ],
     {
-      env: { ...env, TMPDIR: join(javaRefusal, "tmp") },
+      env: { ...env, ...ghidraHome, TMPDIR: join(javaRefusal, "tmp") },
       timeout: 300000,
       maxBuffer: 16 * 1024 * 1024,
     },
@@ -971,15 +1203,8 @@ try {
     !`${headless.stdout}\n${headless.stderr}`.includes("ANALYZING"),
     headless.stdout,
   );
-  assert.equal(
-    createHash("sha256")
-      .update(await readFile(esp.path))
-      .digest("hex"),
-    esp.sha256,
-  );
+  assert.equal(await sha256File(esp.path), esp.sha256);
 
-  // A reservation named like the default space still moves into an overlay
-  // space, named as Ghidra's memory map names overlay blocks.
   const named = await buildRiscvFixture(workspace, 32, {
     variant: "esp-reservation-named-ram",
     execute: execOwned,
@@ -1013,7 +1238,7 @@ try {
       "-deleteProject",
     ],
     {
-      env: { ...env, TMPDIR: join(namedProject, "tmp") },
+      env: { ...env, ...ghidraHome, TMPDIR: join(namedProject, "tmp") },
       timeout: 300000,
       maxBuffer: 16 * 1024 * 1024,
     },
@@ -1027,8 +1252,6 @@ try {
   assert.equal(namedOutcome.reservation.name, "ram");
   assert.equal(namedOutcome.reservation.space_after, "ram.1");
 
-  // Sections named like the temporary blocks, the reservation among them, do
-  // not refuse the image, and the move still takes place.
   const edge = await buildRiscvFixture(workspace, 32, {
     variant: "esp-edge-names",
     execute: execOwned,
@@ -1063,8 +1286,6 @@ try {
     [...edgeLimitations].join("\n"),
   );
 
-  // With the reservation first, Ghidra already loads the code in the default
-  // space, and the preparation changes nothing.
   const first = await buildRiscvFixture(workspace, 32, {
     variant: "esp-reservation-first",
     execute: execOwned,
@@ -1100,8 +1321,6 @@ try {
     ![...firstLimitations].some((value) => /REA (?:moves|moved)/u.test(value)),
   );
 
-  // A double-float lane reads no ISA declaration, but REA still refuses an
-  // image whose section table it cannot read.
   const [double32] = fixtures;
   const double32Bytes = await readFile(double32.path);
   const truncatedPath = join(workspace, "rv32-truncated-section-table.elf");
@@ -1157,14 +1376,19 @@ try {
       original_unchanged: true,
     },
   });
-  reports.push({
-    call_sites: {
-      fixture: typedSoft.path,
-      command: callSites.command,
-      version: callSites.version,
-      calls: callSites.calls.map((value) => value.target),
-    },
-  });
+  for (const sites of callSites)
+    reports.push({
+      call_sites: {
+        abi: sites.abi,
+        fixture: sites.fixture,
+        command: sites.command,
+        version: sites.version,
+        calls: sites.calls.map((value) => `${value.caller}:${value.target}`),
+        ...(sites.far_calls === undefined
+          ? {}
+          : { far_calls: sites.far_calls }),
+      },
+    });
 } catch (cause) {
   failure = cause;
 }
@@ -1178,67 +1402,39 @@ for (const close of [() => client.close(), () => transport.close()]) {
     );
   }
 }
-// Close the command owner before the parent-tree check. A failed close stays
-// registered for retry and the diagnostic workspace is retained.
-let cleanupFailure;
-try {
-  await workspaceFixture.closeEarly([() => commands.close()]);
-} catch (cause) {
-  cleanupFailure = cause;
-}
-if (cleanupFailure !== undefined)
-  throw workspaceFixture.retainedError(
-    `RISC-V command cleanup failed; retained diagnostic workspace: ${workspace}`,
-    {
-      cause:
-        failure === undefined
-          ? cleanupFailure
-          : new AggregateError(
-              [failure, cleanupFailure],
-              "RISC-V verification and command cleanup both failed",
-            ),
-    },
-  );
-const completed = await completeVerifierRun(run);
-let lineageFailure;
-try {
-  assertVerifierCleanupComplete(completed.process_lineage);
-} catch (cause) {
-  lineageFailure = cause;
-}
-if (lineageFailure !== undefined)
-  throw workspaceFixture.retainedError(
-    `Cleanup unverified; retained workspace: ${workspace}`,
-    {
-      cause:
-        failure === undefined
-          ? lineageFailure
-          : new AggregateError(
-              [failure, lineageFailure],
-              "RISC-V verification failed and cleanup was unverified",
-            ),
-    },
-  );
-if (failure !== undefined)
-  throw workspaceFixture.retainedError(
-    `RISC-V verification failed; retained workspace: ${workspace}; MCP stderr: ${stderr}`,
-    { cause: failure },
-  );
-const survivors = await readdir(runtime);
-if (survivors.length > 0)
-  throw workspaceFixture.retainedError(
-    `Runtime resources survived server shutdown (${survivors.join(", ")}); retained workspace: ${workspace}`,
-  );
-const interrupted = commandInterruption.reason();
-if (interrupted !== undefined)
-  throw workspaceFixture.retainedError(
-    `RISC-V verification interrupted; retained diagnostic workspace: ${workspace}`,
-    { cause: interrupted },
-  );
-commandInterruption.retainWorkspaceIfInterrupted(workspaceFixture);
-await workspaceFixture.release();
-const releaseInterrupted = finishCommandInterruption();
-if (releaseInterrupted !== undefined) throw releaseInterrupted;
+const completed = await completeVerifierCommandCleanup(
+  {
+    run,
+    workspaceFixture,
+    closeCommands: () => commands.close(),
+    primaryFailure: failure,
+    label: "RISC-V",
+    lineageWorkspace: "workspace",
+  },
+  async (completed) => {
+    if (failure !== undefined)
+      throw workspaceFixture.retainedError(
+        `RISC-V verification failed; retained workspace: ${workspace}; MCP stderr: ${stderr}`,
+        { cause: failure },
+      );
+    const survivors = await readdir(runtime);
+    if (survivors.length > 0)
+      throw workspaceFixture.retainedError(
+        `Runtime resources survived server shutdown (${survivors.join(", ")}); retained workspace: ${workspace}`,
+      );
+    const interrupted = commandInterruption.reason();
+    if (interrupted !== undefined)
+      throw workspaceFixture.retainedError(
+        `RISC-V verification interrupted; retained diagnostic workspace: ${workspace}`,
+        { cause: interrupted },
+      );
+    commandInterruption.retainWorkspaceIfInterrupted(workspaceFixture);
+    await workspaceFixture.release();
+    const releaseInterrupted = finishCommandInterruption();
+    if (releaseInterrupted !== undefined) throw releaseInterrupted;
+    return completed;
+  },
+);
 console.log(
   JSON.stringify(
     {

@@ -1,16 +1,14 @@
+import { defaultedNumberSettingParser } from "./optionalSetting.js";
 import {
   DEFAULT_REGEX_MATCHING_DEADLINE_MS,
   MAX_NODE_TIMER_DELAY_MS,
 } from "../domain/analysisResourceLimits.js";
-import { positiveDecimalIntegerSchema } from "./positiveDecimalInteger.js";
+import { positiveDecimalIntegerSchema } from "../domain/positiveDecimalInteger.js";
 
-import { ConfigurationError } from "../domain/configurationErrors.js";
 import { currentAnalysisSettingOverride } from "../domain/analysisOperationSnapshot.js";
-import { err, ok, type Result } from "../domain/result.js";
 
 export const REGEX_MATCHING_DEADLINE_SETTING = "REA_REGEX_MATCHING_DEADLINE_MS";
 
-/** Effective regex matching deadline and where its value came from. */
 export interface RegexMatchingDeadline {
   readonly deadlineMs: number;
   readonly source: "default" | "setting" | "runtime";
@@ -23,38 +21,21 @@ export const DEFAULT_REGEX_MATCHING_DEADLINE: RegexMatchingDeadline = {
 
 const regexMatchingDeadlineConstraint = `${REGEX_MATCHING_DEADLINE_SETTING} must be a positive decimal integer from 1 to ${String(MAX_NODE_TIMER_DELAY_MS)} ms; the default is ${String(DEFAULT_REGEX_MATCHING_DEADLINE_MS)} ms. Node schedules a delay above that maximum as 1 ms, so a larger value is refused.`;
 
-/** Optional decimal millisecond count for the supervised regex matching deadline. */
 export const regexMatchingDeadlineMsSchema = positiveDecimalIntegerSchema(
   1,
   MAX_NODE_TIMER_DELAY_MS,
   regexMatchingDeadlineConstraint,
 );
 
-/** Resolve the effective deadline from one environment value. */
-export const parseRegexMatchingDeadline = (
-  value: string | undefined,
-): Result<RegexMatchingDeadline, ConfigurationError> => {
-  if (value === undefined) return ok(DEFAULT_REGEX_MATCHING_DEADLINE);
-  const parsed = regexMatchingDeadlineMsSchema.safeParse(value);
-  return parsed.success
-    ? ok({ deadlineMs: parsed.data, source: "setting" })
-    : err(
-        new ConfigurationError(regexMatchingDeadlineConstraint, {
-          settings: [
-            {
-              setting: REGEX_MATCHING_DEADLINE_SETTING,
-              constraint: regexMatchingDeadlineConstraint,
-            },
-          ],
-        }),
-      );
-};
+export const parseRegexMatchingDeadline =
+  defaultedNumberSettingParser<RegexMatchingDeadline>(
+    REGEX_MATCHING_DEADLINE_SETTING,
+    regexMatchingDeadlineMsSchema,
+    regexMatchingDeadlineConstraint,
+    DEFAULT_REGEX_MATCHING_DEADLINE,
+    (deadlineMs) => ({ deadlineMs, source: "setting" }),
+  );
 
-/**
- * Resolve the deadline from a composition root's selected environment. An
- * invalid setting is refused, not ignored. Callers that already resolved it
- * at startup pass that value through instead of reading the environment again.
- */
 export const resolveRegexMatchingDeadline = (
   environment: Readonly<Record<string, string | undefined>>,
 ): RegexMatchingDeadline => {
@@ -71,7 +52,6 @@ export const resolveRegexMatchingDeadline = (
 const regexMatchingDeadlineFacts = (deadline: RegexMatchingDeadline): string =>
   `The effective ${REGEX_MATCHING_DEADLINE_SETTING} value is ${String(deadline.deadlineMs)} ms (source ${deadline.source}; default ${String(DEFAULT_REGEX_MATCHING_DEADLINE_MS)} ms, floor 1 ms, maximum ${String(MAX_NODE_TIMER_DELAY_MS)} ms).`;
 
-/** Recovery after this REA process has exited. The next invocation reads the launch seed. */
 export const regexMatchingDeadlineRecovery = (
   deadline: RegexMatchingDeadline,
 ): string =>
@@ -81,7 +61,6 @@ export const regexMatchingDeadlineRecovery = (
     "The worker old-generation heap does not raise this deadline.",
   ].join(" ");
 
-/** Recovery while the same REA session can still call update_analysis_settings. */
 export const regexMatchingDeadlineContinuingRecovery = (
   deadline: RegexMatchingDeadline,
 ): string =>

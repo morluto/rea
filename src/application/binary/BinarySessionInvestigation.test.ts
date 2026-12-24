@@ -1,3 +1,7 @@
+import {
+  availableFixtureProvider,
+  supportedFixtureTarget,
+} from "../../../tests/fixtures/analysisExecution.js";
 import { unknownTarget } from "../../domain/targetIdentity.js";
 import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -132,8 +136,6 @@ it("preserves metadata invalidation across reset until the mutated engine is ret
     const replay = session.exportAnalysisSnapshot();
     if (!replay.ok) throw replay.error;
     expect(replay.value.entries).toHaveLength(1);
-    // The fixture declares this operation as a metadata mutation. No real
-    // provider or target bytes are changed by the simulated observation.
     expect(
       (
         await session.execute("set_address_name", {
@@ -174,6 +176,36 @@ it("preserves metadata invalidation across reset until the mutated engine is ret
     expect((await session.close()).ok).toBe(true);
     expect((await session.open(target)).ok).toBe(true);
     expect(session.exportAnalysisSnapshot().ok).toBe(true);
+  } finally {
+    await session.dispose();
+  }
+});
+
+it("keeps a staged snapshot when an external mutation ran without a bound target", async () => {
+  const [target] = await createBinarySessionTargets();
+  const calls: string[] = [];
+  const session = createTestBinarySession(createCacheProvider(calls));
+  const parameters = { address: "0x1000", document: "fixture" };
+  try {
+    expect((await session.open(target)).ok).toBe(true);
+    expect((await session.execute("address_name", parameters)).ok).toBe(true);
+    const replay = session.exportAnalysisSnapshot();
+    if (!replay.ok) throw replay.error;
+    expect((await session.close()).ok).toBe(true);
+
+    const mutated = await session.withAdmittedExternalMutation(
+      undefined,
+      undefined,
+      () => Promise.resolve(ok("done")),
+      (_value, error) => error,
+    );
+    expect(mutated).toMatchObject({ ok: true, value: { ok: true } });
+    expect(session.importAnalysisSnapshot(replay.value).ok).toBe(true);
+    expect((await session.open(target)).ok).toBe(true);
+    expect((await session.execute("address_name", parameters)).ok).toBe(true);
+    expect(
+      calls.filter((operation) => operation === "address_name"),
+    ).toHaveLength(1);
   } finally {
     await session.dispose();
   }
@@ -279,23 +311,11 @@ it.each(["retired", "healthy"] as const)(
           throw new Error("The fixture requires its declared profile resolver");
         return provider.resolveAnalysisProfile(selected, options);
       },
-      inspectAvailability: () => ({
-        status: "available",
-        code: null,
-        reason: null,
-        diagnostics: {},
-      }),
-      inspectTargetSupport: () => ({
-        status: "supported",
-        code: null,
-        reason: null,
-        diagnostics: {},
-      }),
+      inspectAvailability: availableFixtureProvider,
+      inspectTargetSupport: supportedFixtureTarget,
       hasPendingOwnedResources: () => pending,
       closeOwnedResources,
     };
-    // The real registry owns this candidate predicate and cleanup callback;
-    // only the candidate's resource failure and native execution are simulated.
     const registry = new AnalysisProviderRegistry([candidate]);
     const session = new BinarySession(
       SessionProviderRouter.selectable(registry, []),
@@ -674,7 +694,6 @@ it("stops prompt completion dispatch as soon as shutdown seals admission", async
   try {
     const opened = await session.open(target);
     if (!opened.ok) throw opened.error;
-    // Instantiate the real composite's child before exercising its ready path.
     const initial = await session.execute("address_name", {});
     if (!initial.ok) throw initial.error;
     expect(

@@ -1,4 +1,6 @@
+import { hexLiteral } from "../hexLiteral.js";
 import { setImmediate as immediate } from "node:timers/promises";
+import { CoverageAccumulator } from "../coverageAccumulator.js";
 import { err, ok, type Result } from "../result.js";
 import { dexDescriptorSchema } from "./dexTypes.js";
 import type {
@@ -15,6 +17,7 @@ import {
 } from "../native/nativeSectionDirectory.js";
 import { readElfImageFromDirectory } from "../native/elfImage.js";
 import {
+  hasElfMagic,
   BinaryFormatFailure,
   BinaryMappingFailure,
   BinaryResourceFailure,
@@ -36,9 +39,8 @@ const MAXIMUM_RETAINED_BYTES = 16 * 1024 * 1024;
 const MAXIMUM_SCAN_BYTES = 64 * 1024 * 1024;
 const MAXIMUM_TABLE_ENTRIES = 65_536;
 const OPERATION = "inspect_android_jni_bindings";
-const hex = (value: bigint): string => `0x${value.toString(16)}`;
+const hex = hexLiteral;
 
-/** Strict Modified UTF-8: no four-byte UTF-8, overlong forms or replacements. */
 const decodeJniModifiedUtf8 = (bytes: Uint8Array): string | undefined => {
   const chunks: string[] = [];
   let units: number[] = [];
@@ -76,6 +78,7 @@ const decodeJniModifiedUtf8 = (bytes: Uint8Array): string | undefined => {
 
 const methodName = (name: string): boolean =>
   name !== "" && !/[.;[/<>\0]/u.test(name);
+const FAST_JNI_PREFIX = "!";
 const methodDescriptor = (descriptor: string): boolean => {
   if (
     !dexDescriptorSchema.safeParse(descriptor).success ||
@@ -94,7 +97,6 @@ const methodDescriptor = (descriptor: string): boolean => {
   return true;
 };
 
-/** Parse borrowed immutable ELF bytes; no filesystem, process or target execution. */
 export const inspectAndroidJniLibrary = async (
   bytes: Buffer,
   options: {
@@ -111,13 +113,7 @@ export const inspectAndroidJniLibrary = async (
   };
   try {
     active();
-    if (
-      bytes.length < 4 ||
-      bytes[0] !== 0x7f ||
-      bytes[1] !== 0x45 ||
-      bytes[2] !== 0x4c ||
-      bytes[3] !== 0x46
-    )
+    if (!hasElfMagic(bytes))
       return err({
         kind: "unsupported",
         message: "JNI library inspection requires an ELF image",
@@ -171,12 +167,14 @@ export const inspectAndroidJniLibrary = async (
     }
     const rawExports = exportStep.value;
     const exportRows: AndroidJniLibraryFacts["exports"] = [];
+    const exportsAcc = new CoverageAccumulator().recordComplete();
+    if (rawExports.coverage.status === "unsupported") {
+      exportsAcc.recordUnknown("Dynamic export inventory is unsupported");
+    } else if (rawExports.coverage.status !== "complete") {
+      exportsAcc.recordOmission("Dynamic export inventory is incomplete");
+    }
     let exportsStatus: AndroidJniLibraryFacts["coverage"]["exports_status"] =
-      rawExports.coverage.status === "complete"
-        ? "complete"
-        : rawExports.coverage.status === "unsupported"
-          ? "unknown"
-          : "partial";
+      exportsAcc.finalize().status;
     if (exportsStatus !== "complete")
       unknowns.add(
         rawExports.coverage.reason ?? "Dynamic export inventory is incomplete",
@@ -286,13 +284,17 @@ export const inspectAndroidJniLibrary = async (
       unknowns.add(
         `${overlay.unresolved.size} unresolved, conflicting or indirect relocation destinations have unknown values`,
       );
-    const relocationStatus = !overlay.pointer_coverage_known
-      ? "unknown"
-      : overlay.unresolved.size !== 0
-        ? "partial"
-        : "complete";
+    const relocationAcc = new CoverageAccumulator().recordComplete();
+    if (!overlay.pointer_coverage_known)
+      relocationAcc.recordUnknown("Pointer coverage is unknown");
+    if (overlay.unresolved.size !== 0)
+      relocationAcc.recordOmission("Unresolved relocation destinations");
+    const relocationStatus = relocationAcc.finalize().status;
+    const tablesAcc = new CoverageAccumulator().recordComplete();
+    if (!overlay.pointer_coverage_known)
+      tablesAcc.recordUnknown("Pointer coverage is unknown");
     let tablesStatus: AndroidJniLibraryFacts["coverage"]["tables_status"] =
-      !overlay.pointer_coverage_known ? "unknown" : "complete";
+      tablesAcc.finalize().status;
     const tables: AndroidJniLibraryFacts["tables"] = [];
     const word = directory.bits / 8;
     const strings = new Map<bigint, string | null>();
@@ -340,7 +342,6 @@ export const inspectAndroidJniLibrary = async (
             `Some JNI candidate strings exceeded the ${String(cause.failure.limit.maximum)}-byte NUL-termination read allowance; omitted entries remain unknown`,
           );
         } else if (cause instanceof BinaryFormatFailure) {
-          // Unterminated source bytes also consume their actual scan allowance.
           stringWork += allowance + 1;
         } else throw cause;
       }
@@ -400,7 +401,6 @@ export const inspectAndroidJniLibrary = async (
         examinedSections++;
         let table: AndroidJniLibraryFacts["tables"][number] | undefined;
         let previousEntry: bigint | undefined;
-        // C pointers have word alignment in virtual memory, including unnamed sections.
         const padding =
           (BigInt(word) - (section.address % BigInt(word))) % BigInt(word);
         for (
@@ -430,9 +430,13 @@ export const inspectAndroidJniLibrary = async (
             continue;
           const decodedName = stringAt(name.value);
           if (decodedName === undefined || !methodName(decodedName)) continue;
-          const descriptor = stringAt(signature.value);
-          if (descriptor === undefined || !methodDescriptor(descriptor))
-            continue;
+          const decodedSignature = stringAt(signature.value);
+          if (decodedSignature === undefined) continue;
+          const fastJni = decodedSignature.startsWith(FAST_JNI_PREFIX);
+          const descriptor = fastJni
+            ? decodedSignature.slice(FAST_JNI_PREFIX.length)
+            : decodedSignature;
+          if (!methodDescriptor(descriptor)) continue;
           if (++entries > MAXIMUM_TABLE_ENTRIES)
             throw new BinaryResourceFailure(
               "structure",
@@ -471,6 +475,7 @@ export const inspectAndroidJniLibrary = async (
             entry_index: table.entries.length,
             name: decodedName,
             descriptor,
+            ...(fastJni ? { signature_prefix: FAST_JNI_PREFIX } : {}),
             function_address: hex(fn.value),
             code_address: hex(code),
             function_file_offset: codeOffset,
@@ -500,12 +505,11 @@ export const inspectAndroidJniLibrary = async (
       jni_on_load: onLoad,
       tables,
       coverage: {
-        status:
-          exportsStatus === "complete" &&
-          tablesStatus === "complete" &&
-          relocationStatus === "complete"
-            ? "complete"
-            : "partial",
+        status: new CoverageAccumulator()
+          .merge(exportsStatus)
+          .merge(tablesStatus)
+          .merge(relocationStatus)
+          .finalizeKnown(),
         exports_status: exportsStatus,
         tables_status: tablesStatus,
         relocations_status: relocationStatus,

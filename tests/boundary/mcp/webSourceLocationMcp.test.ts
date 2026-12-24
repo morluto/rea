@@ -113,11 +113,34 @@ it("validates source-location delivery and retains Evidence without a binary tar
     expect(parseMcpToolError(result).error.code).toBe("invalid_request");
   }
   expect(load).toHaveBeenCalledTimes(1);
+  const oversized = await client.callTool({
+    name: "trace_web_source_location",
+    arguments: {
+      ...args,
+      detail: "summary",
+      view: { kind: "source-location", collection: "matches", max_bytes: 1 },
+    },
+  });
+  expect(parseMcpToolError(oversized).error).toMatchObject({
+    code: "resource_constraint",
+    retryable: false,
+    details: {
+      limit: {
+        control_kind: "parameter",
+        parameter: "view.max_bytes",
+        effective_value: 1,
+        unit: "bytes",
+        minimum: 1,
+        default_value: 1024 * 1024,
+        applies_at: "next_call",
+      },
+    },
+  });
+  expect(load).toHaveBeenCalledTimes(2);
 });
 
 it("preserves missing Linux ps capability and recovery through source-map tracing", async () => {
   const directory = await createTestTempDirectory("source-map-missing-ps-");
-  // A Linux host with no ps at a fixed system location or on REA's PATH.
   const prepare = createSystemProcessOwnershipHost(
     "linux",
     { PATH: directory },

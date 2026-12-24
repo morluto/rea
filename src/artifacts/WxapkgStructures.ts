@@ -3,46 +3,41 @@ import { Budget } from "../domain/budget.js";
 import type { FileHandle } from "node:fs/promises";
 import {
   ArtifactReaderFailure,
-  artifactFixedLimitFailure,
+  malformedArtifact,
+  malformedArtifactFor,
+  truncatedArtifactFor,
+  artifactReaderLimitFailure,
   assertArtifactReadActive,
 } from "../resources/index.js";
+import type { WxapkgReaderLimits } from "../domain/artifactReaderLimits.js";
 import { readArtifactFileBytes } from "./ArtifactFileRange.js";
 import { setImmediate } from "node:timers/promises";
 import {
   admitWxapkgMemberExtents,
   hasWxapkgEncryptedMagic,
+  hasWxapkgMagic,
+  WXAPKG_ENCRYPTED_MAGIC,
   readWxapkgHeaderFacts,
   resolveWxapkgIndexLayouts,
+  WXAPKG_HEADER_BYTES,
   WXAPKG_MIN_ROW_BYTES,
   type WxapkgIndexLayout,
   type WxapkgIndexLayoutFailure,
 } from "../domain/wxapkgFormat.js";
-import { strictUtf8Decoder } from "../domain/strictUtf8.js";
+import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 
-/** The member table is a flat name/offset/size row list. */
-const MAX_TABLE_BYTES = 16 * 1024 * 1024;
-/** Encoded retained directory representation; paths are charged separately. */
-const DIRECTORY_BUDGET_BYTES = 64 * 1024 * 1024;
-/** Member names are relative package paths; larger claims are malformed. */
 const MAX_MEMBER_NAME_BYTES = 64 * 1024;
-/** Detecting prefix covers the fixed header, table head and encrypted magic. */
 const HEADER_PREFIX_BYTES = 64;
 
-const UTF8 = strictUtf8Decoder("preserve");
+export const wxapkgFormatFailure = malformedArtifactFor("wxapkg", "wxapkg");
 
-export const wxapkgFormatFailure = (detail: string): ArtifactReaderFailure =>
-  new ArtifactReaderFailure("format", `wxapkg is malformed: ${detail}`);
+const wxapkgTruncatedFailure = truncatedArtifactFor("wxapkg", "wxapkg");
 
-/** Buffers, JS rows and escaped name projections, reserved before allocating. */
-const directoryLimit = (): Error =>
-  artifactFixedLimitFailure(
-    {
-      name: "The wxapkg directory representation allowance",
-      kind: "parser",
-      limit: DIRECTORY_BUDGET_BYTES,
-      unit: "bytes",
-    },
-    `The wxapkg directory needs more than ${String(DIRECTORY_BUDGET_BYTES)} bytes to represent.`,
+const directoryLimit = (limits: WxapkgReaderLimits) => (): Error =>
+  artifactReaderLimitFailure(
+    "artifact_limits.wxapkg.directory_bytes",
+    limits.directory_bytes,
+    "bytes",
   );
 
 export interface WxapkgHeader {
@@ -61,30 +56,42 @@ export interface WxapkgHeader {
 export interface WxapkgMember {
   readonly offset: number;
   readonly size: number;
-  /** Package-relative path; declared root prefixes are translated here. */
   readonly path: string;
-  /** Declared member name as stored in the table. */
   readonly declaredPath: string;
 }
 
 export interface WxapkgFileTable {
   readonly members: readonly WxapkgMember[];
+  readonly rowsEnd: number;
 }
 
-/** Decode header fields once; encrypted variants and absent signatures are distinct. */
 export const readWxapkgHeader = async (
   handle: FileHandle,
   size: number,
   signal?: AbortSignal,
 ): Promise<WxapkgHeader | undefined> => {
   const prefix = await readArtifactFileBytes(
+    "wxapkg",
     handle,
     0,
     Math.min(size, HEADER_PREFIX_BYTES),
     size,
     signal,
   );
-  if (hasWxapkgEncryptedMagic(prefix))
+  if (
+    prefix.length < WXAPKG_ENCRYPTED_MAGIC.length &&
+    hasWxapkgEncryptedMagic(prefix, size)
+  )
+    throw wxapkgTruncatedFailure(
+      `V1MMWX magic is cut short: ${String(prefix.length)} bytes available, ${String(WXAPKG_ENCRYPTED_MAGIC.length)} required`,
+      {
+        offset: 0,
+        field: "magic",
+        availableBytes: prefix.length,
+        requiredBytes: WXAPKG_ENCRYPTED_MAGIC.length,
+      },
+    );
+  if (hasWxapkgEncryptedMagic(prefix, size))
     return {
       info: 0,
       indexLength: 0,
@@ -92,6 +99,16 @@ export const readWxapkgHeader = async (
       fileCount: 0,
       layout: { status: "encrypted" },
     };
+  if (prefix.length < WXAPKG_HEADER_BYTES && hasWxapkgMagic(prefix))
+    throw wxapkgTruncatedFailure(
+      `header is cut short after its magic: ${String(prefix.length)} bytes available, ${String(WXAPKG_HEADER_BYTES)} required`,
+      {
+        offset: 0,
+        field: "header",
+        availableBytes: prefix.length,
+        requiredBytes: WXAPKG_HEADER_BYTES,
+      },
+    );
   const facts = readWxapkgHeaderFacts(prefix);
   if (facts === undefined) return undefined;
   const indexes = resolveWxapkgIndexLayouts(facts, size);
@@ -105,7 +122,7 @@ export const readWxapkgHeader = async (
 const wxapkgIndexLayoutFailure = (
   failure: WxapkgIndexLayoutFailure,
 ): ArtifactReaderFailure =>
-  wxapkgFormatFailure(
+  wxapkgTruncatedFailure(
     failure._tag === "DataRegionExceedsFile"
       ? "declared data region exceeds the file"
       : "declared member table exceeds the file",
@@ -115,6 +132,7 @@ export const readWxapkgFileTable = async (
   handle: FileHandle,
   header: WxapkgHeader,
   size: number,
+  limits: WxapkgReaderLimits,
   signal?: AbortSignal,
 ): Promise<WxapkgFileTable> => {
   const layout = header.layout;
@@ -131,29 +149,27 @@ export const readWxapkgFileTable = async (
     if (indexLayout.tableBytes > readBytes) readBytes = indexLayout.tableBytes;
   }
   if (tableStart === undefined)
-    throw wxapkgFormatFailure("declared member table exceeds the file");
-  if (readBytes > MAX_TABLE_BYTES)
-    throw artifactFixedLimitFailure(
-      {
-        name: "The wxapkg member table allowance",
-        kind: "parser",
-        limit: MAX_TABLE_BYTES,
-        unit: "bytes",
-      },
-      `The wxapkg member table declares ${String(readBytes)} bytes, above ${String(MAX_TABLE_BYTES)} bytes.`,
+    throw wxapkgTruncatedFailure("declared member table exceeds the file");
+  if (readBytes > limits.table_bytes)
+    throw artifactReaderLimitFailure(
+      "artifact_limits.wxapkg.table_bytes",
+      limits.table_bytes,
+      "bytes",
+      readBytes,
     );
-  const budget = new Budget(DIRECTORY_BUDGET_BYTES);
-  budget.charge(readBytes, directoryLimit);
+  const budget = new Budget(limits.directory_bytes);
+  const exhausted = directoryLimit(limits);
+  budget.charge(readBytes, exhausted);
   const table = await readArtifactFileBytes(
+    "wxapkg",
     handle,
     tableStart,
     readBytes,
     size,
     signal,
   );
-  // Loose lower bound already checked in facts; precise rows are checked here.
   if (table.length < header.fileCount * WXAPKG_MIN_ROW_BYTES)
-    throw wxapkgFormatFailure("member table is truncated");
+    throw wxapkgTruncatedFailure("member table is truncated");
   const reader = new BinaryReader(table, false, "wxapkg");
   const members: WxapkgMember[] = [];
   let cursor = 0;
@@ -161,7 +177,7 @@ export const readWxapkgFileTable = async (
     if (index % 256 === 0) await setImmediate();
     assertArtifactReadActive(signal);
     if (cursor + 4 > table.length)
-      throw wxapkgFormatFailure("member row is truncated");
+      throw wxapkgTruncatedFailure("member row is truncated");
     const nameLength = reader.u32(cursor);
     cursor += 4;
     if (
@@ -170,17 +186,20 @@ export const readWxapkgFileTable = async (
       cursor + nameLength + 8 > table.length
     )
       throw wxapkgFormatFailure("member row exceeds the table");
-    // Row storage plus the reader's owned entries/map; charge before decode.
-    budget.charge(512 + nameLength * 24, directoryLimit);
+    budget.charge(512 + nameLength * 24, exhausted);
     let declaredPath: string;
     try {
-      declaredPath = UTF8.decode(table.subarray(cursor, cursor + nameLength));
+      declaredPath = decodeStrictUtf8(
+        table.subarray(cursor, cursor + nameLength),
+        "preserve",
+      );
     } catch (cause: unknown) {
-      throw new ArtifactReaderFailure(
-        "format",
+      throw malformedArtifact(
+        "wxapkg",
         "wxapkg member path is not valid UTF-8",
         {
           cause,
+          field: "member-path",
         },
       );
     }
@@ -188,7 +207,6 @@ export const readWxapkgFileTable = async (
     const offset = reader.u32(cursor);
     const sizeMember = reader.u32(cursor + 4);
     cursor += 8;
-    // Producer names are root-prefixed; translate to package-relative once.
     const path = declaredPath.startsWith("/")
       ? declaredPath.slice(1)
       : declaredPath;
@@ -196,12 +214,11 @@ export const readWxapkgFileTable = async (
       throw wxapkgFormatFailure("member name has no package-relative path");
     members.push({ offset, size: sizeMember, path, declaredPath });
   }
-  // Rows and member ranges choose the convention. EOF can fit either.
   const admitted = admitWxapkgMemberExtents(indexLayouts, cursor, members);
   if (!admitted.ok) {
     switch (admitted.error._tag) {
       case "TruncatedRows":
-        throw wxapkgFormatFailure("member table is truncated");
+        throw wxapkgTruncatedFailure("member table is truncated");
       case "MemberOutsideDataRegion":
         throw wxapkgFormatFailure(
           `member exceeds the data region: ${admitted.error.member.path}`,
@@ -212,5 +229,5 @@ export const readWxapkgFileTable = async (
         );
     }
   }
-  return { members };
+  return { members, rowsEnd: tableStart + cursor };
 };

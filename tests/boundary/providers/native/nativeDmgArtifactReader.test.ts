@@ -28,7 +28,10 @@ import {
   type NativeDmgHost,
 } from "../../../../src/artifacts/NativeDmgArtifactReader.js";
 import { scanCanonicalArtifactInventoryInScope } from "../../../../src/artifacts/inventory/scanCanonical.js";
-import { DirectoryArtifactReader } from "../../../../src/resources/index.js";
+import {
+  DirectoryArtifactReader,
+  translateArtifactFailure,
+} from "../../../../src/resources/index.js";
 
 const createAttachedReader = async (
   path: string,
@@ -241,7 +244,7 @@ describe("DMG inventory reader ownership", () => {
       .catch((cause: unknown) => cause);
 
     expect(failure).toMatchObject({
-      reason: "format",
+      reason: "io",
       cleanup: {
         resources: expect.arrayContaining([
           expect.stringMatching(/^DMG attachment ownership unknown/u),
@@ -673,7 +676,7 @@ describe("native DMG artifact reader", () => {
     await expect(
       createAttachedReader("/tmp/image.dmg", process.env, undefined, host),
     ).rejects.toMatchObject({
-      reason: "format",
+      reason: "io",
       cleanup: {
         resources: expect.arrayContaining([
           expect.stringMatching(
@@ -868,7 +871,11 @@ describe("DMG attach fallback recovery", () => {
 
     await expect(
       createAttachedReader("/tmp/image.dmg", process.env, undefined, host),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({
+      name: "ArtifactReaderFailure",
+      reason: "io",
+      message: "hdiutil returned a malformed attachment plist",
+    });
     expect(calls.map(([operation]) => operation)).toEqual([
       "verify",
       "info",
@@ -1310,10 +1317,9 @@ describe("native DMG verification resource availability", () => {
 });
 
 describe("native DMG permanent verification refusals", () => {
-  // hdiutil emits both English spellings depending on AppleLanguages.
   it.each([
-    ["image not recognized", "format"],
-    ["image not recognised", "format"],
+    ["image not recognized", "unsupported"],
+    ["image not recognised", "unsupported"],
     ["image data corrupted", "integrity"],
     ["Permission denied", "io"],
     ["Input/output error", "io"],
@@ -1336,9 +1342,19 @@ describe("native DMG permanent verification refusals", () => {
         },
       );
       onTestFinished(() => reader.close());
-      await expect(entryPaths(reader)).rejects.toMatchObject({
+      const failure = await entryPaths(reader).catch((cause: unknown) => cause);
+      expect(failure).toMatchObject({
         reason,
         integrityCheck: reason === "integrity" ? "image-checksum" : undefined,
+        parseFailure:
+          reason === "unsupported"
+            ? {
+                kind: "unsupported",
+                format: "dmg",
+                detail: expect.stringContaining(diagnostic),
+                undecodedContent: false,
+              }
+            : undefined,
         cause: { command: "/usr/bin/hdiutil", exitCode: 1, stdout, stderr },
         message: expect.stringContaining(
           reason === "unavailable"
@@ -1346,6 +1362,30 @@ describe("native DMG permanent verification refusals", () => {
             : diagnostic,
         ),
       });
+      const translated = translateArtifactFailure(
+        "inventory_artifact",
+        path,
+        failure,
+      );
+      expect(translated).toMatchObject(
+        reason === "unsupported"
+          ? {
+              _tag: "AnalysisTargetFailureError",
+              operation: "inventory_artifact",
+              path,
+              failure: {
+                kind: "unsupported",
+                format: "dmg",
+                undecodedContent: false,
+                detail: expect.stringContaining(diagnostic),
+              },
+            }
+          : {
+              _tag: "ArtifactOperationError",
+              operation: "inventory_artifact",
+              reason,
+            },
+      );
       expect(run.mock.calls).toHaveLength(1);
       expect(reader.provenance()).toMatchObject([
         { arguments: ["verify", path], exit_code: 1, effects: ["read"] },
@@ -1354,7 +1394,6 @@ describe("native DMG permanent verification refusals", () => {
   );
 });
 
-// Captured from hdiutil with AppleLanguages set to es-419.
 const localizedImageRefusal = (path: string, reason: string) => ({
   stdout: "",
   stderr: `hdiutil: verify: unable to recognize ${JSON.stringify(path)} as a disk image. (${reason})\nhdiutil: verify failed - ${reason}\n`,
@@ -1567,7 +1606,6 @@ describe("native DMG checksum-free images", () => {
       paths.push(entry.path);
 
     expect(paths).toContain("image.dmg/Fixture/hello.txt");
-    // Absence is a terminal answer, not a transient refusal to retry.
     expect(verify).toHaveBeenCalledTimes(1);
     expect(coverage).toEqual([
       {
@@ -1578,7 +1616,6 @@ describe("native DMG checksum-free images", () => {
           ),
         ],
       },
-      // The mounted directory declares its own complete traversal.
       { status: "complete", limitations: [] },
     ]);
     expect(
@@ -1606,11 +1643,9 @@ describe("native DMG real verification diagnostics", () => {
       );
       expect(failure).toBeInstanceOf(ArtifactReaderFailure);
       if (!(failure instanceof ArtifactReaderFailure)) return;
-      // Only English output establishes the cause; a localized reason for a
-      // readable target stays unknown (see the localized diagnostics suite).
       expect(failure.reason).toBe(
         /verify failed - image not recogni[sz]ed/u.test(failure.message)
-          ? "format"
+          ? "unsupported"
           : "unavailable",
       );
       expect(failure.message).toContain('"command":"/usr/bin/hdiutil"');
@@ -1631,7 +1666,6 @@ describe("native DMG real verification diagnostics", () => {
       await chmod(unreadablePath, 0);
       try {
         for (const path of [missingPath, unreadablePath]) {
-          // hdiutil localizes the errno text, but not its own status line.
           const expectedDiagnostic = `hdiutil: verify: unable to recognize ${JSON.stringify(path)} as a disk image.`;
           const failure = await createAttachedReader(path, process.env).catch(
             (cause: unknown) => cause,
@@ -1644,7 +1678,6 @@ describe("native DMG real verification diagnostics", () => {
           expect(failure.message).toContain('"exitCode":1');
           expect(failure.message).toContain('"stdout":""');
           expect(failure.message).toContain("unable to recognize");
-          // The cause is the exit hdiutil reported, with its diagnostics.
           expect(failure.cause).toMatchObject({
             command: "/usr/bin/hdiutil",
             exitCode: 1,
@@ -1715,7 +1748,6 @@ describe("native DMG real verification diagnostics", () => {
       expect(failure.message).toContain('"command":"/usr/bin/hdiutil"');
       expect(failure.message).toContain('"arguments":["verify"');
       expect(failure.message).toContain('"exitCode":1');
-      // hdiutil localizes the CRC labels and failure reason, but not this status line.
       expect(failure.message).toContain("CRC32");
       expect(failure.message).toContain("is INVALID");
       expect(failure.cause).toMatchObject({
@@ -1789,8 +1821,6 @@ it("owns the canonical mount root and detaches each observed whole image once", 
   ]);
 });
 
-// hdiutil reports the image disk and synthesized APFS container separately;
-// detaching the container can already eject the image disk.
 const apfsHost = (
   stillListed: readonly string[],
   listedInfoReads = Infinity,
@@ -1858,7 +1888,6 @@ const apfsHost = (
   return { calls, host };
 };
 
-// One mounted device whose detach reports busy while `busy(attempt)` holds.
 const singleDeviceHost = (busy: (attempt: number) => boolean) => {
   const mount = createMountFixture();
   const state = {
@@ -1912,7 +1941,6 @@ const singleDeviceHost = (busy: (attempt: number) => boolean) => {
   return { host, state };
 };
 
-/** Close an APFS fixture and return the cleanup-phase hdiutil calls. */
 const closeApfsFixture = async (
   ...listing: Parameters<typeof apfsHost>
 ): Promise<{

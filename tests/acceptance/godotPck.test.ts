@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFile, readdir, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
+import { readArtifactExtraction } from "../support/cli/artifactExtraction.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import {
@@ -15,10 +16,7 @@ import { readEvidenceBundle } from "../../src/application/EvidenceBundleFiles.js
 import { analysisViewResultSchema } from "../../src/domain/analysisView/analysisViewResult.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
-import {
-  artifactExtractionResultSchema,
-  artifactInventoryResultSchema,
-} from "../../src/domain/artifactGraph.js";
+import { artifactInventoryResultSchema } from "../../src/domain/artifactGraph.js";
 
 const members = [
   { path: "res://scripts/main.gd", data: "extends Node\n" },
@@ -33,6 +31,80 @@ const graphFrom = (reply: unknown) => {
     inspection.substeps[0]?.evidence.normalized_result,
   );
 };
+
+cliTest(
+  "retains the ordinary files in a Godot patch inspection",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-pck-removal-cli-");
+    const source = join(root, "patch.pck");
+    await writeFile(
+      source,
+      buildGodotPck(3, [
+        { path: "res://first.txt", data: "one" },
+        { path: "res://gone.txt", data: "", flags: 2 },
+        { path: "res://last.txt", data: "two" },
+      ]),
+    );
+    const inspected = await cli.run({
+      arguments: ["inspect-artifact", source, "--json"],
+      environment: { TMPDIR: root, TMP: root, TEMP: root },
+    });
+    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
+    const graph = graphFrom(inspected.json);
+    expect(graph.coverage.status).toBe("unknown");
+    expect(graph.limitations.join(" ")).toContain("1 Godot PCK patch removal");
+    expect(graph.occurrences.map((row) => row.logical_path).sort()).toEqual([
+      ".",
+      "first.txt",
+      "last.txt",
+    ]);
+  },
+);
+
+cliTest(
+  "lists and extracts the stored deltas of a Godot patch",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-pck-delta-cli-");
+    const source = join(root, "patch.pck");
+    const environment = { TMPDIR: root, TMP: root, TEMP: root };
+    const delta = "GDDL stored delta";
+    await writeFile(
+      source,
+      buildGodotPck(4, [
+        { path: "res://changed.txt", data: delta, flags: 4 },
+        { path: "res://whole.txt", data: "two" },
+      ]),
+    );
+    const inspected = await cli.run({
+      arguments: ["inspect-artifact", source, "--json"],
+      environment,
+    });
+    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
+    const graph = graphFrom(inspected.json);
+    expect(graph.coverage.status).toBe("complete");
+    expect(graph.limitations).toContain(
+      "1 Godot PCK member(s) store delta patches, not finished files.",
+    );
+    const limitationsOf = (path: string) =>
+      graph.occurrences
+        .find((row) => row.logical_path === path)
+        ?.limitations.join(" ");
+    expect(limitationsOf("changed.txt")).toContain("not the finished file");
+    expect(limitationsOf("whole.txt")).toBe("");
+    const extracted = await cli.run({
+      arguments: [
+        "extract-artifact",
+        source,
+        "--output-root",
+        join(root, "extracted"),
+        "--json",
+      ],
+      environment,
+    });
+    const { output_root: outputRoot } = readArtifactExtraction(extracted);
+    expect(await readFile(join(outputRoot, "changed.txt"), "utf8")).toBe(delta);
+  },
+);
 
 cliTest.for([1, 2, 3, 4] as const)(
   "inspects and safely extracts format %s PCK through the compiled CLI",
@@ -84,10 +156,7 @@ cliTest.for([1, 2, 3, 4] as const)(
         "--json",
       ],
     });
-    expect(extracted.exitCode, extracted.stdout + extracted.stderr).toBe(0);
-    const result = artifactExtractionResultSchema.parse(
-      parseEvidence(extracted.json).normalized_result,
-    );
+    const result = readArtifactExtraction(extracted);
     expect(result.output_root).toBe(outputRoot);
     expect(result.containment_verified).toBe(true);
     for (const member of members)
@@ -263,10 +332,7 @@ cliTest(
         "--json",
       ],
     });
-    expect(extracted.exitCode, extracted.stdout + extracted.stderr).toBe(0);
-    const result = artifactExtractionResultSchema.parse(
-      parseEvidence(extracted.json).normalized_result,
-    );
+    const result = readArtifactExtraction(extracted);
     expect(result.integrity_contradictions).toHaveLength(1);
     expect(await readFile(join(result.output_root, "main.gd"), "utf8")).toBe(
       "real",
@@ -424,15 +490,15 @@ cliTest(
         });
         expect(reply.exitCode, reply.stdout + reply.stderr).toBe(1);
         expect(reply.json).toMatchObject({
-          code: "truncated",
-          retryable: true,
+          code: "resource_constraint",
+          retryable: false,
           details: {
             reason: "limit",
             truncated: true,
             reader_limit: {
               parameter: "artifact_limits.expanded_bytes",
               effective_value: 268_435_456,
-              required_value: 268_697_600,
+              required_value: 288_358_400,
               unit: "bytes",
               can_increase: true,
             },
@@ -440,6 +506,62 @@ cliTest(
         });
         expect(await readdir(root)).toEqual(["aliased.pck"]);
       }
+    }
+  },
+);
+
+cliTest(
+  "reports a short Godot PCK header as a typed truncated target failure",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-pck-short-header-");
+    const cases = [
+      {
+        name: "format1",
+        bytes: buildGodotPck1(members).subarray(0, 40),
+        available: 40,
+        required: 84,
+      },
+      {
+        name: "format2",
+        bytes: buildGodotPck(2, members).subarray(0, 95),
+        available: 95,
+        required: 96,
+      },
+      {
+        name: "format3",
+        bytes: buildGodotPck(3, members).subarray(0, 64),
+        available: 64,
+        required: 104,
+      },
+      {
+        name: "format4",
+        bytes: buildGodotPck(4, members).subarray(0, 4),
+        available: 4,
+        required: 84,
+      },
+    ] as const;
+    for (const { name, bytes, available, required } of cases) {
+      const source = join(root, `${name}.pck`);
+      await writeFile(source, bytes);
+      const reply = await cli.run({
+        arguments: ["inspect-artifact", source, "--json"],
+      });
+      expect(reply.exitCode, reply.stdout + reply.stderr).toBe(1);
+      expect(reply.json).toMatchObject({
+        code: "unsupported_target",
+        category: "unsupported_target",
+        retry_class: "never",
+        details: {
+          operation: "inspect_artifact",
+          path: source,
+          failure_kind: "truncated",
+          format: "godot-pck",
+          offset: 0,
+          field: "header",
+          available_bytes: available,
+          required_bytes: required,
+        },
+      });
     }
   },
 );

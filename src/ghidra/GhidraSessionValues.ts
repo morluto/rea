@@ -1,6 +1,7 @@
 import { GhidraAdmissionError } from "./GhidraAdmissionError.js";
 import { ghidraSeedReportSchema } from "./GhidraAnalysisSeeds.js";
 import { ghidraDisabledAnalyzerReportSchema } from "./GhidraDisabledAnalyzers.js";
+import { ghidraAnalyzerOptionReportSchema } from "./GhidraAnalyzerOptions.js";
 import { z } from "zod";
 
 import type { JsonValue } from "../domain/jsonValue.js";
@@ -13,10 +14,11 @@ import { GHIDRA_MIPS_SOFT_FLOAT_STORAGE } from "./GhidraMipsProfile.js";
 import {
   GHIDRA_RISCV_CALLING_CONVENTION_IDS,
   GHIDRA_RISCV_LOAD_PREPARATION,
+  GHIDRA_RISCV_REFUSAL_MAX_LENGTH,
 } from "./GhidraRiscvProfile.js";
+import { GHIDRA_XTENSA_CALL0_PROTOTYPE } from "./GhidraXtensaProfile.js";
 import { isRecord } from "../kernel/isRecord.js";
 
-/** Exact methods proved by the selected Program bridge handshake. */
 export const GHIDRA_SESSION_CAPABILITIES = [
   "ping",
   "shutdown",
@@ -24,13 +26,12 @@ export const GHIDRA_SESSION_CAPABILITIES = [
   ...GHIDRA_FUNCTION_OPERATIONS,
 ] as const;
 
-/** Methods that edit the session database; read-only bridges omit them. */
 export const GHIDRA_MUTATING_OPERATIONS: ReadonlySet<string> = new Set([
   "annotate_native_function",
+  "define_native_data_types",
   ...GHIDRA_NAMING_OPERATIONS,
 ]);
 
-// Shared wire budget: Java bounds the aggregate before serializing the handshake.
 const PDB_ATTRIBUTE_UTF16_BUDGET = 4096;
 const pdbAttributeSchema = z
   .string()
@@ -68,12 +69,11 @@ const sessionInfoSchema = z
     analysis_complete: z.boolean().nullable(),
     existing_project: z.literal(true).optional(),
     analysis_timed_out: z.boolean(),
-    /** Program Information attributes; absent load state remains unknown. */
+    analysis_threads: z.int().optional(),
     pdb: z
       .strictObject({
         file: pdbAttributeSchema,
         guid: pdbAttributeSchema,
-        /** Ghidra stores CodeView age as a hexadecimal string. */
         age: pdbAttributeSchema,
         signature: pdbAttributeSchema,
         version: pdbAttributeSchema,
@@ -104,6 +104,7 @@ const sessionInfoSchema = z
     analysis_extensions: z.array(ghidraExtensionResultSchema).optional(),
     analysis_seeds: ghidraSeedReportSchema.optional(),
     disabled_analyzers: ghidraDisabledAnalyzerReportSchema.optional(),
+    analyzer_options: ghidraAnalyzerOptionReportSchema.optional(),
     mips_soft_float_storage: z
       .object({
         policy: z.literal(GHIDRA_MIPS_SOFT_FLOAT_STORAGE),
@@ -112,15 +113,27 @@ const sessionInfoSchema = z
       })
       .strict()
       .optional(),
-    riscv_calling_convention: z
+    xtensa_calling_convention: z
       .object({
-        policy: z.enum(GHIDRA_RISCV_CALLING_CONVENTION_IDS),
+        policy: z.literal(GHIDRA_XTENSA_CALL0_PROTOTYPE),
         functions: z.int().nonnegative(),
         definitions: z.int().nonnegative(),
       })
       .strict()
       .optional(),
-    // Written by ReaGhidraPrepareElfLoad before auto-analysis.
+    riscv_calling_convention: z
+      .union([
+        z.strictObject({
+          policy: z.enum(GHIDRA_RISCV_CALLING_CONVENTION_IDS),
+          functions: z.int().nonnegative(),
+          definitions: z.int().nonnegative(),
+        }),
+        z.strictObject({
+          policy: z.enum(GHIDRA_RISCV_CALLING_CONVENTION_IDS),
+          refused: z.string().min(1).max(GHIDRA_RISCV_REFUSAL_MAX_LENGTH),
+        }),
+      ])
+      .optional(),
     elf_load_preparation: z
       .union([
         z
@@ -163,10 +176,8 @@ const sessionInfoSchema = z
   })
   .strict();
 
-/** Authenticated Program metadata; original analysis can remain unknown. */
 export type GhidraSessionInfo = z.infer<typeof sessionInfoSchema>;
 
-/** Describe missing PDB authority without claiming all names are generated. */
 export const ghidraPdbLimitations = (
   pdb: GhidraSessionInfo["pdb"],
 ): readonly string[] => {
@@ -202,7 +213,6 @@ export const ghidraPdbLimitations = (
   ];
 };
 
-/** Require exact run, provider, and profile identity from the Java bridge. */
 export const parseGhidraSessionInfo = (
   value: JsonValue,
   expected: {
@@ -215,6 +225,7 @@ export const parseGhidraSessionInfo = (
     readonly expectedLanguageId?: string;
     readonly expectedCompilerSpecId?: string;
     readonly expectedImageBase?: string;
+    readonly expectedAnalysisThreads?: number;
   },
 ): Result<GhidraSessionInfo, Error> => {
   const parsed = sessionInfoSchema.safeParse(value);
@@ -237,6 +248,8 @@ export const parseGhidraSessionInfo = (
         expected.expectedCompilerSpecId) ||
     (expected.expectedImageBase !== undefined &&
       parsed.data.target.image_base !== expected.expectedImageBase) ||
+    (expected.expectedAnalysisThreads !== undefined &&
+      parsed.data.analysis_threads !== expected.expectedAnalysisThreads) ||
     expectedCapabilities.some(
       (capability) => !parsed.data.capabilities.includes(capability),
     ) ||
@@ -252,7 +265,6 @@ export const parseGhidraSessionInfo = (
   return ok(parsed.data);
 };
 
-/** Require acknowledgement that the private bridge loop has ended. */
 export const isGhidraShutdownAcknowledgement = (value: JsonValue): boolean =>
   isRecord(value) &&
   value.shutdown === true &&

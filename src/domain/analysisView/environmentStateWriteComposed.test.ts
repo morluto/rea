@@ -273,7 +273,6 @@ it("indexes a wide body's repeated values once, and only when a string is left t
   expect(reads).toBe(0);
   expect(composer("e0")).toBeUndefined();
   expect(composer("e1")).toBeUndefined();
-  // One read per source to index them, once, and one per composed field.
   expect(reads).toBe(n + 2);
 });
 
@@ -358,7 +357,6 @@ describe("slug spellings", () => {
         .map((field) => ({ field, rule: "echo" }));
       return createdComposer(created, rules, held)("url");
     };
-    // Two folder values and four title values give eight combinations.
     expect(inferWithout("workspace")).toEqual({
       field: "url",
       rule: "composed",
@@ -369,7 +367,6 @@ describe("slug spellings", () => {
         { from: "title", as: "value" },
       ],
     });
-    // Three folder values and three title values give nine combinations.
     expect(inferWithout("name")).toBeUndefined();
   });
 });

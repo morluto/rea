@@ -15,7 +15,10 @@ import {
 } from "../domain/rawBinary.fixture.js";
 import { GHIDRA_VARIANT_LANGUAGES } from "./GhidraRawBinaryLanguage.js";
 import { silentLogger } from "../logger.js";
-import { ghidraProfileInstallationHost as host } from "./GhidraInstallation.fixture.js";
+import {
+  ghidraProfileConfig as configFor,
+  ghidraProfileInstallationHost as host,
+} from "./GhidraInstallation.fixture.js";
 import { GhidraProvider } from "./GhidraProvider.js";
 import { ghidraProducerIdentity } from "./GhidraProducerIdentity.js";
 import { createAnalysisProfile } from "../domain/analysisProfile.js";
@@ -23,9 +26,6 @@ import { packagedSourcesDigest } from "../filesystem/ProducerIdentity.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { GHIDRA_BRIDGE_SOURCES } from "./GhidraBridgeSources.js";
 
-// A profile digest is the digest of its committed parameters; these tests pin
-// the parameters (runtime selections and the producer identity) rather than a
-// literal hash that every bridge or REA release would have to re-record.
 const expectCommittedProfile = (
   profile: ReturnType<typeof createAnalysisProfile> | null | undefined,
 ): void => {
@@ -38,24 +38,16 @@ const expectCommittedProfile = (
   );
 };
 
-// Raw loads whose base is their caller-selected entry: they commit the
-// parameters they committed before separate bases and variants existed.
 const LEGACY_RAW_LOADS = [
   ["x86", "0x1000"],
   ["x86_64", "0x401000"],
   ["arm", "0x8000000"],
   ["arm64", "0x80000"],
   ["m68k", "0x1000"],
+  ["8051", "0x0"],
 ] as const;
 
-/** Keys only a load with a separate base or a variant commits. */
 const RAW_LOAD_KEYS = ["raw_load", "entry_context", "processor_labels"];
-
-const configFor = (environment: NodeJS.ProcessEnv) => {
-  const parsed = parseConfig({ GHIDRA_INSTALL_DIR: "/ghidra", ...environment });
-  if (!parsed.ok) throw parsed.error;
-  return parsed.value;
-};
 
 const raw = (
   architecture: Extract<BinaryTarget, { format: "raw-binary" }>["architecture"],
@@ -124,6 +116,19 @@ it("commits the raw entry and analyzer settings independently of the carrier", a
   });
   expect(shifted.digest).not.toBe(standard.digest);
   expect(custom.digest).not.toBe(standard.digest);
+});
+
+it("binds raw 8051 to the 16-bit MCS-51 language in the CODE space", async () => {
+  const profile = await rawProfile(raw("8051", "0x0"));
+  expect(profile.parameters).toMatchObject({
+    target_format: "raw-binary",
+    architecture: "8051",
+    loader: "BinaryLoader",
+    language_id: "8051:BE:16:default",
+    compiler_spec_id: "default",
+    language_selection: "caller-supplied",
+    entry_point: "0x0",
+  });
 });
 
 describe("raw-binary analysis profile commitments", () => {
@@ -216,7 +221,6 @@ describe("M-profile raw-binary analysis profile", () => {
           ],
         },
       });
-      // raw_load holds the base and entry; flat copies would only repeat it.
       expect(committed.parameters).not.toHaveProperty("entry_point");
       expect(committed.parameters).not.toHaveProperty("base_address");
     },
@@ -247,7 +251,6 @@ describe("M-profile raw-binary analysis profile", () => {
           fileBytes: 0x200,
         }),
       );
-    // Session identity covers the entry and its basis; coordinates do not.
     for (const other of [await named("0x80001c4"), await named("0x8000100")]) {
       expect(other.digest).not.toBe(derived.digest);
       expect(other.parameters.function_coordinate_context).toEqual(
@@ -273,7 +276,6 @@ describe("M-profile raw-binary analysis profile", () => {
       ),
     );
     const v8m = await profile(reset("armv8-m.main"));
-    // Same base and decoder: separate sessions, comparable coordinates.
     const sameCoordinates = await Promise.all([
       profile(reset("armv7e-m")),
       profile(reset("armv7-m", { vectorTableAddress: "0x08000100" })),

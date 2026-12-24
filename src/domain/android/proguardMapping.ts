@@ -1,10 +1,13 @@
+import type { z } from "zod";
+import type { androidMappingReportSchema } from "./androidMapping.js";
+import { appendToMapList } from "../appendToMapList.js";
 import { err, ok, type Result } from "../result.js";
 import { dexDescriptorSchema, dexTypeSchema } from "./dexTypes.js";
 import { parseJsonWithDuplicatePolicy } from "../jsonDuplicateMember.js";
 import { jsonStringByteLength } from "../jsonStringByteLength.js";
 import { decodeLimit, type ParseFailureError } from "../parseFailure.js";
+import { detachText } from "../../kernel/detachText.js";
 
-/** Retained representation and per-residual-class claim budgets, not file-size limits. */
 export const PROGUARD_MAPPING_LIMITS = Object.freeze({
   indexBytes: 128 * 1024 * 1024,
   projectionBytes: 8 * 1024 * 1024,
@@ -22,24 +25,19 @@ export type ProguardMappingFailure =
       readonly line: number;
     };
 
-/** Why one mapping line could not be used; raw line text is never retained. */
-export type ProguardMalformedReason =
-  | "class-line"
-  | "member-line"
-  | "member-without-class"
-  | "metadata";
+type MappingReport = z.output<typeof androidMappingReportSchema>;
 
-/** A mapping-derived class name; never an observed DEX identity. */
+export type ProguardMalformedReason =
+  MappingReport["malformed"][number]["reason"];
+
 export interface MappedClass {
   readonly name: string;
 }
-/** A mapping-derived field: its mapped class, name and original Java type. */
 export interface MappedField {
   readonly class: string;
   readonly name: string;
   readonly type: string;
 }
-/** A mapping-derived method: its mapped class, name and original Java types. */
 export interface MappedMethod {
   readonly class: string;
   readonly name: string;
@@ -47,71 +45,54 @@ export interface MappedMethod {
   readonly parameter_types: readonly string[];
 }
 
-/** A residual record and its optional R8 residual signature metadata. */
 interface MemberRecord<Mapped> {
   readonly mapped: Mapped;
   residual: string | undefined;
   residualConflict: boolean;
+  source?: Mapped | null;
+}
+interface MethodRecord extends MemberRecord<MappedMethod> {
+  synthesized: boolean;
 }
 interface MethodIdentityRecords {
-  /** A missing signature always merges into the earliest record. */
-  readonly first: MemberRecord<MappedMethod>;
-  readonly byResidual: Map<string, MemberRecord<MappedMethod>>;
+  readonly first: MethodRecord;
+  readonly byResidual: Map<string, MethodRecord>;
 }
 interface ClassRecord {
   readonly name: string;
   readonly residualName: string;
   readonly fields: Map<string, MemberRecord<MappedField>[]>;
-  /** Outermost frames only, deduplicated across line-range splits. */
-  readonly methods: Map<string, MemberRecord<MappedMethod>[]>;
-  /** `methods` entries keyed by obfuscated name and original identity. */
+  readonly methods: Map<string, MethodRecord[]>;
   readonly methodIndex: Map<string, MethodIdentityRecords>;
 }
 
-/** Facts parsed from one R8/ProGuard mapping file. */
 export interface ProguardMapping {
-  readonly reported: {
-    readonly compiler: string | null;
-    readonly compiler_version: string | null;
-    readonly min_api: string | null;
-    readonly map_version: string | null;
-    readonly pg_map_id: string | null;
-    readonly pg_map_hash: string | null;
-  };
-  /** Class records keyed by residual (obfuscated) binary name. */
+  readonly reported: Readonly<MappingReport["reported"]>;
   readonly classes: ReadonlyMap<string, readonly ClassRecord[]>;
-  /** One agreed residual binary name per original class; null means conflict. */
   readonly residualAliases: ReadonlyMap<string, string | null>;
-  readonly records: {
-    readonly classes: number;
-    readonly fields: number;
-    readonly methods: number;
-    readonly malformed: number;
-  };
-  readonly malformed: readonly {
-    readonly line: number;
-    readonly reason: ProguardMalformedReason;
-  }[];
+  readonly records: Readonly<MappingReport["records"]>;
+  readonly malformed: readonly Readonly<MappingReport["malformed"][number]>[];
 }
 
-/** Outcome of looking one observed raw DEX symbol up in a mapping. */
+interface AmbiguousMapping<Mapped> {
+  readonly status: "ambiguous";
+  readonly reason:
+    | "multiple-records"
+    | "descriptor-mismatch"
+    | "type-mismatch"
+    | "ambiguous-class"
+    | "residual-signature-conflict";
+  readonly candidate_count: number;
+  readonly candidates: readonly Mapped[];
+}
+
 export type ProguardResolution<Mapped, Verifier extends string> =
   | {
       readonly status: "mapped";
       readonly mapped: Mapped;
       readonly verified_by: Verifier;
     }
-  | {
-      readonly status: "ambiguous";
-      readonly reason:
-        | "multiple-records"
-        | "descriptor-mismatch"
-        | "type-mismatch"
-        | "ambiguous-class"
-        | "residual-signature-conflict";
-      readonly candidate_count: number;
-      readonly candidates: readonly Mapped[];
-    }
+  | AmbiguousMapping<Mapped>
   | { readonly status: "unmapped" };
 
 const HEADER =
@@ -127,7 +108,6 @@ interface MappingDeclaration {
   readonly residual: string;
 }
 
-/** A single arrow separates both forms of declaration, with optional spacing. */
 const splitDeclaration = (line: string): MappingDeclaration | undefined => {
   const arrow = line.indexOf("->");
   if (arrow < 0 || line.indexOf("->", arrow + 2) >= 0) return undefined;
@@ -148,14 +128,12 @@ const DEX_PRIMITIVES = new Map([
   ["void", "V"],
 ]);
 
-/** The type without its trailing `[]` dimensions. */
 const arrayElement = (type: string): string => {
   let end = type.length;
   while (type.endsWith("[]", end)) end -= 2;
   return type.slice(0, end);
 };
 
-/** `void` is valid only as a return type and never as an array element. */
 const validType = (type: string, isReturn: boolean): boolean => {
   const element = arrayElement(type);
   return (
@@ -164,7 +142,6 @@ const validType = (type: string, isReturn: boolean): boolean => {
   );
 };
 
-/** Split `com.x.Y.name` into its mapped class and member name. */
 const memberOwner = (
   qualified: string,
   section: string,
@@ -180,6 +157,8 @@ interface MethodGroup {
   readonly obfuscated: string;
   readonly range: string | null;
   outermost: MappedMethod;
+  enclosed: MappedMethod | undefined;
+  synthesized: boolean;
   residual: string | undefined;
   residualConflict: boolean;
   line: number;
@@ -193,39 +172,23 @@ interface ParseState {
   readonly projectionBytes: Map<string, number>;
   failure: ProguardMappingFailure | undefined;
   line: number;
-  readonly reported: {
-    -readonly [Key in keyof ProguardMapping["reported"]]: string | null;
-  };
+  readonly reported: MappingReport["reported"];
   readonly classes: Map<string, ClassRecord[]>;
   readonly residualAliases: Map<string, string | null>;
-  readonly records: {
-    classes: number;
-    fields: number;
-    methods: number;
-    malformed: number;
-  };
-  readonly malformed: { line: number; reason: ProguardMalformedReason }[];
-  /** undefined before any class; null after a malformed class line. */
+  readonly records: MappingReport["records"];
+  readonly malformed: MappingReport["malformed"];
   current: ClassRecord | null | undefined;
   group: MethodGroup | undefined;
-  /** The member a following residual-signature comment describes. */
   last: MemberRecord<MappedField> | MethodGroup | undefined;
 }
 
-// Conservative accounting reserves UTF-16 strings plus container/entry/record
-// overhead. These are representation allowances, not claimed V8 heap measurements.
 const stringBytes = (value: string): number => 32 + value.length * 2;
-/** Own admitted UTF-16 code units; slices/regex captures can retain the whole file. */
-const ownString = (value: string): string =>
-  Buffer.from(value, "utf16le").toString("utf16le");
-
-/** Share the already owned section name; qualified foreign owners need storage. */
 const ownMemberOwner = (
   mapped: { readonly class: string; readonly name: string },
   section: string,
 ): { readonly class: string; readonly name: string } => ({
-  class: mapped.class === section ? section : ownString(mapped.class),
-  name: ownString(mapped.name),
+  class: mapped.class === section ? section : detachText(mapped.class),
+  name: detachText(mapped.name),
 });
 const capacity = (
   state: ParseState,
@@ -271,23 +234,19 @@ const chargeProjection = (
   state.projectionBytes.set(record.residualName, bytes);
   return true;
 };
-const fieldProjectionBytes = (mapped: MappedField): number =>
-  128 +
-  jsonStringByteLength(mapped.class) +
-  jsonStringByteLength(mapped.name) +
-  jsonStringByteLength(mapped.type);
-const methodProjectionBytes = (mapped: MappedMethod): number => {
+const memberProjectionBytes = (mapped: MappedField | MappedMethod): number => {
+  const method = "parameter_types" in mapped;
   let bytes =
-    160 +
+    (method ? 160 : 128) +
     jsonStringByteLength(mapped.class) +
     jsonStringByteLength(mapped.name) +
-    jsonStringByteLength(mapped.return_type);
-  for (const type of mapped.parameter_types)
-    bytes += jsonStringByteLength(type) + 1;
+    jsonStringByteLength(method ? mapped.return_type : mapped.type);
+  if (method)
+    for (const type of mapped.parameter_types)
+      bytes += jsonStringByteLength(type) + 1;
   return bytes;
 };
 
-/** Expanded claims only; observations are retained separately by their owner. */
 export const proguardResolutionBytes = (
   resolution: ProguardResolution<
     MappedClass | MappedField | MappedMethod,
@@ -295,11 +254,9 @@ export const proguardResolutionBytes = (
   >,
 ): number => {
   const mappedBytes = (mapped: MappedClass | MappedField | MappedMethod) =>
-    "parameter_types" in mapped
-      ? methodProjectionBytes(mapped)
-      : "type" in mapped
-        ? fieldProjectionBytes(mapped)
-        : 128 + jsonStringByteLength(mapped.name);
+    "parameter_types" in mapped || "type" in mapped
+      ? memberProjectionBytes(mapped)
+      : 128 + jsonStringByteLength(mapped.name);
   if (resolution.status === "unmapped") return 64;
   if (resolution.status === "mapped")
     return 64 + mappedBytes(resolution.mapped);
@@ -318,17 +275,6 @@ const malformed = (
     state.malformed.push({ line, reason });
 };
 
-const append = <Value>(
-  map: Map<string, Value[]>,
-  key: string,
-  value: Value,
-): void => {
-  const list = map.get(key);
-  if (list === undefined) map.set(key, [value]);
-  else list.push(value);
-};
-
-// Validated names and types hold no whitespace, so spaces separate safely.
 const methodKey = (
   obfuscated: string,
   method: MappedMethod,
@@ -351,7 +297,49 @@ const memberIndexBytes = (
   return bytes;
 };
 
-/** Commit a frame stack's outermost original, merging line-range splits. */
+const ownMethod = (mapped: MappedMethod, section: string): MappedMethod => ({
+  ...ownMemberOwner(mapped, section),
+  return_type: detachText(mapped.return_type),
+  parameter_types: mapped.parameter_types.map(detachText),
+});
+
+const isSourceOfFrame = (
+  enclosed: MappedMethod,
+  frame: MappedMethod,
+  section: string,
+): boolean =>
+  enclosed.name === frame.name &&
+  enclosed.parameter_types.length === frame.parameter_types.length &&
+  (enclosed.class === section || frame.class !== section);
+
+const applySynthesizedFrame = (
+  state: ParseState,
+  { record: owner, outermost, enclosed, synthesized, line }: MethodGroup,
+  record: MethodRecord,
+): void => {
+  record.synthesized ||= synthesized;
+  if (
+    !record.synthesized ||
+    record.source === null ||
+    enclosed === undefined ||
+    !isSourceOfFrame(enclosed, outermost, owner.name)
+  )
+    return;
+  if (record.source !== undefined) {
+    if (
+      methodKey("", record.source, owner.name) !==
+      methodKey("", enclosed, owner.name)
+    )
+      record.source = null;
+    return;
+  }
+  if (
+    chargeIndex(state, memberIndexBytes(enclosed, owner.name), line) &&
+    chargeProjection(state, owner, memberProjectionBytes(enclosed), line)
+  )
+    record.source = ownMethod(enclosed, owner.name);
+};
+
 const closeGroup = (state: ParseState): void => {
   const group = state.group;
   state.group = undefined;
@@ -367,10 +355,11 @@ const closeGroup = (state: ParseState): void => {
   if (same !== undefined) {
     if (same.residual === undefined && group.residual !== undefined) {
       if (!chargeIndex(state, stringBytes(group.residual), group.line)) return;
-      same.residual = ownString(group.residual);
+      same.residual = detachText(group.residual);
       indexed?.byResidual.set(same.residual, same);
     }
     same.residualConflict ||= group.residualConflict;
+    applySynthesizedFrame(state, group, same);
     return;
   }
   const bytes =
@@ -384,29 +373,25 @@ const closeGroup = (state: ParseState): void => {
     !chargeProjection(
       state,
       group.record,
-      methodProjectionBytes(group.outermost),
+      memberProjectionBytes(group.outermost),
       group.line,
     )
   )
     return;
-  const record = {
-    // Only the admitted outermost frame owns strings. Inline replacements and
-    // duplicate line ranges never copy their discarded names or parameters.
-    mapped: {
-      ...ownMemberOwner(group.outermost, group.record.name),
-      return_type: ownString(group.outermost.return_type),
-      parameter_types: group.outermost.parameter_types.map(ownString),
-    },
+  const record: MethodRecord = {
+    mapped: ownMethod(group.outermost, group.record.name),
     residual:
-      group.residual === undefined ? undefined : ownString(group.residual),
+      group.residual === undefined ? undefined : detachText(group.residual),
     residualConflict: group.residualConflict,
+    synthesized: false,
   };
-  append(group.record.methods, ownString(group.obfuscated), record);
+  applySynthesizedFrame(state, group, record);
+  appendToMapList(group.record.methods, detachText(group.obfuscated), record);
   const identity = indexed ?? { first: record, byResidual: new Map() };
   if (record.residual !== undefined)
     identity.byResidual.set(record.residual, record);
   if (indexed === undefined)
-    group.record.methodIndex.set(ownString(key), identity);
+    group.record.methodIndex.set(detachText(key), identity);
 };
 
 const parseClassLine = (state: ParseState, line: string, number: number) => {
@@ -435,8 +420,8 @@ const parseClassLine = (state: ParseState, line: string, number: number) => {
   )
     return;
   const record: ClassRecord = {
-    name: ownString(original),
-    residualName: ownString(residual),
+    name: detachText(original),
+    residualName: detachText(residual),
     fields: new Map(),
     methods: new Map(),
     methodIndex: new Map(),
@@ -445,7 +430,7 @@ const parseClassLine = (state: ParseState, line: string, number: number) => {
     return;
   state.current = record;
   state.records.classes++;
-  append(state.classes, record.residualName, record);
+  appendToMapList(state.classes, record.residualName, record);
   const alias = state.residualAliases.get(record.name);
   if (alias === undefined)
     state.residualAliases.set(record.name, record.residualName);
@@ -470,15 +455,15 @@ const parseField = (
       state,
       memberIndexBytes(mapped, record.name) + stringBytes(obfuscated) + 96,
     ) ||
-    !chargeProjection(state, record, fieldProjectionBytes(mapped))
+    !chargeProjection(state, record, memberProjectionBytes(mapped))
   )
     return true;
   const field: MemberRecord<MappedField> = {
-    mapped: { ...ownMemberOwner(mapped, record.name), type: ownString(type) },
+    mapped: { ...ownMemberOwner(mapped, record.name), type: detachText(type) },
     residual: undefined,
     residualConflict: false,
   };
-  append(record.fields, ownString(obfuscated), field);
+  appendToMapList(record.fields, detachText(obfuscated), field);
   state.records.fields++;
   state.last = field;
   return true;
@@ -507,8 +492,6 @@ const parseMethod = (
     originalStart,
     originalEnd,
   ] = match;
-  // Count before split: a small source string can otherwise allocate millions
-  // of parameter slots before the retained-representation admission runs.
   let parameterCount = args === "" ? 0 : 1;
   for (let index = 0; index < args.length; index++)
     if (args.charCodeAt(index) === 44) parameterCount++;
@@ -541,8 +524,6 @@ const parseMethod = (
   };
   state.records.methods++;
   const group = state.group;
-  // A caller frame records its single call-site line (`:7`); a line with an
-  // original range is a separate method that happens to share the range.
   if (
     group !== undefined &&
     range !== null &&
@@ -551,7 +532,9 @@ const parseMethod = (
     originalStart !== undefined &&
     originalEnd === undefined
   ) {
+    group.enclosed = group.outermost;
     group.outermost = mapped;
+    group.synthesized = false;
     group.line = state.line;
     return true;
   }
@@ -562,6 +545,8 @@ const parseMethod = (
     obfuscated,
     range,
     outermost: mapped,
+    enclosed: undefined,
+    synthesized: false,
     residual: undefined,
     residualConflict: false,
     line: state.line,
@@ -637,10 +622,9 @@ const setReported = (
   )
     return;
   state.headerBytes += delta;
-  state.reported[key] = value === null ? null : ownString(value);
+  state.reported[key] = value === null ? null : detachText(value);
 };
 
-/** Attach R8 metadata the v1 resolver uses; other ids are ignored. */
 const parseMetadata = (
   state: ParseState,
   metadata: Record<string, unknown>,
@@ -653,8 +637,13 @@ const parseMetadata = (
     else malformed(state, number, "metadata");
     return;
   }
-  if (metadata.id !== "com.android.tools.r8.residualsignature") return;
   const target = state.last;
+  if (metadata.id === "com.android.tools.r8.synthesized") {
+    if (target !== undefined && "outermost" in target)
+      target.synthesized = true;
+    return;
+  }
+  if (metadata.id !== "com.android.tools.r8.residualsignature") return;
   if (target === undefined) {
     malformed(state, number, "metadata");
     return;
@@ -674,11 +663,9 @@ const parseMetadata = (
       capacity(state, "index");
       return;
     }
-    // A pending method frame may still be discarded or deduplicated. Commit
-    // its signature together with its selected method in closeGroup.
     target.residual = signature.data;
   } else if (chargeIndex(state, stringBytes(signature.data))) {
-    target.residual = ownString(signature.data);
+    target.residual = detachText(signature.data);
   }
 };
 
@@ -689,7 +676,6 @@ const parseComment = (state: ParseState, line: string, number: number) => {
       capacity(state, "projection");
       return;
     }
-    // JSON.parse can materialize arrays/objects before metadata selection.
     if (state.indexBytes + body.length * 32 > state.limits.indexBytes) {
       capacity(state, "index");
       return;
@@ -719,10 +705,6 @@ const parseLine = (state: ParseState, raw: string, number: number) => {
   else parseClassLine(state, line, number);
 };
 
-/**
- * Parse an R8/ProGuard mapping. Malformed records are counted and sampled
- * while parsing continues; a file without any class record fails closed.
- */
 export const parseProguardMapping = (
   text: string,
   limits: MappingLimits = {},
@@ -755,8 +737,6 @@ export const parseProguardMapping = (
   if (state.indexBytes > state.limits.indexBytes) capacity(state, "index");
   if (state.headerBytes > state.limits.projectionBytes)
     capacity(state, "projection");
-  // R8’s BufferedReader-based mapping reader treats CR, LF, and CRLF as
-  // one line ending each. Find boundaries incrementally to keep memory bounded.
   const lineEnd = /\r\n?|\n/gu;
   let start = 0;
   while (start <= text.length && state.failure === undefined) {
@@ -785,12 +765,10 @@ export const parseProguardMapping = (
 
 interface ResidualType {
   readonly dimensions: number;
-  /** Primitive descriptor or unformatted residual binary class name. */
   readonly element: string;
   readonly className: boolean;
 }
 
-/** Resolve aliases once; consumers choose materialization or bounded comparison. */
 const residualType = (
   mapping: ProguardMapping,
   type: string,
@@ -805,7 +783,6 @@ const residualType = (
   return { dimensions, element: alias ?? element, className: true };
 };
 
-/** Match directly within the caller's descriptor without expanding alias strings. */
 const matchResidualType = (
   mapping: ProguardMapping,
   type: string,
@@ -834,7 +811,6 @@ const matchResidualType = (
   return cursor;
 };
 
-/** Each successful comparison consumes observed bytes, bounding prototype work. */
 const matchesResidualDescriptor = (
   mapping: ProguardMapping,
   record: MemberRecord<MappedMethod>,
@@ -859,7 +835,17 @@ const matchesResidualDescriptor = (
   );
 };
 
-/** Resolve an observed raw class name; several records are ambiguous. */
+const ambiguous = <Mapped>(
+  reason: AmbiguousMapping<Mapped>["reason"],
+  candidate_count: number,
+  candidates: readonly Mapped[],
+): AmbiguousMapping<Mapped> => ({
+  status: "ambiguous",
+  reason,
+  candidate_count,
+  candidates,
+});
+
 export const resolveProguardClass = (
   mapping: ProguardMapping,
   rawName: string,
@@ -874,127 +860,112 @@ export const resolveProguardClass = (
       mapped: { name: only.name },
       verified_by: "class",
     };
-  return {
-    status: "ambiguous",
-    reason: "multiple-records",
-    candidate_count: records.length,
-    candidates: records
+  return ambiguous(
+    "multiple-records",
+    records.length,
+    records
       .slice(0, limits.candidates ?? PROGUARD_MAPPING_LIMITS.candidates)
       .map(({ name }) => ({ name })),
+  );
+};
+
+interface MemberQuery<Mapped, Verifier extends "descriptor" | "type"> {
+  readonly verifier: Verifier;
+  readonly members: (
+    owner: ClassRecord,
+  ) => ReadonlyMap<string, readonly MemberRecord<Mapped>[]>;
+  readonly matches: (record: MemberRecord<Mapped>) => boolean;
+}
+
+const distinctMappings = <Mapped>(
+  records: readonly MemberRecord<Mapped>[],
+): ((mapped: Mapped) => boolean) => {
+  if (!records.some(({ source }) => source)) return () => true;
+  const seen = new Set<string>();
+  return (mapped) => {
+    const key = JSON.stringify(mapped);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
   };
 };
 
-/** One observed member and the residual identity its candidates must match. */
-interface MemberQuery<Mapped> {
-  readonly records: readonly ClassRecord[];
-  readonly candidates: (record: ClassRecord) => readonly MemberRecord<Mapped>[];
-  readonly matches: (record: MemberRecord<Mapped>) => boolean;
-  readonly mismatch: "descriptor-mismatch" | "type-mismatch";
-}
-
-/** Shared fail-closed member rule: only one identity-verified candidate maps. */
-const resolveMember = <Mapped, Verifier extends string>(
-  query: MemberQuery<Mapped>,
-  verifier: Verifier,
-  sampleLimit: number,
+const resolveMember = <Mapped, Verifier extends "descriptor" | "type">(
+  mapping: ProguardMapping,
+  observed: Readonly<{ className: string; name: string }>,
+  limits: Pick<MappingLimits, "candidates">,
+  query: MemberQuery<Mapped, Verifier>,
 ): ProguardResolution<Mapped, Verifier> => {
+  const records = mapping.classes.get(observed.className) ?? [];
+  const sampleLimit = limits.candidates ?? PROGUARD_MAPPING_LIMITS.candidates;
   const candidates: Mapped[] = [];
   const verified: Mapped[] = [];
   let count = 0;
   let verifiedCount = 0;
   let conflict = false;
   let only: Mapped | undefined;
-  for (const owner of query.records) {
-    for (const record of query.candidates(owner)) {
-      count++;
-      if (candidates.length < sampleLimit) candidates.push(record.mapped);
+  for (const owner of records) {
+    const members = query.members(owner).get(observed.name) ?? [];
+    const isNewCandidate = distinctMappings(members);
+    const isNewMatch = distinctMappings(members);
+    for (const record of members) {
+      const original = record.source ?? record.mapped;
+      if (isNewCandidate(original)) {
+        count++;
+        if (candidates.length < sampleLimit) candidates.push(original);
+      }
       conflict ||= record.residualConflict;
       if (
-        query.records.length > 1 ||
+        records.length > 1 ||
         record.residualConflict ||
-        !query.matches(record)
+        !query.matches(record) ||
+        !isNewMatch(original)
       )
         continue;
       verifiedCount++;
-      only = record.mapped;
-      if (verified.length < sampleLimit) verified.push(record.mapped);
+      only = original;
+      if (verified.length < sampleLimit) verified.push(original);
     }
   }
   if (count === 0) return { status: "unmapped" };
-  if (query.records.length > 1)
-    return {
-      status: "ambiguous",
-      reason: "ambiguous-class",
-      candidate_count: count,
-      candidates,
-    };
+  if (records.length > 1)
+    return ambiguous("ambiguous-class", count, candidates);
   if (conflict)
-    return {
-      status: "ambiguous",
-      reason: "residual-signature-conflict",
-      candidate_count: count,
-      candidates,
-    };
+    return ambiguous("residual-signature-conflict", count, candidates);
   if (only !== undefined && verifiedCount === 1)
-    return { status: "mapped", mapped: only, verified_by: verifier };
+    return { status: "mapped", mapped: only, verified_by: query.verifier };
   return verifiedCount > 1
-    ? {
-        status: "ambiguous",
-        reason: "multiple-records",
-        candidate_count: verifiedCount,
-        candidates: verified,
-      }
-    : {
-        status: "ambiguous",
-        reason: query.mismatch,
-        candidate_count: count,
-        candidates,
-      };
+    ? ambiguous("multiple-records", verifiedCount, verified)
+    : ambiguous(`${query.verifier}-mismatch`, count, candidates);
 };
 
-/** Resolve an observed raw method by its DEX prototype; names alone never map. */
+type ObservedMember<Identity extends "descriptor" | "type"> = Readonly<
+  Record<"className" | "name" | Identity, string>
+>;
+
 export const resolveProguardMethod = (
   mapping: ProguardMapping,
-  observed: {
-    readonly className: string;
-    readonly name: string;
-    readonly descriptor: string;
-  },
+  observed: ObservedMember<"descriptor">,
   limits: Pick<MappingLimits, "candidates"> = {},
 ): ProguardResolution<MappedMethod, "descriptor"> =>
-  resolveMember(
-    {
-      records: mapping.classes.get(observed.className) ?? [],
-      candidates: (record) => record.methods.get(observed.name) ?? [],
-      matches: (record) =>
-        matchesResidualDescriptor(mapping, record, observed.descriptor),
-      mismatch: "descriptor-mismatch",
-    },
-    "descriptor",
-    limits.candidates ?? PROGUARD_MAPPING_LIMITS.candidates,
-  );
+  resolveMember(mapping, observed, limits, {
+    verifier: "descriptor",
+    members: (record) => record.methods,
+    matches: (record) =>
+      matchesResidualDescriptor(mapping, record, observed.descriptor),
+  });
 
-/** Resolve an observed raw field by its DEX type; names alone never map. */
 export const resolveProguardField = (
   mapping: ProguardMapping,
-  observed: {
-    readonly className: string;
-    readonly name: string;
-    readonly type: string;
-  },
+  observed: ObservedMember<"type">,
   limits: Pick<MappingLimits, "candidates"> = {},
 ): ProguardResolution<MappedField, "type"> =>
-  resolveMember(
-    {
-      records: mapping.classes.get(observed.className) ?? [],
-      candidates: (record) => record.fields.get(observed.name) ?? [],
-      matches: (record) =>
-        record.residual !== undefined
-          ? record.residual === observed.type
-          : matchResidualType(mapping, record.mapped.type, observed.type, 0) ===
-            observed.type.length,
-      mismatch: "type-mismatch",
-    },
-    "type",
-    limits.candidates ?? PROGUARD_MAPPING_LIMITS.candidates,
-  );
+  resolveMember(mapping, observed, limits, {
+    verifier: "type",
+    members: (record) => record.fields,
+    matches: (record) =>
+      record.residual !== undefined
+        ? record.residual === observed.type
+        : matchResidualType(mapping, record.mapped.type, observed.type, 0) ===
+          observed.type.length,
+  });

@@ -7,12 +7,12 @@ import { readRuntimeSetting } from "../config/runtimeAnalysisSettings.js";
 import {
   createRizinCommandEvidence,
   createRizinCommandTimeoutEvidence,
-  MAX_COMMAND_FRAMES,
   MAX_FRAME_BYTES,
   MAX_QUEUED_FRAME_BYTES,
   MAX_QUEUED_FRAMES,
   parseRizinPtraceRows,
   rizinCaptureStoppedSentence,
+  RIZIN_TERMINATED_WITHOUT_VERIFIED_DETACH_LIMITATION,
   type RizinCommandCapture,
   type RizinCommandInterruption,
   type RizinDebugCommandResult,
@@ -24,7 +24,6 @@ import {
   decodeRizinFrameBytes,
   hasUnclaimedRizinFrames,
   rizinCancellationReason,
-  RizinFrameTimeoutError,
   RizinProcessExitError,
   waitForCommandFrames,
   waitForFrame,
@@ -55,12 +54,14 @@ import {
   AnalysisTimeoutError,
   cancelledBy,
   carriedReason,
+  OwnerCancellation,
   isAborted,
 } from "../domain/analysisErrorCore.js";
 import {
   RIZIN_DEBUG_SESSION_TOOLS,
   type DebuggerSessionStop,
   type DebuggerSessionStopCode,
+  type InferiorDispositionState,
   stoppedDebuggerSessionError,
   unknownDebuggerSessionError,
 } from "../domain/debuggerSessionErrors.js";
@@ -70,7 +71,6 @@ import {
   analysisErrorWithCleanupFailure,
 } from "../domain/analysisErrorCleanup.js";
 import type { Evidence } from "../domain/evidence.js";
-import { currentAnalysisOperationSnapshot } from "../domain/analysisOperationSnapshot.js";
 import { err, ok, type Result } from "../domain/result.js";
 import {
   ProviderProcessSupervisor,
@@ -80,8 +80,8 @@ import {
 import {
   debuggerControlReplyOutput,
   debuggerConstructionLimits,
-  parseDebuggerCommandDeadline,
-  parseDebuggerCommandOutput,
+  effectiveDebuggerCommandDeadline,
+  effectiveDebuggerCommandOutput,
   type DebuggerAdmissionLimit,
 } from "../config/debuggerSessionLimits.js";
 import {
@@ -94,7 +94,10 @@ import {
   readLinuxProcessStartTime,
   verifyOwnedInferiorsEnded,
   type OwnedInferiorIdentity,
+  OwnedDebuggerDetachFailure,
   type OwnedDebuggerDetachResult,
+  type OwnedDebuggerStopResult,
+  inferiorUnknownReason,
 } from "../process/ownedDebuggerSession.js";
 import { OwnedDebuggerSessionRegistry } from "../process/OwnedDebuggerSessionRegistry.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
@@ -103,10 +106,22 @@ import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { FifoQueue } from "../kernel/FifoQueue.js";
 
+const CLEANUP_SYNCHRONIZATION_PROBE_TIMEOUT_MS = 500;
 const STARTUP_TIMEOUT_MS = 30_000;
 const MIN_QUEUED_FRAME_CHARGE_BYTES = 64;
 const MAX_RECENT_FRAME_BYTES = 16 * 1024;
 const MAX_DIAGNOSTIC_BYTES = 64 * 1024;
+
+const rizinCommandCleanupLimitations = (
+  stopped: OwnedDebuggerStopResult,
+): readonly string[] =>
+  stopped.status === "incomplete"
+    ? [
+        `The owned debugger session remains retained because cleanup could not be verified: ${stopped.reason}`,
+      ]
+    : inferiorUnknownReason(stopped) !== undefined
+      ? [RIZIN_TERMINATED_WITHOUT_VERIFIED_DETACH_LIMITATION]
+      : [];
 
 interface RizinDebugSession {
   readonly id: string;
@@ -128,7 +143,6 @@ interface RizinDebugSession {
   readonly inferiorTtyInode: number;
   readonly knownInferiorIdentities: Map<string, OwnedInferiorIdentity>;
   inferiorInventoryComplete: boolean;
-  inferiorStateUnknown: () => boolean;
   verifyInferiorsEndedAfterExit: () => Promise<boolean>;
   readonly detachInferior: () => Promise<OwnedDebuggerDetachResult>;
   cleanupCommandTurnHeld: boolean;
@@ -141,17 +155,11 @@ interface RizinDebugSession {
   frameChunks: Buffer[];
   bufferedFrameBytes: number;
   ready: boolean;
-  /** start returned this session's ID, so the caller must close it. */
   published: boolean;
   closeRequested: boolean;
   exited: boolean;
   commandTail: Promise<void>;
   protocolError: DebuggerSessionStop | undefined;
-  /**
-   * Why the session stopped accepting commands. Cleanup synchronization
-   * clears protocolError once the transport is correlated again, but the
-   * session stays stopped, so the diagnosis is retained here.
-   */
   stopReason: DebuggerSessionStop | undefined;
   cleanupSynchronization:
     | {
@@ -165,7 +173,6 @@ interface RizinDebugSession {
   discardingOversizedFrame: boolean;
 }
 
-/** Owns persistent Rizin debugger processes independently from BinarySession. */
 export class RizinDebugSessionManager {
   readonly #sessions: OwnedDebuggerSessionRegistry<RizinDebugSession>;
   readonly #startupResources = new ArtifactResourceScope();
@@ -215,37 +222,19 @@ export class RizinDebugSessionManager {
   }
 
   get #commandDeadline(): DebuggerAdmissionLimit {
-    const override =
-      currentAnalysisOperationSnapshot()?.overrides[
-        "debugger.command_deadline_ms"
-      ];
-    if (override !== undefined)
-      return {
-        ...this.#launchCommandDeadline,
-        value: override,
-        source: "runtime",
-      };
-    const parsed = parseDebuggerCommandDeadline(this.#environment);
-    if (!parsed.ok) throw parsed.error;
-    return parsed.value;
+    return effectiveDebuggerCommandDeadline(
+      this.#launchCommandDeadline,
+      this.#environment,
+    );
   }
   get #frameTimeoutMs(): number {
     return this.#commandDeadline.value;
   }
   get #commandOutput(): DebuggerAdmissionLimit {
-    const override =
-      currentAnalysisOperationSnapshot()?.overrides[
-        "debugger.max_command_output_bytes"
-      ];
-    if (override !== undefined)
-      return {
-        ...this.#launchCommandOutput,
-        value: override,
-        source: "runtime",
-      };
-    const parsed = parseDebuggerCommandOutput(this.#environment);
-    if (!parsed.ok) throw parsed.error;
-    return parsed.value;
+    return effectiveDebuggerCommandOutput(
+      this.#launchCommandOutput,
+      this.#environment,
+    );
   }
 
   async start(
@@ -281,7 +270,7 @@ export class RizinDebugSessionManager {
       AnalysisError
     >
   > {
-    if (signal.aborted)
+    if (isAborted(signal))
       return err(cancelledBy("start_rizin_debug_session", signal));
     const occupied = this.#sessions.occupied();
     if (occupied >= this.#maxSessions.value)
@@ -433,7 +422,7 @@ export class RizinDebugSessionManager {
     }
     // TTY identity validation is asynchronous. Cancellation may arrive while
     // realpath/open/stat are pending, and must prevent the debugger spawn.
-    if (signal?.aborted)
+    if (isAborted(signal))
       return err(cancelledBy("start_rizin_debug_session", signal));
     const id = randomUUID();
     const resolvedPath = absoluteCallerPath(input.path);
@@ -448,14 +437,12 @@ export class RizinDebugSessionManager {
       signal,
     });
     if (!launchTarget.ok) return launchTarget;
-    if (signal?.aborted)
+    if (isAborted(signal))
       return err(cancelledBy("start_rizin_debug_session", signal));
     const arguments_ = [
       "-N",
       "-0",
       "-d",
-      // Rizin reads REA's commands from its own stdin. Without this key the
-      // target inherits that stream and, once resumed, reads those commands.
       "-R",
       `stdin=${ttyPath}`,
       "-R",
@@ -478,7 +465,7 @@ export class RizinDebugSessionManager {
         ...(signal === undefined ? {} : { signal }),
       });
     } catch (cause) {
-      if (signal?.aborted)
+      if (isAborted(signal))
         return err(
           cancelledBy(
             "start_rizin_debug_session",
@@ -506,7 +493,6 @@ export class RizinDebugSessionManager {
       inferiorTtyInode: ttyInode,
       knownInferiorIdentities: new Map(),
       inferiorInventoryComplete: false,
-      inferiorStateUnknown: () => !session.inferiorInventoryComplete,
       verifyInferiorsEndedAfterExit: async () => {
         if (!session.inferiorInventoryComplete) return false;
         const ended = await verifyOwnedInferiorsEnded(
@@ -581,7 +567,7 @@ export class RizinDebugSessionManager {
       // Let process and stream lifecycle notifications queued alongside the
       // initial frame run before publishing the session as ready.
       await new Promise<void>((resolve) => setImmediate(resolve));
-      if (signal?.aborted)
+      if (isAborted(signal))
         throw cancelledBy("start_rizin_debug_session", signal);
       if (session.exited)
         throw new RizinProcessExitError("Rizin exited during startup.");
@@ -593,7 +579,7 @@ export class RizinDebugSessionManager {
     } catch (caught) {
       const protocolFailure = session.protocolError;
       const cancellation =
-        signal?.aborted || caught instanceof AnalysisCancelledError
+        isAborted(signal) || caught instanceof AnalysisCancelledError
           ? cancelledBy(
               "start_rizin_debug_session",
               rizinCancellationReason(signal, caught),
@@ -602,16 +588,38 @@ export class RizinDebugSessionManager {
       const stopped = await this.#stopDebuggerOnly(session);
       const capturedOutput = this.#startupCapturedOutput(session);
       if (stopped.status !== "incomplete") this.#sessions.remove(session);
+      const retainStartupDetachUncertainty = (error: AnalysisError): void => {
+        if (inferiorUnknownReason(stopped) !== undefined)
+          error.retainSecondaryFailure(
+            new AnalysisCapabilityUnavailableError(
+              "rizin",
+              "start_rizin_debug_session",
+              session.protocolError === undefined
+                ? RIZIN_TERMINATED_WITHOUT_VERIFIED_DETACH_LIMITATION
+                : `${session.protocolError.reason} ${RIZIN_TERMINATED_WITHOUT_VERIFIED_DETACH_LIMITATION}`,
+              session.protocolError === undefined
+                ? undefined
+                : {
+                    diagnostics: {
+                      session_stop: session.protocolError.code,
+                    },
+                  },
+            ),
+          );
+      };
       let primary: AnalysisError;
-      if (cancellation !== undefined)
+      if (cancellation !== undefined) {
         primary = cancelledBy("start_rizin_debug_session", cancellation, {
           capturedOutput,
         });
-      else if (protocolFailure !== undefined)
+        retainStartupDetachUncertainty(primary);
+      } else if (protocolFailure !== undefined)
         primary = new AnalysisCapabilityUnavailableError(
           "rizin",
           "start_rizin_debug_session",
-          protocolFailure.reason,
+          inferiorUnknownReason(stopped) !== undefined
+            ? `${protocolFailure.reason} ${RIZIN_TERMINATED_WITHOUT_VERIFIED_DETACH_LIMITATION}`
+            : protocolFailure.reason,
           {
             cause: caught,
             capturedOutput,
@@ -625,7 +633,7 @@ export class RizinDebugSessionManager {
           caught.message,
           { cause: caught, capturedOutput },
         );
-      else
+      else {
         primary = new AnalysisTimeoutError(
           "start_rizin_debug_session",
           this.#startupTimeoutMs,
@@ -638,6 +646,8 @@ export class RizinDebugSessionManager {
             ),
           },
         );
+        retainStartupDetachUncertainty(primary);
+      }
       return err(
         this.#finalizeFailure(
           session,
@@ -677,7 +687,8 @@ export class RizinDebugSessionManager {
           stopped,
         ),
       );
-    if (signal?.aborted) return err(cancelledBy("rizin_debug_command", signal));
+    if (isAborted(signal))
+      return err(cancelledBy("rizin_debug_command", signal));
     if (session.pendingCommandCount >= this.#maxPendingCommands.value)
       return err(
         debuggerResourceConstraintError(
@@ -726,7 +737,7 @@ export class RizinDebugSessionManager {
     try {
       await waitForCommandTurn(previous, signal, "rizin_debug_command");
       acquired = true;
-      if (signal?.aborted)
+      if (isAborted(signal))
         return err(cancelledBy("rizin_debug_command", signal));
       const stoppedWhileQueued = this.#stopReason(session);
       if (stoppedWhileQueued !== undefined)
@@ -754,8 +765,6 @@ export class RizinDebugSessionManager {
         );
       }
       const marker = `__REA_COMMAND_COMPLETE_${randomUUID().replaceAll("-", "")}__`;
-      // Arbitrary debugger commands can create or replace inferiors. Discard
-      // the prior inventory before any command bytes reach the provider.
       session.inferiorInventoryComplete = false;
       session.knownInferiorIdentities.clear();
       commandSent = true;
@@ -808,10 +817,9 @@ export class RizinDebugSessionManager {
         throw interruption.cause;
       }
       const captured = received.value;
-      if (signal?.aborted) throw cancelledBy("rizin_debug_command", signal);
-      let stopped: Awaited<ReturnType<typeof stopOwnedDebuggerProcess>> = {
-        status: "stopped",
-      };
+      if (isAborted(signal)) throw cancelledBy("rizin_debug_command", signal);
+      // Only a truncated capture stops the session here.
+      let stopped: OwnedDebuggerStopResult | undefined;
       let cleanupFailure: string | undefined;
       if (captured.outputTruncated) {
         stopped = await this.#stopDebuggerOnly(session, true);
@@ -837,6 +845,8 @@ export class RizinDebugSessionManager {
                   captured.outputLimit,
                   acceptedOutput,
                   cleanupFailure,
+                  stopped !== undefined &&
+                    inferiorUnknownReason(stopped) !== undefined,
                 ),
               ]
             : []),
@@ -850,8 +860,6 @@ export class RizinDebugSessionManager {
         signal,
       );
     } catch (cause) {
-      // Capture is owned by this dispatched command, independently of which
-      // cancellation, protocol or cleanup outcome ultimately takes precedence.
       const partialResult =
         commandCapture === undefined
           ? undefined
@@ -878,7 +886,7 @@ export class RizinDebugSessionManager {
               launchTarget: session.launchTarget,
               limitations,
             });
-      if (signal?.aborted || cause instanceof AnalysisCancelledError) {
+      if (isAborted(signal) || cause instanceof AnalysisCancelledError) {
         if (!commandSent)
           return err(
             cancelledBy(
@@ -886,16 +894,19 @@ export class RizinDebugSessionManager {
               rizinCancellationReason(signal, cause),
             ),
           );
-        const evidence = partialEvidence([
-          "The Rizin command was cancelled; collected frame output is partial and command completion is unknown.",
-          "The owned debugger session was stopped because command output can no longer be correlated safely.",
-          "The command is unrestricted and may access local files, the shell, network, or mutate the target.",
-        ]);
         session.protocolError = {
           code: "command-cancelled",
           reason:
             "A Rizin command was cancelled; the owned session was stopped because command output can no longer be correlated safely.",
         };
+        const stopped = await this.#stopDebuggerOnly(session, true);
+        const evidence = partialEvidence([
+          "The Rizin command was cancelled; collected frame output is partial and command completion is unknown.",
+          inferiorUnknownReason(stopped) !== undefined
+            ? RIZIN_TERMINATED_WITHOUT_VERIFIED_DETACH_LIMITATION
+            : "The owned debugger session was stopped because command output can no longer be correlated safely.",
+          "The command is unrestricted and may access local files, the shell, network, or mutate the target.",
+        ]);
         const primary = cancelledBy(
           "rizin_debug_command",
           rizinCancellationReason(signal, cause),
@@ -904,7 +915,6 @@ export class RizinDebugSessionManager {
             ...(evidence === undefined ? {} : { partialObservation: evidence }),
           },
         );
-        const stopped = await this.#stopDebuggerOnly(session, true);
         return err(
           this.#finalizeFailure(
             session,
@@ -916,19 +926,23 @@ export class RizinDebugSessionManager {
         );
       }
       if (session.protocolError !== undefined) {
+        const protocolFailure = session.protocolError;
+        const stopped = await this.#stopDebuggerOnly(session, true);
         const evidence = partialEvidence([
-          session.protocolError.reason,
+          protocolFailure.reason,
           "The Rizin protocol failed; retained command output is partial and completion is unknown.",
+          ...rizinCommandCleanupLimitations(stopped),
           "The command is unrestricted and may access local files, the shell, network, or mutate the target.",
         ]);
         return err(
           await this.#stopAfterProtocolFailure(
             session,
-            session.protocolError,
+            protocolFailure,
             cause,
             {
               commandTurnHeld: true,
               signal,
+              stopped,
               ...(evidence === undefined
                 ? {}
                 : { partialObservation: evidence }),
@@ -954,6 +968,8 @@ export class RizinDebugSessionManager {
           deadline: acceptedDeadline,
           cleanupFailure:
             stopped.status === "incomplete" ? stopped.reason : undefined,
+          inferiorDetachUnverified:
+            inferiorUnknownReason(stopped) !== undefined,
           launchProvenance: session.launchProvenance,
           launchTarget: session.launchTarget,
         });
@@ -966,6 +982,7 @@ export class RizinDebugSessionManager {
       }
       if (interruption?.kind === "exited") {
         const result = commandResult(interruption.capture, "unknown");
+        const stopped = await this.#stopDebuggerOnly(session, true);
         const evidence = createRizinCommandEvidence({
           sessionId,
           command,
@@ -975,10 +992,10 @@ export class RizinDebugSessionManager {
           launchTarget: session.launchTarget,
           limitations: [
             "Rizin exited before the command-completion marker; retained frame output is partial and command completion is unknown.",
+            ...rizinCommandCleanupLimitations(stopped),
             "The command is unrestricted and may access local files, the shell, network, or mutate the target.",
           ],
         });
-        const stopped = await this.#stopDebuggerOnly(session, true);
         return this.#finalizeCommandObservation(
           session,
           { result, evidence },
@@ -986,20 +1003,22 @@ export class RizinDebugSessionManager {
           signal,
         );
       }
+      const protocolFailureReason =
+        "Rizin did not return the current command-completion marker; the session was stopped to prevent late output from being attributed to a later command.";
       session.protocolError = {
         code: "output-correlation-failure",
-        reason:
-          "Rizin did not return the current command-completion marker; the session was stopped to prevent late output from being attributed to a later command.",
+        reason: protocolFailureReason,
       };
+      const stopped = await this.#stopDebuggerOnly(session, true);
       const evidence = partialEvidence([
-        session.protocolError.reason,
+        protocolFailureReason,
+        ...rizinCommandCleanupLimitations(stopped),
         "The command is unrestricted and may access local files, the shell, network, or mutate the target.",
       ]);
       const errorOptions = {
         cause,
         ...(evidence === undefined ? {} : { partialObservation: evidence }),
       };
-      const stopped = await this.#stopDebuggerOnly(session, true);
       const primary = new AnalysisTimeoutError(
         "rizin_debug_command",
         this.#frameTimeoutMs,
@@ -1064,7 +1083,6 @@ export class RizinDebugSessionManager {
     };
   }
 
-  /** Why a retained session accepts no commands, or undefined while it is ready. */
   #stopReason(session: RizinDebugSession): DebuggerSessionStop | undefined {
     const diagnosed = session.stopReason ?? session.protocolError;
     if (diagnosed !== undefined) return diagnosed;
@@ -1096,9 +1114,13 @@ export class RizinDebugSessionManager {
 
   async close(
     sessionId: string,
-  ): Promise<Result<{ readonly target_state: "unknown" }, AnalysisError>> {
+  ): Promise<
+    Result<{ readonly target_state: InferiorDispositionState }, AnalysisError>
+  > {
     if (this.#closingAll)
-      return err(new AnalysisInputError("close_rizin_debug_session"));
+      return err(
+        cancelledBy("close_rizin_debug_session", OwnerCancellation.ownerClosed),
+      );
     const session = this.#sessions.get(sessionId);
     if (session === undefined)
       return err(
@@ -1119,7 +1141,7 @@ export class RizinDebugSessionManager {
         ),
       );
     this.#sessions.remove(session);
-    return ok({ target_state: "unknown" });
+    return ok({ target_state: stopped.inferior.state });
   }
 
   async retryCleanupFailures(): Promise<Result<null, AnalysisError>> {
@@ -1251,8 +1273,6 @@ export class RizinDebugSessionManager {
   ): void {
     const synchronization = session.cleanupSynchronization;
     if (synchronization !== undefined) {
-      // This fresh, private NUL-delimited echo closes the old command interval.
-      // Earlier frames are discarded, never reused as inferior readback.
       if (
         !frame.truncated &&
         !frame.invalidUtf8 &&
@@ -1326,12 +1346,25 @@ export class RizinDebugSessionManager {
   ): Promise<OwnedDebuggerDetachResult> {
     if (session.exited)
       throw new Error("Rizin exited before inferior detach could be verified.");
+    if (session.pendingCommandCount > 0)
+      throw new OwnedDebuggerDetachFailure(
+        "inferior-state-unknown",
+        "A Rizin command is still running; inferior state is unknown.",
+      );
     const previous = session.commandTail;
     let release!: () => void;
     session.commandTail = new Promise<void>((resolve) => (release = resolve));
     await previous;
     try {
-      return await this.#detachInferiorUnlocked(session);
+      const result = await this.#detachInferiorUnlocked(session);
+      if (
+        result.status === "unavailable" &&
+        session.closing &&
+        !this.#sessions.stopping(session)
+      ) {
+        void this.#stopDebuggerOnly(session);
+      }
+      return result;
     } finally {
       release();
     }
@@ -1342,8 +1375,19 @@ export class RizinDebugSessionManager {
   ): Promise<OwnedDebuggerDetachResult> {
     if (session.exited)
       throw new Error("Rizin exited before inferior detach could be verified.");
-    if (session.protocolError !== undefined)
-      await this.#synchronizeCleanup(session);
+    if (session.protocolError !== undefined) {
+      try {
+        await this.#synchronizeCleanup(
+          session,
+          CLEANUP_SYNCHRONIZATION_PROBE_TIMEOUT_MS,
+        );
+      } catch (cause) {
+        return {
+          status: "unavailable",
+          reason: `Rizin did not resynchronize cleanup within ${String(CLEANUP_SYNCHRONIZATION_PROBE_TIMEOUT_MS)} ms: ${errorMessage(cause)}`,
+        };
+      }
+    }
     session.inferiorInventoryComplete = false;
     session.knownInferiorIdentities.clear();
     const inferior = parseRizinPtraceRows(
@@ -1396,11 +1440,9 @@ export class RizinDebugSessionManager {
       );
       await this.#verifyInferiorOutputDescriptors(session, pid);
     } catch (cause) {
-      // Detach resumes the inferior. Its identity or descriptors may disappear
-      // before readback; only a previously identified process can prove its end.
       if (!(await verifyOwnedInferiorsEnded([identity]))) throw cause;
       session.knownInferiorIdentities.clear();
-      return { status: "no-inferior" };
+      return { status: "inferior-ended" };
     }
     return { status: "detached", outputSink: "durable" };
   }
@@ -1433,11 +1475,6 @@ export class RizinDebugSessionManager {
     }
   }
 
-  /**
-   * Detach resumes the inferior, which would then read the commands that must
-   * confirm the detach. Only sharing the command stream is refused: a target may
-   * close or replace its own stdin, and neither can consume those commands.
-   */
   async #verifyInferiorStdinIsolated(
     session: RizinDebugSession,
     pid: string,
@@ -1461,7 +1498,10 @@ export class RizinDebugSessionManager {
       );
   }
 
-  async #synchronizeCleanup(session: RizinDebugSession): Promise<void> {
+  async #synchronizeCleanup(
+    session: RizinDebugSession,
+    timeoutMs: number,
+  ): Promise<void> {
     const stdin = session.launched.process.stdin;
     if (
       stdin === null ||
@@ -1472,8 +1512,6 @@ export class RizinDebugSessionManager {
       throw new Error(
         "Rizin stdin is unavailable during cleanup synchronization.",
       );
-    // Admission remains closed. Only cleanup can recover correlation, and then
-    // it still obtains a fresh ptrace inventory and validates identity/output.
     session.ready = false;
     session.frames.clear();
     session.queuedFrameBytes = 0;
@@ -1497,7 +1535,7 @@ export class RizinDebugSessionManager {
           finish(
             new Error("Rizin cleanup synchronization marker was not observed."),
           ),
-        CLEANUP_COMMAND_TIMEOUT_MS,
+        timeoutMs,
       );
       session.cleanupSynchronization = {
         marker,
@@ -1556,10 +1594,10 @@ export class RizinDebugSessionManager {
       readonly result: RizinDebugCommandResult;
       readonly evidence: Evidence;
     },
-    stopped: Awaited<ReturnType<typeof stopOwnedDebuggerProcess>>,
+    stopped: OwnedDebuggerStopResult | undefined,
     signal?: AbortSignal,
   ): Result<typeof observation, AnalysisError> {
-    if (signal?.aborted) {
+    if (isAborted(signal)) {
       const primary = cancelledBy(
         "rizin_debug_command",
         rizinCancellationReason(signal, undefined),
@@ -1582,8 +1620,7 @@ export class RizinDebugSessionManager {
         ),
       );
     }
-    if (stopped.status !== "incomplete") return ok(observation);
-    // The retained failure names why the session stopped, as a refusal does.
+    if (stopped?.status !== "incomplete") return ok(observation);
     const stop = this.#stopReason(session);
     return err(
       this.#sessions.retainCleanupFailure(
@@ -1604,14 +1641,14 @@ export class RizinDebugSessionManager {
     session: RizinDebugSession,
     operation: string,
     primary: AnalysisError,
-    stopped: Awaited<ReturnType<typeof stopOwnedDebuggerProcess>>,
+    stopped: OwnedDebuggerStopResult | undefined,
     signal?: AbortSignal,
   ): AnalysisError {
-    if (signal?.aborted && !(primary instanceof AnalysisCancelledError))
+    if (isAborted(signal) && !(primary instanceof AnalysisCancelledError))
       primary.retainSecondaryFailure(cancelledBy(operation, signal), {
         finalization_cancelled: true,
       });
-    if (stopped.status !== "incomplete") return primary;
+    if (stopped?.status !== "incomplete") return primary;
     if (primary instanceof AnalysisCancelledError)
       return this.#sessions.retainCleanupFailure(session, operation, stopped, {
         cause: primary,
@@ -1621,7 +1658,6 @@ export class RizinDebugSessionManager {
       operation,
       stopped,
     );
-    // The composed failure names why cleanup is incomplete at its own top level.
     const composed = analysisErrorWithCleanupDependencies(
       primary,
       cleanup,
@@ -1638,12 +1674,12 @@ export class RizinDebugSessionManager {
       readonly commandTurnHeld?: boolean;
       readonly partialObservation?: Evidence;
       readonly signal?: AbortSignal | undefined;
+      readonly stopped?: OwnedDebuggerStopResult;
     } = {},
   ): Promise<AnalysisError> {
-    const stopped = await this.#stopDebuggerOnly(
-      session,
-      options.commandTurnHeld,
-    );
+    const stopped =
+      options.stopped ??
+      (await this.#stopDebuggerOnly(session, options.commandTurnHeld));
     const errorOptions = {
       cause,
       ...(options.partialObservation === undefined
@@ -1653,7 +1689,9 @@ export class RizinDebugSessionManager {
     const primary = new AnalysisCapabilityUnavailableError(
       "rizin",
       "rizin_debug_command",
-      protocolFailure.reason,
+      inferiorUnknownReason(stopped) !== undefined
+        ? `${protocolFailure.reason} ${RIZIN_TERMINATED_WITHOUT_VERIFIED_DETACH_LIMITATION}`
+        : protocolFailure.reason,
       { ...errorOptions, diagnostics: { session_stop: protocolFailure.code } },
     );
     return this.#finalizeFailure(

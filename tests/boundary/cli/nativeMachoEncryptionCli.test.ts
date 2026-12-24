@@ -11,7 +11,6 @@ import { cliTest } from "../../support/cli/cliFixture.js";
 const evidenceSchema = z.object({ normalized_result: inspectMachoSchema });
 const LC_ENCRYPTION_INFO_64 = 0x2c;
 
-/** File offset of the thin 64-bit image's LC_ENCRYPTION_INFO_64 cryptid word. */
 const cryptidOffset = (bytes: Buffer): number => {
   let offset = 32;
   for (let index = 0; index < bytes.readUInt32LE(16); index += 1) {
@@ -50,7 +49,6 @@ describe.skipIf(process.platform !== "darwin")(
           arm64,
           "-Wl,-encryptable",
         ]);
-        // Mark the range encrypted, as App Store binaries are, and re-sign.
         const bytes = await readFile(arm64);
         bytes.writeUInt32LE(1, cryptidOffset(bytes));
         await writeFile(arm64, bytes);

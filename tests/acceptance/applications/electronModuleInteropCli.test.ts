@@ -2,13 +2,16 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect } from "vitest";
-import { z } from "zod";
 
-import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
-import { ROLLDOWN_MODULE_INTEROP } from "../../../src/domain/javascript/javascriptModuleInterop.fixture.js";
-import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
+import {
+  ESBUILD_MODULE_INTEROP,
+  ROLLDOWN_MODULE_INTEROP,
+  TYPESCRIPT_5_9_IMPORT_STAR,
+  TYPESCRIPT_IMPORT_DEFAULT,
+} from "../../../src/domain/javascript/javascriptModuleInterop.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
+import { analyzeJavaScriptPath } from "../../support/cli/javascriptApplication.js";
 
 const INTRINSIC_MUTATIONS = [
   ["poisoned.cjs", "({Object} = replacements);"],
@@ -124,24 +127,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
       throw new Error("must not execute main");
     `;
     await writeFile(join(root, "main.cjs"), source);
-    let document: unknown;
-    if (surface === "CLI") {
-      const response = await cli.run({
-        arguments: ["analyze-javascript-application", root, "--json"],
-      });
-      expect(response.exitCode, response.stderr).toBe(0);
-      document = response.json;
-    } else {
-      const { call } = await connectLocalToolsMcp();
-      const response = await call("analyze_javascript_application", {
-        input_path: root,
-      });
-      expect(response.isError, JSON.stringify(response)).not.toBe(true);
-      document = response.structuredContent;
-    }
-    const result = z
-      .object({ normalized_result: javascriptApplicationAnalysisResultSchema })
-      .parse(document).normalized_result;
+    const result = await analyzeJavaScriptPath(surface, cli, root);
     expect(result.summary).toMatchObject({
       browser_windows: 7,
       preload_entrypoints: 1,
@@ -192,5 +178,48 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
         ]),
       ]),
     );
+  },
+);
+
+cliTest.for([
+  ["CLI", "__importStar", TYPESCRIPT_5_9_IMPORT_STAR, ""],
+  ["stdio MCP", "__importDefault", TYPESCRIPT_IMPORT_DEFAULT, ".default"],
+  ["CLI", "__toESM", ESBUILD_MODULE_INTEROP, ""],
+] as const)(
+  "resolves entrypoints through builtins converted by %s %s",
+  async ([surface, helper, declaration, member], { cli }) => {
+    const root = await createTestTempDirectory("rea-builtin-interop-");
+    const inert = 'throw new Error("must stay inert");';
+    await writeFile(
+      join(root, "package.json"),
+      JSON.stringify({ main: "main.cjs" }),
+    );
+    for (const name of ["preload.js", "helper.js"])
+      await writeFile(join(root, name), inert);
+    await writeFile(
+      join(root, "main.cjs"),
+      `${declaration}
+       const electron_1 = require("electron");
+       const path_1 = ${helper}(require("path"));
+       const child_process_1 = ${helper}(require("child_process"));
+       new electron_1.BrowserWindow({webPreferences:{
+         preload:path_1${member}.join(__dirname,"preload.js")}});
+       electron_1.utilityProcess.fork(path_1${member}.join(__dirname,"helper.js"));
+       child_process_1${member}.spawn("tool");
+       ${inert}`,
+    );
+    const { summary, semantic_graph: semantics } = await analyzeJavaScriptPath(
+      surface,
+      cli,
+      root,
+    );
+    expect(summary).toMatchObject({
+      browser_windows: 1,
+      preload_entrypoints: 1,
+      resolved_utility_entrypoints: 1,
+    });
+    expect(
+      semantics?.nodes.filter(({ kind }) => kind === "child-process"),
+    ).toHaveLength(1);
   },
 );

@@ -1,5 +1,5 @@
 import * as zlib from "node:zlib";
-import { createHash } from "node:crypto";
+import { sha256 as sha256Of } from "../../support/sha256.js";
 import { mkdir, open, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { scheduler } from "node:timers/promises";
@@ -43,9 +43,6 @@ import { elfFrameAllowanceFixture } from "../../fixtures/binaryDiagnostics/elfFr
 
 vi.mock(import("node:zlib"), { spy: true });
 vi.mock(import("node:fs/promises"), { spy: true });
-
-const sha256Of = (bytes: Buffer): string =>
-  createHash("sha256").update(bytes).digest("hex");
 
 it("inflates section names once per artifact while preserving build-ID comparison", async () => {
   const root = await createTestTempDirectory("rea-elf-debug-link-name-reuse-");
@@ -189,7 +186,9 @@ describe("ELF debug-link stable filesystem boundary", () => {
       if (tooMany.ok) throw new Error("Expected entry budget failure");
       if (!(tooMany.error instanceof AnalysisResourceConstraintError))
         throw new Error("Expected entry budget failure");
-      expect(tooMany.error.remediationAction).toContain("smaller image");
+      expect(projectAnalysisError(tooMany.error).remediation.action).toBe(
+        "inspect_elf_debug_link reached its max_entries budget of 1. Pass a larger max_entries on the next inspect_elf_debug_link call (range 1..256), then retry.",
+      );
       expect(tooMany.error.limit).toEqual({
         control_kind: "parameter",
         parameter: "max_entries",
@@ -273,30 +272,31 @@ it.each(["comparison", "descriptor close", "failed descriptor close"] as const)(
     const yieldToEventLoop = scheduler.yield.bind(scheduler);
     const pause = vi.spyOn(scheduler, "yield");
     const openFile = vi.mocked(open);
-    if (stage === "comparison") {
-      pause.mockImplementationOnce(async () => {
-        await yieldToEventLoop();
-        controller.abort(reason);
-      });
-    } else {
-      const real =
-        await vi.importActual<typeof import("node:fs/promises")>(
-          "node:fs/promises",
-        );
-      openFile.mockImplementation(async (...args) => {
-        const handle = await real.open(...args);
-        if (args[0] === candidatePath) {
-          const close = handle.close.bind(handle);
-          vi.spyOn(handle, "close").mockImplementationOnce(async () => {
-            if (!closeFailed) await close();
+    const real =
+      await vi.importActual<typeof import("node:fs/promises")>(
+        "node:fs/promises",
+      );
+    openFile.mockImplementation(async (...args) => {
+      const handle = await real.open(...args);
+      if (args[0] === candidatePath) {
+        const close = handle.close.bind(handle);
+        vi.spyOn(handle, "close").mockImplementationOnce(async () => {
+          if (!closeFailed) await close();
+          if (closing) {
             controller.abort(reason);
             if (closeFailed)
               throw new Error("candidate descriptor not released");
-          });
-        }
-        return handle;
-      });
-    }
+          } else {
+            // The image can yield too. Arm cancellation after the candidate read.
+            pause.mockImplementationOnce(async () => {
+              await yieldToEventLoop();
+              controller.abort(reason);
+            });
+          }
+        });
+      }
+      return handle;
+    });
     try {
       const result = await service.inspect(parameters, {
         signal: controller.signal,
@@ -556,7 +556,6 @@ describe("ELF debug-link streamed candidate boundary", () => {
 
   it("streams a candidate larger than the image read budget", async () => {
     const root = await createTestTempDirectory("rea-elf-debug-link-stream-");
-    // Trailing padding keeps the ELF header while exceeding several chunks.
     const candidate = Buffer.concat([
       elfDebugCandidateFixture(),
       Buffer.alloc(200_000, 0x5a),
@@ -619,7 +618,6 @@ describe("ELF debug-link candidate degradation", () => {
       const root = await createTestTempDirectory(
         "rea-elf-debug-link-malformed-",
       );
-      // ELF magic, ELFCLASS64, little-endian, then an unsupported EI_VERSION.
       const candidate = Buffer.alloc(64);
       candidate.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 9]);
       const image = elfDebugLinkFixture({

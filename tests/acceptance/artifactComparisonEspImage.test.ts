@@ -3,44 +3,30 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 
 import { ESP32C3_APP_SEGMENTS, espImage } from "../fixtures/espImage.js";
-import { artifactInventorySummaryViewResultSchema } from "../../src/domain/analysisView/analysisViewResult.js";
-import { artifactComparisonResultSchema } from "../../src/domain/artifactComparison.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
 import { artifactInventoryResultSchema } from "../../src/domain/artifactGraph.js";
 import { parseEvidence, type Evidence } from "../../src/domain/evidence.js";
-import { historicalInventoryEvidence } from "../fixtures/artifactEvidence.js";
-import { connectArtifactComparisonMcp } from "../fixtures/artifactComparisonMcp.js";
+import {
+  historicalInventoryEvidence,
+  occurrenceAt,
+} from "../fixtures/artifactEvidence.js";
+import { connectArtifactFixtureComparison } from "../fixtures/artifactComparisonMcp.js";
 import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 
 it("reports an ESP segment whose load address alone changed", async () => {
-  const root = await createTestTempDirectory("rea-esp-comparison-");
-  const { inspect: inspectFile, compare } =
-    await connectArtifactComparisonMcp();
-  const inspect = async (
-    name: string,
-    segments: typeof ESP32C3_APP_SEGMENTS,
-  ): Promise<Evidence> => {
-    const path = join(root, name);
-    await writeFile(path, espImage({ segments }));
-    return inspectFile(path);
-  };
-  const segment = (evidence: Evidence, path: string) => {
-    const occurrence = artifactInventoryResultSchema
-      .parse(evidence.normalized_result)
-      .occurrences.find(({ logical_path }) => logical_path === path);
-    if (occurrence === undefined) throw new Error(`Missing ${path}`);
-    return occurrence;
-  };
+  const { inspect, compare } = await connectArtifactFixtureComparison(
+    "rea-esp-comparison-",
+    (segments: typeof ESP32C3_APP_SEGMENTS) => espImage({ segments }),
+  );
 
-  // The same bytes, with the DRAM segment loading 8 KiB higher.
   const moved = ESP32C3_APP_SEGMENTS.map((item, index) =>
     index === 1 ? { ...item, address: 0x3fc8_a000 } : item,
   );
   const left = await inspect("app.bin", ESP32C3_APP_SEGMENTS);
   const right = await inspect("moved.bin", moved);
-  const leftSegment = segment(left, "segment-01.bin");
-  const rightSegment = segment(right, "segment-01.bin");
+  const leftSegment = occurrenceAt(left, "segment-01.bin");
+  const rightSegment = occurrenceAt(right, "segment-01.bin");
   expect(rightSegment.artifact_id).toBe(leftSegment.artifact_id);
   expect(leftSegment.format_metadata).toMatchObject({ load_addr: 0x3fc8_8000 });
   expect(rightSegment.format_metadata).toMatchObject({
@@ -63,7 +49,6 @@ it("reports an ESP segment whose load address alone changed", async () => {
     },
   ]);
 
-  // Equal declarations leave every segment unchanged.
   const same = await compare(
     left,
     await inspect("copy.bin", ESP32C3_APP_SEGMENTS),
@@ -71,14 +56,12 @@ it("reports an ESP segment whose load address alone changed", async () => {
   expect(same.changes).toEqual([]);
 });
 
-/** An ESP image inventory without `flash_dump`, as releases before 6.9 wrote it. */
 const withoutFlashDump = (source: Evidence): Evidence => {
   return historicalInventoryEvidence(
     source,
     (occurrence) => {
       if (occurrence.format_metadata?.kind !== "esp-image") return occurrence;
       const { flash_dump: _dump, ...historical } = occurrence.format_metadata;
-      // The current type requires the field this record omits.
       return {
         ...occurrence,
         format_metadata: historical as typeof occurrence.format_metadata,
@@ -88,9 +71,6 @@ const withoutFlashDump = (source: Evidence): Evidence => {
   );
 };
 
-// Every ESP image root records `flash_dump` (null when the file is not a
-// flash dump read from a later address), so an inventory without it is
-// refused rather than read as one with unknown origin.
 it("refuses ESP image inventory Evidence without flash_dump", async () => {
   const root = await createTestTempDirectory("rea-esp-historical-");
   const path = join(root, "app.bin");

@@ -7,6 +7,7 @@ import type { BinarySessionPort } from "../application/binary/BinarySessionPort.
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
   cancelledBy,
+  isAborted,
   type CallerAbort,
   type OwnerCancellation,
 } from "../domain/analysisErrorCore.js";
@@ -15,10 +16,10 @@ import { err, ok, type Result } from "../domain/result.js";
 import { callerAnalysisParameters } from "../application/AnalysisInput.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import type { ProjectedErrorEncoding } from "./ToolResultDelivery.js";
+import type { EvidenceWriter } from "../application/investigation/InvestigationRecordPort.js";
 
 const currentRequest = new AsyncLocalStorage<McpToolRequest>();
 
-/** One SDK request owns validation, cancellation and its publication boundary. */
 export class McpToolRequest {
   readonly cancellation = new AbortController();
   projectedErrorEncoding?: ProjectedErrorEncoding | undefined;
@@ -32,6 +33,12 @@ export class McpToolRequest {
   validation?: {
     readonly issues: readonly z.core.$ZodIssue[];
     readonly input: unknown;
+  };
+  deliverySelection?: {
+    readonly detail: unknown;
+    readonly pageable: boolean;
+    readonly isViewReaderEnabled?: () => boolean;
+    readonly record?: EvidenceWriter["recordEvidence"] | undefined;
   };
   #handlerStarted = false;
   #finishHandler: () => void = () => undefined;
@@ -53,7 +60,6 @@ export class McpToolRequest {
     readonly tool: string,
   ) {}
 
-  /** Capture only selected names at canonical validation, not the raw input tree. */
   captureCallerParameters(tool: string, input: unknown, parsed: unknown): void {
     if (parsed !== null && typeof parsed === "object")
       this.#parameterSelections.set(parsed, {
@@ -62,7 +68,6 @@ export class McpToolRequest {
       });
   }
 
-  /** The exact parsed object identifies its validation, including nested tool calls. */
   callerParameters(
     tool: string,
     parsed: unknown,
@@ -72,10 +77,13 @@ export class McpToolRequest {
       parsed !== null && typeof parsed === "object"
         ? this.#parameterSelections.get(parsed)
         : undefined;
-    // Dropping properties from a validated JSON object preserves its value type.
     return (
       selection?.tool === tool ? selection.select(parameters) : parameters
     ) as Readonly<Record<string, JsonValue>>;
+  }
+
+  get handlerStarted(): boolean {
+    return this.#handlerStarted;
   }
 
   beginHandler(): void {
@@ -94,7 +102,6 @@ export class McpToolRequest {
     this.#finishPublication();
   }
 
-  /** A suppressed SDK reply releases admission after the handler's cleanup. */
   cancel(reason: CallerAbort | OwnerCancellation): void {
     this.cancellation.abort(reason);
     if (!this.#publicationStarted) this.#finishPublication();
@@ -104,11 +111,6 @@ export class McpToolRequest {
     return this.#admissions.size > 0;
   }
 
-  /**
-   * Return the application's result to the SDK while retaining its original
-   * session admission through publication. Later work on this same request
-   * reuses that binding, including when reset has already queued behind it.
-   */
   admit<Value>(
     session: BinarySessionPort,
     operationName: string,
@@ -119,9 +121,10 @@ export class McpToolRequest {
     if (existing !== undefined)
       return existing.then(async (binding) => {
         if (!binding.ok) return binding;
-        const cancellation =
-          signal?.aborted === true ? signal : this.cancellation.signal;
-        if (cancellation.aborted)
+        const cancellation = isAborted(signal)
+          ? signal
+          : this.cancellation.signal;
+        if (isAborted(cancellation))
           return err(cancelledBy(operationName, cancellation));
         return ok(await operation(binding.value));
       });
@@ -136,8 +139,6 @@ export class McpToolRequest {
         rejectBinding = reject;
       },
     );
-    // The first operation does not consume binding; a thrown pre-admission
-    // failure still has an owner even when there is no second operation.
     void binding.catch(() => undefined);
     this.#admissions.set(session, binding);
     let resolveResult!: (value: Result<Value, AnalysisError>) => void;

@@ -23,7 +23,6 @@ export interface MetadataMemberOwners {
   readonly parameters: readonly MetadataOwnerRange[];
 }
 
-/** Own member record widths and validate all counts before any row allocation. */
 export const readIl2cppMemberTables = ({
   typeIndexWidth,
   indexing,
@@ -38,24 +37,17 @@ export const readIl2cppMemberTables = ({
     parameters: 8 + typeIndexWidth,
     stringLiterals: indexing === "counted" ? 4 : 8,
   };
-  const literalRecords = checkedSectionCount(
-    section("stringLiterals"),
-    recordBytes.stringLiterals,
-  );
+  const recordCount = (name: keyof typeof recordBytes) =>
+    checkedSectionCount(section(name), recordBytes[name]);
+  const literalRecords = recordCount("stringLiterals");
   return {
     recordBytes,
     literalRecords,
     counts: {
-      fields: checkedSectionCount(section("fields"), recordBytes.fields),
-      properties: checkedSectionCount(
-        section("properties"),
-        recordBytes.properties,
-      ),
-      events: checkedSectionCount(section("events"), recordBytes.events),
-      parameters: checkedSectionCount(
-        section("parameters"),
-        recordBytes.parameters,
-      ),
+      fields: recordCount("fields"),
+      properties: recordCount("properties"),
+      events: recordCount("events"),
+      parameters: recordCount("parameters"),
       string_literals:
         indexing === "counted"
           ? Math.max(literalRecords - 1, 0)
@@ -64,7 +56,6 @@ export const readIl2cppMemberTables = ({
   };
 };
 
-/** Owners come from already parsed type/method facts, never a second raw-table interpretation. */
 function* claim(
   ranges: readonly MetadataOwnerRange[],
   total: number,
@@ -145,7 +136,6 @@ function* readStringLiterals(
   const literals = section("stringLiterals"),
     data = section("stringLiteralData");
   const decoder = strictUtf8Decoder("preserve");
-  // Repeated spans reuse their decoded text for this immutable file snapshot.
   const decoded = new Map<string, Members["string_literals"][number]>();
   const rows: Members["string_literals"] = [];
   if (indexing === "counted" && members.literalRecords === 1) {
@@ -170,8 +160,6 @@ function* readStringLiterals(
     const key = `${start}:${length}`;
     let literal = decoded.get(key);
     if (literal === undefined) {
-      // Strict UTF-8 round trips preserve at least these bytes; base64 is larger.
-      // Refuse impossible output before allocating either representation.
       tables.beforeText?.(length);
       const value = reader.bytes.subarray(
         data.offset + start,
@@ -191,34 +179,28 @@ function* readStringLiterals(
   return rows;
 }
 
-/** Decode each fact directly into its final row shape, yielding through ownership and content. */
+const typeMemberRow = (name: string, declaring_type: number) => ({
+  name,
+  declaring_type,
+});
+
 export function* readIl2cppMembers(
   tables: MetadataTables,
   owners: MetadataMemberOwners,
 ): Generator<void, Members> {
-  const member = (name: string, declaring_type: number) => ({
-    name,
-    declaring_type,
-  });
-  const fields = yield* readNamed(tables, "fields", owners.fields, member);
-  const properties = yield* readNamed(
-    tables,
-    "properties",
-    owners.properties,
-    member,
-  );
-  const events = yield* readNamed(tables, "events", owners.events, member);
-  const parameters = yield* readNamed(
-    tables,
-    "parameters",
-    owners.parameters,
-    (name, method) => ({ name, method }),
-  );
+  const readTypeMembers = (
+    table: keyof Omit<MetadataMemberOwners, "parameters">,
+  ) => readNamed(tables, table, owners[table], typeMemberRow);
   return {
-    fields,
-    properties,
-    events,
-    parameters,
+    fields: yield* readTypeMembers("fields"),
+    properties: yield* readTypeMembers("properties"),
+    events: yield* readTypeMembers("events"),
+    parameters: yield* readNamed(
+      tables,
+      "parameters",
+      owners.parameters,
+      (name, method) => ({ name, method }),
+    ),
     string_literals: yield* readStringLiterals(tables),
   };
 }
