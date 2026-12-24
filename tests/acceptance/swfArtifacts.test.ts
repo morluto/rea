@@ -226,10 +226,18 @@ cliTest(
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-swf-zws-");
     const path = join(root, "movie.swf");
-    const abc = traceAbc();
+    const abc = traceAbc([0x06, 2, 0x47], {
+      signature: [0, 0, 0, 0x40],
+      secondBody: [0x2c, 2, 0x48],
+    });
     const catalog = catalogAbc();
+    const actions = Buffer.concat([
+      Buffer.of(4, 0x96, 7, 0, 0),
+      Buffer.from("again"),
+      Buffer.of(0, 0x1c, 0x9d, 2, 0, 0xef, 0xff, 7, 0),
+    ]);
     const tags = [
-      tag(12, Buffer.of(7, 0)),
+      tag(12, actions),
       tag(82, Buffer.concat([Buffer.alloc(5), abc])),
       tag(82, Buffer.concat([Buffer.alloc(5), catalog])),
     ];
@@ -251,10 +259,17 @@ cliTest(
     expect(action.source_location).toBeNull();
     expect(script.source_location).toBeNull();
     expect(action.format_metadata).toMatchObject({
-      reconstruction: { source: "stop();" },
+      reconstruction: {
+        source: "do {\n  nextFrame();\n} while (again);\nstop();",
+      },
     });
     expect(script.format_metadata).toMatchObject({
-      abc: { methods: [{ reconstruction: { source: 'trace("hello");' } }] },
+      abc: {
+        methods: [
+          { reconstruction: { source: 'default xml namespace = "hello";' } },
+          { reconstruction: { source: 'return "hello";' } },
+        ],
+      },
     });
     expect(library).toMatchObject({
       logical_path: "scripts/3.abc",
@@ -312,7 +327,7 @@ cliTest(
     });
     expect(extracted.isError, JSON.stringify(extracted)).not.toBe(true);
     expect(
-      (await readFile(join(output, "scripts/1.avm1"))).equals(Buffer.of(7, 0)),
+      (await readFile(join(output, "scripts/1.avm1"))).equals(actions),
     ).toBe(true);
     expect((await readFile(join(output, "scripts/2.abc"))).equals(abc)).toBe(
       true,

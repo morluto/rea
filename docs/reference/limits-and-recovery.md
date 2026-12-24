@@ -821,6 +821,9 @@ reads counted before a refusal, omits it and reports the bound in
 - A per-call control without a backing setting has only the per-call route.
 - When the control is already at its maximum, or `required_value` is above it,
   the recovery asks for a narrower request instead.
+- When a per-call control without a backing setting is above the largest value
+  that fits, as with the `inspect_file_strings` window `length`, the recovery
+  reads "Pass a smaller `<parameter>`" and gives the range that fits.
 - On the CLI, the per-call step names the command's flag and command; MCP
   names the contract field and tool.
 
@@ -1007,9 +1010,12 @@ MetaTrader EX4 and EX5 readers (every resource record is charged, including
 records that share one payload), FIT readers (every image is charged, including
 images linked to one range by `image-data`), NSO
 segment decompression, bFLT gzip decompression (which is also capped at a
-fixed 128 MiB in-memory inflation ceiling), and the zlib body of
-[Flash SWF files](../guides/artifacts/swf-artifacts.md), including repeated
-readable logical occurrences. Amiga Hunk does not use
+fixed 128 MiB in-memory inflation ceiling), and the decoded bodies of
+[compressed Flash movies](../guides/artifacts/swf-artifacts.md#limits),
+including repeated readable logical occurrences. For CWS (zlib) and ZWS
+(LZMA), the required body size is the declared movie length minus the
+eight-byte SWF header. Stored FWS movies have no expansion charge. All
+three formats also obey `artifact_limits.swf.movie_bytes`. Amiga Hunk does not use
 `artifact_limits.expanded_bytes`; its entries are stored ranges of the admitted
 file. Omission retains each archive's encoded-size-derived default. The
 .NET bundle group's own `expanded_bytes` controls its independently enforced

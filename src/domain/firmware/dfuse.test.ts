@@ -205,7 +205,8 @@ it("accepts boundary declarations beside the malformed ones", () => {
     overlapping_element_count: 0,
     data_bytes: 5,
   });
-  expect(decoded.limitations).toHaveLength(1);
+  expect(decoded.limitations).toHaveLength(2);
+  expect(decoded.limitations[1]).toContain("file offset 591");
   const limitation = decoded.limitations[0];
   expect(limitation).toMatch(/no entry/iu);
   expect(limitation).toMatch(
