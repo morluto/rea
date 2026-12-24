@@ -2,7 +2,7 @@ import { once } from "node:events";
 import { createInterface } from "node:readline";
 import { PassThrough, type Readable } from "node:stream";
 import { setImmediate as yieldToIo } from "node:timers/promises";
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished } from "vitest";
 import {
   AnalysisCancelledError,
   AnalysisOutputError,
@@ -83,11 +83,8 @@ const analyzeOnce = async (
       return launched;
     },
   );
-  try {
-    return await worker.analyze(file, { nodes: 100, unknowns: 100 }, signal);
-  } finally {
-    await worker.close();
-  }
+  onTestFinished(() => worker.close());
+  return worker.analyze(file, { nodes: 100, unknowns: 100 }, signal);
 };
 const analysisFailure = async (...input: Parameters<typeof analyzeOnce>) => {
   const result = await analyzeOnce(...input);
