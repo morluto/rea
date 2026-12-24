@@ -245,87 +245,33 @@ describe("evidence-file source reads", () => {
 });
 
 describe("evidence-file read failure provenance", () => {
-  it("keeps a physical null read cause after the analysis-view request aborts", async () => {
-    const root = await createTestTempDirectory("rea-view-late-io-");
-    const path = join(root, "capture.json");
-    await writeFile(path, JSON.stringify(analysisViewCaptureEvidence()));
-    const controller = new AbortController();
-    await failFileReadAfterAbort(
-      path,
-      controller,
-      new Error("later abort"),
-      null,
-    );
-    try {
-      const result = await readEvidenceFileSource(path, {
-        signal: controller.signal,
-      });
-      expect(result).toMatchObject({
-        ok: false,
-        error: { _tag: "EvidenceFileError", reason: "io", path },
-      });
-      if (result.ok) throw new Error("Expected physical JSON read failure");
-      expect(result.error.cause).toBeNull();
-    } finally {
-      vi.restoreAllMocks();
-    }
-  });
-
-  it("preserves identical physical and abort causes for analysis-view reads", async () => {
-    const root = await createTestTempDirectory("rea-view-identical-abort-");
-    const path = join(root, "capture.json");
-    await writeFile(path, JSON.stringify(analysisViewCaptureEvidence()));
-    const controller = new AbortController();
-    const physical = Object.assign(new Error("descriptor EIO"), {
-      code: "EIO",
-    });
-    await failFileReadAfterAbort(path, controller, physical, physical);
-    try {
-      const result = await readEvidenceFileSource(path, {
-        signal: controller.signal,
-      });
-      expect(result).toMatchObject({
-        ok: false,
-        error: { _tag: "EvidenceFileError", reason: "io" },
-      });
-      if (result.ok) throw new Error("Expected physical JSON read failure");
-      expect(result.error.cause).toBe(physical);
-    } finally {
-      vi.restoreAllMocks();
-    }
-  });
-
-  it("preserves the caller cancellation reason during an analysis-view read", async () => {
-    const root = await createTestTempDirectory("rea-view-read-cancel-");
-    const path = join(root, "capture.json");
-    await writeFile(path, JSON.stringify(analysisViewCaptureEvidence()));
-    const reader = await holdFirstFileRead(path);
-    const controller = new AbortController();
-    const reason = new Error("stop analysis-view read");
-    try {
-      const pending = readEvidenceFileSource(path, {
-        signal: controller.signal,
-      });
-      await reader.reached(pending, "first file read");
-      controller.abort(reason);
-      reader.release();
-      const result = await pending;
-      expect(result).toMatchObject({
-        ok: false,
-        error: {
-          _tag: "AnalysisCancelledError",
-          operation: "inspect_analysis_view",
-        },
-      });
-      if (result.ok || !(result.error instanceof AnalysisCancelledError))
-        throw new Error("Expected cancelled analysis-view read");
-      expect(result.error.cause).toBe(reason);
-    } finally {
-      controller.abort(reason);
-      reader.release();
-      vi.restoreAllMocks();
-    }
-  });
+  const abortReason = new Error("later abort");
+  it.each([
+    ["a null cause", null],
+    ["the abort reason itself", abortReason],
+  ])(
+    "keeps a physical read failure with %s after an abort",
+    async (_, cause) => {
+      const root = await createTestTempDirectory("rea-view-late-io-");
+      const path = join(root, "capture.json");
+      await writeFile(path, JSON.stringify(analysisViewCaptureEvidence()));
+      const controller = new AbortController();
+      await failFileReadAfterAbort(path, controller, abortReason, cause);
+      try {
+        const result = await readEvidenceFileSource(path, {
+          signal: controller.signal,
+        });
+        expect(result).toMatchObject({
+          ok: false,
+          error: { _tag: "EvidenceFileError", reason: "io", path },
+        });
+        if (result.ok) throw new Error("Expected physical JSON read failure");
+        expect(result.error.cause).toBe(cause);
+      } finally {
+        vi.restoreAllMocks();
+      }
+    },
+  );
 
   it("does not treat a caller reason with physical-read shape as a physical read", async () => {
     const root = await createTestTempDirectory("rea-view-opaque-cancel-");
@@ -346,7 +292,11 @@ describe("evidence-file read failure provenance", () => {
       const result = await pending;
       expect(result).toMatchObject({
         ok: false,
-        error: { _tag: "AnalysisCancelledError", cause: reason },
+        error: {
+          _tag: "AnalysisCancelledError",
+          operation: "inspect_analysis_view",
+          cause: reason,
+        },
       });
       if (result.ok || !(result.error instanceof AnalysisCancelledError))
         throw new Error(
