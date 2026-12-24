@@ -37,7 +37,6 @@ const row = {
 };
 const referenceRows = Array.from({ length: 500 }, (_, index) => ({
   ...row,
-  // Separate duplicate matches so their filtered offsets differ from their source indices.
   source_address:
     index === 200 ? row.source_address : `0x${(0x2000 + index).toString(16)}`,
 }));
