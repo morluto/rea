@@ -1857,7 +1857,7 @@ it("requires every client schema engine and adds meta-validation only for full b
   });
   const gate = "needs.changes.outputs.advertised_schema_checks == 'true'";
   for (const [name, cacheMissOnly] of [
-    ["Identify the advertised schema engine interpreter", false],
+    ["Identify advertised schema engine versions", false],
     ["Restore advertised schema engines", false],
     ["Install advertised schema engines", true],
     ["Save advertised schema engines", true],
@@ -1876,6 +1876,20 @@ it("requires every client schema engine and adds meta-validation only for full b
   const checks = steps.filter((step) => step.run?.includes(script));
   expect(checks).toHaveLength(1);
   const check = checks[0]!;
+  const restore = steps.find(
+    (step) => step.name === "Restore advertised schema engines",
+  )!;
+  const save = steps.find(
+    (step) => step.name === "Save advertised schema engines",
+  )!;
+  expect(restore.with?.path).toBe("~/.cache/rea-schema-engines");
+  expect(restore.with?.key).toContain("steps.schema-versions.outputs.go");
+  expect(restore.with?.key).toContain(
+    "scripts/verify/advertised-schemas/regexp.go",
+  );
+  expect(save.with?.path).toBe(restore.with?.path);
+  expect(steps.indexOf(restore)).toBeLessThan(steps.indexOf(check));
+  expect(steps.indexOf(save)).toBeGreaterThan(steps.indexOf(check));
   expect(check["continue-on-error"] ?? false).toBe(false);
   expect(check.env?.REA_REQUIRE_SCHEMA_ENGINES).toBe("1");
   const options = check.env?.SCHEMA_CHECK_OPTIONS?.trim();
@@ -1908,7 +1922,7 @@ it("requires every client schema engine and adds meta-validation only for full b
     const mock = `
       PATH=/dev/null
       node() {
-        printf '%s\\0' "$REA_REQUIRE_SCHEMA_ENGINES" "$@"
+        printf '%s\\0' "$REA_REQUIRE_SCHEMA_ENGINES" "$GOCACHE" "$@"
         return "$fixture_exit"
       }
     `;
@@ -1916,11 +1930,18 @@ it("requires every client schema engine and adds meta-validation only for full b
       executeWorkflowFixture("bash", ["-e", "-c", mock + check.run], {
         env: {
           ...check.env,
+          HOME: "/runner",
           SCHEMA_CHECK_OPTIONS: value,
           fixture_exit: String(exit),
         },
       });
-    const stdout = ["1", script, ...args, ""].join("\0");
+    const stdout = [
+      "1",
+      "/runner/.cache/rea-schema-engines/go-build",
+      script,
+      ...args,
+      "",
+    ].join("\0");
     await expect(run(0), tier).resolves.toMatchObject({ stdout });
     await expect(run(17), tier).rejects.toMatchObject({ code: 17, stdout });
   }
