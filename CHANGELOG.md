@@ -45,6 +45,8 @@
 
 - Report partial coverage in `inspect_dwarf_units` when a file keeps DWARF 4 type units in `.debug_types`, which the reader does not decode, instead of complete. [#23892](https://github.com/morluto/rea/pull/23892). Thanks @Plastic-time.
 
+- Locate nonzero reserved bytes in Android sparse chunk headers and mark inventory coverage unknown without changing expanded image bytes.
+
 - Read macOS installer packages whose `Distribution` uses the older `<installer-script>` root instead of reporting them as component packages with unknown coverage. [#23530](https://github.com/morluto/rea/pull/23530). Thanks @Plastic-time.
 
 - List every bundle, `preinstall` and `postinstall` script a macOS package's `PackageInfo` declares, including bundles described inside `<bundle-version>` or another bundle, and scripts that belong to one bundle. [#23659](https://github.com/morluto/rea/pull/23659). Thanks @Plastic-time.
