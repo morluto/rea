@@ -2244,6 +2244,7 @@
 * **ci:** batch scheduled run reads for timing history ([#23378](https://github.com/morluto/rea/issues/23378)) ([04f6c40](https://github.com/morluto/rea/commit/04f6c4044b9a51daf6af9c2efd65efeabdab75e2))
 * **ci:** build the Windows OpenCode test package once ([#20564](https://github.com/morluto/rea/issues/20564)) ([8447efb](https://github.com/morluto/rea/commit/8447efbe47851510a2cd7948ed623c3d9bd63f96))
 * **ci:** build warm package outputs on Linux ARM64 ([#20377](https://github.com/morluto/rea/issues/20377)) ([4c552f6](https://github.com/morluto/rea/commit/4c552f6070fa80aff053c34ff0b1f6c48c967581))
+* **ci:** build Windows artifacts only for selected consumers ([#23942](https://github.com/morluto/rea/issues/23942)) ([0af6de7](https://github.com/morluto/rea/commit/0af6de7ce4535c6adb0760ececbe3040b9474b25))
 * **ci:** bundle test distribution files before artifact upload ([#23779](https://github.com/morluto/rea/issues/23779)) ([908a259](https://github.com/morluto/rea/commit/908a259d687dcd365b322196639d322ff4b61782))
 * **ci:** cancel superseded native MCP registration runs ([#20053](https://github.com/morluto/rea/issues/20053)) ([b83007f](https://github.com/morluto/rea/commit/b83007f23174c81adcdac6f92f047ad9007ea5a3))
 * **ci:** carry method ownership through mutation target selection ([#23933](https://github.com/morluto/rea/issues/23933)) ([7c25754](https://github.com/morluto/rea/commit/7c257546fcd84f5957da96094c636c787d49852a))
