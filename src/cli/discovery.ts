@@ -25,7 +25,7 @@ import {
   llmsContent,
   type LlmsSource,
 } from "./commandManifests.js";
-import { cliCommands } from "./commandRegistry.js";
+import { cliCommand, cliCommands } from "./commandRegistry.js";
 import { suggestCommand } from "./commandSuggestion.js";
 import { unknownCommandReply } from "./unknownCommandReply.js";
 import { cliFailurePresentation, renderFailure } from "./outputEnvelope.js";
@@ -241,17 +241,25 @@ const llmsPage = (
 const llmsAnswer = (
   cli: CliInstance,
   global: CliGlobalArguments,
-  full: boolean,
+  invocation: Invocation,
 ): DiscoveryAnswer => {
   const controls = readCliOutputArguments(global);
-  const { validation } = controls;
-  if (!validation.ok)
-    return renderedAnswer(renderCliOutputArgumentError(validation), 1);
-  const scoped = cliCommands(cli).find(
-    ({ name }) => name === global.command[0],
-  );
-  const commands =
-    scoped === undefined ? cliCommands(cli).toSorted(byCommandName) : [scoped];
+  if (!controls.validation.ok)
+    return renderedAnswer(renderCliOutputArgumentError(controls.validation), 1);
+  const name = global.command[0];
+  const full = global.flags.has("--llms-full");
+  if (
+    name !== undefined &&
+    !name.startsWith("-") &&
+    integrationIndex(global.command, cli.name, "mcp") < 0 &&
+    integrationIndex(global.command, cli.name, "completions") < 0
+  ) {
+    const scoped = cliCommand(cli, name);
+    if (scoped === undefined)
+      return unknownCommandAnswer(cli, global, invocation);
+    return llmsPage(cli.name, { commands: [scoped], full }, controls);
+  }
+  const commands = cliCommands(cli).toSorted(byCommandName);
   return llmsPage(cli.name, { commands, full }, controls);
 };
 
@@ -357,7 +365,7 @@ const unknownCommandAnswer = (
   cli: CliInstance,
   global: CliGlobalArguments,
   { environment, stdoutIsTerminal, started, rootCommands }: Invocation,
-): DiscoveryAnswer | undefined => {
+): DiscoveryAnswer => {
   const controls = readCliOutputArguments(global);
   const selectedFormat = controls.formatExplicit ? controls.format : "toon";
   const human = stdoutIsTerminal && !structuredOutputRequested(controls);
@@ -430,7 +438,7 @@ const discoveryAnswer = (
       ? undefined
       : retiredMcpAnswer(cli, global, invocation);
   if (flags.has("--llms") || flags.has("--llms-full"))
-    return llmsAnswer(cli, global, flags.has("--llms-full"));
+    return llmsAnswer(cli, global, invocation);
   const completions = integrationIndex(command, cli.name, "completions");
   if (completions >= 0) {
     const shell = command[completions + 1];
