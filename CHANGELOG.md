@@ -978,6 +978,8 @@
 
 - Skip TypeScript parsing and symbol resolution when the named enum check can rule out a completeness value earlier.
 
+- Refuse `annotate_native_function` signatures that declare a function pointer with a calling convention inside the parenthesis, an array of functions or a function that returns a function, instead of storing a different prototype.
+
 - Hash the release archive once per package update check and reuse its digest for repeated npm metadata requests.
 
 - Reuse the verified package name so npm can skip unpacking the archive to discover it during CI install checks.
