@@ -5,8 +5,8 @@ import { expect, it } from "vitest";
 
 import { PRODUCT_IDENTITY } from "../../../src/identity.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { actionsCompileCache } from "../../support/actionsCompileCache.js";
 import {
-  actionsCompileCache,
   cliTest,
   createTestCli,
   withCliCompileCache,
