@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { hash } from "node:crypto";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1580,14 +1581,18 @@ async function expectLocationReuse(
 }
 
 function readGroupedShard(report: string, firstLine: number) {
-  const [, locations, hits] = z
-    .tuple([z.literal("v19"), z.string(), z.string()])
+  const [, locations, indexed] = z
+    .tuple([z.literal("v20"), z.string(), z.string()])
     .parse(report.split(":"));
   const decode = (value: string) =>
     zstdDecompressSync(Buffer.from(value, "base64")).toString();
-  const counters = z
-    .record(z.string(), z.unknown())
-    .parse(JSON.parse(decode(hits)));
+  const [digest, order, rows] = z
+    .tuple([z.string(), z.array(z.number()), z.array(z.unknown())])
+    .parse(JSON.parse(decode(indexed)));
+  const names = order.map((id) => ["first.ts", "second.ts"][id]!);
+  expect(digest).toBe(hash("sha256", JSON.stringify(names)));
+  const counters = Object.fromEntries(names.map((name, i) => [name, rows[i]]));
+  const hits = zstdCompressSync(JSON.stringify(counters)).toString("base64");
   const raw = decode(locations);
   const packed: unknown = JSON.parse(raw);
   expect(packed).toEqual([
@@ -1600,7 +1605,7 @@ function readGroupedShard(report: string, firstLine: number) {
     params: { [constants.ZSTD_c_checksumFlag]: 1 },
   }).toString("base64");
   expect(alternate).not.toBe(locations);
-  return { locations, hits, counters, reframed: `v19:${alternate}:${hits}` };
+  return { locations, hits, counters, reframed: `v20:${alternate}:${indexed}` };
 }
 
 it("shares coverage locations across file orders and refreshes changed locations", async () => {
@@ -1706,6 +1711,7 @@ it("shares coverage locations across file orders and refreshes changed locations
           (version) => `v${version}:${legacyRanges}`,
         ),
         ...[15, 16, 17, 18].map((version) => `v${version}:${keyedRanges}`),
+        `v19:${locations}:${hits}`,
         reframed,
       ],
     };
@@ -2246,7 +2252,7 @@ it("packs branch hit pairs without changing mixed rows or older shards", async (
   map.addFileCoverage("empty.ts");
   const grouped = new Reporter({});
   grouped.onCoverage(map);
-  expect(grouped.coverage).toMatch(/^v19:/);
+  expect(grouped.coverage).toMatch(/^v20:/);
   const totals: unknown[] = [];
   provider.generateReports = async (merged) => {
     totals.push(merged.fileCoverageFor("mixed.ts").b);
@@ -2414,6 +2420,37 @@ it("matches Istanbul for repeated hits and files that need location merging", as
   await provider.mergeReports(reports);
   expect(results).toHaveLength(2);
   expect(results[1]).toEqual(results[0]);
+});
+
+it("rejects missing or misassigned file indexes before merging coverage counters", async () => {
+  const { default: coverage } =
+    await import("../../../scripts/ci/coverage-merge-provider.mjs");
+  const provider = await coverage.getProvider();
+  const encode = (value: unknown) =>
+    zstdCompressSync(JSON.stringify(value)).toString("base64");
+  const paths = ["a.ts", "b.ts"];
+  const columns = [[], []];
+  const locations = encode([paths, columns, columns, columns]);
+  const rows = [
+    [[], [], []],
+    [[], [], []],
+  ];
+  const digest = hash("sha256", JSON.stringify(paths));
+  for (const data of [
+    [digest, [0], rows],
+    [digest, [0, 1], rows.slice(1)],
+    [digest, [0, 0], rows],
+    [digest, [1, 0], rows],
+    [digest, [0, 2], rows],
+    [digest, [0, "1"], rows],
+    [hash("sha256", JSON.stringify(["a.ts", "c.ts"])), [0, 1], rows],
+  ])
+    await expect(
+      provider.mergeReports([`v20:${locations}:${encode(data)}`]),
+    ).rejects.toThrow("Mismatched coverage files");
+  await expect(
+    provider.mergeReports([`v20:${locations}:${encode({})}`]),
+  ).rejects.toThrow("Invalid coverage counters");
 });
 
 it("stops at invalid coverage before loading another shard", async () => {
