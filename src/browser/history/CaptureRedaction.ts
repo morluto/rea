@@ -115,7 +115,11 @@ export class CaptureRedaction {
         ? parent.name.toLowerCase()
         : undefined
       : undefined;
-    if (pointer === "/response/redirectURL" || header === "location")
+    if (
+      pointer === "/response/redirectURL" ||
+      header === "location" ||
+      header === "content-location"
+    )
       return this.#requestUrl === undefined
         ? {}
         : { credentialBaseUrl: this.#requestUrl };

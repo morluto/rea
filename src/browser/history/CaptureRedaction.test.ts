@@ -173,3 +173,21 @@ it("interprets a relative redirect against the recorded request URL's scheme", (
     { pointer: "/response/redirectURL", reason: "transport-credential" },
   ]);
 });
+
+it.each([
+  { name: "Location", pointer: "/response/headers/0/value" },
+  { name: "content-location", pointer: "/response/headers/1/value" },
+])("removes URL userinfo from a HAR $name header", ({ name, pointer }) => {
+  const value = "https://user:password@example.test/canonical";
+  const redactor = new CaptureRedaction([], {
+    request: { url: "https://example.test/request" },
+  });
+  const context = redactor.harTransportUrl(pointer, { name });
+  expect(context).toBeDefined();
+  expect(redactor.text(value, pointer, context)).toBe(
+    "https://example.test/canonical",
+  );
+  expect(redactor.redactions).toEqual([
+    { pointer, reason: "transport-credential" },
+  ]);
+});
