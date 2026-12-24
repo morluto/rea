@@ -29,6 +29,8 @@
 
 - Restore Fish filename completion when REA has no matching completion suggestion. [#23986](https://github.com/morluto/rea/issues/23986).
 
+- Restore Nushell filename completion when REA has no matching completion suggestion. [#24082](https://github.com/morluto/rea/issues/24082).
+
 - Report unknown coverage in `inspect_native_initializers` for ELF slots with an unknown relocation width, including named imports. [#23578](https://github.com/morluto/rea/pull/23578). Thanks @Ali-Raza-Arain.
 
 - Stop Ghidra's threads from changing the functions listed for a MIPS program between runs, by analyzing it on one thread.

@@ -156,7 +156,13 @@ const nushellCompletionScript = (name: string): string => {
   return `# External completer for ${name}
 # Add to $env.config.completions.external.completer or use in a dispatch completer.
 let _incur_complete_${id} = {|spans|
-    COMPLETE=nushell ${name} -- ...$spans | from json
+    let candidates = (COMPLETE=nushell ${name} -- ...$spans | from json)
+    let token = ($spans | last)
+    if ($candidates | is-empty) and (not ($token | str starts-with '-')) {
+        null
+    } else {
+        $candidates
+    }
 }`;
 };
 

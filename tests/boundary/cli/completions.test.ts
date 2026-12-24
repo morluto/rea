@@ -1,5 +1,6 @@
 import { createCommandCli } from "../../support/cli/commandCli.js";
-import { resolve } from "node:path";
+import { chmod } from "node:fs/promises";
+import { delimiter, resolve } from "node:path";
 import { z } from "zod";
 import { expect, it } from "vitest";
 
@@ -661,6 +662,79 @@ complete -C 'rea inspect-byte-ent'
     expect(result.stdout).toContain("inspect-byte-entropy\t");
     expect(result.stdout).not.toContain("yaml-backup");
     expect(result.stdout).not.toContain("inspect-byte-entropy-draft");
+  },
+);
+
+workspaceCliTest.skipIf(process.platform === "win32")(
+  "falls back to native filenames in Nushell without mixing them into explicit candidates",
+  async ({ processes, workspace, skip }) => {
+    try {
+      const version = await processes.run("nu", ["--version"]);
+      expect(version.exitCode, version.stderr).toBe(0);
+      const [major, minor = 0] = version.stdout.trim().split(".").map(Number);
+      if (major === 0 && minor < 118)
+        skip("This test uses the Nushell 0.118 commandline completion API");
+    } catch (cause) {
+      if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
+        skip("Nushell is not installed");
+      throw cause;
+    }
+
+    const launcher = resolve("scripts/rea.mjs");
+    const hook = await processes.run(process.execPath, [
+      launcher,
+      "completions",
+      "nushell",
+    ]);
+    expect(hook.exitCode, hook.stderr).toBe(0);
+    await workspace.write(
+      "rea",
+      '#!/bin/sh\nexec "$REA_TEST_NODE" "$REA_TEST_DISPATCHER" "$@"\n',
+    );
+    await chmod(resolve(workspace.root, "rea"), 0o755);
+    for (const path of [
+      "sample file.txt",
+      "inspect-byte-entropy-draft",
+      "--format=yaml-backup",
+      "--nonexistent-fixture",
+    ])
+      await workspace.write(path, "fixture");
+
+    const result = await processes.run(
+      "nu",
+      [
+        "--no-config-file",
+        "-c",
+        `${hook.stdout}
+$env.config.completions.external.enable = true
+$env.config.completions.external.completer = $_incur_complete_rea
+{
+  path: ('rea inspect-byte-entropy sam' | commandline complete),
+  command: ('rea inspect-byte-ent' | commandline complete),
+  format: ('rea inspect-byte-entropy --format=y' | commandline complete),
+  flag: ('rea inspect-byte-entropy --nonexistent' | commandline complete)
+} | to json --raw
+`,
+      ],
+      {
+        cwd: workspace.root,
+        env: {
+          ...process.env,
+          ...workspace.environment,
+          PATH: [workspace.root, process.env.PATH].join(delimiter),
+          REA_LOG_LEVEL: "silent",
+          REA_TEST_NODE: process.execPath,
+          REA_TEST_DISPATCHER: launcher,
+        },
+      },
+    );
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({
+      path: ["`sample file.txt`"],
+      command: ["inspect-byte-entropy"],
+      format: ["--format=yaml"],
+      flag: [],
+    });
   },
 );
 
