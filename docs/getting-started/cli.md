@@ -1568,9 +1568,10 @@ rea inspect-analysis-view request.json --format csv \
 The first line is a REA metadata record,
 `# rea-delimited-v1 <JSON>`. It carries the selected path, view request, limitations and unknowns,
 coverage, source coverage and completeness, command, and duration. When the
-selected array is itself a metadata field, the table is the only copy of those
-rows. For example, selecting `normalized_result.unknowns` with `--columns kind`
-leaves `unknowns` set to `null` in the metadata and omits the statements.
+selected array occurs inside this metadata, its position is set to `null`
+so the rows appear only in the table. For example, selecting
+`normalized_result.source_coverage.issues` with `--columns code` leaves
+`source_coverage.issues` set to `null` and keeps the other coverage fields.
 A `null` value can also mean the result did not provide that fact. It does not
 establish complete coverage. When exporting
 `guidance` matches, check `pagination.has_more` and pass

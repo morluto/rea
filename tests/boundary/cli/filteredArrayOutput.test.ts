@@ -348,6 +348,35 @@ it.each(["csv", "tsv"] as const)(
   },
 );
 
+it.each(["csv", "tsv"] as const)(
+  "keeps the rest of source coverage when exporting its issues as %s",
+  async (format) => {
+    const source = freezeRecursively({
+      normalized_result: {
+        source_coverage: {
+          status: "partial",
+          issues: [{ code: "missing-body", detail: "not selected" }],
+        },
+      },
+    });
+    const output = await runFilteredCli(
+      source,
+      format,
+      "normalized_result.source_coverage.issues",
+      ["code"],
+    );
+    const [metadata, ...rows] = output.trimEnd().split(/\r?\n/u);
+    expect(
+      JSON.parse(metadata!.slice("# rea-delimited-v1 ".length)),
+    ).toMatchObject({
+      selected_path: ["normalized_result", "source_coverage", "issues"],
+      source_coverage: { status: "partial", issues: null },
+    });
+    expect(output).not.toContain("not selected");
+    expect(rows).toEqual(["code", "missing-body"]);
+  },
+);
+
 it("does not substitute an outer field for a selected metadata collection", async () => {
   const output = await runFilteredCli(
     {
