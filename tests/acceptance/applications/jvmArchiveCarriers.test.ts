@@ -17,12 +17,14 @@ import {
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { artifactOccurrenceAt } from "../../fixtures/artifactEvidence.js";
 import { javaClassFile } from "../../fixtures/javaClassFile.js";
-import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
+import { lazyLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { rewriteZipMemberName } from "../../fixtures/zipNames.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { callOk } from "../../support/mcp/toolResult.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
+
+const sharedMcp = lazyLocalToolsMcp();
 
 const inventoryFromInspection = (
   response: unknown,
@@ -122,7 +124,7 @@ cliTest(
         member: "classes.dex",
       },
     ];
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     for (const { name, format, bytes, member, classSelection } of cases) {
       const path = join(root, name);
       await writeFile(path, bytes);
@@ -179,7 +181,7 @@ cliTest(
       { name: sibling, data: bytes },
     ]);
     await writeFile(path, archive);
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     const strict = await cli.run({
       arguments: ["inspect-artifact", path, "--json"],
     });
@@ -324,7 +326,7 @@ cliTest(
         },
       },
     ];
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     for (const [index, { members, expected }] of cases.entries()) {
       const path = join(root, `manifest-${index}.jar`);
       await writeFile(
@@ -388,7 +390,7 @@ cliTest(
         { name: "META-INF/versions/016/app/Main.class", data: "invalid" },
       ]),
     );
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     await callOk(call, "open_binary", { path });
     for (const { internalName, release, files } of [
       {
@@ -473,7 +475,7 @@ cliTest(
   "compares the JAR lookup name independently of display path and content",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-jar-name-comparison-");
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     const expectedPath = "café.class";
     const left = join(root, "regular.jar");
     const right = join(root, "alias.jar");
@@ -619,7 +621,7 @@ for (const { name, members, reason, names } of [
       message: expect.stringContaining(reason),
     });
     await expect(lstat(output)).rejects.toMatchObject({ code: "ENOENT" });
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     await callOk(call, "open_binary", { path });
     const mcp = await call("extract_artifact", {
       jar_class: selection,
@@ -642,7 +644,7 @@ cliTest(
       path,
       zipArchive([{ ...manifest, crc: 0 }, base, override]),
     );
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     await callOk(call, "open_binary", { path });
     const policy = "record-and-continue";
     for (const release of [8, 11]) {
@@ -730,7 +732,7 @@ cliTest(
         },
       ],
     });
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     await callOk(call, "open_binary", { path });
     await writeFile(path, "changed after admission");
     for (const [internal_name, suffix] of [
@@ -780,7 +782,7 @@ cliTest.skipIf(realArchives === undefined)(
   "walks a JAR and an EAR through nested archives and matches JDK class lookups",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-jvm-nested-");
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     const fixture = (name: string) => join(realArchives!, name);
     let step = 0;
     const extract = async (
