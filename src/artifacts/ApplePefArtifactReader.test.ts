@@ -196,7 +196,7 @@ it.each([
         {
           status: "unknown",
           limitations: [
-            `${String(tail.length)} byte(s) after the PEF header and section data, starting at offset ${String(container.length)}, were not exposed as entries.`,
+            `${String(tail.length)} byte(s) outside the PEF header and section data, starting at offset ${String(container.length)}, were not exposed as entries.`,
           ],
         },
       ]);
@@ -205,6 +205,47 @@ it.each([
     }
   },
 );
+
+it("reports bytes between sections as unknown coverage", async () => {
+  const container = applePefContainer();
+  const sectionOffsetField = (index: number) => 40 + index * 28 + 20;
+  const gapStart =
+    container.readUInt32BE(sectionOffsetField(0)) +
+    container.readUInt32BE(40 + 16);
+  const gap = Buffer.alloc(4096, 0x43);
+  const bytes = Buffer.concat([
+    container.subarray(0, gapStart),
+    gap,
+    container.subarray(gapStart),
+    Buffer.from("tail", "ascii"),
+  ]);
+  for (const index of [1, 2])
+    bytes.writeUInt32BE(
+      container.readUInt32BE(sectionOffsetField(index)) + gap.length,
+      sectionOffsetField(index),
+    );
+  const path = await writePef("interior-gap.pef", bytes);
+  const reader = new ApplePefArtifactReader(path);
+  try {
+    const { entries, coverage } = await readAll(reader);
+    expect(entries.map((entry) => entry.path)).toEqual([
+      "header.bin",
+      "sections/0-code-text.bin",
+      "sections/1-constant-const.bin",
+      "sections/2-loader.bin",
+    ]);
+    expect(coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          `${String(gap.length + 4)} byte(s) outside the PEF header and section data, starting at offset ${String(gapStart)}, were not exposed as entries.`,
+        ],
+      },
+    ]);
+  } finally {
+    await reader.close();
+  }
+});
 
 it("reports conflicting section sizes as unknown coverage while preserving raw sizes", async () => {
   const bytes = applePefContainer({

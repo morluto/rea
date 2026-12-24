@@ -39,6 +39,29 @@ it("uses the same canonical option flags as command help", () => {
   expect(manifest).not.toContain("--dryRun");
 });
 
+it("renders distinct union types in full manifest argument and option tables", () => {
+  const command: CliCommandEntry = {
+    name: "sample",
+    definition: {
+      args: z.object({ input: z.string().nullable() }),
+      options: z.object({
+        limit: z.union([z.int(), z.string(), z.number()]).nullable(),
+        provider: z.union([z.literal("auto"), z.string()]),
+        opaque: z.union([z.string(), z.unknown()]),
+      }),
+      run: () => new CliOutcome(undefined),
+    },
+    operations: [],
+    source: { kind: "host" },
+  };
+
+  const manifest = formatLlmsFull("rea", [command]);
+  expect(manifest).toContain("| `input` | `string or null` | yes |");
+  expect(manifest).toContain("| `--limit` | `number or string or null` |");
+  expect(manifest).toContain("| `--provider` | `string` |");
+  expect(manifest).toContain("| `--opaque` | `unknown` |");
+});
+
 it("advertises the defaulted timings global as omittable", () => {
   const command: CliCommandEntry = {
     name: "sample",

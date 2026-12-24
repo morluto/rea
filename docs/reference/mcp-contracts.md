@@ -625,9 +625,12 @@ For retained `search_procedures` Evidence, use
 to page the matching secondary names of one procedure row. Get the original
 `source_index` from a `native-inventory` page. The alias page keeps the primary
 name and address, and each `alias_index` identifies its position in the parent
-row. Follow `coverage.next_offset` for subsequent aliases. If the parent did
-not record matched aliases, the view reports `not-recorded` with null coverage.
-Alias coverage describes the retained search matches.
+row. The view can return fewer names than requested to fit its 1 MiB encoded
+page allowance. Continue at `coverage.next_offset`, even on a short page.
+If one name cannot fit with its metadata, export the parent Evidence to read
+it. If the parent did not record matched aliases, the view reports
+`not-recorded` with null coverage. Alias coverage describes the retained
+search matches.
 
 For oversized native function Evidence, `details.reported_limits.continuation`
 contains a ready-to-call `inspect_analysis_view` request for the retained
@@ -1795,7 +1798,7 @@ targets, an in-flight initial close, and external-mutation blockers keep their
 own recovery and do not receive this hint.
 
 `binary_session.cleanup_pending` reports whether the session retains a provider
-client, session file resource, or provider-candidate resource whose cleanup
+client, reported command stop, session file resource, or provider-candidate resource whose cleanup
 has not succeeded. It can be true with
 `open: false`; target retirement does not establish resource release. For a
 retained provider client, health, activity, and lineage remain available under
@@ -1808,6 +1811,24 @@ File cleanup can also remain after snapshot publication or after profile
 inspection fails or is cancelled before a provider client exists. If no client
 remains, no provider run or health observation is available; follow the cleanup
 error's reported resources.
+
+### Command cleanup while a target is open
+
+If an active provider cannot confirm a command has stopped and retains its
+cleanup, both session detail levels report `cleanup_pending: true`.
+`active_command_cleanup.providers` lists each reporting `provider_id` and its
+`unconfirmed_stops` count. Kuna counts target commands, the session’s version
+probe and exports for its project key. File and staging cleanup are separate.
+A command can already have exited when confirmation fails. Reading the count
+uses retained cleanup records and starts no command. Absence of the field gives
+no assurance about providers that do not report command stops.
+
+When `active_command_cleanup.close_operation` names `close_binary`, first
+check that the user is ready to release the open target. Calling it on this
+connection attempts cleanup and retires the target. REA omits this suggestion
+if the session reports edits that closing would discard or an external
+mutation blocks cleanup. Once the target retires, use the close result and
+`cleanup_retry` below to decide whether to retry.
 
 ### Retained cleanup retry
 
@@ -2566,7 +2587,7 @@ when both are omitted, storage is not compared.
 (`pyinstaller-entry`), Node SEA members (`node-sea-entry`),
 UBI volumes (`ubi-volume`), ESP image segments (`esp-image-segment`), DfuSe elements (`dfuse-element`),
 ESP flash partitions (`esp-flash-partition`), Nintendo DS ROM members
-(`nds-entry`), FIT images (`fit-image`), romfs entries (`romfs-entry`), SWF binary data (`swf-binary-data`), Unix ar members (`ar-entry`),
+(`nds-entry`), FIT images (`fit-image`), romfs entries (`romfs-entry`), SWF binary data (`swf-binary-data`) and ActionScript blocks (`swf-script`), Unix ar members (`ar-entry`),
 .NET resource set entries (`dotnet-resources-entry`), .NET assembly manifest resources (`dotnet-assembly-resource`),
 MetaTrader program resources (`mql-program-entry`), Lua bytecode prototypes
 (`lua-bytecode-entry`), Amiga Hunk entries (`amiga-hunk-entry`) and tar members (`tar-entry`)<!-- END:compare-artifacts:compared-format-metadata-kinds -->;
@@ -2905,9 +2926,11 @@ selected families and link to [workflow scopes](#choosing-families-for-common-wo
 Use that mapping to identify missing families even when guidance tools are
 outside the scope. A family filter says nothing about provider availability.
 
-Out-of-scope tools stay registered but disabled: `tools/list` omits their
-names and schemas entirely, and a direct call fails with the SDK's
-`Tool ... disabled` invalid-params error rather than disappearing silently.
+Out-of-scope tools stay registered but disabled. `tools/list` omits their
+names and schemas. A direct call returns the SDK's `Tool ... disabled`
+invalid-params error with the excluded family and a setup command. Ask the
+person before replacing their selection. A tool that is in scope but unloaded
+on a hot/cold connection still uses `discover_tools` on the same connection.
 `binary_session.tool_availability` and the provider `capabilities` sets on the
 same report, including `analysis_provider_candidates`, list only operations
 whose tools the registration advertises; an operation omitted from those
@@ -2952,6 +2975,25 @@ report `invalid` in status instead of starting a server that fails.
 into the `env` object of that client's `rea` entry, so the scope travels with
 the registration; rerunning setup with a different selection refreshes it.
 
+`rea setup --client <id> --tool-pack <name>` writes the same environment
+setting using one of these presets. Choose one of the two flags per run.
+The catalog profile is independent of this selection.
+
+| Pack       | Families stored by setup                      |
+| ---------- | --------------------------------------------- |
+| `android`  | `android,adb,apktool,session`                 |
+| `web`      | `browser,electron,javascript-runtime,session` |
+| `dotnet`   | `managed,session`                             |
+| `firmware` | `firmware,uefi,direct,session`                |
+| `all`      | Every family in the installed version         |
+
+The `web` pack focuses on browser and Electron work. For JavaScript semantics
+or Playwright trace inspection include `application` in a custom list.
+The `all` preset records the current IDs. Rerun it after an update to add new
+families, or remove `REA_MCP_TOOL_FAMILIES` to follow the default automatically.
+The pack names are setup shortcuts only. See the
+[interactive picker](../getting-started/client-configuration.md#client-tool-limits).
+
 #### Choosing families for common workflows
 
 Every investigation that opens a local binary still needs the `session`
@@ -2976,11 +3018,8 @@ bundle import/export; it does not include those view and settings tools.
 | Electron or browser-hosted JavaScript application | `browser,electron,application,javascript-runtime,session` | runtime targets, live page inspection, bundle and capture tools, feature tracing, JavaScript semantics and reconstruction obligations                        |
 | Evidence bookkeeping only                         | `session`                                                 | open and close binaries, bundles, comparisons, unknown tracking                                                                                              |
 
-Scopes are additive and start narrow: begin with the families the workflow
-names, then add one when a call fails with the SDK's `Tool ... disabled`
-error. The error names the disabled tool; `tools.families` in the product
-catalog maps it back to the family that would re-enable it, and the server
-restarts with the wider scope through the same setup flag.
+To extend a custom selection, include the existing families and the missing
+family in the same `--tool-families` list, then restart the client.
 
 ### Output schemas
 

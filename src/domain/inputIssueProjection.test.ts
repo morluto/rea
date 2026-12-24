@@ -595,6 +595,18 @@ describe("discriminated union input issue projection", () => {
     expect(project({ before: "a", after: "b", left: "c" })).toEqual([
       { path: ["pair", "left"], reason: "unknown_argument" },
     ]);
+    expect(project({ before: 1, after: 2, left: 3, right: 4 })).toEqual([
+      {
+        path: ["pair"],
+        reason: "invalid_value",
+        expected: [
+          ["before", "after"],
+          ["left", "right"],
+        ],
+        message:
+          "Provide only one of these argument sets: before and after, or left and right.",
+      },
+    ]);
   });
 
   it("narrows branches when union includes a strict object variant without the discriminator key", () => {

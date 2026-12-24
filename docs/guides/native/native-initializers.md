@@ -163,6 +163,11 @@ table reaches only the section named by its `sh_info`. In a linked image, a relo
 linker, so the slot's stored word is used rather than applying the record
 again.
 
+When a slot's section relocation has an unknown width, as with `R_MIPS_32`
+or `R_PPC_ADDR32`, coverage is `unknown`. A limitation counts the affected
+slots. A reference to an undefined symbol keeps its `unresolved_import`
+status and any observed import name. Other affected slots are `unresolved`.
+
 Relocation ownership follows virtual addresses in linked images and section
 identity plus offset in relocatable objects. Distinct slots that share source
 file bytes keep independent values and overlap checks; a write to one does not
@@ -183,6 +188,11 @@ On 32-bit ARM (ELF `EM_ARM` and Mach-O `CPU_TYPE_ARM`), bit 0 of a function
 pointer selects Thumb state. `value_va` keeps the pointer as stored, while
 `value_file_offset` and `section` describe the code address with that bit
 cleared. A Mach-O symbol is matched at either address.
+
+ARM compilers store constructor addresses in object files through
+`R_ARM_TARGET1`, whose meaning the linker chooses. REA reads it as
+`R_ARM_ABS32`, the usual linker default, and `limitations` says so when it set
+a listed address. A link with `--target1-rel` stores a relative offset instead.
 
 In a relocatable object (`ET_REL`) every section starts at address 0. Slot
 and value addresses are offsets inside the named section, and a limitation

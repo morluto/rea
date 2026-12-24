@@ -149,6 +149,15 @@ it("rejects provider reports with inconsistent bounds, framing, or coverage", as
       },
     },
     "unsupported codec without recovery": { ...unsupported, next_probe: null },
+    "empty option that carries a value": {
+      ...valid,
+      config: {
+        ...valid.config,
+        entries: valid.config.entries.map((entry, index) =>
+          index === 0 ? { ...entry, kind: "empty" } : entry,
+        ),
+      },
+    },
     "banner version differs from text": {
       ...valid,
       banner: { ...valid.banner, version: "9.9" },
