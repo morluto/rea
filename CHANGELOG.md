@@ -1705,6 +1705,8 @@
 
 - Report incomplete MSBAML headers as truncated and show the available and required byte counts. [#20995](https://github.com/morluto/rea/pull/20995). Thanks @XiaoBinGan.
 
+- Show the minimum byte count needed by `inspect_baml` when a stream ends before `DocumentEnd` or partway through a record size prefix. [#23244](https://github.com/morluto/rea/pull/23244). Thanks @xu91102.
+
 - In artifact inspection, report truncated BAML and LabVIEW headers after recognizing full or cut signatures. Thanks @Zarl-prog.
 
 - Skip content-format probes for confirmed empty archive members and reuse path classifications when assigning member roles.
