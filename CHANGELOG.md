@@ -756,6 +756,8 @@
 
 - Report nonzero bytes after a UF2 block payload as unknown coverage. Thanks @Plastic-time.
 
+- Report in setup and doctor when `gemini mcp disable` has turned REA off in Gemini CLI, and name the command that turns it back on. Thanks @mvanhorn.
+
 - Open guide search when its metadata name uses mixed case. [#21601](https://github.com/morluto/rea/pull/21601). Thanks @2SinceJuly.
 
 - Skip CSS namespace identifiers when checking asset links. [#21474](https://github.com/morluto/rea/pull/21474). Thanks @ShuaixinHuang.
