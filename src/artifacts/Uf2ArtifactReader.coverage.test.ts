@@ -73,6 +73,23 @@ it("reports blocks with undefined flag bits as unknown coverage", async () => {
   expect(regionOf(snapshot)).toMatchObject(REGION);
 });
 
+it("combines undefined flag bits across multiple blocks including bit 31", async () => {
+  const blocks = uf2Image(RP2040_FAMILY, 0x1000_0000, APP).slice(0, 2);
+  const first = Buffer.from(blocks[0]!);
+  first.writeUInt32LE((UF2_FLAGS.familyId | 0x0000_0002) >>> 0, 8);
+  const snapshot = await inventory([
+    first,
+    blocks[1]!,
+    lastBlock([...TAIL], (UF2_FLAGS.familyId | 0x8000_0000) >>> 0),
+  ]);
+
+  expect(snapshot.coverage.status).toBe("unknown");
+  expect(snapshot.limitations).toContain(
+    "2 UF2 block(s) set undefined flag bit(s) (0x80000002), the first is block 0 at byte offset 0; their meaning is unknown.",
+  );
+  expect(regionOf(snapshot)).toMatchObject(REGION);
+});
+
 it("leaves an MD5 structure written after a shorter payload to the MD5 report", async () => {
   const blocks = uf2Image(RP2040_FAMILY, 0x1000_0000, APP).slice(0, 2);
   const snapshot = await inventory([
