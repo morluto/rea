@@ -4763,6 +4763,7 @@
 * **process:** skip pwsh cases without a non-Store PowerShell 7 ([#23513](https://github.com/morluto/rea/issues/23513)) ([e18a104](https://github.com/morluto/rea/commit/e18a104529ccbfc16b27a6abb74a8aef3bb41793))
 * **providers:** keep mutating operation sets within contract effects ([#19394](https://github.com/morluto/rea/issues/19394)) ([fb223a3](https://github.com/morluto/rea/commit/fb223a3bfce3c8528c3a8e7e2cbb1d48dfe22958))
 * **providers:** share the DOL admission target fixture ([8ebe2a7](https://github.com/morluto/rea/commit/8ebe2a74eec81816814c69b6096ffa6d8258e11f))
+* **pyinstaller:** drop reader cases covered by the mixed-role archive ([#24114](https://github.com/morluto/rea/issues/24114)) ([8409191](https://github.com/morluto/rea/commit/8409191d804e6bd664075f106365432a3e7bbc0f))
 * **python-pyc:** mark the CLI and MCP boundary suites as distinct adapters ([#20778](https://github.com/morluto/rea/issues/20778)) ([74f3eb2](https://github.com/morluto/rea/commit/74f3eb2fbc3d22905de65d4a50e6bfa58a20b718))
 * **python:** compare signed integer and path evidence across CLI and MCP ([#20730](https://github.com/morluto/rea/issues/20730)) ([811f747](https://github.com/morluto/rea/commit/811f747c8af1074ea6fbca2e483e4c1b0433b4df))
 * **python:** reuse wheel RECORD mismatch parity coverage ([#20614](https://github.com/morluto/rea/issues/20614)) ([effb0e7](https://github.com/morluto/rea/commit/effb0e75e33c70c41228d662bfaefa1062e72a4f))
