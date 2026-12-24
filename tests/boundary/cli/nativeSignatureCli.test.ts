@@ -1,10 +1,15 @@
 import { execFile } from "node:child_process";
-import { copyFile, mkdir, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
 import { describe, expect } from "vitest";
 
+import {
+  CPU,
+  fatImage,
+  machoImage,
+} from "../../../src/artifacts/apple/MachoImage.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
@@ -130,6 +135,72 @@ describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64")(
         expect(result.exitCode, result.stdout).toBe(0);
         expect(result.json).toMatchObject({
           normalized_result: { signed: true, cdhashes: [cdhash] },
+        });
+      },
+    );
+  },
+);
+
+describe.skipIf(process.platform !== "darwin")(
+  "native signature CLI for slices codesign may not know by name",
+  () => {
+    cliTest(
+      "reads every slice's own signing state with the installed codesign",
+      async ({ cli }) => {
+        const directory = await createTestTempDirectory(
+          "rea-signature-slices-",
+        );
+        const systemSlice = async (
+          source: "x86_64" | "arm64e",
+          cpu: { readonly type: number; readonly subtype: number },
+          signed: boolean,
+        ) => {
+          const path = join(directory, `slice-${String(cpu.subtype)}`);
+          await run("/usr/bin/lipo", [
+            "/usr/bin/true",
+            "-thin",
+            source,
+            "-output",
+            path,
+          ]);
+          if (!signed)
+            await run("/usr/bin/codesign", ["--remove-signature", path]);
+          const bytes = await readFile(path);
+          bytes.writeUInt32LE(cpu.subtype, 8);
+          return { cpu, bytes };
+        };
+        const armv7 = { type: 12, subtype: 9 };
+        const program = join(directory, "universal");
+        await writeFile(
+          program,
+          fatImage([
+            await systemSlice("x86_64", CPU.x86_64, true),
+            await systemSlice("x86_64", { ...CPU.x86_64, subtype: 8 }, false),
+            await systemSlice("arm64e", { ...CPU.arm64, subtype: 1 }, true),
+            await systemSlice("arm64e", CPU.arm64eX1, false),
+            { cpu: armv7, bytes: machoImage({ cpu: armv7, wide: false }) },
+          ]),
+        );
+        const result = await cli.run({
+          arguments: ["inspect-signature", program, "--json"],
+          environment: {
+            REA_LOG_LEVEL: "silent",
+            REA_ANALYSIS_PROVIDER: "auto",
+          },
+        });
+        expect(result.exitCode, result.stdout).toBe(0);
+        const names = ["x86_64", "x86_64h", "arm64v8", "arm64e.x1", "armv7"];
+        expect(result.json).toMatchObject({
+          normalized_result: {
+            signed: true,
+            identifier: "com.apple.true",
+            slices: {
+              architectures: names,
+              unmapped: false,
+              checked: names,
+              unsigned: ["x86_64h", "arm64e.x1", "armv7"],
+            },
+          },
         });
       },
     );

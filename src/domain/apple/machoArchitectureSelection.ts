@@ -3,6 +3,7 @@ import {
   ARM64_HOST_SUBTYPE_PREFERENCE,
   machoCpuSubtypeBase,
   machoHostSubtypeRank,
+  machoKnownArchitectureName,
   X86_64_HOST_SUBTYPE_PREFERENCE,
   X86_HOST_SUBTYPE_PREFERENCE,
 } from "./machoCpuIdentity.js";
@@ -72,27 +73,50 @@ const SUBTYPES_BY_NAME: ReadonlyMap<
 const subtypeNamed = (policy: MachoArchitecturePolicy, name: string) =>
   SUBTYPES_BY_NAME.get(policy)?.get(name);
 
-const codeSignArchitectureName = (
+export interface CodeSignArchitecture {
+  readonly name: string;
+  readonly selector: string;
+}
+
+export const codeSignArchitectureNamed = (
+  name: string,
+): CodeSignArchitecture => ({ name, selector: name });
+
+const PORTABLE_CODESIGN_NAMES: ReadonlySet<string> = new Set([
+  "i386",
+  "x86_64",
+  "arm64",
+  "arm64e",
+  "arm64_32",
+]);
+
+const codeSignArchitecture = (
   cpuType: number,
   cpuSubtype: number,
-): string | undefined => {
+): CodeSignArchitecture | undefined => {
   const capabilities = (cpuSubtype >>> 24) & 0xff;
   const base = machoCpuSubtypeBase(cpuSubtype);
   if (
     capabilities !== 0 &&
-    !(cpuType === 0x0100000c && base === 2 && (capabilities & 0xf0) === 0x80) &&
-    !(cpuType === 0x01000007 && base === 3 && capabilities === 0x80)
+    !(
+      cpuType === 0x0100000c &&
+      (base === 2 || base === 12) &&
+      (capabilities & 0xf0) === 0x80
+    ) &&
+    !(cpuType === 0x01000007 && capabilities === 0x80)
   )
     return undefined;
-  return Object.values(MACHO_ARCHITECTURE_POLICIES)
-    .find((policy) => policy.cpuType === cpuType)
-    ?.subtypes.find(({ subtype }) => subtype === base)?.name;
+  const name = machoKnownArchitectureName(cpuType, base);
+  if (name === undefined) return undefined;
+  return PORTABLE_CODESIGN_NAMES.has(name)
+    ? codeSignArchitectureNamed(name)
+    : { name, selector: `${String(cpuType)},${String(base)}` };
 };
 
-export const machoKnownCodeSignSelector = (
+export const machoKnownCodeSignArchitecture = (
   slices: readonly { readonly cpuType: number; readonly cpuSubtype: number }[],
   index: number,
-): string | undefined => {
+): CodeSignArchitecture | undefined => {
   const slice = slices[index];
   if (slice === undefined) return undefined;
   const base = machoCpuSubtypeBase(slice.cpuSubtype);
@@ -101,7 +125,7 @@ export const machoKnownCodeSignSelector = (
       other.cpuType === slice.cpuType &&
       machoCpuSubtypeBase(other.cpuSubtype) === base,
   ) === index
-    ? codeSignArchitectureName(slice.cpuType, slice.cpuSubtype)
+    ? codeSignArchitecture(slice.cpuType, slice.cpuSubtype)
     : undefined;
 };
 

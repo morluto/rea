@@ -96,7 +96,11 @@ import {
   resolvedAnalysisError,
 } from "../domain/analysisErrorBase.js";
 import { ownedJsonValueSchema, type JsonValue } from "../domain/jsonValue.js";
-import { machoKnownCodeSignSelector } from "../domain/apple/machoArchitectureSelection.js";
+import {
+  codeSignArchitectureNamed,
+  machoKnownCodeSignArchitecture,
+  type CodeSignArchitecture,
+} from "../domain/apple/machoArchitectureSelection.js";
 import {
   bundleExecutableProvenance,
   type BundleExecutableProvenance,
@@ -692,10 +696,10 @@ class NativeMacOSClient implements AnalysisClient {
       );
     const selectedArchitecture =
       slices === undefined || selectedIndex < 0
-        ? architecture === "x86"
-          ? "i386"
-          : architecture
-        : machoKnownCodeSignSelector(slices, selectedIndex);
+        ? codeSignArchitectureNamed(
+            architecture === "x86" ? "i386" : architecture,
+          )
+        : machoKnownCodeSignArchitecture(slices, selectedIndex);
     if (selectedArchitecture === undefined)
       return err(
         new AnalysisCapabilityUnavailableError(
@@ -706,7 +710,7 @@ class NativeMacOSClient implements AnalysisClient {
       );
     const selector =
       this.target.format === "mach-o-universal"
-        ? ["-a", selectedArchitecture]
+        ? ["-a", selectedArchitecture.selector]
         : [];
     const executablePaths = [
       binding.snapshotPath,
@@ -779,7 +783,7 @@ class NativeMacOSClient implements AnalysisClient {
     );
     if (architectures.length > 1 || unknownSlices)
       limitations.push(
-        `Partial signature coverage: signature identity, hashes, designated requirement, entitlements and runtime state describe the requested ${selectedArchitecture} architecture; other slices' metadata is not returned.`,
+        `Partial signature coverage: signature identity, hashes, designated requirement, entitlements and runtime state describe the requested ${selectedArchitecture.name} architecture; other slices' metadata is not returned.`,
       );
     if (unknownSlices)
       limitations.push(
@@ -810,7 +814,7 @@ class NativeMacOSClient implements AnalysisClient {
     const states = { checked: [] as string[], unsigned: [] as string[] };
     const described =
       this.target.format === "mach-o-universal"
-        ? selectedArchitecture
+        ? selectedArchitecture.name
         : (/^Mach-O thin \(([^)\r\n]+)\)$/u.exec(parsed.format ?? "")?.[1] ??
           null);
     const observation = () =>
@@ -824,7 +828,7 @@ class NativeMacOSClient implements AnalysisClient {
         carplay: entitlementValue.carplay,
         slices: {
           described,
-          architectures,
+          architectures: architectures.map(({ name }) => name),
           unmapped: unknownSlices,
           checked: [...states.checked],
           unsigned: [...states.unsigned],
@@ -858,7 +862,7 @@ class NativeMacOSClient implements AnalysisClient {
 
   async #inspectSignatureSliceStates(
     binding: SignatureTargetBinding,
-    architectures: readonly string[],
+    architectures: readonly CodeSignArchitecture[],
     executablePaths: readonly string[],
     observation: {
       captures: NativeCommandCapture[];
@@ -870,17 +874,17 @@ class NativeMacOSClient implements AnalysisClient {
   ): Promise<Result<void, AnalysisError>> {
     const { captures, limitations, states } = observation;
     let unsignedNote: number | undefined;
-    for (const architecture of architectures) {
+    for (const { name, selector } of architectures) {
       const slice = await this.#captureSignature(
         binding,
-        ["-d", "-a", architecture, "--verbose=4"],
+        ["-d", "-a", selector, "--verbose=4"],
         signal,
         timeoutMs,
       );
       if (!slice.ok) return slice;
       captures.push(slice.value);
       if (slice.value.exitCode === 0) {
-        states.checked.push(architecture);
+        states.checked.push(name);
         continue;
       }
       const failure = codeSignCaptureFailure(
@@ -890,8 +894,8 @@ class NativeMacOSClient implements AnalysisClient {
         executablePaths,
       );
       if (failure !== null) return err(failure);
-      states.checked.push(architecture);
-      states.unsigned.push(architecture);
+      states.checked.push(name);
+      states.unsigned.push(name);
       if (unsignedNote === undefined) {
         unsignedNote = limitations.length;
         limitations.push("");

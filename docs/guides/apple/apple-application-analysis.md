@@ -213,6 +213,9 @@ codesign can select, `slices.checked` the ones whose own signing state was
 read, and `slices.unsigned` those reported unsigned. Any other slice in
 `architectures` that is not in `checked`, and any slice behind
 `unmapped: true`, has an unknown signing state.
+A slice that some codesign releases do not know by name, such as `arm64e.x1`, is
+requested by CPU type and subtype instead, so `provenance` shows
+`-a 16777228,12`.
 
 ## CarPlay detection
 

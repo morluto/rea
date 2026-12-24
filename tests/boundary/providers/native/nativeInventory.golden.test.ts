@@ -30,6 +30,8 @@ import {
 } from "../../../fixtures/nativeCommands.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 
+const CPU_TYPE_ARM = 12;
+
 const chainedImportPayload = (names: readonly string[]): Buffer => {
   const pool = Buffer.from(`\0${names.join("\0")}\0`);
   const imports = Buffer.alloc(names.length * 4);
@@ -303,7 +305,109 @@ it("retains distinct same-family FAT slices for signature coverage", async () =>
   });
 });
 
-it.each([42, 0xc1000002])(
+const inspectFatSignature = async (
+  cpus: readonly { readonly type: number; readonly subtype: number }[],
+  unsignedSelector: string,
+) => {
+  const path = join(
+    await createTestTempDirectory("rea-native-numeric-selector-"),
+    "fixture",
+  );
+  await writeFile(
+    path,
+    fatImage(
+      cpus.map((cpu) => ({
+        cpu,
+        bytes: machoImage({ cpu, wide: cpu.type !== CPU_TYPE_ARM }),
+      })),
+    ),
+  );
+  const header = parseExecutableHeader(await readFile(path), "arm64");
+  if (!header.ok || header.value.format !== "mach-o-universal")
+    throw new Error("expected universal fixture");
+  const replay = signatureRunner({
+    signed: await fixture("codesign.txt"),
+    unsigned: await fixture("dyld-inventory/codesign-unsigned.txt"),
+    entitlements: await fixture("entitlements.xml"),
+    unsignedHeader: true,
+  });
+  const selectors: (string | undefined)[] = [];
+  const runner: NativeCommandRunner = {
+    async run(tool, args, options) {
+      selectors.push(args[args.indexOf("-a") + 1]);
+      const result = await replay.run(
+        tool,
+        args.map((value) => (value === unsignedSelector ? "x86_64" : value)),
+        options,
+      );
+      return result.ok ? ok({ ...result.value, arguments: [...args] }) : result;
+    },
+  };
+  const execution = await new NativeMacOSProvider({}, runner, "darwin")
+    .createClient({
+      ...(await nativeMachoTargetForFile(path)),
+      ...header.value,
+    })
+    .execute("inspect_signature", {});
+  if (!execution.ok) throw execution.error;
+  return {
+    selectors,
+    signature: inspectSignatureSchema.parse(execution.value.result),
+  };
+};
+
+it.each([
+  ["arm64e.x1", CPU.arm64eX1, "16777228,12"],
+  ["arm64v8", { type: CPU.arm64.type, subtype: 1 }, "16777228,1"],
+  ["x86_64h", { type: CPU.x86_64.type, subtype: 8 }, "16777223,8"],
+  ["x86_64h", { type: CPU.x86_64.type, subtype: 0x80000008 }, "16777223,8"],
+  ["armv7", { type: CPU_TYPE_ARM, subtype: 9 }, "12,9"],
+] as const)(
+  "reads the signing state of an %s slice through its CPU type and subtype",
+  async (name, cpu, selector) => {
+    const { selectors, signature } = await inspectFatSignature(
+      [CPU.arm64, cpu],
+      selector,
+    );
+    expect(signature.slices).toEqual({
+      described: "arm64",
+      architectures: ["arm64", name],
+      unmapped: false,
+      checked: ["arm64", name],
+      unsigned: [name],
+    });
+    expect(selectors).toEqual(["arm64", "arm64", "arm64", "arm64", selector]);
+  },
+);
+
+it("describes a selected arm64e.x1 slice when the file has no arm64e slice", async () => {
+  const { selectors, signature } = await inspectFatSignature(
+    [CPU.x86_64, CPU.arm64eX1],
+    "x86_64",
+  );
+  expect(signature).toMatchObject({
+    signed: true,
+    slices: {
+      described: "arm64e.x1",
+      architectures: ["x86_64", "arm64e.x1"],
+      unmapped: false,
+      checked: ["x86_64", "arm64e.x1"],
+      unsigned: ["x86_64"],
+    },
+    limitations: expect.arrayContaining([
+      expect.stringContaining("requested arm64e.x1 architecture"),
+    ]),
+  });
+  expect(selectors).toEqual([
+    "16777228,12",
+    "16777228,12",
+    "16777228,12",
+    "x86_64",
+    "16777228,12",
+  ]);
+});
+
+it.each([42, 0xc1000002, 0xc000000c])(
   "reports unknown signature coverage for unmapped FAT subtype %i",
   async (subtype) => {
     const path = join(

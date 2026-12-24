@@ -145,12 +145,21 @@ describe("codeSignArchitectures", () => {
         "Mach-O universal (x86_64 arm64 x86_64)",
         baseTarget,
       ),
-    ).toEqual({ architectures: ["x86_64", "arm64"], unknownSlices: false });
+    ).toEqual({
+      architectures: [
+        { name: "x86_64", selector: "x86_64" },
+        { name: "arm64", selector: "arm64" },
+      ],
+      unknownSlices: false,
+    });
   });
 
   it("maps x86 to i386 for thin Mach-O targets without thin format prefix", () => {
     expect(codeSignArchitectures(null, baseTarget)).toEqual({
-      architectures: ["arm64", "i386"],
+      architectures: [
+        { name: "arm64", selector: "arm64" },
+        { name: "i386", selector: "i386" },
+      ],
       unknownSlices: false,
     });
   });

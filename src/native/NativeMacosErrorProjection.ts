@@ -59,7 +59,11 @@ import {
 import { createPlistNumberProjection } from "../domain/apple/plistNumbers.js";
 import { parseXmlPropertyList } from "../domain/propertyListKeys.js";
 import { plistDuplicateKeyLimitations } from "../domain/apple/plistDuplicateKeys.js";
-import { machoKnownCodeSignSelector } from "../domain/apple/machoArchitectureSelection.js";
+import {
+  codeSignArchitectureNamed,
+  machoKnownCodeSignArchitecture,
+  type CodeSignArchitecture,
+} from "../domain/apple/machoArchitectureSelection.js";
 import {
   inspectPlistSchema,
   type NativeCommandInvocation,
@@ -474,18 +478,17 @@ export const codeSignCaptureFailure = (
 export const codeSignArchitectures = (
   format: string | null,
   target: BinaryTarget,
-): { architectures: string[]; unknownSlices: boolean } => {
+): { architectures: CodeSignArchitecture[]; unknownSlices: boolean } => {
   if (target.kind === "executable" && target.format === "mach-o-universal") {
     if (target.universalSlices === undefined)
       return { architectures: [], unknownSlices: true };
     const slices = target.universalSlices;
-    const names = slices.map((_, index) =>
-      machoKnownCodeSignSelector(slices, index),
+    const known = slices.flatMap(
+      (_, index) => machoKnownCodeSignArchitecture(slices, index) ?? [],
     );
-    const known = names.filter((name): name is string => name !== undefined);
     return {
       architectures: known,
-      unknownSlices: known.length !== names.length,
+      unknownSlices: known.length !== slices.length,
     };
   }
   const universal = /^Mach-O universal \(([^)\r\n]+)\)$/u.exec(
@@ -497,7 +500,9 @@ export const codeSignArchitectures = (
       .filter((architecture) => /^[A-Za-z][A-Za-z0-9_.]*$/u.test(architecture));
     if (architectures.length > 0)
       return {
-        architectures: [...new Set(architectures)],
+        architectures: [...new Set(architectures)].map(
+          codeSignArchitectureNamed,
+        ),
         unknownSlices: false,
       };
   }
@@ -507,7 +512,7 @@ export const codeSignArchitectures = (
     return { architectures: [], unknownSlices: false };
   return {
     architectures: target.availableArchitectures.map((architecture) =>
-      architecture === "x86" ? "i386" : architecture,
+      codeSignArchitectureNamed(architecture === "x86" ? "i386" : architecture),
     ),
     unknownSlices: false,
   };
