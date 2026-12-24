@@ -14,6 +14,10 @@ export const parseGhidraJavaProperties = (
 ): Result<ReadonlyMap<string, string>, GhidraJavaPropertiesCode> => {
   const values = new Map<string, string>();
   for (const line of logicalPropertyLines(content)) {
+    if (line === null) {
+      values.set("", "");
+      continue;
+    }
     let start = 0;
     while (isPropertyWhitespace(line[start])) start += 1;
     if (start === line.length || line[start] === "#" || line[start] === "!")
@@ -49,7 +53,7 @@ export const parseGhidraJavaProperties = (
 const isPropertyWhitespace = (value: string | undefined): boolean =>
   value === " " || value === "\t" || value === "\f";
 
-function* logicalPropertyLines(content: string): Generator<string> {
+function* logicalPropertyLines(content: string): Generator<string | null> {
   let physicalStart = 0;
   let logical = "";
   let continuing = false;
@@ -80,7 +84,9 @@ function* logicalPropertyLines(content: string): Generator<string> {
       logical += continued ? line.slice(0, -1) : line;
     }
     if (!continued) {
-      yield logical;
+      yield logical === "" && continuing && physicalStart === content.length
+        ? null
+        : logical;
       logical = "";
     }
     continuing = continued;
@@ -90,7 +96,7 @@ function* logicalPropertyLines(content: string): Generator<string> {
         ? physicalEnd + 2
         : physicalEnd + 1;
   }
-  if (continuing) yield logical;
+  if (continuing) yield logical === "" ? null : logical;
 }
 
 const decodePropertyEscapes = (
