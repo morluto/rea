@@ -4714,6 +4714,7 @@
 * **native:** compare Swift demangling through CLI and packaged MCP ([#19976](https://github.com/morluto/rea/issues/19976)) ([4230ed9](https://github.com/morluto/rea/commit/4230ed971b8b4393a7f6210cbf1129dd5551916f))
 * **native:** compare UniFFI export limits and recovered interfaces across CLI and MCP ([#19796](https://github.com/morluto/rea/issues/19796)) ([ff8fc8d](https://github.com/morluto/rea/commit/ff8fc8d542f4a9d8089b6c9c2749aacae3144768))
 * **native:** preserve relocation indices across filtered MCP pages ([#19283](https://github.com/morluto/rea/issues/19283)) ([17dae8d](https://github.com/morluto/rea/commit/17dae8df3c9e3e2db6c6921a05ef6bc788f17fd9))
+* **native:** run real codesign checks with the caller's environment ([#24086](https://github.com/morluto/rea/issues/24086)) ([789db75](https://github.com/morluto/rea/commit/789db75d31ac686c68110675b8c018e0d95d50c2))
 * **native:** share the exited-command cleanup fixture ([8fd51c9](https://github.com/morluto/rea/commit/8fd51c9f52960956deeb476fcccd11c2b545641b))
 * **native:** skip xcrun toolchain cases when the host ignores them ([#18087](https://github.com/morluto/rea/issues/18087)) ([45e71e0](https://github.com/morluto/rea/commit/45e71e0a4c6e61828b75b38f6c282a44d8a1490d))
 * **nix:** boot the REA module in an isolated NixOS guest ([#23616](https://github.com/morluto/rea/issues/23616)) ([86413b3](https://github.com/morluto/rea/commit/86413b358d68a3f2d0fdd7f3d5ec345f929c93ed))
