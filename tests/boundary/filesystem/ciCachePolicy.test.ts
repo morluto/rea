@@ -710,6 +710,19 @@ const npmInstall = (name: string) => {
   return { job, install, id };
 };
 
+const npmWorkerJobs = [
+  "static",
+  "static-deep",
+  "test-source",
+  "test-shard",
+  "test-shard-broad",
+  "reverse-tools-quality",
+  "build",
+  "package-e2e",
+  "reconstruction-readiness",
+  "docs",
+];
+
 it("limits npm workers to one only on exact Linux ARM64 cache hits", async () => {
   const action = await readAction();
   const hit = z.string().parse(action.outputs["cache-hit"]?.value);
@@ -728,18 +741,7 @@ it("limits npm workers to one only on exact Linux ARM64 cache hits", async () =>
     }
   }
 
-  for (const name of [
-    "static",
-    "static-deep",
-    "test-source",
-    "test-shard",
-    "test-shard-broad",
-    "reverse-tools-quality",
-    "build",
-    "package-e2e",
-    "reconstruction-readiness",
-    "docs",
-  ]) {
+  for (const name of npmWorkerJobs) {
     const { job, install, id } = npmInstall(name);
     const { UV_THREADPOOL_SIZE: workers } = z
       .object({ UV_THREADPOOL_SIZE: z.string() })
@@ -1233,44 +1235,33 @@ it("publishes each hosted npm download cache from one writer", async () => {
   });
 });
 
-it("limits the portable report install heap only on exact cache hits", () => {
-  const { job, install, id } = npmInstall("test");
-  expect(job?.["runs-on"]).toBe("ubuntu-24.04-arm");
-  expect(job?.env?.NODE_OPTIONS).toBeUndefined();
-  const { NODE_OPTIONS: expression } = z
-    .object({ NODE_OPTIONS: z.string() })
-    .parse(install?.env);
-  const options = (hit: string) =>
-    evaluatePolicy(expression, {
-      steps: { [id]: { outputs: { "cache-hit": hit } } },
-    });
-  expect(options("true")).toBe("--max-semi-space-size=16");
-  expect(options("false")).toBe("");
-  expect(options("")).toBe("");
-});
-
-it("limits the npm heap only on exact macOS download cache hits", () => {
-  for (const name of ["package-e2e", "apple-artifacts"]) {
+it("tunes npm semi-spaces only on warm ARM64 Linux and macOS installs", () => {
+  expect(npmInstall("test").job?.["runs-on"]).toBe("ubuntu-24.04-arm");
+  for (const name of [...npmWorkerJobs, "test", "apple-artifacts"]) {
     const { job, install, id } = npmInstall(name);
     const { NODE_OPTIONS: expression } = z
       .object({ NODE_OPTIONS: z.string() })
       .parse(install?.env);
     const inherited = name === "package-e2e" ? "--max-old-space-size=1024" : "";
     expect(job?.env?.NODE_OPTIONS ?? "").toBe(inherited);
-    const options = (os: string, hit: string) =>
+    const options = (os: string, arch: string, hit: string) =>
       evaluatePolicy(expression, {
         env: { NODE_OPTIONS: inherited },
-        runner: { os },
+        runner: { os, arch },
         steps: { [id]: { outputs: { "cache-hit": hit } } },
       });
-    expect(options("macOS", "true")).toBe(
+    const tuned =
       name === "package-e2e"
         ? "--max-semi-space-size=16 --max-old-space-size=1024"
-        : "--max-semi-space-size=16",
-    );
-    expect(options("macOS", "false")).toBe(inherited);
-    expect(options("macOS", "")).toBe(inherited);
-    expect(options("Linux", "true")).toBe(inherited);
+        : "--max-semi-space-size=16";
+    for (const os of ["macOS", "Linux"]) {
+      expect(options(os, "ARM64", "true")).toBe(tuned);
+      expect(options(os, "ARM64", "false")).toBe(inherited);
+      expect(options(os, "ARM64", "")).toBe(inherited);
+    }
+    expect(options("macOS", "X64", "true")).toBe(tuned);
+    expect(options("Linux", "X64", "true")).toBe(inherited);
+    expect(options("Windows", "ARM64", "true")).toBe(inherited);
   }
 });
 
