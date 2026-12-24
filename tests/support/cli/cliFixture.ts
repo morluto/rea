@@ -1,4 +1,4 @@
-import { resolve } from "node:path";
+import { isAbsolute, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import {
   classifyCliEntrypoint,
@@ -194,6 +194,36 @@ export const createTestCli = (
   },
 });
 
+export const actionsCompileCache = (
+  environment: NodeJS.ProcessEnv,
+): string | undefined => {
+  const cache = environment.NODE_COMPILE_CACHE;
+  if (
+    environment.GITHUB_ACTIONS === "true" &&
+    cache !== undefined &&
+    isAbsolute(cache) &&
+    environment.NODE_V8_COVERAGE === undefined &&
+    environment.NODE_DISABLE_COMPILE_CACHE !== "1"
+  )
+    return cache;
+  return undefined;
+};
+
+export const withCliCompileCache = async (
+  environment: NodeJS.ProcessEnv,
+  use: (cache: string) => Promise<void>,
+): Promise<void> => {
+  const cache = actionsCompileCache(environment);
+  if (cache !== undefined) return use(cache);
+
+  const workspace = await createTestWorkspace("rea-cli-compile-cache-");
+  try {
+    await use(workspace.path("node-compile"));
+  } finally {
+    await removeTestWorkspace(workspace.root);
+  }
+};
+
 export const cliTest = processTest.extend<{
   $test: { cli: TestCli };
   $file: {
@@ -205,14 +235,7 @@ export const cliTest = processTest.extend<{
 }>({
   cliCompileCache: [
     // oxlint-disable-next-line no-empty-pattern -- Vitest parses fixture dependencies from object destructuring.
-    async ({}, use) => {
-      const workspace = await createTestWorkspace("rea-cli-compile-cache-");
-      try {
-        await use(workspace.path("node-compile"));
-      } finally {
-        await removeTestWorkspace(workspace.root);
-      }
-    },
+    async ({}, use) => withCliCompileCache(process.env, use),
     { scope: "worker" },
   ],
   cliHome: [
