@@ -559,9 +559,11 @@ const proveBootstrapExternals = (
   const externals = new Map<string, JavaScriptModuleOrigin | null>();
   for (const { property, factory } of factories) {
     const key = modulePropertyName(property);
-    const specifier = integrity.replacedKeys.has(key)
-      ? undefined
-      : externalSpecifier(factory, state);
+    const specifier =
+      integrity.replacedKeys.has(key) ||
+      integrity.cachedKeys?.has(key) === false
+        ? undefined
+        : externalSpecifier(factory, state);
     if (externals.has(key)) externals.set(key, null);
     else externals.set(key, specifier ?? null);
   }
