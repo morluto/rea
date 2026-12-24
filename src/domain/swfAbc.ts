@@ -56,24 +56,26 @@ const readPools = (
       const name = input.index(strings);
       const builtin =
         kind === 8 && name === "http://adobe.com/AS3/2006/builtin";
-      return kind === 22 || kind === 23 || kind === 8
-        ? { kind, name, builtin }
-        : null;
+      return { kind, name, builtin };
     },
   );
-  const packageSets = readPool(
+  const namespaceSets = readPool(
     input,
-    null as (typeof namespaces)[number],
+    null as (typeof namespaces)[number] | "multiple",
     () => {
       const count = input.uint();
-      let packageName: (typeof namespaces)[number] = null;
-      input.repeat(count, () => {
+      if (count === 1) {
         const ns = input.index(namespaces);
-        if (count === 1 && ns?.kind === 22) packageName = ns;
+        return ns?.kind === 22 ? ns : null;
+      }
+      let valid = count > 1;
+      input.repeat(count, () => {
+        if (!input.index(namespaces)) valid = false;
       });
-      return packageName;
+      return valid ? "multiple" : null;
     },
   );
+  const multinameKeys = new Map<number, string>();
   const internalNames = new Map<number, string>();
   const indexedNames = new Set<number>();
   const qualifiedNames = new Set<number>();
@@ -92,14 +94,16 @@ const readPools = (
         const set = kind === 9 || kind === 14;
         const single = set ? null : input.index(namespaces);
         const name = input.index(strings);
-        const ns = set ? input.index(packageSets) : single;
+        const ns = set ? input.index(namespaceSets) : single;
         if (ns === null || !name || kind === 13 || kind === 14) return null;
-        if (ns.kind === 23) {
+        if (ns === "multiple" || ns.kind === 23) {
           if (!budget.tryCharge(16))
             throw new ScriptStop("limited", input.offset);
-          internalNames.set(id, name);
+          const keys = ns === "multiple" ? multinameKeys : internalNames;
+          keys.set(id, name);
           return null;
         }
+        if (ns.kind !== 22 && ns.kind !== 8) return null;
         if (!budget.tryCharge(ns.name.length + name.length + 1))
           throw new ScriptStop("limited", input.offset);
         if (ns.builtin) builtinNames.set(id, name);
@@ -131,10 +135,12 @@ const readPools = (
       case 18:
         break;
       case 27:
-      case 28:
-        if (input.index(packageSets)?.name === "" && kind === 27)
+      case 28: {
+        const ns = input.index(namespaceSets);
+        if (kind === 27 && ns !== "multiple" && ns?.name === "")
           indexedNames.add(id);
         break;
+      }
       case 29:
         types.set(id, readTypeName(input, budget));
         break;
@@ -164,6 +170,7 @@ const readPools = (
     qualifiedNames,
     ...(builtinNames.size ? { builtinNames } : {}),
     ...(publicKeywords.size ? { publicKeywords } : {}),
+    ...(multinameKeys.size ? { multinameKeys } : {}),
     ...(runtimeNames.size ? { runtimeNames } : {}),
     ...(indexedNames.size ? { indexedNames } : {}),
   };
@@ -184,11 +191,18 @@ const readMethod = (
 ) => {
   const count = input.uint();
   const return_type = declaredType(input, pools);
-  const parameters: NonNullable<Decoded["methods"][number]["parameters"]> = [];
+  const parameters: {
+    name: string | null;
+    typeIndex: number;
+    default_value?: ReturnType<typeof abcDefaultValue>;
+  }[] = [];
   reserve(32);
   input.repeat(count, () => {
     reserve(32);
-    parameters.push({ name: null, declared_type: declaredType(input, pools) });
+    const typeIndex = input.uint();
+    if (pools.names[typeIndex] === undefined)
+      throw new ScriptStop("malformed", input.offset);
+    parameters.push({ name: null, typeIndex });
   });
   const name = input.index(pools.strings);
   const flags = input.byte();
@@ -259,7 +273,7 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
     record: boolean,
     length = input.uint(),
     slots?: Map<number, ActivationSlot>,
-    parameterCopies = false,
+    parameterCopies?: readonly { typeIndex: number }[],
   ) => {
     const rows: Decoded["classes"][number]["instance_traits"] = [];
     const kinds = [
@@ -298,12 +312,11 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
           id <= length &&
           !index &&
           slotName &&
+          (!typeIndex ||
+            (declared_type && publicNames.get(declared_type) === typeIndex)) &&
           (parameterCopies
-            ? !typeIndex
-            : publicNames.get(slotName) === nameIndex &&
-              (!typeIndex ||
-                (declared_type &&
-                  publicNames.get(declared_type) === typeIndex)))
+            ? !typeIndex || parameterCopies[id - 1]?.typeIndex === typeIndex
+            : publicNames.get(slotName) === nameIndex)
         ) {
           reserve(32);
           slots.set(id, { name: slotName, type: declared_type, typeIndex });
@@ -401,10 +414,10 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
     return {
       method_index,
       name: keep(signature.name),
-      parameters: signature.parameters.map((parameter) => ({
+      parameters: signature.parameters.map(({ typeIndex, ...parameter }) => ({
         ...parameter,
         name: keep(parameter.name),
-        declared_type: keep(parameter.declared_type),
+        declared_type: keep(declaredType(input, pools, typeIndex)),
       })),
       return_type: keep(signature.return_type),
       ...(signature.argument_array
@@ -452,7 +465,9 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
       bodyTraits > 0 &&
       bodyTraits === method.parameters.length &&
       bodyTraits * 5 <= handler.start &&
-      !method.argument_array;
+      !method.argument_array
+        ? method.parameters
+        : undefined;
     const slots =
       start !== undefined || parameterCopies
         ? new Map<number, ActivationSlot>()
@@ -480,7 +495,7 @@ const decodeAbc = (input: AbcCursor, budget: Budget): Decoded => {
                       owner: method_index,
                       start,
                       slots,
-                      parameters: method.parameters,
+                      parameters: signature.parameters,
                     },
                   }
                 : {}),

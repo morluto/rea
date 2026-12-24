@@ -51,7 +51,9 @@ const staticFunctions = (
   { definition, names, owner }: ClassExport,
   { maxStack, methodCount }: ExportLimits,
   lexical: (text: string) => string,
+  strings: readonly string[],
 ) => {
+  cursor.skipDebug(strings);
   if (cursor.reader.bytes[cursor.offset] !== 0x2a) return [];
   const shadows = (name: string | null) =>
     name === "AVM2" || name === "Function";
@@ -105,6 +107,7 @@ const staticFunctions = (
     const line = `  static var ${slot}:Function = ${lexical("AVM2")}.newfunction(${method});`;
     source.charge(line);
     lines.push(line);
+    cursor.skipDebug(strings);
   }
   return lines;
 };
@@ -148,7 +151,7 @@ export const classDeclaration = (
   if (cursor.byte() !== 0x58 || cursor.uint() !== index) return false;
   const functions = isInterface
     ? []
-    : staticFunctions(cursor, source, record, limits, lexical);
+    : staticFunctions(cursor, source, record, limits, lexical, strings);
   if (
     (!isInterface && cursor.byte() !== 0x1d) ||
     cursor.byte() !== 0x68 ||

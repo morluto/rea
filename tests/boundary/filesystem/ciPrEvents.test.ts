@@ -234,7 +234,7 @@ it("checks new comments against the tested merge parent before restoring the sta
     if: "github.event_name == 'pull_request'",
     env: { PR_HEAD: "${{ github.event.pull_request.head.sha }}" },
     run: expect.stringContaining(
-      'test "$(git rev-parse HEAD^2)" = "${PR_HEAD:?}"\nnpm run lint:comments -- --staged HEAD^1',
+      'test "$(git rev-parse HEAD^2)" = "${PR_HEAD:?}"\nnode --run lint:comments -- --staged HEAD^1',
     ),
   });
   expect(steps.findIndex((step) => step.id === "static-cache")).toBeGreaterThan(
@@ -251,6 +251,7 @@ it("checks the whole push and comments carried over from a cancelled push", asyn
     if: "github.event_name == 'push' && inputs.source_sha == ''",
     env: { PUSH_BASE: "${{ github.event.before }}" },
   });
+  expect(step?.run).toContain('node --run lint:comments -- --staged "$1"');
   expect(steps.findIndex((item) => item.id === "static-cache")).toBeGreaterThan(
     index,
   );
