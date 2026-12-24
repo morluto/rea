@@ -726,6 +726,7 @@ it("limits npm workers to one only on exact Linux ARM64 cache hits", async () =>
     "test-shard-broad",
     "reverse-tools-quality",
     "build",
+    "package-e2e",
     "reconstruction-readiness",
     "docs",
   ]) {
@@ -744,15 +745,19 @@ it("limits npm workers to one only on exact Linux ARM64 cache hits", async () =>
     }
     const pool = (arch: string, value: string, os = "Linux") =>
       evaluatePolicy(workers, {
+        env: job?.env ?? {},
         runner: { os, arch },
         steps: { [id]: { outputs: { "cache-hit": value } } },
       });
+    const fallback = name === "package-e2e" ? "2" : "4";
     expect(pool("ARM64", "true")).toBe("1");
-    expect(pool("X64", "true")).toBe("4");
+    expect(pool("X64", "true")).toBe(fallback);
     expect(pool("ARM64", "true", "macOS")).toBe("4");
-    expect(pool("ARM64", "false")).toBe("4");
-    expect(pool("ARM64", "")).toBe("4");
-    expect(job).not.toHaveProperty("env.UV_THREADPOOL_SIZE");
+    expect(pool("X64", "", "macOS")).toBe("4");
+    expect(pool("ARM64", "false")).toBe(fallback);
+    expect(pool("ARM64", "")).toBe(fallback);
+    if (name !== "package-e2e")
+      expect(job).not.toHaveProperty("env.UV_THREADPOOL_SIZE");
   }
 });
 
@@ -1223,18 +1228,10 @@ it("publishes each hosted npm download cache from one writer", async () => {
   });
 });
 
-it("limits the larger npm ci worker pool to native macOS package installs", () => {
+it("keeps the package verifier's worker pool independent of npm ci", () => {
   const ci = workflows.find(({ file }) => file === "ci.yml");
   const job = ci?.workflow.jobs?.["package-e2e"];
   expect(job?.env?.UV_THREADPOOL_SIZE).toBe("2");
-  const install = job?.steps?.find((step) => step.run === "npm ci");
-  const { UV_THREADPOOL_SIZE: workers } = z
-    .object({ UV_THREADPOOL_SIZE: z.string() })
-    .parse(install?.env);
-  const pool = (os: string) =>
-    evaluatePolicy(workers, { runner: { os }, env: job?.env });
-  expect(pool("macOS")).toBe("4");
-  expect(pool("Linux")).toBe("2");
   const verify = job?.steps?.find(
     (step) => step.run === "npm run verify:package",
   );
