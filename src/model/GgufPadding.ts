@@ -31,10 +31,11 @@ export class GgufPaddingCheck {
   }
 
   get limitations(): string[] {
+    const bound = this.#next < this.ranges.length ? "At least " : "";
     return this.#first === null
       ? []
       : [
-          `${String(this.#nonzero)} nonzero byte(s) in GGUF alignment padding, the first at offset ${String(this.#first)}, were not decoded. GGUF pads with zero bytes.`,
+          `${bound}${String(this.#nonzero)} nonzero byte(s) in GGUF alignment padding, the first at offset ${String(this.#first)}, were not decoded. GGUF pads with zero bytes.`,
         ];
   }
 }

@@ -557,13 +557,16 @@ export class ModelArtifactProvider implements ModelArtifactPort {
       metadata: "complete",
       tensors: "complete",
     };
-    const header_length = reader.position;
     const padding = new GgufPaddingCheck(padding_ranges);
-    const hashes = await reader.finish(input.hash === "full", padding);
+    const hashes = await reader
+      .finish(input.hash === "full", padding)
+      .finally(() => {
+        partial.limitations.push(...padding.limitations);
+      });
     return {
       ...parsed,
       format,
-      header_length,
+      header_length: reader.position,
       ...hashes,
       unindexed_bytes:
         parsed.unindexed_bytes === null

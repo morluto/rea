@@ -126,6 +126,8 @@ that defeats filesystem metadata checks.
 If full-file hashing fails or is cancelled after either format's header has
 been validated, partial Evidence retains the parsed metadata and tensor directory.
 Header coverage is complete; digests and final file identity remain unknown.
+Nonzero GGUF padding found before the interruption is kept as a limitation, with
+"At least" before the count when some padding was not reached.
 Safetensors header parsing is atomic, so interruption before validation does not
 expose unvalidated JSON rows.
 
