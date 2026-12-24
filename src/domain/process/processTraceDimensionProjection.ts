@@ -13,6 +13,7 @@ export const dimensionsForTraceSources = (
     else if (source === "lifecycle") dimensions.add("exit");
     else if (source === "filesystem") dimensions.add("filesystem");
     else if (source === "process") dimensions.add("process");
+    else if (source === "process_events") dimensions.add("process_events");
   }
   return dimensions;
 };
@@ -46,6 +47,7 @@ export const traceCoversObservedDimension = (
     case "interaction":
     case "filesystem":
     case "process":
+    case "process_events":
       return sources.has(dimension);
   }
 };

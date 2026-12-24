@@ -82,7 +82,7 @@ const scopesFor = (
       if (source.startsWith("terminal_")) return "terminal";
       if (source === "lifecycle") return "exit";
       if (source === "filesystem") return "filesystem";
-      if (source === "process") return "process";
+      if (source === "process" || source === "process_events") return source;
       return "interaction";
     }),
   );

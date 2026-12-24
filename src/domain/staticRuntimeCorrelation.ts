@@ -292,7 +292,7 @@ const correlate = (
     ["mappings", mappingIndex, "static", "selector"],
   );
   const process = runtimeEvidence.result;
-  const runtimeStatus = process[mapping.runtime.dimension];
+  const runtimeStatus = process[mapping.runtime.dimension] ?? "unknown";
   const pattern = observedPattern(selectedStatic, runtimeStatus);
   const classification =
     pattern === "unknown" || pattern === "truncated"

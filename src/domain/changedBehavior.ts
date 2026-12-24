@@ -255,9 +255,10 @@ const processFindings = (
     ["exit", result.exit, "runtime"],
     ["filesystem", result.filesystem, "resource"],
     ["process", result.process, "runtime"],
+    ["process_events", result.process_events, "runtime"],
   ] as const;
   const findings = dimensions.flatMap(([dimension, status, scope]) =>
-    status === "unchanged"
+    status === undefined || status === "unchanged"
       ? []
       : [
           makeFinding({

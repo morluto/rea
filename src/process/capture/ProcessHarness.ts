@@ -29,6 +29,11 @@ import type {
   TerminalFrame,
   ProcessCaptureRootProcess,
 } from "../../domain/process/processCapture.js";
+import {
+  ProcessTreeCapture,
+  type StartProcessObserver,
+} from "./ProcessTreeCapture.js";
+import { createTerminalExitLatch } from "./TerminalExitLatch.js";
 import { startProcessSampler } from "./ProcessSampling.js";
 import { AbortedWait, waitForAbortable } from "../AbortablePromise.js";
 import {
@@ -98,6 +103,7 @@ import { monotonicProcessCaptureClock } from "./ProcessCaptureClock.js";
 interface StartedCaptureRuntime {
   readonly renderer: TerminalRenderer;
   readonly terminal: IPty;
+  readonly onExit: IPty["onExit"];
   readonly started: number;
   readonly startedAt: Date;
   readonly executableIdentity: ReturnType<typeof observeLaunchedExecutable>;
@@ -232,6 +238,20 @@ export const capturedRootProcess = (
               : identity.reason,
         };
 
+const closeProcessTree = async (
+  processTree: ProcessTreeCapture,
+  observations: ProcessCaptureObservationBuffer | undefined,
+  resourceScope: ProcessCaptureResourceScope,
+): Promise<ProcessCaptureError | undefined> => {
+  const value = await processTree.finish(true);
+  if (observations !== undefined)
+    observations.process_tree = { state: "available", value };
+  const failure = await processTree.close();
+  if (processTree.retainedLease !== undefined)
+    resourceScope.retain(processTree.retainedLease);
+  return failure;
+};
+
 const cleanupFailedStartup = async (options: {
   readonly cause: unknown;
   readonly timers: Set<ProcessTimer>;
@@ -249,7 +269,13 @@ const cleanupFailedStartup = async (options: {
   readonly temporaryRoot: string;
   readonly resourceScope: ProcessCaptureResourceScope;
   readonly inspectionFailures: Set<ProcessCaptureInspectionFailure>;
+  readonly processTree: ProcessTreeCapture;
 }): Promise<never> => {
+  const observerFailure = await closeProcessTree(
+    options.processTree,
+    options.observations,
+    options.resourceScope,
+  );
   const sampledProcessGroupIds =
     options.terminal !== undefined &&
     options.observations?.process_samples.state === "available"
@@ -271,7 +297,15 @@ const cleanupFailedStartup = async (options: {
     ...(options.cleanupHost === undefined ? {} : { host: options.cleanupHost }),
   };
   const cleanupOutcome = await options.resourceScope.release(cleanupOptions);
-  let cause = options.cause;
+  let cause =
+    observerFailure === undefined
+      ? options.cause
+      : retainSecondaryInspectionFailure(
+          options.cause,
+          observerFailure,
+          options.resourceScope,
+          options.inspectionFailures,
+        );
   if (options.terminalObservation !== undefined) {
     const terminal = await options.terminalObservation.complete();
     if (!terminal.ok)
@@ -289,6 +323,7 @@ const cleanupFailedStartup = async (options: {
         ...(options.terminal === undefined
           ? {}
           : { rootPid: options.terminal.pid }),
+        eventPids: options.processTree.pids,
       },
     );
   }
@@ -313,6 +348,8 @@ const createTerminalRenderer = (
   });
 
 interface StartCaptureRuntimeOptions {
+  readonly processTree: ProcessTreeCapture;
+  readonly startObserver?: StartProcessObserver | undefined;
   readonly scenario: ProcessScenario;
   readonly hostEnvironment: Readonly<Record<string, string | undefined>>;
   readonly hostPlatform: NodeJS.Platform;
@@ -360,12 +397,18 @@ const startCaptureRuntime = async (
       undefined,
       options.resourceScope,
     );
-    const startedAt = new Date();
-    const started = monotonicProcessCaptureClock();
-    let lastOutput = started;
+    await options.processTree.prepare({
+      platform: options.hostPlatform,
+      temporaryRoot: options.temporaryRoot,
+      signal: options.signal,
+      start: options.startObserver,
+    });
+    let startedAt = new Date();
+    let started = monotonicProcessCaptureClock();
     const identifiers = createProcessIdentifierLookup(
       options.samples,
       () => terminal?.pid ?? -1,
+      options.processTree.pids,
     );
     const normalizeText = createBoundedProcessTextNormalizer(
       scenario,
@@ -391,22 +434,36 @@ const startCaptureRuntime = async (
       options.recordEvent,
     );
     assertNotCancelled(options.signal);
-    terminal = spawn(scenario.executable, [...scenario.arguments], {
+    const launch = options.processTree.launchObserver?.launch(
+      scenario.executable,
+      scenario.arguments,
+    ) ?? {
+      executable: scenario.executable,
+      arguments: scenario.arguments,
+    };
+    terminal = spawn(launch.executable, [...launch.arguments], {
       cwd: scenario.working_directory,
       env: makeProcessCaptureEnvironment(options),
       cols: scenario.terminal.columns,
       rows: scenario.terminal.rows,
       name: "xterm-256color",
     });
+    const spawned = terminal;
+    const onExit: IPty["onExit"] =
+      options.processTree.launchObserver === undefined
+        ? (listener) => spawned.onExit(listener)
+        : createTerminalExitLatch(spawned);
     options.onSpawn(terminal.pid);
     options.observationBuffer.target_pid = {
       state: "available",
       value: scenario.normalization.pids ? 1 : terminal.pid,
     };
-    const executableIdentity = observeLaunchedExecutable(
-      scenario.executable,
-      selectedExecutable,
-    );
+    if (options.processTree.launchObserver !== undefined) {
+      await options.processTree.attach(terminal.pid, options.signal);
+      startedAt = new Date();
+      started = monotonicProcessCaptureClock();
+    }
+    let lastOutput = started;
     const terminalRetention = captureTerminalFrames({
       ...options,
       terminal,
@@ -439,6 +496,11 @@ const startCaptureRuntime = async (
       renderer,
       started,
     });
+    await options.processTree.release(terminal.pid, options.signal);
+    const executableIdentity = observeLaunchedExecutable(
+      scenario.executable,
+      selectedExecutable,
+    );
     rootIdentity = retainRootIdentity(
       terminal.pid,
       options.runId,
@@ -457,6 +519,7 @@ const startCaptureRuntime = async (
     return {
       renderer,
       terminal,
+      onExit,
       ownershipEvidence,
       started,
       startedAt,
@@ -511,6 +574,7 @@ const startCaptureRuntime = async (
       temporaryRoot: options.temporaryRoot,
       resourceScope: options.resourceScope,
       inspectionFailures: options.inspectionFailures,
+      processTree: options.processTree,
     });
   }
 };
@@ -589,6 +653,7 @@ const finishProcessRun = async (options: {
   readonly executionFailure: unknown;
   readonly observations?: ProcessCaptureObservationBuffer;
   readonly rootPid?: number;
+  readonly processTree: ProcessTreeCapture;
   readonly progress: ProcessCaptureProgressTracker;
   readonly progressCounts: () => ProcessCaptureProgressCounts;
   readonly resourceScope: ProcessCaptureResourceScope;
@@ -619,6 +684,18 @@ const finishProcessRun = async (options: {
     executionFailure = retainSecondaryInspectionFailure(
       executionFailure,
       inspection,
+      options.resourceScope,
+      options.inspectionFailures,
+    );
+  const observerFailure = await closeProcessTree(
+    options.processTree,
+    options.observations,
+    options.resourceScope,
+  );
+  if (observerFailure !== undefined)
+    executionFailure = retainSecondaryInspectionFailure(
+      executionFailure,
+      observerFailure,
       options.resourceScope,
       options.inspectionFailures,
     );
@@ -690,7 +767,11 @@ const finishProcessRun = async (options: {
   const partialContext =
     rootPid === undefined
       ? { scenario: options.scenario }
-      : { scenario: options.scenario, rootPid };
+      : {
+          scenario: options.scenario,
+          rootPid,
+          eventPids: options.processTree.pids,
+        };
   if (executionFailure === undefined && options.signal?.aborted)
     executionFailure = processCaptureCancelled(options.signal.reason);
   return resolveProcessResult(
@@ -703,6 +784,7 @@ const finishProcessRun = async (options: {
 };
 
 const completeCapture = async (options: {
+  readonly processTree: ProcessTreeCapture;
   readonly timers: ReadonlySet<ProcessTimer>;
   readonly scenario: ProcessScenario;
   readonly hostPlatform: NodeJS.Platform;
@@ -760,6 +842,7 @@ const completeCapture = async (options: {
   for (const timer of options.timers) timer.cancel();
   const sampling = await runtime.stopSampler();
   const samplingPartial = sampling.partial;
+  const processTree = await options.processTree.finish(false);
   await settleProcessCaptureJournal(options.eventJournal);
   assertNotCancelled(options.signal);
   let after: Awaited<ReturnType<typeof snapshotRoots>>;
@@ -865,6 +948,8 @@ const completeCapture = async (options: {
     },
     scenario,
     rootPid: runtime.terminal.pid,
+    processTree,
+    eventPids: options.processTree.pids,
     samplingPartial,
     renderedFrames,
     interactions: options.interactions,
@@ -904,6 +989,7 @@ const runProcessScenario = async (
   cleanupHost?: ProcessCaptureCleanupHost,
   progress?: ProcessCaptureProgress,
   finalizationHost?: FinalizationHost,
+  startObserver?: StartProcessObserver,
 ): Promise<ProcessCapture> => {
   const progressTracker = createProcessCaptureProgressTracker(progress);
   const frames: TerminalFrame[] = [];
@@ -956,6 +1042,7 @@ const runProcessScenario = async (
   const journal = createProcessCaptureJournal();
   const { entries: eventJournal, recordEvent } = journal;
   recordEvent("filesystem_checkpoints", 0);
+  const processTree = new ProcessTreeCapture(scenario, recordEvent);
   const observations = createProcessCaptureObservationBuffer({
     frames,
     interactions,
@@ -974,6 +1061,8 @@ const runProcessScenario = async (
 
   try {
     runtime = await startCaptureRuntime({
+      processTree,
+      startObserver,
       scenario,
       hostEnvironment,
       hostPlatform,
@@ -999,7 +1088,10 @@ const runProcessScenario = async (
     });
     stopSampler = runtime.stopSampler;
     const exit = await awaitTerminalExit({
-      terminal: runtime.terminal,
+      terminal: {
+        onExit: runtime.onExit,
+        kill: (killSignal) => runtime?.terminal.kill(killSignal),
+      },
       scenario,
       started: runtime.started,
       lastOutput: runtime.lastOutput,
@@ -1038,6 +1130,7 @@ const runProcessScenario = async (
       value: captureExitObservation(exit),
     };
     capture = await completeCapture({
+      processTree,
       timers,
       scenario,
       hostPlatform,
@@ -1066,6 +1159,7 @@ const runProcessScenario = async (
   }
   return finishProcessRun({
     runtime,
+    processTree,
     timers,
     runId,
     captureBaseline: ownershipBaseline,
@@ -1097,6 +1191,7 @@ export const captureProcessScenario = async (
   progress?: ProcessCaptureProgress,
   resourceScope?: ProcessCaptureResourceScope,
   finalizationHost?: FinalizationHost,
+  startObserver?: StartProcessObserver,
 ): Promise<Result<ProcessCapture, ProcessCaptureError | AnalysisError>> => {
   const unsupported = processCaptureHostRefusal(platform);
   if (unsupported !== undefined) return err(unsupported);
@@ -1121,6 +1216,7 @@ export const captureProcessScenario = async (
         cleanupHost,
         progress,
         finalizationHost,
+        startObserver,
       );
       return ok(capture);
     } catch (cause: unknown) {

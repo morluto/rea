@@ -110,6 +110,9 @@ lists compare as `unchanged`, a short-lived child could have started and exited
 between observations. The comparison reports unknown process-tree event
 coverage in `limitations` and lists each distinct reason once. This also applies
 to saved captures that recorded sampling without a written warning.
+`process_events` is a separate verdict for captures that carry
+[process-tree events](#process-tree-events). It never changes the sampled
+`process` verdict.
 
 The MCP tool accepts each complete capture inline or as an exact
 `{"kind":"retained-evidence","evidence_id":"ev_..."}` reference to capture
@@ -478,6 +481,68 @@ sampling cannot prove that every short-lived or detached descendant was seen.
 
 The target is the session leader of the capture PTY. When that leader exits, the terminal delivers SIGHUP to processes that are still in its foreground process group, as `script -c` and `ssh -t` do. A child that should outlive the target has to leave the group, for example with `setsid`, or ignore SIGHUP. This hangup comes from the terminal, not from REA's owned-process cleanup. POSIX
 captures record it as a limitation; native Windows capture is unavailable.
+
+### Process-tree events
+
+Sampling reads the process table at intervals, so it can miss a child that
+starts and exits between two reads. On Linux, REA can also record process starts,
+execs, exits and reparenting from kernel events. Captures keep both: samples stay
+in `process_samples`, and events are in `process_tree`.
+
+This requires the Linux process observer, a small helper built from
+`native/linux/src/process_observer.c` with
+`npm run build:linux-process-observer`. It is not part of the npm
+package, so an installed REA reports `observer_missing` and keeps sampling.
+The observer needs Linux 6.0 or later and a kernel that lets the current user
+open software performance events for its own processes, which
+`kernel.perf_event_paranoid` values of `2` or lower do. Some distributions
+default to a stricter value, and containers can block the call. REA does not
+change that setting, request privileges or trace other processes.
+
+With the observer available, REA starts the terminal with the helper. The helper
+waits until event collection is attached to its own process, then replaces itself
+with the selected command. The command keeps the same PID, arguments,
+environment, working directory and terminal, and its first child is observed. If
+collection is refused, the command runs with sampling only. If the observer fails
+before it confirms that the command started, the capture fails. A later failure
+keeps the capture without events. REA never starts the command a second time.
+
+`process_tree.coverage` states what the events can prove:
+
+| `state`       | `completeness` | Meaning                                                                         |
+| ------------- | -------------- | ------------------------------------------------------------------------------- |
+| `observed`    | `complete`     | Every event from the first instruction of the command to the end of collection. |
+| `observed`    | `partial`      | Events are missing; `gaps` gives the reasons.                                   |
+| `unavailable` |                | No events; `reason` and `detail` explain why.                                   |
+
+An empty `events` list proves that no child started only when completeness is
+`complete`. A capture without `process_tree` predates this observation, and its
+event coverage is unknown.
+
+| Unavailable `reason` | Meaning                                                     |
+| -------------------- | ----------------------------------------------------------- |
+| `unsupported_host`   | The host has no event observer, such as macOS.              |
+| `observer_missing`   | The helper is not installed.                                |
+| `observer_invalid`   | The helper does not match its manifest or this REA version. |
+| `observation_denied` | The kernel refused event collection.                        |
+| `observer_failed`    | The helper stopped or broke its protocol.                   |
+
+Each event names a `process`, an identifier within this capture. `1` is the
+command itself, whose own exit stays in `exit`. PIDs appear only with
+`normalization.pids: false`. `basis: "reported"` marks a kernel record.
+`reparent` events have `basis: "derived"`: REA infers them when a process
+outlives its creator and exits under a different parent, so they carry an
+interval instead of an exact time. When the records do not settle the parent,
+`gaps` contains `parent_unresolved`. A descendant that runs a set-user-ID program
+leaves observation at that point, reported as `privileged_exec`. Collection keeps
+at most 16,384 records per capture, a fixed limit reported as `record_limit`.
+Thread creation and process renames are not events.
+
+Comparison matches events by their position in the process tree, not by PID or
+time. `process_events` is `unknown` unless both captures have complete coverage, and
+absent when neither capture observed events.
+Events describe what happened; they never authorize REA to signal a process.
+Cleanup continues to use the ownership checks described below.
 
 ### Finalization interval
 

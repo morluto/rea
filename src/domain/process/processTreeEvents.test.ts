@@ -1,0 +1,331 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  compareUnverifiedProcessCaptures,
+  emptyUnverifiedProcessCapture,
+  processCaptureIssues,
+} from "./processCapture.fixture.js";
+import type { UnverifiedProcessCapture } from "./processCapture.js";
+import { processCaptureComparisonSchema } from "./processComparison.js";
+import type {
+  ProcessTreeEvent,
+  ProcessTreeObservation,
+} from "./processTreeEvents.js";
+
+const observed = {
+  state: "observed",
+  source: "linux_perf_task_events",
+  completeness: "complete",
+  observed_kinds: ["spawn", "exec", "exit", "reparent"],
+  start_ms: 0,
+  end_ms: 50,
+  lost_records: 0,
+  omitted_records: 0,
+  gaps: [],
+} as const satisfies ProcessTreeObservation["coverage"];
+const spawn = {
+  sequence: 0,
+  at_ms: 10,
+  process: 2,
+  kind: "spawn",
+  basis: "reported",
+  creator: 1,
+} as const satisfies ProcessTreeEvent;
+const exit = {
+  sequence: 1,
+  at_ms: 20,
+  process: 2,
+  kind: "exit",
+  basis: "reported",
+  parent: 1,
+} as const satisfies ProcessTreeEvent;
+const empty = { coverage: observed, events: [] };
+const child = { coverage: observed, events: [spawn, exit] };
+const lossy = {
+  coverage: {
+    ...observed,
+    completeness: "partial" as const,
+    lost_records: 3,
+    gaps: ["records_lost" as const],
+  },
+  events: [spawn],
+};
+const unavailable = {
+  coverage: {
+    state: "unavailable" as const,
+    reason: "observation_denied" as const,
+    detail: "the kernel refused observation.",
+  },
+  events: [],
+};
+const capture = (tree?: ProcessTreeObservation): UnverifiedProcessCapture => ({
+  ...emptyUnverifiedProcessCapture(),
+  ...(tree === undefined ? {} : { process_tree: tree }),
+});
+const compare = (
+  left: ProcessTreeObservation | undefined,
+  right: ProcessTreeObservation | undefined,
+) => {
+  const result = compareUnverifiedProcessCaptures(
+    capture(left),
+    capture(right),
+  );
+  expect(processCaptureComparisonSchema.parse(result)).toEqual(result);
+  expect(result.process).toBe("unchanged");
+  return result;
+};
+
+describe("comparison", () => {
+  it("leaves two captures without an observer as they were", () => {
+    const result = compare(undefined, undefined);
+    expect(result).not.toHaveProperty("process_events");
+    expect(result.status).toBe("unchanged");
+    expect(result.limitations).toEqual([
+      "Process-tree event coverage is unknown. Sampling may miss short-lived descendants.",
+    ]);
+  });
+
+  it.each([
+    ["denied", unavailable, unavailable],
+    ["old and denied", undefined, unavailable],
+  ])(
+    "reports %s captures without lowering the verdict",
+    (_name, left, right) => {
+      const result = compare(left, right);
+      expect(result).not.toHaveProperty("process_events");
+      expect(result.status).toBe("unchanged");
+      expect(result.limitations).toContain(
+        "Process-tree events were not observed: the kernel refused observation.",
+      );
+    },
+  );
+
+  it.each([
+    ["old and childless", undefined, empty],
+    ["childless and old", empty, undefined],
+    ["old and new", undefined, child],
+    ["new and old", child, undefined],
+    ["lossy and complete", lossy, child],
+    ["complete and lossy", child, lossy],
+    ["equal lossy", lossy, lossy],
+    ["denied and childless", unavailable, empty],
+  ])(
+    "keeps the event verdict unknown for %s captures",
+    (_name, left, right) => {
+      expect(compare(left, right)).toMatchObject({
+        process_events: "unknown",
+        status: "unknown",
+        first_divergence: { status: "unknown" },
+      });
+    },
+  );
+
+  it("distinguishes a childless interval from a missing observer", () => {
+    expect(compare(empty, empty)).toMatchObject({
+      process_events: "unchanged",
+      status: "unchanged",
+    });
+  });
+
+  it.each([
+    ["added", empty, child, null, expect.anything()],
+    ["removed", child, empty, expect.anything(), null],
+  ])("locates an %s child", (status, left, right, before, after) => {
+    expect(compare(left, right)).toMatchObject({
+      process_events: status,
+      status: "changed",
+      first_divergence: {
+        status: "found",
+        dimension: "process_events",
+        index: 0,
+        left: before,
+        right: after,
+      },
+    });
+  });
+
+  it("does not let sample differences reach the event verdict", () => {
+    const sampled = capture(child);
+    const right = {
+      ...sampled,
+      process_samples: [
+        {
+          at_ms: 0,
+          pid: 1,
+          parent_pid: 0,
+          command: "fixture",
+          process_group_id: 1,
+          session_id: 1,
+        },
+      ],
+      truncation_details: {
+        ...sampled.truncation_details,
+        process: {
+          ...sampled.truncation_details.process,
+          retained_samples: 1,
+        },
+      },
+    };
+    expect(
+      compareUnverifiedProcessCaptures(capture(child), right),
+    ).toMatchObject({ process: "added", process_events: "unchanged" });
+  });
+
+  it("does not let a sampling unknown reach the event verdict", () => {
+    const unknown = {
+      ...capture(child),
+      residual_unknowns: [
+        { scope: "process" as const, reason: "Sampling was interrupted." },
+      ],
+    };
+    expect(
+      compareUnverifiedProcessCaptures(unknown, capture(child)),
+    ).toMatchObject({ process: "unknown", process_events: "unchanged" });
+  });
+
+  it("applies timing only when a trace asks for it", () => {
+    const later = {
+      coverage: observed,
+      events: [spawn, { ...exit, at_ms: 30 }],
+    };
+    expect(compare(child, later).process_events).toBe("unchanged");
+    const journal = (tree: ProcessTreeObservation) => ({
+      ...capture(tree),
+      event_journal: (
+        [
+          ["filesystem_checkpoints", 0],
+          ["lifecycle", 0],
+          ["lifecycle", 1],
+          ["process_tree_events", 0],
+          ["process_tree_events", 1],
+          ["filesystem_checkpoints", 1],
+        ] as const
+      ).map(([collection, index], capture_order) => ({
+        capture_order,
+        collection,
+        index,
+      })),
+    });
+    const traceSpecification = {
+      events: [
+        { id: "born", exact: spawn },
+        { id: "gone", exact: exit },
+      ].map((event) => ({
+        ...event,
+        source: "process_events" as const,
+        cardinality: { kind: "required" as const },
+      })),
+      language: {
+        kind: "finite_traces" as const,
+        variants: [{ id: "timed", trace: ["born", "gone"] }],
+      },
+    };
+    expect(
+      compareUnverifiedProcessCaptures(journal(child), journal(later), {
+        traceSpecification,
+      }),
+    ).toMatchObject({
+      process: "unchanged",
+      process_events: "changed",
+      trace: { verdict: "different" },
+    });
+    expect(
+      compareUnverifiedProcessCaptures(journal(lossyJournal), journal(child), {
+        traceSpecification,
+      }),
+    ).toMatchObject({
+      process_events: "unknown",
+      trace: { verdict: "unknown" },
+    });
+  });
+
+  it("rejects a stored result whose status ignores the event dimension", () => {
+    const result = compare(empty, child);
+    expect(
+      processCaptureComparisonSchema.safeParse({
+        ...result,
+        status: "unchanged",
+      }).success,
+    ).toBe(false);
+  });
+});
+
+const lossyJournal = { ...lossy, events: [spawn, exit] };
+
+describe("validation", () => {
+  it.each([
+    ["claimed completeness after loss", { lost_records: 1 }],
+    [
+      "a gap without its count",
+      { completeness: "partial", gaps: ["records_lost"] },
+    ],
+    ["a reversed interval", { start_ms: 60 }],
+    ["an unobserved kind", { observed_kinds: ["exit"] }],
+    ["events outside the interval", { end_ms: 15 }],
+  ])("rejects %s", (_name, change) => {
+    const tree = {
+      coverage: { ...observed, ...change },
+      events: [spawn, exit],
+    };
+    expect(
+      processCaptureIssues(capture(tree as ProcessTreeObservation)),
+    ).toEqual([expect.objectContaining({ path: "process_tree" })]);
+  });
+
+  it.each<[string, readonly ProcessTreeEvent[]]>([
+    ["a missing spawn", [{ ...exit, sequence: 0 }]],
+    ["a sequence gap", [spawn, { ...exit, sequence: 2 }]],
+    ["reversed time", [spawn, { ...exit, at_ms: 5 }]],
+    ["a second exit", [spawn, exit, { ...exit, sequence: 2 }]],
+    ["an unseen parent", [spawn, { ...exit, parent: 9 }]],
+    ["an unknown parent", [spawn, { ...exit, parent: "unknown" }]],
+    ["a disclosed PID", [{ ...spawn, pid: 500 }, exit]],
+    ["a root exit", [{ ...exit, sequence: 0, process: 1, parent: "external" }]],
+    [
+      "a parent change its exit contradicts",
+      [
+        spawn,
+        {
+          sequence: 1,
+          at_ms: 20,
+          process: 2,
+          kind: "reparent",
+          basis: "derived",
+          from: 1,
+          to: "external",
+          not_before_ms: 15,
+        },
+        { ...exit, sequence: 2 },
+      ],
+    ],
+  ])("rejects %s under complete coverage", (_name, events) => {
+    expect(
+      processCaptureIssues(
+        capture({ coverage: observed, events: [...events] }),
+      ),
+    ).toEqual([expect.objectContaining({ path: "process_tree" })]);
+  });
+
+  it("rejects events from an unavailable observer", () => {
+    expect(
+      processCaptureIssues(capture({ ...unavailable, events: [spawn] })),
+    ).toHaveLength(1);
+  });
+
+  it("requires a nonempty journal to reference every event", () => {
+    const value = {
+      ...capture(child),
+      event_journal: (["filesystem_checkpoints", "lifecycle"] as const).flatMap(
+        (collection, group) =>
+          [0, 1].map((index) => ({
+            capture_order: group * 2 + index,
+            collection,
+            index,
+          })),
+      ),
+    };
+    expect(processCaptureIssues(value)).toEqual([
+      expect.objectContaining({ path: "event_journal" }),
+    ]);
+  });
+});

@@ -167,7 +167,9 @@ const comparisonUnknownInput = (
 ): RecordUnknownInput | undefined => {
   if (comparison.status === "unchanged") return undefined;
   const differingScopes = PROCESS_COMPARISON_DIMENSIONS.filter(
-    (dimension) => comparison[dimension] !== "unchanged",
+    (dimension) =>
+      comparison[dimension] !== undefined &&
+      comparison[dimension] !== "unchanged",
   ).join(", ");
   const contradictory =
     comparison.status === "changed" &&
