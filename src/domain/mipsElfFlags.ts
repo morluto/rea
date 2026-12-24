@@ -22,3 +22,10 @@ export const EF_MIPS_ARCH_32 = 0x50000000;
 export const EF_MIPS_ARCH_32R2 = 0x70000000;
 
 export const AFL_ASE_MIPS16 = 0x00000400;
+
+export const EF_MIPS_ARCH_64 = 0x60000000;
+export const EF_MIPS_ARCH_64R2 = 0x80000000;
+export const EF_MIPS_MACH_OCTEON2 = 0x008d0000;
+
+export const mipsIsaField = (flags: number): number =>
+  (flags & EF_MIPS_ARCH) >>> 0;

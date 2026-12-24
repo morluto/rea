@@ -535,3 +535,140 @@ describe("Ghidra concurrent language catalog", () => {
     }
   });
 });
+
+describe("Ghidra pinned MIPS64 language", () => {
+  const OCTEON_LDEFS = `<language_definitions>
+  <language processor="MIPS" endian="big" size="64" variant="octeon"
+            id="MIPS:BE:64:octeon">
+    <compiler name="default" spec="mips64be.cspec" id="default"/>
+  </language>
+  <language processor="MIPS" endian="big" size="64" variant="default"
+            id="MIPS:BE:64:default">
+    <compiler name="default" spec="mips64be.cspec" id="default"/>
+  </language>
+</language_definitions>
+`;
+  const octeon2: BinaryTarget = {
+    ...legacyMips,
+    mips: {
+      elfClass: 64 as const,
+      byteOrder: "big" as const,
+      type: 1,
+      flags: 0x808d0001,
+      abiFlags: null,
+      gnuAttributes: { fpAbi: 3, msa: null },
+    },
+  };
+
+  const mipsProvider = async (
+    definitions: string,
+    environment: Record<string, string> = {},
+  ) => {
+    const directory =
+      await createSimulatedInstallDirectory("rea-ghidra-mips64-");
+    const languages = join(
+      directory.path,
+      "Ghidra/Processors/MIPS/data/languages",
+    );
+    await mkdir(languages, { recursive: true });
+    await writeFile(join(languages, "mips.ldefs"), definitions);
+    const parsed = parseConfig({
+      GHIDRA_INSTALL_DIR: directory.path,
+      ...environment,
+    });
+    if (!parsed.ok) throw parsed.error;
+    return {
+      provider: new GhidraProvider(parsed.value, silentLogger, {}, host),
+      dispose: directory.dispose,
+      languages,
+    };
+  };
+
+  it("pins the Octeon language when the installation defines it", async () => {
+    const { provider: ghidra, dispose } = await mipsProvider(OCTEON_LDEFS);
+    try {
+      const resolved = await ghidra.resolveAnalysisProfile(octeon2);
+      if (!resolved.ok) throw resolved.error;
+      expect(resolved.value.profile?.parameters).toMatchObject({
+        language_id: "MIPS:BE:64:octeon",
+        compiler_spec_id: "default",
+        language_selection: "provider-pinned",
+        mips_support_lane: "elf64-rel-n64-octeon2",
+      });
+    } finally {
+      await dispose();
+    }
+  });
+
+  it("refuses an installation without the Octeon language", async () => {
+    const { provider: ghidra, dispose } = await mipsProvider(MIPS_LDEFS);
+    try {
+      const refused = await ghidra.resolveAnalysisProfile(octeon2);
+      if (refused.ok) throw new Error("Expected a configuration error");
+      expect(projectAnalysisError(refused.error)).toMatchObject({
+        code: "configuration_invalid",
+        details: {
+          settings: [
+            {
+              setting: "GHIDRA_INSTALL_DIR",
+              constraint: expect.stringContaining("MIPS:BE:64:octeon"),
+            },
+          ],
+        },
+      });
+    } finally {
+      await dispose();
+    }
+  });
+
+  it("reports the read limit instead of a missing pin when a definition file was skipped", async () => {
+    const {
+      provider: ghidra,
+      dispose,
+      languages,
+    } = await mipsProvider(MIPS_LDEFS);
+    const large = join(languages, "large.ldefs");
+    const maximum = 4 * 1024 * 1024;
+    await writeFile(large, "<language_definitions/>".padEnd(maximum + 1));
+    try {
+      const refused = await ghidra.resolveAnalysisProfile(octeon2);
+      if (refused.ok) throw new Error("Expected a file size refusal");
+      expect(projectAnalysisError(refused.error)).toMatchObject({
+        code: "resource_constraint",
+        details: {
+          resource: "file-size",
+          diagnostics: {
+            path: large,
+            setting: "GHIDRA_INSTALL_DIR",
+            oversized_definition_count: 1,
+          },
+        },
+      });
+    } finally {
+      await dispose();
+    }
+  });
+
+  it("refuses a caller language that replaces the pin", async () => {
+    const { provider: ghidra, dispose } = await mipsProvider(OCTEON_LDEFS, {
+      REA_GHIDRA_LANGUAGE_ID: "MIPS:BE:64:default",
+    });
+    try {
+      const refused = await ghidra.resolveAnalysisProfile(octeon2);
+      if (refused.ok) throw new Error("Expected a configuration error");
+      expect(projectAnalysisError(refused.error)).toMatchObject({
+        code: "configuration_invalid",
+        details: {
+          settings: [
+            {
+              setting: "REA_GHIDRA_LANGUAGE_ID",
+              constraint: expect.stringContaining("MIPS64 n64 relocatable"),
+            },
+          ],
+        },
+      });
+    } finally {
+      await dispose();
+    }
+  });
+});

@@ -16,9 +16,16 @@ import {
   EF_MIPS_ARCH_1,
   EF_MIPS_ARCH_32,
   EF_MIPS_ARCH_32R2,
+  EF_MIPS_ARCH_64,
+  EF_MIPS_ARCH_64R2,
   EF_MIPS_ARCH_ASE,
+  EF_MIPS_CPIC,
   EF_MIPS_FP64,
   EF_MIPS_MACH,
+  EF_MIPS_MACH_OCTEON2,
+  EF_MIPS_NOREORDER,
+  EF_MIPS_PIC,
+  mipsIsaField,
   EF_MIPS_NAN2008,
 } from "./mipsElfFlags.js";
 
@@ -151,6 +158,34 @@ export const isRecordlessLegacyMipsExecHeader = (
         EF_MIPS_NAN2008)) ===
       0
   );
+};
+
+const MIPS_ET_REL = 1;
+const MIPS64_N64_HEADER_OPTIONS =
+  EF_MIPS_NOREORDER | EF_MIPS_PIC | EF_MIPS_CPIC;
+
+export type Mips64N64RelocatableVariant = "generic" | "octeon2";
+
+export const mips64N64RelocatableVariant = (
+  metadata: ElfFamilyMetadata,
+): Mips64N64RelocatableVariant | undefined => {
+  if (
+    metadata.elfClass !== 64 ||
+    metadata.type !== MIPS_ET_REL ||
+    (metadata.flags &
+      ~(EF_MIPS_ARCH | EF_MIPS_MACH | MIPS64_N64_HEADER_OPTIONS)) !==
+      0
+  )
+    return undefined;
+  const isa = mipsIsaField(metadata.flags);
+  const machine = metadata.flags & EF_MIPS_MACH;
+  if (machine === 0 && (isa === EF_MIPS_ARCH_64 || isa === EF_MIPS_ARCH_64R2))
+    return "generic";
+  return machine === EF_MIPS_MACH_OCTEON2 &&
+    isa === EF_MIPS_ARCH_64R2 &&
+    metadata.byteOrder === "big"
+    ? "octeon2"
+    : undefined;
 };
 
 export interface MipsElfMetadata extends ElfFamilyMetadata {

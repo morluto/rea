@@ -249,34 +249,27 @@ export const readGhidraLanguageCatalog = (
     };
   });
 
-/**
- * Check a configured import language against the installation before launch,
- * returning a configuration error for a missing ID only after a complete scan.
- */
-export const admitGhidraLanguageOverride = (
-  override: GhidraLanguageOverride,
+const incompleteLanguageScan = (
   catalog: GhidraLanguageCatalog,
-  providerVersion: string,
-): ConfigurationError | AnalysisResourceConstraintError | null => {
-  const language = catalog.definitions.find(
-    (value) => value.id === override.languageId,
-  );
-  if (language === undefined) {
-    const path = catalog.oversizedFiles[0];
-    if (path !== undefined)
-      return parseLimitConstraint(
+  subject: string,
+  setting: string,
+): AnalysisResourceConstraintError | undefined => {
+  const path = catalog.oversizedFiles[0];
+  return path === undefined
+    ? undefined
+    : parseLimitConstraint(
         "resolve_analysis_profile",
         "file-size",
         decodeLimit(
           "ghidra-language-definition",
-          "The configured Ghidra language could not be confirmed because installed language definitions exceeded the size limit.",
+          `The ${subject} Ghidra language could not be confirmed because installed language definitions exceeded the size limit.`,
           { name: "language_definition_bytes", maximum: MAX_LDEFS_BYTES },
         ),
         {
           diagnostics: {
             path,
             oversized_definition_count: catalog.oversizedFiles.length,
-            setting: "REA_GHIDRA_LANGUAGE_ID",
+            setting,
           },
           ...fixedAllowanceOptions(
             "The Ghidra language-definition read allowance",
@@ -290,6 +283,27 @@ export const admitGhidraLanguageOverride = (
           ),
         },
       );
+};
+
+/**
+ * Check a configured import language against the installation before launch,
+ * returning a configuration error for a missing ID only after a complete scan.
+ */
+export const admitGhidraLanguageOverride = (
+  override: GhidraLanguageOverride,
+  catalog: GhidraLanguageCatalog,
+  providerVersion: string,
+): ConfigurationError | AnalysisResourceConstraintError | null => {
+  const language = catalog.definitions.find(
+    (value) => value.id === override.languageId,
+  );
+  if (language === undefined) {
+    const incomplete = incompleteLanguageScan(
+      catalog,
+      "configured",
+      "REA_GHIDRA_LANGUAGE_ID",
+    );
+    if (incomplete !== undefined) return incomplete;
     return new ConfigurationError("Invalid REA environment configuration", {
       settings: [
         {
@@ -313,3 +327,23 @@ export const admitGhidraLanguageOverride = (
     });
   return null;
 };
+
+export const ghidraPinnedLanguageMissing = (
+  pinned: GhidraLanguageOverride,
+  catalog: GhidraLanguageCatalog,
+  providerVersion: string,
+): ConfigurationError | AnalysisResourceConstraintError | null =>
+  catalog.definitions.some((value) => value.id === pinned.languageId)
+    ? null
+    : (incompleteLanguageScan(catalog, "pinned", "GHIDRA_INSTALL_DIR") ??
+      new ConfigurationError(
+        "The Ghidra installation lacks a required language",
+        {
+          settings: [
+            {
+              setting: "GHIDRA_INSTALL_DIR",
+              constraint: `Ghidra ${providerVersion} does not define the ${pinned.languageId} language this MIPS64 target needs. Use a Ghidra installation that defines it, for example one with Cavium Octeon support; ask the person which Ghidra to use.`,
+            },
+          ],
+        },
+      ));

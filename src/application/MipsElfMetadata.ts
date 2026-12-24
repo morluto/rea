@@ -12,6 +12,7 @@ import { isElfRelocationSectionType } from "../domain/elfRelocation.js";
 import type { FileHandle } from "node:fs/promises";
 import { BinaryReader } from "../domain/binaryContainer.js";
 import {
+  mips64N64RelocatableVariant,
   mipsLimitationMessages,
   type MipsAbiFlags,
   type MipsElfLimitation,
@@ -87,28 +88,31 @@ export const readMipsElfMetadata = async (
   checkCancelled: () => void,
 ): Promise<Result<MipsElfInspection, string>> => {
   checkCancelled();
-  if (metadata.elfClass !== 32)
-    return err("MIPS ABI record inspection currently supports ELF32 only");
+  const { elfClass } = metadata;
+  if (elfClass !== 32 && mips64N64RelocatableVariant(metadata) === undefined)
+    return err(
+      "MIPS ABI record inspection supports ELF32 and n64 relocatable ELF64 only",
+    );
   const fileSize = (await handle.stat()).size;
   checkCancelled();
   const read = createMipsRegionReader(handle, fileSize, checkCancelled);
-  const header = await read(0, 52, "ELF32 header");
+  const headerWidth = elfFixedHeaderWidth(elfClass);
+  const header = await read(0, headerWidth, `ELF${elfClass} header`);
   if (!header.ok) return header;
   const bytes = header.value;
   const fixedHeader = readElfFixedHeader(bytes, fileSize);
   if (!fixedHeader.ok) return fixedHeader;
   const little = metadata.byteOrder === "little";
   if (
-    fixedHeader.value.elfClass !== 32 ||
+    fixedHeader.value.elfClass !== elfClass ||
     fixedHeader.value.byteOrder !== metadata.byteOrder ||
     fixedHeader.value.machine !== 8 ||
     fixedHeader.value.type !== metadata.type ||
     fixedHeader.value.flags !== metadata.flags
   )
     return err("MIPS ELF header no longer matches the resolved identity");
-  const headerWidth = elfFixedHeaderWidth(32);
   if (fixedHeader.value.headerSize !== headerWidth)
-    return err("invalid MIPS ELF32 version or header size");
+    return err(`invalid MIPS ELF${elfClass} version or header size`);
 
   const raw = readElfRawTableDeclarations(bytes, fixedHeader.value);
   if (!raw.ok) return err(raw.error.message);
@@ -119,7 +123,7 @@ export const readMipsElfMetadata = async (
       offset: Number(programs.offset),
       count: programs.count,
       stride: programs.width,
-      entrySize: elfProgramHeaderWidth(32),
+      entrySize: elfProgramHeaderWidth(elfClass),
       recordType: 0x70000003, // PT_MIPS_ABIFLAGS
       optional: false,
     },
@@ -128,7 +132,7 @@ export const readMipsElfMetadata = async (
       offset: Number(sections.offset),
       count: sections.count,
       stride: sections.width,
-      entrySize: elfSectionHeaderWidth(32),
+      entrySize: elfSectionHeaderWidth(elfClass),
       recordType: 0x7000002a, // SHT_MIPS_ABIFLAGS
       optional: true,
     },
@@ -178,12 +182,12 @@ export const readMipsElfMetadata = async (
       const parsedRecord = table.optional
         ? readElfSectionHeader(
             contents.value.subarray(position, position + table.entrySize),
-            32,
+            elfClass,
             little,
           )
         : readElfProgramHeader(
             contents.value.subarray(position, position + table.entrySize),
-            32,
+            elfClass,
             little,
           );
       if (!parsedRecord.ok) return err(parsedRecord.error.message);

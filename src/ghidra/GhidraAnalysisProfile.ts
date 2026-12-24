@@ -21,6 +21,7 @@ import type { GhidraInstallationInspection } from "./GhidraInstallation.js";
 import {
   isLegacyMipsAdmission,
   ghidraMipsProfileParameters,
+  ghidraMips64N64Variant,
   ghidraMipsLanguageOverride,
   isGhidraMipsGnuFloatTarget,
 } from "./GhidraMipsProfile.js";
@@ -267,7 +268,9 @@ export const resolveGhidraAnalysisProfile = async (
         `The caller-selected processor or compiler specification is outside the verified ${
           target.architecture === "riscv"
             ? "generic little-endian RISC-V"
-            : "endian-matched MIPS32"
+            : ghidraMips64N64Variant(target) !== undefined
+              ? "MIPS64 n64 relocatable"
+              : "endian-matched MIPS32"
         } profile. The requested override has not been changed.`,
         pinnedLanguage,
       ),
