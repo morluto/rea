@@ -303,6 +303,8 @@
 
 - Explain how to read all pages of retained Evidence without filling investigation storage when the requested analysis view is unsupported.
 
+- Keep the files in desktop ZIP views and exported Python checks when a comment resembles an empty or invalid ZIP directory footer.
+
 - Mark created, deleted, unreadable, format-change and binary desktop state
   changes incomplete instead of reporting them complete with zero counts.
 
