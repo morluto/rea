@@ -507,7 +507,9 @@ describe("CLI parity goldens", () => {
     );
     const cases = [...CASES, ...TERMINAL_CASES];
     const names = cases.map(({ name }) => name);
+    const owners = names.filter((name) => !Object.hasOwn(SAME_OUTPUT, name));
     expect(names).toEqual(expect.arrayContaining(Object.keys(SAME_OUTPUT)));
+    expect(owners).toEqual(expect.arrayContaining(Object.values(SAME_OUTPUT)));
     const expected = [...new Set(cases.map(goldenName))]
       .map((name) => `${name}.txt`)
       .sort();
