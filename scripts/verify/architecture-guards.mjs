@@ -727,25 +727,19 @@ checkCounted(
   ["src/process/executableSearch.ts"],
 );
 
-const ambientHostRead = (property, osFunction) =>
-  new RegExp(
-    String.raw`\bprocess\.${property}\b|\bos\.${osFunction}\(\)|\bimport\s*(?:type\s*)?\{[^}]*\b(?:${property}|${osFunction})\b[^}]*\}\s*from\s*["'](?:node:)?(?:process|os)["']`,
-    "gu",
+const checkAmbientHostRead = (property, parameter) =>
+  checkCounted(
+    `ambient process.${property} read (take HOST_PLATFORM from src/platform/HostPlatform at composition and pass the ${parameter} as a parameter)`,
+    `ambient-host-${parameter}`,
+    files.filter(({ content }) => content.includes(property)),
+    new RegExp(
+      String.raw`\bprocess\.${property}\b|\bos\.${property}\(\)|\bimport\s*(?:type\s*)?\{[^}]*\b${property}\b[^}]*\}\s*from\s*["'](?:node:)?(?:process|os)["']`,
+      "gu",
+    ),
+    ["src/platform/HostPlatform.ts"],
   );
-checkCounted(
-  "ambient process.platform read (take HOST_PLATFORM from src/platform/HostPlatform at composition and pass the platform as a parameter)",
-  "ambient-host-platform",
-  files,
-  ambientHostRead("platform", "platform"),
-  ["src/platform/HostPlatform.ts"],
-);
-checkCounted(
-  "ambient process.arch read (take HOST_PLATFORM from src/platform/HostPlatform at composition and pass the architecture as a parameter)",
-  "ambient-host-architecture",
-  files,
-  ambientHostRead("arch", "arch"),
-  ["src/platform/HostPlatform.ts"],
-);
+checkAmbientHostRead("platform", "platform");
+checkAmbientHostRead("arch", "architecture");
 
 const testFiles = await mapWithConcurrency(
   [
@@ -761,7 +755,7 @@ const testFiles = await mapWithConcurrency(
 checkCounted(
   "test redefines process.platform or process.arch (inject the platform: pass it as a parameter or host option, or mock src/platform/HostPlatform)",
   "test-host-platform-stub",
-  testFiles,
+  testFiles.filter(({ content }) => content.includes("process")),
   /\b(?:defineProperty|spyOn)\(\s*(?:globalThis\.)?process\s*,\s*["'`](?:platform|arch)["'`]/gu,
   [],
 );
