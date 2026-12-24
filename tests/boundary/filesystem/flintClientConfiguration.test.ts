@@ -140,18 +140,33 @@ describe("Flint data folder resolution", () => {
     ).toContain("FLINT_DATA_FOLDER");
   });
 
-  it("does not detect a Jan-only installation", async () => {
-    const { home, jan, own, save } = await hostHome();
-    await save(join(jan, "data"));
-    await writeFile(join(jan, "data", "mcp_config.json"), "{}");
-    const names = async () =>
-      (await detectClients(home, HOST_PLATFORM.platform, {})).map(
-        ({ name }) => name,
-      );
-    expect(await names()).not.toContain("flint");
-    await writeFile(join(own, "data", "flint-profile.json"), "{}");
-    expect(await names()).toContain("flint");
+  it("reports a saved folder it cannot inspect instead of guessing", async () => {
+    const { home, save } = await hostHome();
+    await save("unreadable\0folder");
+    expect(flint(home).configPathError).toContain("could not be read");
   });
+
+  it.each(["default", "custom", "override"] as const)(
+    "detects the %s folder only after Flint has run there",
+    async (layout) => {
+      const { home, jan, own, save } = await hostHome();
+      const folder =
+        layout === "default"
+          ? join(jan, "data")
+          : await createTestTempDirectory("rea-flint-jan-");
+      await save(layout === "override" ? join(jan, "data") : folder);
+      await writeFile(join(folder, "mcp_config.json"), "{}");
+      const env = layout === "override" ? { JAN_DATA_FOLDER: folder } : {};
+      const names = async () =>
+        (await detectClients(home, HOST_PLATFORM.platform, env)).map(
+          ({ name }) => name,
+        );
+      expect(await names()).not.toContain("flint");
+      const used = layout === "default" ? join(own, "data") : folder;
+      await writeFile(join(used, "flint-profile.json"), "{}");
+      expect(await names()).toContain("flint");
+    },
+  );
 });
 
 describe("Flint registration", () => {
@@ -159,6 +174,7 @@ describe("Flint registration", () => {
     const home = await createTestTempDirectory("rea-flint-setup-");
     const data = await createTestTempDirectory("rea-flint-data-");
     const env = { FLINT_DATA_FOLDER: data };
+    await writeFile(join(data, "flint-profile.json"), "{}");
     const client = flint(home, env, HOST_PLATFORM.platform);
     const other = { command: "npx", args: ["other"], env: {}, active: false };
     const mcpSettings = { toolCallTimeoutSeconds: 120 };

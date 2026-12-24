@@ -1,4 +1,4 @@
-import { readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { posix, win32 } from "node:path";
 
 import { z } from "zod";
@@ -34,6 +34,28 @@ const FLINT_RUN_MARKERS = [
   "provider_secrets.index.json",
 ] as const;
 
+const unreadablePath = (path: string, cause: unknown): ClientPathFailure => ({
+  path,
+  message: `${path} could not be read, so REA cannot establish which data folder Flint uses: ${errorMessage(cause)}. Repair access to it, then rerun.`,
+});
+
+const probePath = (
+  path: string,
+  probe: (path: string) => unknown,
+): Result<boolean, ClientPathFailure> => {
+  try {
+    probe(path);
+    return ok(true);
+  } catch (cause: unknown) {
+    return isMissingPathError(cause)
+      ? ok(false)
+      : err(unreadablePath(path, cause));
+  }
+};
+
+const folderExists = (path: string) => probePath(path, readdirSync);
+const fileExists = (path: string) => probePath(path, statSync);
+
 const readFlintJson = <Output>(
   path: string,
   schema: z.ZodType<Output>,
@@ -42,18 +64,7 @@ const readFlintJson = <Output>(
     return ok(schema.parse(JSON.parse(readFileSync(path, "utf8"))));
   } catch (cause: unknown) {
     if (isMissingPathError(cause)) return ok(undefined);
-    return err({
-      path,
-      message: `${path} could not be read, so REA cannot establish which data folder Flint uses: ${errorMessage(cause)}. Repair that file, then rerun.`,
-    });
-  }
-};
-
-const pathExists = (path: string): boolean => {
-  try {
-    return statSync(path, { throwIfNoEntry: false }) !== undefined;
-  } catch {
-    return false;
+    return err(unreadablePath(path, cause));
   }
 };
 
@@ -84,10 +95,13 @@ const resolveSharedJanFolder = (
   if (!migration.ok) return migration;
   if (
     migration.value?.status === "complete" &&
-    ["copy", "move"].includes(migration.value.mode) &&
-    pathExists(migration.value.destination.data_folder)
-  )
-    return ok(migration.value.destination.data_folder);
+    ["copy", "move"].includes(migration.value.mode)
+  ) {
+    const destination = migration.value.destination.data_folder;
+    const migrated = folderExists(destination);
+    if (!migrated.ok) return migrated;
+    if (migrated.value) return ok(destination);
+  }
   const choice = readFlintJson(
     joinClientPath(flintConfig, platform, "legacy_data_decision.json"),
     janDataDecisionSchema,
@@ -95,12 +109,13 @@ const resolveSharedJanFolder = (
   if (!choice.ok) return choice;
   if (choice.value !== undefined)
     return ok(choice.value.decision === "use" ? janData : flintData);
-  const flintRanThere =
-    migration.value !== undefined ||
-    FLINT_RUN_MARKERS.some((marker) =>
-      pathExists(joinClientPath(janData, platform, marker)),
-    );
-  return ok(flintRanThere ? janData : flintData);
+  if (migration.value !== undefined) return ok(janData);
+  for (const marker of FLINT_RUN_MARKERS) {
+    const found = fileExists(joinClientPath(janData, platform, marker));
+    if (!found.ok) return found;
+    if (found.value) return ok(janData);
+  }
+  return ok(flintData);
 };
 
 const flintDataFolder = (context: ClientPathContext): ClientPathResult => {
@@ -120,7 +135,10 @@ const flintDataFolder = (context: ClientPathContext): ClientPathResult => {
   const settings = readFlintJson(settingsPath, applicationSettingsSchema);
   if (!settings.ok) return settings;
   const saved = settings.value?.data_folder;
-  if (saved === undefined || !pathExists(saved)) return ok(flintData);
+  if (saved === undefined) return ok(flintData);
+  const available = folderExists(saved);
+  if (!available.ok) return available;
+  if (!available.value) return ok(flintData);
   const paths = platform === "win32" ? win32 : posix;
   const janData = joinClientPath(root, platform, "Jan", "data");
   return paths.relative(janData, saved) === ""
@@ -166,4 +184,11 @@ export const flintSkillDirectory = (
         ),
       )
     : folder;
+};
+
+export const flintDiscoveryPaths = (
+  context: ClientPathContext,
+): readonly string[] => {
+  const location = flintLocation(context);
+  return location.ok ? [location.value.markerPath] : [];
 };

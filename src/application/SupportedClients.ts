@@ -74,7 +74,11 @@ import {
   MCPORTER_STDIO_INCOMPATIBILITIES,
   type ClientDefinitionInput,
 } from "./SupportedClientLocations.js";
-import { flintLocation, flintSkillDirectory } from "./FlintClientLocation.js";
+import {
+  flintDiscoveryPaths,
+  flintLocation,
+  flintSkillDirectory,
+} from "./FlintClientLocation.js";
 import type { ClientDeadline } from "./ClientDeadlines.js";
 export interface SetupClient {
   readonly name: string;
@@ -1397,6 +1401,7 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     registrationConnection: typeAndUrlMcpConnection,
     displayName: "Flint",
     location: flintLocation,
+    discoveryPaths: flintDiscoveryPaths,
     skillPath: flintSkillDirectory,
     format: "flint",
   }),
