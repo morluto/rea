@@ -34,7 +34,7 @@ function matchingCounts(left, right, branch) {
   return true;
 }
 
-function recordRange(range, firstByLine, additionalRanges) {
+function recordRange(range, seen) {
   const { start, end } = range ?? {};
   if (
     !Number.isSafeInteger(start?.line) ||
@@ -43,10 +43,18 @@ function recordRange(range, firstByLine, additionalRanges) {
     (end.column !== null && !Number.isSafeInteger(end.column))
   )
     return false;
-  const first = firstByLine.get(start.line);
-  if (first === undefined) {
-    firstByLine.set(start.line, range);
+  let first = seen.last;
+  if (seen.byLine) {
+    first = seen.byLine.get(start.line);
+    if (!first) {
+      seen.byLine.set(start.line, range);
+      return true;
+    }
+  } else if (!first || start.line > first.start.line) {
+    seen.last = range;
     return true;
+  } else if (start.line < first.start.line) {
+    return undefined;
   }
   if (
     first.start.column === start.column &&
@@ -55,8 +63,8 @@ function recordRange(range, firstByLine, additionalRanges) {
   )
     return false;
   const key = `${start.line}:${start.column}-${end.line}:${end.column}`;
-  if (additionalRanges.has(key)) return false;
-  additionalRanges.add(key);
+  if (seen.additionalRanges.has(key)) return false;
+  seen.additionalRanges.add(key);
   return true;
 }
 
@@ -67,8 +75,14 @@ function counterId(table, index) {
 function hasCanonicalLocations(hits, map, { size, sparse }) {
   if (sparse || Array.isArray(map) || Object.keys(map).length !== size)
     return false;
-  const firstByLine = new Map();
-  const additionalRanges = new Set();
+  return (
+    checkLocations(hits, map, size) ??
+    checkLocations(hits, map, size, new Map())
+  );
+}
+
+function checkLocations(hits, map, size, byLine) {
+  const seen = { last: undefined, byLine, additionalRanges: new Set() };
   const names = new Set();
   for (let id = 0; id < size; id++) {
     const entry = map[id];
@@ -80,7 +94,8 @@ function hasCanonicalLocations(hits, map, { size, sparse }) {
     } else if (hits === "b") {
       range = entry.locations?.[0];
     }
-    if (!recordRange(range, firstByLine, additionalRanges)) return false;
+    const valid = recordRange(range, seen);
+    if (valid !== true) return valid;
   }
   return true;
 }

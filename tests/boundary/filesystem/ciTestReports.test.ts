@@ -2322,6 +2322,12 @@ it("matches Istanbul for repeated hits and files that need location merging", as
     });
     map.addFileCoverage({
       ...file,
+      path: "duplicate-after-line-reversal.ts",
+      statementMap: { 0: loc, 1: other, 2: later, 3: loc },
+      s: { 0: 100, 1: hits, 2: hits, 3: hits },
+    });
+    map.addFileCoverage({
+      ...file,
       path: "partial.ts",
       s: hits === 4 ? {} : file.s,
     });
