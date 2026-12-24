@@ -1,4 +1,4 @@
-import { appendFileSync } from "node:fs";
+import { closeSync, openSync, writeFileSync } from "node:fs";
 
 /** @typedef {import("vitest/node").Reporter} Reporter */
 /** @typedef {import("vitest/node").TestModule} TestModule */
@@ -12,6 +12,8 @@ export default class TestProgressReporter {
   #active = new Map();
   /** @type {string | undefined} */
   #journal;
+  /** @type {number | undefined} */
+  #journalFd;
   #total = 0;
   #completed = 0;
   /** @type {NodeJS.Timeout | undefined} */
@@ -22,7 +24,10 @@ export default class TestProgressReporter {
     // Nested Vitest runs must not write to the parent shard's journal.
     this.#journal = process.env.REA_SHARD_JOURNAL;
     delete process.env.REA_SHARD_JOURNAL;
-    context.onClose(() => this.#stop());
+    context.onClose(() => {
+      this.#stop();
+      this.#closeJournal();
+    });
   }
 
   /** @param {ReadonlyArray<unknown>} specifications */
@@ -59,19 +64,28 @@ export default class TestProgressReporter {
   #record(event, file) {
     if (!this.#journal) return;
     try {
-      appendFileSync(
-        this.#journal,
+      this.#journalFd ??= openSync(this.#journal, "a");
+      writeFileSync(
+        this.#journalFd,
         JSON.stringify({ event, file, ms: Math.floor(performance.now()) }) +
           "\n",
       );
     } catch (error) {
       this.#journal = undefined;
+      this.#closeJournal();
       console.warn("[test-shard] Progress journal disabled", error);
     }
   }
 
+  #closeJournal() {
+    const journalFd = this.#journalFd;
+    this.#journalFd = undefined;
+    if (journalFd !== undefined) closeSync(journalFd);
+  }
+
   onTestRunEnd() {
     this.#stop();
+    this.#closeJournal();
   }
 
   #stop() {
