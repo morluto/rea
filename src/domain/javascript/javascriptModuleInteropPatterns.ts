@@ -1,8 +1,8 @@
-import { parseExpression } from "@babel/parser";
+import { parse, parseExpression } from "@babel/parser";
 import type * as t from "@babel/types";
 
 export interface ModuleHelperPattern {
-  readonly body: t.Expression;
+  readonly body: t.Node;
   readonly reads: readonly (readonly string[])[];
   readonly builtinOnly: boolean;
   readonly defaultOnly?: true;
@@ -68,6 +68,43 @@ const importStar = (hasOwnProperty: string): string => `function (mod) {
   return result;
 }`;
 
+const BABEL_WILDCARD_BODY = `(obj) {
+  if (obj && obj.__esModule) {
+    return obj;
+  } else {
+    var newObj = {};
+    if (obj != null) {
+      for (var key in obj) {
+        if (Object.prototype.hasOwnProperty.call(obj, key)) {
+          var desc = Object.defineProperty && Object.getOwnPropertyDescriptor ? Object.getOwnPropertyDescriptor(obj, key) : {};
+          if (desc.get || desc.set) {
+            Object.defineProperty(newObj, key, desc);
+          } else {
+            newObj[key] = obj[key];
+          }
+        }
+      }
+    }
+    newObj.default = obj;
+    return newObj;
+  }
+}`;
+const BABEL_WILDCARD_DECLARATION = `function _interopRequireWildcard${BABEL_WILDCARD_BODY}`;
+const BABEL_WILDCARD_READS: ModuleHelperPattern["reads"] = [
+  ["Object", "defineProperty"],
+  ["Object", "getOwnPropertyDescriptor"],
+  ["Object", "prototype", "hasOwnProperty", "call"],
+];
+
+const declaredHelper = (
+  source: string,
+  reads: ModuleHelperPattern["reads"] = [],
+): ModuleHelperPattern => ({
+  body: parse(source, { sourceType: "module" }).program.body[0]!,
+  reads,
+  builtinOnly: true,
+});
+
 export const MODULE_WRAPPERS: readonly ModuleHelperPattern[] = [
   moduleHelper(toEsm('!mod.__esModule || !__hasOwnProp.call(mod, "default")')),
   builtinHelper(toEsm("!mod.__esModule")),
@@ -83,6 +120,7 @@ export const MODULE_WRAPPERS: readonly ModuleHelperPattern[] = [
     ["Function", "prototype", "hasOwnProperty", "call"],
     ["Function", "prototype", "__proto__", "hasOwnProperty", "call"],
   ]),
+  declaredHelper(BABEL_WILDCARD_DECLARATION, BABEL_WILDCARD_READS),
   markedInputHelper(
     `(function () {
       var ownKeys = function (o) {

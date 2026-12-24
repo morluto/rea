@@ -32,6 +32,29 @@ const STAR = `${TYPESCRIPT_5_9_IMPORT_STAR}
 const DEFAULT = `${TYPESCRIPT_IMPORT_DEFAULT}
   const cp = __importDefault(require("child_process"));`;
 
+const BABEL_WILDCARD_BODY = `(obj) {
+  if (obj && obj.__esModule) {
+    return obj;
+  } else {
+    var newObj = {};
+    if (obj != null) {
+      for (var key in obj) {
+        if (Object.prototype.hasOwnProperty.call(obj, key)) {
+          var desc = Object.defineProperty && Object.getOwnPropertyDescriptor ? Object.getOwnPropertyDescriptor(obj, key) : {};
+          if (desc.get || desc.set) {
+            Object.defineProperty(newObj, key, desc);
+          } else {
+            newObj[key] = obj[key];
+          }
+        }
+      }
+    }
+    newObj.default = obj;
+    return newObj;
+  }
+}`;
+const BABEL_WILDCARD_HELPER = `function _interopRequireWildcard${BABEL_WILDCARD_BODY}`;
+
 const spawns = (source: string): number =>
   analyzeCommonJsSemanticFixture(source).childProcessSpawns.length;
 
@@ -123,6 +146,19 @@ describe("Node builtins behind compiler module interop", () => {
       }
     },
   );
+
+  it("resolves builtin exports through Babel's wildcard import helper", () => {
+    const source = `${BABEL_WILDCARD_HELPER}
+      const processes = _interopRequireWildcard(require("child_process"));
+      const defaults = _interopRequireWildcard(require("child_process")).default;
+      const paths = _interopRequireWildcard(require("node:path"));`;
+    expect(
+      spawns(`${source} processes.spawn("tool"); defaults.fork("child");`),
+    ).toBe(2);
+    expect(preloads(`${source}${windowWithPreload("paths")}`)).toEqual([
+      "preload.js",
+    ]);
+  });
 
   it("resolves only the default export of __importDefault", () => {
     const source = `${TYPESCRIPT_IMPORT_DEFAULT}
