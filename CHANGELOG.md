@@ -98,6 +98,8 @@
 
 - Link IL2CPP metadata past a false MetadataRegistration candidate whose count fields are imported ELF relocations. [#23332](https://github.com/morluto/rea/issues/23332). Thanks @thiagonaalmeida.
 
+- Explain that matching process samples can miss short-lived descendants, including in saved captures without a sampling warning. CLI and MCP comparisons list each distinct limitation once. [#333](https://github.com/morluto/rea/issues/333).
+
 - Compare normalized function text faster when many qualified symbols share the same suffix.
 
 - Avoid reusing a recorded editor name when the request supplies the editor ID and only one field starts with `last`. [#23128](https://github.com/morluto/rea/pull/23128). Thanks @Plastic-time.
