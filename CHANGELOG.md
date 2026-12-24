@@ -1536,6 +1536,8 @@
 
 - Report a tar file cut after the magic in its first header as truncated.
 
+- Report `JNINativeMethod` entries whose signature starts with the `!` fast-JNI prefix in `inspect_android_jni_bindings`, match them to their Java declarations, and keep the prefix as `signature_prefix`. Thanks @mvanhorn.
+
 - Report when a GBA entry branch points before the start of the ROM.
 
 - Report bytes beyond the declared Nintendo DS cartridge capacity as unknown coverage while preserving the listed members. [#19860](https://github.com/morluto/rea/pull/19860). Thanks @SwintexD.
