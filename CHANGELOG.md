@@ -2208,6 +2208,8 @@
 
 - Report which transfer limit refused a JavaScript analysis result so callers can distinguish a fixed ceiling from a budget they can increase. [#19388](https://github.com/morluto/rea/pull/19388). Thanks @thehobbit85.
 
+- Recover named exports declared by webpack 4 getters in JavaScript module factories. [#23271](https://github.com/morluto/rea/pull/23271). Thanks @pedrocormann.
+
 - Release oversized read buffers when a file shrinks before the read reaches EOF. [#19600](https://github.com/morluto/rea/pull/19600). Thanks @ShuaixinHuang01.
 
 - Use less memory when paging large artifact inventories by path glob or artifact kind in inventory order.
