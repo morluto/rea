@@ -2391,6 +2391,7 @@
 * **ci:** index workflow runs before classifying PR health ([#20854](https://github.com/morluto/rea/issues/20854)) ([fe91ec5](https://github.com/morluto/rea/commit/fe91ec5c94bdd74b66f787316d7410dfdf179fca))
 * **ci:** inline paired branch hits in coverage shards ([#23769](https://github.com/morluto/rea/issues/23769)) ([6f7db65](https://github.com/morluto/rea/commit/6f7db65e4cf362e228affce6543fecc6314765a7))
 * **ci:** install the pinned Skills CLI while copying the repository snapshot ([#23423](https://github.com/morluto/rea/issues/23423)) ([d4adc35](https://github.com/morluto/rea/commit/d4adc35a1c9f702e924f9529047beaf1b540d8a5))
+* **ci:** keep JUnit and coverage file reporters on portable checks ([#24091](https://github.com/morluto/rea/issues/24091)) ([270df1d](https://github.com/morluto/rea/commit/270df1d65c63abbb06499bc4fdb5dc666c921bed))
 * **ci:** launch portable report merges with Node ([#23524](https://github.com/morluto/rea/issues/23524)) ([b606fb0](https://github.com/morluto/rea/commit/b606fb0916faf60e3489de9f9ba33d6ad3716a3b))
 * **ci:** leave V8 builder caches out of coverage shards ([#23377](https://github.com/morluto/rea/issues/23377)) ([6ddf47f](https://github.com/morluto/rea/commit/6ddf47fbb53cb9981363c69495dba2d2c8ef478a))
 * **ci:** limit filesystem workers during the portable report install ([#23535](https://github.com/morluto/rea/issues/23535)) ([00f9a82](https://github.com/morluto/rea/commit/00f9a829e92b72d9c0ff3e6c073585f5a723c94f))
