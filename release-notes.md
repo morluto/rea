@@ -4469,6 +4469,7 @@
 * **adb:** mark the CLI and MCP boundary suites as distinct adapters ([#20794](https://github.com/morluto/rea/issues/20794)) ([0fd3990](https://github.com/morluto/rea/commit/0fd3990e95e1940037bc17b49e1908b6a9cfe404))
 * **analysis-view:** expect the pseudocode offset field in pagination errors ([#22900](https://github.com/morluto/rea/issues/22900)) ([25d7fa4](https://github.com/morluto/rea/commit/25d7fa4a974f6812aea822de137254e4256fbbeb))
 * **analysis-view:** mark the CLI and MCP boundary suites as distinct adapters ([#20802](https://github.com/morluto/rea/issues/20802)) ([3cd266f](https://github.com/morluto/rea/commit/3cd266f001f2b69102dba2a4bb19f1f9323982ec))
+* **analysis-view:** merge inert-value and read-failure cases ([#24118](https://github.com/morluto/rea/issues/24118)) ([236bfb3](https://github.com/morluto/rea/commit/236bfb3a004a17a0fe0dc72f461fa2e2fc5531a6))
 * **analysis-view:** reuse artifact inventory fixture manifests ([#18817](https://github.com/morluto/rea/issues/18817)) ([267626b](https://github.com/morluto/rea/commit/267626be70e0773ca1e66bca4f401a39c7711a3b))
 * **analysis-view:** reuse the Android component page helper ([#18795](https://github.com/morluto/rea/issues/18795)) ([dc26281](https://github.com/morluto/rea/commit/dc262813a7ce33e5b94a5932f5afae3ee3344c8c))
 * **analysis-view:** reuse VSIX view fixture helper ([#18782](https://github.com/morluto/rea/issues/18782)) ([e9347e8](https://github.com/morluto/rea/commit/e9347e8db81723a12937abaaea8aeb20af830a2e))
