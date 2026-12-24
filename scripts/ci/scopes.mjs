@@ -460,6 +460,7 @@ const PATH_SCOPES = {
     "src/android/JadxWorkspaceRoot.ts",
     "scripts/rea-android-workspace-guardian.mjs",
     "tests/acceptance/setup/homeDirectoryFallback.test.ts",
+    "tests/acceptance/setup/skillPathRecoveryCli.test.ts",
     "tests/boundary/filesystem/javascriptApplicationWorkflows.test.ts",
     "src/domain/javascript/javascriptRuntimeStaticCandidates.ts",
     "tests/boundary/filesystem/webScriptManifestPaths.test.ts",
