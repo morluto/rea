@@ -2345,6 +2345,7 @@
 * **ci:** reuse commit and ancestry evidence across failure comparisons ([#20735](https://github.com/morluto/rea/issues/20735)) ([e02b7b9](https://github.com/morluto/rea/commit/e02b7b9903046525c149c2ad3825ca045c58b07c))
 * **ci:** reuse compressed coverage locations across shards ([#23349](https://github.com/morluto/rea/issues/23349)) ([3dac03b](https://github.com/morluto/rea/commit/3dac03b9ca7fd7f946d95d3cc71dc9e6ad411469))
 * **ci:** reuse coverage counter IDs across aligned shards ([#23453](https://github.com/morluto/rea/issues/23453)) ([e8e5eaa](https://github.com/morluto/rea/commit/e8e5eaa6fb83232525977df4c1c0b0ff453cc21a))
+* **ci:** reuse coverage file paths for shard counters ([#23980](https://github.com/morluto/rea/issues/23980)) ([f5deaf2](https://github.com/morluto/rea/commit/f5deaf2d3b84e4b3ba33f9d7e641246d53f52ee0))
 * **ci:** reuse dense coverage table keys when packing shard reports ([#23534](https://github.com/morluto/rea/issues/23534)) ([2027331](https://github.com/morluto/rea/commit/2027331032a45901c75688e587bc35b9baffb6b6))
 * **ci:** reuse identical coverage locations across shard reports ([#23324](https://github.com/morluto/rea/issues/23324)) ([2ad07ab](https://github.com/morluto/rea/commit/2ad07abd280d2880dc59b8aaa005bfde2cbd101f))
 * **ci:** reuse immutable blob reads across failure comparisons ([#20618](https://github.com/morluto/rea/issues/20618)) ([6d63005](https://github.com/morluto/rea/commit/6d6300523bacf0a43b214b8181097d9e03aa16b5))
