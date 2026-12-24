@@ -9,7 +9,10 @@ import { DEFAULT_CATALOG_IDENTITY } from "../dist/contracts/catalog/catalogIdent
 import { extractPackageFiles } from "./lib/verify-package-listing.mjs";
 import { runSettledConcurrent } from "./lib/verify-package-core.mjs";
 import { verifyPackedBridge } from "./verify-packed-bridge.mjs";
-import { packageInstallEnvironment } from "./verify-package-install.mjs";
+import {
+  packageInstallEnvironment,
+  tarballEnvironment,
+} from "./verify-package-install.mjs";
 import {
   extractPluginPlatforms,
   packPluginPlatforms,
@@ -24,8 +27,12 @@ const { parseSkillManifestMetadata } = await importVerifierSource(
 
 async function stagePluginPackage(root, stagingDirectory, commands) {
   const [{ files }] = JSON.parse(
-    (await commands.execNpm(["pack", "--dry-run", "--json"], { cwd: root }))
-      .stdout,
+    (
+      await commands.execNpm(["pack", "--dry-run", "--json"], {
+        cwd: root,
+        env: tarballEnvironment(process.env),
+      })
+    ).stdout,
   );
   const directories = new Set();
   const runtime = [];
@@ -132,6 +139,7 @@ export async function verifyPackagePack({
         ["pack", "--silent", "--pack-destination", packDirectory],
         {
           cwd: stagingDirectory,
+          env: tarballEnvironment(process.env),
         },
       )
     ).stdout.trim(),
