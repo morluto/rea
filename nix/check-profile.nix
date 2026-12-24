@@ -14,7 +14,7 @@ let
   nextNode = runCommand "rea-nodejs-${nodejs.version}" { } ''
     install -Dm755 ${nodejs}/bin/node "$out/bin/node"
   '';
-  nextRea = runCommand "rea-agents-${rea.version}" { } ''
+  nextRea = runCommand "rea-agents-0.0.0-rc.1" { } ''
     base=${rea}/lib/node_modules/rea-agents
     root="$out/lib/node_modules/rea-agents"
     mkdir -p "$out/bin" "$root/scripts"
@@ -28,6 +28,10 @@ let
     ln -s "$root/scripts/rea.mjs" "$out/bin/rea"
     ln -s "$root/scripts/rea.mjs" "$out/bin/rea-agents"
   '';
+  homePath = buildEnv {
+    name = "home-manager-path";
+    paths = [ nextRea ];
+  };
   systemPath = buildEnv {
     name = "system-path";
     paths = [ nextRea ];
@@ -98,6 +102,12 @@ runCommand "rea-profile-check" { nativeBuildInputs = [ jq ]; } ''
   cmp before.json .claude.json
 
   checkGeneration ${nodejs} ${rea}
+  ln -s ${homePath} home-path
+  ln -sfn home-path .nix-profile
+  checkGeneration ${nextNode} ${nextRea}
+  setup --yes > home-manager.json
+  jq -e '.status == "ready" and .appliedActions == []' home-manager.json
+  cmp before.json .claude.json
   ln -sfn ${systemPath} .nix-profile
   checkGeneration ${nextNode} ${nextRea}
   ln -sfn ${profile} .nix-profile
@@ -148,6 +158,45 @@ runCommand "rea-profile-check" { nativeBuildInputs = [ jq ]; } ''
   setup --yes > refreshed.json
   jq -e '.status == "ready"' refreshed.json
   jq -e --slurp '.[0].mcpServers.rea == .[1].mcpServers.rea' before.json .claude.json
+
+  jq '.mcpServers.other = {command: "other-tool", args: ["keep"]}' .claude.json > shared.json
+  cp shared.json .claude.json
+  mkdir -p .claude/skills/other
+  echo keep > .claude/skills/other/README.md
+  test -s .claude/skills/reverse-engineer-anything/SKILL.md
+  uninstall() {
+    env -i HOME="$HOME" PATH=/no-ambient-tools "$1" uninstall --json > removal.json
+    jq -e --arg status "$2" '
+      .status == "complete" and
+      ([.items[] | select(.name == "claude_code" or .name == "codex" or .name == "cursor")
+        | select(.status == $status) | .name] | sort) == ["claude_code", "codex", "cursor"]
+    ' removal.json
+  }
+  unlink .nix-profile
+  uninstall ${rea}/bin/rea retained
+  cmp shared.json .claude.json
+  cmp before.toml .codex/config.toml
+  cmp cursor.json .cursor/mcp.json
+  test ! -e .claude/skills/reverse-engineer-anything
+  ln -s ${profile} .nix-profile
+  uninstall "$cli" removed
+  jq -e '.mcpServers == {other: {command: "other-tool", args: ["keep"]}}' .claude.json
+  test "$(cat .claude/skills/other/README.md)" = keep
+  test -x "$editorCli"
+  uninstall "$editorCli" skipped
+
+  export HOME="$TMPDIR/prerelease"
+  mkdir "$HOME"
+  cd "$HOME"
+  ln -s ${homePath} .nix-profile
+  cli="$HOME/.nix-profile/bin/rea-agents"
+  setup --skill=false --yes > prerelease.json
+  jq -e --arg cli "$cli" '.mcpServers.rea | .command == $cli and .args == ["mcp"]' .claude.json
+  cp .claude.json prerelease-client.json
+  ln -sfn ${profile} .nix-profile
+  setup --skill=false --yes > rollback.json
+  jq -e '.status == "ready" and .appliedActions == []' rollback.json
+  cmp prerelease-client.json .claude.json
 
   export HOME="$TMPDIR/other"
   mkdir "$HOME"
