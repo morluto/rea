@@ -728,6 +728,41 @@ it("reads a legacy torch.save checkpoint and locates each storage in the file", 
   ]);
 });
 
+it.each([
+  ["without tensors", [], "empty legacy storage key list"],
+  ["with tensors", SAMPLE_TENSORS, "last legacy storage"],
+] as const)(
+  "reports a second torch.save appended to a legacy file %s",
+  async (_name, tensors, owner) => {
+    const { bytes: first } = legacyCheckpointFixture({ tensors });
+    const { bytes: second } = legacyCheckpointFixture();
+    const alone = await inspected(first);
+    expect(alone.tensors).toHaveLength(tensors.length);
+    expect(alone.limitations.join()).not.toContain("follow the");
+
+    const report = await inspected(Buffer.concat([first, second]));
+    expect(report.tensors).toEqual(alone.tensors);
+    expect(report.limitations).toEqual([
+      ...alone.limitations,
+      `${String(second.length)} byte(s) follow the ${owner} and were not interpreted.`,
+    ]);
+  },
+);
+
+it("does not count bytes after legacy storages it cannot locate", async () => {
+  const { bytes } = legacyCheckpointFixture();
+  const storage = Buffer.from("FloatStorage");
+  const storageOffset = bytes.indexOf(storage);
+  expect(storageOffset).toBeGreaterThanOrEqual(0);
+  bytes.write("OtherStorage", storageOffset);
+
+  const { limitations } = await inspected(bytes);
+  expect(limitations).toContain(
+    "Legacy storage 0 has unknown element size; file offsets of it and 1 later storage(s) are unknown.",
+  );
+  expect(limitations.join()).not.toContain("follow the");
+});
+
 it("reads little-endian legacy storage counts when sys_info declares a big-endian host", async () => {
   const { bytes, dataStart } = legacyCheckpointFixture();
   const key = Buffer.from("little_endian");

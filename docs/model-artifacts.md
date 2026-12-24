@@ -475,6 +475,8 @@ the end records, and stops when the request is cancelled.
   pickles, `tensor_data_offset` is the first storage count, and each storage
   and tensor has a file offset. A storage count that disagrees with its
   persistent ID, or storage bytes past the end of the file, is refused.
+  Only the first `torch.save` in the file is read. A limitation gives the
+  number of bytes after it, unless a storage has an unknown element size.
 - `pickle`: any other protocol 2–5 stream. Only the first stream is read;
   trailing bytes are noted. A standalone pickle has no storage bytes, so
   storage sizes and tensor file offsets are unknown.
