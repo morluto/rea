@@ -1060,6 +1060,7 @@
 * **javascript:** cancel package-scope scanning before starting source workers ([#22588](https://github.com/morluto/rea/issues/22588)) ([cd7899a](https://github.com/morluto/rea/commit/cd7899af119a12db214b0bb7ec457ea3443915ff))
 * **javascript:** check cancellation after closing artifact readers ([#22698](https://github.com/morluto/rea/issues/22698)) ([dcdf35d](https://github.com/morluto/rea/commit/dcdf35d89f85460a49aca7d614d8131241722c4f))
 * **javascript:** close recursive call cycles in member mutation analysis ([af2de07](https://github.com/morluto/rea/commit/af2de073f433c303d09723d376bd3427bb942d15))
+* **javascript:** expand dense alias clusters once across collapsed queries ([#24042](https://github.com/morluto/rea/issues/24042)) ([5b8bfc6](https://github.com/morluto/rea/commit/5b8bfc6ed84d020147a9ba46190389b13a27a835))
 * **javascript:** explain manual recovery on unsupported hosts ([#11750](https://github.com/morluto/rea/issues/11750)) ([0635a23](https://github.com/morluto/rea/commit/0635a2301e865102bf11a9455aa83f5724a3324d))
 * **javascript:** explain semantic trace queries and unmatched seeds ([#20787](https://github.com/morluto/rea/issues/20787)) ([36a853a](https://github.com/morluto/rea/commit/36a853a48c3dd04c4b476b2f79e0108c778a1bc7))
 * **javascript:** follow Electron through member reads of Webpack externals ([#20591](https://github.com/morluto/rea/issues/20591)) ([8e14205](https://github.com/morluto/rea/commit/8e14205d66f7cdb60314306a2c0e986e4055cb14))
