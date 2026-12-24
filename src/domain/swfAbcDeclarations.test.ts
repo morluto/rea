@@ -503,6 +503,21 @@ it("keeps function slots separate from later writes on the exported class", () =
   });
 });
 
+it("keeps static function exports after debug positions", () => {
+  const position = [0xf0, 1];
+  expect(
+    staticScript([...position, ...installFirst, ...position, ...installSecond]),
+  ).toEqual({
+    status: "inferred",
+    source: [
+      "class DynamicMethods extends Object {",
+      "  static var first:Function = AVM2.newfunction(3);",
+      "  static var second:Function = AVM2.newfunction(4);",
+      "}",
+    ].join("\n"),
+  });
+});
+
 it("accepts a single function installation with variable-length operands", () => {
   expect(staticScript([0x2a, 0x40, 0x83, 0, 0x68, 0x83, 0])).toEqual({
     status: "inferred",

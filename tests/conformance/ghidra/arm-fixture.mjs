@@ -40,6 +40,52 @@ export async function buildArmCompatibilityFixtures(directory, commands) {
         "-static",
       ],
     ],
+    [
+      "armel-v5tej-pie",
+      0x05000200,
+      3,
+      true,
+      [
+        "--target=arm-linux-gnueabi",
+        "-mcpu=arm926ej-s",
+        "-DREA_ARM_V5TEJ",
+        "-mfloat-abi=soft",
+        "-fPIE",
+        "-pie",
+        "-Wl,--dynamic-linker=/lib/ld-linux.so.3",
+      ],
+    ],
+    [
+      "armv7a-softfp-divide-pie",
+      0x05000200,
+      3,
+      true,
+      [
+        "--target=arm-linux-gnueabi",
+        "-mcpu=cortex-a7",
+        "-mfpu=vfpv4",
+        "-mfloat-abi=softfp",
+        "-DREA_ARM_HARDWARE_DIVIDE",
+        "-fPIE",
+        "-pie",
+        "-Wl,--dynamic-linker=/lib/ld-linux.so.3",
+      ],
+    ],
+    [
+      "armhf-divide-exec",
+      0x05000400,
+      2,
+      false,
+      [
+        "--target=arm-linux-gnueabihf",
+        "-mcpu=cortex-a7",
+        "-mfpu=vfpv4",
+        "-mfloat-abi=hard",
+        "-DREA_ARM_HARDWARE_DIVIDE",
+        "-fno-pic",
+        "-static",
+      ],
+    ],
   ]) {
     const path = join(directory, name + ".elf");
     await commands.exec(
@@ -58,7 +104,14 @@ export async function buildArmCompatibilityFixtures(directory, commands) {
       ],
       { timeout: 60000 },
     );
-    fixtures.push({ name, path, flags, type, hasInterpreter });
+    fixtures.push({
+      name,
+      path,
+      flags,
+      type,
+      hasInterpreter,
+      hardwareDivide: options.includes("-DREA_ARM_HARDWARE_DIVIDE"),
+    });
   }
   const legacy = await readFile(join(directory, "armel-exec.elf"));
   const flags = 0x04000000;
@@ -71,6 +124,7 @@ export async function buildArmCompatibilityFixtures(directory, commands) {
     flags,
     type: 2,
     hasInterpreter: false,
+    hardwareDivide: false,
   });
   return fixtures;
 }

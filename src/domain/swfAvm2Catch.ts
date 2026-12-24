@@ -1,3 +1,9 @@
+import {
+  activationFrame,
+  catchScope,
+  register,
+  requireByte,
+} from "./swfAvm2CatchScope.js";
 import { coerce, integerOperations, operationCall } from "./swfAvm2Values.js";
 import type { SwfScriptSource } from "./formatMetadata/swfMetadata.js";
 import { AbcCursor } from "./swfAbcCursor.js";
@@ -15,6 +21,7 @@ export interface Region {
   start: number;
   end: number;
   target: number;
+  binding?: string;
   type?: { index: number; text: string };
   publicType: (index: number, offset: number) => string | undefined;
 }
@@ -43,31 +50,19 @@ export const readExceptionTable = (
     const index = input.uint();
     const text = publicType(index, input.offset);
     const name = input.uint();
-    if (name >= names.length) throw new ScriptStop("malformed", input.offset);
-    if (count !== 1 || name || (start !== 0 && !activation)) return;
-    if (!index) region = { start, end, target, publicType };
-    else if (start && text)
-      region = { start, end, target, publicType, type: { index, text } };
+    const binding = publicType(name, input.offset);
+    if (count !== 1 || (start !== 0 && !activation)) return;
+    if ((name && (!start || !binding)) || (index && (!start || !text))) return;
+    region = {
+      start,
+      end,
+      target,
+      publicType,
+      ...(binding ? { binding } : {}),
+      ...(text ? { type: { index, text } } : {}),
+    };
   });
   return region;
-};
-
-const requireByte = (input: AbcCursor, expected: number) => {
-  if (input.byte() !== expected)
-    throw new ScriptStop("unsupported", input.offset - 1);
-};
-const register = (input: AbcCursor, write: boolean, op = input.byte()) => {
-  if (op === (write ? 0x63 : 0x62)) return input.uint();
-  const index = op - (write ? 0xd4 : 0xd0);
-  if (index < 0 || index > 3)
-    throw new ScriptStop("unsupported", input.offset - 1);
-  return index;
-};
-const activationFrame = (input: AbcCursor) => {
-  for (const op of [0xd0, 0x30, 0x57, 0x2a]) requireByte(input, op);
-  const frame = register(input, true);
-  requireByte(input, 0x30);
-  return frame;
 };
 
 const initialValue = (input: AbcCursor, region: Region, locals: Avm2Locals) => {
@@ -215,6 +210,7 @@ const handlerStart = (
 };
 
 type HandlerLimits = {
+  parameterSlots?: number;
   classExport?: ClassExport | null;
   locals: number;
   maxStack: number;
@@ -395,6 +391,14 @@ const protectedStatements = (
   };
 };
 
+interface SegmentOptions {
+  caught?: number;
+  onFallthrough?: () => void;
+  tail?: boolean;
+  outer?: Avm2Locals;
+  binding?: string;
+}
+
 export const guardedBlock = (
   input: AbcCursor,
   source: ScriptExpressions,
@@ -404,21 +408,54 @@ export const guardedBlock = (
   translate: (
     code: Buffer,
     initialized: ReadonlySet<number>,
-    caught?: number,
-    onFallthrough?: () => void,
-    outer?: Avm2Locals,
+    options: SegmentOptions,
   ) => SwfScriptSource,
 ) => {
+  let initialized: Set<number>;
+  const locals = new Avm2Locals(source, limits);
+  const bindingText = (binding: string) => {
+    const type = region.type?.text;
+    if (!type) return `(${binding}:*)`;
+    source.charge(type);
+    const parts = type.split(".");
+    for (const part of parts) scriptIdentifier(part, region.target);
+    locals.lexical(type, region.target);
+    if (parts[0] === binding)
+      throw new ScriptStop("unsupported", region.target);
+    return `(${binding}:${type})`;
+  };
+  if (region.binding) input.skipDebug(strings, region.start);
   const activation = region.start ? activationFrame(input) : undefined;
+  if (region.binding) {
+    if (activation === undefined || limits.classExport)
+      throw new ScriptStop("unsupported", region.start);
+    const { caught, from, to } = catchScope(
+      input,
+      region,
+      activation,
+      strings,
+      limits.parameterSlots,
+    );
+    checkHandler(limits, region, caught, activation);
+    if (limits.scopeLimit < 3 || limits.maxStack < 3)
+      throw new ScriptStop("malformed", region.target);
+    source.charge(region.binding);
+    const binding = scriptIdentifier(region.binding, region.target);
+    initialized = new Set();
+    const main = segment(region.start, region.end, {});
+    const fallback = segment(from, to, { binding });
+    source.emit(
+      `try ${block(main)} catch ${bindingText(binding)} ${block(fallback)}`,
+    );
+    return source.finish();
+  }
   const setup = input.offset;
   const handler =
     activation === undefined
       ? undefined
       : handlerStart(input, region, strings, activation);
   input.offset = setup;
-  const locals = new Avm2Locals(source, limits);
   const mark = source.budget.used;
-  let initialized: Set<number>;
   try {
     initialized = initialRegisters(input, region, handler, locals, strings);
   } catch (error) {
@@ -458,16 +495,7 @@ export const guardedBlock = (
     input.offset = setup;
     return conditional;
   }
-  function segment(
-    start: number,
-    end: number,
-    options: {
-      caught?: number;
-      onFallthrough?: () => void;
-      tail?: boolean;
-      outer?: Avm2Locals;
-    },
-  ) {
+  function segment(start: number, end: number, options: SegmentOptions) {
     input.offset = start;
     const code = input.reader.bytes.subarray(start, end);
     const exit = code.at(-1);
@@ -479,13 +507,7 @@ export const guardedBlock = (
         exit !== 0x03)
     )
       throw new ScriptStop("unsupported", start);
-    const result = translate(
-      code,
-      initialized,
-      options.caught,
-      options.onFallthrough,
-      options.outer,
-    );
+    const result = translate(code, initialized, options);
     if (result.status !== "inferred")
       throw new ScriptStop(result.status, start + result.offset);
     return result.source;
@@ -502,25 +524,23 @@ export const guardedBlock = (
           },
         },
   );
-  const { caught, frame, startAt, destination } =
-    handler ?? handlerStart(input, region, strings);
+  const {
+    caught,
+    frame,
+    startAt,
+    destination: target,
+  } = handler ?? handlerStart(input, region, strings);
   checkHandler(limits, region, caught, frame);
-  const type = region.type?.text;
-  if (type) {
-    source.charge(type);
-    const parts = type.split(".");
-    for (const part of parts) scriptIdentifier(part, region.target);
-    locals.lexical(type, region.target);
-    if (parts[0] === "caught" + caught)
-      throw new ScriptStop("unsupported", region.target);
-  }
   const bytes = input.reader.bytes;
-  const prefix = `try ${block(main)} catch (caught${caught}:${type ?? "*"})`;
+  const prefix = `try ${block(main)} catch ${bindingText("caught" + caught)}`;
+  let destination = target;
+  if (handler && !shared && destination !== undefined) {
+    input.offset = startAt;
+    input.skipDebug(strings, destination);
+    if (input.offset === destination) destination = undefined;
+  }
   const finalVoid = destination === bytes.length - 1 && bytes.at(-1) === 0x47;
-  if (
-    destination !== undefined &&
-    (shared || (handler && destination > startAt && !finalVoid))
-  ) {
+  if (destination !== undefined && (shared || (handler && !finalVoid))) {
     let reachesTail = shared;
     const fallback =
       destination === startAt
@@ -537,7 +557,7 @@ export const guardedBlock = (
     if (tail) source.emit(tail);
   } else {
     let stop = bytes.length;
-    if (destination !== undefined && !(handler && destination === startAt)) {
+    if (destination !== undefined) {
       if (!finalVoid) throw new ScriptStop("unsupported", region.end);
       stop--;
     }

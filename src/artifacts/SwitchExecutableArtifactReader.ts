@@ -311,6 +311,21 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
         .filter((segment) => segment.fileSize > 0)
         .map((segment) => segment.fileOffset + segment.fileSize),
     );
+    const interior = unaccountedBytes(
+      NSO_HEADER_SIZE,
+      Math.min(imageEnd, fileSize),
+      [
+        header.moduleName,
+        ...header.segments.map((segment) => ({
+          offset: segment.fileOffset,
+          size: segment.fileSize,
+        })),
+      ],
+    );
+    if (interior.firstOffset !== null)
+      limitations.push(
+        `NSO has ${String(interior.bytes)} byte(s) in ${String(interior.ranges)} range(s) between the header, the module name and the stored segments, the first at offset ${String(interior.firstOffset)}; they were not explained or exposed as entries.`,
+      );
     if (fileSize > imageEnd)
       limitations.push(
         `${String(fileSize - imageEnd)} byte(s) starting at offset ${String(imageEnd)} after the NSO stored segments were not explained or exposed as entries.`,
@@ -458,6 +473,18 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
         segment.truncated,
         segment.fileOffset,
       );
+    const interior = unaccountedBytes(
+      NRO_HEADER_SIZE,
+      Math.min(header.size, fileSize),
+      header.segments.map((segment) => ({
+        offset: segment.fileOffset,
+        size: segment.size,
+      })),
+    );
+    if (interior.firstOffset !== null)
+      limitations.push(
+        `NRO has ${String(interior.bytes)} byte(s) in ${String(interior.ranges)} range(s) inside its declared image that no segment covers, the first at offset ${String(interior.firstOffset)}; they are not interpreted.`,
+      );
     let assets: NroAssetSection | undefined;
     const trailing = fileSize - header.size;
     if (trailing < 0)
@@ -506,13 +533,10 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
       const gaps = unaccountedBytes(
         assetStart,
         examinedEnd,
-        assets.assets.map((asset) => {
-          const offset = Math.min(asset.fileOffset, examinedEnd);
-          return {
-            offset,
-            size: Math.min(asset.fileOffset + asset.size, examinedEnd) - offset,
-          };
-        }),
+        assets.assets.map((asset) => ({
+          offset: asset.fileOffset,
+          size: asset.size,
+        })),
       );
       if (gaps.firstOffset !== null)
         limitations.push(
