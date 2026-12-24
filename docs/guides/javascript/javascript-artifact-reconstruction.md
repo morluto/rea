@@ -852,6 +852,9 @@ sources. Both cases leave the map unavailable in the application graph.
 
 Only explicitly present BrowserWindow values are observations. REA does not
 substitute version-dependent Electron defaults for omitted `webPreferences`.
+A value written as `!` applied to an exact literal, such as the `!0` and `!1`
+that minifiers emit for `true` and `false`, is read as the boolean JavaScript
+produces; `!` applied to an unresolved value stays unknown.
 Unresolved option objects, bridge keys, API objects, and IPC channel expressions
 remain unknown and make coverage partial.
 
