@@ -175,6 +175,7 @@ describe("Ghidra Xtensa call0 prototype report", () => {
 describe("Ghidra Thumb referenced function report", () => {
   const valid = {
     policy: "thumb-referenced-code-v1",
+    shared_returns: "contiguous-functions",
     added: 5,
     switch_targets: 2,
     finished: true,
@@ -190,7 +191,16 @@ describe("Ghidra Thumb referenced function report", () => {
   it.each([
     ["another policy", { ...valid, policy: "ilp32-prototype-v1" }],
     ["a negative count", { ...valid, added: -1 }],
-    ["no outcome", { policy: valid.policy, added: 5, switch_targets: 2 }],
+    [
+      "no outcome",
+      {
+        policy: valid.policy,
+        shared_returns: valid.shared_returns,
+        added: 5,
+        switch_targets: 2,
+      },
+    ],
+    ["unknown jump handling", { ...valid, shared_returns: "none" }],
     ["an undeclared field", { ...valid, skipped: 0 }],
   ])("rejects %s", (_label, report) => {
     expect(

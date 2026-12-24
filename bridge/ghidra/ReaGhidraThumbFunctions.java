@@ -28,11 +28,18 @@ public final class ReaGhidraThumbFunctions extends GhidraScript {
   static final String REPORT_KEY = "REA Thumb referenced functions";
   static final String POLICY = "thumb-referenced-code-v1";
   static final String CONTIGUOUS_FUNCTIONS = "contiguous-functions";
+  private static final String GHIDRA_DEFAULT = "ghidra-default";
+  private static final String SHARED_RETURNS = "Shared Return Calls";
   private static final String CONTIGUOUS_FUNCTIONS_OPTION =
-      "Shared Return Calls.Assume Contiguous Functions Only";
+      SHARED_RETURNS + ".Assume Contiguous Functions Only";
+  private static final String SWITCHES = "Decompiler Switch Analysis";
+  private static final String SWITCH_TIMEOUT_OPTION =
+      SWITCHES + ".Analysis Decompiler Timeout (sec)";
+  private static final int DEFAULT_SWITCH_SECONDS = 60;
   private static final int MAX_ROUNDS = 16;
+  private static final int MAX_CANDIDATES = 64 * 1024;
+  private static final int MAX_SWITCHES = 1024;
   private static final int DECODER_WINDOW_BYTES = 8;
-  private static final int SWITCH_DECOMPILE_SECONDS = 60;
   private static final int CALLED_CODE_GAP_BYTES = 64 * 1024;
   private static final int ROUND_NUMBER_MASK = 0xfff;
   private static final int PUSH_MASK = 0xff00;
@@ -49,10 +56,16 @@ public final class ReaGhidraThumbFunctions extends GhidraScript {
   private FunctionManager functions;
   private ReferenceManager references;
   private AddressSpace space;
+  private Options analyzers;
   private PseudoDisassembler decoder;
   private TreeSet<Long> called;
+  private TreeSet<Address> candidates;
   private Set<Address> switchTargets;
   private TreeSet<Address> tableJumps;
+  private final Set<Address> triedJumps = new HashSet<>();
+  private int candidatesLeft = MAX_CANDIDATES;
+  private boolean withinLimits = true;
+  private boolean decoded;
 
   @Override
   public void run() throws Exception {
@@ -60,6 +73,7 @@ public final class ReaGhidraThumbFunctions extends GhidraScript {
     if (!processor.equals("ARM"))
       throw new IllegalStateException(
           "Thumb functions require an ARM M-profile program, not " + processor);
+    analyzers = currentProgram.getOptions(Program.ANALYSIS_PROPERTIES);
     String[] arguments = getScriptArgs();
     String step = arguments.length == 1 ? arguments[0] : "";
     switch (step) {
@@ -71,11 +85,10 @@ public final class ReaGhidraThumbFunctions extends GhidraScript {
   }
 
   private void treatLongJumpsAsCalls() {
-    Options options = currentProgram.getOptions(Program.ANALYSIS_PROPERTIES);
-    if (!options.isRegistered(CONTIGUOUS_FUNCTIONS_OPTION))
+    if (!analyzers.isRegistered(CONTIGUOUS_FUNCTIONS_OPTION))
       throw new IllegalStateException(
           "Ghidra did not register the option " + CONTIGUOUS_FUNCTIONS_OPTION);
-    options.setBoolean(CONTIGUOUS_FUNCTIONS_OPTION, true);
+    analyzers.setBoolean(CONTIGUOUS_FUNCTIONS_OPTION, true);
   }
 
   private void addReferencedFunctions() throws Exception {
@@ -87,35 +100,44 @@ public final class ReaGhidraThumbFunctions extends GhidraScript {
     int added = 0;
     int rounds = 0;
     boolean finished = false;
-    while (!finished && rounds < MAX_ROUNDS) {
+    while (!finished && withinLimits && rounds < MAX_ROUNDS) {
       int created = addRound();
-      if (created > 0) analyzeChanges(currentProgram);
+      if (created > 0 || decoded) analyzeChanges(currentProgram);
       boolean resolved = resolveSwitches();
       if (resolved) analyzeChanges(currentProgram);
-      finished = created == 0 && !resolved;
+      finished = created == 0 && !decoded && !resolved && withinLimits;
       added += created;
       rounds += 1;
     }
     JsonObject report = new JsonObject();
     report.addProperty("policy", POLICY);
+    report.addProperty("shared_returns", sharedReturns());
     report.addProperty("added", added);
     report.addProperty("switch_targets", switchTargets.size());
     report.addProperty("finished", finished);
     currentProgram.getOptions(Program.PROGRAM_INFO).setString(REPORT_KEY, report.toString());
-    println("REA Thumb referenced functions: added=" + added + " switch_targets="
-        + switchTargets.size() + " rounds=" + rounds + " finished=" + finished);
+    println("REA Thumb referenced functions: " + report + " rounds=" + rounds);
+  }
+
+  private String sharedReturns() {
+    return analyzers.getBoolean(SHARED_RETURNS, false)
+        && analyzers.getBoolean(CONTIGUOUS_FUNCTIONS_OPTION, false)
+        ? CONTIGUOUS_FUNCTIONS : GHIDRA_DEFAULT;
   }
 
   private int addRound() throws Exception {
     decoder = new PseudoDisassembler(currentProgram);
     called = calledFunctions();
-    switchTargets = new HashSet<>();
-    tableJumps = new TreeSet<>();
+    decoded = false;
+    findCandidates();
     int created = 0;
-    for (Address target : referencedCode()) {
+    for (Address target : candidates) {
       monitor.checkCancelled();
       if (!isUnclaimed(target) || !looksLikeFunction(target)) continue;
-      if (listing.getInstructionAt(target) == null && !disassemble(target)) continue;
+      if (listing.getInstructionAt(target) == null) {
+        if (!disassemble(target)) continue;
+        decoded = true;
+      }
       AddressSetView body = CreateFunctionCmd.getFunctionBody(currentProgram, target, monitor);
       if (body.isEmpty() || functions.getFunctionsOverlapping(body).hasNext()) continue;
       if (new CreateFunctionCmd(null, target, body, SourceType.ANALYSIS)
@@ -125,27 +147,39 @@ public final class ReaGhidraThumbFunctions extends GhidraScript {
   }
 
   private boolean resolveSwitches() throws Exception {
+    if (!analyzers.getBoolean(SWITCHES, false)) return false;
+    int seconds = analyzers.getInt(SWITCH_TIMEOUT_OPTION, DEFAULT_SWITCH_SECONDS);
     boolean resolved = false;
-    DecompInterface decompiler = new DecompInterface();
+    DecompInterface decompiler = null;
     try {
-      if (!decompiler.openProgram(currentProgram))
-        throw new IllegalStateException("Decompiler refused the program: "
-            + decompiler.getLastMessage());
       for (Address location : tableJumps) {
         monitor.checkCancelled();
         Instruction jump = listing.getInstructionAt(location);
         Function function = functions.getFunctionContaining(location);
-        if (jump == null || function == null || jump.getFlows().length > 0) continue;
-        DecompileResults results =
-            decompiler.decompileFunction(function, SWITCH_DECOMPILE_SECONDS, monitor);
+        if (jump == null || function == null || jump.getFlows().length > 0
+            || triedJumps.size() == MAX_SWITCHES || !triedJumps.add(location)) continue;
+        if (decompiler == null) decompiler = openDecompiler();
+        DecompileResults results = decompiler.decompileFunction(function, seconds, monitor);
+        if (results.isTimedOut()) {
+          withinLimits = false;
+          break;
+        }
         if (results.getHighFunction() == null) continue;
         new DecompilerSwitchAnalysisCmd(results).applyTo(currentProgram, monitor);
         resolved |= jump.getFlows().length > 0;
       }
     } finally {
-      decompiler.dispose();
+      if (decompiler != null) decompiler.dispose();
     }
     return resolved;
+  }
+
+  private DecompInterface openDecompiler() {
+    DecompInterface decompiler = new DecompInterface();
+    if (decompiler.openProgram(currentProgram)) return decompiler;
+    String reason = decompiler.getLastMessage();
+    decompiler.dispose();
+    throw new IllegalStateException("Decompiler refused the program: " + reason);
   }
 
   private TreeSet<Long> calledFunctions() {
@@ -165,22 +199,23 @@ public final class ReaGhidraThumbFunctions extends GhidraScript {
     return false;
   }
 
-  private TreeSet<Address> referencedCode() throws Exception {
-    TreeSet<Address> targets = new TreeSet<>();
+  private void findCandidates() throws Exception {
+    candidates = new TreeSet<>();
+    switchTargets = new HashSet<>();
+    tableJumps = new TreeSet<>();
     for (MemoryBlock block : memory.getBlocks())
       if (block.isInitialized() && block.getStart().getAddressSpace().equals(space))
-        collectPointers(block, targets);
+        collectPointers(block);
     for (Address pointer :
         references.getReferenceDestinationIterator(currentProgram.getMinAddress(), true)) {
       monitor.checkCancelled();
-      if (!pointer.getAddressSpace().equals(space)) continue;
-      Address target = thumbTarget(pointer.getOffset());
-      if (target != null && isInstructionData(pointer)) targets.add(target);
+      if (pointer.getAddressSpace().equals(space) && isInstructionData(pointer))
+        addCandidate(pointer.getOffset());
     }
-    return targets;
+    candidates.removeAll(switchTargets);
   }
 
-  private void collectPointers(MemoryBlock block, Set<Address> targets) throws Exception {
+  private void collectPointers(MemoryBlock block) throws Exception {
     byte[] bytes = new byte[Math.toIntExact(block.getSize())];
     if (block.getBytes(block.getStart(), bytes) != bytes.length)
       throw new IllegalStateException("Short read of memory block " + block.getName());
@@ -189,8 +224,8 @@ public final class ReaGhidraThumbFunctions extends GhidraScript {
         at + Integer.BYTES <= bytes.length; at += Integer.BYTES) {
       monitor.checkCancelled();
       Address location = block.getStart().add(at);
-      Address target = thumbTarget(word(bytes, at) & WORD_MASK);
-      if (target == null || listing.getInstructionContaining(location) != null) {
+      long value = word(bytes, at) & WORD_MASK;
+      if (thumbCode(value) == null || listing.getInstructionContaining(location) != null) {
         inSwitchTable = false;
         continue;
       }
@@ -199,9 +234,38 @@ public final class ReaGhidraThumbFunctions extends GhidraScript {
         inSwitchTable = true;
         tableJumps.add(block.getStart().add(jump));
       }
-      if (!inSwitchTable) targets.add(target);
-      else if (isUnclaimed(target)) switchTargets.add(target);
+      if (!inSwitchTable) addCandidate(value);
+      else if (isUnclaimed(thumbCode(value)) && switchTargets.size() < MAX_CANDIDATES)
+        switchTargets.add(thumbCode(value));
     }
+  }
+
+  private void addCandidate(long pointer) {
+    Address target = thumbCode(pointer);
+    if (target == null || (pointer & ROUND_NUMBER_MASK) == 1 || !isBetweenCalledFunctions(target)
+        || !isUnclaimed(target) || candidates.contains(target)) return;
+    if (candidatesLeft == 0) {
+      withinLimits = false;
+      return;
+    }
+    candidatesLeft -= 1;
+    candidates.add(target);
+  }
+
+  private Address thumbCode(long pointer) {
+    if ((pointer & 1) == 0) return null;
+    Address target = space.getAddress(pointer - 1);
+    MemoryBlock block = memory.getBlock(target);
+    return block != null && block.isInitialized() && block.isExecute() ? target : null;
+  }
+
+  private boolean isBetweenCalledFunctions(Address target) {
+    MemoryBlock block = memory.getBlock(target);
+    Long previous = called.floor(target.getOffset());
+    Long next = called.higher(target.getOffset());
+    return previous != null && previous >= block.getStart().getOffset()
+        && next != null && next <= block.getEnd().getOffset()
+        && next - previous <= CALLED_CODE_GAP_BYTES;
   }
 
   private static int tableJumpBefore(byte[] bytes, int table) {
@@ -211,19 +275,6 @@ public final class ReaGhidraThumbFunctions extends GhidraScript {
           && (halfword(bytes, at + Short.BYTES) & REGISTER_MASK) == LOAD_PC_INDEXED_BY_WORD)
         return at;
     return -1;
-  }
-
-  private Address thumbTarget(long pointer) {
-    if ((pointer & 1) == 0 || (pointer & ROUND_NUMBER_MASK) == 1) return null;
-    Address target = space.getAddress(pointer - 1);
-    MemoryBlock block = memory.getBlock(target);
-    if (block == null || !block.isInitialized() || !block.isExecute()) return null;
-    Long next = called.higher(target.getOffset());
-    if (next == null || next > block.getEnd().getOffset()) return null;
-    Long previous = called.floor(target.getOffset());
-    long start = block.getStart().getOffset();
-    long gap = next - (previous == null ? start : Math.max(previous, start));
-    return gap <= CALLED_CODE_GAP_BYTES ? target : null;
   }
 
   private boolean isInstructionData(Address destination) {

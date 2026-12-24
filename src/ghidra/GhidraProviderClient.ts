@@ -642,6 +642,18 @@ export const createGhidraProviderClient = (input: {
     target.format === "raw-binary"
       ? ghidraThumbFunctionDiscovery(target.rawLoad.architectureVariant)
       : undefined;
+  if (
+    !isDeepStrictEqual(
+      committedProfile.parameters.thumb_function_discovery,
+      thumbFunctions,
+    )
+  )
+    return err(
+      ghidraProfileConflict(
+        "open_binary",
+        "The committed analysis profile and REA's Thumb function step differ; reopen the target to resolve a new profile.",
+      ),
+    );
   const thumbLimitations: string[] = [
     ...ghidraThumbReferencedFunctionLimitations(thumbFunctions),
   ];
@@ -1078,6 +1090,7 @@ export const createGhidraProviderClient = (input: {
         ghidraThumbReferencedFunctionFailure(
           thumbFunctions,
           info.thumb_referenced_functions,
+          disabledAnalyzers !== undefined || analyzerOptions !== undefined,
         );
       extensionFailure =
         ghidraExtensionFailure(

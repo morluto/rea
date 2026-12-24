@@ -148,10 +148,11 @@ done:
 
 const REFERENCED_FUNCTIONS_BASE = 0x08000000;
 const REFERENCED_FUNCTIONS_CODE =
-  "10b5054b1a68904700f026f80349bde8104000f01db800bf9c000008b10000080130" +
+  "10b5054b1a68904700f034f80349bde8104000f02bb800bfb8000008dd0000080130" +
   "704710b500f002f8023010bd8000704701280ad801a353f820f08500000889000008" +
-  "07207047092070470020704710b5fff7ecff10bd0020704761000008010000006500" +
-  "000802000000730000080020704700";
+  "07207047092070470020704710b5012806d8dfe800f00103012010bd022010bd0320" +
+  "10bd0320704710b5fff7deff10bd0020704761000008010000006500000802000000" +
+  "73000008030000009100000804000000a80000080020704700";
 
 export const referencedFunctionsFixture = () =>
   codeImage(
@@ -212,6 +213,26 @@ case_one:
 no_case:
   movs r0, #0
   bx lr
+branching:
+  push {r4, lr}
+  cmp r0, #1
+  bhi past_branches
+  tbb [pc, r0]
+branches:
+  .byte (first_branch - branches) / 2
+  .byte (second_branch - branches) / 2
+first_branch:
+  movs r0, #1
+  pop {r4, pc}
+second_branch:
+  movs r0, #2
+  pop {r4, pc}
+past_branches:
+  movs r0, #3
+  pop {r4, pc}
+constant:
+  .short 0x2003
+  .short 0x4770
 finish:
   push {r4, lr}
   bl scale
@@ -226,6 +247,10 @@ handlers:
   .word on_event - image + 0x08000041
   .word 2
   .word dispatch - image + 0x08000041
+  .word 3
+  .word branching - image + 0x08000041
+  .word 4
+  .word constant - image + 0x08000040
   .byte 0
 text:
   .asciz " pG"

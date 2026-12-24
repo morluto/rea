@@ -9,6 +9,7 @@ import {
 
 const report = {
   policy: "thumb-referenced-code-v1" as const,
+  shared_returns: "contiguous-functions" as const,
   added: 143,
   switch_targets: 4,
   finished: true,
@@ -33,17 +34,27 @@ it("leaves a raw load without a variant to Ghidra", () => {
 it("refuses a session whose report and profile disagree", () => {
   const discovery = ghidraThumbFunctionDiscovery("armv7e-m");
   expect(
-    ghidraThumbReferencedFunctionFailure(undefined, undefined),
+    ghidraThumbReferencedFunctionFailure(undefined, undefined, false),
   ).toBeUndefined();
   expect(
-    ghidraThumbReferencedFunctionFailure(discovery, report),
+    ghidraThumbReferencedFunctionFailure(discovery, report, false),
   ).toBeUndefined();
-  expect(ghidraThumbReferencedFunctionFailure(discovery, undefined)).toMatch(
-    /did not report the committed Thumb function step/u,
-  );
-  expect(ghidraThumbReferencedFunctionFailure(undefined, report)).toMatch(
+  expect(
+    ghidraThumbReferencedFunctionFailure(discovery, undefined, true),
+  ).toMatch(/did not report the committed Thumb function step/u);
+  expect(ghidraThumbReferencedFunctionFailure(undefined, report, true)).toMatch(
     /the profile did not commit/u,
   );
+  const changed = { ...report, shared_returns: "ghidra-default" as const };
+  expect(
+    ghidraThumbReferencedFunctionFailure(discovery, changed, false),
+  ).toMatch(/as ghidra-default, not as the committed contiguous-functions/u);
+  expect(
+    ghidraThumbReferencedFunctionFailure(discovery, changed, true),
+  ).toBeUndefined();
+  expect(
+    ghidraThumbReferencedFunctionLimitations(discovery, changed),
+  ).toHaveLength(1);
 });
 
 it("says what the step added and left out", () => {
@@ -58,16 +69,17 @@ it("says what the step added and left out", () => {
       /It added 143, .* switch cases, .* \(4 here\).*still be missing.*compressed data\.$/u,
     ),
   ]);
+  const untouched = { ...report, shared_returns: "ghidra-default" as const };
   expect(
     ghidraThumbReferencedFunctionLimitations(thumb1, {
-      ...report,
+      ...untouched,
       switch_targets: 0,
     }),
   ).toEqual([expect.not.stringContaining("0 here")]);
   expect(
     ghidraThumbReferencedFunctionLimitations(thumb1, {
-      ...report,
+      ...untouched,
       finished: false,
     }),
-  ).toEqual([expect.stringContaining("stopped looking")]);
+  ).toEqual([expect.stringContaining("stopped before")]);
 });
