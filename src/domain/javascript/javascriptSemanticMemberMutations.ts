@@ -2360,7 +2360,10 @@ export function* collectSemanticMemberMutationsSteps(
           iterationOnly: source.kind === "iteration",
           ...(source.arrayPattern === undefined
             ? {}
-            : { arrayPattern: source.arrayPattern }),
+            : {
+                arrayPattern: source.arrayPattern,
+                memberReadAt: source.arrayPattern,
+              }),
         });
       }
       for (const source of semanticPropertyReadSources(node, parent, state)) {
