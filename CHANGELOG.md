@@ -1291,6 +1291,8 @@
 
 - Preserve Windows paths in exported Markdown and copied guide sections. [#21551](https://github.com/morluto/rea/pull/21551). Thanks @ShuaixinHuang.
 
+- Recognize named GraphQL operations in JavaScript when a description comes before the operation or its first variable, as the September 2025 GraphQL specification allows. Thanks @mvanhorn.
+
 - Verify website links with surrounding URL whitespace while preserving the authored links in diagnostics. [#21142](https://github.com/morluto/rea/pull/21142). Thanks @XiaoBinGan.
 
 - Report fully qualified GitHub main-branch file links that omit a path. [#21510](https://github.com/morluto/rea/pull/21510). Thanks @2SinceJuly.
