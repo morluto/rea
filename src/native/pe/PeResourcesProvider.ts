@@ -5,19 +5,16 @@ import {
 import {
   artifactFileCeilingConstraint,
   artifactReadBudgetConstraint,
-  projectStableArtifactFailure,
-  closeArtifactResources,
+  closeArtifactScope,
   ArtifactReaderFailure,
   withStableArtifactHandle,
-  artifactFilePrimaryFacts,
   ArtifactResourceScope,
   artifactParseFailure,
 } from "../../resources/index.js";
 import type { PeResourcesPort } from "../../ports/binaryDiagnostics/PeResourcesPort.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.js";
-import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../../providers/offlineArtifactFailure.js";
+import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
 import {
   peResourceEntryLimit,
   peResourceMetadataLimit,
@@ -37,14 +34,13 @@ import {
 
 const PE_HEADER_PREFIX_BYTES = 4096;
 
-/** Portable parser over one bounded, identity-checked regular file. */
 export class PeResourcesProvider implements PeResourcesPort {
   readonly identity = PE_RESOURCES_PROVIDER;
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       PE_RESOURCES_PROVIDER,
       "inspect_pe_resources",
     );
@@ -102,25 +98,19 @@ export class PeResourcesProvider implements PeResourcesPort {
   }
 }
 
-/**
- * Remediation for a caller-selected budget refusal. At the schema ceiling
- * there is no value left to raise the bound to, so the advice names the
- * ceiling instead of an impossible raise.
- */
 const peResourcesFailure = (
   cause: unknown,
   input: InspectPeResourcesInput,
   observed?: { readonly sha256: string; readonly bytes: number },
 ) => {
   const operation = "inspect_pe_resources";
-  const facts = artifactFilePrimaryFacts(cause);
   const reportedLimitContext = {
     max_file_bytes: input.max_file_bytes,
     max_entries: input.max_entries,
   };
-  const primary = classifyProviderFailure(
-    facts.cause,
-    offlineArtifactFailureDialect(facts, {
+  return projectOfflineArtifactFailure(
+    cause,
+    {
       providerId: PE_RESOURCES_PROVIDER.id,
       operation,
       path: input.path,
@@ -158,8 +148,6 @@ const peResourcesFailure = (
                 maximum_metadata_bytes: limit.maximum,
               },
               retryable: false,
-              // The result is measured until it passes the budget, so its
-              // complete size is unknown.
               limit: peResourceMetadataLimit(limit.maximum),
             });
           if (boundary === "capacity")
@@ -182,20 +170,11 @@ const peResourcesFailure = (
             failure.boundary ?? "memory",
             failure.message,
             reportedLimitContext,
-            // A reader limit other than the read allowance and the file
-            // ceiling is an exhaustion the reader observed.
             { cause: failure, measuredExhaustion: true },
           );
         return undefined;
       },
-    }),
-  );
-  return projectStableArtifactFailure(
-    cause,
-    primary,
-    input.path,
-    PE_RESOURCES_PROVIDER.id,
-    operation,
+    },
     observed,
   );
 };

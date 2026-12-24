@@ -1,3 +1,4 @@
+import { zstdByteFrame } from "../../../tests/fixtures/zstandardByteFrame.js";
 import { deflateSync, zstdCompressSync } from "node:zlib";
 import { ConfigurationError } from "../configurationErrors.js";
 import { ZSTD_MAX_FRAMES_ENVIRONMENT } from "../compression/zstandardFrameAllowance.js";
@@ -197,22 +198,22 @@ describe("ELF compressed section payloads", () => {
   });
 });
 
-const zstdFrame = (byte: number): Buffer =>
-  Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0x20, 0x01, 0x09, 0x00, 0x00, byte]);
+const decodeSampleSection = (bytes: Buffer) =>
+  decodeElfCompressedSection(
+    bytes,
+    0x800n,
+    64,
+    true,
+    1024,
+    "ELF sample section",
+  );
 
 it("accepts a Zstandard skippable suffix and rejects a trailing byte", () => {
   const payload = zstdCompressSync(plain);
   const skip = Buffer.alloc(8);
   skip.writeUInt32LE(0x184d2a50, 0);
   const decode = (body: Buffer) =>
-    decodeElfCompressedSection(
-      Buffer.concat([chdr(64, true, 2, plain.length), body]),
-      0x800n,
-      64,
-      true,
-      1024,
-      "ELF sample section",
-    );
+    decodeSampleSection(Buffer.concat([chdr(64, true, 2, plain.length), body]));
   expect(decode(payload)).toMatchObject({ state: "available" });
   expect(decode(Buffer.concat([payload, skip]))).toMatchObject({
     state: "available",
@@ -227,15 +228,7 @@ it("accepts a Zstandard skippable suffix and rejects a trailing byte", () => {
 it("keeps an invalid frame allowance out of the malformed path", () => {
   const payload = zstdCompressSync(plain);
   const bytes = Buffer.concat([chdr(64, true, 2, plain.length), payload]);
-  const decode = () =>
-    decodeElfCompressedSection(
-      bytes,
-      0x800n,
-      64,
-      true,
-      1024,
-      "ELF sample section",
-    );
+  const decode = () => decodeSampleSection(bytes);
   const previous = process.env[ZSTD_MAX_FRAMES_ENVIRONMENT];
   process.env[ZSTD_MAX_FRAMES_ENVIRONMENT] = "0";
   try {
@@ -256,17 +249,9 @@ it("keeps an invalid frame allowance out of the malformed path", () => {
 });
 
 it("refuses a Zstandard section that exceeds zstd.max_frames", () => {
-  const body = Buffer.concat([zstdFrame(0x61), zstdFrame(0x62)]);
+  const body = Buffer.concat([zstdByteFrame(0x61), zstdByteFrame(0x62)]);
   const bytes = Buffer.concat([chdr(64, true, 2, 2), body]);
-  const decode = () =>
-    decodeElfCompressedSection(
-      bytes,
-      0x800n,
-      64,
-      true,
-      1024,
-      "ELF sample section",
-    );
+  const decode = () => decodeSampleSection(bytes);
   expect(decode()).toMatchObject({ state: "available" });
   expect(
     runWithAnalysisOperationSnapshot(

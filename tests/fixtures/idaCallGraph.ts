@@ -6,7 +6,6 @@ import { createIdaTarget, RecordingIdaMcp } from "./idaMcp.js";
 
 const roots: string[] = [];
 
-/** Remove the workspaces of every session opened through `callGraphSession`. */
 export const removeCallGraphSessions = async (): Promise<void> => {
   for (const root of roots.splice(0))
     await rm(root, { recursive: true, force: true });
@@ -43,31 +42,18 @@ export const graphRow = (
   },
 ];
 
-/** A realistic reply for a callee that makes no further calls. */
-const leafGraphRow = (root: string): JsonValue => [
-  {
+const leafGraphRow = (root: string): JsonValue =>
+  graphRow([], {
     root,
     nodes: [{ addr: root, name: FUNCTIONS[root]?.name ?? null, depth: 0 }],
-    edges: [],
-    max_depth: 0,
-    truncated: false,
-    limit_reason: null,
-    max_edges_per_func: 200,
-    per_func_capped: false,
-  },
-];
+  });
 
 export interface Upstream {
-  /** Roots, besides the procedure itself, that the fake answers with a leaf graph; any other root is rejected. */
   readonly leafRoots?: readonly string[];
-  /** Advertise the fake server's tools; omit for the default full set. */
   readonly tools?: readonly string[];
-  /** Items the fake `callees` tool reports for the procedure. */
   readonly callees: readonly JsonValue[];
-  /** Raw `callgraph` reply, or undefined when the tool is absent/failing. */
   readonly callgraph?: JsonValue;
   readonly callgraphFailure?: string;
-  /** Make the fake transport report a truncated preview for the `callgraph` reply. */
   readonly callgraphTruncatedOutput?: boolean;
 }
 

@@ -41,7 +41,6 @@ import { sha256Hex } from "../../kernel/sha256Hex.js";
 
 const OPERATION = "recover_javascript_sources";
 
-/** A file exceeded the byte bound its caller selected; the caller owns what that bound means. */
 class RecoveryFileSizeError extends AnalysisOutputError {
   constructor(
     reason: string,
@@ -51,7 +50,6 @@ class RecoveryFileSizeError extends AnalysisOutputError {
   }
 }
 
-/** A bounded read stopped because the regular file exceeded the caller's maximum. */
 export const isRecoveryFileSizeError = (
   cause: unknown,
   maximum?: number,
@@ -59,7 +57,6 @@ export const isRecoveryFileSizeError = (
   cause instanceof RecoveryFileSizeError &&
   (maximum === undefined || cause.maximum === maximum);
 
-/** Read a stable regular file without retaining bytes during engine fingerprinting. */
 const scanRecoveryFile = async (
   path: string,
   maximum: number,
@@ -140,7 +137,6 @@ const scanRecoveryFile = async (
   }
 };
 
-/** Fingerprint a regular file incrementally with bounded memory. */
 export const fingerprintRecoveryFile = async (
   path: string,
   maximum: number,
@@ -148,7 +144,6 @@ export const fingerprintRecoveryFile = async (
   resources?: ArtifactResourceScope,
 ) => scanRecoveryFile(path, maximum, () => {}, signal, resources);
 
-/** Read only a regular file through one handle with a bounded, stable identity. */
 export const readRecoveryFile = async (
   path: string,
   maximum: number,
@@ -174,7 +169,6 @@ export type RecoveryInputSnapshot = {
   bytes: number;
 };
 
-/** Snapshot one script within the remaining operation-wide input budget. */
 const snapshotRecoveryInput = async (
   path: string,
   snapshotPath: string,
@@ -194,8 +188,6 @@ const snapshotRecoveryInput = async (
       cause instanceof ArtifactFileCleanupFailure
     )
       throw cause;
-    // The operation-wide input allowance is a deterministic byte budget, not
-    // a malformed argument; the same selection fails again unchanged.
     if (cause instanceof RecoveryFileSizeError)
       throw new AnalysisResourceConstraintError(
         OPERATION,
@@ -230,9 +222,6 @@ const snapshotRecoveryInput = async (
     await mkdir(dirname(snapshotPath), { recursive: true, mode: 0o700 });
     await writeFile(snapshotPath, bytes, { flag: "wx", mode: 0o600 });
   } catch (cause: unknown) {
-    // The snapshot directory starts empty, so a collision means another
-    // selected input already took this name: the same file under another
-    // spelling, or a name that differs only in a way this filesystem ignores.
     if (
       cause instanceof Error &&
       "code" in cause &&
@@ -254,7 +243,6 @@ const snapshotRecoveryInput = async (
   };
 };
 
-/** Resolve native parent traversal while keeping the selected final filename. */
 const recoveryInputLayoutPath = async (
   path: string,
   signal?: AbortSignal,
@@ -262,8 +250,6 @@ const recoveryInputLayoutPath = async (
   try {
     checkRecoveryCancellation(signal);
     const parent = dirname(path);
-    // Native lookup must accept the parent before realpath can collapse it:
-    // Darwin realpath(file/..) otherwise succeeds despite ENOTDIR on reads.
     if (!(await stat(parent)).isDirectory())
       throw new NonRegularFileReadError(path, false);
     const canonicalParent = await realpath(parent);
@@ -287,7 +273,6 @@ const recoveryInputLayoutPath = async (
   }
 };
 
-/** Own selected path interpretation, native collisions and sequential snapshots. */
 export const snapshotRecoveryInputs = async (
   paths: readonly [string, ...string[]],
   directory: string,
@@ -335,7 +320,6 @@ export const snapshotRecoveryInputs = async (
         ? "bundle.js"
         : relative(commonDirectory, layoutPath).split(sep).join("/");
     try {
-      // Wakaru's multi-input public paths interpret backslashes as separators.
       if (relativePath.includes("\\"))
         throw new TypeError(
           "Wakaru cannot preserve literal backslashes in input paths",
@@ -362,14 +346,12 @@ export const snapshotRecoveryInputs = async (
     snapshots.push(snapshot);
     remaining -= snapshot.bytes;
   }
-  // The selected-input tuple guarantees a primary snapshot.
   const [primary, ...additional] = snapshots;
   if (primary === undefined)
     throw recoveryInputFailure("path", "Select a JavaScript input");
   return [primary, ...additional];
 };
 
-/** Inventory staging without following symlinks or publishing special files. */
 export const inventoryRecoveryFiles = async (
   root: string,
   signal?: AbortSignal,
@@ -464,7 +446,6 @@ export const inventoryRecoveryFiles = async (
   return files;
 };
 
-/** Preserve actionable caller constraints in the ordinary error algebra. */
 export const recoveryInputFailure = (
   field: string,
   message: string,
@@ -474,12 +455,10 @@ export const recoveryInputFailure = (
     { path: [field], reason: "invalid_value", message },
   ]);
 
-/** Cancellation remains distinct from malformed source or provider output. */
 export const checkRecoveryCancellation = (signal?: AbortSignal): void => {
   if (signal?.aborted === true) throw cancelledBy(OPERATION, signal);
 };
 
-/** Keep both tool invocations within one operation's execution budget. */
 export const checkRecoveryDeadline = (
   deadline: number,
   signal?: AbortSignal,

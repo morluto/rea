@@ -30,7 +30,6 @@ import type {
 } from "../domain/analysisErrorBase.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/** A scope handoff preserves the same descriptor outcome and exact retry capability. */
 export class RetainedRegularFileCleanupFailure<
   Value = unknown,
 > extends RegularFileCleanupFailure<Value> {
@@ -55,7 +54,6 @@ export class RetainedRegularFileCleanupFailure<
   }
 }
 
-/** Bind only explicit cleanup capabilities, never resource labels or opaque causes. */
 export const regularFileCleanupLeases = (
   cause: unknown,
 ): readonly AnalysisCleanupLease[] | undefined =>
@@ -73,18 +71,14 @@ export const bindRegularFileCleanup = (
   if (leases !== undefined) new AnalysisCleanupLeaseGroup(error, leases);
 };
 
-/** Filesystem admission policy for one selected regular input. */
 export interface RegularFileReadOptions {
   readonly signal?: AbortSignal | undefined;
   readonly symlinks?: "follow" | "reject";
   readonly resources?: ArtifactResourceScope;
-  /** Runs on the opened file's own state before any byte is read; throw to refuse the read. */
   readonly admit?: (state: Stats) => void;
-  /** Tags cancellation at the bounded reader's cooperative checkpoints. */
   readonly cancellationFailure?: (reason: unknown) => Error;
 }
 
-/** Preserves a physical descriptor-read cause until its owner has finalized. */
 export class RegularFileReadFailure extends OwnedRegularFileOperationFailure {
   override readonly _tag = "RegularFileReadFailure";
 
@@ -105,7 +99,6 @@ export class InvalidUtf8FileError extends TypeError {
   }
 }
 
-/** Retry a failed close through its retained owner and report any remaining cleanup. */
 export const retryRegularFileCleanup = async <Value>(
   failure: RegularFileCleanupFailure<Value>,
   resources: ArtifactResourceScope,
@@ -132,8 +125,6 @@ export const retryRegularFileCleanup = async <Value>(
   return {
     outcome,
     cleanupLease: released.lease,
-    // A completed read can acquire cancellation while its close is retried.
-    // Preserve the same lease and leave physical read failures primary.
     failure:
       outcome.kind === "completed" &&
       signal?.aborted === true &&
@@ -149,7 +140,6 @@ export const retryRegularFileCleanup = async <Value>(
   };
 };
 
-/** Retry every explicit nested operation owner; close rejection values grant no authority. */
 export const retryRegularFileCleanupFailures = async (
   failure: RegularFileCleanupFailure,
   resources: ArtifactResourceScope,
@@ -197,13 +187,11 @@ export const retryRegularFileCleanupFailures = async (
   };
 };
 
-/** Completed stable read facts survive cancellation during descriptor finalization. */
 export interface RegularFileCompletion<Value> {
   readonly value: Value;
   readonly cancellation?: { readonly reason: unknown } | undefined;
 }
 
-/** Admit one regular-file handle, retaining completion through close and cleanup retry. */
 export const withRegularFileCompletion = async <Value>(
   path: string,
   read: (handle: FileHandle, stats: Stats) => Promise<Value>,
@@ -234,8 +222,6 @@ export const withRegularFileCompletion = async <Value>(
       );
       return { value };
     } catch (cause: unknown) {
-      // Caller reasons are opaque, including objects shaped like file failures.
-      // They do not transfer ownership of any descriptor to this operation.
       if (signal?.aborted === true && cause === signal.reason) throw cause;
       if (cause instanceof RegularFileReadFailure) throw cause;
       if (
@@ -296,13 +282,11 @@ export const withRegularFileCompletion = async <Value>(
   const completion = await (resources === undefined
     ? operation()
     : resources.run(operation));
-  // Include successful cleanup retries and scope finalization in cancellation.
   return completion.cancellation !== undefined || signal?.aborted !== true
     ? completion
     : { ...completion, cancellation: { reason: signal.reason } };
 };
 
-/** Read consumers without completion facts retain their existing cancellation contract. */
 export const withRegularFile = async <Value>(
   path: string,
   read: (handle: FileHandle, stats: Stats) => Promise<Value>,
@@ -323,20 +307,17 @@ export const withRegularFile = async <Value>(
   return completion.value;
 };
 
-/** Admit a regular file without waiting for a pipe, then read its verified handle. */
 export const readRegularFile = (
   path: string,
   options: RegularFileReadOptions = {},
 ): Promise<Buffer> => readRegularFileContent(path, (bytes) => bytes, options);
 
-/** Read valid UTF-8 without replacing source bytes or stripping an initial BOM. */
 export const readRegularFileText = (
   path: string,
   options: RegularFileReadOptions = {},
 ): Promise<string> =>
   readRegularFileContent(path, (bytes) => decodeFileText(path, bytes), options);
 
-/** Retain the read owner's verified file state together with its decoded text. */
 export const readRegularFileTextSnapshot = (
   path: string,
   options: RegularFileReadOptions = {},

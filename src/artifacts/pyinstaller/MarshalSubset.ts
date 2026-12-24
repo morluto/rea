@@ -19,17 +19,14 @@ const MAX_DEPTH = 16;
 const MAX_NODES = 100_000;
 const MAX_SEQUENCE = 100_000;
 const MAX_STRING_BYTES = 65_536;
-/** Digits of a TYPE_LONG whose magnitude can still be a safe integer. */
 const MAX_LONG_DIGITS = 8;
 
-/** Values the PYZ table of contents is allowed to contain. */
 export type MarshalValue =
   | number
   | string
   | Uint8Array
   | readonly MarshalValue[];
 
-/** The shared reader's values for the subset: no other type is decoded. */
 type SubsetValue =
   | MarshalInt
   | MarshalBytes
@@ -61,16 +58,10 @@ const LIMIT_MESSAGES: Readonly<Record<MarshalLimitExceeded["limit"], string>> =
     "long-digits": "PYZ marshal integer exceeds the safe range",
   };
 
-/** A PYZ budget refusal, kept apart from the shared reader's format failures. */
 class PyzMarshalLimit {
   constructor(readonly message: string) {}
 }
 
-/**
- * The shared CPython marshal reader restricted to list, tuple, str, int and
- * bytes. Containers are published only once complete, so the projected
- * values cannot be cyclic and a reference into an unfinished container fails.
- */
 class PyzMarshalReader extends MarshalReader<SubsetValue> {
   constructor(bytes: Buffer) {
     super(bytes, {
@@ -94,7 +85,6 @@ class PyzMarshalReader extends MarshalReader<SubsetValue> {
     throw new PyzMarshalLimit(LIMIT_MESSAGES[exceeded.limit]);
   }
 
-  /** A TOC integer must be a safe JavaScript number, checked in stream order. */
   override readTyped(
     type: number,
     depth: number,
@@ -112,11 +102,6 @@ class PyzMarshalReader extends MarshalReader<SubsetValue> {
 
 const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
 
-/**
- * Read one marshal value using only list, tuple, str, int, and bytes.
- * Container slots are reserved before their elements so later references match
- * CPython. Any other type fails the whole value.
- */
 export const readMarshalSubset = (
   bytes: Buffer,
 ): Result<MarshalValue, PyInstallerFailure> => {
@@ -143,7 +128,6 @@ export const readMarshalSubset = (
   return ok(value);
 };
 
-/** Shared values keep their identity, so one projection serves every reference. */
 const project = (
   value: SubsetValue,
   projected: WeakMap<SubsetValue, MarshalValue>,

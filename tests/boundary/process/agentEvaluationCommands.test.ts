@@ -7,7 +7,6 @@ import { resolveSwiftcCompileTimeoutMs } from "../../../src/process/DarwinProces
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { processTest } from "../../support/process/processFixture.js";
 
-// The driver prepares ownership before exercising its short command budgets.
 const preparationBudgetMs =
   process.platform === "darwin" ? resolveSwiftcCompileTimeoutMs() : 0;
 

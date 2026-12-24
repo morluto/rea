@@ -324,8 +324,6 @@ it("records an explicit max_paths preference and keeps omission distinct", async
       readonly evidenceId: string;
       readonly paths: number;
     }[] = [];
-    // Omitted, explicit default, and an explicit smaller count all describe the
-    // same found path, so only the requested preference can distinguish them.
     for (const selection of [undefined, 64, 1]) {
       const reply = await client.callTool({
         name: "build_call_path",

@@ -127,10 +127,98 @@ describe("JavaScript application input selection", () => {
         operation: "analyze_javascript_application",
         path: binary,
         failure_kind: "unsupported",
-        // The owner names the accepted inputs; the projection owns recovery.
         reason: expect.stringContaining(".asar"),
       },
     });
+  });
+
+  it("names the directory and source_paths selection that analyzes a single JavaScript file", async () => {
+    const { directory } = await application();
+    const chunk = join(directory, "index.js");
+    const selection = { input_path: directory, source_paths: ["index.js"] };
+
+    const projected = await analyzeFailure({ input_path: chunk });
+    expect(projected).toMatchObject({
+      code: "unsupported_target",
+      category: "unsupported_target",
+      details: {
+        operation: "analyze_javascript_application",
+        path: chunk,
+        failure_kind: "unsupported",
+        reason: expect.stringContaining("source_paths"),
+        diagnostics: { suggested_arguments: selection },
+      },
+    });
+    expect(projected.remediation.action).toContain(
+      `Select the containing directory ${JSON.stringify(directory)} and name this file in source_paths as "index.js" on the next analyze_javascript_application call.`,
+    );
+
+    const analyzed = await analyzeJavaScriptApplication(selection);
+    expect(analyzed.ok).toBe(true);
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "derives the single-file selection from the linked file, not the link",
+    async () => {
+      const { root, directory } = await application();
+      const link = join(root, "link.js");
+      await symlink(join(directory, "index.js"), link);
+      const selection = { input_path: directory, source_paths: ["index.js"] };
+
+      expect(await analyzeFailure({ input_path: link })).toMatchObject({
+        details: {
+          path: link,
+          diagnostics: { suggested_arguments: selection },
+        },
+      });
+      expect((await analyzeJavaScriptApplication(selection)).ok).toBe(true);
+
+      const unnamedLink = join(root, "unnamed.js");
+      await writeFile(join(root, "chunk"), "module.exports = 2;\n");
+      await symlink(join(root, "chunk"), unnamedLink);
+      const unnamed = await analyzeFailure({ input_path: unnamedLink });
+      expect(unnamed.details).not.toHaveProperty([
+        "diagnostics",
+        "suggested_arguments",
+      ]);
+      expect(unnamed.details).toMatchObject({
+        reason: expect.not.stringContaining("source_paths"),
+      });
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "keeps the unsupported-target refusal for names the inventory cannot select",
+    async () => {
+      const { directory } = await application();
+      for (const name of ["C:\\index.js", "C:\\notes.txt"]) {
+        const path = join(directory, name);
+        await writeFile(path, "module.exports = 1;\n");
+        const refusal = await analyzeFailure({ input_path: path });
+        expect(refusal).toMatchObject({
+          code: "unsupported_target",
+          details: { path, failure_kind: "unsupported" },
+        });
+        expect(refusal.details).not.toHaveProperty([
+          "diagnostics",
+          "suggested_arguments",
+        ]);
+      }
+    },
+  );
+
+  it("names a decomposed file name in the inventory's composed spelling", async () => {
+    const { root } = await application();
+    const directory = join(root, "decomposed");
+    await mkdir(directory);
+    const chunk = join(directory, "cafe\u0301.js");
+    await writeFile(chunk, "module.exports = 3;\n");
+    const selection = { input_path: directory, source_paths: ["caf\u00e9.js"] };
+
+    expect(await analyzeFailure({ input_path: chunk })).toMatchObject({
+      details: { path: chunk, diagnostics: { suggested_arguments: selection } },
+    });
+    expect((await analyzeJavaScriptApplication(selection)).ok).toBe(true);
   });
 
   it("refuses a directory whose complete inventory has no JavaScript application inputs", async () => {

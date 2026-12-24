@@ -10,24 +10,16 @@ import type { ClientFeatureAvailability } from "../contracts/toolOutputSchemaPri
 import type { ConnectedClientIdentity } from "../process/ServerIdentity.js";
 import { isRecord } from "../kernel/isRecord.js";
 
-/** Initialize-scoped client metadata the SDK keeps for a 2025-era connection. */
 export type McpConnectionClientMetadata = Pick<
   McpServer["server"],
   "getClientCapabilities" | "getClientVersion" | "getNegotiatedProtocolVersion"
 >;
 
-/**
- * Client metadata for the current request. A 2026-era request carries it in
- * its per-request envelope; a 2025-era connection sends no envelope, so its
- * `initialize` handshake supplies the values.
- */
 export const mcpClientMetadata = (
   context: { readonly mcpReq: Pick<ServerContext["mcpReq"], "envelope"> },
   connection: McpConnectionClientMetadata,
 ) => {
   const envelope = context.mcpReq.envelope;
-  // The SDK deprecates these accessors only in favor of the envelope, which
-  // 2025-era requests do not carry; they still return initialize values.
   const value = (key: string, initialized: () => unknown): unknown =>
     envelope === undefined ? initialized() : Reflect.get(envelope, key);
   const client = implementation(
@@ -60,8 +52,6 @@ const capabilityFeatures = (value: unknown): ClientFeatureAvailability => {
     ? capabilities.elicitation
     : undefined;
   return {
-    // A declared capability without modes retains the protocol's form-only
-    // compatibility rule; a missing capability still grants no support.
     elicitation_form:
       elicitation !== undefined &&
       (elicitation.form !== undefined || elicitation.url === undefined),

@@ -28,8 +28,6 @@ import {
 
 const it = test.skipIf(process.platform === "win32");
 
-// The production `kuna --version` deadline (KunaInstallation). A stop that
-// regressed would still end the gated probe there, so cancellation must win.
 const VERSION_PROBE_DEADLINE_MS = 10_000;
 
 it("reports an unconfigured Kuna as a missing optional engine", async () => {
@@ -49,6 +47,31 @@ it("reports an unconfigured Kuna as a missing optional engine", async () => {
     ],
   });
 });
+
+test.each([
+  { name: "unset", environment: {}, configured: false },
+  { name: "empty", environment: { REA_KUNA_COMMAND: "" }, configured: false },
+  {
+    name: "set",
+    environment: { REA_KUNA_COMMAND: "/opt/kuna/bin/kuna" },
+    configured: true,
+  },
+])(
+  "reports the same configured state on an unsupported host when REA_KUNA_COMMAND is $name",
+  async ({ environment, configured }) => {
+    expect(await inspectKunaProvider(environment, "win32")).toMatchObject({
+      configured,
+      available: false,
+      checks: [
+        {
+          code: "unsupported_host",
+          classification: "unsupported_host",
+          details: { configured },
+        },
+      ],
+    });
+  },
+);
 
 it("publishes the caller's explicit settings once the installation validates", async () => {
   const root = await createTestTempDirectory("rea-kuna-doctor-");
@@ -177,7 +200,6 @@ it("reports a cache root REA cannot use without creating anything", async () => 
     REA_KUNA_CACHE_DIR: existing,
   });
 
-  // The cache is a health check; admission (settings and command) decides readiness.
   expect(blocked.available).toBe(true);
   expect(blocked.checks[0]).toMatchObject({ name: "installation", ok: true });
   expect(blocked.checks.find(({ name }) => name === "cache")).toMatchObject({
@@ -196,34 +218,43 @@ it("reports a cache root REA cannot use without creating anything", async () => 
   });
 });
 
-it("reports a cache root REA cannot create under its nearest existing parent", async () => {
+test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "reports a cache root REA cannot create under its nearest read-only parent",
+  async () => {
+    const root = await createTestTempDirectory("rea-kuna-doctor-create-");
+    const kuna = await writeFakeKuna(root);
+    const readOnly = join(root, "read-only");
+    await mkdir(readOnly, { mode: 0o500 });
+
+    const underReadOnly = await inspectKunaProvider({
+      REA_KUNA_COMMAND: kuna,
+      REA_KUNA_CACHE_DIR: join(readOnly, "nested", "cache"),
+    });
+
+    expect(
+      underReadOnly.checks.find(({ name }) => name === "cache"),
+    ).toMatchObject({
+      name: "cache",
+      ok: false,
+      detail: expect.stringContaining(`${readOnly} is not writable`),
+    });
+  },
+);
+
+it("reports a cache root beneath a regular file as not a directory", async () => {
   const root = await createTestTempDirectory("rea-kuna-doctor-create-");
   const kuna = await writeFakeKuna(root);
-  const readOnly = join(root, "read-only");
-  await mkdir(readOnly, { mode: 0o500 });
   const occupied = join(root, "occupied");
   await writeFile(occupied, "not a directory");
 
-  const underReadOnly = await inspectKunaProvider({
-    REA_KUNA_COMMAND: kuna,
-    REA_KUNA_CACHE_DIR: join(readOnly, "nested", "cache"),
-  });
   const underFile = await inspectKunaProvider({
     REA_KUNA_COMMAND: kuna,
     REA_KUNA_CACHE_DIR: join(occupied, "cache"),
   });
 
-  expect(
-    underReadOnly.checks.find(({ name }) => name === "cache"),
-  ).toMatchObject({
-    name: "cache",
-    ok: false,
-    detail: expect.stringContaining(`${readOnly} is not writable`),
-  });
   expect(underFile.checks.find(({ name }) => name === "cache")).toMatchObject({
     name: "cache",
     ok: false,
-    // stat reports ENOTDIR for a path beneath a regular file.
     detail: expect.stringContaining("not a directory"),
   });
 });
@@ -286,7 +317,6 @@ it("reports a dangling cache link as unusable and accepts a resolving link", asy
   expect(ready.checks.find(({ name }) => name === "cache")?.detail).toContain(
     resolving,
   );
-  // Diagnosis neither creates the cache nor repairs the link.
   expect(await readlink(dangling)).toBe(missing);
   await expect(lstat(missing)).rejects.toMatchObject({ code: "ENOENT" });
   await expect(lstat(join(dangling, "nested"))).rejects.toMatchObject({
@@ -328,8 +358,6 @@ const doctorEnvironment = (root: string, kuna: string): NodeJS.ProcessEnv => ({
   REA_KUNA_CACHE_DIR: join(root, "cache"),
 });
 
-// Exercise the production composition, not just Kuna's installation helper:
-// both the caller signal and the host's own close signal must reach the probe.
 it.each(["caller", "host"] as const)(
   "cancels and joins the composed Kuna doctor probe on %s cancellation",
   async (source) => {
@@ -357,8 +385,6 @@ it.each(["caller", "host"] as const)(
     );
     let closing: ReturnType<NonNullable<typeof host.close>> | undefined;
     try {
-      // The preceding Ghidra probe may prepare Darwin process ownership before
-      // Kuna starts; keep startup separate from the bounded post-abort join.
       await expect.poll(async () => (await fakeKunaCalls(kuna)).length).toBe(1);
       const probe = (await fakeKunaCalls(kuna))[0];
       if (probe === undefined) throw new Error("Missing Kuna version probe");
@@ -366,7 +392,6 @@ it.each(["caller", "host"] as const)(
       if (source === "caller") controller.abort(reason);
       else closing = host.close!();
       await expect.poll(() => settled).toBe(true);
-      // The unreleased probe would otherwise end at its own deadline.
       expect(Date.now() - probe.at).toBeLessThan(VERSION_PROBE_DEADLINE_MS);
       const failure = await inspection;
       expect(failure).toBeInstanceOf(AnalysisCancelledError);
@@ -376,7 +401,6 @@ it.each(["caller", "host"] as const)(
       expect(failure.cause).toBe(
         source === "caller" ? reason : OwnerCancellation.startupOwnerClosed,
       );
-      // Cancellation only settles once execFile has reaped its direct child.
       expect(await processHasStopped(probe.pid)).toBe(true);
       await closing;
       expect(await fakeKunaCalls(kuna)).toHaveLength(1);
@@ -516,7 +540,6 @@ it.each([
       detail: runtime.reason,
       remediation: runtime.remediation,
     });
-  // The version probe is a health check reported beside admission.
   if (setup === "probe")
     expect(doctor.checks[1]).toMatchObject({
       name: "version",
@@ -533,7 +556,6 @@ it("reports a spec read that exceeds the function timeout as a failed check", as
   const specs = join(root, "specs");
   await mkdir(specs);
   await writeFile(join(specs, "x.sla"), "spec");
-  // The paused hash ends on the scan deadline, or on the test-owned release.
   let releaseHash: () => void = () => undefined;
   const hashReleased = new Promise<void>((resolve) => {
     releaseHash = resolve;

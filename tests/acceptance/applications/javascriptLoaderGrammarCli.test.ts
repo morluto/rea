@@ -233,8 +233,6 @@ cliTest(
           properties.path === "main.js" &&
           properties.semantic_role === "source-module",
       );
-      // The graph's format label summarizes module links, so a source without
-      // imports/exports may stay unknown; it must not claim CommonJS links.
       expect(["esm", "unknown"]).toContain(detected?.properties.module_format);
       expect(detected?.properties.source_sha256).toBe(
         createHash("sha256").update(files["main.js"]).digest("hex"),

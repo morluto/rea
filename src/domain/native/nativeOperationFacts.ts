@@ -3,15 +3,8 @@ import { functionBodySchema } from "./functionBody.js";
 import { nativeInventoryRowsSchemas } from "./nativeInventory.js";
 import { containingProcedureResolutionSchema } from "./nativeObservation.js";
 
-/**
- * One native operation's provider-neutral result contract with its exact fact
- * type. Readers name the contract they need; nothing selects one by catalog
- * order. Row schemas are lenient: fields they do not name are dropped from
- * the typed fact, while Evidence keeps the provider's source value.
- */
 export interface NativeOperationFactContract<Operation extends string, Fact> {
   readonly operation: Operation;
-  /** What the result holds, for failure messages. */
   readonly subject: string;
   readonly schema: z.ZodType<Fact>;
 }

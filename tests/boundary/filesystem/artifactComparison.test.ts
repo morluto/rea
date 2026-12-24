@@ -13,6 +13,7 @@ import { inventoryArtifact } from "../../fixtures/artifactInventory.js";
 import { artifactInventoryResultSchema } from "../../../src/domain/artifactGraph.js";
 import { ARTIFACT_COMPARISON_EXAMPLE } from "../../../src/contracts/artifactComparisonExample.js";
 import {
+  type ArtifactComparisonResult,
   artifactComparisonResultSchema,
   compareArtifacts,
 } from "../../../src/domain/artifactComparison.js";
@@ -36,6 +37,17 @@ import {
   type Evidence,
 } from "../../../src/domain/evidence.js";
 import { jsonValueSchema } from "../../../src/domain/jsonValue.js";
+
+const expectedChange = (
+  logicalPath: string,
+  classification: ArtifactComparisonResult["changes"][number]["classification"],
+  dimensions: unknown,
+) =>
+  expect.objectContaining({
+    logical_path: logicalPath,
+    classification,
+    dimensions,
+  });
 
 const PROVIDER = {
   id: "rea-artifact-graph",
@@ -179,11 +191,7 @@ describe("leaf artifact comparison", () => {
       status: "changed",
       summary: { changed: 1, unknown: 0 },
       changes: [
-        expect.objectContaining({
-          logical_path: ".",
-          classification: "changed",
-          dimensions: expect.arrayContaining(["content"]),
-        }),
+        expectedChange(".", "changed", expect.arrayContaining(["content"])),
       ],
     });
 
@@ -195,11 +203,11 @@ describe("leaf artifact comparison", () => {
         status: "changed",
         summary: { changed: 1, unknown: 0 },
         changes: [
-          expect.objectContaining({
-            logical_path: ".",
-            classification: "changed",
-            dimensions: expect.arrayContaining(["executable"]),
-          }),
+          expectedChange(
+            ".",
+            "changed",
+            expect.arrayContaining(["executable"]),
+          ),
         ],
       });
     }
@@ -391,11 +399,7 @@ describe("artifact comparison", () => {
       status: "changed",
       summary: { changed: 1, unknown: 0 },
       changes: [
-        expect.objectContaining({
-          logical_path: ".",
-          classification: "changed",
-          dimensions: expect.arrayContaining(["content"]),
-        }),
+        expectedChange(".", "changed", expect.arrayContaining(["content"])),
       ],
     });
   });
@@ -423,11 +427,11 @@ describe("artifact comparison", () => {
           logical_path: "added.txt",
           classification: "added",
         }),
-        expect.objectContaining({
-          logical_path: "main.js",
-          classification: "changed",
-          dimensions: expect.arrayContaining(["content", "size"]),
-        }),
+        expectedChange(
+          "main.js",
+          "changed",
+          expect.arrayContaining(["content", "size"]),
+        ),
       ]),
     );
   });
@@ -528,10 +532,6 @@ describe("artifact comparison completeness", () => {
     const graph = artifactInventoryResultSchema.parse(
       complete.normalized_result,
     );
-    // The real risk above 500 entries is silent truncation, so assert the
-    // manifest counts reconcile with the arrays actually returned and that
-    // every written file is present. Deriving from `entryCount` keeps this
-    // valid at any size instead of freezing a page boundary.
     expect(graph.manifest.node_count).toBe(graph.nodes.length);
     expect(graph.manifest.occurrence_count).toBe(graph.occurrences.length);
     expect(graph.manifest.edge_count).toBe(graph.edges.length);
@@ -541,7 +541,6 @@ describe("artifact comparison completeness", () => {
         (_, index) => `file-${String(index).padStart(3, "0")}.txt`,
       ),
     );
-    // Occurrences carry the inventory paths, so completeness is checked there.
     const paths = new Set(
       graph.occurrences.map((occurrence) => occurrence.logical_path),
     );
@@ -589,11 +588,7 @@ it.runIf(process.platform !== "win32" && process.getuid?.() !== 0)(
     );
     expect(map).toHaveProperty("relationship_coverage", "unknown");
     expect(compareArtifacts(complete, partial).changes).toContainEqual(
-      expect.objectContaining({
-        logical_path: "main.js.map",
-        classification: "unknown",
-        dimensions: ["availability"],
-      }),
+      expectedChange("main.js.map", "unknown", ["availability"]),
     );
   },
 );
@@ -699,11 +694,7 @@ describe("artifact source-map relationship coverage", () => {
             left_artifact_id: map.artifact_id,
             right_artifact_id: map.artifact_id,
           }),
-          expect.objectContaining({
-            logical_path: "other.js.map",
-            classification: "changed",
-            dimensions: ["relations"],
-          }),
+          expectedChange("other.js.map", "changed", ["relations"]),
         ]),
       );
     }
@@ -783,8 +774,6 @@ describe("duplicate archive occurrence ownership", () => {
       );
       await writer.add("neighbor.txt", new TextReader("neighbor"));
       const bytes = Buffer.from(await writer.close());
-      // Produce a duplicate path the same way as real malformed/ambiguous ZIP
-      // inputs: retain each member record and rewrite only the equal-length name.
       await writeFile(
         path,
         rewriteZipMemberName(bytes, "y.txt", "x.txt", { entryIndex: 1 }),
@@ -805,12 +794,10 @@ describe("duplicate archive occurrence ownership", () => {
     ).toBe(2);
 
     const leftPages = fragmentInventoryEvidence(left, 2);
-    const parsedPages = parseArtifactInventoryEvidence(leftPages);
-    expect(
-      parsedPages.inventory.occurrences.filter(
-        ({ logical_path }) => logical_path === "x.txt",
-      ),
-    ).toHaveLength(2);
+    const parsedPages = parseArtifactInventoryEvidence(leftPages.toReversed());
+    expect(parsedPages.inventory.occurrences).toEqual(
+      parsed.inventory.occurrences,
+    );
 
     const comparison = compareArtifacts(
       leftPages,
@@ -834,8 +821,6 @@ describe("duplicate archive occurrence ownership", () => {
     expect(comparison.limitations).toContain(
       "Duplicate logical paths cannot be paired across inventories; comparisons for those paths are unknown.",
     );
-    // Occurrences on the unknown duplicate path are never counted unchanged.
-    // The archives differ, so the root changes and only neighbor.txt remains.
     expect(comparison.summary).toMatchObject({ unchanged: 1, unknown: 1 });
     expect(compareArtifacts(left, left).summary).toMatchObject({
       unchanged: 2,
@@ -850,7 +835,6 @@ describe("artifact comparison fragment integrity", () => {
     const leftPath = join(parent, "left.app");
     const rightPath = join(parent, "right.app");
     await Promise.all([mkdir(leftPath), mkdir(rightPath)]);
-    // Cross the former 100-citation limit with distinct, real graph members.
     const fragmentCount = 101;
     await Promise.all(
       Array.from({ length: fragmentCount }, async (_, index) => {
@@ -1015,11 +999,6 @@ describe("ZIP non-entry coverage", () => {
   });
 });
 
-/**
- * Re-encode a directory inventory in the pre-`rea-directory-tree` format:
- * no `root_digest`, a listing commitment in `manifest.root_sha256`, and a
- * legacy file-shaped directory subject.
- */
 const toLegacyDirectoryInventoryEvidence = (
   path: string,
   fresh: Evidence,
@@ -1170,7 +1149,6 @@ describe("legacy directory root digest scheme compatibility", () => {
       freshPopulated,
     );
 
-    // Sanity check: the legacy and fresh root hashes actually differ.
     expect(
       parseArtifactInventoryEvidence(legacyEmpty).inventory.manifest
         .root_sha256,
@@ -1178,7 +1156,6 @@ describe("legacy directory root digest scheme compatibility", () => {
       parseArtifactInventoryEvidence(freshEmpty).inventory.manifest.root_sha256,
     );
 
-    // An unchanged empty directory reports unchanged in either direction.
     for (const [left, right] of [
       [legacyEmpty, freshEmpty],
       [freshEmpty, legacyEmpty],
@@ -1196,7 +1173,6 @@ describe("legacy directory root digest scheme compatibility", () => {
         changes: [],
       });
 
-    // An unchanged populated directory reports unchanged across all members.
     expect(compareArtifacts(legacyPopulated, freshPopulated)).toMatchObject({
       status: "unchanged",
       summary: {
@@ -1210,21 +1186,15 @@ describe("legacy directory root digest scheme compatibility", () => {
       changes: [],
     });
 
-    // A real member change is still reported without a spurious root diff.
     const changed = compareArtifacts(legacyPopulated, freshChanged);
     expect(changed).toMatchObject({
       status: "changed",
       summary: { changed: 1, unknown: 0 },
       changes: [
-        expect.objectContaining({
-          logical_path: "a.txt",
-          classification: "changed",
-          dimensions: expect.arrayContaining(["content"]),
-        }),
+        expectedChange("a.txt", "changed", expect.arrayContaining(["content"])),
       ],
     });
 
-    // Without container-entries coverage, incompatible root schemes stay unknown.
     const freshRootOnly = createEvidence(
       evidenceSubjectInput(freshEmpty.subject),
       PROVIDER,
@@ -1247,13 +1217,7 @@ describe("legacy directory root digest scheme compatibility", () => {
     expect(compareArtifacts(legacyRootOnly, freshRootOnly)).toMatchObject({
       status: "unknown",
       summary: { unchanged: 0, changed: 0, unknown: 1 },
-      changes: [
-        expect.objectContaining({
-          logical_path: ".",
-          classification: "unknown",
-          dimensions: ["availability"],
-        }),
-      ],
+      changes: [expectedChange(".", "unknown", ["availability"])],
     });
   });
 
@@ -1278,14 +1242,12 @@ describe("legacy directory root digest scheme compatibility", () => {
     const legacyNfc = toLegacyDirectoryInventoryEvidence(nfcDir, freshNfc);
     const legacyNfd = toLegacyDirectoryInventoryEvidence(nfdDir, freshNfd);
 
-    // Ensure the host filesystem preserved the NFD spelling in `source_path`.
     expect(
       parseArtifactInventoryEvidence(freshNfd).inventory.occurrences.find(
         ({ logical_path }) => logical_path === nfc,
       ),
     ).toMatchObject({ logical_path: nfc, source_path: nfd });
 
-    // Legacy NFC vs fresh NFD (and reverse) must report the filename change, not unchanged.
     for (const [left, right] of [
       [legacyNfc, freshNfd],
       [freshNfd, legacyNfc],
@@ -1295,37 +1257,21 @@ describe("legacy directory root digest scheme compatibility", () => {
       expect(compareArtifacts(left, right)).toMatchObject({
         status: "changed",
         summary: { unchanged: 1, changed: 1, unknown: 0 },
-        changes: [
-          expect.objectContaining({
-            logical_path: nfc,
-            classification: "changed",
-            dimensions: ["metadata"],
-          }),
-        ],
+        changes: [expectedChange(nfc, "changed", ["metadata"])],
       });
 
-    // Identical NFD names across legacy and fresh remain unchanged.
     expect(compareArtifacts(legacyNfd, freshNfd)).toMatchObject({
       status: "unchanged",
       summary: { unchanged: 2, changed: 0, unknown: 0 },
       changes: [],
     });
 
-    // Fresh NFC vs fresh NFD reports both the root tree digest change and the member spelling change.
     expect(compareArtifacts(freshNfc, freshNfd)).toMatchObject({
       status: "changed",
       summary: { unchanged: 0, changed: 2, unknown: 0 },
       changes: [
-        expect.objectContaining({
-          logical_path: ".",
-          classification: "changed",
-          dimensions: ["content"],
-        }),
-        expect.objectContaining({
-          logical_path: nfc,
-          classification: "changed",
-          dimensions: ["metadata"],
-        }),
+        expectedChange(".", "changed", ["content"]),
+        expectedChange(nfc, "changed", ["metadata"]),
       ],
     });
   });

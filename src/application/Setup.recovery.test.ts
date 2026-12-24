@@ -5,7 +5,13 @@ import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import { SUPPORTED_NODE_VERSION_PROSE } from "../domain/runtimeVersion.js";
-import { FakeSetupHost, options } from "./Setup.fixture.js";
+import {
+  createSupportedUbuntu,
+  FakeSetupHost,
+  options,
+} from "./Setup.fixture.js";
+import { runDoctor } from "./Doctor.js";
+import { createDoctorHostFixture } from "./Doctor.fixture.js";
 import { runSetup } from "./Setup.js";
 import { discoverSetupState } from "./SetupPlan.js";
 import { macHopperInstallDisclosure } from "./MacHopper.js";
@@ -14,24 +20,22 @@ import {
   unsupportedLinuxHopperSetupRemediation,
   type LinuxDistribution,
 } from "./LinuxHopper.js";
+import type { DoctorProviderInspection } from "../ports/DoctorProviderInspection.js";
 import type { SetupProgressEvent } from "./SetupTypes.js";
 import { setupCleanupError, SetupCleanupOwner } from "./SetupCleanupOwner.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { err, ok } from "../domain/result.js";
 import { SetupSkillInstallError } from "./SetupSkill.js";
-import { supportedClientRegistrationProfile } from "../../tests/fixtures/clientRegistrationProfile.js";
+import {
+  setupClientAt,
+  supportedClientRegistrationProfile,
+} from "../../tests/fixtures/clientRegistrationProfile.js";
 
 describe("setup workflow", () => {
   it("rejects Node 25 before applying setup actions", async () => {
     const host = new FakeSetupHost();
     host.nodeVersion = "25.1.0";
-    host.clients = [
-      {
-        name: "codex",
-        registrationProfile: supportedClientRegistrationProfile("codex"),
-        configPath: "/codex.toml",
-      },
-    ];
+    host.clients = [setupClientAt("codex", "/codex.toml")];
 
     const result = await runSetup(
       { ...options(true, true), installSkill: true, clientIds: ["codex"] },
@@ -51,19 +55,16 @@ describe("setup workflow", () => {
     host.clients = [
       {
         name: "first",
-        // Source-only recovery actors model Cursor JSON registration.
         registrationProfile: supportedClientRegistrationProfile("cursor"),
         configPath: "/first.json",
       },
       {
         name: "second",
-        // Source-only recovery actor models Cursor JSON registration.
         registrationProfile: supportedClientRegistrationProfile("cursor"),
         configPath: "/second.json",
       },
       {
         name: "third",
-        // Source-only recovery actor models Cursor JSON registration.
         registrationProfile: supportedClientRegistrationProfile("cursor"),
         configPath: "/third.json",
       },
@@ -95,13 +96,7 @@ describe("setup workflow", () => {
   it("reports a failed config rollback with its destination and recovery backup", async () => {
     const host = new FakeSetupHost();
     host.hopper = "/Applications/Hopper";
-    host.clients = [
-      {
-        name: "codex",
-        registrationProfile: supportedClientRegistrationProfile("codex"),
-        configPath: "/fixture/codex.json",
-      },
-    ];
+    host.clients = [setupClientAt("codex", "/fixture/codex.json")];
     host.clientResults.set("codex", {
       status: "failed",
       reason: "rollback",
@@ -182,13 +177,7 @@ describe("setup recovery and readiness guidance", () => {
     host.hopper = "/Applications/Hopper";
     host.doctorHealthy = false;
     host.scopedDoctorHealthy = true;
-    host.clients = [
-      {
-        name: "codex",
-        registrationProfile: supportedClientRegistrationProfile("codex"),
-        configPath: "/codex.toml",
-      },
-    ];
+    host.clients = [setupClientAt("codex", "/codex.toml")];
     const readinessScope = {
       clients: ["codex"],
       providers: [] as string[],
@@ -214,8 +203,9 @@ describe("setup recovery and readiness guidance", () => {
 });
 
 describe("setup failure cleanup projection", () => {
-  it("projects a configuration failure together with failed host cleanup", async () => {
-    const configPath = "/fixture/home/vscode/settings.json";
+  const configPath = "/fixture/home/vscode/settings.json";
+
+  const projectConfigurationFailure = async (host: FakeSetupHost) => {
     const primary = new ConfigurationError("Client config could not be read", {
       settings: [
         {
@@ -228,14 +218,6 @@ describe("setup failure cleanup projection", () => {
         resources: [configPath],
       },
     });
-    class SetupHostWithCleanupFailure extends FakeSetupHost {
-      close = async () =>
-        setupCleanupError(undefined, {
-          reason: "Setup could not release its client configuration resources.",
-          resources: [],
-        });
-    }
-    const host = new SetupHostWithCleanupFailure();
     host.clients = [
       {
         name: "codex",
@@ -257,8 +239,20 @@ describe("setup failure cleanup projection", () => {
     expect(failure).toBeInstanceOf(AnalysisError);
     if (!(failure instanceof AnalysisError))
       throw new Error("Expected setup to preserve a typed analysis failure");
+    return projectAnalysisError(failure);
+  };
 
-    const projected = projectAnalysisError(failure);
+  it("projects a configuration failure together with failed host cleanup", async () => {
+    class SetupHostWithCleanupFailure extends FakeSetupHost {
+      close = async () =>
+        setupCleanupError(undefined, {
+          reason: "Setup could not release its client configuration resources.",
+          resources: [],
+        });
+    }
+    const projected = await projectConfigurationFailure(
+      new SetupHostWithCleanupFailure(),
+    );
     expect(projected).toMatchObject({
       code: "cleanup_incomplete",
       details: {
@@ -294,23 +288,7 @@ describe("setup failure cleanup projection", () => {
   it.each(["report", "throw"] as const)(
     "reports host-owned cleanup resources alongside the primary's: %s",
     async (outcome) => {
-      const configPath = "/fixture/home/vscode/settings.json";
       const retainedPath = "/fixture/home/retained/handle.bin";
-      const primary = new ConfigurationError(
-        "Client config could not be read",
-        {
-          settings: [
-            {
-              setting: configPath,
-              constraint: "The selected config could not be read.",
-            },
-          ],
-          cleanup: {
-            reason: "The admitted config handle remains open.",
-            resources: [configPath],
-          },
-        },
-      );
       class HostWithRetainedResource extends FakeSetupHost {
         close = async () => {
           const reason = `Artifact cleanup remains incomplete: ${retainedPath}`;
@@ -322,32 +300,9 @@ describe("setup failure cleanup projection", () => {
           });
         };
       }
-      const host = new HostWithRetainedResource();
-      host.clients = [
-        {
-          name: "codex",
-          registrationProfile: supportedClientRegistrationProfile("codex"),
-          configPath,
-        },
-      ];
-      host.inspectClientConfiguration = async () => {
-        throw primary;
-      };
-
-      const failure = await runSetup(
-        { ...options(true), clientIds: ["codex"] },
-        host,
-      ).then(
-        () => undefined,
-        (cause: unknown) => cause,
+      const projected = await projectConfigurationFailure(
+        new HostWithRetainedResource(),
       );
-      expect(failure).toBeInstanceOf(AnalysisError);
-      if (!(failure instanceof AnalysisError))
-        throw new Error("Expected setup to preserve a typed analysis failure");
-
-      const projected = projectAnalysisError(failure);
-      // The host still owns a resource the primary failure never saw; the
-      // projection must list it, not bury it in a free-text reason.
       expect(projected).toMatchObject({
         code: "cleanup_incomplete",
         details: {
@@ -358,6 +313,131 @@ describe("setup failure cleanup projection", () => {
           },
         },
       });
+    },
+  );
+});
+
+describe("setup next step", () => {
+  const ghidra = (
+    classification: "missing_analysis_engine" | "unsupported_host" | "unknown",
+  ): DoctorProviderInspection => ({
+    id: "ghidra",
+    configured: classification === "unknown" ? null : false,
+    available: classification === "unknown" ? null : false,
+    providerVersion: null,
+    registrationEnvironment: {},
+    checks: [
+      {
+        name:
+          classification === "unsupported_host"
+            ? "architecture"
+            : "configuration",
+        ok: false,
+        code: null,
+        classification,
+        detail: classification,
+        remediation: null,
+      },
+    ],
+  });
+  const missing = ghidra("missing_analysis_engine");
+  const readyIda: DoctorProviderInspection = {
+    ...missing,
+    id: "ida",
+    configured: true,
+    available: true,
+    checks: [],
+  };
+  const setupAdvice = async (
+    host: FakeSetupHost,
+    inspections: readonly DoctorProviderInspection[] = [missing],
+  ) => {
+    if (host.platform === "linux")
+      host.distribution = parseLinuxDistribution(
+        "ID=ubuntu\nVERSION_ID=24.04",
+        host.architecture,
+      );
+    host.doctor = (scope) =>
+      runDoctor(
+        undefined,
+        createDoctorHostFixture({
+          platform: host.platform,
+          architecture: host.architecture,
+          linuxDistribution: host.linuxDistribution,
+          macosVersion: host.macosVersion,
+          executable: async () => false,
+          providerInspections: async () => inspections,
+        }),
+        scope,
+      );
+    const result = await runSetup(
+      { ...options(true), installSkill: false },
+      host,
+    );
+    expect(result.status).toBe("ready");
+    expect(result.nextStep?.action).toBe("connect_client");
+    return result.nextStep?.addAnalysisTool;
+  };
+
+  it.each([
+    ["linux", "arm64", ["Ghidra"]],
+    ["linux", "x64", ["Hopper", "Ghidra"]],
+    ["darwin", "arm64", ["Hopper", "Ghidra"]],
+    ["win32", "x64", ["Ghidra"]],
+    ["win32", "arm64", []],
+    ["freebsd", "x64", []],
+  ] as const)(
+    "uses the host check and install plan for %s %s",
+    async (platform, architecture, tools) => {
+      const advice = await setupAdvice(
+        new FakeSetupHost(platform, architecture),
+      );
+      expect(advice?.match(/Hopper|Ghidra/gu) ?? []).toEqual(tools);
+    },
+  );
+
+  it.each([
+    ["unsupported host", [ghidra("unsupported_host")]],
+    ["unresolved client settings", [ghidra("unknown")]],
+    ["no provider inspection", []],
+    ["a ready provider", [missing, readyIda]],
+  ] as const)(
+    "keeps client instructions without an installation suggestion for %s",
+    async (_, inspections) => {
+      const host = new FakeSetupHost("linux", "arm");
+      expect(await setupAdvice(host, inspections)).toBeUndefined();
+    },
+  );
+
+  it.each(["11.7", undefined])(
+    "keeps the client step when macOS %s cannot be qualified",
+    async (version) => {
+      const host = new FakeSetupHost("darwin", "arm64");
+      host.version = version;
+      expect(await setupAdvice(host)).toBeUndefined();
+    },
+  );
+
+  it.each([
+    { closeFails: false, status: "ready", nextStep: true },
+    { closeFails: true, status: "needs_human", nextStep: false },
+  ])(
+    "follows the final status when host cleanup fails: $closeFails",
+    async ({ closeFails, status, nextStep }) => {
+      class Host extends FakeSetupHost {
+        close = async () =>
+          closeFails
+            ? setupCleanupError(undefined, {
+                reason: "Controlled host close failure",
+                resources: ["/fixture/home/retained/handle.bin"],
+              })
+            : undefined;
+      }
+      const host = new Host();
+      host.hopper = "/Applications/Hopper";
+      const result = await runSetup(options(true), host);
+      expect(result.status).toBe(status);
+      expect(result.nextStep !== undefined).toBe(nextStep);
     },
   );
 });
@@ -472,13 +552,7 @@ describe("setup scoped readiness", () => {
     const platformHost = new FakeSetupHost("win32");
     platformHost.hopper = "/Applications/Hopper";
     platformHost.skill = "unchanged";
-    platformHost.clients = [
-      {
-        name: "codex",
-        registrationProfile: supportedClientRegistrationProfile("codex"),
-        configPath: "/codex.toml",
-      },
-    ];
+    platformHost.clients = [setupClientAt("codex", "/codex.toml")];
     const windowsAgent = await runSetup(
       { ...options(true), clientIds: ["codex"] },
       platformHost,
@@ -504,13 +578,7 @@ describe("setup scoped readiness", () => {
     const host = new FakeSetupHost();
     host.hopper = "/Applications/Hopper";
     host.skill = "unchanged";
-    host.clients = [
-      {
-        name: "codex",
-        registrationProfile: supportedClientRegistrationProfile("codex"),
-        configPath: "/codex.toml",
-      },
-    ];
+    host.clients = [setupClientAt("codex", "/codex.toml")];
     host.productRegistrations = [
       {
         client: "codex",
@@ -540,13 +608,7 @@ describe("setup scoped readiness", () => {
     const host = new FakeSetupHost("win32");
     host.hopper = "C:\\Hopper\\Hopper.exe";
     host.unsupportedHopperVersion = true;
-    host.clients = [
-      {
-        name: "codex",
-        registrationProfile: supportedClientRegistrationProfile("codex"),
-        configPath: "C:\\codex.toml",
-      },
-    ];
+    host.clients = [setupClientAt("codex", "C:\\codex.toml")];
     host.scopedDoctorHealthy = true;
 
     const result = await runSetup(
@@ -593,13 +655,7 @@ describe("setup scoped readiness", () => {
     host.javaHome = "/usr/lib/jvm/jdk-21";
     host.doctorHealthy = true;
     host.skill = "unchanged";
-    host.clients = [
-      {
-        name: "codex",
-        registrationProfile: supportedClientRegistrationProfile("codex"),
-        configPath: "/codex.toml",
-      },
-    ];
+    host.clients = [setupClientAt("codex", "/codex.toml")];
 
     const result = await runSetup(
       { ...options(true), clientIds: ["codex"] },
@@ -621,12 +677,7 @@ const unsupportedDebian = {
   packageFamily: "deb",
   hopperSetupSupported: false,
 } as const;
-const supportedUbuntu = {
-  id: "ubuntu",
-  versionId: "24.04",
-  packageFamily: "deb",
-  hopperSetupSupported: true,
-} as const;
+const supportedUbuntu = createSupportedUbuntu();
 const ubuntuArm64 = parseLinuxDistribution(
   'ID=ubuntu\nVERSION_ID="24.04"',
   "arm64",
@@ -673,6 +724,17 @@ const proposesHopper = async (host: FakeSetupHost) =>
   ).plannedActions.some(({ kind }) => kind === "install_hopper");
 
 describe("setup Hopper install eligibility", () => {
+  it("does not send Windows arm64 users to a Windows x64 provider", async () => {
+    const host = new FakeSetupHost("win32", "arm64");
+    const result = await runSetup(options(true, true), host);
+    expect(result.status).toBe("needs_human");
+    expect(result.remediation).toContain(
+      "Run rea setup without --install-hopper",
+    );
+    expect(result.remediation).not.toMatch(/GHIDRA_INSTALL_DIR|IDA/);
+    expect(host.hopperInstalls).toBe(0);
+  });
+
   it.each([
     {
       label: "Windows",
@@ -735,8 +797,6 @@ describe("setup Hopper install eligibility", () => {
       });
       expect(host.hopperInstalls).toBe(0);
 
-      // A dry run refuses before planning, so it shows no installer built
-      // for another host.
       const previewed = await runSetup(
         { ...manualClientSetup, installHopper: true, dryRun: true },
         host,
@@ -785,8 +845,6 @@ describe("setup Hopper install eligibility", () => {
     { version: "14.", installs: false },
     { version: "14.0\n", installs: false },
     { version: "99999999999999999", installs: false },
-    // REA's own floor admits these; the selected release's minimum is
-    // compared by the installer, which this recording host replaces.
     { version: "12", installs: true },
     { version: "12.0", installs: true },
   ])(
@@ -829,7 +887,6 @@ describe("setup Hopper install eligibility", () => {
         { ...options(false, true), dryRun: true },
         host,
       );
-      // The installer owns the disclosed check; its refusal is tested there.
       expect(
         plan.plannedActions.find(({ kind }) => kind === "install_hopper")
           ?.detail,
@@ -927,13 +984,7 @@ describe("setup cancellation", () => {
     async (completed) => {
       const host = new FakeSetupHost();
       host.hopper = "/Applications/Hopper";
-      host.clients = [
-        {
-          name: "codex",
-          registrationProfile: supportedClientRegistrationProfile("codex"),
-          configPath: "/fixture/codex.toml",
-        },
-      ];
+      host.clients = [setupClientAt("codex", "/fixture/codex.toml")];
       const controller = new AbortController();
       const reason = new Error("cancel after client write");
       host.configureClient = async () => {
@@ -1019,13 +1070,7 @@ describe("setup cancellation", () => {
 describe("setup cancellation during installation and cleanup", () => {
   it("carries the caller's cancellation into the Hopper install", async () => {
     const host = new FakeSetupHost("darwin");
-    host.clients = [
-      {
-        name: "codex",
-        registrationProfile: supportedClientRegistrationProfile("codex"),
-        configPath: "/codex.toml",
-      },
-    ];
+    host.clients = [setupClientAt("codex", "/codex.toml")];
     const controller = new AbortController();
     const reason = new Error("stop setup");
     let received: AbortSignal | undefined;
@@ -1076,16 +1121,8 @@ describe("setup cancellation during final cleanup", () => {
       const host = new FakeSetupHost();
       host.hopper = "/Applications/Hopper";
       host.clients = [
-        {
-          name: "codex",
-          registrationProfile: supportedClientRegistrationProfile("codex"),
-          configPath: "/fixture/codex.toml",
-        },
-        {
-          name: "cursor",
-          registrationProfile: supportedClientRegistrationProfile("cursor"),
-          configPath: "/fixture/cursor.json",
-        },
+        setupClientAt("codex", "/fixture/codex.toml"),
+        setupClientAt("cursor", "/fixture/cursor.json"),
       ];
       for (const [name, result] of Object.entries(clients))
         host.clientResults.set(name, result);
@@ -1115,10 +1152,13 @@ describe("setup cancellation during final cleanup", () => {
     expect(failure).toBeInstanceOf(AnalysisCancelledError);
     if (!(failure instanceof AnalysisCancelledError))
       throw new Error("Expected setup to report its cancellation");
+    const { nextStep, ...settled } = control;
+    expect(nextStep?.action).toBe("restart_clients");
     expect(failure).toMatchObject({
       cause: reason,
-      diagnostics: { setup_result: control },
+      diagnostics: { setup_result: settled },
     });
+    expect(failure.diagnostics?.setup_result).not.toHaveProperty("nextStep");
     expect(projectAnalysisError(failure)).toMatchObject({
       code: "cancelled",
       details: {
@@ -1132,13 +1172,7 @@ describe("setup cancellation during final cleanup", () => {
     const reason = new Error("cancel during final cleanup");
     const host = new FakeSetupHost();
     host.hopper = "/Applications/Hopper";
-    host.clients = [
-      {
-        name: "codex",
-        registrationProfile: supportedClientRegistrationProfile("codex"),
-        configPath: "/fixture/codex.toml",
-      },
-    ];
+    host.clients = [setupClientAt("codex", "/fixture/codex.toml")];
     host.clientResults.set("codex", {
       status: "configured",
       backupPath: "/fixture/codex.bak",

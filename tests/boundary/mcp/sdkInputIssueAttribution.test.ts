@@ -165,6 +165,59 @@ mcpTest(
 );
 
 mcpTest(
+  "attributes messages to literal field names even when the SDK renders an ambiguous path",
+  async ({ mcp }) => {
+    const server = new EvidenceMcpServer(
+      { name: "literal-fields", version: "1" },
+      { capabilities: {} },
+      undefined,
+      createToolResultDelivery(4096),
+    );
+    const inputSchema = z.object({
+      " a.b": z.string({ error: "literal field" }),
+      " a": z.object({ b: z.string({ error: "nested field" }) }),
+    });
+    server.registerTool("literal_fields", { inputSchema }, () => {
+      throw new Error("Invalid input reached tool execution");
+    });
+    const client = await mcp.connect(server);
+    const result = await client.callTool({
+      name: "literal_fields",
+      arguments: { " a.b": false, " a": { b: false } },
+    });
+    const { error } = parseMcpToolError(result);
+    expect(error.details?.issues).toMatchObject([
+      { path: [" a.b"], message: "literal field" },
+      { path: [" a", "b"], message: "nested field" },
+    ]);
+    expect(error.message).not.toContain("literal field");
+    expect(error.message).not.toContain("nested field");
+  },
+);
+
+mcpTest(
+  "leaves a handler error alone when its text resembles an SDK refusal",
+  async ({ mcp }) => {
+    const server = new EvidenceMcpServer(
+      { name: "handler-error", version: "1" },
+      { capabilities: {} },
+      undefined,
+      createToolResultDelivery(4096),
+    );
+    const text =
+      "Input validation error: Invalid arguments for tool echo_error: upstream failure";
+    server.registerTool("echo_error", { inputSchema: z.object({}) }, () => ({
+      isError: true,
+      content: [{ type: "text", text }],
+    }));
+    const client = await mcp.connect(server);
+    const result = await client.callTool({ name: "echo_error", arguments: {} });
+    expect(result.isError).toBe(true);
+    expect(result.content).toEqual([{ type: "text", text }]);
+  },
+);
+
+mcpTest(
   "keeps same-path union and independent issues attributed to their producers",
   async ({ mcp }) => {
     const info = { name: "issue-producer", version: "1" };

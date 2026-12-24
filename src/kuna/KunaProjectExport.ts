@@ -1,3 +1,4 @@
+import { isMissingPathError } from "../filesystem/isMissingPathError.js";
 import {
   type AnalysisCleanupLease,
   type ArtifactResourceScope,
@@ -62,12 +63,10 @@ import {
 import { errorMessage } from "../kernel/errorMessage.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 
-/** Operation name every export and cache failure reports. */
 export const KUNA_EXPORT_OPERATION = "kuna:decompile-project";
 
 const INVENTORY_FILE = "functions.json";
 
-/** Exact flat file layout emitted for the selected target's native basename. */
 export const kunaExportFileNames = (targetPath: string) => {
   const stem = basename(targetPath);
   return {
@@ -79,14 +78,12 @@ export const kunaExportFileNames = (targetPath: string) => {
   } as const;
 };
 
-/** Identity of one file an export consists of. */
 export interface KunaExportFile {
   readonly path: string;
   readonly bytes: number;
   readonly sha256: string;
 }
 
-/** The files of one export, by role. */
 export interface KunaExportFiles {
   readonly c: KunaExportFile;
   readonly h: KunaExportFile;
@@ -95,32 +92,19 @@ export interface KunaExportFiles {
   readonly inventory: KunaExportFile;
 }
 
-/** One validated export: its files, Kuna's counts and the facts parsed from them. */
 export interface KunaExport {
   readonly fileStates: KunaProjectFileStates;
   readonly files: KunaExportFiles;
   readonly summary: KunaExportSummary;
-  /** Decompiled function blocks in `.c` order. */
   readonly functions: readonly KunaProjectFunction[];
-  /** Every callable entry Kuna found, including imports it does not decompile. */
   readonly inventory: readonly KunaInventoryFunction[];
 }
 
-/** The step an export is in; Kuna itself reports no progress until it finishes. */
 export interface KunaExportStatus {
   readonly phase: "inventory" | "decompiling" | "sealing";
-  /**
-   * Every callable entry the export's inventory found, once known. Listings
-   * use it while the export still decompiles, so no second inventory runs.
-   */
   readonly inventory: readonly KunaInventoryFunction[] | null;
 }
 
-/**
- * How an export ended. `retained` means an owned Kuna process could not be
- * proven stopped, so it may still write into the workspace, which therefore
- * stays with the caller's cleanup owner.
- */
 export type KunaExportOutcome =
   | {
       readonly kind: "done";
@@ -133,15 +117,11 @@ export type KunaExportOutcome =
       readonly owner: ProviderProcessSupervisor | undefined;
     };
 
-/** One export of a target into a private workspace. */
 export interface KunaExportRequest {
   readonly installation: KunaInstallation;
-  /** Caller-selected target path; Kuna decompiles a verified copy of it. */
   readonly targetPath: string;
   readonly targetSha256: string;
-  /** Private directory for the copy, Kuna's temporary files and its output. */
   readonly workspace: string;
-  /** Directory, inside the workspace, that receives the export's files. */
   readonly output: string;
   readonly signal: AbortSignal;
   readonly copyResources: ArtifactResourceScope;
@@ -151,14 +131,8 @@ export interface KunaExportRequest {
   ) => AnalysisCleanupLease;
   readonly onStatus: (status: KunaExportStatus) => void;
   readonly launcher?: KunaProcessLauncher | undefined;
-  /** Deadline accepted when the export started. Later setting changes do not rewrite it. */
   readonly deadline: KunaDeadline;
 }
-
-const isMissing = (cause: unknown): boolean =>
-  cause instanceof Error &&
-  "code" in cause &&
-  (cause.code === "ENOENT" || cause.code === "ENOTDIR");
 
 const projectCacheFailure = (cause: unknown) =>
   new ProviderAdapterError(KUNA_PROVIDER_ID, KUNA_EXPORT_OPERATION, {
@@ -166,7 +140,6 @@ const projectCacheFailure = (cause: unknown) =>
     userMessage: `Kuna project cache failed: ${errorMessage(cause)}`,
   });
 
-/** A project-cache read's own report, apart from its cleanup. */
 const projectCacheReadFailure = (read: ArtifactReaderFailure) => {
   const { completion } = kunaCopyFailureFacts(read);
   return read.reason === "cancelled" || completion?.cancellation !== undefined
@@ -181,11 +154,6 @@ const projectCacheReadFailure = (read: ArtifactReaderFailure) => {
     : projectCacheFailure(read);
 };
 
-/**
- * How the project export reports a failure, preferring cancellation. The
- * shared classifier keeps typed failures and a cancelled read; a failure
- * while the caller's signal was aborted is that caller's cancellation.
- */
 export const kunaExportFailureDialect = (
   signal: AbortSignal | undefined,
 ): ProviderFailureDialect => ({
@@ -207,7 +175,6 @@ export const kunaExportFailureDialect = (
       { cause: read, operation: KUNA_EXPORT_OPERATION },
     );
     bindArtifactFileCleanup(read, cleanup);
-    // A completed read's cleanup is the only failure.
     const { completion } = kunaCopyFailureFacts(read);
     if (completion !== undefined && completion.cancellation === undefined)
       return cleanup;
@@ -235,7 +202,6 @@ const unusable = (reason: string): KunaExportOutcome => ({
   ),
 });
 
-/** Verify the selected installation at each execution and publication boundary. */
 const verifyKunaExecutable = async (
   installation: KunaInstallation,
   signal: AbortSignal,
@@ -259,12 +225,6 @@ const verifyKunaExecutable = async (
   );
 };
 
-/**
- * Inventory and export one target with Kuna, then validate the result.
- *
- * Kuna runs on a copy hashed while copying, so the export always describes
- * the digest the caller selected. Both Kuna runs share one deadline.
- */
 export const exportKunaProject = async (
   request: KunaExportRequest,
 ): Promise<KunaExportOutcome> => {
@@ -350,7 +310,6 @@ export const exportKunaProject = async (
       "--jobs",
       String(installation.configuration.jobs),
     ],
-    // Kuna prints one summary line per export on stdout.
     KUNA_DIAGNOSTIC_BYTES,
   );
   if (!exported.ok) return exported.outcome;
@@ -373,7 +332,7 @@ export const exportKunaProject = async (
   ][]) {
     const path = join(request.output, name);
     const status = await lstat(path).catch((cause: unknown) => {
-      if (isMissing(cause)) return undefined;
+      if (isMissingPathError(cause)) return undefined;
       throw cause;
     });
     if (status === undefined || !status.isFile())
@@ -409,8 +368,6 @@ export const exportKunaProject = async (
     request.retainFailedFileClose,
   );
   if (!identity.ok) return { kind: "done", result: identity };
-  // `functions.json` holds exactly the text this inventory was parsed from, so
-  // publishing reuses it rather than holding a second parsed copy.
   return {
     kind: "done",
     result: ok({
@@ -423,7 +380,6 @@ export const exportKunaProject = async (
   };
 };
 
-/** Split an export's `.c` into its function blocks without buffering the file. */
 const readKunaExportSource = (
   directory: string,
   file: KunaExportFile,
@@ -438,7 +394,6 @@ const readKunaExportSource = (
     summary,
   );
 
-/** Parse a published export's function blocks and inventory from its own files. */
 export const readKunaExport = async (
   directory: string,
   files: KunaExportFiles,

@@ -4,7 +4,6 @@ import {
   type SymbolicValue,
 } from "./javascriptSymbolicValues.js";
 
-/** Shared branch decision after each value lattice establishes truth/nullishness. */
 export const logicalRightOperand = (
   operator: t.LogicalExpression["operator"],
   truth: boolean | undefined,
@@ -18,7 +17,6 @@ export const logicalRightOperand = (
         ? truth
         : !truth;
 
-/** Whether short-circuit evaluation reaches the right operand; unknown stays unknown. */
 export const symbolicLogicalRight = (
   operator: t.LogicalExpression["operator"],
   left: SymbolicValue,

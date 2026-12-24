@@ -1,3 +1,4 @@
+import { CDP_BROWSER_PROVIDER_IDENTITY } from "../domain/comparisonEvidenceIdentity.js";
 import type { AnalysisSettingsReader } from "../domain/analysisSettings.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
@@ -7,7 +8,6 @@ import type {
   OptionalProviderLoadResult,
 } from "../ports/OptionalObservationProviders.js";
 import {
-  CDP_BROWSER_PROVIDER_IDENTITY,
   PLAYWRIGHT_BROWSER_SCENARIO_PROVIDER_IDENTITY,
   CDP_ELECTRON_PROVIDER_IDENTITY,
   PLAYWRIGHT_ELECTRON_ACTIVE_PROVIDER_IDENTITY,
@@ -18,14 +18,12 @@ import type { WebBundleAnalysisAdmission } from "../browser/IsolatedWebBundleAna
 import { err, ok, type Result } from "../domain/result.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/** Precisely typed startup factories for the five existing observation ports. */
 export type OptionalObservationFactories = {
   readonly [Port in keyof OptionalObservationProviders]-?: () => Promise<
     NonNullable<OptionalObservationProviders[Port]>
   >;
 };
 
-/** Bind optional provider construction to one caller-selected process environment. */
 export const createOptionalObservationFactories = (
   selectedEnvironment: Readonly<Record<string, string | undefined>>,
   settings?: AnalysisSettingsReader,
@@ -86,7 +84,6 @@ const loadPort = async <Port>(
   }
 };
 
-/** Load each adapter independently, retaining healthy peers and exact failures. */
 export const loadOptionalObservationProviders = async (
   factories: OptionalObservationFactories,
 ): Promise<OptionalProviderLoadResult> => {

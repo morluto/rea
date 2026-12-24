@@ -14,8 +14,6 @@ import { z } from "zod";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { processTest } from "../../support/process/processFixture.js";
 
-// These prerequisites isolate npm selection from registry availability, MCP
-// conformance and updater behavior, which have their own integration suites.
 const updaterProgram = `
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -73,9 +71,6 @@ const prepare = async () => {
   await symlink(resolve("node_modules"), join(controller, "node_modules"));
   const prerequisites = join(root, "prerequisites.mjs");
   await writeFile(prerequisites, prerequisiteProgram);
-  // The two prerequisites above are replaced; every other relative import of
-  // the copied verifier resolves from the repository verifier, so new helper
-  // modules need no entry here.
   const replacements = new Map([
     ["./lib/release-package-canary.mjs", pathToFileURL(prerequisites).href],
     ["./ci/npm-release.mjs", pathToFileURL(prerequisites).href],

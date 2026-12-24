@@ -42,11 +42,6 @@ const settingChangeSchema = z.discriminatedUnion("action", [
 const nullableSettingIds = analysisSettingIds.filter(
   (setting) => analysisSettingValueSchema(setting).safeParse(null).success,
 );
-// The JSON Schema form lists every setting ID in one enum. One union branch
-// per setting's bounds serializes to about 8 KB, above the 5,000-byte input
-// schema size at which Codex compacts a schema and drops the setting IDs. The
-// parser above still enforces each setting's bounds and the set/reset value
-// rule, and its refusal names the setting and its bounds.
 const jsonSettingChangeSchema = z.strictObject({
   setting: analysisSettingIdSchema,
   action: z.enum(["set", "reset"]),

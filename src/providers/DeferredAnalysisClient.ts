@@ -3,6 +3,7 @@ import type {
   RetainedResourceScope,
   ProviderRuntimeLineageSnapshot,
   ProviderRequestActivitySnapshot,
+  ProviderCommandCleanup,
 } from "../ports/AnalysisProvider.js";
 import type { ProviderOperationHealth } from "../domain/providerOperationHealth.js";
 import type { EngineCloseReport } from "../domain/engineCloseReport.js";
@@ -14,7 +15,6 @@ import {
 import { err } from "../domain/result.js";
 import { AnalysisClientCreation } from "./AnalysisClientCreation.js";
 
-/** Expose a closeable client before deferred prerequisite work starts. */
 export class DeferredAnalysisClient implements AnalysisClient {
   readonly #creation: AnalysisClientCreation;
   readonly #providerId: string;
@@ -62,12 +62,20 @@ export class DeferredAnalysisClient implements AnalysisClient {
     }
   };
 
+  sessionResets() {
+    return this.#creation.ownedClient?.sessionResets?.() ?? [];
+  }
+
   runtimeLineageSnapshots(): readonly ProviderRuntimeLineageSnapshot[] {
     return this.#creation.ownedClient?.runtimeLineageSnapshots?.() ?? [];
   }
 
   requestActivitySnapshots(): readonly ProviderRequestActivitySnapshot[] {
     return this.#creation.ownedClient?.requestActivitySnapshots?.() ?? [];
+  }
+
+  pendingCommandStops(): readonly ProviderCommandCleanup[] {
+    return this.#creation.ownedClient?.pendingCommandStops?.() ?? [];
   }
 
   reuseReadiness(): "ready" | "blocked" | "unknown" {

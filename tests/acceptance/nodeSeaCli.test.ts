@@ -2,6 +2,7 @@ import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, onTestFinished } from "vitest";
 import { cliTest } from "../support/cli/cliFixture.js";
+import { readArtifactInspection } from "../support/cli/artifactInspection.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import {
   buildNodeSeaBlob,
@@ -15,6 +16,7 @@ import {
   artifactExtractionResultSchema,
   artifactInventoryResultSchema,
 } from "../../src/domain/artifactGraph.js";
+// distinct-adapter: CLI checks real Node-produced SEA blobs, empty-body asset-table refusal and outer ELF fallback limitations. MCP checks PE parser budget reporting when Node SEA inventory exhausts.
 
 cliTest.for(["elf", "mach-o", "pe"] as const)(
   "inventories and extracts %s SEA through the compiled CLI",
@@ -37,13 +39,7 @@ cliTest.for(["elf", "mach-o", "pe"] as const)(
     const inspected = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });
-    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(inspected.json).normalized_result,
-    );
-    const graph = artifactInventoryResultSchema.parse(
-      inspection.substeps[0]?.evidence.normalized_result,
-    );
+    const { inspection, graph } = readArtifactInspection(inspected);
     expect(graph.manifest.root_format).toBe("node-sea");
     expect(graph.coverage.status).toBe("complete");
     expect(
@@ -110,18 +106,11 @@ cliTest(
     ]);
     expect(generated.exitCode, generated.stdout + generated.stderr).toBe(0);
     const source = join(root, "application");
-    // Node produces the blob; only its ELF carrier is synthetic.
     await writeFile(source, nodeSeaElf({ blob: await readFile(blobPath) }));
     const inspected = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });
-    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(inspected.json).normalized_result,
-    );
-    const graph = artifactInventoryResultSchema.parse(
-      inspection.substeps[0]?.evidence.normalized_result,
-    );
+    const { graph } = readArtifactInspection(inspected);
     expect(graph.coverage.status).toBe("complete");
     expect(
       graph.occurrences.find(
@@ -153,7 +142,6 @@ cliTest(
       { name: "data/café.txt", body: "composed key" },
       { name: "data/cafe\u0301.txt", body: "decomposed key" },
     ];
-    // The SEA blob follows Node's format; nodeSeaElf supplies a synthetic carrier.
     await writeFile(
       source,
       nodeSeaElf({
@@ -274,13 +262,7 @@ cliTest(
     const inspected = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });
-    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(inspected.json).normalized_result,
-    );
-    const graph = artifactInventoryResultSchema.parse(
-      inspection.substeps[0]?.evidence.normalized_result,
-    );
+    const { inspection, graph } = readArtifactInspection(inspected);
     expect(graph.manifest.root_format).toBe("node-sea");
     expect(
       graph.occurrences.find((row) => row.logical_path === "main"),
@@ -308,13 +290,7 @@ cliTest(
     const result = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });
-    expect(result.exitCode, result.stdout + result.stderr).toBe(0);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(result.json).normalized_result,
-    );
-    const graph = artifactInventoryResultSchema.parse(
-      inspection.substeps[0]?.evidence.normalized_result,
-    );
+    const { graph } = readArtifactInspection(result);
     expect(graph.manifest.root_format).toBe("elf");
     expect(graph.limitations).toContainEqual(
       expect.stringMatching(/Node SEA recognition remains unknown/iu),

@@ -20,7 +20,6 @@ interface PseudocodeRequest {
   readonly upcoming: readonly string[] | undefined;
 }
 
-/** Port that resolves `fn_N` to its address and rejects `nosuch`. */
 const recordingPort = (onPseudocode?: (procedure: string) => void) => {
   const requests: PseudocodeRequest[] = [];
   const port: AnalysisOperationPort = {
@@ -57,8 +56,6 @@ const addresses = (count: number): string[] =>
 
 describe("batch_decompile read-ahead", () => {
   it("names each later item once, in windows that start with the carried request", async () => {
-    // A duplicate and an unresolved selector stay in order; the provider
-    // decides what it can prepare and every item still sends its own request.
     const selectors = [...addresses(40), "0x1000", "nosuch", ...addresses(3)];
     const { requests, tools } = recordingPort();
 

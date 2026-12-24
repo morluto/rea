@@ -97,8 +97,6 @@ vi.mock("node:fs/promises", async (importOriginal) => {
           race.controller?.abort(race.reason);
         });
       }
-      // The selected directory's next lstat is snapshotRoots' post-enumeration
-      // identity check. The deletion itself happens in that lstat wrapper.
       return directory;
     },
   };

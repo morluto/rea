@@ -21,6 +21,7 @@ import {
   evidenceFileTarget,
   evidenceSubjectDisplay,
   evidenceSubject,
+  type EvidenceSubjectInput,
 } from "./evidence.js";
 import {
   MAX_JSON_DEPTH,
@@ -43,12 +44,16 @@ const TARGET: BinaryTarget = {
 };
 const PROVIDER = { id: "fixture", name: "Fixture provider", version: "1" };
 const PROFILE = createAnalysisProfile(PROVIDER, { loader: "default" });
-/** Matches a ZodError whose only issue has this path and code. */
+const inspectEvidence = (target: EvidenceSubjectInput) =>
+  createEvidence(target, PROVIDER, {
+    operation: "inspect",
+    parameters: {},
+    result: null,
+  });
 const issueAt = (path: readonly (string | number)[], code: string) =>
   expect.objectContaining({
     issues: [expect.objectContaining({ path, code })],
   });
-/** Matches a root union refusal with one branch failing only at this path and code. */
 const unionBranchAt = (path: readonly (string | number)[], code: string) =>
   expect.objectContaining({
     issues: [
@@ -72,16 +77,10 @@ describe("subject target identity", () => {
     availableArchitectures: ["arm"],
     rawLoad: rawLoadAtEntry(entryPoint),
   });
-  const observe = (target: BinaryTarget) =>
-    createEvidence(target, PROVIDER, {
-      operation: "inspect",
-      parameters: {},
-      result: null,
-    });
 
   it("commits to the selection, so entry points of the same bytes are different subjects", () => {
-    const first = observe(raw("0x0"));
-    const second = observe(raw("0x100"));
+    const first = inspectEvidence(raw("0x0"));
+    const second = inspectEvidence(raw("0x100"));
     expect(evidenceFileTarget(first)).toEqual({
       kind: "file",
       sha256: "b".repeat(64),
@@ -94,7 +93,7 @@ describe("subject target identity", () => {
   });
 
   it("keeps the ID when only the display path changes", () => {
-    const original = observe(raw("0x0"));
+    const original = inspectEvidence(raw("0x0"));
     const rebound = rebindEvidenceToTargetPath(original, {
       ...raw("0x0"),
       path: "/elsewhere/firmware.bin",
@@ -117,14 +116,13 @@ describe("subject target identity", () => {
   });
 
   it("names the subject only by its identity and display facts", () => {
-    const record = observe(raw("0x0"));
+    const record = inspectEvidence(raw("0x0"));
     expect(Object.keys(record.subject ?? {}).sort()).toEqual([
       "identity",
       "local_path",
       "name",
     ]);
     const serialized = JSON.parse(JSON.stringify(record));
-    // A record that still declares the removed duplicate members is refused.
     expect(() =>
       parseEvidence({
         ...serialized,
@@ -139,7 +137,7 @@ describe("subject target identity", () => {
   });
 
   it("refuses a subject identity that its format does not admit", () => {
-    const record = JSON.parse(JSON.stringify(observe(raw("0x0"))));
+    const record = JSON.parse(JSON.stringify(inspectEvidence(raw("0x0"))));
     const forged = (identity: Record<string, unknown>) => ({
       ...record,
       subject: {
@@ -147,7 +145,6 @@ describe("subject target identity", () => {
         identity: { ...record.subject.identity, ...identity },
       },
     });
-    // The schema has no ID check, so only the format-owned declaration can refuse it.
     expect(
       evidenceSchema.safeParse(
         forged({
@@ -196,24 +193,16 @@ it.each(RAW_ONLY_ARCHITECTURES)(
       format: "raw-binary" as const,
       architecture,
     };
-    expect(
-      createEvidence(selected, PROVIDER, {
-        operation: "inspect",
-        parameters: {},
-        result: null,
-      }).subject,
-    ).toMatchObject({ identity: { format: "raw-binary", architecture } });
+    expect(inspectEvidence(selected).subject).toMatchObject({
+      identity: { format: "raw-binary", architecture },
+    });
     const malformed = {
       ...selected,
       format: "pe" as const,
     };
-    expect(() =>
-      createEvidence(malformed, PROVIDER, {
-        operation: "inspect",
-        parameters: {},
-        result: null,
-      }),
-    ).toThrow(unionBranchAt(["identity", "architecture"], "invalid_value"));
+    expect(() => inspectEvidence(malformed)).toThrow(
+      unionBranchAt(["identity", "architecture"], "invalid_value"),
+    );
   },
 );
 
@@ -224,32 +213,20 @@ it("keeps 6502 confined to explicit raw Evidence subjects alongside iNES", () =>
     format: "raw-binary" as const,
     architecture: "6502" as const,
   };
+  expect(inspectEvidence(selected).subject).toMatchObject({
+    identity: { format: "raw-binary", architecture: "6502" },
+  });
   expect(
-    createEvidence(selected, PROVIDER, {
-      operation: "inspect",
-      parameters: {},
-      result: null,
+    inspectEvidence({
+      path: selected.path,
+      sha256: selected.sha256,
+      format: "ines",
     }).subject,
-  ).toMatchObject({ identity: { format: "raw-binary", architecture: "6502" } });
-  expect(
-    createEvidence(
-      {
-        path: selected.path,
-        sha256: selected.sha256,
-        format: "ines",
-      },
-      PROVIDER,
-      { operation: "inspect", parameters: {}, result: null },
-    ).subject,
   ).toMatchObject({ identity: { format: "ines", architecture: null } });
   for (const format of ["pe", "ines"] as const) {
-    expect(() =>
-      createEvidence({ ...selected, format }, PROVIDER, {
-        operation: "inspect",
-        parameters: {},
-        result: null,
-      }),
-    ).toThrow(unionBranchAt(["identity", "architecture"], "invalid_value"));
+    expect(() => inspectEvidence({ ...selected, format })).toThrow(
+      unionBranchAt(["identity", "architecture"], "invalid_value"),
+    );
   }
 });
 
@@ -554,13 +531,11 @@ it("retains the recording session's provider selection without changing semantic
 
   expect(attributed.provider_selection).toEqual(selection);
   expect(original.provider_selection).toBeUndefined();
-  // Selection provenance describes the session, not the observation.
   expect(attributed.evidence_id).toBe(original.evidence_id);
   expect(attributed.normalized_result).toEqual(original.normalized_result);
   expect(attributed.raw_result).toEqual(original.raw_result);
   expect(Object.isFrozen(attributed)).toBe(true);
   expect(withEvidenceProviderSelection(attributed, selection)).toBe(attributed);
-  // Older records carry no provenance and still authenticate.
   expect(parseEvidence(JSON.parse(JSON.stringify(original)))).toEqual(original);
   expect(parseEvidence(JSON.parse(JSON.stringify(attributed)))).toEqual(
     attributed,
@@ -584,8 +559,6 @@ it("refuses provider selection provenance that names no single provider", () => 
     target_support: "supported" as const,
     rejection_codes: [],
   });
-  // Without a separate selected-provider id, a reader can only name the
-  // recording session's provider when exactly one candidate claims it.
   for (const candidates of [
     [candidate("ghidra", false), candidate("ida", false)],
     [candidate("ghidra", true), candidate("ida", true)],
@@ -615,9 +588,6 @@ it("refuses a selected provider the registry could never have bound", () => {
     ...status,
     rejection_codes: [],
   });
-  // Every registry path binds a provider only after both checks succeeded, so
-  // an imported bundle naming a selected unavailable or unsupported candidate
-  // would re-export a selection that never occurred.
   for (const status of [
     { availability: "unavailable", target_support: "supported" },
     { availability: "unknown", target_support: "supported" },
@@ -1019,7 +989,6 @@ it("binds an explicit unknown-subject reason into the semantic Evidence identity
   });
   expect(evidenceFileTarget(explicit)).toBeUndefined();
   expect(evidenceSubjectDisplay(explicit)).toBeUndefined();
-  // The closed reason replaces the generic missing-subject limitation.
   expect(explicit.limitations).toEqual([]);
   expect(defaulted.limitations).toEqual([]);
   expect(explicit.evidence_id).not.toBe(defaulted.evidence_id);
@@ -1260,11 +1229,7 @@ it("borrows variable-size collections for admission", () => {
 });
 
 it("retains safe auxiliary paths when the direct caller path is unavailable", () => {
-  const original = createEvidence(TARGET, PROVIDER, {
-    operation: "inspect",
-    parameters: {},
-    result: null,
-  });
+  const original = inspectEvidence(TARGET);
   const rebound = withEvidenceCallerInputPath(original, undefined, {
     descriptor_set_path: "./schema.pb",
   });

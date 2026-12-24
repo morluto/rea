@@ -1,8 +1,6 @@
 import { appendToMapList } from "./appendToMapList.js";
 import { digestCanonicalValue } from "./canonicalDigest.js";
-
-import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
-
+import { uniqueSortedBy } from "./canonicalOrdering.js";
 export interface WebInventoryResourceInput {
   readonly url: string;
   readonly origin: string | null;
@@ -29,10 +27,6 @@ export type WebResourceReconciliation =
   | { readonly status: "ambiguous"; readonly candidate_resource_keys: string[] }
   | { readonly status: "unmatched"; readonly reason: "no_exact_sanitized_url" };
 
-/**
- * Comparison identity excludes optional size evidence while preserving the
- * source inventory key.
- */
 export const webResourceComparisonIdentity = (
   resource: WebInventoryResourceInput,
 ): string =>
@@ -46,26 +40,19 @@ export const webResourceComparisonIdentity = (
     "Web resource comparison identity",
   )}`;
 
-/** Assign deterministic identities to a bounded resource inventory. */
+const resourceKey = (resource: WebInventoryResourceInput): string =>
+  `res_${digestCanonicalValue(resource, "Web inventory")}`;
+
 export const stableWebResources = (
   resources: readonly WebInventoryResourceInput[],
 ): StableWebResource[] => {
   const keyed = resources.map((resource) => ({
     ...resource,
-    resource_key: `res_${digestCanonicalValue(resource, "Web inventory")}`,
+    resource_key: resourceKey(resource),
   }));
-  return [
-    ...new Map(
-      keyed.map((resource) => [resource.resource_key, resource]),
-    ).values(),
-  ].sort(
-    (left, right) =>
-      compareUnicodeCodePoints(left.resource_key, right.resource_key) ||
-      compareUnicodeCodePoints(left.url, right.url),
-  );
+  return uniqueSortedBy(keyed, ({ resource_key }) => resource_key);
 };
 
-/** Index one capture's observations without merging duplicate raw URLs. */
 export const createCapturedWebScriptReconciler = (
   rawResources: readonly (WebInventoryResourceInput & {
     readonly rawUrl: string;
@@ -76,7 +63,6 @@ export const createCapturedWebScriptReconciler = (
     readonly rawUrl: string;
   },
 ) => WebResourceReconciliation) => {
-  // null means multiple observations, even when their public facts deduplicate.
   const rawByUrl = new Map<string, (typeof rawResources)[number] | null>();
   for (const resource of rawResources)
     rawByUrl.set(
@@ -93,9 +79,7 @@ export const createCapturedWebScriptReconciler = (
     const resource = rawByUrl.get(script.rawUrl);
     if (resource !== undefined && resource !== null) {
       const { rawUrl: _rawUrl, ...publicResource } = resource;
-      const stable = stableWebResources([publicResource])[0];
-      if (stable !== undefined)
-        return { status: "exact", resource_key: stable.resource_key };
+      return { status: "exact", resource_key: resourceKey(publicResource) };
     }
     const candidates = keysByUrl.get(script.url);
     if (candidates !== undefined)
@@ -107,7 +91,6 @@ export const createCapturedWebScriptReconciler = (
   };
 };
 
-/** Stable script identity excludes target IDs, CDP script IDs, and timestamps. */
 export const stableWebScriptKey = (script: WebInventoryScriptInput): string =>
   `scr_${digestCanonicalValue(
     {

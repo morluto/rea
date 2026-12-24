@@ -37,6 +37,20 @@ const silent = {
   trace() {},
 };
 
+const createFixtureGitHub = (
+  fetch: (
+    input: string,
+    options: { method?: string; body?: string },
+  ) => Promise<Response>,
+) =>
+  upstream.GitHub.create({
+    owner: "fixture",
+    repo: "rea",
+    defaultBranch: "main",
+    logger: silent,
+    fetch,
+  });
+
 it("reports an HTTP status when a release proposal error has no message", () => {
   const failure = Object.assign(new Error(""), {
     name: "HttpError",
@@ -59,6 +73,42 @@ it("reports a gateway error without logging the HTML response page", () => {
   );
 });
 
+it.each(["GET", "PUT"])(
+  "identifies a failed release-notes %s without including request details",
+  (method) => {
+    const failure = Object.assign(new Error(""), {
+      name: "HttpError",
+      status: 500,
+      request: {
+        method,
+        url: "https://api.github.com/repos/fixture/rea/contents/release-notes.md?ref=private-ref",
+        headers: { authorization: "secret" },
+      },
+    });
+    expect(describeReleaseProposalError(failure)).toBe(
+      `HttpError (HTTP 500, ${method} repository contents)`,
+    );
+  },
+);
+
+it("reports only safe request metadata from a wrapped ref update error", () => {
+  const requestError = Object.assign(new Error("upstream response body"), {
+    status: 500,
+    request: {
+      method: "PATCH",
+      url: "https://api.github.com/repos/fixture/rea/git/refs/heads/proposal?token=private",
+      headers: { authorization: "secret" },
+    },
+  });
+  const failure = new Error("Error updating proposal ref", {
+    cause: requestError,
+  });
+
+  expect(describeReleaseProposalError(failure)).toBe(
+    "Error updating proposal ref (HTTP 500, PATCH Git ref)",
+  );
+});
+
 beforeAll(async () => {
   upstream = await import("release-please");
   githubApi = require("release-please/build/src/github-api.js");
@@ -66,6 +116,9 @@ beforeAll(async () => {
 });
 
 afterEach(() => vi.restoreAllMocks());
+
+const spyOnReleaseSleep = () =>
+  vi.spyOn(githubRuntime, "sleepInMs").mockResolvedValue(undefined);
 
 it("preserves the existing overflow notes if their replacement fails", async () => {
   const write = vi
@@ -145,6 +198,81 @@ it("creates overflow notes on a new branch without requiring an existing file", 
   );
 });
 
+it.each([
+  { mode: "failed read", expectedWrites: 1, succeeds: true },
+  { mode: "committed before the error", expectedWrites: 1, succeeds: true },
+  { mode: "unchanged file and branch", expectedWrites: 2, succeeds: true },
+  { mode: "moved branch", expectedWrites: 1, succeeds: false },
+  { mode: "different file", expectedWrites: 1, succeeds: false },
+  { mode: "second transient failure", expectedWrites: 2, succeeds: false },
+])(
+  "recovers overflow notes safely with $mode",
+  async ({ mode, expectedWrites, succeeds }) => {
+    const url = "https://example.test/notes";
+    const existing = { type: "file", sha: "existing-blob" };
+    const response = { data: { content: { html_url: url } } };
+    const unavailable = Object.assign(new Error("fixture gateway error"), {
+      status: 500,
+    });
+    const write = vi.fn().mockResolvedValue(response);
+    const read = vi.fn().mockResolvedValue({ data: existing });
+    const getBranchSha = vi.fn().mockResolvedValue("initial-head");
+    if (mode === "failed read") {
+      read.mockRejectedValueOnce(unavailable);
+    } else {
+      write.mockRejectedValueOnce(unavailable);
+    }
+    if (mode === "committed before the error") {
+      read.mockResolvedValueOnce({ data: existing }).mockResolvedValueOnce({
+        data: {
+          type: "file",
+          sha: "a82279ac203dd5b7be4d356131157f4a69c9bfd9",
+          html_url: url,
+        },
+      });
+    }
+    if (mode === "moved branch") {
+      getBranchSha
+        .mockResolvedValueOnce("initial-head")
+        .mockResolvedValueOnce("later-head");
+    }
+    if (mode === "different file") {
+      read.mockResolvedValueOnce({ data: existing }).mockResolvedValueOnce({
+        data: { type: "file", sha: "concurrent-blob" },
+      });
+    }
+    if (mode === "second transient failure")
+      write.mockRejectedValue(unavailable);
+
+    const github = {
+      repository: { owner: "fixture", repo: "rea" },
+      getBranchSha,
+      createNewBranch: vi.fn(),
+      octokit: {
+        repos: { getContent: read, createOrUpdateFileContents: write },
+      },
+    } as unknown as InstanceType<typeof githubApi.GitHubApi>;
+    const result = githubApi.GitHubApi.prototype.createFileOnNewBranch.call(
+      github,
+      "release-notes.md",
+      "Notes: café",
+      "notes",
+      "main",
+    );
+    if (succeeds) await expect(result).resolves.toBe(url);
+    else await expect(result).rejects.toBe(unavailable);
+
+    expect(write).toHaveBeenCalledTimes(expectedWrites);
+    for (const [request] of write.mock.calls) {
+      expect(request).toMatchObject({
+        branch: "notes",
+        sha: existing.sha,
+        content: Buffer.from("Notes: café").toString("base64"),
+      });
+    }
+  },
+);
+
 function respond(value: unknown, status = 200) {
   return new Response(JSON.stringify(value), {
     status,
@@ -155,32 +283,24 @@ function respond(value: unknown, status = 200) {
 it.each([true, false])(
   "handles an HTTP 200 Git blob without content (recovers: %s)",
   async (recovers) => {
-    const sleep = vi
-      .spyOn(githubRuntime, "sleepInMs")
-      .mockResolvedValue(undefined);
+    const sleep = spyOnReleaseSleep();
     const path = "CHANGELOG.md";
     const contents = "# Changelog\n";
     let reads = 0;
-    const github = await upstream.GitHub.create({
-      owner: "fixture",
-      repo: "rea",
-      defaultBranch: "main",
-      logger: silent,
-      fetch: async (input: string, options: { method?: string }) => {
-        const { pathname } = new URL(input);
-        expect(options.method).toBe("GET");
-        if (pathname === "/repos/fixture/rea/git/trees/main")
-          return respond({ tree: [{ path, sha: baseline, type: "blob" }] });
-        expect(pathname).toBe(`/repos/fixture/rea/git/blobs/${baseline}`);
-        reads += 1;
-        return respond({
-          sha: baseline,
-          encoding: "base64",
-          ...(recovers && reads > 1
-            ? { content: Buffer.from(contents).toString("base64") }
-            : {}),
-        });
-      },
+    const github = await createFixtureGitHub(async (input, options) => {
+      const { pathname } = new URL(input);
+      expect(options.method).toBe("GET");
+      if (pathname === "/repos/fixture/rea/git/trees/main")
+        return respond({ tree: [{ path, sha: baseline, type: "blob" }] });
+      expect(pathname).toBe(`/repos/fixture/rea/git/blobs/${baseline}`);
+      reads += 1;
+      return respond({
+        sha: baseline,
+        encoding: "base64",
+        ...(recovers && reads > 1
+          ? { content: Buffer.from(contents).toString("base64") }
+          : {}),
+      });
     });
     const result = github.getFileContentsOnBranch(path, "main");
     if (recovers)
@@ -197,30 +317,22 @@ it.each([true, false])(
 it.each([0, 12])(
   "checks an empty Git blob response declaring size %s",
   async (size) => {
-    const sleep = vi
-      .spyOn(githubRuntime, "sleepInMs")
-      .mockResolvedValue(undefined);
+    const sleep = spyOnReleaseSleep();
     let reads = 0;
-    const github = await upstream.GitHub.create({
-      owner: "fixture",
-      repo: "rea",
-      defaultBranch: "main",
-      logger: silent,
-      fetch: async (input: string) => {
-        const { pathname } = new URL(input);
-        if (pathname === "/repos/fixture/rea/git/trees/main")
-          return respond({
-            tree: [{ path: "CHANGELOG.md", sha: baseline, type: "blob" }],
-          });
-        expect(pathname).toBe(`/repos/fixture/rea/git/blobs/${baseline}`);
-        reads += 1;
+    const github = await createFixtureGitHub(async (input) => {
+      const { pathname } = new URL(input);
+      if (pathname === "/repos/fixture/rea/git/trees/main")
         return respond({
-          sha: baseline,
-          encoding: "base64",
-          content: "",
-          size,
+          tree: [{ path: "CHANGELOG.md", sha: baseline, type: "blob" }],
         });
-      },
+      expect(pathname).toBe(`/repos/fixture/rea/git/blobs/${baseline}`);
+      reads += 1;
+      return respond({
+        sha: baseline,
+        encoding: "base64",
+        content: "",
+        size,
+      });
     });
     const result = github.getFileContentsOnBranch("CHANGELOG.md", "main");
     if (size === 0) {
@@ -244,34 +356,26 @@ it.each([
 ])(
   "retries release note reads with HTTP responses $statuses",
   async ({ statuses, expectedReads, status }) => {
-    const sleep = vi
-      .spyOn(githubRuntime, "sleepInMs")
-      .mockResolvedValue(undefined);
+    const sleep = spyOnReleaseSleep();
     const branch = "proposal--release-notes";
     const path = "release-notes.md";
     const notes = "Existing release notes";
     const reads: string[] = [];
-    const github = await upstream.GitHub.create({
-      owner: "fixture",
-      repo: "rea",
-      defaultBranch: "main",
-      logger: silent,
-      fetch: async (input: string, options: { method?: string }) => {
-        const { pathname } = new URL(input);
-        expect(options.method).toBe("GET");
-        if (pathname === `/repos/fixture/rea/git/trees/${branch}`) {
-          reads.push(pathname);
-          const responseStatus = statuses[reads.length - 1];
-          if (responseStatus !== 200) return respond({}, responseStatus);
-          return respond({ tree: [{ path, sha: baseline, type: "blob" }] });
-        }
-        expect(pathname).toBe(`/repos/fixture/rea/git/blobs/${baseline}`);
-        return respond({
-          sha: baseline,
-          content: Buffer.from(notes).toString("base64"),
-          encoding: "base64",
-        });
-      },
+    const github = await createFixtureGitHub(async (input, options) => {
+      const { pathname } = new URL(input);
+      expect(options.method).toBe("GET");
+      if (pathname === `/repos/fixture/rea/git/trees/${branch}`) {
+        reads.push(pathname);
+        const responseStatus = statuses[reads.length - 1];
+        if (responseStatus !== 200) return respond({}, responseStatus);
+        return respond({ tree: [{ path, sha: baseline, type: "blob" }] });
+      }
+      expect(pathname).toBe(`/repos/fixture/rea/git/blobs/${baseline}`);
+      return respond({
+        sha: baseline,
+        content: Buffer.from(notes).toString("base64"),
+        encoding: "base64",
+      });
     });
     const result = github.getFileContentsOnBranch(path, branch);
     if (status === null) {
@@ -456,107 +560,98 @@ async function releaseFixture({
   const releaseErrors = [...releaseFailures];
   const configuration = { ...defaultConfiguration, ...config };
   const entries = releaseFileEntries(configuration, releasedVersions);
-  const github = await upstream.GitHub.create({
-    owner: "fixture",
-    repo: "rea",
-    defaultBranch: "main",
-    logger: silent,
-    fetch: async (
-      input: string,
-      options: { method?: string; body?: string },
-    ) => {
-      const url = new URL(input);
-      requests.push({
-        method: options.method ?? "GET",
-        pathname: url.pathname,
+  const github = await createFixtureGitHub(async (input, options) => {
+    const url = new URL(input);
+    requests.push({
+      method: options.method ?? "GET",
+      pathname: url.pathname,
+    });
+    if (url.pathname === "/repos/fixture/rea/tags") return respond(tags);
+    if (url.pathname === "/repos/fixture/rea/releases/generate-notes") {
+      return respond({ body: "Generated release notes" });
+    }
+    if (url.pathname === "/graphql") {
+      const query = z
+        .object({
+          query: z.string(),
+          variables: z.object({
+            num: z.number(),
+            cursor: z.string().optional(),
+            includeFiles: z.boolean().optional(),
+          }),
+        })
+        .parse(JSON.parse(options.body ?? ""));
+      if (query.query.includes("query releases(")) {
+        const errors = releaseErrors.shift();
+        if (errors) return respond({ errors });
+        return respond(releasePage(releases));
+      }
+      if (!query.query.includes("query pullRequestsSince(")) {
+        throw new Error(`Unexpected GraphQL operation: ${query.query}`);
+      }
+      pages.push(query.variables);
+      historyQueries.push(query.query);
+      const failure = failures[0];
+      if (failure && failure.cursor === query.variables.cursor) {
+        failures.shift();
+        if (failure.disconnect)
+          throw new TypeError("fetch failed", {
+            cause: new Error("other side closed"),
+          });
+        if (failure.html !== undefined)
+          return new Response(failure.html, {
+            status: failure.status ?? 504,
+            headers: { "content-type": "text/html; charset=utf-8" },
+          });
+        return respond(
+          {
+            ...historyPage(commits, query.variables, pullRequest),
+            errors: failure.errors,
+          },
+          failure.status,
+        );
+      }
+      return respond(historyPage(commits, query.variables, pullRequest));
+    }
+    if (url.pathname === "/repos/fixture/rea/git/trees/main") {
+      return respond({
+        truncated: false,
+        sha: baseline,
+        tree: entries.map(({ path, sha, text }) => ({
+          path,
+          sha,
+          type: "blob",
+          mode: "100644",
+          size: text.length,
+        })),
       });
-      if (url.pathname === "/repos/fixture/rea/tags") return respond(tags);
-      if (url.pathname === "/repos/fixture/rea/releases/generate-notes") {
-        return respond({ body: "Generated release notes" });
-      }
-      if (url.pathname === "/graphql") {
-        const query = z
-          .object({
-            query: z.string(),
-            variables: z.object({
-              num: z.number(),
-              cursor: z.string().optional(),
-              includeFiles: z.boolean().optional(),
-            }),
-          })
-          .parse(JSON.parse(options.body ?? ""));
-        if (query.query.includes("query releases(")) {
-          const errors = releaseErrors.shift();
-          if (errors) return respond({ errors });
-          return respond(releasePage(releases));
-        }
-        if (!query.query.includes("query pullRequestsSince(")) {
-          throw new Error(`Unexpected GraphQL operation: ${query.query}`);
-        }
-        pages.push(query.variables);
-        historyQueries.push(query.query);
-        const failure = failures[0];
-        if (failure && failure.cursor === query.variables.cursor) {
-          failures.shift();
-          if (failure.disconnect)
-            throw new TypeError("fetch failed", {
-              cause: new Error("other side closed"),
-            });
-          if (failure.html !== undefined)
-            return new Response(failure.html, {
-              status: failure.status ?? 504,
-              headers: { "content-type": "text/html; charset=utf-8" },
-            });
-          return respond(
-            {
-              ...historyPage(commits, query.variables, pullRequest),
-              errors: failure.errors,
-            },
-            failure.status,
-          );
-        }
-        return respond(historyPage(commits, query.variables, pullRequest));
-      }
-      if (url.pathname === "/repos/fixture/rea/git/trees/main") {
-        return respond({
-          truncated: false,
-          sha: baseline,
-          tree: entries.map(({ path, sha, text }) => ({
-            path,
-            sha,
-            type: "blob",
-            mode: "100644",
-            size: text.length,
-          })),
-        });
-      }
-      const blobPrefix = "/repos/fixture/rea/git/blobs/";
-      if (url.pathname.startsWith(blobPrefix)) {
-        const entry = entries.find(
-          (item) => item.sha === url.pathname.slice(blobPrefix.length),
-        );
-        if (!entry) throw new Error("Unexpected blob read");
-        return respond({
-          content: Buffer.from(entry.text).toString("base64"),
-          encoding: "base64",
-          sha: entry.sha,
-          size: entry.text.length,
-        });
-      }
-      const commitPath = "/repos/fixture/rea/commits/";
-      if (url.pathname.startsWith(commitPath)) {
-        const commit = commits.find(
-          (item) => item.sha === url.pathname.slice(commitPath.length),
-        );
-        if (!commit) throw new Error("Unexpected commit lookup");
-        return respond({
-          files: commit.files.map((filename) => ({ filename })),
-        });
-      }
-      throw new Error(
-        `Unexpected HTTP request: ${options.method} ${url.pathname}`,
+    }
+    const blobPrefix = "/repos/fixture/rea/git/blobs/";
+    if (url.pathname.startsWith(blobPrefix)) {
+      const entry = entries.find(
+        (item) => item.sha === url.pathname.slice(blobPrefix.length),
       );
-    },
+      if (!entry) throw new Error("Unexpected blob read");
+      return respond({
+        content: Buffer.from(entry.text).toString("base64"),
+        encoding: "base64",
+        sha: entry.sha,
+        size: entry.text.length,
+      });
+    }
+    const commitPath = "/repos/fixture/rea/commits/";
+    if (url.pathname.startsWith(commitPath)) {
+      const commit = commits.find(
+        (item) => item.sha === url.pathname.slice(commitPath.length),
+      );
+      if (!commit) throw new Error("Unexpected commit lookup");
+      return respond({
+        files: commit.files.map((filename) => ({ filename })),
+      });
+    }
+    throw new Error(
+      `Unexpected HTTP request: ${options.method} ${url.pathname}`,
+    );
   });
   const manifest = await upstream.Manifest.fromManifest(
     github,
@@ -599,7 +694,6 @@ const proposalReads =
 
 it("defers the release merge's push while its tag has not been created", async () => {
   const fixture = await releaseFixture({ releases: [] });
-  // This is the original failure while the publication workflow creates the tag.
   await expect(fixture.manifest.createPullRequests()).rejects.toThrow(
     "no matching release or tag found",
   );
@@ -733,6 +827,45 @@ it("preserves an API failure instead of treating the push as ordinary", async ()
   expect(loadManifest).not.toHaveBeenCalled();
 });
 
+it("uses the configured history page size and retains the same proposal", async () => {
+  const configuration = z
+    .record(z.string(), z.unknown())
+    .parse(
+      JSON.parse(
+        await readFile(
+          new URL("../../../release-please-config.json", import.meta.url),
+          "utf8",
+        ),
+      ),
+    );
+  const commits = [
+    ...Array.from({ length: 60 }, (_, index) => ({
+      sha: (index + 100).toString(16).padStart(40, "0"),
+      message: `fix: change ${index}`,
+      files: ["docs/testing.md"],
+    })),
+    { sha: baseline, message: "chore: release 6.7.0", files: ["package.json"] },
+  ];
+  const batched = await releaseFixture({ config: configuration, commits });
+  const baselinePages = await releaseFixture({
+    config: { ...configuration, "commit-batch-size": 10 },
+    commits,
+  });
+  const candidates = await batched.manifest.buildPullRequests();
+  const baselineCandidates = await baselinePages.manifest.buildPullRequests();
+  expect(candidates).toHaveLength(1);
+  expect(baselineCandidates).toHaveLength(1);
+  expect(candidates[0]?.body.toString()).toBe(
+    baselineCandidates[0]?.body.toString(),
+  );
+  expect(candidates[0]?.updates.map(({ path }) => path)).toEqual(
+    baselineCandidates[0]?.updates.map(({ path }) => path),
+  );
+  expect(batched.pages.map(({ num }) => num)).toEqual([50, 50]);
+  expect(batched.pages.every(({ includeFiles }) => !includeFiles)).toBe(true);
+  expect(baselinePages.pages).toHaveLength(7);
+});
+
 it("builds the root Node proposal without commit-file lookups and retains extra-file updates", async () => {
   const fixture = await releaseFixture();
   const candidates = await fixture.manifest.buildPullRequests();
@@ -818,7 +951,6 @@ it.each([false, true])(
       true,
     );
     const fullPageCount = fixture.pages.length;
-    // The runtime patch adds this option after source checks read upstream types.
     const options = {
       includeFiles: false,
       backfillFiles: true,
@@ -1095,9 +1227,7 @@ it.each([
 ])(
   "retries the same history cursor after $name and discards partial data",
   async ({ error, status, html, disconnect }) => {
-    const sleep = vi
-      .spyOn(githubRuntime, "sleepInMs")
-      .mockResolvedValue(undefined);
+    const sleep = spyOnReleaseSleep();
     const commits = Array.from({ length: 11 }, (_, index) => ({
       sha: index.toString(16).padStart(40, "0"),
       message: `fix: unreleased change ${index}`,
@@ -1131,9 +1261,7 @@ it.each([
 );
 
 it("does not retry canonical internal errors outside commit-history reads", async () => {
-  const sleep = vi
-    .spyOn(githubRuntime, "sleepInMs")
-    .mockResolvedValue(undefined);
+  const sleep = spyOnReleaseSleep();
   const fixture = await releaseFixture({ releaseFailures: [[internalError]] });
   await expect(fixture.manifest.createPullRequests()).rejects.toMatchObject({
     name: "GraphqlResponseError",
@@ -1170,9 +1298,7 @@ it.each([
   },
   { name: "empty errors", errors: [] },
 ])("does not retry $name GraphQL failures", async ({ errors }) => {
-  const sleep = vi
-    .spyOn(githubRuntime, "sleepInMs")
-    .mockResolvedValue(undefined);
+  const sleep = spyOnReleaseSleep();
   const fixture = await releaseFixture({ historyFailures: [{ errors }] });
   await expect(fixture.manifest.createPullRequests()).rejects.toMatchObject({
     name: "GraphqlResponseError",
@@ -1188,9 +1314,7 @@ it.each([
 });
 
 it("does not mistake an HTTP 500 response for a history transport disconnect", async () => {
-  const sleep = vi
-    .spyOn(githubRuntime, "sleepInMs")
-    .mockResolvedValue(undefined);
+  const sleep = spyOnReleaseSleep();
   const fixture = await releaseFixture({
     historyFailures: [{ errors: [], html: "other side closed", status: 500 }],
   });
@@ -1203,9 +1327,7 @@ it("does not mistake an HTTP 500 response for a history transport disconnect", a
 });
 
 it("exhausts bounded history retries without creating a partial proposal", async () => {
-  const sleep = vi
-    .spyOn(githubRuntime, "sleepInMs")
-    .mockResolvedValue(undefined);
+  const sleep = spyOnReleaseSleep();
   const fixture = await releaseFixture({
     historyFailures: Array.from({ length: 6 }, () => ({
       errors: [internalError],
@@ -1322,8 +1444,6 @@ const releasePatchFixture = async (outsideProject = false) => {
   };
   const git = (...args: string[]) =>
     execute("git", args, { cwd: directory, env: environment });
-  // Installation owns the patched dependency. Reverse only the private copy
-  // to obtain the exact upstream input for the fresh-application control.
   await git("apply", "--reverse", patchPath);
   const apply = () =>
     execute(

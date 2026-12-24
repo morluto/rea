@@ -12,42 +12,35 @@ const responseSchema = z.discriminatedUnion("ok", [
     result: ownedJsonValueSchema,
   }),
   z.strictObject({
-    // Id 0 is BRIDGE_CONNECTION_FAILURE_ID: the bridge could not parse the
-    // request, so it cannot name the request id it rejects.
     id: z.int().nonnegative(),
     ok: z.literal(false),
     error: z
       .object({
         code: z.string().min(1),
         message: z.string().min(1),
-        /** Every matching candidate address, sent for an ambiguous selector only. */
         candidates: z.array(z.string().min(1)).min(2).exactOptional(),
-        /** The measured value a per-call control must admit, for a bounded refusal only. */
         required_value: z.int().positive().exactOptional(),
+        field: z.string().min(1).exactOptional(),
       })
       .strict(),
   }),
 ]);
 
-/** Validated response emitted by REA's packaged Ghidra script. */
 export type GhidraBridgeResponse = z.infer<typeof responseSchema>;
 
-/** Expected operation failure returned by the authenticated Java bridge. */
 export class GhidraRemoteError extends Error {
   constructor(
     readonly code: string,
     message: string,
-    /** Every matching candidate address of an ambiguous selector. */
     readonly candidates?: readonly string[],
-    /** The measured value a per-call control must admit. */
     readonly requiredValue?: number,
+    readonly field?: string,
   ) {
     super(message);
     this.name = "GhidraRemoteError";
   }
 }
 
-/** The remote failure one rejected request carries. */
 export const ghidraRemoteError = (
   error: Extract<GhidraBridgeResponse, { ok: false }>["error"],
 ): GhidraRemoteError =>
@@ -56,9 +49,9 @@ export const ghidraRemoteError = (
     error.message,
     error.candidates,
     error.required_value,
+    error.field,
   );
 
-/** Parse one complete Java-bridge response without accepting extra fields. */
 const parseGhidraResponseLine = (
   line: string,
 ): Result<GhidraBridgeResponse, Error> => {
@@ -73,7 +66,6 @@ const parseGhidraResponseLine = (
   }
 };
 
-/** Ghidra's `ok`-discriminated envelope for the shared JSON-line reader. */
 export const ghidraReplyEnvelope: JsonLineBridgeEnvelope<
   GhidraBridgeResponse,
   GhidraRemoteError

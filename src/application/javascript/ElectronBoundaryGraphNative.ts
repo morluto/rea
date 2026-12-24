@@ -1,12 +1,9 @@
 import { resolveArtifactPathByContext } from "./JavaScriptArtifactPathResolution.js";
 import { javascriptSourceRangeKey } from "../../domain/javascript/javascriptSourceCoordinates.js";
 import type { ElectronNativeAddonBindingFinding } from "../../domain/javascript/electronStaticAnalysisTypes.js";
-import type { JavaScriptArtifactFile } from "../../domain/javascript/javascriptArtifactFiles.js";
 import {
   artifactLocalIdentity,
-  javascriptAnalysisCoverage,
   type JavaScriptArtifactGraphContext,
-  type JavaScriptArtifactGraphCoverage,
 } from "./JavaScriptArtifactGraphContext.js";
 import { compositeKey } from "../../domain/unicodeCodePointOrder.js";
 import { javascriptDisplayText } from "../../domain/javascript/javascriptAstValues.js";
@@ -15,36 +12,24 @@ import {
   electronFindingEvidence,
   electronFindingSourceNode,
   electronObservationIdentity,
+  electronGraphFiles,
+  type ElectronFindingInput,
 } from "./ElectronBoundaryGraphContext.js";
 
-interface NativeBindingInput {
-  readonly context: JavaScriptArtifactGraphContext;
-  readonly file: JavaScriptArtifactFile;
-  readonly value: ElectronNativeAddonBindingFinding;
-  readonly coverage: JavaScriptArtifactGraphCoverage;
-}
-
-/** Project JavaScript-requested native addon binding and re-export surfaces. */
 export const addElectronNativeBoundaries = (
   context: JavaScriptArtifactGraphContext,
 ): void => {
-  for (const analyzed of context.analysis.files) {
-    const { file, javascript } = analyzed;
-    if (javascript === null) continue;
-    const coverage = javascriptAnalysisCoverage(javascript);
+  for (const { file, javascript, coverage } of electronGraphFiles(context)) {
     for (const value of javascript.electron.native_addon_bindings)
       addNativeBinding({ context, file, value, coverage });
   }
 };
 
-const addNativeBinding = (input: NativeBindingInput): void => {
+const addNativeBinding = (
+  input: ElectronFindingInput<ElectronNativeAddonBindingFinding>,
+): void => {
   const { context, file, value, coverage } = input;
-  const source = electronFindingSourceNode(
-    context,
-    file,
-    value.module_key,
-    value.module_runtime,
-  );
+  const source = electronFindingSourceNode(context, file, value);
   if (source === undefined) return;
   const resolved =
     value.loader_authority === "candidate"
@@ -58,8 +43,6 @@ const addNativeBinding = (input: NativeBindingInput): void => {
           directoryPaths: context.directoryPaths,
           moduleKind: value.module_kind,
         }).resolved_path;
-  // Extension probing can resolve `./addon.node` to `addon.node.js`; only a
-  // native-addon artifact can expose the requested binding.
   const addon =
     resolved === null ||
     context.filesByPath.get(resolved)?.kind !== "native-addon"

@@ -2,21 +2,11 @@ import { expect, it } from "vitest";
 
 import { analyzeJavaScriptSemantics } from "./javascriptSemanticAnalysis.js";
 
-/**
- * A schedule imported from Node's `timers` module requires a function in
- * argument 0. Node validates it before creating a handle, so a provable literal
- * that is not a function throws `ERR_INVALID_ARG_TYPE: The "callback" argument
- * must be of type function` synchronously and no timer exists.
- *
- * Only exactly readable literals are decided: an identifier or a call may still
- * be a function at runtime.
- */
 const nodeTimersCalls = (call: string) =>
   analyzeJavaScriptSemantics(
     `import { setTimeout, setInterval, setImmediate } from "node:timers"; function g(fn) { ${call}; }`,
   ).timerOperations.map(({ kind, method }) => ({ kind, method }));
 
-/** A bare global timer may belong to a browser, where a string is evaluated. */
 const globalTimerCalls = (call: string) =>
   analyzeJavaScriptSemantics(`function g(fn) { ${call}; }`).timerOperations.map(
     ({ kind, method }) => ({ kind, method }),
@@ -32,9 +22,12 @@ it.each([
   ["a void callback", `setTimeout(void 0, 0)`],
   ["an array callback", `setTimeout([], 0)`],
   ["an object callback", `setTimeout({}, 0)`],
+  ["a regexp callback", `setTimeout(/x/, 0)`],
   ["no arguments at all", `setTimeout()`],
   ["a setImmediate string callback", `setImmediate("code")`],
+  ["a setImmediate regexp callback", `setImmediate(/q/)`],
   ["a setInterval string callback", `setInterval("code", 0)`],
+  ["a setInterval regexp callback", `setInterval(/re/, 0)`],
 ] as const)("emits no node timers schedule for %s", (_name, call) => {
   expect(nodeTimersCalls(call)).toEqual([]);
 });
@@ -52,11 +45,6 @@ it.each([
   expect(nodeTimersCalls(call)).toEqual([{ kind: "schedule", method }]);
 });
 
-/**
- * Browser and Electron renderer sources reach this analysis without a
- * Node/browser distinction, and there a string callback is evaluated by the
- * host. A bare global timer therefore keeps its schedule whatever the argument.
- */
 it.each([
   ["a string callback", `setTimeout("code", 0)`],
   ["a string setInterval callback", `setInterval("code", 0)`],
@@ -75,21 +63,6 @@ it("keeps a cancellation whose handle is a real timer", () => {
   expect(operations[1]?.resolution).toBe("complete");
 });
 
-/**
- * `undefined`, `NaN` and `Infinity` are unmodified globals and none is a
- * function, and every unary operator yields a primitive rather than a function.
- * Node rejects each before creating a handle:
- *
- *   setTimeout(undefined) -> THREW ERR_INVALID_ARG_TYPE
- *   setTimeout(NaN)       -> THREW ERR_INVALID_ARG_TYPE
- *   setTimeout(Infinity)  -> THREW ERR_INVALID_ARG_TYPE
- *   setTimeout(!0)        -> THREW ERR_INVALID_ARG_TYPE
- *   setTimeout(-1)        -> THREW ERR_INVALID_ARG_TYPE
- *   setTimeout(typeof 1)  -> THREW ERR_INVALID_ARG_TYPE
- *   --- still scheduled ---
- *   setTimeout(() => {})  -> ok
- *   setTimeout(class {})  -> ok, a class passes Node's typeof check
- */
 it.each([
   ["an undefined callback", `setTimeout(undefined)`],
   ["a NaN callback", `setTimeout(NaN)`],
@@ -124,17 +97,6 @@ it("keeps the timer when a local binding shadows the global", () => {
   ).toEqual([{ kind: "schedule", method: "setTimeout" }]);
 });
 
-/**
- * Sloppy `eval` can introduce a local binding named `undefined`, `NaN` or
- * `Infinity`, which then shadows the global the guard would otherwise read. The
- * opaque-effects owner has to agree before the global reading is conclusive:
- *
- *   function g() { eval("var undefined = () => {}"); setTimeout(undefined, 0); }
- *   -> schedules a timer in Node (sloppy script scope)
- *
- * In a module the same `eval` is strict and introduces no outer binding, so the
- * global reading still holds.
- */
 const sloppyTimersCalls = (call: string) =>
   analyzeJavaScriptSemantics(
     `const { setTimeout } = require("node:timers"); function g() { ${call}; }`,

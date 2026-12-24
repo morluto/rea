@@ -26,6 +26,9 @@ import {
   unknownEvidence,
 } from "./javascriptApplicationGraph.fixture.js";
 
+const moduleArtifactEvidence = () =>
+  artifactEvidence(APPLICATION_GRAPH_DIGESTS.asar, "dist/module.js");
+
 it("merges observations by entity identity without changing source nodes", () => {
   const evidence = artifactEvidence(APPLICATION_GRAPH_DIGESTS.asar, "main.js");
   const first = contentNode(evidence, { selected: "first" });
@@ -204,10 +207,7 @@ describe("JavaScript Application Graph: evidence authority", () => {
     const observed = {
       label: "unclassified entity",
       properties: {},
-      evidence: artifactEvidence(
-        APPLICATION_GRAPH_DIGESTS.asar,
-        "dist/module.js",
-      ),
+      evidence: moduleArtifactEvidence(),
     };
     const node = createJavaScriptApplicationNode({
       kind: "unknown",
@@ -757,10 +757,7 @@ describe("JavaScript Application Graph: identity strategy requirements", () => {
       /require unknown confidence and an explicit limitation/u,
     );
 
-    const missingArtifact = artifactEvidence(
-      APPLICATION_GRAPH_DIGESTS.asar,
-      "dist/module.js",
-    );
+    const missingArtifact = moduleArtifactEvidence();
     missingArtifact.artifact = {
       available: false,
       reason: "not-observed",
@@ -770,20 +767,14 @@ describe("JavaScript Application Graph: identity strategy requirements", () => {
       /require a content digest/u,
     );
 
-    const mismatchedArtifact = artifactEvidence(
-      APPLICATION_GRAPH_DIGESTS.asar,
-      "dist/module.js",
-    );
+    const mismatchedArtifact = moduleArtifactEvidence();
     if (mismatchedArtifact.artifact.available)
       mismatchedArtifact.artifact.artifact_id = `art_${"8".repeat(64)}`;
     expect(() => contentNode(mismatchedArtifact)).toThrow(
       /same SHA-256 digest/u,
     );
 
-    const unlocatedObservation = artifactEvidence(
-      APPLICATION_GRAPH_DIGESTS.asar,
-      "dist/module.js",
-    );
+    const unlocatedObservation = moduleArtifactEvidence();
     unlocatedObservation.location = {
       available: false,
       reason: "not-observed",
@@ -797,10 +788,7 @@ describe("JavaScript Application Graph: identity strategy requirements", () => {
 
 describe("JavaScript Application Graph: truncation claims", () => {
   it("rejects false truncation and incomplete-coverage claims", () => {
-    const truncated = artifactEvidence(
-      APPLICATION_GRAPH_DIGESTS.asar,
-      "dist/module.js",
-    );
+    const truncated = moduleArtifactEvidence();
     truncated.coverage = {
       status: "partial",
       truncated: true,
@@ -809,10 +797,7 @@ describe("JavaScript Application Graph: truncation claims", () => {
     };
     expect(() => contentNode(truncated)).toThrow(/omitted_count[\s\S]*limits/u);
 
-    const nonComplete = artifactEvidence(
-      APPLICATION_GRAPH_DIGESTS.asar,
-      "dist/module.js",
-    );
+    const nonComplete = moduleArtifactEvidence();
     nonComplete.coverage = {
       status: "partial",
       truncated: false,
@@ -823,9 +808,7 @@ describe("JavaScript Application Graph: truncation claims", () => {
       /Non-complete coverage requires an explicit limitation/u,
     );
 
-    const validNode = contentNode(
-      artifactEvidence(APPLICATION_GRAPH_DIGESTS.asar, "dist/module.js"),
-    );
+    const validNode = contentNode(moduleArtifactEvidence());
     expect(() =>
       createJavaScriptApplicationGraph({
         schema: "JavaScriptApplicationGraph",

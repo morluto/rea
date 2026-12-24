@@ -148,8 +148,6 @@ it("captures the app inside the computer, acknowledges checkpoints, drafts the t
   });
   expect(await rea.notes("tasks.jsonl")).toEqual([TASK]);
 
-  // REA ran as the computer's user in its home, with the user's own package
-  // lists and without the control token the computer's routes take.
   const calls = (await rea.notes("calls.jsonl")) as {
     argv: string[];
     cwd: string;
@@ -187,7 +185,6 @@ it("captures the app inside the computer, acknowledges checkpoints, drafts the t
       "seed",
       "--end-checkpoint",
       "end",
-      // The agent made the seed in the computer, so the README need not keep it local.
       "--synthetic-seed",
     ]),
   ]);
@@ -271,7 +268,6 @@ it("takes checkpoints from a REA in the computer that predates their changed fil
         })
       ).structuredContent,
     ).checkpoint;
-  // The first reply is lost, so the second call reads the checkpoint from the capture's log.
   const lost = parseMcpToolError(
     await client.callTool({
       name: "mark_build_checkpoint",
@@ -330,7 +326,6 @@ it("returns a draft note's read error when only a dconf database REA cannot read
       ),
     },
   };
-  // The subprocess has no dconf command on Linux and no descriptor path on other hosts.
   const { client } = await fakes({
     recorded,
     extraContent: [before, after],
@@ -488,7 +483,6 @@ it("exports a task larger than the old 96 KiB refusal and keeps its prompt", asy
     },
     remediation: { action: expect.stringMatching(/\S/u) },
   });
-  // The measured argument vector is what exceeded the transport limit.
   expect(
     z
       .object({

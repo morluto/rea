@@ -1,13 +1,21 @@
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
+import { POSTGREST_OBSERVED_TYPES } from "./postgrestQuery.js";
 import { jsonObjectSchema, jsonValueSchema } from "../jsonValue.js";
 import { jsonRecordSchema } from "../jsonRecord.js";
 import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import { EnvironmentStateAccumulator } from "./EnvironmentStateAccumulator.js";
 import { DELETED_FLAGS } from "./environmentStateRules.js";
-import { isClockZone } from "./environmentStateWriteValues.js";
-import { CLOCK_PATTERNS } from "./environmentStateWriteClockFormats.js";
+import {
+  checkedSchema,
+  documentViewSchema,
+  perResponseSchema,
+  recordedViewSchema,
+  stateReportRows,
+} from "./environmentStateReportRows.js";
+import { isClockZone } from "../environment/environmentStateWriteValues.js";
+import { CLOCK_PATTERNS } from "../environment/environmentStateWriteClockFormats.js";
 import {
   groupCaptureRecords,
   templateRulesSchema,
@@ -28,6 +36,18 @@ const queryParameterSchema = z.discriminatedUnion("role", [
       .describe(
         "Entities whose field equals the value as text, or whose array field holds it directly or as an object's id, slug or name.",
       ),
+    syntax: z
+      .literal("postgrest")
+      .exactOptional()
+      .describe(
+        "When set, filter values use PostgREST horizontal operator syntax (eq., neq., in.(...), is., gt., gte., lt., lte., like., ilike., optional not.).",
+      ),
+    observed_types: z
+      .array(z.enum(POSTGREST_OBSERVED_TYPES))
+      .exactOptional()
+      .describe(
+        "Initial non-null JSON field categories that keep filter syntax evidence after rows are deleted; these are not SQL column type declarations.",
+      ),
   }),
   z.strictObject({
     role: z.literal("search"),
@@ -38,9 +58,12 @@ const queryParameterSchema = z.discriminatedUnion("role", [
       ),
   }),
   z
-    .strictObject({ role: z.literal("sort") })
+    .strictObject({
+      role: z.literal("sort"),
+      syntax: z.literal("postgrest").exactOptional(),
+    })
     .describe(
-      "Orders by the field the value names (`name`, `-name`, `name:desc`, `name-ASC`): numbers by value, text ignoring case, null last ascending.",
+      "Orders by the field the value names (`name`, `-name`, `name:desc`, `name-ASC`): numbers by value, text ignoring case, null last ascending. PostgREST syntax preserves numeric order and SQL null placement; text collation must be observed.",
     ),
   z
     .strictObject({ role: z.literal("direction") })
@@ -82,11 +105,6 @@ const listQuerySchema = z.strictObject({
       "Observed envelope members with reproducible counts of every match before paging, named as counters are; absent or unknown representations stay recorded.",
     ),
 });
-const checkedSchema = z
-  .array(z.number().int().nonnegative())
-  .describe(
-    "Latest init record per request line that the view reproduced from the state.",
-  );
 const clockFormatSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("iso"),
@@ -97,12 +115,6 @@ const clockFormatSchema = z.discriminatedUnion("kind", [
   }),
   z.strictObject({ kind: z.literal("epoch"), unit: z.enum(["s", "ms"]) }),
 ]);
-const perResponseSchema = z
-  .array(z.string())
-  .optional()
-  .describe(
-    "Top-level members minted per response, such as a request id: a UUID or clock that differed on every repeat of every concrete path the view answers with no write between. Checks leave them out; serving keeps the recorded value, so a served response repeats it.",
-  );
 const entityViewFields = {
   tool: z.string(),
   type: z.string(),
@@ -205,29 +217,8 @@ const viewSchema = z.discriminatedUnion("shape", [
       ),
     ...replayedReadFields,
   }),
-  z.strictObject({
-    tool: z.string(),
-    shape: z.literal("document"),
-    checked_record_ordinals: checkedSchema,
-    per_response_members: perResponseSchema,
-  }),
-  z.strictObject({
-    tool: z.string(),
-    shape: z.literal("recorded"),
-    reason: z.enum([
-      "query-body",
-      "method-replay",
-      "no-init-recording",
-      "body-unusable",
-      "no-identity",
-      "path-varies",
-      "query-varies",
-      "fields-differ",
-      "envelope-varies",
-      "list-differs",
-      "rendered-oversize",
-    ]),
-  }),
+  documentViewSchema,
+  recordedViewSchema,
 ]);
 
 const ordinalSchema = z.number().int().nonnegative();
@@ -374,6 +365,12 @@ const writePlanSchema = z.strictObject({
       "unknown-clock",
     ])
     .nullable(),
+  reason_detail: z
+    .string()
+    .exactOptional()
+    .describe(
+      "Specific evidence-based explanation when a write could not be linked to a state target (for example an RPC or edge function whose returned id only appeared as a PostgREST filter parameter or in a recorded-only view).",
+    ),
   exemplar_ordinal: ordinalSchema
     .nullable()
     .describe("The first successful recorded call the plan was built from."),
@@ -476,35 +473,8 @@ export const environmentStateFields = {
     .string()
     .describe("Primary origin, as the environment manifest selects it."),
   name: z.string(),
-  timeline: z
-    .enum(["recorded-start-time", "record-order"])
-    .describe(
-      "Records are ordered by recorded start time, or by record order when any start time is missing.",
-    ),
-  types: z.array(
-    z.strictObject({
-      collection_template: z.string(),
-      id_field: z.string(),
-      id_basis: z
-        .enum(["path-parameter", "field-name"])
-        .describe(
-          "path-parameter: item responses repeat the requested path value in this field; field-name: inferred from listed items as the first identity name, else the first field ending in Id or _id shown distinct across at least two items, that every listed item carries distinctly.",
-        ),
-      init_before_ordinal: z
-        .number()
-        .int()
-        .nonnegative()
-        .nullable()
-        .describe(
-          "First recorded write whose path root relates to the type; state comes from records that finished before it.",
-        ),
-      volatile_fields: z
-        .array(z.string())
-        .describe(
-          "Fields whose recorded values changed with no recorded write between; the state keeps the latest.",
-        ),
-    }),
-  ),
+  timeline: stateReportRows.timeline,
+  types: stateReportRows.types,
   entities: z
     .array(
       z.strictObject({
@@ -521,14 +491,7 @@ export const environmentStateFields = {
     .describe(
       "Entities in collection order: type, collection, then first sighting.",
     ),
-  documents: z.array(
-    z.strictObject({
-      tool: z.string(),
-      path: z.string(),
-      value: jsonValueSchema,
-      record_ordinal: z.number().int().nonnegative(),
-    }),
-  ),
+  documents: stateReportRows.documents,
   views: z.array(viewSchema),
   writes: z
     .array(writePlanSchema)
@@ -553,13 +516,11 @@ export const environmentStateFields = {
   ),
 };
 
-/** State extraction and coverage share the same budget and template-rule policy. */
 export const createEnvironmentStateAccumulator = (view: {
   readonly template_rules: z.output<typeof templateRulesSchema>;
 }): EnvironmentStateAccumulator =>
   new EnvironmentStateAccumulator(undefined, view.template_rules);
 
-/** Extract the init state a capture's reads observed and each read tool's render plan; types and identity are inferences. */
 export const projectEnvironmentStateView = (
   parent: AnalysisViewParent,
   view: z.output<typeof environmentStateViewRequestSchema>,

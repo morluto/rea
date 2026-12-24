@@ -1,11 +1,10 @@
 import {
   globalClient,
   registerMcpClientOnHost,
+  registrationSettingsFixture,
 } from "../../tests/fixtures/mcpRegistration.js";
-import { readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { readFile } from "node:fs/promises";
 import { beforeEach, afterEach, expect, it } from "vitest";
-import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
 import { clientConfigurationRecordSchema } from "./ClientConfigurationValues.js";
 import { parseGooseConfigurationYaml } from "./GooseConfigurationYaml.js";
@@ -17,12 +16,7 @@ afterEach(async () => {
   await resources.close();
 });
 const launcher = { command: "/fixture/server path", args: ["", "--mcp"] };
-const settingsFixture = async (original: string) => {
-  const directory = await createTestTempDirectory("rea-native-fields-");
-  const path = join(directory, "settings.json");
-  await writeFile(path, original);
-  return { path };
-};
+const settingsFixture = registrationSettingsFixture("rea-native-fields-");
 it.each([
   {
     format: "json",

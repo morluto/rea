@@ -1,6 +1,5 @@
 import { NDS_LOGO_CRC, ndsCrc16 } from "./ndsRom.js";
 
-/** Layout offsets of {@link ndsRomFixture}, for tests that corrupt a field. */
 export const NDS_FIXTURE = {
   arm9: { offset: 0x4000, size: 0x100, ram: 0x0200_0000, entry: 0x0200_0800 },
   arm7: { offset: 0x4100, size: 0x80, ram: 0x0238_0000, entry: 0x0238_0000 },
@@ -17,10 +16,6 @@ export const NDS_FIXTURE_FILES = {
   asset: Buffer.from([1, 2, 3, 4, 5, 6, 7, 8]),
 } as const;
 
-/**
- * Two bytes after 154 zero bytes that make the logo area's CRC16 equal the
- * stored 0xCF56, so the fixture carries no copy of the real boot logo.
- */
 let logoTail: number | undefined;
 const solveLogoTail = (): number => {
   if (logoTail !== undefined) return logoTail;
@@ -32,17 +27,11 @@ const solveLogoTail = (): number => {
   throw new Error("no logo tail solves the CRC");
 };
 
-/** Recompute the header CRC after a test edits header bytes. */
 export const resealNdsHeader = (rom: Buffer): Buffer => {
   rom.writeUInt16LE(ndsCrc16(rom.subarray(0, 0x15e)), 0x15e);
   return rom;
 };
 
-/**
- * A minimal synthetic DS ROM: ARM9 and ARM7 binaries, one ARM9 overlay
- * (file 0), and a filesystem holding `readme.txt` (file 1) and
- * `data/a.bin` (file 2).
- */
 export const ndsRomFixture = ({
   overlays = true,
 }: { readonly overlays?: boolean } = {}): Buffer => {
@@ -101,8 +90,6 @@ export const ndsRomFixture = ({
     rom.writeUInt32LE(0, table + 24);
   }
 
-  // FNT main table: root (0xF000, first file 1, two directories), then
-  // data (0xF001, first file 2, parent root). Subtables follow.
   const fnt = layout.fnt;
   const rootSub = 16;
   const root = Buffer.concat([
@@ -136,7 +123,41 @@ export const ndsRomFixture = ({
   return resealNdsHeader(rom);
 };
 
-/** Build an FNT for a single directory chain with an empty leaf. */
+export const NDS_BANNER_SIZES = {
+  1: 0x840,
+  2: 0x940,
+  3: 0xa40,
+  0x103: 0x23c0,
+} as const;
+
+export const ndsBannerFixture = (
+  version: keyof typeof NDS_BANNER_SIZES = 1,
+): Buffer => {
+  const banner = Buffer.alloc(NDS_BANNER_SIZES[version], 0x42);
+  banner.writeUInt16LE(version, 0);
+  const crcRanges = [
+    { field: 2, end: 0x840 },
+    { field: 4, end: 0x940 },
+    { field: 6, end: 0xa40 },
+  ];
+  for (const { field, end } of crcRanges)
+    if (end <= banner.length)
+      banner.writeUInt16LE(ndsCrc16(banner.subarray(0x20, end)), field);
+  if (version === 0x103)
+    banner.writeUInt16LE(ndsCrc16(banner.subarray(0x1240, 0x23c0)), 8);
+  return banner;
+};
+
+export const ndsRomWithBanner = (
+  version: keyof typeof NDS_BANNER_SIZES = 1,
+): Buffer => {
+  const base = ndsRomFixture();
+  const rom = Buffer.concat([base, ndsBannerFixture(version)]);
+  rom.writeUInt32LE(base.length, 0x68);
+  rom.writeUInt32LE(rom.length, 0x80);
+  return resealNdsHeader(rom);
+};
+
 export const ndsDirectoryChainFnt = (depth: number): Buffer => {
   const directoryCount = depth + 1;
   const mainBytes = directoryCount * 8;

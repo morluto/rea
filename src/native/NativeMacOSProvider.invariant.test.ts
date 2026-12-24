@@ -11,10 +11,6 @@ import {
 import { NativeFixtureRunner } from "../../tests/fixtures/nativeCommands.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 
-/**
- * No input reaches an invariant site today, so the command runner reports a
- * broken internal assumption in place of a producer.
- */
 it("reports an invariant violation as an adapter failure, not native output", async () => {
   const bundle = await createTestTempDirectory("rea-native-invariant-");
   const infoPlist = join(bundle, "Info.plist");

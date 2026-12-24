@@ -3,13 +3,15 @@ interface ArtifactRange {
   readonly bytes: number;
 }
 
-export const artifactRangeLocation = ({ offset, bytes }: ArtifactRange) => ({
+export const fileOffsetRangeLocation = (start: number, end: number) => ({
   kind: "file-offset-range" as const,
-  start: offset,
-  end: offset + bytes,
+  start,
+  end,
 });
 
-/** Check a schema-validated nonnegative byte range against its carrier size. */
+export const artifactRangeLocation = ({ offset, bytes }: ArtifactRange) =>
+  fileOffsetRangeLocation(offset, offset + bytes);
+
 export const insideArtifact =
   (fileBytes: number) =>
   ({ offset, bytes }: ArtifactRange): boolean =>

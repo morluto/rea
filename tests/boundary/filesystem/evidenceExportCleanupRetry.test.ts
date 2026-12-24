@@ -8,8 +8,6 @@ import { exportEvidenceBundleCommand } from "../../../src/application/EvidenceBu
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-// Host filesystems cannot fail publication and then one staging removal on
-// demand; every other export step runs on the real filesystem.
 const fault = vi.hoisted(() => ({
   publication: false,
   stagingRemovalFailures: 0,

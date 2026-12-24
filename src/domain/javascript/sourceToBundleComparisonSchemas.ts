@@ -31,7 +31,6 @@ const sourceToBundleSignalKindSchema = z.enum([
   "language-extension",
 ]);
 
-/** Historical source inventory and authenticated application Evidence. */
 export const compareSourceToBundleInputSchema = z.strictObject({
   reference: historicalSourceGraphSchema,
   application: evidenceSchema,
@@ -74,7 +73,6 @@ const sourceToBundleItemSchema = z.strictObject({
   limitations: z.array(nonEmptyTextSchema),
 });
 
-/** Deterministic, evidence-bearing historical-source to shipped-bundle comparison. */
 export const sourceToBundleComparisonResultSchema = z.strictObject({
   comparison_id: prefixedDigestSchema("stbc"),
   reference: z.strictObject({
