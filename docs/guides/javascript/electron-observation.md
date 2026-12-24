@@ -130,9 +130,11 @@ attribution but do not prove which static module started a worker or that its
 work completed.
 Missing opener and parent relationships leave worker ownership unknown. Such
 targets are withheld with an `unattributed_target` exclusion and unavailable
-`workers` coverage, even when their URL names a local file. Explicit foreign
-relationships remain `out_of_target_scope`; malformed supplied relationship IDs
-are `invalid_protocol_value`.
+`workers` coverage, even when their URL names a local file. A worker whose
+URL does not resolve to an authorized local file is `out_of_target_scope`
+whether or not its ownership is known. Explicit foreign relationships remain
+`out_of_target_scope`; malformed supplied relationship IDs are
+`invalid_protocol_value`.
 
 Inspection does not retain DOM values, execute renderer code, navigate, click,
 invoke Electron IPC, close a target, or terminate the application.
@@ -197,8 +199,12 @@ Renderer crash/restart and deep-link actions are synthetic
 scenario controls; their attempted and observed outcomes remain in the
 timeline. The active hook blocks and records the shell methods listed below
 and selected navigation, permission, download, popup, updater, and
-OS-integration APIs. These method patches do not contain direct filesystem,
-network, native-addon, or other unpatched target effects. The timeline
+OS-integration APIs. The hook denies session permission requests and checks.
+On macOS, `systemPreferences.askForMediaAccess` resolves `false` for microphone
+and camera without prompting the OS and rejects unsupported media types.
+`getMediaAccessStatus` continues to report the OS consent state.
+These method patches do not contain direct filesystem, network, native-addon,
+or other unpatched target effects. The timeline
 is explicitly partial when attachment starts after application activity. The
 startup, including the initial state snapshot, has a 60-second deadline.
 Actions wait until completion or request cancellation; a click whose target

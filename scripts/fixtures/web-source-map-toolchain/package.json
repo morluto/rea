@@ -1,0 +1,8 @@
+{
+  "name": "rea-web-source-map-toolchain",
+  "version": "0.0.0",
+  "private": true,
+  "dependencies": {
+    "esbuild": "0.25.10"
+  }
+}

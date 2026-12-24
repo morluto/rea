@@ -40,7 +40,7 @@ registerHooks({ resolve(specifier, context, next) {
 }, load(url, context, next) {
   const recording = ${JSON.stringify(recording ?? null)};
   if (recording !== null && url.endsWith("/dist/recordedCliCommandRegistrations.js"))
-    return { format: "module", shortCircuit: true, source: "export const RECORDED_CLI_COMMAND_REGISTRATIONS = " + JSON.stringify(recording) + "; export const RECORDED_CLI_OPTION_VALUE_FLAGS = undefined;" };
+    return { format: "module", shortCircuit: true, source: "export const RECORDED_CLI_COMMAND_REGISTRATIONS = " + JSON.stringify(recording) + "; export const RECORDED_CLI_OPTION_VALUE_FLAGS = undefined; export const recordedCliRootCommands = () => undefined;" };
   return next(url, context);
 } });`)}`;
 
@@ -294,8 +294,56 @@ const llmsCommandRows = (stdout: string): readonly string[] =>
   stdout.split("\n").filter((line) => line.startsWith("| `rea "));
 
 const assertRootIndex = (stdout: string): void => {
-  expect(llmsCommandRows(stdout).length).toBeGreaterThan(1);
+  expect(stdout).toContain("`rea inspect-keyed-archive <path> [archive]`");
+  expect(stdout).toContain("`rea demangle-swift <path> <symbols...>`");
 };
+
+const ROOT_DISCOVERY_CASES: readonly LazyDiscoveryCase[] = [
+  { label: "bare rea", arguments: [], assertOutput: assertRootHelp },
+  { label: "--help", arguments: ["--help"], assertOutput: assertRootHelp },
+  { label: "-h", arguments: ["-h"], assertOutput: assertRootHelp },
+  {
+    label: "unknown command --help",
+    arguments: ["unknown-command-xyz", "--help"],
+    assertOutput: assertRootHelp,
+  },
+  { label: "--llms", arguments: ["--llms"], assertOutput: assertRootIndex },
+  {
+    label: "JSON index",
+    arguments: ["--llms", "--json"],
+    assertOutput: (stdout) => {
+      expect(JSON.parse(stdout)).toMatchObject({
+        version: "incur.v1",
+        globals: { properties: { timings: { type: "boolean" } } },
+        commands: expect.arrayContaining([
+          { name: "analyze", description: expect.any(String) },
+        ]),
+      });
+    },
+  },
+  {
+    label: "explicit JSON Lines index",
+    arguments: ["--format=jsonl", "--llms"],
+    assertOutput: (stdout) => {
+      expect(stdout.trim().split("\n")).toHaveLength(1);
+      expect(JSON.parse(stdout)).toMatchObject({ version: "incur.v1" });
+    },
+  },
+  {
+    label: "index token count",
+    arguments: ["--token-count", "--llms"],
+    assertOutput: (stdout) => {
+      expect(stdout).toMatch(/^[1-9]\d*\n$/);
+    },
+  },
+  {
+    label: "index token window",
+    arguments: ["--llms", "--token-offset", "20", "--token-limit=40"],
+    assertOutput: (stdout) => {
+      expect(stdout).toContain("[truncated: showing tokens 20–60 of ");
+    },
+  },
+];
 
 const LAZY_DISCOVERY_CASES: readonly LazyDiscoveryCase[] = [
   {
@@ -370,23 +418,13 @@ const COMPLETE_CLI_DISCOVERY_CASES: readonly LazyDiscoveryCase[] = [
     assertOutput: assertRootIndex,
   },
   {
-    label: "root --help",
-    arguments: ["--help"],
-    assertOutput: assertRootHelp,
-  },
-  {
-    label: "root --llms",
-    arguments: ["--llms"],
+    label: "completions --llms",
+    arguments: ["completions", "--llms"],
     assertOutput: assertRootIndex,
   },
   {
-    label: "unknown command --help",
-    arguments: ["unknown-command-xyz", "--help"],
-    assertOutput: assertRootHelp,
-  },
-  {
-    label: "completions --llms",
-    arguments: ["completions", "--llms"],
+    label: "prefixed MCP --llms",
+    arguments: ["rea", "mcp", "--llms"],
     assertOutput: assertRootIndex,
   },
 ];
@@ -398,12 +436,14 @@ const runMonitoredDiscoveryCli = (
     readonly home: string;
     readonly compileCache: string;
     readonly completionIndex?: number;
+    readonly shell?: string;
+    readonly recording?: Readonly<Record<string, string>>;
   },
 ) =>
   processes.run(
     process.execPath,
     [
-      `--import=${monitorCompleteCli()}`,
+      `--import=${monitorCompleteCli(options.recording)}`,
       join("scripts", "rea.mjs"),
       ...cliArguments,
     ],
@@ -415,7 +455,7 @@ const runMonitoredDiscoveryCli = (
         ...(options.completionIndex === undefined
           ? {}
           : {
-              COMPLETE: "bash",
+              COMPLETE: options.shell ?? "bash",
               _COMPLETE_INDEX: String(options.completionIndex),
             }),
       },
@@ -444,23 +484,20 @@ describe("lazy CLI discovery", () => {
       words: ["cutter-command", "--json-"],
       index: 2,
       expected: "--json-output",
-      complete: false,
     },
     {
       words: ["mcp", "d"],
       index: 2,
       expected: "doctor",
-      complete: false,
     },
     {
       words: ["cutter-command", "--json-"],
       index: 1,
       expected: "cutter-command",
-      complete: true,
     },
   ])(
     "completes $expected using the command before the cursor",
-    async ({ words, index, expected, complete }, { processes }) => {
+    async ({ words, index, expected }, { processes }) => {
       const home = await createTestTempDirectory("rea-cli-completion-");
       const result = await runMonitoredDiscoveryCli(
         processes,
@@ -469,7 +506,84 @@ describe("lazy CLI discovery", () => {
       );
       expect(result.exitCode, result.stderr).toBe(0);
       expect(result.stdout).toBe(expected);
-      expect(result.stderr.includes(COMPLETE_CLI_IMPORT)).toBe(complete);
+      expect(result.stderr).not.toContain(COMPLETE_CLI_IMPORT);
+    },
+  );
+
+  processTest(
+    "keeps command descriptions and builtins in root completion with or without recorded rows",
+    async ({ processes }) => {
+      const home = await createTestTempDirectory("rea-root-completion-");
+      const args = ["--", "rea", ""];
+      const options = { home, compileCache, completionIndex: 1, shell: "zsh" };
+      const recorded = await runMonitoredDiscoveryCli(processes, args, options);
+      const fallback = await runMonitoredDiscoveryCli(processes, args, {
+        ...options,
+        recording: {},
+      });
+      expect(fallback.exitCode, fallback.stderr).toBe(0);
+      expect(fallback.stderr).toContain(COMPLETE_CLI_IMPORT);
+      expect(recorded.exitCode, recorded.stderr).toBe(0);
+      expect(recorded.stderr).not.toContain(COMPLETE_CLI_IMPORT);
+      expect(recorded.stdout).toContain("setup:");
+      expect(recorded.stdout).toContain("mcp:");
+      expect(recorded.stdout).toContain("completions:");
+      expect(recorded.stdout).toBe(fallback.stdout);
+    },
+  );
+
+  processTest.for(ROOT_DISCOVERY_CASES)(
+    "uses recorded rows for $label and falls back to the full CLI when absent",
+    async ({ arguments: args, assertOutput }, { processes }) => {
+      const home = await createTestTempDirectory("rea-root-help-");
+      const expected = await serveInProcessCli(createCli(ENVIRONMENT), args);
+      assertOutput(expected.stdout);
+      const run = (recording?: Readonly<Record<string, string>>) =>
+        runMonitoredDiscoveryCli(processes, args, {
+          home,
+          compileCache,
+          ...(recording === undefined ? {} : { recording }),
+        });
+      const recorded = await run();
+      expect(recorded.exitCode, recorded.stderr).toBe(0);
+      expect(recorded.stdout).toBe(expected.stdout);
+      expect(recorded.stderr).not.toContain(COMPLETE_CLI_IMPORT);
+      const fallback = await run({});
+      expect(fallback.exitCode, fallback.stderr).toBe(0);
+      expect(fallback.stdout).toBe(expected.stdout);
+      expect(fallback.stderr).toContain(COMPLETE_CLI_IMPORT);
+    },
+  );
+
+  processTest.for([
+    { label: "command typo", args: ["doctr", "--json"] },
+    { label: "builtin typo", args: ["mc", "--json"] },
+    { label: "unknown schema", args: ["mc", "--schema", "--json"] },
+    { label: "unknown --llms scope", args: ["doctr", "--llms", "--json"] },
+    {
+      label: "unknown --llms-full scope",
+      args: ["doctr", "--llms-full", "--json"],
+    },
+    {
+      label: "sensitive name",
+      args: ["doctr", "--sensitive-value", "doctr", "--json"],
+    },
+  ])(
+    "matches the full CLI for $label without loading command implementations",
+    async ({ args }, { processes }) => {
+      const home = await createTestTempDirectory("rea-cli-suggestion-");
+      const recorded = await runMonitoredDiscoveryCli(processes, args, {
+        home,
+        compileCache,
+      });
+      const expected = await serveInProcessCli(createCli(ENVIRONMENT), args);
+      expect(recorded.exitCode, recorded.stderr).toBe(1);
+      expect(recorded.stderr).not.toContain(COMPLETE_CLI_IMPORT);
+      expect(expected.exitCode).toBe(1);
+      expect(JSON.parse(recorded.stdout)).toMatchObject({
+        code: "COMMAND_NOT_FOUND",
+      });
+      expect(recorded.stdout).toBe(expected.stdout);
     },
   );
 

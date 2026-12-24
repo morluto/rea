@@ -37,7 +37,26 @@ interface HarProducerProfile {
   readonly emptyServerAddress?: true;
   readonly unavailableFailedRequestTimings?: true;
   readonly nullPostDataText?: true;
+  readonly emptyCookieExpiry?: true;
+  readonly nullStrings?: true;
 }
+
+const OBSERVED_CHARLES_VERSIONS = [
+  "4.0",
+  "4.1.3",
+  "4.2",
+  "4.2.1",
+  "4.2.6",
+  "4.2.7",
+  "4.2.8",
+  "4.5.5",
+  "4.5.6",
+  "4.6.1",
+  "4.6.2",
+  "4.6.3",
+  "4.6.4",
+  "5.2.1",
+];
 
 const HAR_PRODUCER_PROFILES: readonly HarProducerProfile[] = [
   {
@@ -58,14 +77,31 @@ const HAR_PRODUCER_PROFILES: readonly HarProducerProfile[] = [
     unavailableFailedRequestTimings: true,
   },
   {
+    name: "Playwright",
+    version: "1.65.2",
+    bracketedIpv6: true,
+    unavailableFailedRequestTimings: true,
+  },
+  {
     name: "WebInspector",
     version: "537.36",
     label: "Chromium DevTools (WebInspector 537.36)",
     bracketedIpv6: true,
     emptyServerAddress: true,
   },
+  {
+    name: "WebKit Web Inspector",
+    version: "605.1.15",
+    emptyCookieExpiry: true,
+  },
+  { name: "WebKit Web Inspector", version: "1.0", emptyCookieExpiry: true },
   { name: "mitmproxy", version: "12.2.3", nullPostDataText: true },
   { name: "mitmproxy", version: "12.3.1", nullPostDataText: true },
+  ...OBSERVED_CHARLES_VERSIONS.map((version): HarProducerProfile => ({
+    name: "Charles Proxy",
+    version,
+    nullStrings: true,
+  })),
 ];
 
 interface HarEntryAdaptation {
@@ -77,6 +113,8 @@ interface HarProducerAdaptations {
   readonly bracketedIpv6: HarEntryAdaptation | null;
   readonly emptyServerAddress: HarEntryAdaptation | null;
   readonly failedRequests: HarEntryAdaptation | null;
+  readonly emptyCookieExpiry: HarEntryAdaptation | null;
+  readonly nullStrings?: HarEntryAdaptation;
 }
 
 let compiledHarValidator: ValidateFunction | undefined;
@@ -210,6 +248,60 @@ const adaptServerIpAddress = (
   }
 };
 
+const omitEmptyCookieExpiry = (candidate: Record<string, unknown>): boolean => {
+  const response = candidate.response;
+  if (!captureObject(response) || !Array.isArray(response.cookies))
+    return false;
+  let adapted = false;
+  for (const cookie of response.cookies as readonly unknown[]) {
+    if (!captureObject(cookie) || cookie.expires !== "") continue;
+    delete cookie.expires;
+    adapted = true;
+  }
+  return adapted;
+};
+
+const replaceNullStrings = (
+  owner: unknown,
+  fields: readonly string[],
+): boolean => {
+  if (!captureObject(owner)) return false;
+  let adapted = false;
+  for (const field of fields) {
+    if (owner[field] !== null) continue;
+    owner[field] = "";
+    adapted = true;
+  }
+  return adapted;
+};
+
+const omitNullCookieStrings = (cookies: unknown): boolean => {
+  if (!Array.isArray(cookies)) return false;
+  let adapted = false;
+  for (const cookie of cookies as readonly unknown[]) {
+    if (!captureObject(cookie)) continue;
+    for (const field of ["domain", "comment"]) {
+      if (cookie[field] !== null) continue;
+      delete cookie[field];
+      adapted = true;
+    }
+  }
+  return adapted;
+};
+
+const adaptNullStrings = (candidate: Record<string, unknown>): boolean => {
+  const { request, response } = candidate;
+  const adapted = [
+    captureObject(request) &&
+      replaceNullStrings(request.postData, ["mimeType"]),
+    replaceNullStrings(response, ["statusText", "redirectURL"]),
+    captureObject(response) &&
+      replaceNullStrings(response.content, ["mimeType"]),
+    captureObject(response) && omitNullCookieStrings(response.cookies),
+  ];
+  return adapted.includes(true);
+};
+
 const allowObservedProducerRepresentations = (
   value: unknown,
 ): HarProducerAdaptations => {
@@ -217,6 +309,7 @@ const allowObservedProducerRepresentations = (
     bracketedIpv6: null,
     emptyServerAddress: null,
     failedRequests: null,
+    emptyCookieExpiry: null,
   };
   if (!captureObject(value) || !captureObject(value.log)) return none;
   const log = value.log;
@@ -227,6 +320,8 @@ const allowObservedProducerRepresentations = (
   const failedRequests: number[] = [];
   const adaptedEntries: number[] = [];
   const emptyAddressEntries: number[] = [];
+  const emptyExpiryEntries: number[] = [];
+  const nullStringEntries: number[] = [];
   const addressSets = { adaptedEntries, emptyAddressEntries };
   const entries = log.entries;
   for (let ordinal = 0; ordinal < entries.length; ordinal += 1) {
@@ -235,6 +330,10 @@ const allowObservedProducerRepresentations = (
     if (profile.unavailableFailedRequestTimings)
       adaptFailedTiming(candidate, ordinal, failedRequests);
     adaptServerIpAddress(profile, candidate, ordinal, addressSets);
+    if (profile.emptyCookieExpiry && omitEmptyCookieExpiry(candidate))
+      emptyExpiryEntries.push(ordinal);
+    if (profile.nullStrings && adaptNullStrings(candidate))
+      nullStringEntries.push(ordinal);
     if (!profile.nullPostDataText) continue;
     const request = candidate.request;
     if (!captureObject(request)) continue;
@@ -255,6 +354,13 @@ const allowObservedProducerRepresentations = (
       failedRequests.length === 0
         ? null
         : { producer, entries: failedRequests },
+    emptyCookieExpiry:
+      emptyExpiryEntries.length === 0
+        ? null
+        : { producer, entries: emptyExpiryEntries },
+    ...(nullStringEntries.length === 0
+      ? {}
+      : { nullStrings: { producer, entries: nullStringEntries } }),
   };
 };
 

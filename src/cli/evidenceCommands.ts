@@ -48,7 +48,8 @@ export const registerEvidenceCommands = (
     cli,
     CLI_COMMANDS.evidenceExport,
     {
-      description: "Validate and atomically export canonical Evidence JSON",
+      description:
+        "Validate and atomically export the whole bundle as canonical Evidence JSON. Export cannot split a bundle or convert it for older readers.",
       reportFormats: CLI_SINGLE_REPORT_FORMATS,
       args: z.object({
         source: localPathStringSchema.describe(

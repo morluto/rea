@@ -1075,15 +1075,25 @@ pre code {
   margin: 0;
 }
 .figure-viewport {
-  overflow-x: auto;
   border: 1px solid var(--line);
   border-radius: 5px;
 }
 .explanatory-figure img {
   display: block;
   width: 100%;
-  min-width: 880px;
   height: auto;
+}
+@media screen {
+  .figure-viewport {
+    overflow-x: auto;
+  }
+  .explanatory-figure img {
+    min-width: 880px;
+  }
+  .th04-ring-figure img,
+  .ctf-mask-figure img {
+    min-width: 680px;
+  }
 }
 .explanatory-figure figcaption {
   max-width: 800px;
@@ -1495,10 +1505,6 @@ pre code {
 }
 .th04-overview {
   margin-bottom: 3.2rem;
-}
-.th04-ring-figure img,
-.ctf-mask-figure img {
-  min-width: 680px;
 }
 .notion-channel {
   color: var(--accent);
