@@ -1072,6 +1072,7 @@ hosted connector; see [its configuration](client-configuration.md#other-client-s
 | Goose                     | `goose`                 |
 | Kilo Code                 | `kilo`                  |
 | Mistral Vibe CLI          | `vibe`                  |
+| Flint                     | `flint`                 |
 
 Some clients require a minimum release.
 `droid`, `dsh`, `kimi`, `qoder`, `trae`, `workbuddy` and `zcode` require

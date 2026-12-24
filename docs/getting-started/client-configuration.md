@@ -134,6 +134,7 @@ to run it, then restart the client.
 | Grok Build                   | `startup_timeout_sec` of 30                         | not documented      |
 | DeepSeek Harness             | `toolCallTimeoutMs`                                 | 60 s                |
 | Cline CLI and its extensions | `timeout` (seconds, 1 to 3600)                      | 60 s                |
+| Flint                        | `toolCallTimeoutSeconds` (at most 3600)             | 30 s                |
 | Zed                          | `timeout` (seconds, at most 600)                    | 60 s                |
 | Antigravity                  | `timeoutSeconds` (covers tool calls and connection) | 180 s per tool call |
 | Hermes                       | `timeout` (seconds)                                 | 300 s               |
@@ -606,6 +607,26 @@ every other server. Local models often have small context windows; the default
 compact input schemas keep each advertised tool within a bounded size. LM Studio 0.4.26 on macOS loaded
 this registration, and a local model called an REA tool through it. Linux and
 Windows remain unverified.
+
+## Flint
+
+For [Flint](https://github.com/Jozkah/flint), setup writes `mcpServers.rea` into
+`mcp_config.json` in Flint's data folder and installs the skill in
+`agent-workspace/skills` there. The default data folder is
+`%APPDATA%\Flint\data` on Windows, `~/Library/Application Support/Flint/data` on
+macOS and `~/.local/share/Flint/data` on Linux. Setup follows
+`FLINT_DATA_FOLDER`, then `JAN_DATA_FOLDER`, then the folder saved in Flint's
+settings. Flint is a fork of Jan and shares `Jan/settings.json` with it; setup
+only reads that file, and does not detect a Jan-only installation as Flint.
+
+The entry sets `type: "stdio"` and `active: true`, because Flint's CLI leaves a
+server without `active` switched off. Setup keeps every other server and
+`mcpSettings`. Restart Flint after setup to load the registration.
+
+Flint stops an MCP tool call after 30 seconds by default. The entry carries its
+own `toolCallTimeoutSeconds`, so setup raises the limit for REA alone and leaves
+the shared `mcpSettings` value unchanged. This needs Flint 1.1.0 or later. These
+rules come from Flint's source; a native Flint session remains unverified.
 
 ## Muse Code
 

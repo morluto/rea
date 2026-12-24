@@ -118,6 +118,7 @@ const DETECTED_CLIENT_ORDER = [
   "kilo",
   "muse",
   "vibe",
+  "flint",
   "grok_bot",
 ];
 
