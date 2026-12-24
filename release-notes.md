@@ -2315,6 +2315,7 @@
 * **ci:** preload PowerShell Utility for portable pipeline checks ([#23333](https://github.com/morluto/rea/issues/23333)) ([0f3a1e3](https://github.com/morluto/rea/commit/0f3a1e3f36f74cfa2b499e4725b6d0b2b25ce554))
 * **ci:** prepare timing history fixture responses once ([#23561](https://github.com/morluto/rea/issues/23561)) ([bf7edeb](https://github.com/morluto/rea/commit/bf7edeb7805e5867ae9feb9f92fb9cdd7554e7c7))
 * **ci:** read changed paths with pull request labels ([#20520](https://github.com/morluto/rea/issues/20520)) ([55d05be](https://github.com/morluto/rea/commit/55d05be462467c12826925623c4ebd322dafb2f9))
+* **ci:** read lint sources synchronously in sequential guards ([#23946](https://github.com/morluto/rea/issues/23946)) ([f7fe238](https://github.com/morluto/rea/commit/f7fe238956e370838227ce34683e4d4d6c0dc1cd))
 * **ci:** read module sources synchronously in the sequential verifier ([#22590](https://github.com/morluto/rea/issues/22590)) ([f08af3a](https://github.com/morluto/rea/commit/f08af3a2fe5f0dd88d2f7d502be0d68cc56f64b5))
 * **ci:** read package metadata from the extracted plugin ([#23403](https://github.com/morluto/rea/issues/23403)) ([fb1d416](https://github.com/morluto/rea/commit/fb1d4165a749694c633171b556f84832580a1ac0))
 * **ci:** read packed Python bridges in one archive pass ([#20800](https://github.com/morluto/rea/issues/20800)) ([d7d1811](https://github.com/morluto/rea/commit/d7d1811f0ddb6aebcc700dee5e56360ed59cf24c))
