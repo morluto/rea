@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { promisify, stripVTControlCharacters } from "node:util";
 import { constants, zstdCompressSync, zstdDecompressSync } from "node:zlib";
 
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { z } from "zod";
 
 import { parseTestDurations } from "../../ciTestSequencer.js";
@@ -18,6 +18,14 @@ import {
   stepConditionValue,
   stepsSchema,
 } from "../../support/workflowSteps.js";
+
+vi.mock("node:zlib", async (importOriginal) => {
+  const original = await importOriginal<typeof import("node:zlib")>();
+  return {
+    ...original,
+    zstdDecompressSync: vi.fn(original.zstdDecompressSync),
+  };
+});
 
 const execute = promisify(execFile);
 const script = new URL("../../../scripts/ci/test-report.mjs", import.meta.url);
@@ -1552,6 +1560,25 @@ it("preserves Vitest JUnit diagnostics across buffered writes", async () => {
   expect(await xml("merged.xml")).toBe(reference);
 });
 
+async function expectLocationReuse(
+  provider: { mergeReports(reports: string[]): void | Promise<void> },
+  pair: string[],
+  moved: string,
+) {
+  const frames = new Set(pair.map((report) => report.split(":")[1]));
+  const reads = async (reports: string[]) => {
+    const decode = vi.mocked(zstdDecompressSync).mockClear();
+    await provider.mergeReports([...reports, moved]);
+    return decode.mock.calls.filter(
+      ([input]) =>
+        Buffer.isBuffer(input) && frames.has(input.toString("base64")),
+    ).length;
+  };
+  const first = await reads(pair);
+  expect(first).toBeGreaterThan(0);
+  expect(await reads([...pair, ...pair])).toBe(first);
+}
+
 function readGroupedShard(report: string, firstLine: number) {
   const [, locations, hits] = z
     .tuple([z.literal("v19"), z.string(), z.string()])
@@ -1664,6 +1691,7 @@ it("shares coverage locations across file orders and refreshes changed locations
     const encodedTables = (value: Record<string, unknown>) =>
       zstdCompressSync(JSON.stringify(value)).toString("base64") + ":" + hits;
     const legacyRanges = encodedTables(deltas);
+    const keyedRanges = encodedTables(keyed);
     return {
       report,
       locations,
@@ -1677,9 +1705,7 @@ it("shares coverage locations across file orders and refreshes changed locations
         ...[7, 8, 9, 10, 11, 12, 13, 14].map(
           (version) => `v${version}:${legacyRanges}`,
         ),
-        ...[15, 16, 17, 18].map(
-          (version) => `v${version}:${encodedTables(keyed)}`,
-        ),
+        ...[15, 16, 17, 18].map((version) => `v${version}:${keyedRanges}`),
         reframed,
       ],
     };
@@ -1718,10 +1744,11 @@ it("shares coverage locations across file orders and refreshes changed locations
   const legacy = zstdCompressSync(JSON.stringify(second)).toString("base64");
   await provider.mergeReports([first, legacy, moved.report]);
   const pair = [backward.reframed, forward.report];
-  await provider.mergeReports([...pair, ...pair, moved.report]);
+  await expectLocationReuse(provider, pair, moved.report);
   expect(results).toEqual([
     ...Array(backward.versions.length + 2).fill([{ 9: 33 }, { 1: 5, 2: 7 }]),
     [{ 1: 5, 2: 7 }, { 9: 33 }],
+    [{ 9: 33 }, { 1: 5, 2: 7 }],
     [{ 9: 55 }, { 1: 10, 2: 7 }],
   ]);
 });
