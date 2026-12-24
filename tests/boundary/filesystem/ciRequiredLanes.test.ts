@@ -544,6 +544,9 @@ it("delivers the built distribution to both shard jobs and SQLite while keeping 
   expect(z.string().parse(upload.with?.path).split("\n")).toContain(
     "${{ steps.runtime.outputs.path }}",
   );
+  expect(upload.with?.["compression-level"]).toBe(
+    "${{ steps.runtime.outputs.zip_level || '6' }}",
+  );
   expect(jobs.build?.outputs).toMatchObject({
     packed_runtime: "${{ steps.runtime.outputs.path == 'rea-test-dist.tar' }}",
   });
@@ -590,7 +593,17 @@ it("delivers the built distribution to both shard jobs and SQLite while keeping 
   await writeFile(join(root, file), "export default 42;");
   expect(await prepare("release")).toBe("path=dist/");
   expect(await readdir(root)).not.toContain("rea-test-dist.tar");
-  expect(await prepare("")).toBe("path=rea-test-dist.tar");
+  const { stdout: zstd } = await executeWorkflowFixture("bash", [
+    "-c",
+    "command -v zstd || true",
+  ]);
+  expect(await prepare("")).toBe(
+    zstd ? "zip_level=1\npath=rea-test-dist.tar" : "path=rea-test-dist.tar",
+  );
+  if (zstd) {
+    const archive = await readFile(join(root, "rea-test-dist.tar"));
+    expect(archive.subarray(0, 4).toString("hex")).toBe("28b52ffd");
+  }
   await rm(join(root, "dist"), { recursive: true });
   await run();
   expect(await readFile(join(root, file), "utf8")).toBe("export default 42;");

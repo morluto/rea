@@ -719,13 +719,19 @@ jobs:
           if [[ -n "$RELEASE_SOURCE" ]]; then
             echo "path=dist/" >> "$GITHUB_OUTPUT"
           else
-            tar -cf rea-test-dist.tar dist
+            if command -v zstd >/dev/null; then
+              tar --use-compress-program='zstd -5 --long=27' -cf rea-test-dist.tar dist
+              echo "zip_level=1" >> "$GITHUB_OUTPUT"
+            else
+              tar -cf rea-test-dist.tar dist
+            fi
             echo "path=rea-test-dist.tar" >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: *publish-test-runtime
         with:
           name: rea-test-runtime
+          compression-level: ${{ steps.runtime.outputs.zip_level || '6' }}
           overwrite: true
           path: |
             ${{ steps.runtime.outputs.path }}
