@@ -144,7 +144,14 @@ function validRow(row, format) {
   );
 }
 
-const anonymousName = (index) => `(anonymous_${index})`;
+const formatAnonymousName = (index) => `(anonymous_${index})`;
+const commonAnonymousNames = Array.from({ length: 64 }, (_, index) =>
+  formatAnonymousName(index),
+);
+const anonymousName = (index) =>
+  index < commonAnonymousNames.length
+    ? commonAnonymousNames[index]
+    : formatAnonymousName(index);
 
 function unpackFunctionRow(row, convert, format, index) {
   const anonymous = format === "anonymous" && row.length === 2;
