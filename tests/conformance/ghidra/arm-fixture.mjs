@@ -28,6 +28,20 @@ export async function buildArmCompatibilityFixtures(directory, commands) {
       ],
     ],
     [
+      "cortex-m3",
+      0x05000200,
+      2,
+      false,
+      [
+        "--target=arm-none-eabi",
+        "-mcpu=cortex-m3",
+        "-mthumb",
+        "-mfloat-abi=soft",
+        "-fno-pic",
+        "-static",
+      ],
+    ],
+    [
       "armel-exec",
       0x05000200,
       2,

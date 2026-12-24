@@ -255,6 +255,7 @@ export interface GhidraHeadlessLauncherOptions {
     readonly sectionFile: string;
   };
   readonly languageOverride?: GhidraLanguageOverride;
+  readonly applyProcessorLabels?: false;
   readonly disabledAnalyzers?: readonly string[];
   readonly analyzerOptions?: readonly GhidraAnalyzerOption[];
   readonly decompileTimeoutSeconds?: number;
@@ -530,6 +531,9 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
         ...(this.options.languageOverride === undefined
           ? {}
           : { languageOverride: this.options.languageOverride }),
+        ...(this.options.applyProcessorLabels === false
+          ? { applyProcessorLabels: false as const }
+          : {}),
         ...(seedPath === undefined ? {} : { seedPath }),
         ...(disabledAnalyzersPath === undefined
           ? {}
@@ -858,6 +862,7 @@ export interface GhidraHeadlessArgumentOptions {
     readonly sectionFilePath: string;
   };
   readonly languageOverride?: GhidraLanguageOverride;
+  readonly applyProcessorLabels?: false;
   readonly elfImageBase?: string;
   readonly disabledAnalyzersPath?: string;
   readonly analyzerOptionsPath?: string;
@@ -1080,14 +1085,16 @@ export const ghidraHeadlessArguments = (
                         "default",
                       ]
                     : [
+                        ...(options.elfImageBase === undefined &&
+                        options.applyProcessorLabels !== false
+                          ? []
+                          : ["-loader", "ElfLoader"]),
                         ...(options.elfImageBase === undefined
                           ? []
-                          : [
-                              "-loader",
-                              "ElfLoader",
-                              "-loader-imagebase",
-                              options.elfImageBase,
-                            ]),
+                          : ["-loader-imagebase", options.elfImageBase]),
+                        ...(options.applyProcessorLabels === false
+                          ? ["-loader-applyLabels", "false"]
+                          : []),
                         ...(override === undefined
                           ? []
                           : [

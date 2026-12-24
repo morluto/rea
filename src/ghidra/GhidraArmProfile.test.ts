@@ -65,6 +65,80 @@ const target = (change: Partial<ArmElfMetadata> = {}): BinaryTarget => ({
 });
 
 describe("bounded Ghidra ARM admission", () => {
+  const microcontroller = {
+    flags: 0x05000200,
+    cpuArchProfile: "M",
+    declaredEntry: 0x8000049,
+    extensions: [{ tag: 9, value: 2, scope: "file" }],
+  } as const;
+
+  it("binds the full Thumb entry, pin and label policy to fresh ARMv7-M imports", async () => {
+    const ghidra = new GhidraProvider(config(), silentLogger, {}, host);
+    const resolved = await ghidra.resolveAnalysisProfile(
+      target(microcontroller),
+    );
+    if (!resolved.ok) throw resolved.error;
+    expect(resolved.value.profile?.parameters).toMatchObject({
+      arm_support_lane: "elf32-exec-le-eabi5-v7-m-pinned",
+      language_id: "ARM:LE:32:Cortex",
+      language_selection: "provider-pinned",
+      compiler_spec_id: "default",
+      processor_labels: "not-applied",
+      arm_elf: { declared_entry: "0x8000049", float_abi: "soft" },
+    });
+  });
+
+  it("refuses a committed Cortex profile for a different ELF entry before launch", async () => {
+    let launched = false;
+    const ghidra = new GhidraProvider(config(), silentLogger, {}, host, () => {
+      launched = true;
+      throw new Error("Unexpected launch");
+    });
+    const resolved = await ghidra.resolveAnalysisProfile(
+      target(microcontroller),
+    );
+    if (!resolved.ok || !resolved.value.profile)
+      throw new Error("Expected a pinned profile");
+    const changed = target({ ...microcontroller, declaredEntry: 0x8000051 });
+    const client = ghidra.createClient(changed, resolved.value.profile);
+    try {
+      const health = await client.execute("health", {});
+      expect(health.ok).toBe(false);
+      if (!health.ok)
+        expect(health.error.userMessage).toContain("original ARMv7-M ELF");
+      expect(launched).toBe(false);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("refuses an explicit override even when it names the Cortex pin", async () => {
+    const parsed = parseConfig({
+      GHIDRA_INSTALL_DIR: installDir,
+      REA_GHIDRA_LANGUAGE_ID: "ARM:LE:32:Cortex",
+      REA_GHIDRA_COMPILER_SPEC_ID: "default",
+    });
+    if (!parsed.ok) throw parsed.error;
+    const ghidra = new GhidraProvider(parsed.value, silentLogger, {}, host);
+    const resolved = await ghidra.resolveAnalysisProfile(
+      target(microcontroller),
+    );
+    expect(resolved.ok).toBe(false);
+    if (!resolved.ok)
+      expect(resolved.error.message).toContain("REA_GHIDRA_LANGUAGE_ID");
+  });
+
+  it.each([
+    { hasInterpreter: true },
+    { type: 3, hasInterpreter: true },
+    { flags: 0x05000201 },
+  ])("refuses an unsupported ARMv7-M load %j", (change) => {
+    const ghidra = new GhidraProvider(config(), silentLogger, {}, host);
+    const value = target({ ...microcontroller, ...change });
+    expect(ghidra.inspectTargetSupport(value).status).toBe("unsupported");
+    expect(ghidraArmLanguageOverride(value)).toBeUndefined();
+  });
+
   it("admits a verified armhf header with a pinned 32-bit v7 language", async () => {
     const ghidra = new GhidraProvider(config(), silentLogger, {}, host);
     expect(ghidra.inspectTargetSupport(target()).status).toBe("supported");
@@ -93,6 +167,10 @@ describe("bounded Ghidra ARM admission", () => {
     [
       "soft-float ARMv5TE ET_EXEC",
       { flags: 0x05000200, cpuArch: 4, cpuArchProfile: null },
+    ],
+    [
+      "soft-float ARMv5TE ET_EXEC with the Not Applicable profile",
+      { flags: 0x05000200, cpuArch: 4, cpuArchProfile: "\u0000" },
     ],
     [
       "EABI4 ET_EXEC",
@@ -162,6 +240,24 @@ describe("bounded Ghidra ARM admission", () => {
     );
     expect(parameters.arm_elf).toMatchObject({ float_abi: "unspecified" });
   });
+
+  it.each([
+    ["A", "Application"],
+    ["M", "Microcontroller"],
+    ["R", "Realtime"],
+  ])(
+    "identifies the conflicting ARMv5TE profile %s",
+    (cpuArchProfile, name) => {
+      const ghidra = new GhidraProvider(config(), silentLogger, {}, host);
+      const value = target({ flags: 0x05000200, cpuArch: 4, cpuArchProfile });
+      const support = ghidra.inspectTargetSupport(value);
+      expect(support.status).toBe("unsupported");
+      expect(support.reason).toContain(`${name} profile`);
+      expect(support.reason).toMatch(
+        /ARMv5TE.*Tag_CPU_arch_profile.*Not Applicable/u,
+      );
+    },
+  );
 
   it.each([
     [{ elfClass: 64 }, "ELF32"],

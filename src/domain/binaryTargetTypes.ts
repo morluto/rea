@@ -175,6 +175,7 @@ export interface MipsElfMetadata extends ElfFamilyMetadata {
 }
 
 export interface ArmElfMetadata extends ElfFamilyMetadata {
+  readonly declaredEntry?: number;
   readonly headerSize: number;
   readonly cpuArch?: number | null;
   readonly cpuArchProfile?: string | null;
@@ -182,7 +183,20 @@ export interface ArmElfMetadata extends ElfFamilyMetadata {
   readonly limitations?: readonly string[];
 }
 
+export const ARM_ATTRIBUTE_TAG = {
+  armIsaUse: 8,
+  thumbIsaUse: 9,
+  fpArch: 10,
+  advancedSimdArch: 12,
+  vfpArgs: 28,
+  divUse: 44,
+  noDefaults: 64,
+  t2eeUse: 66,
+  virtualizationUse: 68,
+} as const;
+
 export interface ArmIsaExtensionDeclaration {
+  readonly scope?: "file" | "section" | "symbol";
   readonly tag: number;
   readonly value: number;
 }
