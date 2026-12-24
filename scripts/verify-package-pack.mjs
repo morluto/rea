@@ -10,6 +10,10 @@ import { extractPackageFiles } from "./lib/verify-package-listing.mjs";
 import { runSettledConcurrent } from "./lib/verify-package-core.mjs";
 import { verifyPackedBridge } from "./verify-packed-bridge.mjs";
 import {
+  packageInstallEnvironment,
+  tarballEnvironment,
+} from "./verify-package-install.mjs";
+import {
   extractPluginPlatforms,
   packPluginPlatforms,
   pluginPackageMetadata,
@@ -70,7 +74,10 @@ async function stagePluginPackage(root, stagingDirectory, commands) {
         commands.installWithoutScripts(
           "ci",
           ["--omit=dev", "--no-audit", "--no-fund"],
-          { cwd: stagingDirectory },
+          {
+            cwd: stagingDirectory,
+            env: packageInstallEnvironment(process.env),
+          },
         ),
     ],
     2,
@@ -128,6 +135,7 @@ export async function verifyPackagePack({
         ["pack", "--silent", "--pack-destination", packDirectory],
         {
           cwd: stagingDirectory,
+          env: tarballEnvironment(process.env),
         },
       )
     ).stdout.trim(),

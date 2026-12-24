@@ -1,0 +1,121 @@
+import { expect, it } from "vitest";
+import { traceAbc } from "../../tests/fixtures/swfMovie.js";
+import { Budget } from "./budget.js";
+import { inspectAbc } from "./swfAbc.js";
+
+const read = (
+  code: readonly number[],
+  { kind = 27, ns = 22, uri = "", set = [1], index = 1, maxStack = 5 } = {},
+) => {
+  const strings = [uri, "draw", "items", "key", "value"];
+  return inspectAbc(
+    traceAbc(code, {
+      constantPool: [
+        1,
+        1,
+        1,
+        strings.length + 1,
+        ...strings.flatMap((s) => [Buffer.byteLength(s), ...Buffer.from(s)]),
+        3,
+        ns,
+        1,
+        22,
+        0,
+        2,
+        set.length,
+        ...set,
+        3,
+        kind,
+        index,
+        7,
+        2,
+        2,
+      ],
+      signature: [3, 0, 0, 0, 0, 0, 128, 3, 4, 5],
+      locals: 4,
+      maxStack,
+    }),
+    new Budget(4096),
+  );
+};
+const infer = (...args: Parameters<typeof read>) => {
+  const abc = read(...args);
+  if (abc.status !== "decoded") throw new Error(abc.status);
+  return abc.methods[0]!.reconstruction;
+};
+it.each([
+  [[0xd1, 0xd2, 0x66, 1, 0x73, 0x48], "return int((items)[key]);"],
+  [[0xd1, 0x6a, 2, 0x48], "return delete (items).draw;"],
+  [
+    [0xd1, 0xd2, 0x6a, 1, 0x29, 0x26, 0x48],
+    "delete (items)[key];\nreturn true;",
+  ],
+  [
+    [0xd1, 0x46, 2, 0, 0xd2, 0x46, 2, 0, 0x6a, 1, 0x48],
+    "return delete ((items).draw())[(key).draw()];",
+  ],
+  [[0xd1, 0x24, 2, 0x66, 1, 0x48], "return (items)[2];"],
+  [[0xd1, 0x2c, 2, 0x66, 1, 0x48], 'return (items)["draw"];'],
+  [[0xd1, 0xd2, 0xd3, 0x61, 1, 0x47], "(items)[key] = value;"],
+  [[0xd1, 0xd2, 0xd3, 0x68, 1, 0x47], "(items)[key] = value;"],
+  [[0xd1, 0xd2, 0x46, 1, 0, 0x48], "return (items)[key]();"],
+  [[0xd1, 0xd2, 0xd3, 0x26, 0x4f, 1, 2, 0x47], "(items)[key](value, true);"],
+  [
+    [0xd0, 0x46, 2, 0, 0xd1, 0x46, 2, 0, 0xd2, 0x46, 2, 0, 0x46, 1, 1, 0x48],
+    "return ((this).draw())[(items).draw()]((key).draw());",
+  ],
+] as const)("keeps the position of a runtime key in %j", (code, source) => {
+  expect(infer(code)).toEqual({ status: "inferred", source });
+});
+
+it.each([
+  { kind: 28 },
+  { ns: 5 },
+  { ns: 8 },
+  { ns: 23 },
+  { uri: "private" },
+  { set: [1, 2] },
+  { set: [] },
+  { set: [0] },
+  { index: 0 },
+])("leaves ambiguous or attribute lookups unsupported for %j", (options) => {
+  expect(infer([0xd1, 0xd2, 0x6a, 1, 0x48], options)).toEqual({
+    status: "unsupported",
+    offset: 2,
+  });
+  expect(infer([0xd1, 0xd2, 0x66, 1, 0x48], options)).toEqual({
+    status: "unsupported",
+    offset: 2,
+  });
+});
+it.each([
+  [[0x60, 1, 0x48], "unsupported", 0],
+  [[0x5d, 1, 0x66, 1, 0x48], "unsupported", 0],
+  [[0xd1, 0x5d, 2, 0x66, 1, 0x48], "unsupported", 3],
+  [[0x5e, 2, 0xd2, 0x66, 1, 0x48], "unsupported", 3],
+  [[0xd1, 0x66, 1, 0x48], "malformed", 1],
+  [[0xd1, 0x6a, 1, 0x48], "malformed", 1],
+  [[0x6a, 2, 0x48], "malformed", 0],
+  [[0xd1, 0x6a, 0, 0x48], "malformed", 1],
+  [[0x5e, 2, 0x6a, 2, 0x48], "unsupported", 2],
+  [[0xd1, 0xd2, 0x61, 1, 0x47], "malformed", 2],
+  [[0xd1, 0xd2, 0x46, 1, 1, 0x48], "malformed", 2],
+  [[0xd1, 0xd2, 0x66, 3, 0x48], "malformed", 2],
+] as const)(
+  "rejects an invalid receiver or missing operand in %j",
+  (code, status, offset) => {
+    expect(infer(code)).toEqual({ status, offset });
+  },
+);
+it.each([{ set: [1, 3] }, { index: 2 }])(
+  "validates every namespace reference %j",
+  (options) => {
+    expect(read([0x47], options)).toMatchObject({ status: "malformed" });
+  },
+);
+it("counts the index against the declared stack limit", () => {
+  expect(infer([0xd1, 0xd2, 0x66, 1, 0x48], { maxStack: 1 })).toEqual({
+    status: "malformed",
+    offset: 1,
+  });
+});

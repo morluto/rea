@@ -44,6 +44,26 @@ it("starts isolated Windows projects earlier without crossing sequence groups", 
   }
 });
 
+it("requires a successful v1 timing report and finite durations", () => {
+  const root = resolve("/workspace/rea");
+  const files = [{ name: "tests/valid.test.ts", durationMs: 10 }];
+  for (const report of [
+    { version: 2, success: true, files },
+    { version: "1", success: true, files },
+    { version: 1, success: false, files },
+    { version: 1, success: "true", files },
+    { version: 1, success: true, files: {} },
+  ]) {
+    expect(parseTestDurations(JSON.stringify(report), root)).toBeUndefined();
+  }
+  expect(
+    parseTestDurations(
+      '{"version":1,"success":true,"files":[{"name":"a","durationMs":1e400}]}',
+      root,
+    ),
+  ).toBeUndefined();
+});
+
 describe("CI test history", () => {
   it("uses median file costs across trusted reports with partial samples", async () => {
     const root = await createTestTempDirectory("rea-ci-sequencer-");
@@ -65,7 +85,11 @@ describe("CI test history", () => {
     const older = "tests/older.test.ts";
     const newest = "tests/new.test.ts";
     await writeReport("", [sample(unstable, 900), sample(newest, 24)]);
-    await writeReport("previous-2", [sample(unstable, 30), sample(older, 60)]);
+    await writeReport("previous-2", [
+      sample(join(root, unstable), 30),
+      sample(unstable, 25),
+      sample(older, 60),
+    ]);
     await writeReport("previous-3", [sample(unstable, 20), sample(older, 40)]);
     expect(await readTestHistory(root, root)).toEqual(
       new Map([
@@ -83,6 +107,23 @@ describe("CI test history", () => {
         [older, 40],
       ]),
     );
+  });
+
+  it("resolves absolute file names against an implicit working directory", () => {
+    const name = "tests/example.test.ts";
+    expect(
+      parseTestDurations(
+        JSON.stringify({
+          version: 1,
+          success: true,
+          files: [
+            { name: resolve(name), durationMs: 42 },
+            { name: resolve("../outside.test.ts"), durationMs: 100 },
+          ],
+        }),
+        "",
+      ),
+    ).toEqual(new Map([[name, 42]]));
   });
 
   it("uses only successful in-root file durations", () => {
@@ -106,12 +147,21 @@ describe("CI test history", () => {
           },
           { name: "tests/sub/../slow.test.ts", durationMs: 90 },
           { name: "./tests/slow.test.ts", durationMs: 80 },
+          { name: "tests/slow.test.ts", durationMs: 75 },
+          { name: "tests//slow.test.ts", durationMs: 70 },
+          { name: "tests/./slow.test.ts", durationMs: 65 },
+          { name: "tests/slow.test.ts/", durationMs: 55 },
+          { name: "tests/..", durationMs: 990 },
+          { name: "../outside.test.ts", durationMs: 990 },
           { name: root, durationMs: 990 },
           { name: root + "-sibling/tests/slow.test.ts", durationMs: 990 },
           { name: "tests/../../outside.test.ts", durationMs: 990 },
           { name: "tests/negative.test.ts", durationMs: -1 },
           { name: "tests/zero.test.ts", durationMs: 0 },
           { name: "tests/invalid.test.ts", durationMs: "100" },
+          { name: 42, durationMs: 100 },
+          { name: "tests/missing-duration.test.ts" },
+          [],
           null,
         ],
       }),
@@ -119,9 +169,6 @@ describe("CI test history", () => {
     );
 
     expect(durations).toEqual(new Map([["tests/slow.test.ts", 100]]));
-    expect(
-      parseTestDurations('{"version": 1, "success": false, "files": []}', root),
-    ).toBeUndefined();
     expect(
       parseTestDurations(
         JSON.stringify({
@@ -254,6 +301,8 @@ describe("duration shard allocation", () => {
     expect(scheduleWall(paired.slice(0, 1), 1)).toBe(300);
     expect(scheduleWall(paired.slice(0, 2), 1)).toBe(300);
     expect(scheduleWall(paired, 1)).toBe(600);
+    const uneven = [10, 4, 3, 2].map((cost) => parallel(String(cost), cost));
+    expect(scheduleWall(uneven, 1)).toBe(10);
     expect(
       scheduleWall([parallel("ordinary", 100), serial("tail", 60)], 1),
     ).toBe(160);
@@ -334,6 +383,19 @@ it("retains duration order when packing serial tests first only ties", () => {
     { item: "serial", key: "serial", duration: 99, groupOrder: 1 },
   ];
   expect(allocateByDuration(items, 2)).toEqual([["parallel"], ["serial"]]);
+});
+
+it("keeps fractional phase costs in order when projected shard times tie", () => {
+  const items = [
+    { item: "a", key: "a", duration: 0.9, laneWidth: 4 },
+    { item: "b", key: "b", duration: 0.6, laneWidth: 4 },
+    { item: "c", key: "c", duration: 0.3, groupOrder: 1 },
+    { item: "d", key: "d", duration: 0.2, groupOrder: 1 },
+  ];
+  expect(allocateByDuration(items, 2)).toEqual([
+    ["a", "d"],
+    ["b", "c"],
+  ]);
 });
 
 it("preserves shard choices across mixed groups with partially occupied lanes", () => {
