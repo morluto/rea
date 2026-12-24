@@ -4687,6 +4687,7 @@
 * **javascript:** run Supabase worker cases in the built suite ([#19450](https://github.com/morluto/rea/issues/19450)) ([3eb729b](https://github.com/morluto/rea/commit/3eb729b8db8836b60d3b94b731b9590201e1d770))
 * **javascript:** run surface-dependent scenarios once through MCP ([#24089](https://github.com/morluto/rea/issues/24089)) ([067dfa3](https://github.com/morluto/rea/commit/067dfa35f4289f74a04de25412f18cc1c65d6965))
 * **javascript:** share socket resource analysis fixture ([4101cbe](https://github.com/morluto/rea/commit/4101cbe081f2dfa0f6470634bf6559d205131241))
+* **javascript:** share the module-resolution request in path tests ([#24123](https://github.com/morluto/rea/issues/24123)) ([6a087fc](https://github.com/morluto/rea/commit/6a087fc8307672c092bf9cbe3179147e0206c3c7))
 * **javascript:** share the socket acquisition helper across four cases ([#17603](https://github.com/morluto/rea/issues/17603)) ([e4898d6](https://github.com/morluto/rea/commit/e4898d6da131fc2b327e9d1632026b4d0f8ed456))
 * **javascript:** verify reachable and unrelated returns when paths grow ([a6bc1e3](https://github.com/morluto/rea/commit/a6bc1e316a4b99ce5cf7b7f0c40664fb3d016918))
 * **java:** share the Maven metadata refusal across adapters ([#20617](https://github.com/morluto/rea/issues/20617)) ([50eea20](https://github.com/morluto/rea/commit/50eea205862555a05886d4c37fc1a95183433cda))
