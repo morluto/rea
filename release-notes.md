@@ -2326,6 +2326,7 @@
 * **ci:** reduce fast test shard fanout ([#20259](https://github.com/morluto/rea/issues/20259)) ([7b82afc](https://github.com/morluto/rea/commit/7b82afc6c778e334cf6e07d8ccaff4d083f6f578))
 * **ci:** reduce garbage collection during full coverage merges ([#20662](https://github.com/morluto/rea/issues/20662)) ([84f5488](https://github.com/morluto/rea/commit/84f548873248493eb5a3f10054a90f7a013ec951))
 * **ci:** reduce portable Windows file hashing overhead ([#20896](https://github.com/morluto/rea/issues/20896)) ([f73a7b6](https://github.com/morluto/rea/commit/f73a7b6b61a839aa6209681f604cc7f908689e7e))
+* **ci:** reduce ZIP compression for fast test reports ([#23949](https://github.com/morluto/rea/issues/23949)) ([6cf82d2](https://github.com/morluto/rea/commit/6cf82d2be674dfbe571862ac4234440c3736b2d5))
 * **ci:** reduce ZIP compression for full coverage reports ([#23358](https://github.com/morluto/rea/issues/23358)) ([0621212](https://github.com/morluto/rea/commit/06212122edbb47011262a7f9b83a29e140836fad))
 * **ci:** reduce ZIP compression for full coverage shard reports ([#23368](https://github.com/morluto/rea/issues/23368)) ([8555c4d](https://github.com/morluto/rea/commit/8555c4d448fe8ffce53cff655f5a99ea6ddefb80))
 * **ci:** resolve coverage tables once per counter group ([#23444](https://github.com/morluto/rea/issues/23444)) ([6e5be6a](https://github.com/morluto/rea/commit/6e5be6a953d74f11108639da642bc39db7823559))
