@@ -4771,6 +4771,7 @@
 * **reconstruction:** reuse the file target fixture helper ([#18801](https://github.com/morluto/rea/issues/18801)) ([6142486](https://github.com/morluto/rea/commit/61424864292d23774110daad78f33c3118dd5de0))
 * record scoped rollback fixture checks ([#22579](https://github.com/morluto/rea/issues/22579)) ([abfca3e](https://github.com/morluto/rea/commit/abfca3e3c64c4d24aba3d664079b839b320e9850))
 * **reference:** distinguish dot-prefixed bare module imports ([#17937](https://github.com/morluto/rea/issues/17937)) ([57d2708](https://github.com/morluto/rea/commit/57d2708eb529d8af16d0a22774dc05e2c2318a8f))
+* **release-exposure:** consolidate Electron host cases ([#24112](https://github.com/morluto/rea/issues/24112)) ([e537a27](https://github.com/morluto/rea/commit/e537a2719f36da1d60299776725546ba3d659b12))
 * **release:** check editorial step ordering rather than its index ([#19467](https://github.com/morluto/rea/issues/19467)) ([951af14](https://github.com/morluto/rea/commit/951af14fc4b4b0762e859fc4692dad51ec39b576))
 * **release:** check publication gates after cancellation or a failed prerequisite ([#19647](https://github.com/morluto/rea/issues/19647)) ([f9b7958](https://github.com/morluto/rea/commit/f9b7958ab125e2fda820e204849ee4ca94c058c2))
 * **release:** check release proposal arguments and failure propagation ([#19850](https://github.com/morluto/rea/issues/19850)) ([5a37652](https://github.com/morluto/rea/commit/5a37652e3864a9b3129c67581dd492a8950d2aac))
