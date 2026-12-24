@@ -8,6 +8,7 @@ import type {
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
 import { observedSymlinkTarget } from "../domain/symlinkTarget.js";
+import { isStrictUtf8 } from "../domain/strictUtf8.js";
 import { unaccountedBytes } from "../domain/unaccountedBytes.js";
 import {
   parseSquashfsImage,
@@ -419,12 +420,21 @@ const publicEntry = ({
   ...entry
 }: SquashfsArtifactEntry): ArtifactEntry => entry;
 
+const storedPathBytes = (storedPathHex: string): Buffer =>
+  Buffer.from(storedPathHex, "hex");
+
 const entryFor = (inode: SquashfsEntry): SquashfsArtifactEntry => {
   const content = inode.content;
   const kind =
     inode.kind === "directory" || inode.kind === "symlink"
       ? inode.kind
       : "file";
+  const storedBytes =
+    inode.storedPathHex === null ? null : storedPathBytes(inode.storedPathHex);
+  const storedUtf8 =
+    storedBytes !== null && isStrictUtf8(storedBytes)
+      ? storedBytes.toString("utf8")
+      : null;
   return {
     path: inode.path,
     kind,
@@ -441,9 +451,13 @@ const entryFor = (inode: SquashfsEntry): SquashfsArtifactEntry => {
     limitations:
       inode.storedPathHex === null
         ? []
-        : [
-            `SquashFS path is not UTF-8; names that are not UTF-8 are shown as Latin-1; stored path bytes (hex): ${inode.storedPathHex}.`,
-          ],
+        : storedUtf8 === null
+          ? [
+              `SquashFS path is not UTF-8; names that are not UTF-8 are shown as Latin-1; stored path bytes (hex): ${inode.storedPathHex}.`,
+            ]
+          : [
+              `SquashFS path is not a safe logical path and is listed as ${inode.path}; stored path bytes (hex): ${inode.storedPathHex}.`,
+            ],
     adapterKey:
       inode.storedPathHex === null
         ? `squashfs:inode:${String(inode.inode)}:path:${inode.path}`
@@ -464,7 +478,7 @@ const entryFor = (inode: SquashfsEntry): SquashfsArtifactEntry => {
         ? {}
         : { stored_path_hex: inode.storedPathHex }),
     },
-    sourcePath: inode.path,
+    sourcePath: storedUtf8 ?? inode.path,
     inode,
   };
 };

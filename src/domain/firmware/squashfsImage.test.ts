@@ -272,6 +272,24 @@ it("keeps symlink targets that are not UTF-8 as bytes", async () => {
   expect(parsed.entries[0]!.symlink?.toString("hex")).toBe("ff2f61");
 });
 
+it("maps a Windows-absolute root directory name to a safe logical segment", async () => {
+  const parsed = await image(
+    buildSquashfsImage([
+      {
+        kind: "directory",
+        name: "C:",
+        children: [{ kind: "file", name: "a", data: Buffer.from("payload") }],
+      },
+    ]),
+  );
+  expect(
+    parsed.entries.map(({ path, storedPathHex }) => [path, storedPathHex]),
+  ).toEqual([
+    ["entry-0", "433a"],
+    ["entry-0/a", "433a2f61"],
+  ]);
+});
+
 it("keeps names that are not UTF-8 distinct by their stored bytes", async () => {
   const parsed = await image(
     buildSquashfsImage([

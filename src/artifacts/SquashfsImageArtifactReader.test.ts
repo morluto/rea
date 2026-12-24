@@ -290,6 +290,39 @@ it("refuses colliding display paths before writing and can select either stored 
   }
 });
 
+it("inventories a Windows-absolute root directory under a safe logical path", async () => {
+  const snapshot = await scanCanonicalArtifactInventory(
+    await writeCarrier(
+      "drive.sqfs",
+      buildSquashfsImage([
+        {
+          kind: "directory",
+          name: "C:",
+          children: [{ kind: "file", name: "a", data: Buffer.from("payload") }],
+        },
+      ]),
+    ),
+  );
+  expect(snapshot.coverage.status).toBe("complete");
+  expect(
+    snapshot.occurrences.find((row) => row.logical_path === "entry-0")
+      ?.format_metadata,
+  ).toMatchObject({
+    kind: "squashfs-entry",
+    stored_path_hex: "433a",
+  });
+  expect(
+    snapshot.occurrences.find((row) => row.logical_path === "entry-0/a")
+      ?.format_metadata,
+  ).toMatchObject({
+    kind: "squashfs-entry",
+    stored_path_hex: "433a2f61",
+  });
+  expect(
+    snapshot.occurrences.some((row) => row.logical_path.startsWith("C:")),
+  ).toBe(false);
+});
+
 it("distinguishes non-UTF-8 ff from UTF-8 c3bf in compare_artifacts with identical bytes and permissions", async () => {
   const data = Buffer.from("same payload bytes");
   const mode = 0o644;

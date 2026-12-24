@@ -1,4 +1,5 @@
 import { setImmediate } from "node:timers/promises";
+import { win32 } from "node:path";
 
 import {
   decodeLimit,
@@ -7,6 +8,7 @@ import {
   truncatedInput,
   unsupportedInput,
 } from "../parseFailure.js";
+import { logicalPathNfc } from "../artifactIdentity.js";
 import { createBinaryReaderCache } from "../binaryContainer.js";
 import { Budget } from "../budget.js";
 import { err, ok, type Result } from "../result.js";
@@ -119,6 +121,45 @@ const squashfsBlockStoredSize = (word: number): number =>
 
 const squashfsBlockIsUncompressed = (word: number): boolean =>
   (word & SQUASHFS_BLOCK_UNCOMPRESSED_BIT) !== 0;
+
+const ABSOLUTE_DRIVE_PATH = /^[A-Za-z]:[\\/]/u;
+const NONCANONICAL_ARTIFACT_SEGMENT = /(?:^|\/)\.{0,2}(?:\/|$)/u;
+
+const squashfsLogicalPathRejected = (path: string): boolean => {
+  if (
+    path.includes("\0") ||
+    ABSOLUTE_DRIVE_PATH.test(path) ||
+    path.startsWith("/")
+  )
+    return true;
+  const normalized = logicalPathNfc(path).replace(/\/+$/u, "");
+  return NONCANONICAL_ARTIFACT_SEGMENT.test(normalized);
+};
+
+const squashfsPathSegment = (
+  name: string,
+  frame: WalkFrame,
+  joinedPath: string,
+): { readonly segment: string; readonly renamed: boolean } => {
+  const renamed =
+    (frame.path.length === 0 && win32.isAbsolute(`${name}/`)) ||
+    squashfsLogicalPathRejected(joinedPath);
+  let segment = name;
+  if (renamed || frame.renamedLogical.has(name)) {
+    const base = renamed ? `entry-${String(frame.nextIndex)}` : name;
+    segment = frame.used.has(base)
+      ? `${base}-${String(frame.nextIndex)}`
+      : base;
+    let extra = 2;
+    while (frame.used.has(segment)) {
+      segment = `${base}-${String(frame.nextIndex)}-${String(extra)}`;
+      extra += 1;
+    }
+    frame.renamedLogical.add(segment);
+  }
+  frame.used.add(segment);
+  return { segment, renamed: renamed || segment !== name };
+};
 
 export interface SquashfsFileContent {
   readonly start: number;
@@ -386,6 +427,9 @@ interface WalkFrame {
   readonly depth: number;
   readonly inode: number;
   readonly items: AsyncIterator<DirectoryItem>;
+  readonly used: Set<string>;
+  readonly renamedLogical: Set<string>;
+  nextIndex: number;
 }
 
 interface MutableEntry extends SquashfsEntry {
@@ -623,6 +667,9 @@ class SquashfsParser {
         depth: 0,
         inode: root.inode,
         items: this.#directory(superblock, root.directory),
+        used: new Set(),
+        renamedLogical: new Set(),
+        nextIndex: 0,
       },
     ];
     while (stack.length > 0) {
@@ -644,8 +691,11 @@ class SquashfsParser {
           `SquashFS inode count exceeds the ${String(SQUASHFS_MAX_INODES)} allowance`,
         );
       const { text: name, utf8 } = this.#name(item.name);
+      const joined = frame.path.length === 0 ? name : `${frame.path}/${name}`;
+      const { segment, renamed } = squashfsPathSegment(name, frame, joined);
+      frame.nextIndex += 1;
       const storedPathHex =
-        frame.storedPathHex === null && utf8
+        frame.storedPathHex === null && utf8 && !renamed
           ? null
           : `${
               frame.path.length === 0
@@ -657,7 +707,7 @@ class SquashfsParser {
             }${item.name.toString("hex")}`;
       const pathBytes =
         (frame.pathBytes === 0 ? 0 : frame.pathBytes + 1) +
-        Buffer.byteLength(name, "utf8");
+        Buffer.byteLength(segment, "utf8");
       const retainedPathBytes = pathBytes + 2 * (storedPathHex?.length ?? 0);
       if (!this.#pathBytes.tryCharge(retainedPathBytes))
         this.#limit(
@@ -666,7 +716,8 @@ class SquashfsParser {
           this.#pathBytes.used + retainedPathBytes,
           `SquashFS entry paths exceed the ${String(this.#pathBytes.maximum)}-byte allowance`,
         );
-      const path = frame.path.length === 0 ? name : `${frame.path}/${name}`;
+      const path =
+        frame.path.length === 0 ? segment : `${frame.path}/${segment}`;
       const identity = storedPathHex === null ? path : `/${storedPathHex}`;
       if (paths.has(identity))
         this.#malformed(`SquashFS duplicate directory entry ${path}`);
@@ -718,6 +769,9 @@ class SquashfsParser {
           depth: frame.depth + 1,
           inode: item.inode,
           items: this.#directory(superblock, parsed.directory),
+          used: new Set(),
+          renamedLogical: new Set(),
+          nextIndex: 0,
         });
       } else {
         if (parsed.symlink !== null)
