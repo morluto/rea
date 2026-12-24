@@ -13,7 +13,11 @@ import {
   selectWiresharkTool,
   wiresharkExecutableIdentity,
 } from "./PcapConfiguration.js";
-import { parseCapinfosOutput, prepareTsharkBaseOutput } from "./PcapOutput.js";
+import {
+  isWiresharkWholeFileType,
+  parseCapinfosOutput,
+  prepareTsharkBaseOutput,
+} from "./PcapOutput.js";
 
 describe("resolvePcapTools", () => {
   it("prefers absolute environment paths for both tools", () => {
@@ -323,6 +327,31 @@ describe("parseCapinfosOutput", () => {
   it("rejects empty metadata rather than reporting complete unknown facts", () => {
     expect(() => parseCapinfosOutput("")).toThrow(/machine-readable/u);
   });
+
+  it.each(["gzip", "zstd", "lz4"])(
+    "recognizes whole-file capinfos types with %s compression",
+    (compression) => {
+      for (const fileType of [
+        "ber",
+        "json",
+        "m_module",
+        "mime",
+        "mp4",
+        "rfc7468",
+        "ruby_marshal",
+        "tnef",
+      ]) {
+        const metadata = parseCapinfosOutput(
+          `File type: ${fileType} (${compression} compressed)\nFile encapsulation: Ethernet\nNumber of packets: 1\n`,
+        );
+        expect(isWiresharkWholeFileType(metadata.fileType)).toBe(true);
+      }
+      for (const fileType of ["pcap", "pcapng"])
+        expect(
+          isWiresharkWholeFileType(`${fileType} (${compression} compressed)`),
+        ).toBe(false);
+    },
+  );
 });
 
 const PARTIAL_TSHARK_JSON = JSON.stringify([

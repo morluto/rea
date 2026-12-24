@@ -67,8 +67,12 @@ const WIRESHARK_WHOLE_FILE_TYPES: ReadonlySet<string> = new Set([
   "tnef",
 ]);
 
+const WIRESHARK_COMPRESSION_SUFFIX = / \((?:gzip|zstd|lz4) compressed\)$/u;
+
 export const isWiresharkWholeFileType = (fileType: string): boolean =>
-  WIRESHARK_WHOLE_FILE_TYPES.has(fileType);
+  WIRESHARK_WHOLE_FILE_TYPES.has(
+    fileType.replace(WIRESHARK_COMPRESSION_SUFFIX, ""),
+  );
 
 export interface CapinfosMetadata {
   readonly fileType: string;
