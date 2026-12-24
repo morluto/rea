@@ -2,7 +2,7 @@ import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { realpath, stat } from "node:fs/promises";
 import { homeDirectoryFromEnvironment } from "../config/homeDirectory.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
-import { join, resolve } from "node:path";
+import { join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { lt, valid } from "semver";
 
@@ -192,18 +192,27 @@ export const systemUpdateHost = (
     return result.value;
   };
   return {
-    installation: async () =>
-      (await detectBunInstallation(
-        packageRoot,
-        bunGlobalDirectory(environment, platform),
-        { canonicalPath: realpath, isFile },
-      )) ??
-      detectNpmInstallation(packageRoot, {
-        canonicalPath: realpath,
-        globalRoot: () => requireOutput(["npm", "root", ...GLOBAL_NPM_OPTIONS]),
-        globalPrefix: () =>
-          requireOutput(["npm", "prefix", ...GLOBAL_NPM_OPTIONS]),
-      }),
+    installation: async () => {
+      if (
+        platform === "linux" &&
+        posix.normalize(packageRoot).startsWith("/nix/store/")
+      )
+        return { manager: "nix" };
+      return (
+        (await detectBunInstallation(
+          packageRoot,
+          bunGlobalDirectory(environment, platform),
+          { canonicalPath: realpath, isFile },
+        )) ??
+        detectNpmInstallation(packageRoot, {
+          canonicalPath: realpath,
+          globalRoot: () =>
+            requireOutput(["npm", "root", ...GLOBAL_NPM_OPTIONS]),
+          globalPrefix: () =>
+            requireOutput(["npm", "prefix", ...GLOBAL_NPM_OPTIONS]),
+        })
+      );
+    },
     latestVersion: async (installation) => {
       const context = packageManagerContext(installation, environment);
       if (installation?.manager === "bun") {

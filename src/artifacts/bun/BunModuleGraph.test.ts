@@ -188,6 +188,29 @@ it.each(["bun-1.3.3", "bun-1.3.9"] as const)(
   },
 );
 
+it("names the loaders added in Bun 1.5.0 and leaves an undefined one unknown", async () => {
+  const result = await locate(
+    machoBunSection(
+      bunPrefixedPayload(
+        bunModuleGraphPayload({
+          modules: [22, 23, 24, 25, 26, 27].map((loader) => ({ loader })),
+        }),
+      ),
+    ),
+  );
+  if (result.status !== "present" || !result.graph)
+    throw new Error("missing graph");
+  const { modules } = await decodeBunModuleGraph(result.graph);
+  expect(modules.map((m) => [m.loader, m.loaderName])).toEqual([
+    [22, "binary"],
+    [23, "empty"],
+    [24, "copy"],
+    [25, "local-css"],
+    [26, "global-css"],
+    [27, null],
+  ]);
+});
+
 it.each([
   [
     { modules: [{ contentsPointer: { offset: 99999, length: 1 } }] },

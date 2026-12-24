@@ -9,7 +9,7 @@ import {
 } from "../resources/index.js";
 import { readArtifactFileBytes } from "./ArtifactFileRange.js";
 import { decodeLz4Block } from "../compression/Lz4Block.js";
-import { decodeUnityLzmaBlock } from "../compression/LzmaUnityBlock.js";
+import { decodeLzmaBlock } from "../compression/LzmaBlock.js";
 import {
   BinaryReader,
   BinaryFormatFailure,
@@ -182,7 +182,17 @@ export const readUnityFsHeader = async (
       `UnityFS format ${String(facts.formatVersion)} is unsupported; ${String(UNITYFS_FORMAT_VERSION_MIN)}-${String(UNITYFS_FORMAT_VERSION_MAX)} are supported`,
     );
   if (facts.declaredSize > BigInt(size))
-    throw unityFsTruncatedFailure("declared size exceeds the file");
+    throw truncatedArtifact(
+      "unityfs",
+      "UnityFS is truncated: declared size exceeds the file",
+      {
+        field: "bundle",
+        offset: 0,
+        ...(facts.declaredSize <= BigInt(Number.MAX_SAFE_INTEGER)
+          ? { availableBytes: size, requiredBytes: Number(facts.declaredSize) }
+          : {}),
+      },
+    );
   if (facts.declaredSize < BigInt(facts.afterFixed))
     throw unityFsFormatFailure("declared size excludes the header");
   const declaredSize = Number(facts.declaredSize);
@@ -281,7 +291,7 @@ export const decodeUnityFsCompressedBlock = async (
   expected: number,
   signal?: AbortSignal,
 ): Promise<Buffer> => {
-  const decode = codec === "LZ4" ? decodeLz4Block : decodeUnityLzmaBlock;
+  const decode = codec === "LZ4" ? decodeLz4Block : decodeLzmaBlock;
   try {
     return await decode(
       encoded,

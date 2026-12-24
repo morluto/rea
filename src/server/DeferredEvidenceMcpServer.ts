@@ -56,7 +56,6 @@ export class DeferredEvidenceMcpServer extends EvidenceMcpServerCore {
   private runtimeClosed = false;
   private runtimeCleanup: (() => Promise<void>) | undefined;
   private materializing = false;
-  private readonly canAdvertise: (tool: string) => boolean;
 
   constructor(
     catalog: RecordedMcpCatalog,
@@ -79,8 +78,9 @@ export class DeferredEvidenceMcpServer extends EvidenceMcpServerCore {
       options.outputProfile === "compact"
         ? new Set(Object.keys(catalog.compactOutputSchemas ?? {}))
         : undefined;
+    const familyForTool = (tool: string) => catalog.toolFamilies[tool];
     const advertisesTool = (tool: string) =>
-      isToolFamilyAdvertised(families, catalog.toolFamilies[tool]);
+      isToolFamilyAdvertised(families, familyForTool(tool));
     super(
       catalog.info,
       {
@@ -100,11 +100,10 @@ export class DeferredEvidenceMcpServer extends EvidenceMcpServerCore {
       families === undefined
         ? (options.identity ?? catalog.identity)
         : undefined,
-      families,
+      { families, familyForTool },
       recordedCompactTools,
       options.toolsListPageBudget,
     );
-    this.canAdvertise = advertisesTool;
     this.serveRetainedEvidence(undefined);
     for (const name of catalog.evidenceReferenceAlternatives)
       this.registerEvidenceReferenceAlternative(name);
@@ -218,10 +217,6 @@ export class DeferredEvidenceMcpServer extends EvidenceMcpServerCore {
       binding = { registered };
       this.prompts.set(name, binding);
     }
-  }
-
-  override advertisesTool(name: string): boolean {
-    return this.canAdvertise(name);
   }
 
   ensureRuntime(): Promise<void> {

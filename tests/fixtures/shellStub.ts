@@ -1,5 +1,12 @@
 import { execFile } from "node:child_process";
-import { link, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  link,
+  mkdtemp,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -32,6 +39,18 @@ export const writeShellStub = async (
   await link(await readyDispatcher(), path);
   return path;
 };
+
+export const writeExecutable = async (
+  path: string,
+  source: string,
+): Promise<string> => {
+  await writeFile(path, source);
+  await chmod(path, 0o755);
+  return path;
+};
+
+export const writeCommandStub =
+  process.platform === "darwin" ? writeShellStub : writeExecutable;
 
 export const closeShellStubDispatcher = async (): Promise<void> => {
   const directory = dispatcherDirectory;

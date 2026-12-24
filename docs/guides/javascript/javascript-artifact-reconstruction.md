@@ -549,7 +549,8 @@ Selected bounded text is then parsed as inert data to recover:
   replacing a parameter does not give the replacement object that role;
 - static imports, dynamic imports, CommonJS `require` calls, workers, and
   service workers (only `new Worker(new URL(path, import.meta.url))` resolves
-  relative to the calling module; string worker and service-worker paths use
+  relative to the calling module, and a Node `worker_threads` Worker also
+  accepts a proven Node `url.URL`; string worker and service-worker paths use
   the document base URL or Node's working directory, which static analysis
   does not establish, so they keep their expression and stay unresolved. A
   proven Node `worker_threads` Worker filename built from the module's own
@@ -706,7 +707,9 @@ file's analysis is partial rather than an exact empty export list. An
 export-shaped write through a role binding whose value at that read cannot be
 ordered against a replacement is also an unknown finding. Global
 property-definition intrinsics require lexical and visible-write proof. Factory export declarations
-also require the loader's `d` member to have no prior or unordered visible
+name exports through the loader's `d` member, as a getter object
+(`d(exports, {name: getter})`) or as webpack 4's `d(exports, "name", getter)`;
+they also require the loader's `d` member to have no prior or unordered visible
 replacement, including writes through lexical aliases. Unrelated loader members
 do not invalidate declarations. Ordering describes declarations within one factory
 activation; helper integrity on entry, effects of earlier invocations, and
@@ -849,6 +852,9 @@ sources. Both cases leave the map unavailable in the application graph.
 
 Only explicitly present BrowserWindow values are observations. REA does not
 substitute version-dependent Electron defaults for omitted `webPreferences`.
+A value written as `!` applied to an exact literal, such as the `!0` and `!1`
+that minifiers emit for `true` and `false`, is read as the boolean JavaScript
+produces; `!` applied to an unresolved value stays unknown.
 Unresolved option objects, bridge keys, API objects, and IPC channel expressions
 remain unknown and make coverage partial.
 
@@ -983,6 +989,10 @@ member and destructuring projections are retained from proven results.
 Omitted or literal node-mode arguments preserve named exports; a module-valued
 default projection requires a truthy literal node mode. Computed or extra
 arguments remain unresolved.
+Node builtins also keep their identity through the complete `__importStar` and
+`__importDefault` helpers of TypeScript and the `__toESM` helpers of esbuild and
+Rolldown. Their `default` is the module itself. Around Electron and other
+packages these added forms stay unresolved, as do helpers imported from `tslib`.
 Recognition uses structure rather than emitted names; other helper bodies and ambiguous
 runtime fallbacks remain unresolved. Captured function identities survive later global-property
 replacement, including copies through initialized aliases. Reads before an
@@ -1491,9 +1501,10 @@ For a proven `createRequire(new URL(relativeFile, import.meta.url))` call,
 relative `require()` edges use the selected filename's directory and retain the
 source-relative `resolution_base_path` on the graph edge. This follows Node's
 `createRequire(filename)` contract; the path is a loader-resolution fact and
-does not change the source file or call-site Evidence identity. If the filename
-cannot be proven, REA keeps the require target unresolved rather than silently
-resolving it from the caller's directory.
+does not change the source file or call-site Evidence identity. An unmodified
+`import.meta.url` or CommonJS `__filename` base is the source file itself. If
+the filename cannot be proven, REA keeps the require target unresolved rather
+than silently resolving it from the caller's directory.
 
 Module-reference graph edges, including native-addon `loads` edges, retain
 `properties.operation`: `load` identifies

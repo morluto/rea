@@ -475,17 +475,24 @@ describe("development test runner exact selection", () => {
     expect(await readFile(join(root, "selected.txt"), "utf8")).toBe("1");
   });
 
-  it("preserves all configured projects for an exact file", async () => {
+  it("keeps both single- and multi-project files in one exact selection", async () => {
     const root = await fixture();
     await writeFile(
-      join(root, "src/value.test.ts"),
+      join(root, "src/shared.test.ts"),
       'import { it } from "vitest"; import { writeFileSync } from "node:fs"; it("records the project", () => writeFileSync(`selected-${process.env.REA_TEST_PROJECT}.txt`, "ran"));\n',
     );
     await writeFile(
       join(root, "vitest.config.mjs"),
-      'export default { test: { fsModuleCache: false, projects: ["domain", "evaluation"].map(name => ({ test: { name, fsModuleCache: false, env: { REA_TEST_PROJECT: name }, include: ["src/value.test.ts"] } })) } };\n',
+      'export default { test: { fsModuleCache: false, projects: ["domain", "evaluation"].map(name => ({ test: { name, fsModuleCache: false, env: { REA_TEST_PROJECT: name }, include: name === "domain" ? ["src/*.test.ts"] : ["src/shared.test.ts"] } })) } };\n',
     );
-    await testCommand(root, "focused", "src/value.test.ts");
+    const result = await testCommand(
+      root,
+      "focused",
+      "src/value.test.ts",
+      "src/shared.test.ts",
+    );
+    expect(result.stdout).toContain("3 passed");
+    expect(await readFile(join(root, "selected.txt"), "utf8")).toBe("1");
     for (const name of ["domain", "evaluation"])
       expect(await readFile(join(root, `selected-${name}.txt`), "utf8")).toBe(
         "ran",
