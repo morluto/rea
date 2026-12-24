@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Report a UnityFS file cut inside the first six bytes of its signature as truncated, matching the seven-byte case. [#22275](https://github.com/morluto/rea/pull/22275).
+
 - Report the remainder of a stopped `batch_decompile` batch: `total` counts every requested address and `remaining` counts those without a retained item result, in the partial result, retained Evidence, and summary view.
 
 - Mark created, deleted, unreadable, format-change and binary desktop state
