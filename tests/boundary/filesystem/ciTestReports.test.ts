@@ -1573,7 +1573,7 @@ function readGroupedShard(report: string, firstLine: number) {
     params: { [constants.ZSTD_c_checksumFlag]: 1 },
   }).toString("base64");
   expect(alternate).not.toBe(locations);
-  return { locations, hits, counters, alternate };
+  return { locations, hits, counters, reframed: `v19:${alternate}:${hits}` };
 }
 
 it("shares coverage locations across file orders and refreshes changed locations", async () => {
@@ -1610,7 +1610,7 @@ it("shares coverage locations across file orders and refreshes changed locations
     const reporter = new Reporter({});
     reporter.onCoverage(map);
     const report = z.string().parse(reporter.coverage);
-    const { locations, hits, counters, alternate } = readGroupedShard(
+    const { locations, hits, counters, reframed } = readGroupedShard(
       report,
       map.fileCoverageFor("first.ts").statementMap[0]!.start.line,
     );
@@ -1667,6 +1667,7 @@ it("shares coverage locations across file orders and refreshes changed locations
     return {
       report,
       locations,
+      reframed,
       v2: "v2:" + v2.toString("base64"),
       versions: [
         v3,
@@ -1679,7 +1680,7 @@ it("shares coverage locations across file orders and refreshes changed locations
         ...[15, 16, 17, 18].map(
           (version) => `v${version}:${encodedTables(keyed)}`,
         ),
-        `v19:${alternate}:${hits}`,
+        reframed,
       ],
     };
   };
@@ -1716,9 +1717,12 @@ it("shares coverage locations across file orders and refreshes changed locations
   await provider.mergeReports([backward.v2, forward.v2, moved.report]);
   const legacy = zstdCompressSync(JSON.stringify(second)).toString("base64");
   await provider.mergeReports([first, legacy, moved.report]);
+  const pair = [backward.reframed, forward.report];
+  await provider.mergeReports([...pair, ...pair, moved.report]);
   expect(results).toEqual([
     ...Array(backward.versions.length + 2).fill([{ 9: 33 }, { 1: 5, 2: 7 }]),
     [{ 1: 5, 2: 7 }, { 9: 33 }],
+    [{ 9: 55 }, { 1: 10, 2: 7 }],
   ]);
 });
 
