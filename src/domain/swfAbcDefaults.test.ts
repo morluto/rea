@@ -83,6 +83,7 @@ it.each([
   [3, 6, "NaN"],
   [11, 11, "true"],
   [12, 12, "null"],
+  [1, 13, "undefined"],
   [1, 22, null],
   [0, 0, null],
   [0, 3, null],

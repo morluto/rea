@@ -45,6 +45,9 @@ export const abcDefaultValue = (
       case 12:
         source = "null";
         break;
+      case 13:
+        source = "undefined";
+        break;
       default:
         if ([5, 8, 22, 23, 24, 25, 26].includes(kind))
           entry(pools.namespaces ?? [null]);
