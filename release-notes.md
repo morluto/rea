@@ -2284,6 +2284,7 @@
 * **ci:** limit warm Linux ARM64 package installs to one worker ([#23952](https://github.com/morluto/rea/issues/23952)) ([dede2df](https://github.com/morluto/rea/commit/dede2dfea8a61dcf38f00eabbe7a45dabcb7832e))
 * **ci:** list package members during full Linux extraction ([#23458](https://github.com/morluto/rea/issues/23458)) ([8e46ead](https://github.com/morluto/rea/commit/8e46ead1d9e55ec16b0b30ec44ff16fb1c89fac9))
 * **ci:** load platform gate checks only for skipped test sources ([#23508](https://github.com/morluto/rea/issues/23508)) ([00d58d4](https://github.com/morluto/rea/commit/00d58d4026a074193c8d08931b7c1b10d46016ca))
+* **ci:** lower npm peak memory during source package checks ([#23979](https://github.com/morluto/rea/issues/23979)) ([64baee6](https://github.com/morluto/rea/commit/64baee6025b378b2707a19a7ffa38a655f8650ae))
 * **ci:** merge coverage maps one shard at a time ([#23312](https://github.com/morluto/rea/issues/23312)) ([16bf4e5](https://github.com/morluto/rea/commit/16bf4e54ea05f5d04e5789b5029df99969a0c2f7))
 * **ci:** merge portable test reports on Linux ARM64 ([#20170](https://github.com/morluto/rea/issues/20170)) ([657c664](https://github.com/morluto/rea/commit/657c664d366e1ac13b61a5d45832237bac626ca8))
 * **ci:** name the local archive in recorded crash package installs ([#23443](https://github.com/morluto/rea/issues/23443)) ([32bf851](https://github.com/morluto/rea/commit/32bf851a08f05700fcebc6ab20c512abc04776f6))
