@@ -3,7 +3,7 @@ import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify, stripVTControlCharacters } from "node:util";
-import { zstdCompressSync, zstdDecompressSync } from "node:zlib";
+import { constants, zstdCompressSync, zstdDecompressSync } from "node:zlib";
 
 import { expect, it } from "vitest";
 import { z } from "zod";
@@ -1554,14 +1554,19 @@ function readGroupedShard(report: string, firstLine: number) {
   const counters = z
     .record(z.string(), z.unknown())
     .parse(JSON.parse(decode(hits)));
-  const packed: unknown = JSON.parse(decode(locations));
+  const raw = decode(locations);
+  const packed: unknown = JSON.parse(raw);
   expect(packed).toEqual([
     ["first.ts", "second.ts"],
     [[[firstLine, 0, 0, 101]], [[9, 0, 0, 101]]],
     [[], []],
     [[], []],
   ]);
-  return { locations, hits, counters };
+  const alternate = zstdCompressSync(raw, {
+    params: { [constants.ZSTD_c_checksumFlag]: 1 },
+  }).toString("base64");
+  expect(alternate).not.toBe(locations);
+  return { locations, hits, counters, alternate };
 }
 
 it("shares coverage locations across file orders and refreshes changed locations", async () => {
@@ -1598,7 +1603,7 @@ it("shares coverage locations across file orders and refreshes changed locations
     const reporter = new Reporter({});
     reporter.onCoverage(map);
     const report = z.string().parse(reporter.coverage);
-    const { locations, hits, counters } = readGroupedShard(
+    const { locations, hits, counters, alternate } = readGroupedShard(
       report,
       map.fileCoverageFor("first.ts").statementMap[0]!.start.line,
     );
@@ -1667,6 +1672,7 @@ it("shares coverage locations across file orders and refreshes changed locations
         ...[15, 16, 17, 18].map(
           (version) => `v${version}:${encodedTables(keyed)}`,
         ),
+        `v19:${alternate}:${hits}`,
       ],
     };
   };
