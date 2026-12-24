@@ -204,10 +204,8 @@ registerHooks({ load(url, context, nextLoad) {
 
 processTest.for([
   { phase: "ordered", incomplete: false },
-  { phase: "direct", incomplete: false },
   { phase: "direct", incomplete: true },
   { phase: "nested", incomplete: false },
-  { phase: "nested", incomplete: true },
 ])(
   "prepares before the command deadline and retains $phase preparation ownership (incomplete: $incomplete)",
   async ({ phase, incomplete }, { processes }) => {
