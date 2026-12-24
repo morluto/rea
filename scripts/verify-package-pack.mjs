@@ -27,8 +27,12 @@ const { parseSkillManifestMetadata } = await importVerifierSource(
 
 async function stagePluginPackage(root, stagingDirectory, commands) {
   const [{ files }] = JSON.parse(
-    (await commands.execNpm(["pack", "--dry-run", "--json"], { cwd: root }))
-      .stdout,
+    (
+      await commands.execNpm(["pack", "--dry-run", "--json"], {
+        cwd: root,
+        env: tarballEnvironment(process.env),
+      })
+    ).stdout,
   );
   const directories = new Set();
   const runtime = [];

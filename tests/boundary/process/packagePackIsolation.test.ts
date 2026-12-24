@@ -62,9 +62,8 @@ async function checkPackIsolation({
     writeFile(
       join(packageRoot, "prepack.cjs"),
       `const assert = require("node:assert/strict");
-const staged = Object.hasOwn(require("./package.json"), "bundleDependencies");
 const mac = process.env.RUNNER_OS === "macOS";
-assert.equal(process.env.NODE_OPTIONS, staged && mac
+assert.equal(process.env.NODE_OPTIONS, mac
   ? "--max-semi-space-size=16 --max-old-space-size=1024"
   : "--max-old-space-size=1024");
 assert.equal(process.env.UV_THREADPOOL_SIZE, "2");`,
