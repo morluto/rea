@@ -4,16 +4,17 @@ import { verifyPackageInstall } from "../../../scripts/verify-package-install.mj
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 it.each([
-  ["true", "macOS", "4"],
-  ["true", "Linux", "2"],
-  ["false", "macOS", "2"],
+  ["true", "macOS", "4", "--max-semi-space-size=16 --max-old-space-size=1024"],
+  ["true", "Linux", "2", "--max-old-space-size=1024"],
+  ["false", "macOS", "2", "--max-old-space-size=1024"],
 ])(
-  "scopes package install workers to npm (Actions %s, %s)",
-  async (actions, os, workers) => {
+  "scopes package install and repack settings to npm (Actions %s, %s)",
+  async (actions, os, workers, nodeOptions) => {
     const workspace = await createTestTempDirectory("rea-install-");
     const environment = Object.freeze({
       GITHUB_ACTIONS: actions,
       RUNNER_OS: os,
+      NODE_OPTIONS: "--max-old-space-size=1024",
       UV_THREADPOOL_SIZE: "2",
       HOME: workspace,
     });
@@ -26,11 +27,13 @@ it.each([
       environment,
       commands: {
         async execNpm(args: string[], { env }: { env: NodeJS.ProcessEnv }) {
+          expect(env).toEqual({
+            ...environment,
+            NODE_OPTIONS: nodeOptions,
+            UV_THREADPOOL_SIZE:
+              args[0] === "install" ? workers : environment.UV_THREADPOOL_SIZE,
+          });
           if (args[0] === "install") {
-            expect(env).toEqual({
-              ...environment,
-              UV_THREADPOOL_SIZE: workers,
-            });
             const optionalFree = args.includes("--omit=optional");
             expect(args).toEqual(
               expect.arrayContaining([
@@ -48,7 +51,6 @@ it.each([
             );
             calls.push(optionalFree ? "optional-free" : "install");
           } else {
-            expect(env).toEqual(environment);
             calls.push(args[0]!);
           }
           return { stdout: "fixture.tgz" };
