@@ -1037,6 +1037,7 @@ it.each(INLINE_VIEW_KINDS)(
     });
     if (!result.ok) throw result.error;
     expect(parseEvidence(result.value)).toEqual(result.value);
+    expect(result.value.environment).toBeNull();
     expect(result.value.evidence_links).toEqual([parent.evidence_id]);
     expect(result.value.normalized_result).toMatchObject({
       kind,

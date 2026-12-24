@@ -593,7 +593,11 @@ it("keeps scenario text pages on Unicode boundaries and distinguishes unavailabl
   };
   const first = await view(capture, request);
   expect(first).toMatchObject({
-    items: { text: "A", sha256: tree("A💡B").value.sha256 },
+    items: {
+      text: "A",
+      sha256: tree("A💡B").value.sha256,
+      bytes: Buffer.byteLength("A💡B"),
+    },
     coverage: { examined: 1, total: 4, next_offset: 1, exhausted: false },
   });
   expect(await view(capture, { ...request, offset: 1 })).toMatchObject({
@@ -630,7 +634,7 @@ it("keeps scenario text pages on Unicode boundaries and distinguishes unavailabl
   ]) {
     capture.steps[1]!.artifacts.accessibility = artifact;
     expect(await view(capture, request)).toMatchObject({
-      items: { state: artifact.state, text: null },
+      items: { state: artifact.state, text: null, sha256: null, bytes: null },
       coverage: {
         status: "unavailable",
         total: null,
