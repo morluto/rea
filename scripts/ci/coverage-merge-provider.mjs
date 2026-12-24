@@ -1,4 +1,5 @@
 import { constants } from "node:buffer";
+import { hash } from "node:crypto";
 import { createRequire } from "node:module";
 import { zstdDecompressSync } from "node:zlib";
 
@@ -290,7 +291,46 @@ const locationPacking = new Map([
   ["v17:", "implicit-if"],
   ["v18:", "binary-span"],
   ["v19:", "columns"],
+  ["v20:", "columns"],
 ]);
+
+function indexedCounters(data, paths) {
+  if (!Array.isArray(data) || data.length !== 3)
+    throw new Error("Invalid coverage counters");
+  const [digest, order, rows] = data;
+  if (
+    !Array.isArray(order) ||
+    !Array.isArray(rows) ||
+    order.length !== paths.length ||
+    rows.length !== paths.length
+  )
+    throw new Error("Mismatched coverage files");
+  const seen = new Uint8Array(paths.length);
+  for (let i = 0; i < order.length; i++) {
+    const id = order[i];
+    if (!Number.isInteger(id) || seen[id] !== 0)
+      throw new Error("Mismatched coverage files");
+    seen[id] = 1;
+    order[i] = paths[id];
+  }
+  if (hash("sha256", JSON.stringify(order)) !== digest)
+    throw new Error("Mismatched coverage files");
+  return { names: order, rows };
+}
+
+function counterRows(files, previous, indexed) {
+  if (indexed) {
+    previous.paths ??= Object.keys(previous.maps).sort();
+    return indexedCounters(files, previous.paths);
+  }
+  const names = Object.keys(files);
+  if (
+    names.length !== Object.keys(previous.maps).length ||
+    names.some((name) => !Object.hasOwn(previous.maps, name))
+  )
+    throw new Error("Mismatched coverage files");
+  return { names, rows: names.map((name) => files[name]) };
+}
 
 function createCoverageMerger(coverage) {
   const alignmentByTable = new WeakMap();
@@ -342,12 +382,7 @@ function createCoverageMerger(coverage) {
     } else {
       return coverage.merge(JSON.parse(decode(report).toString()));
     }
-    const names = Object.keys(files);
-    if (
-      names.length !== Object.keys(previous.maps).length ||
-      names.some((name) => !Object.hasOwn(previous.maps, name))
-    )
-      throw new Error("Mismatched coverage files");
+    const { names, rows } = counterRows(files, previous, prefix === "v20:");
     const targets =
       previous.merged > 0 &&
       names.every((name) => previous.maps[name].path === name)
@@ -357,13 +392,14 @@ function createCoverageMerger(coverage) {
     const options = {
       compact,
       branchPairs: [],
-      pairs: ["v16:", "v17:", "v18:", "v19:"].includes(prefix),
+      pairs: ["v16:", "v17:", "v18:", "v19:", "v20:"].includes(prefix),
       firstPair: previous.merged === 1,
       counterIds,
     };
-    for (const name of names) {
+    for (let i = 0; i < names.length; i++) {
+      const name = names[i];
       const target = targets?.[name]?.toJSON();
-      const file = mergeFile(target, previous.maps[name], files[name], options);
+      const file = mergeFile(target, previous.maps[name], rows[i], options);
       if (file) pending[name] = file;
     }
     coverage.merge(pending);
