@@ -598,6 +598,22 @@ it("collects basic CI telemetry independently of optional failure attribution", 
   }
 });
 
+it("limits job-local Node bytecode reuse to the complete fast suite", async () => {
+  const jobs = await workflow();
+  for (const [job, id] of [
+    ["test-source", "source"],
+    ["test-shard", "built"],
+    ["test-shard-broad", "built"],
+  ] as const) {
+    const cached = jobs[job]?.steps?.filter(
+      (step) => step.env?.NODE_COMPILE_CACHE !== undefined,
+    );
+    expect(cached, job).toMatchObject([
+      { id, env: { NODE_COMPILE_CACHE: "${{ runner.temp }}/vitest-bytecode" } },
+    ]);
+  }
+});
+
 it("merges source and built reports exactly once using the workflow's shard matrix", async () => {
   const jobs = await workflow();
   const matrix = z

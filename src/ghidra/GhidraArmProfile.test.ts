@@ -98,6 +98,29 @@ describe("bounded Ghidra ARM admission", () => {
       "EABI4 ET_EXEC",
       { flags: 0x04000000, cpuArch: null, cpuArchProfile: null },
     ],
+    [
+      "soft-float ARMv5TEJ ET_DYN with PT_INTERP",
+      {
+        type: 3,
+        hasInterpreter: true,
+        flags: 0x05000200,
+        cpuArch: 5,
+        cpuArchProfile: null,
+      },
+    ],
+    ["soft-float ARMv7-A ET_EXEC", { flags: 0x05000200 }],
+    [
+      "soft-float ARMv7-A ET_DYN with hardware divide and virtualization",
+      {
+        type: 3,
+        hasInterpreter: true,
+        flags: 0x05000200,
+        extensions: [
+          { tag: 44, value: 2 },
+          { tag: 68, value: 3 },
+        ],
+      },
+    ],
   ])(
     "uses the header-selected Ghidra importer for %s",
     async (_name, metadata) => {
@@ -156,6 +179,19 @@ describe("bounded Ghidra ARM admission", () => {
     expect(ghidra.inspectTargetSupport(value).status).toBe("supported");
   });
 
+  it("keeps the v7 pin for ARMv7-A images that declare hardware divide and virtualization", () => {
+    expect(
+      ghidraArmLanguageOverride(
+        target({
+          extensions: [
+            { tag: 44, value: 2 },
+            { tag: 68, value: 3 },
+          ],
+        }),
+      ),
+    ).toEqual({ languageId: "ARM:LE:32:v7", compilerSpecId: "default" });
+  });
+
   it("records an unspecified float convention as such", () => {
     const parameters = ghidraArmProfileParameters(
       target({ flags: 0x05000000 }),
@@ -171,7 +207,11 @@ describe("bounded Ghidra ARM admission", () => {
     [{ type: 3, hasInterpreter: true, flags: 0x04000000 }, "EABI5"],
     [{ type: 0xffa0 }, "ET_EXEC"],
     [{ flags: 0x03000400 }, "EABI5"],
-    [{ flags: 0x05000200 }, "FLOAT_SOFT"],
+    [{ flags: 0x05000200, cpuArch: 6 }, "FLOAT_SOFT"],
+    [{ flags: 0x05000200, cpuArch: null }, "FLOAT_SOFT"],
+    [{ flags: 0x05000200, cpuArchProfile: "R" }, "FLOAT_SOFT"],
+    [{ flags: 0x05000200, cpuArch: 5 }, "FLOAT_SOFT"],
+    [{ type: 3, flags: 0x05000200 }, "PT_INTERP"],
     [{ flags: 0x05800400 }, "BE8"],
     [{ flags: 0x05000600 }, "FLOAT_SOFT"],
     [{ flags: 0x05000000 }, "requires EF_ARM_ABI_FLOAT_HARD"],
@@ -198,8 +238,20 @@ describe("bounded Ghidra ARM admission", () => {
       },
       "exceeds the 65536-byte inspection bound",
     ],
-    [{ extensions: [{ tag: 44, value: 2 }] }, "Tag_DIV_use=2"],
-    [{ extensions: [{ tag: 68, value: 3 }] }, "Tag_Virtualization_use=3"],
+    [
+      {
+        flags: 0x05000200,
+        cpuArch: 5,
+        cpuArchProfile: null,
+        extensions: [{ tag: 68, value: 3 }],
+      },
+      "Tag_Virtualization_use=3",
+    ],
+    [{ extensions: [{ tag: 68, value: 4 }] }, "Tag_Virtualization_use=4"],
+    [
+      { flags: 0x05000200, extensions: [{ tag: 68, value: 127 }] },
+      "Tag_Virtualization_use=127",
+    ],
     [{ extensions: [{ tag: 66, value: 1 }] }, "Tag_T2EE_use=1"],
   ] satisfies [Partial<ArmElfMetadata>, string][])(
     "refuses an unverified ARM interpretation %j",

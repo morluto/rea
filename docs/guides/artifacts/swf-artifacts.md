@@ -66,10 +66,9 @@ the top-level counts.
 
 ### Find a script body
 
-Use the complete inventory for these `jq` queries. For ActionScript 1 and 2,
-list each reconstruction with its extraction ID and the timeline, button or
-movie clip it belongs to. Check `reconstruction.status` before reading
-`reconstruction.source`.
+The complete inventory lets you read ActionScript 1, 2 and 3 with one
+query. It prints one JSON object per AVM1 action list or AVM2 method
+body. Keep the `occurrence_id` for [extraction](#extract-actionscript).
 
 ```sh
 rea inspect-artifact ./movie.swf --detail complete --json | jq '
@@ -77,19 +76,29 @@ rea inspect-artifact ./movie.swf --detail complete --json | jq '
   | select(.operation == "inventory_artifact")
   | .normalized_result.occurrences[]
   | select(.format_metadata.kind == "swf-script")
-  | select(.format_metadata.reconstruction != null)
   | {logical_path, occurrence_id} + (.format_metadata |
-      {timeline, button, clip, reconstruction})'
+      if .abc == null then {timeline, button, clip, reconstruction}
+      elif .abc.status == "decoded" then
+        .abc.methods[] | {method_index, code_offset, code_bytes, reconstruction}
+      else {abc}
+      end)'
 ```
 
+When `reconstruction.status` is `inferred`, read `reconstruction.source`.
+An empty string is a valid listing for a method that just returns.
+For ActionScript 1 and 2, the timeline, button or clip identifies the
+handler. For ActionScript 3, several methods can share one ABC file and
+extraction ID. If REA cannot decode the block, the query shows its
+`abc.status` and `abc.offset` instead of method rows.
+
 For ActionScript 3, the name on a class member can survive even when the
-method itself has no name. For example, to find `Catalog.label`, match the
+method itself has no name. For example, to find `Catalog.select`, match the
 trait and look up its method index **in the same ABC block**. Another
 block can reuse that index.
 
 ```sh
 rea inspect-artifact ./movie.swf --detail complete --json |
-  jq --arg class Catalog --arg member label '
+  jq --arg class Catalog --arg member select '
     .normalized_result.substeps[].evidence
     | select(.operation == "inventory_artifact")
     | .normalized_result.occurrences[] as $row
@@ -136,9 +145,13 @@ not appear in this query.
 ### Extract ActionScript
 
 Select an occurrence with `format_metadata.kind` equal to `swf-script` and use
-the same extraction command as above. Script paths use the one-based script
-order, including sprite actions where their definition occurs, independent
-of binary-data entries. A name embedded in the movie never becomes a file path.
+the same extraction command as above. The number in a script path records
+script order, starting at 1. Sprite actions count where the sprite is
+defined. Binary data entries do not affect the numbering.
+
+The inventory sorts paths as text, so `scripts/10.avm1` can appear before
+`scripts/2.avm1`. Match the path and use its `occurrence_id` for extraction.
+A name embedded in the movie never becomes a file path.
 
 For timeline scripts, `format_metadata.timeline.sprite_id` names the owning
 sprite or is null on the main timeline. Each timeline starts at frame 1 and
