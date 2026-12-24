@@ -1081,6 +1081,7 @@
 * **javascript:** observe proven Electron net.fetch and net.request targets ([#9534](https://github.com/morluto/rea/issues/9534)) ([1441280](https://github.com/morluto/rea/commit/144128070069f55cea808d2fa08b753ec47f8e95))
 * **javascript:** preserve endpoint findings for generated bulk inserts ([#19789](https://github.com/morluto/rea/issues/19789)) ([b088a54](https://github.com/morluto/rea/commit/b088a54f9a98167bac1807af2ddcffb475bbb413))
 * **javascript:** queue stored source alternatives without argument overflow ([#20033](https://github.com/morluto/rea/issues/20033)) ([3ee31e9](https://github.com/morluto/rea/commit/3ee31e9c4c3d12db18a07862e84a9e60b9b73cae))
+* **javascript:** raise the default member-mutation allowance to 1,048,576 states ([#24049](https://github.com/morluto/rea/issues/24049)) ([256eec8](https://github.com/morluto/rea/commit/256eec8dd2d51446e8e22a7a9ae49439f6f55867))
 * **javascript:** read iterator receivers where their pattern acquires them ([#24027](https://github.com/morluto/rea/issues/24027)) ([3737bc5](https://github.com/morluto/rea/commit/3737bc500b683ed2040534cbacdd67bc68ddb937))
 * **javascript:** read the module type of selected sources from package.json ([#24044](https://github.com/morluto/rea/issues/24044)) ([1008b17](https://github.com/morluto/rea/commit/1008b17367a11fd6574876924c1b01a080afe69f))
 * **javascript:** read webpack 4 named export getters in module factories ([#23271](https://github.com/morluto/rea/issues/23271)) ([2f5af86](https://github.com/morluto/rea/commit/2f5af86e511f577253904eae89386882f7b6ec58))
