@@ -111,7 +111,9 @@ of those magics is refused the same way, with the minimum header size as
 A longer file that differs inside a magic stays `unsupported`. An
 unsupported CCOB version remains
 `unsupported`; a short Clang bundle directory after a complete header stays
-`malformed`.
+`malformed`. For CUDA fatbins and CCOB v2/v3 with a complete header but a
+short declared payload, `field: "payload"` locates the payload start and the
+byte counts exclude the header.
 
 The declared decoded length bounds decompression. An understated length can
 stop decoding before the codec completes, leaving any subsequent recovery extent
