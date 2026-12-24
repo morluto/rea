@@ -53,6 +53,54 @@ it.each([
     });
   },
 );
+it.each([
+  [[0xc2, 1, 0xd1, 0x24, 5], 0x15, "((arg1 = int(int(arg1) + 1)) < 5)"],
+  [[0xc3, 1, 0x62, 1, 0x28], 0x0f, "!(((arg1 = int(int(arg1) - 1)) >= NaN))"],
+] as const)(
+  "evaluates a leading update on each visit to the loop test %#",
+  (test, op, condition) => {
+    expect(infer(loop(trace, test, op))).toEqual({
+      status: "inferred",
+      source: `while (${condition}) {\n  trace("hello");\n}`,
+    });
+  },
+);
+
+it.each([
+  [0xf0, 23],
+  [0xf1, 1, 0xef, 1, 2, 0, 23, 0xf0, 0x80, 1],
+])("keeps the update after leading loop test positions %#", (...positions) => {
+  const test = [0xc2, 1, 0xd1, 0x24, 5];
+  const body = guarded(branch(0x10, 0));
+  const plain = infer(loop(body, test, 0x15));
+  expect(plain).toMatchObject({ status: "inferred" });
+  expect(infer(loop(body, [...positions, ...test], 0x15))).toEqual(plain);
+});
+
+it("keeps debug records from hiding a real instruction or invalid file", () => {
+  const test = [0xc2, 1, 0xd1];
+  expect(infer(loop(trace, [0x02, 0xf0, 1, ...test], 0x11))).toMatchObject({
+    status: "unsupported",
+  });
+  expect(infer(loop(trace, [0xf1, 99, ...test], 0x11))).toMatchObject({
+    status: "malformed",
+  });
+});
+
+it.each([
+  [0xc2, 1, 0xd0],
+  [0xc2, 1, 0x62, 0],
+  [0xc3, 1, 0x24, 7],
+  [0xc2, 1, 0x02, 0xd1],
+])(
+  "requires the updated register to be reloaded immediately in test %#",
+  (...test) => {
+    expect(infer(loop(trace, test, 0x11))).toMatchObject({
+      status: "unsupported",
+    });
+  },
+);
+
 it("does not move statements across either loop boundary", () => {
   const first = loop(trace, [0xd1], 0x11);
   const second = loop([], [0xd1], 0x12);
@@ -85,7 +133,7 @@ it.each([
   [[...branch(0x10, 2), 0x09, 0x24, 3, 0x48], "malformed"],
   [[...branch(0x10, 1), 0x09, 0x47], "unsupported"],
   [[...branch(0x10, 2), 0x02, 0x02, 0x26, ...branch(0x11, -7)], "unsupported"],
-  [loop(loop(trace, [0xd1], 0x11), [0xd1], 0x11), "unsupported"],
+  [loop(loop(trace, [0xd1], 0x11, -5), [0xd1], 0x11), "unsupported"],
 ] as const)("rejects an unbalanced or unstructured loop %#", (code, status) => {
   expect(infer([...code])).toMatchObject({ status });
 });
@@ -140,6 +188,46 @@ it("closes both nested conditions on the loop test boundary", () => {
     ].join("\n"),
   });
 });
+it.each([
+  [[0x47], "return;"],
+  [[0xd1, 0x48], "return arg1;"],
+  [[0x2c, 2, 3], 'throw "hello";'],
+] as const)(
+  "keeps a guarded exit inside the loop body %#",
+  (exit, statement) => {
+    const body = [...guarded([...exit]), ...trace];
+    expect(infer(loop(body, [0xd1], 0x11))).toEqual({
+      status: "inferred",
+      source: [
+        "while (arg1) {",
+        "  if (arg1) {",
+        "    " + statement,
+        "  }",
+        '  trace("hello");',
+        "}",
+      ].join("\n"),
+    });
+  },
+);
+
+it("finishes a guarded return at the loop test and resumes after the loop", () => {
+  const code = loop(guarded([0x27, 0x48]), [0xd1], 0x11);
+  expect(infer([...code, 0x26, 0x48])).toEqual({
+    status: "inferred",
+    source:
+      "while (arg1) {\n  if (arg1) {\n    return false;\n  }\n}\nreturn true;",
+  });
+});
+
+it("rejects a return in the test or without an inner guard", () => {
+  expect(infer(loop(trace, [...guarded([0x47]), 0xd1], 0x11))).toMatchObject({
+    status: "unsupported",
+  });
+  expect(infer(guarded(loop([0x47], [0xd1], 0x11)))).toMatchObject({
+    status: "unsupported",
+  });
+});
+
 it("keeps both sides of an if and the update inside the loop", () => {
   const body = [...twoArms(trace, [0xc2, 1]), 0xc3, 1];
   expect(infer(loop(body, [0xd1], 0x11))).toEqual({
@@ -171,35 +259,81 @@ it.each([
     [0xd1, ...branch(0x12, 6), 0xc2, 1, ...branch(0x10, 3), 0xc3, 1],
     "unsupported",
   ],
-  [guarded([0x47]), "unsupported"],
+  [guarded([0x47, 0x02]), "unsupported"],
   [guarded([0xd1]), "unsupported"],
   [twoArms([0x24, 3], [0x24, 7]), "unsupported"],
-  [guarded(loop(trace, [0xd1], 0x11)), "unsupported"],
+  [guarded(loop(trace, [0xd1], 0x11, 1)), "unsupported"],
 ] as const)(
   "declines an unbalanced arm or a jump across a loop boundary %#",
   (body, status) => {
     expect(infer(loop(body, [0xd1], 0x11))).toMatchObject({ status });
   },
 );
+const inferNested = (body: number[]) =>
+  inferAvm2(
+    Buffer.from([...loop(body, [0xd1], 0x11), 0x47]),
+    {
+      integers: [0],
+      unsigned: [0],
+      doubles: [NaN],
+      strings: [""],
+      names: [null],
+      qualifiedNames: new Set<number>(),
+    },
+    new Budget(100000),
+    { locals: 2, maxStack: 1, scopeLimit: 0, parameterNames: ["n"] },
+  );
 it("enforces the same arm limit inside a rotated loop", () => {
-  const inferNested = (body: number[]) =>
-    inferAvm2(
-      Buffer.from([...loop(body, [0xd1], 0x11), 0x47]),
-      {
-        integers: [0],
-        unsigned: [0],
-        doubles: [NaN],
-        strings: [""],
-        names: [null],
-        qualifiedNames: new Set<number>(),
-      },
-      new Budget(100000),
-      { locals: 2, maxStack: 1, scopeLimit: 0, parameterNames: ["n"] },
-    );
   let body = [0xc2, 1];
   for (let i = 0; i < 32; i++) body = guarded(body);
   expect(inferNested(body)).toMatchObject({ status: "inferred" });
   expect(inferNested(guarded(body))).toMatchObject({ status: "limited" });
+});
+
+it("closes an inner loop exactly at the outer test", () => {
+  const inner = loop(trace, [0xd1, 0x24, 3], 0x15);
+  expect(infer(loop(inner, [0xd1], 0x12))).toEqual({
+    status: "inferred",
+    source: [
+      "while (!(arg1)) {",
+      "  while ((arg1 < 3)) {",
+      '    trace("hello");',
+      "  }",
+      "}",
+    ].join("\n"),
+  });
+});
+it("keeps a nested loop inside its guard and continues the enclosing body", () => {
+  const nested = guarded(loop([0xc2, 1], [0xd1], 0x11));
+  expect(infer(loop([...nested, ...trace], [0xd1], 0x11))).toEqual({
+    status: "inferred",
+    source: [
+      "while (arg1) {",
+      "  if (arg1) {",
+      "    while (arg1) {",
+      "      arg1 = int(int(arg1) + 1);",
+      "    }",
+      "  }",
+      '  trace("hello");',
+      "}",
+    ].join("\n"),
+  });
+});
+
+it("rejects an inner loop whose test consumes the enclosing test", () => {
+  const broken = loop(trace, [0xd1], 0x11).slice(0, -4);
+  expect(infer(loop(broken, [0xd1], 0x11))).toMatchObject({
+    status: "unsupported",
+  });
+});
+
+it("bounds nested loop depth independently of conditional arms", () => {
+  let code: number[] = [];
+  for (let depth = 1; depth < 32; depth++) code = loop(code, [0xd1], 0x11);
+  expect(inferNested(code)).toMatchObject({ status: "inferred" });
+  expect(inferNested(loop(code, [0xd1], 0x11))).toMatchObject({
+    status: "limited",
+  });
 });
 
 const countDown = loop([0xc3, 1], [0xd1, 0x24, 0], 0x17);
@@ -323,7 +457,7 @@ it("keeps a two-way choice in the test and another in the body", () => {
 it.each([
   [0x27, 0xd1, ...branch(0x12, 3), 0x29, 0xd1],
   [0x27, 0xd1, ...branch(0x12, 6), 0x29, 0xd1],
-  [0xd1, ...branch(0x12, 2), 0xc3, 1, 0xd1],
+  [0xd1, ...branch(0x12, 2), 0xc3, 1, 0xd1, 0x26],
   [0xd1, ...branch(0x12, 1), 0x26],
   [0xd1, ...branch(0x10, 1), 0x26],
   [...twoArms([0x26], [0x27]), 0xd1],
@@ -343,4 +477,170 @@ it("rejects a condition arm that ends inside an operand", () => {
     status: "malformed",
     offset: 13,
   });
+});
+
+it.each([
+  [0, "continue"],
+  [5, "break"],
+] as const)("follows an exact %s target for a guarded %s", (delta, keyword) => {
+  const body = [...guarded(branch(0x10, trace.length + delta)), ...trace];
+  expect(infer(loop(body, [0xd1], 0x11))).toEqual({
+    status: "inferred",
+    source: [
+      "while (arg1) {",
+      "  if (arg1) {",
+      "    " + keyword + ";",
+      "  }",
+      '  trace("hello");',
+      "}",
+    ].join("\n"),
+  });
+});
+
+it("keeps two breaks with a shared destination inside the loop", () => {
+  const exit = guarded(branch(0x10, 5));
+  const body = [...guarded(branch(0x10, exit.length + 5)), ...exit];
+  expect(infer(loop(body, [0xd1], 0x11))).toEqual({
+    status: "inferred",
+    source:
+      "while (arg1) {\n  if (arg1) {\n    break;\n  }\n  if (arg1) {\n    break;\n  }\n}",
+  });
+});
+
+it.each([1, 4, 6])(
+  "rejects an exit %i bytes past the start of the test",
+  (delta) => {
+    const code = loop(guarded(branch(0x10, delta)), [0xd1], 0x11);
+    expect(infer([...code, ...trace])).toMatchObject({ status: "unsupported" });
+  },
+);
+
+it("rejects competing destinations and transfers with pending operands", () => {
+  const exit = guarded(branch(0x10, 5));
+  const body = [...guarded(branch(0x10, exit.length + 6)), ...exit];
+  expect(infer([...loop(body, [0xd1], 0x11), ...trace])).toMatchObject({
+    status: "unsupported",
+  });
+  expect(
+    infer(loop(guarded([0xd1, ...branch(0x10, 5)]), [0xd1], 0x11)),
+  ).toMatchObject({ status: "unsupported" });
+});
+
+it("runs the first statement before testing a do-while loop", () => {
+  const test = [...trace, 0xc3, 1, 0xd1, 0x24, 0];
+  expect(infer([...loop([], test, 0x17), 0xd1, 0x48])).toEqual({
+    status: "inferred",
+    source: [
+      "do {",
+      '  trace("hello");',
+      "  arg1 = int(int(arg1) - 1);",
+      "} while ((arg1 > 0));",
+      "return arg1;",
+    ].join("\n"),
+  });
+});
+
+it("keeps a guarded statement before the bottom test", () => {
+  expect(infer(loop([], [...guarded([0xc3, 1]), 0xd1], 0x11))).toEqual({
+    status: "inferred",
+    source: [
+      "do {",
+      "  if (arg1) {",
+      "    arg1 = int(int(arg1) - 1);",
+      "  }",
+      "} while (arg1);",
+    ].join("\n"),
+  });
+});
+
+it("keeps a nested bottom test inside its enclosing loop", () => {
+  const middle = loop([], [...trace, 0xd1], 0x12);
+  expect(infer(loop(middle, [0xd1], 0x11))).toEqual({
+    status: "inferred",
+    source:
+      'while (arg1) {\n  do {\n    trace("hello");\n  } while (!(arg1));\n}',
+  });
+});
+
+it("does not move a test effect behind an instruction skipped on first entry", () => {
+  expect(infer(loop([0x02], [...trace, 0xd1], 0x11))).toMatchObject({
+    status: "unsupported",
+  });
+  expect(infer(loop([], [...trace, 0xd1], 0x11, 1))).toMatchObject({
+    status: "unsupported",
+  });
+});
+
+it("charges the final do-while block to the same allowance", () => {
+  const code = loop([], [...trace, 0xd1], 0x11);
+  const budget = new Budget(4096);
+  const result = infer(code, 2, budget);
+  expect(result.status).toBe("inferred");
+  expect(infer(code, 2, new Budget(budget.used))).toEqual(result);
+  expect(infer(code, 2, new Budget(budget.used - 1))).toMatchObject({
+    status: "limited",
+  });
+});
+
+it("breaks past a bottom test without running it first", () => {
+  const body = [...guarded(branch(0x10, 7)), 0xc3, 1, 0xd1];
+  expect(infer([...loop([], body, 0x11), 0xd1, 0x48])).toEqual({
+    status: "inferred",
+    source: [
+      "do {",
+      "  if (arg1) {",
+      "    break;",
+      "  }",
+      "  arg1 = int(int(arg1) - 1);",
+      "} while (arg1);",
+      "return arg1;",
+    ].join("\n"),
+  });
+});
+
+it("keeps a break in each arm before the same bottom test", () => {
+  const alternate = guarded(branch(0x10, 5));
+  const arms = twoArms(branch(0x10, 4 + alternate.length + 5), alternate);
+  expect(infer(loop([], [...arms, 0xd1], 0x11))).toEqual({
+    status: "inferred",
+    source: [
+      "do {",
+      "  if (arg1) {",
+      "    break;",
+      "  } else {",
+      "    if (arg1) {",
+      "      break;",
+      "    }",
+      "  }",
+      "} while (arg1);",
+    ].join("\n"),
+  });
+});
+
+it("keeps a normal alternative inside a post-test loop", () => {
+  const arms = twoArms([0xc2, 1], [0xc3, 1]);
+  expect(infer(loop([], [...arms, 0xd1], 0x11))).toMatchObject({
+    status: "inferred",
+    source: expect.stringContaining(
+      "arg1 = int(int(arg1) + 1);\n  } else {\n    arg1 = int(int(arg1) - 1);",
+    ),
+  });
+});
+
+it.each([4, 6])("rejects an unproven bottom-test exit at delta %i", (delta) => {
+  const body = [...guarded(branch(0x10, delta)), 0xd1];
+  expect(infer([...loop([], body, 0x11), ...trace])).toMatchObject({
+    status: "unsupported",
+  });
+});
+
+it("refuses a pending operand or a branch between a break and the arm end", () => {
+  for (const candidate of [
+    [0xd1, ...branch(0x10, 5)],
+    [...branch(0x10, 6), 0x02],
+  ]) {
+    expect(infer(loop([], [...guarded(candidate), 0xd1], 0x11))).toMatchObject({
+      status: "unsupported",
+    });
+  }
 });
