@@ -735,15 +735,22 @@ function* parsePeExportSteps(
   );
   const issues: NativeExportIssue[] = [];
   let dllName: string | null = null;
-  try {
-    dllName = (yield* cStringBytes(dllNameRva)).toString("latin1");
-  } catch (cause) {
+  if (dllNameRva === 0) {
     issues.push({
-      code: "name_unreadable",
-      location: hex(dllNameRva),
-      message: `Export directory DLL name: ${failureMessage(cause)}`,
+      code: "malformed_entry",
+      location: hex(directory.address),
+      message: "Export directory DLL name RVA is zero; the DLL name is unknown",
     });
-  }
+  } else
+    try {
+      dllName = (yield* cStringBytes(dllNameRva)).toString("latin1");
+    } catch (cause) {
+      issues.push({
+        code: "name_unreadable",
+        location: hex(dllNameRva),
+        message: `Export directory DLL name: ${failureMessage(cause)}`,
+      });
+    }
   const retain = createRetention(budgets);
   const namesByFunction = new Map<number, string[]>();
   const namedFunctions = new Set<number>();

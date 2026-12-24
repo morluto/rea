@@ -1687,3 +1687,29 @@ it("reports each PE export's stored RVA, including a forwarder's string RVA", ()
     ["Forwarded", 0x1100],
   ]);
 });
+
+it.each([32, 64] as const)(
+  "reports a zero PE%d export DLL name RVA instead of reading the image headers",
+  (bits) => {
+    const bytes = peExportImage({
+      bits,
+      functions: [{ rva: 0x2000 }],
+      names: [{ name: "Kept", index: 0 }],
+    });
+    bytes[2] = 0x90;
+    bytes.writeUInt32LE(0, 0x400 + 12);
+    const result = parse(bytes);
+    if (result.format !== "pe") throw new Error("Expected PE exports");
+    expect(result.export_directory?.dll_name).toBeNull();
+    expect(result.exports).toMatchObject([{ name: "Kept", ordinal: 1 }]);
+    expect(result.issues).toEqual([
+      {
+        code: "malformed_entry",
+        location: "0x1000",
+        message:
+          "Export directory DLL name RVA is zero; the DLL name is unknown",
+      },
+    ]);
+    expect(result.coverage.status).toBe("partial");
+  },
+);
