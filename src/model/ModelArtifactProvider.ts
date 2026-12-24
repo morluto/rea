@@ -49,8 +49,8 @@ import {
   parseFailureAnalysisError,
 } from "../domain/parseFailureAnalysisError.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
-import { GgufHeader } from "./GgufHeader.js";
 import { GgufPaddingCheck } from "./GgufPadding.js";
+import { GgufHeader } from "./GgufHeader.js";
 import { readSafetensorsHeader } from "./SafetensorsHeader.js";
 import {
   classifyModelPrefix,
