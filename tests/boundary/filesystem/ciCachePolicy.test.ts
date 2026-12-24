@@ -1233,6 +1233,22 @@ it("publishes each hosted npm download cache from one writer", async () => {
   });
 });
 
+it("limits the portable report install heap only on exact cache hits", () => {
+  const { job, install, id } = npmInstall("test");
+  expect(job?.["runs-on"]).toBe("ubuntu-24.04-arm");
+  expect(job?.env?.NODE_OPTIONS).toBeUndefined();
+  const { NODE_OPTIONS: expression } = z
+    .object({ NODE_OPTIONS: z.string() })
+    .parse(install?.env);
+  const options = (hit: string) =>
+    evaluatePolicy(expression, {
+      steps: { [id]: { outputs: { "cache-hit": hit } } },
+    });
+  expect(options("true")).toBe("--max-semi-space-size=16");
+  expect(options("false")).toBe("");
+  expect(options("")).toBe("");
+});
+
 it("limits the npm heap only on exact macOS download cache hits", () => {
   for (const name of ["package-e2e", "apple-artifacts"]) {
     const { job, install, id } = npmInstall(name);
