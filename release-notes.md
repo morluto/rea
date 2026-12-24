@@ -4710,6 +4710,7 @@
 * **mcp:** fit the summary under the captured budget seed ([#20406](https://github.com/morluto/rea/issues/20406)) ([0a6ab25](https://github.com/morluto/rea/commit/0a6ab25a520699766ce6d198d068a38cf1cf333b))
 * **mcp:** poll startup fixture readiness ([#20102](https://github.com/morluto/rea/issues/20102)) ([2981624](https://github.com/morluto/rea/commit/298162490d6a6b7962aedfa4a7de01bf464bf66d))
 * **mcp:** release nested request gates when drain assertions fail ([#19358](https://github.com/morluto/rea/issues/19358)) ([b579036](https://github.com/morluto/rea/commit/b5790366c6b01ee3a3093d16d412c35afb031ba8))
+* **mcp:** share one stdio server per file ([#24094](https://github.com/morluto/rea/issues/24094)) ([0be0c60](https://github.com/morluto/rea/commit/0be0c60322b82f7a9388996d0e52fbd424769cf7))
 * **mcp:** stabilize doctor JSON formatting checks ([#20577](https://github.com/morluto/rea/issues/20577)) ([fecaa9c](https://github.com/morluto/rea/commit/fecaa9ce9c39c487c423784bf1e1888b3309f453))
 * **mcp:** traverse only schema-valued JSON Schema positions ([#10458](https://github.com/morluto/rea/issues/10458)) ([20edead](https://github.com/morluto/rea/commit/20edeadb3776710d022bbfec73b42d9abde814dd))
 * **mcp:** verify browser cleanup with fresh connections ([#20021](https://github.com/morluto/rea/issues/20021)) ([99fc1e1](https://github.com/morluto/rea/commit/99fc1e104f1f14e7a077c339d8a5f470c60f34b5))
