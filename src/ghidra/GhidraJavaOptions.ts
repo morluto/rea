@@ -146,19 +146,11 @@ const readArgumentFile = (
         });
       const text = decodeStrictUtf8(data, "preserve");
       const tokens = argumentFileTokens(text);
-      const disabledAt = tokens.indexOf("--disable-@files");
-      if (
-        tokens.some(
-          (token, index) =>
-            fileReference(token) && (disabledAt < 0 || index < disabledAt),
-        )
-      )
-        throw new GhidraAdmissionError("nested_argument_file");
       rejectJvmPlatformOverrides(tokens);
       return {
         text,
         bytes: data.length,
-        disablesExpansion: disabledAt >= 0,
+        disablesExpansion: tokens.includes("--disable-@files"),
       };
     },
     "follow",

@@ -34,4 +34,28 @@ describe("Ghidra JVM argument-file admission", () => {
       content,
     );
   });
+
+  it("keeps an @ value supplied by an argument file literal", async () => {
+    const root = await createTestTempDirectory("rea-ghidra-options-literal-");
+    const optionsFile = join(root, "options.args");
+    const directory = join(root, "prepared");
+    const content = "--class-path\n@literal-paths\n-Dnote=kept\n";
+    await mkdir(directory);
+    await writeFile(optionsFile, content);
+    const resources = new ArtifactResourceScope();
+    scopes.push(resources);
+
+    const prepared = await prepareJdkJavaOptions(`@${optionsFile}`, {
+      resources,
+      directory,
+      platform: process.platform,
+    });
+
+    expect(prepared).toContain("@");
+    const snapshots = await readdir(directory);
+    expect(snapshots).toHaveLength(1);
+    expect(await readFile(join(directory, snapshots[0]!), "utf8")).toBe(
+      content,
+    );
+  });
 });
