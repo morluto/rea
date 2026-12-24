@@ -161,8 +161,8 @@ is `REA_GHIDRA_DECOMPILE_MAX_PAYLOAD_MIB`; explicit values are 1..2047 MiB to
 avoid overflow in Ghidra's signed integer byte conversion. Omission or runtime
 `null` preserves the installed provider's default. Changes apply before the
 next native decompile, and native option changes clear its old cached function
-state. A failed decompile preserves the original diagnostic and reports the
-effective payload allowance; payload recovery applies only when that diagnostic
+state. A failed decompile preserves the original diagnostic. REA reports the
+effective payload allowance and how to raise it only when that diagnostic
 identifies payload exhaustion. Raising these controls does not raise the MCP
 client's deadline or receive buffer.
 
