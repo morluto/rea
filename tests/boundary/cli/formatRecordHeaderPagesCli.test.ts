@@ -5,6 +5,7 @@ import type { Client } from "@modelcontextprotocol/client";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { expect, type OnTestFinishedHandler } from "vitest";
 
+import { ANALYSIS_VIEW_PAGE_BYTES } from "../../../src/domain/analysisView/analysisViewErrors.js";
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import {
@@ -15,6 +16,7 @@ import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import {
   mftAttributedHeaderPageFixture,
   mftHeaderPageFixture,
+  mftLargeHeaderPageFixture,
 } from "../../fixtures/ntfsMftHeaderPage.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { createSingleEntryZip } from "../../fixtures/zipNames.js";
@@ -481,5 +483,78 @@ mcpTest(
         },
       }),
     ]);
+  },
+);
+
+mcpTest(
+  "bounds a large later MFT FILE header page and resumes by returned ordinals",
+  async ({ mcp, onTestFinished }) => {
+    const { client, path, parent } = await inventoryFormat(
+      mcp,
+      onTestFinished,
+      mftLargeHeaderPageFixture(),
+      "$MFT",
+    );
+    const response = await readPage(client, parent, path, 32, 32);
+    if (response.isError) {
+      const error = parseMcpToolError(response);
+      throw new Error(JSON.stringify(error).slice(0, 1000));
+    }
+    const first = pageResult(response);
+    expect(first.byte_limited).toBe(true);
+    expect(first.items.length).toBeGreaterThan(0);
+    expect(first.items.length).toBeLessThan(32);
+    expect(Buffer.byteLength(JSON.stringify(first))).toBeLessThanOrEqual(
+      ANALYSIS_VIEW_PAGE_BYTES,
+    );
+    expect(
+      first.items.map((item) => ("index" in item ? item.index : null)),
+    ).toEqual(
+      Array.from({ length: first.items.length }, (_, index) => 32 + index),
+    );
+    expect(first.items[0]).toMatchObject({
+      index: 32,
+      attributes: [
+        expect.anything(),
+        expect.objectContaining({
+          storage: expect.objectContaining({
+            listEntries: expect.any(Array),
+          }),
+        }),
+      ],
+      attributeListResolution: { knownEntryCount: 2000 },
+    });
+    expect(first.coverage).toMatchObject({
+      examined: first.items.length,
+      total: 64,
+      next_offset: 32 + first.items.length,
+      exhausted: false,
+    });
+    const second = pageResult(
+      await readPage(client, parent, path, first.coverage.next_offset!, 32),
+    );
+    expect(second.items.length).toBeGreaterThan(0);
+    expect(second.items[0]).toMatchObject({
+      index: first.coverage.next_offset,
+    });
+    expect(Buffer.byteLength(JSON.stringify(second))).toBeLessThanOrEqual(
+      ANALYSIS_VIEW_PAGE_BYTES,
+    );
+    expect(second.coverage).toMatchObject({
+      examined: second.items.length,
+      total: 64,
+      next_offset: first.coverage.next_offset! + second.items.length,
+    });
+    const one = pageResult(await readPage(client, parent, path, 32, 1));
+    expect(one.items).toEqual(first.items.slice(0, 1));
+    expect(one.byte_limited).toBeUndefined();
+    const last = pageResult(await readPage(client, parent, path, 63, 32));
+    expect(last.items).toHaveLength(1);
+    expect(last.items[0]).toMatchObject({ index: 63 });
+    expect(last.coverage).toMatchObject({
+      next_offset: null,
+      exhausted: true,
+      total: 64,
+    });
   },
 );

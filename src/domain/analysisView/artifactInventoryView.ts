@@ -41,6 +41,7 @@ import { matchingViewFields, selectViewRows } from "./selectViewRows.js";
 import {
   byteBoundedItemsPageOwner,
   selectByteBoundedViewRows,
+  selectByteBoundedViewRowsWithSingleRowFallback,
 } from "./byteBoundedViewRows.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
@@ -505,19 +506,25 @@ export const projectArtifactInventoryView = (
       },
       { rows: page.rows, total: matchingTotal },
     );
+  const owner = byteBoundedItemsPageOwner(
+    parent.evidenceId,
+    view.collection,
+    pageContext,
+  );
   if (view.collection === "format_record_headers") {
     const page = parent.formatRecordPage;
     if (page === undefined)
       return invalidAnalysisView(
         "format_record_headers pages are read from the inventoried root file; this source cannot reopen it.",
       );
-    return inventoryPage({ rows: [...page.items], total: page.total });
+    const selected = selectByteBoundedViewRowsWithSingleRowFallback(
+      page.items,
+      { offset: 0, limit: view.limit },
+      { matches: undefined, project: (row) => row },
+      owner,
+    );
+    return inventoryPage(selected, page.total);
   }
-  const owner = byteBoundedItemsPageOwner(
-    parent.evidenceId,
-    view.collection,
-    pageContext,
-  );
   const deliverRows = <Source, Row>(
     rows: readonly Source[],
     project: (row: Source) => Row,

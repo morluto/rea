@@ -32,3 +32,28 @@ export const mftAttributedHeaderPageFixture = (): Buffer =>
       return mftFileRecord(slot, 1, []);
     }),
   );
+
+export const mftLargeHeaderPageFixture = (): Buffer =>
+  Buffer.concat(
+    Array.from({ length: 64 }, (_, slot) =>
+      mftFileRecord(
+        slot,
+        1,
+        slot < 32
+          ? []
+          : [
+              mftFileNameAttribute(1, "entry"),
+              residentMftAttribute(
+                0x20,
+                2,
+                Buffer.concat(
+                  Array.from({ length: 2000 }, (_, index) =>
+                    mftListEntry(0x30, index + 1, slot, 1),
+                  ),
+                ),
+              ),
+            ],
+        { recordBytes: 65536 },
+      ),
+    ),
+  );
