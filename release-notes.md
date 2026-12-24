@@ -2755,6 +2755,7 @@
 * **javascript:** decouple per-source analysis from app capacity and reuse by digest ([#19315](https://github.com/morluto/rea/issues/19315)) ([4f7d0eb](https://github.com/morluto/rea/commit/4f7d0eb1816c29a0643094080076cea7128d064a))
 * **javascript:** find the nearest retained callable in source order ([#23375](https://github.com/morluto/rea/issues/23375)) ([62a0f88](https://github.com/morluto/rea/commit/62a0f88c92a3120cd0a1524baa0eacbfff9e82f8))
 * **javascript:** intersect rest exclusions during mutation selection in linear time ([#20003](https://github.com/morluto/rea/issues/20003)) ([6ec6b32](https://github.com/morluto/rea/commit/6ec6b3269ce7f1d0e07d1011b54123a6fc36d636))
+* **javascript:** keep artifact readers out of analysis worker startup ([#24066](https://github.com/morluto/rea/issues/24066)) ([1450af9](https://github.com/morluto/rea/commit/1450af9a0f6d0470db6ba6044bec988df2974bb1))
 * **javascript:** reuse graph and module coverage projections ([#19832](https://github.com/morluto/rea/issues/19832)) ([5d6f10b](https://github.com/morluto/rea/commit/5d6f10b19009c0e245b9d07e4675a084e3bd374a))
 * **javascript:** schedule each SDK re-export binding once ([#19875](https://github.com/morluto/rea/issues/19875)) ([6ab31d4](https://github.com/morluto/rea/commit/6ab31d4354cdc247ea24bef5191efa1d91ba3e04))
 * **javascript:** select the shallowest application manifest in one pass ([#20541](https://github.com/morluto/rea/issues/20541)) ([6d594be](https://github.com/morluto/rea/commit/6d594bed44751c02e959e37ee60005d509beabba))
