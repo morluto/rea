@@ -38,7 +38,9 @@ it("retains upstream body failure and joins the active updater and installer chi
     writeFile(
       join(packageRoot, "scripts", "rea.mjs"),
       [
+        'import assert from "node:assert/strict";',
         'import { readFileSync } from "node:fs";',
+        'assert.equal(process.env.NODE_OPTIONS, "--max-old-space-size=1024");',
         'const metadata = new URL("../package.json", import.meta.url);',
         "console.log(JSON.parse(readFileSync(metadata, 'utf8')).version);",
         "",
@@ -56,6 +58,7 @@ it("retains upstream body failure and joins the active updater and installer chi
         "    pids: [process.pid, child.pid],",
         "    notifier: process.env.npm_config_update_notifier,",
         "    workers: process.env.UV_THREADPOOL_SIZE,",
+        "    nodeOptions: process.env.NODE_OPTIONS,",
         "  }));",
         "  const registry = process.env.npm_config_registry;",
         "  const response = await fetch(`${registry}/unlisted`, {",
@@ -114,6 +117,7 @@ try {
       UV_THREADPOOL_SIZE: "2",
       // Windows owned children need SystemRoot for Node crypto initialization.
       SystemRoot: process.env.SystemRoot,
+      NODE_OPTIONS: "--max-old-space-size=1024",
     },
     commands,
   });
@@ -122,7 +126,7 @@ try {
 }
 updater = JSON.parse(await readFile(${JSON.stringify(observation)}, "utf8"));
 }, [() => commands === undefined ? scratch.close() : commands.close()]);
-const { pids, notifier, workers } = updater;
+const { pids, notifier, workers, nodeOptions } = updater;
 let livePids;
 if (process.platform === "win32") {
   livePids = pids.filter((pid) => {
@@ -134,7 +138,7 @@ if (process.platform === "win32") {
   const { liveProcesses } = await import(${JSON.stringify(pathToFileURL(resolve("dist/process/ProcessOwnershipProcessTree.js")).href)});
   livePids = liveProcesses(await systemProcessOwnershipHost.listProcesses()).filter(({pid}) => pids.includes(pid)).map(({pid}) => pid);
 }
-process.stdout.write(JSON.stringify({ failure, notifier, workers, observedPids: pids.length, livePids }));
+process.stdout.write(JSON.stringify({ failure, notifier, workers, nodeOptions, observedPids: pids.length, livePids }));
 `;
   const { stdout } = await execFileAsync(
     process.execPath,
@@ -146,6 +150,7 @@ process.stdout.write(JSON.stringify({ failure, notifier, workers, observedPids: 
     failure: injectedFailure,
     notifier: "false",
     workers: "4",
+    nodeOptions: "--max-semi-space-size=16 --max-old-space-size=1024",
     observedPids: 2,
     livePids: [],
   });
