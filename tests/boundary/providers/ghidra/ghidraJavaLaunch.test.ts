@@ -710,28 +710,36 @@ describe.skipIf(process.platform === "win32")(
       });
     });
 
-    it("rejects nested argument-file references before starting analysis", async () => {
+    it("keeps an @ classpath value inside an argument file literal", async () => {
       const root = await createTestTempDirectory(
-        "rea-ghidra-jdk-argfile-nested-",
+        "rea-ghidra-jdk-argfile-at-value-",
       );
-      const nested = join(root, "nested.options");
+      const literal = join(root, "literal-classpath");
       const optionsFile = join(root, "platform.options");
-      await writeFile(nested, "-Dfile.encoding=UTF8\n");
-      await writeFile(optionsFile, `@${nested}\n`);
-      const { session, launcher, analysisArguments, resources } = await fixture(
-        `env-injection:JDK_JAVA_OPTIONS=@${optionsFile}`,
-      );
+      const content = `--class-path\n@${literal}\n`;
+      await writeFile(optionsFile, content);
+      const {
+        session,
+        launcher,
+        analysisArguments,
+        analysisEnvironments,
+        resources,
+      } = await fixture(`env-injection:JDK_JAVA_OPTIONS=@${optionsFile}`);
       const launched = await launcher.launch(session, {
         resourceScope: resources,
       });
-      expect(launched.ok).toBe(false);
-      expect(analysisArguments).toEqual([]);
-      if (launched.ok)
-        throw new Error("Expected a nested argument-file failure");
-      expect(launched.error.cause).toMatchObject({
-        _tag: "GhidraAdmissionError",
-        code: "nested_argument_file",
-      });
+      if (!launched.ok) throw launched.error;
+      expect(analysisArguments).toHaveLength(1);
+      expect(analysisEnvironments[0]?.JDK_JAVA_OPTIONS).not.toContain(
+        optionsFile,
+      );
+      const snapshots = (await readdir(session.runtimeRoot)).filter((name) =>
+        name.startsWith("rea-jdk-options-"),
+      );
+      expect(snapshots).toHaveLength(1);
+      expect(
+        await readFile(join(session.runtimeRoot, snapshots[0]!), "utf8"),
+      ).toBe(content);
     });
   },
 );
