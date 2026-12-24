@@ -194,10 +194,9 @@ export const createTestCli = (
   },
 });
 
-export const withCliCompileCache = async (
+export const actionsCompileCache = (
   environment: NodeJS.ProcessEnv,
-  use: (cache: string) => Promise<void>,
-): Promise<void> => {
+): string | undefined => {
   const cache = environment.NODE_COMPILE_CACHE;
   if (
     environment.GITHUB_ACTIONS === "true" &&
@@ -206,7 +205,16 @@ export const withCliCompileCache = async (
     environment.NODE_V8_COVERAGE === undefined &&
     environment.NODE_DISABLE_COMPILE_CACHE !== "1"
   )
-    return use(cache);
+    return cache;
+  return undefined;
+};
+
+export const withCliCompileCache = async (
+  environment: NodeJS.ProcessEnv,
+  use: (cache: string) => Promise<void>,
+): Promise<void> => {
+  const cache = actionsCompileCache(environment);
+  if (cache !== undefined) return use(cache);
 
   const workspace = await createTestWorkspace("rea-cli-compile-cache-");
   try {

@@ -6,6 +6,7 @@ import { expect, it } from "vitest";
 import { PRODUCT_IDENTITY } from "../../../src/identity.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
+  actionsCompileCache,
   cliTest,
   createTestCli,
   withCliCompileCache,
@@ -54,6 +55,9 @@ it.each([
 cliTest(
   "reuses a CLI compile cache and preserves a caller-selected cache",
   async ({ cli, cliCompileCache }) => {
+    const jobCache = actionsCompileCache(process.env);
+    if (jobCache !== undefined) expect(cliCompileCache).toBe(jobCache);
+
     const cached = await cli.run({ arguments: ["--version"] });
     expect(cached.exitCode).toBe(0);
     expect(cached.stdout).toContain(PRODUCT_IDENTITY.packageVersion);
