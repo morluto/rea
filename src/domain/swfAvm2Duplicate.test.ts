@@ -36,6 +36,39 @@ it("reads a field once and converts the saved result independently", () => {
   );
 });
 
+it.each([
+  [0x74, "uint"],
+  [0x75, "Number"],
+  [0x76, "Boolean"],
+])("keeps a field update whose saved copy is converted with %i", (op, type) => {
+  expect(read(field.with(5, op))).toEqual(
+    ok(
+      `var saved4 = (item).n;\nvar local3 = ${type}(saved4);\n(item).n = int(int(saved4) + 1);\nreturn local3;`,
+    ),
+  );
+});
+
+it.each([
+  [0x75, 0x91, 0x68, "+"],
+  [0x84, 0x93, 0x61, "-"],
+] as const)(
+  "keeps the saved field value across a Number update %#",
+  (convert, update, write, delta) => {
+    expect(read(field.with(5, convert).with(7, update).with(8, write))).toEqual(
+      ok(
+        `var saved4 = (item).n;\nvar local3 = Number(saved4);\n(item).n = (Number(saved4) ${delta} 1);\nreturn local3;`,
+      ),
+    );
+  },
+);
+
+it("still requires a property write after a Number update", () => {
+  expect(read(field.with(7, 0x91).with(8, 0x48))).toMatchObject({
+    status: "unsupported",
+    offset: 4,
+  });
+});
+
 it("keeps an indexed receiver and key across a postfix decrement", () => {
   expect(
     read([
@@ -99,6 +132,13 @@ it("captures both targets before evaluating one call in a chained assignment", (
   });
 });
 
+it("retains a chain converted to an unsigned value before the second store", () => {
+  expect(read(chain.with(14, 0x74), 4)).toEqual(
+    ok(
+      "var target9_0 = AVM2.findproperty(6);\nvar target9_1 = AVM2.findpropstrict(1);\nvar local3 = int((idx).read());\n(target9_1).n = local3;\nlocal3 = uint(local3);\n(target9_0).m = local3;\nreturn local3;",
+    ),
+  );
+});
 it("uses the long local operands for each link even without a conversion", () => {
   expect(
     read([
@@ -116,7 +156,7 @@ it.each([
   [11, 0xc0],
   [12, 6],
   [13, 0xd2],
-  [14, 0x74],
+  [14, 0x71],
   [15, 0x29],
   [16, 0xd6],
   [17, 0x48],
@@ -132,6 +172,63 @@ it("declines a truncated second local operand", () => {
   });
 });
 
+it("returns an assigned parameter without calling the producer twice", () => {
+  expect(read([0xd2, 0x46, 5, 0, 0x2a, 0xd5, 0x48])).toEqual(
+    ok("item = (idx).read();\nreturn item;"),
+  );
+});
+
+it.each([
+  [0x91, 0x75, "+"],
+  [0x93, 0x84, "-"],
+] as const)(
+  "returns the old Number when updating a duplicate %#",
+  (op, cast, delta) => {
+    expect(read([0xd1, 0x75, 0x2a, op, cast, 0xd5, 0x48])).toEqual(
+      ok(
+        `var saved2 = Number(item);\nitem = Number((Number(saved2) ${delta} 1));\nreturn saved2;`,
+      ),
+    );
+  },
+);
+
+it("returns the incremented value when the copy follows the update", () => {
+  expect(read([0xd1, 0x91, 0x2a, 0x82, 0x63, 1, 0x48])).toEqual(
+    ok("item = (Number(item) + 1);\nreturn item;"),
+  );
+});
+
+it("keeps the value before conversion when returning a prefix update", () => {
+  expect(read([0xd1, 0x93, 0x2a, 0x75, 0xd5, 0x48])).toEqual(
+    ok(
+      "var saved2 = (Number(item) - 1);\nitem = Number(saved2);\nreturn saved2;",
+    ),
+  );
+});
+
+it("saves a getter once even when the store targets the receiver", () => {
+  expect(read([0xd1, 0x66, 1, 0x2a, 0xc0, 0xd5, 0x48])).toEqual(
+    ok("var saved3 = (item).n;\nitem = int(int(saved3) + 1);\nreturn saved3;"),
+  );
+});
+
+it("keeps an integer decrement on a copy separate from the return value", () => {
+  expect(read([0xd1, 0x2a, 0xc1, 0x73, 0xd7, 0x48])).toEqual(
+    ok(
+      "var saved1 = item;\nvar local3 = int(int(int(saved1) - 1));\nreturn saved1;",
+    ),
+  );
+});
+
+it("declines collisions with temporaries and conversions in direct updates", () => {
+  const code = [0xd1, 0x2a, 0x91, 0x82, 0xd5, 0x48];
+  for (const name of ["Number", "saved1"]) {
+    expect(read(code, 2, [name])).toMatchObject({ status: "unsupported" });
+  }
+  expect(read(code, 1)).toMatchObject({ status: "malformed" });
+  expect(read(code, 2, undefined, 17)).toMatchObject({ status: "limited" });
+});
+
 it("supports a duplicate copied into a fresh local before returning", () => {
   expect(read([0xd1, 0x2a, 0x63, 3, 0x48])).toEqual(
     ok("var local3 = item;\nreturn local3;"),
@@ -142,7 +239,11 @@ it.each([
   [[0x2a, 0x48], "malformed"],
   [[0xd1, 0x2a, 0x63, 6, 0x48], "malformed"],
   [[0xd1, 0x2a, 0x63, 0x80], "malformed"],
-  [[0xd1, 0x2a, 0xd5, 0x48], "unsupported"],
+  [[0xd1, 0x2a, 0x91, 0x75, 0x63, 0x80], "malformed"],
+  [[0xd1, 0x2a, 0x91, 0x75, 0xd5, 0x29, 0x47], "unsupported"],
+  [[0xd1, 0x2a, 0x93, 0xd4, 0x48], "unsupported"],
+  [[0xd1, 0xd2, 0x2a, 0x91, 0xd5, 0x48], "unsupported"],
+  [[0xd1, 0x2a, 0x92, 1, 0xd5, 0x48], "unsupported"],
   [[0xd1, 0x2a, 0xd4, 0x48], "unsupported"],
   [[0xd1, 0x2a, 0x48], "unsupported"],
   [[0xd1, 0x2a, 0xd7, 0x73, 0x48], "unsupported"],

@@ -106,3 +106,41 @@ it("reserves and charges the receiver before updating the local", () => {
   });
   expect(infer(code, "x", 21)).toEqual({ status: "limited", offset: 2 });
 });
+
+const guardedReturn = [3, 0, 0, 0x24, 1, 0x48, 0x47];
+
+it.each([
+  [
+    [0xd0, 0x46, 3, 0, 0xd1, 0xc2, 1, 0x0e],
+    "var left5 = (this).read();\nvar saved5 = x;\nx = int(int(x) + 1);\nif ((left5 > saved5)) {\n  return 1;\n}",
+  ],
+  [
+    [0xd2, 0xd2, 0xc3, 2, 0x19],
+    "var left2 = y;\nvar saved2 = y;\ny = int(int(y) - 1);\nif (!((left2 === saved2))) {\n  return 1;\n}",
+  ],
+] as const)(
+  "captures both comparison operands before a postfix update %#",
+  (prefix, source) => {
+    expect(infer([...prefix, ...guardedReturn])).toEqual({
+      status: "inferred",
+      source,
+    });
+  },
+);
+
+it.each([
+  [0xd2, 0xd1, 0xc2, 2, 0x13],
+  [0xd1, 0xd2, 0xd1, 0xc2, 1, 0x0f],
+  [0x5e, 3, 0xd1, 0xc2, 1, 0x13],
+  [0xd2, 0xd1, 0xc2, 1, 0x12],
+])("rejects ambiguous comparison operands in case %#", (...code) => {
+  expect(infer([...code, ...guardedReturn])).toMatchObject({
+    status: "unsupported",
+  });
+});
+
+it("keeps comparison temporaries separate from parameters and charges for them", () => {
+  const code = [0xd2, 0xd1, 0xc2, 1, 0x13, ...guardedReturn];
+  expect(infer(code, "left2")).toEqual({ status: "unsupported", offset: 2 });
+  expect(infer(code, "x", 20)).toEqual({ status: "limited", offset: 2 });
+});

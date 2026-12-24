@@ -11,7 +11,11 @@ runCommand "rea-installed-check" { nativeBuildInputs = [ jq ]; } ''
   test -s "$packageSource/src/cli.ts"
   test -s "$packageSource/scripts/rea.mjs"
   test ! -e "$packageSource/scripts/ci"
+  jq -s 'map(.packages)' "$packageSource/package-lock.json" ${rea.npmDeps}/package-lock.json \
+    | ${nodejs}/bin/node ${./check-npm-sources.mjs}
   excluded=$(find "$packageSource/src" \( -name '*.test.ts' -o -name '*.fixture.ts' \) -print -quit)
+  test -z "$excluded"
+  excluded=$(find "$packageSource/scripts" \( -name 'test-*' -o -name '*.test.*' \) -print -quit)
   test -z "$excluded"
 
   export HOME="$TMPDIR/home"
@@ -101,21 +105,22 @@ runCommand "rea-installed-check" { nativeBuildInputs = [ jq ]; } ''
   echo 'WldTDR8AAAAhAAAAXQAAgAAAGzKLioQgZhpCdWWh2npUPQGXJWTy2tlLiGb///5HoAA=' | base64 --decode > avm1.swf
   echo 'Q1dTDdgAAAB4nDWOva4BURRGv2/v7WyVTETkNrdTy6k8AMVQaZXmMtdPJqYwUSk8jregVh1vJBJWsuq1Ro/z9fJD3Hp3fMgwBMm2T4qmqOpNmP/ty1UTjmVVrhof13VVFgfdHRo71bu1/VfFRvqgO+kUpzrN2XIGQwC+smW4OEghQCWUoJBGGEi1kGKaIce7Lqop5oAIIZ0U10uJS1ngd8scUIpaluKzG4ABMwEGMn3PvwAPzh7O' | base64 --decode > abc.swf
   checkMovie() {
-    local kind="$1" signature="$2"
+    local kind="$1" signature="$2" extension="$3"
     fromClient "$cli" inspect-artifact "$kind.swf" --detail complete --json > "$kind-inventory.json"
-    jq -e --arg signature "$signature" --arg kind "$kind" '
+    jq -e --arg signature "$signature" --arg extension "$extension" '
       .normalized_result.substeps[0].evidence.normalized_result
       | select(.coverage.status == "complete" and .occurrences[0].format_metadata.signature == $signature)
-      | .occurrences[1] | select(.logical_path == ("scripts/1." + $kind) and .source_location == null)
+      | .occurrences[1] | select(.logical_path == ("scripts/1." + $extension))
+      | select((.source_location != null) == ($signature == "FWS"))
     ' "$kind-inventory.json" > "$kind.json"
     fromClient "$cli" extract-artifact "$kind.swf" --occurrence-id "$(jq -er .occurrence_id "$kind.json")" \
       --output-root "$PWD/extracted-$kind" --json > "$kind-extraction.json"
   }
-  checkMovie avm1 ZWS
+  checkMovie avm1 ZWS avm1
   jq -e '.format_metadata.reconstruction == {status:"inferred", source:"trace(\"ok\");"}' avm1.json
   printf '\x96\x04\x00\x00ok\x00\x26\x00' > expected.avm1
   cmp expected.avm1 extracted-avm1/scripts/1.avm1
-  checkMovie abc CWS
+  checkMovie abc CWS abc
   jq -e '
     .format_metadata.abc
     | .status == "decoded" and .classes[0].name == "Catalog"
@@ -127,6 +132,16 @@ runCommand "rea-installed-check" { nativeBuildInputs = [ jq ]; } ''
       and .methods[3].reconstruction == {status:"inferred", source:"return (flag ? 1 : 2);"}
     ' abc.json
   echo 'd1e0353ad83ac9772af2aa672ad563274d6dac0754f585c850db0653bd3732d4  extracted-abc/scripts/1.abc' | sha256sum -c -
+  fromClient ${nodejs}/bin/node --input-type=module <<'JS'
+  import { readFileSync, writeFileSync } from "node:fs";
+  import { inflateSync } from "node:zlib";
+  const packed = readFileSync("abc.swf");
+  const header = Buffer.from(packed.subarray(0, 8));
+  header.write("FWS");
+  writeFileSync("plain.swf", Buffer.concat([header, inflateSync(packed.subarray(8))]));
+  JS
+  checkMovie plain FWS abc
+  cmp extracted-plain/scripts/1.abc extracted-abc/scripts/1.abc
   fromClient ${nodejs}/bin/node ${./installed-mcp.mjs} ${rea}
   cmp before.json "$config"
   touch "$out"

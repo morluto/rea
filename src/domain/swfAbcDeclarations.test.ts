@@ -76,6 +76,53 @@ it.each([
     ).toEqual({ status: "inferred", source });
   },
 );
+it.each([
+  [create, [1, 2, 1, 0]],
+  [extend, [1, 0, 5, 0]],
+] as const)(
+  "keeps a class or interface export after file and line records %#",
+  (code, instanceHeader) => {
+    const options = { instanceHeader };
+    const source = read(code, options);
+    expect(source.status).toBe("inferred");
+    expect(read(code.toSpliced(2, 0, 0xf1, 2, 0xf0, 0x81, 1), options)).toEqual(
+      source,
+    );
+  },
+);
+
+it("recognizes a local debug record before the exported class", () => {
+  expect(read(create.toSpliced(2, 0, 0xef, 1, 2, 0, 0xac, 2))).toEqual(
+    read(create),
+  );
+});
+
+it("keeps the byte position of class setup after debug records", () => {
+  expect(
+    read(create.toSpliced(2, 0, 0xf1, 2, 0xf0, 1), { maxScope: 1 }),
+  ).toEqual({
+    status: "malformed",
+    offset: 7,
+  });
+});
+
+it.each([
+  [[0xd0, 0x30, 0xf0, 0x80], 4],
+  [create.toSpliced(2, 0, 0xf1, 0), 4],
+  [create.toSpliced(2, 0, 0xf1, 6), 4],
+] as const)(
+  "checks the position record before the export %#",
+  (code, offset) => {
+    expect(read([...code])).toEqual({ status: "malformed", offset });
+  },
+);
+
+it("does not skip an executable instruction mixed with debug records", () => {
+  expect(read(create.toSpliced(2, 0, 0xf1, 1, 0x26, 0xf0, 2)).status).not.toBe(
+    "inferred",
+  );
+});
+
 it.each([true, false])(
   "resolves an interface multiname with a separate QName present %s",
   (alias) => {
@@ -245,6 +292,38 @@ const declaration = create.slice(0, -1);
 const fieldNames = ["", "Catalog", "Base", "label", "ready"];
 const ordinary = { instanceHeader: [1, 2, 1, 0] };
 const initialize = [0x60, 1, 0x2c, 5, 0x68, 3];
+
+it("continues past debug records between the class export and the first assignment", () => {
+  const withDebug = [
+    ...declaration,
+    0xf0,
+    0x80,
+    2,
+    0xef,
+    1,
+    2,
+    0,
+    0xac,
+    2,
+    ...initialize,
+    0x47,
+  ];
+  const expected = read(
+    [...declaration, ...initialize, 0x47],
+    ordinary,
+    fieldNames,
+  );
+  expect(expected.status).toBe("inferred");
+  expect(read(withDebug, ordinary, fieldNames)).toEqual(expected);
+});
+
+it("checks a debug file index after the class export", () => {
+  const code = [...declaration, 0xf1, 0, ...initialize, 0x47];
+  expect(read(code, ordinary, fieldNames)).toEqual({
+    status: "malformed",
+    offset: declaration.length + 2,
+  });
+});
 
 it("keeps class initialization statements after a public export in bytecode order", () => {
   expect(
@@ -420,6 +499,21 @@ it("keeps function slots separate from later writes on the exported class", () =
       "}",
       "(DynamicMethods).first = AVM2.newfunction(5);",
       "(DynamicMethods).second = AVM2.newfunction(6);",
+    ].join("\n"),
+  });
+});
+
+it("keeps static function exports after debug positions", () => {
+  const position = [0xf0, 1];
+  expect(
+    staticScript([...position, ...installFirst, ...position, ...installSecond]),
+  ).toEqual({
+    status: "inferred",
+    source: [
+      "class DynamicMethods extends Object {",
+      "  static var first:Function = AVM2.newfunction(3);",
+      "  static var second:Function = AVM2.newfunction(4);",
+      "}",
     ].join("\n"),
   });
 });

@@ -4,7 +4,7 @@ import { expect, it } from "vitest";
 
 import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
-import { buildNro } from "../domain/switchExecutable.fixture.js";
+import { buildNro, buildNso } from "../domain/switchExecutable.fixture.js";
 import { SwitchExecutableArtifactReader } from "./SwitchExecutableArtifactReader.js";
 
 const ICON = Buffer.from("icon-bytes");
@@ -124,4 +124,132 @@ it("counts only file bytes when an asset range starts past the end of the file",
   expect(limitations).toContain(
     `NRO has ${String(image.length - nacpStart)} byte(s) in 1 range(s) between the ASET header and its declared asset ranges, the first at offset ${String(nacpStart)}; they are not interpreted.`,
   );
+});
+
+const GAP = Buffer.alloc(0x40, 0xa5);
+
+const insertAt = (
+  image: Buffer,
+  at: number,
+  offsetFields: readonly number[],
+) => {
+  const gapped = Buffer.concat([
+    image.subarray(0, at),
+    GAP,
+    image.subarray(at),
+  ]);
+  for (const field of offsetFields)
+    gapped.writeUInt32LE(gapped.readUInt32LE(field) + GAP.length, field);
+  return gapped;
+};
+
+const imageCoverage = async (
+  name: `${string}.${"nso" | "nro"}`,
+  image: Buffer,
+) => {
+  const path = await createTestTempFile("rea-switch-interior-", name, image);
+  const snapshot = await scanCanonicalArtifactInventory(path);
+  const reader = new SwitchExecutableArtifactReader(
+    path,
+    name.endsWith(".nso") ? "nso" : "nro",
+  );
+  let limitations: readonly string[] | undefined;
+  try {
+    for await (const _entry of reader.entries(undefined, {
+      onCoverage: (coverage) => (limitations = coverage.limitations),
+    }));
+  } finally {
+    await reader.close();
+  }
+  return { status: snapshot.coverage.status, limitations };
+};
+
+it("reports bytes between NSO stored segments as unknown coverage", async () => {
+  const image = buildNso({ compress: [false, false, false] });
+  const gapOffset = image.readUInt32LE(0x10) + image.readUInt32LE(0x60);
+  const coverage = await imageCoverage(
+    "gap.nso",
+    insertAt(image, gapOffset, [0x20, 0x30]),
+  );
+  expect(coverage).toEqual({
+    status: "unknown",
+    limitations: [
+      `NSO has 64 byte(s) in 1 range(s) between the header, the module name and the stored segments, the first at offset ${String(gapOffset)}; they were not explained or exposed as entries.`,
+    ],
+  });
+});
+
+it.each([
+  [
+    "between text and rodata",
+    (image: Buffer) => image.readUInt32LE(0x20) + image.readUInt32LE(0x24),
+    [0x18, 0x28, 0x30],
+  ],
+  [
+    "after data inside the declared size",
+    (image: Buffer) => image.length,
+    [0x18],
+  ],
+] as const)(
+  "reports NRO image bytes %s as unknown coverage",
+  async (_where, gapAt, fields) => {
+    const image = buildNro();
+    const gapOffset = gapAt(image);
+    const coverage = await imageCoverage(
+      "gap.nro",
+      insertAt(image, gapOffset, fields),
+    );
+    expect(coverage).toEqual({
+      status: "unknown",
+      limitations: [
+        `NRO has 64 byte(s) in 1 range(s) inside its declared image that no segment covers, the first at offset ${String(gapOffset)}; they are not interpreted.`,
+      ],
+    });
+  },
+);
+
+it.each([
+  [
+    "gap.nso",
+    () => {
+      const image = buildNso({ compress: [false, false, false] });
+      const at = image.readUInt32LE(0x10) + image.readUInt32LE(0x60);
+      return { at, image: insertAt(image, at, [0x20, 0x30]) };
+    },
+    "between the header, the module name and the stored segments",
+    "they were not explained or exposed as entries.",
+  ],
+  [
+    "gap.nro",
+    () => {
+      const image = buildNro();
+      const at = image.readUInt32LE(0x20) + image.readUInt32LE(0x24);
+      return { at, image: insertAt(image, at, [0x18, 0x28, 0x30]) };
+    },
+    "inside its declared image that no segment covers",
+    "they are not interpreted.",
+  ],
+] as const)(
+  "counts only present bytes when %s ends inside an interior gap",
+  async (name, build, where, outcome) => {
+    const { at, image } = build();
+    const coverage = await imageCoverage(name, image.subarray(0, at + 4));
+    expect(coverage.status).toBe("unknown");
+    expect(coverage.limitations).toContain(
+      `${name.endsWith(".nso") ? "NSO" : "NRO"} has 4 byte(s) in 1 range(s) ${where}, the first at offset ${String(at)}; ${outcome}`,
+    );
+  },
+);
+
+it("keeps contiguous NSO and NRO images complete", async () => {
+  expect(
+    await imageCoverage(
+      "plain.nso",
+      buildNso({ compress: [false, false, false] }),
+    ),
+  ).toEqual({ status: "complete", limitations: [] });
+  expect(await imageCoverage("plain.nro", buildNro())).toEqual({
+    status: "complete",
+    limitations: [],
+  });
 });

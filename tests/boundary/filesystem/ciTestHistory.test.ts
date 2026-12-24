@@ -1,9 +1,10 @@
-import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { expect, it } from "vitest";
 
+import { writeCommandStub } from "../../fixtures/shellStub.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { executeWorkflowFixture } from "../../support/workflowGit.js";
 
@@ -164,9 +165,8 @@ async function invoke(
   await writeResponses(directory, artifacts, runs, options);
   await writeFile(output, "");
   await writeFile(calls, "");
-  const fakeGh = join(fakeBin, "gh");
-  await writeFile(
-    fakeGh,
+  await writeCommandStub(
+    join(fakeBin, "gh"),
     [
       "#!/bin/sh",
       'printf \'%s\\n\' "$*" >> "$GH_API_CALLS"',
@@ -202,7 +202,6 @@ async function invoke(
       "",
     ].join("\n"),
   );
-  await chmod(fakeGh, 0o755);
   const result = await executeWorkflowFixture(process.execPath, [script], {
     cwd: directory,
     env: {
