@@ -44,6 +44,35 @@ const workflow = async (filename?: string) =>
     })
     .parse(await readWorkflow(filename));
 
+it("reuses the selected build and saves no npm cache in provider lanes", async () => {
+  const { runs } = z
+    .object({
+      runs: z.object({
+        steps: z.array(
+          z.object({
+            uses: z.string().optional(),
+            with: z.record(z.string(), z.unknown()).optional(),
+          }),
+        ),
+      }),
+    })
+    .parse(
+      parse(
+        await readRepoFile(
+          "../../../.github/actions/prepare-provider-verification/action.yml",
+        ),
+      ),
+    );
+  const stepUsing = (action: string) =>
+    runs.steps.find(({ uses }) => uses === action)?.with;
+  expect(stepUsing("./.github/actions/npm-cache")?.save ?? "false").toBe(
+    "false",
+  );
+  expect(stepUsing("./.github/actions/portable-build-cache")).toEqual({
+    build_cache_artifact: "${{ inputs.build_cache_artifact }}",
+  });
+});
+
 const action = async (name: string): Promise<unknown> =>
   parse(await readRepoFile(`../../../.github/actions/${name}/action.yml`));
 
