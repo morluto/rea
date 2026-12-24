@@ -177,6 +177,40 @@ processor-defined labels. `ARMCortex.pspec` names the vector table at
 at base `0x0` its names would cover the table and the code after it. The load
 image attests that the seeded entry is the only one.
 
+#### Functions that nothing calls directly
+
+Firmware keeps many functions that no instruction calls: interrupt handlers,
+callbacks, C++ virtual functions and command handlers. Newer compilers also jump
+to a function in place of a call when it is the last thing that a function does.
+REA makes two changes to Ghidra's analysis of a load that names an
+`architecture_variant`:
+
+- **A pointer to code.** After Ghidra's analysis, REA adds a function where data
+  or an instruction holds an odd (Thumb) address and the code there decodes. It
+  then lets Ghidra analyze the new code and looks again. It looks only between
+  functions that decoded code calls, at most 64 KiB apart, so text and constants
+  that happen to decode are left alone.
+- **A jump to another function.** REA turns on Ghidra's `Assume Contiguous
+  Functions Only` option of `Shared Return Calls`, so a jump past the start of
+  another function counts as a call. A function that a compiler stored in two parts
+  is listed as two. REA leaves the option off for `armv6-m`, which has no long
+  jump. Your own
+  [`REA_GHIDRA_ANALYZER_OPTIONS`](../getting-started/installation.md#ghidra-import-language-and-analysis-seeds)
+  are applied after this one and win.
+
+A session limitation gives the number of functions added. An added start has no
+proof beyond the pointer, so a few can be wrong. REA leaves out two kinds of
+address:
+
+- **Switch cases.** These are code addresses in a table right after the instruction
+  that jumps through it. Where Ghidra has not followed such a table, REA has the
+  decompiler read it, and the cases become part of their function.
+- **Values that end in `001`.** They are often plain numbers.
+
+A function can still be missing when nothing decoded points to it. Some compilers,
+such as IAR and Keil, compress the initial values of variables, and REA does not
+read pointers there.
+
 `npm run verify:ghidra:cortex-m` checks this lane against real Ghidra 12.2
 with source-owned fixtures and LLVM as the decoding oracle; see
 [testing lanes](../testing-lanes.md).

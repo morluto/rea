@@ -14,6 +14,7 @@ import {
 import { copyExistingGhidraProject } from "./GhidraProjectSnapshot.js";
 import type { ArtifactResourceScope } from "../resources/index.js";
 import { GHIDRA_BRIDGE_SOURCES } from "./GhidraBridgeSources.js";
+import type { GhidraThumbFunctionDiscovery } from "./GhidraThumbFunctions.js";
 import {
   snapshotGhidraAnalysisSeeds,
   type GhidraSeedCommitment,
@@ -249,6 +250,7 @@ export interface GhidraHeadlessLauncherOptions {
   readonly dosMz?: true;
   readonly dosCom?: { readonly loader: "ComLoader" | "BinaryLoader" };
   readonly rawBinary?: GhidraRawBinaryImport;
+  readonly thumbFunctions?: GhidraThumbFunctionDiscovery;
   readonly gamecubeDol?: {
     readonly languageId: string;
     readonly compilerSpecId?: string;
@@ -510,6 +512,9 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
         ...(this.options.rawBinary === undefined
           ? {}
           : { rawBinary: this.options.rawBinary }),
+        ...(this.options.thumbFunctions === undefined
+          ? {}
+          : { thumbFunctions: this.options.thumbFunctions }),
         ...(this.options.elfImageBase === undefined
           ? {}
           : { elfImageBase: this.options.elfImageBase }),
@@ -852,6 +857,7 @@ export interface GhidraHeadlessArgumentOptions {
   readonly dosMz?: true;
   readonly dosCom?: { readonly loader: "ComLoader" | "BinaryLoader" };
   readonly rawBinary?: GhidraRawBinaryImport;
+  readonly thumbFunctions?: GhidraThumbFunctionDiscovery;
   readonly gamecubeDol?: {
     readonly languageId: string;
     readonly compilerSpecId?: string;
@@ -1144,6 +1150,16 @@ export const ghidraHeadlessArguments = (
             ? "language-default"
             : `${rawBinary.entryContext.register}=${rawBinary.entryContext.value}`,
         ]),
+    ...(options.thumbFunctions?.shared_returns !== "contiguous-functions"
+      ? []
+      : [
+          "-preScript",
+          scriptPath.join(
+            bridgeDirectory,
+            GHIDRA_BRIDGE_SOURCES.thumbFunctions,
+          ),
+          options.thumbFunctions.shared_returns,
+        ]),
     ...(gamecubeDol === undefined
       ? []
       : [
@@ -1192,6 +1208,16 @@ export const ghidraHeadlessArguments = (
             GHIDRA_BRIDGE_SOURCES.analyzerOptions,
           ),
           options.analyzerOptionsPath,
+        ]),
+    ...(options.thumbFunctions === undefined
+      ? []
+      : [
+          "-postScript",
+          scriptPath.join(
+            bridgeDirectory,
+            GHIDRA_BRIDGE_SOURCES.thumbFunctions,
+          ),
+          options.thumbFunctions.policy,
         ]),
     ...(existing !== undefined ||
     options.packedProgramPath !== undefined ||

@@ -130,6 +130,11 @@ import {
   ghidraXtensaExistingProjectLimitations,
   isGhidraXtensaCall0Target,
 } from "./GhidraXtensaProfile.js";
+import {
+  ghidraThumbFunctionDiscovery,
+  ghidraThumbReferencedFunctionFailure,
+  ghidraThumbReferencedFunctionLimitations,
+} from "./GhidraThumbFunctions.js";
 import { ghidraPePdbLimitations } from "./GhidraPeProfile.js";
 import {
   ghidraKnownProviderDefectLimitations,
@@ -633,6 +638,13 @@ export const createGhidraProviderClient = (input: {
     ...ghidraMipsSoftFloatLimitations(softFloat),
   ];
   const call0Limitations: string[] = [...ghidraXtensaCall0Limitations(call0)];
+  const thumbFunctions =
+    target.format === "raw-binary"
+      ? ghidraThumbFunctionDiscovery(target.rawLoad.architectureVariant)
+      : undefined;
+  const thumbLimitations: string[] = [
+    ...ghidraThumbReferencedFunctionLimitations(thumbFunctions),
+  ];
   const riscvPolicyLimitations: string[] = [
     ...ghidraRiscvLoadPreparationLimitations(riscvLoadPreparation),
     ...ghidraRiscvCallingConventionLimitations(riscvCallingConvention),
@@ -834,6 +846,7 @@ export const createGhidraProviderClient = (input: {
                 : {}),
             },
           }),
+      ...(thumbFunctions === undefined ? {} : { thumbFunctions }),
       ...(target.format === "gamecube-dol"
         ? {
             gamecubeDol: {
@@ -1061,7 +1074,11 @@ export const createGhidraProviderClient = (input: {
           riscvCallingConvention,
           info.riscv_calling_convention,
         ) ??
-        ghidraXtensaCall0Failure(call0, info.xtensa_calling_convention);
+        ghidraXtensaCall0Failure(call0, info.xtensa_calling_convention) ??
+        ghidraThumbReferencedFunctionFailure(
+          thumbFunctions,
+          info.thumb_referenced_functions,
+        );
       extensionFailure =
         ghidraExtensionFailure(
           extensions,
@@ -1107,6 +1124,15 @@ export const createGhidraProviderClient = (input: {
           ...ghidraXtensaCall0Limitations(
             call0,
             info.xtensa_calling_convention,
+          ),
+        );
+      if (extensionFailure === undefined)
+        thumbLimitations.splice(
+          0,
+          thumbLimitations.length,
+          ...ghidraThumbReferencedFunctionLimitations(
+            thumbFunctions,
+            info.thumb_referenced_functions,
           ),
         );
       if (extensionFailure === undefined)
@@ -1192,6 +1218,7 @@ export const createGhidraProviderClient = (input: {
       ...softFloatLimitations,
       ...riscvPolicyLimitations,
       ...call0Limitations,
+      ...thumbLimitations,
       ...ghidraExtensionLimitations(extensions),
       ...seedLimitations,
       ...disabledAnalyzerLimitations,

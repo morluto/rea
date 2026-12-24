@@ -16,6 +16,7 @@ import {
   GHIDRA_RISCV_LOAD_PREPARATION,
   GHIDRA_RISCV_REFUSAL_MAX_LENGTH,
 } from "./GhidraRiscvProfile.js";
+import { GHIDRA_THUMB_REFERENCED_FUNCTIONS } from "./GhidraThumbFunctions.js";
 import { GHIDRA_XTENSA_CALL0_PROTOTYPE } from "./GhidraXtensaProfile.js";
 import { isRecord } from "../kernel/isRecord.js";
 
@@ -119,6 +120,14 @@ const sessionInfoSchema = z
         definitions: z.int().nonnegative(),
       })
       .strict()
+      .optional(),
+    thumb_referenced_functions: z
+      .strictObject({
+        policy: z.literal(GHIDRA_THUMB_REFERENCED_FUNCTIONS),
+        added: z.int().nonnegative(),
+        switch_targets: z.int().nonnegative(),
+        finished: z.boolean(),
+      })
       .optional(),
     riscv_calling_convention: z
       .union([

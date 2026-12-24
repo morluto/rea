@@ -1,0 +1,266 @@
+import com.google.gson.JsonObject;
+import ghidra.app.cmd.function.CreateFunctionCmd;
+import ghidra.app.cmd.function.DecompilerSwitchAnalysisCmd;
+import ghidra.app.decompiler.DecompInterface;
+import ghidra.app.decompiler.DecompileResults;
+import ghidra.app.script.GhidraScript;
+import ghidra.app.util.PseudoDisassembler;
+import ghidra.framework.options.Options;
+import ghidra.program.model.address.Address;
+import ghidra.program.model.address.AddressSetView;
+import ghidra.program.model.address.AddressSpace;
+import ghidra.program.model.listing.Function;
+import ghidra.program.model.listing.FunctionManager;
+import ghidra.program.model.listing.Instruction;
+import ghidra.program.model.listing.Listing;
+import ghidra.program.model.listing.Program;
+import ghidra.program.model.mem.Memory;
+import ghidra.program.model.mem.MemoryAccessException;
+import ghidra.program.model.mem.MemoryBlock;
+import ghidra.program.model.symbol.Reference;
+import ghidra.program.model.symbol.ReferenceManager;
+import ghidra.program.model.symbol.SourceType;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.TreeSet;
+
+public final class ReaGhidraThumbFunctions extends GhidraScript {
+  static final String REPORT_KEY = "REA Thumb referenced functions";
+  static final String POLICY = "thumb-referenced-code-v1";
+  static final String CONTIGUOUS_FUNCTIONS = "contiguous-functions";
+  private static final String CONTIGUOUS_FUNCTIONS_OPTION =
+      "Shared Return Calls.Assume Contiguous Functions Only";
+  private static final int MAX_ROUNDS = 16;
+  private static final int DECODER_WINDOW_BYTES = 8;
+  private static final int SWITCH_DECOMPILE_SECONDS = 60;
+  private static final int CALLED_CODE_GAP_BYTES = 64 * 1024;
+  private static final int ROUND_NUMBER_MASK = 0xfff;
+  private static final int PUSH_MASK = 0xff00;
+  private static final int PUSH_WITH_LR = 0xb500;
+  private static final int WIDE_PUSH = 0xe92d;
+  private static final int WIDE_PUSH_LR = 0x4000;
+  private static final int REGISTER_MASK = 0xfff0;
+  private static final int LOAD_PC = 0xf850;
+  private static final int LOAD_PC_INDEXED_BY_WORD = 0xf020;
+  private static final long WORD_MASK = 0xffffffffL;
+
+  private Memory memory;
+  private Listing listing;
+  private FunctionManager functions;
+  private ReferenceManager references;
+  private AddressSpace space;
+  private PseudoDisassembler decoder;
+  private TreeSet<Long> called;
+  private Set<Address> switchTargets;
+  private TreeSet<Address> tableJumps;
+
+  @Override
+  public void run() throws Exception {
+    String processor = currentProgram.getLanguage().getProcessor().toString();
+    if (!processor.equals("ARM"))
+      throw new IllegalStateException(
+          "Thumb functions require an ARM M-profile program, not " + processor);
+    String[] arguments = getScriptArgs();
+    String step = arguments.length == 1 ? arguments[0] : "";
+    switch (step) {
+      case CONTIGUOUS_FUNCTIONS -> treatLongJumpsAsCalls();
+      case POLICY -> addReferencedFunctions();
+      default -> throw new IllegalArgumentException(
+          "Thumb functions require one step: " + CONTIGUOUS_FUNCTIONS + " or " + POLICY);
+    }
+  }
+
+  private void treatLongJumpsAsCalls() {
+    Options options = currentProgram.getOptions(Program.ANALYSIS_PROPERTIES);
+    if (!options.isRegistered(CONTIGUOUS_FUNCTIONS_OPTION))
+      throw new IllegalStateException(
+          "Ghidra did not register the option " + CONTIGUOUS_FUNCTIONS_OPTION);
+    options.setBoolean(CONTIGUOUS_FUNCTIONS_OPTION, true);
+  }
+
+  private void addReferencedFunctions() throws Exception {
+    memory = currentProgram.getMemory();
+    listing = currentProgram.getListing();
+    functions = currentProgram.getFunctionManager();
+    references = currentProgram.getReferenceManager();
+    space = currentProgram.getAddressFactory().getDefaultAddressSpace();
+    int added = 0;
+    int rounds = 0;
+    boolean finished = false;
+    while (!finished && rounds < MAX_ROUNDS) {
+      int created = addRound();
+      if (created > 0) analyzeChanges(currentProgram);
+      boolean resolved = resolveSwitches();
+      if (resolved) analyzeChanges(currentProgram);
+      finished = created == 0 && !resolved;
+      added += created;
+      rounds += 1;
+    }
+    JsonObject report = new JsonObject();
+    report.addProperty("policy", POLICY);
+    report.addProperty("added", added);
+    report.addProperty("switch_targets", switchTargets.size());
+    report.addProperty("finished", finished);
+    currentProgram.getOptions(Program.PROGRAM_INFO).setString(REPORT_KEY, report.toString());
+    println("REA Thumb referenced functions: added=" + added + " switch_targets="
+        + switchTargets.size() + " rounds=" + rounds + " finished=" + finished);
+  }
+
+  private int addRound() throws Exception {
+    decoder = new PseudoDisassembler(currentProgram);
+    called = calledFunctions();
+    switchTargets = new HashSet<>();
+    tableJumps = new TreeSet<>();
+    int created = 0;
+    for (Address target : referencedCode()) {
+      monitor.checkCancelled();
+      if (!isUnclaimed(target) || !looksLikeFunction(target)) continue;
+      if (listing.getInstructionAt(target) == null && !disassemble(target)) continue;
+      AddressSetView body = CreateFunctionCmd.getFunctionBody(currentProgram, target, monitor);
+      if (body.isEmpty() || functions.getFunctionsOverlapping(body).hasNext()) continue;
+      if (new CreateFunctionCmd(null, target, body, SourceType.ANALYSIS)
+              .applyTo(currentProgram, monitor)) created += 1;
+    }
+    return created;
+  }
+
+  private boolean resolveSwitches() throws Exception {
+    boolean resolved = false;
+    DecompInterface decompiler = new DecompInterface();
+    try {
+      if (!decompiler.openProgram(currentProgram))
+        throw new IllegalStateException("Decompiler refused the program: "
+            + decompiler.getLastMessage());
+      for (Address location : tableJumps) {
+        monitor.checkCancelled();
+        Instruction jump = listing.getInstructionAt(location);
+        Function function = functions.getFunctionContaining(location);
+        if (jump == null || function == null || jump.getFlows().length > 0) continue;
+        DecompileResults results =
+            decompiler.decompileFunction(function, SWITCH_DECOMPILE_SECONDS, monitor);
+        if (results.getHighFunction() == null) continue;
+        new DecompilerSwitchAnalysisCmd(results).applyTo(currentProgram, monitor);
+        resolved |= jump.getFlows().length > 0;
+      }
+    } finally {
+      decompiler.dispose();
+    }
+    return resolved;
+  }
+
+  private TreeSet<Long> calledFunctions() {
+    TreeSet<Long> entries = new TreeSet<>();
+    for (Function function : functions.getFunctions(true)) {
+      Address entry = function.getEntryPoint();
+      if (entry.getAddressSpace().equals(space) && isCalled(entry)) entries.add(entry.getOffset());
+    }
+    return entries;
+  }
+
+  private boolean isCalled(Address entry) {
+    if (currentProgram.getSymbolTable().isExternalEntryPoint(entry)) return true;
+    for (Reference reference : references.getReferencesTo(entry))
+      if (reference.getReferenceType().isCall()
+          && listing.getInstructionAt(reference.getFromAddress()) != null) return true;
+    return false;
+  }
+
+  private TreeSet<Address> referencedCode() throws Exception {
+    TreeSet<Address> targets = new TreeSet<>();
+    for (MemoryBlock block : memory.getBlocks())
+      if (block.isInitialized() && block.getStart().getAddressSpace().equals(space))
+        collectPointers(block, targets);
+    for (Address pointer :
+        references.getReferenceDestinationIterator(currentProgram.getMinAddress(), true)) {
+      monitor.checkCancelled();
+      if (!pointer.getAddressSpace().equals(space)) continue;
+      Address target = thumbTarget(pointer.getOffset());
+      if (target != null && isInstructionData(pointer)) targets.add(target);
+    }
+    return targets;
+  }
+
+  private void collectPointers(MemoryBlock block, Set<Address> targets) throws Exception {
+    byte[] bytes = new byte[Math.toIntExact(block.getSize())];
+    if (block.getBytes(block.getStart(), bytes) != bytes.length)
+      throw new IllegalStateException("Short read of memory block " + block.getName());
+    boolean inSwitchTable = false;
+    for (int at = (int) (-block.getStart().getOffset() & 3);
+        at + Integer.BYTES <= bytes.length; at += Integer.BYTES) {
+      monitor.checkCancelled();
+      Address location = block.getStart().add(at);
+      Address target = thumbTarget(word(bytes, at) & WORD_MASK);
+      if (target == null || listing.getInstructionContaining(location) != null) {
+        inSwitchTable = false;
+        continue;
+      }
+      int jump = tableJumpBefore(bytes, at);
+      if (jump >= 0) {
+        inSwitchTable = true;
+        tableJumps.add(block.getStart().add(jump));
+      }
+      if (!inSwitchTable) targets.add(target);
+      else if (isUnclaimed(target)) switchTargets.add(target);
+    }
+  }
+
+  private static int tableJumpBefore(byte[] bytes, int table) {
+    for (int at = table - Integer.BYTES; at >= 0 && at >= table - Integer.BYTES - Short.BYTES;
+        at -= Short.BYTES)
+      if ((halfword(bytes, at) & REGISTER_MASK) == LOAD_PC
+          && (halfword(bytes, at + Short.BYTES) & REGISTER_MASK) == LOAD_PC_INDEXED_BY_WORD)
+        return at;
+    return -1;
+  }
+
+  private Address thumbTarget(long pointer) {
+    if ((pointer & 1) == 0 || (pointer & ROUND_NUMBER_MASK) == 1) return null;
+    Address target = space.getAddress(pointer - 1);
+    MemoryBlock block = memory.getBlock(target);
+    if (block == null || !block.isInitialized() || !block.isExecute()) return null;
+    Long next = called.higher(target.getOffset());
+    if (next == null || next > block.getEnd().getOffset()) return null;
+    Long previous = called.floor(target.getOffset());
+    long start = block.getStart().getOffset();
+    long gap = next - (previous == null ? start : Math.max(previous, start));
+    return gap <= CALLED_CODE_GAP_BYTES ? target : null;
+  }
+
+  private boolean isInstructionData(Address destination) {
+    for (Reference reference : references.getReferencesTo(destination))
+      if (reference.getReferenceType().isData()
+          && listing.getInstructionAt(reference.getFromAddress()) != null) return true;
+    return false;
+  }
+
+  private boolean isUnclaimed(Address target) {
+    Instruction instruction = listing.getInstructionContaining(target);
+    return functions.getFunctionContaining(target) == null
+        && listing.getDefinedDataContaining(target) == null
+        && (instruction == null || instruction.getAddress().equals(target));
+  }
+
+  private boolean looksLikeFunction(Address target) {
+    long left = memory.getBlock(target).getEnd().subtract(target) + 1;
+    return left < DECODER_WINDOW_BYTES || pushesReturnAddress(target)
+        || decoder.isValidSubroutine(target, true);
+  }
+
+  private boolean pushesReturnAddress(Address target) {
+    try {
+      int first = Short.toUnsignedInt(memory.getShort(target));
+      return (first & PUSH_MASK) == PUSH_WITH_LR
+          || first == WIDE_PUSH && (memory.getShort(target.add(Short.BYTES)) & WIDE_PUSH_LR) != 0;
+    } catch (MemoryAccessException shortRead) {
+      return false;
+    }
+  }
+
+  private static int word(byte[] bytes, int at) {
+    return halfword(bytes, at) | halfword(bytes, at + Short.BYTES) << Short.SIZE;
+  }
+
+  private static int halfword(byte[] bytes, int at) {
+    return Byte.toUnsignedInt(bytes[at]) | Byte.toUnsignedInt(bytes[at + 1]) << Byte.SIZE;
+  }
+}

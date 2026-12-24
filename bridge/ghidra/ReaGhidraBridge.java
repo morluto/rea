@@ -786,6 +786,9 @@ public final class ReaGhidraBridge extends HeadlessScript {
         String call0 = currentProgram.getOptions(ghidra.program.model.listing.Program.PROGRAM_INFO)
             .getString("REA Xtensa calling convention", null);
         if (call0 != null) result.add("xtensa_calling_convention", JsonParser.parseString(call0));
+        String thumbFunctions = currentProgram.getOptions(ghidra.program.model.listing.Program.PROGRAM_INFO)
+            .getString("REA Thumb referenced functions", null);
+        if (thumbFunctions != null) result.add("thumb_referenced_functions", JsonParser.parseString(thumbFunctions));
         String riscvCallingConvention = currentProgram.getOptions(ghidra.program.model.listing.Program.PROGRAM_INFO)
             .getString("REA RISC-V calling convention", null);
         if (riscvCallingConvention != null) result.add("riscv_calling_convention", JsonParser.parseString(riscvCallingConvention));

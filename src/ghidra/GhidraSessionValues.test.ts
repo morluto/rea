@@ -172,6 +172,36 @@ describe("Ghidra Xtensa call0 prototype report", () => {
   });
 });
 
+describe("Ghidra Thumb referenced function report", () => {
+  const valid = {
+    policy: "thumb-referenced-code-v1",
+    added: 5,
+    switch_targets: 2,
+    finished: true,
+  };
+  it("accepts the committed policy outcome", () => {
+    const parsed = parseGhidraSessionInfo(
+      { ...session(), thumb_referenced_functions: valid },
+      expected,
+    );
+    if (!parsed.ok) throw parsed.error;
+    expect(parsed.value.thumb_referenced_functions).toEqual(valid);
+  });
+  it.each([
+    ["another policy", { ...valid, policy: "ilp32-prototype-v1" }],
+    ["a negative count", { ...valid, added: -1 }],
+    ["no outcome", { policy: valid.policy, added: 5, switch_targets: 2 }],
+    ["an undeclared field", { ...valid, skipped: 0 }],
+  ])("rejects %s", (_label, report) => {
+    expect(
+      parseGhidraSessionInfo(
+        { ...session(), thumb_referenced_functions: report },
+        expected,
+      ).ok,
+    ).toBe(false);
+  });
+});
+
 describe("Ghidra RISC-V calling-convention report", () => {
   const valid = {
     policy: "ilp32-prototype-v1",

@@ -42,6 +42,7 @@ import {
   ghidraRawBinaryLanguage,
   ghidraVariantProcessorLabels,
 } from "./GhidraRawBinaryLanguage.js";
+import { ghidraThumbFunctionDiscovery } from "./GhidraThumbFunctions.js";
 import { isLegacyRawLoad, rawLoadIdentity } from "../domain/rawBinary.js";
 import {
   GHIDRA_GAMECUBE_DOL_LANGUAGE,
@@ -220,6 +221,9 @@ export const resolveGhidraAnalysisProfile = async (
     const processorLabels = ghidraVariantProcessorLabels(
       rawLoad.architectureVariant,
     );
+    const thumbFunctions = ghidraThumbFunctionDiscovery(
+      rawLoad.architectureVariant,
+    );
     return Promise.resolve(
       ok({
         profile: createProfile({
@@ -240,6 +244,9 @@ export const resolveGhidraAnalysisProfile = async (
           ...(processorLabels === undefined
             ? {}
             : { processor_labels: processorLabels }),
+          ...(thumbFunctions === undefined
+            ? {}
+            : { thumb_function_discovery: { ...thumbFunctions } }),
           ...analyzerParameters,
         }),
       }),

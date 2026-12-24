@@ -47,7 +47,12 @@ const LEGACY_RAW_LOADS = [
   ["8051", "0x0"],
 ] as const;
 
-const RAW_LOAD_KEYS = ["raw_load", "entry_context", "processor_labels"];
+const RAW_LOAD_KEYS = [
+  "raw_load",
+  "entry_context",
+  "processor_labels",
+  "thumb_function_discovery",
+];
 
 const raw = (
   architecture: Extract<BinaryTarget, { format: "raw-binary" }>["architecture"],
@@ -206,6 +211,11 @@ describe("M-profile raw-binary analysis profile", () => {
         compiler_spec_id: "default",
         entry_context: "thumb-tmode-1-before-analysis",
         processor_labels: "not-applied",
+        thumb_function_discovery: {
+          policy: "thumb-referenced-code-v1",
+          shared_returns:
+            variant === "armv6-m" ? "ghidra-default" : "contiguous-functions",
+        },
         raw_load: {
           version: 1,
           base_address: "0x8000000",

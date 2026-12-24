@@ -13,4 +13,5 @@ export const GHIDRA_BRIDGE_SOURCES = Object.freeze({
   mipsSoftFloat: "ReaGhidraMipsSoftFloat.java",
   xtensaCall0: "ReaGhidraXtensaCall0.java",
   riscvCallingConvention: "ReaGhidraRiscvCallingConvention.java",
+  thumbFunctions: "ReaGhidraThumbFunctions.java",
 } as const);

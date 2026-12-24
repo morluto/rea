@@ -724,7 +724,11 @@ installation and LLVM with Thumb targets and the Cortex-M55 CPU (`clang` and `ll
   low-overhead loop around the MVE instructions `vldrw`, `vctp` and `vstrw`.
   Ghidra 12.1.4 does not follow the loop's exits, so for this image the lane
   requires the code after the loop to stay undisassembled, records both loop
-  branches' flow, and checks that the results report the limitation.
+  branches' flow, and checks that the results report the limitation;
+- an `armv7e-m` image with three functions that only a pointer reaches, one of
+  them with a switch table, one that only a jump reaches, and text at an odd
+  address that decodes as code. The function list must hold every function and
+  nothing else, and no switch case may be left over.
 
 LLVM assembles each fixture's annotated source to the same bytes and names each
 instruction, with `-mcpu=cortex-m55 -mfloat-abi=hard` for the MVE fixture;

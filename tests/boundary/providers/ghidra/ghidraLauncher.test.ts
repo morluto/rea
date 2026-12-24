@@ -207,6 +207,9 @@ describe("Ghidra raw-binary loader", () => {
       "0x8000000",
       "language-default",
     ]);
+    expect(arguments_).not.toContain(
+      join("/package/bridge", "ReaGhidraThumbFunctions.java"),
+    );
     expect(prepare).toBeLessThan(arguments_.indexOf("-postScript"));
     expect(arguments_).toContain("-readOnly");
     expect(arguments_).toContain("-deleteProject");
@@ -229,6 +232,10 @@ describe("Ghidra raw-binary loader", () => {
         entryContext: { register: "TMode", value: "0x1" },
         applyProcessorLabels: false,
       },
+      thumbFunctions: {
+        policy: "thumb-referenced-code-v1",
+        shared_returns: "contiguous-functions",
+      },
     });
     expectOptions(arguments_, [
       ["-loader", "BinaryLoader"],
@@ -238,12 +245,23 @@ describe("Ghidra raw-binary loader", () => {
       ["-cspec", "default"],
     ]);
     const prepare = arguments_.indexOf("-preScript");
-    expect(arguments_.slice(prepare + 1, prepare + 6)).toEqual([
+    expect(arguments_.slice(prepare + 1, prepare + 9)).toEqual([
       join("/package/bridge", "ReaGhidraPrepareRaw.java"),
       "ARM:LE:32:v8-m",
       "0x8000000",
       "0x80001c4",
       "TMode=0x1",
+      "-preScript",
+      join("/package/bridge", "ReaGhidraThumbFunctions.java"),
+      "contiguous-functions",
+    ]);
+    const referenced = arguments_.indexOf("-postScript");
+    expect(arguments_.slice(referenced, referenced + 5)).toEqual([
+      "-postScript",
+      join("/package/bridge", "ReaGhidraThumbFunctions.java"),
+      "thumb-referenced-code-v1",
+      "-postScript",
+      join("/package/bridge", "ReaGhidraNoReturnFix.java"),
     ]);
   });
 });
