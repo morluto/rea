@@ -2390,6 +2390,7 @@
 * **ci:** share empty diagnostic lists in fast Vitest reports ([#23762](https://github.com/morluto/rea/issues/23762)) ([5e78429](https://github.com/morluto/rea/commit/5e78429a0343e5e65c976b29b710d1bf32065756))
 * **ci:** share empty diagnostic lists in full Vitest reports ([#23777](https://github.com/morluto/rea/issues/23777)) ([d497a2b](https://github.com/morluto/rea/commit/d497a2bbf4614c8db67a562298230e7a03cdf984))
 * **ci:** shorten open-ended coverage ranges in shard reports ([#23563](https://github.com/morluto/rea/issues/23563)) ([12cbd0e](https://github.com/morluto/rea/commit/12cbd0e2b7361a39524b5a377ba9303f1a486e7d))
+* **ci:** shrink full coverage shards before upload ([#23943](https://github.com/morluto/rea/issues/23943)) ([46c2149](https://github.com/morluto/rea/commit/46c2149669d9b69acdccd53e8677e531b519f2f9))
 * **ci:** skip class parsing when a source has no extends keyword ([#22233](https://github.com/morluto/rea/issues/22233)) ([8cfed61](https://github.com/morluto/rea/commit/8cfed617f4962106d771c590cb5386784655be35))
 * **ci:** skip comment scanning when source has no comment openers ([#22104](https://github.com/morluto/rea/issues/22104)) ([2fcd42e](https://github.com/morluto/rea/commit/2fcd42eee8d824dab38afd2c0e9ac3d20b35231a))
 * **ci:** skip duplicate npm audits on matching test shards ([#20774](https://github.com/morluto/rea/issues/20774)) ([29f9216](https://github.com/morluto/rea/commit/29f9216ff8800a454403e0289829fa3da9d3870c))
