@@ -135,14 +135,17 @@ const parseDocument = (
     for (const key of PACKAGE_PROPERTIES)
       if (Object.hasOwn(object, key)) fields[key] = Reflect.get(object, key);
     packageFields = Object.freeze(fields);
-    nextDeclared = ["dependencies", "devDependencies", "peerDependencies"].some(
-      (key) => {
-        const dependencies = ownField(object, key);
-        if (!isRecord(dependencies)) return false;
-        const version = ownField(dependencies, "next");
-        return typeof version === "string" && version.length > 0;
-      },
-    );
+    nextDeclared = [
+      "dependencies",
+      "devDependencies",
+      "peerDependencies",
+      "optionalDependencies",
+    ].some((key) => {
+      const dependencies = ownField(object, key);
+      if (!isRecord(dependencies)) return false;
+      const version = ownField(dependencies, "next");
+      return typeof version === "string" && version.length > 0;
+    });
   }
   return Object.freeze({
     source: snapshot.source,

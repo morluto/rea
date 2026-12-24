@@ -123,3 +123,16 @@ it("retains the nearest unavailable manifest's evidence instead of borrowing an 
     package: { path: parent.path, container_sha256: foreignContainer },
   });
 });
+
+it("recognizes a Next dependency declared as optional for source routing", () => {
+  const manifest = file(
+    "package.json",
+    '{"optionalDependencies":{"next":"16.4.2"}}',
+  );
+  const page = file("app/page.js");
+  expect(contextFor([manifest, page], new Set(["app"]))(page)).toMatchObject({
+    kind: "app-directory",
+    directory: "app",
+    package: { path: "package.json" },
+  });
+});
