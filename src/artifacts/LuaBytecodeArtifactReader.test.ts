@@ -192,6 +192,9 @@ it.each(["2.0", "2.1"] as const)(
     const snapshot = await scanCanonicalArtifactInventory(path);
     expect(snapshot.manifest.root_format).toBe("lua-bytecode");
     expect(snapshot.coverage.status).toBe("complete");
+    const limitations = snapshot.limitations.join("\n");
+    expect(limitations).toContain("LuaJIT 2.0 and 2.1");
+    expect(limitations).not.toContain("not recognized");
     expect(
       snapshot.occurrences.find((row) => row.logical_path === "."),
     ).toMatchObject({
