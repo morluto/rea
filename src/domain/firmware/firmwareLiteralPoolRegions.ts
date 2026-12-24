@@ -1009,7 +1009,13 @@ const registerFactsIntervals = (facts: ResolvedRegFacts | null): bigint => {
   return inc === singleBytes ? 1n : BigInt(dim);
 };
 
-const EMPTY_TRAIL: ReadonlySet<SvdRegItemTemplate> = new Set();
+const EMPTY_PATH: ReadonlySet<SvdRegItemTemplate> = new Set();
+
+const expandsClusterOnPath = (
+  children: readonly SvdRegItemTemplate[],
+  path: ReadonlySet<SvdRegItemTemplate>,
+): boolean =>
+  children.some((child) => child.kind === "cluster" && path.has(child));
 
 function* measureTemplateIntervalsSteps(
   item: SvdRegItemTemplate,
@@ -1021,9 +1027,7 @@ function* measureTemplateIntervalsSteps(
     readonly resolverCtx: SvdDerivedItemResolverContext;
   },
   cursor: SvdCooperativeCursor,
-  trail: ReadonlySet<SvdRegItemTemplate> = EMPTY_TRAIL,
 ): Generator<"step", bigint, void> {
-  if (trail.has(item) || trail.size > MAX_SVD_DERIVED_ITEM_DEPTH) return 0n;
   if (item.kind === "register") {
     return registerFactsIntervals(
       resolveRegisterItemFacts(
@@ -1037,18 +1041,14 @@ function* measureTemplateIntervalsSteps(
       ),
     );
   }
-  const bitsKey = env.defaultBits ?? 0;
-  if (!item.hasDerivedRef) {
-    const cached = env.cache.get(item)?.get(bitsKey);
-    if (cached !== undefined) return cached;
-  }
 
   interface ClusterMeasureFrame {
     readonly cluster: Extract<SvdRegItemTemplate, { readonly kind: "cluster" }>;
     readonly scopeItems: readonly SvdRegItemTemplate[] | null;
     readonly bits: number | null;
-    readonly path: ReadonlySet<SvdRegItemTemplate>;
-    resolved: ResolvedClusterFacts | null;
+    readonly ancestors: ReadonlySet<SvdRegItemTemplate>;
+    readonly parent: ClusterMeasureFrame | null;
+    childSum: bigint;
     entered: boolean;
   }
   const stack: ClusterMeasureFrame[] = [
@@ -1056,13 +1056,18 @@ function* measureTemplateIntervalsSteps(
       cluster: item,
       scopeItems: env.scopeItems,
       bits: env.defaultBits,
-      path: EMPTY_TRAIL,
-      resolved: null,
+      ancestors: EMPTY_PATH,
+      parent: null,
+      childSum: 0n,
       entered: false,
     },
   ];
-  const localSums = new Map<ClusterMeasureFrame, bigint>();
   let rootResult = 0n;
+  const settle = (frame: ClusterMeasureFrame, total: bigint): void => {
+    stack.pop();
+    if (frame.parent === null) rootResult = total;
+    else frame.parent.childSum += total;
+  };
 
   while (stack.length > 0) {
     cursor.stepsSinceYield += 1;
@@ -1072,109 +1077,72 @@ function* measureTemplateIntervalsSteps(
     }
     const top = stack[stack.length - 1]!;
     const topKey = top.bits ?? 0;
-    if (
-      !top.cluster.hasDerivedRef &&
-      env.cache.get(top.cluster)?.has(topKey) === true
-    ) {
-      const val = env.cache.get(top.cluster)!.get(topKey)!;
-      stack.pop();
-      if (stack.length === 0) rootResult = val;
-      continue;
-    }
-    if (!top.entered) {
-      top.entered = true;
-      top.resolved = resolveClusterItemFacts(
-        top.cluster,
-        {
-          scopeItems: top.scopeItems,
-          peripheral: env.peripheral,
-          defaultBits: top.bits,
-        },
-        env.resolverCtx,
-      );
-      if (top.resolved === null) {
-        localSums.set(top, 0n);
-        stack.pop();
-        if (stack.length === 0) rootResult = 0n;
-        continue;
-      }
-      const effBits = top.resolved.clusterBits;
-      const children = top.resolved.children;
-      const childPath = new Set(top.path).add(top.cluster);
-      for (let i = children.length - 1; i >= 0; i -= 1) {
-        const ch = children[i]!;
-        if (ch.kind === "cluster") {
-          if (childPath.has(ch)) continue;
-          const chKey = effBits ?? 0;
-          if (ch.hasDerivedRef || env.cache.get(ch)?.has(chKey) !== true) {
-            stack.push({
-              cluster: ch,
-              scopeItems: children,
-              bits: effBits,
-              path: childPath,
-              resolved: null,
-              entered: false,
-            });
-          }
+    if (top.entered) {
+      const total = BigInt(top.cluster.dim) * top.childSum;
+      if (!top.cluster.hasDerivedRef) {
+        let byBits = env.cache.get(top.cluster);
+        if (byBits === undefined) {
+          byBits = new Map<number, bigint>();
+          env.cache.set(top.cluster, byBits);
         }
+        byBits.set(topKey, total);
       }
+      settle(top, total);
       continue;
     }
-    stack.pop();
-    const resolved = top.resolved!;
-    const effBits = resolved.clusterBits;
-    const children = resolved.children;
-    const childPath = new Set(top.path).add(top.cluster);
-    let childSum = 0n;
-    for (const ch of children) {
+    const cached = top.cluster.hasDerivedRef
+      ? undefined
+      : env.cache.get(top.cluster)?.get(topKey);
+    if (cached !== undefined) {
+      settle(top, cached);
+      continue;
+    }
+    top.entered = true;
+    const resolved = resolveClusterItemFacts(
+      top.cluster,
+      {
+        scopeItems: top.scopeItems,
+        peripheral: env.peripheral,
+        defaultBits: top.bits,
+      },
+      env.resolverCtx,
+    );
+    const path = new Set(top.ancestors).add(top.cluster);
+    if (resolved === null || expandsClusterOnPath(resolved.children, path)) {
+      settle(top, 0n);
+      continue;
+    }
+    const { children, clusterBits } = resolved;
+    for (const child of children) {
       cursor.stepsSinceYield += 1;
       if (cursor.stepsSinceYield >= SVD_COOPERATIVE_STEP) {
         cursor.stepsSinceYield = 0;
         yield "step";
       }
-      if (ch.kind === "register") {
-        childSum += registerFactsIntervals(
+      if (child.kind === "register") {
+        top.childSum += registerFactsIntervals(
           resolveRegisterItemFacts(
-            ch,
+            child,
             {
               scopeItems: children,
               peripheral: env.peripheral,
-              defaultBits: effBits,
+              defaultBits: clusterBits,
             },
             env.resolverCtx,
           ),
         );
-      } else if (!ch.hasDerivedRef) {
-        childSum += env.cache.get(ch)!.get(effBits ?? 0)!;
       } else {
-        childSum += yield* measureTemplateIntervalsSteps(
-          ch,
-          {
-            scopeItems: children,
-            peripheral: env.peripheral,
-            defaultBits: effBits,
-            cache: env.cache,
-            resolverCtx: env.resolverCtx,
-          },
-          cursor,
-          childPath,
-        );
+        stack.push({
+          cluster: child,
+          scopeItems: children,
+          bits: clusterBits,
+          ancestors: path,
+          parent: top,
+          childSum: 0n,
+          entered: false,
+        });
       }
     }
-    const total = BigInt(top.cluster.dim) * childSum;
-    if (!top.cluster.hasDerivedRef) {
-      let byBits = env.cache.get(top.cluster);
-      if (byBits === undefined) {
-        byBits = new Map<number, bigint>();
-        env.cache.set(top.cluster, byBits);
-      }
-      byBits.set(topKey, total);
-    }
-    localSums.set(top, total);
-    if (stack.length === 0) rootResult = total;
-  }
-  if (!item.hasDerivedRef) {
-    return env.cache.get(item)!.get(bitsKey)!;
   }
   return rootResult;
 }
@@ -1187,7 +1155,6 @@ function* measureRegTreeIntervalsSteps(
     readonly resolverCtx: SvdDerivedItemResolverContext;
   },
   cursor: SvdCooperativeCursor,
-  trail: ReadonlySet<SvdRegItemTemplate> = EMPTY_TRAIL,
 ): Generator<"step", bigint, void> {
   const root = peripheral.regTree;
   const defaultBits = peripheral.effectiveDefaultBits;
@@ -1245,7 +1212,6 @@ function* measureRegTreeIntervalsSteps(
         resolverCtx: caches.resolverCtx,
       },
       cursor,
-      trail,
     );
     const leftIntervals =
       top.node.left === null
@@ -1323,7 +1289,7 @@ function* materializeRegTemplatesSteps(
       isRootScope: true,
       baseOffset: 0,
       defaultBits: peripheral.effectiveDefaultBits,
-      ancestors: EMPTY_TRAIL,
+      ancestors: EMPTY_PATH,
     },
   ];
 
@@ -1393,11 +1359,8 @@ function* materializeRegTemplatesSteps(
         resolverCtx,
       );
       if (clusterFacts === null) continue;
-      const ancestors =
-        frame.ancestors.has(item) ||
-        frame.ancestors.size > MAX_SVD_DERIVED_ITEM_DEPTH
-          ? null
-          : new Set(frame.ancestors).add(item);
+      const ancestors = new Set(frame.ancestors).add(item);
+      if (expandsClusterOnPath(clusterFacts.children, ancestors)) continue;
       for (let idx = item.dim - 1; idx >= 0; idx -= 1) {
         cursor.stepsSinceYield += 1;
         if (cursor.stepsSinceYield >= SVD_COOPERATIVE_STEP) {
@@ -1406,7 +1369,7 @@ function* materializeRegTemplatesSteps(
         }
         const instBase =
           frame.baseOffset + item.relOffset + idx * item.dimIncrement;
-        if (instBase <= 0xffff_ffff && ancestors !== null) {
+        if (instBase <= 0xffff_ffff) {
           stack.push({
             items: clusterFacts.children,
             isRootScope: false,
