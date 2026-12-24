@@ -2864,6 +2864,7 @@
 * **tar:** streamline octal header parsing ([#20296](https://github.com/morluto/rea/issues/20296)) ([2110140](https://github.com/morluto/rea/commit/21101400511107aa12d0313c2833fecf7f1563e8))
 * **tests:** avoid loading the MCP catalog in CLI fixtures ([#23313](https://github.com/morluto/rea/issues/23313)) ([88cde4f](https://github.com/morluto/rea/commit/88cde4f5843d6b59d56b8d661608caf0b68cffba))
 * **tests:** avoid repeated loader analysis across transports ([#20154](https://github.com/morluto/rea/issues/20154)) ([1fc13eb](https://github.com/morluto/rea/commit/1fc13ebbcdaf0a9890a92b24501bdd83f82068b7))
+* **tests:** bound installer truncation checks by available CPUs ([#24101](https://github.com/morluto/rea/issues/24101)) ([8d3071a](https://github.com/morluto/rea/commit/8d3071a45a42cf0d11487eb4693f73fdc2975d90))
 * **tests:** cap fresh CLI registrar launches at available parallelism ([#24098](https://github.com/morluto/rea/issues/24098)) ([1b3a468](https://github.com/morluto/rea/commit/1b3a468f91f3e33a8ed099eed085aba12b66801c))
 * **tests:** cut copy overhead in release checkpoint fixtures ([#23322](https://github.com/morluto/rea/issues/23322)) ([4cd8bf0](https://github.com/morluto/rea/commit/4cd8bf08800b1416da3add921f6fc1fbad318929))
 * **tests:** defer agent grading until the command version check passes ([#24059](https://github.com/morluto/rea/issues/24059)) ([dbf01d8](https://github.com/morluto/rea/commit/dbf01d8af27063e3564daac558f1fa9923654036))
