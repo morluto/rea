@@ -277,6 +277,7 @@ describe("lazy CLI execution", () => {
 
 interface LazyDiscoveryCase {
   readonly label: string;
+  readonly exitCode?: number;
   readonly arguments: readonly string[];
   readonly assertOutput: (stdout: string) => void;
 }
@@ -318,6 +319,30 @@ const ROOT_DISCOVERY_CASES: readonly LazyDiscoveryCase[] = [
         commands: expect.arrayContaining([
           { name: "analyze", description: expect.any(String) },
         ]),
+      });
+    },
+  },
+  {
+    label: "filtered JSON index",
+    arguments: ["--llms", "--json", "--filter-output", "commands[0,2].name"],
+    assertOutput: (stdout) => {
+      expect(JSON.parse(stdout)).toEqual({
+        commands: [{ name: expect.any(String) }, { name: expect.any(String) }],
+      });
+    },
+  },
+  {
+    label: "filtered index error",
+    arguments: [
+      "--llms",
+      "--json",
+      "--filter-output=commands[0],commands.length",
+    ],
+    exitCode: 1,
+    assertOutput: (stdout) => {
+      expect(JSON.parse(stdout)).toMatchObject({
+        ok: false,
+        error: { code: "INVALID_OUTPUT_FILTER" },
       });
     },
   },
@@ -534,9 +559,10 @@ describe("lazy CLI discovery", () => {
 
   processTest.for(ROOT_DISCOVERY_CASES)(
     "uses recorded rows for $label and falls back to the full CLI when absent",
-    async ({ arguments: args, assertOutput }, { processes }) => {
+    async ({ arguments: args, assertOutput, exitCode = 0 }, { processes }) => {
       const home = await createTestTempDirectory("rea-root-help-");
       const expected = await serveInProcessCli(createCli(ENVIRONMENT), args);
+      expect(expected.exitCode).toBe(exitCode);
       assertOutput(expected.stdout);
       const run = (recording?: Readonly<Record<string, string>>) =>
         runMonitoredDiscoveryCli(processes, args, {
@@ -545,11 +571,11 @@ describe("lazy CLI discovery", () => {
           ...(recording === undefined ? {} : { recording }),
         });
       const recorded = await run();
-      expect(recorded.exitCode, recorded.stderr).toBe(0);
+      expect(recorded.exitCode, recorded.stderr).toBe(exitCode);
       expect(recorded.stdout).toBe(expected.stdout);
       expect(recorded.stderr).not.toContain(COMPLETE_CLI_IMPORT);
       const fallback = await run({});
-      expect(fallback.exitCode, fallback.stderr).toBe(0);
+      expect(fallback.exitCode, fallback.stderr).toBe(exitCode);
       expect(fallback.stdout).toBe(expected.stdout);
       expect(fallback.stderr).toContain(COMPLETE_CLI_IMPORT);
     },
