@@ -27,9 +27,12 @@ const locate = (
   return {
     configPath: client?.configPath,
     markerPath: client?.markerPath,
-    skills: skillDestinations(home, [name], environment ?? {}, platform).map(
-      ({ path }) => path,
-    ),
+    skills: skillDestinations(
+      home,
+      [name],
+      environment ?? {},
+      platform === "win32" ? platform : process.platform,
+    ).map(({ path }) => path),
   };
 };
 
