@@ -57,13 +57,11 @@ const execute = async (): Promise<string> => {
       );
     return reply;
   } catch (cause: unknown) {
-    if (
-      !(
-        isSourceMapFailure(cause) ||
-        cause instanceof z.ZodError ||
-        cause instanceof SyntaxError
-      )
-    )
+    if (!(
+      isSourceMapFailure(cause) ||
+      cause instanceof z.ZodError ||
+      cause instanceof SyntaxError
+    ))
       throw cause;
     const parsedLimit = isSourceMapLimit(cause)
       ? codecSourceMapLimitFieldSchema.safeParse(cause.failure.limit.name)

@@ -634,6 +634,8 @@ const unreadableRows = (value: unknown, fields: readonly string[]): boolean =>
 const exactText = (value: unknown): string | null =>
   typeof value === "string" && value !== "" ? value : null;
 
+const PLATFORMS = ["mac", "linux", "win"] as const;
+
 const menuGroups = (menus: unknown) =>
   rowsOf(menus).flatMap((record) =>
     Object.entries(record).flatMap(([menu, items]) =>
@@ -642,7 +644,11 @@ const menuGroups = (menus: unknown) =>
         : [
             {
               menu,
-              commands: rowsOf(items).map((row) => exactText(row.command)),
+              // `alt` is the command run when the item is used with Alt.
+              commands: rowsOf(items).flatMap((row) => [
+                exactText(row.command),
+                ...(row.alt === undefined ? [] : [exactText(row.alt)]),
+              ]),
             },
           ],
     ),
@@ -652,7 +658,9 @@ const menuGroups = (menus: unknown) =>
 const unreadableMenus = (menus: unknown): boolean =>
   menus !== undefined &&
   (!isRow(menus) ||
-    Object.values(menus).some((rows) => unreadableRows(rows, ["command"])));
+    Object.values(menus).some((rows) =>
+      unreadableRows(rows, ["command", "alt"]),
+    ));
 
 /** Each AI contribution point, with the keys naming its ID and display text. */
 const CONTRIBUTION_POINTS = [
@@ -834,11 +842,20 @@ const parsePackageJsonDocument = (
           : menuGroups(contributesRaw?.menus),
       keybindings:
         unreadContributes ||
-        unreadableRows(contributesRaw?.keybindings, ["command", "key"])
+        unreadableRows(contributesRaw?.keybindings, [
+          "command",
+          "key",
+          ...PLATFORMS,
+        ])
           ? null
           : rowsOf(contributesRaw?.keybindings).map((row) => ({
               command: exactText(row.command),
               key: exactText(row.key),
+              ...Object.fromEntries(
+                PLATFORMS.filter((name) => row[name] !== undefined).map(
+                  (name) => [name, exactText(row[name])],
+                ),
+              ),
             })),
       declarations: unreadContributes
         ? null
@@ -1305,13 +1322,11 @@ export const parseVsixPackage = async (
           "max_manifest_bytes",
         );
       } catch (cause: unknown) {
-        if (
-          !(
-            cause instanceof ParseFailureError &&
-            cause.failure.kind === "limit" &&
-            cause.failure.limit?.name === "max_manifest_bytes"
-          )
-        )
+        if (!(
+          cause instanceof ParseFailureError &&
+          cause.failure.kind === "limit" &&
+          cause.failure.limit?.name === "max_manifest_bytes"
+        ))
           throw cause;
         mainDirectoryMain = { kind: "unread" };
         limitations.push(

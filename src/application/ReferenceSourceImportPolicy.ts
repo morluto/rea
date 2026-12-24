@@ -140,14 +140,12 @@ const readPolicyFile = async (
     try {
       await lstat(policyPath);
     } catch (cause: unknown) {
-      if (
-        !(
-          typeof cause === "object" &&
-          cause !== null &&
-          "code" in cause &&
-          cause.code === "ENOENT"
-        )
-      )
+      if (!(
+        typeof cause === "object" &&
+        cause !== null &&
+        "code" in cause &&
+        cause.code === "ENOENT"
+      ))
         throw cause;
       present = false;
     }

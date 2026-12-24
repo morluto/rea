@@ -159,7 +159,7 @@ const callResultIsUsed = (
  * `x = require(name); x = helper(x)`. The helper is not verified: it must be a
  * plain function name with that module as its only non-literal argument.
  */
-const wrappedRequire = (
+export const wrappedRequire = (
   binding: JavaScriptSemanticBindingState,
   state: JavaScriptSemanticAnalysisState,
 ): string | undefined => {
@@ -192,15 +192,18 @@ const semanticCalleeAccess = (
   callee: t.Node,
   state: JavaScriptSemanticAnalysisState,
 ): JavaScriptSemanticCallSite["calleeAccess"] => {
-  const path: string[] = [];
+  const path: (string | null)[] = [];
   let current = callee;
+  /** A member chain whose root is traced to no binding or module. */
+  const untraced = () =>
+    path.length === 0 ? undefined : { bindingId: null, path };
   for (;;) {
     current = unwrapJavaScriptExpression(
       unwrapPureSemanticSequenceExpression(current, state),
     ).node;
     if (t.isIdentifier(current)) {
       const binding = resolveSemanticBindingState(state, current, current.name);
-      if (binding === undefined) return undefined;
+      if (binding === undefined) return untraced();
       const wrapped = wrappedRequire(binding, state);
       return {
         bindingId: binding.bindingId,
@@ -214,17 +217,16 @@ const semanticCalleeAccess = (
         state,
       )?.origin;
       return requireOrigin === undefined
-        ? undefined
+        ? untraced()
         : { bindingId: null, requireOrigin, path };
     }
     if (
       !t.isMemberExpression(current) &&
       !t.isOptionalMemberExpression(current)
     )
-      return undefined;
-    const key = semanticStaticPropertyKey(current.property, current.computed);
-    if (key === null) return undefined;
-    path.unshift(key);
+      return untraced();
+    // A computed key stays in the chain as an unknown member.
+    path.unshift(semanticStaticPropertyKey(current.property, current.computed));
     current = current.object;
   }
 };

@@ -134,10 +134,11 @@ export interface JavaScriptSemanticCallSite {
   readonly calleeLocation: JavaScriptSourceRange;
   /** Root binding and static member path of the callee, when it has both. */
   readonly calleeAccess?: {
-    /** Null when the callee is rooted directly in a `require(...)` call. */
+    /** Null when rooted directly in `require(...)` or traced to no binding. */
     readonly bindingId: string | null;
     readonly requireOrigin?: JavaScriptModuleOrigin;
-    readonly path: readonly string[];
+    /** Member names from the root; null for a computed one. */
+    readonly path: readonly (string | null)[];
     /**
      * Module required inside an unverified helper call that initializes the
      * root binding, such as a compiler's import interop wrapper.
@@ -426,6 +427,8 @@ export interface JavaScriptSemanticObjectOperation {
   readonly requireOrigin?: JavaScriptModuleOrigin;
   /** For a write with a computed key, the static keys below the first one. */
   readonly knownPathPrefix?: readonly string[];
+  /** A write on a binding initialized by a helper around this module. */
+  readonly wrappedSpecifier?: string;
   readonly targetBindingId: string | null;
   readonly propertyPath: readonly string[] | null;
   readonly resolution: "complete" | "partial";

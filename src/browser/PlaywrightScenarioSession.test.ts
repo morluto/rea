@@ -1528,9 +1528,9 @@ it.each([false, true])(
         cleanupIncomplete: true,
         cleanupResources: ["browser_transport"],
       });
-      if (
-        !(rejected instanceof Error && rejected.cause instanceof AggregateError)
-      )
+      if (!(
+        rejected instanceof Error && rejected.cause instanceof AggregateError
+      ))
         throw new Error("Expected both physical cleanup errors");
       expect(rejected.cause.errors).toHaveLength(2);
       expect(rejected.cause.errors[0]).toBe(storageFailure);

@@ -921,13 +921,11 @@ export class HopperClient<
       );
       while (!connected.ok) {
         const cause = connected.error.cause;
-        if (
-          !(
-            cause instanceof Error &&
-            "code" in cause &&
-            (cause.code === "ENOENT" || cause.code === "ECONNREFUSED")
-          )
-        )
+        if (!(
+          cause instanceof Error &&
+          "code" in cause &&
+          (cause.code === "ENOENT" || cause.code === "ECONNREFUSED")
+        ))
           return;
         if ((await waitForAbortableDelay(50, controller.signal)) === "aborted")
           return;
