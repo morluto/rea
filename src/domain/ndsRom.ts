@@ -12,6 +12,8 @@ import { offset, uint16, uint32, uint8 } from "./formatMetadata/primitives.js";
 export const NDS_FORMAT = "nds";
 
 export const NDS_HEADER_BYTES = 0x200;
+export const NDS_UNREADABLE_AREA_OFFSET = 0x1000;
+export const NDS_UNREADABLE_AREA_BYTES = 0x3000;
 const HEADER_CRC_OFFSET = 0x15e;
 const LOGO_OFFSET = 0xc0;
 const LOGO_CRC_OFFSET = 0x15c;
@@ -299,6 +301,7 @@ export interface NdsTables {
   readonly arm9Overlays: Uint8Array | undefined;
   readonly arm7Overlays: Uint8Array | undefined;
   readonly banner?: Uint8Array | undefined;
+  readonly unreadableArea?: Uint8Array | undefined;
 }
 
 export const ndsTableReadRange = (
@@ -771,6 +774,37 @@ export const parseNdsLayout = (
       limitations.push(
         `DS ${kind}: ${String(count - NDS_LIMITATION_EXAMPLES)} more limitations of this kind are not itemized.`,
       );
+
+  if (tables.unreadableArea !== undefined) {
+    const covered = [
+      ...regions.map((region) => ({
+        offset: region.offset,
+        length: region.length,
+      })),
+      metadata.fnt,
+      metadata.fat,
+      metadata.arm9_overlay_table,
+      metadata.arm7_overlay_table,
+    ];
+    let nonzero = 0;
+    let firstOffset: number | null = null;
+    for (const [index, byte] of tables.unreadableArea.entries()) {
+      if (byte === 0) continue;
+      const at = NDS_UNREADABLE_AREA_OFFSET + index;
+      if (
+        covered.some(
+          (extent) => at >= extent.offset && at < extent.offset + extent.length,
+        )
+      )
+        continue;
+      nonzero += 1;
+      firstOffset ??= at;
+    }
+    if (nonzero > 0)
+      limitations.push(
+        `${String(nonzero)} nonzero byte(s) in the DS cartridge unreadable area, the first at offset ${String(firstOffset)}, were not exposed as entries.`,
+      );
+  }
 
   if (metadata.unit !== "dsi" || metadata.game_code.startsWith("D")) {
     const capacity = NDS_CAPACITY_UNIT * 2 ** metadata.device_capacity;
