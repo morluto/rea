@@ -81,10 +81,13 @@ const initialValue = (input: AbcCursor, region: Region, locals: Avm2Locals) => {
   switch (opcode) {
     case 0x20: {
       const op = input.byte();
-      if (op === 0x82) return { type: null };
+      if (op === 0x82) return { type: null, value: "null" };
       if (op !== 0x86) throw new ScriptStop("unsupported", offset);
       return { type: publicName() };
     }
+    case 0x21:
+      if (input.byte() !== 0x82) throw new ScriptStop("unsupported", offset);
+      return { type: null, value: "undefined" };
     case 0x24:
       return source.push(signedByte());
     case 0x25:
@@ -149,8 +152,10 @@ const initialRegisters = (
     }
     if (nullable) {
       const type = nullable.type;
+      const value =
+        type === null && "value" in nullable ? nullable.value : "null";
       locals.source.push(
-        type === null ? "null" : "(null as " + locals.lexical(type) + ")",
+        type === null ? value : "(null as " + locals.lexical(type) + ")",
       );
     }
     if (

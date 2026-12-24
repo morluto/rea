@@ -143,6 +143,19 @@ it.each([
   });
 });
 
+it("retains an undefined initializer in both paths", () => {
+  expect(
+    read({
+      init: [...first, 0x21, 0x82, 0x63, 5],
+      fallback: [0x62, 5, 0x48],
+    }),
+  ).toEqual({
+    status: "inferred",
+    source:
+      "var local4 = null;\nvar local5 = undefined;\ntry {\n  return int(AVM2.call(arg1, AVM2.global));\n} catch (caught3:*) {\n  return local5;\n}",
+  });
+});
+
 it.each([
   { init: [...first, ...first] },
   { init: [0x27, 0xd4] },
