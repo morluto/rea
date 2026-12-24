@@ -1,17 +1,19 @@
 import { writeFile } from "node:fs/promises";
 import { buffer } from "node:stream/consumers";
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import {
   artifactPreparationRecoveryCases,
   artifactReaderLifecycleCases,
 } from "../../tests/fixtures/artifactReaderLifecycle.js";
 import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
+import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { MacosPkgArtifactReader } from "./MacosPkgArtifactReader.js";
 import {
   buildComponentPackage,
   buildProductArchive,
+  buildXar,
   truncatedPkgHeader,
 } from "./macosPkg/MacosPkg.fixture.js";
 
@@ -78,4 +80,31 @@ artifactReaderLifecycleCases({
 artifactPreparationRecoveryCases({
   image: () => buildComponentPackage(),
   createReader: (path, admitted) => new MacosPkgArtifactReader(path, admitted),
+});
+
+describe("XAR table of contents checksum", () => {
+  const bytes = () =>
+    buildXar({ files: [{ path: "PackageInfo", bytes: Buffer.from("x") }] });
+
+  it("reports a stored checksum that does not match the TOC", async () => {
+    const original = bytes();
+    const control = await scanCanonicalArtifactInventory(
+      await createTestTempFile("rea-xar-checksum-", "clean.pkg", original),
+    );
+    const altered = Buffer.from(original);
+    const at = altered.length - 21;
+    altered.writeUInt8(altered.readUInt8(at) ^ 0xff, at);
+    const snapshot = await scanCanonicalArtifactInventory(
+      await createTestTempFile("rea-xar-checksum-", "altered.pkg", altered),
+    );
+    const stored = altered.subarray(at, at + 20).toString("hex");
+    const computed = original.subarray(at, at + 20).toString("hex");
+    const message = `The stored XAR TOC sha1 checksum ${stored} does not match the computed ${computed}; the table of contents may be damaged or altered.`;
+    expect(control.limitations.join()).not.toContain("TOC sha1 checksum");
+    expect(snapshot.coverage.status).toBe("unknown");
+    expect(snapshot.limitations).toContain(message);
+    expect(snapshot.occurrences.map((row) => row.logical_path)).toEqual(
+      control.occurrences.map((row) => row.logical_path),
+    );
+  });
 });
