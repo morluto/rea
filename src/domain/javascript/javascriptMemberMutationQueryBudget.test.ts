@@ -3,8 +3,6 @@ import { describe, expect, it } from "vitest";
 import { analyzeJavaScriptSemantics } from "./javascriptSemanticAnalysis.js";
 import { onlyCallable } from "./javascriptSemanticAnalysis.fixture.js";
 
-// One alias_selections unit admits eight states per query, so these small
-// sources outgrow the budget the way a dense bundle outgrows the default.
 const tightPrecision = { alias_selections: 1 };
 
 const analyze = (body: string, precision?: typeof tightPrecision) => {
@@ -41,14 +39,10 @@ describe("a member-mutation query that outgrows its state budget", () => {
       status: "partial",
       resourceLimits: expect.arrayContaining(["alias-selections"]),
     });
-    // The loop writes shared.x through an alias; it is not the literal 1.
     expect(value?.status).not.toBe("literal");
   });
 
   it("escapes a value stored by a collapsed write", () => {
-    // The store's receiver is reached through more aliases than the budget
-    // admits, so the write is answered as an escape of the whole receiver.
-    // `y` is then reachable through an object whose members are untracked.
     const body = `const y = { v: 1 };
        const x = {};
        ${aliasChain("x", 12)}
@@ -60,10 +54,19 @@ describe("a member-mutation query that outgrows its state budget", () => {
     expect(collapsed.value?.status).not.toBe("literal");
   });
 
+  it("escapes a value stored into the receiver of a collapsed escape", () => {
+    const body = `const y = { v: 1 };
+       const x = {};
+       x.a = y;
+       ${aliasChain("x", 12)}
+       unknown(x12);
+       return y.v;`;
+    const collapsed = analyze(body, tightPrecision);
+    expect(collapsed.ir.coverage.resourceLimits).toContain("alias-selections");
+    expect(collapsed.value?.status).not.toBe("literal");
+  });
+
   it("covers a dense cluster once for every query that collapses into it", () => {
-    // A hundred calls each pass a member of one cyclic cluster. Their
-    // collapsed escapes name no site, so the cluster is walked once and
-    // later queries stop where an earlier one already covered.
     const source = `export function result(unknown, n) {
       const shared = { x: 1 };
       const a = { v: shared, next: null };
@@ -79,7 +82,6 @@ describe("a member-mutation query that outgrows its state budget", () => {
       return shared.x;
     }`;
     const ir = analyzeJavaScriptSemantics(source, tightPrecision, {
-      // Walking the cluster again for each site needs more than 4,000.
       aliasStates: 3_000,
       source: "request",
     });
@@ -89,9 +91,58 @@ describe("a member-mutation query that outgrows its state budget", () => {
     );
   });
 
+  it("expands the assignments of a dense cluster once for all escaping calls", () => {
+    const variables = 40;
+    const names = Array.from(
+      { length: variables },
+      (_, index) => `a${String(index)}`,
+    );
+    const source = `export function result(unknown, n) {
+      const shared = { x: 1 };
+      const root = { v: shared };
+      ${names.map((name) => `let ${name} = root;`).join(" ")}
+      while (n--) { ${names
+        .map(
+          (name, index) =>
+            `${name} = n ? ${names[(index + 1) % variables]!} : (n, ${names[(index + 7) % variables]!});
+             ${name} = n || ${names[(index + 3) % variables]!};`,
+        )
+        .join(" ")} }
+      ${Array.from(
+        { length: 200 },
+        (_, index) => `unknown(${names[index % variables]!});`,
+      ).join(" ")}
+      return shared.x;
+    }`;
+    const ir = analyzeJavaScriptSemantics(source, tightPrecision, {
+      aliasStates: 8_000,
+      source: "request",
+    });
+    expect(ir.coverage.resourceLimits).toContain("alias-selections");
+    expect(onlyCallable(ir, "result").returnSites[0]?.value?.status).not.toBe(
+      "literal",
+    );
+  });
+
+  it.each([
+    ["an array rest copy", "const [...copy] = [y, y];"],
+    ["an object rest copy", "const { ...copy } = { a: y };"],
+    ["an iterated value", "let copy; for (const item of [y]) copy = item;"],
+    ["a spread copy", "const copy = [...[y]];"],
+  ])("escapes a value reached through %s", (_name, declaration) => {
+    const { ir, value } = analyze(
+      `const y = { v: 1 };
+       ${declaration}
+       ${aliasChain("copy", 12)}
+       unknown(copy12);
+       return y.v;`,
+      tightPrecision,
+    );
+    expect(ir.coverage.resourceLimits).toContain("alias-selections");
+    expect(value?.status).not.toBe("literal");
+  });
+
   it("follows a long chain of projected aliases without nesting a walk per link", () => {
-    // Each link reads a member of the previous object. A collapsed query
-    // that started a walk per link overflowed the call stack here.
     const links = 1_500;
     const { ir, value } = analyze(
       `const b0 = { v: 1 };
@@ -119,4 +170,49 @@ describe("a member-mutation query that outgrows its state budget", () => {
     expect(ir.coverage.resourceLimits ?? []).not.toContain("alias-selections");
     expect(value).toMatchObject({ status: "literal", value: 1 });
   });
+});
+
+describe("recursive calls in sources with dynamic imports", () => {
+  it("closes a mutual return cycle and retains its non-recursive alternative", () => {
+    const ir = analyzeJavaScriptSemantics(
+      `const lazy = () => import("./page.js");
+       export function result(n) {
+         const shared = { x: 1 };
+         function first(i) { return i ? second(i - 1) : shared; }
+         function second(i) { return first(i); }
+         second(n).x = 2;
+         return shared.x;
+       }`,
+      undefined,
+      { aliasStates: 256, source: "request" },
+    );
+    expect(ir.coverage.resourceLimits ?? []).not.toContain("alias-selections");
+    expect(onlyCallable(ir, "result").returnSites[0]?.value).toMatchObject({
+      status: "unknown",
+    });
+  });
+
+  it.each([
+    ["shared", { status: "unknown" }],
+    ["{}", { status: "literal", value: 1 }],
+  ] as const)(
+    "collapses a growing call projection with %s at its base",
+    (base, expected) => {
+      const ir = analyzeJavaScriptSemantics(
+        `const lazy = () => import("./page.js");
+         export function result(n) {
+           const shared = { x: 1 };
+           function child(i) { return i ? child(i - 1).next : { next: ${base} }; }
+           child(n).next.x = 2;
+           return shared.x;
+         }`,
+        tightPrecision,
+        { aliasStates: 256, source: "request" },
+      );
+      expect(ir.coverage.resourceLimits).toContain("alias-selections");
+      expect(onlyCallable(ir, "result").returnSites[0]?.value).toMatchObject(
+        expected,
+      );
+    },
+  );
 });

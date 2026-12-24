@@ -3,7 +3,6 @@ import { PRODUCT_IDENTITY } from "../identity.js";
 import { ok } from "../domain/result.js";
 import type { DoctorHost } from "./Doctor.js";
 
-/** Healthy recording host for focused doctor and projection tests. */
 export const createDoctorHostFixture = (
   overrides: Partial<DoctorHost> = {},
 ): DoctorHost => ({
@@ -43,3 +42,19 @@ export const createDoctorHostFixture = (
     }),
   ...overrides,
 });
+
+export const scopeChecksOf = <Check>(report: {
+  readonly scope_checks?: readonly Check[];
+}): readonly Check[] => {
+  if (report.scope_checks === undefined)
+    throw new Error("Expected an explicit-scope doctor report");
+  return report.scope_checks;
+};
+
+export const ubuntu2404Distribution: DoctorHost["linuxDistribution"] = () =>
+  Promise.resolve({
+    id: "ubuntu",
+    versionId: "24.04",
+    packageFamily: "deb",
+    hopperSetupSupported: true,
+  });

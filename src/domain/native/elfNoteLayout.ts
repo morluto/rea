@@ -1,10 +1,10 @@
-import { BinaryReader } from "../binaryContainer.js";
+import { createBinaryReaderCache } from "../binaryContainer.js";
 import { err, ok } from "../result.js";
+import { partitionPoint } from "../../kernel/partitionPoint.js";
 
 export const ELF_NOTE_HEADER_BYTES = 12;
 export type ElfNoteAlignment = 4 | 8;
 
-/** Which note section declarations can be walked at their raw file offsets. */
 export const elfNoteSectionStorage = (section: {
   readonly type: number;
   readonly compressed: boolean;
@@ -15,30 +15,12 @@ export const elfNoteSectionStorage = (section: {
       ? "compressed"
       : "uncompressed";
 
-/** ELF note padding follows binutils: only a declared alignment of 8 uses 8. */
 export const elfNoteAlignment = (declared: number | bigint): ElfNoteAlignment =>
   declared === 8 || declared === 8n ? 8 : 4;
 
-const LE_NOTE_READERS = new WeakMap<Uint8Array, BinaryReader>();
-const BE_NOTE_READERS = new WeakMap<Uint8Array, BinaryReader>();
+const littleEndianNoteReader = createBinaryReaderCache(true, "ELF note");
+const bigEndianNoteReader = createBinaryReaderCache(false, "ELF note");
 
-const cachedElfNoteReader = (
-  bytes: Uint8Array,
-  littleEndian: boolean,
-): BinaryReader => {
-  const cache = littleEndian ? LE_NOTE_READERS : BE_NOTE_READERS;
-  let reader = cache.get(bytes);
-  if (reader === undefined) {
-    const buffer = Buffer.isBuffer(bytes)
-      ? bytes
-      : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    reader = new BinaryReader(buffer, littleEndian, "ELF note");
-    cache.set(bytes, reader);
-  }
-  return reader;
-};
-
-/** Fixed ELF note words without interpreting the rest of the table. */
 export const readElfNoteHeader = (
   bytes: Uint8Array,
   littleEndian: boolean,
@@ -49,7 +31,9 @@ export const readElfNoteHeader = (
       kind: "malformed" as const,
       message: "ELF note header is truncated",
     });
-  const reader = cachedElfNoteReader(bytes, littleEndian);
+  const reader = littleEndian
+    ? littleEndianNoteReader(bytes)
+    : bigEndianNoteReader(bytes);
   return ok({
     namesz: reader.u32(offset),
     descsz: reader.u32(offset + 4),
@@ -57,10 +41,6 @@ export const readElfNoteHeader = (
   });
 };
 
-/**
- * Frame one note in the bytes left in its table. Align from the start of the
- * header. Preserve offsets on incomplete extents for bounded owner checks.
- */
 export const readElfNoteFrame = (
   bytes: Uint8Array,
   littleEndian: boolean,
@@ -86,7 +66,6 @@ export const readElfNoteFrame = (
   return ok({ namesz, descsz, type, descriptor, next, framing });
 };
 
-/** A short remainder after the last aligned note may be zero padding. */
 export const isElfNotePadding = (bytes: Uint8Array): boolean => {
   for (let i = 0; i < bytes.byteLength; i += 1) {
     if (bytes[i] !== 0) return false;
@@ -124,13 +103,10 @@ export const elfNoteSpanOverlapIndex = (spans: readonly ElfNoteSpan[]) => {
   }
   return ({ offset, size }: ElfNoteSpan): "none" | "covered" | "partial" => {
     if (size <= 0) return "none";
-    let low = 0;
-    let high = sorted.length;
-    while (low < high) {
-      const middle = (low + high) >>> 1;
-      if ((sorted[middle]?.offset ?? 0) < offset + size) low = middle + 1;
-      else high = middle;
-    }
+    const low = partitionPoint(
+      sorted.length,
+      (middle) => (sorted[middle]?.offset ?? 0) < offset + size,
+    );
     const span = sorted[low - 1];
     if (span === undefined || span.offset + span.size <= offset) return "none";
     return span.offset <= offset && span.offset + span.size >= offset + size

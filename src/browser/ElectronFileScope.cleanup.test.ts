@@ -1,3 +1,4 @@
+import { listElectronTargetsInputSchema } from "../domain/javascript/electronObservation.js";
 import { createServer } from "node:http";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { writeFile } from "node:fs/promises";
@@ -79,6 +80,7 @@ import { observeJavaScriptRuntime } from "../application/javascript/JavaScriptRu
 import { startFakeV8Inspector } from "../../tests/fixtures/inspector/fakeV8Inspector.js";
 import {
   authorizedElectronFile,
+  ElectronFileScope,
   mapElectronFileAuthorizationFailure,
   retryElectronFileCleanup,
 } from "./ElectronFileScope.js";
@@ -274,15 +276,18 @@ it("keeps an earlier read failure primary over a later abort and close failure",
   expect(mapped?.cleanupIncomplete).toBe(false);
 });
 
-it("retries a failed ASAR descriptor lease during provider shutdown", async () => {
+it("leaves another owner's retained ASAR descriptor to that owner's retry", async () => {
   const location = await asarPage();
   handleState.failCloseCount = 1;
-  await expect(authorizedElectronFile(location)).rejects.toBeInstanceOf(
-    ArtifactReaderFailure,
-  );
+  const files = new ElectronFileScope();
+  await expect(
+    authorizedElectronFile(location, undefined, undefined, undefined, files),
+  ).rejects.toBeInstanceOf(ArtifactReaderFailure);
 
   await new CdpElectronProvider().close();
+  expect(handleState.events).toEqual(["open", "close"]);
 
+  await files.retryCleanup();
   expect(handleState.events).toEqual(["open", "close", "close"]);
 });
 
@@ -339,7 +344,7 @@ it.each(["completed", "read-failed", "cancelled"] as const)(
     const provider = new CdpElectronProvider();
     try {
       const result = await provider.listTargets(
-        { cdp_endpoint: endpoint },
+        listElectronTargetsInputSchema.parse({ cdp_endpoint: endpoint }),
         { signal: controller.signal },
       );
       if (result.ok) throw new Error("Expected ASAR finalization failure");

@@ -5,7 +5,6 @@ import type {
   InspectElectronFusesInput,
 } from "./electronFuses.js";
 
-/** Preserve the same validated fuse facts on success and incomplete finalization. */
 export const createElectronFuseEvidence = (
   input: InspectElectronFusesInput,
   value: ElectronFuseReport,

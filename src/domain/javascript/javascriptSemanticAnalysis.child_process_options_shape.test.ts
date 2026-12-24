@@ -2,13 +2,6 @@ import { expect, it } from "vitest";
 
 import { analyzeJavaScriptSemantics } from "./javascriptSemanticAnalysis.js";
 
-/**
- * Node validates the child_process options object before creating anything, so a
- * literal primitive or a literal array in that slot throws
- * ERR_INVALID_ARG_TYPE synchronously and no child process exists. `spawn` also
- * rejects `null` (`undefined` is its only exemption); `fork` and `execFile` skip
- * any nullish options, and `exec` spreads its options and rejects none.
- */
 const spawnsFor = (source: string) =>
   analyzeJavaScriptSemantics(
     `import { spawn, exec, execFile, fork } from "node:child_process"; ${source};`,
@@ -38,14 +31,12 @@ it.each([
   ["an omitted options slot", `spawn("tool", [], undefined)`],
   ["options in the second slot", `spawn("tool", { stdio: "pipe" })`],
   ["an unresolved options value", `spawn("tool", [], options)`],
-  // `void <expr>` evaluates to undefined, the one value Node accepts here.
   ["a void options slot", `spawn("tool", [], void 0)`],
   ["a void expression with an operand", `spawn("tool", [], void 5)`],
 ] as const)("keeps the spawn for %s", (_name, call) => {
   expect(spawnsFor(call)).toHaveLength(1);
 });
 
-/** fork and execFile skip a nullish options object; exec validates nothing. */
 it.each([
   ["fork with null options", `fork("worker.js", [], null)`],
   ["fork with a void options slot", `fork("worker.js", [], void 0)`],
@@ -56,7 +47,6 @@ it.each([
   expect(spawnsFor(call)).toHaveLength(1);
 });
 
-/** `!` and `~` yield a primitive whatever their operand, so Node rejects them. */
 it.each([
   ["a logical-not options slot", `spawn("tool", [], !0)`],
   ["a bitwise-not options slot", `spawn("tool", [], ~5)`],
@@ -65,17 +55,6 @@ it.each([
   expect(spawnsFor(call)).toEqual([]);
 });
 
-/**
- * An unshadowed `NaN` or `Infinity` in the options slot is a number, and Node
- * rejects a number there exactly as it rejects any other primitive:
- *
- *   spawn("e", NaN)        -> THREW ERR_INVALID_ARG_TYPE
- *   spawn("e", Infinity)   -> THREW ERR_INVALID_ARG_TYPE
- *   execFile("e", NaN)     -> THREW ERR_INVALID_ARG_TYPE
- *   fork("x.js", NaN)      -> THREW ERR_INVALID_ARG_TYPE
- *   exec("e", NaN)         -> ok, because exec validates no options
- *   spawn("e", undefined)  -> ok, the one accepted global
- */
 it.each([
   ["a NaN options slot for spawn", `spawn("tool", NaN)`],
   ["an Infinity options slot for spawn", `spawn("tool", Infinity)`],

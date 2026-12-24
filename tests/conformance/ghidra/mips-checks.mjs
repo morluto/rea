@@ -24,14 +24,12 @@ const SOFT_FLOAT_SYMBOLS = [
   "rea_mips_soft_caller",
 ];
 
-/** Expected ELF header facts per fixture kind; PIC shared objects add pic|cpic. */
 const OBJECT_TYPES = {
   exec: { type: 2, header: /^EXEC\b/u, flags: 0x70001001 },
   rel: { type: 1, header: /^REL\b/u, flags: 0x70001001 },
   dyn: { type: 3, header: /^DYN\b/u, flags: 0x70001007 },
 };
 
-/** Complete indexed ELF32 section types shared by the independent fixture readers. */
 export function parseMipsReadelfSectionTypes(text) {
   const counts = [
     ...text.matchAll(/^\s*Number of section headers:\s*(\d+)\s*$/gmu),
@@ -56,7 +54,6 @@ export function parseMipsReadelfSectionTypes(text) {
   });
 }
 
-/** Independent wire-format expectation shared by generic and PSP snapshots. */
 export function expectedMipsElfProfile(mips) {
   const abi = mips.abiFlags;
   assert.ok(abi != null, "Fixture ABI declarations must be inspected");
@@ -90,11 +87,6 @@ export function expectedMipsElfProfile(mips) {
   };
 }
 
-/**
- * Parse only the documented GNU readelf fields needed by our tiny fixtures.
- * `rel` and `dyn` objects carry their own symbol checks in
- * mips-relocatable-checks.mjs and mips-shared-checks.mjs.
- */
 export function parseMipsReadelf(
   text,
   byteOrder,
@@ -199,21 +191,25 @@ export function parseMipsReadelf(
   };
 }
 
-/** Independent reader is a bounded test prerequisite, never an REA provider. */
-export async function inspectMipsReadelf(path, byteOrder, floatAbi = "hard") {
+export async function inspectMipsReadelf(
+  path,
+  byteOrder,
+  floatAbi = "hard",
+  run = execute,
+) {
   const command = fixtureCommand(FIXTURE_TOOLS.mipsReadelf);
   const options = {
     env: { ...process.env, LC_ALL: "C" },
     timeout: 10000,
     maxBuffer: 1024 * 1024,
   };
-  const version = await execute(command, ["--version"], options);
+  const version = await run(command, ["--version"], options);
   assert.match(
     version.stdout,
     /^GNU readelf\b/u,
     "This lane requires GNU readelf",
   );
-  const result = await execute(
+  const result = await run(
     command,
     ["-h", "-A", "-S", "-s", "-W", path],
     options,
@@ -231,21 +227,25 @@ export async function inspectMipsReadelf(path, byteOrder, floatAbi = "hard") {
   };
 }
 
-/** Independent GNU readelf interpretation for the recordless legacy fixture. */
-export async function inspectLegacyMipsReadelf(path, byteOrder) {
+export async function inspectLegacyMipsReadelf(
+  path,
+  byteOrder,
+  recordlessAbi,
+  run,
+) {
   const command = fixtureCommand(FIXTURE_TOOLS.mipsReadelf);
   const options = {
     env: { ...process.env, LC_ALL: "C" },
     timeout: 10000,
     maxBuffer: 1024 * 1024,
   };
-  const version = await execute(command, ["--version"], options);
+  const version = await run(command, ["--version"], options);
   assert.match(
     version.stdout,
     /^GNU readelf\b/u,
     "This lane requires GNU readelf",
   );
-  const header = await execute(command, ["-h", "-W", path], options);
+  const header = await run(command, ["-h", "-W", path], options);
   assert.equal(
     header.stderr.trim(),
     "",
@@ -266,26 +266,24 @@ export async function inspectLegacyMipsReadelf(path, byteOrder) {
   const flags = field(/^\s*Flags:\s*(0x[\da-f]+)\b.*$/gmu, "flags");
   assert.equal(
     Number(flags),
-    0x50000001,
-    "Legacy fixture must carry EF_MIPS_ARCH_32 with an unspecified ABI field",
+    recordlessAbi === "unspecified" ? 0x50000001 : 0x50001007,
+    "Recordless fixture must carry EF_MIPS_ARCH_32 and the requested ABI field",
   );
-  const abi = await execute(command, ["-A", path], options);
+  const abi = await run(command, ["-A", path], options);
   assert.equal(abi.stderr.trim(), "", `readelf diagnostics: ${abi.stderr}`);
-  // -A also prints unrelated MIPS facts such as the static GOT; only the ABI
-  // flags declaration itself must be gone from the recordless fixture.
   assert.doesNotMatch(
     abi.stdout,
     /MIPS ABI Flags Version/u,
     "GNU readelf still observes an ABI flags declaration in the legacy fixture",
   );
-  const symbols = await execute(command, ["-s", "-W", path], options);
+  const symbols = await run(command, ["-s", "-W", path], options);
   assert.equal(
     symbols.stderr.trim(),
     "",
     `readelf diagnostics: ${symbols.stderr}`,
   );
   const parsed = {};
-  for (const name of ["rea_mips_entry", "rea_mips_probe"]) {
+  for (const name of ["rea_mips_entry", "rea_mips_probe", "rea_mips_leaf"]) {
     const matches = [
       ...symbols.stdout.matchAll(
         new RegExp(
@@ -326,7 +324,6 @@ export function assertMipsLoadedImage(observations, byteOrder, sha256) {
   );
 }
 
-/** Verify the exact constant/conditional destination in mips-probe.S. */
 export function assertMipsProbe(move, branch, byteOrder, address) {
   const start = BigInt(address);
   for (const [instruction, offset, word] of [
@@ -363,16 +360,10 @@ export function assertMipsProbe(move, branch, byteOrder, address) {
   );
 }
 
-/** Four bytes must encode the known source-owned global in the declared order. */
 export function assertMipsGlobal(bytes, byteOrder) {
   assert.equal(bytes, wordHex(7, byteOrder));
 }
 
-/**
- * Cut a complete ELF32 MIPS image one byte before its section header table,
- * keeping every program header and payload. The section table is then the
- * only out-of-file declaration, so its declared range names the refusal.
- */
 export function carveMipsElfBeforeSectionTable(bytes, byteOrder) {
   language(byteOrder);
   const little = byteOrder === "little";
@@ -386,7 +377,6 @@ export function carveMipsElfBeforeSectionTable(bytes, byteOrder) {
   const sectionCount = read16(48);
   assert.equal(read16(42), 32);
   assert.equal(read16(46), 40);
-  // Extended numbering would move the counts into uncaptured section zero.
   assert.ok(sectionCount !== 0 && programCount !== 0xffff);
   assert.notEqual(read16(50), 0xffff);
   const cut = sectionOffset - 1;
@@ -402,24 +392,29 @@ export function carveMipsElfBeforeSectionTable(bytes, byteOrder) {
   };
 }
 
-/**
- * Opening the carved copy fails before provider selection, naming the declared
- * range and the captured size; it is not admitted as a smaller program.
- */
-export function assertMipsCarvedTargetRefusal(error, path, reason) {
+const MIPS_REFUSAL_LEADING_BYTES = 16;
+
+export function assertMipsCarvedTargetRefusal(error, path, carve) {
   assert.equal(error.code, "target_unavailable");
-  assert.deepEqual(error.details, {
+  const refusal = {
     path,
-    reason,
+    reason: carve.reason,
     constraint: "file_format_rejected",
-  });
+    file_bytes: carve.bytes.length,
+    leading_bytes: carve.bytes
+      .subarray(0, MIPS_REFUSAL_LEADING_BYTES)
+      .toString("hex"),
+  };
+  assert.deepEqual(
+    Object.fromEntries(
+      Object.entries(error.details).filter(([key]) =>
+        Object.hasOwn(refusal, key),
+      ),
+    ),
+    refusal,
+  );
 }
 
-/**
- * Soft-float o32 places float/double values exactly where a same-size integer
- * goes: Ghidra joins register pairs most-significant word first. The struct
- * return keeps its hidden $a0 pointer and its float in $a1.
- */
 export function assertMipsSoftFloatStorage(boundaries, byteOrder) {
   language(byteOrder);
   const pair = (low, high) =>

@@ -1,14 +1,9 @@
+import { androidParserFailure } from "./AndroidParserFailure.js";
 import type { FileHandle } from "node:fs/promises";
-import {
-  malformedInput,
-  type ParseFailureError,
-} from "../domain/parseFailure.js";
+import { malformedInput } from "../domain/parseFailure.js";
 
 import { readArtifactFileBytes } from "./ArtifactFileRange.js";
-import {
-  artifactFixedLimitFailure,
-  artifactParseFailure,
-} from "../resources/index.js";
+import { artifactParseFailure } from "../resources/index.js";
 import {
   PositionalArtifactReader,
   type PositionalArtifactEntries,
@@ -43,8 +38,9 @@ type BootEntry = PositionalArtifactEntry & {
 
 const COMPRESSION_LIMITATION =
   "Compression was identified from the leading magic only and the stored bytes were not decompressed.";
+const GAP_SCAN_CHUNK_BYTES = 64 * 1024;
+const ZERO_CHUNK = Buffer.alloc(GAP_SCAN_CHUNK_BYTES);
 
-/** Read an Android boot or vendor_boot image without unpacking or verifying it. */
 export class AndroidBootImageArtifactReader extends PositionalArtifactReader<AndroidBootImageMetadata> {
   override readonly format = "android-boot-image" as const;
 
@@ -52,16 +48,12 @@ export class AndroidBootImageArtifactReader extends PositionalArtifactReader<And
     super(path, "Android boot image", admitted);
   }
 
-  formatMetadata(): AndroidBootImageMetadata | undefined {
-    const metadata = this.preparedFormatMetadata;
-    return metadata === undefined ? undefined : { ...metadata };
-  }
-
   protected override async prepareEntries(
     signal?: AbortSignal,
   ): Promise<PositionalArtifactEntries<AndroidBootImageMetadata>> {
     const { handle, initial } = await this.verifyCarrier(signal);
     const headerBytes = await readArtifactFileBytes(
+      "android-boot-image",
       handle,
       0,
       Math.min(initial.size, ANDROID_BOOT_HEADER_PROBE_BYTES),
@@ -89,6 +81,14 @@ export class AndroidBootImageArtifactReader extends PositionalArtifactReader<And
       plans,
       signal,
     );
+    const gapLimitations = await this.#gapLimitations(
+      handle,
+      initial.size,
+      header,
+      plans,
+      footerResult.avb,
+      signal,
+    );
     const compressions = await this.#compression(
       handle,
       initial.size,
@@ -102,17 +102,24 @@ export class AndroidBootImageArtifactReader extends PositionalArtifactReader<And
         throw formatFailure(`duplicate component path ${plan.path}`);
       entries.set(entry.adapterKey, entry);
     }
-    const degraded = tableResult.degraded || footerResult.degraded;
+    const unknownCoverage =
+      tableResult.degraded ||
+      footerResult.degraded ||
+      header.unexposedLayoutBytes ||
+      tableResult.table?.unexposedSectionBytes === true ||
+      footerResult.avb.undecodedTrailingBytes > 0 ||
+      gapLimitations.length > 0;
     return {
       entries: [...entries.values()],
       formatMetadata: toMetadata(header, footerResult.avb, plans.length),
       coverage: {
-        status: degraded ? "unknown" : "complete",
+        status: unknownCoverage ? "unknown" : "complete",
         limitations: [
           ...header.limitations,
           ...(tableResult.table?.limitations ?? []),
           ...tableResult.limitations,
           ...footerResult.avb.limitations,
+          ...gapLimitations,
         ],
       },
     };
@@ -140,6 +147,7 @@ export class AndroidBootImageArtifactReader extends PositionalArtifactReader<And
       throw formatFailure("vendor ramdisk table is missing its section");
     this.assertOpen(signal);
     const bytes = await readArtifactFileBytes(
+      "android-boot-image",
       handle,
       range.offset,
       range.size,
@@ -149,6 +157,7 @@ export class AndroidBootImageArtifactReader extends PositionalArtifactReader<And
     const table = parseVendorRamdiskTable(bytes, {
       entryCount: header.vendorRamdiskTableEntryCount,
       entrySize: header.vendorRamdiskTableEntrySize,
+      tableOffset: range.offset,
       sectionOffset: section.offset,
       sectionSize: section.size,
     });
@@ -183,6 +192,7 @@ export class AndroidBootImageArtifactReader extends PositionalArtifactReader<And
     const tail =
       offset !== null
         ? await readArtifactFileBytes(
+            "android-boot-image",
             handle,
             offset,
             AVB_FOOTER_SIZE,
@@ -195,14 +205,7 @@ export class AndroidBootImageArtifactReader extends PositionalArtifactReader<And
       dataEnd: header.dataEnd,
       imageEnd: header.imageEnd,
       headerOccupied: header.headerOccupied,
-      components: [
-        ...plans,
-        ...(header.tableRange === null ? [] : [header.tableRange]),
-        ...(header.vendorRamdiskSection !== null &&
-        header.vendorRamdiskSection.size > 0
-          ? [header.vendorRamdiskSection]
-          : []),
-      ],
+      components: layoutRanges(header, plans),
       tail,
     });
     if (!footer.ok) {
@@ -223,6 +226,69 @@ export class AndroidBootImageArtifactReader extends PositionalArtifactReader<And
     return { avb: footer.value, degraded: false };
   }
 
+  async #gapLimitations(
+    handle: Pick<FileHandle, "read">,
+    fileSize: number,
+    header: AndroidBootParse,
+    plans: readonly AndroidBootComponentPlan[],
+    avb: AvbFooterFacts,
+    signal?: AbortSignal,
+  ): Promise<readonly string[]> {
+    const scanEnd = avb.present
+      ? fileSize
+      : Math.min(fileSize, header.imageEnd);
+    const claimed = [
+      { offset: 0, size: header.headerSize },
+      ...layoutRanges(header, plans),
+      ...(avb.present && avb.vbmetaOffset !== null && avb.vbmetaSize !== null
+        ? [{ offset: avb.vbmetaOffset, size: avb.vbmetaSize }]
+        : []),
+      ...(avb.present
+        ? [{ offset: fileSize - AVB_FOOTER_SIZE, size: AVB_FOOTER_SIZE }]
+        : []),
+    ]
+      .filter((range) => range.size > 0 && range.offset < scanEnd)
+      .map((range) => ({
+        start: range.offset,
+        end: Math.min(range.offset + range.size, scanEnd),
+      }))
+      .sort((left, right) => left.start - right.start);
+    let nonzeroBytes = 0;
+    let firstNonzero: number | null = null;
+    let reach = 0;
+    const scanGap = async (start: number, end: number): Promise<void> => {
+      let cursor = start;
+      while (cursor < end) {
+        this.assertOpen(signal);
+        const chunk = await readArtifactFileBytes(
+          "android-boot-image",
+          handle,
+          cursor,
+          Math.min(end - cursor, GAP_SCAN_CHUNK_BYTES),
+          fileSize,
+          signal,
+        );
+        if (!chunk.equals(ZERO_CHUNK.subarray(0, chunk.length)))
+          for (let index = 0; index < chunk.length; index += 1)
+            if (chunk[index] !== 0) {
+              nonzeroBytes += 1;
+              firstNonzero ??= cursor + index;
+            }
+        cursor += chunk.length;
+      }
+    };
+    for (const range of claimed) {
+      await scanGap(reach, range.start);
+      reach = Math.max(reach, range.end);
+    }
+    await scanGap(reach, scanEnd);
+    return firstNonzero === null
+      ? []
+      : [
+          `${String(nonzeroBytes)} nonzero byte(s) in Android boot image layout gaps or page padding, the first at offset ${String(firstNonzero)}, were not exposed as entries.`,
+        ];
+  }
+
   async #compression(
     handle: Pick<FileHandle, "read">,
     fileSize: number,
@@ -233,6 +299,7 @@ export class AndroidBootImageArtifactReader extends PositionalArtifactReader<And
     for (const plan of plans) {
       this.assertOpen(signal);
       const prefix = await readArtifactFileBytes(
+        "android-boot-image",
         handle,
         plan.offset,
         Math.min(4, plan.size),
@@ -245,29 +312,21 @@ export class AndroidBootImageArtifactReader extends PositionalArtifactReader<And
   }
 }
 
-/** A structural violation found while planning entries, with the format's own facts. */
+const layoutRanges = (
+  header: AndroidBootParse,
+  plans: readonly AndroidBootComponentPlan[],
+): readonly { readonly offset: number; readonly size: number }[] => [
+  ...plans,
+  ...(header.tableRange === null ? [] : [header.tableRange]),
+  ...(header.vendorRamdiskSection === null
+    ? []
+    : [header.vendorRamdiskSection]),
+];
+
 const formatFailure = (detail: string): unknown =>
   artifactParseFailure(malformedInput(ANDROID_BOOT_FORMAT, detail), undefined);
 
-const parseFailure = (failure: ParseFailureError): unknown => {
-  const facts = failure.failure;
-  if (facts.kind === "limit") {
-    const ceiling = ANDROID_BOOT_FIXED_LIMITS.get(facts.limit.name);
-    if (ceiling !== undefined)
-      return artifactFixedLimitFailure(
-        {
-          name: ceiling.name,
-          kind: "parser",
-          limit: facts.limit.maximum,
-          unit: ceiling.unit,
-        },
-        failure.message,
-        "capacity",
-        { cause: failure },
-      );
-  }
-  return artifactParseFailure(failure, undefined, () => "capacity");
-};
+const parseFailure = androidParserFailure(ANDROID_BOOT_FIXED_LIMITS);
 
 const entryFor = (
   plan: AndroidBootComponentPlan,

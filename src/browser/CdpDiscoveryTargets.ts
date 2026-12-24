@@ -16,7 +16,6 @@ const browserSocketIdentitySchema = identitySchema.omit({ id: true }).extend({
   targetId: identitySchema.shape.id,
 });
 
-/** Shared discovery facts; socket authority stays with each transport owner. */
 export interface CdpDiscoveryTarget {
   readonly id: string;
   readonly type: string;
@@ -26,7 +25,6 @@ export interface CdpDiscoveryTarget {
   readonly webSocketDebuggerUrl: unknown;
 }
 
-/** A malformed optional field cannot erase valid sibling target identities. */
 export const parseCdpDiscoveryTargets = (
   input: unknown,
   operation: BrowserObservationOperation,
@@ -95,7 +93,6 @@ export const parseCdpDiscoveryTargets = (
   return { targets, limitations, ambiguousTargetIds };
 };
 
-/** Select only an unambiguous identity before applying target-location policy. */
 export const selectCdpDiscoveryTarget = <
   Target extends { readonly id: string },
 >(

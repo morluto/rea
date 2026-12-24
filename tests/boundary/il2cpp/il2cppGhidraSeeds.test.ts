@@ -170,7 +170,6 @@ it("seeds generic instances after definitions and folds shared code", () => {
     generic_instances: 3,
     generic_without_seed: 3,
   });
-  // The real consumer parser admits every generic seed name.
   const parsed = parseGhidraSeeds(seeds.text);
   expect(parsed.ok && parsed.value.length).toBe(4);
 });

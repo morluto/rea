@@ -46,7 +46,6 @@ const record = (
     binary_fields: [],
   }) as unknown as WebNetworkCaptureRecord;
 
-/** Every body of these records was small enough to scan. */
 const NONE_SKIPPED = { count: 0, pointers: [] };
 
 const execFileAsync = promisify(execFile);
@@ -80,18 +79,11 @@ describe("credentialNamed", () => {
       "API2Token",
       "AUTHORIZATION",
       "x-Session-ID",
-      // KELVIN SIGN lowercases to `k`.
       "toKen",
       "İİ-token",
     ])
       expect(credentialNamed(name), name).toBe(true);
-    for (const name of [
-      "authorizations",
-      "xToken2",
-      "apiXKey",
-      // U+0130 lowercases to `i` and a combining dot, which ends the segment.
-      "sessionİd",
-    ])
+    for (const name of ["authorizations", "xToken2", "apiXKey", "sessionİd"])
       expect(credentialNamed(name), name).toBe(false);
   });
 });
@@ -100,8 +92,6 @@ describe("scanCredentialNames name reading", () => {
   it("reads a near-4 MiB alternating-case member name in place within a 64 MiB heap", async () => {
     const reportUrl = new URL("./environmentBuildReport.ts", import.meta.url)
       .href;
-    // `x-aAaA…` names no credential, so every character is read; splitting it
-    // into its two million segments took more than 192 MiB of heap.
     const program = `
       const { scanCredentialNames } = await import(${JSON.stringify(reportUrl)});
       const text = JSON.stringify({ ["x-" + "aA".repeat(2_000_000)]: "v", token: "t" });
@@ -215,7 +205,6 @@ describe("scanCredentialNames", () => {
       };
       return scanned;
     };
-    // A later empty occurrence does not hide the earlier value the Evidence ships.
     expect(scanCredentialNames([form("api_key=secret&api_key=")])).toEqual({
       count: 1,
       pointers: ["record 3 request /api_key"],
@@ -266,7 +255,6 @@ describe("scanCredentialNames body formats", () => {
 
   it("skips a body holding more values than the scan reads, bounded before it is parsed", () => {
     const skipped = { count: 1, pointers: ["record 3 request"] };
-    // 300001 empty arrays: under 1 MiB of text, over the value bound.
     expect(
       scanCredentialNames([
         posted("application/json", `[${"[],".repeat(300_000)}[]]`),
@@ -298,7 +286,6 @@ describe("scanCredentialNames body formats", () => {
       );
       return scanned;
     };
-    // Each body bounds to 300003 values: the first fits, the second would pass the budget.
     const body = `[${"1,".repeat(300_000)}{"token":"t"}]`;
     const post = { mimeType: "application/json", text: body };
     expect(
@@ -311,7 +298,6 @@ describe("scanCredentialNames body formats", () => {
       pointers: ["record 3 request /300000/token"],
       skipped: { count: 1, pointers: ["record 4 request"] },
     });
-    // A list is charged by its length before it is read; one past the budget is skipped unread and charges nothing.
     const list = (name: string, length: number) => {
       const entry = { name, value: "v" };
       return Array.from({ length }, () => entry);
@@ -341,7 +327,6 @@ describe("scanCredentialNames body formats", () => {
         ],
       },
     });
-    // Once the budget is spent, one more header is skipped rather than read.
     expect(
       scanCredentialNames([
         named(7, { headers: list("Accept", 524_288) }),
@@ -391,8 +376,6 @@ describe("scanCredentialNames empty text", () => {
       };
       return scanned;
     };
-    // The headers spend the whole budget; empty forms, a bare `?` and
-    // whitespace-only JSON hold nothing, so only the later field is unread.
     expect(
       scanCredentialNames([
         spent,
@@ -410,21 +393,45 @@ describe("scanCredentialNames empty text", () => {
 });
 
 describe("scanCredentialNames over structured form parameters", () => {
-  it.each([undefined, null])(
-    "scans each structured form parameter with absent text: %s",
-    (text) => {
+  const sampleParams = [
+    { name: "api_key", value: "secret" },
+    { name: "api_key", value: "" },
+    { name: "user", value: "a" },
+    { name: "token", value: "t" },
+  ];
+
+  it.each([
+    {
+      label: "undefined text",
+      mimeType: "multipart/form-data",
+      text: undefined,
+    },
+    { label: "null text", mimeType: "multipart/form-data", text: null },
+    {
+      label: "empty text with multipart mimeType",
+      mimeType: "multipart/form-data",
+      text: "",
+    },
+    {
+      label: "empty text with urlencoded mimeType",
+      mimeType: "application/x-www-form-urlencoded",
+      text: "",
+    },
+    {
+      label: "raw multipart text unreadable by scannableBody",
+      mimeType: "multipart/form-data; boundary=---b",
+      text: '-----b\r\nContent-Disposition: form-data; name="api_key"\r\n\r\nsecret\r\n-----b--',
+    },
+  ])(
+    "scans structured params when postData text is absent, empty, or unreadable ($label)",
+    ({ mimeType, text }) => {
       const structured = record(4, undefined, undefined);
       (
         structured.reported as { request: { postData?: unknown } }
       ).request.postData = {
-        mimeType: "multipart/form-data",
+        mimeType,
         text,
-        params: [
-          { name: "api_key", value: "secret" },
-          { name: "api_key", value: "" },
-          { name: "user", value: "a" },
-          { name: "token", value: "t" },
-        ],
+        params: sampleParams,
       };
       expect(scanCredentialNames([structured])).toEqual({
         count: 2,
@@ -433,6 +440,58 @@ describe("scanCredentialNames over structured form parameters", () => {
       });
     },
   );
+
+  it.each([
+    {
+      label: "urlencoded text",
+      mimeType: "application/x-www-form-urlencoded",
+      text: "api_key=secret&token=t",
+      expectedCount: 2,
+      expectedPointers: [
+        "record 5 request /api_key",
+        "record 5 request /token",
+      ],
+    },
+    {
+      label: "JSON text",
+      mimeType: "application/json",
+      text: '{"api_key":"secret"}',
+      expectedCount: 1,
+      expectedPointers: ["record 5 request /api_key"],
+    },
+  ])(
+    "scans only postData.text without double counting params when text is readable ($label)",
+    ({ mimeType, text, expectedCount, expectedPointers }) => {
+      const both = record(5, undefined, undefined);
+      (both.reported as { request: { postData?: unknown } }).request.postData =
+        {
+          mimeType,
+          text,
+          params: sampleParams,
+        };
+      expect(scanCredentialNames([both])).toEqual({
+        count: expectedCount,
+        pointers: expectedPointers,
+        skipped: NONE_SKIPPED,
+      });
+    },
+  );
+
+  it("keeps oversized postData.text skipped instead of falling back to params", () => {
+    const oversized = record(6, undefined, undefined);
+    (
+      oversized.reported as { request: { postData?: unknown } }
+    ).request.postData = {
+      mimeType: "multipart/form-data",
+      text: "x".repeat(4 * 1024 * 1024 + 1),
+      params: sampleParams,
+    };
+    expect(scanCredentialNames([oversized])).toEqual({
+      count: 0,
+      pointers: [],
+      skipped: { count: 1, pointers: ["record 6 request"] },
+    });
+  });
 });
 
 describe("scanScenarioCredentialNames", () => {
@@ -445,7 +504,6 @@ describe("scanScenarioCredentialNames", () => {
           status: 200,
           mediaType: "application/json",
           body: "{}",
-          // Recorded without a media type, so its shape decides how it is read.
           requestBody: '{"password":"x"}',
           requestHeaders: [{ name: "X-Api-Key", value: "k-2" }],
         },
@@ -456,7 +514,6 @@ describe("scanScenarioCredentialNames", () => {
       (event) => event.kind === "response",
     );
     if (response === undefined) throw new Error("Fixture lacks a response");
-    // A second response leaves the transaction unattributable; its events still ship.
     const scanned = scanScenarioCredentialNames([
       ...capture.events.items,
       { ...response, sequence: 99 },
@@ -480,7 +537,6 @@ describe("scanScenarioCredentialNames", () => {
         url: "/api/a",
         status: 200,
         mediaType: "application/json",
-        // Bounds to exactly the 524288 values the scan reads.
         body: `[${"1,".repeat(524_286)}1]`,
       },
       { method: "GET", url: "/api/b", status: 204 },
@@ -572,9 +628,7 @@ describe("scanCredentialNames coverage", () => {
       }) as unknown as WebNetworkCaptureRecord;
     const scanned = scanCredentialNames([
       oversized,
-      // Decoded only as a prefix, so its end is never read.
       base64(6, Buffer.from(large)),
-      // Binary bytes hold no JSON or form text, so nothing was left unscanned.
       base64(7, Buffer.alloc(5 * 1024 * 1024, 0xff)),
       record(8, { token: "t-small" }, {}),
     ]);

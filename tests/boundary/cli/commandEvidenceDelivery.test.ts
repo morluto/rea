@@ -90,10 +90,9 @@ const fixture = async (kind: (typeof kinds)[number]) => {
         : CLI_COMMANDS.listObjdumpArchitectures;
   const command = cliCommand(cli, commandName)?.definition;
   if (command === undefined) throw new Error("CLI command was not registered");
-  // A command without positionals registers no argument schema.
   const argsSchema: unknown = Reflect.get(command, "args") ?? z.object({});
   const optionsSchema = Reflect.get(command, "options");
-  const execute = Reflect.get(command, "run");
+  const execute = command.run;
   if (
     !(argsSchema instanceof z.ZodObject) ||
     !(optionsSchema instanceof z.ZodObject) ||
@@ -107,14 +106,17 @@ const fixture = async (kind: (typeof kinds)[number]) => {
         ? { path, operation: "file_headers" }
         : {};
   const invoke = async (options: Record<string, unknown>): Promise<unknown> =>
-    execute({
-      args: argsSchema.parse(args),
-      formatExplicit: false,
-      options: optionsSchema.parse({
-        ...(kind === "gdb" ? { inferiorTty: "/dev/pts/caller-fixture" } : {}),
-        ...options,
-      }),
-    });
+    (
+      await execute({
+        args: argsSchema.parse(args),
+        structuredOutput: false,
+        stdoutIsTerminal: false,
+        options: optionsSchema.parse({
+          ...(kind === "gdb" ? { inferiorTty: "/dev/pts/caller-fixture" } : {}),
+          ...options,
+        }),
+      })
+    ).value;
   return {
     directory,
     invoke,
@@ -160,13 +162,26 @@ it.each(kinds)(
       expect(parent).toEqual(f.parent);
       expect(selected.normalized_result).toMatchObject({
         artifact: null,
-        summary: { records: f.report.records },
+        summary: {
+          records: ["unknown record", "5^done"],
+          available_counts: { records: 3, stream_records: 1 },
+        },
       });
       expect(f.close).toHaveBeenCalledOnce();
       expect(f.closeAll).toHaveBeenCalledOnce();
     } else {
+      const { stdout, stderr, ...facts } = z
+        .object({ stdout: z.string(), stderr: z.string() })
+        .passthrough()
+        .parse(parent.normalized_result);
       expect(selected.normalized_result).toMatchObject({
-        summary: parent.normalized_result,
+        summary: {
+          ...facts,
+          available_counts: {
+            stdout_utf16_units: stdout.length,
+            stderr_utf16_units: stderr.length,
+          },
+        },
       });
       expect(f.runProvider).toHaveBeenCalledOnce();
       expect(f.closeService).toHaveBeenCalledOnce();

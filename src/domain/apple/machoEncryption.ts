@@ -1,9 +1,9 @@
+import type { MachoReadFailure } from "./machoContainer.js";
 import { z } from "zod";
 
 const hexAddress = z.string().regex(/^0x[a-f0-9]+$/u);
 const offset = z.number().int().min(0);
 
-/** One `LC_ENCRYPTION_INFO(_64)` command with its fields as recorded. */
 export const machoEncryptionCommandSchema = z.object({
   kind: z.enum(["LC_ENCRYPTION_INFO", "LC_ENCRYPTION_INFO_64"]),
   index: offset.describe("Load-command index within the slice."),
@@ -52,7 +52,6 @@ const mappingSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("unknown"), reason: z.string() }),
 ]);
 
-/** The range one encryption command names, in every coordinate it maps to. */
 export const machoEncryptedRangeSchema = z.object({
   content: z
     .enum(["ciphertext", "plaintext"])
@@ -122,12 +121,10 @@ const validateMalformedKind = (
     });
 };
 
-/** Load-command encryption state of one newly inspected Mach-O slice. */
 export const machoSliceEncryptionSchema = z
   .object(sliceEncryptionFields)
   .superRefine(validateMalformedKind);
 
-/** View rows carry exactly the producer's slice fields. */
 export const machoSliceEncryptionViewSchema = z
   .strictObject(sliceEncryptionFields)
   .superRefine(validateMalformedKind);
@@ -138,13 +135,9 @@ export type MachoEncryptionCommand = z.infer<
 export type MachoEncryptedRange = z.infer<typeof machoEncryptedRangeSchema>;
 export type MachoSliceEncryption = z.infer<typeof machoSliceEncryptionSchema>;
 
-/** Every slice's encryption state, or why the file could not be enumerated. */
 export type MachoEncryptionFacts =
   | { readonly status: "not-mach-o" }
-  | {
-      readonly status: "malformed" | "unsupported";
-      readonly reason: string;
-    }
+  | { readonly status: "failed"; readonly failure: MachoReadFailure }
   | {
       readonly status: "parsed";
       readonly slices: readonly MachoSliceEncryption[];

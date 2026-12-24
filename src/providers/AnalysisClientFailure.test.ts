@@ -57,7 +57,6 @@ it.each([false, true])(
     expect(attributed.cleanupIncomplete).toBe(!resolved);
     expect(attributed.cleanupResources).toEqual(["snapshot descriptor"]);
 
-    // Attribution must keep the source owner's later cleanup confirmation live.
     releaseOwnedCleanup(source);
     expect(attributed.cleanupIncomplete).toBe(false);
     if (!resolved) expect(attributed.cleanupResources).toEqual([]);
@@ -98,7 +97,6 @@ it("keeps a regex deadline's continuing-session guidance when attributing it to 
     expect(delivered.remediation).toEqual(owned.remediation);
     expect(delivered.details?.limit).toEqual(owned.details?.limit);
   }
-  // The two lifetimes receive different guidance from the same owner.
   expect(projectAnalysisError(attributed).remediation).not.toEqual(
     projectAnalysisError(attributed, "invocation").remediation,
   );
@@ -124,7 +122,7 @@ it("preserves sibling operations, sibling reasons, and remediation action when r
       siblingReasons: {
         analyze_function: "analyze_function export failed",
       },
-      retryable: true,
+      retry: "same_call",
     },
   );
   const attributed = analysisClientFailureForOperation(
@@ -162,7 +160,6 @@ it("keeps the structured limit when a resource refusal changes operation", () =>
     "status exceeded the ceiling",
     { max_request_bytes: 8192 },
     {
-      remediationAction: "Raise the ceiling.",
       retryable: false,
       limit,
       related: {
@@ -243,7 +240,11 @@ it("reattributes a provider-owned failure through the request facts it reports",
       super(`Example ${operation} failed`, options);
     }
     override ownPresentation(): AnalysisErrorOwnPresentation {
-      return { code: "execution_failure", category: "execution_failure" };
+      return {
+        code: "execution_failure",
+        category: "execution_failure",
+        retry: "never",
+      };
     }
     override providerRequest(): ProviderRequestFailure {
       return {

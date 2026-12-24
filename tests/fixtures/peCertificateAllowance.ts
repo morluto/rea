@@ -1,7 +1,6 @@
 import { pkcs7SignedDataFixture } from "../../src/native/pe/PeCertificates.fixture.js";
 import { readAsn1 } from "../../src/native/pe/PeCertificateAsn1.js";
 
-/** One DER TLV with a minimal definite length. */
 const derValue = (tag: number, ...parts: Buffer[]): Buffer => {
   const content = Buffer.concat(parts);
   const octets: number[] = [];
@@ -14,7 +13,6 @@ const derValue = (tag: number, ...parts: Buffer[]): Buffer => {
   return Buffer.concat([Buffer.from([tag, ...length]), content]);
 };
 
-/** The fixture's SignedData with its one certificate repeated `count` times. */
 export const repeatedCertificateSignedData = (count: number): Buffer => {
   const fixture = pkcs7SignedDataFixture();
   const raw = (node: { start: number; end: number } | undefined): Buffer => {

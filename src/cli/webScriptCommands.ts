@@ -9,7 +9,6 @@ import { registerContractCommand } from "./contractCommand.js";
 import { finishAnalysisCommand } from "./finishAnalysisCommand.js";
 import type { CliInstance } from "./types.js";
 
-/** Register the local captured-script export CLI workflow. */
 export const registerWebScriptCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -23,6 +22,10 @@ export const registerWebScriptCommands = (
         "Export retained website scripts into an absent directory for static JavaScript analysis",
       positionals: ["capture_path", "output_directory"],
       callerPaths: ["capture_path", "output_directory"],
+      omit: {
+        capture:
+          "The CLI reads the capture from capture_path, which also accepts a complete Evidence file",
+      },
       fields: {
         capture_path: {
           description:

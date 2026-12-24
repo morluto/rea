@@ -9,7 +9,6 @@ const isSensitiveHeader = (config: IdaConfiguration, name: string): boolean =>
   ) ??
     false);
 
-/** Values explicitly marked by the registration, without name-pattern guesses. */
 export const idaExplicitSensitiveValues = (
   config: IdaConfiguration | undefined,
 ): readonly string[] => {
@@ -27,7 +26,6 @@ export const idaExplicitSensitiveValues = (
         .map(([, value]) => value);
 };
 
-/** Credentials select a live connection, but do not identify analysis semantics. */
 export const idaRegistrationDigest = (config: IdaConfiguration): string =>
   digestCanonicalValue(
     "headers" in config

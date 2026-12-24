@@ -8,15 +8,11 @@ import { safeParseUtf8Json } from "../../domain/safeJson.js";
 import {
   ArtifactReaderFailure,
   type ArtifactResourceScope,
-  artifactFileCancellationCause,
+  artifactFileCancellationError,
   completedStableArtifact,
   readStableArtifact,
 } from "../../resources/index.js";
-import {
-  AnalysisOutputError,
-  cancelledBy,
-  carriedReason,
-} from "../../domain/analysisErrorCore.js";
+import { AnalysisOutputError } from "../../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { withCaptureReaderCleanup } from "./CaptureFailures.js";
 import { webNetworkCapturePayloadSchema } from "../../domain/webNetworkCapture.js";
@@ -33,7 +29,7 @@ const replySchema = z.discriminatedUnion("ok", [
     z.strictObject({
       ok: z.literal(false),
       reason: z.enum([
-        "format",
+        "malformed",
         "unsupported",
         "input-limit",
         "expanded-limit",
@@ -43,7 +39,12 @@ const replySchema = z.discriminatedUnion("ok", [
       ]),
       ...failureFields,
     }),
-    // A fixed ceiling the decoder's reader named, carried with its value.
+    z.strictObject({
+      ok: z.literal(false),
+      reason: z.literal("member-count"),
+      ...failureFields,
+      member_count: z.int().positive(),
+    }),
     z.strictObject({
       ok: z.literal(false),
       reason: z.literal("fixed-limit"),
@@ -60,7 +61,6 @@ const replySchema = z.discriminatedUnion("ok", [
   ]),
 ]);
 
-/** Decode a bounded reply while keeping its completed read and descriptor finalization distinct. */
 export const readHistoricalCaptureReply = async (
   path: string,
   capturePath: string,
@@ -108,9 +108,9 @@ export const readHistoricalCaptureReply = async (
       { cause },
     );
     if (finalization?.reason === "cancelled") {
-      const cancellation = cancelledBy(
+      const cancellation = artifactFileCancellationError(
         "inspect_web_network_capture",
-        carriedReason(artifactFileCancellationCause(finalization)),
+        finalization,
       );
       error.retainSecondaryFailure(cancellation, {
         reply_finalization_error: projectAnalysisError(cancellation),
@@ -136,7 +136,6 @@ const replyFailureReason = (cause: unknown): string => {
   return "Reply could not be validated.";
 };
 
-/** The bridge excludes producer literals; this boundary owns their JavaScript spelling. */
 const excludeNormalizedNumbers = (
   projection: Pick<
     WebNetworkCaptureRecord,
@@ -164,7 +163,6 @@ const excludeNormalizedNumbers = (
     }
     return value;
   };
-  // The schema-validated reply is exclusively owned here, before Evidence retention.
   projection.reported = visit(projection.reported, "");
   if (excluded.size === 0) return;
   projection.numeric_literals = projection.numeric_literals.filter(

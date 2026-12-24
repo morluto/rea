@@ -1,8 +1,14 @@
-import { hasElfMagic } from "../../domain/binaryContainer.js";
+import { decodeMachoFixedName } from "../../domain/apple/appleMachoNames.js";
+import {
+  hasElfMagic,
+  safeUnsignedBinaryNumber,
+} from "../../domain/binaryContainer.js";
 import { hasDosMzMagic } from "../../domain/dosMz.js";
 import { LC } from "../../domain/apple/machoLoadCommandCodes.js";
 import {
   hashArtifactRange,
+  uniqueArtifactRanges,
+  type ArtifactCarrierRange,
   readArtifactRange as readExact,
 } from "../ArtifactCarrierRange.js";
 import {
@@ -41,6 +47,8 @@ import type { StableRegularFileDescriptor } from "../../filesystem/RegularFile.j
 
 import {
   ArtifactReaderFailure,
+  malformedArtifact,
+  truncatedArtifact,
   artifactParseFailure,
   artifactReaderLimitFailure,
   artifactFixedLimitFailure,
@@ -87,22 +95,15 @@ const RT_RCDATA = 10;
 const RESOURCE_NAME = "NODE_SEA_BLOB";
 const SEA_SECTION = "__NODE_SEA_BLOB";
 const FUSE_LENGTH = "NODE_SEA_FUSE_".length + 32 + 2;
-// PE header structures must fit this prefix for the bounded name probe.
 
-/** One injected blob inside a native carrier. Offsets are carrier file offsets. */
 export interface NodeSeaLocation {
   readonly carrier: "mach-o" | "elf" | "pe";
   readonly blobOffset: number;
   readonly blobLength: number;
 }
 
-interface BlobRange {
-  readonly offset: number;
-  readonly length: number;
-}
-
 interface MachoSliceScan {
-  readonly ranges: readonly BlobRange[];
+  readonly ranges: readonly ArtifactCarrierRange[];
   readonly identityIssue?: string;
 }
 
@@ -116,7 +117,10 @@ interface Carrier {
 }
 
 const formatFailure = (message: string): ArtifactReaderFailure =>
-  new ArtifactReaderFailure("format", message);
+  malformedArtifact("node-sea", message);
+
+const truncatedFailure = (message: string): ArtifactReaderFailure =>
+  truncatedArtifact("node-sea", message);
 
 const limitFailure = (message: string): ArtifactReaderFailure =>
   new ArtifactReaderFailure("limit", message, { boundary: "memory" });
@@ -137,14 +141,6 @@ const admitBlobBytes = (carrier: Carrier, required: number): void => {
     );
 };
 
-/**
- * Find a postject `NODE_SEA_BLOB` slot. Mach-O accepts segment `NODE_SEA`
- * (the postject name) and `__NODE_SEA`. ELF matches the full note owner
- * `NODE_SEA_BLOB` in `PT_NOTE` and `SHT_NOTE`. PE matches RCDATA type 10
- * named `NODE_SEA_BLOB`. Tables that cannot be parsed before that name is
- * confirmed leave the carrier unrecognized. A confirmed slot that is
- * truncated, ambiguous, or declared twice fails closed.
- */
 export const locateNodeSea = async (
   handle: FileHandle,
   fileSize: number,
@@ -179,7 +175,6 @@ export const locateNodeSea = async (
   return undefined;
 };
 
-/** Read a located blob, refusing declarations above the in-memory cap. */
 export const readNodeSeaBlob = async (
   source: StableRegularFileDescriptor,
   location: NodeSeaLocation,
@@ -196,7 +191,7 @@ export const readNodeSeaBlob = async (
     location.blobOffset,
     location.blobLength,
   );
-  if (bytes === undefined) throw formatFailure(NODE_SEA_TRUNCATED);
+  if (bytes === undefined) throw truncatedFailure(NODE_SEA_TRUNCATED);
   return bytes;
 };
 
@@ -205,21 +200,36 @@ const FUSE_PREFIX_BYTES = Buffer.from("NODE_SEA_FUSE_", "ascii");
 const isLowerHexByte = (byte: number): boolean =>
   (byte >= 0x30 && byte <= 0x39) || (byte >= 0x61 && byte <= 0x66);
 
+const trailingFusePrefixOffset = (window: Buffer): number | undefined => {
+  const hit = window.lastIndexOf(FUSE_PREFIX_BYTES);
+  if (hit < 0) return undefined;
+  const tail = window.subarray(hit);
+  if (tail.length >= FUSE_LENGTH) return undefined;
+  const hashEnd = FUSE_PREFIX_BYTES.length + 32;
+  for (let index = FUSE_PREFIX_BYTES.length; index < tail.length; index += 1) {
+    const byte = tail[index]!;
+    if (index < hashEnd) {
+      if (!isLowerHexByte(byte)) return undefined;
+    } else if (index === hashEnd) {
+      if (byte !== 0x3a) return undefined;
+    } else {
+      return undefined;
+    }
+  }
+  return hit;
+};
+
 const isNodeSeaFuseAt = (buffer: Buffer, offset: number): boolean => {
   if (offset + FUSE_LENGTH > buffer.length) return false;
   const hashStart = offset + FUSE_PREFIX_BYTES.length;
   for (let index = 0; index < 32; index += 1) {
     if (!isLowerHexByte(buffer[hashStart + index]!)) return false;
   }
-  if (buffer[hashStart + 32] !== 0x3a) return false; // ':'
+  if (buffer[hashStart + 32] !== 0x3a) return false;
   const state = buffer[hashStart + 33];
-  return state === 0x30 || state === 0x31; // '0' | '1'
+  return state === 0x30 || state === 0x31;
 };
 
-/**
- * Stream the carrier for `NODE_SEA_FUSE_<hash>:[01]`. The blob bytes are
- * included, so a script that embeds the sentinel text is observed too.
- */
 export const scanNodeSeaFuse = async (
   handle: FileHandle,
   fileSize: number,
@@ -259,18 +269,29 @@ export const scanNodeSeaFuse = async (
       if (hit < 0 || hit > windowLength - FUSE_LENGTH) break;
       if (isNodeSeaFuseAt(window, hit)) {
         matches.add(window.toString("ascii", hit, hit + FUSE_LENGTH));
-        // Two distinct sentinels already establish conflict. The public fact
-        // needs no unbounded set of all sentinel-like strings in asset bytes.
-        if (matches.size > 1) return observeNodeSeaFuseMatches([...matches]);
+        if (matches.size > 1) break;
         searchFrom = hit + FUSE_LENGTH;
       } else {
         searchFrom = hit + 1;
       }
     }
+    position += length;
+    if (position === fileSize) {
+      const hit = trailingFusePrefixOffset(window);
+      if (hit !== undefined)
+        throw truncatedFailure(
+          `Node SEA fuse sentinel at file offset ${String(position - windowLength + hit)} is truncated.`,
+        );
+      break;
+    }
+    if (matches.size > 1) {
+      position = fileSize - overlap;
+      carryLength = 0;
+      continue;
+    }
     carryLength = Math.min(overlap, windowLength);
     if (carryLength > 0)
       scratch.copyWithin(0, windowLength - carryLength, windowLength);
-    position += length;
   }
   return observeNodeSeaFuseMatches([...matches]);
 };
@@ -278,16 +299,9 @@ export const scanNodeSeaFuse = async (
 const collapseRanges = async (
   carrier: Carrier,
   kind: NodeSeaLocation["carrier"],
-  ranges: readonly BlobRange[],
+  ranges: readonly ArtifactCarrierRange[],
 ): Promise<NodeSeaLocation | undefined> => {
-  const unique: BlobRange[] = [];
-  const seen = new Set<string>();
-  for (const range of ranges) {
-    const key = `${String(range.offset)}:${String(range.length)}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    unique.push(range);
-  }
+  const unique = uniqueArtifactRanges(ranges);
   const chosen = unique[0];
   if (chosen === undefined) return undefined;
   if (unique.length > 1) {
@@ -312,7 +326,7 @@ const collapseRanges = async (
     const hashes = new Set<string>();
     for (const range of unique) {
       const hash = await hashArtifactRange(carrier, range.offset, range.length);
-      if (hash === undefined) throw formatFailure(NODE_SEA_TRUNCATED);
+      if (hash === undefined) throw truncatedFailure(NODE_SEA_TRUNCATED);
       hashes.add(hash);
     }
     if (hashes.size !== 1) throw formatFailure(NODE_SEA_DUPLICATE_BLOB);
@@ -327,7 +341,7 @@ const collapseRanges = async (
 const locateFatMachO = async (
   carrier: Carrier,
   prefix: Buffer,
-): Promise<readonly BlobRange[]> => {
+): Promise<readonly ArtifactCarrierRange[]> => {
   let bytes = prefix;
   let header = readFatContainerHeader(bytes, carrier.fileSize);
   if (header.state === "needs-data") {
@@ -346,7 +360,7 @@ const locateFatMachO = async (
       return (await locateThinMachO(carrier, 0, carrier.fileSize)).ranges;
     return [];
   }
-  const found: BlobRange[] = [];
+  const found: ArtifactCarrierRange[] = [];
   let identityIssue: string | undefined;
   for (const [index, slice] of header.slices.entries()) {
     if (slice === undefined || header.rangeIssues[index] != null) continue;
@@ -405,7 +419,7 @@ const locateThinMachO = async (
   }
   const commands = await readExact(carrier, base + headerSize, sizeofcmds);
   if (commands === undefined) return EMPTY_MACHO_SLICE;
-  const found: BlobRange[] = [];
+  const found: ArtifactCarrierRange[] = [];
   const cursor = new MachoLoadCommandCursor(framing.value);
   while (cursor.nextOffset !== null) {
     abortIfNeeded(carrier.signal);
@@ -420,11 +434,11 @@ const locateThinMachO = async (
         segment64,
         little,
       );
-      // Incomplete segments cannot establish a SEA carrier. Interpret names
-      // and section framing only from the shared fixed-record observation.
       const segment = parsedSegment.ok ? parsedSegment.value : undefined;
       const name =
-        segment === undefined ? undefined : cString(segment.nameBytes, 0, 16);
+        segment === undefined
+          ? undefined
+          : decodeMachoFixedName(segment.nameBytes);
       if (
         segment !== undefined &&
         (name === "NODE_SEA" || name === "__NODE_SEA")
@@ -434,7 +448,7 @@ const locateThinMachO = async (
         const table = offset + segmentHeader;
         if (nsects > Math.floor((size - segmentHeader) / sectionSize)) {
           if (identityIssue !== null) continue;
-          throw formatFailure(NODE_SEA_MACHO_SEGMENT_TRUNCATED);
+          throw truncatedFailure(NODE_SEA_MACHO_SEGMENT_TRUNCATED);
         }
         const admission = admitMachoSegmentCommand(
           segment,
@@ -450,11 +464,9 @@ const locateThinMachO = async (
             little,
           );
           if (!parsedSection.ok)
-            throw formatFailure(NODE_SEA_MACHO_SEGMENT_TRUNCATED);
+            throw truncatedFailure(NODE_SEA_MACHO_SEGMENT_TRUNCATED);
           const record = parsedSection.value;
-          if (cString(record.nameBytes, 0, 16) !== SEA_SECTION) continue;
-          // Only a named declaration is attributed to SEA. A mismatch
-          // cannot supply bytes or block an independently admitted sibling.
+          if (decodeMachoFixedName(record.nameBytes) !== SEA_SECTION) continue;
           if (identityIssue !== null) return { ranges: [], identityIssue };
           if (!admission.ok)
             throw formatFailure(`Node SEA ${admission.error.message}`);
@@ -462,9 +474,8 @@ const locateThinMachO = async (
           if (issue !== null)
             throw formatFailure(`Mach-O Node SEA section ${issue}`);
           const fileOffset = record.offset;
-          // The segment and section bounds admit every nonempty payload.
-          // Empty segments can still declare an offset outside the image.
-          if (fileOffset > sliceSize) throw formatFailure(NODE_SEA_TRUNCATED);
+          if (fileOffset > sliceSize)
+            throw truncatedFailure(NODE_SEA_TRUNCATED);
           const length = Number(record.size);
           admitBlobBytes(carrier, length);
           found.push({ offset: base + fileOffset, length });
@@ -473,14 +484,14 @@ const locateThinMachO = async (
     }
   }
   if (found.length > 0 && !cursor.finish().ok)
-    throw formatFailure(NODE_SEA_MACHO_COMMANDS_TRUNCATED);
+    throw truncatedFailure(NODE_SEA_MACHO_COMMANDS_TRUNCATED);
   return { ranges: found };
 };
 
 const locateElfNotes = async (
   carrier: Carrier,
   prefix: Buffer,
-): Promise<BlobRange[]> => {
+): Promise<ArtifactCarrierRange[]> => {
   const header = readElfFixedHeader(prefix, carrier.fileSize);
   if (!header.ok) return [];
   const little = header.value.byteOrder === "little";
@@ -496,18 +507,14 @@ const locateElfNotes = async (
   const { programs: programDeclarations, sections: sectionDeclarations } =
     raw.value;
   const phoff =
-    programDeclarations.offset <= BigInt(Number.MAX_SAFE_INTEGER)
-      ? Number(programDeclarations.offset)
-      : undefined;
+    safeUnsignedBinaryNumber(programDeclarations.offset) ?? undefined;
   const shoff =
-    sectionDeclarations.offset <= BigInt(Number.MAX_SAFE_INTEGER)
-      ? Number(sectionDeclarations.offset)
-      : undefined;
+    safeUnsignedBinaryNumber(sectionDeclarations.offset) ?? undefined;
   const phentsize = programDeclarations.width;
   const phnum = programDeclarations.count;
   const shentsize = sectionDeclarations.width;
   const shnum = sectionDeclarations.count;
-  const found: BlobRange[] = [];
+  const found: ArtifactCarrierRange[] = [];
   let opaque: string | undefined;
   // Each note header takes at least 12 file bytes. The containing program or
   // section header also makes room in this allowance for one short tail read.
@@ -515,6 +522,25 @@ const locateElfNotes = async (
   const scan: NoteScan = {
     little,
     frames: Math.floor(carrier.fileSize / ELF_NOTE_HEADER_BYTES),
+  };
+  const scanNote = async (
+    offset: bigint,
+    length: bigint,
+    alignment: bigint,
+  ): Promise<void> => {
+    const note = {
+      offset: safeUnsignedBinaryNumber(offset) ?? undefined,
+      length: safeUnsignedBinaryNumber(length) ?? undefined,
+      align: safeUnsignedBinaryNumber(alignment) ?? undefined,
+    };
+    const scanned = await scanElfNoteTable(
+      carrier,
+      note,
+      scan,
+      found.length > 0,
+    );
+    if (scanned === undefined) opaque ??= NODE_SEA_ELF_TABLE_TRUNCATED;
+    else for (const range of scanned) found.push(range);
   };
   const programs = await readElfTables(carrier, {
     offset: phoff,
@@ -534,37 +560,12 @@ const locateElfNotes = async (
       if (!parsedProgram.ok) continue;
       const program = parsedProgram.value;
       if (program.type !== PT_NOTE) continue;
-      const note = {
-        offset:
-          program.offset <= BigInt(Number.MAX_SAFE_INTEGER)
-            ? Number(program.offset)
-            : undefined,
-        length:
-          program.fileSize <= BigInt(Number.MAX_SAFE_INTEGER)
-            ? Number(program.fileSize)
-            : undefined,
-        align:
-          program.alignment <= BigInt(Number.MAX_SAFE_INTEGER)
-            ? Number(program.alignment)
-            : undefined,
-      };
-      const scanned = await scanElfNoteTable(
-        carrier,
-        note,
-        scan,
-        found.length > 0,
-      );
-      if (scanned === undefined) opaque ??= NODE_SEA_ELF_TABLE_TRUNCATED;
-      else for (const range of scanned) found.push(range);
+      await scanNote(program.offset, program.fileSize, program.alignment);
     }
-  // The runtime locates the blob through PT_NOTE segments. Injectors can
-  // leave stale or misaligned SHT_NOTE entries, so section notes are only a
-  // fallback when no program-header table is readable.
   if (programs !== undefined && phnum > 0) {
     if (found.length > 0 && opaque !== undefined) throw formatFailure(opaque);
     return found;
   }
-  // A malformed section declaration cannot supply a fallback note location.
   if (!validateElfSectionTableFields(raw.value).ok) return [];
   const sections = await readElfTables(carrier, {
     offset: shoff,
@@ -590,28 +591,7 @@ const locateElfNotes = async (
           "Compressed ELF note sections cannot establish raw Node SEA blob offsets";
         continue;
       }
-      const note = {
-        offset:
-          section.offset <= BigInt(Number.MAX_SAFE_INTEGER)
-            ? Number(section.offset)
-            : undefined,
-        length:
-          section.size <= BigInt(Number.MAX_SAFE_INTEGER)
-            ? Number(section.size)
-            : undefined,
-        align:
-          section.alignment <= BigInt(Number.MAX_SAFE_INTEGER)
-            ? Number(section.alignment)
-            : undefined,
-      };
-      const scanned = await scanElfNoteTable(
-        carrier,
-        note,
-        scan,
-        found.length > 0,
-      );
-      if (scanned === undefined) opaque ??= NODE_SEA_ELF_TABLE_TRUNCATED;
-      else for (const range of scanned) found.push(range);
+      await scanNote(section.offset, section.size, section.alignment);
     }
   if (found.length > 0 && opaque !== undefined) throw formatFailure(opaque);
   return found;
@@ -659,7 +639,6 @@ const readElfTables = async (
   return entries;
 };
 
-/** One carrier's note byte order and the framing reads it may still perform. */
 interface NoteScan {
   readonly little: boolean;
   frames: number;
@@ -683,7 +662,7 @@ const scanElfNoteTable = async (
   },
   scan: NoteScan,
   alreadyFound: boolean,
-): Promise<BlobRange[] | undefined> => {
+): Promise<ArtifactCarrierRange[] | undefined> => {
   if (
     note.offset === undefined ||
     note.length === undefined ||
@@ -692,7 +671,7 @@ const scanElfNoteTable = async (
   )
     return undefined;
   const alignment = elfNoteAlignment(note.align === 8 ? 8 : 4);
-  const found: BlobRange[] = [];
+  const found: ArtifactCarrierRange[] = [];
   let cursor = 0;
   while (cursor + ELF_NOTE_HEADER_BYTES <= note.length) {
     abortIfNeeded(carrier.signal);
@@ -714,8 +693,6 @@ const scanElfNoteTable = async (
     if (!frame.ok || frame.value.framing === "truncated-name")
       return failNoteTable(alreadyFound || found.length > 0);
     const { namesz, descsz, descriptor, next, framing } = frame.value;
-    // Only the exact SEA owner matters here. A bounded prefix distinguishes
-    // it without retaining an unrelated vendor's potentially long name.
     const name = await readExact(
       carrier,
       note.offset + cursor + ELF_NOTE_HEADER_BYTES,
@@ -723,10 +700,11 @@ const scanElfNoteTable = async (
     );
     if (name === undefined)
       return failNoteTable(alreadyFound || found.length > 0);
-    const owner = cString(name, 0, name.length);
+    const nul = name.indexOf(0);
+    const owner = name.toString("latin1", 0, nul < 0 ? name.length : nul);
     if (owner === RESOURCE_NAME) {
       if (framing === "truncated-descriptor")
-        throw formatFailure(NODE_SEA_ELF_DESCRIPTOR_TRUNCATED);
+        throw truncatedFailure(NODE_SEA_ELF_DESCRIPTOR_TRUNCATED);
       admitBlobBytes(carrier, descsz);
       found.push({ offset: note.offset + cursor + descriptor, length: descsz });
     }
@@ -763,9 +741,7 @@ const failNoteTable = (
 const locatePeResources = async (
   carrier: Carrier,
   prefix: Buffer,
-): Promise<BlobRange[]> => {
-  // Probe for the NODE_SEA_BLOB name first so a malformed resource tree in an
-  // ordinary PE stays a native-classification concern, not a SEA failure.
+): Promise<ArtifactCarrierRange[]> => {
   if (
     !(await hasPeResourceName(
       prefix,
@@ -783,9 +759,7 @@ const locatePeResources = async (
     );
   }
   const bytes = await readExact(carrier, 0, carrier.fileSize);
-  if (bytes === undefined) throw formatFailure(NODE_SEA_TRUNCATED);
-  // A native-looking file need not be an admitted PE image. Once the layout
-  // is admitted, resource errors remain failures rather than inferred absence.
+  if (bytes === undefined) throw truncatedFailure(NODE_SEA_TRUNCATED);
   let layout: ReturnType<typeof readPeResourceLayout>;
   try {
     layout = readPeResourceLayout(bytes);
@@ -817,11 +791,4 @@ const locatePeResources = async (
     admitBlobBytes(carrier, range.bytes);
     return [{ offset: range.offset, length: range.bytes }];
   });
-};
-
-const cString = (bytes: Buffer, offset: number, length: number): string => {
-  let end = offset;
-  const limit = Math.min(bytes.length, offset + length);
-  while (end < limit && bytes[end] !== 0) end += 1;
-  return bytes.toString("latin1", offset, end);
 };

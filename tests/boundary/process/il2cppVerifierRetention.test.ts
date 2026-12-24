@@ -1,6 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -24,8 +23,6 @@ it.each([
     const directory = await createTestTempDirectory(
       "rea-il2cpp-retention-oracle-",
     );
-    // This recording qualifies the verifier's ordering oracle, not metadata
-    // decoding or transport conformance. A later analysis repairs retention.
     await writeFile(
       join(directory, "recording.mjs"),
       `

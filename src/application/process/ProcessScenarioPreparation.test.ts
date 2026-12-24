@@ -12,14 +12,8 @@ import { prepareProcessScenarioPlan } from "./ProcessScenarioPreparation.js";
 
 afterEach(() => vi.restoreAllMocks());
 
-/**
- * Windows refuses capture before root admission runs. The cancellation cases
- * replace admission, so they plan for a platform that reaches it on any host.
- */
 const capturePlatform = "linux";
 
-// A path below a regular file is ENOTDIR on POSIX. Windows reports ENOENT,
-// which admission accepts as a root the scenario may create.
 it.skipIf(process.platform === "win32")(
   "rejects observation roots that capture admission rejects",
   async () => {
@@ -105,17 +99,11 @@ it("reports cancellation after the last awaited admission step", async () => {
     controller.signal,
   );
 
-  // Abort only once admission is actually running. Aborting earlier would be
-  // observed by the pre-admission check and would leave the post-admission
-  // check untested.
   try {
     await admission.reached(planning, "root admission");
     expect(admissionCalls).toBe(1);
     expect(controller.signal.aborted).toBe(false);
     controller.abort("caller stopped after admission");
-
-    // Admission still succeeds after the abort, so only the check that runs
-    // after it can turn the planning result into a cancellation.
   } finally {
     admission.release();
     await planning;

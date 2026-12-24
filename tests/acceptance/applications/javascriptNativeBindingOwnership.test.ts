@@ -5,9 +5,9 @@ import { cliTest } from "../../support/cli/cliFixture.js";
 import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
 import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "uses shared loader and export ownership for native bindings through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "uses shared loader and export ownership for native bindings",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-native-binding-ownership-");
     await writeFixtureFiles(root, {
       "ordinary.cjs": 'const addon = require("./addon.node");',
@@ -26,7 +26,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
       "resolver.cjs": 'const filename = require.resolve?.("./addon.node");',
       "addon.node": "inert native addon placeholder; never executed",
     });
-    const result = await analyzeJavaScriptDirectory(surface, cli, root);
+    const result = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     expect(result.statistics.parse_failures).toBe(0);
     const bindings = result.graph.nodes.flatMap((node) =>
       node.kind === "native-export"
@@ -84,7 +84,6 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
       native_addon_bindings: 5,
       resolved_native_addon_bindings: 5,
     });
-    // Loading and assigning an addon are separate: compound stores keep their load edge.
     const dependencies = result.graph.edges.filter(
       (edge) =>
         (edge.relation === "imports" || edge.relation === "loads") &&

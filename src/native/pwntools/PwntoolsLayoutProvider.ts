@@ -12,7 +12,6 @@ import { PrivateRuntimeRoot } from "../../process/PrivateRuntimeRoot.js";
 import type { BinaryLayoutPort } from "../../ports/binaryDiagnostics/BinaryLayoutPort.js";
 import type { z } from "zod";
 
-/** ELF-specific projection around the shared owned pwntools decoder boundary. */
 export class PwntoolsLayoutProvider
   extends PwntoolsDecoder<
     InspectBinaryLayoutInput,
@@ -34,6 +33,7 @@ export class PwntoolsLayoutProvider
         identity: PWNTOOLS_PROVIDER_IDENTITY,
         operation: "inspect_binary_layout",
         bridge: new URL("../../../bridge/pwntools/layout.py", import.meta.url),
+        targetFormat: "elf",
         payloadSchema: binaryLayoutPayloadSchema,
         project: ({ input, payload, snapshot, diagnostics }) => {
           const value = safeParseProjectedBinaryLayout(payload, {

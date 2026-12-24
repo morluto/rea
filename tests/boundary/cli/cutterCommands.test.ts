@@ -1,7 +1,7 @@
+import { listenCutterServer } from "../../fixtures/cutterBridgeProtocol.js";
 import { createServer } from "node:net";
 import { createHmac, randomUUID } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
@@ -15,15 +15,8 @@ import {
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const SESSION_ID = "27d3e3f1-f1e5-49ae-91ec-95af1f343a5a";
-const listen = async (
-  server: ReturnType<typeof createServer>,
-): Promise<number> => {
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  if (address === null || typeof address === "string")
-    throw new Error("Expected an ephemeral TCP listener");
-  return address.port;
-};
+const listen = (server: ReturnType<typeof createServer>) =>
+  listenCutterServer(server, "Expected an ephemeral TCP listener");
 
 describe("Cutter CLI commands", () => {
   let directory: string | undefined;
@@ -43,7 +36,6 @@ describe("Cutter CLI commands", () => {
     });
 
     expect(result.exitCode).toBe(0);
-    // The CLI projects the shared discovery owner's limitation unchanged.
     const limitations = cutterDiscoveryLimitations("no_live_bridge_found");
     expect(limitations).not.toEqual([]);
     expect(JSON.parse(result.stdout)).toMatchObject({
@@ -101,8 +93,6 @@ describe("Cutter CLI commands", () => {
         ownsProcessLifetime: true,
       });
       try {
-        // Probes that time out close their sockets, so only a full concurrent
-        // wave holds eight open at once.
         await expect.poll(() => sockets.size).toBe(8);
         launched.process.kill("SIGINT");
         expect(await supervisor.waitForExit(5_000)).toBe(true);
@@ -137,7 +127,6 @@ describe("Cutter CLI commands", () => {
         operation: "cutter_command",
         issues: [
           {
-            // Projected from its contract, so the issue names the CLI key.
             path: ["sessionId"],
             message:
               "Cutter bridge session is unavailable or stale; list sessions again and select an available session.",

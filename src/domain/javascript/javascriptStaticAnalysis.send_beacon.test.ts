@@ -1,11 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { analyzeJavaScriptStaticSource } from "../../../tests/fixtures/javascriptStaticAnalysis.js";
-
-const endpoints = (source: string) =>
-  analyzeJavaScriptStaticSource(source).endpoints.map(
-    ({ kind, value, mechanism }) => ({ kind, value, mechanism }),
-  );
+import {
+  analyzeJavaScriptStaticSource,
+  endpoints,
+} from "../../../tests/fixtures/javascriptStaticAnalysis.js";
 
 describe("beacon endpoints", () => {
   it("reports navigator.sendBeacon URLs", () => {

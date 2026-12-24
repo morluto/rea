@@ -10,13 +10,16 @@ import {
   browserScenarioStepSchema,
 } from "./browserScenarioCaptureValues.js";
 
-/** Retained observations also admit legacy omission of event-family selection. */
 export const retainedBrowserScenarioCaptureSchema = z
   .strictObject({
     browser: z.strictObject({
       mode: z.enum(["launch", "connect"]),
       process_ownership: z.enum(["provider-owned", "external"]),
-      cleanup: z.enum(["terminated-owned-process", "disconnected-external"]),
+      cleanup: z.enum([
+        "terminated-owned-process",
+        "disconnected-external",
+        "incomplete",
+      ]),
       product: z.string().min(1),
       version: z.string().min(1),
     }),
@@ -114,7 +117,6 @@ export type RetainedBrowserScenarioCapture = z.infer<
   typeof retainedBrowserScenarioCaptureSchema
 >;
 
-/** Current producers must record the caller's event-family selection. */
 export const browserScenarioCaptureSchema =
   retainedBrowserScenarioCaptureSchema.safeExtend({
     scenario: retainedBrowserScenarioCaptureSchema.shape.scenario.extend({
@@ -125,24 +127,18 @@ export type BrowserScenarioCapture = z.infer<
   typeof browserScenarioCaptureSchema
 >;
 
-/** Capture fields shared by complete results and retained partial observations. */
 export type BrowserScenarioCaptureData = Omit<
   BrowserScenarioCapture,
   "browser" | "steps" | "completeness" | "events"
 > & {
-  readonly browser: Omit<BrowserScenarioCapture["browser"], "cleanup"> & {
-    readonly cleanup:
-      | BrowserScenarioCapture["browser"]["cleanup"]
-      | "incomplete";
-  };
+  readonly browser: BrowserScenarioCapture["browser"];
   readonly steps: readonly BrowserScenarioCapture["steps"][number][];
   readonly events: Omit<BrowserScenarioCapture["events"], "items"> & {
     readonly items: readonly BrowserScenarioCapture["events"]["items"][number][];
   };
 };
 
-/** Browser scenario data retained when an operation fails before a complete result. */
-export interface BrowserScenarioPartialObservation {
+export type BrowserScenarioPartialObservation = {
   readonly kind: "browser-scenario-observation";
   readonly capture: BrowserScenarioCaptureData;
-}
+};

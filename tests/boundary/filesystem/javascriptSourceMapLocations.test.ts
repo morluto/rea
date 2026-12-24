@@ -146,8 +146,6 @@ it("associates each source-map URL with its edge when aliases share one physical
   expect(mapEdges[0]?.target_node_id).toBe(mapEdges[1]?.target_node_id);
   const mapNode = nodes.get(mapEdges[0]?.target_node_id ?? "");
   expect(mapNode?.identity.strategy).toBe("content-digest");
-  // Edge order follows content-derived edge IDs, so pair each edge with the
-  // script whose comment declared it.
   const declaredBySource = new Map(
     mapEdges.map((edge) => {
       const target = nodes.get(edge.target_node_id);
@@ -210,7 +208,6 @@ it("resolves a module worker relative to its script while keeping the document b
   expect(workerEdge?.properties).toMatchObject({
     resolved_path: "dist/worker.js",
   });
-  // A service worker URL is relative to the unestablished document base.
   expect(
     result.graph.edges.some(
       ({ relation, source_node_id }) =>

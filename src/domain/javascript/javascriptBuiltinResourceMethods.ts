@@ -1,4 +1,3 @@
-/** Supported native resource receivers, shared by acquisition and validity owners. */
 export const BUILTIN_RESOURCE_METHODS = {
   fs: ["open", "openSync", "createReadStream", "createWriteStream"],
   "fs/promises": ["open"],
@@ -6,20 +5,6 @@ export const BUILTIN_RESOURCE_METHODS = {
   tls: ["connect"],
 } as const;
 
-/**
- * Release methods the resource handle from each acquisition actually has.
- *
- * `fs/promises.open` returns a Promise; the resource owner admits FileHandle
- * methods when receiver writes can supply its fulfilled value, retaining
- * ambiguity and the existing qualifier for conditional built-in identity.
- *
- * `fs.openSync` returns a numeric descriptor and `fs.open` in its callback form
- * returns `undefined`, so neither has a release method at all; the descriptor is
- * released through `fs.closeSync`/`fs.close`, which is not a member call. A
- * `fs.ReadStream` exposes `end` as its byte-offset field, not a method. A
- * `FileHandle` and a `net.Socket`/`TLSSocket` each expose only their own subset,
- * so a family-blind release list claims a teardown that throws instead.
- */
 type ReleaseMethod = "close" | "destroy" | "end";
 export interface BuiltinResourceReleaseMember {
   readonly owner: "instance" | "prototype";
@@ -28,7 +13,6 @@ export interface BuiltinResourceReleaseMember {
 }
 const inherited = { owner: "prototype" } as const;
 
-// Each entry lists the release methods looked up inside the native call.
 const releases: Readonly<
   Record<string, Partial<Record<ReleaseMethod, BuiltinResourceReleaseMember>>>
 > = {

@@ -5,24 +5,21 @@ import {
   type AnalysisCleanupReleaseClaim,
 } from "../domain/analysisErrorBase.js";
 import type { AnalysisClient } from "../ports/AnalysisProvider.js";
+import type { EngineCloseReport } from "../domain/engineCloseReport.js";
 
-/** Close one provider client and normalize unexpected adapter rejection. */
 export const closeAnalysisClient = async (
   client: AnalysisClient,
   providerId: string,
   options: Parameters<AnalysisClient["close"]>[0] = {},
   closeRejectionRelease?: AnalysisCleanupReleaseClaim,
-): Promise<Result<null, AnalysisError>> => {
-  // Nested/composite clients report failures before their final result settles.
-  // Own notification identity for this close attempt, including the fallback
-  // for clients that only return or reject with their cleanup failure.
+): Promise<Result<EngineCloseReport | null, AnalysisError>> => {
   const reported = new Set<AnalysisError>();
   const report = (failure: AnalysisError): void => {
     if (reported.has(failure)) return;
     reported.add(failure);
     options.onCleanupFailure?.(failure);
   };
-  let result: Result<null, AnalysisError>;
+  let result: Result<EngineCloseReport | null, AnalysisError>;
   try {
     result = await client.close({
       ...options,
@@ -34,8 +31,6 @@ export const closeAnalysisClient = async (
     if (cause instanceof AnalysisError && cause.cleanupIncomplete) {
       result = err(cause);
     } else {
-      // An unexpected rejection cannot attest this close's completion. A
-      // caller that retains the client can supply its own retry release.
       const failure = new ProviderCleanupError(
         providerId,
         ["provider-client"],

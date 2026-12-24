@@ -16,8 +16,6 @@ import { PYTHON_ECMASCRIPT_TRIM_CHARACTERS } from "./desktopTextSyntax.js";
 const pythonJson = (value: unknown): string =>
   `json.loads(${JSON.stringify(JSON.stringify(value))})`;
 
-/** Run the desktop launch grammar in Python, retaining raw source spans so
- * the installer can replace one program without reformatting its arguments. */
 export const rewriteAppImageDesktop = String.raw`import json
 import re
 import sys

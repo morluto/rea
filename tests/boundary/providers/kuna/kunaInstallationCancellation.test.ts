@@ -2,13 +2,12 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it as test } from "vitest";
 import { ProviderCleanupError } from "../../../../src/domain/providerCleanupError.js";
+import { processHasStopped } from "../../../support/process/observePosixProcess.js";
 import { fakeKunaCalls, setFakeKunaBehavior } from "./fakeKuna.js";
 import { session } from "./kunaSessionFixture.js";
 
 const it = test.skipIf(process.platform === "win32");
 
-// The production `kuna --version` deadline (KunaInstallation). A stop that
-// regressed would still end the gated probe there, so cancellation must win.
 const VERSION_PROBE_DEADLINE_MS = 10_000;
 
 const gatedInstallation = async () => {
@@ -30,16 +29,6 @@ const gatedInstallation = async () => {
     started,
     release: () => writeFile(gate, "release"),
   };
-};
-
-const gone = (pid: number) => {
-  try {
-    process.kill(pid, 0);
-    return false;
-  } catch (cause) {
-    if ((cause as NodeJS.ErrnoException).code !== "ESRCH") throw cause;
-    return true;
-  }
 };
 
 it("lets one caller leave acquisition with its exact reason while a peer keeps the probe", async () => {
@@ -64,7 +53,7 @@ it("lets one caller leave acquisition with its exact reason while a peer keeps t
       cleanupIncomplete: false,
     });
     expect(result.error.cause).toBe(reason);
-    expect(gone(probe.pid)).toBe(false);
+    expect(await processHasStopped(probe.pid)).toBe(false);
     await fixture.release();
     expect((await peer).ok).toBe(true);
     expect((await fakeKunaCalls(fixture.kuna)).length).toBe(2);
@@ -99,7 +88,7 @@ it.each([null, "caller stopped"])(
         cleanupIncomplete: false,
       });
       expect(result.error.cause).toBe(reason);
-      expect(gone(probe.pid)).toBe(true);
+      expect(await processHasStopped(probe.pid)).toBe(true);
       await fixture.release();
       expect((await client.execute("health", {})).ok).toBe(true);
       expect((await fakeKunaCalls(fixture.kuna)).length).toBe(3);
@@ -129,7 +118,7 @@ it("close cancels and joins an installation probe while callers wait", async () 
     const result = await pending;
     if (result.ok) throw new Error("Expected cancellation");
     expect(result.error._tag).toBe("AnalysisCancelledError");
-    expect(gone(probe.pid)).toBe(true);
+    expect(await processHasStopped(probe.pid)).toBe(true);
   } finally {
     await fixture.release();
     await Promise.all([pending, closing]);

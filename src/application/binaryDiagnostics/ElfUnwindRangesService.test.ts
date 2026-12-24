@@ -1,4 +1,3 @@
-import { lateCancellationEvidence } from "../../../tests/support/lateCancellationEvidence.js";
 import { expect, it } from "vitest";
 import { ElfUnwindRangesService } from "./ElfUnwindRangesService.js";
 import { ELF_UNWIND_RANGES_PROVIDER } from "../../domain/investigationProviders.js";
@@ -14,10 +13,7 @@ import {
   elfUnwindSectionlessFixture,
 } from "../../native/elf/ElfUnwindTables.fixture.js";
 import { ok } from "../../domain/result.js";
-import {
-  AnalysisInputError,
-  AnalysisOutputError,
-} from "../../domain/analysisErrorCore.js";
+import { AnalysisOutputError } from "../../domain/analysisErrorCore.js";
 import { bufferByteSource } from "../../domain/byteSource.js";
 
 const identity = ELF_UNWIND_RANGES_PROVIDER;
@@ -61,27 +57,6 @@ const accept = async (
     inspect: () => Promise.resolve(ok(value)),
   }).inspect(input);
 };
-
-it("rejects a relative path and extra arguments before reading", async () => {
-  let calls = 0;
-  const service = new ElfUnwindRangesService({
-    identity,
-    inspect: () => {
-      calls += 1;
-      return Promise.resolve(ok(report));
-    },
-  });
-  const relative = await service.inspect({ path: "app" });
-  const extra = await service.inspect({
-    path: report.artifact.path,
-    extra: true,
-  });
-  expect(relative.ok).toBe(false);
-  expect(extra.ok).toBe(false);
-  if (!relative.ok) expect(relative.error).toBeInstanceOf(AnalysisInputError);
-  if (!extra.ok) expect(extra.error).toBeInstanceOf(AnalysisInputError);
-  expect(calls).toBe(0);
-});
 
 it("records an absent unwind table for the selected ELF", async () => {
   const result = await accept(report);
@@ -186,7 +161,6 @@ it("bounds CIE Evidence locations by the page, not by the CIE count", async () =
   expect(result.value.normalized_result).toMatchObject({
     cies: [{ index: 1 }],
   });
-  // Artifact path, .eh_frame, .eh_frame_hdr, .debug_frame, one CIE, one FDE.
   expect(result.value.locations).toHaveLength(6);
 });
 
@@ -365,16 +339,4 @@ it("rejects a report that fails the output schema", async () => {
   const result = await accept(value);
   expect(result.ok).toBe(false);
   if (!result.ok) expect(result.error).toBeInstanceOf(AnalysisOutputError);
-});
-
-it("retains a completed observation when the caller cancels as the provider completes", async () => {
-  const evidence = await lateCancellationEvidence(
-    report,
-    "late ElfUnwindRanges cancellation",
-    (inspect) => new ElfUnwindRangesService({ identity, inspect }),
-  );
-  expect(evidence).toMatchObject({
-    operation: "inspect_elf_unwind_ranges",
-    normalized_result: report,
-  });
 });

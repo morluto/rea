@@ -3,7 +3,6 @@ import { AsarArtifactReader } from "../AsarArtifactReader.js";
 import type { ArtifactReader } from "../../resources/index.js";
 import { DirectoryArtifactReader } from "../../resources/index.js";
 
-/** Create the reader for an admitted JavaScript artifact format. */
 export const createJavaScriptArtifactReader = (
   path: string,
   format: "asar" | "directory",

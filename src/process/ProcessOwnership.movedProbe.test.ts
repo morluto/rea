@@ -1,9 +1,8 @@
-// Regression for a child moving groups during the production probe cleanup.
+import { openProcDescriptorFixture } from "./procDescriptor.fixture.js";
 import { afterEach, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 
-// The system ownership host is composed from HOST_PLATFORM; select Linux there.
 vi.mock("../platform/HostPlatform.js", () => ({
   HOST_PLATFORM: Object.freeze({
     platform: "linux",
@@ -17,26 +16,8 @@ const state = vi.hoisted(() => ({
 }));
 vi.mock("node:fs/promises", async (original) => ({
   ...(await original<typeof import("node:fs/promises")>()),
-  open: async (path: unknown) => {
-    if (!String(path).startsWith("/proc/"))
-      throw new Error(`Unexpected descriptor open: ${String(path)}`);
-    let bytes: Buffer | undefined;
-    return {
-      fd: 42,
-      close: async () => {},
-      read: async (
-        buffer: Buffer,
-        offset: number,
-        length: number,
-        position: bigint,
-      ) => {
-        bytes ??= Buffer.from(await state.readFile(path));
-        const start = Number(position);
-        const count = bytes.copy(buffer, offset, start, start + length);
-        return { bytesRead: count, buffer };
-      },
-    };
-  },
+  open: (path: unknown) =>
+    openProcDescriptorFixture(path, () => state.readFile(path)),
 }));
 vi.mock("node:child_process", async (original) => ({
   ...(await original<typeof import("node:child_process")>()),
@@ -96,8 +77,6 @@ it("runs the production private-display timeout cleanup through the Linux host",
     if ((pid === 100 && !rootLive) || (pid === 101 && !childLive))
       throw Object.assign(new Error("ESRCH"), { code: "ESRCH" });
     if (match[2] === "environ") {
-      // A same-generation child moves after the native relation snapshot,
-      // during the identity/token/identity bracket used by the real host.
       if (pid === 101) moved = true;
       return pid === process.pid
         ? "FOREIGN=value\0"
@@ -150,8 +129,6 @@ it("runs the production private-display timeout cleanup through the Linux host",
   expect(signals).toEqual([]);
   expect(childLive).toBe(true);
   expect(moved).toBe(true);
-  // The launcher may exit while cleanup is pending. Retry the same lease,
-  // which must retain the moved child instead of treating the empty root as released.
   rootLive = false;
   helper.signalCode = "SIGKILL";
   helper.stdout.end();
@@ -164,7 +141,6 @@ it("runs the production private-display timeout cleanup through the Linux host",
   expect(signals).toEqual([101]);
   expect(childLive).toBe(false);
 
-  // The same safety applies to callers which use the optional implicit owner.
   rootLive = true;
   childLive = true;
   moved = false;

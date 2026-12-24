@@ -6,7 +6,6 @@ import { contractNamed } from "./contractCliDescription.js";
 import { registerContractCommand } from "./contractCommand.js";
 import type { CliInstance } from "./types.js";
 
-/** Expose the same explicit selected map/point contract through the CLI. */
 export const registerWebSourceLocationCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -74,9 +73,7 @@ export const registerWebSourceLocationCommands = (
         providerId: "web-source-location",
         operation,
         signal,
-        detail: delivery.detail,
-        evidenceOutput: delivery.evidenceOutput,
-        ...(delivery.view === undefined ? {} : { view: delivery.view }),
+        ...delivery,
       });
     },
   );

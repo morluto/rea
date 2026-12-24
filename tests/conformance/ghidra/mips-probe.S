@@ -1,6 +1,3 @@
-/* Source-owned standard MIPS32 instructions with fixed, reviewable encodings.
- * No target execution. The branch at +4 targets +20; its delay slot is a NOP.
- */
 .set push
 .set noreorder
 .text

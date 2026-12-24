@@ -1,5 +1,8 @@
 import { cliCommand } from "../../../src/cli/commandRegistry.js";
-import { createCommandCli } from "../../support/cli/commandCli.js";
+import {
+  createCommandCli,
+  commandPayload,
+} from "../../support/cli/commandCli.js";
 import { expect, it } from "vitest";
 import { z } from "zod";
 
@@ -39,15 +42,13 @@ it("admits a checked JSON input through its check only, and the rest through the
   const command = cliCommand(cli, "compare-checked-fixture")?.definition;
   if (command === undefined) throw new Error("command is not registered");
   const parse = (key: "args" | "options", value: unknown) =>
-    (Reflect.get(command, key) as { parse(v: unknown): unknown }).parse(value);
-  const run = (options: unknown) =>
-    (Reflect.get(command, "run") as (value: unknown) => Promise<unknown>)({
+    command[key]!.parse(value);
+  const run = (options: Record<string, unknown>) =>
+    commandPayload(command)({
       args: parse("args", { document: '{"records":[1,2,3]}' }),
       options,
     });
 
-  // The command accepts this document through its own check. The base field
-  // schema would reject the raw document.
   await run(parse("options", { maxAgeMs: 5 }));
   expect(received).toEqual([
     {
@@ -56,7 +57,6 @@ it("admits a checked JSON input through its check only, and the rest through the
     },
   ]);
 
-  // The contract still admits the remaining fields, past argv parsing.
   expect(await run({ maxAgeMs: -1 })).toMatchObject({
     code: "invalid_request",
     details: { issues: [{ path: ["maxAgeMs"] }] },
