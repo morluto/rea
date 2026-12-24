@@ -6,8 +6,13 @@ import {
   semanticFinalObjectStringProperty,
 } from "./javascriptAstValues.js";
 import { calleeName } from "./javascriptStaticAnalysisHelpers.js";
-import type { JavaScriptBindingIndex } from "./javascriptSemanticState.js";
+import {
+  semanticStableInitializer,
+  type JavaScriptBindingIndex,
+} from "./javascriptSemanticState.js";
 import { createJavaScriptGraphqlScan } from "./javascriptGraphqlOperations.js";
+import { completeSemanticSteps } from "./javascriptSemanticTraversal.js";
+import { semanticBindingAtRead } from "./javascriptSemanticMutationInitializers.js";
 
 import type {
   JavaScriptRpcEndpoint,
@@ -115,13 +120,45 @@ export const isJavaScriptRpcClientFactory = (node: t.Node): boolean => {
 
 const trpcLinkUrl = (
   node: t.CallExpression | t.OptionalCallExpression,
+  index: JavaScriptBindingIndex,
 ): JavaScriptRpcEndpoint | undefined => {
   const name = calleeName(node.callee);
   const factory = name.slice(name.lastIndexOf(".") + 1);
   if (!TRPC_URL_FACTORIES.has(factory)) return undefined;
   const options = node.arguments[0];
-  if (!t.isObjectExpression(options)) return undefined;
-  const url = semanticFinalObjectStringProperty(options, "url");
+  if (options === undefined) return undefined;
+  const resolved = unwrapJavaScriptExpression(options).node;
+  let object: t.ObjectExpression | undefined;
+  if (t.isObjectExpression(resolved)) object = resolved;
+  else if (t.isIdentifier(resolved)) {
+    const binding = index.bindingForReferenceAt(resolved);
+    if (
+      binding === undefined ||
+      binding.mutable ||
+      binding.declarationKinds.size !== 1 ||
+      !binding.declarationKinds.has("const")
+    )
+      return undefined;
+    const initializer = semanticStableInitializer(binding, index.bindings);
+    if (initializer === undefined || initializer.projection.length !== 0)
+      return undefined;
+    completeSemanticSteps(index.indexMemberMutationFactsSteps());
+    const effects = index.effectsForReferenceAt(node, resolved);
+    if (
+      !semanticBindingAtRead(binding, resolved, index.bindings)
+        .hasDefiniteInitializer ||
+      !effects.memberEffectsIndexed ||
+      effects.effects.some(
+        ({ kind, timing }) =>
+          timing !== "after" && (kind === "escape" || kind === "member-write"),
+      )
+    )
+      return undefined;
+    const initializerNode = unwrapJavaScriptExpression(initializer.node).node;
+    if (!t.isObjectExpression(initializerNode)) return undefined;
+    object = initializerNode;
+  } else return undefined;
+  const url = semanticFinalObjectStringProperty(object, "url");
   return url === undefined
     ? undefined
     : { value: url, mechanism: `trpc:link:${factory}` };
@@ -171,7 +208,7 @@ export const createJavaScriptRpcScan = (
   return {
     inspect: (node) => {
       if (t.isCallExpression(node) || t.isOptionalCallExpression(node))
-        return trpcLinkUrl(node) ?? procedure(node);
+        return trpcLinkUrl(node, index) ?? procedure(node);
       return graphql.inspect(node);
     },
     finish: graphql.finish,

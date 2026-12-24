@@ -53,11 +53,35 @@ describe.each([
     for (const endpoint of found) expect(endpoint).not.toHaveProperty("method");
   });
 
+  it("reads a stable options object as a link URL", () => {
+    const found = analyze(`
+      import {
+        createTRPCClient, createWSClient, unstable_httpBatchStreamLink,
+      } from "@trpc/client";
+      const socketOptions = { url: "wss://example.test/trpc" };
+      const streamOptions = { url: "/api/stream" };
+      createTRPCClient({ links: [unstable_httpBatchStreamLink(streamOptions)] });
+      createWSClient(socketOptions);
+    `);
+
+    expect(
+      found
+        .map(({ value, mechanism }) => `${mechanism} ${value}`)
+        .toSorted((left, right) => left.localeCompare(right)),
+    ).toEqual([
+      "trpc:link:createWSClient wss://example.test/trpc",
+      "trpc:link:unstable_httpBatchStreamLink /api/stream",
+    ]);
+  });
+
   it("omits a WebSocket client URL that is not known statically", () => {
     expect(
       analyze(`
         createWSClient({ url: runtimeUrl });
         createWSClient({ url: "wss://example.test/old", ...options });
+        const changedOptions = { url: "wss://example.test/old" };
+        changedOptions.url = runtimeUrl;
+        createWSClient(changedOptions);
         createWSClient(options);
         wsLink({ client: socket });
       `),
