@@ -1,4 +1,4 @@
-import { expect } from "vitest";
+import { expect, it } from "vitest";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
@@ -394,7 +394,7 @@ cliTest(
         "stdio MCP",
         cli,
         root,
-        { mcpCall: connection?.call },
+        { mcpCall: connection.call },
       );
       expect(application.input_path).toBe(root);
       expect(artifacts.has(application.root_artifact_sha256)).toBe(false);
@@ -680,7 +680,7 @@ cliTest(
         "stdio MCP",
         cli,
         root,
-        { mcpCall: connection?.call },
+        { mcpCall: connection.call },
       );
       expect(application.input_path).toBe(root);
       return application;
@@ -1176,13 +1176,11 @@ const descriptorCases: readonly (readonly [
 ] as const;
 
 const analyzeDescriptorFacts = async ({
-  cli,
   root,
   connection,
 }: {
-  cli: TestCli;
   root: string;
-  connection: Awaited<ReturnType<typeof connectLocalToolsMcp>> | undefined;
+  connection: Awaited<ReturnType<typeof connectLocalToolsMcp>>;
 }) => {
   type ApplicationResult = z.infer<
     typeof javascriptApplicationAnalysisResultSchema
@@ -1191,71 +1189,61 @@ const analyzeDescriptorFacts = async ({
     ApplicationResult["graph"]["nodes"][number]["observations"][number],
     "properties" | "evidence"
   >;
-  let statistics: ApplicationResult["statistics"];
   const observations: Observation[] = [];
-  if (connection === undefined) {
-    const application = await analyzeJavaScriptDirectory("CLI", cli, root);
-    statistics = application.statistics;
-    for (const node of application.graph.nodes)
-      observations.push(...node.observations);
-  } else {
-    const response = await connection.call("analyze_javascript_application", {
-      input_path: root,
-      format: "directory",
-      detail: "summary",
+  const response = await connection.call("analyze_javascript_application", {
+    input_path: root,
+    format: "directory",
+    detail: "summary",
+  });
+  expect(response.isError).not.toBe(true);
+  const summary = z
+    .object({
+      normalized_result: javascriptApplicationSummaryViewResultSchema,
+    })
+    .parse(response.structuredContent).normalized_result;
+  const statistics =
+    javascriptApplicationAnalysisResultSchema.shape.statistics.parse(
+      summary.summary.statistics,
+    );
+  let offset: number | null = 0;
+  while (offset !== null) {
+    const response = await connection.call("inspect_analysis_view", {
+      source: {
+        kind: "retained-evidence",
+        evidence_id: summary.parent_evidence_id,
+      },
+      view: {
+        kind: "javascript-facts",
+        where: { kinds: ["javascript-expression"] },
+        property_keys: ["step_kind", "terminal", "channel", "resolution"],
+        offset,
+        limit: 64,
+      },
     });
     expect(response.isError).not.toBe(true);
-    const summary = z
-      .object({
-        normalized_result: javascriptApplicationSummaryViewResultSchema,
-      })
+    const page = z
+      .object({ normalized_result: analysisViewResultSchema })
       .parse(response.structuredContent).normalized_result;
-    statistics =
-      javascriptApplicationAnalysisResultSchema.shape.statistics.parse(
-        summary.summary.statistics,
-      );
-    let offset: number | null = 0;
-    while (offset !== null) {
-      const response = await connection.call("inspect_analysis_view", {
-        source: {
-          kind: "retained-evidence",
-          evidence_id: summary.parent_evidence_id,
-        },
-        view: {
-          kind: "javascript-facts",
-          where: { kinds: ["javascript-expression"] },
-          property_keys: ["step_kind", "terminal", "channel", "resolution"],
-          offset,
-          limit: 64,
-        },
-      });
-      expect(response.isError).not.toBe(true);
-      const page = z
-        .object({ normalized_result: analysisViewResultSchema })
-        .parse(response.structuredContent).normalized_result;
-      if (page.kind !== "javascript-facts")
-        throw new Error("Expected retained JavaScript facts");
-      expect(page.parent_evidence_id).toBe(summary.parent_evidence_id);
-      observations.push(...page.rows);
-      offset = page.coverage.next_offset;
-      if (offset === null) {
-        expect(page.coverage.exhausted).toBe(true);
-        expect(observations).toHaveLength(page.coverage.total);
-      }
+    if (page.kind !== "javascript-facts")
+      throw new Error("Expected retained JavaScript facts");
+    expect(page.parent_evidence_id).toBe(summary.parent_evidence_id);
+    observations.push(...page.rows);
+    offset = page.coverage.next_offset;
+    if (offset === null) {
+      expect(page.coverage.exhausted).toBe(true);
+      expect(observations).toHaveLength(page.coverage.total);
     }
-    await connection.client.ping();
   }
+  await connection.client.ping();
   return { statistics, observations };
 };
 
-cliTest(
-  "uses effective defineProperty descriptor values for bundled IPC paths",
-  async ({ cli }) => {
-    const workspace = await createTestTempDirectory("rea-descriptor-values-");
-    const root = join(workspace, "路径-'values");
-    const files = Object.fromEntries(
-      descriptorCases.map(([name, descriptor, sends, throws]) => {
-        const source = `(() => {
+it("uses effective defineProperty descriptor values for bundled IPC paths", async () => {
+  const workspace = await createTestTempDirectory("rea-descriptor-values-");
+  const root = join(workspace, "路径-'values");
+  const files = Object.fromEntries(
+    descriptorCases.map(([name, descriptor, sends, throws]) => {
+      const source = `(() => {
         const modules = {
           2(module) { module.exports = require("electron"); },
           5(module, exports, load) {
@@ -1275,78 +1263,72 @@ cliTest(
         load(9);
         ${name === "outer-patch-after" ? "Object.defineProperty=()=>{};" : ""}
       })();`;
-        const channels: string[] = [];
-        const run = () =>
-          runInNewContext(
-            name === "typescript-assertion"
-              ? stripTypeScriptTypes(source)
-              : source,
-            {
-              require: () => ({
-                ipcRenderer: {
-                  send: (channel: string) => channels.push(channel),
-                },
-                contextBridge: {
-                  exposeInMainWorld: (_key: string, api: { copy(): void }) =>
-                    api.copy(),
-                },
-              }),
-            },
-            { timeout: 1_000 },
-          );
-        if (throws) expect(run).toThrow(/Invalid property descriptor/u);
-        else run();
-        expect(channels, name).toEqual(sends ? [`${name}:copy`] : []);
-        return [
-          `${name}.${name === "typescript-assertion" ? "cts" : "cjs"}`,
-          source,
-        ];
-      }),
-    );
-    await writeFixtureFiles(root, files);
-    const connection = await sharedMcp();
-    if (connection !== undefined) {
-      const failure = await connection.call("analyze_javascript_application", {
-        input_path: join(root, "absent"),
-        format: "directory",
-      });
-      expect(failure.isError).toBe(true);
-      await connection.client.ping();
-    }
-    const { statistics, observations } = await analyzeDescriptorFacts({
-      cli,
-      root,
-      connection,
+      const channels: string[] = [];
+      const run = () =>
+        runInNewContext(
+          name === "typescript-assertion"
+            ? stripTypeScriptTypes(source)
+            : source,
+          {
+            require: () => ({
+              ipcRenderer: {
+                send: (channel: string) => channels.push(channel),
+              },
+              contextBridge: {
+                exposeInMainWorld: (_key: string, api: { copy(): void }) =>
+                  api.copy(),
+              },
+            }),
+          },
+          { timeout: 1_000 },
+        );
+      if (throws) expect(run).toThrow(/Invalid property descriptor/u);
+      else run();
+      expect(channels, name).toEqual(sends ? [`${name}:copy`] : []);
+      return [
+        `${name}.${name === "typescript-assertion" ? "cts" : "cjs"}`,
+        source,
+      ];
+    }),
+  );
+  await writeFixtureFiles(root, files);
+  const connection = await sharedMcp();
+  const failure = await connection.call("analyze_javascript_application", {
+    input_path: join(root, "absent"),
+    format: "directory",
+  });
+  expect(failure.isError).toBe(true);
+  await connection.client.ping();
+  const { statistics, observations } = await analyzeDescriptorFacts({
+    root,
+    connection,
+  });
+  for (const [name, source] of Object.entries(files))
+    expect(await readFile(join(root, name), "utf8")).toBe(source);
+  expect(statistics).toMatchObject({
+    parsed_javascript_files: descriptorCases.length,
+    parse_failures: 0,
+  });
+  const terminals = observations.filter(
+    ({ properties }) =>
+      properties.step_kind === "terminal" &&
+      properties.terminal === "electron.ipcRenderer.send",
+  );
+  expect(terminals.map(({ properties }) => properties.channel).sort()).toEqual(
+    descriptorCases
+      .filter(([, , sends, , admitted = sends]) => admitted)
+      .map(([name]) => `${name}:copy`)
+      .sort(),
+  );
+  for (const terminal of terminals)
+    expect(terminal).toMatchObject({
+      properties: { resolution: "candidate" },
+      evidence: {
+        state: "inferred",
+        authority: "static-relationship-inference",
+      },
     });
-    for (const [name, source] of Object.entries(files))
-      expect(await readFile(join(root, name), "utf8")).toBe(source);
-    expect(statistics).toMatchObject({
-      parsed_javascript_files: descriptorCases.length,
-      parse_failures: 0,
-    });
-    const terminals = observations.filter(
-      ({ properties }) =>
-        properties.step_kind === "terminal" &&
-        properties.terminal === "electron.ipcRenderer.send",
-    );
-    expect(
-      terminals.map(({ properties }) => properties.channel).sort(),
-    ).toEqual(
-      descriptorCases
-        .filter(([, , sends, , admitted = sends]) => admitted)
-        .map(([name]) => `${name}:copy`)
-        .sort(),
-    );
-    for (const terminal of terminals)
-      expect(terminal).toMatchObject({
-        properties: { resolution: "candidate" },
-        evidence: {
-          state: "inferred",
-          authority: "static-relationship-inference",
-        },
-      });
-  },
-);
+});
 
 cliTest(
   "retains conditional wrapped Electron paths without exact joins",
