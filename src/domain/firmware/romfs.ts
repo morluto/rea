@@ -22,6 +22,7 @@ import {
 import { err, ok, type Result } from "../result.js";
 import { isStrictUtf8 } from "../strictUtf8.js";
 import { observedSymlinkTarget } from "../symlinkTarget.js";
+import { unaccountedBytes } from "../unaccountedBytes.js";
 
 export const ROMFS_FORMAT = "romfs" as const;
 export const ROMFS_MAGIC = "-rom1fs-" as const;
@@ -29,6 +30,7 @@ export const ROMFS_SUPERBLOCK_MIN_BYTES = 16 as const;
 export const ROMFS_HEADER_BYTES = 16 as const;
 export const ROMFS_ALIGNMENT = 16 as const;
 const ROMFS_IMAGE_ALIGNMENT = 1024;
+const ROMFS_PADDING_READ_WINDOW_BYTES = 4096;
 export const ROMFS_SUPERBLOCK_CHECKSUM_BYTES = 512 as const;
 
 export const ROMFS_MAX_DIRECTORY_DEPTH = 64 as const;
@@ -153,8 +155,168 @@ interface RomfsHeader {
   readonly sourceName: string;
   readonly sourceNameBytesHex: string | null;
   readonly dataOffset: number;
+  readonly dataPaddingZero: boolean | undefined;
   readonly prefetchedSymlinkTarget: Buffer | undefined;
 }
+
+interface RomfsByteExtent {
+  readonly offset: number;
+  readonly size: number;
+}
+
+interface RomfsPaddingCandidate {
+  readonly end: number;
+  readonly zero: boolean | undefined;
+}
+
+interface RomfsInteriorAccountingInput {
+  readonly start: number;
+  readonly end: number;
+  readonly claimedExtents: readonly RomfsByteExtent[];
+  readonly paddingCandidates: ReadonlyMap<number, RomfsPaddingCandidate>;
+  readonly read: RomfsParseOptions["read"];
+  readonly checkpoint: RomfsParseOptions["checkpoint"];
+}
+
+const romfsPaddingEnd = (
+  dataOffset: number,
+  size: number,
+  fullSize: number,
+  availableLimit: number,
+): number | undefined => {
+  if (size === 0 || size % ROMFS_ALIGNMENT === 0) return undefined;
+  const dataEnd = dataOffset + size;
+  const alignEnd =
+    dataOffset + Math.ceil(size / ROMFS_ALIGNMENT) * ROMFS_ALIGNMENT;
+  if (alignEnd > fullSize) return undefined;
+  const padEnd = Math.min(alignEnd, availableLimit);
+  return dataEnd < padEnd ? padEnd : undefined;
+};
+
+const prefetchedDataPaddingZero = (input: {
+  readonly rawType: number;
+  readonly currentOffset: number;
+  readonly dataOffset: number;
+  readonly size: number;
+  readonly fullSize: number;
+  readonly availableLimit: number;
+  readonly headerBuf: Buffer;
+}): boolean | undefined => {
+  if (input.rawType !== 2 && input.rawType !== 3) return undefined;
+  const padEnd = romfsPaddingEnd(
+    input.dataOffset,
+    input.size,
+    input.fullSize,
+    input.availableLimit,
+  );
+  if (
+    padEnd === undefined ||
+    padEnd > input.currentOffset + input.headerBuf.length
+  )
+    return undefined;
+  return input.headerBuf
+    .subarray(
+      input.dataOffset + input.size - input.currentOffset,
+      padEnd - input.currentOffset,
+    )
+    .every((byte) => byte === 0);
+};
+
+const romfsInteriorAccounting = async ({
+  start,
+  end,
+  claimedExtents,
+  paddingCandidates,
+  read,
+  checkpoint,
+}: RomfsInteriorAccountingInput): Promise<string[]> => {
+  if (start >= end) return [];
+  const ordered = claimedExtents
+    .filter((extent) => extent.size > 0)
+    .sort(
+      (left, right) => left.offset - right.offset || left.size - right.size,
+    );
+  const verifiedPadding: RomfsByteExtent[] = [];
+  const pendingPadding: { readonly offset: number; readonly end: number }[] =
+    [];
+  let windowReads = 0;
+
+  const flushPendingPadding = async (): Promise<void> => {
+    const first = pendingPadding[0];
+    const last = pendingPadding.at(-1);
+    if (first === undefined || last === undefined) return;
+    windowReads += 1;
+    await checkpoint?.(windowReads % 256 === 0);
+    const bytes = await read(first.offset, last.end - first.offset);
+    await checkpoint?.(false);
+    for (const item of pendingPadding) {
+      const slice = bytes.subarray(
+        item.offset - first.offset,
+        item.end - first.offset,
+      );
+      if (
+        slice.length === item.end - item.offset &&
+        slice.every((byte) => byte === 0)
+      ) {
+        verifiedPadding.push({
+          offset: item.offset,
+          size: item.end - item.offset,
+        });
+      }
+    }
+    pendingPadding.length = 0;
+  };
+
+  const inspectPadding = async (
+    offset: number,
+    limit: number,
+  ): Promise<void> => {
+    const candidate = paddingCandidates.get(offset);
+    if (candidate === undefined || candidate.end > limit) return;
+    if (candidate.zero === true) {
+      verifiedPadding.push({ offset, size: candidate.end - offset });
+      return;
+    }
+    if (candidate.zero === false) return;
+    const first = pendingPadding[0];
+    if (
+      first !== undefined &&
+      candidate.end - first.offset > ROMFS_PADDING_READ_WINDOW_BYTES
+    ) {
+      await flushPendingPadding();
+    }
+    pendingPadding.push({ offset, end: candidate.end });
+  };
+
+  let reach = start;
+  let overlaps = 0;
+  let firstOverlap: number | null = null;
+  for (const extent of ordered) {
+    if (extent.offset < reach) {
+      overlaps += 1;
+      firstOverlap ??= extent.offset;
+    } else if (extent.offset > reach) {
+      await inspectPadding(reach, extent.offset);
+    }
+    reach = Math.max(reach, extent.offset + extent.size);
+  }
+  if (reach < end) await inspectPadding(reach, end);
+  await flushPendingPadding();
+
+  const interiorLimitations: string[] = [];
+  const gap = unaccountedBytes(start, end, [...ordered, ...verifiedPadding]);
+  if (gap.firstOffset !== null) {
+    interiorLimitations.push(
+      `${String(gap.bytes)} byte(s) in ${String(gap.ranges)} range(s), the first at offset ${String(gap.firstOffset)}, lie inside the declared romfs full_size outside every visited header, payload and NUL alignment padding and were not exposed as entries.`,
+    );
+  }
+  if (firstOverlap !== null) {
+    interiorLimitations.push(
+      `${String(overlaps)} visited romfs header or payload range(s), the first at offset ${String(firstOverlap)}, overlap bytes already claimed by another visited header or payload.`,
+    );
+  }
+  return interiorLimitations;
+};
 
 interface PendingDirectory {
   readonly firstHeaderOffset: number;
@@ -476,6 +638,8 @@ export async function inventoryRomfsImage(
   const availableLimit = Math.min(fileSize, fullSize);
   const entries: RomfsEntry[] = [];
   const omissions: RomfsOmission[] = [];
+  const claimedExtents: RomfsByteExtent[] = [];
+  const paddingCandidates = new Map<number, RomfsPaddingCandidate>();
   const visitedOffsets = new Set<number>();
   const pathBudget = new Budget(maxPathBytes);
   const symlinkTargetBudget = new Budget(maxSymlinkTargetBytes);
@@ -619,6 +783,16 @@ export async function inventoryRomfsImage(
       : rawName.toString("latin1");
     const sourceNameBytesHex = nameIsUtf8 ? null : rawName.toString("hex");
     const dataOffset = currentOffset + headerTotalBytes;
+    claimedExtents.push({ offset: currentOffset, size: headerTotalBytes });
+    const dataPaddingZero = prefetchedDataPaddingZero({
+      rawType,
+      currentOffset,
+      dataOffset,
+      size,
+      fullSize,
+      availableLimit,
+      headerBuf,
+    });
 
     return ok({
       nextOffset,
@@ -631,11 +805,33 @@ export async function inventoryRomfsImage(
       sourceName,
       sourceNameBytesHex,
       dataOffset,
+      dataPaddingZero,
       prefetchedSymlinkTarget:
         rawType === 3 && headerTotalBytes + size <= headerBuf.length
           ? headerBuf.subarray(headerTotalBytes, headerTotalBytes + size)
           : undefined,
     });
+  };
+
+  const claimPayload = (
+    dataOffset: number,
+    size: number,
+    dataPaddingZero: boolean | undefined,
+  ): void => {
+    const clampedSize = Math.min(
+      size,
+      Math.max(0, availableLimit - dataOffset),
+    );
+    if (clampedSize > 0) {
+      claimedExtents.push({ offset: dataOffset, size: clampedSize });
+    }
+    const padEnd = romfsPaddingEnd(dataOffset, size, fullSize, availableLimit);
+    if (padEnd !== undefined) {
+      paddingCandidates.set(dataOffset + size, {
+        end: padEnd,
+        zero: dataPaddingZero,
+      });
+    }
   };
 
   const walk = async (): Promise<Result<void, RomfsWalkFailure>> => {
@@ -713,6 +909,7 @@ export async function inventoryRomfsImage(
           sourceName,
           sourceNameBytesHex,
           dataOffset,
+          dataPaddingZero,
           prefetchedSymlinkTarget,
         } = header.value;
         pointerField = "next_filehdr";
@@ -844,6 +1041,7 @@ export async function inventoryRomfsImage(
           }
         } else if (rawType === 2) {
           fileCount += 1;
+          claimPayload(dataOffset, size, dataPaddingZero);
           const dataEnd = dataOffset + size;
           const exceedsFullSize = dataEnd > fullSize;
           const exceedsFileSize = dataEnd > fileSize;
@@ -892,6 +1090,7 @@ export async function inventoryRomfsImage(
           });
         } else if (rawType === 3) {
           symlinkCount += 1;
+          claimPayload(dataOffset, size, dataPaddingZero);
           let linkTarget: ArtifactLinkTarget | undefined;
           let truncated = false;
           if (size > ROMFS_MAX_SYMLINK_TARGET_BYTES) {
@@ -998,6 +1197,20 @@ export async function inventoryRomfsImage(
     ? undefined
     : walked.error;
   if (stoppedBy !== undefined) complete = false;
+  if (walked.ok && !truncatedHeaderEncountered) {
+    const interiorLimitations = await romfsInteriorAccounting({
+      start: firstHeaderOffset,
+      end: availableLimit,
+      claimedExtents,
+      paddingCandidates,
+      read: options.read,
+      checkpoint: options.checkpoint,
+    });
+    if (interiorLimitations.length > 0) {
+      complete = false;
+      limitations.push(...interiorLimitations);
+    }
+  }
 
   const pathsByHeaderOffset = new Map(
     entries.map((entry) => [entry.headerOffset, entry.path]),

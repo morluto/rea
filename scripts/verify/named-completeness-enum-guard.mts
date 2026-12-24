@@ -6,6 +6,7 @@ import ts from "typescript6";
 
 import { COMPLETENESS_ENUM_MARKERS } from "./completeness-enum-guard.mjs";
 import { markedLineNumbers } from "./reason-marker.mjs";
+import { mayContainStringText } from "./string-literal-guard.mjs";
 
 const enumArguments = (file: ts.SourceFile) => {
   const argumentsWithCalls: {
@@ -65,7 +66,7 @@ const literalTuple = (declaration: ts.Declaration | undefined) => {
 
 export const namedCompletenessEnumLines = (source: string): number[] => {
   if (!source.includes("enum") && !source.includes("\\u")) return [];
-  if (!source.includes("complete") && !source.includes("\\")) return [];
+  if (!mayContainStringText(source, "complete")) return [];
   const file = ts.createSourceFile(
     "guard-source.ts",
     source,

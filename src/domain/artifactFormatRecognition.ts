@@ -1,8 +1,5 @@
 import { hasBamlHeader } from "./managed/baml.js";
-import {
-  LABVIEW_RSRC_MAGIC,
-  startsWithLabviewRsrcMagic,
-} from "./labview/labviewArtifact.js";
+import { hasLabviewRsrcHeader } from "./labview/labviewArtifact.js";
 import type { ArtifactFormatId } from "./artifactGraph.js";
 import {
   ANDROID_BOOT_MAGIC,
@@ -89,6 +86,7 @@ import { hasWindowsShortcutHeader } from "./windows/windowsShortcutHeader.js";
 import { BinaryFormatFailure } from "./binaryContainer.js";
 import {
   hasDevicetreeMagic,
+  hasDevicetreeMagicOnly,
   readDevicetreeHeader,
 } from "./firmware/devicetreeHeader.js";
 import { hasEspNvsHeader } from "./firmware/espNvsParser.js";
@@ -99,7 +97,7 @@ import { hasHermesBytecodeHeader } from "./javascript/hermesBytecode.js";
 import { observePythonBytecodePrefix } from "./python/pythonBytecodeIdentity.js";
 import { hasEvtxHeader } from "./evtxArchive/evtxArchiveFormat.js";
 import { hasSqliteHeader } from "./sqliteFormat.js";
-import { recognizeTarPrefix, tarHeaderRefusal } from "./tarFormat.js";
+import { hasTruncatedTarHeader, recognizeTarPrefix } from "./tarFormat.js";
 import {
   endsInsideDdsMagic,
   endsInsideGlbMagic,
@@ -163,11 +161,20 @@ type Recognition<Format extends ArtifactFormatId> =
       readonly reason: string;
     };
 
-export type ArtifactFormatRecognition = NonNullable<
+type ArtifactClaim = NonNullable<
   ReturnType<(typeof ARTIFACT_FORMAT_RECOGNIZERS)[number]>
-> & {
+>;
+
+type IndexedRefusal = Extract<ArtifactClaim, { state: "refused" }> & {
   readonly index: number;
 };
+
+interface RecognitionCursor {
+  readonly index: number;
+  readonly fallback?: IndexedRefusal;
+}
+
+export type ArtifactFormatRecognition = ArtifactClaim & RecognitionCursor;
 
 type ArtifactFormatRecognizer<Format extends ArtifactFormatId> = (
   input: ArtifactRecognitionInput,
@@ -219,27 +226,39 @@ const megaDriveLayout = (
     ? layout
     : undefined;
 };
-const hasLabviewRsrcHeader = (prefix: Buffer, fileSize: number): boolean =>
-  prefix.length >= Math.min(fileSize, LABVIEW_RSRC_MAGIC.length) &&
-  startsWithLabviewRsrcMagic(prefix);
 
-export const ARTIFACT_FORMAT_RECOGNIZERS = [
-  ({ prefix, fileSize }) => {
-    if (nesContainerFormat(prefix) === undefined) return undefined;
+export const recognizeArchiveHeader = ({
+  prefix,
+  fileSize,
+}: Pick<ArtifactRecognitionInput, "prefix" | "fileSize">) => {
+  const tar = recognizeTarPrefix(prefix);
+  if (tar?.state === "recognized")
+    return { state: "recognized", format: "tar" } as const;
+  if (hasZipSignature(prefix))
+    return { state: "recognized", format: "zip" } as const;
+  if (nesContainerFormat(prefix) !== undefined) {
     const layout = parseInesLayout(prefix, fileSize);
     return layout.ok ||
       (layout.error.kind === "truncated" && layout.error.field === "header")
-      ? { state: "recognized", format: "ines" }
-      : { state: "refused", format: "ines", reason: layout.error.detail };
-  },
+      ? ({ state: "recognized", format: "ines" } as const)
+      : ({
+          state: "refused",
+          format: "ines",
+          reason: layout.error.detail,
+        } as const);
+  }
+  return tar === undefined ? undefined : ({ ...tar, format: "tar" } as const);
+};
+
+export const ARTIFACT_FORMAT_RECOGNIZERS = [
+  recognizeArchiveHeader,
   whenClaimed("n64-rom", n64RomRecognition),
   whenClaimed("psp-pbp", pspPbpRecognition),
   whenClaimed("psx-exe", psxExeRecognition),
-  when("zip", hasZipSignature),
   ({ prefix, fileSize }) =>
-    recognizeTarPrefix(prefix, fileSize) === undefined
-      ? undefined
-      : { state: "recognized", format: "tar" },
+    hasTruncatedTarHeader(prefix, fileSize)
+      ? { state: "recognized", format: "tar" }
+      : undefined,
   ({ prefix, fileSize }) =>
     hasGodotPckHeader(prefix) || endsInsideGodotPckMagic(prefix, fileSize)
       ? { state: "recognized", format: "godot-pck" }
@@ -270,12 +289,6 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     hasRomfsMagic(prefix, fileSize)
       ? { state: "recognized", format: "romfs" }
       : undefined,
-  ({ prefix }) => {
-    const reason = tarHeaderRefusal(prefix);
-    return reason === undefined
-      ? undefined
-      : { state: "refused", format: "tar", reason };
-  },
   ({ prefix, fileSize }) =>
     hasDdsHeader(prefix) || endsInsideDdsMagic(prefix, fileSize)
       ? { state: "recognized", format: "dds" }
@@ -467,7 +480,9 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     const observed = observePythonBytecodePrefix(prefix);
     return observed.state === "framed" && observed.identity !== null;
   }),
-  ({ prefix }) => {
+  ({ prefix, fileSize }) => {
+    if (hasDevicetreeMagicOnly(prefix, fileSize))
+      return { state: "recognized", format: "devicetree" };
     if (!hasDevicetreeMagic(prefix)) return undefined;
     try {
       readDevicetreeHeader(prefix);
@@ -509,9 +524,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
       : undefined,
 ] as const satisfies readonly ArtifactFormatRecognizer<ArtifactFormatId>[];
 
-export type RecognizedArtifactFormat = NonNullable<
-  ReturnType<(typeof ARTIFACT_FORMAT_RECOGNIZERS)[number]>
->["format"];
+export type RecognizedArtifactFormat = ArtifactClaim["format"];
 
 export const isTruncatedQualcommMbnSelection = (
   selectedPath: string,
@@ -524,13 +537,25 @@ export const isTruncatedQualcommMbnSelection = (
 
 export const recognizeArtifactFormat = (
   input: ArtifactRecognitionInput,
-  from = 0,
+  cursor?: RecognitionCursor,
 ): ArtifactFormatRecognition | undefined => {
-  for (let index = from; index < ARTIFACT_FORMAT_RECOGNIZERS.length; index++) {
-    const recognition = ARTIFACT_FORMAT_RECOGNIZERS[index]!(input);
-    if (recognition !== undefined) return { ...recognition, index };
+  let fallback = cursor?.fallback;
+  for (
+    let index = cursor?.index ?? 0;
+    index < ARTIFACT_FORMAT_RECOGNIZERS.length;
+    index++
+  ) {
+    const claim = ARTIFACT_FORMAT_RECOGNIZERS[index]!(input);
+    if (claim === undefined) continue;
+    if (claim.state === "refused") {
+      fallback ??= { ...claim, index };
+      continue;
+    }
+    if (claim.state === "needs-input" && fallback !== undefined)
+      return { ...claim, index, fallback };
+    return { ...claim, index };
   }
-  return undefined;
+  return fallback;
 };
 
 /**
@@ -546,16 +571,10 @@ export const recognizeBoundedArtifactFormat = (
     readonly xmlPlistSignature: boolean;
   },
 ): Exclude<RecognizedArtifactFormat, "esp-flash-image"> | undefined => {
-  for (
-    let recognition = recognizeArtifactFormat(input);
-    recognition !== undefined;
-    recognition = recognizeArtifactFormat(input, recognition.index + 1)
-  ) {
-    if (
-      recognition.state === "recognized" &&
-      recognition.format !== "esp-flash-image"
-    )
-      return recognition.format;
+  for (const recognize of ARTIFACT_FORMAT_RECOGNIZERS) {
+    const claim = recognize(input);
+    if (claim?.state === "recognized" && claim.format !== "esp-flash-image")
+      return claim.format;
   }
   return input.xmlPlistSignature ? "plist" : undefined;
 };
@@ -570,13 +589,9 @@ export const recognizeBoundedArtifactFormat = (
 export const recognizesArtifactPrefix = (
   prefix: Buffer,
   fileSize: number,
-): boolean => {
-  const input = { prefix, fileSize };
-  for (
-    let recognition = recognizeArtifactFormat(input);
-    recognition !== undefined;
-    recognition = recognizeArtifactFormat(input, recognition.index + 1)
-  )
-    if (recognition.state === "recognized") return true;
-  return false;
-};
+): boolean =>
+  recognizeBoundedArtifactFormat({
+    prefix,
+    fileSize,
+    xmlPlistSignature: false,
+  }) !== undefined;

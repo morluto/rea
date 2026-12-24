@@ -187,13 +187,26 @@ count). Some apps limit how many tools a model can see at once:
   individual tools on or off on each server's settings page
   ([Windsurf docs](https://docs.windsurf.com/windsurf/cascade/mcp)).
 
-If your app limits tools, or answers get worse with many tools, give REA fewer
-tools. Either rerun setup with only the tool families you need, for example
-`rea setup --client <id> --tool-families electron,javascript-runtime`
-(this sets `REA_MCP_TOOL_FAMILIES`; see
-[tool family scope](../reference/mcp-contracts.md#tool-family-advertising-scope)),
-or use a [hot/cold catalog](#hotcold-catalogs) if your app refreshes its tool
-list. You can also ask your agent to do this for you.
+If your app sends every tool to the model, a smaller set can leave more room
+for your conversation. For example, to work on web and Electron apps in
+Cursor, run the following command or ask your agent to run it for you.
+
+```sh
+npx rea-agents@latest setup --client cursor --tool-pack web
+```
+
+Replace `cursor` with your app's setup ID. Choose `android`, `web`, `dotnet`
+or `firmware` for the task at hand. Use `--tool-pack choose` for a guided
+choice in a terminal. Interactive setup offers this choice automatically
+when you select only Cline clients and have no explicit family or catalog
+setting. Press Enter to keep your settings. A new setup starts with all tools.
+
+Review the change, save any work you need from your session and restart your
+app. To switch back, rerun the command with `--tool-pack all`. Each choice
+replaces the previous set. For a mix of tasks, use
+[`--tool-families`](../reference/mcp-contracts.md#tool-family-advertising-scope)
+instead. If your app refreshes its tool list during a task, you can also use
+a [hot/cold catalog](#hotcold-catalogs).
 
 <a id="hotcold-catalogs"></a>
 
@@ -232,9 +245,8 @@ in the planned action before applying it.
 
 Changing the profile leaves the family selection in place. For example, if you
 previously selected `--tool-families session`, switching to `full` still exposes
-only session tools. To restore all families, remove `REA_MCP_TOOL_FAMILIES`
-from REA's registration and restart the client. Omitting `--tool-families`
-during setup preserves the saved selection.
+only session tools. Use `--tool-pack all` to restore all current families.
+Omit both family options to preserve your selection.
 
 Setup does not infer refresh from a client name or enable experimental client
 features. The verified Codex trial below covers one version with an explicit
@@ -409,8 +421,9 @@ Quit Claude Desktop fully before approving setup; closing its window is not
 enough. A running Claude Desktop can rewrite its configuration from memory and
 drop the registration. This was observed with the Windows MSIX build. Start
 Claude Desktop again after setup. If the package saves its private copy after
-setup planned to write the `%APPDATA%` file, setup makes no change and asks you
-to rerun it.
+setup plans to write the `%APPDATA%` file, setup asks you to rerun it without
+writing. If `rea mcp add` reports that Claude Desktop can overwrite a change,
+quit the app fully, rerun the command, and start the app again.
 
 A process that the MSIX app started, such as a terminal in Claude Desktop's
 Code tab, sees the package's private files at their `%APPDATA%` paths even
@@ -592,9 +605,9 @@ Windows remain unverified.
 For Muse Code, setup writes `mcpServers.rea` into
 `$XDG_CONFIG_HOME/muse/settings.json`, defaulting to
 `~/.config/muse/settings.json`. Muse Code documents only that location, so setup
-does not look for a second one. The entry setup writes is
-`{"type":"stdio","command":"rea","args":["mcp"]}`. Existing rows can also
-select stdio through `command` alone or the legacy `transport:"stdio"`
+does not look for a second one. The entry sets `type: "stdio"` and records
+the selected runtime as `command` and its launcher arguments as `args`.
+Existing rows can also select stdio through `command` alone or the legacy `transport:"stdio"`
 selector. A row with both selectors, or with both `command` and `url`, is
 ambiguous and is not reported as aligned. Rewriting a legacy stdio row uses
 the canonical `type` selector while preserving its environment and policy.
@@ -959,16 +972,8 @@ directory. Without a selection in the override root, this override uses
 `~/.hermes/sub/config.yaml`. A `~/.hermes/active_profile` naming `coder`
 does not change either outcome.
 
-This is a contract change from the earlier native-root rule, which read the
-default home's selection for overrides inside it. It follows the documented
-override-root contract in
-[#3939](https://github.com/morluto/rea/issues/3939), which the maintainer
-has not ruled on. It also matches Hermes's own
-[`resolve_profile_env`](https://github.com/NousResearch/hermes-agent/blob/748c79a1c6873124d84071cdabb4062a75913e1f/hermes_cli/profiles.py#L2431-L2461),
-which resolves the selection beneath the configured `HERMES_HOME`; only the
-[sticky lookup](https://github.com/NousResearch/hermes-agent/blob/748c79a1c6873124d84071cdabb4062a75913e1f/hermes_cli/main.py#L612-L632)
-reads the outer selection. To use a profile from the default home, point
-`HERMES_HOME` directly at that `profiles/<name>` directory before setup.
+To use a profile from the default home, set `HERMES_HOME` to its
+`profiles/<name>` directory before running setup.
 
 REA validates the override root before reading its selection, resolving
 existing ancestor directories, including symlinks and junctions, even when
@@ -1254,9 +1259,11 @@ Kilo's working directory, so REA refuses it. The entry is
 `{ "type": "local", "command": [exe, ...args], "enabled": true }`, plus
 `environment` only when it is non-empty. `rea mcp add` preserves an existing
 `enabled: false`; `rea setup` sets `enabled: true`.
-`KILO_CONFIG_CONTENT` is Kilo's highest layer and is never edited (see
-[installation](installation.md)); project registration with `rea mcp add` is in
-the [CLI guide](cli.md). Kilo also reads its legacy extension MCP files
+`KILO_CONFIG_CONTENT` is Kilo's highest layer. If it changes the effective
+`rea` entry, setup asks for manual repair and doctor reports the entry Kilo
+loads. Uninstall leaves the files alone if another layer would keep or reveal
+a `rea` entry. See [CLI registration](cli.md#output-and-exit-status) for
+project settings. Kilo also reads its legacy extension MCP files
 (`mcpServers` in the VS Code extension's `mcp_settings.json`, and the project
 `.kilocode/mcp.json` and `.kilo/mcp.json`) at the lowest precedence, below any
 `kilo.json` layer. REA neither inspects nor removes them, so a `rea` entry added

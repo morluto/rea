@@ -5,8 +5,6 @@ import { projectCliAnalysisResult } from "../../../../src/cli/projectCliAnalysis
 import { createDirectAnalysis } from "../../../../src/composition/directAnalysis.js";
 import { createLabviewArtifactService } from "../../../../src/composition/labview.js";
 import { recognizeArtifactFormat } from "../../../../src/domain/artifactFormatRecognition.js";
-import { artifactInspectionResultSchema } from "../../../../src/domain/artifactInspection.js";
-import { parseEvidence } from "../../../../src/domain/evidence.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 
 const { runProviderAnalysis } = createDirectAnalysis({});
@@ -30,13 +28,18 @@ it.each([1, 2, 3, 4, 5])(
   async (length) => {
     const path = await writeVi(RSRC_MAGIC.subarray(0, length));
 
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(await inspectArtifact(path)).normalized_result,
-    );
-    expect(inspection.subject.root_format).toBe("labview-rsrc");
-    expect(inspection.next_probes.map(({ operation }) => operation)).toContain(
-      "inspect_labview_artifact",
-    );
+    await expect(inspectArtifact(path)).resolves.toMatchObject({
+      code: "unsupported_target",
+      details: {
+        operation: "inspect_artifact",
+        failure_kind: "truncated",
+        format: "labview-rsrc",
+        offset: 0,
+        field: "header",
+        available_bytes: length,
+        required_bytes: 32,
+      },
+    });
 
     const service = createLabviewArtifactService();
     try {

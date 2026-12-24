@@ -357,7 +357,10 @@ const parsedSourceMapShape = {
 const responseIdentitySchema = z.object({
   sha256: z.string().regex(/^[a-f0-9]{64}$/u),
   bytes: z.int().min(0),
-  representation: z.literal("fetch-response-body-bytes"),
+  representation: z.enum([
+    "fetch-response-body-bytes",
+    "inline-data-url-bytes",
+  ]),
 });
 
 const sourceMapSchema = z.discriminatedUnion("status", [

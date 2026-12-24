@@ -1,5 +1,5 @@
 import type { StateRecordFacts } from "../environment/StateRecordChronology.js";
-import { identifierWords } from "./environmentStateWords.js";
+import { identifierWords } from "../environment/environmentStateWords.js";
 import type { JsonValue } from "../jsonValue.js";
 import { compareUnicodeCodePoints as compare } from "../unicodeCodePointOrder.js";
 import {
