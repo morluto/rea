@@ -10,6 +10,15 @@ import {
 import { invariantViolation } from "../domain/internalInvariant.js";
 import { isSafeByteRange } from "../kernel/isSafeByteRange.js";
 
+export interface PositionedReader {
+  read(
+    buffer: Buffer,
+    offset: number,
+    length: number,
+    position: number,
+  ): Promise<{ readonly bytesRead: number }>;
+}
+
 export const assertArtifactFileRange = (
   format: string,
   position: number,
@@ -35,7 +44,7 @@ export const assertArtifactFileRange = (
 
 export const readArtifactFileBytes = async (
   format: string,
-  handle: Pick<FileHandle, "read">,
+  handle: PositionedReader,
   position: number,
   length: number,
   end: number,

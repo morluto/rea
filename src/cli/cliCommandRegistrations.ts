@@ -121,6 +121,10 @@ export const CLI_COMMAND_REGISTRATIONS = {
     () => import("./nugetNupkgCommands.js"),
     "registerNugetNupkgCommands",
   ),
+  npmPackage: cliRegistrar(
+    () => import("./npmPackageCommands.js"),
+    "registerNpmPackageCommands",
+  ),
   pythonWheel: cliRegistrar(
     () => import("./pythonWheelCommands.js"),
     "registerPythonWheelCommands",
@@ -367,6 +371,7 @@ const CLI_FAMILY_REGISTRATIONS: {
     "managedFeatureInventory",
     "debPackage",
     "nugetNupkg",
+    "npmPackage",
     "pythonWheel",
     "vsixPackage",
     "ociImageLayout",

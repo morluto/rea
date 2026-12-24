@@ -76,6 +76,18 @@ export interface TarWalk {
   readonly limitations: readonly string[];
 }
 
+export const tarWalkCoverageStatus = (
+  walk: Pick<
+    TarWalk,
+    "endState" | "firstNonzeroPadding" | "trailingNonZeroBytes"
+  >,
+): "complete" | "unknown" =>
+  walk.endState === "end-marker" &&
+  walk.firstNonzeroPadding === undefined &&
+  walk.trailingNonZeroBytes === 0
+    ? "complete"
+    : "unknown";
+
 const decodeName = (
   bytes: Uint8Array,
   field: string,

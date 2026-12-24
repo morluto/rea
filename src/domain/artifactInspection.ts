@@ -30,6 +30,7 @@ import {
 } from "./artifactFormatRecognition.js";
 import { uniqueSorted } from "./canonicalOrdering.js";
 import { jarLookup } from "./java/jarClassSelection.js";
+import { npmInstalledPath } from "./npm/npmInstallPaths.js";
 import { isZipJvmArchiveFormat } from "./zipPackageFormat.js";
 import {
   evidenceSchema,
@@ -450,6 +451,7 @@ const formatProbes = (
     return espImageProbes(inventory);
   if (format === "zip" || isZipJvmArchiveFormat(format))
     return zipPackageProbes(inventory);
+  if (format === "tar") return npmPackageProbes(inventory);
   if (format === "fit") return fitProbes(inventory);
   if (
     format === "swf" &&
@@ -592,6 +594,24 @@ const zipPackageProbes = (
     probes.push(extractionProbe(jvmExtractionHint(inventory)));
   return probes;
 };
+
+const npmPackageProbes = (
+  inventory: ArtifactInventoryResult,
+): ArtifactInspectionResult["next_probes"] =>
+  inventory.occurrences.some(
+    ({ logical_path, entry_kind }) =>
+      entry_kind === "file" &&
+      npmInstalledPath(logical_path) === "package.json",
+  )
+    ? [
+        {
+          operation: "inspect_npm_package",
+          rationale:
+            "List the commands this npm package asks to run at install time, its dependencies and its files without installing it.",
+          authority: "artifact-bytes",
+        },
+      ]
+    : [];
 
 const hasBuildDigest = (image: EspImageMetadata | null): boolean => {
   const descriptor = image?.descriptor;

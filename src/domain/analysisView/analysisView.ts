@@ -43,6 +43,7 @@ import { projectPythonPycView } from "./pythonPycView.js";
 import { projectDebPackageView } from "./debPackageView.js";
 import { projectSqliteDatabaseView } from "./sqliteDatabaseView.js";
 import { projectNugetNupkgView } from "./nugetNupkgView.js";
+import { projectNpmPackageView } from "./npmPackageView.js";
 import { projectPythonWheelView } from "./pythonWheelView.js";
 import { projectVsixPackageView } from "./vsixPackageView.js";
 import { projectBamlDocumentView } from "./bamlDocumentView.js";
@@ -232,6 +233,7 @@ const retainedViewProjectors: {
   inspect_deb_package: projectDebPackageView,
   inspect_sqlite_database: projectSqliteDatabaseView,
   inspect_nuget_nupkg: projectNugetNupkgView,
+  inspect_npm_package: projectNpmPackageView,
   inspect_python_wheel: projectPythonWheelView,
   inspect_vsix_package: projectVsixPackageView,
   inspect_baml: projectBamlDocumentView,
