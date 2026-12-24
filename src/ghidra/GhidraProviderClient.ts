@@ -69,6 +69,7 @@ import {
   ghidraMipsProfileMismatchReason,
   GHIDRA_MIPS_SOFT_FLOAT_STORAGE,
   ghidraMips1Limitations,
+  ghidraMipsAnalysisThreads,
   ghidraMipsGnuFloatLimitations,
   ghidraMipsSoftFloatFailure,
   ghidraMipsElfImageBase,
@@ -424,6 +425,21 @@ export const createGhidraProviderClient = (input: {
       ghidraProfileConflict(
         "open_binary",
         "Resolve the soft-float MIPS storage policy into the analysis profile before opening the session.",
+      ),
+    );
+  const analysisThreads = ghidraMipsAnalysisThreads(
+    target,
+    {
+      platform: installation.platform,
+      languageId: committedProfile.parameters.language_id,
+    },
+    config.ghidraAnalyzerOptions,
+  );
+  if (committedProfile.parameters.analysis_threads !== analysisThreads)
+    return err(
+      ghidraProfileConflict(
+        "open_binary",
+        "The committed analysis profile records another Ghidra thread count for this MIPS import; reopen the target to resolve a new profile.",
       ),
     );
   const elfImageBase = ghidraMipsElfImageBase(target);
@@ -809,6 +825,7 @@ export const createGhidraProviderClient = (input: {
       ...(pspExtension?.success === true
         ? { pspExtension: pspExtension.data }
         : {}),
+      ...(analysisThreads === undefined ? {} : { analysisThreads }),
       ...(softFloat ? { mipsSoftFloat: true as const } : {}),
       ...(call0 ? { xtensaCall0: true as const } : {}),
       ...(elfImageBase === undefined ? {} : { elfImageBase }),
@@ -901,6 +918,9 @@ export const createGhidraProviderClient = (input: {
     ...(elfImageBase === undefined
       ? {}
       : { expectedImageBase: `0x${elfImageBase}` }),
+    ...(analysisThreads === undefined
+      ? {}
+      : { expectedAnalysisThreads: analysisThreads }),
     ...(context === undefined ? {} : { runId: context.runId }),
     logger: logger.child({ layer: "ghidra-bridge" }),
   });
