@@ -2374,6 +2374,7 @@
 * **ci:** compress the test distribution before artifact upload ([#23947](https://github.com/morluto/rea/issues/23947)) ([d532d6b](https://github.com/morluto/rea/commit/d532d6b1718e2b47448f558bae6f3622a6a439bd))
 * **ci:** compress V8 coverage maps in full-suite Vitest reports ([#23280](https://github.com/morluto/rea/issues/23280)) ([8e7f899](https://github.com/morluto/rea/commit/8e7f8997c5c83c70b80bec5c90d8a2a7027e6ec8))
 * **ci:** cross-build Windows controls on Linux ARM64 ([#20254](https://github.com/morluto/rea/issues/20254)) ([7a8e105](https://github.com/morluto/rea/commit/7a8e1054073296347405b510e3fdb8907d514348))
+* **ci:** decode anonymous coverage functions without temporary rows ([#24092](https://github.com/morluto/rea/issues/24092)) ([50c3a7f](https://github.com/morluto/rea/commit/50c3a7fa01f201384e1b250d5234ddc9f6842501))
 * **ci:** decompress coverage reports in larger chunks ([#23541](https://github.com/morluto/rea/issues/23541)) ([dc8463b](https://github.com/morluto/rea/commit/dc8463bce06bca950636bad3376c769e0f6f9f97))
 * **ci:** defer ancestry and checkout requests until static diagnostics match ([#21712](https://github.com/morluto/rea/issues/21712)) ([fce688f](https://github.com/morluto/rea/commit/fce688ff42c6baeb26b9b040a352d2e50663908f))
 * **ci:** defer blob reads until failure diagnostics match ([#20727](https://github.com/morluto/rea/issues/20727)) ([186a5c3](https://github.com/morluto/rea/commit/186a5c328d4216cbc9ef364fda11c0d3039107a2))
