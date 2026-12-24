@@ -94,13 +94,23 @@ const resolveWindowsAdb = async (
     }
     throw new AdbConfigurationFailure(
       failure.kind === "missing" ? "binary_missing" : "binary_unresolved",
-      "The adb binary could not be selected from the Windows PATH/PATHEXT",
-      `Set ${ADB_BINARY_ENV} to an absolute adb executable, or add it to PATH/PATHEXT.`,
+      failure.kind === "store_alias"
+        ? `The only adb match on PATH is a Microsoft Store app execution alias REA cannot launch: ${failure.path}`
+        : "The adb binary could not be selected from the Windows PATH/PATHEXT",
+      failure.kind === "store_alias"
+        ? `Install a non-Store adb, or set ${ADB_BINARY_ENV} to an absolute non-Store adb executable.`
+        : `Set ${ADB_BINARY_ENV} to an absolute adb executable, or add it to PATH/PATHEXT.`,
       {
         selected_binary: "adb",
         path_source: "path",
         ...(failure.kind === "invalid_extension"
           ? { invalid_extension: failure.extension }
+          : {}),
+        ...(failure.kind === "store_alias"
+          ? {
+              candidate_path: failure.path,
+              store_alias_target: failure.target,
+            }
           : {}),
         ...(failure.kind === "inspection"
           ? {
@@ -111,7 +121,9 @@ const resolveWindowsAdb = async (
             }
           : {}),
       },
-      failure.kind === "inspection" ? { cause: failure.cause } : undefined,
+      failure.kind === "inspection" || failure.kind === "store_alias"
+        ? { cause: failure.cause }
+        : undefined,
     );
   } finally {
     deadline.dispose();

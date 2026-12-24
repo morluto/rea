@@ -9,6 +9,7 @@ import { afterAll, expect, it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
 import { ANALYSIS_VIEW_TOOL_CONTRACTS } from "../../../src/contracts/analysisViewToolContracts.js";
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
+import { ANALYSIS_VIEW_PAGE_BYTES } from "../../../src/domain/analysisView/analysisViewErrors.js";
 import { AnalysisOutputError } from "../../../src/domain/analysisErrorCore.js";
 import {
   createEvidence,
@@ -68,7 +69,7 @@ const provider = (calls: { count: number }, bodies: typeof BODIES) =>
       return Promise.resolve(
         entry === undefined
           ? err(
-              new GhidraSessionError(
+              GhidraSessionError.create(
                 "remote",
                 `no function: ${selector}`,
                 {},
@@ -81,7 +82,7 @@ const provider = (calls: { count: number }, bodies: typeof BODIES) =>
     if (operation === "address_name")
       return Promise.resolve(
         input.address === "0x405000"
-          ? err(new GhidraSessionError("remote", "label lookup failed"))
+          ? err(GhidraSessionError.create("remote", "label lookup failed"))
           : ok(LABELS[String(input.address)] ?? null),
       );
     if (operation === "procedure_pseudo_code") {
@@ -585,6 +586,94 @@ it("reads the same rows from a bundle and an Evidence file without a provider", 
   }
 });
 
+it.each(["procedure name", "provider name"])(
+  "returns a bounded file summary when the %s fills the pseudocode page",
+  async (oversized) => {
+    const artifact = { path: "/fixtures/batch.bin", sha256: "a".repeat(64) };
+    const providerName =
+      oversized === "provider name"
+        ? "x".repeat(ANALYSIS_VIEW_PAGE_BYTES)
+        : "Fixture";
+    const parent = createEvidence(
+      { ...artifact, format: "raw-binary" },
+      { id: "fixture", name: providerName, version: "1" },
+      {
+        operation: "batch_decompile",
+        parameters: { addresses: ["main"] },
+        result: {
+          items: [
+            {
+              address: "main",
+              procedure: {
+                status: "resolved",
+                address: "0x401000",
+                name:
+                  oversized === "procedure name"
+                    ? "x".repeat(ANALYSIS_VIEW_PAGE_BYTES)
+                    : "main",
+              },
+              status: "ok",
+              pseudocode: MAIN_BODY,
+              limitations: [],
+            },
+          ],
+          total: 1,
+          succeeded: 1,
+          failed: 0,
+          remaining: 0,
+        },
+        confidence: "derived",
+      },
+    );
+    const root = await createTestTempDirectory("rea-batch-decompile-view-");
+    const path = join(root, "batch.json");
+    await writeFile(path, JSON.stringify(parent));
+    const { client, close } = await createApplicationMcpHarness({
+      session: createTestBinarySession(() => {
+        throw new Error("Retained batch views must not open a provider");
+      }),
+      clientIdentity: {
+        name: "batch-decompile-summary-fallback",
+        version: "1.0.0",
+      },
+      schemaValidator: schemaValidation,
+    });
+    onTestFinished(close);
+    const view = {
+      kind: "batch-decompile",
+      collection: "pseudocode",
+      index: 0,
+      offset: 0,
+      limit: 1,
+    };
+    const reply = await client.callTool({
+      name: "inspect_analysis_view",
+      arguments: { source: { kind: "evidence-file", path }, view },
+    });
+    if (reply.isError) throw new Error(parseMcpToolError(reply).error.message);
+    const evidence = parseEvidence(reply.structuredContent);
+    expect(evidence.parameters).toMatchObject({ view });
+    expect(evidence.evidence_links).toContain(parent.evidence_id);
+    const summary = analysisViewResultSchema.parse(evidence.normalized_result);
+    expect(summary).toMatchObject({
+      kind: "summary",
+      parent_evidence_id: parent.evidence_id,
+      artifact,
+      summary: {
+        source_provider: oversized === "provider name" ? null : parent.provider,
+      },
+      coverage: { status: "complete-within-view", next_offset: null },
+      unknowns: expect.arrayContaining([
+        expect.stringContaining("Read or export the parent Evidence"),
+      ]),
+    });
+    expect(summary).not.toHaveProperty("item");
+    expect(
+      Buffer.byteLength(JSON.stringify(evidence.normalized_result)),
+    ).toBeLessThanOrEqual(ANALYSIS_VIEW_PAGE_BYTES);
+  },
+);
+
 it("reads historical batch Evidence with the prior null-pseudocode error", async () => {
   const harness = await connect("compact");
   const savedItem = {
@@ -854,7 +943,7 @@ it("delivers no summary without retention, on a ledger failure or after cancella
     execute: (operation, input) =>
       Promise.resolve(
         operation === "procedure_pseudo_code"
-          ? err(new GhidraSessionError("cancelled", "Decompile cancelled"))
+          ? err(GhidraSessionError.create("cancelled", "Decompile cancelled"))
           : ok(ghidraFixtureResult(operation, input)),
       ),
   });

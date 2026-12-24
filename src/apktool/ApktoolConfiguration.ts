@@ -113,6 +113,19 @@ export const resolveApktoolCommand = async (
           invalid_extension: failure.extension,
         },
       );
+    if (failure.kind === "store_alias")
+      throw new ApktoolConfigurationFailure(
+        "command_unresolved",
+        `The only apktool match on PATH is a Microsoft Store app execution alias REA cannot launch: ${failure.path}`,
+        `Install a non-Store apktool, or set ${APKTOOL_COMMAND_ENV} to an absolute non-Store apktool launcher.`,
+        {
+          selected_command: "apktool",
+          command_source: "path",
+          candidate_path: failure.path,
+          store_alias_target: failure.target,
+        },
+        { cause: failure.cause },
+      );
     if (failure.kind === "inspection")
       throw new ApktoolConfigurationFailure(
         "command_unresolved",

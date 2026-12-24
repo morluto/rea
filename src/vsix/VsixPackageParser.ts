@@ -4,7 +4,6 @@ import { getNodeValue, parseTree, stripComments, visit } from "jsonc-parser";
 import { addToMapSet } from "../domain/addToMapSet.js";
 import { isDirectoryPathForm } from "../domain/artifactPathSyntax.js";
 import { isRecord } from "../kernel/isRecord.js";
-import { accountZipMemberRegion } from "../domain/zip/zipMemberRegion.js";
 import {
   decodeLimit,
   hostRangeErrorKind,
@@ -22,6 +21,7 @@ import {
 
 import {
   ArtifactReaderFailure,
+  checkZipPackageShortfall,
   zipDirectoryRecords,
   zipEntryNameLimitations,
   throwZipPackageFailure,
@@ -29,8 +29,8 @@ import {
   Zip64TailReader,
   ZIP_ZSTANDARD_WINDOW_CEILING,
   zipEntryPath,
-  zipListingCoverage,
-  zipLocalRecord,
+  zipReaderListingCoverage,
+  zipListingRecord,
   isZipFileEntry,
   readBoundedZipMember,
   zipMemberSize,
@@ -766,8 +766,9 @@ export const parseVsixPackage = async (
       VSIX_PACKAGE_FORMAT,
       "Selected file is not a ZIP archive (VS Code .vsix).",
     );
+  const zipSource = new Uint8ArrayReader(bytes);
   const reader = new ZipReader(
-    new Zip64TailReader(new Uint8ArrayReader(bytes)),
+    new Zip64TailReader(zipSource),
     ZIP_READER_OPTIONS,
   );
   const limitations: string[] = [...BASE_LIMITATIONS];
@@ -791,17 +792,20 @@ export const parseVsixPackage = async (
         entries.push(entry);
       }
     } catch (cause: unknown) {
+      await checkZipPackageShortfall(
+        cause,
+        zipSource,
+        VSIX_PACKAGE_FORMAT,
+        input.max_entries,
+        signal,
+      );
       return wrapZipFailure(cause, signal);
     }
-    const directoryOffset = reader.directoryOffset;
-    const listing = zipListingCoverage(
-      directoryOffset === undefined
-        ? undefined
-        : await accountZipMemberRegion(
-            entries.map(zipLocalRecord),
-            directoryOffset,
-            (at, length) => Promise.resolve(bytes.subarray(at, at + length)),
-          ),
+    const listing = await zipReaderListingCoverage(
+      reader,
+      entries.map(zipListingRecord),
+      bytes.length,
+      (at, length) => Promise.resolve(bytes.subarray(at, at + length)),
     );
     limitations.push(...listing.limitations);
     const files: InventoriedMember[] = [];

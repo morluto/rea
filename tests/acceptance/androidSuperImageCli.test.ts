@@ -17,6 +17,43 @@ import { cliTest } from "../support/cli/cliFixture.js";
 // distinct-adapter: CLI checks compiled-CLI raw super image inventory, record-limit retention, corrupted-table refusals and payload extent. MCP checks inline record-limit errors under a default MCP frame, backup geometry/provenance retention and typed slot copy failures.
 
 cliTest(
+  "keeps the slot whose metadata lists a Virtual A/B COW partition",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-android-super-cow-");
+    const path = join(root, "super.img");
+    const bytes = androidSuperFixture("raw");
+    for (const copy of [16384, 24576]) {
+      const name = copy + 128 + 52;
+      expect(bytes.subarray(name, name + 8).toString("ascii")).toBe("vendor_a");
+      bytes.write("vendor_a-cow", name, "ascii");
+      rehashSuperMetadata(bytes, copy);
+    }
+    await writeFile(path, bytes);
+
+    const inspected = await cli.run({
+      arguments: ["inspect-artifact", path, "--json"],
+    });
+    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
+    const inspection = artifactInspectionResultSchema.parse(
+      parseEvidence(inspected.json).normalized_result,
+    );
+    const inventory = inspection.substeps[0]!.evidence.normalized_result;
+    expect(inventory.coverage.status).toBe("complete");
+    expect(
+      inventory.occurrences
+        .filter((row) => row.entry_kind === "metadata")
+        .map((row) => row.logical_path)
+        .sort(),
+    ).toEqual([
+      "slot-0/system_a",
+      "slot-0/vendor_a",
+      "slot-1/system_a",
+      "slot-1/vendor_a-cow",
+    ]);
+  },
+);
+
+cliTest(
   "inventories a raw Android super image through the compiled CLI",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-android-super-cli-");

@@ -27,7 +27,10 @@ import {
   objcClassImportIdentitySchema,
   objcClassListCoverageSchema,
 } from "../domain/native/objcSwiftMetadata.js";
-import { BINARY_SESSION_SUMMARY_OMITTED_FIELDS } from "./sessionStatusContract.js";
+import {
+  BINARY_SESSION_SUMMARY_OMITTED_FIELDS,
+  providerSessionResetSchema,
+} from "./sessionStatusContract.js";
 
 export const evidenceResultOf = <Schema extends z.ZodType>(schema: Schema) =>
   z
@@ -226,6 +229,10 @@ const processLineageObservation = z.discriminatedUnion("status", [
 const analysisRun = z
   .object({
     run_id: z.string().uuid(),
+    provider_session_resets: z
+      .array(providerSessionResetSchema)
+      .min(1)
+      .exactOptional(),
     process_lineage: z.discriminatedUnion("status", [
       z.object({ status: z.literal("not_observed") }),
       z.object({
@@ -610,10 +617,32 @@ export function expandToolAvailability(
   });
 }
 
+const activeCommandCleanup = z
+  .object({
+    providers: z
+      .array(
+        z
+          .object({
+            provider_id: z.string().min(1),
+            unconfirmed_stops: z.number().int().positive(),
+          })
+          .strict(),
+      )
+      .min(1),
+    close_operation: z
+      .literal("close_binary")
+      .optional()
+      .describe(
+        "If you can release the open target, this operation attempts to stop the retained commands. It closes the session's active target and may report incomplete cleanup.",
+      ),
+  })
+  .strict();
+
 export const sessionProviderFacts = z
   .object({
     investigation: investigationStatisticsSchema,
     cleanup_pending: z.boolean(),
+    active_command_cleanup: activeCommandCleanup.optional(),
     cleanup_retry: analysisCleanupRetrySchema.optional(),
     capabilities: z.array(providerCapabilitySet),
     analysis_run: analysisRun,

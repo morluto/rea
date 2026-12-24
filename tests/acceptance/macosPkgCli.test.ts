@@ -8,6 +8,7 @@ import {
   appleDoubleHardLinkMembers,
   appleDoubleResourceFork,
   buildComponentPackage,
+  buildProductArchive,
   buildStapledTicketTrailer,
   buildXar,
   gzipCpio,
@@ -42,6 +43,44 @@ cliTest(
       },
     ]);
     expect((await readFile(source)).equals(bytes)).toBe(true);
+  },
+);
+
+cliTest(
+  "inventories a product archive whose Distribution uses the older root",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-macos-pkg-older-root-");
+    const source = join(root, "product.pkg");
+    await writeFile(
+      source,
+      buildProductArchive({ distributionRoot: "installer-script" }),
+    );
+    const inspected = await cli.run({
+      arguments: ["inspect-artifact", source, "--json"],
+    });
+    const { graph } = readArtifactInspection(inspected);
+    expect(graph.coverage.status).toBe("complete");
+    expect(
+      graph.occurrences.find((row) => row.logical_path === ".")
+        ?.format_metadata,
+    ).toMatchObject({
+      kind: "macos-pkg",
+      archive_kind: "product",
+      distribution: {
+        title: "REA Fixture",
+        pkg_refs: [
+          {
+            id: "com.rea.fixture.component",
+            version: "1.0.0",
+            install_kbytes: 1,
+          },
+        ],
+        choices: ["default", "component"],
+        allowed_os_versions: [{ min: "13.0", max: null }],
+      },
+      packages: [{ identifier: "com.rea.fixture.component" }],
+      refusals: [],
+    });
   },
 );
 

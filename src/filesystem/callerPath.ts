@@ -31,7 +31,10 @@ export const absoluteCallerPath = (
     platform = HOST_PLATFORM.platform,
   }: { readonly cwd?: string; readonly platform?: NodeJS.Platform } = {},
 ): string => {
-  if (platform === "win32") return win32.resolve(cwd ?? process.cwd(), path);
+  if (platform === "win32")
+    return isQualifiedCallerPath(path, platform)
+      ? win32.resolve(path)
+      : win32.resolve(cwd ?? process.cwd(), path);
   if (!posix.isAbsolute(path)) {
     const selectedCwd = cwd ?? process.cwd();
     if (cwd === undefined && !posix.isAbsolute(selectedCwd))

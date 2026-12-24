@@ -90,6 +90,46 @@ it("borrows only exclusively owned bundle payloads and validates their JSON", ()
 });
 
 describe("evidence bundle failure classification", () => {
+  it.each(["format", "architecture"])(
+    "suggests a compatible reader for an unfamiliar artifact %s",
+    (field) => {
+      const bundle = createEvidenceBundle([]);
+      const artifact = {
+        digest: { sha256: targetDigest },
+        format: "elf",
+        architecture: "arm",
+        [field]: "future-target",
+      };
+      const result = safeParseEvidenceBundle({
+        ...bundle,
+        artifacts: [artifact, artifact, artifact],
+      });
+      expect(result).toMatchObject({
+        ok: false,
+        error: {
+          kind: "invalid-bundle",
+          message: expect.stringContaining("reader that supports"),
+        },
+      });
+      if (result.ok) throw new Error("Expected an unfamiliar artifact");
+      expect(result.error.message).toContain(
+        `at artifacts.0.${field}: Unexpected ${field} "future-target" (2 more issues)`,
+      );
+    },
+  );
+
+  it("quotes and bounds the rejected manifest value", () => {
+    const format = 'odd"\n' + "x".repeat(200);
+    const result = safeParseEvidenceBundle({
+      ...createEvidenceBundle([]),
+      artifacts: [{ digest: { sha256: targetDigest }, format }],
+    });
+    if (result.ok) throw new Error("Expected an unfamiliar format");
+    expect(result.error.message).toContain(
+      `Unexpected format ${JSON.stringify(format.slice(0, 64))}… (205 UTF-16 code units)`,
+    );
+  });
+
   it.each([
     ["providers", (bundle: EvidenceBundle) => ({ ...bundle, providers: [] })],
     [
