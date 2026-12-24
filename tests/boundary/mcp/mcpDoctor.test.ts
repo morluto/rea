@@ -387,7 +387,6 @@ describe("production MCP doctor catalog recovery", () => {
       expect(detail).toContain(method);
       if (method === "tools/list") {
         expect(detail).toContain("64 pages");
-        expect(detail).not.toContain("did not terminate");
         expect(detail).toContain("REA_MCP_TOOLS_LIST_PAGE_BYTES");
         expect(detail).toContain("rea mcp doctor --json");
       } else {

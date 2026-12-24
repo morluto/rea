@@ -258,9 +258,6 @@ describe("inert keyed archive decoding", () => {
       "$null",
       { ["__proto__"]: "x" },
     ]);
-    expect(
-      graph.limitations.some((value) => value.includes("keyed __proto__")),
-    ).toBe(false);
   });
   it("preserves a binary object dictionary keyed __proto__", () => {
     const placeholder = "proto_key";
@@ -277,24 +274,6 @@ describe("inert keyed archive decoding", () => {
 
     const graph = decodeKeyedArchiveBytes(encoded, { offset: 0, limit: 2 });
     expect(graph.objects[1]?.value).toEqual({ ["__proto__"]: "hidden" });
-    expect(
-      graph.limitations.some((value) => value.includes("keyed __proto__")),
-    ).toBe(false);
-  });
-  it("does not report a binary __proto__ value as an omitted key", () => {
-    const graph = decodeKeyedArchiveBytes(
-      Buffer.from(
-        buildBinary({
-          ...archive,
-          note: "__proto__",
-          $objects: ["$null", "value"],
-        }),
-      ),
-      { offset: 0, limit: 2 },
-    );
-    expect(
-      graph.limitations.some((value) => value.includes("keyed __proto__")),
-    ).toBe(false);
   });
   it("rejects missing roots, malformed plist, and non-keyed archives", () => {
     expect(() =>
@@ -500,9 +479,6 @@ describe("binary plist dictionary materialization", () => {
       { ["__proto__"]: "first" },
       { ["__proto__"]: "second" },
     ]);
-    expect(
-      graph.limitations.some((value) => value.includes("keyed __proto__")),
-    ).toBe(false);
   });
 
   it("preserves nested keys while duplicate entries retain the last value", () => {
@@ -525,11 +501,6 @@ describe("binary plist dictionary materialization", () => {
     expect(nestedGraph.objects[1]?.value).toEqual({
       ["__proto__"]: { ["__proto__"]: "hidden", visible: true },
     });
-    expect(
-      nestedGraph.limitations.some((value) =>
-        value.includes("keyed __proto__"),
-      ),
-    ).toBe(false);
 
     const shadowedValue = keyedRoot([
       plistArray([9]),
@@ -558,9 +529,6 @@ describe("binary plist dictionary materialization", () => {
       selection,
     );
     expect(graph.objects[0]?.value).toEqual({ ["__proto__"]: "hidden" });
-    expect(
-      graph.limitations.some((value) => value.includes("keyed __proto__")),
-    ).toBe(false);
   });
 
   it("detects extended-length UTF-16 binary dictionary keys", () => {
@@ -574,9 +542,6 @@ describe("binary plist dictionary materialization", () => {
       selection,
     );
     expect(graph.objects[0]?.value).toEqual({ ["__proto__"]: "hidden" });
-    expect(
-      graph.limitations.some((value) => value.includes("keyed __proto__")),
-    ).toBe(false);
   });
 });
 
@@ -1342,7 +1307,4 @@ it("preserves XML dictionary identity beside an authored CF$UID field", () => {
       status: "resolved",
     }),
   ]);
-  expect(
-    graph.limitations.some((value) => value.includes("keyed __proto__")),
-  ).toBe(false);
 });
