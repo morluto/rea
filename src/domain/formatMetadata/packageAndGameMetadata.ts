@@ -375,6 +375,7 @@ const amigaHunkLimitationSchema = z.strictObject({
     "relocation-target",
     "relocation-offset",
     "trailing-bytes",
+    "padding",
     "header",
     "missing-body",
   ]),
