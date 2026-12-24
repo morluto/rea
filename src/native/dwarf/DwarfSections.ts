@@ -46,6 +46,7 @@ const SHT_NOBITS = 8;
 const MACHO_DWARF_SEGMENT = "__DWARF,";
 const MACHO_ZERO_FILL_TYPES = new Set([0x1, 0xc, 0x12]);
 const SPLIT_DEBUG_INFO = ".debug_info.dwo";
+const TYPE_UNIT_SECTIONS = new Set([".debug_types", ".debug_types.dwo"]);
 export const DWARF_RETAINED_SECTIONS_LIMIT = "retained-dwarf-section-bytes";
 const DUPLICATE_SECTION =
   "Duplicate section; the first file-backed copy was read";
@@ -99,6 +100,7 @@ interface DwarfImageMetadata {
   readonly bits: 32 | 64;
   readonly byte_order: "little" | "big";
   readonly machine: number | null;
+  readonly unreadTypeUnitSections: readonly string[];
   readonly architecture: BinaryArchitecture | null;
   readonly gnuDebugLink: boolean;
   readonly unappliedDebugRelocations: readonly string[];
@@ -211,6 +213,12 @@ const normalizeObjectSectionName = (stored: string): string =>
   stored.startsWith(".zdebug_")
     ? `.debug_${stored.slice(".zdebug_".length)}`
     : stored;
+
+const holdsTypeUnits = (stored: string): boolean =>
+  TYPE_UNIT_SECTIONS.has(normalizeObjectSectionName(stored));
+
+const machoHoldsTypeUnits = (stored: string): boolean =>
+  stored === "__debug_types" || stored === "__zdebug_types";
 
 const machoSectionRole = (stored: string): DwarfSectionRole | null => {
   if (stored === "__debug_str_offs" || stored === "__zdebug_str_off")
@@ -421,12 +429,15 @@ const finish = (image: ImageIdentity): LocatedDwarfImage => {
     chosen.set(role, section);
     sections.push(section);
   }
+  for (const name of image.unreadTypeUnitSections)
+    omitted.push({ name, reason: "Type units in this section are not read" });
   const info = chosen.get(".debug_info");
   return {
     format: image.format,
     bits: image.bits,
     byte_order: image.byte_order,
     machine: image.machine,
+    unreadTypeUnitSections: image.unreadTypeUnitSections,
     architecture: image.architecture,
     sections,
     omissions: groupOmissions(omitted),
@@ -460,6 +471,7 @@ const locateElf = async (
       "unsupported",
       directory.section_names_limitation,
     );
+  const unreadTypeUnitSections: string[] = [];
   let gnuDebugLink = false;
   const candidates: Candidate[] = [];
   const relocations = new Set<string>();
@@ -492,6 +504,12 @@ const locateElf = async (
       );
       continue;
     }
+    if (
+      holdsTypeUnits(section.name) &&
+      section.type !== SHT_NOBITS &&
+      section.size > 0n
+    )
+      unreadTypeUnitSections.push(section.name);
     const role = objectSectionRole(section.name);
     if (role === null) continue;
     const name = section.name;
@@ -565,6 +583,7 @@ const locateElf = async (
     bits: directory.bits,
     byte_order: directory.little ? "little" : "big",
     machine: directory.machine,
+    unreadTypeUnitSections,
     architecture: elfArchitecture(directory.machine) ?? null,
     candidates,
     gnuDebugLink,
@@ -608,12 +627,15 @@ const locatePe = async (
 ): Promise<ImageIdentity> => {
   const directory = await readPeDirectory(source, budget.structureBytes);
   const names = await peSectionNames(source, directory, budget.structureBytes);
+  const unreadTypeUnitSections: string[] = [];
   const candidates: Candidate[] = [];
   const satisfied = new Set<DwarfSectionRole>();
   const readStored = storedDwarfSections(source);
   for (const section of directory.sections) {
     const name = names.get(section.index);
     if (name === undefined) continue;
+    if (holdsTypeUnits(name) && section.size > 0n)
+      unreadTypeUnitSections.push(name);
     const role = objectSectionRole(name);
     if (role === null) continue;
     if (!fits(section.offset, section.size, source.size)) {
@@ -649,6 +671,7 @@ const locatePe = async (
     candidates,
     gnuDebugLink: [...names.values()].includes(".gnu_debuglink"),
     unappliedDebugRelocations: [],
+    unreadTypeUnitSections,
   };
 };
 
@@ -760,15 +783,22 @@ const locateMacho = async (
   budget: InflateBudget,
 ): Promise<ImageIdentity> => {
   const image = await readMachoImageFromReader(source, budget.structureBytes);
+  const unreadTypeUnitSections: string[] = [];
   const candidates: Candidate[] = [];
   const satisfied = new Set<DwarfSectionRole>();
   const readStored = storedDwarfSections(source);
   for (const section of image.sections) {
     if (section.format !== "macho") continue;
     if (!section.name.startsWith(MACHO_DWARF_SEGMENT)) continue;
-    const role = machoSectionRole(section.section_name);
-    if (role === null) continue;
     const name = section.section_name;
+    if (
+      machoHoldsTypeUnits(name) &&
+      !MACHO_ZERO_FILL_TYPES.has(section.type) &&
+      section.declared_range.size > 0n
+    )
+      unreadTypeUnitSections.push(name);
+    const role = machoSectionRole(name);
+    if (role === null) continue;
     if (MACHO_ZERO_FILL_TYPES.has(section.type)) {
       candidates.push(
         unread(name, role, "no_contents", `${name} is not file-backed`),
@@ -804,6 +834,7 @@ const locateMacho = async (
     candidates,
     gnuDebugLink: false,
     unappliedDebugRelocations: [],
+    unreadTypeUnitSections,
   };
 };
 

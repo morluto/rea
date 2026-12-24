@@ -7,11 +7,21 @@ const oldSpace = "--max-old-space-size=1024";
 const callerChoice = "--max-semi-space-size=24";
 
 const macOS = { GITHUB_ACTIONS: "true", RUNNER_OS: "macOS" };
+const linuxArm64 = {
+  GITHUB_ACTIONS: "true",
+  RUNNER_OS: "Linux",
+  RUNNER_ARCH: "ARM64",
+};
+const linuxOptions = `${oldSpace} --import=file:///fixture.mjs`;
 
 it.each([
   [macOS, undefined, "4", "--max-semi-space-size=16"],
   [macOS, oldSpace, "4", `--max-semi-space-size=16 ${oldSpace}`],
   [macOS, callerChoice, "4", `--max-semi-space-size=16 ${callerChoice}`],
+  [linuxArm64, linuxOptions, "2", `--max-semi-space-size=16 ${linuxOptions}`],
+  [{ ...linuxArm64, RUNNER_ARCH: "X64" }, oldSpace, "2", oldSpace],
+  [{ ...linuxArm64, RUNNER_OS: "Windows" }, oldSpace, "2", oldSpace],
+  [{ ...linuxArm64, GITHUB_ACTIONS: "false" }, oldSpace, "2", oldSpace],
   [{ ...macOS, RUNNER_OS: "Linux" }, oldSpace, "2", oldSpace],
   [{ ...macOS, GITHUB_ACTIONS: "false" }, oldSpace, "2", oldSpace],
 ])(
