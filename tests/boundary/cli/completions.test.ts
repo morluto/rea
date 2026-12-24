@@ -441,6 +441,50 @@ it("refuses a second shell", async () => {
 });
 
 workspaceCliTest(
+  "honors structured output for completion argument errors",
+  async ({ processes, workspace }) => {
+    const run = (args: string[]) =>
+      processes.run(process.execPath, [resolve("scripts/rea.mjs"), ...args], {
+        env: { ...process.env, ...workspace.environment },
+      });
+
+    for (const args of [
+      ["--json", "completions", "bogus"],
+      ["completions", "bogus", "--json"],
+    ]) {
+      const reply = await run(args);
+      expect(reply.exitCode).toBe(1);
+      expect(reply.stderr).toBe("");
+      expect(JSON.parse(reply.stdout)).toEqual({
+        code: "INVALID_SHELL",
+        message: "Unknown shell 'bogus'. Supported: bash, fish, nushell, zsh",
+      });
+    }
+
+    const extraShell = await run(["completions", "bash", "fish", "--json"]);
+    expect(extraShell.exitCode).toBe(1);
+    expect(extraShell.stderr).toBe("");
+    expect(JSON.parse(extraShell.stdout)).toMatchObject({
+      code: "PARSE_ERROR",
+    });
+
+    const lines = await run(["completions", "bogus", "--format", "jsonl"]);
+    expect(lines.exitCode).toBe(1);
+    expect(lines.stderr).toBe("");
+    expect(JSON.parse(lines.stdout)).toMatchObject({
+      type: "error",
+      ok: false,
+      result: { code: "INVALID_SHELL" },
+    });
+
+    const script = await run(["completions", "bash"]);
+    expect(script.exitCode).toBe(0);
+    expect(script.stderr).toBe("");
+    expect(script.stdout).toContain('export COMPLETE="bash"');
+  },
+);
+
+workspaceCliTest(
   "explains zsh completion initialization in public help",
   async ({ processes, workspace }) => {
     const environment = {

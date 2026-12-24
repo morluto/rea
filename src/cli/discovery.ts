@@ -393,6 +393,29 @@ const unknownCommandAnswer = (
   );
 };
 
+const completionFailureAnswer = (
+  cli: CliInstance,
+  global: CliGlobalArguments,
+  { started, stdoutIsTerminal }: Invocation,
+  failure: { readonly code: string; readonly message: string },
+): DiscoveryAnswer => {
+  const controls = readCliOutputArguments(global);
+  if (!controls.validation.ok)
+    return renderedAnswer(renderCliOutputArgumentError(controls.validation), 1);
+  if (!structuredOutputRequested(controls))
+    return answer(`Error (${failure.code}): ${failure.message}`, 1);
+  return failureAnswer(
+    failure,
+    {
+      command: `${cli.name} completions`,
+      duration: `${Math.round(performance.now() - started)}ms`,
+    },
+    undefined,
+    cliFailurePresentation(controls, false),
+    stdoutIsTerminal,
+  );
+};
+
 const discoveryAnswer = (
   cli: CliInstance,
   global: CliGlobalArguments,
@@ -416,18 +439,19 @@ const discoveryAnswer = (
       shell !== undefined &&
       !HELP_SHELLS.includes(shell as (typeof HELP_SHELLS)[number])
     )
-      return answer(
-        redactExplicitText(
-          `Error (INVALID_SHELL): Unknown shell '${shell}'. Supported: ${HELP_SHELLS.join(", ")}`,
+      return completionFailureAnswer(cli, global, invocation, {
+        code: "INVALID_SHELL",
+        message: redactExplicitText(
+          `Unknown shell '${shell}'. Supported: ${HELP_SHELLS.join(", ")}`,
           declaredSensitiveValues(global.command),
         ),
-        1,
-      );
+      });
     if (!help && command.length > completions + 2)
-      return answer(
-        "Error (PARSE_ERROR): completions expects exactly one shell. Use 'rea completions --help' for usage.",
-        1,
-      );
+      return completionFailureAnswer(cli, global, invocation, {
+        code: "PARSE_ERROR",
+        message:
+          "completions expects exactly one shell. Use 'rea completions --help' for usage.",
+      });
     return help || shell === undefined
       ? answer(
           formatCommandHelp(`${cli.name} completions`, {
