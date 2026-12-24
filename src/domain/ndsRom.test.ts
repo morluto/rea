@@ -223,11 +223,14 @@ describe("DS ROM layout", () => {
   it("does not report declared bytes inside the cartridge unreadable area", () => {
     const rom = ndsRomFixture();
     rom.write("HIDDEN", 0x1000, "latin1");
+    rom[0x1006] = 1;
     rom.writeUInt32LE(0x1000, 0x20);
     rom.writeUInt32LE(6, 0x2c);
     const layout = layoutOf(resealNdsHeader(rom));
-    expect(layout.complete).toBe(true);
-    expect(layout.limitations).toEqual([]);
+    expect(layout.complete).toBe(false);
+    expect(layout.limitations).toEqual([
+      "1 nonzero byte(s) in the DS cartridge unreadable area, the first at offset 4102, were not exposed as entries.",
+    ]);
   });
 
   it("reports a payload appended past the declared cartridge capacity", () => {

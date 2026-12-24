@@ -776,30 +776,37 @@ export const parseNdsLayout = (
       );
 
   if (tables.unreadableArea !== undefined) {
+    const unreadableArea = tables.unreadableArea;
+    const areaStart = NDS_UNREADABLE_AREA_OFFSET;
+    const areaEnd = areaStart + unreadableArea.length;
     const covered = [
-      ...regions.map((region) => ({
-        offset: region.offset,
-        length: region.length,
-      })),
+      ...regions,
       metadata.fnt,
       metadata.fat,
       metadata.arm9_overlay_table,
       metadata.arm7_overlay_table,
-    ];
+    ]
+      .map((extent) => ({
+        start: Math.max(extent.offset, areaStart),
+        end: Math.min(extent.offset + extent.length, areaEnd),
+      }))
+      .filter((extent) => extent.start < extent.end)
+      .sort((a, b) => a.start - b.start);
     let nonzero = 0;
     let firstOffset: number | null = null;
-    for (const [index, byte] of tables.unreadableArea.entries()) {
-      if (byte === 0) continue;
-      const at = NDS_UNREADABLE_AREA_OFFSET + index;
-      if (
-        covered.some(
-          (extent) => at >= extent.offset && at < extent.offset + extent.length,
-        )
-      )
-        continue;
-      nonzero += 1;
-      firstOffset ??= at;
+    let cursor = areaStart;
+    const scanGap = (end: number) => {
+      for (let at = cursor; at < end; at++) {
+        if (unreadableArea[at - areaStart] === 0) continue;
+        nonzero += 1;
+        firstOffset ??= at;
+      }
+    };
+    for (const extent of covered) {
+      if (extent.start > cursor) scanGap(extent.start);
+      cursor = Math.max(cursor, extent.end);
     }
+    scanGap(areaEnd);
     if (nonzero > 0)
       limitations.push(
         `${String(nonzero)} nonzero byte(s) in the DS cartridge unreadable area, the first at offset ${String(firstOffset)}, were not exposed as entries.`,
