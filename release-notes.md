@@ -4619,6 +4619,7 @@
 * **dwarf:** compare explicit defaults and evidence identity across CLI and MCP ([#19849](https://github.com/morluto/rea/issues/19849)) ([f60cfa7](https://github.com/morluto/rea/commit/f60cfa7564587c315d08db8ada134d5d17ae52a7))
 * **dylib:** mark the resolution CLI and MCP boundary suites as distinct adapters ([#20793](https://github.com/morluto/rea/issues/20793)) ([9be80ce](https://github.com/morluto/rea/commit/9be80cee20bc86377c7b87250e6e90bdbd619152))
 * **dylibresolution:** mark the CLI and MCP boundary suites as distinct adapters ([9be80ce](https://github.com/morluto/rea/commit/9be80cee20bc86377c7b87250e6e90bdbd619152))
+* **electron-hook:** run scenario scripts through one helper ([#24129](https://github.com/morluto/rea/issues/24129)) ([793035c](https://github.com/morluto/rea/commit/793035c112545d05f5ac602716a6a2dd99e05f82))
 * **electron:** isolate active provider lifecycle tests ([#5116](https://github.com/morluto/rea/issues/5116)) ([e0fc18b](https://github.com/morluto/rea/commit/e0fc18be09f5d85a93608b025abf19d2736884c9))
 * **electron:** mark the CLI and MCP boundary suites as distinct adapters ([#20797](https://github.com/morluto/rea/issues/20797)) ([2bc7a96](https://github.com/morluto/rea/commit/2bc7a96334e39a9622a89c63cae3b44c0b2ccb2f))
 * **electron:** reuse fuse architecture coverage across adapters ([#20657](https://github.com/morluto/rea/issues/20657)) ([64e8658](https://github.com/morluto/rea/commit/64e8658521ddd6edbb1e5693428457b42f6e408e))
