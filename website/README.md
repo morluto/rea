@@ -36,6 +36,14 @@ npm ci --omit=dev --ignore-scripts
 python3 scripts/website.py serve
 ```
 
+When changing a Python dependency, edit `website/requirements.in` and regenerate
+the hash-pinned lockfile used by the website workflows.
+
+```sh
+uv pip compile --python-version 3.12 --universal --generate-hashes \
+  --only-binary :all: website/requirements.in -o website/requirements.txt
+```
+
 Open <http://127.0.0.1:4173/>. Refresh the browser after editing a file.
 After editing source HTML or a catalog, run `python3 scripts/prepare-website.py`
 to rebuild the preview. On startup, `serve` runs `sync` before preparing the

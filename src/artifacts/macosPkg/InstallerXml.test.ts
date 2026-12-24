@@ -88,6 +88,38 @@ it("counts volume-check OS versions against the metadata record allowance", () =
   expect(parseDistributionXml(xml, { remainingRecords: 2 }).ok).toBe(false);
 });
 
+it("reads a Distribution with the older installer-script root", () => {
+  const children = `
+    <title>Podman 5.8.0</title>
+    <options customize="never" hostArchitectures="x86_64,arm64"/>
+    <volume-check><allowed-os-versions><os-version min="13.0"/></allowed-os-versions></volume-check>
+    <choices-outline><line choice="podman"/></choices-outline>
+    <choice id="podman" title="podman"><pkg-ref id="podman.pkg"/></choice>
+    <pkg-ref id="podman.pkg" version="5.8.0" installKBytes="2048">podman.pkg</pkg-ref>`;
+  const parse = (root: string) =>
+    parseDistributionXml(
+      Buffer.from(
+        `<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<${root} minSpecVersion="1.000000">${children}</${root}>`,
+        "utf8",
+      ),
+    );
+  const older = parse("installer-script");
+  expect(older).toEqual({
+    ok: true,
+    value: {
+      title: "Podman 5.8.0",
+      pkg_refs: [{ id: "podman.pkg", version: "5.8.0", install_kbytes: 2048 }],
+      choices: ["podman"],
+      allowed_os_versions: [{ min: "13.0", max: null }],
+      installation_check_script_bytes: null,
+      volume_check_script_bytes: 0,
+    },
+  });
+  expect(older).toEqual(parse("installer-gui-script"));
+  expect(parse("installer-scripts").ok).toBe(false);
+});
+
 it("refuses installer XML with an unrelated root element", () => {
   const junk = Buffer.from(
     `<?xml version="1.0" encoding="UTF-8"?>\n<junk/>`,
@@ -96,11 +128,15 @@ it("refuses installer XML with an unrelated root element", () => {
   const distribution = parseDistributionXml(junk);
   expect(distribution.ok).toBe(false);
   if (!distribution.ok)
-    expect(distribution.error.failure.detail).toContain("installer-gui-script");
+    expect(distribution.error.failure.detail).toBe(
+      "Distribution XML root is not <installer-gui-script> or <installer-script>",
+    );
   const packageInfo = parsePackageInfoXml(junk);
   expect(packageInfo.ok).toBe(false);
   if (!packageInfo.ok)
-    expect(packageInfo.error.failure.detail).toContain("pkg-info");
+    expect(packageInfo.error.failure.detail).toBe(
+      "PackageInfo XML root is not <pkg-info>",
+    );
 });
 
 it("refuses PackageInfo XML that exceeds the bundle/record allowance", () => {

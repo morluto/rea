@@ -211,6 +211,42 @@ const createElfClient = async (ghidra: GhidraProvider) => {
   return ghidra.createClient(target, resolved.value.profile);
 };
 
+it("refuses every entry point while its launch settings are invalid", async () => {
+  const ghidra = provider(
+    {
+      ...installationHost(),
+      probeJava: () => {
+        throw new Error("a refused provider must not inspect the installation");
+      },
+    },
+    () => {
+      throw new Error("a refused provider must not launch Ghidra");
+    },
+    { REA_GHIDRA_PROJECT_PATH: "/projects/packed.gzf" },
+  );
+  const target = executableTarget("elf", "x86_64");
+  const { availability, capabilities } =
+    await ghidra.inspectReadinessSnapshot();
+  expect(availability).toMatchObject({
+    status: "unavailable",
+    code: "open_options_invalid",
+    remediation: expect.stringContaining("REA_GHIDRA_PROJECT_PATH"),
+  });
+  expect(capabilities).toEqual(ghidra.capabilities());
+  expect(capabilities.some(({ available }) => available)).toBe(false);
+  const profile = await ghidra.resolveAnalysisProfile(target);
+  const executed = await ghidra
+    .createClient(target)
+    .execute("procedure_info", { procedure: "main" });
+  for (const result of [profile, executed]) {
+    if (result.ok) throw new Error("Expected a configuration refusal");
+    expect(projectAnalysisError(result.error)).toMatchObject({
+      code: "configuration_invalid",
+      details: { settings: [{ setting: "REA_GHIDRA_PROJECT_PATH" }] },
+    });
+  }
+});
+
 it.each(["mixed-inspection", "held-inspection", "ordinary-launch"] as const)(
   "preserves public %s failure through a real client",
   async (kind) => {

@@ -182,7 +182,7 @@ export const parseTarHeaderBlock = (block: Uint8Array): TarHeaderParse => {
   };
 };
 
-export const hasTarHeader = (prefix: Uint8Array): boolean =>
+const hasTarHeader = (prefix: Uint8Array): boolean =>
   prefix.length >= TAR_BLOCK_BYTES &&
   parseTarHeaderBlock(prefix.subarray(0, TAR_BLOCK_BYTES)).state === "header";
 
@@ -265,26 +265,31 @@ export const hasGzipTarPrefix = (prefix: Uint8Array): boolean => {
   }
 };
 
-const hasTarHeaderCutAfterMagic = (prefix: Uint8Array): boolean =>
-  prefix.length < TAR_BLOCK_BYTES && tarHeaderDialect(prefix) !== undefined;
+export const hasTruncatedTarHeader = (
+  prefix: Uint8Array,
+  fileSize: number,
+): boolean =>
+  prefix.length === fileSize &&
+  fileSize < TAR_BLOCK_BYTES &&
+  tarHeaderDialect(prefix) !== undefined;
 
 export const recognizeTarPrefix = (
   prefix: Uint8Array,
-  fileSize = prefix.length,
-): "none" | "gzip" | undefined =>
-  hasTarHeader(prefix) ||
-  (prefix.length === fileSize && hasTarHeaderCutAfterMagic(prefix))
-    ? "none"
-    : hasGzipTarPrefix(prefix)
-      ? "gzip"
+):
+  | { readonly state: "recognized"; readonly compression: "none" | "gzip" }
+  | { readonly state: "refused"; readonly reason: string }
+  | undefined => {
+  const block =
+    prefix.length >= TAR_BLOCK_BYTES && tarHeaderDialect(prefix) !== undefined
+      ? parseTarHeaderBlock(prefix.subarray(0, TAR_BLOCK_BYTES))
       : undefined;
-
-export const tarHeaderRefusal = (prefix: Uint8Array): string | undefined => {
-  if (prefix.length < TAR_BLOCK_BYTES) return undefined;
-  const block = prefix.subarray(0, TAR_BLOCK_BYTES);
-  if (tarHeaderDialect(block) === undefined) return undefined;
-  const parsed = parseTarHeaderBlock(block);
-  return parsed.state === "invalid" ? `tar first ${parsed.reason}` : undefined;
+  if (block?.state === "header")
+    return { state: "recognized", compression: "none" };
+  if (hasGzipTarPrefix(prefix))
+    return { state: "recognized", compression: "gzip" };
+  return block?.state === "invalid"
+    ? { state: "refused", reason: `tar first ${block.reason}` }
+    : undefined;
 };
 
 export const TAR_TYPEFLAGS = {
