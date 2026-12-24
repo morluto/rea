@@ -2,7 +2,7 @@ import { displayedEvidenceSubject } from "../../tests/fixtures/evidenceSubject.j
 import { rawLoadAtEntry } from "./rawBinary.fixture.js";
 import { unknownTarget } from "./targetIdentity.js";
 import { fc, it } from "@fast-check/vitest";
-import { describe, expect } from "vitest";
+import { describe, expect, it as vitestIt } from "vitest";
 
 import { createAnalysisProfile } from "./analysisProfile.js";
 import {
@@ -1576,7 +1576,7 @@ it("preserves unconfigured behavior byte-for-byte when logicalRoot is omitted", 
   expect(parseEvidence(evidence)).toEqual(evidence);
 });
 
-it.skipIf(process.platform === "win32")(
+vitestIt.skipIf(process.platform === "win32")(
   "maps double-slash filesystem subjects and artifact locations",
   () => {
     const path = "//tmp/redaction-root/file";
