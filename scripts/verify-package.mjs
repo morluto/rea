@@ -33,6 +33,7 @@ import {
   profileMcpModuleLoading,
 } from "./lib/mcp-startup-probe.mjs";
 import { VerifierFixture } from "./lib/verifier-fixture.mjs";
+import { removePackageSubdirectories } from "./lib/package-workspace-cleanup.mjs";
 
 const root = process.cwd();
 const retentionDirectory = process.env.REA_VERIFIED_PACKAGE_DIRECTORY;
@@ -42,6 +43,8 @@ const fixture = await VerifierFixture.open({
   private: false,
 });
 const workspace = fixture.path;
+if (process.platform === "darwin" && process.arch === "arm64")
+  fixture.releaseAfter(() => removePackageSubdirectories(workspace));
 const evidenceRoot = join(workspace, "evidence");
 const referenceRoot = join(workspace, "reference-source");
 let mcpStartup;
