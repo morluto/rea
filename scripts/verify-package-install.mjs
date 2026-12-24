@@ -4,16 +4,17 @@ import { pathToFileURL } from "node:url";
 
 import { runSettledConcurrent } from "./lib/verify-package-core.mjs";
 
-const isMacOSActions = (environment) =>
-  environment.GITHUB_ACTIONS === "true" && environment.RUNNER_OS === "macOS";
+const isActionsRunner = (environment, os) =>
+  environment.GITHUB_ACTIONS === "true" && environment.RUNNER_OS === os;
 
 export const packageInstallEnvironment = (environment) =>
-  isMacOSActions(environment)
+  isActionsRunner(environment, "macOS")
     ? { ...environment, UV_THREADPOOL_SIZE: "4" }
     : environment;
 
 export const tarballEnvironment = (environment) =>
-  isMacOSActions(environment)
+  isActionsRunner(environment, "macOS") ||
+  (isActionsRunner(environment, "Linux") && environment.RUNNER_ARCH === "ARM64")
     ? {
         ...environment,
         NODE_OPTIONS: ["--max-semi-space-size=16", environment.NODE_OPTIONS]
