@@ -62,11 +62,13 @@ const moduleUrlLiteral = (node) => {
   return literalValue(node.object.arguments[0]);
 };
 
+const importCall = /import(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*\(/u;
+
 const readModuleSpecifiers = (source, includeVerifierSources) => {
   const imports = [];
   const verifierSources = [];
   const tree = parse(source, { sourceType: "module", plugins: ["typescript"] });
-  traverseFast(tree, (node) => {
+  const collect = (node) => {
     const specifier = importSpecifier(node);
     if (specifier !== undefined) {
       imports.push({
@@ -90,7 +92,19 @@ const readModuleSpecifiers = (source, includeVerifierSources) => {
         specifier: sourceSpecifier,
         line: node.loc?.start.line ?? 1,
       });
-  });
+  };
+  if (includeVerifierSources || importCall.test(source))
+    traverseFast(tree, collect);
+  else
+    for (const statement of tree.program.body) {
+      const specifier = importSpecifier(statement);
+      if (specifier !== undefined)
+        imports.push({
+          specifier,
+          line: statement.loc?.start.line ?? 1,
+          typeOnly: isTypeOnly(statement),
+        });
+    }
   return { imports, verifierSources };
 };
 
