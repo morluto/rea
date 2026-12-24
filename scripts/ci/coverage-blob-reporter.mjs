@@ -1,4 +1,5 @@
 import { constants, zstdCompressSync } from "node:zlib";
+import { hash } from "node:crypto";
 
 import { ReportersMap } from "vitest/node";
 import { packRanges } from "./coverage-ranges.mjs";
@@ -58,18 +59,25 @@ function packLocations(name, map) {
   return map.path === name ? tables : [map.path, ...tables];
 }
 
-function encodeLocations(locations) {
-  const names = Object.keys(locations).sort();
+function encodeCoverage(locations, counters) {
+  const files = Object.keys(counters);
+  const names = files.toSorted();
   const rows = names.map((name) => locations[name]);
   if (
     rows.length > 1 &&
     rows.every((row) => Array.isArray(row) && row.length === 3)
   ) {
     const columns = [names, ...[0, 1, 2].map((i) => rows.map((row) => row[i]))];
-    return `v19:${encode(columns)}`;
+    const ids = new Map(names.map((name, i) => [name, i]));
+    const hits = [
+      hash("sha256", JSON.stringify(files)),
+      files.map((name) => ids.get(name)),
+      files.map((name) => counters[name]),
+    ];
+    return `v20:${encode(columns)}:${encode(hits)}`;
   }
   const maps = Object.fromEntries(names.map((name, i) => [name, rows[i]]));
-  return `v18:${encode(maps)}`;
+  return `v18:${encode(maps)}:${encode(counters)}`;
 }
 
 function blobProjects(projects) {
@@ -125,6 +133,6 @@ export default class CoverageBlobReporter extends ReportersMap.blob {
       counters[name] = packCounters(s, f, b);
       locations[name] = packLocations(name, map);
     }
-    super.onCoverage(`${encodeLocations(locations)}:${encode(counters)}`);
+    super.onCoverage(encodeCoverage(locations, counters));
   }
 }
