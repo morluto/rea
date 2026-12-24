@@ -135,7 +135,7 @@ interface DarwinToolchainSelection {
   readonly environment: Readonly<NodeJS.ProcessEnv>;
 }
 
-const darwinToolchainPath = async (
+export const darwinToolchainPath = async (
   options: DarwinToolchainSelection,
   arguments_: readonly string[],
   signal?: AbortSignal,
