@@ -444,6 +444,7 @@ jobs:
         timeout-minutes: 13
         run: npm run test:fast -- --reporter=default --reporter=./scripts/ci/coverage-blob-reporter.mjs
         env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/vitest-bytecode
           VITEST_BLOB_LABEL: source
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() && (success() || steps.source.outcome == 'failure') }}
@@ -512,6 +513,7 @@ jobs:
           --reporter=default --reporter=./scripts/ci/coverage-blob-reporter.mjs --reporter=./scripts/ci/test-progress-reporter.mjs
         env:
           MATRIX_SHARD: ${{ matrix.shard }}
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/vitest-bytecode
           VITEST_BLOB_LABEL: built-${{ strategy.job-index }}
           REA_SHARD_DEADLINE_SECONDS: ${{ steps.budget.outputs.deadline }}
           REA_SHARD_JOURNAL: ${{ runner.temp }}/shard.jsonl
