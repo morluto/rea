@@ -44,6 +44,39 @@ it("starts isolated Windows projects earlier without crossing sequence groups", 
   }
 });
 
+it("requires a successful v1 timing report and finite durations", () => {
+  const root = resolve("/workspace/rea");
+  const files = [{ name: "tests/valid.test.ts", durationMs: 10 }];
+  for (const report of [
+    { version: 2, success: true, files },
+    { version: "1", success: true, files },
+    { version: 1, success: false, files },
+    { version: 1, success: "true", files },
+    { version: 1, success: true, files: {} },
+  ]) {
+    expect(parseTestDurations(JSON.stringify(report), root)).toBeUndefined();
+  }
+  expect(
+    parseTestDurations(
+      '{"version":1,"success":true,"files":[{"name":"a","durationMs":1e400}]}',
+      root,
+    ),
+  ).toBeUndefined();
+});
+
+it("uses the middle of three large timings without overflowing", () => {
+  const large = Number.MAX_VALUE;
+  const items = [
+    { item: "slow", key: "slow", duration: large },
+    { item: "mid", key: "mid", duration: large * 0.75 },
+    { item: "fast", key: "fast", duration: 1 },
+    { item: "new", key: "new", duration: undefined },
+  ];
+  expect(allocateByDuration(items, 1)).toEqual([
+    ["slow", "mid", "new", "fast"],
+  ]);
+});
+
 describe("CI test history", () => {
   it("uses median file costs across trusted reports with partial samples", async () => {
     const root = await createTestTempDirectory("rea-ci-sequencer-");
@@ -64,13 +97,19 @@ describe("CI test history", () => {
     const unstable = "tests/unstable.test.ts";
     const older = "tests/older.test.ts";
     const newest = "tests/new.test.ts";
+    await writeReport("previous-3", [sample(unstable, 20), sample(older, 40)]);
+    expect(await readTestHistory(root, root)).toEqual(
+      new Map([
+        [unstable, 20],
+        [older, 40],
+      ]),
+    );
     await writeReport("", [sample(unstable, 900), sample(newest, 24)]);
     await writeReport("previous-2", [
       sample(join(root, unstable), 30),
       sample(unstable, 25),
       sample(older, 60),
     ]);
-    await writeReport("previous-3", [sample(unstable, 20), sample(older, 40)]);
     expect(await readTestHistory(root, root)).toEqual(
       new Map([
         [unstable, 30],
@@ -139,6 +178,9 @@ describe("CI test history", () => {
           { name: "tests/negative.test.ts", durationMs: -1 },
           { name: "tests/zero.test.ts", durationMs: 0 },
           { name: "tests/invalid.test.ts", durationMs: "100" },
+          { name: 42, durationMs: 100 },
+          { name: "tests/missing-duration.test.ts" },
+          [],
           null,
         ],
       }),
@@ -146,9 +188,6 @@ describe("CI test history", () => {
     );
 
     expect(durations).toEqual(new Map([["tests/slow.test.ts", 100]]));
-    expect(
-      parseTestDurations('{"version": 1, "success": false, "files": []}', root),
-    ).toBeUndefined();
     expect(
       parseTestDurations(
         JSON.stringify({

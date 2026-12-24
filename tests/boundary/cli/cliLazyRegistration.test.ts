@@ -422,6 +422,11 @@ const COMPLETE_CLI_DISCOVERY_CASES: readonly LazyDiscoveryCase[] = [
     arguments: ["completions", "--llms"],
     assertOutput: assertRootIndex,
   },
+  {
+    label: "prefixed MCP --llms",
+    arguments: ["rea", "mcp", "--llms"],
+    assertOutput: assertRootIndex,
+  },
 ];
 
 const runMonitoredDiscoveryCli = (
@@ -554,6 +559,11 @@ describe("lazy CLI discovery", () => {
     { label: "command typo", args: ["doctr", "--json"] },
     { label: "builtin typo", args: ["mc", "--json"] },
     { label: "unknown schema", args: ["mc", "--schema", "--json"] },
+    { label: "unknown --llms scope", args: ["doctr", "--llms", "--json"] },
+    {
+      label: "unknown --llms-full scope",
+      args: ["doctr", "--llms-full", "--json"],
+    },
     {
       label: "sensitive name",
       args: ["doctr", "--sensitive-value", "doctr", "--json"],
