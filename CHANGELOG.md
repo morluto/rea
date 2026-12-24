@@ -1868,6 +1868,8 @@
 
 - Run every JavaScript loader ownership regression through MCP and exercise each result shape through the CLI, reducing repeated CI analyzer calls.
 
+- Report nonzero alignment pad bytes after odd-sized RIFF WAVE XMA2 chunks as unknown inventory coverage while keeping chunks readable.
+
 - Keep the web-bundle coordinator free of the JavaScript parser while preserving SDK endpoint analysis in its worker.
 
 - Speed up large atomic text writes, including Evidence and snapshot exports, by reusing their encoded UTF-8 bytes.
