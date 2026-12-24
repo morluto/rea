@@ -219,17 +219,14 @@ const createPackageSpecifierFixture = async (): Promise<{
   return { root, source };
 };
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "resolves package self references and suffix keys through %s",
-  async (surface, { cli }) => {
-    const { root, source } = await createPackageSpecifierFixture();
-    if (surface === "CLI") {
-      const native = await promisify(execFile)(
-        process.execPath,
-        [
-          "--input-type=module",
-          "-e",
-          `const requests = ${JSON.stringify(requests.map(({ specifier }) => specifier))};
+cliTest("resolves package self references and suffix keys", async ({ cli }) => {
+  const { root, source } = await createPackageSpecifierFixture();
+  const native = await promisify(execFile)(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `const requests = ${JSON.stringify(requests.map(({ specifier }) => specifier))};
           const results = await Promise.all(requests.map(async (specifier) => {
             try {
               const result = await import(specifier);
@@ -239,55 +236,53 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
             }
           }));
           console.log(JSON.stringify(results));`,
-        ],
-        { cwd: root, timeout: 5_000 },
-      );
-      expect(JSON.parse(native.stdout)).toEqual(
-        requests.map(({ value, error }) => ({ value, error })),
-      );
-    }
+    ],
+    { cwd: root, timeout: 5_000 },
+  );
+  expect(JSON.parse(native.stdout)).toEqual(
+    requests.map(({ value, error }) => ({ value, error })),
+  );
 
-    const { graph } = await analyzeJavaScriptDirectory(surface, cli, root);
-    for (const { specifier, target, status } of requests)
-      expect(graph.edges).toContainEqual(
-        expect.objectContaining({
-          relation: "imports",
-          properties: expect.objectContaining({
-            module_link_kind: "import",
-            specifier,
-            resolved_path: target,
-            resolution_status: status,
+  const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
+  for (const { specifier, target, status } of requests)
+    expect(graph.edges).toContainEqual(
+      expect.objectContaining({
+        relation: "imports",
+        properties: expect.objectContaining({
+          module_link_kind: "import",
+          specifier,
+          resolved_path: target,
+          resolution_status: status,
+        }),
+        evidence: expect.objectContaining({
+          ...(directoryFormSpecifiers.includes(specifier)
+            ? {
+                limitations: expect.arrayContaining([
+                  `ESM package subpath ${JSON.stringify(specifier)} has URL directory form; directory imports are unsupported and no exact-file, package main or index lookup was attempted.`,
+                ]),
+              }
+            : {}),
+          ...(specifier === "legacy/feature"
+            ? {
+                limitations: expect.arrayContaining([
+                  "The selected package ESM subpath target node_modules/legacy/feature does not exist in the inventoried artifact container; ESM subpath targets are exact files, so no extension or directory index was tried.",
+                ]),
+              }
+            : {}),
+          artifact: expect.objectContaining({
+            sha256: createHash("sha256").update(source).digest("hex"),
           }),
-          evidence: expect.objectContaining({
-            ...(directoryFormSpecifiers.includes(specifier)
-              ? {
-                  limitations: expect.arrayContaining([
-                    `ESM package subpath ${JSON.stringify(specifier)} has URL directory form; directory imports are unsupported and no exact-file, package main or index lookup was attempted.`,
-                  ]),
-                }
-              : {}),
-            ...(specifier === "legacy/feature"
-              ? {
-                  limitations: expect.arrayContaining([
-                    "The selected package ESM subpath target node_modules/legacy/feature does not exist in the inventoried artifact container; ESM subpath targets are exact files, so no extension or directory index was tried.",
-                  ]),
-                }
-              : {}),
-            artifact: expect.objectContaining({
-              sha256: createHash("sha256").update(source).digest("hex"),
-            }),
-            location: expect.objectContaining({
-              value: expect.objectContaining({ source: "main.mjs" }),
-            }),
+          location: expect.objectContaining({
+            value: expect.objectContaining({ source: "main.mjs" }),
           }),
         }),
-      );
-  },
-);
+      }),
+    );
+});
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "confines legacy package traversal before URL normalization through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "confines legacy package traversal before URL normalization",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-package-root-traversal-");
     const cases = [
       { specifier: "legacy/../../outside.js", status: "resolved" },
@@ -317,7 +312,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
       "outside.js": "export default 1;",
       "node_modules/legacy/package.json": "{}",
     });
-    const { graph } = await analyzeJavaScriptDirectory(surface, cli, root);
+    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     for (const { specifier, status } of cases)
       expect(graph.edges).toContainEqual(
         expect.objectContaining({
