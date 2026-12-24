@@ -116,7 +116,9 @@ before retrying. Adding or removing padding would change the evidence.
 `hash: "full"` additionally streams the remaining file bytes through SHA-256.
 It returns a full-file digest and Evidence subject, while retaining the same
 header digest. It uses bounded buffers and does not interpret tensor data, but
-it does read the whole file. Cost therefore grows with file size. Both modes
+it does read the whole file. Cost therefore grows with file size. For GGUF it
+also checks that alignment padding is zero, as described under
+[facts and selected queries](#facts-and-selected-queries). Both modes
 check descriptor and selected-path identity and metadata before completion;
 this detects observed replacement or modification, not adversarial modification
 that defeats filesystem metadata checks.
@@ -285,6 +287,13 @@ the file, are named in a limitation with their count and starting offset, and
 `coverage.tensor_ranges` is `partial`. Bytes at or after an unknown-length
 tensor are not named as unindexed, because that tensor may account for them;
 a proven gap before it still is.
+
+The [GGUF specification](https://github.com/ggml-org/ggml/blob/cd6d2b75f5d3e4b2f3fe8e8fbc6c8b84ac80e74a/docs/gguf.md)
+pads with `0x00` bytes. With `hash: "full"`, nonzero bytes in the padding
+before the tensor data, between tensors or after the last tensor are named in a
+limitation with their count and first offset, and `coverage.tensor_ranges` is
+`partial`. The default `hash: "header"` does not read padding, so its
+`complete` tensor ranges do not establish that the padding is empty.
 
 For example, with 32-byte alignment, suppose a 16-byte tensor starts at
 offset 0 relative to the tensor data section. A second tensor at offset 32
