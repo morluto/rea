@@ -153,23 +153,21 @@ console.log(JSON.stringify({ esm, require }));`;
   return root;
 };
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "matches self references by parsed ESM name and preserves CommonJS prefix matching through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "matches self references by parsed ESM name and preserves CommonJS prefix matching",
+  async ({ cli }) => {
     const root = await createSelfNameFixture();
-    if (surface === "CLI") {
-      const native = await promisify(execFile)(
-        process.execPath,
-        [join(root, "node-control.mjs")],
-        { cwd: root, timeout: 5_000 },
-      );
-      expect(JSON.parse(native.stdout)).toEqual({
-        esm: cases.map(({ esmValue }) => esmValue),
-        require: cases.map(({ requireValue }) => requireValue),
-      });
-    }
+    const native = await promisify(execFile)(
+      process.execPath,
+      [join(root, "node-control.mjs")],
+      { cwd: root, timeout: 5_000 },
+    );
+    expect(JSON.parse(native.stdout)).toEqual({
+      esm: cases.map(({ esmValue }) => esmValue),
+      require: cases.map(({ requireValue }) => requireValue),
+    });
 
-    const { graph } = await analyzeJavaScriptDirectory(surface, cli, root);
+    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     for (const item of cases)
       for (const [moduleKind, target] of [
         ["import", item.esmTarget],

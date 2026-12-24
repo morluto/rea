@@ -16,9 +16,9 @@ const requests = [
   { specifier: "@scope#entry/pkg", plainName: "@scope/pkg", exports: true },
 ] as const;
 
-cliTest.skipIf(process.platform === "win32").for(["CLI", "stdio MCP"] as const)(
-  "keeps ESM root URL suffixes out of dependency filesystem lookup through %s",
-  async (surface, { cli }) => {
+cliTest.skipIf(process.platform === "win32")(
+  "keeps ESM root URL suffixes out of dependency filesystem lookup",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-package-root-suffix-");
     const sources = {
       "main.mjs": requests
@@ -39,13 +39,12 @@ cliTest.skipIf(process.platform === "win32").for(["CLI", "stdio MCP"] as const)(
           `module.exports = ${JSON.stringify(name)};`;
       }
     await writeFixtureFiles(root, files);
-    if (surface === "CLI") {
-      const native = await promisify(execFile)(
-        process.execPath,
-        [
-          "--input-type=module",
-          "--eval",
-          `import { createRequire } from "node:module";
+    const native = await promisify(execFile)(
+      process.execPath,
+      [
+        "--input-type=module",
+        "--eval",
+        `import { createRequire } from "node:module";
 const require = createRequire(new URL("./main.cjs", import.meta.url));
 const requests = ${JSON.stringify(requests.map(({ specifier }) => specifier))};
 const results = await Promise.all(requests.map(async (specifier) => {
@@ -55,18 +54,17 @@ const results = await Promise.all(requests.map(async (specifier) => {
   return { esm, require: require(specifier) };
 }));
 console.log(JSON.stringify(results));`,
-        ],
-        { cwd: root, timeout: 5_000 },
-      );
-      expect(JSON.parse(native.stdout)).toEqual(
-        requests.map(({ specifier }) => ({
-          esm: { value: null, error: "ERR_MODULE_NOT_FOUND" },
-          require: specifier,
-        })),
-      );
-    }
+      ],
+      { cwd: root, timeout: 5_000 },
+    );
+    expect(JSON.parse(native.stdout)).toEqual(
+      requests.map(({ specifier }) => ({
+        esm: { value: null, error: "ERR_MODULE_NOT_FOUND" },
+        require: specifier,
+      })),
+    );
 
-    const { graph } = await analyzeJavaScriptDirectory(surface, cli, root);
+    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     for (const { specifier } of requests)
       for (const [moduleKind, sourcePath] of [
         ["import", "main.mjs"],

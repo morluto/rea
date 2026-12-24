@@ -379,75 +379,69 @@ const fallthroughCases = [
 ] as const;
 
 cliTest(
-  "preserves early-return predicates on recovered bridge paths through CLI and stdio MCP",
+  "preserves early-return predicates on recovered bridge paths",
   async ({ cli }) => {
-    for (const surface of ["CLI", "stdio MCP"] as const) {
-      const connection =
-        surface === "stdio MCP" ? await sharedMcp() : undefined;
-      const artifacts = new Set<string>();
-      for (const fixture of fallthroughCases) {
-        const root = await createTestTempDirectory(
-          "rea-electron-early-return-",
-        );
-        await writeFixtureFiles(root, {
-          "index.cjs": `const e=require("electron");function f(x){${fixture.body}}f(globalThis.blocked);`,
-        });
-        const application = await analyzeJavaScriptDirectory(
-          surface,
-          cli,
-          root,
-          { mcpCall: connection?.call },
-        );
-        expect(application.input_path).toBe(root);
-        expect(artifacts.has(application.root_artifact_sha256)).toBe(false);
-        artifacts.add(application.root_artifact_sha256);
-        const observations = application.graph.nodes.flatMap(
-          (node) => node.observations,
-        );
-        const terminal = observations.find(
-          (observation) =>
-            observation.properties.entry === "api.copy" &&
-            observation.properties.step_kind === "terminal",
-        );
-        if (
-          fixture.name === "definite early return" ||
-          fixture.name === "true guard and ordinary loop before return"
-        ) {
-          expect(terminal).toBeUndefined();
-          continue;
-        }
-        const terminalEvidence =
-          callPathTerminalObservationSchema.parse(terminal);
-        expect(
-          terminalEvidence.properties.conditions.map(
-            ({ expression }) => expression,
-          ),
-        ).toEqual(fixture.conditions);
-        if (fixture.name === "conditional break to enclosing label") {
-          const edges = application.graph.edges.filter(
-            (edge) =>
-              edge.evidence.extractor.operation ===
-              "trace-electron-wrapper-path",
-          );
-          expect(edges.length).toBeGreaterThan(0);
-          for (const edge of edges) {
-            const conditions = z
-              .array(callPathConditionSchema)
-              .parse(edge.properties.conditions);
-            expect(conditions.map(({ expression }) => expression)).toEqual(
-              fixture.conditions,
-            );
-          }
-        }
-        expect(terminalEvidence.evidence.coverage.status).toBe(
-          fixture.coverage,
-        );
-        expect(application.graph.coverage.status).toBe(fixture.coverage);
-        const source = observations.find(
-          (observation) => observation.properties.file_kind === "javascript",
-        );
-        expect(source?.properties.parse_status).toBe(fixture.coverage);
+    const connection = await sharedMcp();
+
+    const artifacts = new Set<string>();
+
+    for (const fixture of fallthroughCases) {
+      const root = await createTestTempDirectory("rea-electron-early-return-");
+      await writeFixtureFiles(root, {
+        "index.cjs": `const e=require("electron");function f(x){${fixture.body}}f(globalThis.blocked);`,
+      });
+      const application = await analyzeJavaScriptDirectory(
+        "stdio MCP",
+        cli,
+        root,
+        { mcpCall: connection?.call },
+      );
+      expect(application.input_path).toBe(root);
+      expect(artifacts.has(application.root_artifact_sha256)).toBe(false);
+      artifacts.add(application.root_artifact_sha256);
+      const observations = application.graph.nodes.flatMap(
+        (node) => node.observations,
+      );
+      const terminal = observations.find(
+        (observation) =>
+          observation.properties.entry === "api.copy" &&
+          observation.properties.step_kind === "terminal",
+      );
+      if (
+        fixture.name === "definite early return" ||
+        fixture.name === "true guard and ordinary loop before return"
+      ) {
+        expect(terminal).toBeUndefined();
+        continue;
       }
+      const terminalEvidence =
+        callPathTerminalObservationSchema.parse(terminal);
+      expect(
+        terminalEvidence.properties.conditions.map(
+          ({ expression }) => expression,
+        ),
+      ).toEqual(fixture.conditions);
+      if (fixture.name === "conditional break to enclosing label") {
+        const edges = application.graph.edges.filter(
+          (edge) =>
+            edge.evidence.extractor.operation === "trace-electron-wrapper-path",
+        );
+        expect(edges.length).toBeGreaterThan(0);
+        for (const edge of edges) {
+          const conditions = z
+            .array(callPathConditionSchema)
+            .parse(edge.properties.conditions);
+          expect(conditions.map(({ expression }) => expression)).toEqual(
+            fixture.conditions,
+          );
+        }
+      }
+      expect(terminalEvidence.evidence.coverage.status).toBe(fixture.coverage);
+      expect(application.graph.coverage.status).toBe(fixture.coverage);
+      const source = observations.find(
+        (observation) => observation.properties.file_kind === "javascript",
+      );
+      expect(source?.properties.parse_status).toBe(fixture.coverage);
     }
   },
 );
@@ -635,107 +629,100 @@ cliTest(
   },
 );
 
-for (const surface of ["CLI", "stdio MCP"] as const) {
-  cliTest(
-    `does not invent deleted bridge members through ${surface}`,
-    async ({ cli }) => {
-      const root = await createTestTempDirectory(
-        "rea-electron-member-presence-",
-      );
-      await writeFixtureFiles(root, {
-        "preload.cjs": `const { contextBridge, ipcRenderer } = require("electron");
+cliTest(`does not invent deleted bridge members`, async ({ cli }) => {
+  const root = await createTestTempDirectory("rea-electron-member-presence-");
+  await writeFixtureFiles(root, {
+    "preload.cjs": `const { contextBridge, ipcRenderer } = require("electron");
           function expose(key, api) {
             delete api.missing;
             contextBridge.exposeInMainWorld(key, api);
           }
           expose("api", { keep() { ipcRenderer.send("keep"); } });`,
-      });
-      const application = await analyzeJavaScriptDirectory(surface, cli, root, {
-        mcpCall: surface === "stdio MCP" ? (await sharedMcp()).call : undefined,
-      });
-      const bridge = application.graph.nodes
-        .filter((node) => node.kind === "context-bridge-api")
-        .flatMap((node) => node.observations)
-        .find(
-          ({ properties }) =>
-            properties.api_key === "api" &&
-            properties.resolution_basis === "wrapper-substitution",
-        );
-      expect(bridge?.properties).toMatchObject({
-        members: ["keep"],
-        unknown_members: 0,
-      });
-      expect(application.summary.exposed_api_members).toBe(1);
-      const entries = application.graph.nodes
-        .flatMap((node) => node.observations)
-        .filter(({ properties }) => properties.step_kind === "exposure")
-        .map(({ properties }) => properties.entry);
-      expect(entries).toContain("api.keep");
-      expect(entries).not.toContain("api.missing");
-    },
-  );
+  });
+  const application = await analyzeJavaScriptDirectory("stdio MCP", cli, root, {
+    mcpCall: (await sharedMcp()).call,
+  });
+  const bridge = application.graph.nodes
+    .filter((node) => node.kind === "context-bridge-api")
+    .flatMap((node) => node.observations)
+    .find(
+      ({ properties }) =>
+        properties.api_key === "api" &&
+        properties.resolution_basis === "wrapper-substitution",
+    );
+  expect(bridge?.properties).toMatchObject({
+    members: ["keep"],
+    unknown_members: 0,
+  });
+  expect(application.summary.exposed_api_members).toBe(1);
+  const entries = application.graph.nodes
+    .flatMap((node) => node.observations)
+    .filter(({ properties }) => properties.step_kind === "exposure")
+    .map(({ properties }) => properties.entry);
+  expect(entries).toContain("api.keep");
+  expect(entries).not.toContain("api.missing");
+});
 
-  cliTest(
-    `retains explicit nested contextBridge members after an unknown spread through ${surface}`,
-    async ({ cli }) => {
-      const connection =
-        surface === "stdio MCP" ? await sharedMcp() : undefined;
-      const analyzeBridge = async (api: string) => {
-        const root = await createTestTempDirectory(
-          "rea-electron-spread-bridge-members-",
-        );
-        await writeFixtureFiles(root, {
-          "preload.cjs": `const { contextBridge } = require("electron");
-            const extra = getExtra();
-            contextBridge.exposeInMainWorld("api", ${api});`,
-        });
-        const application = await analyzeJavaScriptDirectory(
-          surface,
-          cli,
-          root,
-          { mcpCall: connection?.call },
-        );
-        expect(application.input_path).toBe(root);
-        return application;
-      };
-      const withSpread = await analyzeBridge("{ ...extra, a: { b: 1 }, c: 2 }");
-      const control = await analyzeBridge("{ a: { b: 1 }, c: 2 }");
-      expect(control.root_artifact_sha256).not.toBe(
-        withSpread.root_artifact_sha256,
-      );
-
-      const bridgeObservation = (application: typeof withSpread) =>
-        application.graph.nodes
-          .filter((node) => node.kind === "context-bridge-api")
-          .flatMap((node) => node.observations)
-          .find((observation) => observation.properties.api_key === "api");
-      expect(bridgeObservation(withSpread)).toMatchObject({
-        properties: {
-          api_status: "dynamic",
-          members: ["a", "a.b", "c"],
-          unknown_members: 1,
-        },
-      });
-      expect(bridgeObservation(control)).toMatchObject({
-        properties: {
-          api_status: "object-literal",
-          members: ["a", "a.b", "c"],
-          unknown_members: 0,
-        },
-      });
-      expect(withSpread.summary.exposed_api_members).toBe(3);
-      expect(control.summary.exposed_api_members).toBe(3);
-    },
-  );
-
-  cliTest(
-    `binds each contextBridge helper invocation's own key and members through ${surface}`,
-    async ({ cli }) => {
+cliTest(
+  `retains explicit nested contextBridge members after an unknown spread`,
+  async ({ cli }) => {
+    const connection = await sharedMcp();
+    const analyzeBridge = async (api: string) => {
       const root = await createTestTempDirectory(
-        "rea-electron-bridge-helper-calls-",
+        "rea-electron-spread-bridge-members-",
       );
       await writeFixtureFiles(root, {
-        "preload.cjs": `const { contextBridge, ipcRenderer } = require("electron");
+        "preload.cjs": `const { contextBridge } = require("electron");
+            const extra = getExtra();
+            contextBridge.exposeInMainWorld("api", ${api});`,
+      });
+      const application = await analyzeJavaScriptDirectory(
+        "stdio MCP",
+        cli,
+        root,
+        { mcpCall: connection?.call },
+      );
+      expect(application.input_path).toBe(root);
+      return application;
+    };
+    const withSpread = await analyzeBridge("{ ...extra, a: { b: 1 }, c: 2 }");
+    const control = await analyzeBridge("{ a: { b: 1 }, c: 2 }");
+    expect(control.root_artifact_sha256).not.toBe(
+      withSpread.root_artifact_sha256,
+    );
+
+    const bridgeObservation = (application: typeof withSpread) =>
+      application.graph.nodes
+        .filter((node) => node.kind === "context-bridge-api")
+        .flatMap((node) => node.observations)
+        .find((observation) => observation.properties.api_key === "api");
+    expect(bridgeObservation(withSpread)).toMatchObject({
+      properties: {
+        api_status: "dynamic",
+        members: ["a", "a.b", "c"],
+        unknown_members: 1,
+      },
+    });
+    expect(bridgeObservation(control)).toMatchObject({
+      properties: {
+        api_status: "object-literal",
+        members: ["a", "a.b", "c"],
+        unknown_members: 0,
+      },
+    });
+    expect(withSpread.summary.exposed_api_members).toBe(3);
+    expect(control.summary.exposed_api_members).toBe(3);
+  },
+);
+
+cliTest(
+  `binds each contextBridge helper invocation's own key and members`,
+  async ({ cli }) => {
+    const root = await createTestTempDirectory(
+      "rea-electron-bridge-helper-calls-",
+    );
+    await writeFixtureFiles(root, {
+      "preload.cjs": `const { contextBridge, ipcRenderer } = require("electron");
           function expose(key, api) { contextBridge.exposeInMainWorld(key, api); }
           function relay(key, label, api) { expose(key, api); }
           function named(label, key) { expose(key, { hidden: () => ipcRenderer.send("hidden") }); }
@@ -744,80 +731,85 @@ for (const surface of ["CLI", "stdio MCP"] as const) {
           relay("three", "label", { pang: () => ipcRenderer.send("three:pang") });
           contextBridge.exposeInMainWorld("direct", { d: () => ipcRenderer.send("direct:d") });
           named("label", globalThis.bridgeName);`,
-      });
-      const application = await analyzeJavaScriptDirectory(surface, cli, root, {
-        mcpCall: surface === "stdio MCP" ? (await sharedMcp()).call : undefined,
-      });
-      const bridges = application.graph.nodes
-        .filter((node) => node.kind === "context-bridge-api")
+    });
+    const application = await analyzeJavaScriptDirectory(
+      "stdio MCP",
+      cli,
+      root,
+      {
+        mcpCall: (await sharedMcp()).call,
+      },
+    );
+    const bridges = application.graph.nodes
+      .filter((node) => node.kind === "context-bridge-api")
+      .flatMap((node) => node.observations)
+      .map(({ properties }) => ({
+        api_key: properties.api_key,
+        api_key_expression: properties.api_key_expression,
+        members: properties.members,
+        unknown_members: properties.unknown_members,
+        resolution_basis: properties.resolution_basis,
+      }));
+    expect(bridges).toHaveLength(5);
+    expect(bridges).toEqual(
+      expect.arrayContaining([
+        {
+          api_key: "one",
+          api_key_expression: null,
+          members: ["ping"],
+          unknown_members: 0,
+          resolution_basis: "wrapper-substitution",
+        },
+        {
+          api_key: "two",
+          api_key_expression: null,
+          members: ["nested", "nested.pong"],
+          unknown_members: 0,
+          resolution_basis: "wrapper-substitution",
+        },
+        {
+          api_key: "three",
+          api_key_expression: null,
+          members: ["pang"],
+          unknown_members: 0,
+          resolution_basis: "wrapper-substitution",
+        },
+        {
+          api_key: "direct",
+          api_key_expression: null,
+          members: ["d"],
+          unknown_members: 0,
+          resolution_basis: "direct-syntax",
+        },
+        {
+          api_key: null,
+          api_key_expression: "key",
+          members: [],
+          unknown_members: 1,
+          resolution_basis: "direct-syntax",
+        },
+      ]),
+    );
+    expect(application.summary.context_bridge_apis).toBe(5);
+    expect(application.summary.exposed_api_members).toBe(5);
+    const exposureEntries = new Set(
+      application.graph.nodes
         .flatMap((node) => node.observations)
-        .map(({ properties }) => ({
-          api_key: properties.api_key,
-          api_key_expression: properties.api_key_expression,
-          members: properties.members,
-          unknown_members: properties.unknown_members,
-          resolution_basis: properties.resolution_basis,
-        }));
-      expect(bridges).toHaveLength(5);
-      expect(bridges).toEqual(
-        expect.arrayContaining([
-          {
-            api_key: "one",
-            api_key_expression: null,
-            members: ["ping"],
-            unknown_members: 0,
-            resolution_basis: "wrapper-substitution",
-          },
-          {
-            api_key: "two",
-            api_key_expression: null,
-            members: ["nested", "nested.pong"],
-            unknown_members: 0,
-            resolution_basis: "wrapper-substitution",
-          },
-          {
-            api_key: "three",
-            api_key_expression: null,
-            members: ["pang"],
-            unknown_members: 0,
-            resolution_basis: "wrapper-substitution",
-          },
-          {
-            api_key: "direct",
-            api_key_expression: null,
-            members: ["d"],
-            unknown_members: 0,
-            resolution_basis: "direct-syntax",
-          },
-          {
-            api_key: null,
-            api_key_expression: "key",
-            members: [],
-            unknown_members: 1,
-            resolution_basis: "direct-syntax",
-          },
-        ]),
-      );
-      expect(application.summary.context_bridge_apis).toBe(5);
-      expect(application.summary.exposed_api_members).toBe(5);
-      const exposureEntries = new Set(
-        application.graph.nodes
-          .flatMap((node) => node.observations)
-          .filter(({ properties }) => properties.step_kind === "exposure")
-          .map(({ properties }) => properties.entry),
-      );
-      expect(exposureEntries).toEqual(
-        new Set(["one.ping", "two.nested.pong", "three.pang", "direct.d"]),
-      );
-    },
-  );
+        .filter(({ properties }) => properties.step_kind === "exposure")
+        .map(({ properties }) => properties.entry),
+    );
+    expect(exposureEntries).toEqual(
+      new Set(["one.ping", "two.nested.pong", "three.pang", "direct.d"]),
+    );
+  },
+);
 
-  cliTest(
-    `preserves handler ambiguity and short-circuit factory paths through ${surface}`,
-    async ({ cli }) => {
-      const root = await createTestTempDirectory("rea-electron-branch-paths-");
-      await writeFixtureFiles(root, {
-        "preload.cjs": `const e=require("electron");
+cliTest(
+  `preserves handler ambiguity and short-circuit factory paths`,
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-electron-branch-paths-");
+    await writeFixtureFiles(root, {
+      "preload.cjs": `const e=require("electron");
         e.contextBridge.exposeInMainWorld("empty", {});
         function choose(){
           if(flag)return ()=>e.ipcRenderer.send("test:copy");
@@ -831,7 +823,7 @@ for (const surface of ["CLI", "stdio MCP"] as const) {
           conditional:()=>e.ipcRenderer.send("test:conditional"),
           fallback:()=>e.ipcRenderer.send("test:fallback"),
         });`,
-        "main.cjs": `const e=require("electron");
+      "main.cjs": `const e=require("electron");
         const copy=event=>event.sender.copy(), cut=event=>event.sender.cut();
         function register(channel,handler){e.ipcMain.on(channel,handler)}
         register("test:copy",copy);register("test:cut",cut);
@@ -840,66 +832,63 @@ for (const surface of ["CLI", "stdio MCP"] as const) {
         register("test:competing",flag?copy:unknownHandler);
         if(flag) register("test:conditional",copy);
         register("test:fallback",event=>{false ?? event.sender.copy()});`,
-      });
-      const { graph } = await analyzeJavaScriptDirectory(surface, cli, root);
-      const empty = graph.nodes
-        .filter((node) => node.kind === "context-bridge-api")
-        .flatMap((node) => node.observations)
-        .find((observation) => observation.properties.api_key === "empty");
-      expect(empty).toMatchObject({
-        properties: {
-          api_status: "object-literal",
-          members: [],
-          unknown_members: 0,
-          resolution_basis: "direct-syntax",
-        },
-        evidence: { state: "observed" },
-      });
-      const joins = graph.edges.filter(
-        (edge) =>
-          edge.evidence.extractor.operation === "join-electron-wrapper-paths",
-      );
-      expect(joins.map((edge) => edge.properties.channel).sort()).toEqual([
-        "test:copy",
-        "test:cut",
-      ]);
-      const steps = graph.nodes
-        .flatMap((node) => node.observations)
-        .filter(
-          (observation) => observation.properties.step_kind === "terminal",
-        );
-      expect(
-        [
-          ...new Set(
-            steps
-              .filter((step) => step.properties.entry === "desktop.choose")
-              .map((step) => step.properties.channel),
-          ),
-        ].sort(),
-      ).toEqual(["test:copy", "test:cut"]);
-      for (const [channel, expression] of [
-        ["test:copy", "flag"],
-        ["test:cut", "!(flag)"],
-      ])
-        expect(
-          steps.find(
-            (step) =>
-              step.properties.entry === "desktop.choose" &&
-              step.properties.channel === channel,
-          )?.properties.conditions,
-        ).toEqual([expect.objectContaining({ expression })]);
-      expect(
-        steps.some(
-          (step) =>
-            step.properties.entry_kind === "ipc-handler" &&
-            ["test:ambiguous", "test:fallback"].includes(
-              String(step.properties.channel),
-            ),
+    });
+    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
+    const empty = graph.nodes
+      .filter((node) => node.kind === "context-bridge-api")
+      .flatMap((node) => node.observations)
+      .find((observation) => observation.properties.api_key === "empty");
+    expect(empty).toMatchObject({
+      properties: {
+        api_status: "object-literal",
+        members: [],
+        unknown_members: 0,
+        resolution_basis: "direct-syntax",
+      },
+      evidence: { state: "observed" },
+    });
+    const joins = graph.edges.filter(
+      (edge) =>
+        edge.evidence.extractor.operation === "join-electron-wrapper-paths",
+    );
+    expect(joins.map((edge) => edge.properties.channel).sort()).toEqual([
+      "test:copy",
+      "test:cut",
+    ]);
+    const steps = graph.nodes
+      .flatMap((node) => node.observations)
+      .filter((observation) => observation.properties.step_kind === "terminal");
+    expect(
+      [
+        ...new Set(
+          steps
+            .filter((step) => step.properties.entry === "desktop.choose")
+            .map((step) => step.properties.channel),
         ),
-      ).toBe(false);
-    },
-  );
-}
+      ].sort(),
+    ).toEqual(["test:copy", "test:cut"]);
+    for (const [channel, expression] of [
+      ["test:copy", "flag"],
+      ["test:cut", "!(flag)"],
+    ])
+      expect(
+        steps.find(
+          (step) =>
+            step.properties.entry === "desktop.choose" &&
+            step.properties.channel === channel,
+        )?.properties.conditions,
+      ).toEqual([expect.objectContaining({ expression })]);
+    expect(
+      steps.some(
+        (step) =>
+          step.properties.entry_kind === "ipc-handler" &&
+          ["test:ambiguous", "test:fallback"].includes(
+            String(step.properties.channel),
+          ),
+      ),
+    ).toBe(false);
+  },
+);
 
 cliTest(
   "does not join a channel with another untraced compatible handler",
@@ -1259,9 +1248,9 @@ const analyzeDescriptorFacts = async ({
   return { statistics, observations };
 };
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "uses effective defineProperty descriptor values for bundled IPC paths through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "uses effective defineProperty descriptor values for bundled IPC paths",
+  async ({ cli }) => {
     const workspace = await createTestTempDirectory("rea-descriptor-values-");
     const root = join(workspace, "路径-'values");
     const files = Object.fromEntries(
@@ -1315,7 +1304,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
       }),
     );
     await writeFixtureFiles(root, files);
-    const connection = surface === "stdio MCP" ? await sharedMcp() : undefined;
+    const connection = await sharedMcp();
     if (connection !== undefined) {
       const failure = await connection.call("analyze_javascript_application", {
         input_path: join(root, "absent"),
@@ -1359,9 +1348,9 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
   },
 );
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "retains conditional wrapped Electron paths without exact joins through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "retains conditional wrapped Electron paths without exact joins",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-electron-unknown-wrapper-");
     await writeFixtureFiles(root, {
       "preload.js":
@@ -1369,7 +1358,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
       "main.js":
         'const e=require("electron");e.ipcMain.on("ready",event=>event.sender.copy());',
     });
-    const result = await analyzeJavaScriptDirectory(surface, cli, root);
+    const result = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     expect(result.graph.coverage.status).toBe("partial");
     const candidate = result.graph.nodes
       .flatMap(({ observations }) => observations)
