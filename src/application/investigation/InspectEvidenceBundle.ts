@@ -1,4 +1,5 @@
 import type { EvidenceBundle } from "../../domain/evidenceBundle.js";
+import { compactEvidencePage } from "../../domain/compactEvidencePage.js";
 import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import {
@@ -6,8 +7,6 @@ import {
   selectEvidenceRecords,
   type EvidenceRecordLookup,
   summarizeEvidenceBundle,
-  type EvidenceBundleSummary,
-  type EvidenceLinkInspection,
   type EvidenceRecordFilters,
   type EvidenceRecordSelection,
 } from "../../domain/evidenceRecordSummary.js";
@@ -15,6 +14,7 @@ import {
 type InspectionDetail = "complete" | "summary" | "records" | "links";
 
 const DELIVERY_FIELDS = [
+  ["compact", ["summary", "links"]],
   ["offset", ["summary", "records", "links"]],
   ["limit", ["summary", "records", "links"]],
   ["traversal", ["links"]],
@@ -30,6 +30,7 @@ export const inspectEvidenceBundle = (
       }),
   options: {
     readonly detail: InspectionDetail;
+    readonly compact?: boolean | undefined;
     readonly filters?: EvidenceRecordFilters | undefined;
     readonly offset?: number | undefined;
     readonly limit?: number | undefined;
@@ -39,9 +40,8 @@ export const inspectEvidenceBundle = (
   },
 ): Result<
   | EvidenceBundle
-  | EvidenceBundleSummary
   | EvidenceRecordSelection
-  | EvidenceLinkInspection,
+  | ReturnType<typeof compactEvidencePage>,
   AnalysisInputError
 > => {
   if (options.detail === "complete" && options.filters !== undefined)
@@ -85,17 +85,17 @@ export const inspectEvidenceBundle = (
         ? source.immutableEvidenceBundle()
         : source,
     );
-  if (options.detail === "summary")
-    return ok(summarizeEvidenceBundle(source, options.filters, options));
   if (options.detail === "records")
     return ok(selectEvidenceRecords(source, options.filters, options));
-  return ok(
-    inspectEvidenceLinks(source, options.filters, {
-      traversal: options.traversal,
-      linkedEvidenceId: options.linked_evidence_id,
-      linkStatus: options.link_status,
-      offset: options.offset,
-      limit: options.limit,
-    }),
-  );
+  const page =
+    options.detail === "summary"
+      ? summarizeEvidenceBundle(source, options.filters, options)
+      : inspectEvidenceLinks(source, options.filters, {
+          traversal: options.traversal,
+          linkedEvidenceId: options.linked_evidence_id,
+          linkStatus: options.link_status,
+          offset: options.offset,
+          limit: options.limit,
+        });
+  return ok(options.compact ? compactEvidencePage(page) : page);
 };

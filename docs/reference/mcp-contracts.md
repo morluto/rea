@@ -691,6 +691,14 @@ response budget, keep its filters and offset and reduce its limit; export if a
 single metadata row still cannot fit. Omitted `detail` preserves complete
 canonical bundle delivery; filters require summary, records or links.
 
+For `summary` or `links`, set `compact: true` in `get_evidence_bundle` or
+`inspect-evidence-bundle` to share repeated fields within a page. When this
+reduces JSON size, the kind is `evidence-bundle-summary-compact` or
+`evidence-link-inspection-compact`. Expand each entry in `records` or `rows`
+as `{ evidence_id: entry.evidence_id, ...result.groups[entry.group] }` in
+order. Group indexes start at zero on each page. Otherwise the original
+format is returned. Filters, counts and pagination are unchanged.
+
 To read a discovered record without transferring the whole bundle, call
 `get_evidence_bundle` with `detail: "records"` and the same exact `filters`.
 The result (`kind: "evidence-record-selection"`) pages the matching complete

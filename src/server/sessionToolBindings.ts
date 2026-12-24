@@ -146,16 +146,18 @@ const unknownPageOverflow = (rows: number): OverflowRecovery => ({
         },
 });
 
-const evidenceBundleOverflow = (projection: unknown): OverflowRecovery => ({
+const evidenceBundleOverflow = (
+  detail: Parameters<typeof inspectEvidenceBundle>[1]["detail"],
+): OverflowRecovery => ({
   kind: "retained",
   next: {
     operation: "get_evidence_bundle",
     guidance:
-      projection === "evidence-bundle-summary"
+      detail === "summary"
         ? MCP_TRANSPORT_EVIDENCE_SUMMARY
-        : projection === "evidence-link-inspection"
+        : detail === "links"
           ? MCP_TRANSPORT_EVIDENCE_LINKS
-          : projection === "evidence-record-selection"
+          : detail === "records"
             ? MCP_TRANSPORT_EVIDENCE_RECORDS
             : MCP_TRANSPORT_EVIDENCE_DISCOVERY,
   },
@@ -688,9 +690,7 @@ export const bindSessionRecordTools = ({
       return inspected.ok
         ? ok(
             new DeclaredValue(inspected.value, {
-              overflow: evidenceBundleOverflow(
-                isRecord(inspected.value) ? inspected.value.kind : undefined,
-              ),
+              overflow: evidenceBundleOverflow(input.detail),
             }),
           )
         : inspected;
