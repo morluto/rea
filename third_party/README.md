@@ -8,8 +8,8 @@ application code.
 
 - Source: <https://github.com/1013503897/jadx-headless-mcp>
 - Submodule: `third_party/jadx-headless-mcp`
-- Release: `v0.8.0`
-- Commit: `2b2a560e8035169f75e3c4f1695e773f9c0eebd0`
+- Release: `v0.9.0`
+- Commit: `d6868ef09eeab9a1d9e39194210b245d35cb5362`
 - License: Apache-2.0; see the submodule's `LICENSE`.
 - Release identity: `src/android/JadxRelease.ts`.
 - REA integration: `src/android/`; no upstream patches in this version.
