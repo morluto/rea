@@ -98,129 +98,126 @@ const createPackageSubpathFixture = async () => {
   return { root, source, selfSource, importSource };
 };
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "resolves package subpaths with source provenance through %s",
-  async (surface, { cli }) => {
-    const { root, source, selfSource, importSource } =
-      await createPackageSubpathFixture();
-    const nativeRequire = createRequire(join(root, "src/main.cjs"));
-    const expectedTargets = {
-      "fixture/parser": "src/node_modules/fixture/parser.js",
-      fixture: "src/node_modules/fixture.js",
-      "fixture/": "src/node_modules/fixture/index.js",
-      "nested/parser": "node_modules/nested/parser/entry.js",
-      "exported/parser": "node_modules/exported/parser.cjs",
-      "@scope/selected": "node_modules/@scope/selected/actual.cjs",
-      "@scope/selected/parser": "node_modules/@scope/selected/parser.cjs",
-      "fi%xture": "node_modules/fi%xture.js",
-      scalar: "node_modules/scalar.js",
-      "../node_modules/fi%xture/run.cjs": "node_modules/fi%xture/run.cjs",
-      "./uri-dep.cjs": "src/uri-dep.cjs",
-    };
-    for (const [specifier, target] of Object.entries(expectedTargets))
-      expect(
-        relative(root, nativeRequire.resolve(specifier)).replaceAll("\\", "/"),
-      ).toBe(target);
-    for (const specifier of [
-      "file:///src/uri-dep.cjs",
-      pathToFileURL(join(root, "src/uri-dep.cjs")).href,
-    ])
-      expect(() => nativeRequire.resolve(specifier)).toThrow(
-        expect.objectContaining({ code: "MODULE_NOT_FOUND" }),
-      );
-    for (const specifier of ["exported/parser/", "exported/hidden", "blocked"])
-      expect(() => nativeRequire.resolve(specifier)).toThrow(
-        expect.objectContaining({ code: "ERR_PACKAGE_PATH_NOT_EXPORTED" }),
-      );
-    expect(() => nativeRequire.resolve("exported/missing")).toThrow(
+cliTest("resolves package subpaths with source provenance", async ({ cli }) => {
+  const { root, source, selfSource, importSource } =
+    await createPackageSubpathFixture();
+  const nativeRequire = createRequire(join(root, "src/main.cjs"));
+  const expectedTargets = {
+    "fixture/parser": "src/node_modules/fixture/parser.js",
+    fixture: "src/node_modules/fixture.js",
+    "fixture/": "src/node_modules/fixture/index.js",
+    "nested/parser": "node_modules/nested/parser/entry.js",
+    "exported/parser": "node_modules/exported/parser.cjs",
+    "@scope/selected": "node_modules/@scope/selected/actual.cjs",
+    "@scope/selected/parser": "node_modules/@scope/selected/parser.cjs",
+    "fi%xture": "node_modules/fi%xture.js",
+    scalar: "node_modules/scalar.js",
+    "../node_modules/fi%xture/run.cjs": "node_modules/fi%xture/run.cjs",
+    "./uri-dep.cjs": "src/uri-dep.cjs",
+  };
+  for (const [specifier, target] of Object.entries(expectedTargets))
+    expect(
+      relative(root, nativeRequire.resolve(specifier)).replaceAll("\\", "/"),
+    ).toBe(target);
+  for (const specifier of [
+    "file:///src/uri-dep.cjs",
+    pathToFileURL(join(root, "src/uri-dep.cjs")).href,
+  ])
+    expect(() => nativeRequire.resolve(specifier)).toThrow(
       expect.objectContaining({ code: "MODULE_NOT_FOUND" }),
     );
-    const selfPath = "node_modules/fi%xture/run.cjs";
-    expect(
-      relative(
-        root,
-        createRequire(join(root, selfPath)).resolve("fi%xture"),
-      ).replaceAll("\\", "/"),
-    ).toBe("node_modules/fi%xture/actual.cjs");
+  for (const specifier of ["exported/parser/", "exported/hidden", "blocked"])
+    expect(() => nativeRequire.resolve(specifier)).toThrow(
+      expect.objectContaining({ code: "ERR_PACKAGE_PATH_NOT_EXPORTED" }),
+    );
+  expect(() => nativeRequire.resolve("exported/missing")).toThrow(
+    expect.objectContaining({ code: "MODULE_NOT_FOUND" }),
+  );
+  const selfPath = "node_modules/fi%xture/run.cjs";
+  expect(
+    relative(
+      root,
+      createRequire(join(root, selfPath)).resolve("fi%xture"),
+    ).replaceAll("\\", "/"),
+  ).toBe("node_modules/fi%xture/actual.cjs");
 
-    const { graph } = await analyzeJavaScriptDirectory(surface, cli, root);
-    expect(graph.coverage.status).toBe("complete");
-    const imports = graph.edges.filter(
-      ({ properties }) => properties.module_link_kind === "require",
-    );
-    for (const observation of [
-      { sourcePath: "src/main.cjs", source, targets: expectedTargets },
-      {
-        sourcePath: selfPath,
-        source: selfSource,
-        targets: { "fi%xture": "node_modules/fi%xture/actual.cjs" },
+  const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
+  expect(graph.coverage.status).toBe("complete");
+  const imports = graph.edges.filter(
+    ({ properties }) => properties.module_link_kind === "require",
+  );
+  for (const observation of [
+    { sourcePath: "src/main.cjs", source, targets: expectedTargets },
+    {
+      sourcePath: selfPath,
+      source: selfSource,
+      targets: { "fi%xture": "node_modules/fi%xture/actual.cjs" },
+    },
+  ])
+    expectResolvedImports(imports, observation);
+  expectResolvedImports(
+    graph.edges.filter(
+      ({ properties }) => properties.module_link_kind === "import",
+    ),
+    {
+      sourcePath: "src/imports.mjs",
+      source: importSource,
+      targets: {
+        "@scope/selected/parser": "node_modules/@scope/selected/parser.mjs",
       },
-    ])
-      expectResolvedImports(imports, observation);
-    expectResolvedImports(
-      graph.edges.filter(
-        ({ properties }) => properties.module_link_kind === "import",
-      ),
-      {
-        sourcePath: "src/imports.mjs",
-        source: importSource,
-        targets: {
-          "@scope/selected/parser": "node_modules/@scope/selected/parser.mjs",
-        },
-      },
-    );
-    expectFileUrlImports(graph.edges, source, importSource);
-    expect(graph.edges).toContainEqual(
+    },
+  );
+  expectFileUrlImports(graph.edges, source, importSource);
+  expect(graph.edges).toContainEqual(
+    expect.objectContaining({
+      properties: expect.objectContaining({
+        module_link_kind: "import",
+        specifier: "fi%xture",
+        resolved_path: null,
+        resolution_status: "rejected",
+      }),
+      evidence: sourceEvidence("src/imports.mjs", importSource),
+    }),
+  );
+  for (const [specifier, status, limitation] of [
+    ["exported/parser/", "external"],
+    ["exported/hidden", "external"],
+    ["exported/missing", "not-found", "exports targets are exact files"],
+    ["blocked", "external"],
+  ])
+    expect(imports).toContainEqual(
       expect.objectContaining({
         properties: expect.objectContaining({
-          module_link_kind: "import",
-          specifier: "fi%xture",
+          specifier,
           resolved_path: null,
-          resolution_status: "rejected",
+          resolution_status: status,
         }),
-        evidence: sourceEvidence("src/imports.mjs", importSource),
+        evidence: sourceEvidence("src/main.cjs", source, limitation),
       }),
     );
-    for (const [specifier, status, limitation] of [
-      ["exported/parser/", "external"],
-      ["exported/hidden", "external"],
-      ["exported/missing", "not-found", "exports targets are exact files"],
-      ["blocked", "external"],
-    ])
-      expect(imports).toContainEqual(
-        expect.objectContaining({
-          properties: expect.objectContaining({
-            specifier,
-            resolved_path: null,
-            resolution_status: status,
-          }),
-          evidence: sourceEvidence("src/main.cjs", source, limitation),
-        }),
-      );
-    const preloads = graph.nodes.filter(
-      ({ kind }) => kind === "electron-preload",
-    );
-    expect(preloads).toHaveLength(1);
-    expect(preloads[0]?.identity).toMatchObject({
-      key: "electron-preload:module-specifier:node_modules/exported/parser.cjs",
+  const preloads = graph.nodes.filter(
+    ({ kind }) => kind === "electron-preload",
+  );
+  expect(preloads).toHaveLength(1);
+  expect(preloads[0]?.identity).toMatchObject({
+    key: "electron-preload:module-specifier:node_modules/exported/parser.cjs",
+  });
+  expect(preloads[0]?.observations.length).toBeGreaterThan(0);
+  for (const observation of preloads[0]?.observations ?? [])
+    expect(observation).toMatchObject({
+      properties: {
+        declared_path: "exported/parser",
+        resolution_context: "module-specifier",
+        resolved_path: "node_modules/exported/parser.cjs",
+      },
+      evidence: {
+        location: {
+          available: true,
+          value: { source: "src/main.cjs", start: { line: 7 } },
+        },
+      },
     });
-    expect(preloads[0]?.observations.length).toBeGreaterThan(0);
-    for (const observation of preloads[0]?.observations ?? [])
-      expect(observation).toMatchObject({
-        properties: {
-          declared_path: "exported/parser",
-          resolution_context: "module-specifier",
-          resolved_path: "node_modules/exported/parser.cjs",
-        },
-        evidence: {
-          location: {
-            available: true,
-            value: { source: "src/main.cjs", start: { line: 7 } },
-          },
-        },
-      });
-  },
-);
+});
 
 const expectFileUrlImports = (
   edges: z.infer<

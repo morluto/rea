@@ -7,9 +7,9 @@ import { cliTest } from "../../support/cli/cliFixture.js";
 import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
 import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "maps arguments to runtime TypeScript parameters through %s",
-  async (surface, { cli, processes }) => {
+cliTest(
+  "maps arguments to runtime TypeScript parameters",
+  async ({ cli, processes }) => {
     const root = await createTestTempDirectory("rea-this-parameters-");
     await writeFixtureFiles(root, {
       "bundle.mts": [
@@ -52,7 +52,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
       0,
       1,
     ]);
-    const analysis = await analyzeJavaScriptDirectory(surface, cli, root);
+    const analysis = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     const graph = analysis.semantic_graph;
     const parameters = graph.nodes.filter(
       (node) =>

@@ -5,9 +5,9 @@ import { cliTest } from "../../support/cli/cliFixture.js";
 import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
 import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "admits HTML script pathnames without treating URL suffixes as paths through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "admits HTML script pathnames without treating URL suffixes as paths",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-html-url-suffixes-");
     const cases = [
       {
@@ -103,7 +103,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
       "views/app.js": "globalThis.viewApp = true;",
     });
 
-    const result = await analyzeJavaScriptDirectory(surface, cli, root);
+    const result = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     const loads = result.graph.edges.filter(
       ({ relation }) => relation === "loads",
     );

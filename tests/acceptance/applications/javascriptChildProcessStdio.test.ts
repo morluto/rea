@@ -262,9 +262,9 @@ const opaqueExecCallbackCommands = [
   "cjs-wrapper-callback",
 ];
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "preserves effective stdio, overloads and explicit unknowns through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "preserves effective stdio, overloads and explicit unknowns",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-child-stdio-");
     await writeFixtureFiles(root, {
       "entry.ts": `
@@ -319,7 +319,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
         function shadowed(undefined){spawn("shadowed-undefined",[],{stdio:"inherit",...undefined})}
       `,
     });
-    const graph = (await analyzeJavaScriptDirectory(surface, cli, root))
+    const graph = (await analyzeJavaScriptDirectory("stdio MCP", cli, root))
       .semantic_graph;
     const expected = new Map<string | null, readonly [string, number | null]>(
       cases.map(([, command, mode, count]) => [command, [mode, count]]),

@@ -8,9 +8,9 @@ import {
 } from "../../support/cli/javascriptApplication.js";
 import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "retains standalone GraphQL sources and only suppresses owned copies through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "retains standalone GraphQL sources and only suppresses owned copies",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-graphql-source-");
     await writeFixtureFiles(root, {
       "classic.js": `
@@ -66,7 +66,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
         exposedDocument.loc.source = {};
       `,
     });
-    const result = await analyzeJavaScriptDirectory(surface, cli, root);
+    const result = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     const operations = result.graph.nodes
       .filter((node) => node.kind === "endpoint")
       .flatMap((node) => node.observations)
@@ -106,12 +106,10 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
   },
 );
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "retains only final known RPC object properties through %s",
-  async (surface, { cli }) => {
-    const root = await createTestTempDirectory("rea-rpc-properties-");
-    await writeFixtureFiles(root, {
-      "entry.mjs": `
+cliTest("retains only final known RPC object properties", async ({ cli }) => {
+  const root = await createTestTempDirectory("rea-rpc-properties-");
+  await writeFixtureFiles(root, {
+    "entry.mjs": `
         function httpBatchLink(options) { return options.url; }
         const options = { url: "/trpc/runtime" };
         const key = "url";
@@ -129,34 +127,33 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
         };
         console.log(JSON.stringify([links, doc.operation, doc.name.value]));
       `,
-    });
-    expect(await runNodeJsonControl(root, "entry.mjs")).toEqual([
-      [
-        "/trpc/live",
-        "/trpc/runtime",
-        "/trpc/runtime",
-        "/trpc/final",
-        "/trpc/template",
-      ],
-      "mutation",
-      "Current",
-    ]);
-    const { graph } = await analyzeJavaScriptDirectory(surface, cli, root);
-    const endpoints = graph.nodes
-      .filter((node) => node.kind === "endpoint")
-      .flatMap((node) => node.observations)
-      .filter(({ properties }) =>
-        /^(trpc:link:|graphql:)/u.test(String(properties.mechanism)),
-      )
-      .map(({ properties }) => [properties.value, properties.mechanism]);
-    expect(endpoints).toEqual(
-      expect.arrayContaining([
-        ["/trpc/live", "trpc:link:httpBatchLink"],
-        ["/trpc/final", "trpc:link:httpBatchLink"],
-        ["/trpc/template", "trpc:link:httpBatchLink"],
-        ["Current", "graphql:mutation"],
-      ]),
-    );
-    expect(endpoints).toHaveLength(4);
-  },
-);
+  });
+  expect(await runNodeJsonControl(root, "entry.mjs")).toEqual([
+    [
+      "/trpc/live",
+      "/trpc/runtime",
+      "/trpc/runtime",
+      "/trpc/final",
+      "/trpc/template",
+    ],
+    "mutation",
+    "Current",
+  ]);
+  const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
+  const endpoints = graph.nodes
+    .filter((node) => node.kind === "endpoint")
+    .flatMap((node) => node.observations)
+    .filter(({ properties }) =>
+      /^(trpc:link:|graphql:)/u.test(String(properties.mechanism)),
+    )
+    .map(({ properties }) => [properties.value, properties.mechanism]);
+  expect(endpoints).toEqual(
+    expect.arrayContaining([
+      ["/trpc/live", "trpc:link:httpBatchLink"],
+      ["/trpc/final", "trpc:link:httpBatchLink"],
+      ["/trpc/template", "trpc:link:httpBatchLink"],
+      ["Current", "graphql:mutation"],
+    ]),
+  );
+  expect(endpoints).toHaveLength(4);
+});

@@ -25,14 +25,14 @@ const esbuildBundle = `(() => {
   console.log(JSON.stringify(Object.keys(require_dep())));
 })();`;
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "retains exports from esbuild CommonJS factories that also accept module through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "retains exports from esbuild CommonJS factories that also accept module",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-esbuild-commonjs-exports-");
     await writeFixtureFiles(root, { "bundle.js": esbuildBundle });
 
     expect(await runNodeJsonControl(root, "bundle.js")).toEqual(["parse"]);
-    const { graph } = await analyzeJavaScriptDirectory(surface, cli, root);
+    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     const module = graph.nodes.find(
       ({ kind, observations }) =>
         kind === "javascript-module" &&

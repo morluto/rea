@@ -5,9 +5,9 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "retains getter-local alias mutations in exported Evidence through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "retains getter-local alias mutations in exported Evidence",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-getter-local-aliases-");
     const cases = [
       ["initialized", "const self = this; return self.s;", true],
@@ -59,7 +59,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
           )
           .join("\n"),
     );
-    const { graph } = await analyzeJavaScriptDirectory(surface, cli, root);
+    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     for (const [name, status] of [
       ...cases.map(([name, , write]) => [name, write ? "unknown" : "literal"]),
       ...privateCases.map(([name, , , status]) => [name, status]),

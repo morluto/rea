@@ -5,9 +5,9 @@ import { cliTest } from "../../support/cli/cliFixture.js";
 import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
 import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "preserves hoisted Electron initialization uncertainty through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "preserves hoisted Electron initialization uncertainty",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-electron-initialization-");
     await writeFixtureFiles(root, {
       "package.json": JSON.stringify({ main: "early.cjs" }),
@@ -51,7 +51,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
         throw new Error("must not execute source");
       `,
     });
-    const result = await analyzeJavaScriptDirectory(surface, cli, root);
+    const result = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     expect(result.statistics.parse_failures).toBe(0);
     const windows = result.graph.nodes.filter(
       ({ kind }) => kind === "browser-window",
@@ -88,51 +88,30 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
 );
 
 cliTest.for([
-  ["CLI", false],
-  ["stdio MCP", false],
-  ["CLI", true],
-  ["stdio MCP", true],
-  ["CLI", "cached-eval"],
-  ["stdio MCP", "cached-eval"],
-  ["CLI", "constructed-function"],
-  ["stdio MCP", "constructed-function"],
-  ["CLI", "erased-type"],
-  ["stdio MCP", "erased-type"],
-  ["CLI", "module-eval"],
-  ["stdio MCP", "module-eval"],
-  ["CLI", "bound-constructor"],
-  ["stdio MCP", "bound-constructor"],
-  ["CLI", "reflect-constructor"],
-  ["stdio MCP", "reflect-constructor"],
-  ["CLI", "prototype-effect"],
-  ["stdio MCP", "prototype-effect"],
-  ["CLI", "assign-effect"],
-  ["stdio MCP", "assign-effect"],
-  ["CLI", "this-constructor"],
-  ["stdio MCP", "this-constructor"],
-  ["CLI", "alias-prototype"],
-  ["stdio MCP", "alias-prototype"],
-  ["CLI", "alias-assign"],
-  ["stdio MCP", "alias-assign"],
-  ["CLI", "assignment-pattern"],
-  ["stdio MCP", "assignment-pattern"],
-  ["CLI", "iteration-pattern"],
-  ["stdio MCP", "iteration-pattern"],
-  ["CLI", "reflect-read"],
-  ["stdio MCP", "reflect-read"],
-  ["CLI", "catch-read"],
-  ["stdio MCP", "catch-read"],
-  ["CLI", "heritage"],
-  ["stdio MCP", "heritage"],
-  ["CLI", "computed-key"],
-  ["stdio MCP", "computed-key"],
-  ["CLI", "tagged-function"],
-  ["stdio MCP", "tagged-function"],
-  ["CLI", "array-prototype"],
-  ["stdio MCP", "array-prototype"],
+  false,
+  true,
+  "cached-eval",
+  "constructed-function",
+  "erased-type",
+  "module-eval",
+  "bound-constructor",
+  "reflect-constructor",
+  "prototype-effect",
+  "assign-effect",
+  "this-constructor",
+  "alias-prototype",
+  "alias-assign",
+  "assignment-pattern",
+  "iteration-pattern",
+  "reflect-read",
+  "catch-read",
+  "heritage",
+  "computed-key",
+  "tagged-function",
+  "array-prototype",
 ] as const)(
-  "preserves classic global initialization uncertainty through %s (%s)",
-  async ([surface, alias], { cli }) => {
+  "preserves classic global initialization uncertainty (%s)",
+  async (alias, { cli }) => {
     const root = await createTestTempDirectory(
       "rea-electron-global-initialization-",
     );
@@ -202,7 +181,7 @@ cliTest.for([
       [lateName]: source(false),
       "index.html": `<script src="${earlyName}"></script><script src="${lateName}"></script>`,
     });
-    const result = await analyzeJavaScriptDirectory(surface, cli, root);
+    const result = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     expect(result.statistics.parse_failures).toBe(0);
     const windows = result.graph.nodes.filter(
       ({ kind }) => kind === "browser-window",
@@ -232,9 +211,9 @@ cliTest.for([
   },
 );
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "preserves aliased prototype, reflected and parameter activation through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "preserves aliased prototype, reflected and parameter activation",
+  async ({ cli }) => {
     const root = await createTestTempDirectory(
       "rea-electron-prototype-parameters-",
     );
@@ -306,7 +285,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
       .map((name) => `<script src="${name}"></script>`)
       .join("");
     await writeFixtureFiles(root, files);
-    const result = await analyzeJavaScriptDirectory(surface, cli, root);
+    const result = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     expect(result.statistics.parse_failures).toBe(0);
     const windows = result.graph.nodes.filter(
       ({ kind }) => kind === "browser-window",

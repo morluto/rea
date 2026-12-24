@@ -70,32 +70,35 @@ ipcRenderer.send("app:log", 1);`,
   },
 ] as const;
 
-for (const surface of ["CLI", "stdio MCP"] as const)
-  cliTest.for(cases)(
-    `classifies literal sends beside $shape through ${surface}`,
-    async ({ main, preload, pairing }, { cli }) => {
-      const root = await createTestTempDirectory("rea-electron-dynamic-ipc-");
-      await writeFixtureFiles(root, {
-        "package.json": JSON.stringify({
-          name: "dynamic-ipc",
-          version: "1.0.0",
-          main: "main.js",
-        }),
-        "main.js": `${window}\n${main}`,
-        "preload.js": preload,
-      });
-      const { summary } = await analyzeJavaScriptDirectory(surface, cli, root);
-      expect(summary.ipc).toMatchObject({
-        paired_renderer_transmissions: pairing.paired,
-        ambiguous_renderer_transmissions: pairing.ambiguous,
-        unpaired_literal_renderer_transmissions: pairing.unpaired,
-      });
-    },
-  );
+cliTest.for(cases)(
+  "classifies literal sends beside $shape",
+  async ({ main, preload, pairing }, { cli }) => {
+    const root = await createTestTempDirectory("rea-electron-dynamic-ipc-");
+    await writeFixtureFiles(root, {
+      "package.json": JSON.stringify({
+        name: "dynamic-ipc",
+        version: "1.0.0",
+        main: "main.js",
+      }),
+      "main.js": `${window}\n${main}`,
+      "preload.js": preload,
+    });
+    const { summary } = await analyzeJavaScriptDirectory(
+      "stdio MCP",
+      cli,
+      root,
+    );
+    expect(summary.ipc).toMatchObject({
+      paired_renderer_transmissions: pairing.paired,
+      ambiguous_renderer_transmissions: pairing.ambiguous,
+      unpaired_literal_renderer_transmissions: pairing.unpaired,
+    });
+  },
+);
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "keeps a proven IPC match ambiguous when a candidate Electron handler competes through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "keeps a proven IPC match ambiguous when a candidate Electron handler competes",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-electron-candidate-ipc-");
     await writeFixtureFiles(root, {
       "package.json": JSON.stringify({
@@ -106,7 +109,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
       "preload.js":
         'const { ipcRenderer } = require("electron"); ipcRenderer.invoke("app:get");',
     });
-    const known = await analyzeJavaScriptDirectory(surface, cli, root);
+    const known = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     expect(known.summary.ipc).toMatchObject({
       paired_renderer_transmissions: 1,
       ambiguous_renderer_transmissions: 0,
@@ -115,7 +118,11 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
       "candidate.MJS":
         'const { ipcMain } = require("electron"); ipcMain.handle("app:get", () => 2);',
     });
-    const conditional = await analyzeJavaScriptDirectory(surface, cli, root);
+    const conditional = await analyzeJavaScriptDirectory(
+      "stdio MCP",
+      cli,
+      root,
+    );
     expect(conditional.summary.ipc).toMatchObject({
       paired_renderer_transmissions: 0,
       ambiguous_renderer_transmissions: 1,

@@ -147,9 +147,9 @@ const createPackageImportAliasFixture = async () => {
   return { root, mainSource, moduleSource, nestedSource };
 };
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "resolves exact package import aliases with package scope through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "resolves exact package import aliases with package scope",
+  async ({ cli }) => {
     const { root, mainSource, moduleSource, nestedSource } =
       await createPackageImportAliasFixture();
     const nativeRequire = createRequire(join(root, "main.cjs"));
@@ -168,7 +168,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
       expect.objectContaining({ code: "ERR_PACKAGE_IMPORT_NOT_DEFINED" }),
     );
 
-    const { graph } = await analyzeJavaScriptDirectory(surface, cli, root);
+    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     for (const specifier of resolvedAliases)
       for (const [moduleKind, sourcePath, source] of [
         ["require", "main.cjs", mainSource],

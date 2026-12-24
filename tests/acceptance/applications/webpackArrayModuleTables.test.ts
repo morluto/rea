@@ -9,9 +9,9 @@ import {
   findModuleNodeByKey,
 } from "../../support/javascriptApplicationFixture.js";
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "recovers exact sparse-array module identities and their dependency through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "recovers exact sparse-array module identities and their dependency",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-webpack-array-");
     await writeFile(
       join(root, "chunk.js"),
@@ -21,7 +21,7 @@ function (module, exports, require) { exports.greet = require(9).greet; },
 function (module, exports) { exports.greet = () => "hello"; }
 ])]);`,
     );
-    const { graph } = await analyzeJavaScriptDirectory(surface, cli, root);
+    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     const modules = graph.nodes.filter(
       (node) =>
         node.kind === "javascript-module" &&

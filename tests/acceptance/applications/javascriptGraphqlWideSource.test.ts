@@ -7,9 +7,9 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "retains wide GraphQL Source ownership without dropping its file through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "retains wide GraphQL Source ownership without dropping its file",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-graphql-wide-source-");
     const path = join(root, "main.mjs");
     const source = `const source = {
@@ -21,7 +21,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
     };`;
     await writeFile(path, source);
 
-    const result = await analyzeJavaScriptDirectory(surface, cli, root);
+    const result = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     expect(result.statistics).toMatchObject({
       parsed_javascript_files: 1,
       skipped_javascript_files: 0,

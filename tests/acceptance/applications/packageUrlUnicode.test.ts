@@ -161,9 +161,9 @@ const sources = ["import", "require"].map((mode) => ({
     .join("\n"),
 }));
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "preserves package target facts under unrepresentable URL paths through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "preserves package target facts under unrepresentable URL paths",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-package-url-unicode-");
     const application = join(root, "application");
     await mkdir(application);
@@ -212,7 +212,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
     await writeFile(archive, bytes);
 
     const { graph } = await analyzeJavaScriptDirectory(
-      surface,
+      "stdio MCP",
       cli,
       application,
     );

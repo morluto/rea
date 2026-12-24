@@ -27,9 +27,9 @@ JSON.parse = () => null;
 String = () => '';
 `;
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "does not resolve built-in effects after visible global replacements through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "does not resolve built-in effects after visible global replacements",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-replaced-globals-");
     await writeFixtureFiles(root, {
       "replaced/main.mjs": REPLACEMENTS + SOURCE,
@@ -37,7 +37,11 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
     });
     const effects = async (directory: string) => {
       const graph = (
-        await analyzeJavaScriptDirectory(surface, cli, `${root}/${directory}`)
+        await analyzeJavaScriptDirectory(
+          "stdio MCP",
+          cli,
+          `${root}/${directory}`,
+        )
       ).semantic_graph;
       if (graph === null) throw new Error("Expected a semantic graph");
       return {

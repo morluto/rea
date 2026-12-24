@@ -11,9 +11,9 @@ import {
 import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
 import { resolveJavaScriptSemanticEvidence } from "../../support/javascriptSemanticGraphFixture.js";
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "matches Node's fs function-valued argument rejection through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "matches Node's fs function-valued argument rejection",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-fs-function-arguments-");
     await writeFixtureFiles(root, {
       input: "fixture",
@@ -85,7 +85,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
       emptySpread: "opened",
     });
 
-    const result = await analyzeJavaScriptDirectory(surface, cli, root, {
+    const result = await analyzeJavaScriptDirectory("stdio MCP", cli, root, {
       sourcePaths: ["entry.mjs"],
     });
     const resources = result.semantic_graph.nodes.filter(

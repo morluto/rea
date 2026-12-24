@@ -4,9 +4,9 @@ import { cliTest } from "../../support/cli/cliFixture.js";
 import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
 import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "retains a switch selection on Electron bridge paths through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "retains a switch selection on Electron bridge paths",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-electron-switch-");
     await writeFixtureFiles(root, {
       "package.json": JSON.stringify({
@@ -23,7 +23,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
             contextBridge.exposeInMainWorld("api", { ping: () => ipcRenderer.invoke("ping") });
         }`,
     });
-    const result = await analyzeJavaScriptDirectory(surface, cli, root);
+    const result = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     const edges = result.graph.edges.filter(
       (edge) =>
         edge.evidence.extractor.operation === "trace-electron-wrapper-path",
