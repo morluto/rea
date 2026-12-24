@@ -8,15 +8,27 @@ import {
   startFridaSession,
 } from "../application/frida/fridaContractRequests.js";
 import type { CutterBridgeService } from "../cutter/CutterBridgeService.js";
+import type { AnalysisError } from "../domain/analysisErrorBase.js";
+import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
+import { AnalysisOutputError } from "../domain/analysisErrorCore.js";
+import { errorMessage } from "../kernel/errorMessage.js";
 import {
   GDB_SESSION_TOOLS,
+  RADARE2_DEBUG_SESSION_TOOLS,
+  RADARE2_SESSION_TOOLS,
   RIZIN_DEBUG_SESSION_TOOLS,
   unknownDebuggerSessionError,
 } from "../domain/debuggerSessionErrors.js";
-import { err, ok } from "../domain/result.js";
+import type { Evidence } from "../domain/evidence.js";
+import { ownedJsonValueSchema, type JsonValue } from "../domain/jsonValue.js";
+import { err, ok, type Result } from "../domain/result.js";
 import type { GdbSessionManager } from "../gdb/GdbSessionManager.js";
+import type { Radare2SessionManager } from "../radare2/Radare2SessionManager.js";
 import type { RizinDebugSessionManager } from "../rizin/RizinDebugSessionManager.js";
-import type { ContractToolBindings } from "./contractToolBindings.js";
+import type {
+  ContractToolBinding,
+  ContractToolBindings,
+} from "./contractToolBindings.js";
 import type { ExternalMutationAdmission } from "./externalMutationAdmission.js";
 import { jsonValueResult } from "./jsonValueResult.js";
 
@@ -26,6 +38,15 @@ export interface RizinDebugToolOptions {
     "start" | "execute" | "status" | "close" | "retryCleanupFailures"
   >;
   readonly session: ExternalMutationAdmission | undefined;
+}
+
+export interface Radare2SessionToolOptions {
+  readonly manager: Pick<
+    Radare2SessionManager,
+    "start" | "execute" | "status" | "close" | "retryCleanupFailures"
+  >;
+  readonly session: ExternalMutationAdmission | undefined;
+  readonly retention: AnalysisViewRetention;
 }
 
 export interface GdbToolOptions {
@@ -141,6 +162,268 @@ export const bindRizinDebugTools = ({
     },
   };
 };
+
+type Radare2StartName = "start_radare2_session" | "start_radare2_debug_session";
+type Radare2CommandName = "radare2_command" | "radare2_debug_command";
+type Radare2StatusName =
+  | "radare2_session_status"
+  | "radare2_debug_session_status";
+
+interface Radare2StartInput {
+  readonly path: string;
+  readonly command_timeout_ms?: number;
+  readonly initial_commands?: readonly string[];
+}
+
+interface Radare2CommandInput {
+  readonly session_id: string;
+  readonly command: string;
+  readonly command_timeout_ms?: number;
+}
+
+interface Radare2StatusInput {
+  readonly session_id: string;
+}
+
+const radare2StartBinding = <Name extends Radare2StartName>(
+  manager: Radare2SessionToolOptions["manager"],
+  session: ExternalMutationAdmission | undefined,
+  retention: AnalysisViewRetention,
+  operationName: Name,
+): ContractToolBinding<Name> =>
+  ({
+    admission: "sdk" as const,
+    session,
+    mutation: {
+      kind: "value" as const,
+      retryCleanup: () => manager.retryCleanupFailures(),
+      onCancelledRetained: async (retained) => {
+        const id = retained.session_id;
+        if (id === undefined) return undefined;
+        const closed = await manager
+          .close(id)
+          .catch((cause) =>
+            err(
+              new AnalysisOutputError(
+                operationName,
+                `Closing the session retained by the cancelled start failed: ${errorMessage(cause)}`,
+              ),
+            ),
+          );
+        return closed.ok || !closed.error.cleanupIncomplete
+          ? undefined
+          : closed.error;
+      },
+      run: async (input: Radare2StartInput, signal: AbortSignal) => {
+        const started = await manager.start({ path: input.path }, signal);
+        if (!started.ok) return started;
+        const observed: Array<{
+          readonly argument: string;
+          readonly observation: Evidence;
+        }> = [];
+        const closeFailedStart = async (
+          failure: AnalysisError,
+        ): Promise<Result<never, AnalysisError>> => {
+          const closed = await manager
+            .close(started.value.session_id)
+            .catch((cause: unknown) =>
+              err(new AnalysisOutputError(operationName, errorMessage(cause))),
+            );
+          for (const kept of observed)
+            failure.retainArgumentObservation(kept.argument, kept.observation);
+          return closed.ok || !closed.error.cleanupIncomplete
+            ? err(failure)
+            : err(
+                analysisErrorWithCleanupDependencies(
+                  failure,
+                  closed.error,
+                  operationName,
+                ),
+              );
+        };
+        for (const [index, initialCommand] of (
+          input.initial_commands ?? []
+        ).entries()) {
+          const executed = await manager.execute(
+            started.value.session_id,
+            initialCommand,
+            signal,
+            {
+              operation: operationName,
+              ...(input.command_timeout_ms === undefined
+                ? {}
+                : { commandTimeoutMs: input.command_timeout_ms }),
+            },
+          );
+          const initialFailed =
+            executed.ok &&
+            (executed.value.result.command_error ||
+              executed.value.result.command_logs.some(
+                (log) => log.type.toUpperCase() === "ERROR",
+              ));
+          if (
+            executed.ok &&
+            !initialFailed &&
+            executed.value.result.completion_status === "complete"
+          ) {
+            observed.push({
+              argument: `initial_commands[${index}]`,
+              observation: executed.value.evidence,
+            });
+            continue;
+          }
+          const failure = executed.ok
+            ? new AnalysisOutputError(
+                operationName,
+                executed.value.result.completion_status === "unknown"
+                  ? `An initial Radare2 command could not complete (output or frame limit reached): ${initialCommand}`
+                  : `An initial Radare2 command reported an error: ${executed.value.result.command_logs.map((log) => log.message).join("; ") || executed.value.result.command}`,
+                { partialObservation: executed.value.evidence },
+              )
+            : executed.error;
+          return closeFailedStart(failure);
+        }
+        const recorded: Array<{
+          readonly argument: string;
+          readonly observation: Evidence;
+        }> = [];
+        for (const kept of observed) {
+          const stored = retention.recordEvidence?.(kept.observation);
+          if (!stored?.ok) {
+            if (stored?.ok === false) return closeFailedStart(stored.error);
+            recorded.push({
+              argument: kept.argument,
+              observation: kept.observation,
+            });
+            continue;
+          }
+          recorded.push({
+            argument: kept.argument,
+            observation: kept.observation,
+          });
+        }
+        return ok({
+          value: {
+            session_id: started.value.session_id,
+            ...(recorded.length === 0 ? {} : { initial_commands: recorded }),
+          } satisfies JsonValue,
+          retained: { session_id: started.value.session_id },
+        });
+      },
+    },
+  }) as ContractToolBinding<Name>;
+
+const radare2CommandBinding = <Name extends Radare2CommandName>(
+  manager: Radare2SessionToolOptions["manager"],
+  session: ExternalMutationAdmission | undefined,
+  operationName: Name,
+): ContractToolBinding<Name> =>
+  ({
+    admission: "sdk" as const,
+    session,
+    mutation: {
+      kind: "evidence" as const,
+      retryCleanup: () => manager.retryCleanupFailures(),
+      run: async (input: Radare2CommandInput, signal: AbortSignal) => {
+        const executed = await manager.execute(
+          input.session_id,
+          input.command,
+          signal,
+          {
+            operation: operationName,
+            ...(input.command_timeout_ms === undefined
+              ? {}
+              : { commandTimeoutMs: input.command_timeout_ms }),
+          },
+        );
+        return executed.ok ? ok(executed.value.evidence) : executed;
+      },
+    },
+  }) as ContractToolBinding<Name>;
+
+const radare2StatusBinding = <Name extends Radare2StatusName>(
+  manager: Radare2SessionToolOptions["manager"],
+  tools: typeof RADARE2_SESSION_TOOLS | typeof RADARE2_DEBUG_SESSION_TOOLS,
+  operationName: Name,
+): ContractToolBinding<Name> =>
+  ({
+    admission: "sdk" as const,
+    value: async (input: Radare2StatusInput) => {
+      const status = manager.status(input.session_id);
+      return status === undefined
+        ? err(unknownDebuggerSessionError(tools, operationName))
+        : ok({ ...status, recent_output: [...status.recent_output] });
+    },
+  }) as ContractToolBinding<Name>;
+
+const radare2CloseBinding = <
+  Name extends "close_radare2_session" | "close_radare2_debug_session",
+>(
+  manager: Radare2SessionToolOptions["manager"],
+  session: ExternalMutationAdmission | undefined,
+  operationName: Name,
+): ContractToolBinding<Name> =>
+  ({
+    admission: "sdk" as const,
+    session,
+    mutation: {
+      kind: "owned-cleanup" as const,
+      resource: (input: Radare2StatusInput) => input.session_id,
+      run: (input: Radare2StatusInput) => manager.close(input.session_id),
+    },
+  }) as ContractToolBinding<Name>;
+
+export const bindRadare2Tools = ({
+  manager,
+  session,
+  retention,
+}: Radare2SessionToolOptions): ContractToolBindings => ({
+  start_radare2_session: radare2StartBinding(
+    manager,
+    session,
+    retention,
+    "start_radare2_session",
+  ),
+  radare2_command: radare2CommandBinding(manager, session, "radare2_command"),
+  radare2_session_status: radare2StatusBinding(
+    manager,
+    RADARE2_SESSION_TOOLS,
+    "radare2_session_status",
+  ),
+  close_radare2_session: radare2CloseBinding(
+    manager,
+    session,
+    "close_radare2_session",
+  ),
+});
+
+export const bindRadare2DebugTools = ({
+  manager,
+  session,
+  retention,
+}: Radare2SessionToolOptions): ContractToolBindings => ({
+  start_radare2_debug_session: radare2StartBinding(
+    manager,
+    session,
+    retention,
+    "start_radare2_debug_session",
+  ),
+  radare2_debug_command: radare2CommandBinding(
+    manager,
+    session,
+    "radare2_debug_command",
+  ),
+  radare2_debug_session_status: radare2StatusBinding(
+    manager,
+    RADARE2_DEBUG_SESSION_TOOLS,
+    "radare2_debug_session_status",
+  ),
+  close_radare2_debug_session: radare2CloseBinding(
+    manager,
+    session,
+    "close_radare2_debug_session",
+  ),
+});
 
 export const bindGdbTools = ({
   manager,

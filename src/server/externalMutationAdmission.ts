@@ -5,6 +5,7 @@ import {
   AnalysisOutputError,
 } from "../domain/analysisErrorCore.js";
 import { analysisErrorWithCancellation } from "../domain/analysisErrorCancellation.js";
+import { withInheritedCleanupOwnership } from "../domain/analysisErrorCleanup.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import type { Evidence } from "../domain/evidence.js";
 import { err, type Result } from "../domain/result.js";
@@ -14,18 +15,27 @@ export type ExternalMutationAdmission = Pick<
   "withAdmittedExternalMutation"
 >;
 
-export const retainExternalMutationCancellation = <Value>(
+export const retainExternalMutationCancellation = async <Value>(
   value: Result<Value, AnalysisError>,
   cancellation: AnalysisCancelledError,
   evidenceOf?: (value: Value) => Evidence,
   retainedDetails?: (value: Value) => Readonly<Record<string, string>>,
-): AnalysisError => {
+  onCancelledRetained?: (
+    retained: Readonly<Record<string, string>>,
+  ) => Promise<AnalysisError | undefined>,
+): Promise<AnalysisError> => {
   if (!value.ok)
     return analysisErrorWithCancellation(value.error, cancellation);
   if (evidenceOf !== undefined)
     cancellation.retainPartialObservation(evidenceOf(value.value));
-  if (retainedDetails !== undefined)
-    cancellation.retainDiagnostics(retainedDetails(value.value));
+  const retained =
+    retainedDetails !== undefined ? retainedDetails(value.value) : undefined;
+  if (retained !== undefined) cancellation.retainDiagnostics(retained);
+  const closeFailure = await onCancelledRetained?.(retained ?? {}).catch(
+    () => undefined,
+  );
+  if (closeFailure !== undefined)
+    return withInheritedCleanupOwnership(cancellation, closeFailure);
   return cancellation;
 };
 
@@ -39,6 +49,9 @@ export const runWithExternalMutationAdmission = async <Value>(
     failure: AnalysisError | undefined,
   ) => Promise<Result<null, AnalysisError>>,
   retainedDetails?: (value: Value) => Readonly<Record<string, string>>,
+  onCancelledRetained?: (
+    retained: Readonly<Record<string, string>>,
+  ) => Promise<AnalysisError | undefined>,
 ): Promise<Result<Value, AnalysisError>> => {
   if (session === undefined) {
     const recovered = await cleanupRecovery?.(undefined);
@@ -49,13 +62,14 @@ export const runWithExternalMutationAdmission = async <Value>(
     undefined,
     signal,
     operation,
-    (value, cause) => {
+    async (value, cause) => {
       if (cause instanceof AnalysisCancelledError) {
-        return retainExternalMutationCancellation(
+        return await retainExternalMutationCancellation(
           value,
           cause,
           evidenceOf,
           retainedDetails,
+          onCancelledRetained,
         );
       }
       return value.ok
@@ -106,7 +120,7 @@ export const runOwnedCleanupWithExternalMutationAdmission = async <Value>(
     async (failure) => {
       if (
         failure === undefined ||
-        !failure.cleanup?.resources.includes(resourceId)
+        !failure.cleanupResources.includes(resourceId)
       )
         return failure === undefined
           ? { ok: true, value: null }
