@@ -266,6 +266,10 @@ const CASES: readonly ParityCase[] = [
     arguments: (w) => entropy(w, "--", "--block-size"),
   },
   {
+    name: "error-separator-before-help",
+    arguments: fixed("inspect-byte-entropy", "--json", "--", "--help"),
+  },
+  {
     name: "error-format-invalid",
     arguments: (w) => entropy(w, "--format", "bogus"),
   },

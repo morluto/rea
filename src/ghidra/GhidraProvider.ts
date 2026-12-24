@@ -18,10 +18,10 @@ import {
   ghidraPinnedLanguage,
   resolveGhidraAnalysisProfile,
 } from "./GhidraAnalysisProfile.js";
-import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import { resolveGhidraProject } from "./GhidraProjectSnapshot.js";
 import { DeferredAnalysisClient } from "../providers/DeferredAnalysisClient.js";
+import { refusedLaunchSettings } from "../providers/refusedLaunchSettings.js";
 import type { ProviderInspectionScope } from "../ports/ProviderInspectionScope.js";
 import { analysisClientFailureForOperation } from "../providers/AnalysisClientFailure.js";
 import { finalizedResult, runOwned } from "../providers/runOwned.js";
@@ -838,17 +838,11 @@ export class GhidraProvider implements AnalysisProviderCandidate {
   }
 }
 
-const refusedConfiguration = (error: ConfigurationError) => {
-  const failure = projectAnalysisError(error);
-  const settings = [...new Set(error.settings.map(({ setting }) => setting))];
-  return {
-    status: "unavailable" as const,
-    code: "open_options_invalid" as const,
-    reason: failure.message,
-    remediation: `Ask the person whether to correct or unset ${settings.join(", ")} in the environment that starts REA (the shell or the MCP client's registration), then restart REA. Unsetting changes how Ghidra analyzes the target.`,
-    diagnostics: { configuration_details: failure.details ?? null },
-  };
-};
+const refusedConfiguration = (error: ConfigurationError) =>
+  refusedLaunchSettings(
+    error,
+    "Unsetting changes how Ghidra analyzes the target.",
+  );
 
 const existingProjectUnsupported = (): ConfigurationError => {
   const constraint =

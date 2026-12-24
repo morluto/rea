@@ -2,7 +2,6 @@ import { execFile, spawn } from "node:child_process";
 import { constants } from "node:fs";
 import {
   access,
-  chmod,
   mkdir,
   readFile,
   readdir,
@@ -16,6 +15,7 @@ import { promisify } from "node:util";
 import { spawn as spawnPty } from "@lydell/node-pty";
 import { describe, expect, it } from "vitest";
 
+import { writeCommandStub, writeExecutable } from "../../fixtures/shellStub.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const execFileAsync = promisify(execFile);
@@ -271,7 +271,7 @@ describe("installer PATH report", () => {
   it("reports an earlier rea installation that shadows the new command", async () => {
     const fixture = await createFixture();
     const oldRea = join(fixture.bin, "rea");
-    await executable(oldRea, "printf '0.2.0\\n'");
+    await writeExecutable(oldRea, "printf '0.2.0\\n'");
     const installDirectory = join(fixture.home, ".local/bin");
     const result = await runInstaller(
       fixture,
@@ -702,17 +702,17 @@ const createFixture = async (): Promise<InstallerFixture> => {
   const installerStderrLog = join(root, "installer.stderr.log");
   await Promise.all([mkdir(home), mkdir(bin), mkdir(temporary)]);
   await Promise.all([
-    executable(
+    writeCommandStub(
       join(bin, "uname"),
       '#!/bin/sh\n[ "$1" = "-m" ] && echo x86_64 || printf \'%s\\n\' "${FAKE_PLATFORM:-Linux}"\n',
     ),
-    executable(
+    writeCommandStub(
       join(bin, "node"),
       `#!/bin/sh
 if [ "$1" = "-p" ]; then printf '%s\n' "\${FAKE_NODE_VERSION:-24.22.1}"; else exec ${shellQuote(process.execPath)} "$@"; fi
 `,
     ),
-    executable(
+    writeCommandStub(
       join(bin, "npm"),
       `#!/bin/sh
 printf '%s\n' "$*" >> "$FAKE_NPM_LOG"
@@ -731,14 +731,14 @@ cp "$FAKE_REA_SOURCE" "$prefix/bin/rea"
 chmod +x "$prefix/bin/rea"
 `,
     ),
-    executable(
+    writeCommandStub(
       join(bin, "curl"),
       `#!/bin/sh
 [ "\${FAKE_CURL_FAIL:-}" = "1" ] && exit 1
 if [ -n "\${FAKE_CURL_BODY:-}" ]; then printf '%s' "$FAKE_CURL_BODY"; else printf '%s' '{"tag_name":"rea-agents-0.3.0"}'; fi
 `,
     ),
-    executable(
+    writeExecutable(
       join(bin, "rea-source"),
       `#!/bin/sh
 printf '%s\n' "$*" >> "$FAKE_REA_LOG"
@@ -748,16 +748,14 @@ printf '%s\n' "$*" >> "$FAKE_REA_LOG"
 exit 0
 `,
     ),
-    ...(await Promise.all(
-      ["chmod", "cp", "dirname", "mkdir", "tr"].map(async (command) => {
-        const target = await hostExecutable(command);
-        if (target === undefined)
-          throw new Error(
-            `The installer test fixture needs ${command} on PATH or in /usr/bin or /bin.`,
-          );
-        await symlink(target, join(bin, command));
-      }),
-    )),
+    ...["chmod", "cp", "dirname", "mkdir", "tr"].map(async (command) => {
+      const target = await hostExecutable(command);
+      if (target === undefined)
+        throw new Error(
+          `The installer test fixture needs ${command} on PATH or in /usr/bin or /bin.`,
+        );
+      await symlink(target, join(bin, command));
+    }),
   ]);
   return { home, bin, temporary, npmLog, reaLog, installerStderrLog };
 };
@@ -780,11 +778,6 @@ const hostExecutable = async (command: string): Promise<string | undefined> => {
     } catch {}
   }
   return undefined;
-};
-
-const executable = async (path: string, source: string): Promise<void> => {
-  await writeFile(path, source);
-  await chmod(path, 0o755);
 };
 
 const installerEnvironment = (
