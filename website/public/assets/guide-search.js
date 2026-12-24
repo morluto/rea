@@ -79,7 +79,7 @@ function initializeGuideSearch() {
         labels.clear();
         labelLocale = language;
       }
-      const matches = guideMatcher(query, normalize, labels);
+      const matches = guideMatcher(query, normalize, labels, language);
 
       for (const guide of guides) {
         const add = (label, fragment = "") => {
@@ -154,14 +154,20 @@ function foldGuideCharacters(text) {
     .replaceAll(/[০-৯]/gu, (digit) => String("০১২৩৪৫৬৭৮৯".indexOf(digit)));
 }
 
-function guideMatcher(query, normalize, labels) {
+function guideMatcher(query, normalize, labels, language) {
   const terms = foldGuideCharacters(query).split(/\s+/).map(normalize);
   if (terms.every((term) => !term)) return () => false;
+  const chinese = /^zh(?:-|$)/i.test(language);
   return (text) => {
     let variants = labels.get(text);
     if (!variants) {
       const folded = foldGuideCharacters(text);
-      const localized = normalize(folded);
+      let localized = normalize(folded);
+      if (chinese)
+        localized = localized.replaceAll(
+          /(?<=\p{Script=Han})\s+|\s+(?=\p{Script=Han})/gu,
+          "",
+        );
       variants = [localized];
       if (localized.includes("ı")) {
         const tools = folded.replaceAll(
