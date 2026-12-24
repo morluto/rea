@@ -103,6 +103,9 @@ occurrence is also charged against `artifact_limits.expanded_bytes`, including
 each hard-link name that serves a shared range, because each one is hashed and
 can be extracted. A limit failure retains
 earlier observations and names the effective control and required increase.
+An `expanded_bytes` refusal before the last record reports
+`reader_limit.lower_bound`, because later members can need more. A refusal
+while serving hard-link names at the final trailer reports `required_value`.
 Retry the same complete archive with the named field raised:
 
 ```sh

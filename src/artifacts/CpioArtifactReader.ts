@@ -195,14 +195,18 @@ export class CpioArtifactReader extends PositionalArtifactReader<
       );
       limitations.push(terminalFailure.message);
     };
-    const expansionLimit = (required: number, at: number) => {
+    const expansionLimit = (
+      required: number,
+      at: number,
+      totalKnown: boolean,
+    ) => {
       endState = "limit";
       endOffset = at;
       terminalFailure = artifactReaderLimitFailure(
         "artifact_limits.expanded_bytes",
         expanded.maximum,
         "bytes",
-        required,
+        totalKnown ? required : { lowerBound: required },
         "memory",
       );
       limitations.push(terminalFailure.message);
@@ -243,7 +247,11 @@ export class CpioArtifactReader extends PositionalArtifactReader<
         : { kind: "padding" };
     };
 
-    const resolveHardLinks = (complete: boolean, at: number): boolean => {
+    const resolveHardLinks = (
+      complete: boolean,
+      at: number,
+      totalKnown: boolean,
+    ): boolean => {
       let admitted = true;
       let pending = 0;
       for (const { aliases, bodies } of hardLinks.values())
@@ -270,7 +278,7 @@ export class CpioArtifactReader extends PositionalArtifactReader<
             }
             admitted = false;
             if (terminalFailure === undefined)
-              expansionLimit(expanded.used + pending, at);
+              expansionLimit(expanded.used + pending, at, totalKnown);
           }
           entries[index] = withoutContents(entry);
         }
@@ -279,7 +287,12 @@ export class CpioArtifactReader extends PositionalArtifactReader<
       return admitted;
     };
 
-    const afterTrailer = async (from: number): Promise<number | undefined> => {
+    const afterTrailer = async (
+      from: number,
+    ): Promise<
+      | { readonly kind: "archive" | "trailing-data"; readonly offset: number }
+      | { readonly kind: "end" }
+    > => {
       let position = from;
       while (position < fileSize) {
         this.assertOpen(signal);
@@ -297,16 +310,10 @@ export class CpioArtifactReader extends PositionalArtifactReader<
           position % 4 === 0 &&
           hasCpioNewcHeader(await readPrefix(position, CPIO_NEWC_HEADER_BYTES))
         )
-          return position;
-        endState = "trailing-data";
-        endOffset = position;
-        limitations.push(
-          `Bytes after the cpio trailer at byte ${String(position)} are not a newc archive and were not read; a Linux initramfs image may continue with a compressed archive here.`,
-        );
-        return undefined;
+          return { kind: "archive", offset: position };
+        return { kind: "trailing-data", offset: position };
       }
-      endState = "trailer";
-      return undefined;
+      return { kind: "end" };
     };
 
     while (offset < fileSize) {
@@ -371,16 +378,24 @@ export class CpioArtifactReader extends PositionalArtifactReader<
           stop("malformed", "cpio trailer declares file bytes", headerOffset);
           break;
         }
-        if (!resolveHardLinks(true, headerOffset)) break;
-        endOffset = next;
         const following = await afterTrailer(next);
-        if (following === undefined) {
-          offset = fileSize;
+        if (!resolveHardLinks(true, headerOffset, following.kind !== "archive"))
           break;
+        endOffset = next;
+        if (following.kind === "archive") {
+          archiveIndex += 1;
+          offset = following.offset;
+          continue;
         }
-        archiveIndex += 1;
-        offset = following;
-        continue;
+        if (following.kind === "trailing-data") {
+          endState = "trailing-data";
+          endOffset = following.offset;
+          limitations.push(
+            `Bytes after the cpio trailer at byte ${String(following.offset)} are not a newc archive and were not read; a Linux initramfs image may continue with a compressed archive here.`,
+          );
+        } else endState = "trailer";
+        offset = fileSize;
+        break;
       }
 
       if (name.kind === "name" && name.bytes.length > this.limits.path_bytes) {
@@ -462,7 +477,11 @@ export class CpioArtifactReader extends PositionalArtifactReader<
         };
         if (fileType === "file") {
           if (!expanded.tryCharge(header.filesize)) {
-            expansionLimit(expanded.used + header.filesize, headerOffset);
+            expansionLimit(
+              expanded.used + header.filesize,
+              headerOffset,
+              false,
+            );
             break;
           }
           if (linkKey !== undefined && header.filesize === 0) {
@@ -501,7 +520,7 @@ export class CpioArtifactReader extends PositionalArtifactReader<
       offset = next;
       endOffset = next;
     }
-    resolveHardLinks(false, endOffset);
+    resolveHardLinks(false, endOffset, true);
 
     if (ambiguousLinkGroups > 0)
       limitations.push(

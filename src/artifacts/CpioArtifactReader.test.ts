@@ -648,10 +648,44 @@ it("stops at the expansion allowance on stored member bytes", async () => {
   expect(refused.failure).toMatchObject({
     readerLimit: {
       parameter: "artifact_limits.expanded_bytes",
-      required_value: 8,
+      lower_bound: 8,
     },
   });
+  expect(
+    (refused.failure as { readerLimit: object }).readerLimit,
+  ).not.toHaveProperty("required_value");
   expect(refused.entries.map((entry) => entry.path)).toEqual(["a"]);
+});
+
+it("reports a hard-link expansion total as a lower bound when another archive follows", async () => {
+  const body = "x".repeat(100);
+  const first = cpioArchive([
+    { name: "alias", mode: CPIO_MODES.file, ino: 9, nlink: 2 },
+    { name: "stored", mode: CPIO_MODES.file, ino: 9, nlink: 2, data: body },
+  ]);
+  const second = cpioArchive([
+    { name: "later", mode: CPIO_MODES.file, data: "y" },
+  ]);
+
+  const refused = await inspect(Buffer.concat([first, second]), undefined, 100);
+  expect(refused.failure).toMatchObject({
+    readerLimit: {
+      parameter: "artifact_limits.expanded_bytes",
+      lower_bound: 200,
+    },
+  });
+  expect(
+    (refused.failure as { readerLimit: object }).readerLimit,
+  ).not.toHaveProperty("required_value");
+  expect(refused.metadata).toMatchObject({ end_state: "limit" });
+
+  const alone = await inspect(first, undefined, 100);
+  expect(alone.failure).toMatchObject({
+    readerLimit: {
+      parameter: "artifact_limits.expanded_bytes",
+      required_value: 200,
+    },
+  });
 });
 
 it("lists a hard link without contents when the walk stops before its bytes", async () => {
