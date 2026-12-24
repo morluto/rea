@@ -64,10 +64,12 @@ import {
   ghidraProfileAnalyzerOptions,
   sameGhidraAnalyzerOptions,
 } from "./GhidraAnalyzerOptions.js";
+import { isGhidraArmSoftFloatTarget } from "./GhidraArmProfile.js";
 import {
   ghidraMipsProfileMismatchReason,
   GHIDRA_MIPS_SOFT_FLOAT_STORAGE,
   ghidraMips1Limitations,
+  ghidraMipsAnalysisThreads,
   ghidraMipsGnuFloatLimitations,
   ghidraMipsSoftFloatFailure,
   ghidraMipsElfImageBase,
@@ -136,6 +138,7 @@ import {
   unverifiedGhidraBuildLimitation,
 } from "./GhidraReleasePolicy.js";
 import { GhidraHeadlessLauncher } from "./GhidraLauncher.js";
+import type { GhidraLaunchPreparation } from "./GhidraLaunchPreparation.js";
 import { attestGhidraNativeLoadImage } from "./GhidraLoadImageAttest.js";
 import type { NativeAotPeResult } from "../domain/native/nativeAotPe.js";
 import { parseContainingProcedureResolution } from "../domain/native/nativeObservation.js";
@@ -199,6 +202,7 @@ export type GhidraProviderClientFactory = (
     Pick<
       GhidraClient,
       | "callToolIfReady"
+      | "cancellationResets"
       | "checkpointRestore"
       | "operationHealthSnapshot"
       | "unsavedCloseReport"
@@ -352,6 +356,7 @@ export const createGhidraProviderClient = (input: {
   readonly admission: GhidraClientAdmission;
   readonly context?: AnalysisClientContext;
   readonly installation: GhidraInstallationInspection;
+  readonly launchPreparation?: GhidraLaunchPreparation;
   readonly signal: AbortSignal;
 }): Result<AnalysisClient, AnalysisError> => {
   const { config, logger, clientFactory, context, installation } = input;
@@ -420,6 +425,21 @@ export const createGhidraProviderClient = (input: {
       ghidraProfileConflict(
         "open_binary",
         "Resolve the soft-float MIPS storage policy into the analysis profile before opening the session.",
+      ),
+    );
+  const analysisThreads = ghidraMipsAnalysisThreads(
+    target,
+    {
+      platform: installation.platform,
+      languageId: committedProfile.parameters.language_id,
+    },
+    config.ghidraAnalyzerOptions,
+  );
+  if (committedProfile.parameters.analysis_threads !== analysisThreads)
+    return err(
+      ghidraProfileConflict(
+        "open_binary",
+        "The committed analysis profile records another Ghidra thread count for this MIPS import; reopen the target to resolve a new profile.",
       ),
     );
   const elfImageBase = ghidraMipsElfImageBase(target);
@@ -693,6 +713,11 @@ export const createGhidraProviderClient = (input: {
             : "ARM and Thumb-2 interworking is analyzed per instruction set state; the ELF float ABI declaration does not change the modeled calling convention.",
         ]
       : []),
+    ...(isGhidraArmSoftFloatTarget(target)
+      ? [
+          "This ELF declares the soft-float ABI, which passes float and double values in integer registers. Ghidra's default ARM model places typed float and double parameters and return values in VFP registers, so check those against the instructions.",
+        ]
+      : []),
     ...(committedProfile.parameters.mips_abi_basis === "inferred-o32-assumption"
       ? [
           "The ELF header declares no ABI field and no ABI flags record was observed; o32 calling conventions are an analysis assumption of this lane, not a declared fact.",
@@ -788,6 +813,9 @@ export const createGhidraProviderClient = (input: {
       ...(installation.javaVmName === undefined
         ? {}
         : { javaVmName: installation.javaVmName }),
+      ...(input.launchPreparation === undefined
+        ? {}
+        : { launchPreparation: input.launchPreparation }),
       bridgeScriptPath: fileURLToPath(
         new URL(
           `../../bridge/ghidra/${GHIDRA_BRIDGE_SOURCES.bridge}`,
@@ -797,6 +825,7 @@ export const createGhidraProviderClient = (input: {
       ...(pspExtension?.success === true
         ? { pspExtension: pspExtension.data }
         : {}),
+      ...(analysisThreads === undefined ? {} : { analysisThreads }),
       ...(softFloat ? { mipsSoftFloat: true as const } : {}),
       ...(call0 ? { xtensaCall0: true as const } : {}),
       ...(elfImageBase === undefined ? {} : { elfImageBase }),
@@ -889,6 +918,9 @@ export const createGhidraProviderClient = (input: {
     ...(elfImageBase === undefined
       ? {}
       : { expectedImageBase: `0x${elfImageBase}` }),
+    ...(analysisThreads === undefined
+      ? {}
+      : { expectedAnalysisThreads: analysisThreads }),
     ...(context === undefined ? {} : { runId: context.runId }),
     logger: logger.child({ layer: "ghidra-bridge" }),
   });
@@ -940,9 +972,7 @@ export const createGhidraProviderClient = (input: {
       signal,
     );
     if (!read.ok)
-      return read.error.cleanupFailure === undefined
-        ? {}
-        : { cleanupFailure: read.error.cleanupFailure };
+      return read.error.cleanupIncomplete ? { cleanupFailure: read.error } : {};
     if (read.value === undefined) return {};
     const { address, fileOffset } = read.value;
     const observed = await client.callTool(
@@ -956,9 +986,9 @@ export const createGhidraProviderClient = (input: {
       signal === undefined ? undefined : { signal },
     );
     if (!observed.ok)
-      return observed.error.cleanupFailure === undefined
-        ? {}
-        : { cleanupFailure: observed.error.cleanupFailure };
+      return observed.error.cleanupIncomplete
+        ? { cleanupFailure: observed.error }
+        : {};
     // This lookup can also resolve a containing function. Only its exact
     // entry can substantiate the candidate derived from LC_MAIN.
     if (observed.value !== address) return {};
@@ -1588,6 +1618,20 @@ export const createGhidraProviderClient = (input: {
     },
     operationHealthSnapshot: () => client.operationHealthSnapshot?.(),
     unsavedCloseReport: () => client.unsavedCloseReport?.() ?? null,
+    sessionResets: () => {
+      const count = client.cancellationResets ?? 0;
+      return count === 0
+        ? []
+        : [
+            {
+              provider_id: committedProfile.provider.id,
+              reason: "active_request_cancelled",
+              count,
+              remediation:
+                "Cancellation forced a Ghidra Program reset. Earlier Evidence is historical. Check the current names, comments and types before reapplying any missing unsaved edits.",
+            },
+          ];
+    },
     runtimeLineageSnapshots: () => {
       const observation = client.runtimeLineage?.() ?? null;
       return observation === null

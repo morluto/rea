@@ -9,6 +9,8 @@ import {
 } from "../../../../src/native/pe/PeCertificates.fixture.js";
 import { appleIpsBytes } from "../../../fixtures/binaryDiagnostics/appleIps.js";
 import { peImportImage } from "../../../fixtures/binaryDiagnostics/peImports.js";
+import { safetensorsFixture } from "../../../fixtures/model/model.js";
+import { pytorchZipFixture } from "../../../fixtures/model/pytorch.js";
 import { peOverlayImage } from "../../../../src/native/pe/PeOverlay.fixture.js";
 import { devicetreeFixture } from "../../../../src/domain/firmware/devicetree.fixture.js";
 import { pythonPycFixture } from "../../../../src/python/PythonPyc.fixture.js";
@@ -37,10 +39,36 @@ const malformedElfMagic: TargetFailureCase = {
   kind: "malformed",
 };
 
+const unsupportedElfMagic: TargetFailureCase = {
+  ...elfMagicOnly,
+  kind: "unsupported",
+};
+
 const truncatedMzHeader: TargetFailureCase = {
   name: "mz-magic-only",
-  kind: "malformed",
+  kind: "truncated",
   bytes: () => Buffer.from("MZ"),
+  facts: {
+    format: "native-binary",
+    field: "header",
+    offset: 0,
+    available_bytes: 2,
+    required_bytes: 28,
+  },
+  identity: true,
+};
+
+const shortForeignPrefix: TargetFailureCase = {
+  name: "short-foreign-prefix",
+  kind: "unrecognized",
+  bytes: () => Buffer.from("MZ"),
+  identity: true,
+};
+
+const shortElfMismatch: TargetFailureCase = {
+  name: "short-elf-mismatch",
+  kind: "unrecognized",
+  bytes: () => Buffer.from([0x7f, 0x00]),
   identity: true,
 };
 
@@ -163,11 +191,19 @@ const fdtTotalsizePastEof = (): Buffer => {
   return bytes.subarray(0, bytes.length - 16);
 };
 
+const safetensorsWeight = (): Buffer =>
+  safetensorsFixture(
+    JSON.stringify({
+      weight: { dtype: "F32", shape: [2], data_offsets: [0, 8] },
+    }).padEnd(64, " "),
+    Buffer.alloc(8),
+  ).bytes;
+
 export default targetFailureReaders([
   {
     operation: "inspect_devicetree",
     cases: [
-      malformedElfMagic,
+      unsupportedElfMagic,
       shortFdtHeader,
       {
         name: "fdt-totalsize-past-eof",
@@ -251,17 +287,20 @@ export default targetFailureReaders([
       },
     ],
   },
-  ...["inspect_elf_notes", "inspect_elf_dependencies"].map((operation) => ({
-    operation,
-    cases: [malformedElfMagic, machoObject],
-  })),
   ...[
+    "inspect_elf_notes",
+    "inspect_elf_dependencies",
     "inspect_elf_debug_link",
     "inspect_elf_unwind_ranges",
     "inspect_kernel_module",
   ].map((operation) => ({
     operation,
-    cases: [truncatedElfHeader, machoObject],
+    cases: [
+      truncatedElfHeader,
+      machoObject,
+      shortForeignPrefix,
+      shortElfMismatch,
+    ],
   })),
   {
     operation: "inspect_elf_unwind_ranges",
@@ -559,16 +598,7 @@ export default targetFailureReaders([
       {
         name: "safetensors-header-cut-short",
         kind: "truncated",
-        bytes: () => {
-          const header = Buffer.from(
-            JSON.stringify({
-              weight: { dtype: "F32", shape: [1], data_offsets: [0, 4] },
-            }).padEnd(64, " "),
-          );
-          const length = Buffer.alloc(8);
-          length.writeBigUInt64LE(BigInt(header.length));
-          return Buffer.concat([length, header]).subarray(0, 20);
-        },
+        bytes: () => safetensorsWeight().subarray(0, 20),
         facts: {
           format: "model",
           offset: 0,
@@ -576,6 +606,40 @@ export default targetFailureReaders([
           available_bytes: 20,
           required_bytes: 72,
         },
+        identity: false,
+      },
+      {
+        name: "safetensors-tensor-data-cut-short",
+        kind: "truncated",
+        bytes: () => safetensorsWeight().subarray(0, 74),
+        facts: {
+          format: "model",
+          offset: 72,
+          field: "tensors.weight.data_offsets",
+          available_bytes: 2,
+          required_bytes: 8,
+        },
+        identity: false,
+      },
+      {
+        name: "pytorch-zip-entry-cut-short",
+        kind: "truncated",
+        bytes: () => pytorchZipFixture().subarray(0, 100),
+        facts: {
+          format: "zip",
+          offset: 0,
+          field: "data",
+          available_bytes: 100,
+          required_bytes: 317,
+        },
+        identity: false,
+      },
+      {
+        name: "pytorch-zip-deferred-entry-cut-short",
+        kind: "truncated",
+        bytes: () =>
+          pytorchZipFixture({ dataDescriptors: true }).subarray(0, 100),
+        facts: { format: "zip", offset: 0, field: "data" },
         identity: false,
       },
     ],

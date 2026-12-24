@@ -74,6 +74,7 @@ import {
   type GhidraConfiguredMaxHeap,
   GhidraLaunchSupportError,
 } from "./GhidraJavaLaunch.js";
+import type { GhidraLaunchPreparation } from "./GhidraLaunchPreparation.js";
 import type { GhidraTransportKind } from "./GhidraTransport.js";
 import {
   snapshotGhidraExtensions,
@@ -257,6 +258,7 @@ export interface GhidraHeadlessLauncherOptions {
   readonly disabledAnalyzers?: readonly string[];
   readonly analyzerOptions?: readonly GhidraAnalyzerOption[];
   readonly decompileTimeoutSeconds?: number;
+  readonly analysisThreads?: number;
   readonly analysisSeeds?: GhidraSeedCommitment;
   readonly analysisExtensions?: readonly GhidraExtension[];
   readonly pspExtension?: GhidraPspExtension;
@@ -267,6 +269,7 @@ export interface GhidraHeadlessLauncherOptions {
   readonly riscvLoadPreparation?: GhidraRiscvLoadPreparation;
   readonly spawnProcess?: typeof spawnOwnedProviderProcess;
   readonly javaLaunch?: typeof ghidraJavaLaunch;
+  readonly launchPreparation?: GhidraLaunchPreparation;
 }
 
 export class GhidraHeadlessLauncher implements GhidraLauncher {
@@ -570,6 +573,10 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
         argumentFileRoot: session.runtimeRoot,
         resourceScope: options.resourceScope,
         arguments: headlessArguments,
+        ...(this.options.analysisThreads === undefined ||
+        packedProgramPath !== undefined
+          ? {}
+          : { analysisThreads: this.options.analysisThreads }),
         environment,
         onStderr: (mode, stderr) => {
           if (stderr === "") return;
@@ -585,6 +592,9 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
             stderr_truncated: bounded.truncated,
           });
         },
+        ...(this.options.launchPreparation === undefined
+          ? {}
+          : { launchPreparation: this.options.launchPreparation }),
         ...(options.signal === undefined ? {} : { signal: options.signal }),
       });
       configuredMaxHeap =
@@ -1161,13 +1171,6 @@ export const ghidraHeadlessArguments = (
           options.riscvLoadPreparation.reservation.address,
           options.riscvLoadPreparation.reservation.size,
         ]),
-    ...(options.seedPath === undefined
-      ? []
-      : [
-          "-preScript",
-          scriptPath.join(bridgeDirectory, GHIDRA_BRIDGE_SOURCES.applySeeds),
-          options.seedPath,
-        ]),
     ...(options.disabledAnalyzersPath === undefined
       ? []
       : [
@@ -1187,6 +1190,13 @@ export const ghidraHeadlessArguments = (
             GHIDRA_BRIDGE_SOURCES.analyzerOptions,
           ),
           options.analyzerOptionsPath,
+        ]),
+    ...(options.seedPath === undefined
+      ? []
+      : [
+          "-preScript",
+          scriptPath.join(bridgeDirectory, GHIDRA_BRIDGE_SOURCES.applySeeds),
+          options.seedPath,
         ]),
     ...(existing !== undefined ||
     options.packedProgramPath !== undefined ||

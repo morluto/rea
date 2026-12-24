@@ -7,7 +7,11 @@ import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.j
 import { JadxSession } from "../../../src/android/JadxSession.js";
 import { createJadxProtocolFixture } from "../../fixtures/android/jadx.js";
 import { access, open } from "node:fs/promises";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import {
+  Client,
+  InMemoryTransport,
+  SdkErrorCode,
+} from "@modelcontextprotocol/client";
 import { expect, it as test, vi } from "vitest";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { parseBinaryTarget } from "../../../src/application/BinaryTargetResolver.js";
@@ -18,6 +22,43 @@ import { createJadxStartupFixture as setup } from "../../fixtures/android/jadxSt
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
 const it = test.skipIf(process.platform === "win32");
+
+it("identifies a stalled JADX initialization separately from an operation timeout", async () => {
+  const f = await setup();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const pending = f.service.execute("inspect_android_package", {
+      path: f.apk,
+    });
+    await f.request;
+    await vi.advanceTimersByTimeAsync(30_000);
+    f.release();
+    const result = await pending;
+    if (result.ok) throw new Error("Expected the handshake to time out");
+    expect(result.error).toMatchObject({
+      _tag: "AnalysisCapabilityUnavailableError",
+      cause: { code: SdkErrorCode.RequestTimeout },
+      capturedOutput: { stderr: "late startup diagnostic" },
+    });
+    const projected = projectAnalysisError(result.error);
+    expect(projected).toMatchObject({
+      details: {
+        provider_id: "jadx",
+        diagnostics: { phase: "startup_handshake", timeout_ms: 30_000 },
+      },
+    });
+    expect(projected.details).not.toHaveProperty("limit");
+    expect(projected.message).toContain("handshake");
+    expect(projected.remediation.action).toContain("engine.jar");
+    expect(result.error.partialObservation).toMatchObject({ calls: [] });
+    await expect(access(f.workspace()!)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  } finally {
+    vi.useRealTimers();
+    f.release();
+  }
+});
 
 it.each(["exit", "process", "stdout", "protocol"])(
   "retains %s failure and final diagnostics when cancellation arrives during cleanup",
@@ -30,7 +71,7 @@ it.each(["exit", "process", "stdout", "protocol"])(
       { signal: controller.signal },
     );
     await f.request;
-    const physical = new Error("controlled physical startup failure");
+    const physical = new Error("Request timed out");
     if (kind === "exit") f.process.exit();
     else if (kind === "process") f.process.emit("error", physical);
     else if (kind === "stdout") f.process.stdout.emit("error", physical);
@@ -57,9 +98,9 @@ it.each(["exit", "process", "stdout", "protocol"])(
       provider_id: "jadx",
       operation: "inspect_android_package",
     });
-    expect(projectAnalysisError(result.error).message).not.toContain(
-      "Select a full JDK",
-    );
+    const projected = projectAnalysisError(result.error);
+    expect(projected.details).not.toHaveProperty("diagnostics.phase");
+    expect(projected.message).not.toContain("Select a full JDK");
     await expect(access(f.workspace()!)).rejects.toMatchObject({
       code: "ENOENT",
     });

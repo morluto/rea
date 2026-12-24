@@ -4,8 +4,27 @@ import { pathToFileURL } from "node:url";
 
 import { runSettledConcurrent } from "./lib/verify-package-core.mjs";
 
+const isActionsRunner = (environment, os) =>
+  environment.GITHUB_ACTIONS === "true" && environment.RUNNER_OS === os;
+
+export const packageInstallEnvironment = (environment) =>
+  isActionsRunner(environment, "macOS")
+    ? { ...environment, UV_THREADPOOL_SIZE: "4" }
+    : environment;
+
+export const tarballEnvironment = (environment) =>
+  isActionsRunner(environment, "macOS") ||
+  (isActionsRunner(environment, "Linux") && environment.RUNNER_ARCH === "ARM64")
+    ? {
+        ...environment,
+        NODE_OPTIONS: ["--max-semi-space-size=16", environment.NODE_OPTIONS]
+          .filter(Boolean)
+          .join(" "),
+      }
+    : environment;
+
 export async function verifyPackageInstall({
-  tarball,
+  installSpec,
   prefix,
   workspace,
   environment,
@@ -32,27 +51,27 @@ export async function verifyPackageInstall({
 
   const cli = join(prefix, "bin", "rea");
   const packageRunnerCli = join(prefix, "bin", "rea-agents");
-  const verifyInstalledPackage = async () => {
-    await commands.execNpm(
+  const npmEnvironment = tarballEnvironment(environment);
+  const installEnvironment = packageInstallEnvironment(npmEnvironment);
+  const install = (destination, ...options) =>
+    commands.execNpm(
       [
         "install",
         "--global",
         "--ignore-scripts",
-        "--omit=dev",
+        ...options,
         "--no-audit",
         "--no-fund",
-        "--install-strategy=nested",
         "--prefix",
-        prefix,
-        tarball,
+        destination,
+        installSpec,
       ],
-      { env: environment },
+      { env: installEnvironment },
     );
-    if (
-      !(await commands.run(packageRunnerCli, ["--help"], environment)).includes(
-        "setup",
-      )
-    )
+  const verifyInstalledPackage = async () => {
+    await install(prefix, "--omit=dev", "--install-strategy=nested");
+    const help = await commands.run(packageRunnerCli, ["--help"], environment);
+    if (!help.includes("setup"))
       throw new Error("packaged rea-agents alias did not expose setup");
     const processCaptureCapability = await readInstalledCapability(prefix);
     if (processCaptureCapability.available !== true)
@@ -62,21 +81,7 @@ export async function verifyPackageInstall({
   };
   const verifyWithoutOptionalPty = async () => {
     const noOptionalPrefix = join(workspace, "prefix-no-optional");
-    await commands.execNpm(
-      [
-        "install",
-        "--global",
-        "--ignore-scripts",
-        "--prefer-offline",
-        "--omit=optional",
-        "--no-audit",
-        "--no-fund",
-        "--prefix",
-        noOptionalPrefix,
-        tarball,
-      ],
-      { env: environment },
-    );
+    await install(noOptionalPrefix, "--prefer-offline", "--omit=optional");
     const noOptionalCli = join(noOptionalPrefix, "bin", "rea");
     await rm(
       join(
@@ -99,7 +104,7 @@ export async function verifyPackageInstall({
       );
   };
   const repack = () =>
-    verifyInstalledPackageCanRepack(commands, prefix, environment);
+    verifyInstalledPackageCanRepack(commands, prefix, npmEnvironment);
   if (process.platform === "linux") {
     await runSettledConcurrent(
       [

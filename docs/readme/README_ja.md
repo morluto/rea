@@ -115,6 +115,8 @@ REA で面白いものを調べましたか？対象、あなたの質問、わ�
 
 REA は、ネイティブバイナリ、JavaScript や Electron のアプリ、ウェブサイト、.NET アセンブリ、Android アプリ、ファームウェア、記録した実行時やネットワークの動きを扱えます。[対応する対象と要件](../reference/supported-targets.md)と[ガイド](https://rea.tools/ja/guides/)を参照してください。
 
+エージェントは、実行中のプログラムの中を見ることもできます。たとえば Frida、または Linux の GDB や Rizin を使って、そのメモリを読み取れます。
+
 <a id="choosing-a-deep-analysis-provider"></a>
 
 ネイティブのデコンパイルには、対象の形式とホスト OS に対応したプロバイダーを選んでください。[詳細分析プロバイダーの選び方](../reference/supported-targets.md#choosing-a-deep-analysis-provider)を参照してください。すでに Ghidra や IDA を使っている方は、[AI エージェントで Ghidra や IDA を使う](https://rea.tools/ja/guides/ghidra-ida-ai-agent/)を参照してください。

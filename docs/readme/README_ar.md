@@ -147,6 +147,9 @@ npx rea-agents setup
 [التنسيقات المدعومة والمتطلبات](../reference/supported-targets.md) و
 [الأدلة](https://rea.tools/ar/guides/).
 
+ويمكن لوكيلك أيضًا أن ينظر داخل برنامج أثناء تشغيله، مثلًا لقراءة ذاكرته،
+باستخدام Frida، أو باستخدام GDB أو Rizin على Linux.
+
 <a id="choosing-a-deep-analysis-provider"></a>
 
 لفك تجميع الشيفرة الأصلية، اختر موفّرًا يدعم تنسيق هدفك ونظام تشغيل جهازك.

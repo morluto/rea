@@ -505,6 +505,23 @@ it("preserves earlier entries when a later member is truncated", async () => {
   ]);
 });
 
+it("reports a cut BSD name as invalid instead of over the name limit", async () => {
+  const result = await inspect(
+    arFile(arMember("first.o/", "ok"), arMember("#1/6", "x", 7)),
+    { ...DEFAULT_AR_READER_LIMITS, name_bytes: 5 },
+  );
+  expect(result.failure).toBeUndefined();
+  expect([...result.contents]).toEqual([["first.o", "ok"]]);
+  expect(result.coverage).toMatchObject([
+    {
+      status: "unknown",
+      limitations: [
+        expect.stringContaining("Invalid or unsupported BSD ar name"),
+      ],
+    },
+  ]);
+});
+
 it("keeps thin external paths as declarations without opening their files", async () => {
   const result = await inspect(
     Buffer.concat([
@@ -809,5 +826,62 @@ it("retains readable members and inventory facts before a truncated ar header", 
         ]),
       },
     },
+  });
+});
+
+it("keeps a complete final ar payload when only the alignment byte is missing", async () => {
+  const archive = arFile(
+    arMember("first.o/", "ok"),
+    arMember("#1/6", "last.oabc"),
+  );
+  const unpadded = await inspect(archive.subarray(0, -1));
+  expect([...unpadded.contents]).toEqual([
+    ["first.o", "ok"],
+    ["last.o", "abc"],
+  ]);
+  expect(unpadded.coverage).toMatchObject([
+    {
+      status: "unknown",
+      limitations: [expect.stringContaining("padding byte")],
+    },
+  ]);
+  const cut = await inspect(archive.subarray(0, -2));
+  expect([...cut.contents]).toEqual([["first.o", "ok"]]);
+  expect(cut.coverage).toMatchObject([
+    {
+      status: "unknown",
+      limitations: [expect.stringContaining("Truncated ar member")],
+    },
+  ]);
+});
+it("retains both members and reports the first unexpected ar alignment byte", async () => {
+  const first = arMember("first.o/", "x");
+  const second = arMember("#1/6", "last.oabc");
+  const archive = arFile(first, second);
+  archive[69] = 0x41;
+  archive[archive.length - 1] = 0xff;
+  const result = await inspect(archive);
+  expect([...result.contents]).toEqual([
+    ["first.o", "x"],
+    ["last.o", "abc"],
+  ]);
+  expect(result.coverage).toEqual([
+    {
+      status: "unknown",
+      limitations: [
+        "Unexpected ar member padding at byte 69. The byte is outside the stored member.",
+      ],
+    },
+  ]);
+});
+
+it("keeps zero-filled ar alignment complete and checks the next odd member", async () => {
+  const archive = arFile(arMember("first.o/", "x"), arMember("last.o/", "y"));
+  archive[69] = 0;
+  expect((await inspect(archive)).coverage[0]?.status).toBe("complete");
+  archive[archive.length - 1] = 0x41;
+  expect((await inspect(archive)).coverage[0]).toMatchObject({
+    status: "unknown",
+    limitations: [expect.stringContaining("byte 131")],
   });
 });

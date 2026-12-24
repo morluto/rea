@@ -16,7 +16,7 @@ import {
   ZIP_READER_OPTIONS,
   Zip64TailReader,
   zipEntryPath,
-  zipListingCoverage,
+  zipMemberCoverage,
 } from "../../resources/index.js";
 import {
   DAMAGED_ZIP_ENTRY,
@@ -211,7 +211,7 @@ export const readZipMemberBytes = async (
           bytes.subarray(offset, Math.min(bytes.length, offset + length)),
         ),
     );
-    if (zipListingCoverage(account).status !== "complete")
+    if (zipMemberCoverage(account).status !== "complete")
       return err(UNREADABLE_ZIP);
     for await (const entry of opened.reader.getEntriesGenerator({
       decodeText: decodeZipEntryText,

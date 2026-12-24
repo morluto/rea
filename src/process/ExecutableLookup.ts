@@ -5,7 +5,10 @@ import { isAbsolute, sep } from "node:path";
 
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
-import { posixPathCandidates } from "./executableSearch.js";
+import {
+  posixPathCandidates,
+  windowsPathCandidates,
+} from "./executableSearch.js";
 import { fileDeadline } from "./FileDeadline.js";
 import { reportedSystemCode } from "../kernel/reportedSystemCode.js";
 
@@ -35,6 +38,7 @@ export type ExecutableLookup =
       };
     }
   | { readonly status: "no-working-directory"; readonly cause: unknown }
+  | { readonly status: "invalid-search-extension"; readonly extension: string }
   | {
       readonly status: "interrupted";
       readonly by: "cancellation" | "deadline";
@@ -54,7 +58,7 @@ export interface ExecutableLookupBounds {
 export const lookupExecutable = async (
   command: string,
   workingDirectory: () => string,
-  searchPath: string | undefined,
+  searchEnvironment: Readonly<NodeJS.ProcessEnv>,
   bounds: ExecutableLookupBounds = {},
 ): Promise<ExecutableLookup> => {
   const {
@@ -106,13 +110,20 @@ export const lookupExecutable = async (
             },
           }),
     });
-    for (const { candidate, entry, unnamed } of searchCandidates(
+    for (const search of searchCandidates(
       command,
       explicit,
-      searchPath,
+      searchEnvironment,
       readCwd,
       located,
+      platform,
     )) {
+      if ("invalidExtension" in search)
+        return {
+          status: "invalid-search-extension",
+          extension: search.invalidExtension,
+        };
+      const { candidate, entry, unnamed } = search;
       if (candidate === undefined)
         return { status: "no-working-directory", cause: unnamed.cause };
       const by = deadline.ended;
@@ -169,9 +180,10 @@ export const lookupExecutable = async (
 function* searchCandidates(
   command: string,
   explicit: boolean,
-  searchPath: string | undefined,
+  searchEnvironment: Readonly<NodeJS.ProcessEnv>,
   readCwd: () => string,
   located: (path: string) => string,
+  platform: NodeJS.Platform,
 ): Generator<
   | {
       readonly candidate: string;
@@ -183,6 +195,7 @@ function* searchCandidates(
       readonly entry: string;
       readonly unnamed: { readonly cause: unknown };
     }
+  | { readonly invalidExtension: string }
 > {
   if (explicit) {
     try {
@@ -192,9 +205,27 @@ function* searchCandidates(
     }
     return;
   }
+  if (platform === "win32") {
+    let workingDirectory: string;
+    try {
+      workingDirectory = readCwd();
+    } catch (cause) {
+      yield { candidate: undefined, entry: "", unnamed: { cause } };
+      return;
+    }
+    const search = windowsPathCandidates(command, searchEnvironment, {
+      cwd: workingDirectory,
+    });
+    if (!search.ok) {
+      yield { invalidExtension: search.error.extension };
+      return;
+    }
+    for (const { path } of search.value) yield { candidate: path, entry: path };
+    return;
+  }
   for (const { path, entry, unresolved } of posixPathCandidates(
     command,
-    searchPath ?? "/usr/bin:/bin",
+    searchEnvironment.PATH ?? "/usr/bin:/bin",
     {
       relativeEntries: "resolve",
       workingDirectory: readCwd,

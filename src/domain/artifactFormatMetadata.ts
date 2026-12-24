@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { arEntryMetadataSchema, arMetadataSchema } from "./arFormat.js";
 import {
+  jarEntryMetadataSchema,
+  jarManifestMetadataSchema,
+} from "./formatMetadata/jarMetadata.js";
+import {
   applePefEntryMetadataSchema,
   applePefMetadataSchema,
 } from "./formatMetadata/applePefMetadata.js";
@@ -122,6 +126,7 @@ import {
 import {
   swfBinaryDataMetadataSchema,
   swfMetadataSchema,
+  swfScriptMetadataSchema,
 } from "./formatMetadata/swfMetadata.js";
 import {
   mqlProgramEntryMetadataSchema,
@@ -133,7 +138,10 @@ import {
 } from "./luaBytecode.js";
 import { ndsEntryMetadataSchema, ndsMetadataSchema } from "./ndsRom.js";
 
+import { jvmClassMetadataSchema } from "./formatMetadata/jvmClassMetadata.js";
+
 export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
+  jvmClassMetadataSchema,
   godotPckMetadataSchema,
   godotPckEntryMetadataSchema,
   unityFsMetadataSchema,
@@ -144,6 +152,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   tarEntryMetadataSchema,
   arMetadataSchema,
   arEntryMetadataSchema,
+  jarManifestMetadataSchema,
+  jarEntryMetadataSchema,
   dotnetResourcesMetadataSchema,
   dotnetResourcesEntryMetadataSchema,
   dotnetAssemblyMetadataSchema,
@@ -195,6 +205,7 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   fitMetadataSchema,
   fitImageMetadataSchema,
   swfMetadataSchema,
+  swfScriptMetadataSchema,
   swfBinaryDataMetadataSchema,
   image4EntryMetadataSchema,
   image4MetadataSchema,
@@ -269,10 +280,12 @@ const declarationsByKind: {
       }
     | string;
 } = {
+  "jvm-class":
+    "The name, version, flags and counts come from the original class bytes, which content comparison covers.",
   "godot-pck":
     "Its fields come from the pack's own bytes, which content comparison covers.",
   "godot-pck-entry":
-    "index and declared_offset are layout; flags and md5_status repeat occurrence facts; source_path spells Godot's lookup path in a version-dependent way. docs/godot-pck.md gives the evidence.",
+    "index and declared_offset are layout; md5_status and the encryption flag repeat occurrence facts; the delta flag says how to read the stored bytes, which content comparison covers; source_path spells Godot's lookup path in a version-dependent way. docs/godot-pck.md gives the evidence.",
   unityfs:
     "Its fields come from the bundle's own bytes, which content comparison covers.",
   "unityfs-entry": declaredFields("source_path", "flags"),
@@ -297,6 +310,13 @@ const declarationsByKind: {
         : {}),
     }),
   },
+  "jar-entry": {
+    ...declaredFields("stored_name"),
+    unreadable: (metadata) =>
+      metadata.stored_name === null ? ["stored_name"] : [],
+  },
+  "jar-manifest":
+    "The manifest status and multi-release declaration come from ZIP directory and member bytes, which content comparison covers.",
   "dotnet-resources":
     "The headers, type table and hash checks come from the resource set's own bytes, which content comparison covers.",
   "dotnet-resources-entry": declaredFields(
@@ -528,6 +548,25 @@ const declarationsByKind: {
   "mega-drive-rom-entry":
     "Its role is in its path and its image offset is layout; content comparison covers its bytes.",
   swf: "The carrier and normalized digests identify the stored file and its decoded representation. Content comparison covers stored bytes.",
+  "swf-script": {
+    declaration: ({
+      tag_code,
+      init_sprite_id,
+      timeline,
+      clip,
+      button,
+      abc_flags,
+      abc_name,
+    }) => ({
+      tag_code,
+      init_sprite_id,
+      timeline: timeline ?? null,
+      clip: clip ?? null,
+      button: button ?? null,
+      abc_flags,
+      abc_name,
+    }),
+  },
   "swf-binary-data": declaredFields("symbol_names"),
   fit: "Its fields come from the FIT's own bytes, which content comparison covers.",
   mcuboot:

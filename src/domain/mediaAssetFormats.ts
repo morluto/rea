@@ -36,7 +36,15 @@ export const hasOggOpusHeader = (
   prefix: Uint8Array,
   fileSize: number,
 ): boolean => {
-  if (!matchesMagic(prefix, OGG_CAPTURE)) return false;
+  const endsInsideCaptureMagic =
+    prefix.length > 0 &&
+    prefix.length === fileSize &&
+    prefix.length < OGG_CAPTURE.length &&
+    OGG_CAPTURE.subarray(0, prefix.length).every(
+      (byte, index) => prefix[index] === byte,
+    );
+  if (!matchesMagic(prefix, OGG_CAPTURE) && !endsInsideCaptureMagic)
+    return false;
   const atFileEnd = prefix.length >= fileSize;
   const version = prefix[4];
   if (version !== undefined && version !== 0) return false;

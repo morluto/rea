@@ -2,7 +2,6 @@ import { BinaryFormatFailure, BinaryReader } from "../binaryContainer.js";
 import type { Devicetree } from "./devicetree.js";
 
 export const FDT_MAX_HEADER_BYTES = 40;
-const FDT_MAGIC = 0xd00dfeed;
 
 const malformed = (detail: string): never => {
   throw new BinaryFormatFailure("malformed", detail);
@@ -23,9 +22,24 @@ const truncatedHeader = (availableBytes: number, requiredBytes: number) => {
   );
 };
 
+const FDT_MAGIC_BYTES = Buffer.from([0xd0, 0x0d, 0xfe, 0xed]);
+
+const startsWithDevicetreeMagic = (bytes: Buffer): boolean =>
+  bytes.length > 0 &&
+  bytes
+    .subarray(0, FDT_MAGIC_BYTES.length)
+    .equals(FDT_MAGIC_BYTES.subarray(0, bytes.length));
+
+export const hasDevicetreeMagicOnly = (
+  prefix: Buffer,
+  fileSize: number,
+): boolean =>
+  prefix.length === fileSize &&
+  prefix.length <= FDT_MAGIC_BYTES.length &&
+  startsWithDevicetreeMagic(prefix);
+
 export const hasDevicetreeMagic = (prefix: Buffer): boolean =>
-  prefix.length >= 4 &&
-  new BinaryReader(prefix, false, "devicetree").u32(0) === FDT_MAGIC;
+  prefix.length >= FDT_MAGIC_BYTES.length && startsWithDevicetreeMagic(prefix);
 
 type DevicetreeHeader = Devicetree["header"];
 
@@ -36,18 +50,15 @@ export const readDevicetreeHeader = (
   structureEnd: number;
   reservationEnd: number;
 } => {
-  if (bytes.length < FDT_MIN_HEADER_BYTES) {
-    if (!hasDevicetreeMagic(bytes))
-      malformed("Not a flattened devicetree blob");
-    truncatedHeader(bytes.length, FDT_MIN_HEADER_BYTES);
-  }
-  const reader = new BinaryReader(bytes, false, "devicetree");
-  const magic = reader.u32(0);
-  if (magic !== FDT_MAGIC)
+  if (!startsWithDevicetreeMagic(bytes))
     throw new BinaryFormatFailure(
       "unsupported",
       "Not a flattened devicetree blob",
     );
+  if (bytes.length < FDT_MIN_HEADER_BYTES)
+    truncatedHeader(bytes.length, FDT_MIN_HEADER_BYTES);
+  const reader = new BinaryReader(bytes, false, "devicetree");
+  const magic = reader.u32(0);
   const version = reader.u32(20);
   const lastCompatibleVersion = reader.u32(24);
   if (version < 16 || (version > 17 && lastCompatibleVersion > 17))

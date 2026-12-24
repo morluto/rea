@@ -25,6 +25,13 @@ and original zero-based producer ordinals; duplicate or out-of-range selections
 are input errors. Every record is validated before selection, so selecting one
 entry does not hide a malformed entry elsewhere.
 
+A capture view's `offset` counts rows in the selected Evidence. For the
+`--record 2 --record 0` example above, request one row at a time with
+`limit: 1`. At `offset: 0`, `normalized_result.items[0].ordinal` is `2` and
+its `location.pointer` is `/log/entries/2`. At `offset: 1`, the ordinal is
+`0` and the pointer is `/log/entries/0`. Use the pointer to locate the
+request in the HAR and the offset to advance through the view.
+
 For agent discovery over MCP, request `detail: "summary"`. REA retains the
 complete selected Evidence in the session and returns identity and counts.
 Use `normalized_result.parent_evidence_id` with `inspect_analysis_view`:
@@ -48,6 +55,32 @@ row limit to fit the 1 MiB page budget. Continue from `coverage.next_offset`
 until it is null. `total_records` counts the original
 capture while `retained_records` and page coverage count records in the parent.
 An exhausted page does not establish absence from unselected records.
+
+Check `reported.request.url` before sharing a HAR preview. The preview
+omits the separate `queryString` array, but a URL such as
+`https://example.test/search?q=sample` still includes the query value.
+To exclude the literal `sample`, inspect the original capture again.
+
+```sh
+rea inspect-web-network-capture session.har har --sensitive-value sample --detail complete --json
+```
+
+Page the new Evidence. Both preview and complete rows now show
+`reported.request.url: null`. When the HAR also records `sample` as the
+first query value, the complete row keeps the name `q` and sets its value
+to `null`. Check the row's `redactions` for `/request/url` and
+`/request/queryString/0/value` to distinguish these exclusions from
+missing data.
+
+Check how each field spells the value. If the query array stores
+`sample phrase` and the URL contains `?q=sample%20phrase`, passing only
+`--sensitive-value 'sample phrase'` clears the array value and leaves
+the encoded URL visible. Supply both spellings and verify both pointers
+before sharing the result.
+
+```sh
+rea inspect-web-network-capture session.har har --sensitive-value 'sample phrase' --sensitive-value 'sample%20phrase' --detail complete --json
+```
 
 Views do not reopen the file or rerun its decoder. They remain historical
 Evidence if the source changes or disappears; inspect the capture again to
@@ -116,7 +149,7 @@ The observed mitmproxy 12.2.3/12.3.1 `SaveHar` profile can emit `postData.text: 
 for a missing request body. REA preserves that reported null, omitting the
 optional field only from its validation copy for this exact producer profile;
 it does not invent an empty string or body bytes.
-The observed Playwright 1.58.2, 1.64.1 and 1.65.1 profiles can report a bracketed IPv6
+The observed Playwright 1.58.2, 1.64.1, 1.65.1 and 1.65.2 profiles can report a bracketed IPv6
 `serverIPAddress`, forwarded from Chromium's `remoteIPAddress` through
 [Playwright's HAR tracer](https://github.com/microsoft/playwright/blob/v1.64.1/packages/playwright-core/src/server/har/harTracer.ts).
 Chromium DevTools exports (declared as `WebInspector` `537.36`, the frozen
@@ -134,10 +167,30 @@ starts empty. REA retains that empty value in reported Evidence, omits the
 optional field only from its validation copy for this declared producer, and
 adds a record limitation that the server address is unknown. Other producers'
 empty addresses remain validation failures.
-The observed Playwright 1.64.1 and 1.65.1 profiles can retain `-1` for mandatory
+Safari exports, declared as `WebKit Web Inspector` `605.1.15` or `1.0`, report
+`expires` as `""` for a response cookie without an expiry date:
+[the WebKit HAR writer](https://github.com/WebKit/WebKit/blob/35617c1d20f05dcbc0ebcbb326d29723edc30105/Source/WebInspectorUI/UserInterface/Controllers/HARBuilder.js)
+formats a missing date as an empty string. REA retains that value in reported
+Evidence, omits the optional field only from its validation copy for these
+declared producers, and adds a record limitation. An empty `expires` does not
+prove a session cookie. Before
+[a fix in December 2026](https://commits.webkit.org/328217@main), some WebKit
+versions also wrote it when `Set-Cookie` had only `Max-Age`, and the declared
+version does not tell these cases apart. REA excludes `Set-Cookie` values from the report, so
+check that header in the original file. Empty values from other producers or on
+request cookies, and other invalid dates, remain validation failures.
+The observed Playwright 1.64.1, 1.65.1 and 1.65.2 profiles can retain `-1` for mandatory
 timings on failed requests. REA keeps those values and the failure, replacing
-`-1` with zero only in the disposable validation copy when `_failureText` is
-nonempty.
+`-1` with zero only in the disposable validation copy when
+`response._failureText` is nonempty.
+
+A request can fail after the headers arrive. For example, a Playwright
+1.65.1 entry can report `response.status: 200` alongside
+`response._failureText: "net::ERR_CONTENT_LENGTH_MISMATCH"` and
+`timings.receive: -1`. Check the record's `limitations` before treating the
+transfer as complete or counting the receive time as zero. With an empty
+failure string, the same timing fails validation at
+`/log/entries/0/timings/receive` for the first entry.
 
 Native mitmproxy decoding requires a caller-supplied **mitmdump 12.3.1 on
 Linux**. Set its absolute executable path:
@@ -171,6 +224,14 @@ MCP uses the same `capture_path`, `format: "saz"`, and optional
 requests, `_s.txt` responses, and `_m.xml` metadata by filename stem. Archive
 member names identify the source; zero-based ordinals follow each session's
 first member in ZIP directory order, not its numeric ID or capture time.
+
+If a request and response appear in separate records, compare their
+`reported.session_id` strings. REA preserves leading zeros in the decimal
+filename stem. For example, `raw/01_c.txt` and `raw/1_s.txt` produce two
+records, each missing the other half. Pairing `raw/01_c.txt` with
+`raw/01_s.txt` produces one record. An unrecognized file under `raw/`,
+such as `raw/notes.txt`, causes the entire archive to be rejected even
+when you select a single record.
 
 HTTP fields and ordered duplicate headers are retained, with stored body bytes
 in binary sidecars. Bodies are not dechunked or decompressed. Metadata is an
@@ -265,7 +326,22 @@ MCP accepts the same choices as `protobuf: {schema: {descriptor_set_path:
 `record_ordinals`. Optional `body_pointers` batch-select exact binary pointers;
 `framing` can explicitly select `raw`, `grpc`, `grpc-web` or `grpc-web-text`
 when MIME metadata is unavailable. CLI exposes `--protobuf-body-pointer` and
-`--protobuf-framing`. Filters never invent bytes excluded by source redaction. Decoding an extra
+`--protobuf-framing`.
+
+For HAR, copy the record-relative pointer from `binary_fields[].pointer`.
+For example, to decode a retained Protobuf response in the second entry, use:
+
+```sh
+rea inspect-web-network-capture session.har har --record 1 \
+  --protobuf-body-pointer /response/content/text --detail complete --json
+```
+
+The record's `location.pointer` is `/log/entries/1`. Prepending it to the
+body pointer selects no matching body. Even then, `protobuf_coverage.status`
+can be `complete` for the selected records. Check the returned record's
+`protobuf[].pointer` to verify which bodies were decoded.
+
+Filters never invent bytes excluded by source redaction. Decoding an extra
 base64 layer also checks explicit exclusions; newly recognized trailer
 credentials exclude the entire affected binary sidecar and its reported
 encoding, preserving a redaction coordinate instead of a credential digest.
@@ -348,8 +424,10 @@ not register or wrap the Fiddler MCP server.
 ## Reading the evidence
 
 - `artifact` identifies the caller-selected file and stable snapshot digest.
-- `records` preserve producer order/ordinals and original JSON pointers, byte
-  ranges, or SAZ member names. No live browser transaction or scenario IDs are invented.
+- `records` follow the requested order when you select records and producer
+  order otherwise. Each record keeps its producer ordinal and original JSON
+  pointer, byte range, or SAZ member name. No live browser transaction or
+  scenario IDs are invented.
 - `reported` retains the producer's fields. HAR container metadata is returned
   separately, with `log.entries` replaced by `null` and `records_pointer`
   identifying the record collection. This is an inspection representation,
@@ -374,6 +452,13 @@ not register or wrap the Fiddler MCP server.
   multipart body. Native byte fields also have an exact UTF-8 display view
   when valid; binary sidecars establish their actual representation. Native
   missing content and empty content remain distinct.
+- For HAR responses marked `encoding: "base64"`, REA removes spaces, tabs,
+  carriage returns and line feeds before checking for canonical base64.
+  For example, `"Y Q=\n="` stays as reported in `response.content.text`,
+  while `binary_fields[].content_base64` contains `YQ==` for the single byte
+  `a`. Missing padding (`YQ`) or nonzero padding bits (`YR==`) cause
+  `invalid_request` even if `--record` selects a different entry. Check
+  `/response/content/text` across the capture when diagnosing this error.
 - `redactions` identify known transport authentication exclusions and explicit
   sensitive-value exclusions. Redacted byte fields retain neither original
   bytes nor their digest. Unknown extension names and token-looking query
@@ -433,6 +518,16 @@ them by record and side. Names do not establish sensitivity, so nothing is exclu
 them; declare the values as sensitive to exclude them. Other capture formats
 are not scanned.
 
+When a HAR request records both `postData.text` and `postData.params`,
+the name scan uses one representation. For example, suppose the first
+request has `mimeType: "application/json"` and a parameter named
+`api_key` with a nonempty value. With `text: ""`, the scan falls back
+to the parameter list and reports `record 0 request /api_key`. With
+`text: "{}"`, it scans the JSON object instead. The parameter remains
+in `normalized_result.records[0].reported.request.postData.params`
+even though it no longer triggers a warning. Review both representations
+before sharing a capture.
+
 Historical evidence does not prove runtime attribution, execution or deployment
 authenticity. Mitmproxy messages are upstream-assembled messages, not recovered
 wire fragments. Native dictionary duplicate keys have the unchanged upstream
@@ -455,6 +550,13 @@ ordinals follow the parent's selected record order and occur once per record.
 For `/products?category=books&page=1` and
 `/products?category=games&sort=price`, names are `category`, `page` and `sort`.
 Query values and fragments are not copied into this inventory.
+
+The name inventory reads the query in `reported.request.url`. It does
+not merge names from the HAR `request.queryString` array. For example,
+suppose record 0 requests `/items?tag=a&tag=b` and record 1 requests
+`/items` on the same origin with the same method. Even if both arrays list
+`page`, the group reports only `{ "name": "tag", "record_ordinals": [0] }`.
+Check the complete parent records for differences between the two fields.
 
 Names use WHATWG `URLSearchParams` form-query decoding: literal `+` becomes
 space, `%2B` becomes `+`, percent escapes decode as UTF-8, and empty names are
@@ -638,13 +740,6 @@ CLI uses the same comparison and standard Evidence publication. Put
 `application`, `capture` and optional `origin` in the input JSON; delivery uses
 flags.
 
-MCP defaults to `detail: "summary"`. It retains the complete comparison and
-returns counts and source coverage instead of the full report; page the
-retained parent through `inspect_analysis_view` kind `endpoint-comparison`
-collections `static-endpoints`, `observed-groups` and `matches`. An explicit
-`view` overrides `detail` and returns that page in the first call.
-`detail: "complete"` returns all facts inline.
-
 On the CLI, omitting `--detail` applies the
 [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
 Complete Evidence returns inline when it fits. A larger result returns
@@ -812,9 +907,9 @@ accompanies so tool names match; the view groups records the same way.
 }
 ```
 
-Records on the primary origin are ordered by recorded start time, or by record
-order when any start time is missing (`timeline`), as for a
-`capture_browser_scenario` parent. A `POST`, `PUT`, `PATCH` or `DELETE` with a
+The `timeline` field reports which order REA used for the primary origin.
+HAR and browser scenario captures use recorded start times when all relevant
+records have one. Otherwise REA uses record order. A `POST`, `PUT`, `PATCH` or `DELETE` with a
 2xx or 3xx status, or no status, may change state, unless it is a `POST` whose
 path has a segment such as `search`, `query`, `list`, `find`, `fuzzy`,
 `count` or `stats`, which queries state instead. A type's state comes from its
@@ -874,12 +969,12 @@ Every entity cites its `record_ordinals`.
 
 `views` lists one plan per read tool in tool order:
 
-| Shape      | Plan                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `item`     | The entity object at `pointer` (the root, one member, or `/0` or `/<member>/0`), the ordered `fields` the view shows and the `required_fields` every recording had (the fields include those only reads after the type's first write show, of entities that hold its identity, when no initial entity holds them, as Vikunja adds `subscription` to the tasks it creates; they are never required), and `envelope_ordinal`: the recording whose response, with the entity replaced, every item response shares, leaving out the `per_response_members` each response there mints: a top-level UUID or clock that differed on every repeat of every concrete path the view answers, with no write between, and never stayed the same on a repeat elsewhere; list views name theirs too                                                                                                                                                                                                                                                                                                                                                                         |
-| `list`     | The array at `pointer`, its `fields`, `membership` (`all`: every entity of the collection in state order, when each recording listed exactly that, had no query or only paging parameters (`limit`, `offset`, `page`, `per_page`, `perpage`, `page_size`, `pagesize`, `maxsize`, `max_results`, `maxresults`, `size`, `start`, `_start`, `_end`, ignoring case), no item-total member (`total`, `count`, `totalCount`, `item_count`, `totalcount`, `itemcount`, `numberOfElements`, but not `total_pages` or `per_page`; a number or a string of digits; top-level, or in a top-level object beside the list such as `pageInfo.totalRows`) differing from the number listed, and no `has_more`, `next` or next-page token member set; `recorded`: the entities each recording listed, except on the lines `all_record_ordinals` names, which each meet those conditions on their own and list every entity), `counters` that equal the number listed, and `listed_ids`: top-level members that list two or more listed entities' identity values in list order (Paperless's `all`), which a rendered list sets to its own unless it is a page of more matches |
-| `document` | The latest initial value of a list tool whose responses hold no identified list, when its initial reads share one request line; held in `documents` with that `path`, whether or not the capture writes it, unless its value changed across any recorded write between those reads (`fields-differ`); its `per_response_members` are the members of the value each response on that path mints                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| `recorded` | A `reason` the tool replays its recordings instead                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| Shape      | Plan                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `item`     | The entity object at `pointer` (the root, one member, or `/0` or `/<member>/0`), the ordered `fields` the view shows and the `required_fields` every recording had (the fields include those only reads after the type's first write show, of entities that hold its identity, when no initial entity holds them, as Vikunja adds `subscription` to the tasks it creates; they are never required), and `envelope_ordinal`: the recording whose response, with the entity replaced, every item response shares, leaving out the `per_response_members` each response there mints: a top-level UUID or clock that differed on every repeat of every concrete path the view answers, with no write between, and never stayed the same on a repeat elsewhere; list views name theirs too                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `list`     | The array at `pointer`, its `fields`, `membership` (`all`: every entity of the collection in state order, when each recording listed exactly that, had no query or only paging parameters (`limit`, `count`, `take`, `itemsPerPage`, `offset`, `skip`, `page`, `per_page`, `perpage`, `page_size`, `pagesize`, `maxsize`, `max_results`, `maxresults`, `size`, `start`, `_start`, `_end`, ignoring case), no item-total member (`total`, `count`, `totalCount`, `item_count`, `totalcount`, `itemcount`, `numberOfElements`, but not `total_pages` or `per_page`; a number or a string of digits; top-level, or in a top-level object beside the list such as `pageInfo.totalRows`) differing from the number listed, and no `has_more`, `next` or next-page token member set; `recorded`: the entities each recording listed, except on the lines `all_record_ordinals` names, which each meet those conditions on their own and list every entity), `counters` that equal the number listed, and `listed_ids`: top-level members that list two or more listed entities' identity values in list order (Paperless's `all`), which a rendered list sets to its own unless it is a page of more matches |
+| `document` | The latest initial value of a list tool whose responses hold no identified list, when its initial reads share one request line; held in `documents` with that `path`, whether or not the capture writes it, unless its value changed across any recorded write between those reads (`fields-differ`); its `per_response_members` are the members of the value each response on that path mints                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `recorded` | A `reason` the tool replays its recordings instead                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 
 An item or list plan is kept only when it reproduces the latest initial
 recording of each request line from the state, comparing JSON values without
@@ -891,6 +986,8 @@ it from the others: the plan lists its latest recordings in
 `projected_record_ordinals` and the keys in `projected_query_keys` (`name`,
 with a `value` or `absent: true`), and serving replays calls matching them and
 calls asking for fields the checked lines do not show.
+Page sizes such as `maxSize`, `max_results` and `maxResults` do not become
+replay keys when an item on another page has extra fields.
 Otherwise the tool is a recorded view
 with reason `envelope-varies`, `fields-differ` or `list-differs`; the other
 reasons are `query-body` (a query `POST`, or one the capture shows only reading),
@@ -915,12 +1012,23 @@ exactly what it recorded from the collection's initial entities:
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `filter`    | any other, on a `field` every listed item holds the value in; one not named like the field (`shelf`, or `shelf_id`, for `shelf`) stands only when lines giving it two different values agree on it                                                                       | entities whose field equals the value as text, or whose array field holds it directly or as an object's `id`, `slug` or `name`                                                                                                                       |
 | `search`    | `q`, `query`, `search`, `searchTerm`, `term`, `keyword`(s)                                                                                                                                                                                                               | entities with one of `fields` containing the value, ignoring case; the fields are those it matched in the listed items, URLs only where nothing else matched; a term that matched no field leaves the parameter inert until another line's term does |
-| `sort`      | a name asking for an order in any common spelling: `sort`, `_sort`, `sort[]`, `sort[0][field]`, `sorters[...]`, `sortBy`, `sort-column`, `sortKey`, `order`, `orderBy`, `ordering`                                                                                       | ordered by the field the value names (`name`, `-name`, `name:desc`, `name-ASC`): numbers by value, text ignoring case, null last ascending, ties in state order                                                                                      |
+| `sort`      | a name asking for an order in any common spelling: `sort`, `_sort`, `sort[]`, `sort[0][field]`, `sorters[...]`, `sortBy`, `sort-column`, `sortKey`, `order`, `orderBy`, `ordering`                                                                                       | ordered by the named field (`name`, `-name`, `name:desc`, `name-ASC`) using the rules below                                                                                                                                                          |
 | `direction` | a direction name (`dir`, `direction`, `sortDir`, `sortOrder`, `sortDirection`, `order_direction`, json-server's `_order`, and `order`) given `asc`, `desc`, `ascending` or `descending`; given anything else, `order` is a `sort` and the others are ordinary parameters | the sort's direction                                                                                                                                                                                                                                 |
 | `limit`     | `limit`, `per_page`, `perPage`, `page_size`, `size`, `count`, `take`, `itemsPerPage`, `maxSize`, `max_results`, `maxResults`                                                                                                                                             | page size; zero or a negative value lists every match                                                                                                                                                                                                |
 | `offset`    | `offset`, `start`, `_start`, `skip`                                                                                                                                                                                                                                      | matches skipped before the page                                                                                                                                                                                                                      |
 | `page`      | `page`                                                                                                                                                                                                                                                                   | page number, counted from `first` (1 or 0, whichever explains the line)                                                                                                                                                                              |
 | `inert`     | any that names no order or direction; never a true `reverse`, or a paging value that is not a safe integer                                                                                                                                                               | changes nothing for its recorded `values`; other values are not computed                                                                                                                                                                             |
+
+Sorting uses the matching entities before pagination. If all present keys are
+numbers, sort by numeric value. If any present key has another type, compare
+present keys as case-insensitive text. For example, `10` comes before `2` in
+ascending order when the matches also include a text key. Null or missing keys
+do not affect how the other keys are compared. They sort last in ascending
+order and first in descending order by default. Ties keep their state order.
+
+Indexed `sort` and `sorters` parameters accept `[dir]` or `[direction]` for
+the direction, so `sorters[0][field]=title&sorters[0][dir]=desc` sorts by title
+in descending order.
 
 No two parameters of one call take the same `sort`, `direction` or paging role,
 and a line with more than 12 query parameters is left unexplained. Lines that
@@ -928,9 +1036,10 @@ disagree on a parameter's role drop it, inert values gather and search fields
 unite. `query.record_ordinals` are the lines the merged roles
 reproduce, envelope and fields included, and `query.totals` the envelope
 members that count every match before paging on each of them, top-level or one
-level down in a paging object (`/pageInfo/totalRows`); a `number`-of-items
-member counts the page. The roles are inferences from the
-recorded lines; a line they do not reproduce keeps its recorded members.
+level down in a paging object (`/pageInfo/totalRows`). A field such as
+`numberOfElements` counts the page. An explicit total such as
+`totalNumberOfItems` can count all matches when the recorded values agree.
+A line the inferred roles do not reproduce keeps its recorded members.
 
 `writes` lists one plan per tool whose request may change state, in tool
 order. Its `effect` is `create` for a `POST` to a type's
@@ -988,7 +1097,7 @@ did not create show no `subscription`. A `reference` is an object
 holding fields of the
 entity a sent member names, as the state holds it (a parent beside `parentId`),
 or a list of them, one per id a sent list names, in its order (`many`, tags
-beside `tagIds`):
+beside `tagIds`, `tagIDs` or `TAG_IDS`):
 the member is accepted with any value, serving looks the entity up and refuses a
 call naming one the environment does not hold or holds in more than one
 collection, and the field is absent, from the entity and the create's answer,
@@ -1036,6 +1145,12 @@ entity the plan rebuilds, whether or not it sent the reference member, is
 `unexplained-change`. So is a create that left out an echoed member yet shows a
 value different from the learned default, or that stored a field no rule writes
 otherwise than the plan keeps it.
+
+If several request fields produce the same slug after conversion, their
+order cannot establish which one supplied it. When no higher-priority rule
+explains the value, a create keeps all candidate inputs fixed. An update
+that needs the ambiguous rule stays unexplained.
+
 A `composed` string is literal text and parts read from the fields other rules
 write: a field's value, its slug, or a clock's calendar digits
 (`YYYYMMDDhhmmss`, `YYYYMMDD`, `YYYY-MM-DD` or `YYYY/MM/DD`, in the clock's
@@ -1127,7 +1242,13 @@ the writes that changed its entity or collection since it was last read, less
 those whose entity a read since showed absent, which no longer count for the
 collection; a mismatch contradicts them, or, when an unmodelled write came after them, is
 checked only on the members they sent; a mismatch no write explains marks the related writes since as
-`side-effect`. A plan is `served` when a read confirmed it and none
+`side-effect`. A numeric response member that happens to equal the target ID
+of a single-item update or delete could also be a count. To use it as an
+ID, the simulator needs matching values for at least two distinct targets
+and no conflicting reply among the single-item writes it applied.
+Without that evidence, an otherwise eligible plan stays `unconfirmed`.
+
+A plan is `served` when a read confirmed it and none
 contradicted it; otherwise its `reason` is the first of its build reason
 (`no-call`, `body-unusable`, `no-observation`, `unexplained-change`),
 `contradicted` (with `contradicted_by`), `side-effect`, `unconfirmed` and `incomplete-entities` (an update or delete that answers with the entity, when no initial entity holds every field its recorded answer shows but those only later reads showed, counting for an update the fields its rules write, so it could answer only for entities the environment created). An otherwise served plan whose learned rules generate clock values is withheld with `unknown-clock` when no global clock start is established; its learned rules and confirming reads remain retained.
@@ -1301,6 +1422,24 @@ by null; there is no single events pointer shared by all traces.
 | FIN final sizes                     | Reported offset plus length where FIN is true; multiple conflicting sizes remain visible. A final size does not establish complete coverage or a received body.                                                                                                               |
 | Incomplete fact records             | Ordinals with omitted/redacted interpretable frame metadata, including an unknown STREAM FIN; usable fields such as known ranges in that record survive. An empty list does not establish complete logging or capture.                                                        |
 | HTTP bodies and causality           | `body_bytes: "not-reported"`; lengths and headers are metadata, with no reconstructed body, hash, timing causality or live process attribution.                                                                                                                               |
+
+When comparing `qlog.traces[].loss_declarations` within one trace,
+check `packet_number_space` alongside `packet_number.value`. For example,
+the same number `"7"` can occur in an Initial, a Handshake and a 0-RTT
+loss declaration. Their spaces are `initial`, `handshake` and
+`application`, respectively. Grouping by number alone would collapse
+three distinct packets. Grouping by `packet_type` would split the
+`application` space because both `0RTT` and `1RTT` use it. Keep
+`record_ordinal` to locate each original declaration.
+
+If a STREAM frame appears in an event but its stream is missing from
+`qlog.traces[].streams`, check the event ordinal in `incomplete_fact_records`.
+For example, a frame with length 10 and no offset contributes no range or
+byte count. If it is the only frame for that stream and direction, there is
+no stream row. A zero-length frame with offset 12 and FIN set does produce a
+row. On its own it has `covered_ranges: []`, `unique_bytes: "0"` and
+`reported_final_sizes: ["12"]`. None of the first 12 bytes were observed
+in that frame.
 
 QUIC integer fields interpreted here accept exact nonnegative JSON integer
 values through `2^62 - 1`, including equivalent exponent notation. Offsets plus

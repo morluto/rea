@@ -1,6 +1,7 @@
 import { BinaryReader } from "../binaryContainer.js";
 import { decodeLimit, truncatedInput } from "../parseFailure.js";
 import { decodeUtf8PreservingBomOrNull } from "../strictUtf8.js";
+import { unaccountedBytes } from "../unaccountedBytes.js";
 import { byteToHex } from "../../kernel/byteToHex.js";
 
 const FORMAT = "apple-pef";
@@ -1133,13 +1134,14 @@ export const inspectApplePef = async (
     }
   }
 
-  const headerEnd = hasNamedSection
-    ? minSectionDataOffset !== undefined &&
-      minSectionDataOffset <= source.length &&
-      minSectionDataOffset - sectionTableEnd <= PEF_MAX_LOADER_BYTES
+  const headerEnd =
+    minSectionDataOffset !== undefined &&
+    minSectionDataOffset <= source.length &&
+    minSectionDataOffset - sectionTableEnd <= PEF_MAX_LOADER_BYTES
       ? minSectionDataOffset
-      : sectionTableEnd + maxResolvedNameEnd
-    : sectionTableEnd;
+      : hasNamedSection
+        ? sectionTableEnd + maxResolvedNameEnd
+        : sectionTableEnd;
 
   const entries: PefEntryFact[] = [
     {
@@ -1185,6 +1187,21 @@ export const inspectApplePef = async (
       limitations: entryLimitations,
     });
   }
+
+  const unaccounted = unaccountedBytes(
+    0,
+    source.length,
+    entries
+      .filter((entry) => entry.offset < source.length)
+      .map((entry) => ({
+        offset: entry.offset,
+        size: Math.min(entry.length, source.length - entry.offset),
+      })),
+  );
+  if (unaccounted.bytes > 0)
+    notes.add(
+      `${String(unaccounted.bytes)} byte(s) outside the PEF header and section data, starting at offset ${String(unaccounted.firstOffset)}, were not exposed as entries.`,
+    );
 
   return {
     kind: "apple-pef",

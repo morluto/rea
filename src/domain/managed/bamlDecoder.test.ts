@@ -1159,3 +1159,26 @@ it("retains nested resource-key properties inside static resources and charges t
     limit: { name: "max_text_bytes", maximum },
   });
 });
+
+it("counts the next byte needed at the end of a BAML stream or in a size prefix", () => {
+  const prefix = Buffer.concat([bamlHeader(), baml.documentStart()]);
+  expect(failure(prefix)).toMatchObject({
+    kind: "truncated",
+    field: "DocumentEnd",
+    offset: prefix.length,
+    extent: { availableBytes: 0, requiredBytes: 1 },
+  });
+  for (const size of [
+    Buffer.alloc(0),
+    Buffer.of(0x80),
+    Buffer.of(0x80, 0x80),
+  ]) {
+    const bytes = Buffer.concat([prefix, Buffer.of(5), size]);
+    expect(failure(bytes)).toMatchObject({
+      kind: "truncated",
+      field: "record.size",
+      offset: prefix.length + 1,
+      extent: { availableBytes: size.length, requiredBytes: size.length + 1 },
+    });
+  }
+});

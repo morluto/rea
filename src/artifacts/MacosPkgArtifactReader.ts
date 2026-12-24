@@ -72,6 +72,7 @@ import {
 } from "./macosPkg/XarInflate.js";
 import {
   parseDistributionXml,
+  packageInfoRecordCount,
   parsePackageInfoXml,
 } from "./macosPkg/InstallerXml.js";
 import { parseXarHeader } from "./macosPkg/XarHeader.js";
@@ -388,7 +389,11 @@ export class MacosPkgArtifactReader implements ArtifactReader {
           signal,
           cancellationFailure,
         });
-        decode = createBoundedXarInflate(budget, stored.path);
+        decode = createBoundedXarInflate(
+          budget,
+          stored.path,
+          stored.origin.archivedLength,
+        );
       } else
         throw new ArtifactEntryContentUnavailable(
           `XAR member encoding ${stored.origin.encoding} is unsupported`,
@@ -674,6 +679,11 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       signal,
     });
     metadata.stapled_ticket = heap.stapledTicket;
+    limitations.push(
+      heap.stapledTicket === null
+        ? "No stapled notarization ticket was found; an absent staple does not prove the package was not notarized."
+        : "Stapled notarization ticket cryptographic validity and revocation are not checked against Apple online services.",
+    );
     limitations.push(...unexposedExtents, ...heap.limitations);
     const skipped = await this.#decodeInstallerDocuments(
       handle,
@@ -932,7 +942,7 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       }
       metadataBudget.remainingRecords = Math.max(
         0,
-        metadataBudget.remainingRecords - (1 + parsed.value.bundles.length),
+        metadataBudget.remainingRecords - packageInfoRecordCount(parsed.value),
       );
       metadata.packages.push({ path: pkg.path, ...parsed.value });
     }

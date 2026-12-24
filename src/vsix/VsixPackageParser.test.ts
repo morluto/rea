@@ -1,3 +1,4 @@
+import { expectZipPackageShortfall } from "../../tests/support/expectZipPackageShortfall.js";
 import { expectZipEnumerationEntryLimit } from "../../tests/support/expectZipEnumerationEntryLimit.js";
 import { expectXmlElementDepthRefusal } from "../../tests/support/expectXmlElementDepthRefusal.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
@@ -240,6 +241,20 @@ it("reads identity from both manifests, activation, contributes and hashed membe
   expect(report.limitations).toContain(VSIX_LIMITATIONS.noExecution);
   expect(report.limitations).toContain(VSIX_LIMITATIONS.signaturesUnverified);
   expect(report.limitations).not.toContain(VSIX_LIMITATIONS.noVsixmanifest);
+});
+
+it("reports unknown coverage for bytes appended after the EOCD", async () => {
+  const packed = Buffer.from(await vsixPackageFixture());
+  const bytes = Buffer.concat([packed, Buffer.alloc(64, 0xaa)]);
+  const report = await parseFixtureReport(bytes);
+  expect(report.coverage.status).toBe("unknown");
+  expect(
+    report.limitations.some((line) =>
+      line.includes(
+        `does not account for 64 byte(s) in 1 range(s) after the central directory records, first at offset ${String(packed.length)}`,
+      ),
+    ),
+  ).toBe(true);
 });
 
 it("records identity, engine and dependency disagreements", async () => {
@@ -863,6 +878,46 @@ it("refuses a non-ZIP file without claiming a package inventory", async () => {
       format: "vsix-package",
       detail: "Selected file is not a ZIP archive (VS Code .vsix).",
     },
+  });
+});
+
+it("distinguishes incomplete ZIP records from a missing directory at an entry boundary", async () => {
+  await expectZipPackageShortfall("vsix-package", parseFixtureReport);
+});
+
+it.each(["P", "PK", "PK\x03", "PK\x05"])(
+  "reports a VS Code extension cut inside %j as a truncated ZIP signature header",
+  async (signature) => {
+    const bytes = Buffer.from(signature, "latin1");
+    const failure: unknown = await parseVsixPackage(
+      bytes,
+      artifactOf(bytes),
+      defaults,
+    ).catch((cause: unknown) => cause);
+    expect(failure).toMatchObject({
+      constructor: ParseFailureError,
+      failure: {
+        kind: "truncated",
+        format: "vsix-package",
+        detail: "VS Code extension ends inside its four-byte ZIP signature.",
+        offset: 0,
+        field: "header",
+        extent: { availableBytes: bytes.length, requiredBytes: 4 },
+      },
+    });
+  },
+);
+
+it("keeps a longer file beginning with a ZIP signature prefix unrecognized as a VSIX package", async () => {
+  const bytes = Buffer.from("PK example");
+  const failure: unknown = await parseVsixPackage(
+    bytes,
+    artifactOf(bytes),
+    defaults,
+  ).catch((cause: unknown) => cause);
+  expect(failure).toMatchObject({
+    constructor: ParseFailureError,
+    failure: { kind: "unrecognized", format: "vsix-package" },
   });
 });
 

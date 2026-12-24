@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import canonicalize from "canonicalize";
 
 import {
@@ -60,6 +60,62 @@ describe("streamed JSON representation", () => {
     const bounded = jsonByteLength(value, 2);
     expect(bounded).toBeGreaterThan(2);
     expect(bounded).toBeLessThan(exact);
+  });
+
+  it("stops measuring before reading members beyond an exhausted byte budget", () => {
+    const value = {
+      rows: [{ label: "雪😀", skipped: undefined }, { label: "second" }],
+      get later() {
+        throw new Error("unexpected read past budget");
+      },
+    };
+    const budget = Buffer.byteLength('{"rows":[{"label":"雪😀"}]');
+    expect(jsonByteLength(value, budget)).toBeGreaterThan(budget);
+    expect(() => jsonByteLength(value)).toThrow("unexpected read past budget");
+  });
+
+  it("bounds escaping work for long keys and values by the remaining bytes", () => {
+    const block = "\u0000".repeat(8192);
+    const long = block + "😀";
+    for (const value of [{ name: long }, { [long]: true }]) {
+      const exact = Buffer.byteLength(JSON.stringify(value));
+      const stringify = vi.spyOn(JSON, "stringify");
+      try {
+        for (const budget of [32, 9000])
+          expect(jsonByteLength(value, budget)).toBeGreaterThan(budget);
+        expect(stringify).not.toHaveBeenCalledWith(block);
+      } finally {
+        stringify.mockRestore();
+      }
+      expect(jsonByteLength(value, exact)).toBe(exact);
+      expect(jsonByteLength(value, exact - 1)).toBeGreaterThan(exact - 1);
+    }
+  });
+
+  it("counts punctuation, escapes and repeated subtrees at the exact cutoff", () => {
+    const shared = {
+      ['名"']: ["雪😀", "\u0000", "\ud800", -0, 1e21],
+      omit: undefined,
+    };
+    const value = [shared, {}, [], { nested: shared }];
+    const text = JSON.stringify(value);
+    const bytes = Buffer.byteLength(text);
+    expect(jsonTextCodeUnits(value)).toBe(text.length);
+    for (let budget = 0; budget < bytes; budget++) {
+      const measured = jsonByteLength(value, budget);
+      expect(measured).toBeGreaterThan(budget);
+      expect(measured).toBeLessThanOrEqual(bytes);
+    }
+    expect(jsonByteLength(value, bytes)).toBe(bytes);
+  });
+
+  it("rejects cycles and invalid array members during measurement", () => {
+    const cycle: unknown[] = [];
+    cycle.push(cycle);
+    for (const measure of [jsonByteLength, jsonTextCodeUnits]) {
+      expect(() => measure(cycle)).toThrow("circular reference");
+      expect(() => measure([undefined])).toThrow("ordinary JSON values");
+    }
   });
 
   it("sizes scalars and bounded UTF-8 output across the string chunk boundary", () => {

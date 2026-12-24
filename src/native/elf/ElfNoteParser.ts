@@ -10,10 +10,7 @@ import {
   readElfTableDeclarations,
 } from "../../domain/elfDeclaredRanges.js";
 import { assertArtifactReadActive } from "../../resources/index.js";
-import {
-  requireElfMagic,
-  type ElfFixedHeader,
-} from "../../domain/elfFixedHeader.js";
+import type { ElfFixedHeader } from "../../domain/elfFixedHeader.js";
 import {
   ELF_NOTE_HEADER_BYTES,
   elfNoteAlignment as noteAlignment,
@@ -90,6 +87,18 @@ const fail = (message: string): never => {
 
 const failTruncated = (message: string): never => {
   throw truncatedInput("elf", message);
+};
+
+const shortProperty = (
+  offset: number,
+  availableBytes: number,
+  requiredBytes: number,
+): never => {
+  throw truncatedInput("elf", "ELF GNU property record is truncated.", {
+    field: "gnu_property",
+    offset,
+    extent: { availableBytes, requiredBytes },
+  });
 };
 
 const chargeText = (
@@ -768,14 +777,17 @@ const parseElfNoteSteps = function* (
   visitNote: VisitElfNote,
 ): ElfNoteSteps<ElfNoteTableScan> {
   const headerBytes = yield* readElfStep(fileSize, 0, Math.min(fileSize, 64));
-  requireElfMagic(headerBytes, "elf");
   const declarations = readElfTableDeclarations(headerBytes, fileSize);
   let declaration = declarations.next();
   while (!declaration.done) {
     const { offset, size } = declaration.value;
     declaration = declarations.next(yield* readElfStep(fileSize, offset, size));
   }
-  if (!declaration.value.ok) return fail(declaration.value.error);
+  if (!declaration.value.ok) {
+    const { error } = declaration.value;
+    if (typeof error === "string") return fail(error);
+    throw error;
+  }
   const { header, programs, sections } = declaration.value.value;
   const little = header.byteOrder === "little";
   if (
@@ -1447,8 +1459,7 @@ export function* readGnuPropertyWordsSteps(
     let window = new BinaryReader(Buffer.alloc(0), little, "elf-notes");
     while (cursor < size) {
       assertArtifactReadActive(signal);
-      if (size - cursor < 8)
-        failTruncated("ELF GNU property record is truncated.");
+      if (size - cursor < 8) shortProperty(offset + cursor, size - cursor, 8);
       if (cursor + Math.min(12, size - cursor) > base + window.bytes.length) {
         base = cursor;
         window = new BinaryReader(
@@ -1467,7 +1478,7 @@ export function* readGnuPropertyWordsSteps(
         fail("ELF GNU property data extends outside the note descriptor.");
       const step = Math.ceil((8 + dataSize) / propertyAlign) * propertyAlign;
       if (cursor + step > size)
-        failTruncated("ELF GNU property record is truncated.");
+        shortProperty(offset + cursor, size - cursor, step);
       if (previousType !== undefined && type <= previousType)
         fail(
           "ELF GNU property types must be strictly increasing within a note.",

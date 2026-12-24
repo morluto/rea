@@ -17,7 +17,15 @@ const ROOT_STRINGS = new Set([
   "requestReceivedTimestamp",
   "stageTimestamp",
 ]);
-const OBJECT_REF_STRINGS = new Set(["resource", "namespace", "name"]);
+const OBJECT_REF_STRINGS = new Set([
+  "apiGroup",
+  "apiVersion",
+  "resource",
+  "subresource",
+  "namespace",
+  "name",
+]);
+const RESPONSE_STATUS_STRINGS = new Set(["status", "reason"]);
 
 type AuditJsonTokenizer = (
   value: string | typeof none,
@@ -27,7 +35,7 @@ const LIST_TEXT_BUDGET = 128 * 1024;
 
 type StringList = {
   readonly kind: "strings";
-  readonly key: "list:sourceIPs" | "list:groups";
+  readonly key: "list:sourceIPs" | "list:groups" | "list:impersonatedGroups";
   readonly values: string[];
   bytes: number;
   invalid: boolean;
@@ -37,6 +45,7 @@ type Frame =
   | { readonly kind: "root" }
   | { readonly kind: "skip" }
   | { readonly kind: "user" }
+  | { readonly kind: "impersonatedUser" }
   | { readonly kind: "objectRef" }
   | { readonly kind: "responseStatus" }
   | StringList;
@@ -65,9 +74,11 @@ export const parseKubernetesAuditLine = (
 ): KubernetesAuditLineParse => {
   const value: Record<string, unknown> = {};
   const user: Record<string, unknown> = {};
+  const impersonatedUser: Record<string, unknown> = {};
   const objectRef: Record<string, unknown> = {};
   const responseStatus: Record<string, unknown> = {};
   let sawUser = false;
+  let sawImpersonatedUser = false;
   let sawObject = false;
   let sawStatus = false;
   const stack: Frame[] = [];
@@ -95,10 +106,17 @@ export const parseKubernetesAuditLine = (
     "root:userAgent",
     "user:username",
     "list:groups",
+    "impersonatedUser:username",
+    "list:impersonatedGroups",
     "list:sourceIPs",
+    "object:apiGroup",
+    "object:apiVersion",
     "object:resource",
+    "object:subresource",
     "object:namespace",
     "object:name",
+    "responseStatus:status",
+    "responseStatus:reason",
   ]);
   const omissions = () => ({
     budgetOmitted: [...budgetOmittedFields].some((key) =>
@@ -115,13 +133,18 @@ export const parseKubernetesAuditLine = (
     if (frame?.kind === "root" && pendingKey === "sourceIPs")
       return "list:sourceIPs";
     if (frame?.kind === "user" && pendingKey === "groups") return "list:groups";
+    if (frame?.kind === "impersonatedUser" && pendingKey === "groups")
+      return "list:impersonatedGroups";
     return undefined;
   };
   const setList = (key: StringList["key"], list: string[] | null): void => {
     if (key === "list:sourceIPs") value.sourceIPs = list;
-    else {
+    else if (key === "list:groups") {
       sawUser = true;
       user.groups = list;
+    } else {
+      sawImpersonatedUser = true;
+      impersonatedUser.groups = list;
     }
   };
   const fieldKey = (): string | undefined => {
@@ -132,8 +155,16 @@ export const parseKubernetesAuditLine = (
     if (frame?.kind === "root") return `root:${pendingKey}`;
     if (frame?.kind === "user" && pendingKey === "username")
       return "user:username";
+    if (frame?.kind === "impersonatedUser" && pendingKey === "username")
+      return "impersonatedUser:username";
     if (frame?.kind === "objectRef" && pendingKey !== undefined)
       return `object:${pendingKey}`;
+    if (
+      frame?.kind === "responseStatus" &&
+      pendingKey !== undefined &&
+      RESPONSE_STATUS_STRINGS.has(pendingKey)
+    )
+      return `responseStatus:${pendingKey}`;
     return undefined;
   };
   const forgetOmission = (): void => {
@@ -151,8 +182,13 @@ export const parseKubernetesAuditLine = (
     if (frame.kind === "root")
       return pendingKey !== undefined && ROOT_STRINGS.has(pendingKey);
     if (frame.kind === "user") return pendingKey === "username";
+    if (frame.kind === "impersonatedUser") return pendingKey === "username";
     if (frame.kind === "objectRef")
       return pendingKey !== undefined && OBJECT_REF_STRINGS.has(pendingKey);
+    if (frame.kind === "responseStatus")
+      return (
+        pendingKey !== undefined && RESPONSE_STATUS_STRINGS.has(pendingKey)
+      );
     return false;
   };
 
@@ -178,12 +214,25 @@ export const parseKubernetesAuditLine = (
       sawUser = true;
       user.username = entry;
     } else if (
+      frame?.kind === "impersonatedUser" &&
+      pendingKey === "username"
+    ) {
+      sawImpersonatedUser = true;
+      impersonatedUser.username = entry;
+    } else if (
       frame?.kind === "objectRef" &&
       pendingKey !== undefined &&
       OBJECT_REF_STRINGS.has(pendingKey)
     ) {
       sawObject = true;
       objectRef[pendingKey] = entry;
+    } else if (
+      frame?.kind === "responseStatus" &&
+      pendingKey !== undefined &&
+      RESPONSE_STATUS_STRINGS.has(pendingKey)
+    ) {
+      sawStatus = true;
+      responseStatus[pendingKey] = entry;
     }
   };
 
@@ -195,16 +244,29 @@ export const parseKubernetesAuditLine = (
         budgetOmittedFields.delete("user:username");
         budgetOmittedFields.delete("list:groups");
         return key;
+      case "impersonatedUser":
+        sawImpersonatedUser = present;
+        for (const field of Object.keys(impersonatedUser))
+          delete impersonatedUser[field];
+        budgetOmittedFields.delete("impersonatedUser:username");
+        budgetOmittedFields.delete("list:impersonatedGroups");
+        return key;
       case "objectRef":
         sawObject = present;
         for (const field of Object.keys(objectRef)) delete objectRef[field];
+        budgetOmittedFields.delete("object:apiGroup");
+        budgetOmittedFields.delete("object:apiVersion");
         budgetOmittedFields.delete("object:resource");
+        budgetOmittedFields.delete("object:subresource");
         budgetOmittedFields.delete("object:namespace");
         budgetOmittedFields.delete("object:name");
         return key;
       case "responseStatus":
         sawStatus = present;
-        delete responseStatus.code;
+        for (const field of Object.keys(responseStatus))
+          delete responseStatus[field];
+        budgetOmittedFields.delete("responseStatus:status");
+        budgetOmittedFields.delete("responseStatus:reason");
         return key;
       default:
         return undefined;
@@ -239,15 +301,29 @@ export const parseKubernetesAuditLine = (
       sawUser = true;
       user.username = null;
     } else if (
+      frame?.kind === "impersonatedUser" &&
+      pendingKey === "username"
+    ) {
+      sawImpersonatedUser = true;
+      impersonatedUser.username = null;
+    } else if (
       frame?.kind === "objectRef" &&
       pendingKey !== undefined &&
       OBJECT_REF_STRINGS.has(pendingKey)
     ) {
       sawObject = true;
       objectRef[pendingKey] = null;
-    } else if (frame?.kind === "responseStatus" && pendingKey === "code") {
-      sawStatus = true;
-      responseStatus.code = null;
+    } else if (frame?.kind === "responseStatus") {
+      if (pendingKey === "code") {
+        sawStatus = true;
+        responseStatus.code = null;
+      } else if (
+        pendingKey !== undefined &&
+        RESPONSE_STATUS_STRINGS.has(pendingKey)
+      ) {
+        sawStatus = true;
+        responseStatus[pendingKey] = null;
+      }
     }
     forgetOmission();
   };
@@ -481,6 +557,7 @@ export const parseKubernetesAuditLine = (
 
   const publish = (): Record<string, unknown> => {
     if (sawUser) value.user = { ...user };
+    if (sawImpersonatedUser) value.impersonatedUser = { ...impersonatedUser };
     if (sawObject) value.objectRef = { ...objectRef };
     if (sawStatus) value.responseStatus = { ...responseStatus };
     return value;

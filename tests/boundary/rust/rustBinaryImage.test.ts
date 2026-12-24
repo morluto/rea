@@ -18,6 +18,7 @@ import {
   wasmSection,
 } from "../../fixtures/rust/image.js";
 import { readRustBinaryImageFromHandle } from "../../../src/rust/RustBinaryImage.js";
+import { startsWasmModule } from "../../../src/rust/RustWasmImage.js";
 import { readBinaryContainer } from "../../../src/domain/native/readBinaryContainer.js";
 import { ParseFailureError } from "../../../src/domain/parseFailure.js";
 
@@ -235,12 +236,49 @@ it.each([
   [
     "a section past the end of the file",
     Buffer.concat([WASM_MODULE_HEADER, Buffer.from([0x01, 0x05, 0x00])]),
-    { kind: "truncated", format: "wasm", offset: 8, field: "section" },
+    {
+      kind: "truncated",
+      format: "wasm",
+      offset: 8,
+      field: "section",
+      extent: { availableBytes: 3, requiredBytes: 7 },
+    },
+  ],
+  [
+    "a missing section size at the end of the file",
+    Buffer.concat([WASM_MODULE_HEADER, Buffer.from([0x00])]),
+    {
+      kind: "truncated",
+      format: "wasm",
+      offset: 9,
+      field: "section size",
+      extent: { availableBytes: 0, requiredBytes: 1 },
+    },
   ],
   [
     "a section size cut off by the end of the file",
     Buffer.concat([WASM_MODULE_HEADER, Buffer.from([0x00, 0x80])]),
-    { kind: "truncated", format: "wasm", offset: 9, field: "section size" },
+    {
+      kind: "truncated",
+      format: "wasm",
+      offset: 9,
+      field: "section size",
+      extent: { availableBytes: 1, requiredBytes: 2 },
+    },
+  ],
+  [
+    "a four-byte continued section size cut off by the end of the file",
+    Buffer.concat([
+      WASM_MODULE_HEADER,
+      Buffer.from([0x00, 0x80, 0x80, 0x80, 0x80]),
+    ]),
+    {
+      kind: "truncated",
+      format: "wasm",
+      offset: 9,
+      field: "section size",
+      extent: { availableBytes: 4, requiredBytes: 5 },
+    },
   ],
   [
     "a custom name length cut off by its section",
@@ -334,6 +372,46 @@ it("accepts a WebAssembly module at the exact section limit", async () => {
   expect(
     (await inspectImage(createWasmSectionFlood(65_536))).auditable_metadata,
   ).toBeNull();
+});
+
+it.each([2, 3, 4, 7])(
+  "reports a WebAssembly module cut after %i header bytes as truncated",
+  async (length) => {
+    await expect(
+      inspectImage(WASM_MODULE_HEADER.subarray(0, length)),
+    ).rejects.toMatchObject({
+      failure: {
+        kind: "truncated",
+        format: "wasm",
+        detail: "WebAssembly header is truncated",
+        offset: 0,
+        field: "header",
+        extent: { availableBytes: length, requiredBytes: 8 },
+      },
+    });
+  },
+);
+
+it.each([2, 3])(
+  "does not start a module from %i preamble bytes of a 64-byte file",
+  (length) => {
+    expect(startsWasmModule(WASM_MODULE_HEADER.subarray(0, length), 64)).toBe(
+      false,
+    );
+  },
+);
+
+it.each([
+  ["a lone NUL byte", Buffer.from("00", "hex")],
+  ["a longer file that leaves the preamble", Buffer.from("00617a7a", "hex")],
+  [
+    "a 64-byte file that leaves the preamble at its fourth byte",
+    Buffer.concat([Buffer.from("006173", "hex"), Buffer.alloc(61)]),
+  ],
+])("keeps %s an unrecognized native binary", async (_name, bytes) => {
+  await expect(inspectImage(bytes)).rejects.toMatchObject({
+    failure: { kind: "unrecognized", format: "native-binary" },
+  });
 });
 
 it.each([
@@ -848,3 +926,38 @@ it.each([false, true])(
     ]);
   },
 );
+
+it("reports measured byte bounds when a ByteSource returns short while reading a custom section name", async () => {
+  const preamble = WASM_MODULE_HEADER.length;
+  const nameOffset = preamble + 3;
+  const bytes = Buffer.concat([
+    WASM_MODULE_HEADER,
+    wasmCustomSection("abcd", Buffer.alloc(0)),
+  ]);
+  let failure: unknown;
+  try {
+    await readRustBinaryImageFromHandle(
+      {
+        size: bytes.length,
+        readRange: async (offset, length) =>
+          offset === nameOffset
+            ? bytes.subarray(offset, offset + 2)
+            : bytes.subarray(offset, offset + length),
+      },
+      undefined,
+      undefined,
+      async () => {},
+    );
+  } catch (error) {
+    failure = error;
+  }
+  expect(failure).toMatchObject({
+    failure: {
+      kind: "truncated",
+      format: "wasm",
+      offset: nameOffset,
+      field: "custom section name",
+      extent: { availableBytes: 2, requiredBytes: 4 },
+    },
+  });
+});

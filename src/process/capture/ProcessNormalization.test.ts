@@ -408,6 +408,37 @@ it("normalizes ports that end a sentence but not decimal or host continuations",
   );
 });
 
+it("normalizes ports after IPv6 addresses with a zone", () => {
+  const selected = scenario({ pids: false });
+  for (const endpoint of [
+    "[fe80::1%1]",
+    "[fe80::1%en0]",
+    "[fe80::1%eth0.100]",
+    "[fe80::1%br-lan_2]",
+    "[fe80::1%25en0]",
+    "http://[fe80::1%1]",
+    "http://[fe80::1%lo0]",
+    "http://user@[fe80::1%lo0]",
+  ])
+    expect(
+      normalizeProcessText(`${endpoint}:56247`, selected, undefined, 101),
+    ).toBe(`${endpoint}:<port>`);
+
+  for (const text of [
+    "[fe80::1%]:8080",
+    "[fe80::1%en 0]:8080",
+    "[fe80::1%en0]:70000",
+    "[fe80::1%en0]:8080ms",
+    "[fe80::1%%]:8080",
+    "[127.0.0.1%en0]:8080",
+    "http://[127.0.0.1%en0]:8080",
+    "[cafe%en0]:8080",
+    "[12:30%done]:8080",
+    "http://[cafe%en0]:8080",
+  ])
+    expect(normalizeProcessText(text, selected, undefined, 101)).toBe(text);
+});
+
 it("keeps a port before a chunk-final period, whose continuation is unknown", () => {
   for (const chunk of ["port: 80.", "http://localhost:8080.", "[::1]:3000."])
     expect(

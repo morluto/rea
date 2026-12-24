@@ -41,6 +41,112 @@ class WebsiteTemplateStructureChecks(unittest.TestCase):
             "index.html: td[headers] requires a header cell: cell",
         ])
 
+    def test_image_maps_resolve_to_live_maps_in_the_same_document(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<img usemap="#named"><map name="named"></map>'
+                '<img usemap="#by-id"><map id="by-id"></map>'
+                '<img usemap="#ordinary"><div id="ordinary"></div>'
+                '<img usemap="#inert"><template><map name="inert"></map>'
+                '<img usemap="#ignored"></template><img usemap="#Named">'
+                '<div usemap="#ignored"></div>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "image map" in error], [
+            "index.html: missing image map: #ordinary",
+            "index.html: missing image map: #inert",
+            "index.html: missing image map: #Named",
+        ])
+
+    def test_image_maps_report_ambiguous_names_but_allow_matching_id_and_name(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "index.html"
+            allowed = (
+                '<img usemap="#chart"><map id="chart" name="chart"></map>'
+                '<template><map name="chart"></map></template><map name="Chart"></map>'
+            )
+            page.write_text(allowed)
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual([e for e in errors if "image map" in e], [])
+
+            page.write_text(allowed + '<map name="chart"></map><img usemap="#missing">')
+            errors = VERIFY.check_site(site)[3]
+            self.assertCountEqual([e for e in errors if "image map" in e], [
+                "index.html: duplicate image map: #chart",
+                "index.html: missing image map: #missing",
+            ])
+
+    def test_image_maps_require_a_nonempty_local_hash_reference(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<map name="diagram"></map><img usemap="#diagram">'
+                '<img usemap="diagram"><img usemap="other.html#diagram"><img usemap>'
+                '<img usemap="#"><template><img usemap="inert"></template><div usemap="unused"></div>'
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "invalid usemap" in error], [
+            "index.html: invalid usemap: 'diagram'",
+            "index.html: invalid usemap: 'other.html#diagram'",
+            "index.html: invalid usemap: ''",
+            "index.html: invalid usemap: '#'",
+        ])
+
+    def test_dialog_commands_require_dialog_targets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<button command="SHOW-MODAL" commandfor="panel">Open</button>'
+                '<button command="request-close" commandfor="menu">Close</button>'
+                '<button command="show-popover" commandfor="menu">Show</button>'
+                '<button command="close" commandfor="settings">Close</button>'
+                '<button command="--refresh" commandfor="panel">Refresh</button>'
+                '<div id="panel"></div><dialog id="settings"></dialog><div popover id="menu"></div>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "commandfor" in error], [
+            "index.html: show-modal commandfor requires a dialog: panel",
+            "index.html: request-close commandfor requires a dialog: menu",
+        ])
+
+    def test_popover_commands_allow_script_handled_targets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<button command="show-popover" commandfor="target">Open</button>'
+                '<div id="target"></div>'
+                '<script>document.getElementById("target").addEventListener("command", '
+                '(event) => event.currentTarget.textContent = event.command);</script>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "commandfor" in error], [])
+
+    def test_popover_commands_require_html_targets_before_event_dispatch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<button command="SHOW-POPOVER" commandfor="diagram">Show</button>'
+                '<button command="hide-popover" commandfor="formula">Hide</button>'
+                '<button command="toggle-popover" commandfor="icon">Toggle</button>'
+                '<button command="--refresh" commandfor="diagram">Refresh</button>'
+                '<button command="toggle-popover" commandfor="help">Help</button>'
+                '<svg id="diagram"><g id="icon" popover></g>'
+                '<foreignObject><div id="help" popover></div></foreignObject></svg>'
+                '<math id="formula"></math>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "commandfor" in error], [
+            "index.html: show-popover commandfor requires an HTML element: diagram",
+            "index.html: hide-popover commandfor requires an HTML element: formula",
+            "index.html: toggle-popover commandfor requires an HTML element: icon",
+        ])
+
     def test_command_buttons_require_live_target_ids(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -113,6 +219,26 @@ class WebsiteTemplateStructureChecks(unittest.TestCase):
             for target in ("panel", "secret", "drawing", "first-invalid")
         ])
 
+    def test_input_list_requires_an_input_type_that_accepts_suggestions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<datalist id="choices"><option value="1"></datalist>'
+                '<input type="HIDDEN" list="choices"><input type="password" list="choices">'
+                '<input type="checkbox" list="choices"><input type="radio" list="choices">'
+                '<input type="file" list="choices"><input type="submit" list="choices">'
+                '<input type="image" list="choices"><input type="reset" list="choices">'
+                '<input type="button" list="choices"><input type="range" list="choices">'
+                '<input type="color" list="choices"><input type="unknown" list="choices">'
+                '<input list="choices"><template><input type="radio" list="choices"></template>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "input[list]" in error], [
+            f"index.html: input[list] does not apply to type={kind}: choices"
+            for kind in ("hidden", "password", "checkbox", "radio", "file", "submit", "image", "reset", "button")
+        ])
+
     def test_output_for_requires_live_element_ids(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -164,6 +290,23 @@ class WebsiteTemplateStructureChecks(unittest.TestCase):
             "index.html: missing aria-errormessage target: missing-error",
             "index.html: missing aria-details target: missing-details",
             "index.html: missing aria-flowto target: missing-next",
+        ])
+
+    def test_copy_targets_cannot_use_attribute_values_or_template_contents(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<button data-copy="command">Copy</button><input id="command" value="rea setup">'
+                '<button data-copy="example">Copy</button><template id="example">rea setup</template>'
+                '<img id="picture" alt="rea setup"><button data-copy="picture">Copy</button>'
+                '<button data-copy="valid">Copy</button><code id="valid"><span>rea setup</span></code>'
+                '<template><button data-copy="command">Inert</button></template>'
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "copy target" in error], [
+            "index.html: copy target command cannot supply textContent: <input>",
+            "index.html: copy target example cannot supply textContent: <template>",
+            "index.html: copy target picture cannot supply textContent: <img>",
         ])
 
     def test_empty_copy_targets_do_not_resolve_even_with_an_empty_id(self):
@@ -353,6 +496,26 @@ class WebsiteSrcsetChecks(unittest.TestCase):
             )
             errors = [error for error in VERIFY.check_site(site)[3] if ": empty " in error]
         self.assertEqual(errors, [
+            "index.html: empty imagesrcset on <link>",
+            "index.html: empty srcset on <source>",
+            "index.html: empty srcset on <img>",
+        ])
+
+    def test_responsive_image_separators_alone_supply_no_candidate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<link rel="preload" as="image" imagesrcset=", ,">'
+                '<link rel="preload" as="font" imagesrcset=",">'
+                '<picture><source srcset=",&#9;,"><img srcset=",,"></picture>'
+                '<img srcset=",, present,comma.png 1x, ,">'
+                '<template><img srcset=","></template>',
+                encoding="utf-8",
+            )
+            (site / "present,comma.png").touch()
+            _, references, _, errors = VERIFY.check_site(site)
+        self.assertEqual(references, 1)
+        self.assertEqual([error for error in errors if ": empty " in error], [
             "index.html: empty imagesrcset on <link>",
             "index.html: empty srcset on <source>",
             "index.html: empty srcset on <img>",
@@ -775,6 +938,37 @@ class WebsiteSvgAssetReferenceChecks(unittest.TestCase):
             "valid.svg: missing local target: missing.png",
         ])
 
+    def test_inline_foreign_ids_follow_document_token_rules(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<svg><g id="two words"/><path id/><path id="icon&#160;"/></svg>'
+                '<math><mi id="bad&#9;tab">x</mi></math>'
+                '<template><svg><g id="not active"/></svg></template>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "invalid HTML ID" in error], [
+            "index.html: invalid HTML ID 'two words'",
+            "index.html: invalid HTML ID ''",
+            "index.html: invalid HTML ID 'bad\\ttab'",
+        ])
+
+    def test_standalone_svg_ids_must_be_nonempty_tokens(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "sprite.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg"><path id=""/><g id="two words"/>'
+                '<symbol id="bad&#9;tab"/><path id="café"/><path id="icon&#160;"/>'
+                '<use href="#missing"/></svg>', encoding="utf-8")
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if error.startswith("sprite.svg:")], [
+            "sprite.svg: invalid SVG ID ''",
+            "sprite.svg: invalid SVG ID 'two words'",
+            "sprite.svg: invalid SVG ID 'bad\\ttab'",
+            "sprite.svg: missing SVG fragment: #missing",
+        ])
+
     def test_svg_use_requires_a_local_symbol_target(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -789,6 +983,24 @@ class WebsiteSvgAssetReferenceChecks(unittest.TestCase):
                 "sprite.svg: missing SVG fragment: #gone",
                 "sprite.svg: missing SVG fragment: #missing",
             ])
+
+    def test_svg_filter_inheritance_requires_live_fragment_targets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "diagram.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg" '
+                'xmlns:xlink="http://www.w3.org/1999/xlink">'
+                '<filter id="base"/><filter href="#base"/><filter href="#missing"/>'
+                '<filter xlink:href="#missing-xlink"/></svg>', encoding="utf-8")
+            (site / "index.html").write_text(
+                '<html lang="en"><head><title>Guide</title>'
+                '<meta name="robots" content="noindex"></head>'
+                '<body><h1>Guide</h1></body></html>', encoding="utf-8")
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if error.startswith("diagram.svg:")], [
+            "diagram.svg: missing SVG fragment: #missing",
+            "diagram.svg: missing SVG fragment: #missing-xlink",
+        ])
 
     def test_svg_asset_href_and_xlink_targets_are_local_references(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -860,6 +1072,63 @@ class WebsiteSvgAssetReferenceChecks(unittest.TestCase):
             ],
         )
         self.assertEqual(references, 5)
+
+    def test_svg_foreign_html_styles_check_local_urls(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "present.png").touch()
+            (site / "diagram.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg" '
+                'xmlns:h="http://www.w3.org/1999/xhtml">'
+                '<defs><filter id="blur"/></defs>'
+                '<foreignObject width="80" height="40">'
+                '<h:div style="background-image:url(present.png); filter:url(#blur)">A</h:div>'
+                '<h:div style="background:url(missing-style.png); filter:url(#missing)">B</h:div>'
+                '<h:style>.sheet { background: url(missing-sheet.png) }</h:style>'
+                '<h:style type="text/plain">.plain { background: url(ignored-plain.png) }</h:style>'
+                '<h:div fill="url(ignored-fill.svg)"></h:div>'
+                '</foreignObject></svg>',
+                encoding="utf-8",
+            )
+            (site / "index.html").write_text(
+                '<html lang="en"><head><title>Guide</title>'
+                '<meta name="robots" content="noindex"></head>'
+                '<body><h1>Guide</h1></body></html>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual(
+            [error for error in errors if error.startswith("diagram.svg:")],
+            [
+                "diagram.svg: missing local target: missing-style.png",
+                "diagram.svg: missing local target: missing-sheet.png",
+                "diagram.svg: missing SVG fragment: #missing",
+            ],
+        )
+
+
+class WebsiteSitemapStructureChecks(unittest.TestCase):
+    def test_sitemap_locations_are_text_only_and_have_no_stray_content(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory).resolve()
+            page = VERIFY.HtmlReferences()
+            page.feed('<html lang="en"><head><title>Guide</title></head></html>')
+            pages = {site / "index.html": page}
+            location = "<loc>https://rea.tools/</loc>"
+            for body, valid in (
+                (f"<url>\n  {location}\n</url>\n", True),
+                ("<url><loc>https://rea.tools/<extra/>wrong</loc></url>", False),
+                (f"<url>unexpected{location}</url>", False),
+                (f"<url>{location}unexpected</url>", False),
+                (f"<url>{location}</url>unexpected", False),
+                (f"unexpected<url>{location}</url>", False),
+            ):
+                with self.subTest(body=body):
+                    (site / "sitemap.xml").write_text(
+                        f'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{body}</urlset>'
+                    )
+                    _, errors = VERIFY.check_search_metadata(site, pages)
+                    self.assertEqual(not any(e.startswith("sitemap.xml:") for e in errors), valid)
 
 
 class WebsiteAlternateRouteChecks(unittest.TestCase):
@@ -1110,6 +1379,21 @@ class WebsiteRepositoryFragmentChecks(unittest.TestCase):
                 "website/index.md: missing repository target: ../docs/missing.md#top",
             ])
 
+    def test_markdown_headings_in_html_text_do_not_claim_fragment_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "website").mkdir()
+            (root / "website/guide.md").write_text(
+                "<iframe>\n\n## Example\n\n## Setup\n\n</iframe>\n\n## Setup\n"
+            )
+            (root / "website/index.md").write_text(
+                "[Hidden](guide.md#example) [Live](guide.md#setup) [Extra](guide.md#setup-1)"
+            )
+            self.assertEqual(VERIFY.check_repository_links(root), [
+                "website/index.md: missing Markdown fragment: guide.md#example",
+                "website/index.md: missing Markdown fragment: guide.md#setup-1",
+            ])
+
     def test_repository_links_ignore_headings_inside_inert_templates(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -1211,15 +1495,14 @@ class WebsiteEditionAttributeChecks(unittest.TestCase):
         root = Path("project")
         page = root / "website/public/index.html"
         language = {"code": "fr", "dir": "ltr"}
-        metadata = SimpleNamespace(titles=["Guide"], descriptions=["Description"])
-        head = '<head><meta property="og:title" content="Guide"><meta property="og:url" content="https://rea.tools/"></head>'
+        head = '<head><title>Guide</title><meta property="og:title" content="Guide"><meta property="og:url" content="https://rea.tools/"></head>'
 
         def render(source):
-            return I18N.rewrite_edition_tags(root, page, source, language, metadata=metadata)
+            return I18N.rewrite_edition_tags(root, page, source, language, translated=True)
 
         cases = [
             ('<html lang=en>' + head + '<body></body></html>', '<html lang="fr" dir="ltr">'),
-            ('<html lang="en"><head><meta property="og:title" content=Guide></head><body></body></html>',
+            ('<html lang="en"><head><title>Guide</title><meta property="og:title" content=Guide></head><body></body></html>',
              '<meta property="og:title" content="Guide">'),
             ('<html lang="en">' + head + '<body><a href=guide.html>Guide</a></body></html>',
              '<a href="../guide.html">Guide</a>'),
@@ -1277,6 +1560,20 @@ class WebsiteSelfClosingTemplateChecks(unittest.TestCase):
 
 
 class WebsiteLanguageTagChecks(unittest.TestCase):
+    def test_root_rtl_direction_matches_the_html_keyword_case_insensitively(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            for code, direction, valid in (("ar", "RTL", True), ("fa", "RtL", True),
+                                           ("ar", "ltr", False), ("fa", None, False)):
+                with self.subTest(code=code, direction=direction):
+                    attribute = f' dir="{direction}"' if direction else ""
+                    page = VERIFY.HtmlReferences()
+                    page.feed(f'<html lang="{code}"{attribute}><head><title>Guide</title>'
+                              '<meta name="robots" content="noindex"></head><body><h1>Guide</h1></body></html>')
+                    _, errors = VERIFY.check_search_metadata(site, {site / code / "index.html": page})
+                    self.assertEqual([e for e in errors if "needs dir=rtl" in e],
+                                     [] if valid else [f"{code}/index.html: needs dir=rtl"])
+
     def test_language_tags_compare_case_insensitively(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -1526,12 +1823,12 @@ class WebsiteTranslationNamespaceChecks(unittest.TestCase):
 
     def test_text_and_entities_follow_the_active_parent_after_breakout(self):
         for content, expected in (
-            ('<svg><img alt="Diagram">Live &amp; caption</svg>', ["Live", "caption"]),
-            ('<math><p>First paragraph</p>Live &amp; caption</math>', ["First paragraph", "Live", "caption"]),
+            ('<svg><img alt="Diagram">Live &amp; caption</svg>', ["Live & caption"]),
+            ('<math><p>First paragraph</p>Live &amp; caption</math>', ["First paragraph", "Live & caption"]),
         ):
             source = f"<main>{content}</main>"
             messages = {("page:guide", text): text for text in expected}
-            messages.update({("page:guide", "Live"): "Texte", ("page:guide", "caption"): "visible"})
+            messages[("page:guide", "Live & caption")] = "Légende & texte"
             with self.subTest(content=content):
                 document = I18N.Document(source)
                 main = next(node for node in document.nodes if node.tag == "main")
@@ -1543,7 +1840,7 @@ class WebsiteTranslationNamespaceChecks(unittest.TestCase):
                 )
                 self.assertEqual(
                     I18N.render_prose(source, "guide", messages),
-                    source.replace("Live &amp; caption", "Texte &amp; visible"),
+                    source.replace("Live &amp; caption", "Légende &amp; texte"),
                 )
 
     def test_protected_foreign_content_stays_excluded_after_html_breakout(self):

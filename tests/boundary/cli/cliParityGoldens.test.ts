@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { afterAll, beforeAll, describe, expect } from "vitest";
 
@@ -265,6 +266,10 @@ const CASES: readonly ParityCase[] = [
     arguments: (w) => entropy(w, "--", "--block-size"),
   },
   {
+    name: "error-separator-before-help",
+    arguments: fixed("inspect-byte-entropy", "--json", "--", "--help"),
+  },
+  {
     name: "error-format-invalid",
     arguments: (w) => entropy(w, "--format", "bogus"),
   },
@@ -463,7 +468,7 @@ describe("CLI parity goldens", () => {
     await workspace.write("sample.bin", SAMPLE);
     await workspace.write(
       `${UPDATE_CACHE}/incur/updates/${PRODUCT_IDENTITY.packageName}.json`,
-      `${JSON.stringify({ checkedAt: Date.now(), latest: NEWER_VERSION })}\n`,
+      `${JSON.stringify({ registryKey: createHash("sha256").update("http://127.0.0.1:9/").digest("hex"), checkedAt: Date.now(), latest: NEWER_VERSION })}\n`,
     );
   });
   afterAll(async () => {

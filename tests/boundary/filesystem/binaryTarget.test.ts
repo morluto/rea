@@ -56,7 +56,7 @@ import {
 import {
   MAX_JVM_CLASS_IDENTITY_BYTES,
   JVM_CLASS_IDENTITY_LIMIT_REASON,
-} from "../../../src/domain/apple/jvmClassFile.js";
+} from "../../../src/domain/java/jvmClassFile.js";
 import {
   arArchive,
   CPU,
@@ -95,7 +95,7 @@ it.each([
   [4000, true],
   [9000, true],
 ] as const)(
-  "refuses a JVM class with %i unused constant bytes and CPU lookalike %s without claiming FAT identity",
+  "admits a JVM artifact with %i unused constant bytes and CPU lookalike %s",
   async (constantBytes, fatCpuLookalike) => {
     const directory = await createTestTempDirectory("rea-class-target-");
     const path = join(directory, "input.class");
@@ -107,14 +107,12 @@ it.each([
     await writeFile(path, bytes);
     const resolved = await parseBinaryTarget(path);
     expect(resolved).toMatchObject({
-      ok: false,
-      error: { reason: "unsupported binary format" },
-    });
-    if (resolved.ok) throw new Error("JVM class was admitted as executable");
-    expect(projectAnalysisError(resolved.error)).toMatchObject({
-      code: "target_unavailable",
-      category: "unsupported_target",
-      details: { reason: "unsupported binary format" },
+      ok: true,
+      value: {
+        kind: "artifact",
+        format: "jvm-class",
+        sha256: createHash("sha256").update(bytes).digest("hex"),
+      },
     });
   },
 );
@@ -136,15 +134,11 @@ it.each([MAX_JVM_CLASS_IDENTITY_BYTES, MAX_JVM_CLASS_IDENTITY_BYTES + 1])(
     } finally {
       await handle.close();
     }
-    expect(await parseBinaryTarget(path)).toMatchObject({
-      ok: false,
-      error: {
-        reason:
-          size === MAX_JVM_CLASS_IDENTITY_BYTES
-            ? "unsupported binary format"
-            : JVM_CLASS_IDENTITY_LIMIT_REASON,
-      },
-    });
+    expect(await parseBinaryTarget(path)).toMatchObject(
+      size === MAX_JVM_CLASS_IDENTITY_BYTES
+        ? { ok: true, value: { kind: "artifact", format: "jvm-class" } }
+        : { ok: false, error: { reason: JVM_CLASS_IDENTITY_LIMIT_REASON } },
+    );
   },
 );
 
@@ -1011,6 +1005,40 @@ it("classifies a FIT by its /images node and a plain DTB as a devicetree artifac
     ok: true,
     value: { kind: "artifact", format: "devicetree" },
   });
+});
+
+it("keeps a rejected header from starting a full-file search", async () => {
+  const directory = await createTestTempDirectory("rea-rejected-archive-");
+  const path = join(directory, "damaged.bin");
+  const corrupt = tarFixture(RELEASE_TAR_MEMBERS);
+  corrupt[148] = 0x39;
+  const size = 2 * 1024 * 1024;
+  const file = await open(path, "wx");
+  const prototype = Object.getPrototypeOf(file) as FileHandle;
+  try {
+    await file.writeFile(corrupt);
+    await file.truncate(size);
+  } finally {
+    await file.close();
+  }
+  const reads = vi.spyOn(prototype, "read");
+  try {
+    expect(await parseBinaryTarget(path)).toMatchObject({
+      ok: false,
+      error: {
+        constraint: "file_format_rejected",
+        reason: "tar first header checksum does not match",
+      },
+    });
+    const requested = reads.mock.calls.reduce(
+      (total, args) => total + Number((args as readonly unknown[])[2]),
+      0,
+    );
+    expect(requested).toBeGreaterThan(0);
+    expect(requested).toBeLessThan(size);
+  } finally {
+    reads.mockRestore();
+  }
 });
 
 it("classifies stored and gzip-compressed tar archives as tar whatever their name", async () => {

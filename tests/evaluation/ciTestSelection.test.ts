@@ -642,6 +642,45 @@ it("includes the declared integration test for managed pointer row changes", () 
   );
 });
 
+it.each([
+  "scripts/verify-example.mjs",
+  "scripts/lib/example.mjs",
+  "scripts/lib/example.js",
+  "scripts/lib/example.ts",
+])(
+  "includes the verifier CDP inventory when selecting tests for %s",
+  (path) => {
+    const inventory = "tests/evaluation/verifierCdpCommands.test.ts";
+    const consumer = "tests/boundary/filesystem/verifier.test.ts";
+    const sources = {
+      [inventory]: "",
+      [consumer]: `import "../../../${path}";`,
+      [path]: "",
+    };
+
+    expect(selectedFiles(plan([path], sources))).toEqual([consumer, inventory]);
+  },
+);
+
+it("preserves full selection and skips scripts outside the CDP inventory", () => {
+  const consumer = "tests/boundary/filesystem/verifier.test.ts";
+  const sources = {
+    "tests/evaluation/verifierCdpCommands.test.ts": "",
+    [consumer]: 'import "../../../scripts/lib/example.mts";',
+    "scripts/lib/example.mts": "",
+    "scripts/verify-unused.mjs": "",
+  };
+
+  expect(selectedFiles(plan(["scripts/lib/example.mts"], sources))).toEqual([
+    consumer,
+  ]);
+  expect(selectedFiles(plan([consumer], sources))).toEqual([consumer]);
+  expectFullPlan(
+    plan(["scripts/verify-unused.mjs"], sources),
+    "No test imports, names or sits beside a changed path",
+  );
+});
+
 it("traces shared script modules to their tests and falls back for other consumers", () => {
   const sources = {
     "scripts/lib/shared.mjs": "",
@@ -795,6 +834,96 @@ it("selects static URL template consumers alongside quoted fixture URLs", () => 
       "new URL(`../../fixtures/card.json` + suffix, import.meta.url);",
   });
   expect(selectedFiles(result)).toEqual([direct, indirect]);
+});
+
+it("traces module URL queries and fragments without trimming CommonJS filenames", () => {
+  const fixture = "tests/fixtures/value.mjs";
+  const direct = "tests/boundary/cli/direct.test.ts";
+  const helper = "tests/boundary/cli/helper.test.ts";
+  const query = "tests/boundary/cli/query.test.ts";
+  const url = "tests/boundary/cli/url.test.ts";
+  const common = "tests/boundary/cli/common.test.ts";
+  const sources = {
+    [fixture]: "export default 1;",
+    [direct]: 'import "../../fixtures/value.mjs";',
+    [helper]: 'import "../../fixtures/read.mjs";',
+    "tests/fixtures/read.mjs": 'import.meta.resolve("./value.mjs#part");',
+    [query]: 'import("../../fixtures/value.mjs?attempt=pass");',
+    [url]: 'new URL("../../fixtures/value.mjs#part?query", import.meta.url);',
+    "tests/boundary/cli/static.test.ts":
+      'import value from "../../fixtures/value.mjs?raw";',
+    "tests/boundary/cli/vitest.test.ts":
+      'vi.importActual("../../fixtures/value.mjs?fresh");',
+    [common]: 'import "../../fixtures/read.cjs";',
+    "tests/fixtures/read.cjs":
+      'require("./value.mjs#copy"); require.resolve("./value.mjs#copy");',
+  };
+  expect(selectedFiles(plan([fixture], sources))).toEqual([
+    direct,
+    helper,
+    query,
+    "tests/boundary/cli/static.test.ts",
+    url,
+    "tests/boundary/cli/vitest.test.ts",
+  ]);
+});
+
+it("decodes module URL paths exactly once while keeping require paths literal", () => {
+  const fixture = "tests/fixtures/value.mjs";
+  const direct = "tests/boundary/cli/direct.test.ts";
+  const encoded = "tests/boundary/cli/encoded.test.ts";
+  const url = "tests/boundary/cli/url.test.ts";
+  const sources = {
+    [fixture]: "export default 1;",
+    [direct]: 'import "../../fixtures/value.mjs";',
+    [encoded]: 'import("../../fixtures/%76alue.mjs?fresh");',
+    [url]: 'new URL("../../fixtures/%76alue.mjs#part", import.meta.url);',
+    "tests/boundary/cli/twice.test.ts":
+      'import "../../fixtures/%2576alue.mjs";',
+    "tests/boundary/cli/malformed.test.ts": 'import "../../fixtures/%zz.mjs";',
+    "tests/boundary/cli/common.test.ts": 'import "../../fixtures/read.cjs";',
+    "tests/fixtures/read.cjs": 'require("./%76alue.mjs");',
+  };
+  expect(selectedFiles(plan([fixture], sources))).toEqual([
+    direct,
+    encoded,
+    url,
+  ]);
+});
+
+it("adds possible fixture URL readers without using them as proof of coverage", () => {
+  const fixture = "tests/fixtures/golden/archive/sample.xml";
+  const exact = "tests/boundary/mcp/exact.test.ts";
+  const dynamic = "tests/boundary/filesystem/golden.test.ts";
+  const indirect = "tests/boundary/mcp/indirect.test.ts";
+  const sources = {
+    [fixture]: "",
+    "tests/boundary/mcp/encoded.test.ts":
+      "new URL(`../../fixtures/%67olden/${path}`, import.meta.url);",
+    [dynamic]: "new URL(`../../fixtures/golden/${path}`, import.meta.url);",
+    [indirect]: 'import "../../fixtures/golden/archive/read.js";',
+    "tests/fixtures/golden/archive/read.ts":
+      "new URL(`./${name}`, import.meta.url,);",
+    "tests/boundary/mcp/sibling.test.ts":
+      "new URL(`../../fixtures/gold/${name}`, import.meta.url);",
+    "tests/boundary/mcp/example.test.ts":
+      'const sample = "new URL(`../../fixtures/golden/${name}`, import.meta.url)";',
+    "tests/boundary/mcp/other.test.ts":
+      "new URL(`../../fixtures/golden/${name}`, other);",
+  };
+  expectFullPlan(
+    plan([fixture], sources),
+    `Input is not traced to tests: ${fixture}`,
+  );
+  expect(
+    selectedFiles(
+      plan([fixture], {
+        ...sources,
+        [exact]:
+          'new URL("../../fixtures/golden/archive/sample.xml", import.meta.url);',
+      }),
+    ),
+  ).toEqual([dynamic, "tests/boundary/mcp/encoded.test.ts", exact, indirect]);
 });
 
 it("keeps the full plan when fixture consumers exist only in examples", () => {
@@ -1140,3 +1269,89 @@ it.each([
     );
   },
 );
+
+it("traces Vitest unmock calls alongside direct module importers", () => {
+  const changed = "src/domain/Value.ts";
+  const direct = "src/domain/Value.test.ts";
+  const delayed = "tests/boundary/cli/delayed.test.ts";
+  const hoisted = "tests/boundary/cli/hoisted.test.ts";
+  const sources = {
+    [changed]: "",
+    [direct]: 'import "./Value.js";',
+    [delayed]: 'vi.doUnmock("../../../src/domain/Value.js");',
+    [hoisted]: 'vi.unmock("../../../src/domain/Value.js");',
+    "tests/boundary/cli/other.test.ts":
+      'other.unmock("../../../src/domain/Value.js");',
+  };
+  expect(selectedFiles(plan([changed], sources))).toEqual([
+    direct,
+    delayed,
+    hoisted,
+  ]);
+});
+
+it("adds fixture URL readers with a static extension after interpolation", () => {
+  const fixture = "tests/fixtures/cards/item.json";
+  const exact = "tests/boundary/cli/exact.test.ts";
+  const dynamic = "tests/boundary/cli/dynamic.test.ts";
+  const sources = {
+    [fixture]: "{}",
+    [dynamic]: "new URL(`../../fixtures/cards/${name}.json`, import.meta.url);",
+    "tests/boundary/cli/other.test.ts":
+      "new URL(`../../fixtures/other/${name}.json`, import.meta.url);",
+  };
+  expectFullPlan(
+    plan([fixture], sources),
+    `Input is not traced to tests: ${fixture}`,
+  );
+  expect(
+    selectedFiles(
+      plan([fixture], {
+        ...sources,
+        [exact]: 'new URL("../../fixtures/cards/item.json", import.meta.url);',
+      }),
+    ),
+  ).toEqual([dynamic, exact]);
+});
+
+it("traces filename-only module-relative fixture URLs in adjacent helpers", () => {
+  const fixture = "tests/fixtures/cards/item.json";
+  const direct = "tests/boundary/cli/direct.test.ts";
+  const filename = "tests/boundary/cli/filename.test.ts";
+  const template = "tests/boundary/cli/template.test.ts";
+  const wrongBase = "tests/boundary/cli/wrong-base.test.ts";
+  const sources = {
+    [fixture]: "{}",
+    [direct]: 'new URL("../../fixtures/cards/item.json", import.meta.url);',
+    [filename]: 'import "../../fixtures/cards/filename.js";',
+    "tests/fixtures/cards/filename.ts":
+      'new URL("item.json", import.meta.url);',
+    [template]: 'import "../../fixtures/cards/template.js";',
+    "tests/fixtures/cards/template.ts":
+      "new URL(`${name}.json`, import.meta.url);",
+    [wrongBase]: 'import "../../fixtures/cards/wrong-base.js";',
+    "tests/fixtures/cards/wrong-base.ts":
+      'new URL("item.json", base); import "item.json";',
+  };
+  expect(selectedFiles(plan([fixture], sources))).toEqual([
+    direct,
+    filename,
+    template,
+  ]);
+});
+
+it("resolves bare relative fixture URLs only against the module URL", () => {
+  const fixture = "tests/fixtures/cards/item.json";
+  const direct = "tests/boundary/cli/direct.test.ts";
+  const indirect = "tests/boundary/cli/indirect.test.ts";
+  const sources = {
+    [fixture]: "{}",
+    [direct]: 'new URL("../../fixtures/cards/item.json", import.meta.url);',
+    [indirect]: 'import "../../fixtures/read.js";',
+    "tests/fixtures/read.ts": 'new URL("cards/item.json", import.meta.url);',
+    "tests/boundary/cli/other.test.ts": 'import "../../fixtures/other.js";',
+    "tests/fixtures/other.ts":
+      'new URL("cards/item.json", base); import "cards/item.json";',
+  };
+  expect(selectedFiles(plan([fixture], sources))).toEqual([direct, indirect]);
+});

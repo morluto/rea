@@ -40,6 +40,7 @@ export interface DfuSeElement {
 }
 
 export interface DfuSeImage {
+  readonly complete: boolean;
   readonly metadata: DfuSeMetadata;
   readonly elements: readonly DfuSeElement[];
   readonly limitations: readonly string[];
@@ -63,15 +64,23 @@ const hasDfuSeSignature = (bytes: Uint8Array): boolean =>
 export const hasDfuSePrefix = (prefix: Uint8Array): boolean =>
   hasDfuSeSignature(prefix) && prefix[SIGNATURE.length] === DFUSE_VERSION;
 
+const isCutDfuSeSignature = (prefix: Uint8Array, fileBytes: number): boolean =>
+  fileBytes > 0 &&
+  fileBytes < SIGNATURE.length &&
+  prefix.length === fileBytes &&
+  SIGNATURE.slice(0, fileBytes).every((byte, index) => prefix[index] === byte);
+
 const truncatedDfuSeExtent = (
   prefix: Uint8Array,
   fileBytes: number,
 ): number | undefined => {
   if (fileBytes < MINIMUM_BYTES) {
     const recognized =
-      fileBytes === SIGNATURE.length
-        ? hasDfuSeSignature(prefix)
-        : fileBytes > SIGNATURE.length && hasDfuSePrefix(prefix);
+      fileBytes < SIGNATURE.length
+        ? isCutDfuSeSignature(prefix, fileBytes)
+        : fileBytes === SIGNATURE.length
+          ? hasDfuSeSignature(prefix)
+          : hasDfuSePrefix(prefix);
     return recognized ? MINIMUM_BYTES : undefined;
   }
   if (prefix.length < PREFIX_BYTES || !hasDfuSePrefix(prefix)) return undefined;
@@ -186,6 +195,7 @@ const parseDfuSe = (
       computed_crc: computedCrc,
     },
     elements,
+    complete: walk.firstNameTail === undefined,
     limitations: [
       ...(overlaps.count === 0
         ? []
@@ -197,6 +207,11 @@ const parseDfuSe = (
         : [
             `DfuSe declarations without bytes have no entry: ${named(walk.unlisted, walk.unlistedCount)}.`,
           ]),
+      ...(walk.firstNameTail === undefined
+        ? []
+        : [
+            `Nonzero data after a DfuSe target name terminator starts at file offset ${String(walk.firstNameTail)}.`,
+          ]),
     ],
   });
 };
@@ -204,6 +219,7 @@ const parseDfuSe = (
 class TargetWalk {
   readonly elements: DfuSeElement[] = [];
   readonly unlisted: string[] = [];
+  firstNameTail: number | undefined;
   unlistedCount = 0;
   elementCount = 0;
   emptyElements = 0;
@@ -243,12 +259,7 @@ class TargetWalk {
       targetName:
         readUint32(bytes, offset + 7) === 0
           ? null
-          : latin1UntilNul(
-              bytes.subarray(
-                offset + TARGET_NAME_OFFSET,
-                offset + TARGET_NAME_OFFSET + TARGET_NAME_BYTES,
-              ),
-            ),
+          : this.#targetName(offset + TARGET_NAME_OFFSET),
     };
     if (declaredElements === 0)
       this.#unlisted(
@@ -321,18 +332,22 @@ class TargetWalk {
     return ok(dataOffset + size);
   }
 
+  #targetName(start: number): string {
+    const field = this.bytes.subarray(start, start + TARGET_NAME_BYTES);
+    const end = field.indexOf(0);
+    if (end < 0) return String.fromCharCode(...field);
+    if (this.firstNameTail === undefined) {
+      const index = field.subarray(end + 1).findIndex((byte) => byte !== 0);
+      if (index !== -1) this.firstNameTail = start + end + 1 + index;
+    }
+    return String.fromCharCode(...field.subarray(0, end));
+  }
+
   #unlisted(describe: () => string): void {
     this.unlistedCount += 1;
     if (this.unlisted.length < NAMED_ELEMENTS) this.unlisted.push(describe());
   }
 }
-
-const latin1UntilNul = (field: Uint8Array): string => {
-  const end = field.indexOf(0);
-  return String.fromCharCode(
-    ...field.subarray(0, end < 0 ? field.length : end),
-  );
-};
 
 const elementText = (element: DfuSeElement): string =>
   `target ${String(element.targetIndex)} element ${String(element.elementIndex)} (${hex32(element.address)}-${hex32(element.address + element.bytes.length - 1)})`;

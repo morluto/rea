@@ -1354,8 +1354,12 @@ it.each([1n, 64n, 1000n])(
     const result = await inspectFixtureHeader(prefix);
     if (result.ok) throw new Error("Bare header length was accepted");
     expect(result.error).toMatchObject({
-      ...MALFORMED_TARGET,
-      failure: { kind: "malformed", format: "model" },
+      _tag: "AnalysisTargetFailureError",
+      failure: {
+        kind: "unrecognized",
+        format: "model",
+        detail: "File does not contain a GGUF or safetensors header",
+      },
     });
   },
 );
@@ -1393,7 +1397,7 @@ it("reports safetensors tensor data that ends before its declared extent as trun
   });
 });
 
-it.each([4, 5, 7, 8, 12, 16, 23])(
+it.each([1, 2, 3, 4, 5, 7, 8, 12, 16, 23])(
   "reports a GGUF file cut to %i bytes as a truncated header",
   async (length) => {
     const bytes = ggufFixture().bytes.subarray(0, length);
@@ -1404,6 +1408,7 @@ it.each([4, 5, 7, 8, 12, 16, 23])(
       failure: {
         kind: "truncated",
         format: "model",
+        detail: `GGUF header needs 24 bytes; the file holds ${String(length)}`,
         offset: 0,
         field: "header",
         extent: { availableBytes: length, requiredBytes: 24 },
@@ -1420,6 +1425,40 @@ it.each([4, 5, 7, 8, 12, 16, 23])(
         field: "header",
         available_bytes: length,
         required_bytes: 24,
+      },
+    });
+  },
+);
+
+it("keeps a longer file that only starts like the GGUF magic unrecognized", async () => {
+  const result = await inspectFixtureHeader(
+    Buffer.concat([Buffer.from("GGUx", "latin1"), Buffer.alloc(8)]),
+  );
+  if (result.ok) throw new Error("Non-GGUF prefix admitted");
+  expect(result.error).toMatchObject({
+    _tag: "AnalysisTargetFailureError",
+    failure: {
+      kind: "unrecognized",
+      format: "model",
+      detail: "File does not contain a GGUF or safetensors header",
+    },
+  });
+});
+
+it.each([
+  ["an empty file", ""],
+  ["seven bytes of text", "6e6f7465732e74"],
+] as const)(
+  "reports %s without safetensors header evidence as unrecognized",
+  async (_name, hex) => {
+    const result = await inspectFixtureHeader(Buffer.from(hex, "hex"));
+    if (result.ok) throw new Error("Short non-model file was admitted");
+    expect(result.error).toMatchObject({
+      _tag: "AnalysisTargetFailureError",
+      failure: {
+        kind: "unrecognized",
+        format: "model",
+        detail: "File does not contain a GGUF or safetensors header",
       },
     });
   },
@@ -1992,9 +2031,8 @@ it.each([
       await file.close();
     });
     const reader = new ModelHeaderReader(file, fixture.bytes.length);
-    const first = await reader.take(4);
     if (format === "GGUF") await new GgufHeader(reader).read();
-    else await readSafetensorsHeader(reader, first);
+    else await readSafetensorsHeader(reader);
     expect(await reader.finish(false)).toEqual({
       bytes_read: fixture.header.length,
       header_sha256: hash(fixture.header),

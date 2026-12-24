@@ -189,7 +189,7 @@ describe("applyUserConfigurationDefaults", () => {
   });
 });
 
-describe("UTF-8 signature in REA user settings", () => {
+describe("Unicode in REA user settings", () => {
   const signature = Buffer.from([0xef, 0xbb, 0xbf]);
   const writeConfig = async (bytes: Buffer) => {
     const xdg = tempHome();
@@ -199,6 +199,46 @@ describe("UTF-8 signature in REA user settings", () => {
     await writeFile(path, bytes);
     return { environment, path };
   };
+
+  it("rejects a provider path with a lone surrogate escaped in valid JSON", async () => {
+    const raw = Buffer.from(
+      JSON.stringify({ JAVA_HOME: join(tempHome(), "jdk\uD800") }),
+    );
+    const { environment, path } = await writeConfig(raw);
+    expect(await loadUserConfigurationDefaults(environment)).toMatchObject({
+      ok: false,
+      error: { message: expect.stringContaining("JAVA_HOME") },
+    });
+    expect((await readFile(path)).equals(raw)).toBe(true);
+  });
+
+  it("rejects a malformed provider path before replacing a valid Unicode setting", async () => {
+    const command = join(tempHome(), "kuna-😀");
+    const raw = Buffer.from(JSON.stringify({ REA_KUNA_COMMAND: command }));
+    const { environment, path } = await writeConfig(raw);
+    expect(await loadUserConfigurationDefaults(environment)).toEqual({
+      ok: true,
+      value: { REA_KUNA_COMMAND: command },
+    });
+    await expect(
+      updateUserConfig(
+        environment,
+        { REA_KUNA_COMMAND: command + "\uDC00" },
+        [],
+      ),
+    ).rejects.toMatchObject({
+      settings: [
+        {
+          setting: "REA_KUNA_COMMAND",
+          constraint: expect.stringContaining("Unicode"),
+        },
+      ],
+    });
+    expect((await readFile(path)).equals(raw)).toBe(true);
+    await expect(readFile(`${path}.rea.backup`)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  });
 
   it.each([
     ["without a signature", Buffer.alloc(0)],

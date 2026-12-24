@@ -37,6 +37,15 @@ undefined. Installation `application.properties` has a fixed 1 MiB read allowanc
 with no runtime override. The failure retains that allowance and directs recovery
 at the selected installation metadata.
 
+If `rea doctor --provider ghidra --json` fails, find the `java` check in
+`providerInspections[].checks[]`. Even when `detail` identifies a full JDK,
+`ok: false` with `code: "version_unresolved"` can mean REA could not read
+Ghidra's Java requirements. If `remediation` names an unavailable
+`application.properties` or a missing `application.java.min`, point
+`GHIDRA_INSTALL_DIR` at the extracted release root containing
+`Ghidra/application.properties`. Run doctor again to learn the supported
+Java range before changing `JAVA_HOME`.
+
 Xtensa ELF files (`EM_XTENSA = 94`) use the header-selected Ghidra import
 language and report the canonical `xtensa` architecture in CLI/MCP results.
 Ghidra opens an Xtensa ELF only when its `.xtensa.info` section declares
@@ -108,7 +117,7 @@ request ceiling.
 | Memory           | Memory-block end addresses are exclusive. Read/write/execute, initialization, overlay, address space, and image base are direct Ghidra observations, after any memory-map preparation a lane documents, such as the [RISC-V load layout](ghidra-riscv.md#load-layout).                          |
 | Inventory        | Procedure, symbol, and string listings plus searches return the complete matching collection in one response; callers do not provide offsets or result-count limits.                                                                                                                            |
 | Search           | Literal and Java-regex searches return every match in the immutable provider-defined inventory; string search does not cover every text sequence in artifact bytes. Search waits for a reply or caller cancellation; there are no caller-supplied offsets or result-count limits.               |
-| Analysis state   | The socket is exposed only after default auto-analysis completes. Established operations wait for their reply or caller cancellation; there is no fixed response-size ceiling.                                                                                                                  |
+| Analysis state   | The bridge reports whether initial auto-analysis completed. If analysis timed out, the bridge answers readiness probes and refuses analysis requests. Replies have a separate `bridge.max_reply_bytes` limit (256 MiB by default).                                                              |
 
 String-search completeness applies only to Ghidra-defined string `Data`. Packed
 or undefined literals, including Rust strings, may be absent; an empty result
@@ -152,10 +161,19 @@ is `REA_GHIDRA_DECOMPILE_MAX_PAYLOAD_MIB`; explicit values are 1..2047 MiB to
 avoid overflow in Ghidra's signed integer byte conversion. Omission or runtime
 `null` preserves the installed provider's default. Changes apply before the
 next native decompile, and native option changes clear its old cached function
-state. A failed decompile preserves the original diagnostic and reports the
-effective payload allowance; payload recovery applies only when that diagnostic
+state. A failed decompile preserves the original diagnostic. REA reports the
+effective payload allowance and how to raise it only when that diagnostic
 identifies payload exhaustion. Raising these controls does not raise the MCP
 client's deadline or receive buffer.
+
+`Low-level Error: PTRSUB off of non structured pointer type` is a defect in
+Ghidra's decompiler that no REA setting changes. Ghidra 12.2 is known to fail
+this way when one variable is used as both a structure pointer and a function
+pointer ([ghidra#10375](https://github.com/NationalSecurityAgency/ghidra/issues/10375)).
+`analyze_function` still returns the function's assembly, callers, callees,
+references and basic blocks. In a session that allows annotations, changing the
+function's structure-pointer parameters to `void *` with the
+`annotate_native_function` `signature` field and decompiling again may avoid it.
 
 ## C text for signatures and type definitions
 
@@ -307,10 +325,10 @@ changing the backend failure code.
 Cancelling a request that is still queued removes it without touching the
 session. Cancelling the request Ghidra is working on depends on the operation:
 
-| Active operation                                                             | Cancellation                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Reads: every operation except the edits below                                | REA sends the bridge a `cancel` frame naming the request and waits up to the cancel grace (2,000 ms by default) for that request's reply. A decompilation (`procedure_pseudo_code`, `analyze_function`) stops its native decompiler and answers at once; other reads answer when they reach a cancellation check or finish. Once the reply arrives the call returns a cancellation, and the session, its annotations and the requests queued behind it stay. |
-| Edits: `annotate_native_function`, `set_address_name`, `set_addresses_names` | Not interrupted. REA closes the session, so a reply that raced the cancel cannot leave a committed edit behind a cancelled call.                                                                                                                                                                                                                                                                                                                             |
+| Active operation                                                                                         | Cancellation                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Reads: every operation except the edits below                                                            | REA sends the bridge a `cancel` frame naming the request and waits up to the cancel grace (2,000 ms by default) for that request's reply. A decompilation (`procedure_pseudo_code`, `analyze_function`) stops its native decompiler and answers at once; other reads answer when they reach a cancellation check or finish. Once the reply arrives the call returns a cancellation, and the session, its annotations and the requests queued behind it stay. |
+| Edits: `annotate_native_function`, `set_address_name`, `set_addresses_names`, `define_native_data_types` | Not interrupted. REA closes the session, so a reply that raced the cancel cannot leave a committed edit behind a cancelled call.                                                                                                                                                                                                                                                                                                                             |
 
 The bridge reads the connection on one extra thread, which only cancels the
 named request's Ghidra `TaskMonitor`; requests still run one at a time on the
@@ -476,7 +494,7 @@ profile stages before retrying their retained descriptors.
 | Instruction fast path   | `read_function_instructions` returns every raw Listing instruction for the requested function without invoking the decompiler or whole-program name/string inventories.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | Calls and references    | Callers include procedures that call a Ghidra thunk of the selected function, such as an ELF PLT entry. The thunk itself is omitted. Its callees include its target. If a call into a thunk's interior has no listed caller, caller coverage reports the omission. Typed references preserve exact ReferenceManager types and call/jump/data/read/write/indirect/computed/conditional/terminal/external facts. Synthetic entry references without memory sources are omitted explicitly. In `procedure_callees`, a decoded call without a recorded destination makes coverage `partial`. For computed calls with recorded targets, coverage can be `complete` while `relationship_coverage.discovery.callees.status` is `unknown`. Its reason lists up to four such sites. Other results may omit `discovery`. |
 | CFG                     | Dossiers use `BasicBlockModel` and retain only non-call successors inside the function body. CFG topology is address-normalized for comparison; provider-specific block construction remains a declared difference.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| P-code value flow       | Function dossiers include up to 3,000 high-p-code operations, at most 64 inputs per operation, and 12,000 def-use edges. Results identify memory reads/writes, branches, and calls by p-code opcode, and mark decompiler-dead operations. Large results report truncation, an omitted-operation lower bound, and known omitted-input/edge counts. The dossier is an intra-function graph; `trace_native_values` composes derived parameter/argument and return/output dependencies across resolved calls. It does not resolve memory aliasing, call side effects, runtime behavior, persistent state, or business meaning.                                                                                                                                                                                     |
+| P-code value flow       | Function dossiers include high-p-code operations and def-use edges within the [value-flow budgets](#decompiler-and-value-flow-budgets). Results identify memory reads/writes, branches, and calls by p-code opcode, and mark decompiler-dead operations. Large results report truncation, an omitted-operation lower bound, and known omitted-input/edge counts. The dossier is an intra-function graph; `trace_native_values` composes derived parameter/argument and return/output dependencies across resolved calls. It does not resolve memory aliasing, call side effects, runtime behavior, persistent state, or business meaning.                                                                                                                                                                      |
 | Result extent           | Function instruction scans and native API boundary observations remain complete. P-code flow is the explicit bounded exception; its count fields distinguish exact retained counts from lower-bound or known-omitted counts. Caller cancellation and provider failures remain distinct.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | Parameter lists         | `native_api.parameter_list.basis` is `signature` when Ghidra fixes HighFunction inputs from a non-default signature: an empty one as a void-input lock, or every valid parameter type-locked. Otherwise it is `recovered`, and the decompiler may have omitted parameters. `variadic` is the HighFunction prototype's varargs flag; no storage is reported for the variable arguments, and `inspect_native_api` lists them as a residual unknown. `false` reports the selected prototype, not proof that the source function is fixed-arity. `signature_source` names the signature's origin, which may be analysis or an import, so a `signature` basis is not source-level proof.                                                                                                                            |
 
@@ -609,7 +627,7 @@ host/provider acceptance run with only the host compiler.
 `--dll`. These static fixtures contain source-owned encoded instructions; they
 are not compiler-produced programs. See the [Windows verification scope](windows-ghidra-p0.md#native-authority-and-target-identity)
 for real-provider coverage and exclusions.
-These lanes check all 27 read-only operations, target/snapshot/import SHA-256 linkage,
+These lanes exercise read-only operations, target/snapshot/import SHA-256 linkage,
 and project, endpoint, process, and runtime cleanup. The independent native
 lane checks DACLs, handle admission, cancellation, and Job Object lifecycle.
 `npm run verify:ghidra:windows:package` packs and installs REA into an isolated
@@ -660,8 +678,9 @@ carries no `inspect_input_contract` recovery. `details.issues[0].path` is
 including lookahead for the next match. Coverage can overlap between pages; do
 not sum it as unique memory.
 `searched.skipped_uninitialized` lists eligible uninitialized blocks on every
-page. These blocks are never searched. Cancellation returns a typed error,
-discards the active Ghidra database, and does not return a successful partial page.
+page. These blocks are never searched. Cancellation returns a typed error.
+See [Active request cancellation](#active-request-cancellation) for session
+behavior.
 Hopper byte search remains unavailable until its implementation is verified.
 
 ## Instruction search

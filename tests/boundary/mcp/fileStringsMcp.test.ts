@@ -287,6 +287,9 @@ it("refuses a window over the string cap and names a length that fits", async ()
   expect(parseMcpToolError(refused).error).toMatchObject({
     code: "resource_constraint",
     retryable: false,
+    remediation: {
+      action: `inspect_file_strings used a length of ${String(fitting + 5)} bytes, above the largest value that fits. Pass a smaller length on the next inspect_file_strings call (range 0..${String(fitting)} bytes), then retry.`,
+    },
     details: {
       limit: {
         parameter: "length",

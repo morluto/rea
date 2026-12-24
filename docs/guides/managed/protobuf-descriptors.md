@@ -14,7 +14,8 @@ Use `rea recover-protobuf-descriptors App.dll --json` or MCP
 assembly without loading or running it. For each static constructor, the
 string literals the CIL loads are joined in order up to each call to
 `System.Convert.FromBase64String`. The result is decoded and kept when it
-parses as a `FileDescriptorProto`, byte for byte.
+parses as a `FileDescriptorProto`, byte for byte, and names a file. A
+`FileDescriptorProto` with an empty `name` is decoded but not recovered.
 
 For each recovered file the report lists:
 
@@ -69,8 +70,25 @@ report at a path you choose.
 To decode gRPC or protobuf payloads in
 [web network captures](../web/web-network-captures.md), save the set and use
 its path as `protobuf.schema.descriptor_set_path`. Choose a new output path.
+
+Check `missing_dependencies` before exporting a schema for this workflow.
+For example, if `greeter.proto` imports `google/protobuf/timestamp.proto`
+and an unavailable `vendor/extra.proto`, recovery can return a nonempty
+set containing the first two files. Capture decoding requires all imports.
+Obtain a set that also includes `vendor/extra.proto` before using it for
+schema interpretation.
+
+Check `coverage.status` as well. Two assemblies can produce the same
+`descriptor_set.sha256` with empty `missing_dependencies` and still
+differ in coverage. For example, suppose two decode sites both declare
+`same.proto`. Identical copies give `complete` coverage. If the second
+copy changes a message name, recovery keeps the first copy and reports
+`partial` coverage. Review `limitations` for conflicting copies before
+choosing a schema for the capture.
+
 This example requests `--detail complete` and stops before writing if the set
-is missing or the file already exists.
+is absent, imports are missing, coverage is incomplete or the output file
+already exists.
 
 ```sh
 rea recover-protobuf-descriptors /absolute/App.Client.dll --detail complete --json \
@@ -80,12 +98,18 @@ rea recover-protobuf-descriptors /absolute/App.Client.dll --detail complete --js
     const report = await json(process.stdin)
     const data = report.normalized_result?.descriptor_set?.base64
     if (!data) throw new Error(report.message ?? "No descriptor set recovered")
+    const missing = report.normalized_result.missing_dependencies
+    if (missing.length) throw new Error("Missing descriptor files for " + missing.join(", "))
+    if (report.normalized_result.coverage.status !== "complete") {
+      throw new Error("Review descriptor coverage and limitations before exporting")
+    }
     await writeFile(process.argv[1], data, { encoding: "base64", flag: "wx" })
   ' /absolute/app.pb
 ```
 
-A `FromBase64String` site whose literals are not base64, or do not decode to a
-`FileDescriptorProto`, is listed in `rejected`. Strings that an obfuscator
+A `FromBase64String` site whose literals are not base64, do not decode to a
+`FileDescriptorProto`, or decode to one with an empty `name`, is listed in
+`rejected`. Strings that an obfuscator
 encrypts, or that are built at run time, are out of reach: such an assembly
 reports no descriptors and a limitation. A static constructor that cannot be
 decoded is counted, and coverage is then `partial`.

@@ -2,7 +2,11 @@ import { throwIfCancelled } from "../domain/throwIfCancelled.js";
 import { reportedSystemCode } from "../kernel/reportedSystemCode.js";
 import { trimTrailing } from "../kernel/trimEdges.js";
 import { matchesMagic } from "../domain/binaryContainer.js";
-import { readArHeader, arInlineName, ArNameTable } from "../domain/arFormat.js";
+import {
+  ArNameTable,
+  readArMember,
+  type ArHeader,
+} from "../domain/arFormat.js";
 import { decodeUtf8PreservingBomOrNull } from "../domain/strictUtf8.js";
 import { ellipsisExcerpt } from "../domain/excerpt.js";
 import {
@@ -196,7 +200,32 @@ type ArParse = {
   readonly error?: DebPackageReadFailure;
 };
 
-const parseArMembers = (bytes: Uint8Array, maxMembers: number): ArParse => {
+const arNameFailure = (
+  kind: ArHeader["name"]["kind"],
+  failure: "missing-table" | "reference" | "encoding",
+): string =>
+  failure === "missing-table"
+    ? "GNU ar long name refers to a missing string table."
+    : failure === "reference"
+      ? "Invalid GNU ar name reference."
+      : kind === "bsd-inline"
+        ? "BSD ar name is empty, not valid UTF-8, or contains an interior NUL."
+        : kind === "gnu-reference"
+          ? "GNU ar name is empty, not valid UTF-8, or contains a NUL."
+          : "ar name is empty, not valid UTF-8, or contains a NUL.";
+
+const parseArMembers = async (
+  bytes: Uint8Array,
+  maxMembers: number,
+): Promise<ArParse> => {
+  if (
+    bytes.length === AR_MAGIC.length - 1 &&
+    AR_MAGIC.subarray(0, bytes.length).equals(bytes)
+  )
+    throw new DebPackageFormatFailure(
+      "truncated",
+      `Debian ar magic is truncated: needs ${String(AR_MAGIC.length)} bytes; the file holds ${String(bytes.length)}.`,
+    );
   if (
     bytes.length < AR_MAGIC.length ||
     !bytes.subarray(0, AR_MAGIC.length).every((byte, i) => byte === AR_MAGIC[i])
@@ -210,91 +239,53 @@ const parseArMembers = (bytes: Uint8Array, maxMembers: number): ArParse => {
     kind: "malformed" | "truncated",
     detail: string,
   ): ArParse => ({ members, error: new DebPackageFormatFailure(kind, detail) });
+  const read = (start: number, length: number) =>
+    Buffer.from(bytes.subarray(start, start + length));
   let offset = AR_MAGIC.length;
   let stringTable: ArNameTable | undefined;
   while (offset < bytes.length) {
-    if (offset + AR_HEADER > bytes.length) {
-      if (isZeroBlock(bytes.subarray(offset))) break;
-      return formatFailure(
-        "truncated",
-        "ar member header extends past the end of the file.",
-      );
-    }
-    const header = bytes.subarray(offset, offset + AR_HEADER);
-    const parsed = readArHeader(header);
-    if (!parsed.ok)
-      return formatFailure("malformed", `Invalid ar ${parsed.error}.`);
-    const { name: descriptor, size } = parsed.value;
-    let dataStart = offset + AR_HEADER;
-    let dataSize = size;
-    let name: string;
-    if (descriptor.kind === "bsd-inline") {
-      const nameLength = descriptor.length;
-      if (nameLength > size)
-        return formatFailure(
-          "malformed",
-          "BSD ar long name length is invalid.",
-        );
-      if (nameLength > MAX_AR_MEMBER_NAME_BYTES)
-        return { members, error: memberNameTooLong(nameLength) };
-      if (nameLength > bytes.length - dataStart)
+    const step = await readArMember(read, bytes.length, offset, {
+      archiveKind: "regular",
+      nameTable: stringTable,
+      maxNameBytes: MAX_AR_MEMBER_NAME_BYTES,
+    });
+    if (!step.ok) {
+      const failure = step.error;
+      if (failure.kind === "truncated-header") {
+        if (isZeroBlock(bytes.subarray(offset))) break;
         return formatFailure(
           "truncated",
-          "BSD ar long name extends past the end of the file.",
+          "ar member header extends past the end of the file.",
         );
-      const raw = arInlineName(
-        Buffer.from(bytes.subarray(dataStart, dataStart + nameLength)),
+      }
+      if (failure.kind === "header")
+        return formatFailure("malformed", `Invalid ar ${failure.reason}.`);
+      if (failure.kind === "name-limit")
+        return { members, error: memberNameTooLong(failure.required) };
+      if (failure.kind === "inline-name-bounds")
+        return failure.length > MAX_AR_MEMBER_NAME_BYTES
+          ? { members, error: memberNameTooLong(failure.length) }
+          : formatFailure(
+              "truncated",
+              "BSD ar long name extends past the end of the file.",
+            );
+      return formatFailure("malformed", "BSD ar long name length is invalid.");
+    }
+    const { header, dataOffset: dataStart, dataSize } = step.value;
+    if (!step.value.name.ok)
+      return formatFailure(
+        "malformed",
+        arNameFailure(header.name.kind, step.value.name.error),
       );
-      const decoded = raw === null ? null : decodeUtf8PreservingBomOrNull(raw);
-      if (decoded === null || decoded.length === 0)
-        return formatFailure(
-          "malformed",
-          "BSD ar name is empty, not valid UTF-8, or contains an interior NUL.",
-        );
-      name = decoded;
-      dataStart += nameLength;
-      dataSize -= nameLength;
-    } else if (descriptor.kind === "gnu-table") {
+    const name = step.value.name.value;
+    const { size } = header;
+    if (header.name.kind === "gnu-table") {
       if (size > bytes.length - dataStart)
         return formatFailure(
           "truncated",
           "GNU ar string table extends past the end of the file.",
         );
-      stringTable = new ArNameTable(
-        Buffer.from(bytes.subarray(dataStart, dataStart + size)),
-      );
-      name = "//";
-    } else if (descriptor.kind === "gnu-reference") {
-      if (stringTable === undefined)
-        return formatFailure(
-          "malformed",
-          "GNU ar long name refers to a missing string table.",
-        );
-      const resolved = stringTable.resolve(
-        descriptor.offset,
-        MAX_AR_MEMBER_NAME_BYTES,
-      );
-      if (!resolved.ok)
-        return resolved.error.kind === "limit"
-          ? { members, error: memberNameTooLong(resolved.error.required) }
-          : formatFailure("malformed", "Invalid GNU ar name reference.");
-      const decoded = decodeUtf8PreservingBomOrNull(resolved.value);
-      if (decoded === null || decoded.length === 0 || decoded.includes("\0"))
-        return formatFailure(
-          "malformed",
-          "GNU ar name is empty, not valid UTF-8, or contains a NUL.",
-        );
-      name = decoded;
-    } else {
-      const decoded = decodeUtf8PreservingBomOrNull(
-        Buffer.from(descriptor.value, "latin1"),
-      );
-      if (decoded === null || decoded.length === 0 || decoded.includes("\0"))
-        return formatFailure(
-          "malformed",
-          "ar name is empty, not valid UTF-8, or contains a NUL.",
-        );
-      name = decoded;
+      stringTable = new ArNameTable(read(dataStart, size));
     }
     if (dataStart + dataSize > bytes.length)
       return formatFailure(
@@ -376,6 +367,7 @@ const parseTar = (
   const pax: Partial<Record<(typeof PAX_KEYS)[number], string>> = {};
   let extensionHeaders = 0;
   let pendingMemberHeader: number | undefined;
+  const pendingExtensionTypes = new Set<number>();
   const finish = (): TarParse =>
     pendingMemberHeader === undefined
       ? result
@@ -423,6 +415,14 @@ const parseTar = (
       typeFlag === TAR_TYPEFLAGS.gnuLongLink ||
       typeFlag === TAR_TYPEFLAGS.paxLocal ||
       typeFlag === TAR_TYPEFLAGS.paxGlobal;
+    if (pendingExtensionTypes.has(typeFlag))
+      return {
+        ...result,
+        error: new DebPackageFormatFailure(
+          "malformed",
+          `Tar per-file extension at offset ${String(offset)} in ${memberName} follows another of the same type before its member.`,
+        ),
+      };
     const localSize = pax.size;
     let size: number | null;
     if (!extension && localSize !== undefined && localSize !== "") {
@@ -484,7 +484,10 @@ const parseTar = (
       };
     const payload = bytes.subarray(dataStart, dataStart + storedSize);
     if (extension) {
-      if (typeFlag !== TAR_TYPEFLAGS.paxGlobal) pendingMemberHeader = offset;
+      if (typeFlag !== TAR_TYPEFLAGS.paxGlobal) {
+        pendingExtensionTypes.add(typeFlag);
+        pendingMemberHeader = offset;
+      }
       extensionHeaders += 1;
       if (extensionHeaders > MAX_TAR_EXTENSION_HEADERS)
         return {
@@ -640,6 +643,7 @@ const parseTar = (
     for (const key of PAX_KEYS) delete pax[key];
     extensionHeaders = 0;
     pendingMemberHeader = undefined;
+    pendingExtensionTypes.clear();
     paxUndecodable.clear();
     offset = dataStart + tarPaddedSize(storedSize);
   }
@@ -804,10 +808,28 @@ const interpreterLine = (bytes: Uint8Array): string | null => {
   return interpreter.length === 0 ? null : interpreter;
 };
 
+const countDeclaredConffiles = (text: string, missing: Set<string>): number => {
+  let count = 0;
+  let start = 0;
+  while (start < text.length) {
+    const end = text.indexOf("\n", start);
+    const line = text
+      .slice(start, end === -1 ? text.length : end)
+      .trim()
+      .replace(/^remove-on-upgrade\s+/u, "");
+    if (line.startsWith("/") && missing.delete(logicalTarPath(line.slice(1))))
+      count += 1;
+    if (end === -1) break;
+    start = end + 1;
+  }
+  return count;
+};
+
 interface ParsedControl {
   readonly control: DebControl;
   readonly controlFilePresent: boolean;
   readonly md5sumsText: string | null;
+  readonly conffilesText: string | null;
 }
 
 const parseControl = (
@@ -942,6 +964,7 @@ const parseControl = (
     },
     controlFilePresent: bytes !== undefined,
     md5sumsText: md5sums.text,
+    conffilesText: conffiles.present ? conffiles.text : "",
   };
 };
 
@@ -1039,7 +1062,7 @@ export const parseDebPackage = async (
   signal?: AbortSignal,
 ): Promise<DebPackage> => {
   throwIfCancelled(OPERATION, signal);
-  const parsedAr = parseArMembers(bytes, input.max_ar_members);
+  const parsedAr = await parseArMembers(bytes, input.max_ar_members);
   const arMembers = parsedAr.members;
   const members: DebArMember[] = arMembers.map(
     ({ bytes: payload, ...member }) => ({
@@ -1073,6 +1096,7 @@ export const parseDebPackage = async (
   let control: DebControl | null = null;
   let controlFilePresent = false;
   let md5sumsText: string | null = null;
+  let conffilesText: string | null = null;
   let controlTar: TarParse | null = null;
   let dataTar: TarParse | null = null;
   let examined_control_bytes = 0;
@@ -1139,6 +1163,7 @@ export const parseDebPackage = async (
         control = parsedControl.control;
         controlFilePresent = parsedControl.controlFilePresent;
         md5sumsText = parsedControl.md5sumsText;
+        conffilesText = parsedControl.conffilesText;
       }
       if (controlTar.error !== undefined)
         attachPartial(controlTar.error, report());
@@ -1186,15 +1211,24 @@ export const parseDebPackage = async (
       if (inventory.has(path)) present += 1;
       else missing_from_inventory += 1;
     }
-    let missing_from_md5sums = 0;
     const listedSet = new Set(listed);
-    for (const path of inventory)
-      if (!listedSet.has(path)) missing_from_md5sums += 1;
+    const unlisted = new Set(
+      [...inventory].filter((path) => !listedSet.has(path)),
+    );
+    const missing_from_md5sums = unlisted.size;
     md5sums_cross_check = {
       listed: listed.length,
       present,
       missing_from_inventory,
       missing_from_md5sums,
+      ...(conffilesText === null
+        ? {}
+        : {
+            conffiles_missing_from_md5sums: countDeclaredConffiles(
+              conffilesText,
+              unlisted,
+            ),
+          }),
     };
   }
   for (const tar of [controlTar, dataTar])

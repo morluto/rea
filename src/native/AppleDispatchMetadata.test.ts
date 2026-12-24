@@ -3109,6 +3109,29 @@ it.each([false, true])(
   },
 );
 
+it("does not place a witness implementation in a zero-size executable segment", () => {
+  const bytes = swiftBoundWitnessSlotImage();
+  bytes.writeUInt32LE(0, 280);
+  bytes.writeUInt32LE(0, 284);
+  const segment = 312;
+  bytes.fill(0, segment, 0x180);
+  bytes.writeUInt32LE(0x19, segment);
+  bytes.writeUInt32LE(72, segment + 4);
+  bytes.write("__EXEC", segment + 8);
+  bytes.writeBigUInt64LE(base + 0x2000n, segment + 24);
+  bytes.writeBigUInt64LE(0xb00n, segment + 40);
+  bytes.writeBigUInt64LE(0x100n, segment + 48);
+  bytes.writeUInt32LE(5, segment + 56);
+  bytes.writeUInt32LE(5, segment + 60);
+  bytes.writeUInt32LE(352, 20);
+  bytes.writeBigUInt64LE(base + 0x2000n, 0xe08);
+  const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
+  expect(result.swift_dispatch_slots[0]).toMatchObject({
+    implementation_address: null,
+    decode: { status: "partial" },
+  });
+});
+
 describe("Objective-C adopted protocol-list count limit", () => {
   const rootClass = (protocolCount: bigint, category?: "partial-method") => {
     const bytes = fixture(false, category);

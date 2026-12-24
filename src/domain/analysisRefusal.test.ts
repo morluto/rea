@@ -510,6 +510,27 @@ describe("per-call parameter budgets", () => {
       expect(action).not.toContain("Pass a larger");
   });
 
+  it("asks for a smaller value when the request exceeds the largest one that fits", () => {
+    const project = () =>
+      projectAnalysisError(refusal(parameterLimit(8192))).remediation.action;
+
+    expect(project()).toBe(
+      "inspect_elf_notes used a max_file_bytes of 8192 bytes, above the largest value that fits. Pass a smaller max_file_bytes on the next inspect_elf_notes call (range 64..4096 bytes), then retry.",
+    );
+    expect(
+      runWithAnalysisRefusalSpelling(
+        {
+          callerLifetime: "invocation",
+          control: () => "--max-file-bytes",
+          call: (operation) => `the next rea ${operation} run`,
+        },
+        project,
+      ),
+    ).toContain(
+      "Pass a smaller --max-file-bytes on the next rea inspect_elf_notes run (range 64..4096 bytes), then retry.",
+    );
+  });
+
   it("derives typed refusal guidance without contradicting producer text", () => {
     const projected = projectAnalysisError(refusal(parameterLimit(1024)));
 

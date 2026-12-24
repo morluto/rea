@@ -26,6 +26,15 @@ I18N = load_script("website_i18n")
 
 
 class SelfClosingStructureChecks(unittest.TestCase):
+    def test_indexable_pages_include_mixed_case_html_and_respect_noindex(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "Guide.HTML").write_text("<title>Guide</title>")
+            (site / "Hidden.HtMl").write_text('<meta name="robots" content="noindex">')
+            (site / "Draft.HTML").write_text("<title>Draft</title>")
+            pages = WEBSITE.indexable_pages(site, {"Draft.HTML"})
+            self.assertEqual([path.name for path, _, _ in pages], ["Guide.HTML"])
+
     def test_self_closing_head_keeps_metadata_for_sharing(self):
         source = (
             '<!doctype html><html lang="en"><head/><title>Guide</title>'
@@ -110,6 +119,26 @@ class SelfClosingStructureChecks(unittest.TestCase):
         metadata.feed(source)
         self.assertEqual(metadata.body_end_offset(source), source.index("</html>"))
 
+    def test_breadcrumb_urls_trim_edge_spaces_and_encode_filename_spaces(self):
+        url = "https://rea.tools/guides/setup/"
+        trail = ('<p class="breadcrumb"><a href=" ../ ">Guides</a> / '
+                 '<a href="../release notes%20v2/ ">Release notes</a> / Setup</p>')
+        items = PREPARE.breadcrumb_list(trail, url)["itemListElement"]
+        self.assertEqual(items[0]["item"], "https://rea.tools/guides/")
+        self.assertEqual(items[1]["item"], "https://rea.tools/guides/release%20notes%20v2/")
+
+    def test_linked_current_breadcrumb_keeps_the_visible_trail(self):
+        url = "https://rea.tools/guides/setup/"
+        trail = ('<p class="breadcrumb"><a href="../">Guides</a> / '
+                 '<span><a href="./" aria-current="PAGE">Quick <em>setup</em></a></span></p>')
+        data = PREPARE.breadcrumb_list(trail, url)
+        self.assertIsNotNone(data)
+        self.assertEqual(data["itemListElement"], [
+            {"@type": "ListItem", "position": 1, "name": "Guides", "item": "https://rea.tools/guides/"},
+            {"@type": "ListItem", "position": 2, "name": "Quick setup"},
+        ])
+        self.assertIsNone(PREPARE.breadcrumb_list(trail.replace("PAGE", "false"), url))
+
     def test_self_closing_foreign_templates_do_not_hide_breadcrumbs(self):
         url = "https://rea.tools/guide/"
         visible = '<p class="breadcrumb"><a href="/">Home</a> / Guide</p>'
@@ -139,6 +168,37 @@ class SelfClosingStructureChecks(unittest.TestCase):
         self.assertEqual(PREPARE.breadcrumb_list(visible, url)["itemListElement"], expected)
         hidden = '<nav hidden/><p class="breadcrumb"><a href="/">Home</a> / Guide</p>'
         self.assertIsNone(PREPARE.breadcrumb_list(hidden, url))
+
+    def test_closed_disclosure_breadcrumbs_do_not_replace_the_visible_trail(self):
+        url = "https://rea.tools/guides/setup/"
+        visible = '<p class="breadcrumb"><a href="/">Home</a> / Setup</p>'
+        hidden = (
+            '<details><summary>More</summary>'
+            '<p class="breadcrumb"><a href="/old/">Old</a> / Draft</p></details>'
+        )
+        self.assertIsNone(PREPARE.breadcrumb_list(hidden, url))
+        data = PREPARE.breadcrumb_list(hidden + visible, url)
+        self.assertEqual(data["itemListElement"], [
+            {"@type": "ListItem", "position": 1, "name": "Home", "item": "https://rea.tools/"},
+            {"@type": "ListItem", "position": 2, "name": "Setup"},
+        ])
+
+    def test_nested_closed_disclosure_breadcrumbs_are_not_visible(self):
+        url = "https://rea.tools/guide/"
+        source = (
+            '<details open><summary>Outer</summary><details><summary>Inner</summary>'
+            '<p class="breadcrumb"><a href="/old/">Old</a> / Draft</p></details></details>'
+        )
+        self.assertIsNone(PREPARE.breadcrumb_list(source, url))
+
+    def test_open_disclosure_breadcrumbs_remain_visible(self):
+        url = "https://rea.tools/guide/"
+        source = (
+            '<details open><summary>More</summary>'
+            '<p class="breadcrumb"><a href="/">Home</a> / Guide</p></details>'
+        )
+        data = PREPARE.breadcrumb_list(source, url)
+        self.assertEqual([item["name"] for item in data["itemListElement"]], ["Home", "Guide"])
 
 
 class OmittedHeadStartChecks(unittest.TestCase):
@@ -216,8 +276,8 @@ class DuplicateSharingAttributeChecks(unittest.TestCase):
             '<link rel="help&#9;CANONICAL&#12;next" href="guide.html">'
             '<link rel="next&#13;Alternate" hreflang="de" href="de.html"></head>'
         )
-        self.assertNotIn(("ignored.png", False), page.references)
-        self.assertIn(("recognized.png", False), page.references)
+        self.assertNotIn(("ignored.png", False, False), page.references)
+        self.assertIn(("recognized.png", False, False), page.references)
         self.assertEqual(page.canonicals, ["guide.html"])
         self.assertEqual(page.alternates, {"de": "de.html"})
 
@@ -261,6 +321,22 @@ class DuplicateSharingAttributeChecks(unittest.TestCase):
         payload = json.loads(result.split(marker, 1)[1].split("</script>", 1)[0])
         self.assertEqual(payload["inLanguage"], "en")
         self.assertEqual(payload["primaryImageOfPage"], "https://rea.tools/assets/first.png")
+
+
+class LanguagePickerReferenceChecks(unittest.TestCase):
+    def test_only_html_class_separators_mark_edition_specific_links(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            page = root / "website/public/guides/index.html"
+            page.parent.mkdir(parents=True)
+            source = (
+                '<details class="nav&#9;language-picker"><a data-language="en" href="../">English</a></details>'
+                '<details class="nav&nbsp;language-picker"><a data-language="python" '
+                'href="../files/demo.py">Example</a></details>'
+            )
+            result = I18N.rewrite_edition_tags(root, page, source, {"code": "fr", "dir": "ltr"})
+            self.assertIn('data-language="en" href="../"', result)
+            self.assertIn('data-language="python" href="../../files/demo.py"', result)
 
 
 class DuplicateTranslationAttributeChecks(unittest.TestCase):
@@ -370,6 +446,31 @@ class TranslatedStyleReferenceChecks(unittest.TestCase):
             )
 
 
+    def test_localized_svg_presentation_attributes_rebase_local_urls(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            page = site / "guide/index.html"
+            (site / "assets").mkdir(parents=True)
+            (site / "assets/paint.svg").touch()
+            source = (
+                '<svg xmlns="http://www.w3.org/2000/svg">'
+                '<rect fill="url(../assets/paint.svg#tile)" marker-end="url(../assets/paint.svg#arrow)"/>'
+                '<rect fill="url(https://example.com/paint.svg#remote)"/>'
+                '<rect style="fill: url(../assets/paint.svg#tile)"/>'
+                '<svg fill="url(../assets/paint.svg#nested)"/></svg>'
+            )
+            output = I18N.rewrite_edition_tags(root, page, source, {"code": "fr"})
+        self.assertEqual(
+            output,
+            '<svg xmlns="http://www.w3.org/2000/svg">'
+            '<rect fill="url(&quot;../../assets/paint.svg#tile&quot;)" marker-end="url(&quot;../../assets/paint.svg#arrow&quot;)"/>'
+            '<rect fill="url(https://example.com/paint.svg#remote)"/>'
+            '<rect style="fill: url(&quot;../../assets/paint.svg#tile&quot;)"/>'
+            '<svg fill="url(&quot;../../assets/paint.svg#nested&quot;)"/></svg>',
+        )
+
+
 class OmittedTableGroupChecks(unittest.TestCase):
     def test_omitted_colgroup_end_tags_keep_following_cells_translatable(self):
         source = (
@@ -385,6 +486,57 @@ class OmittedTableGroupChecks(unittest.TestCase):
             [text for _, text, *_ in I18N.prose_units(source, "guide/index.html")],
             ["Name", "Ada"],
         )
+
+
+class OmittedRubyAnnotationChecks(unittest.TestCase):
+    def test_omitted_rt_end_tags_keep_following_prose_translatable(self):
+        source = '<p>Read <ruby>base<rp>(<rt>first<rt>second</rt></ruby> now.</p>'
+        document = I18N.Document(source)
+        self.assertEqual(
+            [node.tag for node in document.nodes if node.tag in ("ruby", "rp", "rt")],
+            ["ruby", "rp", "rt", "rt"],
+        )
+        self.assertEqual(
+            [text for _, text, *_ in I18N.prose_units(source, "guide/index.html")],
+            ["Read", "base", "first", "second", "now."],
+        )
+
+    def test_omitted_rb_end_tags_keep_following_prose_translatable(self):
+        source = '<p>Read <ruby><rb>base<rt>first<rb>second<rt>third</rt></ruby> now.</p>'
+        document = I18N.Document(source)
+        self.assertEqual(
+            [node.tag for node in document.nodes if node.tag in ("ruby", "rb", "rt")],
+            ["ruby", "rb", "rt", "rb", "rt"],
+        )
+        self.assertEqual(
+            [text for _, text, *_ in I18N.prose_units(source, "guide/index.html")],
+            ["Read", "base", "first", "second", "third", "now."],
+        )
+
+    def test_omitted_rtc_end_tags_keep_following_prose_translatable(self):
+        source = '<p>Read <ruby>base<rtc><rt>first<rt>second<rtc><rt>third</rt></ruby> now.</p>'
+        document = I18N.Document(source)
+        self.assertEqual(
+            [node.tag for node in document.nodes if node.tag in ("ruby", "rtc", "rt")],
+            ["ruby", "rtc", "rt", "rt", "rtc", "rt"],
+        )
+        path = "guide/index.html"
+        units = I18N.prose_units(source, path)
+        self.assertEqual(
+            [text for _, text, *_ in units],
+            ["Read", "base", "first", "second", "third", "now."],
+        )
+        translations = ["Lire", "texte", "premier", "deuxième", "troisième", "maintenant."]
+        messages = {
+            (context, text): translation
+            for (context, text, *_), translation in zip(units, translations, strict=True)
+        }
+        rendered = I18N.render_prose(source, path, messages, units=units)
+        self.assertEqual(
+            rendered,
+            '<p>Lire <ruby>texte<rtc><rt>premier<rt>deuxième<rtc><rt>troisième</rt></ruby> maintenant.</p>',
+        )
+        self.assertEqual([text for _, text, *_ in I18N.prose_units(rendered, path)], translations)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,24 @@
 import { readArtifactFileBytes } from "./ArtifactFileRange.js";
+import {
+  BINARY_PLIST_HEADER_BYTES,
+  endsInsideBinaryPlistMagic,
+  hasBinaryPlistHeaderPrefix,
+} from "../domain/apple/appleArchiveFormat.js";
+import {
+  EVTX_FILE_HEADER_BYTES,
+  hasEvtxHeader,
+} from "../domain/evtxArchive/evtxArchiveFormat.js";
+import { BAML_HEADER_BYTES, hasBamlHeader } from "../domain/managed/baml.js";
 import { hasHermesBytecodeHeader } from "../domain/javascript/hermesBytecode.js";
+import {
+  hasLabviewRsrcHeader,
+  LABVIEW_RSRC_HEADER_BYTES,
+} from "../domain/labview/labviewArtifact.js";
 import { truncatedInput } from "../domain/parseFailure.js";
+import {
+  hasSqliteHeader,
+  SQLITE_DATABASE_HEADER_BYTES,
+} from "../domain/sqliteFormat.js";
 import {
   hasWindowsShortcutHeader,
   SHELL_LINK_HEADER_BYTES,
@@ -13,6 +31,34 @@ import {
 } from "./PositionalArtifactReader.js";
 
 const headers = {
+  baml: {
+    label: "BAML document",
+    bytes: BAML_HEADER_BYTES,
+    matches: hasBamlHeader,
+    malformed: "BAML header magic does not match",
+    required: `BAML header needs ${String(BAML_HEADER_BYTES)} bytes`,
+  },
+  "labview-rsrc": {
+    label: "LabVIEW RSRC container",
+    bytes: LABVIEW_RSRC_HEADER_BYTES,
+    matches: hasLabviewRsrcHeader,
+    malformed: "LabVIEW RSRC header magic does not match",
+    required: `LabVIEW RSRC header needs ${String(LABVIEW_RSRC_HEADER_BYTES)} bytes`,
+  },
+  evtx: {
+    label: "EVTX event log",
+    bytes: EVTX_FILE_HEADER_BYTES,
+    matches: hasEvtxHeader,
+    malformed: "EVTX header magic does not match",
+    required: `EVTX file header needs ${String(EVTX_FILE_HEADER_BYTES)} bytes`,
+  },
+  sqlite: {
+    label: "SQLite database",
+    bytes: SQLITE_DATABASE_HEADER_BYTES,
+    matches: hasSqliteHeader,
+    malformed: "SQLite header magic does not match",
+    required: `SQLite database header needs ${String(SQLITE_DATABASE_HEADER_BYTES)} bytes`,
+  },
   "hermes-bytecode": {
     label: "Hermes bytecode",
     bytes: 12,
@@ -20,6 +66,15 @@ const headers = {
     malformed: "Hermes bytecode magic does not match",
     required:
       "Hermes bytecode header needs its 8-byte magic and 4-byte version",
+  },
+  plist: {
+    label: "plist",
+    bytes: BINARY_PLIST_HEADER_BYTES,
+    matches: (prefix: Uint8Array, fileSize: number) =>
+      hasBinaryPlistHeaderPrefix(prefix) ||
+      endsInsideBinaryPlistMagic(prefix, fileSize),
+    required: `Binary plist header needs ${String(BINARY_PLIST_HEADER_BYTES)} bytes`,
+    admitsOtherEncodings: true,
   },
   "windows-shortcut": {
     label: "Windows shortcut",
@@ -53,8 +108,14 @@ export class HeaderOnlyArtifactReader extends PositionalArtifactReader<never> {
       initial.size,
       signal,
     );
-    if (!header.matches(prefix))
+    if (!header.matches(prefix, initial.size)) {
+      if ("admitsOtherEncodings" in header)
+        return {
+          entries: [],
+          coverage: { status: "complete", limitations: [] },
+        };
       throw malformedArtifact(this.format, header.malformed);
+    }
     if (available < header.bytes)
       throw artifactParseFailure(
         truncatedInput(

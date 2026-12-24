@@ -6,7 +6,7 @@ import {
   BinaryReader,
   BinaryResourceFailure,
   createFileMappingIndex,
-  hasElfMagic,
+  claimsElfImage,
   binaryReadFailureMessage as failureMessage,
   isBinaryFormatOrStringLimitFailure,
   type BinaryStringReadLimit,
@@ -542,7 +542,7 @@ export function* parseNativeExportsSteps(
   budgets: NativeExportBudgets = DEFAULT_NATIVE_EXPORT_BUDGETS,
 ): Generator<void, NativeExports> {
   yield;
-  if (hasElfMagic(bytes))
+  if (claimsElfImage(bytes, bytes.length))
     return yield* parseElfExportsFromDirectorySteps(
       bytes,
       artifact,
@@ -1434,7 +1434,7 @@ export const parseNativeExportsFromHandle = async (
     source.prefix !== undefined && source.prefix.length >= 4
       ? source.prefix.subarray(0, 4)
       : await source.readRange(0, Math.min(4, source.size));
-  if (hasElfMagic(magic))
+  if (claimsElfImage(magic, source.size))
     return parseElfExportsFromHandle(source, artifact, pause, budgets);
   if (magic.length >= 2 && magic[0] === 0x4d && magic[1] === 0x5a)
     return parsePeExportsFromHandle(source, artifact, pause, budgets);

@@ -63,6 +63,7 @@ const report: PythonPyc = {
     objects: 4,
     code_objects: 1,
     marshal_bytes: 48,
+    trailing_bytes: 0,
     marshal_depth: 1,
   },
   limitations: [

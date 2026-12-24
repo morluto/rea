@@ -778,6 +778,32 @@ it("assigns each data-in-code entry the greatest start at or before it", async (
   expect(before.data_in_code_entries[0]?.owner).toBeNull();
 });
 
+it("reads starts beside a zero-size read-only segment that keeps file bytes", async () => {
+  const starts = { deltas: ARM64_DELTAS, padding: 4 };
+  const plain = await parse(
+    machoFunctionStartsImage({ starts, fileBytes: 0x6000 }),
+  );
+  const result = await parse(
+    machoFunctionStartsImage({
+      starts,
+      fileBytes: 0x6000,
+      extraSegments: [
+        {
+          name: "__CTF",
+          address: MACHO_TEXT_BASE + 0x10000n,
+          memorySize: 0,
+          fileOffset: 0x5000,
+          fileSize: 0x800,
+          protection: 1,
+        },
+      ],
+    }),
+  );
+  expect(result.starts).toHaveLength(ARM64_DELTAS.length);
+  expect(result.starts).toEqual(plain.starts);
+  expect(result.coverage).toEqual(plain.coverage);
+});
+
 it("leaves data-in-code unmapped when the mach_header address is ambiguous", async () => {
   const result = await parse(
     machoFunctionStartsImage({

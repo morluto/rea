@@ -217,6 +217,7 @@ export class GhidraClient {
   #token: string | undefined;
   readonly #authenticationTokens = new Set<string>();
   #runId: string | undefined;
+  #cancellationResets = 0;
   readonly #lineage = new ProviderRunLineage();
   #nextId = 1;
   #closing = false;
@@ -234,7 +235,7 @@ export class GhidraClient {
     runStartup: (signal) => this.#start(signal),
     beforeNewStartup: () => this.#repeatedElapsedStartup(),
     cancelWait: (signal) => this.#startupWaitCancellation(signal),
-    blocksRestart: (failure) => failure.cleanupFailure !== undefined,
+    blocksRestart: (failure) => failure.cleanupIncomplete,
     retainBlockedAttempt: true,
     onStartupFailure: (failure, { cleared }) => {
       if (!cleared) return;
@@ -255,7 +256,7 @@ export class GhidraClient {
     activeClose: () => this.#closePromise,
     afterClose: () => ({ kind: "retry" }),
     onCloseRejected: (cause) =>
-      new GhidraSessionError(
+      GhidraSessionError.create(
         "process",
         "Ghidra cleanup remains incomplete",
         this.#diagnostics(),
@@ -1061,7 +1062,12 @@ export class GhidraClient {
     return attempt;
   }
 
+  get cancellationResets(): number {
+    return this.#cancellationResets;
+  }
+
   #stopAfterActiveCancellation(): Promise<Result<null, AnalysisError>> {
+    this.#cancellationResets += 1;
     return this.#requestClose(true).then(
       () => ok(null),
       (cause: unknown) => {
@@ -1619,6 +1625,10 @@ export class GhidraClient {
       ...(this.#options.expectedImageBase === undefined
         ? {}
         : { expectedImageBase: this.#options.expectedImageBase }),
+      ...(this.#options.expectedAnalysisThreads === undefined ||
+      this.#checkpointRestore !== undefined
+        ? {}
+        : { expectedAnalysisThreads: this.#options.expectedAnalysisThreads }),
     });
     if (parsed.ok) return parsed;
     return err(

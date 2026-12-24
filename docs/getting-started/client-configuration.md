@@ -49,13 +49,17 @@ If a runtime manager removes the registered executable, run
 `rea doctor --client <client-id> --json` before editing the configuration.
 Check `command_identity` separately from the registration's readiness `state`:
 
+- **`missing` state:** there is no registration to refresh. For example,
+  `rea doctor --client claude_code --json` can report an empty `command` and
+  `command_identity: "unknown"` when the user configuration has no REA entry.
+  Preview the addition with `rea setup --client claude_code --skill=false --dry-run`.
 - **`owned` and `stale`:** the launcher may point to another REA installation
   or runtime. Even if Node or Bun is gone, REA can recognize the saved script
   as the declared CLI of an installed `rea-agents` package. Preview the scoped
   setup plan above, approve the new launcher and restart the client. For a
   removed npm cache entry, see
   [package-runner recovery](installation.md#repair-a-stale-package-runner-registration).
-- **`unknown` or `foreign` ownership:** setup leaves the entry alone. Back up
+- **Existing entry with `unknown` or `foreign` ownership:** setup leaves it alone. Back up
   the configuration and verify the launcher before following doctor's recovery
   instructions. A script argument alone does not identify an arbitrary missing
   executable as Node.
@@ -74,6 +78,13 @@ executable and environment of the terminal running doctor. It does not launch
 the client's configured command or reproduce the client's environment. If doctor
 passes but the client disconnects, inspect the client's startup error and registered
 launcher; see [verification scope](../development/client-verification.md#launch-environment-verification).
+
+If doctor stops while reading the tool list, check whether you set
+`REA_MCP_TOOLS_LIST_PAGE_BYTES` in that terminal. A small page can leave too
+little room for one tool or force the list to span more pages than doctor can
+read. If you lowered the setting, remove that override to restore the default,
+then run `rea mcp doctor --json` again. You can ask your agent to do this.
+Changing the page size keeps the same tools.
 
 `rea doctor` has the same limit for provider checks, and reports a provider setting
 the registration's file does not carry as a
@@ -183,13 +194,26 @@ count). Some apps limit how many tools a model can see at once:
   individual tools on or off on each server's settings page
   ([Windsurf docs](https://docs.windsurf.com/windsurf/cascade/mcp)).
 
-If your app limits tools, or answers get worse with many tools, give REA fewer
-tools. Either rerun setup with only the tool families you need, for example
-`rea setup --client <id> --tool-families electron,javascript-runtime`
-(this sets `REA_MCP_TOOL_FAMILIES`; see
-[tool family scope](../reference/mcp-contracts.md#tool-family-advertising-scope)),
-or use a [hot/cold catalog](#hotcold-catalogs) if your app refreshes its tool
-list. You can also ask your agent to do this for you.
+If your app sends every tool to the model, a smaller set can leave more room
+for your conversation. For example, to work on web and Electron apps in
+Cursor, run the following command or ask your agent to run it for you.
+
+```sh
+npx rea-agents@latest setup --client cursor --tool-pack web
+```
+
+Replace `cursor` with your app's setup ID. Choose `android`, `web`, `dotnet`
+or `firmware` for the task at hand. Use `--tool-pack choose` for a guided
+choice in a terminal. Interactive setup offers this choice automatically
+when you select only Cline clients and have no explicit family or catalog
+setting. Press Enter to keep your settings. A new setup starts with all tools.
+
+Review the change, save any work you need from your session and restart your
+app. To switch back, rerun the command with `--tool-pack all`. Each choice
+replaces the previous set. For a mix of tasks, use
+[`--tool-families`](../reference/mcp-contracts.md#tool-family-advertising-scope)
+instead. If your app refreshes its tool list during a task, you can also use
+a [hot/cold catalog](#hotcold-catalogs).
 
 <a id="hotcold-catalogs"></a>
 
@@ -212,11 +236,24 @@ To advertise all tools in the selected families upfront, use
 `--tool-catalog-profile full`, then reconnect. Omitting the option preserves
 the saved profile and keeps `full` for a new registration.
 
+If setup reports `VALIDATION_ERROR` for `toolCatalogProfile` even though the
+last value is valid, check whether a wrapper supplied an earlier value.
+For example, this dry run fails before producing a plan.
+
+```sh
+rea setup --client codex --no-skill --dry-run --json \
+  --tool-catalog-profile=auto --tool-catalog-profile hot-cold
+```
+
+Remove `--tool-catalog-profile=auto` from the wrapper. Setup accepts only
+`full` and `hot-cold` for this option. When every occurrence is valid,
+the last one determines the profile. Check `REA_MCP_TOOL_CATALOG_PROFILE`
+in the planned action before applying it.
+
 Changing the profile leaves the family selection in place. For example, if you
 previously selected `--tool-families session`, switching to `full` still exposes
-only session tools. To restore all families, remove `REA_MCP_TOOL_FAMILIES`
-from REA's registration and restart the client. Omitting `--tool-families`
-during setup preserves the saved selection.
+only session tools. Use `--tool-pack all` to restore all current families.
+Omit both family options to preserve your selection.
 
 Setup does not infer refresh from a client name or enable experimental client
 features. The verified Codex trial below covers one version with an explicit
@@ -261,43 +298,20 @@ explicit refreshes; other clients' automatic refresh remains unverified.
 
 ## FastMCP and Unsloth SSE catalog limits
 
-The server now pages an oversized `tools/list` response, so a client that
-follows `nextCursor` loads the default catalog without the settings below.
-The settings remain the way to keep the whole catalog in one response and
-reduce the context it costs.
+REA pages oversized `tools/list` responses. If a client reports that an SSE event
+exceeds its size limit, check that it follows `nextCursor` until the server stops
+returning one. Use the default `REA_MCP_OUTPUT_SCHEMA_PROFILE=off` if the client
+can work without advertised output schemas. Clients that require them can use
+`compact`. See [output schemas](../reference/mcp-contracts.md#output-schemas).
+Use [hot/cold catalogs](#hotcold-catalogs) only with clients that refresh tools.
 
-If an HTTP client reports `Server-sent event exceeded the 1048576 byte limit`
-during `tools/list`, merge these settings into the **REA server process's**
-environment, then reconnect:
-
-```text
-REA_MCP_OUTPUT_SCHEMA_PROFILE=compact
-REA_MCP_TOOL_CATALOG_PROFILE=full
-```
-
-This advertises all tools without requiring catalog refresh. Compact output
-schemas widen client-side validation; REA still validates complete results
-against the canonical contracts. The default output profile, `off`, omits
-output schemas and is smaller still. See [output schemas](../reference/mcp-contracts.md#output-schemas).
-
-On main `3e0599a94`, a real FastMCP 4.1.6 / Python MCP 2.3.0 HTTP client with
-the default 1 MiB SSE event limit rejected the 4,108,975-byte full catalog.
-The settings above delivered every tool of that catalog in 611,305 bytes and a
-`binary_session` call succeeded. These are measured SSE response sizes for
-that catalog, not a size guarantee for future catalogs or other profiles.
-
-For a client that refreshes tools, combine `hot-cold` with the compact schema
-settings to reduce initial context further: the same trial delivered six
-initial tools in 33,903 bytes, then explicitly refreshed through 34 loaded
-tools. Hot/cold alone later exceeded the SSE limit during refresh. Follow
-the [refresh requirements](#hotcold-catalogs).
-
-The Unsloth report [#9093](https://github.com/morluto/rea/issues/9093) failed at
-catalog delivery; pagination now delivers the default catalog to clients that
-follow cursors, and the settings above keep it in one response. The Unsloth
-application itself was not exercised in this trial. Schema compaction does not
-bound analysis results. Continue to use summary/detail selection and tool-specific
-paging for larger results; client receive limits and full Evidence access still apply.
+In a trial on `3e0599a94`, the default 1 MiB SSE limit in FastMCP 4.1.6 /
+Python MCP 2.3.0 rejected that build's 4,108,975-byte full catalog. Compact
+output schemas reduced it to 611,305 bytes and a `binary_session` call succeeded.
+With hot/cold and compact schemas, the first response was 33,903 bytes and the
+client refreshed through 34 loaded tools. The trial did not exercise Unsloth
+[#9093](https://github.com/morluto/rea/issues/9093). Catalog pagination and schema
+settings leave analysis-result delivery to each tool's detail and paging controls.
 
 ## Fiddler Everywhere alongside REA
 
@@ -414,8 +428,9 @@ Quit Claude Desktop fully before approving setup; closing its window is not
 enough. A running Claude Desktop can rewrite its configuration from memory and
 drop the registration. This was observed with the Windows MSIX build. Start
 Claude Desktop again after setup. If the package saves its private copy after
-setup planned to write the `%APPDATA%` file, setup makes no change and asks you
-to rerun it.
+setup plans to write the `%APPDATA%` file, setup asks you to rerun it without
+writing. If `rea mcp add` reports that Claude Desktop can overwrite a change,
+quit the app fully, rerun the command, and start the app again.
 
 A process that the MSIX app started, such as a terminal in Claude Desktop's
 Code tab, sees the package's private files at their `%APPDATA%` paths even
@@ -597,9 +612,9 @@ Windows remain unverified.
 For Muse Code, setup writes `mcpServers.rea` into
 `$XDG_CONFIG_HOME/muse/settings.json`, defaulting to
 `~/.config/muse/settings.json`. Muse Code documents only that location, so setup
-does not look for a second one. The entry setup writes is
-`{"type":"stdio","command":"rea","args":["mcp"]}`. Existing rows can also
-select stdio through `command` alone or the legacy `transport:"stdio"`
+does not look for a second one. The entry sets `type: "stdio"` and records
+the selected runtime as `command` and its launcher arguments as `args`.
+Existing rows can also select stdio through `command` alone or the legacy `transport:"stdio"`
 selector. A row with both selectors, or with both `command` and `url`, is
 ambiguous and is not reported as aligned. Rewriting a legacy stdio row uses
 the canonical `type` selector while preserving its environment and policy.
@@ -764,11 +779,11 @@ standalone CLI check.
 
 A model API's `400 INVALID_ARGUMENT` alone does not identify a rejected schema,
 tool-count limit or skill defect. Preserve the response's parameter path and
-diagnostic, the actual running REA version, Gemini CLI version and selected
-model. For schema rejection, review the [input presentation profiles](../reference/mcp-contracts.md#compact-input-schema-profile)
-and reconnect after changing REA's registration environment. Compact is the
-current default; an explicitly stored `full` choice is preserved. The generic
-error in [#4620](https://github.com/morluto/rea/issues/4620) does not establish
+diagnostic, the running REA version, Gemini CLI version, and selected model.
+If the registration sets `REA_MCP_INPUT_SCHEMA_PROFILE=full`, remove the setting
+and restart Gemini CLI. REA accepts the
+[compact input schema profile](../reference/mcp-contracts.md#compact-input-schema-profile).
+The generic error in [#4620](https://github.com/morluto/rea/issues/4620) does not establish
 which constraint failed, and local schema checks do not prove live API acceptance.
 
 ## Codex and Devin
@@ -964,16 +979,8 @@ directory. Without a selection in the override root, this override uses
 `~/.hermes/sub/config.yaml`. A `~/.hermes/active_profile` naming `coder`
 does not change either outcome.
 
-This is a contract change from the earlier native-root rule, which read the
-default home's selection for overrides inside it. It follows the documented
-override-root contract in
-[#3939](https://github.com/morluto/rea/issues/3939), which the maintainer
-has not ruled on. It also matches Hermes's own
-[`resolve_profile_env`](https://github.com/NousResearch/hermes-agent/blob/748c79a1c6873124d84071cdabb4062a75913e1f/hermes_cli/profiles.py#L2431-L2461),
-which resolves the selection beneath the configured `HERMES_HOME`; only the
-[sticky lookup](https://github.com/NousResearch/hermes-agent/blob/748c79a1c6873124d84071cdabb4062a75913e1f/hermes_cli/main.py#L612-L632)
-reads the outer selection. To use a profile from the default home, point
-`HERMES_HOME` directly at that `profiles/<name>` directory before setup.
+To use a profile from the default home, set `HERMES_HOME` to its
+`profiles/<name>` directory before running setup.
 
 REA validates the override root before reading its selection, resolving
 existing ancestor directories, including symlinks and junctions, even when
@@ -1259,9 +1266,11 @@ Kilo's working directory, so REA refuses it. The entry is
 `{ "type": "local", "command": [exe, ...args], "enabled": true }`, plus
 `environment` only when it is non-empty. `rea mcp add` preserves an existing
 `enabled: false`; `rea setup` sets `enabled: true`.
-`KILO_CONFIG_CONTENT` is Kilo's highest layer and is never edited (see
-[installation](installation.md)); project registration with `rea mcp add` is in
-the [CLI guide](cli.md). Kilo also reads its legacy extension MCP files
+`KILO_CONFIG_CONTENT` is Kilo's highest layer. If it changes the effective
+`rea` entry, setup asks for manual repair and doctor reports the entry Kilo
+loads. Uninstall leaves the files alone if another layer would keep or reveal
+a `rea` entry. See [CLI registration](cli.md#output-and-exit-status) for
+project settings. Kilo also reads its legacy extension MCP files
 (`mcpServers` in the VS Code extension's `mcp_settings.json`, and the project
 `.kilocode/mcp.json` and `.kilo/mcp.json`) at the lowest precedence, below any
 `kilo.json` layer. REA neither inspects nor removes them, so a `rea` entry added
@@ -1435,10 +1444,11 @@ that produces the entire REA config, or a group-targeted REA insertion. Use a
 literal config and a root-level insertion as shown above.
 
 For a global npm installation, the launcher is under
-`$(npm root -g)/rea-agents/scripts/rea.mjs`. Restart Harness after setup; it
-exposes tools as `mcp__rea__<tool_name>`. Run `rea setup --skill --dry-run`,
-review the destination, then `rea setup --skill --yes` to install the workflow
-in `~/.agents/skills` (`$DSH_AGENTS_HOME/skills` when configured); Harness
+`$(npm root -g)/rea-agents/scripts/rea.mjs`. Restart Harness after setup.
+It exposes tools as `mcp__rea__<tool_name>`. Run
+`rea setup --skill-client dsh --dry-run` and review the destination.
+Then run `rea setup --skill-client dsh --yes` to install the workflow in
+`~/.agents/skills` (`$DSH_AGENTS_HOME/skills` when configured). Harness
 discovers that directory, and its native `skill` tool can load
 `reverse-engineer-anything`.
 
@@ -1640,10 +1650,11 @@ computer. It does not import `mcp.json` from the data directory, and it does
 not attach a stdio server running on this machine. Setup does not call the
 account connector API, does not write a registration file, and does not report
 the data directory as aligned. Ask the Grok Bot chat to add a custom MCP
-server named `rea` that runs on the Bot's computer:
+server named `rea` that runs on the Bot's computer. Replace `VERSION` with the
+REA package version you want that server to run.
 
 ```bash
-npx -y rea-agents@<version> mcp
+npx -y rea-agents@VERSION mcp
 ```
 
 Do not put credentials in that command or its arguments. `rea doctor --client grok_bot`
@@ -1700,7 +1711,16 @@ and their source (`env`, `config`, or `auto`) under
 Hopper and ILSpy. Setup leaves values from the saved file in that file so a
 later edit takes effect at the next MCP start.
 
-An edit to an existing file retains its original contents in
-`rea.json.rea.backup`. If doctor reports malformed or unreadable configuration,
+REA accepts UTF-8 JSON with or without a single leading byte order mark
+(BOM). If `rea config --get NAME --json` reports `configuration_invalid`
+after an editor change, check for a second BOM or one after whitespace.
+A leading U+FEFF inside a setting's string is part of its value. If a path
+fails an exact comparison, check the effective value before editing the file.
+Setting a value to its current value leaves the original bytes untouched
+and creates no backup. A change to an existing file preserves its original
+bytes, including any BOM, in `rea.json.rea.backup` and writes UTF-8 JSON
+without a BOM.
+
+If doctor reports malformed or unreadable configuration,
 repair the named file or restore the verified backup. MCP startup reports the
 same file error.
