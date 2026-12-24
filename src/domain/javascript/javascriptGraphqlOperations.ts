@@ -157,6 +157,46 @@ const graphqlSelectionAt = (text: string, start: number): boolean => {
   }
 };
 
+const graphqlParenthesisEnd = (
+  text: string,
+  start: number,
+): number | undefined => {
+  let depth = 1;
+  let index = start + 1;
+  while (index < text.length) {
+    index = skipGraphqlIgnored(text, index);
+    if (text.charAt(index) === '"') {
+      const end = graphqlStringEnd(text, index);
+      if (end === undefined) return undefined;
+      index = end;
+    } else {
+      if (text.charAt(index) === "(") depth += 1;
+      else if (text.charAt(index) === ")" && (depth -= 1) === 0)
+        return index + 1;
+      index += 1;
+    }
+  }
+  return undefined;
+};
+
+const graphqlDirectivesEnd = (
+  text: string,
+  start: number,
+): number | undefined => {
+  let index = start;
+  while (text.charAt(index) === "@") {
+    const directive = graphqlNameAt(text, skipGraphqlIgnored(text, index + 1));
+    if (directive === undefined) return undefined;
+    index = skipGraphqlIgnored(text, directive.end);
+    if (text.charAt(index) === "(") {
+      const end = graphqlParenthesisEnd(text, index);
+      if (end === undefined) return undefined;
+      index = skipGraphqlIgnored(text, end);
+    }
+  }
+  return index;
+};
+
 const graphqlOperationFromText = (
   text: string,
 ): JavaScriptRpcEndpoint | undefined => {
@@ -165,17 +205,20 @@ const graphqlOperationFromText = (
     return undefined;
   const name = graphqlNameAt(text, skipGraphqlIgnored(text, type.end));
   if (name === undefined) return undefined;
-  const index = skipGraphqlIgnored(text, name.end);
-  const next = text.charAt(index);
-  const hasHeader =
-    next === "("
-      ? text.charAt(skipGraphqlDescription(text, index + 1)) === "$"
-      : next === "@"
-        ? graphqlNameAt(text, skipGraphqlIgnored(text, index + 1)) !== undefined
-        : next === "{" && graphqlSelectionAt(text, index + 1);
-  return hasHeader
-    ? { value: name.value, mechanism: `graphql:${type.value}` }
-    : undefined;
+  let index = skipGraphqlIgnored(text, name.end);
+  if (text.charAt(index) === "(") {
+    if (text.charAt(skipGraphqlDescription(text, index + 1)) !== "$")
+      return undefined;
+    const end = graphqlParenthesisEnd(text, index);
+    if (end === undefined) return undefined;
+    index = skipGraphqlIgnored(text, end);
+  }
+  const directivesEnd = graphqlDirectivesEnd(text, index);
+  if (directivesEnd === undefined) return undefined;
+  index = directivesEnd;
+  if (text.charAt(index) !== "{" || !graphqlSelectionAt(text, index + 1))
+    return undefined;
+  return { value: name.value, mechanism: `graphql:${type.value}` };
 };
 
 const graphqlOperationFromDocumentNode = (
