@@ -2834,6 +2834,7 @@
 * **qlog:** index retained streams by ID and direction ([#20304](https://github.com/morluto/rea/issues/20304)) ([5cc67eb](https://github.com/morluto/rea/commit/5cc67eb6700618033c5e09c08cf69ed4af175957))
 * **release-exposure:** reuse inventory root snapshot and container readers ([#19314](https://github.com/morluto/rea/issues/19314)) ([c713967](https://github.com/morluto/rea/commit/c713967d9114ac658a4d183a76cbd742cf740c5e))
 * **resources:** skip re-creating owned extraction directories ([#19367](https://github.com/morluto/rea/issues/19367)) ([4cc7f43](https://github.com/morluto/rea/commit/4cc7f43d1e707cea3701cabfe6de48b4039b3db8))
+* **runtime:** keep version policy checks out of worker startup ([#24074](https://github.com/morluto/rea/issues/24074)) ([06fe5ab](https://github.com/morluto/rea/commit/06fe5abb8e8a498e69e434023db8d5ac77ad551a))
 * **screenshots:** reduce per-pixel RGBA comparison work ([#19728](https://github.com/morluto/rea/issues/19728)) ([62f123a](https://github.com/morluto/rea/commit/62f123a587b384d515f6da39b422b8aa529f7a8a))
 * **setup:** avoid quadratic scans when refreshing wide JSON launchers ([#19823](https://github.com/morluto/rea/issues/19823)) ([4b97cb7](https://github.com/morluto/rea/commit/4b97cb7a4136b4000bff744dc4cc02b21e54f9f8))
 * **setup:** avoid quadratic separator checks when replacing JSON members ([#20540](https://github.com/morluto/rea/issues/20540)) ([5ee8e2a](https://github.com/morluto/rea/commit/5ee8e2a44c54d9729ebb88587a8cfeedd6fe449c))
