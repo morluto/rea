@@ -564,6 +564,24 @@ export const inferAvm2 = (
           case 0x6a:
             source.push(access("deleteproperty"), "delete");
             break;
+          case 0x6c: {
+            const index = input.uint();
+            if (!index) return fail("malformed");
+            source.push(
+              `${lexical("AVM2")}.getslot(${source.pop().text}, ${index})`,
+            );
+            break;
+          }
+          case 0x6d: {
+            const index = input.uint();
+            if (!index) return fail("malformed");
+            const value = source.pop().text;
+            const owner = source.pop().text;
+            source.emit(
+              `${lexical("AVM2")}.setslot(${owner}, ${index}, ${value});`,
+            );
+            break;
+          }
           case 0x70:
             source.push(`${lexical("String")}(${source.pop().text})`, "string");
             break;
