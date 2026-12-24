@@ -1,3 +1,4 @@
+import { rmSync } from "node:fs";
 import { rm } from "node:fs/promises";
 
 import { createCanonicalTemporaryDirectory } from "./canonical-temporary-directory.mjs";
@@ -43,29 +44,36 @@ export class VerifierFixture {
   }
 
   /**
-   * Allocate a private root under `parent` (default: the OS temporary
-   * directory). `private: false` allocates a plain temporary directory for
-   * child scratch space: on Windows a private root keeps a DELETE handle that
-   * blocks children from creating temporary directories beneath it. Its
-   * removal retries Windows sharing violations (`EBUSY`, `EPERM`) while a
-   * child that has exited still holds a handle on a file beneath it.
-   * @param {{ readonly prefix?: string; readonly parent?: string; readonly private?: boolean }} [options]
+   * @param {{ readonly prefix?: string; readonly parent?: string; readonly private?: boolean; readonly blockingRemoval?: boolean }} [options]
    */
-  static async open({ prefix, parent, private: owned = true } = {}) {
+  static async open({
+    prefix,
+    parent,
+    private: owned = true,
+    blockingRemoval = false,
+  } = {}) {
     if (!owned) {
       const { path } = await createCanonicalTemporaryDirectory(
         prefix ?? "rea-verifier-",
         ...(parent === undefined ? [] : [parent]),
       );
+      const removeWithRetries = () =>
+        rm(path, {
+          recursive: true,
+          force: true,
+          maxRetries: 3,
+          retryDelay: 25,
+        });
       return new VerifierFixture({
         path,
-        close: () =>
-          rm(path, {
-            recursive: true,
-            force: true,
-            maxRetries: 3,
-            retryDelay: 25,
-          }),
+        close: async () => {
+          if (!blockingRemoval) return removeWithRetries();
+          try {
+            rmSync(path, { recursive: true, force: true });
+          } catch {
+            return removeWithRetries();
+          }
+        },
       });
     }
     const { PrivateRuntimeRoot } = /** @type {PrivateRuntimeRootModule} */ (

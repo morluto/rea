@@ -40,6 +40,7 @@ const verifierRun = createVerifierRun();
 const fixture = await VerifierFixture.open({
   prefix: "rea-package-",
   private: false,
+  blockingRemoval: process.platform === "linux",
 });
 const workspace = fixture.path;
 const evidenceRoot = join(workspace, "evidence");

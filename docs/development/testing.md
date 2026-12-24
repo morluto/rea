@@ -664,6 +664,16 @@ through `runOwnedCommand` so the tool starts under an owner. Scripts that still
 call `execFile` directly are known debt. Migrate them separately; a new or
 touched verifier uses these helpers.
 
+`VerifierFixture.open()` creates a private root by default. For child scratch
+space, use `private: false` when a Windows DELETE handle on the private root
+would prevent children from creating directories. Plain roots retry removal
+on sharing violations such as `EBUSY` and `EPERM`.
+
+The Linux package verifier sets `blockingRemoval: true` on its plain root
+because it releases the workspace only after all command owners close. This
+blocks the event loop during final cleanup. If native removal fails, the
+usual asynchronous cleanup retries and reports the failing child path.
+
 ### Snapshot rollback fixture controls
 
 Run `npm run --silent verify:rollback-fixture` on macOS or Linux with the

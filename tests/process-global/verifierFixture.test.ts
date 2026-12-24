@@ -1,4 +1,4 @@
-import { access, stat, writeFile } from "node:fs/promises";
+import { access, chmod, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 
@@ -253,6 +253,36 @@ it("allocates a plain temporary directory for child scratch space", async () => 
   await fixture.release();
   expect(await exists(fixture.path)).toBe(false);
 });
+
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "retains the failing child path and retries a blocked shutdown removal",
+  async () => {
+    const fixture = await VerifierFixture.open({
+      private: false,
+      blockingRemoval: true,
+    });
+    const child = join(fixture.path, "blocked");
+    try {
+      await writeFile(child, "still owned");
+      await chmod(fixture.path, 0o500);
+      const failure: unknown = await fixture
+        .release()
+        .catch((cause: unknown) => cause);
+      expect(failure).toBeInstanceOf(AggregateError);
+      expect((failure as AggregateError).errors[0]).toMatchObject({
+        code: "EACCES",
+        path: child,
+      });
+      expect(failure).toMatchObject({ cleanupLeases: [fixture] });
+      expect(fixture.released).toBe(false);
+      expect(await exists(child)).toBe(true);
+    } finally {
+      await chmod(fixture.path, 0o700);
+      await fixture.release();
+    }
+    expect(await exists(fixture.path)).toBe(false);
+  },
+);
 
 it("keeps a retained root across every release and names why", async () => {
   let closes = 0;
