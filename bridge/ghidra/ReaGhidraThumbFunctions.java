@@ -222,8 +222,10 @@ public final class ReaGhidraThumbFunctions extends GhidraScript {
       if (pointer.getAddressSpace().equals(space) && isInstructionData(pointer))
         addCandidate(pointer.getOffset());
     }
-    if (switchTargets.size() > MAX_CANDIDATES) candidates.clear();
-    else candidates.removeAll(switchTargets);
+    if (switchTargets.size() > MAX_CANDIDATES) {
+      candidates.clear();
+      withinLimits = false;
+    } else candidates.removeAll(switchTargets);
   }
 
   private void collectPointers(MemoryBlock block) throws Exception {
@@ -256,7 +258,6 @@ public final class ReaGhidraThumbFunctions extends GhidraScript {
     }
     if (!isUnclaimed(target)) return true;
     if (switchTargets.size() <= MAX_CANDIDATES) switchTargets.add(target);
-    else withinLimits = false;
     return true;
   }
 
