@@ -252,7 +252,11 @@ function mergeFile(
 function readLocations(previous, encoded, packedMaps) {
   const comparable =
     previous?.encoded !== undefined && packedMaps === previous.packedMaps;
-  if (comparable && encoded === previous.encoded) return previous;
+  if (
+    comparable &&
+    (encoded === previous.encoded || encoded === previous.alternate)
+  )
+    return previous;
   const raw = decode(encoded);
   const remaining = constants.MAX_STRING_LENGTH - raw.length - 1;
   if (
@@ -260,7 +264,7 @@ function readLocations(previous, encoded, packedMaps) {
     remaining === previous.remaining &&
     raw.equals(decode(previous.encoded))
   )
-    return { ...previous, encoded };
+    return { ...previous, encoded, alternate: previous.encoded };
   return {
     encoded,
     packedMaps,
