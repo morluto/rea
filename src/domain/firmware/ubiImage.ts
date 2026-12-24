@@ -511,6 +511,7 @@ export type UbiPeb =
       readonly state: "free";
       readonly eraseCounter: bigint;
       readonly imageSeq: number;
+      readonly holdsData: boolean;
     }
   | {
       readonly state: "corrupt";
@@ -608,7 +609,8 @@ export const classifyUbiPeb = (
       ),
     );
   const { eraseCounter, imageSeq } = ec.header;
-  if (isErased(vidBytes)) return ok({ state: "free", eraseCounter, imageSeq });
+  if (isErased(vidBytes))
+    return ok({ state: "free", eraseCounter, imageSeq, holdsData: false });
   const facts: UbiPebEcFacts = { eraseCounter, imageSeq };
   const read = readVidHeader(vidBytes);
   if (read.state === "invalid")
@@ -874,6 +876,7 @@ export interface UbiImage {
   readonly geometry: UbiGeometry;
   readonly mappedPebCount: number;
   readonly freePebCount: number;
+  readonly dataHoldingFreePebCount: number;
   readonly erasedPebCount: number;
   readonly corruptPebCount: number;
   readonly layoutPebCount: number;
@@ -1151,8 +1154,14 @@ const assembleUbiImage = (
       ignoredLebCount += volume.size;
   const stateCounts = { mapped: 0, free: 0, erased: 0, corrupt: 0 };
   let layoutPebCount = 0;
-  for (const peb of pebs) {
+  let dataHoldingFreePebCount = 0;
+  let firstDataHoldingFreePeb = 0;
+  for (const [index, peb] of pebs.entries()) {
     stateCounts[peb.state] += 1;
+    if (peb.state === "free" && peb.holdsData) {
+      if (dataHoldingFreePebCount === 0) firstDataHoldingFreePeb = index;
+      dataHoldingFreePebCount += 1;
+    }
     if (peb.state === "mapped" && peb.vid.volId === UBI_LAYOUT_VOLUME_ID)
       layoutPebCount += 1;
   }
@@ -1174,6 +1183,7 @@ const assembleUbiImage = (
     geometry,
     mappedPebCount: stateCounts.mapped,
     freePebCount: stateCounts.free,
+    dataHoldingFreePebCount,
     erasedPebCount: stateCounts.erased,
     corruptPebCount,
     layoutPebCount,
@@ -1190,6 +1200,11 @@ const assembleUbiImage = (
     limitations: [
       ...volumeTable.limitations,
       ...(corruptPebCount > 0 ? [UBI_IMAGE_LIMITATIONS.corruptPebs] : []),
+      ...(dataHoldingFreePebCount > 0
+        ? [
+            `${String(dataHoldingFreePebCount)} free physical eraseblock(s) hold bytes after an erased VID header, the first in the eraseblock at offset ${String(firstDataHoldingFreePeb * geometry.pebSize)}. No volume maps them, so they were not inventoried.`,
+          ]
+        : []),
       ...(ignoredLebCount > 0 ? [UBI_IMAGE_LIMITATIONS.ignoredLebs] : []),
       ...(interrupted > 0 ? [UBI_IMAGE_LIMITATIONS.interruptedCopy] : []),
       ...new Set(volumes.flatMap((volume) => volume.limitations)),
@@ -1697,11 +1712,15 @@ const verifyErasedPebBodies = async (
   const newNonErasedOffsets: number[] = [];
   for (let index = 0; index < pebs.length; index += 1) {
     const peb = pebs[index]!;
-    if (peb.state !== "erased") continue;
+    if (peb.state !== "erased" && peb.state !== "free") continue;
     const pebStart = index * geometry.pebSize;
     const bodyStart = pebStart + geometry.headerReadBytes;
     const pebEnd = pebStart + geometry.pebSize;
-    appendErasedRange(newErasedRanges, pebStart, bodyStart);
+    appendErasedRange(
+      newErasedRanges,
+      peb.state === "erased" ? pebStart : pebStart + geometry.vidHeaderOffset,
+      bodyStart,
+    );
     rangeWalkSteps += 1;
     while (
       nonErasedCursor < ctx.nonErasedOffsets.length &&
@@ -1766,11 +1785,14 @@ const verifyErasedPebBodies = async (
     }
     if (!erased) {
       verified ??= [...pebs];
-      verified[index] = {
-        state: "corrupt",
-        reason: "erased headers before written eraseblock bytes",
-        ec: null,
-      };
+      verified[index] =
+        peb.state === "free"
+          ? { ...peb, holdsData: true }
+          : {
+              state: "corrupt",
+              reason: "erased headers before written eraseblock bytes",
+              ec: null,
+            };
     }
   }
   if (newErasedRanges.length > 0) {

@@ -92,7 +92,8 @@ export class UbiImageArtifactReader implements ArtifactReader {
     options?.onCoverage?.({
       status:
         this.#image?.volumeTable.copiesAgree === false ||
-        (this.#image?.corruptPebCount ?? 0) > 0
+        (this.#image?.corruptPebCount ?? 0) > 0 ||
+        (this.#image?.dataHoldingFreePebCount ?? 0) > 0
           ? "unknown"
           : "complete",
       limitations: [...(this.#image?.limitations ?? [])],
