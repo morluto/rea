@@ -100,7 +100,7 @@
 
 - Show suggestions and help faster when you mistype a top-level `rea` command.
 
-- Report data hidden in MCUboot header padding as unknown inventory coverage with its first offset, instead of complete. Thanks @Plastic-time.
+- Report data hidden in MCUboot header padding as unknown inventory coverage with its first offset, instead of complete. [#24018](https://github.com/morluto/rea/pull/24018). Thanks @Plastic-time.
 
 - Match Greek guide searches across accents and forms of sigma, leave closed sections out of breadcrumb metadata, and leave the Notes demo unchanged when you cancel an export. [#23410](https://github.com/morluto/rea/pull/23410). Thanks @XiaoBinGan and @RAJ-IITROORKEE.
 
