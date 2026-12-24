@@ -1463,7 +1463,7 @@ it.each([1, 2])(
   },
 );
 
-it.each([6, 7, 8, 9])("keeps reader revision %i as history", (revision) => {
+it.each([6, 7, 8, 9, 10])("keeps reader revision %i as history", (revision) => {
   const cache = new AnalysisSnapshotCache();
   const target = ANALYSIS_SNAPSHOT_TARGET;
   const operation = "inspect_native_dispatch_metadata" as const;
@@ -1481,8 +1481,8 @@ it.each([6, 7, 8, 9])("keeps reader revision %i as history", (revision) => {
     },
   );
   const currentProfile = APPLE_DISPATCH_METADATA_ANALYSIS_PROFILE;
-  expect(currentProfile.provider.version).toBe("apple-metadata-reader-10");
-  expect(currentProfile.parameters.revision).toBe(10);
+  expect(currentProfile.provider.version).toBe("apple-metadata-reader-11");
+  expect(currentProfile.parameters.revision).toBe(11);
   expect(currentProfile.digest).not.toBe(oldProfile.digest);
   const oldResult = {
     adopted_protocols: ["AdoptedQ"],
