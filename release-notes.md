@@ -4552,6 +4552,7 @@
 * **ci:** verify which job runs the Python producer tests ([#19670](https://github.com/morluto/rea/issues/19670)) ([c79036f](https://github.com/morluto/rea/commit/c79036fd9fc27c6a2b6a440aac981fd885dcb338))
 * **ci:** verify which jobs each scope enables for fast and full checks ([#19723](https://github.com/morluto/rea/issues/19723)) ([bf94b30](https://github.com/morluto/rea/commit/bf94b3079fa1355cc61651258f6beb42fc3a1b1d))
 * **ci:** verify workflow validation by behavior ([#19527](https://github.com/morluto/rea/issues/19527)) ([d9df77f](https://github.com/morluto/rea/commit/d9df77f7506363c0c3e192decd9c1dd844a66f29))
+* **cli:** check relative path resolution for every contract command ([#24084](https://github.com/morluto/rea/issues/24084)) ([0c90bf9](https://github.com/morluto/rea/commit/0c90bf96c5a188a9115cdee2f9a8dfb74a94668f))
 * **cli:** colocate adapter tests with their source ([#22427](https://github.com/morluto/rea/issues/22427)) ([d82f58e](https://github.com/morluto/rea/commit/d82f58e7452451c6b69168ce1b9e4e9cbb87976a))
 * **cli:** compare the host path in the alias diagnostic ([#20181](https://github.com/morluto/rea/issues/20181)) ([6643ebd](https://github.com/morluto/rea/commit/6643ebdfcd6c966eb1ffedb226b3bc1ca86fdc1a))
 * **cli:** cover nested cache cleanup and partial observations ([7173132](https://github.com/morluto/rea/commit/71731324d9d4ab7e1b93ca15167b80e4f19531b8))
