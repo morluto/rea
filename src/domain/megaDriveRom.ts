@@ -126,7 +126,7 @@ const EXTERNAL_RAM_TYPES: Readonly<
   Record<
     number,
     {
-      readonly access: "word" | "byte-even" | "byte-odd";
+      readonly access: "word" | "byte-even" | "byte-odd" | null;
       readonly battery: boolean;
     }
   >
@@ -135,6 +135,7 @@ const EXTERNAL_RAM_TYPES: Readonly<
   0xb0: { access: "byte-even", battery: false },
   0xb8: { access: "byte-odd", battery: false },
   0xe0: { access: "word", battery: true },
+  0xe8: { access: null, battery: true },
   0xf0: { access: "byte-even", battery: true },
   0xf8: { access: "byte-odd", battery: true },
 };

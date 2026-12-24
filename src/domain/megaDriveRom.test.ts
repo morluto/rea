@@ -276,6 +276,21 @@ it("structures a known external RAM descriptor and reports an unknown type", () 
   expect(present.metadata.external_ram.raw_hex).toHaveLength(24);
   expect(present.complete).toBe(true);
 
+  const eeprom = decodedRom({
+    externalRam: Buffer.from("5241e8400020000100200001", "hex"),
+  });
+  expect(eeprom.metadata.external_ram).toEqual({
+    present: true,
+    raw_hex: "5241e8400020000100200001",
+    type: 0xe8,
+    battery_backed: true,
+    access: null,
+    start: 0x20_0001,
+    end: 0x20_0001,
+  });
+  expect(eeprom.limitations).toEqual([]);
+  expect(eeprom.complete).toBe(true);
+
   const unknown = decodedRom({
     externalRam: megaDriveExternalRam(0x11, 0x20_0000, 0x20_0000),
   });
