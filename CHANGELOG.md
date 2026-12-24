@@ -1717,6 +1717,8 @@
 
 - In artifact inspection, report truncated BAML and LabVIEW headers after recognizing full or cut signatures. Thanks @Zarl-prog.
 
+- Report nonzero bytes in the reserved area of an SMD copier header as unknown Mega Drive ROM coverage instead of complete. [#23914](https://github.com/morluto/rea/issues/23914).
+
 - Skip content-format probes for confirmed empty archive members and reuse path classifications when assigning member roles.
 
 - Seed launched browser popups before their first script through coordinated startup ordering, count a popup as covered only once it is instrumented before resuming, scope the initial-document seed exemption to that document, and retain initialization when named blank windows are reused across origins. Retain protocol identities when storage initialization fails. [#19368](https://github.com/morluto/rea/pull/19368). Thanks @imawais004.

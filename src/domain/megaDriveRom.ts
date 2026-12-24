@@ -433,7 +433,24 @@ const deinterleaveSmd = (file: Uint8Array): Uint8Array | undefined => {
 interface SmdFacts {
   readonly blocks: number;
   readonly splitFlag: number;
+  readonly reservedNonzero: {
+    readonly count: number;
+    readonly firstOffset: number;
+  } | null;
 }
+
+const SMD_KNOWN_HEADER_BYTES = new Set([0, 1, 2, 8, 9, 10]);
+
+const smdReservedNonzero = (file: Uint8Array): SmdFacts["reservedNonzero"] => {
+  let count = 0;
+  let firstOffset = -1;
+  for (let offset = 0; offset < MEGA_DRIVE_SMD_HEADER_BYTES; offset += 1) {
+    if (SMD_KNOWN_HEADER_BYTES.has(offset) || file[offset] === 0) continue;
+    count += 1;
+    if (firstOffset === -1) firstOffset = offset;
+  }
+  return count === 0 ? null : { count, firstOffset };
+};
 
 const parseMegaDriveImage = (
   image: Uint8Array,
@@ -612,6 +629,10 @@ const parseMegaDriveImage = (
     note(
       `SMD copier header byte 2 is 0x${smd.splitFlag.toString(16)}, so more split parts follow; the file is still read as one image.`,
     );
+  if (smd?.reservedNonzero != null)
+    note(
+      `${String(smd.reservedNonzero.count)} nonzero byte(s) in the reserved bytes of the SMD copier header, the first at file offset ${String(smd.reservedNonzero.firstOffset)}, were not exposed as entries.`,
+    );
 
   const metadata = {
     kind: "mega-drive-rom",
@@ -714,6 +735,7 @@ export const decodeMegaDriveRom = (
   return parseMegaDriveImage(image, "smd", {
     blocks: image.length / MEGA_DRIVE_SMD_BLOCK_BYTES,
     splitFlag: bytes[2] ?? 0,
+    reservedNonzero: smdReservedNonzero(bytes),
   });
 };
 
