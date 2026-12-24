@@ -846,6 +846,34 @@ describe("ELF section relocation extents", () => {
     },
   );
 
+  it.each([
+    { name: "R_RISCV_SUB32", type: 39, offset: 12n },
+    { name: "R_RISCV_PCREL_LO12_S", type: 25, offset: 12n },
+    { name: "R_RISCV_SUB16", type: 38, offset: 14n },
+    { name: "R_RISCV_RVC_JUMP", type: 45, offset: 14n },
+    { name: "R_RISCV_SET6", type: 53, offset: 15n },
+    { name: "R_RISCV_RELAX", type: 51, offset: 12n },
+  ])(
+    "keeps a RISC-V object complete when $name ends .text",
+    async ({ type, offset }) => {
+      const report = await read(object(243, 2, { type, offset }));
+      expect(report.status).toBe("parsed");
+      expect(report.coverage.status).toBe("complete");
+      expect(report.limitations).not.toContain(OVERRUN);
+      expect(row(report)).toEqual(row(await read(object(243, 2))));
+    },
+  );
+
+  it.each([
+    { name: "a four-byte R_RISCV_SUB32 at offset 14", type: 39, offset: 14n },
+    { name: "an eight-byte R_RISCV_SUB64 at offset 12", type: 40, offset: 12n },
+    { name: "an unlisted RISC-V kind at offset 12", type: 200, offset: 12n },
+  ])("reports $name as running past its section", async (record) => {
+    const report = await read(object(243, 2, record));
+    expect(report.limitations).toContain(OVERRUN);
+    expect(report.status).toBe("incomplete");
+  });
+
   it("keeps an x86-64 object complete beside a call that ends .text", async () => {
     const report = await read(object(62, 1, { type: 4, offset: 12n }));
     expect(report.status).toBe("parsed");
