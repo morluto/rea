@@ -35,8 +35,16 @@ export const linkFixtureClient = async (
     await server.connect(serverTransport);
     await client.connect(clientTransport);
   } catch (cause: unknown) {
-    await Promise.allSettled([client.close(), server.close()]);
-    throw cause;
+    const closed = await Promise.allSettled([client.close(), server.close()]);
+    const failures = closed.flatMap((result) =>
+      result.status === "rejected" ? [result.reason as unknown] : [],
+    );
+    if (failures.length === 0) throw cause;
+    throw new AggregateError(
+      [cause, ...failures],
+      "In-memory MCP connection and its cleanup failed",
+      { cause },
+    );
   }
   return client;
 };

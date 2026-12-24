@@ -55,12 +55,7 @@ const createMcp = async (firmwareCalls: string[], profile?: "compact") => {
       throw new AggregateError(failures, "MCP path fixture cleanup failed");
   };
 
-  try {
-    return { client, close };
-  } catch (cause: unknown) {
-    await close();
-    throw cause;
-  }
+  return { client, close };
 };
 
 const standaloneAnalysisCases = (
