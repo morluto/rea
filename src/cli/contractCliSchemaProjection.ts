@@ -102,7 +102,7 @@ export const jsonTextField = (declared: z.ZodType, flag: string): z.ZodType => {
       : declared;
   const expected =
     core(value) instanceof z.ZodObject ? "a JSON object" : "valid JSON";
-  const decoded = cliJsonText(`${flag} must be ${expected}`).pipe(value);
+  const decoded = cliJsonText(`${flag} must be ${expected}`, value);
   const admitted = admitsOmission(declared) ? decoded.optional() : decoded;
   return declared.description === undefined
     ? admitted
@@ -188,7 +188,16 @@ export const argvOptional = (field: z.ZodType): z.ZodType => {
     : optional.describe(field.description);
 };
 
-const OBJECT_CONSTRAINTS = ["dependentRequired", "if", "then", "else"] as const;
+const CONDITIONAL_KEYWORDS: ReadonlySet<string> = new Set([
+  "if",
+  "then",
+  "else",
+]);
+const OBJECT_CONSTRAINTS = [
+  "dependentRequired",
+  "allOf",
+  ...CONDITIONAL_KEYWORDS,
+];
 
 const ROOT_ANNOTATIONS: ReadonlySet<string> = new Set([
   "description",
@@ -205,6 +214,8 @@ const renameConstraint = (
     throw new Error(`${contract} has an unsupported object constraint`);
   return Object.fromEntries(
     Object.entries(value).map(([keyword, inner]) => {
+      if (CONDITIONAL_KEYWORDS.has(keyword))
+        return [keyword, renameConstraint(contract, inner, rename)];
       if (keyword === "required" && Array.isArray(inner))
         return [keyword, inner.map((field: string) => rename(field))];
       if (keyword === "properties" && typeof inner === "object" && inner)
@@ -233,10 +244,7 @@ export const projectObjectConstraints = (
 ): Record<string, unknown> | undefined => {
   const metadata = contract.inputSchema.meta() ?? {};
   for (const keyword of Object.keys(metadata))
-    if (
-      !ROOT_ANNOTATIONS.has(keyword) &&
-      !(OBJECT_CONSTRAINTS as readonly string[]).includes(keyword)
-    )
+    if (!ROOT_ANNOTATIONS.has(keyword) && !OBJECT_CONSTRAINTS.includes(keyword))
       throw new Error(
         `${contract.name} input keyword ${keyword} has no CLI projection`,
       );
@@ -252,6 +260,14 @@ export const projectObjectConstraints = (
   for (const keyword of OBJECT_CONSTRAINTS) {
     const value = metadata[keyword];
     if (value === undefined) continue;
+    if (keyword === "allOf") {
+      if (!Array.isArray(value) || value.length === 0)
+        throw new Error(`${contract.name} has an unsupported allOf constraint`);
+      projected[keyword] = value.map((condition) =>
+        renameConstraint(contract.name, condition, rename),
+      );
+      continue;
+    }
     projected[keyword] =
       keyword === "dependentRequired"
         ? Object.fromEntries(

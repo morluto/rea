@@ -33,6 +33,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { resolveArtifactReaderLimits } from "../domain/artifactReaderLimits.js";
+import { zipRecordShortfall } from "../domain/zipPackageFormat.js";
 import { createReader } from "./inventory/reader.js";
 
 import { openRegularFile } from "../filesystem/RegularFile.js";
@@ -145,6 +146,55 @@ const readFirstZstandardMember = async (archive: Buffer): Promise<Buffer> => {
     await reader.close();
   }
 };
+
+it.each([
+  ["ZIP local file header", [0x50, 0x4b, 0x03, 0x04], 30],
+  ["ZIP EOCD record", [0x50, 0x4b, 0x05, 0x06], 22],
+  ["ZIP64 EOCD record", [0x50, 0x4b, 0x06, 0x06], 56],
+  ["ZIP data descriptor", [0x50, 0x4b, 0x07, 0x08], 16],
+] as const)(
+  "reports truncation below the %s fixed length",
+  async (label, magic, requiredBytes) => {
+    const prefix = Buffer.from(magic);
+    const path = join(
+      await createTestTempDirectory("rea-zip-short-header-"),
+      "short.zip",
+    );
+    for (const availableBytes of [prefix.length, requiredBytes - 1]) {
+      const bytes = Buffer.alloc(availableBytes);
+      prefix.copy(bytes);
+      await writeFile(path, bytes);
+      const reader = new ZipArtifactReader(path, "zip");
+      try {
+        await expect(collectEntries(reader)).rejects.toMatchObject({
+          reason: "truncated",
+          message: `${label} needs ${String(requiredBytes)} bytes; the file holds ${String(availableBytes)}`,
+          parseFailure: {
+            kind: "truncated",
+            format: "zip",
+            offset: 0,
+            field: "header",
+            extent: { availableBytes, requiredBytes },
+          },
+        });
+      } finally {
+        await reader.close();
+      }
+    }
+    await expect(
+      zipRecordShortfall(requiredBytes, () => Promise.resolve(prefix)),
+    ).resolves.toBeUndefined();
+  },
+);
+
+it("only reads ZIP fixed record signatures for potentially short files", async () => {
+  const read = vi.fn(() => Promise.resolve(Buffer.from("other format")));
+  await expect(zipRecordShortfall(3, read)).resolves.toBeUndefined();
+  await expect(zipRecordShortfall(56, read)).resolves.toBeUndefined();
+  expect(read).not.toHaveBeenCalled();
+  await expect(zipRecordShortfall(10, read)).resolves.toBeUndefined();
+  expect(read).toHaveBeenCalledExactlyOnceWith(0, 4);
+});
 
 describe("ZIP Zstandard method 93", () => {
   it("streams an empty method-93 member", async () => {
@@ -1471,4 +1521,55 @@ it("cancels an unread ZIP member when another listener stops abort propagation",
   } finally {
     await reader.close();
   }
+});
+
+describe("ZipArtifactReader cut archives", () => {
+  const storedZip = async (directory: string, size: number) => {
+    const writer = new ZipWriter(new Uint8ArrayWriter(), {
+      dataDescriptor: false,
+      level: 0,
+    });
+    await writer.add("a.bin", new TextReader("a".repeat(size)));
+    await writer.add("b.bin", new TextReader("b".repeat(size)));
+    const bytes = Buffer.from(await writer.close());
+    const path = join(directory, "archive.zip");
+    await writeFile(path, bytes);
+    return { path, bytes };
+  };
+
+  it("reports an archive cut inside a declared entry as truncated", async () => {
+    const directory = await createTestTempDirectory("rea-zip-cut-");
+    const { bytes } = await storedZip(directory, 100);
+    const path = join(directory, "cut.zip");
+    await writeFile(path, bytes.subarray(0, 80));
+    const reader = new ZipArtifactReader(path, "zip");
+    try {
+      await expect(collectEntries(reader)).rejects.toMatchObject({
+        reason: "truncated",
+      });
+    } finally {
+      await reader.close();
+    }
+  });
+
+  it("searches for a data descriptor within the metadata read budget", async () => {
+    const directory = await createTestTempDirectory("rea-zip-cut-");
+    const budget = 256 * 1024;
+    const writer = new ZipWriter(new Uint8ArrayWriter(), {
+      dataDescriptor: true,
+      level: 0,
+    });
+    await writer.add("a.bin", new TextReader("a".repeat(budget * 3)));
+    const bytes = Buffer.from(await writer.close());
+    const path = join(directory, "cut.zip");
+    await writeFile(path, bytes.subarray(0, budget * 2));
+    const reader = new ZipArtifactReader(path, "zip", budget);
+    try {
+      await expect(collectEntries(reader)).rejects.toMatchObject({
+        reason: "truncated",
+      });
+    } finally {
+      await reader.close();
+    }
+  });
 });

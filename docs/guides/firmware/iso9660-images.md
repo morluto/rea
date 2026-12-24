@@ -2,9 +2,17 @@
 
 `inspect-artifact` and `extract-artifact` read ISO 9660 (ECMA-119) disc
 images, such as installer, recovery, and appliance `.iso` files, on every
-host. The image is recognized by the `CD001` volume descriptor at sector 16
-(byte 32769), regardless of filename. REA reads the local bytes without
+host. The first volume descriptor starts at sector 16 (byte offset 32768).
+Its type occupies one byte. REA checks for the `CD001` identifier at byte
+offset 32769 regardless of filename. It reads the local bytes without
 mounting the image, calling a host tool, or executing anything in it.
+
+If the file ends immediately after `CD001`, REA recognizes ISO 9660 even
+without the descriptor version byte. `inspect-artifact --json` reports
+`unsupported_target` with `details.failure_kind` set to `truncated` and
+`details.field` set to `volume_descriptor`. The reported offset of 32774
+marks the end of the file. Retrieve a complete image before inspecting
+volume facts.
 
 The same reader serves CLI and MCP. The root is an archive with unknown
 executable architecture. `open_binary` reports `format: "iso9660"`, also for
@@ -49,6 +57,26 @@ above the declared volume set size names no volume and is malformed. Another
 volume within the set returns `unsupported_target`, because REA reads one
 image and does not follow references to other volumes.
 
+### Check the offset byte when a date is null
+
+A valid calendar date can still give `null` for the volume's
+`creation_date` or a file's `recording_date`. Both fields end with a
+signed UTC offset in 15-minute units. REA accepts offsets from -48
+through 52 and preserves the local clock time in the result.
+
+For example, take the volume creation digits `2024010203040500` and
+the directory record bytes `7c 01 02 03 04 05`. Append the same offset
+byte to each field.
+
+| Offset byte | `creation_date`                | `recording_date`            |
+| ----------- | ------------------------------ | --------------------------- |
+| `fc`        | `2024-01-02T03:04:05.00-01:00` | `2024-01-02T03:04:05-01:00` |
+| `34`        | `2024-01-02T03:04:05.00+13:00` | `2024-01-02T03:04:05+13:00` |
+| `35`        | `null`                         | `null`                      |
+
+All three inventories can have complete coverage. Check the original
+field before interpreting a missing date as an unrecorded timestamp.
+
 ## Entries
 
 REA walks one directory tree, and every file and directory in that tree
@@ -59,7 +87,12 @@ walked. The primary, Joliet, and other supplementary hierarchies are separate
 and may list different files or extents, so a file present only in a tree that
 was not walked is not reported. REA does not establish that two trees list the
 same files. The inventory's coverage is therefore `complete` only when the
-primary tree is the image's only tree. Otherwise it is `unknown`, with a
+primary tree is the image's only tree and the image ends exactly at the
+declared volume space. Bytes after the declared volume space are not exposed
+as entries; they are named in a limitation with their count and starting
+offset, and coverage is `unknown`. A declared volume larger than the image
+also reports `unknown` coverage with a limitation naming both sizes.
+Otherwise coverage is `unknown`, with a
 limitation naming each tree that was not walked: the primary tree when Joliet
 names are used, a further Joliet descriptor, or a supplementary descriptor
 without Joliet escape sequences. A Joliet descriptor that is not eligible is
@@ -91,6 +124,20 @@ the image reports `pe`.
 A multi-extent file whose extents are adjacent is read as one range. Separated
 extents are streamed in directory record order for hashing and extraction.
 For a separated file, `source_location` covers the first extent only.
+
+A shorter `source_location.length` than `declared_size` can therefore
+occur with complete coverage. For example, two copies of the same file
+can each have a 2,048-byte section followed by a nine-byte section.
+
+| `format_metadata.extent_layout` | `source_location.length` | `declared_size` |
+| ------------------------------- | ------------------------ | --------------- |
+| `contiguous`                    | 2057                     | 2057            |
+| `fragmented`                    | 2048                     | 2057            |
+
+To verify the fragmented member's hash, use the full 2,057-byte file
+from `rea extract-artifact disc.iso --json`. Reading 2,057 consecutive
+bytes from the first extent's offset would pick up nine bytes from the
+gap and miss the second section.
 
 An interleaved file (non-zero file unit size or gap) is listed with
 `hash_status: "unavailable"`. Its `source_location` covers only the first
@@ -153,8 +200,12 @@ Rock Ridge symlinks, permissions, and directory relocation (`CL`, `PL`, and
 boot images, path tables, and extended attribute records are not decoded.
 Hybrid MBR or GPT data in the system area is not interpreted.
 
-The primary directory hierarchy is limited to eight levels, including the
+ECMA-119 limits the primary directory hierarchy to eight levels, including the
 root. [ECMA-119, §7.8.2.2](https://ecma-international.org/wp-content/uploads/ECMA-119_6th_edition_december_2025.pdf#page=22)
+REA does not enforce that recording limit: root is depth 0 and the reader
+admits deeper directories until `artifact_limits.iso9660.directory_depth`
+(default 64) is exceeded, so a nine-level primary tree inspects with complete
+coverage.
 
 When bsdtar relocates a Rock Ridge directory, it places the directory under
 `rr_moved` and leaves an empty file record at its original path. REA's

@@ -28,6 +28,8 @@ import {
   type ScenarioOwnerIdentityObservation,
 } from "./ScenarioProfileReclamation.js";
 
+const itPosix = it.skipIf(process.platform === "win32");
+
 const LIVE_PID = 4242;
 const OWNER_START_IDENTITY = "owner-start-identity";
 const STALE_START_IDENTITY = "stale-owner-start-identity";
@@ -76,7 +78,6 @@ const writeOwner = async (
   observeIdentity = staleOwner,
 ): Promise<void> => writeScenarioProfileOwner(path, { pid, observeIdentity });
 
-/** Real Chromium POSIX link shapes: only the lock target ends in a pid. */
 const writeChromiumSingletonLinks = async (
   path: string,
   browserPid: number,
@@ -93,74 +94,85 @@ const writeChromiumSingletonLinks = async (
   );
 };
 
-// lstat never follows a link, so a dangling symlink still counts as present.
 const existing = (path: string): Promise<boolean> =>
   lstat(path).then(
     () => true,
     () => false,
   );
 
-it("reclaims a profile whose owner and published Chromium lock are gone", async () => {
-  const root = await createTestTempDirectory("rea-scenario-reclaim-");
-  const path = await profileDirectory(root, "stale");
-  await writeOwner(path);
-  await writeChromiumSingletonLinks(path, 222);
+itPosix(
+  "reclaims a profile whose owner and published Chromium lock are gone",
+  async () => {
+    const root = await createTestTempDirectory("rea-scenario-reclaim-");
+    const path = await profileDirectory(root, "stale");
+    await writeOwner(path);
+    await writeChromiumSingletonLinks(path, 222);
 
-  const result = await reclaim(root);
+    const result = await reclaim(root);
 
-  expect(result.reclaimed).toEqual([path]);
-  expect(result.skipped).toEqual([]);
-  await expect(existing(path)).resolves.toBe(false);
-});
+    expect(result.reclaimed).toEqual([path]);
+    expect(result.skipped).toEqual([]);
+    await expect(existing(path)).resolves.toBe(false);
+  },
+);
 
-it("keeps a profile whose owner marker comes from another host", async () => {
-  const root = await createTestTempDirectory("rea-scenario-foreign-host-");
-  const path = await profileDirectory(root, "foreign");
-  await writeScenarioProfileOwner(path, {
-    observeIdentity: staleOwner,
-    observeHost: async () => "host:another-host",
-  });
-  await writeChromiumSingletonLinks(path, 222);
+itPosix(
+  "keeps a profile whose owner marker comes from another host",
+  async () => {
+    const root = await createTestTempDirectory("rea-scenario-foreign-host-");
+    const path = await profileDirectory(root, "foreign");
+    await writeScenarioProfileOwner(path, {
+      observeIdentity: staleOwner,
+      observeHost: async () => "host:another-host",
+    });
+    await writeChromiumSingletonLinks(path, 222);
 
-  const result = await reclaim(root);
+    const result = await reclaim(root);
 
-  expect(result.reclaimed).toEqual([]);
-  expect(result.skipped).toEqual([{ path, reason: "owner host unknown" }]);
-  await expect(existing(path)).resolves.toBe(true);
-});
+    expect(result.reclaimed).toEqual([]);
+    expect(result.skipped).toEqual([{ path, reason: "owner host unknown" }]);
+    await expect(existing(path)).resolves.toBe(true);
+  },
+);
 
-it("keeps a profile from another boot with the same hostname", async () => {
-  const root = await createTestTempDirectory("rea-scenario-other-boot-");
-  const path = await profileDirectory(root, "other-boot");
-  await writeScenarioProfileOwner(path, {
-    observeIdentity: staleOwner,
-    observeHost: async () => `host:${hostname()}:boot:other-machine`,
-  });
-  await writeChromiumSingletonLinks(path, 222);
+itPosix(
+  "keeps a profile from another boot with the same hostname",
+  async () => {
+    const root = await createTestTempDirectory("rea-scenario-other-boot-");
+    const path = await profileDirectory(root, "other-boot");
+    await writeScenarioProfileOwner(path, {
+      observeIdentity: staleOwner,
+      observeHost: async () => `host:${hostname()}:boot:other-machine`,
+    });
+    await writeChromiumSingletonLinks(path, 222);
 
-  const result = await reclaim(root, {
-    observeHost: async () => `host:${hostname()}:boot:this-machine`,
-  });
+    const result = await reclaim(root, {
+      observeHost: async () => `host:${hostname()}:boot:this-machine`,
+    });
 
-  expect(result.reclaimed).toEqual([]);
-  expect(result.skipped).toEqual([{ path, reason: "owner host unknown" }]);
-  await expect(existing(path)).resolves.toBe(true);
-});
+    expect(result.reclaimed).toEqual([]);
+    expect(result.skipped).toEqual([{ path, reason: "owner host unknown" }]);
+    await expect(existing(path)).resolves.toBe(true);
+  },
+);
 
-it("keeps a profile whose Chromium lock was published by another host", async () => {
-  const root = await createTestTempDirectory("rea-scenario-foreign-lock-");
-  const path = await profileDirectory(root, "foreign-lock");
-  await writeOwner(path);
-  await writeChromiumSingletonLinks(path, 222, "another-host");
+itPosix(
+  "keeps a profile whose Chromium lock was published by another host",
+  async () => {
+    const root = await createTestTempDirectory("rea-scenario-foreign-lock-");
+    const path = await profileDirectory(root, "foreign-lock");
+    await writeOwner(path);
+    await writeChromiumSingletonLinks(path, 222, "another-host");
 
-  const result = await reclaim(root);
+    const result = await reclaim(root);
 
-  expect(result.reclaimed).toEqual([]);
-  expect(result.skipped).toEqual([{ path, reason: "profile lock is held" }]);
-  await expect(existing(path)).resolves.toBe(true);
-});
+    expect(result.reclaimed).toEqual([]);
+    expect(result.skipped).toEqual([{ path, reason: "profile lock is held" }]);
+    await expect(existing(path)).resolves.toBe(true);
+  },
+);
 
-it("keeps a profile whose lock owner cannot be checked", async () => {
+itPosix("keeps a profile whose lock owner cannot be checked", async () => {
   const root = await createTestTempDirectory("rea-scenario-unknown-lock-");
   const path = await profileDirectory(root, "unknown-lock");
   await writeOwner(path);
@@ -173,7 +185,7 @@ it("keeps a profile whose lock owner cannot be checked", async () => {
   await expect(existing(path)).resolves.toBe(true);
 });
 
-it("keeps a profile whose recorded owner is still live", async () => {
+itPosix("keeps a profile whose recorded owner is still live", async () => {
   const root = await createTestTempDirectory("rea-scenario-live-");
   const path = await profileDirectory(root, "live");
   await writeOwner(path, 111, liveOwner);
@@ -186,7 +198,7 @@ it("keeps a profile whose recorded owner is still live", async () => {
   await expect(existing(path)).resolves.toBe(true);
 });
 
-it("treats a reused owner pid as a gone owner", async () => {
+itPosix("treats a reused owner pid as a gone owner", async () => {
   const root = await createTestTempDirectory("rea-scenario-reuse-");
   const path = await profileDirectory(root, "reused");
   await writeOwner(path, LIVE_PID, async () => ({
@@ -206,18 +218,21 @@ it("treats a reused owner pid as a gone owner", async () => {
   await expect(existing(path)).resolves.toBe(false);
 });
 
-it("never removes a prefixed directory without this package's owner marker", async () => {
-  const root = await createTestTempDirectory("rea-scenario-unowned-");
-  const path = await profileDirectory(root, "older-release");
+itPosix(
+  "never removes a prefixed directory without this package's owner marker",
+  async () => {
+    const root = await createTestTempDirectory("rea-scenario-unowned-");
+    const path = await profileDirectory(root, "older-release");
 
-  const result = await reclaim(root);
+    const result = await reclaim(root);
 
-  expect(result.reclaimed).toEqual([]);
-  expect(result.skipped).toEqual([{ path, reason: "no owner marker" }]);
-  await expect(existing(path)).resolves.toBe(true);
-});
+    expect(result.reclaimed).toEqual([]);
+    expect(result.skipped).toEqual([{ path, reason: "no owner marker" }]);
+    await expect(existing(path)).resolves.toBe(true);
+  },
+);
 
-it("keeps a profile whose marker carries no start identity", async () => {
+itPosix("keeps a profile whose marker carries no start identity", async () => {
   const root = await createTestTempDirectory("rea-scenario-unidentified-");
   const path = await profileDirectory(root, "unknown-start");
   await writeOwner(path, 111, unavailableOwner);
@@ -230,33 +245,43 @@ it("keeps a profile whose marker carries no start identity", async () => {
   await expect(existing(path)).resolves.toBe(true);
 });
 
-it("keeps a profile when the owner's start identity cannot be observed", async () => {
-  const root = await createTestTempDirectory("rea-scenario-owner-unreadable-");
-  const path = await profileDirectory(root, "unknown-observation");
-  await writeOwner(path);
-  await writeChromiumSingletonLinks(path, 222);
+itPosix(
+  "keeps a profile when the owner's start identity cannot be observed",
+  async () => {
+    const root = await createTestTempDirectory(
+      "rea-scenario-owner-unreadable-",
+    );
+    const path = await profileDirectory(root, "unknown-observation");
+    await writeOwner(path);
+    await writeChromiumSingletonLinks(path, 222);
 
-  const result = await reclaim(root, { observeIdentity: unavailableOwner });
+    const result = await reclaim(root, { observeIdentity: unavailableOwner });
 
-  expect(result.reclaimed).toEqual([]);
-  expect(result.skipped).toEqual([{ path, reason: "owner identity unknown" }]);
-  await expect(existing(path)).resolves.toBe(true);
-});
+    expect(result.reclaimed).toEqual([]);
+    expect(result.skipped).toEqual([
+      { path, reason: "owner identity unknown" },
+    ]);
+    await expect(existing(path)).resolves.toBe(true);
+  },
+);
 
-it("keeps a profile whose singleton lock names a live process", async () => {
-  const root = await createTestTempDirectory("rea-scenario-held-");
-  const path = await profileDirectory(root, "browser-live");
-  await writeOwner(path);
-  await writeChromiumSingletonLinks(path, LIVE_PID);
+itPosix(
+  "keeps a profile whose singleton lock names a live process",
+  async () => {
+    const root = await createTestTempDirectory("rea-scenario-held-");
+    const path = await profileDirectory(root, "browser-live");
+    await writeOwner(path);
+    await writeChromiumSingletonLinks(path, LIVE_PID);
 
-  const result = await reclaim(root);
+    const result = await reclaim(root);
 
-  expect(result.reclaimed).toEqual([]);
-  expect(result.skipped).toEqual([{ path, reason: "profile lock is held" }]);
-  await expect(existing(path)).resolves.toBe(true);
-});
+    expect(result.reclaimed).toEqual([]);
+    expect(result.skipped).toEqual([{ path, reason: "profile lock is held" }]);
+    await expect(existing(path)).resolves.toBe(true);
+  },
+);
 
-it("keeps a profile whose lock target has no process id", async () => {
+itPosix("keeps a profile whose lock target has no process id", async () => {
   const root = await createTestTempDirectory("rea-scenario-unparsed-");
   const path = await profileDirectory(root, "unparsed-lock");
   await writeOwner(path);
@@ -269,58 +294,66 @@ it("keeps a profile whose lock target has no process id", async () => {
   await expect(existing(path)).resolves.toBe(true);
 });
 
-it("keeps a profile whose auxiliary singleton entry is a regular file", async () => {
-  const root = await createTestTempDirectory("rea-scenario-file-entry-");
-  const path = await profileDirectory(root, "file-entry");
-  await writeOwner(path);
-  await symlink(`${hostname()}-222`, join(path, "SingletonLock"));
-  await writeFile(join(path, "SingletonCookie"), "not a symlink");
+itPosix(
+  "keeps a profile whose auxiliary singleton entry is a regular file",
+  async () => {
+    const root = await createTestTempDirectory("rea-scenario-file-entry-");
+    const path = await profileDirectory(root, "file-entry");
+    await writeOwner(path);
+    await symlink(`${hostname()}-222`, join(path, "SingletonLock"));
+    await writeFile(join(path, "SingletonCookie"), "not a symlink");
 
-  const result = await reclaim(root);
+    const result = await reclaim(root);
 
-  expect(result.reclaimed).toEqual([]);
-  expect(result.skipped).toEqual([{ path, reason: "profile lock is held" }]);
-  await expect(existing(path)).resolves.toBe(true);
-});
+    expect(result.reclaimed).toEqual([]);
+    expect(result.skipped).toEqual([{ path, reason: "profile lock is held" }]);
+    await expect(existing(path)).resolves.toBe(true);
+  },
+);
 
-it("keeps a profile before Chromium publishes a singleton lock", async () => {
-  const root = await createTestTempDirectory("rea-scenario-starting-");
-  const path = await profileDirectory(root, "browser-starting");
-  await writeOwner(path);
-  // An orphaned browser may still be starting: a cookie alone proves nothing.
-  await symlink("7876577841782778734", join(path, "SingletonCookie"));
+itPosix(
+  "keeps a profile before Chromium publishes a singleton lock",
+  async () => {
+    const root = await createTestTempDirectory("rea-scenario-starting-");
+    const path = await profileDirectory(root, "browser-starting");
+    await writeOwner(path);
+    await symlink("7876577841782778734", join(path, "SingletonCookie"));
 
-  const result = await reclaim(root);
+    const result = await reclaim(root);
 
-  expect(result.reclaimed).toEqual([]);
-  expect(result.skipped).toEqual([{ path, reason: "profile lock is held" }]);
-  await expect(existing(path)).resolves.toBe(true);
-});
+    expect(result.reclaimed).toEqual([]);
+    expect(result.skipped).toEqual([{ path, reason: "profile lock is held" }]);
+    await expect(existing(path)).resolves.toBe(true);
+  },
+);
 
-it("keeps a profile when a singleton entry cannot be inspected", async () => {
-  const root = await createTestTempDirectory("rea-scenario-inspect-");
-  const path = await profileDirectory(root, "inspection-failed");
-  await writeOwner(path);
-  await writeChromiumSingletonLinks(path, 222);
-  const failingLock = join(path, "SingletonLock");
-  const error = Object.assign(new Error("permission denied"), {
-    code: "EACCES",
-  });
+itPosix(
+  "keeps a profile when a singleton entry cannot be inspected",
+  async () => {
+    const root = await createTestTempDirectory("rea-scenario-inspect-");
+    const path = await profileDirectory(root, "inspection-failed");
+    await writeOwner(path);
+    await writeChromiumSingletonLinks(path, 222);
+    const failingLock = join(path, "SingletonLock");
+    const error = Object.assign(new Error("permission denied"), {
+      code: "EACCES",
+    });
 
-  const result = await reclaim(root, {
-    singletonFileSystem: {
-      lstat: (entry) =>
-        entry === failingLock ? Promise.reject(error) : lstat(entry),
-      readlink,
-    },
-  });
+    const result = await reclaim(root, {
+      singletonFileSystem: {
+        lstat: (entry) =>
+          entry === failingLock ? Promise.reject(error) : lstat(entry),
+        readlink,
+      },
+    });
 
-  expect(result.reclaimed).toEqual([]);
-  expect(result.skipped).toEqual([{ path, reason: "profile lock is held" }]);
-  await expect(existing(path)).resolves.toBe(true);
-});
+    expect(result.reclaimed).toEqual([]);
+    expect(result.skipped).toEqual([{ path, reason: "profile lock is held" }]);
+    await expect(existing(path)).resolves.toBe(true);
+  },
+);
 
-it.skipIf(process.platform === "win32")(
+itPosix(
   "does not block the sweep on a named pipe used as the owner marker",
   async () => {
     const root = await createTestTempDirectory("rea-scenario-fifo-");
@@ -345,43 +378,49 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
-it("keeps a profile whose marker is a symlink instead of a regular file", async () => {
-  const root = await createTestTempDirectory("rea-scenario-marker-link-");
-  const path = await profileDirectory(root, "linked-marker");
-  const elsewhere = join(root, "owner.json");
-  await writeFile(elsewhere, "{}");
-  await symlink(elsewhere, join(path, SCENARIO_PROFILE_OWNER_FILE));
-  await writeChromiumSingletonLinks(path, 222);
+itPosix(
+  "keeps a profile whose marker is a symlink instead of a regular file",
+  async () => {
+    const root = await createTestTempDirectory("rea-scenario-marker-link-");
+    const path = await profileDirectory(root, "linked-marker");
+    const elsewhere = join(root, "owner.json");
+    await writeFile(elsewhere, "{}");
+    await symlink(elsewhere, join(path, SCENARIO_PROFILE_OWNER_FILE));
+    await writeChromiumSingletonLinks(path, 222);
 
-  const result = await reclaim(root);
+    const result = await reclaim(root);
 
-  expect(result.reclaimed).toEqual([]);
-  expect(result.skipped).toEqual([{ path, reason: "no owner marker" }]);
-  await expect(existing(path)).resolves.toBe(true);
-});
+    expect(result.reclaimed).toEqual([]);
+    expect(result.skipped).toEqual([{ path, reason: "no owner marker" }]);
+    await expect(existing(path)).resolves.toBe(true);
+  },
+);
 
-it("ignores other prefixes, plain files, and symlinked directories", async () => {
-  const root = await createTestTempDirectory("rea-scenario-foreign-");
-  const foreign = join(root, "playwright-artifacts-1");
-  await mkdir(foreign, { recursive: true });
-  const marker = join(root, `${SCENARIO_PROFILE_PREFIX}file`);
-  await writeFile(marker, "not a directory");
-  const target = await profileDirectory(root, "target");
-  await writeOwner(target);
-  await writeChromiumSingletonLinks(target, 222);
-  await symlink(target, join(root, `${SCENARIO_PROFILE_PREFIX}link`));
+itPosix(
+  "ignores other prefixes, plain files, and symlinked directories",
+  async () => {
+    const root = await createTestTempDirectory("rea-scenario-foreign-");
+    const foreign = join(root, "playwright-artifacts-1");
+    await mkdir(foreign, { recursive: true });
+    const marker = join(root, `${SCENARIO_PROFILE_PREFIX}file`);
+    await writeFile(marker, "not a directory");
+    const target = await profileDirectory(root, "target");
+    await writeOwner(target);
+    await writeChromiumSingletonLinks(target, 222);
+    await symlink(target, join(root, `${SCENARIO_PROFILE_PREFIX}link`));
 
-  const result = await reclaim(root);
+    const result = await reclaim(root);
 
-  expect(result.reclaimed).toEqual([target]);
-  await expect(existing(foreign)).resolves.toBe(true);
-  await expect(existing(marker)).resolves.toBe(true);
-  await expect(
-    existing(join(root, `${SCENARIO_PROFILE_PREFIX}link`)),
-  ).resolves.toBe(true);
-});
+    expect(result.reclaimed).toEqual([target]);
+    await expect(existing(foreign)).resolves.toBe(true);
+    await expect(existing(marker)).resolves.toBe(true);
+    await expect(
+      existing(join(root, `${SCENARIO_PROFILE_PREFIX}link`)),
+    ).resolves.toBe(true);
+  },
+);
 
-it("keeps ownership when recursive removal fails partway", async () => {
+itPosix("keeps ownership when recursive removal fails partway", async () => {
   const root = await createTestTempDirectory("rea-scenario-partial-rm-");
   const path = await profileDirectory(root, "partial");
   await writeOwner(path);
@@ -410,35 +449,38 @@ it("keeps ownership when recursive removal fails partway", async () => {
   expect(await readdir(root)).toEqual([]);
 });
 
-it("resumes a sweep interrupted after the singleton lock was removed", async () => {
-  const root = await createTestTempDirectory("rea-scenario-interrupted-");
-  const path = await profileDirectory(root, "interrupted");
-  await writeOwner(path);
-  await writeChromiumSingletonLinks(path, 222);
+itPosix(
+  "resumes a sweep interrupted after the singleton lock was removed",
+  async () => {
+    const root = await createTestTempDirectory("rea-scenario-interrupted-");
+    const path = await profileDirectory(root, "interrupted");
+    await writeOwner(path);
+    await writeChromiumSingletonLinks(path, 222);
 
-  const first = await reclaim(root, {
-    removeEntry: async (entry) => {
-      await rm(entry, { recursive: true, force: true });
-      if (entry.includes("SingletonLock"))
-        throw new Error("interrupted after the lock");
-    },
-  });
+    const first = await reclaim(root, {
+      removeEntry: async (entry) => {
+        await rm(entry, { recursive: true, force: true });
+        if (entry.includes("SingletonLock"))
+          throw new Error("interrupted after the lock");
+      },
+    });
 
-  expect(first.reclaimed).toEqual([]);
-  const quarantined = (await readdir(root)).find((name) =>
-    name.includes(".reclaiming-"),
-  );
-  expect(quarantined).toBeDefined();
-  await expect(
-    existing(join(root, quarantined!, "SingletonLock")),
-  ).resolves.toBe(false);
+    expect(first.reclaimed).toEqual([]);
+    const quarantined = (await readdir(root)).find((name) =>
+      name.includes(".reclaiming-"),
+    );
+    expect(quarantined).toBeDefined();
+    await expect(
+      existing(join(root, quarantined!, "SingletonLock")),
+    ).resolves.toBe(false);
 
-  const second = await reclaim(root);
-  expect(second.reclaimed).toEqual([join(root, quarantined!)]);
-  expect(await readdir(root)).toEqual([]);
-});
+    const second = await reclaim(root);
+    expect(second.reclaimed).toEqual([join(root, quarantined!)]);
+    expect(await readdir(root)).toEqual([]);
+  },
+);
 
-it("reuses a quarantine name across repeated failures", async () => {
+itPosix("reuses a quarantine name across repeated failures", async () => {
   const root = await createTestTempDirectory("rea-scenario-bounded-name-");
   await profileDirectory(root, "bounded.reclaiming-attempt");
   const path = join(
@@ -459,29 +501,32 @@ it("reuses a quarantine name across repeated failures", async () => {
   expect(await readdir(root)).toEqual(firstNames);
 });
 
-it("does not delete through a directory swapped for a symlink", async () => {
-  const root = await createTestTempDirectory("rea-scenario-symlink-swap-");
-  const victim = await createTestTempDirectory("rea-scenario-swap-victim-");
-  await writeFile(join(victim, "keep.txt"), "keep");
-  const path = await profileDirectory(root, "swapped");
-  await writeOwner(path);
-  await writeChromiumSingletonLinks(path, 222);
+itPosix(
+  "does not delete through a directory swapped for a symlink",
+  async () => {
+    const root = await createTestTempDirectory("rea-scenario-symlink-swap-");
+    const victim = await createTestTempDirectory("rea-scenario-swap-victim-");
+    await writeFile(join(victim, "keep.txt"), "keep");
+    const path = await profileDirectory(root, "swapped");
+    await writeOwner(path);
+    await writeChromiumSingletonLinks(path, 222);
 
-  const result = await reclaim(root, {
-    beforeRename: async (profile) => {
-      await rm(profile, { recursive: true, force: true });
-      await symlink(victim, profile);
-    },
-  });
+    const result = await reclaim(root, {
+      beforeRename: async (profile) => {
+        await rm(profile, { recursive: true, force: true });
+        await symlink(victim, profile);
+      },
+    });
 
-  expect(result.reclaimed).toEqual([]);
-  expect(result.skipped).toEqual([
-    { path, reason: "owner directory unproven" },
-  ]);
-  await expect(existing(join(victim, "keep.txt"))).resolves.toBe(true);
-});
+    expect(result.reclaimed).toEqual([]);
+    expect(result.skipped).toEqual([
+      { path, reason: "owner directory unproven" },
+    ]);
+    await expect(existing(join(victim, "keep.txt"))).resolves.toBe(true);
+  },
+);
 
-it("removes the owner marker after every other entry", async () => {
+itPosix("removes the owner marker after every other entry", async () => {
   const root = await createTestTempDirectory("rea-scenario-last-marker-");
   const path = await profileDirectory(root, "last-marker");
   await writeOwner(path);
@@ -500,11 +545,12 @@ it("removes the owner marker after every other entry", async () => {
   expect(removed.at(-1)).toContain(SCENARIO_PROFILE_OWNER_FILE);
 });
 
-it.skipIf(process.platform === "win32")(
+itPosix(
   "reclaims a profile owned by a process that really exited",
   async () => {
     const root = await createTestTempDirectory("rea-scenario-real-");
     const path = await profileDirectory(root, "exited-owner");
+    await observeScenarioOwnerIdentity(process.pid);
     const child = spawn(
       process.execPath,
       ["-e", "setTimeout(() => {}, 5000)"],
@@ -521,8 +567,6 @@ it.skipIf(process.platform === "win32")(
     child.kill("SIGKILL");
     await once(child, "exit");
     await writeOwner(path, pid, async () => observed);
-    // The real liveness check must see this browser pid as dead, not a
-    // hard-coded pid another local process may happen to hold.
     await writeChromiumSingletonLinks(path, pid);
 
     const result = await reclaimStaleScenarioProfiles({ root });
@@ -532,83 +576,86 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
-it.skipIf(process.platform === "win32")(
-  "keeps a profile this process owns",
+itPosix("keeps a profile this process owns", async () => {
+  const root = await createTestTempDirectory("rea-scenario-self-");
+  const path = await profileDirectory(root, "self");
+  await writeScenarioProfileOwner(path);
+  await writeChromiumSingletonLinks(path, 222);
+
+  const result = await reclaimStaleScenarioProfiles({ root });
+
+  expect(result.reclaimed).toEqual([]);
+  expect(result.skipped).toEqual([{ path, reason: "owner is live" }]);
+  await expect(existing(path)).resolves.toBe(true);
+});
+
+itPosix(
+  "stops before the first mutation when cancellation arrives during the owner check",
   async () => {
-    const root = await createTestTempDirectory("rea-scenario-self-");
-    const path = await profileDirectory(root, "self");
-    await writeScenarioProfileOwner(path);
+    const root = await createTestTempDirectory(
+      "rea-scenario-cancel-before-mutation-",
+    );
+    const path = await profileDirectory(root, "cancelled-before-mutation");
+    await writeOwner(path);
     await writeChromiumSingletonLinks(path, 222);
+    const before = (await readdir(path)).sort();
+    const controller = new AbortController();
+    const identityGate = phaseGate<void, ScenarioOwnerIdentityObservation>();
+    const leases: AnalysisCleanupLease[] = [];
+    const pending = reclaim(root, {
+      signal: controller.signal,
+      isProcessAlive: () => false,
+      observeIdentity: () => identityGate.hold(),
+      retainCleanup: (lease) => leases.push(lease),
+    });
 
-    const result = await reclaimStaleScenarioProfiles({ root });
+    await identityGate.reached(pending, "owner identity");
+    controller.abort();
+    identityGate.release({ state: "gone" });
+    const result = await pending;
 
-    expect(result.reclaimed).toEqual([]);
-    expect(result.skipped).toEqual([{ path, reason: "owner is live" }]);
+    expect(result).toEqual({ reclaimed: [], skipped: [] });
+    expect(leases).toEqual([]);
+    expect((await readdir(path)).sort()).toEqual(before);
     await expect(existing(path)).resolves.toBe(true);
   },
 );
 
-it("stops before the first mutation when cancellation arrives during the owner check", async () => {
-  const root = await createTestTempDirectory(
-    "rea-scenario-cancel-before-mutation-",
-  );
-  const path = await profileDirectory(root, "cancelled-before-mutation");
-  await writeOwner(path);
-  await writeChromiumSingletonLinks(path, 222);
-  const before = (await readdir(path)).sort();
-  const controller = new AbortController();
-  const identityGate = phaseGate<void, ScenarioOwnerIdentityObservation>();
-  const leases: AnalysisCleanupLease[] = [];
-  const pending = reclaim(root, {
-    signal: controller.signal,
-    isProcessAlive: () => false,
-    observeIdentity: () => identityGate.hold(),
-    retainCleanup: (lease) => leases.push(lease),
-  });
+itPosix(
+  "retains a cleanup owner for a removal that started before cancellation",
+  async () => {
+    const root = await createTestTempDirectory(
+      "rea-scenario-cancel-during-removal-",
+    );
+    const path = await profileDirectory(root, "cancelled-during-removal");
+    await writeOwner(path);
+    await writeChromiumSingletonLinks(path, 222);
+    const controller = new AbortController();
+    const renameGate = phaseGate();
+    const leases: AnalysisCleanupLease[] = [];
+    const pending = reclaim(root, {
+      signal: controller.signal,
+      isProcessAlive: () => false,
+      beforeRename: async () => {
+        await renameGate.hold();
+      },
+      retainCleanup: (lease) => leases.push(lease),
+    });
 
-  await identityGate.reached(pending, "owner identity");
-  controller.abort();
-  identityGate.release({ state: "gone" });
-  const result = await pending;
+    await renameGate.reached(pending, "before rename");
+    expect(leases).toHaveLength(1);
+    expect(leases[0]!.cleanupResources).toEqual(["browser_profile"]);
+    const owner = JSON.parse(
+      await readFile(join(path, SCENARIO_PROFILE_OWNER_FILE), "utf8"),
+    ) as { reclaiming?: boolean };
+    expect(owner.reclaiming).toBe(true);
+    controller.abort();
+    renameGate.release();
 
-  expect(result).toEqual({ reclaimed: [], skipped: [] });
-  expect(leases).toEqual([]);
-  expect((await readdir(path)).sort()).toEqual(before);
-  await expect(existing(path)).resolves.toBe(true);
-});
-
-it("retains a cleanup owner for a removal that started before cancellation", async () => {
-  const root = await createTestTempDirectory(
-    "rea-scenario-cancel-during-removal-",
-  );
-  const path = await profileDirectory(root, "cancelled-during-removal");
-  await writeOwner(path);
-  await writeChromiumSingletonLinks(path, 222);
-  const controller = new AbortController();
-  const renameGate = phaseGate();
-  const leases: AnalysisCleanupLease[] = [];
-  const pending = reclaim(root, {
-    signal: controller.signal,
-    isProcessAlive: () => false,
-    beforeRename: async () => {
-      await renameGate.hold();
-    },
-    retainCleanup: (lease) => leases.push(lease),
-  });
-
-  await renameGate.reached(pending, "before rename");
-  expect(leases).toHaveLength(1);
-  expect(leases[0]!.cleanupResources).toEqual(["browser_profile"]);
-  const owner = JSON.parse(
-    await readFile(join(path, SCENARIO_PROFILE_OWNER_FILE), "utf8"),
-  ) as { reclaiming?: boolean };
-  expect(owner.reclaiming).toBe(true);
-  controller.abort();
-  renameGate.release();
-
-  await expect(leases[0]!.release()).resolves.toBeUndefined();
-  const result = await pending;
-  expect(result).toEqual({ reclaimed: [path], skipped: [] });
-  await expect(existing(path)).resolves.toBe(false);
-  expect(leases[0]!.released).toBe(true);
-});
+    await expect(leases[0]!.release()).resolves.toBeUndefined();
+    const result = await pending;
+    expect(result).toEqual({ reclaimed: [path], skipped: [] });
+    await expect(existing(path)).resolves.toBe(false);
+    expect(leases[0]!.released).toBe(true);
+  },
+);

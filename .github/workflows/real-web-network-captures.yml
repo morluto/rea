@@ -24,10 +24,6 @@ permissions:
 
 env:
   HUSKY: "0"
-  # A called workflow sees the caller event, so workflow_call is not an event
-  # name here. Writes when remote_cache_write is set, or on the default branch
-  # for push, schedule, and manual dispatch. Open pull requests stay empty-token
-  # and use the local cache only.
   TURBO_TOKEN: "${{ (inputs.remote_cache_write == true || (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'))) && secrets.TURBO_TOKEN || '' }}"
   TURBO_TEAM: ${{ vars.TURBO_TEAM }}
   TURBO_CACHE: "${{ (inputs.remote_cache_write == true || (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'))) && 'local:rw,remote:rw' || 'local:rw' }}"
@@ -49,12 +45,8 @@ jobs:
       - name: Use pinned package manager
         shell: bash
         run: |
-          npm_spec=$(node -p 'require("./package.json").packageManager')
-          if [[ ! $npm_spec =~ ^npm@[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "Expected packageManager to pin npm to an exact version." >&2
-            exit 1
-          fi
-          npm install --global "$npm_spec"
+          npm_bin=$(node scripts/ci/install-npm-toolchain.mjs "$RUNNER_TEMP")
+          echo "$npm_bin" >> "$GITHUB_PATH"
       - run: npm ci
       - uses: ./.github/actions/portable-build-cache
         with:

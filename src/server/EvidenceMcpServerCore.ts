@@ -1,3 +1,7 @@
+import {
+  isToolFamilyAdvertised,
+  type ToolFamilyId,
+} from "../contracts/toolFamilyIds.js";
 import type { AnalysisSettings } from "../application/AnalysisSettings.js";
 import { DEFAULT_MCP_MAX_INPUT_ELEMENTS } from "../config/mcpInputBudget.js";
 import {
@@ -66,6 +70,7 @@ const captureInputValidation = <Schema extends StandardSchemaWithJSON>(
   tool: string,
   schema: Schema,
   pageable: boolean,
+  isViewReaderEnabled: () => boolean,
   record: () => EvidenceWriter["recordEvidence"] | undefined,
 ): Schema => {
   const standard = schema["~standard"];
@@ -90,6 +95,7 @@ const captureInputValidation = <Schema extends StandardSchemaWithJSON>(
             context.deliverySelection = {
               detail: isRecord(value) ? value.detail : undefined,
               pageable,
+              isViewReaderEnabled,
               record: record(),
             };
           return result;
@@ -328,9 +334,10 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
       | McpOutputSchemaProfile
       | "recorded" = resolveMcpOutputSchemaProfile(undefined),
     identity?: ReturnType<typeof createCatalogIdentity>,
-    readonly advertisedToolFamilies:
-      | ReadonlySet<string>
-      | undefined = undefined,
+    private readonly toolScope?: {
+      readonly families: ReadonlySet<string> | undefined;
+      readonly familyForTool: (name: string) => ToolFamilyId | undefined;
+    },
     recordedTools?: ReadonlySet<string>,
     readonly toolsListPageBudget: McpToolsListPageBudget = DEFAULT_MCP_TOOLS_LIST_PAGE_BUDGET,
   ) {
@@ -386,6 +393,9 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
                   name,
                   presented.inputSchema as StandardSchemaWithJSON,
                   this.advertisesTool(INSPECT_ANALYSIS_VIEW_OPERATION),
+                  () =>
+                    this.registrations.get(INSPECT_ANALYSIS_VIEW_OPERATION)
+                      ?.enabled === true,
                   () => this.recordEvidence,
                 ),
               }),
@@ -491,8 +501,15 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
     return described === undefined ? {} : { description: described };
   }
 
-  advertisesTool(_name: string): boolean {
-    return true;
+  get advertisedToolFamilies(): ReadonlySet<string> | undefined {
+    return this.toolScope?.families;
+  }
+
+  advertisesTool(name: string): boolean {
+    return isToolFamilyAdvertised(
+      this.advertisedToolFamilies,
+      this.toolScope?.familyForTool(name),
+    );
   }
 
   advertisesFamily(family: string): boolean {
@@ -516,7 +533,9 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
     return registered;
   }
 
-  private advertisedToolCatalog(): AdvertisedToolCatalog {
+  private advertisedToolCatalog(
+    requested: string | undefined,
+  ): AdvertisedToolCatalog {
     const tools: AdvertisedToolDescriptor[] = [];
     for (const [name, registered] of this.registrations) {
       if (registered.enabled)
@@ -531,9 +550,16 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
         description:
           this.discoveryTool?.description ?? DISCOVER_TOOLS.description,
       });
+    const family =
+      requested !== undefined && this.registrations.has(requested)
+        ? this.toolScope?.familyForTool(requested)
+        : undefined;
     return {
       tools,
       discoveryAvailable,
+      ...(family !== undefined && !this.advertisesFamily(family)
+        ? { excludedFamily: family }
+        : {}),
       ...(discoveryAvailable && this.progressiveCatalog !== undefined
         ? { unloadedTools: this.progressiveCatalog.unloadedTools() }
         : {}),
@@ -553,7 +579,7 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
         this.maximumInputElements,
         this.evidenceReferenceAlternatives,
         this.toolsListPageBudget,
-        () => this.advertisedToolCatalog(),
+        (requested) => this.advertisedToolCatalog(requested),
       ),
     );
   }

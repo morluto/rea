@@ -9,7 +9,7 @@ import {
 } from "../resources/index.js";
 import { readArtifactFileBytes } from "./ArtifactFileRange.js";
 import { decodeLz4Block } from "../compression/Lz4Block.js";
-import { decodeUnityLzmaBlock } from "../compression/LzmaUnityBlock.js";
+import { decodeLzmaBlock } from "../compression/LzmaBlock.js";
 import {
   BinaryReader,
   BinaryFormatFailure,
@@ -17,8 +17,7 @@ import {
 } from "../domain/binaryContainer.js";
 import { setImmediate } from "node:timers/promises";
 import {
-  hasUnityFsHeader,
-  readUnityFsHeaderFacts,
+  observeUnityFsHeader,
   UNITYFS_COMPRESSION_LZ4,
   UNITYFS_COMPRESSION_LZ4HC,
   UNITYFS_COMPRESSION_LZMA,
@@ -158,10 +157,22 @@ export const readUnityFsHeader = async (
     size,
     signal,
   );
-  if (prefix.length < 20 || !hasUnityFsHeader(prefix)) return undefined;
-  const facts = readUnityFsHeaderFacts(prefix);
-  if (facts === undefined)
-    throw unityFsFormatFailure("header is truncated or exceeds its bounds");
+  const observed = observeUnityFsHeader(prefix);
+  if (observed === undefined) return undefined;
+  if (observed.state === "truncated")
+    throw truncatedArtifact(
+      "unityfs",
+      `UnityFS is truncated: header needs ${observed.lowerBound ? "at least " : ""}${String(observed.requiredBytes)} bytes; the file has ${String(observed.availableBytes)}`,
+      {
+        offset: 0,
+        field: "header",
+        availableBytes: observed.availableBytes,
+        requiredBytes: observed.requiredBytes,
+      },
+    );
+  if (observed.state === "malformed")
+    throw unityFsFormatFailure(observed.detail);
+  const { facts } = observed;
   if (
     facts.formatVersion < UNITYFS_FORMAT_VERSION_MIN ||
     facts.formatVersion > UNITYFS_FORMAT_VERSION_MAX
@@ -270,7 +281,7 @@ export const decodeUnityFsCompressedBlock = async (
   expected: number,
   signal?: AbortSignal,
 ): Promise<Buffer> => {
-  const decode = codec === "LZ4" ? decodeLz4Block : decodeUnityLzmaBlock;
+  const decode = codec === "LZ4" ? decodeLz4Block : decodeLzmaBlock;
   try {
     return await decode(
       encoded,

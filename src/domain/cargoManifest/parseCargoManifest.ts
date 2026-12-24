@@ -120,10 +120,12 @@ const classify = (
   | undefined => {
   const version =
     typeof declaration.version === "string" ? declaration.version : null;
+  const declaredRegistry = [
+    declaration.registry,
+    declaration["registry-index"],
+  ].find((value) => typeof value === "string");
   const registry =
-    typeof declaration.registry === "string"
-      ? credentialFree(declaration.registry)
-      : null;
+    declaredRegistry === undefined ? null : credentialFree(declaredRegistry);
   if (declaration.workspace === true)
     return {
       source: "workspace",
@@ -222,12 +224,7 @@ const declarationProblems = (
     typeof declaration.package !== "string"
   )
     problems.push("package is not a string");
-  if (
-    declaration.registry !== undefined &&
-    typeof declaration.registry !== "string"
-  )
-    problems.push("registry is not a string");
-  for (const key of ["rev", "tag", "branch"]) {
+  for (const key of ["registry", "registry-index", "rev", "tag", "branch"]) {
     if (declaration[key] !== undefined && typeof declaration[key] !== "string")
       problems.push(`${key} is not a string`);
   }
@@ -236,6 +233,12 @@ const declarationProblems = (
     typeof declaration.git === "string"
   )
     problems.push("path and git are both declared");
+  if (
+    declaration.workspace !== true &&
+    typeof declaration.registry === "string" &&
+    typeof declaration["registry-index"] === "string"
+  )
+    problems.push("registry and registry-index are both declared");
   return problems;
 };
 

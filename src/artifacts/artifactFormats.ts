@@ -10,6 +10,7 @@ import { ANDROID_SPARSE_IMAGE_LIMITATIONS } from "../domain/firmware/androidSpar
 import { ESP_IMAGE_LIMITATIONS } from "../domain/firmware/espImageFacts.js";
 import { MCUBOOT_INVENTORY_SCOPE } from "../domain/firmware/mcuboot.js";
 import { UBI_IMAGE_LIMITATIONS } from "../domain/firmware/ubiImage.js";
+import { AUDITD_RETAINED_EVENT_SCOPE } from "../domain/linux/auditdLog.js";
 import {
   ZIP_PACKAGE_FORMATS,
   type ZipPackageFormat,
@@ -46,6 +47,7 @@ import { McubootArtifactReader } from "./McubootArtifactReader.js";
 import { WindowsPrefetchArtifactReader } from "./WindowsPrefetchArtifactReader.js";
 import type { GodotPckAdmission } from "./GodotPckLocation.js";
 import { GodotPckArtifactReader } from "./GodotPckArtifactReader.js";
+import { HeaderOnlyArtifactReader } from "./HeaderOnlyArtifactReader.js";
 import { InesArtifactReader } from "./InesArtifactReader.js";
 import {
   GameBoyRomArtifactReader,
@@ -129,6 +131,7 @@ export interface FormatDescriptor {
   readonly extractable: boolean;
   readonly requiresDarwin: boolean;
   readonly absentInventory: AbsentInventory;
+  readonly readerScope?: "root";
   readonly readerLimitation?: string;
   readonly createReader?:
     | ((path: string, options: ArtifactReaderConstruction) => ArtifactReader)
@@ -228,6 +231,7 @@ const zipDescriptor = (id: ZipPackageFormat) =>
         sourceOf(options),
         options.readerLimits?.expanded_bytes,
         options.readerLimits?.zip.member_count,
+        options.integrity,
       ),
   );
 
@@ -257,6 +261,8 @@ const plain = {
   requiresDarwin: false,
   absentInventory: "root",
 } as const satisfies Omit<FormatDescriptor, "id" | "createReader">;
+
+const headerOnly = { ...plain, readerScope: "root" } as const;
 
 function container<Id extends ArtifactFormatId>(
   id: Id,
@@ -521,7 +527,7 @@ const NON_ZIP_FORMATS = {
   nds: container("nds", {
     ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
-      "Nintendo DS ROM inventory reports cartridge header facts and lists the ARM9 and ARM7 binaries, overlay files and NitroROM filesystem files as stored byte ranges. Secure-area encryption, compression and NitroARC archives inside files are not decoded.",
+      "Nintendo DS ROM inventory reports cartridge header facts and lists the ARM9 and ARM7 binaries, the declared icon/title banner, overlay files and NitroROM filesystem files as stored byte ranges. Secure-area encryption, compression and NitroARC archives inside files are not decoded.",
     createReader: (path, options) =>
       new NdsRomArtifactReader(
         path,
@@ -692,6 +698,7 @@ const NON_ZIP_FORMATS = {
         undefined,
         sourceOf(options),
         options.integrity,
+        options.readerLimits?.expanded_bytes,
       ),
   }),
   "mach-o": described("mach-o", plain),
@@ -710,19 +717,46 @@ const NON_ZIP_FORMATS = {
     createReader: (path, options) =>
       new UefiArtifactReader(path, sourceOf(options)),
   }),
-  plist: described("plist", plain),
-  evtx: described("evtx", plain),
-  sqlite: described("sqlite", plain),
-  "windows-shortcut": described("windows-shortcut", plain),
+  plist: described("plist", {
+    ...headerOnly,
+    createReader: (path, options) =>
+      new HeaderOnlyArtifactReader(path, "plist", sourceOf(options)),
+  }),
+  evtx: described("evtx", {
+    ...headerOnly,
+    createReader: (path, options) =>
+      new HeaderOnlyArtifactReader(path, "evtx", sourceOf(options)),
+  }),
+  sqlite: described("sqlite", {
+    ...headerOnly,
+    createReader: (path, options) =>
+      new HeaderOnlyArtifactReader(path, "sqlite", sourceOf(options)),
+  }),
+  "windows-shortcut": described("windows-shortcut", {
+    ...headerOnly,
+    createReader: (path, options) =>
+      new HeaderOnlyArtifactReader(path, "windows-shortcut", sourceOf(options)),
+  }),
   "python-pyc": described("python-pyc", plain),
-  baml: described("baml", plain),
+  "jvm-class": described("jvm-class", { ...plain, role: "resource" }),
+  baml: described("baml", {
+    ...headerOnly,
+    createReader: (path, options) =>
+      new HeaderOnlyArtifactReader(path, "baml", sourceOf(options)),
+  }),
   devicetree: described("devicetree", plain),
   "esp-nvs": described("esp-nvs", plain),
   deb: described("deb", plain),
-  "labview-rsrc": described("labview-rsrc", plain),
+  "labview-rsrc": described("labview-rsrc", {
+    ...headerOnly,
+    createReader: (path, options) =>
+      new HeaderOnlyArtifactReader(path, "labview-rsrc", sourceOf(options)),
+  }),
   "hermes-bytecode": described("hermes-bytecode", {
-    ...plain,
+    ...headerOnly,
     role: "resource",
+    createReader: (path, options) =>
+      new HeaderOnlyArtifactReader(path, "hermes-bytecode", sourceOf(options)),
   }),
   entitlements: described("entitlements", plain),
   directory: container("directory", {
@@ -824,7 +858,7 @@ const NON_ZIP_FORMATS = {
   swf: container("swf", {
     ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
-      "SWF inventory covers top-level tags and DefineBinaryData payloads. Embedded SWF signatures are candidates that can be inspected after extraction. Script execution and nested sprite timelines are outside this inventory.",
+      "SWF inventory covers top-level tags, DefineBinaryData payloads, button and clip actions and script blocks on movie and sprite timelines. Embedded SWF signatures are candidates that can be inspected after extraction. Inspection does not execute scripts or simulate playback.",
     createReader: (path, options) =>
       new SwfArtifactReader(
         path,
@@ -920,8 +954,7 @@ const NON_ZIP_FORMATS = {
     ...plain,
     role: "resource",
     retainClassifiedSource: true,
-    readerLimitation:
-      "auditd log inventory reports record and event totals, per-type counts and a bounded window of events joined on their full audit event identity (node, timestamp and serial), with duplicate, out-of-order and malformed records counted. Per-record identity is retained for a bounded window of recent events; events and records past it are counted in the totals but their duplicate and interleaving status is not established. Record key-value fields, hex and escaped values, argument ordering and decoded syscall or permission meanings are not interpreted; the log is not treated as complete or authentic.",
+    readerLimitation: `auditd log inventory reports record and event totals, per-type counts and a sample of events joined by node, timestamp and serial. It counts out-of-order and malformed records. Duplicate record and interleaving checks cover only ${AUDITD_RETAINED_EVENT_SCOPE}. Records for other events still contribute to the totals. Record key-value fields, hex and escaped values, argument ordering and decoded syscall or permission meanings are not interpreted. The log is not treated as complete or authentic.`,
     createReader: (path, options) =>
       new AuditdLogArtifactReader(path, sourceOf(options)),
   }),
@@ -930,7 +963,7 @@ const NON_ZIP_FORMATS = {
     role: "resource",
     retainClassifiedSource: true,
     readerLimitation:
-      "Kubernetes audit log inventory reports line, stage and verb totals and a bounded sample of requests joined by auditID. It counts malformed lines, oversized record skips, repeated stages, and requests without a recorded terminal stage. Set artifact_limits.kubernetes_audit_log.line_bytes to change the per-record allowance. Request and response object bodies, annotations, impersonation metadata and audit policy are not interpreted. Source completeness and authenticity are unknown.",
+      "Kubernetes audit log inventory reports line, stage and verb totals and a bounded sample of requests joined by auditID. It counts malformed lines, oversized record skips, repeated stages, and requests without a recorded terminal stage. Set artifact_limits.kubernetes_audit_log.line_bytes to change the per-record allowance. Request and response object bodies, annotations, user uid/extra fields and audit policy are not interpreted. Source completeness and authenticity are unknown.",
     createReader: (path, options) =>
       new KubernetesAuditLogArtifactReader(
         path,

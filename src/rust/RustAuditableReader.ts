@@ -1,5 +1,6 @@
 import { isRecord } from "../kernel/isRecord.js";
 import { nodeCodecResult } from "../kernel/nodeCodecResult.js";
+import { systemCodeFromError } from "../kernel/reportedSystemCode.js";
 import type { ZstandardFramePause } from "../domain/compression/zstandardExactFrame.js";
 import { inflateSync } from "node:zlib";
 import { z } from "zod";
@@ -130,6 +131,7 @@ export const readAuditableSectionFromReader = async (
     size,
     options.peFileAlignment,
     budgets,
+    offset,
   );
   assertZeroPadding(prefix.subarray(inflated.compressedBytes));
   for (let checked = prefix.length; checked < size;) {
@@ -187,6 +189,7 @@ const inflateSectionPrefix = (
   storedBytes: number,
   peFileAlignment: number | undefined,
   budgets: RustDependencyBudgets,
+  sectionOffset: number,
 ): InflatedDependency => {
   const allocationMaximum = cappedInflateBytes(
     storedBytes,
@@ -203,15 +206,26 @@ const inflateSectionPrefix = (
       }),
     );
   } catch (cause) {
-    if (
-      bytes.length === budgets.compressedBytes &&
-      bytes.length < storedBytes &&
-      cause instanceof Error &&
-      "code" in cause &&
-      cause.code === "Z_BUF_ERROR"
-    )
-      throw compressedSectionLimit(budgets);
-    throw inflateFailure(cause, budgets, allocationMaximum, storageBounded);
+    const code = systemCodeFromError(cause);
+    if (code === "Z_BUF_ERROR") {
+      if (
+        bytes.length === budgets.compressedBytes &&
+        bytes.length < storedBytes
+      )
+        throw compressedSectionLimit(budgets);
+      throw truncatedInput(
+        RUST_AUDITABLE_FORMAT,
+        "Dependency section zlib stream is truncated before its end",
+        { offset: sectionOffset, field: "section", cause },
+      );
+    }
+    throw inflateFailure(
+      cause,
+      code,
+      budgets,
+      allocationMaximum,
+      storageBounded,
+    );
   }
   const compressedBytes = result.consumedBytes;
   if (compressedBytes > budgets.compressedBytes)
@@ -269,12 +283,11 @@ const assertInflationRatio = (
 
 const inflateFailure = (
   cause: unknown,
+  code: string | undefined,
   budgets: RustDependencyBudgets,
   allocationMaximum: number,
   storageBounded: boolean,
 ): Error => {
-  const code =
-    cause instanceof Error && "code" in cause ? String(cause.code) : "";
   if (code === "ERR_BUFFER_TOO_LARGE") {
     if (storageBounded)
       return decodeLimit(
@@ -298,7 +311,7 @@ const inflateFailure = (
   }
   if (
     code === "ERR_TRAILING_JUNK_AFTER_STREAM_END" ||
-    code.startsWith("Z_") ||
+    code?.startsWith("Z_") ||
     code === "ERR_INVALID_ARG_TYPE"
   )
     return malformedInput(

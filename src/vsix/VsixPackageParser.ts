@@ -4,11 +4,11 @@ import { getNodeValue, parseTree, stripComments, visit } from "jsonc-parser";
 import { addToMapSet } from "../domain/addToMapSet.js";
 import { isDirectoryPathForm } from "../domain/artifactPathSyntax.js";
 import { isRecord } from "../kernel/isRecord.js";
-import { accountZipMemberRegion } from "../domain/zip/zipMemberRegion.js";
 import {
   decodeLimit,
   hostRangeErrorKind,
   malformedInput,
+  truncatedInput,
   unrecognizedInput,
   ParseFailureError,
 } from "../domain/parseFailure.js";
@@ -21,6 +21,7 @@ import {
 
 import {
   ArtifactReaderFailure,
+  checkZipPackageShortfall,
   zipDirectoryRecords,
   zipEntryNameLimitations,
   throwZipPackageFailure,
@@ -28,8 +29,8 @@ import {
   Zip64TailReader,
   ZIP_ZSTANDARD_WINDOW_CEILING,
   zipEntryPath,
-  zipListingCoverage,
-  zipLocalRecord,
+  zipReaderListingCoverage,
+  zipListingRecord,
   isZipFileEntry,
   readBoundedZipMember,
   zipMemberSize,
@@ -47,7 +48,10 @@ import { countJsonValues } from "../domain/jsonValue.js";
 import { decodeXmlPlistText } from "../domain/propertyListXmlText.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import { zipLogicalPath } from "../domain/zipLogicalPath.js";
-import { hasZipSignature } from "../domain/zipPackageFormat.js";
+import {
+  hasZipSignature,
+  zipPackageTruncation,
+} from "../domain/zipPackageFormat.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 import { Budget } from "../domain/budget.js";
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
@@ -307,7 +311,18 @@ const capabilityValue = (
   return { supported, description };
 };
 
-const contributeCount = (value: unknown): number => {
+const ENTRY_OR_ENTRY_LIST_CONTRIBUTIONS: ReadonlySet<string> = new Set([
+  "commands",
+  "configuration",
+  "keybindings",
+]);
+
+const contributionEntries = (value: unknown): readonly unknown[] =>
+  Array.isArray(value) ? value : isRecord(value) ? [value] : [];
+
+const contributeCount = (name: string, value: unknown): number => {
+  if (ENTRY_OR_ENTRY_LIST_CONTRIBUTIONS.has(name))
+    return contributionEntries(value).length;
   if (Array.isArray(value)) return value.length;
   if (isRecord(value)) return Object.keys(value).length;
   return 1;
@@ -624,18 +639,10 @@ const parsePackageJsonDocument = (
     contributesRaw === undefined ? [] : Object.entries(contributesRaw);
   if (entries.some(([name]) => name.length === 0))
     limitations.push(VSIX_LIMITATIONS.emptyContributesKey);
-  const commandsRaw = contributesRaw?.commands;
-  const commandRows: readonly unknown[] = Array.isArray(commandsRaw)
-    ? commandsRaw
-    : isRecord(commandsRaw)
-      ? [commandsRaw]
-      : [];
+  const commandRows = contributionEntries(contributesRaw?.commands);
   const keys = entries
     .filter(([name]) => name.length > 0)
-    .map(([name, item]) => ({
-      name,
-      count: name === "commands" ? commandRows.length : contributeCount(item),
-    }));
+    .map(([name, item]) => ({ name, count: contributeCount(name, item) }));
   const listedCommands = boundedList(commandRows, VSIX_COMMANDS_CAP);
   const commands = listedCommands.items.map((command) => {
     if (!isRecord(command)) return { command: null, title: null };
@@ -743,13 +750,25 @@ export const parseVsixPackage = async (
       VSIX_PACKAGE_FORMAT,
       "Selected artifact length disagrees with the retained bytes.",
     );
+  const truncation = await zipPackageTruncation(bytes, artifact.bytes);
+  if (truncation !== undefined)
+    throw truncatedInput(
+      VSIX_PACKAGE_FORMAT,
+      `VS Code extension ${truncation.reason}.`,
+      {
+        offset: 0,
+        field: "header",
+        extent: truncation.extent,
+      },
+    );
   if (!hasZipSignature(bytes))
     throw unrecognizedInput(
       VSIX_PACKAGE_FORMAT,
       "Selected file is not a ZIP archive (VS Code .vsix).",
     );
+  const zipSource = new Uint8ArrayReader(bytes);
   const reader = new ZipReader(
-    new Zip64TailReader(new Uint8ArrayReader(bytes)),
+    new Zip64TailReader(zipSource),
     ZIP_READER_OPTIONS,
   );
   const limitations: string[] = [...BASE_LIMITATIONS];
@@ -773,17 +792,20 @@ export const parseVsixPackage = async (
         entries.push(entry);
       }
     } catch (cause: unknown) {
+      await checkZipPackageShortfall(
+        cause,
+        zipSource,
+        VSIX_PACKAGE_FORMAT,
+        input.max_entries,
+        signal,
+      );
       return wrapZipFailure(cause, signal);
     }
-    const directoryOffset = reader.directoryOffset;
-    const listing = zipListingCoverage(
-      directoryOffset === undefined
-        ? undefined
-        : await accountZipMemberRegion(
-            entries.map(zipLocalRecord),
-            directoryOffset,
-            (at, length) => Promise.resolve(bytes.subarray(at, at + length)),
-          ),
+    const listing = await zipReaderListingCoverage(
+      reader,
+      entries.map(zipListingRecord),
+      bytes.length,
+      (at, length) => Promise.resolve(bytes.subarray(at, at + length)),
     );
     limitations.push(...listing.limitations);
     const files: InventoriedMember[] = [];

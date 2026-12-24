@@ -52,10 +52,21 @@ it("recognizes JSON whitespace before the object token and finalizes file extent
   });
 });
 
-it("rejects a signature whose declared header exceeds the observed archive", () => {
+it("reports a matched signature with an incomplete header as truncated", () => {
+  const archive = makeArchive();
+  const bytes = archive.subarray(0, archive.length - 1);
+  const probe = createAsarHeaderSignatureProbe();
+  expect(probe.write(bytes)).toMatchObject({ state: "matched" });
+  expect(probe.finish(bytes.length)).toMatchObject({
+    state: "truncated",
+    extents: { archiveBytes: bytes.length },
+  });
+});
+
+it("rejects a declared header that exceeds an archive before the object token is seen", () => {
   const archive = makeArchive();
   const probe = createAsarHeaderSignatureProbe();
-  probe.write(archive);
+  probe.write(archive.subarray(0, 16));
   expect(probe.finish(archive.length - 1)).toMatchObject({
     state: "rejected",
     reason: "archive-too-short",
@@ -74,7 +85,7 @@ it("refuses a header that declares one member name twice", async () => {
   });
 });
 
-it("admits the fixed prefix and decodes JSON across short reads without consuming padding", async () => {
+it("keeps binary padding out of JSON decoding across short reads", async () => {
   const archive = asarHeaderBytes('{"files":{"�":{}}}', {
     padding: Buffer.from([0xff]),
   });
@@ -100,7 +111,8 @@ it("admits the fixed prefix and decodes JSON across short reads without consumin
     [15, 1, 15],
   ]);
   await expect(readAsarHeader(handle, extents)).resolves.toEqual({
-    files: { "�": {} },
+    header: { files: { "�": {} } },
+    firstNonzeroPadding: undefined,
   });
   await expect(
     readAsarHeader(
@@ -116,4 +128,17 @@ it("admits the fixed prefix and decodes JSON across short reads without consumin
     reason: "integrity",
     integrityCheck: "read-coverage",
   });
+});
+
+it("does not read packed bytes as padding when the declared header ends at the JSON", async () => {
+  const bytes = asarHeaderBytes('{"files":{}} ');
+  const length = bytes.readUInt32LE(12);
+  bytes.writeUInt32LE(length + 8, 4);
+  bytes.writeUInt32LE(length + 4, 8);
+  bytes[16 + length] = 0xff;
+  const { handle } = positionalHeader(bytes);
+  const extents = await admitAsarHeader(handle);
+  expect(
+    (await readAsarHeader(handle, extents)).firstNonzeroPadding,
+  ).toBeUndefined();
 });

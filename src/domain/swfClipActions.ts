@@ -1,0 +1,130 @@
+import { BinaryFormatFailure, type BinaryReader } from "./binaryContainer.js";
+import {
+  SWF_CLIP_EVENTS,
+  type SwfScriptMetadata,
+} from "./formatMetadata/swfMetadata.js";
+import { afterMatrix } from "./swfDisplayFields.js";
+
+type Clip = NonNullable<SwfScriptMetadata["clip"]>;
+
+const fixedFilterBytes = [23, 9, 15, 27, undefined, undefined, 80];
+
+const afterFilters = (reader: BinaryReader, start: number) => {
+  let at = start;
+  const count = reader.u8(at++);
+  for (let i = 0; i < count; i++) {
+    const type = reader.u8(at++);
+    if (type === 4 || type === 7) at += 20 + 5 * reader.u8(at);
+    else if (type === 5) at += 15 + 4 * reader.u8(at) * reader.u8(at + 1);
+    else {
+      const size = fixedFilterBytes[type];
+      if (size === undefined) return -1;
+      at += size;
+    }
+    if (at > reader.bytes.length) return -1;
+  }
+  return at;
+};
+
+const actionsOffset = (
+  reader: BinaryReader,
+  flags: number,
+  extra: number,
+  start: number,
+) => {
+  let at = start;
+  if (flags & 4) at = afterMatrix(reader.bytes, at);
+  if (flags & 8) {
+    const first = reader.u8(at);
+    const width = (first >> 2) & 15;
+    const groups = (first >> 7) + ((first >> 6) & 1);
+    at += Math.ceil((6 + 4 * width * groups) / 8);
+  }
+  if (flags & 16) at += 2;
+  if (flags & 32) {
+    const end = reader.bytes.indexOf(0, at);
+    if (end === -1) return -1;
+    at = end + 1;
+  }
+  if (flags & 64) at += 2;
+  if (extra & 1) {
+    at = afterFilters(reader, at);
+    if (at < 0) return -1;
+  }
+  if (extra & 2 && reader.u8(at++) > 14) return -1;
+  if (extra & 4) at++;
+  if (extra & 32 && reader.u8(at++) > 1) return -1;
+  if (extra & 64) at += 4;
+  return at;
+};
+
+export const readClipActions = (
+  code: 26 | 70 | 94,
+  reader: BinaryReader,
+  version: number,
+  visit: (start: number, end: number, clip: Clip) => boolean,
+): "ok" | "malformed" | "limited" => {
+  const flags = reader.bytes[0];
+  if (!flags || !(flags & 0x80)) return "ok";
+  if (version < (code === 26 ? 5 : code === 70 ? 8 : 19)) return "malformed";
+  try {
+    const extra = code === 26 ? 0 : reader.u8(1);
+    const hasClass =
+      (extra & 8) !== 0 || ((extra & 16) !== 0 && (flags & 2) === 0);
+    if (
+      extra & 128 ||
+      (version < 11 && extra & 96) ||
+      (!(flags & 3) && !hasClass)
+    )
+      return "malformed";
+    let at = code === 26 ? 1 : 2;
+    const depth = reader.u16(at);
+    at += 2;
+    if (hasClass) {
+      const end = reader.bytes.indexOf(0, at);
+      if (end < 0) return "malformed";
+      at = end + 1;
+    }
+    const character_id = flags & 2 ? reader.u16(at) : null;
+    if (!depth || character_id === 0) return "malformed";
+    if (character_id !== null) at += 2;
+    at = actionsOffset(reader, flags, extra, at);
+    if (at < 0 || reader.u16(at) !== 0) return "malformed";
+    at += 2;
+    const eventFlags = () => {
+      const value = version === 5 ? reader.u16(at) : reader.u32(at);
+      at += version === 5 ? 2 : 4;
+      return value;
+    };
+    const all = eventFlags();
+    const mask = version === 5 ? 0x1ff : version === 6 ? 0x3ffff : 0x7ffff;
+    if (all & ~mask) return "malformed";
+    let seen = 0;
+    while (at < reader.bytes.length) {
+      const event_flags = eventFlags();
+      if (!event_flags)
+        return (code === 94 || at === reader.bytes.length) && seen === all
+          ? "ok"
+          : "malformed";
+      if (event_flags & ~all) return "malformed";
+      seen |= event_flags;
+      const size = reader.u32(at);
+      at += 4;
+      const end = at + size;
+      const hasKey = (event_flags & 0x20000) !== 0;
+      if (end > reader.bytes.length || size <= (hasKey ? 1 : 0))
+        return "malformed";
+      const key_code = hasKey ? reader.u8(at++) : null;
+      const events = SWF_CLIP_EVENTS.filter((_, i) => event_flags & (1 << i));
+      if (
+        !visit(at, end, { depth, character_id, event_flags, events, key_code })
+      )
+        return "limited";
+      at = end;
+    }
+    return "malformed";
+  } catch (cause) {
+    if (cause instanceof BinaryFormatFailure) return "malformed";
+    throw cause;
+  }
+};

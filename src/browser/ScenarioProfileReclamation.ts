@@ -14,28 +14,29 @@ import { join } from "node:path";
 
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { AnalysisCleanupLease } from "../resources/index.js";
-import { withOwnedRegularFile } from "../filesystem/OwnedRegularFile.js";
+import {
+  RegularFileCleanupFailure,
+  withOwnedRegularFile,
+} from "../filesystem/OwnedRegularFile.js";
 import { readBoundedFileBytes } from "../process/BoundedFileBytes.js";
 import { execFileOutput } from "../process/ExecFileOutput.js";
 import {
   createSystemProcessOwnershipHost,
+  isProcfsPlatform,
   systemProcessOwnershipHost,
 } from "../process/ProcessOwnershipObservation.js";
+import { ProcessOwnershipIdentityBatchFailure } from "../process/ProcessInspectionCancellation.js";
 import type { ProcessOwnershipHost } from "../process/ProcessOwnership.js";
 import { processIdentityHasExited } from "../process/ProcessLifecycle.js";
 
-/** Scenario profile directories REA creates directly inside the temp root. */
 export const SCENARIO_PROFILE_PREFIX = "rea-browser-scenario-";
 
-/** Marker the launching REA process writes inside the profile it owns. */
 export const SCENARIO_PROFILE_OWNER_FILE = ".rea-scenario-owner.json";
 
-/** Bound the marker before parsing it: it is only a small owner record. */
 const OWNER_MARKER_MAX_BYTES = 8 * 1024;
 const OWNER_MARKER_READ_TIMEOUT_MS = 2_000;
 const MACHINE_IDENTITY_TIMEOUT_MS = 2_000;
 
-/** Singleton entries Chromium creates while a profile is open. */
 const SINGLETON_LOCK = "SingletonLock";
 const SINGLETON_COOKIE = "SingletonCookie";
 const SINGLETON_SOCKET = "SingletonSocket";
@@ -45,37 +46,20 @@ const SINGLETON_ENTRIES = [
   SINGLETON_SOCKET,
 ] as const;
 
-/** One observation of the process start identity behind a recorded pid. */
 export type ScenarioOwnerIdentityObservation =
   | { readonly state: "readable"; readonly identity: string }
   | { readonly state: "gone" }
   | { readonly state: "unavailable" };
 
-/** What one launching process records, so a later run can prove staleness. */
 export interface ScenarioProfileOwner {
   readonly schema: 2;
   readonly pid: number;
   readonly created_at: string;
-  /**
-   * Native start identity of the owning process. A pid alone cannot survive
-   * reuse, so an unavailable identity keeps the profile instead of guessing.
-   */
   readonly start_identity: string | undefined;
-  /**
-   * Host and pid namespace that scoped the recorded process check. A marker
-   * from another host or namespace cannot be checked here, so it is kept.
-   */
   readonly host_identity: string | undefined;
-  /** Set before deletion so an interrupted sweep can resume without a lock. */
   readonly reclaiming?: boolean | undefined;
 }
 
-/**
- * Bind process checks to the boot and instance that made them. Hostname alone
- * is not unique across cloned VMs or CI runners, and the initial Linux pid
- * namespace inode is shared by ordinary hosts; a machine-scoped boot fact keeps
- * a shared temporary root from making a remote live profile look stale.
- */
 export const observeScenarioOwnerHost = async (
   platform: NodeJS.Platform = HOST_PLATFORM.platform,
   signal?: AbortSignal,
@@ -86,20 +70,39 @@ export const observeScenarioOwnerHost = async (
     if (name === "") return undefined;
     const machine = await machineIdentity(platform, signal, retainFailedClose);
     if (machine === undefined) return undefined;
-    if (platform !== "linux") return `host:${name}:${machine}`;
+    if (!isProcfsPlatform(platform)) return `host:${name}:${machine}`;
     return `host:${name}:pidns:${await readlink("/proc/self/ns/pid")}:${machine}`;
   } catch {
     return undefined;
   }
 };
 
-/** Structural close owner so callers can bind it to their own cleanup lease. */
 export interface FailedCloseOwner {
   readonly close: () => Promise<void>;
   readonly cleanupResources?: readonly string[] | undefined;
 }
 
-/** Filesystem seam used to inspect Chromium's singleton entries. */
+const retainFailedInspectionCloses = (
+  cause: unknown,
+  retain: ((owner: FailedCloseOwner) => void) | undefined,
+): void => {
+  if (retain === undefined) return;
+  const seen = new Set<unknown>();
+  const visit = (value: unknown): void => {
+    if (seen.has(value)) return;
+    seen.add(value);
+    if (value instanceof RegularFileCleanupFailure) {
+      retain(value.owner);
+      return;
+    }
+    if (value instanceof ProcessOwnershipIdentityBatchFailure) {
+      for (const failure of value.failures) visit(failure.cause);
+      for (const failure of value.physicalFailures) visit(failure.cause);
+    }
+  };
+  visit(cause);
+};
+
 export interface SingletonFileSystem {
   readonly lstat: (path: string) => Promise<Stats>;
   readonly readlink: (path: string) => Promise<string>;
@@ -110,7 +113,6 @@ const DEFAULT_SINGLETON_FILE_SYSTEM: SingletonFileSystem = {
   readlink,
 };
 
-/** Non-ambient platforms are only used by tests; share one host per platform. */
 const NON_AMBIENT_OWNERSHIP_HOSTS = new Map<
   NodeJS.Platform,
   ProcessOwnershipHost
@@ -126,14 +128,13 @@ const ownershipHostFor = (platform: NodeJS.Platform): ProcessOwnershipHost => {
   return host;
 };
 
-/** A boot-scoped machine fact, opaque rather than parsed or formatted. */
 const machineIdentity = async (
   platform: NodeJS.Platform,
   signal: AbortSignal | undefined,
   retainFailedClose: ((owner: FailedCloseOwner) => void) | undefined,
 ): Promise<string | undefined> => {
   try {
-    if (platform === "linux") {
+    if (isProcfsPlatform(platform)) {
       const bytes = await withOwnedRegularFile(
         "/proc/sys/kernel/random/boot_id",
         {
@@ -157,8 +158,6 @@ const machineIdentity = async (
           signal,
         },
       );
-      // Keep only the kernel's boot seconds: the trailing date is display
-      // output that changes with the caller's time zone on the same boot.
       const seconds = /sec = (\d+)/u.exec(stdout)?.[1];
       return seconds === undefined ? undefined : `boot:${seconds}`;
     }
@@ -168,16 +167,11 @@ const machineIdentity = async (
   }
 };
 
-/**
- * Read the owning process's start identity through the shared native reader.
- * The identity is a native generation fact, not formatted process-table text,
- * so locale or clock formatting cannot make a live owner look replaced. A host
- * without a readable native identity keeps its profile instead of guessing.
- */
 export const observeScenarioOwnerIdentity = async (
   pid: number,
   platform: NodeJS.Platform = HOST_PLATFORM.platform,
   signal?: AbortSignal,
+  retainFailedClose?: (owner: FailedCloseOwner) => void,
 ): Promise<ScenarioOwnerIdentityObservation> => {
   if (!Number.isSafeInteger(pid) || pid <= 0) return { state: "unavailable" };
   try {
@@ -190,32 +184,29 @@ export const observeScenarioOwnerIdentity = async (
     if (observed.state === "readable")
       return { state: "readable", identity: observed.identity };
     return { state: "unavailable" };
-  } catch {
+  } catch (cause: unknown) {
+    retainFailedInspectionCloses(cause, retainFailedClose);
     return { state: "unavailable" };
   }
 };
 
-/**
- * Native liveness of a published lock owner. `kill(pid, 0)` still succeeds for
- * an unreaped zombie, which cannot hold a profile; the shared identity reader
- * distinguishes zombie/dead. An unreadable identity stays unknown.
- */
 const nativeLockOwnerIsAlive = async (
   pid: number,
   platform: NodeJS.Platform,
   signal?: AbortSignal,
+  retainFailedClose?: (owner: FailedCloseOwner) => void,
 ): Promise<boolean | undefined> => {
-  const observed = await observeScenarioOwnerIdentity(pid, platform, signal);
+  const observed = await observeScenarioOwnerIdentity(
+    pid,
+    platform,
+    signal,
+    retainFailedClose,
+  );
   if (observed.state === "gone") return false;
   if (observed.state === "readable") return true;
   return undefined;
 };
 
-/**
- * Record the owning process and its start identity before the profile is
- * opened. A profile without a recognized marker is never reclaimed, so an
- * older REA release's directory and any foreign directory stay untouched.
- */
 export const writeScenarioProfileOwner = async (
   profilePath: string,
   options: {
@@ -235,7 +226,12 @@ export const writeScenarioProfileOwner = async (
   const observed = await (
     options.observeIdentity ??
     ((ownerPid: number) =>
-      observeScenarioOwnerIdentity(ownerPid, platform, options.signal))
+      observeScenarioOwnerIdentity(
+        ownerPid,
+        platform,
+        options.signal,
+        options.retainFailedClose,
+      ))
   )(pid);
   const hostIdentity = await (
     options.observeHost ??
@@ -261,11 +257,6 @@ export const writeScenarioProfileOwner = async (
   );
 };
 
-/**
- * Admit the marker as one bounded regular file. O_NONBLOCK prevents a writer-
- * less named pipe from holding a libuv worker, O_NOFOLLOW prevents following a
- * replacement link, and the deadline bounds the read before JSON parsing.
- */
 const readScenarioProfileOwner = async (
   profilePath: string,
   retainFailedClose: ((owner: FailedCloseOwner) => void) | undefined,
@@ -323,11 +314,6 @@ const readScenarioProfileOwner = async (
   }
 };
 
-/**
- * Record that the checks already passed before any child is deleted. A sweep
- * interrupted after the singleton links are gone can then resume instead of
- * treating the remainder as a profile whose browser might still be starting.
- */
 const markProfileReclaiming = async (
   profilePath: string,
   owner: ScenarioProfileOwner,
@@ -348,11 +334,6 @@ const markProfileReclaiming = async (
   }
 };
 
-/**
- * The process id Chromium encodes in a SingletonLock target. The target also
- * names the host that published it; a lock from another host cannot be checked
- * with this instance's liveness probe, so it stays unproven.
- */
 const singletonLockPid = (
   target: string,
   localHostname: string | undefined,
@@ -368,13 +349,6 @@ const singletonLockPid = (
   return Number.isSafeInteger(pid) && pid > 0 ? pid : undefined;
 };
 
-/**
- * Whether some process may still hold this profile open. Only SingletonLock
- * carries a process id: SingletonCookie holds an opaque token and
- * SingletonSocket a socket path. Every answer we cannot prove is "yes": a
- * missing lock, a non-link entry, a failed inspection, an unparseable lock
- * target, or a live lock owner keeps the directory.
- */
 const profileLockIsHeld = async (
   profilePath: string,
   isProcessAlive: (
@@ -391,10 +365,8 @@ const profileLockIsHeld = async (
       stats = await fileSystem.lstat(path);
     } catch (cause: unknown) {
       if ((cause as NodeJS.ErrnoException).code === "ENOENT") continue;
-      // A failed inspection is not evidence that no browser holds the profile.
       return true;
     }
-    // The Windows singleton form is a regular file; a non-link is unproven.
     if (!stats.isSymbolicLink()) return true;
     let target: string;
     try {
@@ -403,15 +375,11 @@ const profileLockIsHeld = async (
       return true;
     }
     if (entry === SINGLETON_LOCK) lockTarget = target;
-    // Cookie and socket targets are deliberately not parsed as a lock pid.
   }
-  // Chromium publishes the lock before it uses a profile. Without one, an
-  // interrupted startup may still leave an orphaned browser using the path.
   if (lockTarget === undefined) return true;
   const pid = singletonLockPid(lockTarget, localHostname);
   if (pid === undefined) return true;
   const alive = await isProcessAlive(pid);
-  // Unknown (including an unreadable native identity) is never proof of exit.
   return alive !== false;
 };
 
@@ -423,13 +391,6 @@ export interface ScenarioProfileReclamation {
   }>;
 }
 
-/**
- * Reclaim scenario profiles an earlier, terminated REA run could not remove.
- * A profile is removed only when it carries this process's own marker, the
- * recorded owner's start identity is proven gone, and Chromium's published
- * singleton lock names a dead process. Every other directory is reported as
- * skipped and left untouched.
- */
 export const reclaimStaleScenarioProfiles = async (
   options: {
     readonly root?: string;
@@ -444,7 +405,6 @@ export const reclaimStaleScenarioProfiles = async (
     readonly observeHost?: () => Promise<string | undefined>;
     readonly singletonFileSystem?: SingletonFileSystem;
     readonly retainFailedClose?: (owner: FailedCloseOwner) => void;
-    /** Retain the cleanup owner that joins a removal after the sweep mutates. */
     readonly retainCleanup?: (lease: AnalysisCleanupLease) => void;
     readonly removeEntry?: (path: string) => Promise<void>;
     readonly beforeRename?: (path: string) => Promise<void>;
@@ -454,11 +414,22 @@ export const reclaimStaleScenarioProfiles = async (
   const platform = options.platform ?? HOST_PLATFORM.platform;
   const isProcessAlive =
     options.isProcessAlive ??
-    ((pid: number) => nativeLockOwnerIsAlive(pid, platform, options.signal));
+    ((pid: number) =>
+      nativeLockOwnerIsAlive(
+        pid,
+        platform,
+        options.signal,
+        options.retainFailedClose,
+      ));
   const observeIdentity =
     options.observeIdentity ??
     ((pid: number) =>
-      observeScenarioOwnerIdentity(pid, platform, options.signal));
+      observeScenarioOwnerIdentity(
+        pid,
+        platform,
+        options.signal,
+        options.retainFailedClose,
+      ));
   const observeHost =
     options.observeHost ??
     (() =>
@@ -509,7 +480,6 @@ export const reclaimStaleScenarioProfiles = async (
     for (const entry of entries) {
       if (cancellationRequested()) break;
       if (!entry.name.startsWith(SCENARIO_PROFILE_PREFIX)) continue;
-      // A symlink is never a directory REA owns, even when it resolves to one.
       if (!entry.isDirectory()) continue;
       const path = join(root, entry.name);
       const currentUid = process.getuid?.();
@@ -519,8 +489,6 @@ export const reclaimStaleScenarioProfiles = async (
       } catch {
         continue;
       }
-      // Bind deletion to this exact directory, never to a path another local
-      // user could swap for a symlink into REA's or another user's files.
       if (
         currentUid === undefined ||
         !verified.isDirectory() ||
@@ -544,8 +512,6 @@ export const reclaimStaleScenarioProfiles = async (
         skipped.push({ path, reason: "owner host unknown" });
         continue;
       }
-      // A marker already in the reclaiming state passed these checks in an
-      // earlier sweep, so a missing singleton link cannot strand its remainder.
       if (owner.reclaiming !== true) {
         if (owner.start_identity === undefined) {
           skipped.push({ path, reason: "owner identity unknown" });
@@ -554,7 +520,8 @@ export const reclaimStaleScenarioProfiles = async (
         let observed: ScenarioOwnerIdentityObservation;
         try {
           observed = await observeIdentity(owner.pid);
-        } catch {
+        } catch (cause: unknown) {
+          retainFailedInspectionCloses(cause, options.retainFailedClose);
           observed = { state: "unavailable" };
         }
         if (observed.state === "unavailable") {
@@ -579,8 +546,6 @@ export const reclaimStaleScenarioProfiles = async (
           skipped.push({ path, reason: "profile lock is held" });
           continue;
         }
-        // Cancellation may stop a sweep only before its first mutation. Once a
-        // removal starts, the retained cleanup owner must be able to join it.
         if (cancellationRequested()) break;
         beginRemoval();
         if (!(await markProfileReclaiming(path, owner))) {
@@ -591,11 +556,6 @@ export const reclaimStaleScenarioProfiles = async (
         if (cancellationRequested()) break;
         beginRemoval();
       }
-      // Rename before recursive removal: if `rm` fails after deleting the
-      // marker, the quarantined directory still carries proof of ownership and
-      // a later sweep can retry instead of treating it as a foreign directory.
-      // Reuse an existing quarantine name so repeated failures cannot grow the
-      // component past the filesystem's name limit.
       const quarantinedAlready = entry.name.includes(".reclaiming-");
       const quarantine = quarantinedAlready
         ? path
@@ -614,8 +574,6 @@ export const reclaimStaleScenarioProfiles = async (
         skipped.push({ path, reason: "owner directory unproven" });
         continue;
       }
-      // The quarantine name is observable and can be swapped after the rename.
-      // Only delete children when it still names the same owned directory.
       if (
         !confirmed.isDirectory() ||
         confirmed.uid !== verified.uid ||
@@ -626,9 +584,6 @@ export const reclaimStaleScenarioProfiles = async (
         continue;
       }
       try {
-        // Delete children first and the owner marker last. If any removal
-        // fails, the quarantined tree still carries proof of ownership so the
-        // next sweep retries instead of classifying it as unowned.
         const removeEntry =
           options.removeEntry ??
           ((entry: string) =>

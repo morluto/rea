@@ -52,13 +52,13 @@ export const mergeAllOf = (
     if (!isRecord(member)) continue;
     const flattened = mergeAllOf(member, dropped);
     for (const [key, value] of Object.entries(flattened)) {
+      if (key === "additionalProperties") continue;
       if (!Object.hasOwn(merged, key)) {
         merged[key] = value;
         if (isTupleTail(flattened, key)) tails.set(key, flattened);
       } else conjoinKeyword(merged, key, value, dropped);
     }
   }
-  delete merged.additionalProperties;
   for (const [key, owner] of tails)
     if (tuplePositions(owner)?.length !== tuplePositions(merged)?.length)
       delete merged[key];

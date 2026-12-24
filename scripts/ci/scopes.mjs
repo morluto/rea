@@ -26,8 +26,13 @@ const WINDOWS_PROCESS_INPUTS = [
   "tests/boundary/process/windowsExecutableSelection.test.ts",
 ];
 
+export const PR_CI_HEALTH_INPUTS = [
+  "scripts/ci/pr-ci-health.d.mts",
+  "scripts/ci/pr-ci-health.mjs",
+];
+
 export const SHARED_BOUNDARY =
-  /^(src\/process\/|src\/filesystem\/|src\/contracts\/tool|src\/server\/createServer|src\/cli\.ts|scripts\/ci\/)/;
+  /^(src\/process\/|src\/filesystem\/|src\/contracts\/tool|src\/server\/createServer|src\/cli\.ts|scripts\/ci\/|src\/domain\/json(?:StringByteLength|ValueByteLength|Serialization)\.ts$)/;
 
 const CAPTURE_SHARED_INPUTS = [
   "src/process/LinuxResourceLimits*",
@@ -69,6 +74,13 @@ const CHROME_VERIFICATION_ACTIONS = [
   HOST_APT_PACKAGES_ACTION,
 ];
 
+const WEB_SCRIPT_EXPORT_INPUTS = [
+  "src/cli/browserScenarioCommands.ts",
+  "src/cli/webScriptCommands.ts",
+  "src/application/PublishWebScripts.ts",
+  "src/application/WebScriptExportService.ts",
+];
+
 const CLI_LAUNCHER_INPUTS = [
   "scripts/rea.mjs",
   "scripts/lib/cli-compiled-runtime.mjs",
@@ -96,6 +108,7 @@ const PATH_SCOPES = {
     "src/pcap/**",
     "src/domain/pcap/**",
     "src/domain/analysisView/pcapCaptureView.ts",
+    "src/domain/analysisView/summarySchemas/pcapCaptureSummarySchema.ts",
     "src/application/pcap/**",
     "src/contracts/pcap/**",
     "src/domain/captures/**",
@@ -103,7 +116,10 @@ const PATH_SCOPES = {
     "src/ports/captures/**",
     "src/contracts/captures/**",
     "src/composition/captures.ts",
+    "src/composition/pcap.ts",
+    "src/server/captures/**",
     "src/cli/captureCommands.ts",
+    "src/cli/pcapCommands.ts",
     ...CAPTURE_SHARED_INPUTS,
     "scripts/verify-packet-capture.mjs",
     "scripts/verify-pcap.mjs",
@@ -119,6 +135,7 @@ const PATH_SCOPES = {
     "src/ports/signals/**",
     "src/contracts/signals/**",
     "src/composition/signals.ts",
+    "src/server/signals/**",
     "src/cli/signalCommands.ts",
     ...CAPTURE_SHARED_INPUTS,
     "scripts/verify-signal-recording.mjs",
@@ -205,9 +222,6 @@ const PATH_SCOPES = {
     "src/domain/gbaRomHeader*.ts",
     "src/artifacts/NdsRomArtifactReader*.ts",
     "src/domain/ndsRom*.ts",
-    "src/artifacts/LuaBytecodeArtifactReader*.ts",
-    "src/domain/luaBytecode*.ts",
-    "docs/guides/artifacts/lua-bytecode.md",
     "src/artifacts/Image4ArtifactReader*.ts",
     "src/domain/apple/image4*.ts",
     "docs/guides/apple/image4-containers.md",
@@ -276,6 +290,8 @@ const PATH_SCOPES = {
     "bridge/process/**",
     "scripts/verify/apple/**",
     "scripts/ci/darwin-gated-tests.mjs",
+    "scripts/ci/apple-native-test-inventory.mjs",
+    "scripts/ci/prepare-apple-test-helper.mjs",
     "scripts/ci/darwin-gate-candidates.mjs",
     "tests/boundary/filesystem/ciDarwinGatedTests.test.ts",
     "tests/acceptance/artifactDmgAttachmentRecoveryCli.test.ts",
@@ -371,6 +387,13 @@ const PATH_SCOPES = {
     "scripts/verify/inspector/**",
     "scripts/verify-package.mjs",
     "scripts/verify-package-*",
+    "scripts/lib/packaged-skill.mjs",
+    "scripts/lib/plugin-package.mjs",
+    "scripts/lib/verify-package-commands.mjs",
+    "scripts/lib/verify-package-listing.mjs",
+    "scripts/lib/verifier-cleanup.mjs",
+    "scripts/lib/verifier-fixture.mjs",
+    "scripts/lib/verifier-run.mjs",
     "scripts/verify-packed-bridge.*",
     "scripts/verify-windows-*.mjs",
     "scripts/package-portable-windows.mjs",
@@ -399,6 +422,10 @@ const PATH_SCOPES = {
     "src/hopper/HopperProvider.ts",
     "src/domain/native/!(*.test).ts",
     "src/application/Setup*.ts",
+    "src/application/SupportedClients.ts",
+    "src/application/SupportedClientLocations.ts",
+    "src/application/ClientConfigRoots.ts",
+    "src/application/MsixPackageStorage.ts",
     "src/application/Uninstall*.ts",
     "src/application/ClientConfiguration*.ts",
     "src/application/ClientRegistration*.ts",
@@ -558,13 +585,12 @@ const PATH_SCOPES = {
     "src/composition/webModules.ts",
     "src/resources/readStableArtifact.ts",
     "src/resources/ArtifactPaths.ts",
-    "src/application/WebScriptExportService.ts",
+    ...WEB_SCRIPT_EXPORT_INPUTS,
     "src/contracts/webScriptToolContracts.ts",
     "src/server/serviceToolBindings.ts",
     "src/server/browserToolBindings.ts",
     "src/server/createServer.ts",
     "src/cli/webModuleCommands.ts",
-    "src/cli/browserScenarioCommands.ts",
     "src/application/BrowserEvidence.ts",
     "src/contracts/browserToolContracts.ts",
     "src/cli/browserAdvancedCommands.ts",
@@ -572,7 +598,6 @@ const PATH_SCOPES = {
     "src/cli.ts",
     "src/contracts/cliCommandNames.ts",
     "src/contracts/toolEffects.ts",
-    "src/cli/webScriptCommands.ts",
   ],
   binary_layout: [
     ".github/workflows/real-binary-layout.yml",
@@ -631,6 +656,7 @@ const PATH_SCOPES = {
     "scripts/verify-evm-interface.mjs",
     "scripts/verify-solidity-metadata.mjs",
     "scripts/fixtures/evm-interface.sol",
+    "scripts/fixtures/evm-fixture-toolchain/**",
     "third_party/evmole/**",
   ],
   apk_signature: [
@@ -680,6 +706,7 @@ const PATH_SCOPES = {
   ],
   recorded_crash: [
     ".github/workflows/real-recorded-crash.yml",
+    ".github/actions/install-verifier-package/**",
     "bridge/pwntools/**",
     "bridge/pwndbg/**",
     "src/native/pwntools/**",
@@ -707,13 +734,16 @@ const PATH_SCOPES = {
   ],
   web_network: [
     ".github/workflows/real-web-network-captures.yml",
+    "scripts/ci/install-npm-toolchain.mjs",
+    "scripts/ci/npm-toolchain-integrity.json",
     "bridge/mitmproxy/**",
     "src/browser/history/**",
     "src/domain/webNetworkCapture*.ts",
     "src/domain/analysisError*.ts",
     "src/contracts/errorSchemas.ts",
     "src/domain/explicitSensitive*.ts",
-    "src/application/WebNetworkCapture*",
+    "src/application/WebNetworkCaptureService.ts",
+    "src/ports/WebNetworkCapturePort.ts",
     "src/composition/webNetworkCaptures.ts",
     "src/cli/webNetworkCaptureCommands.ts",
     "src/server/serviceToolBindings.ts",
@@ -773,6 +803,7 @@ const PATH_SCOPES = {
     "scripts/lib/browser-nested-source-map-e2e.mjs",
     "scripts/lib/browser-runtime-fixture-lifecycle.mjs",
     "scripts/fixtures/browser-source-map-site.mjs",
+    "scripts/fixtures/web-source-map-toolchain/**",
     "src/javascript/sourceMaps/**",
     "src/browser/assets/**",
     "src/domain/webSource*.ts",
@@ -780,7 +811,9 @@ const PATH_SCOPES = {
     "src/application/WebSourceLocation*.ts",
     "src/ports/WebSourceLocation*.ts",
     "src/application/ValidateSelectedWebScript.ts",
+    ...WEB_SCRIPT_EXPORT_INPUTS,
     "src/composition/webSourceLocations.ts",
+    "src/server/webSourceLocationToolBindings.ts",
     "src/server/createServer.ts",
     "src/contracts/webScriptToolContracts.ts",
     "src/process/**",
@@ -884,6 +917,7 @@ const PATH_SCOPES = {
     "scripts/read-authored-skill-manifest.mjs",
     "README*.md",
     "docs/readme/README*.md",
+    "docs/assets/rea-showcases.svg",
     ".github/workflows/website-check.yml",
     ".github/workflows/website-contributors.yml",
     ".github/workflows/website-pages.yml",

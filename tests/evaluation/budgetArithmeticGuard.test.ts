@@ -1,10 +1,28 @@
 import { describe, expect, it } from "vitest";
 import { budgetArithmeticCount } from "../../scripts/verify/budget-arithmetic-guard.mjs";
+import { blankComments } from "../../scripts/verify/source-tokens.mjs";
 
 it("counts arithmetic on fields named for an allowance", () => {
   expect(budgetArithmeticCount("this.#remainingBytes -= size;")).toBe(1);
   expect(budgetArithmeticCount("this.retained += size;")).toBe(1);
   expect(budgetArithmeticCount("this.#arenaWriteOffset += size;")).toBe(0);
+});
+
+it("counts prefix and postfix updates on named allowances exactly once", () => {
+  expect(budgetArithmeticCount("this.#remainingBytes--;")).toBe(1);
+  expect(budgetArithmeticCount("++this.used;")).toBe(1);
+  expect(budgetArithmeticCount("++ this.used;")).toBe(1);
+  expect(budgetArithmeticCount("cursor--\nthis.used;")).toBe(0);
+  expect(budgetArithmeticCount("this.retained++; --this.retained;")).toBe(2);
+  expect(budgetArithmeticCount("this.#observed++;")).toBe(0);
+  const source = [
+    "class ReaderBudget {",
+    "  #remaining = 0;",
+    "  #used = 0; // not-an-allowance: index into a retained list.",
+    "  next() { if (-- /* charge one */ this.#remaining < 0) throw failure(); this.#used++; }",
+    "}",
+  ].join("\n");
+  expect(budgetArithmeticCount(blankComments(source), { source })).toBe(1);
 });
 
 it("counts hand-checked fields inside a hand-written Budget class", () => {
@@ -58,6 +76,53 @@ it("counts a field outside Budget classes compared with a limit once", () => {
     "}",
   ].join("\n");
   expect(budgetArithmeticCount(reader)).toBe(2);
+});
+
+it("counts a field updated by assigning its own sum or difference", () => {
+  for (const operator of ["+", "-"])
+    expect(
+      budgetArithmeticCount(
+        [
+          "class Reader {",
+          "  read(size: number): void {",
+          `    this.#seen = this.#seen ${operator} size;`,
+          "    if (this.#seen > LIMIT) throw failure();",
+          "  }",
+          "}",
+        ].join("\n"),
+      ),
+    ).toBe(1);
+});
+
+it("counts self-assigned named allowances without a separate comparison", () => {
+  expect(budgetArithmeticCount("this.remaining = this.remaining - size;")).toBe(
+    1,
+  );
+});
+
+it("counts each self-assigned update in a Budget class", () => {
+  const source = [
+    "class ByteBudget {",
+    "  charge(size: number): void {",
+    "    this.#bytes = this.#bytes + size;",
+    "    this.#bytes = this.#bytes - size;",
+    "    if (this.#bytes > 1024) throw failure();",
+    "  }",
+    "}",
+  ].join("\n");
+  expect(budgetArithmeticCount(source)).toBe(2);
+});
+
+it("does not count assigning one field from arithmetic on another", () => {
+  const reader = [
+    "class Reader {",
+    "  read(position: number): void {",
+    "    this.#end = this.#position + position;",
+    "    if (this.#end > LIMIT) throw failure();",
+    "  }",
+    "}",
+  ].join("\n");
+  expect(budgetArithmeticCount(reader)).toBe(0);
 });
 
 it("counts the same field name separately in each class", () => {

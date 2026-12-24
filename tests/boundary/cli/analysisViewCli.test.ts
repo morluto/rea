@@ -52,6 +52,7 @@ import {
   parseEvidenceBundle,
 } from "../../../src/domain/evidenceBundle.js";
 import { inspectEvidenceBundle } from "../../../src/application/investigation/InspectEvidenceBundle.js";
+// distinct-adapter: CLI checks source agreement before treating HAR responses as empty, saved scalar pseudocode without engine, batch/body pages from a saved bundle, portable parent authentication, native relationship coverage, typed module references and query-name projection. MCP boundary checks retained layout symbol bytes across ordinary and oversized pages, model artifact metadata rows across byte-bounded pages and IL2CPP native type references with stable row identity.
 
 const inspectViewFile = async (
   cli: TestCli,
@@ -785,6 +786,13 @@ cliTest(
 cliTest(
   "discovers native records from a complete portable bundle using the shared workflow",
   async ({ cli }) => {
+    const help = await cli.run({
+      arguments: ["inspect-evidence-bundle", "--help"],
+    });
+    expect(help.exitCode).toBe(0);
+    expect(help.stdout.replace(/\s+/gu, " ")).toContain(
+      "procedure_address matches only analyze_function and annotate_native_function. Copy native_dossier.procedure_address exactly.",
+    );
     const root = await createTestTempDirectory("rea-evidence-discovery-cli-");
     const parent = createEvidence(
       { path: "/fixtures/native.exe", format: "pe", sha256: "a".repeat(64) },
