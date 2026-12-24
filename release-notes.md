@@ -2338,6 +2338,7 @@
 * **captures:** cache tshark field glossary per tool identity ([#11342](https://github.com/morluto/rea/issues/11342)) ([e9e7336](https://github.com/morluto/rea/commit/e9e73368d1c7d2bdbdcc33ea502f984ee59ddaf1))
 * **ci:** add aligned coverage hits from the second shard ([#23357](https://github.com/morluto/rea/issues/23357)) ([e42289d](https://github.com/morluto/rea/commit/e42289ddeb897ef81f19bba19a70cea08f6c4b06))
 * **ci:** add matching coverage counters after Istanbul normalizes locations ([#23326](https://github.com/morluto/rea/issues/23326)) ([ac8568a](https://github.com/morluto/rea/commit/ac8568a296a42458950f87c1e0b192f5bcf13458))
+* **ci:** allocate retained coverage branch pairs directly ([#24088](https://github.com/morluto/rea/issues/24088)) ([ce8b611](https://github.com/morluto/rea/commit/ce8b611f180df9f07469f45ac5b3c8dcefd5ccbe))
 * **ci:** avoid exponential evaluation of shared platform gate constants ([#21671](https://github.com/morluto/rea/issues/21671)) ([7182ee7](https://github.com/morluto/rea/commit/7182ee7e50a4bba2722c421c654b8a8f486375b9))
 * **ci:** avoid exponential expansion of shared empty test case arrays ([#21727](https://github.com/morluto/rea/issues/21727)) ([7560202](https://github.com/morluto/rea/commit/7560202be980fecd9c06936ecaaa79b6779efbc1))
 * **ci:** avoid loading Zod for Vitest timing history ([#23930](https://github.com/morluto/rea/issues/23930)) ([811eee9](https://github.com/morluto/rea/commit/811eee97f08456041d06f4cfd20dd22caa6937d0))
