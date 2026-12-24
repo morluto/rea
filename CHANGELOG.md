@@ -2554,6 +2554,8 @@
 
 - Preserve plain and gzip tar positions when a read or skip is cancelled. [#19661](https://github.com/morluto/rea/pull/19661). Thanks @ShuaixinHuang.
 
+- Report zero parameters and zero parameter bytes when a CUBIN kernel’s metadata contains no argument records. [#23274](https://github.com/morluto/rea/pull/23274). Thanks @pedrocormann.
+
 - Keep oversized retained GraphQL rows accessible with stable IDs and page continuation. [#18608](https://github.com/morluto/rea/pull/18608). Thanks @ShuaixinHuang.
 
 - Show the same command help, including all global options, after a terminal validation error. [#19454](https://github.com/morluto/rea/pull/19454). Thanks @Plastic-time.
