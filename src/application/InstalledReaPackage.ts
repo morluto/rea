@@ -176,13 +176,14 @@ export const nixRegistrationLauncher = (
     const launcher = nixLauncher(current, interpreter);
     if (launcher !== undefined) return launcher;
     seen.add(current);
-    let target: string;
     try {
-      target = readlinkSync(current);
+      const target = readlinkSync(current);
+      current = isAbsolute(target)
+        ? target
+        : join(realpathSync(dirname(current)), target);
     } catch {
       return undefined;
     }
-    current = isAbsolute(target) ? target : join(dirname(current), target);
   }
   return undefined;
 };
