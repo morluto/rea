@@ -2036,16 +2036,21 @@ it("omits only anonymous names matching their function row index", async () => {
       fn("(anonymous_1)"),
       fn("(anonymous_03)"),
       { ...fn("(anonymous_4)"), skip: true },
+      { ...fn("(anonymous_5)"), decl: { ...loc, end: { line: 1, column: 2 } } },
+      ...Array.from({ length: 64 }, (_, i) => fn(`(anonymous_${i + 6})`)),
     ],
     [],
   ];
   const expected = JSON.stringify(tables);
   expect(packRanges(tables)).toBe(true);
   expect(tables[1]?.[1]).toEqual([-6, -6]);
+  expect(tables[1]?.[5]).toEqual([-4, -6]);
+  expect(tables[1]?.at(-1)).toEqual([-6, -6]);
   expect(unpackRanges(structuredClone(tables), "finite")).toBe(false);
   expect(unpackRanges(tables, "anonymous")).toBe(true);
   expect(JSON.stringify(tables)).toBe(expected);
   expect(unpackRanges([[], [[1, 0]], []], "anonymous")).toBe(false);
+  expect(unpackRanges([[], [[1, loc]], []], "anonymous")).toBe(false);
   expect(unpackRanges([[], [], [[1, 1]]], "anonymous")).toBe(false);
 });
 
