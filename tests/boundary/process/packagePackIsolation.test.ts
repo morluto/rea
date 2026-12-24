@@ -125,6 +125,7 @@ process.stdout.write(JSON.stringify({ failure }));
         npm_config_cache: npmCache,
         GITHUB_ACTIONS: "true",
         RUNNER_OS: runnerOS,
+        RUNNER_ARCH: "X64",
         NODE_OPTIONS: "--max-old-space-size=1024",
         UV_THREADPOOL_SIZE: "2",
         npm_config_allow_scripts: "rea-test-control",
