@@ -188,11 +188,6 @@ const connectGhidra = async () => {
     for (const launched of launcher.launches) await expectReleased(launched);
     expect(Buffer.compare(await readFile(target), source)).toBe(0);
   };
-  try {
-  } catch (cause) {
-    await close();
-    throw cause;
-  }
   return {
     clients,
     launcher,
