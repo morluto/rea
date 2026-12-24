@@ -39,6 +39,11 @@ const malformedElfMagic: TargetFailureCase = {
   kind: "malformed",
 };
 
+const unsupportedElfMagic: TargetFailureCase = {
+  ...elfMagicOnly,
+  kind: "unsupported",
+};
+
 const truncatedMzHeader: TargetFailureCase = {
   name: "mz-magic-only",
   kind: "truncated",
@@ -198,7 +203,7 @@ export default targetFailureReaders([
   {
     operation: "inspect_devicetree",
     cases: [
-      malformedElfMagic,
+      unsupportedElfMagic,
       shortFdtHeader,
       {
         name: "fdt-totalsize-past-eof",

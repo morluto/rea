@@ -620,13 +620,26 @@ const conflictingAlternativeArguments = (
     const keys = new Set<string>();
     for (const issue of branch) {
       chargeProjectionBytes(budget, 16);
-      if (issue.code !== "unrecognized_keys" || issue.path.length !== 0)
-        return undefined;
-      for (const key of issue.keys) {
-        chargeProjectionBytes(budget, 4);
-        keys.add(key);
+      if (issue.code === "unrecognized_keys" && issue.path.length === 0) {
+        for (const key of issue.keys) {
+          chargeProjectionBytes(budget, 4);
+          keys.add(key);
+        }
+        continue;
       }
+      if (issue.path.length === 1) {
+        const key = String(issue.path[0]);
+        if (!Object.hasOwn(targetValue, key)) return undefined;
+        if (
+          CANDIDATE_DISCRIMINATOR_KEYS.includes(key) &&
+          isInvalidValueIssue(issue.code)
+        )
+          return undefined;
+        continue;
+      }
+      if (issue.path.length === 0) return undefined;
     }
+    if (keys.size === 0) return undefined;
     refused.push(keys);
   }
   const alternatives: string[][] = refused.map(() => []);

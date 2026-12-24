@@ -706,6 +706,7 @@ const PATH_SCOPES = {
   ],
   recorded_crash: [
     ".github/workflows/real-recorded-crash.yml",
+    ".github/actions/install-verifier-package/**",
     "bridge/pwntools/**",
     "bridge/pwndbg/**",
     "src/native/pwntools/**",
@@ -733,6 +734,8 @@ const PATH_SCOPES = {
   ],
   web_network: [
     ".github/workflows/real-web-network-captures.yml",
+    "scripts/ci/install-npm-toolchain.mjs",
+    "scripts/ci/npm-toolchain-integrity.json",
     "bridge/mitmproxy/**",
     "src/browser/history/**",
     "src/domain/webNetworkCapture*.ts",

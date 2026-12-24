@@ -162,6 +162,58 @@ cliTest(
   },
 );
 
+cliTest(
+  "retains a Safari cookie without an expiry date through public CLI and MCP workflows",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-har-safari-cookie-");
+    const path = join(root, "capture.har");
+    const fixture = historicalHar();
+    const first = fixture.log.entries[0]!;
+    const cookies = [
+      {
+        name: "PHPSESSID",
+        value: "session",
+        path: "/blog/",
+        expires: "",
+        httpOnly: false,
+        secure: false,
+      },
+    ];
+    const entries = [{ ...first, response: { ...first.response, cookies } }];
+    await writeFile(
+      path,
+      JSON.stringify({
+        log: {
+          ...fixture.log,
+          creator: { name: "WebKit Web Inspector", version: "1.0" },
+          entries,
+        },
+      }),
+    );
+    const { call } = await sharedMcp(cli);
+    const fromCli = await inspectCapture(cli, path, "har");
+    expect(fromCli.ok, fromCli.stdout).toBe(true);
+    const cliEvidence = parseEvidence(JSON.parse(fromCli.stdout));
+    const response = await call("inspect_web_network_capture", {
+      capture_path: path,
+      format: "har",
+    });
+    expect(response.isError, JSON.stringify(response)).not.toBe(true);
+    expect(parseEvidence(response.structuredContent).normalized_result).toEqual(
+      cliEvidence.normalized_result,
+    );
+    const [record] = webNetworkCaptureSchema.parse(
+      cliEvidence.normalized_result,
+    ).records;
+    expect(record?.reported).toMatchObject({
+      response: {
+        cookies: [{ name: "PHPSESSID", path: "/blog/", expires: "" }],
+      },
+    });
+    expect(record?.limitations.join(" ")).toContain("empty expires");
+  },
+);
+
 cliTest.for(["1.58.2", "1.64.1", "1.65.1", "1.65.2"])(
   "retains Playwright %s facts through public CLI and MCP workflows",
   async (version, { cli }) => {
