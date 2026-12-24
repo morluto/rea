@@ -382,6 +382,7 @@ const RELOCATION_KINDS = [
       [19, 4],
       [21, 4],
       [22, 4],
+      [38, 4],
       [160, 4],
     ]),
   },
@@ -474,6 +475,15 @@ export const elfAbsoluteRelocationType = (
   machine: number,
   bits: 32 | 64,
 ): number | undefined => relocationKinds(machine, bits)?.absolute;
+
+const EM_ARM = 40;
+const R_ARM_TARGET1 = 38;
+
+export const elfPlatformAbsoluteRelocationType = (
+  machine: number,
+  bits: 32 | 64,
+): number | undefined =>
+  machine === EM_ARM && bits === 32 ? R_ARM_TARGET1 : undefined;
 
 export const elfCopyRelocationType = (
   machine: number,
