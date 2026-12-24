@@ -1574,6 +1574,8 @@
 
 - Speed up ISO 9660 directory padding checks while preserving malformed-byte offsets.
 
+- Report how many bytes are available and how many are required when an ISO 9660 volume descriptor is truncated. [#23242](https://github.com/morluto/rea/pull/23242). Thanks @xu91102.
+
 - Check macOS installer cpio headers against their stored bytes and preserve earlier entries when a later header is invalid. [#20078](https://github.com/morluto/rea/pull/20078). Thanks @xu91102.
 
 - Reduce ASAR inventory work for ordinary decimal member sizes while preserving size limitations for invalid declarations.
