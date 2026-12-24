@@ -9,7 +9,10 @@ import { DEFAULT_CATALOG_IDENTITY } from "../dist/contracts/catalog/catalogIdent
 import { extractPackageFiles } from "./lib/verify-package-listing.mjs";
 import { runSettledConcurrent } from "./lib/verify-package-core.mjs";
 import { verifyPackedBridge } from "./verify-packed-bridge.mjs";
-import { packageInstallEnvironment } from "./verify-package-install.mjs";
+import {
+  packageInstallEnvironment,
+  tarballEnvironment,
+} from "./verify-package-install.mjs";
 import {
   extractPluginPlatforms,
   packPluginPlatforms,
@@ -132,6 +135,7 @@ export async function verifyPackagePack({
         ["pack", "--silent", "--pack-destination", packDirectory],
         {
           cwd: stagingDirectory,
+          env: tarballEnvironment(process.env),
         },
       )
     ).stdout.trim(),
