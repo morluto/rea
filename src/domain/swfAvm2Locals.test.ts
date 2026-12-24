@@ -124,3 +124,79 @@ it("declines an integer helper shadowed by a parameter", () => {
     offset: 2,
   });
 });
+
+it("keeps an assignment result loaded before its temporary is killed", () => {
+  expect(
+    infer([0xd1, 0x24, 2, 0xa0, 0x2a, 0xd7, 0x82, 0xd5, 0xd3, 0x08, 3, 0x48]),
+  ).toEqual({
+    status: "inferred",
+    source: "var local3 = (x + 2);\nx = local3;\nreturn local3;",
+  });
+});
+
+it("computes a receiver once and retires both property temporaries", () => {
+  expect(
+    infer([
+      0xd1, 0x46, 2, 0, 0x2a, 0xd7, 0x66, 1, 0x91, 0x63, 4, 0xd3, 0x62, 4, 0x61,
+      1, 0x08, 4, 0x08, 3, 0x47,
+    ]),
+  ).toEqual({
+    status: "inferred",
+    source:
+      "var local3 = (x).run();\nvar local4 = (Number((local3).local3) + 1);\n(local3).local3 = local4;",
+  });
+});
+
+it("keeps a previously loaded value across a kill with a wide operand", () => {
+  expect(infer([0xd1, 0xd7, 0xd3, 0x08, 0x83, 0, 0x48])).toEqual({
+    status: "inferred",
+    source: "var local3 = x;\nreturn local3;",
+  });
+});
+
+it.each([
+  [[0xd1, 0xd7, 0x08, 3, 0xd3, 0x48], "unsupported", 4],
+  [[0xd1, 0xd7, 0x08, 3, 0x08, 3, 0x47], "unsupported", 4],
+  [[0xd1, 0xd7, 0x08, 3, 0x26, 0xd7, 0x47], "unsupported", 5],
+  [[0xd1, 0xd7, 0xd2, 0x12, 2, 0, 0, 0x08, 3, 0x47], "unsupported", 7],
+  [[0x08, 0, 0x47], "unsupported", 0],
+  [[0x08, 2, 0x47], "unsupported", 0],
+  [[0x08, 3, 0x47], "unsupported", 0],
+  [[0x08, 6, 0x47], "malformed", 0],
+  [[0x08, 0x80], "malformed", 2],
+  [[0xd1, 0x2a, 0xd6, 0x66, 1, 0x48], "unsupported", 1],
+  [[0xd1, 0x2a, 0x75, 0xd7, 0x66, 1, 0x48], "unsupported", 1],
+] as const)(
+  "declines an invalid or ambiguous temporary lifetime %#",
+  (code, status, offset) => {
+    expect(infer(code)).toEqual({ status, offset });
+  },
+);
+
+it.each([
+  [
+    [
+      0xd1, 0xd7, 0x09, 0xd3, 0x08, 3, 0x12, 4, 0, 0, 0x10, 0xf4, 0xff, 0xff,
+      0x47,
+    ],
+    4,
+  ],
+  [[0xd1, 0xd7, 0xd3, 0x08, 3, 0x12, 4, 0, 0, 0x10, 0xf5, 0xff, 0xff, 0x47], 3],
+] as const)(
+  "declines a loop test that clears its own register %#",
+  (code, offset) => {
+    expect(infer(code)).toEqual({ status: "unsupported", offset });
+  },
+);
+
+it("allows a loop after the temporary has been cleared", () => {
+  expect(
+    infer([
+      0xd1, 0xd7, 0x08, 3, 0x09, 0xd2, 0x12, 4, 0, 0, 0x10, 0xf6, 0xff, 0xff,
+      0x47,
+    ]),
+  ).toEqual({
+    status: "inferred",
+    source: "var local3 = x;\nwhile (y) {}",
+  });
+});

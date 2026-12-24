@@ -145,6 +145,11 @@ export class ScriptExpressions {
   }
 }
 
+export const isScriptKeyword = (name: string) =>
+  /^(?:abstract|as|boolean|break|byte|case|cast|catch|char|class|const|continue|debugger|default|delete|do|double|dynamic|each|else|enum|export|extends|false|final|finally|float|for|function|get|goto|if|implements|import|in|include|instanceof|int|interface|internal|is|long|namespace|native|new|null|override|package|private|protected|public|return|set|short|static|super|switch|synchronized|this|throw|throws|to|transient|true|try|typeof|use|var|virtual|void|volatile|while|with|yield)$/u.test(
+    name,
+  );
+
 export const scriptIdentifier = (
   name: string | undefined,
   offset: number,
@@ -152,9 +157,7 @@ export const scriptIdentifier = (
   if (
     name === undefined ||
     !/^[A-Za-z_$][\w$]*$/u.test(name) ||
-    /^(?:abstract|as|boolean|break|byte|case|cast|catch|char|class|const|continue|debugger|default|delete|do|double|dynamic|each|else|enum|export|extends|false|final|finally|float|for|function|get|goto|if|implements|import|in|include|instanceof|int|interface|internal|is|long|namespace|native|new|null|override|package|private|protected|public|return|set|short|static|super|switch|synchronized|this|throw|throws|to|transient|true|try|typeof|use|var|virtual|void|volatile|while|with|yield)$/u.test(
-      name,
-    )
+    isScriptKeyword(name)
   )
     throw new ScriptStop("unsupported", offset);
   return name;
