@@ -473,6 +473,7 @@ it("requires stable case arrays on both sides of a Windows gate", () => {
   expect(gate("delete rows.length;")).toBe(false);
   expect(gate("[rows.length] = [0];")).toBe(false);
   expect(gate("windows.pop();")).toBe(false);
+  expect(gate("function clear() { windows.pop(); }")).toBe(false);
   expect(gate('empty.push("portable");')).toBe(false);
   expect(gate("const alias = rows; alias.length = 0;")).toBe(false);
 });
@@ -496,6 +497,22 @@ it.each([
   expect(gate("type Row = (typeof rows)[number]; rows.pop();")).toBe(false);
   expect(gate("rows.pop();")).toBe(false);
   expect(gate("unknown.each(rows);")).toBe(false);
+});
+
+it("excludes helper and test bodies only from Windows registration", () => {
+  const gate = 'it.runIf(process.platform === "win32")("Windows", () => {});';
+  const nested = `function helper() { ${gate} }
+    it("portable", () => { ${gate} });`;
+  expect(isWindowsX64GatedTestSource(nested)).toBe(false);
+  expect(
+    isWindowsX64GatedTestSource(`${nested}
+      describe("suite", () => { ${gate} });`),
+  ).toBe(true);
+  expect(
+    isDarwinGatedTestSource(
+      'function helper() { it.runIf(process.platform === "darwin")("macOS", () => {}); }',
+    ),
+  ).toBe(true);
 });
 
 it("recognizes Windows suites sharing a read-only table with a test", () => {
