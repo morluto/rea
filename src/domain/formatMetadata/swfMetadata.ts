@@ -81,6 +81,7 @@ const abcSignature = {
     }),
   ),
   return_type: z.string().nullable(),
+  argument_array: z.enum(["arguments", "rest"]).exactOptional(),
 };
 
 const abcSchema = z.union([

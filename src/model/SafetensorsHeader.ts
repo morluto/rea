@@ -246,9 +246,16 @@ const exactOffset = (value: bigint): number => {
   return Number(value);
 };
 
+const SAFETENSORS_LENGTH_PREFIX_BYTES = 8;
+
+const notModelHeader = () =>
+  unrecognizedInput(
+    MODEL_FORMAT,
+    "File does not contain a GGUF or safetensors header",
+  );
+
 export const readSafetensorsHeader = async (
   reader: ModelHeaderReader,
-  first: Buffer,
 ): Promise<{
   version: null;
   byte_order: "little";
@@ -259,17 +266,12 @@ export const readSafetensorsHeader = async (
   limitations: string[];
 }> => {
   const budget = new ModelReportBudget();
-  const second = await reader.take(4);
+  if (reader.size <= SAFETENSORS_LENGTH_PREFIX_BYTES) throw notModelHeader();
+  const prefix = await reader.take(SAFETENSORS_LENGTH_PREFIX_BYTES);
   reader.excludeSafetensorsLengthPrefix();
-  const length =
-    new BinaryReader(first, true, "safetensors").word(0, 32) +
-    (new BinaryReader(second, true, "safetensors").word(0, 32) << 32n);
+  const length = new BinaryReader(prefix, true, "safetensors").word(0, 64);
   const brace = length === 0n ? undefined : (await reader.take(1))[0];
-  if (brace !== 0x7b)
-    throw unrecognizedInput(
-      MODEL_FORMAT,
-      "File does not contain a GGUF or safetensors header",
-    );
+  if (brace !== 0x7b) throw notModelHeader();
   reader.requireFileExtent(8, length, { offset: 0, field: "header" });
   const size = Number(length);
   reader.guarantee(size - 1);

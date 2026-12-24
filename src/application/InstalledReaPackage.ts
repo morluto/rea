@@ -91,7 +91,7 @@ const absent = (path: string): boolean => {
 };
 
 const nixBin =
-  /^(\/nix\/store\/[0-9abcdfghijklmnpqrsvwxyz]{32}-(rea-nodejs|rea-agents)-(\d+\.\d+\.\d+))\/bin\/(node|rea|rea-agents)$/u;
+  /^(\/nix\/store\/[0-9abcdfghijklmnpqrsvwxyz]{32}-(rea-nodejs|rea-agents)-(\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?))\/bin\/(node|rea|rea-agents)$/u;
 
 const nixBinPath = (path: string) => {
   const match = nixBin.exec(path);
@@ -100,7 +100,7 @@ const nixBinPath = (path: string) => {
 };
 
 const nixProfile =
-  /^(?:\/nix\/store\/[0-9abcdfghijklmnpqrsvwxyz]{32})-(?:profile|user-environment|system-path)$/u;
+  /^(?:\/nix\/store\/[0-9abcdfghijklmnpqrsvwxyz]{32})-(?:home-manager-path|profile|user-environment|system-path)$/u;
 
 export const nixRegistrationLauncher = (
   path: string | undefined,
