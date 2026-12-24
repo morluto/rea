@@ -123,12 +123,17 @@ const helperTest = (source, tokens, index) => {
   return { test, requiresClosingBrace: arrow && block };
 };
 
+const mayContainRecordPredicate = (source) =>
+  source.includes("isRecord") ||
+  (source.includes("typeof") &&
+    source.includes("isArray") &&
+    (source.includes('"object"') || source.includes("'object'")));
+
 export const recordPredicateCounts = (source) => {
   let named = 0;
   let bodies = 0;
   let inline = 0;
-  if (!source.includes("typeof") && !source.includes("isRecord"))
-    return { named, bodies, inline };
+  if (!mayContainRecordPredicate(source)) return { named, bodies, inline };
 
   const { tokens } = tokenize(source);
   const helpers = new Map();
