@@ -10,6 +10,7 @@ import {
   withSerial,
   withSubjectKeyIdentifiers,
   LEAF_CERTIFICATE,
+  LEAF_KEY_IDENTIFIER,
   LEAF_SHA256,
   OID_ECDSA_SHA256,
   OID_SHA256,
@@ -243,6 +244,45 @@ it.each([
   );
   expect(block.certificates.map(sha256)).toEqual([LEAF_SHA256]);
   expect(block.signerInfos[0]?.certificateIndex).toBe(0);
+});
+
+it.each([
+  ["primitive", tlv(0x80, LEAF_KEY_IDENTIFIER)],
+  ["constructed", tlv(0xa0, tlv(0x04, LEAF_KEY_IDENTIFIER))],
+])(
+  "names the leaf a %s subjectKeyIdentifier SignerIdentifier identifies",
+  (_form, identifier) => {
+    const block = decoded(
+      signedDataBlock({
+        certificates: [LEAF_CERTIFICATE],
+        signerInfos: [signerInfo({ names: LEAF_CERTIFICATE, identifier })],
+      }),
+    );
+    expect(block.signerInfos).toEqual([
+      {
+        identifiedBy: "subject-key-identifier",
+        certificateIndex: 0,
+        digestAlgorithmOid: OID_SHA256,
+        signatureAlgorithmOid: OID_ECDSA_SHA256,
+      },
+    ]);
+  },
+);
+
+it("rejects non-OCTET children inside a constructed subjectKeyIdentifier", () => {
+  expect(
+    errorOf(
+      signedDataBlock({
+        certificates: [LEAF_CERTIFICATE],
+        signerInfos: [
+          signerInfo({
+            names: LEAF_CERTIFICATE,
+            identifier: tlv(0xa0, tlv(0x02, Uint8Array.of(1))),
+          }),
+        ],
+      }),
+    ).kind,
+  ).toBe("malformed-pkcs7");
 });
 
 it("rejects non-OCTET children inside a constructed signature", () => {
