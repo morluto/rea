@@ -678,6 +678,8 @@
 
 - Keep reading-page progress and section links usable when labels fail to load. [#21371](https://github.com/morluto/rea/pull/21371). Thanks @XiaoBinGan.
 
+- Name the `gfx1260` processor when an AMDGPU code object declares it in its ELF header, instead of reporting no target. Thanks @mvanhorn.
+
 - Show reading-page controls immediately and update their labels when translations load.
 
 - Preserve link and image titles that end in a backslash in Markdown exports. [#21497](https://github.com/morluto/rea/pull/21497). Thanks @ShuaixinHuang.
