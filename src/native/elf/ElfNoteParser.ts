@@ -9,7 +9,10 @@ import {
   elfHeaderTableBatches,
   readElfTableDeclarations,
 } from "../../domain/elfDeclaredRanges.js";
-import { assertArtifactReadActive } from "../../resources/index.js";
+import {
+  ArtifactReaderFailure,
+  assertArtifactReadActive,
+} from "../../resources/index.js";
 import type { ElfFixedHeader } from "../../domain/elfFixedHeader.js";
 import {
   ELF_NOTE_HEADER_BYTES,
@@ -1174,6 +1177,12 @@ const decodeElfNoteStepsFromSource = async <T>(
     }
     if (step.kind === "note-table") recentTable = undefined;
     const bytes = await source.readRange(step.offset, step.length);
+    if (bytes.length !== step.length)
+      throw new ArtifactReaderFailure(
+        "integrity",
+        "ELF note scan did not receive the admitted file range.",
+        { integrityCheck: "read-coverage" },
+      );
     if (step.kind === "note-table")
       recentTable = { offset: step.offset, bytes };
     next = steps.next(bytes);
