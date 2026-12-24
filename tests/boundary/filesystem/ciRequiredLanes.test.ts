@@ -94,7 +94,7 @@ it("prepares matching Windows controls before EVM portability setup", async () =
     windows_native_artifact: "windows-native-controls",
   });
   expect(ci.jobs["windows-native-build"]?.if).toBe(
-    "needs.changes.outputs.runtime == 'true' || needs.changes.outputs.windows_test_candidates != '' || needs.changes.outputs.evm == 'true'",
+    "needs.changes.outputs.runtime == 'true' || needs.build.outputs.windows_curated == 'true' || needs.changes.outputs.evm == 'true'",
   );
   const evm = await workflow("real-evm-interface.yml");
   const steps = z
@@ -607,6 +607,9 @@ it("delivers the built distribution to both shard jobs and SQLite while keeping 
   expect(z.string().parse(upload.with?.path).split("\n")).toContain(
     "${{ steps.runtime.outputs.path }}",
   );
+  expect(upload.with?.["compression-level"]).toBe(
+    "${{ steps.runtime.outputs.zip_level || '6' }}",
+  );
   expect(jobs.build?.outputs).toMatchObject({
     packed_runtime: "${{ steps.runtime.outputs.path == 'rea-test-dist.tar' }}",
   });
@@ -634,15 +637,20 @@ it("delivers the built distribution to both shard jobs and SQLite while keeping 
   );
   expect(new Set(restore).size).toBe(1);
   const root = await createTestTempDirectory("rea-ci-dist-");
-  const prepare = async (source: string) => {
+  const prepare = async (source: string, setup = "") => {
     const output = join(root, source || "ci");
-    await executeWorkflowFixture("bash", ["-ec", z.string().parse(pack.run)], {
-      cwd: root,
-      env: workflowFixtureEnvironment({
-        RELEASE_SOURCE: source,
-        GITHUB_OUTPUT: output,
-      }),
-    });
+    await writeFile(output, "");
+    await executeWorkflowFixture(
+      "bash",
+      ["-ec", setup + z.string().parse(pack.run)],
+      {
+        cwd: root,
+        env: workflowFixtureEnvironment({
+          RELEASE_SOURCE: source,
+          GITHUB_OUTPUT: output,
+        }),
+      },
+    );
     return (await readFile(output, "utf8")).trim();
   };
   const run = () =>
@@ -653,7 +661,29 @@ it("delivers the built distribution to both shard jobs and SQLite while keeping 
   await writeFile(join(root, file), "export default 42;");
   expect(await prepare("release")).toBe("path=dist/");
   expect(await readdir(root)).not.toContain("rea-test-dist.tar");
-  expect(await prepare("")).toBe("path=rea-test-dist.tar");
+  const isolated = `
+    PATH=/dev/null
+    tar() {
+      if [[ $1 == --use-compress-program=zstd* ]]; then zstd
+      else [[ $1 == -cf ]]; fi
+    }
+  `;
+  expect(await prepare("", isolated)).toBe("path=rea-test-dist.tar");
+  const withZstd = (status: number) =>
+    prepare("", isolated + `zstd() { return ${status}; }\n`);
+  await expect(withZstd(42)).rejects.toMatchObject({ code: 42 });
+  expect(await readFile(join(root, "ci"), "utf8")).toBe("");
+  const compressed = "zip_level=1\npath=rea-test-dist.tar";
+  expect(await withZstd(0)).toBe(compressed);
+  const { stdout: zstd } = await executeWorkflowFixture("bash", [
+    "-c",
+    "command -v zstd || true",
+  ]);
+  expect(await prepare("")).toBe(zstd ? compressed : "path=rea-test-dist.tar");
+  if (zstd) {
+    const archive = await readFile(join(root, "rea-test-dist.tar"));
+    expect(archive.subarray(0, 4).toString("hex")).toBe("28b52ffd");
+  }
   await rm(join(root, "dist"), { recursive: true });
   await run();
   expect(await readFile(join(root, file), "utf8")).toBe("export default 42;");
@@ -1786,6 +1816,7 @@ it("binds each canonical lane to its explicit fast and full workflow jobs", asyn
       ].map((name) => [name, { fast: [name], full: [name] }]),
     ),
   };
+  const sharedJobs = new Set(["static", "build", "windows-native-build"]);
   const flags = Object.keys(expected);
   expect(Object.keys(CI_LANES).sort()).toEqual([...flags].sort());
   const plan = (
@@ -1798,7 +1829,6 @@ it("binds each canonical lane to its explicit fast and full workflow jobs", asyn
     tier,
     test_mode: "full",
     test_shard_job: "test-shard",
-    windows_test_candidates: "",
   });
   const full = plan("full", flags);
   const empty = plan("fast", []);
@@ -1816,11 +1846,7 @@ it("binds each canonical lane to its explicit fast and full workflow jobs", asyn
       const condition = z.string().parse(job?.if);
       for (const [scenario, outputs, admitted] of [
         ["only", only, required.fast.includes(name)],
-        [
-          "others",
-          others,
-          ["static", "build", "windows-native-build"].includes(name),
-        ],
+        ["others", others, sharedJobs.has(name)],
         ["empty", empty, name === "static"],
         ["full", full, required.full.includes(name)],
       ] as const) {
