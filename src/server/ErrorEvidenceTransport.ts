@@ -51,7 +51,7 @@ import {
 import { mcpResponseBudgetLimit } from "../config/mcpResponseBudget.js";
 import {
   mcpInputElementRefusal,
-  type McpInputCapacity,
+  type McpEvidenceInputLookup,
 } from "./mcpInputRefusal.js";
 import type { WithAdmittedAnalysis } from "./analysisAdmission.js";
 import type { McpToolsListPageBudget } from "../config/mcpToolsListPageBudget.js";
@@ -156,9 +156,9 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     private readonly currentDelivery: () => ToolResultDelivery,
     private readonly currentAdmission: () => WithAdmittedAnalysis | undefined,
     private readonly outputPresentation: AdvertisedToolPresentation["output"],
-    private readonly inputCapacity: McpInputCapacity,
+    private readonly maximumInputElements: number,
     private readonly toolsListPageBudget: McpToolsListPageBudget,
-    private readonly toolLookup: McpToolLookup,
+    private readonly toolLookup: McpToolLookup & McpEvidenceInputLookup,
   ) {
     super(transport);
   }
@@ -553,7 +553,12 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
           : measureMcpResultWithinBudget(sdkResultWithMarker, budget);
     const refusal =
       encoded.ok && request?.handlerStarted !== true && tool !== undefined
-        ? mcpInputElementRefusal(tool, diagnostic, this.inputCapacity)
+        ? mcpInputElementRefusal(
+            tool,
+            diagnostic,
+            this.maximumInputElements,
+            this.toolLookup,
+          )
         : undefined;
     if (refusal !== undefined) {
       const normalized = replaceToolResultPayload(

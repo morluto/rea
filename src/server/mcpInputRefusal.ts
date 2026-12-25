@@ -134,9 +134,8 @@ export const mcpInputRefusal = ({
   );
 };
 
-export interface McpInputCapacity {
-  readonly maximumInputElements: number;
-  readonly evidenceReferenceAlternatives: ReadonlySet<string>;
+export interface McpEvidenceInputLookup {
+  readonly canReferenceEvidence: (name: string) => boolean;
   readonly importAvailability: () => "loaded" | "unloaded" | undefined;
 }
 
@@ -145,23 +144,24 @@ const EVIDENCE_VIEW_REQUEST_ELEMENTS = 5;
 
 const inputElementRecovery = (
   tool: string,
-  capacity: McpInputCapacity,
+  maximumInputElements: number,
+  lookup: McpEvidenceInputLookup,
 ): string => {
   const reduceOrRestart =
     "Reduce the combined array elements and object members in the arguments, or restart REA with a larger REA_MCP_MAX_INPUT_ELEMENTS allowance for this workload.";
   if (tool === INSPECT_ANALYSIS_VIEW_OPERATION) {
-    if (capacity.maximumInputElements < EVIDENCE_VIEW_REQUEST_ELEMENTS)
+    if (maximumInputElements < EVIDENCE_VIEW_REQUEST_ELEMENTS)
       return reduceOrRestart;
     return 'If using inline Evidence, save the Evidence record as a local JSON file and use source {"kind":"evidence-file","path":"..."}; if it is retained, use its retained-evidence ID. Choose a view that makes the complete retry fit the allowance, or restart REA with a larger REA_MCP_MAX_INPUT_ELEMENTS allowance.';
   }
   if (
-    capacity.maximumInputElements < RETAINED_EVIDENCE_FIELD_ELEMENTS ||
-    !capacity.evidenceReferenceAlternatives.has(tool)
+    maximumInputElements < RETAINED_EVIDENCE_FIELD_ELEMENTS ||
+    !lookup.canReferenceEvidence(tool)
   )
     return reduceOrRestart;
   const reference =
     'For source Evidence retained in this connection, use {"kind":"retained-evidence","evidence_id":"ev_..."} for declared Evidence fields only if the complete retry fits the allowance. Use a summary\'s parent_evidence_id for its complete source.';
-  const availability = capacity.importAvailability();
+  const availability = lookup.importAvailability();
   const alternative =
     availability === "loaded"
       ? " If you need to retain the source first, use import_evidence_bundle with the originating bundle."
@@ -174,9 +174,9 @@ const inputElementRecovery = (
 export const mcpInputElementRefusal = (
   tool: string,
   diagnostic: string | undefined,
-  capacity: McpInputCapacity,
+  maximumInputElements: number,
+  lookup: McpEvidenceInputLookup,
 ) => {
-  const { maximumInputElements } = capacity;
   if (
     diagnostic !==
     `Invalid arguments for tool ${tool}: arguments contain more than the maximum of ${String(maximumInputElements)} elements`
@@ -188,6 +188,13 @@ export const mcpInputElementRefusal = (
     reason:
       "The MCP tool arguments exceed the configured input element allowance; schema validation and tool execution did not start.",
     limits: { max_input_elements: limit.effective_value },
-    options: { remediationAction: inputElementRecovery(tool, capacity), limit },
+    options: {
+      remediationAction: inputElementRecovery(
+        tool,
+        maximumInputElements,
+        lookup,
+      ),
+      limit,
+    },
   };
 };

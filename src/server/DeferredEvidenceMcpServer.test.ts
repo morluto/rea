@@ -324,38 +324,45 @@ it("honors a selected tools/list page budget instead of the default", async () =
   );
 });
 
-it.each([false, true])(
-  "refuses excess input before loading the runtime with recorded Evidence references set to %s",
-  async (evidenceReferenceAlternative) => {
-    const f = await fixture({
-      maximumInputElements: 3,
-      evidenceReferenceAlternative,
-    });
-    const result = await f.client.callTool({
-      name: "fixture",
-      arguments: { n: 3, other: [0, 1] },
-    });
-    const { error } = parseMcpToolError(result);
-    expect(error).toMatchObject({
-      code: "resource_constraint",
-      details: { reported_limits: { max_input_elements: 3 } },
-    });
-    expect(error.remediation.action.includes("retained-evidence")).toBe(
-      evidenceReferenceAlternative,
-    );
-    expect(f.loads()).toBe(0);
-    expect(f.calls).not.toHaveBeenCalled();
-    await f.client.ping();
-    const admitted = await f.client.callTool({
-      name: "fixture",
-      arguments: { n: 4 },
-    });
-    expect(admitted.isError).not.toBe(true);
-    expect(admitted.structuredContent).toEqual({ n: 4 });
-    expect(f.loads()).toBe(1);
-    expect(f.calls).toHaveBeenCalledOnce();
-  },
-);
+const checkDeferredInputLimit = async (
+  evidenceReferenceAlternative: boolean,
+) => {
+  const f = await fixture({
+    maximumInputElements: 3,
+    evidenceReferenceAlternative,
+  });
+  const result = await f.client.callTool({
+    name: "fixture",
+    arguments: { n: 3, other: [0, 1] },
+  });
+  const { error } = parseMcpToolError(result);
+  expect(error).toMatchObject({
+    code: "resource_constraint",
+    details: { reported_limits: { max_input_elements: 3 } },
+  });
+  expect(error.remediation.action.includes("retained-evidence")).toBe(
+    evidenceReferenceAlternative,
+  );
+  expect(f.loads()).toBe(0);
+  expect(f.calls).not.toHaveBeenCalled();
+  await f.client.ping();
+  const admitted = await f.client.callTool({
+    name: "fixture",
+    arguments: { n: 4 },
+  });
+  expect(admitted.isError).not.toBe(true);
+  expect(admitted.structuredContent).toEqual({ n: 4 });
+  expect(f.loads()).toBe(1);
+  expect(f.calls).toHaveBeenCalledOnce();
+};
+
+it("refuses excess input before loading a deferred runtime, then admits a valid call", async () => {
+  await checkDeferredInputLimit(false);
+});
+
+it("uses recorded Evidence-reference guidance without loading the deferred runtime", async () => {
+  await checkDeferredInputLimit(true);
+});
 
 it("discovers without initialization, then shares one canonical runtime and preserves request metadata", async () => {
   const startup = phaseGate();

@@ -633,9 +633,13 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
         () => this.delivery,
         () => this.withAdmittedAnalysis,
         this.presentation.output,
+        this.maximumInputElements,
+        this.toolsListPageBudget,
         {
-          maximumInputElements: this.maximumInputElements,
-          evidenceReferenceAlternatives: this.evidenceReferenceAlternatives,
+          advertised: () => this.advertisedToolCatalog(),
+          disabledReason: (name) => this.disabledToolReason(name),
+          canReferenceEvidence: (name) =>
+            this.evidenceReferenceAlternatives.has(name),
           importAvailability: () => {
             const name = "import_evidence_bundle";
             if (this.registrations.get(name)?.enabled === true) return "loaded";
@@ -643,11 +647,6 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
               ? "unloaded"
               : undefined;
           },
-        },
-        this.toolsListPageBudget,
-        {
-          advertised: () => this.advertisedToolCatalog(),
-          disabledReason: (name) => this.disabledToolReason(name),
         },
       ),
     );
