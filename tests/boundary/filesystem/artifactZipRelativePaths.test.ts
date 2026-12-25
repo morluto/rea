@@ -254,9 +254,9 @@ it("drops empty and dot folders inside a ZIP member name", async () => {
     ["src/d.txt", "src\\.\\\\d.txt"],
   ]);
   expect(limitations).toEqual([
-    expect.stringMatching(/^3 ZIP member name.*leading \.\/, omitted/u),
     expect.stringMatching(/^1 ZIP member name.*leading \.\\, omitted/u),
     `1 ${BACKSLASH_LIMITATION}`,
+    expect.stringMatching(/^3 ZIP member name.*leading \.\/, omitted/u),
   ]);
 });
 
