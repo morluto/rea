@@ -18,7 +18,7 @@ import {
   ProcessCaptureError,
   processCaptureCancelled,
 } from "./ProcessCaptureError.js";
-import { processTreeObservation } from "./ProcessTreeEvents.js";
+import { projectProcessTreeRecording } from "./ProcessTreeEvents.js";
 
 export type StartProcessObserver = typeof LinuxProcessObserver.start;
 
@@ -147,14 +147,13 @@ export class ProcessTreeCapture {
     )
       try {
         const recording = await this.#observer.stop();
-        const observation = processTreeObservation(recording, {
+        const { observation, pids } = projectProcessTreeRecording(recording, {
           rootPid: target.pid,
           startedNs: target.startedNs,
           scenario: this.scenario,
           interrupted,
         });
-        for (const { kind, pid } of recording.records)
-          if (kind === "f") this.pids.push(pid);
+        for (const pid of pids) this.pids.push(pid);
         for (const { sequence } of observation.events)
           this.recordEvent("process_tree_events", sequence);
         return observation;

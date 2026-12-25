@@ -6,7 +6,7 @@ import {
   processTreeIssue,
 } from "../../domain/process/processTreeEvents.js";
 import {
-  processTreeObservation,
+  projectProcessTreeRecording,
   type ProcessTreeRecord,
   type ProcessTreeRecording,
 } from "./ProcessTreeEvents.js";
@@ -27,7 +27,7 @@ const observe = (
   recording: Partial<ProcessTreeRecording> = {},
   options: { readonly interrupted?: boolean; readonly pids?: boolean } = {},
 ) => {
-  const tree = processTreeObservation(
+  const { observation: tree, pids } = projectProcessTreeRecording(
     {
       records: steps.map(
         ([kind, pid, parent = 0, tid = pid, name = ""], at) => ({
@@ -63,6 +63,7 @@ const observe = (
       ({ kind, process }) => `${kind}:${String(process)}`,
     ),
     tree,
+    pids,
   };
 };
 const started = [
@@ -251,3 +252,26 @@ it("discloses raw child PIDs only when the caller keeps PIDs", () => {
   });
   expect(JSON.stringify(observe(steps).tree)).not.toContain("101");
 });
+
+it.each([211, 322])(
+  "normalizes the observed child PID %i in its exec image",
+  (pid) => {
+    const image = `worker-${pid}-2110`;
+    const steps = [
+      ...started,
+      ["f", pid, ROOT],
+      ["e", pid, 0, pid, image],
+      ["m", pid],
+      ["x", pid, ROOT],
+    ] as const;
+    expect(observe(steps).tree.events[1]).toMatchObject({
+      kind: "exec",
+      image: "worker-<pid>-2110",
+    });
+    expect(observe(steps).pids).toEqual([ROOT, pid]);
+    expect(observe(steps, {}, { pids: false }).tree.events[1]).toMatchObject({
+      kind: "exec",
+      image,
+    });
+  },
+);

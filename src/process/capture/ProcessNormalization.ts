@@ -274,7 +274,7 @@ const createProcessTextRules = (
   };
 };
 
-const createProcessTextNormalizer = (
+export const createProcessTextNormalizer = (
   scenario: ProcessScenario,
   temporaryRoot: string | undefined,
   pid: ProcessIdentifierSource,

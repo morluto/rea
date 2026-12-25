@@ -541,6 +541,8 @@ Thread creation and process renames are not events.
 Comparison matches events by their position in the process tree, not by PID or
 time. `process_events` is `unknown` unless both captures have complete coverage, and
 absent when neither capture observed events.
+When PID normalization is enabled, observed descendant PIDs in image names
+are replaced with `<pid>`.
 Events describe what happened; they never authorize REA to signal a process.
 Cleanup continues to use the ownership checks described below.
 

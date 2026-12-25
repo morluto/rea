@@ -9,8 +9,8 @@ import {
   type RelatedProcess,
 } from "../../domain/process/processTreeEvents.js";
 import {
+  createProcessTextNormalizer,
   normalizeProcessElapsedTime,
-  normalizeProcessText,
 } from "./ProcessNormalization.js";
 
 export interface ProcessTreeRecord {
@@ -54,7 +54,7 @@ type EventFacts =
       readonly after: bigint;
     };
 
-export const processTreeObservation = (
+export const projectProcessTreeRecording = (
   recording: ProcessTreeRecording,
   options: {
     readonly rootPid: number;
@@ -62,7 +62,10 @@ export const processTreeObservation = (
     readonly scenario: ProcessScenario;
     readonly interrupted: boolean;
   },
-): ProcessTreeObservation => {
+): {
+  readonly observation: ProcessTreeObservation;
+  readonly pids: readonly number[];
+} => {
   const { rootPid, scenario } = options;
   const gaps = new Set<ProcessTreeGap>();
   const facts: (EventFacts & { process: number; time: bigint })[] = [];
@@ -74,6 +77,7 @@ export const processTreeObservation = (
   };
   const instances = [root];
   const byPid = new Map<number, Instance>([[rootPid, root]]);
+  const reportedPids = new Set([rootPid]);
   let start: bigint | undefined;
 
   const instanceFor = (pid: number, creator?: RelatedProcess): Instance => {
@@ -122,6 +126,8 @@ export const processTreeObservation = (
   };
 
   for (const record of recording.records) {
+    if (record.kind === "f" || start !== undefined)
+      reportedPids.add(record.pid);
     if (start === undefined) {
       if (record.kind !== "e" || record.pid !== rootPid) continue;
       start = record.time_ns;
@@ -187,8 +193,8 @@ export const processTreeObservation = (
       Math.max(0, Number((time - options.startedNs) / 1_000_000n)),
       scenario.normalization.time_bucket_ms,
     );
-  const imageName = (image: string): string =>
-    normalizeProcessText(image, scenario, undefined, rootPid);
+  const pids = [...reportedPids];
+  const imageName = createProcessTextNormalizer(scenario, undefined, pids);
   const observed = new Set([PROCESS_TREE_ROOT]);
   const observedRelation = (relative: RelatedProcess): RelatedProcess => {
     if (typeof relative !== "number" || observed.has(relative)) return relative;
@@ -238,17 +244,20 @@ export const processTreeObservation = (
   });
   const orderedGaps = [...gaps].sort();
   return {
-    coverage: {
-      state: "observed",
-      source: "linux_perf_task_events",
-      completeness: processTreeCompleteness(orderedGaps),
-      observed_kinds: [...PROCESS_TREE_EVENT_KINDS],
-      start_ms: milliseconds(start ?? recording.end_ns),
-      end_ms: milliseconds(recording.end_ns),
-      lost_records: recording.lost_records,
-      omitted_records: recording.omitted_records,
-      gaps: orderedGaps,
+    pids,
+    observation: {
+      coverage: {
+        state: "observed",
+        source: "linux_perf_task_events",
+        completeness: processTreeCompleteness(orderedGaps),
+        observed_kinds: [...PROCESS_TREE_EVENT_KINDS],
+        start_ms: milliseconds(start ?? recording.end_ns),
+        end_ms: milliseconds(recording.end_ns),
+        lost_records: recording.lost_records,
+        omitted_records: recording.omitted_records,
+        gaps: orderedGaps,
+      },
+      events,
     },
-    events,
   };
 };
