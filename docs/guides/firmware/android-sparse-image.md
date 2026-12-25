@@ -77,7 +77,7 @@ The image has one child, `image.raw`, written in chunk order:
 `checksums_verified` is always `false`. The expanded child is hashed and
 classified like any other member: a boot image becomes `android-boot-image`,
 an ext4 partition becomes [`ext4`](ext4-images.md), and an EROFS partition
-stays `file`.
+becomes [`erofs`](erofs-images.md).
 
 ## Check a zero-byte expansion
 

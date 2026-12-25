@@ -269,6 +269,7 @@ export interface ArtifactReader {
     | "ubi-image"
     | "romfs"
     | "ext4"
+    | "erofs"
     | "iso9660"
     | "uefi"
     | "pyinstaller"
