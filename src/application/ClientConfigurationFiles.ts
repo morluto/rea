@@ -847,20 +847,10 @@ export const readEffectiveClientRegistrationConfiguration = async (
     project !== undefined &&
     client.configPathError === undefined
   ) {
+    let directory: string;
     try {
-      const directory = claudeCodeProjectKey(
+      directory = claudeCodeProjectKey(
         await claudeCodeProjectDirectory(project.projectDirectory, resources),
-        platform,
-      );
-      return readEffectiveUserConfiguration(
-        {
-          ...client,
-          claudeProject: {
-            directory,
-            mode: project.claudeLocalOnly === true ? "local" : "effective",
-          },
-        },
-        resources,
         platform,
       );
     } catch (cause: unknown) {
@@ -874,6 +864,17 @@ export const readEffectiveClientRegistrationConfiguration = async (
           : {}),
       });
     }
+    return readEffectiveUserConfiguration(
+      {
+        ...client,
+        claudeProject: {
+          directory,
+          mode: project.claudeLocalOnly === true ? "local" : "effective",
+        },
+      },
+      resources,
+      platform,
+    );
   }
   if (project === undefined || !supportsProjectConfigurationWalk(client))
     return readEffectiveUserConfiguration(client, resources, platform);
