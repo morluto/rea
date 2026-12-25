@@ -24,7 +24,6 @@ import {
 import { rejectGpu } from "./GpuSource.js";
 const unzip = promisify(inflate);
 
-/** Codec-owned marker for a stream that ran out of input bytes rather than corrupting or overflowing. */
 class GpuTruncatedPayloadFailure extends BinaryFormatFailure {
   constructor(
     message: string,
@@ -38,11 +37,9 @@ class GpuTruncatedPayloadFailure extends BinaryFormatFailure {
   }
 }
 
-/** True when a GPU codec failure indicates truncated compressed input rather than corrupt bytes or output overflow. */
 export const isTruncatedGpuPayloadFailure = (
   error: unknown,
 ): error is BinaryFormatFailure => error instanceof GpuTruncatedPayloadFailure;
-/** Completed codec bytes, their encoded extent, and whether input ended where another frame could still continue. */
 export const decodeGpuPayloadStream = async (
   bytes: Buffer,
   compression: "zlib" | "zstd",

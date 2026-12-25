@@ -44,7 +44,6 @@ async function main() {
       eventName: process.env.GITHUB_EVENT_NAME,
     },
     async (depth) => {
-      // Patch before import: publication uses the pinned action separately.
       await applyReleasePleasePatch();
       const { GitHub, Manifest } = await import("release-please");
       const github = await GitHub.create({

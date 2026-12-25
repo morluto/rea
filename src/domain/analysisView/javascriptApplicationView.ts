@@ -1,4 +1,5 @@
 import { viewParentIdentity } from "./viewParentIdentity.js";
+import { addToMapSet } from "../addToMapSet.js";
 import { appendToMapList } from "../appendToMapList.js";
 import { isImmutableJsonSnapshot } from "../immutableJson.js";
 import { isJavaScriptModuleUnit } from "../javascript/javascriptModuleUnits.js";
@@ -31,6 +32,7 @@ import {
   javascriptFactsViewRequestSchema,
 } from "./javascriptFactsView.js";
 import {
+  boundedViewLimitations,
   boundedViewMessages,
   completeWithinViewCoverage as completeCoverage,
   pageViewCoverage as pageCoverage,
@@ -44,7 +46,6 @@ import {
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 
-/** Every exact module path or original source-map reference retained by a node. */
 const javascriptModulePaths = (node: ApplicationNode): readonly string[] => {
   if (node.identity.strategy === "canonical-path") return [node.identity.path];
   if (node.identity.strategy === "source-map-original")
@@ -78,7 +79,6 @@ const moduleEntry = (node: ModuleEntry["node"]): ModuleEntry => {
   return { node, path: paths[0] ?? null, paths };
 };
 
-/** One owner for the module kinds and path semantics of every module view. */
 function* moduleEntries(
   nodes: readonly ApplicationNode[],
 ): Generator<ModuleEntry> {
@@ -89,6 +89,7 @@ function* moduleEntries(
 interface ModuleIndex {
   readonly moduleEntries: readonly ModuleEntry[];
   readonly byNodeId: ReadonlyMap<string, ModuleEntry | null>;
+  readonly importersOf: (targetId: string) => readonly ModuleEntry[];
   readonly nodesByPath: ReadonlyMap<string | null, readonly ModuleEntry[]>;
   readonly nodesByKind: ReadonlyMap<
     JavaScriptModuleReference["kind"],
@@ -101,7 +102,29 @@ const moduleIndexes = new WeakMap<
   ModuleIndex
 >();
 
-const buildModuleIndex = (nodes: readonly ApplicationNode[]): ModuleIndex => {
+const indexModuleImporters = (
+  edges: JavaScriptApplicationAnalysisResult["graph"]["edges"],
+  entries: readonly ModuleEntry[],
+): ReadonlyMap<string, readonly ModuleEntry[]> => {
+  const targetsBySource = new Map<string, Set<string>>();
+  for (const edge of edges)
+    if (edge.relation === "imports")
+      addToMapSet(targetsBySource, edge.source_node_id, edge.target_node_id);
+  const importersByTarget = new Map<string, ModuleEntry[]>();
+  // Walk module order rather than edge order, keeping each source-target pair once.
+  for (const entry of entries) {
+    const targets = targetsBySource.get(entry.node.node_id);
+    if (targets === undefined) continue;
+    for (const target of targets)
+      appendToMapList(importersByTarget, target, entry);
+  }
+  return importersByTarget;
+};
+
+const buildModuleIndex = ({
+  nodes,
+  edges,
+}: JavaScriptApplicationAnalysisResult["graph"]): ModuleIndex => {
   const entries: ModuleEntry[] = [];
   const byNodeId = new Map<string, ModuleEntry | null>();
   const nodesByPath = new Map<string | null, ModuleEntry[]>();
@@ -124,7 +147,19 @@ const buildModuleIndex = (nodes: readonly ApplicationNode[]): ModuleIndex => {
     }
     appendToMapList(nodesByKind, entry.node.kind, entry);
   }
-  return { moduleEntries: entries, byNodeId, nodesByPath, nodesByKind };
+  let importersByTarget:
+    | ReadonlyMap<string, readonly ModuleEntry[]>
+    | undefined;
+  return {
+    moduleEntries: entries,
+    byNodeId,
+    nodesByPath,
+    nodesByKind,
+    importersOf(targetId) {
+      importersByTarget ??= indexModuleImporters(edges, entries);
+      return importersByTarget.get(targetId) ?? [];
+    },
+  };
 };
 
 const getModuleIndex = (
@@ -133,7 +168,7 @@ const getModuleIndex = (
   if (!isImmutableJsonSnapshot(analysis)) return undefined;
   let index = moduleIndexes.get(analysis);
   if (index === undefined) {
-    index = buildModuleIndex(analysis.graph.nodes);
+    index = buildModuleIndex(analysis.graph);
     moduleIndexes.set(analysis, index);
   }
   return index;
@@ -150,10 +185,12 @@ type ModulePageRequest = {
 const paginateModuleEntries = (
   iterable: Iterable<ModuleEntry>,
   view: ModulePageRequest,
+  sources?: ReadonlySet<string>,
 ): { entries: readonly ModuleEntry[]; total: number } => {
   const entries: ModuleEntry[] = [];
   let total = 0;
   for (const entry of iterable) {
+    if (sources !== undefined && !sources.has(entry.node.node_id)) continue;
     if (view.where?.kind !== undefined && entry.node.kind !== view.where.kind)
       continue;
     const selectedPath = view.where?.path;
@@ -175,12 +212,26 @@ const paginateModuleEntries = (
   return { entries, total };
 };
 
-/** Scan retained order once (or slice pre-built immutable index in O(page)). */
 const modulePage = (
   analysis: JavaScriptApplicationAnalysisResult,
   view: ModulePageRequest,
 ): { entries: readonly ModuleEntry[]; total: number } => {
   const index = getModuleIndex(analysis);
+  const target = view.where?.imports_node_id;
+  if (target !== undefined) {
+    if (index !== undefined)
+      return paginateModuleEntries(index.importersOf(target), view);
+    // Mutable inputs need a fresh scan; retained direct edges alone count.
+    const sources = new Set<string>();
+    for (const edge of analysis.graph.edges)
+      if (edge.relation === "imports" && edge.target_node_id === target)
+        sources.add(edge.source_node_id);
+    return paginateModuleEntries(
+      moduleEntries(analysis.graph.nodes),
+      view,
+      sources,
+    );
+  }
   if (index === undefined)
     return paginateModuleEntries(moduleEntries(analysis.graph.nodes), view);
   const selectedKind = view.where?.kind;
@@ -314,20 +365,15 @@ const parentFields = (
     ...analysis.graph.limitations,
     ...analysis.semantic_graph.limitations,
   ];
-  const mergedLimitations = new Set([...parent.limitations, ...limitations]);
   return {
-    limitationCount: mergedLimitations.size,
+    limitations,
     fields: {
       ...viewParentIdentity(parent, "analyze_javascript_application"),
       artifact: {
         path: analysis.input_path,
         sha256: analysis.root_artifact_sha256,
       },
-      limitations: boundedViewMessages(
-        [...mergedLimitations],
-        parent.evidenceId,
-        "limitations",
-      ),
+      limitations: boundedViewLimitations(parent, limitations),
       unknowns: boundedViewMessages(
         limitations,
         parent.evidenceId,
@@ -419,7 +465,6 @@ const selectBoundedRows = <Source, Row>(
   return rows;
 };
 
-/** Project one JavaScript application view without re-running reconstruction. */
 export const projectJavaScriptApplicationView = (
   parent: AnalysisViewParent,
   analysis: JavaScriptApplicationAnalysisResult,
@@ -446,7 +491,7 @@ export const projectJavaScriptApplicationView = (
       "JavaScript application Evidence supports summary, module item/page, typed module references, selected JavaScript facts or JavaScript fact groups.",
     );
   const sourceCoverage = javascriptApplicationSourceCoverage(analysis);
-  const { fields: shared, limitationCount } = parentFields(
+  const { fields: shared, limitations } = parentFields(
     parent,
     analysis,
     sourceCoverage,
@@ -515,8 +560,6 @@ export const projectJavaScriptApplicationView = (
     });
   }
   if (view.kind === "summary") {
-    // Summary coverage counts modules. Graph nodes that are not modules stay
-    // in summary.coverage.application rather than inflating this total.
     const cachedIndex = isImmutableJsonSnapshot(analysis)
       ? moduleIndexes.get(analysis)
       : undefined;
@@ -556,7 +599,7 @@ export const projectJavaScriptApplicationView = (
           application_unknowns: sourceCoverage.application_unknown_count,
           semantic_unknowns: sourceCoverage.semantic_unknown_count,
         }),
-        limitation_count: limitationCount,
+        limitation_count: new Set([...parent.limitations, ...limitations]).size,
       },
       coverage: completeCoverage(moduleCount),
       ...shared,

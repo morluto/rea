@@ -1,7 +1,6 @@
 import { readUint32At } from "../binaryContainer.js";
 import { hex32, type ArmArVectorSlot } from "./firmwareVectorTable.js";
 
-/** Architectural exception slots of the 32-byte ARM A/R-profile vector table. */
 export const ARM_AR_EXCEPTION_NAMES: readonly string[] = [
   "Reset",
   "UndefinedInstruction",
@@ -15,7 +14,6 @@ export const ARM_AR_EXCEPTION_NAMES: readonly string[] = [
 
 export const ARM_AR_VECTOR_SLOT_COUNT = ARM_AR_EXCEPTION_NAMES.length;
 export const ARM_AR_VBAR_ALIGNMENT_BYTES = 32;
-/** Furthest aligned literal word reachable from FIQ (+0x1c) with +8 PC bias and +0xffc imm12, plus 4-byte word size (0x1024). */
 export const ARM_AR_MAX_SLICE_BYTES =
   (ARM_AR_VECTOR_SLOT_COUNT - 1) * 4 + 8 + 0xffc + 4;
 
@@ -86,7 +84,6 @@ export const decodeArmArVectorSlots = (options: {
       );
     }
 
-    // Unconditional A32 branch: 1110 1010 imm24
     if (word >>> 24 === 0xea) {
       const disp = signExtend24(word & 0x00ff_ffff);
       const target = (slotAddress + 8 + disp) >>> 0;
@@ -112,8 +109,6 @@ export const decodeArmArVectorSlots = (options: {
       continue;
     }
 
-    // Unconditional A32 PC-relative literal load: LDR pc, [pc, #+/-imm12]
-    // Encoding: 1110 0101 U001 1111 1111 imm12 -> mask 0xff7ff000 === 0xe51ff000
     if ((word & 0xff7f_f000) >>> 0 === 0xe51f_f000) {
       const uAdd = (word & 0x0080_0000) !== 0;
       const imm12 = word & 0x0fff;
@@ -185,7 +180,6 @@ export const decodeArmArVectorSlots = (options: {
       continue;
     }
 
-    // MOV pc, #imm: 1110 0011 1010 0000 1111 rot4 imm8
     if ((word & 0xfff0_f000) >>> 0 === 0xe3a0_f000) {
       const rot = ((word >>> 8) & 0x0f) * 2;
       const imm = ror32(word & 0xff, rot);
@@ -239,7 +233,6 @@ export const decodeArmArVectorSlots = (options: {
       continue;
     }
 
-    // Direct exception return: MOVS pc, lr (0xe1b0f00e) or SUBS pc, lr, #imm (0xe25ef...)
     if (word === 0xe1b0_f00e || (word & 0xffff_f000) >>> 0 === 0xe25e_f000) {
       const mnemonic =
         word === 0xe1b0_f00e

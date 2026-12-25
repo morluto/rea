@@ -1,3 +1,4 @@
+import { CliOutcome } from "../../../src/cliLogging.js";
 import pino from "pino";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -9,7 +10,10 @@ import {
 } from "../../../src/cli/routedContractCommand.js";
 import { cliCommand } from "../../../src/cli/commandRegistry.js";
 import type { CliInstance } from "../../../src/cli/types.js";
-import { createCommandCli } from "../../support/cli/commandCli.js";
+import {
+  createCommandCli,
+  commandPayload,
+} from "../../support/cli/commandCli.js";
 
 describe.each(["direct", "routed"])("%s inline JSON admission", (kind) => {
   it.each([
@@ -32,7 +36,7 @@ describe.each(["direct", "routed"])("%s inline JSON admission", (kind) => {
       };
       const handle = async (input: unknown) => {
         received.push(input);
-        return {};
+        return new CliOutcome({});
       };
       if (kind === "direct")
         registerContractCommand(
@@ -56,9 +60,7 @@ describe.each(["direct", "routed"])("%s inline JSON admission", (kind) => {
       const registered = cliCommand(cli, "inline-probe")?.definition;
       if (registered === undefined) throw new Error("inline-probe is missing");
       const parse = (value: unknown) => registered.options!.parse(value);
-      const run = Reflect.get(registered, "run") as (
-        value: unknown,
-      ) => Promise<unknown>;
+      const run = commandPayload(registered);
       const exitCode = process.exitCode;
       const parseJson = vi.spyOn(JSON, "parse");
       try {

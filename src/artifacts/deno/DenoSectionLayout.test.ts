@@ -85,7 +85,7 @@ it("parses metadata, tables, remote regions, and embedded configuration", async 
     caDataByteLength: 3,
     vfsCaseSensitivity: "insensitive",
   });
-  expect(parsed.npmSnapshotByteLength).toBe(3);
+  expect(parsed.npmSnapshot.length).toBe(3);
   expect(parsed.specifiers).toMatchObject({ count: 1_026, listing: "listed" });
   expect(parsed.redirects).toEqual({
     count: 1_025,
@@ -108,7 +108,66 @@ it("parses metadata, tables, remote regions, and embedded configuration", async 
   });
 });
 
-it("rejects a truncated length and a mismatched closing marker as malformed", async () => {
+it("reports a section cut inside a later fixed field as truncated", async () => {
+  const metadataBytes = Buffer.from(
+    JSON.stringify(defaultDenoMetadata()),
+    "utf8",
+  );
+  const section = buildDenoSection({ metadataBytes, specifiers: [] });
+  const cut = 8 + 8 + metadataBytes.length + 8 + 4;
+  await expect(
+    parseDenoSectionBytes(section.subarray(0, cut + 2)),
+  ).rejects.toMatchObject({
+    reason: "truncated",
+    parseFailure: {
+      kind: "truncated",
+      offset: cut,
+      extent: { availableBytes: 2, requiredBytes: 4 },
+    },
+  });
+});
+
+it.each([1, 3, 7])(
+  "reports a section cut inside its opening marker at %s bytes as truncated",
+  async (availableBytes) => {
+    const marker = DENO_FIXTURE_SECTION_MAGIC.subarray(0, availableBytes);
+    await expect(parseDenoSectionBytes(marker)).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        offset: 0,
+        extent: {
+          availableBytes,
+          requiredBytes: DENO_FIXTURE_SECTION_MAGIC.length,
+        },
+      },
+    });
+  },
+);
+
+it.each([1, 3, 7])(
+  "reports a section cut inside its closing marker at %s bytes as truncated",
+  async (availableBytes) => {
+    const section = buildDenoSection();
+    const end =
+      section.length - (DENO_FIXTURE_SECTION_MAGIC.length - availableBytes);
+    await expect(
+      parseDenoSectionBytes(section.subarray(0, end)),
+    ).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        offset: end - availableBytes,
+        extent: {
+          availableBytes,
+          requiredBytes: DENO_FIXTURE_SECTION_MAGIC.length,
+        },
+      },
+    });
+  },
+);
+
+it("rejects an overlong payload declaration and a mismatched closing marker as malformed", async () => {
   await expect(
     parseDenoSectionBytes(buildDenoSection({ metadataLength: 1_000_000 })),
   ).rejects.toMatchObject({
@@ -205,8 +264,6 @@ it.each([
       reason: "malformed",
       message: expect.stringContaining(`${field} length overruns`),
     });
-    // The same body could fit at this logical section size. The selected
-    // allowance must stop the parser before it tries to read the body.
     await expect(
       parseDenoSection(body + claimed + 64, read),
     ).rejects.toMatchObject({
@@ -275,7 +332,6 @@ it("keeps decoded specifiers when another remote id is missing", async () => {
   expect(parsed.specifierText.has(2)).toBe(false);
 });
 
-// Empty snapshots and specifier tables leave only their length words before redirect rows.
 const REDIRECT_METADATA = Buffer.from('{"entrypoint_key":"main.ts"}');
 const REDIRECT_ROWS =
   DENO_FIXTURE_SECTION_MAGIC.length + 8 + REDIRECT_METADATA.length + 8 + 4 + 4;

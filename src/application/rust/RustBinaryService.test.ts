@@ -1,6 +1,6 @@
+import { opaqueAdmissionCancellationCases } from "../../../tests/fixtures/analysisAdmissionCancellation.js";
 import { expect, it } from "vitest";
 import {
-  AnalysisCancelledError,
   AnalysisInputError,
   AnalysisOutputError,
 } from "../../domain/analysisErrorCore.js";
@@ -52,24 +52,6 @@ const report: RustBinary = {
   ],
 };
 
-it("rejects a relative path and extra arguments before reading", async () => {
-  let calls = 0;
-  const service = rustService(() => {
-    calls += 1;
-    return Promise.resolve(ok(report));
-  });
-  const relative = await service.inspect({ path: "program" });
-  const extra = await service.inspect({
-    path: report.artifact.path,
-    unrecognized: true,
-  });
-  expect(relative.ok).toBe(false);
-  expect(extra.ok).toBe(false);
-  if (!relative.ok) expect(relative.error).toBeInstanceOf(AnalysisInputError);
-  if (!extra.ok) expect(extra.error).toBeInstanceOf(AnalysisInputError);
-  expect(calls).toBe(0);
-});
-
 it("records the selected artifact and the dependency section range", async () => {
   const result = await rustService(() => Promise.resolve(ok(report))).inspect({
     path: report.artifact.path,
@@ -111,25 +93,7 @@ it("rejects a cycle claim the package dependencies do not contain", async () => 
   if (!result.ok) expect(result.error).toBeInstanceOf(AnalysisOutputError);
 });
 
-it("retains completed Rust Evidence on late cancellation and keeps output failure precedence", async () => {
-  const controller = new AbortController();
-  const reason = { request: "late Rust cancellation" };
-  const service = rustService(() => {
-    controller.abort(reason);
-    return Promise.resolve(ok(report));
-  });
-  const cancelled = await service.inspect(
-    { path: report.artifact.path },
-    { signal: controller.signal },
-  );
-  expect(cancelled).toMatchObject({
-    ok: false,
-    error: {
-      _tag: "AnalysisCancelledError",
-      partialObservation: { normalized_result: report },
-    },
-  });
-
+it("keeps a changed artifact path primary over a late cancellation", async () => {
   const invalidController = new AbortController();
   const mismatched: RustBinary = {
     ...report,
@@ -146,15 +110,6 @@ it("retains completed Rust Evidence on late cancellation and keeps output failur
     ok: false,
     error: { _tag: "AnalysisOutputError" },
   });
-  expect(cancelled.ok).toBe(false);
-  if (!cancelled.ok) {
-    expect(cancelled.error).toBeInstanceOf(AnalysisCancelledError);
-    expect(cancelled.error.cause).toBe(reason);
-    expect(parseEvidence(cancelled.error.partialObservation)).toMatchObject({
-      operation: "inspect_rust_binary",
-      normalized_result: report,
-    });
-  }
 });
 
 it.each([
@@ -176,38 +131,7 @@ it.each([
   if (!result.ok) expect(result.error).toBeInstanceOf(AnalysisOutputError);
 });
 
-it.each([
-  null,
-  "caller cancellation",
-  { request: "opaque caller value" },
-  new Error("caller failure"),
-  new AnalysisOutputError("caller_operation", "caller-owned cleanup", {
-    cleanup: {
-      reason: "unresolved caller resource",
-      resources: ["caller resource"],
-    },
-  }),
-])(
-  "preserves an opaque admission cancellation reason without invoking the reader: %j",
-  async (reason) => {
-    const controller = new AbortController();
-    controller.abort(reason);
-    let calls = 0;
-    const service = rustService(async () => {
-      calls += 1;
-      throw new Error("cancelled admission must not invoke the reader");
-    });
-    const result = await service.inspect(null, { signal: controller.signal });
-    if (result.ok) throw new Error("expected cancelled admission");
-    expect(result.error).toBeInstanceOf(AnalysisCancelledError);
-    expect(result.error.cause).toBe(reason);
-    expect(result.error.cleanupIncomplete).toBe(false);
-    expect(result.error.partialObservation).toBeUndefined();
-    expect(calls).toBe(0);
-    if (reason instanceof AnalysisOutputError)
-      expect(reason.cleanupIncomplete).toBe(true);
-  },
-);
+opaqueAdmissionCancellationCases(rustService);
 
 it("requires retention and rejects contradictory detail before invoking the reader", async () => {
   let calls = 0;

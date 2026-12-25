@@ -101,6 +101,7 @@ describe("CLI JSON streamed input", () => {
       "false",
       "-0",
       "1e400",
+      JSON.stringify({ "": "", next: ["", "a\u0000\n", ""] }),
       '{"__proto__":{"observed":true},"constructor":2,"duplicate":1,"duplicate":3}',
       JSON.stringify({
         text: `${"x".repeat(65_524)}😀漢字�`,
@@ -316,7 +317,7 @@ describe("CLI JSON standard input", () => {
     });
   });
 
-  it("rejects oversized stdin with too-large", async () => {
+  it("reports the fixed JSON stdin ceiling and the file input option", async () => {
     const stream = Readable.from([Buffer.alloc(8 * 1024 * 1024 + 1, 0x78)]);
     const result = await parseCliJsonInput("-", "test-input", undefined, {
       stdin: stream,
@@ -327,8 +328,18 @@ describe("CLI JSON standard input", () => {
         code: "resource_constraint",
         input_path: "-",
         input_reason: "too-large",
+        retry_class: "never",
+        remediation: {
+          action: expect.stringContaining("Pass a local JSON file path"),
+        },
         details: {
           resource: "memory",
+          refusal: {
+            kind: "fixed_ceiling",
+            allowance: "The CLI JSON stdin allowance",
+            limit: 8 * 1024 * 1024,
+            unit: "bytes",
+          },
         },
       },
     });
@@ -357,7 +368,6 @@ describe("CLI JSON stdin cancellation and encoding", () => {
         stdin: stream,
       });
       await reading;
-      // Let any initial chunk be consumed before aborting the next idle read.
       await new Promise<void>((resolve) => setImmediate(resolve));
       controller.abort("stop idle stdin");
       await expect(pending).resolves.toMatchObject({
@@ -442,7 +452,6 @@ describe("CLI JSON stdin cancellation and encoding", () => {
 });
 
 describe("CLI JSON file cleanup", () => {
-  /** Refuse every close, recording each owner so the test can release it. */
   const refuseCloses = (onClose?: () => void) => {
     const owners = new Set<OwnedFileHandle>();
     const close = vi
@@ -478,7 +487,6 @@ describe("CLI JSON file cleanup", () => {
       },
     });
     const [owner] = owners;
-    // The handle stays with the process owner rather than being dropped.
     expect(owner?.handle.fd).toBeGreaterThanOrEqual(0);
     close.mockRestore();
     await closeCliResources();
@@ -501,28 +509,66 @@ describe("CLI JSON file cleanup", () => {
     });
   });
 
-  it("keeps a descriptor read failure beside the incomplete cleanup", async () => {
-    const path = await jsonFile("rea-json-input-close-read-");
+  const failRead = async (code: string) => {
+    const path = await jsonFile("rea-json-input-read-");
     const probe = await open(path);
     const prototype = Object.getPrototypeOf(probe) as FileHandle;
     await probe.close();
-    const read = vi
-      .spyOn(prototype, "read")
-      .mockRejectedValue(
-        Object.assign(new Error("injected read failure"), { code: "EIO" }),
-      );
+    const getCode = vi.fn<() => string | undefined>().mockReturnValueOnce(code);
+    const failure = Object.defineProperty(
+      new Error("injected read failure"),
+      "code",
+      { get: getCode },
+    );
+    const read = vi.spyOn(prototype, "read").mockRejectedValue(failure);
     onTestFinished(() => read.mockRestore());
-    refuseCloses();
-    expect(await parseCliJsonInput(path, "test-input")).toMatchObject({
-      ok: false,
-      error: {
-        code: "cleanup_incomplete",
-        input_path: path,
-        details: {
-          cleanup: "incomplete",
-          execution_failure: "invalid_request",
+    return { path, getCode };
+  };
+
+  it.each(["EACCES", "EPERM", "EIO"])(
+    "uses the first reported %s when a descriptor read fails",
+    async (code) => {
+      const { path, getCode } = await failRead(code);
+      const result = await parseCliJsonInput(path, "test-input");
+      if (code === "EIO") {
+        expect(result).toMatchObject(
+          fileReadFailure(path, expect.stringContaining("(EIO)")),
+        );
+      } else {
+        expect(result).toMatchObject({
+          ok: false,
+          error: {
+            code: "access_denied",
+            input_path: path,
+            input_reason: "read-failed",
+            details: { system_code: code, path, boundary: "filesystem-read" },
+          },
+        });
+      }
+      expect(getCode).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each([
+    ["EIO", "invalid_request"],
+    ["EPERM", "access_denied"],
+  ])(
+    "keeps a descriptor read failure (%s) beside the incomplete cleanup",
+    async (code, execution_failure) => {
+      const { path, getCode } = await failRead(code);
+      refuseCloses();
+      expect(await parseCliJsonInput(path, "test-input")).toMatchObject({
+        ok: false,
+        error: {
+          code: "cleanup_incomplete",
+          input_path: path,
+          details: {
+            cleanup: "incomplete",
+            execution_failure,
+          },
         },
-      },
-    });
-  });
+      });
+      expect(getCode).toHaveBeenCalledOnce();
+    },
+  );
 });

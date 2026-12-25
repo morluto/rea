@@ -13,7 +13,6 @@ import {
   webBundleViewSourceUnknownsSchema,
 } from "../webBundleView.js";
 
-/** Compact web bundle findings retain endpoint observations and inference candidates. */
 export const webBundleSummaryViewResultSchema = z.strictObject({
   ...summaryViewResultBase,
   artifact: artifactSchema.nullable(),

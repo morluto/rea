@@ -10,10 +10,8 @@ import { expect, it, onTestFinished } from "vitest";
 import { inspectAnalysisView } from "../../../src/application/analysisView/AnalysisViewService.js";
 import { buildManagedPeFixture } from "../../../src/dotnet/ManagedPe.fixture.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
-import {
-  managedArtifactSummaryViewResultSchema,
-  analysisViewResultSchema,
-} from "../../../src/domain/analysisView/analysisViewResult.js";
+import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
+import { managedArtifactSummaryViewResultSchema } from "../../../src/domain/analysisView/summarySchemas/managedSummarySchemas.js";
 import { managedArtifactInspectionSchema } from "../../../src/domain/managed/managedArtifact.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";

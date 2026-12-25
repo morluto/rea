@@ -1,6 +1,7 @@
 import { objcClassSymbol } from "../objcClassSymbol.js";
 import { z } from "zod";
 import { knownCoverageStatusSchema } from "../coverage.js";
+import { analysisErrorProjectionSchema } from "../analysisErrorProjectionSchema.js";
 import {
   BINARY_ARCHITECTURES,
   type BinaryTarget,
@@ -23,7 +24,6 @@ import {
   compositeKey,
 } from "../unicodeCodePointOrder.js";
 
-/** Targets admitted to the Apple byte reader; the reader validates slice support. */
 export const APPLE_DISPATCH_TARGET_APPLICABILITY: TargetApplicability = {
   kinds: ["executable"],
   formats: ["mach-o", "mach-o-universal"],
@@ -34,7 +34,6 @@ export const isAppleDispatchMetadataTarget = (target: BinaryTarget): boolean =>
   targetApplicabilityRefusal(APPLE_DISPATCH_TARGET_APPLICABILITY, target) ===
   undefined;
 
-/** Objective-C method type. */
 export const objcMethodTypeSchema = z.enum([
   "instance",
   "class",
@@ -42,13 +41,11 @@ export const objcMethodTypeSchema = z.enum([
   "ivar_setter",
 ]);
 
-/** Objective-C property attribute. */
 export const objcPropertyAttributeSchema = z.strictObject({
   name: z.string().min(1),
   value: z.string(),
 });
 
-/** Objective-C method metadata. */
 export const objcMethodSchema = z.strictObject({
   selector: z.string().min(1),
   method_type: objcMethodTypeSchema,
@@ -63,7 +60,6 @@ export const objcMethodSchema = z.strictObject({
 });
 type ObjcMethod = z.infer<typeof objcMethodSchema>;
 
-/** Objective-C property metadata. */
 export const objcPropertySchema = z.strictObject({
   name: z.string().min(1),
   type_encoding: z.string().nullable(),
@@ -74,13 +70,15 @@ export const objcPropertySchema = z.strictObject({
   setter: z.string().nullable(),
 });
 
-/** Objective-C protocol metadata. */
 export const objcProtocolSchema = z.strictObject({
   name: z.string().min(1),
   methods: z.array(objcMethodSchema).default([]),
   optional_methods: z.array(objcMethodSchema).default([]),
   properties: z.array(objcPropertySchema).default([]),
 });
+
+export const objcListMembershipSchema = z.enum(["established", "unresolved"]);
+export type ObjcListMembership = z.infer<typeof objcListMembershipSchema>;
 
 /** Objective-C class metadata. */
 export const objcClassSchema = z.strictObject({
@@ -101,6 +99,7 @@ export const objcClassSchema = z.strictObject({
     .optional(),
   superclass_address: z.string().nullable().optional(),
   metaclass_address: z.string().nullable().optional(),
+  list_membership: objcListMembershipSchema.optional(),
   decode: z
     .object({
       status: z.enum(["decoded", "partial", "unsupported", "invalid"]),
@@ -122,9 +121,8 @@ export const objcClassSchema = z.strictObject({
     )
     .optional(),
 });
-type ObjcClass = z.infer<typeof objcClassSchema>;
+export type ObjcClass = z.infer<typeof objcClassSchema>;
 
-/** Exact location of a decoded native metadata value when the provider knows it. */
 export const nativeMetadataLocationSchema = z.strictObject({
   address: z.string().nullable(),
   file_offset: z.int().nonnegative().nullable(),
@@ -133,13 +131,11 @@ export type NativeMetadataLocation = z.infer<
   typeof nativeMetadataLocationSchema
 >;
 
-/** Provider-neutral decode state; absence never silently means unsupported. */
 export const nativeMetadataDecodeSchema = z.strictObject({
   status: z.enum(["decoded", "partial", "unsupported", "invalid"]),
   reason: z.string().nullable(),
 });
 
-/** Evidence attached to one dispatch edge or metadata record. */
 export const nativeMetadataEvidenceSchema = z.strictObject({
   kind: z.enum([
     "binary_metadata",
@@ -151,7 +147,6 @@ export const nativeMetadataEvidenceSchema = z.strictObject({
   description: z.string().min(1),
   provider: providerSchema.optional(),
   location: nativeMetadataLocationSchema,
-  /** Preserve a provider's source value when it does not establish a location. */
   reported_address: z.string().optional(),
   call_reference: nativeCallReferenceSchema.exactOptional(),
   artifact_path: z.string().min(1).nullable().default(null),
@@ -165,7 +160,6 @@ export type NativeMetadataEvidence = z.infer<
   typeof nativeMetadataEvidenceSchema
 >;
 
-/** Objective-C ivar layout, retaining encoded type and exact storage offset. */
 export const objcIvarSchema = z.strictObject({
   class_name: z.string().min(1),
   name: z.string().min(1),
@@ -178,24 +172,22 @@ export const objcIvarSchema = z.strictObject({
   evidence: z.array(nativeMetadataEvidenceSchema).min(1),
 });
 
-/** Encoded Objective-C protocol declaration with required and optional method facts. */
 export const objcProtocolRecordSchema = z.strictObject({
   name: z.string(),
   adopted_protocols: z.array(z.string()),
   methods: z.array(objcMethodSchema),
   optional_methods: z.array(objcMethodSchema),
   location: nativeMetadataLocationSchema,
+  list_membership: objcListMembershipSchema.optional(),
   decode: nativeMetadataDecodeSchema,
   evidence: z.array(nativeMetadataEvidenceSchema).min(1),
 });
 
-/** Selector implementation resolved from a class or metaclass method list. */
 export const objcDispatchImplementationSchema = z.strictObject({
   class_name: z.string().min(1),
   selector: z.string().min(1),
   method_type: z.enum(["instance", "class"]),
   implementation_address: z.string().nullable(),
-  /** Category that adds this method, when it is not defined by the class itself. */
   category: z.string().nullable().optional(),
   location: nativeMetadataLocationSchema,
   decode: nativeMetadataDecodeSchema,
@@ -205,7 +197,6 @@ type ObjcDispatchImplementation = z.infer<
   typeof objcDispatchImplementationSchema
 >;
 
-/** Interpret category qualification only within the Objective-C method-symbol grammar. */
 const objcMethodSymbolOwner = (owner: string) => {
   const categoryOwner = /^([^()]+)\(([^()]+)\)$/u.exec(owner);
   return {
@@ -214,7 +205,6 @@ const objcMethodSymbolOwner = (owner: string) => {
   };
 };
 
-/** The accepted provider method-symbol spelling. */
 const parseObjcMethodSymbol = (symbol: string) => {
   const match = /^([+-])\[([^\s\]]+)\s+([^\]]+)\]$/u.exec(symbol);
   if (match?.[1] === undefined || !match[2] || !match[3]) return undefined;
@@ -226,7 +216,6 @@ const parseObjcMethodSymbol = (symbol: string) => {
   };
 };
 
-/** Project class declarations without selecting an ambiguous or unrepresentable address. */
 export const projectObjcClassMethods = (
   implementations: readonly ObjcDispatchImplementation[],
 ): ObjcMethod[] => {
@@ -253,10 +242,8 @@ export const projectObjcClassMethods = (
   return [...methods.values()];
 };
 
-/** Objective-C category: methods, protocols and properties added to a class. */
 export const objcCategorySchema = z.strictObject({
   name: z.string().min(1),
-  /** Extended class; external classes come from the category's bind symbol. */
   class_name: z.string().min(1).nullable(),
   class_source: z.enum(["local", "external", "unresolved"]),
   instance_methods: z.array(z.string()),
@@ -268,7 +255,6 @@ export const objcCategorySchema = z.strictObject({
   evidence: z.array(nativeMetadataEvidenceSchema).min(1),
 });
 
-/** Exact Mach-O import binding observed at a pointer slot. */
 export const machoImportBindingSchema = z.strictObject({
   requested_address: z.string().min(1),
   symbol: z.string().min(1),
@@ -280,16 +266,12 @@ export const machoImportBindingSchema = z.strictObject({
 });
 export type MachoImportBinding = z.infer<typeof machoImportBindingSchema>;
 
-/** Swift protocol conformance and its associated witness-table location. */
 export const swiftConformanceSchema = z.strictObject({
   type_name: z.string().min(1).nullable(),
-  /** Raw three-bit Swift ABI type-reference kind. */
   type_reference_kind: z.number().int().min(0).max(7),
-  /** Address of the descriptor, class-name string, or resolved ObjC class reference. */
   type_reference_target: nativeMetadataLocationSchema.optional(),
   type_binding: machoImportBindingSchema.nullable().optional(),
   protocol_name: z.string().min(1).nullable(),
-  /** Resolved protocol descriptor address, retained when its bytes are unavailable. */
   protocol_target: nativeMetadataLocationSchema.optional(),
   protocol_binding: machoImportBindingSchema.nullable().optional(),
   module: z.string().nullable(),
@@ -299,7 +281,6 @@ export const swiftConformanceSchema = z.strictObject({
   evidence: z.array(nativeMetadataEvidenceSchema).min(1),
 });
 
-/** A typed slot in a Swift protocol witness table or class vtable. */
 export const swiftDispatchSlotSchema = z.strictObject({
   owner: z.string().min(1),
   table_kind: z.enum(["witness_table", "class_vtable"]),
@@ -314,7 +295,6 @@ export const swiftDispatchSlotSchema = z.strictObject({
   evidence: z.array(nativeMetadataEvidenceSchema).min(1),
 });
 
-/** Signed-relative pointer as stored in an Apple binary metadata structure. */
 export const relativePointerSchema = z.strictObject({
   field: nativeMetadataLocationSchema,
   target: nativeMetadataLocationSchema,
@@ -327,7 +307,6 @@ export const relativePointerSchema = z.strictObject({
   evidence: z.array(nativeMetadataEvidenceSchema).min(1),
 });
 
-/** A raw Swift-mangled symbol when a provider has not decoded its metadata. */
 export const swiftSymbolSchema = z.strictObject({
   mangled_name: z.string().min(1),
   address: z.string().min(1).nullable(),
@@ -336,7 +315,6 @@ export const swiftSymbolSchema = z.strictObject({
 });
 type SwiftSymbol = z.infer<typeof swiftSymbolSchema>;
 
-/** Per-facet coverage; empty arrays are meaningful only with this record. */
 export const nativeMetadataCoverageSchema = z.strictObject({
   facet: z.string().min(1),
   status: z.enum([
@@ -355,7 +333,6 @@ export const objcClassImportIdentitySchema = machoImportBindingSchema.omit({
 export const objcClassImportBindingCoverageSchema =
   nativeMetadataCoverageSchema.extend({
     facet: z.literal("objc_class_import_bindings"),
-    /** `unknown` when the caller did not state whether the candidates are complete. */
     status: z.enum([
       ...nativeMetadataCoverageSchema.shape.status.options,
       "unknown",
@@ -364,7 +341,6 @@ export const objcClassImportBindingCoverageSchema =
     decoded: z.number().int().nonnegative(),
   });
 
-/** Discovery retains unknown or inapplicable import identity separately from scan coverage. */
 export const objcClassDiscoveryCoverageSchema = nativeMetadataCoverageSchema
   .pick({ status: true, reason: true })
   .extend({
@@ -378,21 +354,24 @@ export type ObjcClassDiscoveryCoverage = z.infer<
   typeof objcClassDiscoveryCoverageSchema
 >;
 
+export const objcClassListCoverageSchema = objcClassDiscoveryCoverageSchema
+  .extend({
+    examined: z.int().nonnegative().exactOptional(),
+    decoded: z.int().nonnegative().exactOptional(),
+    failure: analysisErrorProjectionSchema.exactOptional(),
+  })
+  .strict();
+export type ObjcClassListCoverage = z.infer<typeof objcClassListCoverageSchema>;
+
 /** Nominal Swift type kinds recorded by `__swift5_types` and `__swift5_types2` descriptors. */
 export const swiftDeclKindSchema = z.enum(["class", "struct", "enum", "actor"]);
 
-/**
- * One nominal type context descriptor. `location` is the descriptor itself;
- * evidence cites its type record by section. `qualified_name` is null when a
- * parent context is unresolved, rather than a shortened guess.
- */
 export const swiftDeclSchema = z.strictObject({
   kind: swiftDeclKindSchema,
   name: z.string().min(1),
   qualified_name: z.string().min(1).nullable(),
   module: z.string().min(1).nullable(),
   generic: z.boolean(),
-  /** A private or local declaration context was omitted from `qualified_name`. */
   anonymous_context: z.boolean(),
   accessor_address: z.string().min(1).nullable(),
   location: nativeMetadataLocationSchema,
@@ -400,7 +379,6 @@ export const swiftDeclSchema = z.strictObject({
   evidence: z.array(nativeMetadataEvidenceSchema).min(1),
 });
 
-/** Database save/read operation type. */
 export const dbOperationSchema = z.enum([
   "save",
   "readback",
@@ -409,7 +387,6 @@ export const dbOperationSchema = z.enum([
   "export",
   "import",
 ]);
-/** Database save operation result. */
 export const dbSaveResultSchema = z.strictObject({
   operation: dbOperationSchema,
   succeeded: z.boolean(),
@@ -420,7 +397,6 @@ export const dbSaveResultSchema = z.strictObject({
   error: z.string().nullable(),
 });
 
-/** Result of deeper ObjC/Swift metadata extraction. */
 export const objcSwiftMetadataSchema = z.strictObject({
   objc_classes: z.array(objcClassSchema).default([]),
   objc_protocols: z.array(objcProtocolSchema).default([]),
@@ -444,21 +420,13 @@ export const objcSwiftMetadataSchema = z.strictObject({
 });
 export type ObjcSwiftMetadata = z.infer<typeof objcSwiftMetadataSchema>;
 
-/** Retained-image budget when the caller selects none. */
 export const DEFAULT_DISPATCH_METADATA_INPUT_BYTES = 64 * 1024 * 1024;
 
-/**
- * Largest caller-selected budget. The reader holds the whole selected file in
- * REA's own heap; larger images belong to a deep provider that loads them in
- * its own process.
- */
 export const MAXIMUM_DISPATCH_METADATA_INPUT_BYTES = 1024 * 1024 * 1024;
 
-/** Shared metadata row allowance for provider reads and class-import discovery. */
 export const MAX_DISPATCH_METADATA_RECORDS = 20_000;
 export const DEFAULT_DISPATCH_METADATA_RECORDS = 5_000;
 
-/** Selected dispatch facts and retained-image budget, shared by providers and adapters. */
 export const nativeDispatchMetadataInputSchema = z.strictObject({
   max_records: z
     .number()
@@ -490,7 +458,6 @@ export const nativeDispatchMetadataInputSchema = z.strictObject({
     ),
 });
 
-/** Effective input budget of one binary metadata read and the bytes it retained. */
 export const dispatchMetadataInputAdmissionSchema = z.strictObject({
   maximum_bytes: z
     .number()
@@ -504,7 +471,6 @@ export type DispatchMetadataInputAdmission = z.infer<
   typeof dispatchMetadataInputAdmissionSchema
 >;
 
-/** Provider and target identity for one normalized dispatch-metadata result. */
 export const nativeDispatchMetadataResultSchema = z.strictObject({
   target_sha256: z
     .string()
@@ -517,12 +483,10 @@ export const nativeDispatchMetadataResultSchema = z.strictObject({
     version: z.string().nullable(),
   }),
   analysis_profile_digest: z.string().min(1).nullable(),
-  /** Present when REA read the target bytes itself; symbol-only inventories have none. */
   input_admission: dispatchMetadataInputAdmissionSchema.exactOptional(),
   result: objcSwiftMetadataSchema,
 });
 
-/** Decode only facts visible in a provider's existing name inventory. */
 export const inspectNativeDispatchMetadata = (
   names: readonly { readonly address: string; readonly name: string }[],
   maxRecords: number,
@@ -563,9 +527,6 @@ export const inspectNativeDispatchMetadata = (
         class_name: className,
         category,
       } = method;
-      // The provider's method-symbol grammar owns category qualification. Binary
-      // class names are identities, not display strings for downstream
-      // consumers to split. Keep the original symbol in Evidence.
       const key = parsedAddress.success
         ? compositeKey([
             className,

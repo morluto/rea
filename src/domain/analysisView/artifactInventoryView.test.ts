@@ -7,8 +7,12 @@ import {
 } from "../artifactIdentity.js";
 import { afterEach, expect, it, vi } from "vitest";
 import { ARTIFACT_COMPARISON_EXAMPLE } from "../../contracts/artifactComparisonExample.js";
-import { artifactInventoryResultSchema } from "../artifactGraph.js";
+import {
+  artifactInventoryResultSchema,
+  type ArtifactInventoryResult,
+} from "../artifactGraph.js";
 import { freezeJsonSnapshot } from "../immutableJson.js";
+import { analysisViewRequestSchema } from "./analysisViewRequest.js";
 import {
   artifactInventoryViewRequestSchema,
   projectArtifactInventoryView,
@@ -19,6 +23,23 @@ import { sealAnalysisView } from "./analysisView.js";
 import { ANALYSIS_VIEW_PAGE_BYTES } from "./analysisViewErrors.js";
 
 const carrier = ARTIFACT_COMPARISON_EXAMPLE.left;
+const fixtureManifest = (inventory: ArtifactInventoryResult) => {
+  const graph = artifactGraphDigest({
+    nodes: inventory.nodes,
+    occurrences: inventory.occurrences,
+    edges: inventory.edges,
+    contradictions: inventory.integrity_contradictions,
+  });
+  return {
+    ...inventory.manifest,
+    node_count: inventory.nodes.length,
+    occurrence_count: inventory.occurrences.length,
+    edge_count: inventory.edges.length,
+    graph_sha256: graph,
+    manifest_id: artifactManifestId(inventory.manifest.root_artifact_id, graph),
+  };
+};
+
 const freshInventory = (version: "current" | "historical" = "current") => {
   const inventory = artifactInventoryResultSchema.parse(
     carrier.normalized_result,
@@ -70,21 +91,7 @@ const freshInventory = (version: "current" | "historical" = "current") => {
     producer: null,
   };
   inventory.edges.push({ ...edge, edge_id: artifactEdgeId(edge, child) });
-  const graph = artifactGraphDigest({
-    nodes: inventory.nodes,
-    occurrences: inventory.occurrences,
-    edges: inventory.edges,
-    contradictions: inventory.integrity_contradictions,
-  });
-  inventory.manifest = {
-    ...inventory.manifest,
-    root_format: "zip",
-    node_count: 2,
-    occurrence_count: 2,
-    edge_count: 1,
-    graph_sha256: graph,
-    manifest_id: artifactManifestId(rootNode.artifact_id, graph),
-  };
+  inventory.manifest = { ...fixtureManifest(inventory), root_format: "zip" };
   return inventory;
 };
 const parent = (normalizedResult: unknown): AnalysisViewParent => ({
@@ -114,13 +121,20 @@ it("fits sorted archive members to the page budget and resumes without losing ro
   const inventory = freshInventory();
   const [root, child] = inventory.occurrences;
   const rootArtifactId = inventory.manifest.root_artifact_id;
-  const folder = Array.from({ length: 10 }, () => "a".repeat(200)).join("/");
+  const folder = Array.from({ length: 2 }, () => "a".repeat(200)).join("/");
+  const wideFolder = [
+    folder,
+    ...Array.from({ length: 38 }, () => "z".repeat(200)),
+  ].join("/");
   const members = Array.from({ length: 640 }, (_, index) => {
-    const logicalPath = `${folder}/${String(index).padStart(3, "0")}.txt`;
+    const directory = index < 500 ? folder : wideFolder;
+    const logicalPath = `${directory}/${String(index).padStart(3, "0")}.txt`;
     return {
       ...child!,
       logical_path: logicalPath,
       declared_size: index,
+      compressed_size:
+        index === 123 ? 11 : index === 42 || index === 222 ? 24 : null,
       occurrence_id: occurrenceIdForLocation({
         rootArtifactId,
         logicalPath,
@@ -141,26 +155,14 @@ it("fits sorted archive members to the page budget and resumes without losing ro
     .sort((left, right) =>
       left.edge_id < right.edge_id ? -1 : left.edge_id > right.edge_id ? 1 : 0,
     );
-  const graph = artifactGraphDigest({
-    nodes: inventory.nodes,
-    occurrences: inventory.occurrences,
-    edges: inventory.edges,
-    contradictions: inventory.integrity_contradictions,
-  });
-  inventory.manifest = {
-    ...inventory.manifest,
-    occurrence_count: inventory.occurrences.length,
-    edge_count: inventory.edges.length,
-    graph_sha256: graph,
-    manifest_id: artifactManifestId(rootArtifactId, graph),
-  };
+  inventory.manifest = fixtureManifest(inventory);
   const source = parent(freezeJsonSnapshot(inventory));
   const request = {
     kind: "inventory",
     collection: "occurrences",
     path_globs: ["**"],
     order_by: { field: "declared_size", direction: "descending" },
-    limit: members.length,
+    limit: members.length / 4,
     offset: 0,
   };
   const first = page(source, request);
@@ -172,6 +174,7 @@ it("fits sorted archive members to the page budget and resumes without losing ro
   const second = page(source, {
     ...request,
     offset: first.coverage.next_offset,
+    limit: members.length,
   });
   for (const result of [first, second]) {
     expect(
@@ -188,6 +191,35 @@ it("fits sorted archive members to the page budget and resumes without losing ro
       "occurrence_id" in row ? row.occurrence_id : undefined,
     ),
   ).toEqual(members.toReversed().map((member) => member.occurrence_id));
+
+  for (const [direction, indices] of [
+    ["ascending", [42, 222, 0, 1]],
+    ["descending", [222, 123, 0, 1]],
+  ] as const) {
+    const shallow = page(source, {
+      ...request,
+      order_by: { field: "compressed_size", direction },
+      offset: 1,
+      limit: 4,
+      fields: ["logical_path"],
+    });
+    expect(shallow.items).toMatchObject(
+      indices.map((index) => ({ logical_path: members[index]!.logical_path })),
+    );
+    expect(shallow.coverage).toMatchObject({
+      examined: 4,
+      exhausted: false,
+      next_offset: 5,
+      total: members.length,
+    });
+  }
+  const exhausted = page(source, { ...request, offset: members.length + 1 });
+  expect(exhausted.items).toEqual([]);
+  expect(exhausted.coverage).toMatchObject({
+    exhausted: true,
+    next_offset: null,
+    total: members.length,
+  });
 });
 
 it.each(["node_count", "occurrence_count", "edge_count"] as const)(
@@ -222,7 +254,7 @@ it("intersects and deduplicates exact occurrence IDs and paths before paging in 
   const [root, child] = inventory.occurrences;
   if (root === undefined || child === undefined)
     throw new Error("Expected root and child occurrences");
-  const source = parent(inventory);
+  const source = parent(freezeJsonSnapshot(inventory));
   const selection = {
     kind: "inventory",
     collection: "occurrences",
@@ -272,6 +304,22 @@ it("intersects and deduplicates exact occurrence IDs and paths before paging in 
       logical_paths: [child.logical_path],
     }).items,
   ).toEqual([]);
+
+  const request = { kind: "inventory", collection: "occurrences" };
+  expect(
+    page(source, {
+      ...request,
+      logical_paths: [child.logical_path, child.logical_path],
+    }).items,
+  ).toEqual([child]);
+  expect(
+    page(source, {
+      ...request,
+      entry_kinds: [child.entry_kind],
+      offset: 1,
+    }).items,
+  ).toEqual([child]);
+  expect(page(source, { ...selection, fields: [] })).toEqual(first);
 });
 
 it("keeps an explicitly empty occurrence ID selection empty", () => {
@@ -433,4 +481,42 @@ it("reuses immutable facts while binding each view to its current Evidence ident
       ]),
     }),
   );
+});
+
+it("includes hash status counts in a windows-prefetch summary", () => {
+  const inventory = freshInventory();
+  const prefetch = parent(inventory);
+  if (prefetch.subject === undefined) throw new Error("Expected a subject");
+  inventory.manifest = {
+    ...inventory.manifest,
+    root_format: "windows-prefetch",
+  };
+  inventory.occurrences[0]!.artifact_format = "windows-prefetch";
+  inventory.nodes[0]!.format = "windows-prefetch";
+  const graph = artifactGraphDigest({
+    nodes: inventory.nodes,
+    occurrences: inventory.occurrences,
+    edges: inventory.edges,
+    contradictions: inventory.integrity_contradictions,
+  });
+  inventory.manifest = {
+    ...inventory.manifest,
+    graph_sha256: graph,
+    manifest_id: artifactManifestId(inventory.manifest.root_artifact_id, graph),
+  };
+  const result = projectArtifactInventoryView(
+    {
+      ...prefetch,
+      subject: changedEvidenceSubject(prefetch.subject, {
+        format: "windows-prefetch",
+      }),
+    },
+    analysisViewRequestSchema.parse({ kind: "summary" }),
+  );
+  if (!result.ok) throw result.error;
+  if (!("summary" in result.value))
+    throw new Error("Expected a summary result");
+  expect(result.value.summary).toMatchObject({
+    available_hash_status_counts: expect.any(Object),
+  });
 });

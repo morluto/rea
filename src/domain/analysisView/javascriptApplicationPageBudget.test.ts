@@ -175,7 +175,6 @@ it("splits indexed, multi-bucket, and property-filtered javascript-facts pages u
       ),
     ),
   );
-  // 1. Unfiltered indexed scan (sealed immutable graph index)
   const indexed = collectPages(
     sealedParent,
     (offset) => ({
@@ -191,7 +190,6 @@ it("splits indexed, multi-bucket, and property-filtered javascript-facts pages u
   expect(indexed.offsets.length).toBeGreaterThan(1);
   expect(indexed.rows).toEqual(factIdentities(graphNodes));
 
-  // 2. Multi-bucket indexed selection across the requested paths
   const multiBucket = collectPages(
     sealedParent,
     (offset) => ({
@@ -209,7 +207,6 @@ it("splits indexed, multi-bucket, and property-filtered javascript-facts pages u
   expect(multiBucket.offsets.length).toBeGreaterThan(1);
   expect(multiBucket.rows).toEqual(selectedFacts);
 
-  // 3. Property-filtered unindexed scan path
   const propertyFiltered = collectPages(
     buildParent(specs, false),
     (offset) => ({

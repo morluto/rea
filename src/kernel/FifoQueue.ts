@@ -1,8 +1,3 @@
-/**
- * Arrival-ordered FIFO queue whose dequeue advances a head offset.
- * Compacting once half the backing slots are evicted keeps push/shift
- * amortized O(1) without shifting remaining elements on every dequeue.
- */
 export class FifoQueue<T> {
   #items: (T | undefined)[] = [];
   #head = 0;

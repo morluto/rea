@@ -26,7 +26,6 @@ export const analyzeJavaScriptStaticSource = (
     : analyzeParsedJavaScriptStaticSource(source, file, precision);
 };
 
-/** Keep the fields endpoint fixtures compare across static analysis workflows. */
 export const endpoints = (source: string) =>
   analyzeJavaScriptStaticSource(source).endpoints.map(
     ({ kind, value, mechanism }) => ({ kind, value, mechanism }),

@@ -4,7 +4,6 @@ import {
   advertisedMcpToolSchemas,
   assertRecordedMcpEvidence,
 } from "../../fixtures/advertisedMcpTool.js";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { afterAll, expect, it, onTestFinished, vi } from "vitest";
 import { phaseGate } from "../../support/lifecycleHarness.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
@@ -12,7 +11,7 @@ import { readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { WasmArtifactService } from "../../../src/application/wasm/WasmArtifactService.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
-import { wasmArtifactSummaryViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
+import { wasmArtifactSummaryViewResultSchema } from "../../../src/domain/analysisView/summarySchemas/wasmArtifactSummarySchema.js";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { createServer } from "../../../src/server/createServer.js";
@@ -27,6 +26,7 @@ import {
   wasmArtifactExecution,
 } from "../../fixtures/wasm/artifact.js";
 import { waitFor } from "../../support/testWait.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
@@ -349,7 +349,6 @@ it.each([undefined, "summary"] as const)(
       });
       await harness.client.ping();
       await waitFor(() => {
-        // Failed summary delivery retains the complete producer, without a derived view.
         expect(session.exportEvidenceBundle().records).toEqual([partial]);
       });
       expect(session.evidenceById(partial.evidence_id)).toEqual(partial);
@@ -732,14 +731,11 @@ it("rejects malformed paths, refuses WASM summary delivery before provider work 
     { kind: "fixed", analysis: session },
     { wasmArtifact: service },
   );
-  const client = new Client(
-    { name: "wasm-fixed-delivery", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [a, b] = InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "wasm-fixed-delivery",
+    version: "1",
+  });
   try {
-    await server.connect(b);
-    await client.connect(a);
     const summaryInput = { path: value.artifact.path, detail: "summary" };
     const summary = await client.callTool({
       name: "inspect_wasm_artifact",
@@ -852,15 +848,11 @@ it("compares caller-owned complete inline WASM sources on a fixed server without
     { kind: "fixed", analysis: session },
     { wasmArtifact: service },
   );
-  const client = new Client(
-    { name: "wasm-fixed-comparison", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "wasm-fixed-comparison",
+    version: "1",
+  });
   try {
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
     const reply = await client.callTool({
       name: "compare_wasm_interfaces",
       arguments: { left, right, scope: "both" },
@@ -904,14 +896,11 @@ it("retries cleanup of the injected WASM module after server shutdown fails", as
     { kind: "session", session },
     { wasmArtifact: service },
   );
-  const client = new Client(
-    { name: "wasm-cleanup-retry", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [a, b] = InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "wasm-cleanup-retry",
+    version: "1",
+  });
   try {
-    await server.connect(b);
-    await client.connect(a);
     await expect(server.close()).rejects.toThrow("REA session cleanup failed");
     await server.close();
     expect(close).toHaveBeenCalledTimes(2);

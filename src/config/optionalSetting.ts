@@ -3,7 +3,6 @@ import type { z } from "zod";
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import { err, ok, type Result } from "../domain/result.js";
 
-/** Parse an optional launch setting with its owner's schema and diagnostic. */
 export const optionalSettingParser =
   <T>(setting: string, schema: z.ZodType<T>, constraint: string) =>
   (value: string | undefined): Result<T | undefined, ConfigurationError> => {
@@ -18,7 +17,6 @@ export const optionalSettingParser =
         );
   };
 
-/** Resolve a numeric setting and keep the owner's default and source metadata. */
 export const defaultedNumberSettingParser = <T>(
   setting: string,
   schema: z.ZodType<number>,

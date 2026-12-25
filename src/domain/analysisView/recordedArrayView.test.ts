@@ -43,8 +43,6 @@ const project = (source: AnalysisViewParent) =>
   );
 
 it("omits parent parameters that would exceed Evidence depth by one level", () => {
-  // Parameters are one field below the Evidence root. levels === 999 puts the
-  // leaf at depth 1000 there, and one level deeper under normalized_result.
   const parameters = nested(MAX_JSON_DEPTH - 1);
   const admitted = createEvidence(
     unknownTarget("not-observed"),

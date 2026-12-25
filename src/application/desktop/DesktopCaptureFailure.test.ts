@@ -6,6 +6,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { AnalysisCleanupLease } from "../../resources/AnalysisCleanupLease.js";
 import { ArtifactResourceScope } from "../../resources/ArtifactResourceScope.js";
+import { expectResultError } from "../../../tests/support/expectResultValue.js";
+import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
 import type { Evidence } from "../../domain/evidence.js";
 import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
@@ -28,7 +30,6 @@ const PROCESS_RESOURCES = ["run-1", "pid:10", "process-group:10"];
 const HANDLE_REASON =
   "a retained file's handle could not be closed after a retry";
 
-/** Processes whose release fails `failures` times before it succeeds. */
 const unreleasedProcesses = (failures: number) => {
   let attempts = 0;
   const lease = new AnalysisCleanupLease(async () => {
@@ -38,10 +39,6 @@ const unreleasedProcesses = (failures: number) => {
   return { reason: PROCESS_REASON, leases: [lease] };
 };
 
-/**
- * A store that retained one file whose handle close failed during the read;
- * the close fails `closeFailures` times in all before it succeeds.
- */
 const storeWithFailedClose = async (closeFailures: number) => {
   const root = await createTestTempDirectory("desktop-failure-");
   const path = join(root, "files/state.ini");
@@ -325,14 +322,14 @@ describe("projectFailure", () => {
           controller.signal,
         );
         expect(owner).toBeDefined();
-        expect(result).toMatchObject({
-          error: "Desktop capture failed",
+        const failure = projectAnalysisError(expectResultError(result));
+        expect(failure).toMatchObject({
           code,
           category,
           ...(closeFails ? { details: { resources: [entry] } } : {}),
         });
         if (oversized && !closeFails)
-          expect(result).toMatchObject({
+          expect(failure).toMatchObject({
             message: expect.stringContaining("larger than 1 MiB"),
           });
       } finally {

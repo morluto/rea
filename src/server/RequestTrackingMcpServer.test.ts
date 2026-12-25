@@ -1,3 +1,4 @@
+import { promiseHooks } from "node:v8";
 import { Client } from "@modelcontextprotocol/client";
 import { InMemoryTransport } from "@modelcontextprotocol/server";
 import { expect, it } from "vitest";
@@ -83,6 +84,125 @@ it("never starts a tool whose asynchronous input validation finishes after trans
   } finally {
     release();
     await client.close();
+    await server.close();
+  }
+});
+
+it("waits for tracked requests started while drainRequests is awaiting earlier work", async () => {
+  const server = new RequestTrackingMcpServer({
+    name: "nested-drain",
+    version: "1",
+  });
+  server.enableRequestTracking();
+
+  let releaseOuter!: () => void;
+  let releaseInner!: () => void;
+  const outerGate = new Promise<void>((resolve) => {
+    releaseOuter = resolve;
+  });
+  const innerGate = new Promise<void>((resolve) => {
+    releaseInner = resolve;
+  });
+
+  let innerStarted = false;
+  let innerDone = false;
+  const outer = server.runRequest(undefined, async () => {
+    await outerGate;
+  });
+
+  let drained = false;
+  const draining = server.drainRequests().then((result) => {
+    drained = true;
+    return result;
+  });
+
+  const inner = server.runRequest(undefined, async () => {
+    innerStarted = true;
+    await innerGate;
+    innerDone = true;
+  });
+
+  try {
+    releaseOuter();
+    await outer;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    expect(innerStarted).toBe(true);
+    expect(innerDone).toBe(false);
+    expect(drained).toBe(false);
+    expect(await server.drainRequests(10)).toBe(false);
+  } finally {
+    releaseOuter();
+    releaseInner();
+    await Promise.allSettled([outer, inner, draining]);
+  }
+  await inner;
+  expect(await draining).toBe(true);
+  expect(innerDone).toBe(true);
+  expect(await server.drainRequests(0)).toBe(true);
+});
+
+it("retires timed-out drains without releasing the active request", async () => {
+  const server = new RequestTrackingMcpServer({
+    name: "retry-drain",
+    version: "1",
+  });
+  server.enableRequestTracking();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const request = server.runRequest(undefined, () => gate);
+  const created = new WeakSet<Promise<unknown>>();
+  try {
+    for (let retry = 0; retry < 8; retry++) {
+      const stop = promiseHooks.onInit((promise) => {
+        created.add(promise);
+      });
+      let attempt: Promise<boolean>;
+      try {
+        attempt = server.drainRequests(0);
+      } finally {
+        stop();
+      }
+      expect(await attempt).toBe(false);
+    }
+    const finalDrain = server.drainRequests();
+    let lateSettlements = 0;
+    const stop = promiseHooks.onSettled((promise) => {
+      if (created.has(promise)) lateSettlements++;
+    });
+    try {
+      release();
+      await request;
+      expect(await finalDrain).toBe(true);
+    } finally {
+      stop();
+    }
+    expect(lateSettlements).toBe(0);
+  } finally {
+    release();
+    await request;
+    await server.close();
+  }
+});
+
+it("wakes all active drains when the last tracked handler rejects", async () => {
+  const server = new RequestTrackingMcpServer({
+    name: "parallel-drains",
+    version: "1",
+  });
+  server.enableRequestTracking();
+  const failure = new Error("handler failed");
+  try {
+    const request = server.runRequest(undefined, () => {
+      throw failure;
+    });
+    const first = server.drainRequests();
+    const second = server.drainRequests(1000);
+    await expect(request).rejects.toBe(failure);
+    await expect(Promise.all([first, second])).resolves.toEqual([true, true]);
+  } finally {
     await server.close();
   }
 });

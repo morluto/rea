@@ -5,12 +5,6 @@ import type { JsonValue } from "../jsonValue.js";
 import { err, ok, type Result } from "../result.js";
 import { buildSecretHandleSchema } from "./buildSecrets.js";
 
-/**
- * Actions on a build computer: each but `reset` and `type_secret` is
- * forwarded to the driver as its `computer_<action>` tool; `type_secret`
- * types the value its handle names with `computer_type`, and `reset`
- * restores the app's data to its seed with `data/reset`.
- */
 export const COMPUTER_ACTIONS = [
   "screenshot",
   "click",
@@ -26,7 +20,6 @@ export type ComputerAction = (typeof COMPUTER_ACTIONS)[number];
 
 const POINTER = ["frame_id", "space", "norm_scale"] as const;
 
-/** The driver's argument names each action takes, from its `computer_*` tool schemas. */
 const ACTION_FIELDS: Readonly<Record<ComputerAction, readonly string[]>> = {
   screenshot: ["region", "format", "quality", ...POINTER],
   click: ["x", "y", "button", "count", "modifiers", "screenshot", ...POINTER],
@@ -58,7 +51,6 @@ const coordinate = z
   .number()
   .describe("Frame pixels, or 0..norm_scale with space norm.");
 
-/** The driver's screenshot arguments that size its image. */
 const SCREENSHOT_FIELDS = {
   region: fixedTupleSchema([z.number(), z.number(), z.number(), z.number()])
     .optional()
@@ -69,11 +61,9 @@ const SCREENSHOT_FIELDS = {
   quality: z.int().min(1).max(100).optional().describe("jpeg quality."),
 };
 
-/** How a build computer's first screenshot is taken; smaller images cost fewer tokens. */
 export const screenshotOptionsSchema = z.strictObject(SCREENSHOT_FIELDS);
 export type ScreenshotOptions = z.output<typeof screenshotOptionsSchema>;
 
-/** One action on a build computer: the driver's own argument names, passed through as given. */
 export const computerActionInputSchema = z.strictObject({
   computer_id: z.uuid().describe("The id start_build_computer returned."),
   action: z
@@ -138,7 +128,6 @@ export const computerActionInputSchema = z.strictObject({
 });
 export type ComputerActionInput = z.output<typeof computerActionInputSchema>;
 
-/** Lowercase model and X11 spellings of keys the driver names in W3C terms. */
 const KEY_NAMES: ReadonlyMap<string, string> = new Map([
   ["ctrl", "Control"],
   ["control", "Control"],
@@ -176,7 +165,6 @@ const KEY_NAMES: ReadonlyMap<string, string> = new Map([
 
 const ONE_CHARACTER = /^.$/su;
 
-/** One key's W3C name: a character as given, a known spelling translated, any other name left for the driver to judge. */
 const w3cKey = (spelling: string): string => {
   if (ONE_CHARACTER.test(spelling)) return spelling;
   const lower = spelling.toLowerCase();
@@ -186,13 +174,11 @@ const w3cKey = (spelling: string): string => {
   );
 };
 
-/** W3C key names from W3C names or model spellings such as `ctrl+s`, which name a chord in order. */
 const w3cKeys = (keys: readonly string[]): string[] =>
   keys.flatMap((key) =>
     ONE_CHARACTER.test(key) ? [key] : key.split(/\+(?!$)/u).map(w3cKey),
   );
 
-/** The tool and arguments for an action, `data/reset` for a reset, or the first field it does not take or, for a secret's handle, lacks. */
 export const driverCall = (
   action: ComputerAction,
   fields: Readonly<Record<string, JsonValue | undefined>>,

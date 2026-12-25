@@ -14,9 +14,11 @@ import {
   buildImage,
   buildSection,
 } from "../fixtures/uefiImage.js";
-import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
+import { lazyLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
+
+const sharedMcp = lazyLocalToolsMcp();
 
 const DEMO_GUID = "9e21fd93-9c72-4c15-8c4b-e77f9db8d4d2";
 const OTHER_GUID = "0a8f1d2b-1111-2222-3333-445566778899";
@@ -67,7 +69,7 @@ it("summarizes UEFI firmware by default and finds a named driver for extraction"
   const root = await createTestTempDirectory("rea-uefi-views-");
   const path = join(root, "flash.fd");
   await writeFile(path, buildNamedDriverImage());
-  const { call } = await connectLocalToolsMcp();
+  const { call } = await sharedMcp();
 
   const summarized = await call("inspect_uefi_firmware", { path });
   expect(summarized.isError, JSON.stringify(summarized.content)).not.toBe(true);
@@ -168,7 +170,6 @@ it("summarizes UEFI firmware by default and finds a named driver for extraction"
   const extraction = extractionResult(extracted.structuredContent);
   if (!("kind" in extraction) || extraction.kind !== "summary")
     throw new Error("Default extraction delivery must be the retained summary");
-  // A targeted extraction fits in the summary preview, so no page is needed.
   expect(extraction.summary.files_preview.omitted).toBe(0);
   const pe32 = extraction.summary.files_preview.items.find(
     (entry) => entry.size === PE32_BODY.length,
@@ -187,7 +188,7 @@ it("returns complete UEFI Evidence on request and rejects a view with it", async
   const root = await createTestTempDirectory("rea-uefi-views-complete-");
   const path = join(root, "flash.fd");
   await writeFile(path, buildNamedDriverImage());
-  const { call } = await connectLocalToolsMcp();
+  const { call } = await sharedMcp();
 
   const complete = await call("inspect_uefi_firmware", {
     path,
@@ -234,7 +235,7 @@ it("keeps long section lists in the sections collection", async () => {
       ],
     }),
   );
-  const { call } = await connectLocalToolsMcp();
+  const { call } = await sharedMcp();
 
   const found = await call("inspect_uefi_firmware", {
     path,
@@ -277,7 +278,7 @@ it("summarizes a whole-image extraction and pages its manifest", async () => {
   const root = await createTestTempDirectory("rea-uefi-extraction-views-");
   const path = join(root, "flash.fd");
   await writeFile(path, buildNamedDriverImage());
-  const { call } = await connectLocalToolsMcp();
+  const { call } = await sharedMcp();
 
   const extracted = await call("extract_uefi_firmware", {
     path,
@@ -385,7 +386,6 @@ it("previews the first extracted files and pages the rest in both orders", async
             buildFfsFile({
               guid: guidOf(index),
               typeCode: 0x02,
-              // Distinct sizes give an unambiguous size order.
               payload: buildSection(0x19, Buffer.alloc(16 + index * 4, index)),
             }),
           ),
@@ -393,7 +393,7 @@ it("previews the first extracted files and pages the rest in both orders", async
       ],
     }),
   );
-  const { call } = await connectLocalToolsMcp();
+  const { call } = await sharedMcp();
 
   const extracted = await call("extract_uefi_firmware", {
     path,

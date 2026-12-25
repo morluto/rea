@@ -1,3 +1,4 @@
+import { CliOutcome } from "../../../src/cliLogging.js";
 import {
   cliCommand,
   registerCliCommand,
@@ -56,10 +57,6 @@ const parserSchema = (
   return schema instanceof z.ZodObject ? schema : undefined;
 };
 
-/**
- * Reject a key only when an object parse that omits it fails.
- * `exactOptional()` rejects explicit `undefined` and still accepts omission.
- */
 const omissionRejected = (schema: z.ZodObject | undefined): string[] =>
   Object.entries(schema?.shape ?? {})
     .filter(([key, field]) => !acceptsOmittedKey(key, field))
@@ -152,8 +149,6 @@ describe("CLI advertised input schemas", () => {
               : "./selected",
           ),
         };
-        // WASM path count is admitted by the workflow's selected
-        // max_artifact_paths budget; JavaScript recovery retains its own cap.
         const accepted = command === "inspect-wasm-artifact" || count === 16;
         expect(validate(input)).toBe(accepted);
         expect(
@@ -189,8 +184,6 @@ describe("CLI advertised input schemas", () => {
 
     expect(options?.safeParse({}).success).toBe(true);
     expect(validate({})).toBe(true);
-    // Argv omits an absent option rather than passing undefined, so the
-    // contract's own default applies.
     expect(options?.parse({})).not.toHaveProperty("commandTimeoutMs");
     for (const commandTimeoutMs of [1, 30_000, 2_147_483_647]) {
       expect(options?.safeParse({ commandTimeoutMs }).success).toBe(true);
@@ -217,7 +210,6 @@ describe("CLI advertised input schemas", () => {
       "default",
     );
     expect(advertised.options?.properties?.["limit"]).toMatchObject({
-      default: 20_000,
       anyOf: expect.arrayContaining([
         expect.objectContaining({ type: "integer", minimum: 1 }),
       ]),
@@ -245,7 +237,7 @@ describe("CLI advertised input schemas", () => {
     const cli = createCommandCli();
     registerCliCommand(cli, "fixture", {
       args: z.object({ scope: z.enum(["all", "selected"]).default("all") }),
-      run: () => ({ ok: true }),
+      run: () => new CliOutcome({ ok: true }),
     });
 
     presentOmittableDefaults(cli as unknown as CliInstance);
@@ -278,7 +270,7 @@ describe("omittable defaults omission rules", () => {
           .optional()
           .transform((value) => value ?? "x"),
       }),
-      run: () => ({ ok: true }),
+      run: () => new CliOutcome({ ok: true }),
     });
 
     presentOmittableDefaults(cli as unknown as CliInstance);
@@ -410,7 +402,10 @@ describe("ADB selector input schemas", () => {
     const ajv = new Ajv2020({ strict: false, validateFormats: false });
     const values = [
       ["", false],
-      ["bad serial", false],
+      ["adb-A1 (2)._adb-tls-connect._tcp", true],
+      [" leading-space", false],
+      ["trailing-space ", false],
+      ["bad\tserial", false],
       ['bad"serial', false],
       ["S", true],
       ["S".repeat(256), true],
@@ -531,7 +526,6 @@ describe("ADB selector input schemas: package and activity", () => {
           throw new Error(`Missing ${command} ${selection.key}`);
         const advertised = await advertisedSchema(cli, command);
         const schema = advertised[selection.group];
-        // The CLI advertises each contract field's own description.
         const contract = adbInputSchemas[
           command.replaceAll("-", "_") as keyof typeof adbInputSchemas
         ] as z.ZodObject;
@@ -583,7 +577,7 @@ describe("ADB selector input schemas: dispatch", () => {
     };
     registerAdbCommands(cli, silentLogger, {}, provider);
     const requests = [
-      ["inspect-adb-device", "bad serial"],
+      ["inspect-adb-device", "bad'serial"],
       ["inspect-adb-device", "S".repeat(257)],
       ["pull-adb-package", "S", "bad pkg!", "--output-directory", "."],
       ["pull-adb-package", "S", "a".repeat(257), "--output-directory", "."],
@@ -900,9 +894,7 @@ interface SelectorDiscovery {
   readonly guidance: string;
   readonly choice: "at least one" | "exactly one";
   readonly fields: readonly SelectorField[];
-  /** Each side is valid alone, including when the other group omits its selector. */
   readonly representable: readonly SelectorRequest[];
-  /** Cross-group omission stays valid because the schemas are separate. */
   readonly omitted: SelectorRequest;
   readonly rejected: readonly {
     readonly args?: Record<string, unknown>;

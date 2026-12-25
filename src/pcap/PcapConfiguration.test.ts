@@ -32,7 +32,6 @@ describe("resolvePcapTools", () => {
   });
 
   it("resolves Windows PATH selections to absolute images for the owned launcher", () => {
-    // The relative entry holds decoys; like POSIX, only absolute entries count.
     const files = new Set([
       "C:\\Wireshark\\tshark.EXE",
       "C:\\Wireshark\\capinfos.EXE",
@@ -84,7 +83,6 @@ describe("resolvePcapTools", () => {
     expect(() =>
       resolvePcapTools({ [TSHARK_COMMAND_ENV]: "bin/tshark" }, "linux"),
     ).toThrow(/must be an absolute path/u);
-    // Not absolute on POSIX either; on Windows it is rooted on the current drive.
     expect(() =>
       resolvePcapTools(
         { [TSHARK_COMMAND_ENV]: "\\tools\\tshark.exe" },
@@ -110,7 +108,6 @@ describe("locateWiresharkTool", () => {
     ).toBe("/opt/wireshark/tshark");
   });
 
-  // Windows X_OK reports existence only, so executable-bit selection is POSIX-only.
   it.skipIf(process.platform === "win32")(
     "selects the first executable regular file from an absolute PATH entry",
     async () => {
@@ -161,7 +158,7 @@ describe("locateWiresharkTool", () => {
 });
 
 describe("parseWiresharkVersion", () => {
-  it("admits Wireshark 4.x banners for either tool and rejects other majors", () => {
+  it("admits Wireshark 4.x and 5.x banners for either tool and rejects other majors", () => {
     expect(
       parseWiresharkVersion(
         "\nTShark (Wireshark) 4.6.9 (Git v4.6.9 packaged as 4.6.9-1)\n",
@@ -172,9 +169,25 @@ describe("parseWiresharkVersion", () => {
       parseWiresharkVersion("Capinfos (Wireshark) 4.0.17\n", "capinfos"),
     ).toBe("Capinfos (Wireshark) 4.0.17");
     expect(parseWiresharkVersion("tcpdump 4.99.4\n", "tshark")).toBeNull();
-    expect(() =>
-      parseWiresharkVersion("TShark (Wireshark) 3.6.2\n", "tshark"),
-    ).toThrow(/requires Wireshark 4\.x/u);
+    expect(
+      parseWiresharkVersion(
+        "TShark (Wireshark) 5.0.0 (Git commit ee5c496dbbd8).\n",
+        "tshark",
+      ),
+    ).toBe("TShark (Wireshark) 5.0.0 (Git commit ee5c496dbbd8).");
+    expect(
+      parseWiresharkVersion(
+        "Capinfos (Wireshark) 5.0.0 (Git commit ee5c496dbbd8).\n",
+        "capinfos",
+      ),
+    ).toBe("Capinfos (Wireshark) 5.0.0 (Git commit ee5c496dbbd8).");
+    for (const banner of [
+      "TShark (Wireshark) 3.6.2\n",
+      "TShark (Wireshark) 6.0.0\n",
+    ])
+      expect(() => parseWiresharkVersion(banner, "tshark")).toThrow(
+        /requires Wireshark 4\.x or 5\.x/u,
+      );
   });
 });
 
@@ -254,13 +267,9 @@ describe("parseCapinfosOutput", () => {
       captureStart: "2026-10-11T14:13:40Z",
       captureEnd: "2026-10-11T14:13:40.500000Z",
     });
-    // capinfos prints n/a for an empty capture, and its default wall-clock
-    // spelling carries no zone, so neither names an instant.
     expect(
       parseCapinfosOutput(withTimes("n/a", "2026-10-11 14:13:40.981978")),
     ).toMatchObject({ captureStart: null, captureEnd: null });
-    // a packet before the epoch prints with a leading minus; the whole seconds
-    // and the fraction are borrowed so the instant stays exact
     expect(parseCapinfosOutput(withTimes("-1", "-1.250000"))).toMatchObject({
       captureStart: "1969-12-31T23:59:59Z",
       captureEnd: "1969-12-31T23:59:58.750000Z",
@@ -316,7 +325,6 @@ describe("parseCapinfosOutput", () => {
   });
 });
 
-// Synthetic producer observations without raw DNS bytes: identity remains unknown.
 const PARTIAL_TSHARK_JSON = JSON.stringify([
   {
     _source: {
@@ -403,7 +411,7 @@ describe("prepareTsharkBaseOutput", () => {
       JSON.stringify(packets),
     );
     expect(result.endpoints).toHaveLength(11);
-    expect(result.endpointCount).toBe(11); // 10 src + 1 dst
+    expect(result.endpointCount).toBe(11);
   });
 
   it.each([

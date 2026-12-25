@@ -619,8 +619,6 @@ describe("historical source graph excluded symlink targets", () => {
 
 describe("historical source graph symlink path identity", () => {
   it("joins internal symlink targets with the inventory NFC normalizer", () => {
-    // "café" spelled NFC, as the inventory produces it, and the same
-    // name spelled NFD, as a macOS readlink can report it.
     const nfcPath = "src/café.ts";
     const nfdTarget = "cafe\u0301.ts";
     expect(nfcPath).not.toBe(nfdTarget);
@@ -659,8 +657,6 @@ describe("historical source graph symlink path identity", () => {
     const input = { ...graphInput(), inventory_state: "partial" as const };
     input.entries[2] = symlinkEntry({
       path: "src/link.js",
-      // The NFD spelling normalizes to "src/café.ts", which the
-      // inventory does not contain, so the join must still miss.
       target: "cafe\u0301.ts",
       target_state: "internal",
     });

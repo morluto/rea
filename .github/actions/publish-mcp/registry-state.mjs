@@ -21,7 +21,6 @@ function readRegistryPage(page) {
   return { servers, nextCursor: cursor || undefined };
 }
 
-/** Exact-version routes currently return false 404s; enumerate the filtered listing. */
 export async function registryPublicationState(server, request = fetch) {
   assert.equal(typeof server?.name, "string");
   assert.equal(typeof server?.version, "string");

@@ -13,12 +13,6 @@ import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarnes
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-// Model-based lifecycle sequences over one in-process session. The model holds
-// the open target; the invariants are that a path-less managed call analyzes
-// exactly that target or is refused naming open_binary, an explicit path is
-// never remembered, and nothing open survives close_binary. reset_investigation
-// clears records but keeps the engine, so the open target survives it.
-
 type FileKey = "A" | "B";
 
 interface Model {
@@ -37,7 +31,6 @@ const MANAGED_TOOLS = [
 ] as const;
 type ManagedTool = (typeof MANAGED_TOOLS)[number];
 
-/** Two managed PE files with different members, removed after the test. */
 const managedFiles = async (): Promise<Readonly<Record<FileKey, string>>> => {
   const directory = await createTestTempDirectory("rea-lifecycle-model-");
   const files = { A: join(directory, "a.dll"), B: join(directory, "b.dll") };
@@ -89,7 +82,6 @@ class CloseBinary implements fc.AsyncCommand<Model, Real> {
 class ResetInvestigation implements fc.AsyncCommand<Model, Real> {
   check = () => true;
   async run(_model: Model, real: Real) {
-    // Records are discarded; the engine and its open target are kept.
     await succeed(real, "reset_investigation");
   }
   toString = () => "reset_investigation";
@@ -192,7 +184,6 @@ it("keeps path-less calls on the open target across open, close and reset", asyn
 });
 
 it("analyzes the newly opened target, not an earlier explicit path", async () => {
-  // The #15314 report as a fixed sequence: an explicit path, then open B.
   const { real, close } = await startSession(await managedFiles());
   try {
     await fc.asyncModelRun(

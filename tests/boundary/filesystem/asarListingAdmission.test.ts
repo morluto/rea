@@ -132,9 +132,6 @@ it.each(["..", ".", "", "a/../b", "a/b", "a\0b"])(
   },
 );
 
-/** Listing failures name the member, then the archive that holds it. The
- * reader may report the canonical spelling of a temporary directory, which can
- * contain spaces, so only the archive name is matched exactly. */
 const inArchive = (message: string, path: string) =>
   expect.stringMatching(
     new RegExp(
@@ -277,7 +274,6 @@ it("retains inventory facts for members with unreadable packed offsets", async (
       { size: 0, offset, executable: true, integrity },
     ]),
   );
-  // A coerced "01" would point at the end of this real payload.
   const bytes = Buffer.concat([
     asarHeaderBytes(JSON.stringify({ files })),
     Buffer.from("x"),
@@ -306,10 +302,6 @@ it("retains inventory facts for members with unreadable packed offsets", async (
   }
 });
 
-/**
- * A member whose range cannot be read exposes none of its declared bytes, so
- * coverage counts them as unaccounted even though the member stays listed.
- */
 it.each([
   { name: "readable members", second: { size: 4, offset: "4" }, gap: false },
   {
@@ -341,10 +333,131 @@ it.each([
             status: "unknown",
             limitations: [
               `4 byte(s) in 1 range(s), the first at offset ${String(header.length + 4)}, lie after the ASAR header outside every readable packed member and were not exposed as entries.`,
+              "1 packed ASAR member(s) could not be read because the declared offset is missing or invalid, the declared size is unreadable, or the declared range extends outside the archive.",
             ],
           }
         : { status: "complete", limitations: [] },
     ]);
+  } finally {
+    await reader.close();
+  }
+});
+
+it.each([
+  {
+    name: "a non-numeric offset",
+    ghost: { size: 5, offset: "bogus" },
+    limitation:
+      'ASAR entry declares offset "bogus", which is not a non-negative safe integer.',
+    openError: "ASAR entry declares an invalid offset: ghost.txt",
+  },
+  {
+    name: "a missing offset",
+    ghost: { size: 5 },
+    limitation:
+      "ASAR packed entry declares no offset; its bytes cannot be located in the archive.",
+    openError: "ASAR entry declares an invalid offset: ghost.txt",
+  },
+  {
+    name: "an out-of-range offset",
+    ghost: { size: 5, offset: "999" },
+    limitation: undefined,
+    openError: "ASAR entry range is outside its container: ghost.txt",
+  },
+  {
+    name: "an unreadable size",
+    ghost: { size: "5", offset: "0" },
+    limitation:
+      'ASAR entry declares size "5", which is not a non-negative safe integer.',
+    openError: "ASAR entry declares no readable size: ghost.txt",
+  },
+])(
+  "reports unknown coverage for a packed member with $name even when readable members claim every byte",
+  async ({ ghost, limitation, openError }) => {
+    const path = await archiveWith(
+      Buffer.concat([
+        asarHeaderBytes(
+          JSON.stringify({
+            files: {
+              "good.txt": { size: 4, offset: "0" },
+              "ghost.txt": ghost,
+            },
+          }),
+        ),
+        Buffer.from("GOOD"),
+      ]),
+    );
+    const reader = new AsarArtifactReader(path);
+    try {
+      const coverage: ArtifactReaderTraversal[] = [];
+      const entries: ArtifactEntry[] = [];
+      for await (const entry of reader.entries(undefined, {
+        onCoverage: (value) => coverage.push(value),
+      }))
+        entries.push(entry);
+      expect(
+        entries.map(({ path: entryPath, limitations }) => ({
+          path: entryPath,
+          limitations,
+        })),
+      ).toEqual([
+        {
+          path: "ghost.txt",
+          limitations: limitation === undefined ? [] : [limitation],
+        },
+        { path: "good.txt", limitations: [] },
+      ]);
+      expect(coverage).toEqual([
+        {
+          status: "unknown",
+          limitations: [
+            "1 packed ASAR member(s) could not be read because the declared offset is missing or invalid, the declared size is unreadable, or the declared range extends outside the archive.",
+          ],
+        },
+      ]);
+      const ghostEntry = entries[0];
+      if (ghostEntry === undefined) throw new Error("ghost entry missing");
+      await expect(reader.open(ghostEntry)).rejects.toThrow(openError);
+    } finally {
+      await reader.close();
+    }
+  },
+);
+
+it("does not flag an unpacked member without a packed offset", async () => {
+  const path = await archiveWith(
+    Buffer.concat([
+      asarHeaderBytes(
+        JSON.stringify({
+          files: {
+            "good.txt": { size: 4, offset: "0" },
+            "side.txt": { size: 4, unpacked: true },
+          },
+        }),
+      ),
+      Buffer.from("GOOD"),
+    ]),
+  );
+  await mkdir(`${path}.unpacked`);
+  await writeFile(join(`${path}.unpacked`, "side.txt"), "SIDE");
+  const reader = new AsarArtifactReader(path);
+  try {
+    const coverage: ArtifactReaderTraversal[] = [];
+    const contents = new Map<string, string>();
+    for await (const entry of reader.entries(undefined, {
+      onCoverage: (value) => coverage.push(value),
+    })) {
+      expect(entry.limitations).toEqual([]);
+      contents.set(
+        entry.path,
+        (await buffer(await reader.open(entry))).toString("utf8"),
+      );
+    }
+    expect(Object.fromEntries(contents)).toEqual({
+      "good.txt": "GOOD",
+      "side.txt": "SIDE",
+    });
+    expect(coverage).toEqual([{ status: "complete", limitations: [] }]);
   } finally {
     await reader.close();
   }
@@ -355,7 +468,6 @@ const invalidSize = (declared: string) =>
 const unretainedSize =
   "ASAR entry declares a numeric size outside the safe-integer range; its exact source value was not retained.";
 
-// Header spellings, so values JSON.parse rounds or overflows stay exact here.
 const invalidSizes = [
   ["-1000", invalidSize("size -1000")],
   ["1.5", invalidSize("size 1.5")],
@@ -385,7 +497,6 @@ const invalidSizes = [
 ] as const;
 
 it("keeps invalid ASAR sizes unavailable while reading valid packed siblings", async () => {
-  // Figma Desktop ships .codesign with size -1000 and the empty-input digest.
   const empty = createHash("sha256").update("").digest("hex");
   const payload = Buffer.from("console.log(1);\n");
   const digest = createHash("sha256").update(payload).digest("hex");
@@ -484,7 +595,6 @@ it("reads unpacked members and lists directories whose declared size is invalid"
   const inventory = await inventoryArtifact(path);
   const occurrence = (name: string) =>
     inventory.occurrences.find((row) => row.logical_path === name);
-  // Unpacked bytes come from the companion file, not a packed range.
   expect(occurrence("companion")).toMatchObject({
     declared_size: null,
     unpacked: true,
@@ -650,7 +760,6 @@ it("retains uninterpreted integrity declarations through packed and unpacked inv
         expect((await readFile(join(outputRoot, name))).equals(payload)).toBe(
           true,
         );
-        // Each written file keeps its own occurrence's limitations.
         expect(
           extracted.artifacts.find(
             ({ relative_path }) => relative_path === name,

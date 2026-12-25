@@ -40,11 +40,9 @@ const listValueEquals = <T>(pointer: string, value: T) => ({
   value,
 });
 
-/** The list's paragraphs, by their prefixed element names. */
 const LIST_TEXT =
   "/entries/[name=content.xml]/view/root/children/[name=office:body]/children/[name=office:text]/children";
 
-/** FreeCAD's save of the plate, before and after the user cut the hole. */
 const plate = async (end: "before" | "after") =>
   zipArchive([
     {
@@ -54,7 +52,6 @@ const plate = async (end: "before" | "after") =>
     { name: "thumbnails/Thumbnail.png", data: Buffer.from([0x89, 0x50, 0]) },
   ]);
 
-/** The notes capture with a FreeCAD document and an OpenDocument list the user also edited, both named in window titles. */
 const archiveCapture = async (
   list: readonly [Buffer, Buffer] = [
     odtArchive("Buy bread"),
@@ -388,7 +385,6 @@ describe("paragraphs split into runs", () => {
       listValueEquals(`${paragraph}/children/0`, "Buy oat milk"),
     ]);
     expect(first.result).toBeInstanceOf(Error);
-    // The first run holds only the text before the first span.
     for (const fact of ['"check-2"', JSON.stringify("Buy ")])
       expect(
         (first.result as Error & { userMessage: string }).userMessage,

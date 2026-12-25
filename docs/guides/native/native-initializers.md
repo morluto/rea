@@ -92,6 +92,21 @@ Each `entries[]` item reports:
 | `unresolved_import` | A relocation or bind against an undefined symbol                     |
 | `unresolved`        | A slot whose value this inspection cannot establish                  |
 
+Keep `slot_va` when matching ELF entries to relocations. Two load
+segments can map the same file bytes to different virtual addresses.
+For example, run `rea inspect-native-initializers program --json` on
+an image where both arrays start at file offset 512 and only the first
+virtual slot has a relative relocation.
+
+| `kind`          | `slot_file_offset` | `slot_va` | `resolution`      | `value_va` |
+| --------------- | ------------------ | --------- | ----------------- | ---------- |
+| `preinit_array` | 512                | `0x200`   | `relative_addend` | `0x100`    |
+| `init_array`    | 512                | `0x1200`  | `raw`             | `0x0`      |
+
+The relocation applies at `0x200`. The second mapping retains the
+stored zero. Grouping rows by file offset alone would lose the distinction
+and could assign the first target to both arrays.
+
 A bound import name over the 1024-byte name budget is reported as no name and
 makes the report `incomplete` with a counted limitation.
 
@@ -148,6 +163,11 @@ table reaches only the section named by its `sh_info`. In a linked image, a relo
 linker, so the slot's stored word is used rather than applying the record
 again.
 
+When a slot's section relocation has an unknown width, as with `R_MIPS_32`
+or `R_PPC_ADDR32`, coverage is `unknown`. A limitation counts the affected
+slots. A reference to an undefined symbol keeps its `unresolved_import`
+status and any observed import name. Other affected slots are `unresolved`.
+
 Relocation ownership follows virtual addresses in linked images and section
 identity plus offset in relocatable objects. Distinct slots that share source
 file bytes keep independent values and overlap checks; a write to one does not
@@ -169,6 +189,11 @@ pointer selects Thumb state. `value_va` keeps the pointer as stored, while
 `value_file_offset` and `section` describe the code address with that bit
 cleared. A Mach-O symbol is matched at either address.
 
+ARM compilers store constructor addresses in object files through
+`R_ARM_TARGET1`, whose meaning the linker chooses. REA reads it as
+`R_ARM_ABS32`, the usual linker default, and `limitations` says so when it set
+a listed address. A link with `--target1-rel` stores a relative offset instead.
+
 In a relocatable object (`ET_REL`) every section starts at address 0. Slot
 and value addresses are offsets inside the named section, and a limitation
 says so.
@@ -186,11 +211,17 @@ defined symbol gives `symbol_addend`, one against an undefined symbol gives
 other entry leaves the slot `unresolved`. An `arm64_32` image that declares a
 64-bit header is rejected as malformed, since its pointers are four bytes.
 
-`.ctors` and `.dtors` values `0` and `-1` are list sentinels and are omitted.
+REA omits `0` and `-1` as `.ctors` and `.dtors` list sentinels only when
+the slot resolves as `raw`.
 `-1` means all ones at the image's pointer width: `0xffffffff` in ELF32 and
 `0xffffffffffffffff` in ELF64. A 64-bit slot holding `0xffffffff` is listed.
 A stored zero in an initializer array is listed, so the array length stays
 visible.
+
+Check `resolution` before filtering out zero addresses. In an ELF relocatable
+object, a `.ctors` entry with `resolution: "symbol_addend"`, `section.name`
+equal to `.text` and `value_va: "0x0"` points to the start of that section.
+REA keeps this entry even when the same list contains raw zero sentinels.
 
 ## Paging and limits
 
@@ -221,11 +252,13 @@ When both kinds occur, `coverage.status` is `unknown`.
 
 ELF symbol names come from at most 65536 symbols across all `SHT_SYMTAB` and
 `SHT_DYNSYM` tables together, and section `REL` / `RELA` relocations from at
-most 1048576 records across all relocation sections together. Mach-O symbol
-names come from at most 65536 symbols across all `LC_SYMTAB` commands
-together; a repeated `LC_SYMTAB` over the same ranges is ignored with a
-limitation. Reaching any of these budgets makes the report `incomplete` with a
-limitation.
+most 1048576 records across all relocation sections together. Mach-O object
+sections likewise stop relocation scanning after 1048576 records across all
+sections; slots whose relocations were not read are listed as unresolved.
+Mach-O symbol names come from at most 65536 symbols across all `LC_SYMTAB`
+commands together; a repeated `LC_SYMTAB` over the same ranges is ignored with
+a limitation. Reaching any of these budgets makes the report `incomplete` with
+a limitation.
 
 A symbol name that cannot be read, because its string table is missing, its
 offset lies outside the table, or its terminator cannot be established, is

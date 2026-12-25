@@ -1,0 +1,104 @@
+issue_areas:
+  "Setup, packaging, or upgrade": "area: setup"
+  "Provider or capability discovery": "area: providers"
+  "Process capture or runtime observation": "area: runtime"
+  "Native analysis or decompilation": "area: native"
+  "Evidence, artifacts, or reconstruction": "area: evidence"
+  CLI: "area: cli"
+  "MCP or agent integration": "area: mcp"
+  Documentation: documentation
+
+issue_types:
+  bug: bug
+  feature: enhancement
+  design: design
+  docs: documentation
+  perf: performance
+
+pr_types:
+  fix: bug
+  feat: enhancement
+  perf: performance
+  docs: documentation
+  ci: "area: build"
+  build: "area: build"
+  test: "area: tests"
+
+pr_scopes:
+  artifacts: "area: evidence"
+  build: "area: build"
+  ci: "area: build"
+  cli: "area: cli"
+  deps: dependencies
+  deps-dev: dependencies
+  domain: "area: domain"
+  mcp: "area: mcp"
+  native: "area: native"
+  process: "area: runtime"
+  providers: "area: providers"
+  release: "area: build"
+  server: "area: server"
+  setup: "area: setup"
+
+paths:
+  "area: build":
+    - ".github/actions/"
+    - ".github/workflows/"
+    - ".github/labeler.yml"
+    - "scripts/ci/"
+  "area: cli":
+    - "src/cli/"
+    - "src/cli.ts"
+    - "src/cli[A-Z]*.ts"
+    - "tests/boundary/cli/"
+    - "tests/acceptance/*Cli.test.ts"
+  "area: domain": ["src/domain/"]
+  "area: evidence": ["src/artifacts/"]
+  "area: mcp": ["tests/boundary/mcp/", "tests/acceptance/*Mcp.test.ts"]
+  "area: native": ["src/native/", "tests/boundary/native/"]
+  "area: providers": ["src/providers/", "tests/boundary/providers/"]
+  "area: runtime":
+    - "src/captures/"
+    - "src/process/"
+    - "tests/boundary/captures/"
+    - "tests/boundary/process/"
+  "area: server": ["src/server/"]
+  "area: setup": ["src/application/Setup*.ts", "tests/boundary/setup/"]
+  "area: bridge": ["bridge/hopper_bridge.py", "bridge/test_hopper_bridge.py"]
+  "provider: hopper":
+    - "bridge/hopper_bridge.py"
+    - "bridge/test_hopper_bridge.py"
+    - "src/hopperPaths/"
+  dependencies: ["package-lock.json"]
+
+providers:
+  - apktool
+  - binwalk
+  - cutter
+  - electron
+  - erlang
+  - evm
+  - fiddler
+  - flutter
+  - frida
+  - gdb
+  - ghidra
+  - gpu
+  - hopper
+  - ida
+  - il2cpp
+  - jadx
+  - jeb
+  - kuna
+  - mitmproxy
+  - objdump
+  - pcap
+  - pwntools
+  - rizin
+  - rust
+  - sqlite
+  - tshark
+  - uefi
+  - unblob
+  - wabt
+  - wakaru

@@ -76,8 +76,6 @@ describe("stateRole", () => {
     expect(stateRole(["selected_path"], "Documents/lockfile")).toBe(
       "application_state",
     );
-    // A sibling-lock name stays a document. A lone notes.lck is opened; one
-    // beside its file is left out of the seed by isLockFile.
     expect(stateRole(["selected_path"], "Documents/.household.gsb.lock")).toBe(
       "document",
     );
@@ -161,7 +159,6 @@ describe("stateReasons", () => {
   });
 
   it("names a file by its whole name or path, never by a folder segment, a cache or a dconf database", () => {
-    // CherryTree shows the document's folder, whose path holds the segment "user".
     const cherry = [
       "home-notebook.ctd - /home/user/Documents - CherryTree 1.1.2",
     ];
@@ -175,7 +172,6 @@ describe("stateReasons", () => {
     expect(named("/home/user/.cache/app/home-notebook.ctd", cherry)).toBe(
       false,
     );
-    // A name without an extension still matches standing alone, or by its path.
     expect(named("/home/user/src/Makefile", ["Makefile - Editor"])).toBe(true);
     expect(named("/home/user/src/Makefile", ["~/src/Makefile - Editor"])).toBe(
       true,

@@ -1,0 +1,34 @@
+name: Prepare ARM64 Google Chrome
+description: Install stable Google Chrome from Google's signed ARM64 APT repository.
+runs:
+  using: composite
+  steps:
+    - name: Select the signed Google Chrome repository
+      shell: bash
+      run: |
+        test "$(dpkg --print-architecture)" = arm64
+        key=$(mktemp "$RUNNER_TEMP/rea-google-chrome-key.XXXXXX")
+        trap 'rm -f "$key"' EXIT
+        curl --fail --silent --show-error --location --retry 3 --retry-all-errors --max-time 20 \
+          --proto '=https' --proto-redir '=https' \
+          https://dl.google.com/linux/linux_signing_key.pub -o "$key"
+        sudo install -D -m 0644 "$key" /etc/apt/keyrings/rea-google-chrome.asc
+        sudo tee /etc/apt/sources.list.d/rea-google-chrome.sources >/dev/null <<'SOURCE'
+        Types: deb
+        URIs: https://dl.google.com/linux/chrome/deb/
+        Suites: stable
+        Components: main
+        Architectures: arm64
+        Signed-By: /etc/apt/keyrings/rea-google-chrome.asc EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796
+        SOURCE
+    - uses: ./.github/actions/ubuntu-archive
+    - uses: ./.github/actions/host-apt-packages
+      with:
+        packages: google-chrome-stable
+        download-timeout-seconds: "75"
+        install-recommends: "false"
+    - name: Verify the installed browser
+      shell: bash
+      run: |
+        test "$(dpkg-query -W -f='${Architecture}' google-chrome-stable)" = arm64
+        /usr/bin/google-chrome --version

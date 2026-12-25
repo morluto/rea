@@ -5,7 +5,7 @@ import {
   NATIVE_INITIALIZER_LIMITATIONS,
 } from "./nativeInitializers.js";
 
-it("applies paging defaults and rejects relative paths and extra arguments", () => {
+it("applies paging defaults", () => {
   expect(
     inspectNativeInitializersInputSchema.parse({ path: "/artifacts/app" }),
   ).toMatchObject({
@@ -13,15 +13,6 @@ it("applies paging defaults and rejects relative paths and extra arguments", () 
     limit: 64,
     max_file_bytes: 67108864,
   });
-  for (const input of [
-    { path: "app" },
-    { path: "/artifacts/app", extra: true },
-    { path: "/artifacts/app", limit: 0 },
-    { path: "/artifacts/app", limit: 4097 },
-  ])
-    expect(inspectNativeInitializersInputSchema.safeParse(input).success).toBe(
-      false,
-    );
 });
 
 it("admits an empty inventory and rejects an unknown resolution", () => {

@@ -16,6 +16,7 @@ import {
   type FakeOptions,
 } from "../../fixtures/fakeCdpBrowser.js";
 import { startRuntimeBrowser } from "../../fixtures/webRuntime.js";
+// distinct-adapter: CLI checks one-shot Evidence bundle gating for inspect-web-page and observe-web-execution, unresolved retained capture refusal, source-map declaration omission comparison, redirect metadata uncertainty, socket attach redaction and malformed scenario diagnostics. MCP boundary checks response header facts and Link context advertisement, close and failed cleanup retries, CLI-equivalent discovery/inspection contracts and redacted socket endpoint reconciliation.
 
 const browsers: FakeCdpBrowser[] = [];
 
@@ -382,8 +383,6 @@ cliTest(
         dimensions: { network: { status: "unknown", total_changes: 0 } },
       },
     });
-    // A closed imported request inventory supplies the missing directional
-    // proof; two attachment-limited samples cannot pair repeated requests.
     const closed = redirectCapture(inspection, browser.allowedOrigin, 302);
     if (!isRecord(closed.inspection.completeness))
       throw new Error("Missing capture completeness");
@@ -953,7 +952,6 @@ const assertScenarioComparisonPolicy = async (cli: TestCli): Promise<void> => {
       operation: "compare_web_captures",
       issues: [
         {
-          // The issue names the CLI key that took the text.
           path: ["normalizationJson"],
           reason: "invalid_format",
           expected: "JSON",

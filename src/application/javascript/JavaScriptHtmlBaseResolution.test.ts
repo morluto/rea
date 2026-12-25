@@ -7,6 +7,7 @@ import { buildImmutableJavaScriptArtifactGraphSteps } from "./JavaScriptArtifact
 import { JavaScriptJsonDocuments } from "./JavaScriptJsonDocuments.js";
 import type { JavaScriptArtifactFile } from "../../domain/javascript/javascriptArtifactFiles.js";
 import type { ArtifactInventorySnapshot } from "../../domain/artifactInventorySnapshot.js";
+import { completeSteps } from "../../../tests/support/completeSteps.js";
 import { analyzeJavaScriptStaticSource } from "../../../tests/fixtures/javascriptStaticAnalysis.js";
 import { ok } from "../../domain/result.js";
 const paths = [
@@ -130,11 +131,8 @@ describe("HTML base href script order", () => {
       fileSet,
       analysis,
     );
-    let next = steps.next();
-    while (next.done !== true) next = steps.next();
-    const loads = next.value.graph.edges.filter(
-      (edge) => edge.relation === "loads",
-    );
+    const { graph } = completeSteps(steps);
+    const loads = graph.edges.filter((edge) => edge.relation === "loads");
     expect(loads).toHaveLength(2);
     expect(loads.map((edge) => edge.properties)).toEqual(
       expect.arrayContaining([
