@@ -292,3 +292,53 @@ it.each(cases)(
     await reader.close();
   },
 );
+
+it.each(["close", "cancel"] as const)(
+  "stops reading a multi-chunk .NET bundle gap on %s",
+  async (interruption) => {
+    const root = await createTestTempDirectory("rea-dotnet-gap-stop-");
+    const path = join(root, "host.exe");
+    const paddingAfter = Buffer.alloc(2 * 64 * 1024 + 1);
+    const fixture = dotnetBundleFixture([
+      { path: "member", bytes: Buffer.from("x"), paddingAfter },
+    ]);
+    await writeFile(path, fixture.bytes);
+    const handle = await open(path, "r");
+    const reader = new DotnetBundleArtifactReader(path, {
+      kind: "dotnet-bundle",
+      source: { handle, initial: await handle.stat() },
+      headerOffset: fixture.headerOffset,
+    });
+    const controller = new AbortController();
+    const read = handle.read.bind(handle);
+    let closing: Promise<void> | undefined;
+    let gapReads = 0;
+    handle.read = (async (
+      buffer: Buffer,
+      offset: number,
+      length: number,
+      position: number,
+    ) => {
+      const result = await read(buffer, offset, length, position);
+      if (
+        position >= fixture.headerOffset - paddingAfter.length &&
+        position < fixture.headerOffset
+      ) {
+        gapReads += 1;
+        if (interruption === "close") closing ??= reader.close();
+        else controller.abort();
+      }
+      return result;
+    }) as typeof handle.read;
+    try {
+      const entries = reader.entries(controller.signal)[Symbol.asyncIterator]();
+      await expect(entries.next()).rejects.toMatchObject({
+        reason: interruption === "close" ? "unavailable" : "cancelled",
+      });
+      expect(gapReads).toBe(1);
+    } finally {
+      await (closing ?? reader.close());
+      await handle.close();
+    }
+  },
+);
