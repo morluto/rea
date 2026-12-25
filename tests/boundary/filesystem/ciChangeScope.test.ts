@@ -2173,6 +2173,16 @@ it.each([
     "src/application/BrowserObservationService.ts",
     "src/cli/browserCommands.ts",
   ),
+  ...scopeCases(
+    {
+      browser: false,
+      web_network: false,
+      web_runtime: true,
+      web_source_map: false,
+    },
+    "src/ports/ProgressReporter.ts",
+    "src/server/mcpProgress.ts",
+  ),
   [
     "scripts/lib/mcp-verifier-results.mjs",
     {
