@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Cancel Cargo manifest, API contract, Windows event log, .NET trace, NTFS journal, byte entropy, and file string inspections while they wait for an earlier file cleanup. [#740](https://github.com/morluto/rea/issues/740).
+- Cancel Evidence exports waiting for earlier output cleanup, and cancel Cargo manifest, API contract, Windows event log, .NET trace, NTFS journal, byte entropy, and file string inspections waiting for earlier file cleanup. [#740](https://github.com/morluto/rea/issues/740).
 
 - Stop validating retained bundle comparison and file strings pages when the MCP request is cancelled. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop building an MCP summary if the request is cancelled after its producer finishes, including saved web capture and binary layout inspection. The completed Evidence remains recoverable. [#1065](https://github.com/morluto/rea/issues/1065).
