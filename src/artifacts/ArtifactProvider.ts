@@ -25,6 +25,7 @@ import {
   outputDirectoryAdmissionRefusal,
 } from "../resources/index.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
+import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
 import {
   createAnalysisExecution,
@@ -89,7 +90,6 @@ import type {
   BundleResourceRoot,
 } from "../domain/apple/bundleResourceRoot.js";
 import { BUNDLE_ARTIFACT_RESOURCE_OPERATIONS } from "../ports/BundleResourceOperations.js";
-import { errorMessage } from "../kernel/errorMessage.js";
 
 export class ArtifactProvider implements AnalysisProvider {
   readonly #capabilities: readonly CapabilityDescriptor[];
@@ -161,15 +161,22 @@ export class ArtifactProvider implements AnalysisProvider {
     }
     if (!inspected.ok) policy.bind(inspected.error, parameters);
     const closed = await closeArtifactResources(resources, path);
-    if (!closed.ok)
-      retained?.retain(
-        {
-          close: () => resources.close(),
-          cleanupResources: resources.cleanupResources,
-        },
-        `artifact directory inspection of ${path}`,
-      );
-    return closed.ok || !inspected.ok ? inspected : closed;
+    if (closed.ok) return inspected;
+    retained?.retain(
+      {
+        close: () => resources.close(),
+        cleanupResources: resources.cleanupResources,
+      },
+      `artifact directory inspection of ${path}`,
+    );
+    if (inspected.ok) return closed;
+    return err(
+      analysisErrorWithCleanupDependencies(
+        inspected.error,
+        closed.error,
+        "inspect_artifact",
+      ),
+    );
   }
 
   createBundleResourceClient(
@@ -190,15 +197,15 @@ const closeArtifactResources = (
   resources.close().then(
     () => ok(null),
     (cause: unknown) => {
-      const failure =
-        cause instanceof ArtifactReaderFailure ? cause : undefined;
+      const cleanup = ArtifactReaderFailure.cleanupObservation(
+        cause,
+        fallbackResource,
+      );
       const error = new ProviderCleanupError(
         ARTIFACT_GRAPH_PROVIDER.id,
-        failure?.cleanup?.resources ?? [fallbackResource],
-        {
-          reason: failure?.cleanup?.reason ?? errorMessage(cause),
-        },
-        { cause, operation: "close_binary" },
+        cleanup.resources,
+        { reason: cleanup.reason },
+        { cause, cleanup, operation: "close_binary" },
       );
       bindArtifactFileCleanup(cause, error);
       return err(error);
