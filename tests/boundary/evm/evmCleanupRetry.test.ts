@@ -9,6 +9,7 @@ import {
   afterAll,
   afterEach,
   beforeAll,
+  beforeEach,
   expect,
   it,
   onTestFinished,
@@ -144,6 +145,11 @@ const closeFailureOf = async (provider: EvmoleInterfaceProvider) => {
   return failure;
 };
 
+let injectingRefusals = true;
+beforeEach(() => {
+  injectingRefusals = true;
+});
+
 const refusingRoot = (
   refusals: number,
   onClose?: (attempt: number) => void,
@@ -161,7 +167,7 @@ const refusingRoot = (
         close: async () => {
           root.attempts++;
           onClose?.(root.attempts);
-          if (root.attempts <= refusals)
+          if (injectingRefusals && root.attempts <= refusals)
             throw new Error("injected root close refusal");
           await runtime.close();
         },
@@ -172,6 +178,7 @@ const refusingRoot = (
 };
 
 afterEach(() => {
+  injectingRefusals = false;
   Object.assign(closeState, {
     path: "",
     failures: 0,
@@ -445,7 +452,7 @@ it("releases a retained process independently while a root cleanup retry remains
         ...launched,
         cleanup: async () => {
           cleanupAttempts++;
-          if (!allowProcessCleanup)
+          if (injectingRefusals && !allowProcessCleanup)
             throw new Error("injected retained process cleanup failure");
           return cleanup();
         },
@@ -767,7 +774,7 @@ it.each([
         return {
           ...launched,
           cleanup: async () => {
-            if (!allowProcessCleanup)
+            if (injectingRefusals && !allowProcessCleanup)
               throw new Error("controlled unresolved worker cleanup");
             return cleanup();
           },
