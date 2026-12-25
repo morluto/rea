@@ -213,6 +213,16 @@ export const wxapkgReaderLimitsSchema = z.strictObject({
 });
 export type WxapkgReaderLimits = z.output<typeof wxapkgReaderLimitsSchema>;
 
+export const DEFAULT_JIMAGE_READER_LIMITS = {
+  index_bytes: 64 * 1024 * 1024,
+  directory_bytes: 256 * 1024 * 1024,
+};
+export const jimageReaderLimitsSchema = z.strictObject({
+  index_bytes: bytes,
+  directory_bytes: bytes,
+});
+export type JimageReaderLimits = z.output<typeof jimageReaderLimitsSchema>;
+
 export const DEFAULT_ZIP_READER_LIMITS = {
   member_count: DEFAULT_ARTIFACT_MEMBER_COUNT,
 };
@@ -494,6 +504,16 @@ export const artifactReaderLimitsInputSchema = z.strictObject({
     .describe(
       `wxapkg admission; omitted fields use ${JSON.stringify(DEFAULT_WXAPKG_READER_LIMITS)}. Table bytes bound the member table read; directory bytes bound its retained representation.`,
     ),
+  jimage: z
+    .strictObject({
+      index_bytes: jimageReaderLimitsSchema.shape.index_bytes.exactOptional(),
+      directory_bytes:
+        jimageReaderLimitsSchema.shape.directory_bytes.exactOptional(),
+    })
+    .exactOptional()
+    .describe(
+      `Java runtime image (jimage) admission; omitted fields use ${JSON.stringify(DEFAULT_JIMAGE_READER_LIMITS)}. Index bytes bound the header and tables read; directory bytes bound their retained representation.`,
+    ),
   zip: z
     .strictObject({
       member_count: zipReaderLimitsSchema.shape.member_count.exactOptional(),
@@ -609,6 +629,7 @@ const readerLimitGroups = {
   android_dtbo: androidDtboReaderLimitsSchema,
   deno: denoReaderLimitsSchema,
   wxapkg: wxapkgReaderLimitsSchema,
+  jimage: jimageReaderLimitsSchema,
   zip: zipReaderLimitsSchema,
   ar: arReaderLimitsSchema,
   dotnet_assembly: dotnetAssemblyReaderLimitsSchema,
@@ -703,6 +724,7 @@ export const resolveArtifactReaderLimits = (
     ...selected?.deno,
   },
   wxapkg: { ...DEFAULT_WXAPKG_READER_LIMITS, ...selected?.wxapkg },
+  jimage: { ...DEFAULT_JIMAGE_READER_LIMITS, ...selected?.jimage },
   zip: {
     ...DEFAULT_ZIP_READER_LIMITS,
     member_count: memberCount,

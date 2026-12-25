@@ -254,6 +254,22 @@ export const registerBinaryDiagnosticsCommands = (
   registerContractCommand(
     cli,
     logger,
+    contract("inspect_provisioning_profile"),
+    callerPathHelp(
+      "Decode an Apple provisioning profile and compare it with the app's signed entitlements",
+      "Local .mobileprovision or .provisionprofile file, app bundle directory, or IPA",
+    ),
+    inspectWithService(
+      async () =>
+        (
+          await import("../composition/binaryDiagnostics/provisioningProfile.js")
+        ).createProvisioningProfileService(),
+      "rea-provisioning-profile",
+    ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
     contract("inspect_kernel_module"),
     callerPathHelp(
       "Inspect Linux kernel module metadata without executing the module",

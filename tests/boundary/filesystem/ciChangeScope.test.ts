@@ -452,11 +452,13 @@ it("matches every lane input pattern to a tracked file", async () => {
     ...AUTOMATIC_VERIFIERS,
   ]);
   expect(
-    [...patterns].filter(
-      (pattern) =>
-        !tracked.has(pattern) &&
-        !files.some((file) => matchesGlob(file, pattern)),
-    ),
+    [...patterns].filter((pattern) => {
+      if (tracked.has(pattern)) return false;
+      const prefix = pattern.split(/[*?[{(!]/u, 1)[0]!;
+      return !files.some(
+        (file) => file.startsWith(prefix) && matchesGlob(file, pattern),
+      );
+    }),
   ).toEqual([]);
 });
 
@@ -1950,6 +1952,14 @@ it.each([
     "scripts/verify-solidity-metadata.mjs",
     { code: true, evm: true, runtime: false, browser: false, package: false },
   ],
+  ...scopeCases(
+    { code: true, evm: true, browser: false, package: false },
+    "scripts/verify-solidity-abi.mjs",
+    "scripts/fixtures/solidity-abi.sol",
+    "src/composition/solidityAbiPayload.ts",
+    "src/composition/solidityMetadata.ts",
+    "src/composition/soliditySourceMap.ts",
+  ),
   [
     "scripts/lib/verifier-mcp-owner.mjs",
     {

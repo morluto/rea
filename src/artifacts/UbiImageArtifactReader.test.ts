@@ -79,6 +79,32 @@ it("classifies UBI images as containers by UBI# magic, not by suffix", async () 
   });
 });
 
+it("reports unknown inventory coverage for data after a static payload", async () => {
+  const records: UbiFixtureVolumeRecord[] = [
+    { id: 0, name: "kernel", type: "static", reservedPebs: 1 },
+  ];
+  const bytes = ubiImage([
+    ...ubiLayoutPebs(records),
+    {
+      kind: "leb",
+      volId: 0,
+      lnum: 0,
+      data: Buffer.from("static payloadHIDDEN"),
+      sqnum: 2n,
+      volType: "static",
+      usedEbs: 1,
+      dataSize: 14,
+    },
+  ]);
+  const snapshot = await scanCanonicalArtifactInventory(
+    await writeCarrier("hidden-tail.ubi", bytes),
+  );
+  expect(snapshot.coverage.status).toBe("unknown");
+  expect(snapshot.limitations).toContainEqual(
+    expect.stringContaining("first at offset 4238"),
+  );
+});
+
 it("reports unknown inventory coverage when valid layout copies name different volumes", async () => {
   const records: UbiFixtureVolumeRecord[] = [
     { id: 0, name: "rootfs", type: "dynamic", reservedPebs: 1 },

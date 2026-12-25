@@ -1,4 +1,5 @@
 import { ProtocolErrorCode } from "@modelcontextprotocol/server";
+import { fitsMcpRecoveryArguments } from "./mcpRecoveryAdmission.js";
 import { toolPackForFamilies } from "../contracts/mcpToolPacks.js";
 import type { ToolFamilyId } from "../contracts/toolFamilyIds.js";
 import {
@@ -42,6 +43,7 @@ export const mcpToolLookupRefusal = (
   requested: string,
   error: { readonly code: number; readonly message: string },
   lookup: McpToolLookup,
+  maximumInputElements?: number,
 ): string | undefined => {
   if (error.code !== ProtocolErrorCode.InvalidParams) return undefined;
   if (error.message === `Tool ${requested} not found`)
@@ -49,7 +51,15 @@ export const mcpToolLookupRefusal = (
   if (error.message !== `Tool ${requested} disabled`) return undefined;
   const reason = lookup.disabledReason(requested);
   if (reason === undefined) return undefined;
-  if (reason.kind === "unloaded")
-    return `MCP tool ${requested} is in scope but not loaded on this connection. Call discover_tools with names: [${JSON.stringify(requested)}] to load it and read its input schema, then call it again.`;
+  if (reason.kind === "unloaded") {
+    const quoted = JSON.stringify(requested);
+    const selection = fitsMcpRecoveryArguments(
+      { names: [requested] },
+      maximumInputElements,
+    )
+      ? `names: [${quoted}]`
+      : `query: ${quoted}`;
+    return `MCP tool ${requested} is in scope but not loaded on this connection. Call discover_tools with ${selection} to load it and read its input schema, then call it again.`;
+  }
   return `Tool ${requested} disabled. ${excludedFamilyRecovery(reason)}`;
 };

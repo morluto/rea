@@ -692,9 +692,7 @@ const retainOverBudgetFailure = async (
   if (retained?.ok !== true || retained.value.path === undefined)
     return failure;
   const envelopeBytes =
-    envelope === undefined
-      ? 0
-      : jsonValueByteLength(envelope as unknown as JsonValue) - 1;
+    envelope === undefined ? 0 : jsonValueByteLength(envelope) - 1;
   const summary = boundedFailureSummary(
     projection,
     budget.bytes - envelopeBytes,

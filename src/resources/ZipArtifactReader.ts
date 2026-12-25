@@ -28,7 +28,7 @@ import {
   type ArtifactTraversalOptions,
 } from "./ArtifactReader.js";
 import { Zip64TailReader } from "./Zip64TailReader.js";
-import { zipMemberSize } from "./boundedZipMember.js";
+import { readZipMemberData, zipMemberSize } from "./boundedZipMember.js";
 import type { JarManifestMetadata } from "../domain/formatMetadata/jarMetadata.js";
 import { isJarManifestName } from "../domain/java/jarManifest.js";
 import {
@@ -887,7 +887,7 @@ const extractStream = (
       INLINE_ZIP_DEFLATE_BYTES;
   const completion = verifySource()
     .then(() =>
-      entry.getData(writable, {
+      readZipMemberData(entry, writable, {
         signal: controller.signal,
         checkSignature: true,
         checkOverlappingEntry: true,

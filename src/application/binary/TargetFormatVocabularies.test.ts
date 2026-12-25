@@ -113,6 +113,7 @@ const TARGETS: TargetFixtures = {
   "godot-pck": { ...archive, format: "godot-pck" },
   unityfs: { ...archive, format: "unityfs" },
   wxapkg: { ...archive, format: "wxapkg" },
+  jimage: { ...archive, format: "jimage" },
   tar: { ...archive, format: "tar" },
   cpio: { ...archive, format: "cpio" },
   ar: { ...archive, format: "ar" },
