@@ -1835,6 +1835,10 @@ it.each([
     },
   ],
   [
+    "scripts/verify-solidity-source-map.mjs",
+    { code: true, evm: true, browser: false, package: false },
+  ],
+  [
     "scripts/verify-solidity-metadata.mjs",
     { code: true, evm: true, runtime: false, browser: false, package: false },
   ],
@@ -2043,6 +2047,17 @@ it.each([
   [
     "bridge/native/rea_lldb_tracer.py",
     { code: true, runtime: true, apple: true, python: true },
+  ],
+  [
+    ".github/actions/prepare-provider-verification/action.yml",
+    {
+      agentenv: true,
+      browser: true,
+      web_runtime: true,
+      web_source_map: true,
+      binary_layout: true,
+      apk_signature: true,
+    },
   ],
   ...scopeCases(
     {

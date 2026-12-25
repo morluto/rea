@@ -30,7 +30,6 @@ import {
   BinaryFormatFailure,
   createFileMappingIndex,
   isBinaryStringReadLimit,
-  isZeroFilledSpan,
 } from "../binaryContainer.js";
 
 import type { FixupCommands } from "./appleMachoFixups.js";
@@ -181,7 +180,7 @@ export const parseMachoLayout = (
   };
   const isZeroFill = (address: bigint, size: number): boolean => {
     try {
-      return isZeroFilledSpan(state.mappings, state.zeroFills, address, size);
+      return mappings.isZeroFilled(address, size);
     } catch (cause) {
       if (!(cause instanceof BinaryFormatFailure)) throw cause;
       return false;

@@ -22,10 +22,37 @@ export const createSchemaClient = (name: string) =>
     { jsonSchemaValidator: createMcpSchemaValidation() },
   );
 
+export const linkFixtureClient = async (
+  server: McpServer,
+  identity: McpClientIdentity,
+): Promise<Client> => {
+  const client = new Client(identity, {
+    jsonSchemaValidator: createMcpSchemaValidation(),
+  });
+  const [clientTransport, serverTransport] =
+    InMemoryTransport.createLinkedPair();
+  try {
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+  } catch (cause: unknown) {
+    const closed = await Promise.allSettled([client.close(), server.close()]);
+    const failures = closed.flatMap((result) =>
+      result.status === "rejected" ? [result.reason as unknown] : [],
+    );
+    if (failures.length === 0) throw cause;
+    throw new AggregateError(
+      [cause, ...failures],
+      "In-memory MCP connection and its cleanup failed",
+      { cause },
+    );
+  }
+  return client;
+};
+
 export const connectFixtureClient = async (
   server: McpServer,
   identity: McpClientIdentity,
-  resources: Array<{ close(): Promise<void> }>,
+  resources: Array<{ close(): Promise<unknown> }>,
 ): Promise<Client> => {
   const client = new Client(identity, {
     jsonSchemaValidator: createMcpSchemaValidation(),

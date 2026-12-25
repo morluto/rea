@@ -355,6 +355,44 @@ cliTest(
 );
 
 cliTest(
+  "extracts payloads from a movie with bytes appended after it",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-swf-appended-");
+    const payload = Buffer.from("plain data");
+    const bytes = movie([binary(3, payload)], "CWS");
+    const path = join(root, "appended.swf");
+    await writeFile(path, Buffer.concat([bytes, Buffer.from("PK")]));
+
+    const inspected = await cli.run({
+      arguments: ["inspect-artifact", path, "--json"],
+    });
+    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
+    const inventory = artifactInspectionResultSchema.parse(
+      parseEvidence(inspected.json).normalized_result,
+    ).substeps[0]?.evidence;
+    expect(inventory?.normalized_result).toMatchObject({
+      coverage: { status: "unknown" },
+      occurrences: [
+        { logical_path: "." },
+        { logical_path: "binary-data/3.bin" },
+      ],
+    });
+    expect(inventory?.limitations).toContain(
+      `2 byte(s) after the SWF movie, starting at offset ${String(bytes.length)}, were not exposed as entries.`,
+    );
+
+    const output = join(root, "extracted");
+    const extracted = await cli.run({
+      arguments: ["extract-artifact", path, "--output-root", output, "--json"],
+    });
+    expect(extracted.exitCode, extracted.stdout + extracted.stderr).toBe(0);
+    expect(
+      (await readFile(join(output, "binary-data/3.bin"))).equals(payload),
+    ).toBe(true);
+  },
+);
+
+cliTest(
   "refuses truncated ZWS input, broken framing and excessive SWF sizes",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-swf-refusal-");
@@ -362,18 +400,15 @@ cliTest(
     const aboveDefault = Buffer.from(valid);
     aboveDefault.writeUInt32LE(64 * 1024 * 1024 + 1, 4);
     const invalidTag = movie([tag(87, Buffer.from([1, 0]))]);
+    const shortLength = movie([tag(12, Buffer.from([7, 0]))]);
+    shortLength.writeUInt32LE(shortLength.length - 3, 4);
     const unsupported = (failureKind: string) => ({
       code: "unsupported_target",
       details: { format: "swf", failure_kind: failureKind },
     });
     for (const [name, bytes, expected, flags] of [
       ["zws", movie([], "ZWS").subarray(0, -1), unsupported("truncated"), []],
-      [
-        "trailing",
-        Buffer.concat([valid, Buffer.from([1])]),
-        unsupported("malformed"),
-        [],
-      ],
+      ["short-length", shortLength, unsupported("malformed"), []],
       ["short-binary-tag", invalidTag, unsupported("malformed"), []],
       [
         "tag-budget",

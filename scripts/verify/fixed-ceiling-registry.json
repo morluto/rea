@@ -770,5 +770,11 @@
       "class": "representation",
       "reason": "Bounds the contiguous loader section buffer read into memory for CFM table decoding (8 MiB) while inline library and symbol arrays are capped separately with explicit omission counts."
     }
+  },
+  "src/evm/SoliditySourceMapProvider.ts": {
+    "\"The single-string JSON limit\"": {
+      "class": "representation",
+      "reason": "JSON.parse needs the complete compiler output as one JavaScript string, bounded by node:buffer constants.MAX_STRING_LENGTH."
+    }
   }
 }
