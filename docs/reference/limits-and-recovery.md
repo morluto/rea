@@ -116,7 +116,11 @@ and maximum 20,000, which bounds retained Evidence) from the zero-based
 shortened list. Totals still cover the whole file unless a
 `tracking-limit-reached` diagnostic appears. REA tracks at most 100,000 event
 types, 4,194,304 characters of their names and 100,000 capture threads. Entries
-past those limits are left out and coverage is `partial`.
+past those limits are left out and coverage is `partial`. The optional
+`max_exception_payload_bytes` accepts 1 byte through 4 MiB and bounds the
+source bytes examined for runtime exception payloads on the page. If a
+payload exceeds the remaining allowance, its event reports
+`byte-budget-exceeded` and retains the recorded offset and length.
 
 `inspect_electron_fuses` accepts per-call `max_file_bytes` (default 1 GiB /
 `1073741824` bytes, range `1..4294967296` bytes), `max_sentinels_per_slice`
@@ -203,6 +207,10 @@ import and lambda rows combined; default 65,536, at most 1,048,576).
 
 `inventory_managed_features` reports `details.limit` for `max_entries`, `max_text_bytes`, `max_snapshot_bytes` and `max_metadata_representation_bytes`.
 
+`inspect_windows_minidump` reports `details.limit` for `max_file_bytes`,
+`max_entries` and `max_name_bytes`. The name budget counts cumulative UTF-16LE
+source bytes decoded for recorded module names.
+
 `inspect_uniffi_library` reports `details.limit` for its per-call budgets (`max_file_bytes`, `max_entries`, `max_text_bytes` and `max_structure_bytes`).
 
 `inspect_vsix_package` uses `max_xml_nodes` and `max_json_values` independently of the manifest byte budget. Both default to 1,048,576. The maxima are 1,572,864 XML nodes and 2,097,152 JSON values. A primary document over budget reports `details.limit` and the first excess in `details.reported_limits.lower_bound`. The total is unknown, so `required_value` is absent. See [VSIX limits and failures](../guides/managed/vsix-package.md#limits-and-failures).
@@ -276,6 +284,11 @@ The identity pass has a fixed whole-file ceiling: 4 GiB minus one byte for the
 PE readers and `inspect_macho_function_starts` (their file offsets are 32-bit),
 and 512 MiB for hardening and exports. A file above it is a `file-size`
 refusal naming that fixed allowance, which `max_file_bytes` does not raise.
+When the measured file size fits a JavaScript safe integer,
+`details.reported_limits.observed_file_bytes` gives that size separately from
+the read budget. The same field records the file size for `inspect_plist`,
+`inspect_evtx_archive` and `inspect_nettrace` size refusals. A plist that grows
+past its allowance during a read reports the size observed after the read.
 
 Those readers also report `details.limit` for their per-call inventory budgets:
 `inspect_pe_imports` `max_dlls`, `max_functions` and `max_text_bytes` (decoded
@@ -391,13 +404,22 @@ are runtime-wide, not scoped to a target or an individual connection.
 AgentEnv guest-file admission derives its wire allowance from a quarter of the
 current V8 heap, divided among three simultaneous answer copies. When the
 base64 answer and file envelopes exceed it, `details.refusal.kind` is
-`host_capacity`. Its `effective_value` and `required_value` are wire bytes;
-`derivation` records the heap-quarter source, observed bytes and copy count.
+`host_capacity`. Its `representation` is `wire`. The `effective_value` and
+`required_value` count wire bytes. The `derivation` records the heap-quarter
+source, observed bytes and copy count.
 The refusal keeps `retry_class: "change_first"`. Restart REA with a larger
 Node `--max-old-space-size` (or use it for the next CLI invocation), then retry
 when the resulting allowance covers the answer. This is a launch-derived
 capacity, not a fixed release ceiling or an `update_analysis_settings` control.
 Incorrect guest size reports keep their separate correction guidance.
+
+`measure_build_task` and `check_build_task` read the local task and verifier
+files under the same allowance before starting a solve or recording.
+For these reads, `representation` is `file`. The required size counts bytes
+in the named file, before any encoding.
+Sizes above JavaScript's safe integer range are exact decimal strings.
+Choose a smaller exported bundle or restart REA with a larger Node heap.
+Waiting for another analysis to finish cannot change this allowance.
 
 Check the ASAR inventory error before raising a limit. When
 `inspect_artifact` reports `details.format: "asar"`, `field: "header"` and
@@ -609,8 +631,10 @@ the delivery facts describe how to recover the complete result:
   from another session, or cleared by `reset_investigation`) is refused with
   `-32602`. A record whose escaped read is too large for one response on
   the connection (`REA_MCP_MAX_RESPONSE_BYTES`, or REA's single-string
-  limit) gets no link, and a read of it is refused with `-32600` and
-  `data.next`, the cursor. `data.constraint` names the limit it crossed:
+  limit) gets no link, and a read of it is refused with `-32600`.
+  `data.next` names a paging call or bundle export when the session offers
+  that recovery. Bundle export requires a destination path. `data.constraint`
+  names the limit it crossed:
   `receive-buffer` for the response budget, or `string-length` for REA's
   single-string limit, which no response budget raises. The link and the
   read use the same check.
@@ -826,7 +850,7 @@ It has four variants. Each one projects under `details.refusal` with the
 | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `fixed_ceiling`      | `fixedAllowanceOptions(name, kind, { limit, unit, narrowing })`, or an artifact reader's `artifactFixedLimitFailure(allowance, outcome)` | `allowance`, `allowance_kind`, `limit`, `unit`, `narrowing`                                                                                         |
 | `adjustable_budget`  | an `AnalysisSettingLimit`, or a `control_kind: "parameter"` limit, bound as `limit`                                                      | `control`, `setting` and `source` (settings only), `effective_value`, `unit`, `range`, `default_value` (parameters only), optional `required_value` |
-| `host_capacity`      | an `AnalysisResourceConstraintError` option `hostCapacity: { effectiveBytes, requiredBytes, derivation, recovery: "node-heap-startup" }` | `effective_value`, `required_value`, `unit`, `derivation`, `recovery`, `applies_at`                                                                 |
+| `host_capacity`      | an `AnalysisResourceConstraintError` option `hostCapacity` with the byte representation, both sizes, derivation and startup recovery     | `representation`, `effective_value`, `required_value`, `unit`, `derivation`, `recovery`, `applies_at`                                               |
 | `ambiguous_selector` | `AnalysisInputError` option `ambiguousSelector: { field, candidates }`                                                                   | `field`, `candidates`                                                                                                                               |
 
 Presentation is total over these variants. Typed refusal guidance takes precedence over authored `remediationAction`, and `limit` is mutually exclusive with a free-text `remediationAction` in resource-constraint error options (except for environment-controlled limits where the type permits an explicit remediation note). The variant names the recovery:

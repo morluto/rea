@@ -305,7 +305,22 @@ it("honors elapsed deadlines on reply and dequeue before their timers run", asyn
   const next = queue.run(3, "echo", {}, {});
   clock.mockReturnValue(20);
 
+  expect(queue.activity()).toEqual({
+    requestId: 1,
+    operation: "echo",
+    callerState: "waiting",
+    elapsedMs: 20,
+    queuedRequests: 2,
+  });
   expect(queue.accept(1, ok("late"))).toBe(true);
+  clock.mockReturnValue(23);
+  expect(queue.activity()).toEqual({
+    requestId: 3,
+    operation: "echo",
+    callerState: "waiting",
+    elapsedMs: 3,
+    queuedRequests: 0,
+  });
   await expect(active).resolves.toMatchObject({
     ok: false,
     error: { _tag: "HopperTimeoutError", requestId: 1, providerState: "busy" },

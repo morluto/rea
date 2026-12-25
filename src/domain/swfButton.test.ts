@@ -7,6 +7,14 @@ import {
 import { DEFAULT_SWF_READER_LIMITS } from "./artifactReaderLimits.js";
 import { createSwfDecoder } from "./swfMovie.js";
 
+const decodeButton2 = (button: readonly number[]) => {
+  const bytes = swfMovie([swfTag(34, Buffer.from(button))]);
+  const decoder = createSwfDecoder(bytes.length, DEFAULT_SWF_READER_LIMITS);
+  if (!decoder.ok) return decoder;
+  const written = decoder.value.write(bytes);
+  return written.ok ? decoder.value.finish() : written;
+};
+
 const decode = (button: readonly number[]) => {
   const bytes = swfMovie([
     swfTag(7, Buffer.from(button)),
@@ -99,5 +107,63 @@ describe("DefineButton records and release actions", () => {
       ok: false,
       error: { kind: "malformed" },
     });
+  });
+});
+
+describe("DefineButton2 records without actions", () => {
+  const header = [5, 0, 0, 0, 0];
+  const record = [1, 2, 0, 1, 0, 0, 0];
+
+  it("requires a terminator even after a complete record", () => {
+    expect(decodeButton2([...header, ...record])).toMatchObject({
+      ok: false,
+      error: { kind: "malformed" },
+    });
+  });
+
+  it("accepts terminated empty and nonempty record lists", () => {
+    expect(decodeButton2([...header, 0])).toMatchObject({ ok: true });
+    expect(decodeButton2([...header, ...record, 0])).toMatchObject({
+      ok: true,
+    });
+  });
+});
+
+describe("DefineButton2 records before actions", () => {
+  const record = [1, 1, 0, 1, 0, 0, 0];
+  const rollOver = [0, 0, 1, 0, 7, 0];
+  const withActions = (records: readonly number[]) =>
+    decodeButton2([5, 0, 0, 3 + records.length, 0, ...records, 0, ...rollOver]);
+
+  it.each([
+    ["a reserved record flag", [0xc0]],
+    ["an early terminator", [0, ...record.slice(1)]],
+    ["a color transform crossing the terminator", record.slice(0, -1)],
+    ["a missing blend mode", [0x21, ...record.slice(1)]],
+    ["an incomplete filter list", [0x11, ...record.slice(1), 1, 1, 0]],
+  ])("rejects %s before the action offset", (_, records) => {
+    expect(withActions(records)).toMatchObject({
+      ok: false,
+      error: { kind: "malformed" },
+    });
+  });
+
+  it.each([
+    ["no records", []],
+    ["one record", record],
+    ["multiple records", [...record, 0x31, ...record.slice(1), 0, 14]],
+  ])("keeps the rollOver action after %s", (_, records) => {
+    const result = withActions(records);
+    if (!result.ok) throw new Error(result.error.message);
+    if (!("scripts" in result.value)) throw new Error("Missing action lists");
+    expect(result.value.scripts).toMatchObject([
+      {
+        metadata: {
+          tag_code: 34,
+          button: { character_id: 5, conditions: 1, events: ["rollOver"] },
+          reconstruction: { status: "inferred", source: "stop();" },
+        },
+      },
+    ]);
   });
 });

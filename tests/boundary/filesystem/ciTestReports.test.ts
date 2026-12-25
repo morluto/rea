@@ -1199,7 +1199,13 @@ const readPackageScripts = async () =>
 
 it("keeps CI scripts launched by node --run free of npm lifecycle hooks", async () => {
   const scripts = await readPackageScripts();
-  for (const command of ["lint:comments", "test:ci:merge", "verify:package"]) {
+  for (const command of [
+    "lint:comments",
+    "test:ci:merge",
+    "test:ci:shard:run",
+    "test:fast",
+    "verify:package",
+  ]) {
     expect(scripts[command]).toBeTruthy();
     expect(scripts[`pre${command}`]).toBeUndefined();
     expect(scripts[`post${command}`]).toBeUndefined();

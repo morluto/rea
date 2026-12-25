@@ -1,3 +1,4 @@
+import { cliOutcomeFromProjection } from "../cliLogging.js";
 import type { Logger } from "pino";
 import type { Evidence } from "../domain/evidence.js";
 import type { CliInstance } from "./types.js";
@@ -7,7 +8,7 @@ import {
   evidenceBundleOption,
   runEvidenceInputCommand,
 } from "./evidenceInputCommand.js";
-import { publishCliAnalysisEvidence } from "./analysisEvidenceDelivery.js";
+import { publishCliEvidenceOutcome } from "./analysisEvidenceDelivery.js";
 
 export const registerStaticObservedEndpointsCommand = (
   cli: CliInstance,
@@ -46,7 +47,7 @@ export const registerStaticObservedEndpointsCommand = (
           return { ok: true, value: compared.value.evidence };
         },
       );
-      return publishCliAnalysisEvidence(result, {
+      return publishCliEvidenceOutcome(cliOutcomeFromProjection(result), {
         operation,
         signal,
         ...delivery,

@@ -1,9 +1,19 @@
 import { BinaryReader } from "./binaryContainer.js";
-import type { SwfImageMetadata } from "./formatMetadata/swfMetadata.js";
+import type {
+  SwfImageMetadata,
+  SwfImageAlphaMetadata,
+} from "./formatMetadata/swfMetadata.js";
 import { hasPngSignature, readPngHeaderDimensions } from "./pngHeader.js";
 
 export interface SwfImage {
   readonly metadata: SwfImageMetadata;
+  readonly bytes: Buffer;
+  readonly alpha?: OpacityPlane;
+  readonly alphaPng?: OpacityPlane;
+}
+
+interface OpacityPlane {
+  readonly metadata: SwfImageAlphaMetadata;
   readonly bytes: Buffer;
 }
 
@@ -77,22 +87,23 @@ const imageFormat = (image: Buffer, version: number) => {
   if (image.subarray(0, gif.length).equals(gif)) return "gif";
   return;
 };
+
 export const readSwfImage = (
+  code: 21 | 35 | 90,
   bytes: Buffer,
   tagOffset: number,
   payloadOffset: number,
   version: number,
 ): SwfImage => {
-  const character_id =
-    bytes.length < 2
-      ? null
-      : new BinaryReader(bytes, true, "swf").u16(0) || null;
+  const reader = new BinaryReader(bytes, true, "swf");
+  const character_id = bytes.length < 2 ? null : reader.u16(0) || null;
   const metadata = {
     kind: "swf-image",
-    tag_code: 21,
+    tag_code: code,
     character_id,
     normalized_tag_offset: tagOffset,
     normalized_payload_offset: payloadOffset,
+    ...(code === 90 && bytes.length >= 8 ? { deblock_raw: reader.u16(6) } : {}),
   } as const;
   const raw = (conversion: "malformed" | "unsupported"): SwfImage => ({
     bytes,
@@ -104,15 +115,19 @@ export const readSwfImage = (
       height: null,
     },
   });
-  if (!character_id || bytes.length === 2) return raw("malformed");
+  const header = code === 21 ? 2 : code === 35 ? 6 : 8;
+  if (!character_id || bytes.length <= header) return raw("malformed");
+  const end = code === 21 ? bytes.length : header + reader.u32(2);
+  if (end === header || end > bytes.length) return raw("malformed");
+  const encoded = bytes.subarray(header, end);
   const start =
-    version < 8 &&
-    bytes.subarray(2, 2 + legacyPrefix.length).equals(legacyPrefix)
-      ? 6
-      : 2;
-  const image = bytes.subarray(start);
+    version < 8 && encoded.subarray(0, legacyPrefix.length).equals(legacyPrefix)
+      ? header + 4
+      : header;
+  const image = bytes.subarray(start, end);
   const format = imageFormat(image, version);
   if (!format) return raw("unsupported");
+  if (end < bytes.length && format !== "jpeg") return raw("malformed");
   const dimensions = imageSize(image, format);
   if (!dimensions) return raw("malformed");
   return {
@@ -124,5 +139,21 @@ export const readSwfImage = (
       conversion: "embedded",
       image_format: format,
     },
+    ...(code !== 21 && end < bytes.length
+      ? {
+          alpha: {
+            bytes: bytes.subarray(end),
+            metadata: {
+              kind: "swf-image-alpha",
+              encoding: "zlib",
+              tag_code: code,
+              character_id,
+              normalized_tag_offset: tagOffset,
+              normalized_payload_offset: payloadOffset + end,
+              ...dimensions,
+            },
+          },
+        }
+      : {}),
   };
 };

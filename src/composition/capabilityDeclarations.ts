@@ -66,6 +66,7 @@ import {
   FIRMWARE_MMIO_PROVIDER,
   FIRMWARE_VECTOR_TABLE_PROVIDER,
   WEB_SCRIPT_EXPORT_PROVIDER,
+  WINDOWS_MINIDUMP_PROVIDER,
   WINDOWS_SHORTCUT_PROVIDER,
 } from "../domain/investigationProviders.js";
 import { SQLITE_PROVIDER_IDENTITY } from "../domain/sqlite/SqliteProviderIdentity.js";
@@ -536,6 +537,10 @@ export const CAPABILITY_DECLARATIONS = {
   labviewArtifact: singleOperation(
     LABVIEW_PROVIDER_IDENTITY,
     "inspect_labview_artifact",
+  ),
+  windowsMinidump: singleOperation(
+    WINDOWS_MINIDUMP_PROVIDER,
+    "inspect_windows_minidump",
   ),
   windowsShortcut: singleOperation(
     WINDOWS_SHORTCUT_PROVIDER,

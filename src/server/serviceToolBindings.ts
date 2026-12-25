@@ -404,7 +404,11 @@ const SERVICE_TOOL_BINDINGS = {
           if (!ready.ok) return ready;
           const inspected = await service.inspect(input, options);
           return inspected.ok
-            ? delivery.projectEvidence(parameters, inspected.value)
+            ? delivery.projectEvidence(
+                parameters,
+                inspected.value,
+                options.signal,
+              )
             : inspected;
         },
       },
@@ -713,7 +717,11 @@ const SERVICE_TOOL_BINDINGS = {
           if (!ready.ok) return ready;
           const inspected = await service.inspect(input, options);
           return inspected.ok
-            ? delivery.projectEvidence(parameters, inspected.value)
+            ? delivery.projectEvidence(
+                parameters,
+                inspected.value,
+                options.signal,
+              )
             : inspected;
         },
       },
