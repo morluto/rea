@@ -1202,6 +1202,7 @@ it.each(["identify_flutter_build", "inspect_dart_aot"] as const)(
     });
     expect(projected.details?.reported_limits).toEqual({
       max_expanded_bytes: 256 * 1024 ** 2,
+      required_expanded_bytes: 300 * 1024 ** 2,
     });
   },
 );
