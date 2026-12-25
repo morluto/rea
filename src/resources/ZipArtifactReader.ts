@@ -388,8 +388,7 @@ export class ZipArtifactReader implements ArtifactReader {
     this.#assertOpen(signal);
     let index = 0;
     let expansionBudget: Budget | undefined;
-    let prefixedMembers = 0;
-    let backslashMembers = 0;
+    const paths = new ZipMemberPaths(this.memberNames);
     const records: ZipListingRecord[] = [];
     let manifest: ZipJarManifest | null | undefined;
     const enumeration = this.#directoryRecords(signal);
@@ -406,12 +405,7 @@ export class ZipArtifactReader implements ArtifactReader {
             declaredEntries,
           );
         records.push(zipListingRecord(entry));
-        const metadata = projectZipEntry(
-          entry,
-          index++,
-          this.format,
-          this.memberNames,
-        );
+        const metadata = projectZipEntry(entry, index++, this.format, paths);
         const stored = metadata && this.#entries.get(metadata.adapterKey);
         const candidate =
           this.format === "jar" && isJarManifestName(entry.rawFilename)
@@ -419,12 +413,6 @@ export class ZipArtifactReader implements ArtifactReader {
             : undefined;
         if (candidate) manifest = manifest === undefined ? candidate : null;
         if (metadata === undefined) continue;
-        const { path, sourcePath } = metadata;
-        if (sourcePath !== undefined) {
-          if (/^\.[\\/]/u.test(sourcePath)) prefixedMembers += 1;
-          if (sourcePath.includes("\\") && !path.includes("\\"))
-            backslashMembers += 1;
-        }
         if (
           metadata.kind === "file" &&
           !metadata.encrypted &&
@@ -475,14 +463,6 @@ export class ZipArtifactReader implements ArtifactReader {
           this.#assertOpen(signal);
           return this.#source.readUint8Array(at, length);
         },
-        [
-          ...(prefixedMembers === 0
-            ? []
-            : [currentDirectoryPrefixLimitation("ZIP", prefixedMembers)]),
-          ...(backslashMembers === 0
-            ? []
-            : [backslashSeparatorLimitation(backslashMembers)]),
-        ],
       );
       this.#assertOpen(signal);
       await this.#source.verify();
@@ -497,7 +477,7 @@ export class ZipArtifactReader implements ArtifactReader {
         await this.#source.verify();
         this.#jarManifest = { ...observed, stored_name_overrides: "recorded" };
       }
-      options?.onCoverage?.(coverage);
+      options?.onCoverage?.(paths.withLimitations(coverage));
     } finally {
       this.#enumerations.delete(enumeration);
       await enumeration.return();
@@ -706,7 +686,6 @@ export const zipReaderListingCoverage = async (
   records: readonly ZipListingRecord[],
   fileSize: number,
   read: (offset: number, length: number) => Promise<Uint8Array>,
-  nameLimitations: readonly string[] = [],
 ): Promise<ArtifactReaderTraversal> => {
   const { directoryOffset, directoryLength, comment } = reader;
   const signatureLength = reader.digitalSignature?.length;
@@ -745,7 +724,7 @@ export const zipReaderListingCoverage = async (
       members.status === "complete" && tail.length === 0
         ? "complete"
         : "unknown",
-    limitations: [...members.limitations, ...tail, ...nameLimitations],
+    limitations: [...members.limitations, ...tail],
   };
 };
 
@@ -763,7 +742,16 @@ const mayContainMultibyteBackslash = (entry: Entry): boolean =>
     (byte, index, bytes) => byte === 0x5c && (bytes[index - 1] ?? 0) >= 0x80,
   );
 
-const windowsFolderPath = (entry: Entry, name: string): string => {
+const windowsFolderPath = (
+  entry: Entry,
+  name: string,
+):
+  | {
+      readonly path: string;
+      readonly directory: boolean;
+      readonly prefixed: boolean;
+    }
+  | undefined => {
   if (
     entry.versionMadeBy >>> 8 !== ZIP_FAT_HOST ||
     !name.includes("\\") ||
@@ -771,41 +759,84 @@ const windowsFolderPath = (entry: Entry, name: string): string => {
     absoluteArtifactPathBasename(name) !== undefined ||
     mayContainMultibyteBackslash(entry)
   )
-    return name;
-  const path = name.replaceAll("\\", "/");
-  const directory = path.endsWith("/");
-  const segments = withoutCurrentDirectoryPrefix(path).split("/");
+    return undefined;
+  const separated = name.replaceAll("\\", "/");
+  const directory = separated.endsWith("/");
+  const path = withoutCurrentDirectoryPrefix(separated);
+  const segments = path.split("/");
   if (directory) segments.pop();
   return (directory && entry.uncompressedSize > 0) ||
     segments.some((segment) => ["", ".", ".."].includes(segment))
-    ? name
-    : path;
+    ? undefined
+    : { path, directory, prefixed: path !== separated };
 };
+
+class ZipMemberPaths {
+  #forwardPrefixes = 0;
+  #backslashPrefixes = 0;
+  #backslashMembers = 0;
+
+  constructor(private readonly policy: ZipMemberNames) {}
+
+  withLimitations(coverage: ArtifactReaderTraversal): ArtifactReaderTraversal {
+    if (this.#forwardPrefixes === 0 && this.#backslashMembers === 0)
+      return coverage;
+    const limitations = [...coverage.limitations];
+    if (this.#forwardPrefixes > 0)
+      limitations.push(
+        currentDirectoryPrefixLimitation("ZIP", this.#forwardPrefixes),
+      );
+    if (this.#backslashPrefixes > 0)
+      limitations.push(
+        currentDirectoryPrefixLimitation("ZIP", this.#backslashPrefixes, ".\\"),
+      );
+    if (this.#backslashMembers > 0)
+      limitations.push(backslashSeparatorLimitation(this.#backslashMembers));
+    return { ...coverage, limitations };
+  }
+
+  resolve(entry: Entry):
+    | {
+        readonly sourcePath: string;
+        readonly path: string;
+        readonly kind: ArtifactEntry["kind"];
+      }
+    | undefined {
+    const sourcePath = zipEntryPath(entry);
+    const windows =
+      this.policy === "windows-folders"
+        ? windowsFolderPath(entry, sourcePath)
+        : undefined;
+    const path = windows?.path ?? withoutCurrentDirectoryPrefix(sourcePath);
+    const kind = entry.symlink
+      ? "symlink"
+      : entry.directory || (windows?.directory ?? sourcePath.endsWith("/"))
+        ? "directory"
+        : "file";
+    if (kind === "directory" && (path === "" || path === "." || path === "/"))
+      return undefined;
+    if (windows) {
+      this.#backslashMembers += 1;
+      if (windows.prefixed) this.#backslashPrefixes += 1;
+    } else if (path !== sourcePath) this.#forwardPrefixes += 1;
+    return { path, sourcePath, kind };
+  }
+}
 
 const projectZipEntry = (
   entry: Entry,
   index: number,
   format: ZipPackageFormat,
-  memberNames: ZipMemberNames,
+  paths: ZipMemberPaths,
 ): ArtifactEntry | undefined => {
-  const sourcePath = zipEntryPath(entry);
-  const separatorPath =
-    memberNames === "windows-folders"
-      ? windowsFolderPath(entry, sourcePath)
-      : sourcePath;
-  const kind = entry.symlink
-    ? "symlink"
-    : entry.directory || separatorPath.endsWith("/")
-      ? "directory"
-      : "file";
+  const member = paths.resolve(entry);
+  if (member === undefined) return undefined;
+  const { path, sourcePath, kind } = member;
   const storedName =
     format === "jar" &&
     (entry.extraFieldUnicodePath?.valid === true || !entry.filenameUTF8)
       ? decodeUtf8PreservingBomOrNull(entry.rawFilename)
       : sourcePath;
-  const path = withoutCurrentDirectoryPrefix(separatorPath);
-  if (kind === "directory" && (path === "" || path === "." || path === "/"))
-    return undefined;
   return {
     path,
     ...(path === sourcePath ? {} : { sourcePath }),

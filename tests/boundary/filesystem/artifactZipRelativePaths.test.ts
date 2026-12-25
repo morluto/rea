@@ -215,8 +215,27 @@ it("omits a current-directory prefix written with a backslash", async () => {
     "sub/data.txt",
   ]);
   expect(limitations).toEqual([
-    expect.stringMatching(/^1 ZIP .* prefix/u),
+    expect.stringContaining(
+      "1 ZIP member name(s) have a leading current-directory prefix (.\\) omitted",
+    ),
     `1 ${BACKSLASH_LIMITATION}`,
+  ]);
+});
+
+it("counts each recorded ZIP prefix once when both spellings lead to the same member path", async () => {
+  const names = ["./sub/data.txt", ".\\.\\sub\\data.txt", "sub\\data.txt"];
+  const { members, limitations } = await memberPaths(await writeHostZip(names));
+  expect(
+    members.map(({ logical_path, source_path }) => [logical_path, source_path]),
+  ).toEqual(names.map((name) => ["sub/data.txt", name]));
+  expect(limitations).toEqual([
+    expect.stringContaining(
+      "1 ZIP member name(s) have a leading current-directory prefix (./) omitted",
+    ),
+    expect.stringContaining(
+      "1 ZIP member name(s) have a leading current-directory prefix (.\\) omitted",
+    ),
+    `2 ${BACKSLASH_LIMITATION}`,
   ]);
 });
 
