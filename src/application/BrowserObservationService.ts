@@ -33,10 +33,12 @@ import {
   type BrowserCaptureComparisonRequest,
 } from "../domain/browserCaptureComparison.js";
 import {
+  isPassiveWebScreenshotInput,
   webScreenshotSchema,
   webScreenshotDiffSchema,
   type CaptureWebScreenshotInput,
   type CompareWebScreenshotsInput,
+  type OwnedCaptureWebScreenshotInput,
 } from "../domain/webScreenshot.js";
 import {
   AnalysisCapabilityUnavailableError,
@@ -47,6 +49,7 @@ import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { err, ok, type Result } from "../domain/result.js";
 import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
 import type { BrowserObservationPort } from "../ports/BrowserObservationPort.js";
+import type { BrowserScenarioCapturePort } from "../ports/BrowserScenarioCapturePort.js";
 import { createBrowserEvidence } from "./BrowserEvidence.js";
 import {
   admitBrowserCaptureComparison,
@@ -185,11 +188,61 @@ const compareResolvedWebCaptures = async (
   }
 };
 
-export const captureWebScreenshot =
-  completedBrowserObservation<CaptureWebScreenshotInput>(
-    "capture_web_screenshot",
-    (provider, input, options) => provider.captureScreenshot(input, options),
-  );
+export const captureWebScreenshot = async (
+  browser: BrowserObservationPort | undefined,
+  input: CaptureWebScreenshotInput,
+  options: ExecutionOptions = {},
+): Promise<Result<Evidence, AnalysisError>> => {
+  const ready = requireBrowser(browser, "capture_web_screenshot", options);
+  if (!ready.ok) return ready;
+  if (!isPassiveWebScreenshotInput(input))
+    return err(
+      new AnalysisInputError("capture_web_screenshot", {}, [
+        {
+          path: ["cdp_endpoint"],
+          reason: "invalid_format",
+          message: "Passive mode requires cdp_endpoint and target_id",
+        },
+      ]),
+    );
+  const captured = await ready.value.captureScreenshot(input, options);
+  return captured.ok
+    ? browserEvidence(
+        "capture_web_screenshot",
+        input,
+        captured.value,
+        ready.value.identity(),
+        options,
+      )
+    : captured;
+};
+
+export const captureOwnedWebScreenshot = async (
+  provider: BrowserScenarioCapturePort | undefined,
+  input: OwnedCaptureWebScreenshotInput,
+  options: ExecutionOptions = {},
+): Promise<Result<Evidence, AnalysisError>> => {
+  if (provider === undefined || provider.captureScreenshot === undefined)
+    return err(
+      new AnalysisCapabilityUnavailableError(
+        "rea-playwright-browser-scenario",
+        "capture_web_screenshot",
+        "browser scenario provider is not configured",
+      ),
+    );
+  if (options.signal?.aborted)
+    return err(cancelledBy("capture_web_screenshot", options.signal));
+  const captured = await provider.captureScreenshot(input, options);
+  return captured.ok
+    ? browserEvidence(
+        "capture_web_screenshot",
+        input,
+        captured.value,
+        provider.identity(),
+        options,
+      )
+    : captured;
+};
 
 export const compareWebScreenshotEvidence = async (
   input: CompareWebScreenshotsInput,

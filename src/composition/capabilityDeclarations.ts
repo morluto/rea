@@ -233,9 +233,10 @@ export const CAPABILITY_DECLARATIONS = {
   },
   browserScenarioCapture: {
     providers: [
-      providerBinding(PLAYWRIGHT_BROWSER_SCENARIO_PROVIDER_IDENTITY, {
-        group: "BROWSER_SCENARIO_TOOL_CONTRACTS",
-      }),
+      providerBinding(PLAYWRIGHT_BROWSER_SCENARIO_PROVIDER_IDENTITY, [
+        "capture_browser_scenario",
+        "capture_web_screenshot",
+      ]),
     ],
   },
   byteEntropy: singleOperation(BYTE_ENTROPY_PROVIDER, "inspect_byte_entropy"),

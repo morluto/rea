@@ -37,13 +37,14 @@ export const observeThroughBrowser =
       input: z.output<Schema>,
       options: { readonly signal: AbortSignal },
     ) => Promise<Result<Evidence, AnalysisError>>,
+    environment?: Readonly<Record<string, string | undefined>>,
   ) =>
   async (_input: unknown, context: ContractCommandContext) => {
     const admitted = admittedContractInput(context);
     if (!admitted.ok) return browserCliError(admitted.error);
     const input = admitted.value as z.output<Schema>;
     const { signal } = context;
-    const provider = await createCliBrowserProvider();
+    const provider = await createCliBrowserProvider(environment);
     return finishAnalysisCommand(
       () => run(provider, input, { signal }),
       {

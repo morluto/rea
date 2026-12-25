@@ -555,6 +555,9 @@ export const createServer = (
         browserObservation: {
           browser: options.browserObservation,
           loadFailure: options.optionalProviderLoadFailures?.browserObservation,
+          scenario: options.browserScenarioCapture,
+          scenarioLoadFailure:
+            options.optionalProviderLoadFailures?.browserScenarioCapture,
         },
       });
       registerServices({

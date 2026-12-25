@@ -238,7 +238,7 @@ export const CLI_COMMAND_REGISTRATIONS = {
     () => import("./webNetworkCaptureCommands.js"),
     "registerWebNetworkCaptureCommands",
   ),
-  advancedBrowser: cliRegistrar(
+  advancedBrowser: cliRegistrarWithEnvironment(
     () => import("./browserAdvancedCommands.js"),
     "registerAdvancedBrowserCommands",
   ),

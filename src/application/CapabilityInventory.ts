@@ -534,10 +534,7 @@ const availabilityFor = (context: AvailabilityContext): Availability => {
   }
   const failure = optionalProviderFailureFor(context);
   if (failure !== undefined)
-    return {
-      reason: "provider_unavailable",
-      remediation: `Adapter ${failure.providerId} could not load: ${failure.reason}. Repair the adapter installation and restart REA; other capabilities remain available.`,
-    };
+    return optionalProviderUnavailableAvailability(failure);
   const workflowAvailability = workflowAvailabilityFor(context);
   if (workflowAvailability !== null) return workflowAvailability;
   const hostDecision = hostAvailability(context);
@@ -547,12 +544,29 @@ const availabilityFor = (context: AvailabilityContext): Availability => {
   return providerAvailability(context);
 };
 
+const optionalProviderUnavailableAvailability = (
+  failure: OptionalProviderLoadFailure,
+): Availability => ({
+  reason: "provider_unavailable",
+  remediation: `Adapter ${failure.providerId} could not load: ${failure.reason}. Repair the adapter installation and restart REA; other capabilities remain available.`,
+});
+
 const optionalProviderFailureFor = ({
   name,
   kind,
   policy,
 }: AvailabilityContext): OptionalProviderLoadFailure | undefined => {
   const failures = policy.optionalProviderLoadFailures;
+  if (name === "capture_web_screenshot") {
+    const observationReady =
+      policy.browserObservationEnabled === true &&
+      failures?.browserObservation === undefined;
+    const scenarioReady =
+      policy.browserScenarioEnabled === true &&
+      failures?.browserScenarioCapture === undefined;
+    if (observationReady || scenarioReady) return undefined;
+    return failures?.browserObservation ?? failures?.browserScenarioCapture;
+  }
   if (name === "capture_browser_scenario")
     return failures?.browserScenarioCapture;
   if (kind === "browser-provider") return failures?.browserObservation;
@@ -884,6 +898,12 @@ const browserProviderAvailability = (
   kind: ToolKind,
   policy: AvailabilityPolicy,
 ): Availability | null => {
+  if (name === "capture_web_screenshot")
+    return configuredProviderAvailability(
+      policy.browserObservationEnabled === true ||
+        policy.browserScenarioEnabled === true,
+      "Start REA with its browser observation or browser scenario provider available.",
+    );
   const scenario = name === "capture_browser_scenario";
   if (!scenario && kind !== "browser-provider") return null;
   return configuredProviderAvailability(

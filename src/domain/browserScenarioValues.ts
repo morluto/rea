@@ -15,43 +15,13 @@ import {
 import {
   browserObservationEndpointSchema,
   browserOriginSchema,
+  browserPageUrlSchema,
   browserResponseStatusSchema,
 } from "./browserObservation.js";
 
 export const scenarioIdentifierSchema = z.string().regex(IDENTIFIER_PATTERN);
 
 export const BROWSER_SCENARIO_START_STEP_ID = "scenario_start";
-
-const browserScenarioBaseUrlSchema = z
-  .string()
-  .min(1)
-  .transform((value, context) => {
-    let url: URL;
-    try {
-      url = new URL(value);
-    } catch (cause: unknown) {
-      // Invalid input is reported through the zod issue.
-      void cause;
-      context.addIssue({
-        code: "custom",
-        message:
-          "Browser URLs must be absolute HTTP(S) URLs, such as https://app.example.test/",
-      });
-      return z.NEVER;
-    }
-    if (
-      (url.protocol !== "http:" && url.protocol !== "https:") ||
-      url.username !== "" ||
-      url.password !== ""
-    ) {
-      context.addIssue({
-        code: "custom",
-        message: "Browser URLs must be HTTP(S) and omit credentials",
-      });
-      return z.NEVER;
-    }
-    return url.toString();
-  });
 
 export const browserScenarioValueSchema = z.discriminatedUnion("source", [
   z.strictObject({
@@ -239,7 +209,7 @@ const requestHeaderSchema = z.strictObject({
 export type BrowserScenarioRequestHeader = z.infer<typeof requestHeaderSchema>;
 
 export const browserScenarioUrlSchema = z.strictObject({
-  url: browserScenarioBaseUrlSchema,
+  url: browserPageUrlSchema,
   query: z.array(queryEntrySchema).default([]),
 });
 export type BrowserScenarioUrl = z.infer<typeof browserScenarioUrlSchema>;

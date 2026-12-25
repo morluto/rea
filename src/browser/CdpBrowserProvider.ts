@@ -44,8 +44,10 @@ import {
   type WebMcpDiscovery,
 } from "../domain/webMcpDiscovery.js";
 import {
+  isPassiveWebScreenshotInput,
   webScreenshotSchema,
   type CaptureWebScreenshotInput,
+  type PassiveCaptureWebScreenshotInput,
   type WebScreenshot,
 } from "../domain/webScreenshot.js";
 import {
@@ -55,6 +57,7 @@ import {
 import { analysisErrorWithCancellation } from "../domain/analysisErrorCancellation.js";
 import { providerCleanupErrorFromFailures } from "../domain/analysisErrorCleanup.js";
 import {
+  AnalysisInputError,
   cancelledBy,
   carriedReason,
   isAborted,
@@ -470,11 +473,22 @@ export class CdpBrowserProvider implements BrowserObservationPort {
     input: CaptureWebScreenshotInput,
     options: ExecutionOptions,
   ): Promise<Result<WebScreenshot, AnalysisError>> {
+    if (!isPassiveWebScreenshotInput(input))
+      return err(
+        new AnalysisInputError("capture_web_screenshot", {}, [
+          {
+            path: ["cdp_endpoint"],
+            reason: "invalid_format",
+            message: "Passive mode requires cdp_endpoint and target_id",
+          },
+        ]),
+      );
+    const passive: PassiveCaptureWebScreenshotInput = input;
     try {
       return ok(
         webScreenshotSchema.parse(
           await withTargetSession(
-            input,
+            passive,
             "capture_web_screenshot",
             options,
             (context) =>

@@ -1215,6 +1215,90 @@ describe("declared contract availability", () => {
       });
   });
 
+  it("keeps capture_web_screenshot available while either browser provider can serve it", () => {
+    const observationFailure = {
+      providerId: "browser-observation",
+      reason: "load failed",
+    };
+    const scenarioFailure = {
+      providerId: "browser-scenario",
+      reason: "load failed",
+    };
+    const screenshot = (
+      policy: Parameters<typeof buildCapabilityInventory>[1],
+    ) => inventory(policy).get("capture_web_screenshot");
+
+    expect(
+      screenshot({
+        processCaptureEnabled: false,
+        browserObservationEnabled: true,
+        browserScenarioEnabled: true,
+        optionalProviderLoadFailures: {
+          browserObservation: observationFailure,
+          browserScenarioCapture: scenarioFailure,
+        },
+      }),
+    ).toMatchObject({
+      available: false,
+      reason: "provider_unavailable",
+      remediation: expect.stringContaining("browser-observation"),
+    });
+    expect(
+      screenshot({
+        processCaptureEnabled: false,
+        browserObservationEnabled: true,
+        browserScenarioEnabled: true,
+        optionalProviderLoadFailures: {
+          browserObservation: observationFailure,
+        },
+      }),
+    ).toMatchObject({ available: true, reason: "available" });
+    expect(
+      screenshot({
+        processCaptureEnabled: false,
+        browserObservationEnabled: true,
+        browserScenarioEnabled: true,
+        optionalProviderLoadFailures: {
+          browserScenarioCapture: scenarioFailure,
+        },
+      }),
+    ).toMatchObject({ available: true, reason: "available" });
+    expect(
+      screenshot({
+        processCaptureEnabled: false,
+        browserObservationEnabled: false,
+        browserScenarioEnabled: true,
+        optionalProviderLoadFailures: {
+          browserScenarioCapture: scenarioFailure,
+        },
+      }),
+    ).toMatchObject({
+      available: false,
+      reason: "provider_unavailable",
+      remediation: expect.stringContaining("browser-scenario"),
+    });
+    expect(
+      screenshot({
+        processCaptureEnabled: false,
+        browserObservationEnabled: true,
+        browserScenarioEnabled: false,
+      }),
+    ).toMatchObject({ available: true, reason: "available" });
+    expect(
+      screenshot({
+        processCaptureEnabled: false,
+        browserObservationEnabled: false,
+        browserScenarioEnabled: false,
+      }),
+    ).toMatchObject({
+      available: false,
+      reason: "provider_missing",
+      remediation: expect.stringContaining(
+        "browser observation or browser scenario provider",
+      ),
+    });
+  });
+
   it("declares an open target only for tools that take no caller-selected file, and reports it as required", () => {
     const activeTarget = TOOL_CONTRACTS.filter(
       (contract) =>

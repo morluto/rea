@@ -6,6 +6,7 @@ import {
   carriedReason,
   isAborted,
 } from "../domain/analysisErrorCore.js";
+import type { BrowserObservationOperation } from "../domain/browserObservationErrors.js";
 
 export const PLAYWRIGHT_NETWORK_READ_TIMEOUT_MS = 5_000;
 
@@ -18,11 +19,12 @@ export const withPlaywrightExecutionBoundary = <Value>(
   timeoutMs: number | undefined,
   signal?: AbortSignal,
   timeoutError: () => AnalysisTimeoutError = () =>
-    new AnalysisTimeoutError(OPERATION, timeoutMs ?? 0),
+    new AnalysisTimeoutError(operation, timeoutMs ?? 0),
+  operation: BrowserObservationOperation = OPERATION,
 ): Promise<Value> => {
   if (timeoutMs !== undefined && timeoutMs <= 0)
     return Promise.reject(timeoutError());
-  if (isAborted(signal)) return Promise.reject(cancelledBy(OPERATION, signal));
+  if (isAborted(signal)) return Promise.reject(cancelledBy(operation, signal));
 
   return new Promise<Value>((resolve, reject) => {
     let settled = false;
@@ -64,7 +66,7 @@ export const withPlaywrightExecutionBoundary = <Value>(
       reject(error);
     };
     const onAbort = (): void => {
-      fail(cancelledBy(OPERATION, carriedReason(signal?.reason)));
+      fail(cancelledBy(operation, carriedReason(signal?.reason)));
     };
     scheduleTimeout();
     if (settled) return;

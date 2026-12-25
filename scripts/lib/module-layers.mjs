@@ -213,6 +213,7 @@ export const ENTRY_FILES = Object.freeze(
         "CdpElectronProvider.ts",
         "IsolatedWebBundleAnalyzer.ts",
         "PlaywrightBrowserScenarioProvider.ts",
+        "PlaywrightOwnedScreenshot.ts",
         "PlaywrightElectronActiveProvider.ts",
         "PlaywrightScenarioSession.ts",
         "WebBundleAnalysisWorkerServer.ts",

@@ -49,7 +49,7 @@ export const registerBrowserCommands = (
         allowed_origins: { description: "Optional exact-origin filter" },
       },
     },
-    observeThroughBrowser(listTargets, listBrowserTargets),
+    observeThroughBrowser(listTargets, listBrowserTargets, environment),
   );
   const inspectPage = contractNamed(BROWSER_TOOL_CONTRACTS, "inspect_web_page");
   registerContractCommand(
@@ -97,7 +97,7 @@ export const registerBrowserCommands = (
             input,
           ),
         );
-      const provider = await createCliBrowserProvider();
+      const provider = await createCliBrowserProvider(environment);
       return deliverCliAnalysisEvidence({
         ...delivery!,
         run: () => inspectWebPage(provider, parsed.data, { signal }),
@@ -135,11 +135,14 @@ export const registerBrowserCommands = (
         },
       },
     },
-    observeThroughBrowser(observeSession, (provider, input, options) =>
-      observeWebSession(provider, input, {
-        ...options,
-        progress: cliProgressReporter,
-      }),
+    observeThroughBrowser(
+      observeSession,
+      (provider, input, options) =>
+        observeWebSession(provider, input, {
+          ...options,
+          progress: cliProgressReporter,
+        }),
+      environment,
     ),
   );
 };

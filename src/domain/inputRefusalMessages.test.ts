@@ -19,7 +19,7 @@ it("names the accepted browser URL form", () => {
   expect(
     messages(browserScenarioUrlSchema, { url: "app.example.test" }),
   ).toEqual([
-    "Browser URLs must be absolute HTTP(S) URLs, such as https://app.example.test/",
+    "Browser page url must be an absolute HTTP(S) URL, such as https://app.example.test/",
   ]);
 });
 
