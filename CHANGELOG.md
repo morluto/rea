@@ -158,6 +158,8 @@
 
 - Report the first nonzero padding byte before an ESP image checksum and mark inventory coverage unknown. [#23549](https://github.com/morluto/rea/issues/23549).
 
+- Report an empty ESP-IDF NVS v2 blob as complete when its index declares zero bytes and zero chunks. A missing declared chunk still makes coverage partial. [#24637](https://github.com/morluto/rea/pull/24637). Thanks @samyyy2311.
+
 - Report data left in uninitialized ESP-IDF NVS pages and in slots marked empty as partial coverage with its first offset, instead of complete. [#24017](https://github.com/morluto/rea/pull/24017). Thanks @Plastic-time.
 
 - Start REA when `REA_IDA_MCP_CONFIG` is invalid. IDA reports the setting to correct and stays unavailable, and every other tool works. [#8821](https://github.com/morluto/rea/issues/8821).
