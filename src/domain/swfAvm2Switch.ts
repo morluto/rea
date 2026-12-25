@@ -54,11 +54,12 @@ export class Avm2Switch {
     if (source.stack.length) throw new ScriptStop("unsupported", source.offset);
   }
 
+  get #continuation() {
+    return this.#exit?.returnsVoid ? undefined : this.#exit?.target;
+  }
+
   get #boundary() {
-    return (
-      this.#arms[this.#index + 1]?.[0] ??
-      (this.#exit?.returnsVoid ? undefined : this.#exit?.target)
-    );
+    return this.#arms[this.#index + 1]?.[0] ?? this.#continuation;
   }
 
   isFinalExit(target: number) {
@@ -127,7 +128,7 @@ export class Avm2Switch {
     return true;
   }
 
-  #skipDeadJump(input: AbcCursor, next?: number) {
+  #skipDeadJump(input: AbcCursor, next?: number, allowNext = false) {
     const jump = input.offset;
     const length = input.reader.bytes.length;
     if (next !== undefined && jump + 4 !== next)
@@ -136,6 +137,7 @@ export class Avm2Switch {
     if (jump + 4 > length) throw new ScriptStop("malformed", jump);
     const target = jump + 4 + input.signed24();
     if (target < 0 || target > length) throw new ScriptStop("malformed", jump);
+    if (allowNext && target === next) return;
     if (this.#end !== undefined && target > this.#end)
       throw new ScriptStop("unsupported", jump);
     if (
@@ -152,6 +154,22 @@ export class Avm2Switch {
     const body = source.statements.splice(this.#mark).join("\n");
     this.#lines.push(...labels, "    " + body.replaceAll("\n", "\n    "));
     return this.#arms[this.#index]?.[0];
+  }
+
+  continueToTest(input: AbcCursor, test: number) {
+    const end = this.#continuation ?? this.#end;
+    if (end === undefined || end >= test) return false;
+    const next = this.#arms[this.#index + 1]?.[0];
+    if (next === undefined) {
+      if (this.#continuation !== input.offset) return false;
+      this.source.emit("continue;");
+      return true;
+    }
+    if (input.offset > next) throw new ScriptStop("malformed", next);
+    if (input.offset < next) this.#skipDeadJump(input, next, true);
+    this.source.emit("continue;");
+    this.#closeArm();
+    return true;
   }
 
   breakTo(input: AbcCursor, target: number) {
