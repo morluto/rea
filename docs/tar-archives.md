@@ -146,7 +146,8 @@ only the last includes the full marker.
 
 Hard links, character and block devices, FIFOs, GNU sparse members (typeflag
 `S` or pax `GNU.sparse.*`) and vendor typeflags are reported as traversal
-omissions, which make coverage `unknown`. A GNU volume label and the
+omissions, which make coverage `unknown`. A pax sparse member is named by its
+`GNU.sparse.name`, not by the `GNUSparseFile.N` placeholder in its header. A GNU volume label and the
 archive's own `./` root carry no occurrence. Pre-POSIX (v7) headers without
 the ustar magic are unsupported.
 

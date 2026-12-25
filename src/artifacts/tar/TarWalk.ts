@@ -491,6 +491,7 @@ export const walkTar = async (
       const memberLimitations = localLimitations;
       const chargedMemberLimitations = chargedLocalLimitations;
       const name =
+        paxValue(global, records, "GNU.sparse.name") ??
         paxValue(global, records, "path") ??
         decodeName(longName ?? header.name, "name", memberLimitations);
       const linkBytes = longLink ?? header.linkname;

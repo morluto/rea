@@ -352,9 +352,42 @@ describe.each([
       { path: "sparse", kind: "unsupported" },
       { path: "partly-cleared", kind: "unsupported" },
       { path: "sparse-again", kind: "unsupported" },
-      { path: "local-sparse", kind: "unsupported" },
+      { path: "sparse-file", kind: "unsupported" },
     ]);
     expect(result.coverage[0]?.status).toBe("complete");
+  });
+
+  it("names a sparse member by its recorded path, not its placeholder", async () => {
+    const sparse = (name: string) => ({
+      "GNU.sparse.major": "1",
+      "GNU.sparse.minor": "0",
+      "GNU.sparse.name": name,
+      "GNU.sparse.realsize": "1048576",
+    });
+    const result = await read(
+      build([
+        {
+          name: "disk/GNUSparseFile.377/image.raw",
+          pax: sparse("./disk/image.raw"),
+          data: "1\n524288\n4\ndata",
+        },
+        {
+          name: "short",
+          pax: {
+            ...sparse("disk/long.raw"),
+            path: "disk/GNUSparseFile.377/long.raw",
+          },
+        },
+        { name: "disk/GNUSparseFile.377/plain", data: "a" },
+      ]),
+    );
+    expect(result.entries.map((entry) => entry.path)).toEqual([
+      "disk/GNUSparseFile.377/plain",
+    ]);
+    expect(result.omissions).toEqual([
+      { path: "disk/image.raw", kind: "unsupported" },
+      { path: "disk/long.raw", kind: "unsupported" },
+    ]);
   });
 
   it("reports devices, FIFOs and hard links as omissions, not members", async () => {

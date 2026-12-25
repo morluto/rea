@@ -2670,6 +2670,8 @@
 
 - Batch reads outside selected byte windows in entropy and printable string scans.
 
+- Name sparse files that tar archives leave out of the inventory by their real path instead of GNU tar's `GNUSparseFile.N` placeholder. Thanks @Plastic-time.
+
 - Reject process event waits outside Node’s timer range before registering them. [#19655](https://github.com/morluto/rea/pull/19655). Thanks @ShuaixinHuang01.
 
 - Reject command timeouts beyond the supported timer range before launching a child process. [#19483](https://github.com/morluto/rea/pull/19483). Thanks @ShuaixinHuang01.
