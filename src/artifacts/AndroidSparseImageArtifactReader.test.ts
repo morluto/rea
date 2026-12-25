@@ -191,3 +191,28 @@ it.each([30, 75])(
     });
   },
 );
+
+it("reports undecoded header extension bytes as unknown coverage", async () => {
+  const bytes = buildAndroidSparseImage({
+    blockSize: 4,
+    fileHeaderSize: 32,
+    chunkHeaderSize: 16,
+    chunks: [{ type: "raw", data: Buffer.from([1, 2, 3, 4]) }],
+  });
+  const snapshot = await scanCanonicalArtifactInventory(
+    await writeCarrier("extended.img", bytes),
+  );
+  expect(snapshot.coverage.status).toBe("unknown");
+  expect(snapshot.limitations).toEqual(
+    expect.arrayContaining([
+      ANDROID_SPARSE_IMAGE_LIMITATIONS.fileHeaderExtra,
+      ANDROID_SPARSE_IMAGE_LIMITATIONS.chunkHeaderExtra,
+    ]),
+  );
+  expect(nodeAt(snapshot, "image.raw")).toMatchObject({
+    size: 4,
+    sha256: createHash("sha256")
+      .update(Buffer.from([1, 2, 3, 4]))
+      .digest("hex"),
+  });
+});

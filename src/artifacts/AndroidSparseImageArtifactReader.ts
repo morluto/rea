@@ -262,7 +262,9 @@ export class AndroidSparseImageArtifactReader implements ArtifactReader {
       coverage: {
         status:
           image.value.trailingBytes === 0 &&
-          image.value.firstReservedDataOffset === null
+          image.value.firstReservedDataOffset === null &&
+          image.value.undecodedFileHeaderBytes === 0 &&
+          image.value.chunkHeaderExtraBytes === 0
             ? "complete"
             : "unknown",
         limitations: image.value.limitations,
