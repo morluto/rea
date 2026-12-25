@@ -655,6 +655,29 @@ it("finishes JSONL after a bounded large record before a missing selection", asy
   expect(output.failed).toBe(false);
 });
 
+it("keeps single fields wrapped inside slices even when the root would unwrap them", async () => {
+  const rows = freezeRecursively([
+    { ["__proto__"]: 0, extra: true },
+    { ["__proto__"]: null },
+    {},
+    { ["__proto__"]: { id: 1 } },
+  ]);
+  const root = await runFilteredCli(rows, "json", "__proto__");
+  const sliced = await runFilteredCli(rows, "json", "[0,].__proto__");
+  expect(JSON.parse(root)).toEqual([
+    0,
+    null,
+    null,
+    { ["__proto__"]: { id: 1 } },
+  ]);
+  expect(JSON.parse(sliced)).toEqual([
+    { ["__proto__"]: 0 },
+    { ["__proto__"]: null },
+    {},
+    { ["__proto__"]: { id: 1 } },
+  ]);
+});
+
 it("does not invent selected JSON members from the object prototype", async () => {
   const value = freezeRecursively({ selected: { present: 7 } });
   const output = await runFilteredCli(value, "json", "selected.__proto__");

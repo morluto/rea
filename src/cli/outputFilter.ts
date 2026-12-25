@@ -1,6 +1,7 @@
 import { appendToMapList } from "../domain/appendToMapList.js";
 import { appendAll } from "../domain/appendAll.js";
 import { err, ok, type Result } from "../domain/result.js";
+import { isRecord, ownField } from "../kernel/isRecord.js";
 
 export type OutputFilterSegment =
   | { readonly key: string }
@@ -169,33 +170,39 @@ export const applyCliOutputFilter = (
     }
     return ok(selected);
   }
+  return projectObjectPaths(value, paths, "root");
+};
+
+const projectSingleField = (
+  value: unknown,
+  key: string,
+  position: "root" | "nested",
+): FilterProjection => {
+  const selected =
+    typeof value === "object" && value !== null
+      ? ownField(value as Record<string, unknown>, key)
+      : undefined;
   if (
-    paths.length === 1 &&
-    paths[0]?.length === 1 &&
-    paths[0][0] !== undefined &&
-    "key" in paths[0][0]
-  ) {
-    const key = paths[0][0].key;
-    if (
-      typeof value !== "object" ||
-      value === null ||
-      !Object.hasOwn(value, key)
-    )
-      return ok(undefined);
-    const selected = (value as Record<string, unknown>)[key];
-    return ok(
-      typeof selected !== "object" || selected === null
-        ? selected
-        : { [key]: selected },
-    );
-  }
-  return projectObjectPaths(value, paths);
+    position === "root" &&
+    (typeof selected !== "object" || selected === null)
+  )
+    return ok(selected);
+  return ok(selected === undefined ? {} : { [key]: selected });
 };
 
 const projectObjectPaths = (
   value: unknown,
   paths: readonly OutputFilterPath[],
+  position: "root" | "nested",
 ): FilterProjection => {
+  const first = paths[0];
+  if (
+    paths.length === 1 &&
+    first?.length === 1 &&
+    first[0] !== undefined &&
+    "key" in first[0]
+  )
+    return projectSingleField(value, first[0].key, position);
   if (typeof value !== "object" || value === null) return ok({});
   const byKey = new Map<string, OutputFilterPath[]>();
   for (const path of paths) {
@@ -228,7 +235,7 @@ const projectChildPaths = (
   return Array.isArray(value) &&
     paths.some((path) => path[0] !== undefined && !("key" in path[0]))
     ? projectArraySlices(value, paths, "index")
-    : projectObjectPaths(value, paths);
+    : projectObjectPaths(value, paths, "nested");
 };
 
 interface FilterInterval {
@@ -247,13 +254,7 @@ const selectImplicitRows = (
   let runStart = 0;
   for (let index = 0; index < source.length; index++) {
     const item = source[index];
-    if (
-      typeof item === "object" &&
-      item !== null &&
-      !Array.isArray(item) &&
-      Object.hasOwn(item, key)
-    )
-      continue;
+    if (isRecord(item) && Object.hasOwn(item, key)) continue;
     if (runStart < index) select(runStart, index, path);
     runStart = index + 1;
     if (Array.isArray(item))
