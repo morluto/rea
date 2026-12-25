@@ -485,6 +485,25 @@ it("selects the real Rizin lane for its gates and every file they import", async
   expect(unselected).toEqual([]);
 });
 
+it("routes offline MCP bindings to their hosted verifier lanes", async () => {
+  expect(
+    await classifyPaths(["src/server/offlineInspectionToolBindings.ts"]),
+  ).toMatchObject({
+    apk_signature: true,
+    apple: true,
+    appleSuites: ["tests", "formats"],
+    evm: true,
+    go_binary: true,
+    recorded_crash: true,
+    sqlite: true,
+    runtime: true,
+    package: false,
+    browser: false,
+    web_runtime: false,
+    web_source_map: false,
+  });
+});
+
 it("reuses only scheduled qualification and preserves every explicit full request", async () => {
   const { directory, base } = await fixture();
   const reused = await classify(directory, base, base, "schedule", false, true);
