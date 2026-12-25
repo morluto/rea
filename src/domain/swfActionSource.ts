@@ -95,6 +95,38 @@ const variable = (name: string, bindings: ActionBindings, offset: number) => {
   return name;
 };
 
+const globalRegisters = ["register0", "register1", "register2", "register3"];
+const timelineNames = new Set(["this", "_root", "_parent", "_global"]);
+
+const member = (
+  receiver: ScriptValue,
+  key: ScriptValue,
+  bindings: ActionBindings,
+  offset: number,
+) => {
+  const name = bindings.caseInsensitive
+    ? key.literal?.toLowerCase()
+    : key.literal;
+  const dynamic =
+    name === undefined &&
+    typeof key.operand !== "number" &&
+    (!bindings.parent ||
+      timelineNames.has(
+        bindings.caseInsensitive ? receiver.text.toLowerCase() : receiver.text,
+      ));
+  if (dynamic || (name !== undefined && globalRegisters.includes(name))) {
+    let script = bindings;
+    while (script.parent) script = script.parent;
+    for (const register of globalRegisters) {
+      if (!dynamic && name !== register) continue;
+      if (script.unavailable.has(register))
+        throw new ScriptStop("unsupported", offset);
+      script.references.add(register);
+    }
+  }
+  return `(${receiver.text})[${key.text}]`;
+};
+
 const pushOperand = (
   source: ScriptExpressions,
   text: string,
@@ -265,7 +297,7 @@ const readCall = (
     } else {
       if (name.literal === undefined)
         throw new ScriptStop("unsupported", offset);
-      callee = `(${receiver.text})[${name.text}]`;
+      callee = member(receiver, name, bindings, offset);
     }
   } else callee = variable(identifier(name, offset), bindings, offset);
   const args = literalList(source);
@@ -315,7 +347,7 @@ const readAction = (
     const key = source.pop();
     const target =
       code === 0x3a
-        ? `(${source.pop().text})[${key.text}]`
+        ? member(source.pop(), key, bindings, offset)
         : bindingName(
             variable(identifier(key, offset), bindings, offset),
             offset,
@@ -361,11 +393,12 @@ const readAction = (
     };
   } else if (code === 0x4e) {
     const key = source.pop();
-    source.push(`(${source.pop().text})[${key.text}]`);
+    source.push(member(source.pop(), key, bindings, offset));
   } else if (code === 0x4f) {
     const value = source.pop();
     const key = source.pop();
-    source.emit(`(${source.pop().text})[${key.text}] = ${value.text};`);
+    const field = member(source.pop(), key, bindings, offset);
+    source.emit(`${field} = ${value.text};`);
   } else throw new ScriptStop("unsupported", offset);
   return undefined;
 };
@@ -813,7 +846,7 @@ export const inferAvm1 = (
     };
     return translate(0, bytes.length, 0, [], "script", {
       registers: new Map(),
-      limit: 3,
+      limit: globalRegisters.length - 1,
       parameters: new Set(),
       unavailable: new Set(),
       references: new Set(),

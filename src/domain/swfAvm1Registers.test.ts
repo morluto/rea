@@ -438,6 +438,57 @@ it("declines name collisions on either side of the first script store", () => {
     expect(infer([...use, ...write])).toMatchObject({ status: "unsupported" });
   }
 });
+it("does not let a timeline property replace a saved register or vice versa", () => {
+  const save = [...literal("saved"), ...store(0), 0x17];
+  const key = [...literal("this"), 0x1c, ...literal("register0")];
+  const none = [0x96, 5, 0, 7, 0, 0, 0, 0];
+  for (const use of [
+    [...key, ...literal("field"), 0x4f],
+    [...key, 0x4e, 0x26],
+    [...key, 0x3a, 0x17],
+    [...none, ...key, 0x52, 0x17],
+    [...none, ...key, 0x53, 0x17],
+    [...literal("_root"), 0x1c, ...literal("field"), 0x1c, 0x4e, 0x26],
+    fn(1, 0, [], [...key, 0x4e, 0x3e]),
+  ]) {
+    for (const code of [
+      [...save, ...use],
+      [...use, ...save],
+    ]) {
+      expect(infer([...code, ...read(0), 0x26])).toMatchObject({
+        status: "unsupported",
+      });
+    }
+  }
+});
+it("reserves only matching timeline names and follows the movie's case rules", () => {
+  const save = [...literal("saved"), ...store(0), 0x17];
+  const field = (name: string) => [
+    ...literal("_root"),
+    0x1c,
+    ...literal(name),
+    0x4e,
+    0x26,
+  ];
+  const use = field("REGISTER0");
+  expect(infer([...save, ...use])).toMatchObject({ status: "inferred" });
+  expect(infer([...save, ...field("register1")])).toMatchObject({
+    status: "inferred",
+  });
+  expect(
+    inferAvm1(Buffer.from([...save, ...use, 0]), 6, new Budget(8192)),
+  ).toMatchObject({ status: "unsupported" });
+  expect(
+    infer(
+      fn(
+        2,
+        0,
+        [],
+        [...literal("local"), ...store(1), 0x17, ...field("register1")],
+      ),
+    ),
+  ).toMatchObject({ status: "inferred" });
+});
 it("checks the spelling of register names using the movie version", () => {
   const write = [...literal("x"), ...store(0), 0x17];
   const use = [...literal("Register0"), 0x1c, 0x26];

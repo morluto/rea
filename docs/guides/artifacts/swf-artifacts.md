@@ -307,7 +307,9 @@ exit check inside `while (true)` so they run on every pass.
 SWF 5 and later have four global registers, numbered 0 through 3. REA tracks
 a value after an unconditional store in the same action list. A startup
 script can save a value in `register0` without sharing that binding with a
-nested function or another script.
+nested function or another script. A generated name can also be a property
+on the timeline. REA skips the listing if a member access would collide
+with the name or if a computed timeline key could refer to it.
 
 The reader declines untracked reads, writes to preloaded values and name
 collisions. It also stops when name-based access to a
