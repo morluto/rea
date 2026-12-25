@@ -1620,6 +1620,32 @@ without abandoning host resources. REA does not
 launch or own the selected application. UI actions may change application data
 or trigger network activity.
 
+Read a saved `capture_native_ui_scenario` Evidence record without interacting
+with the application. Pass either request to `inspect_analysis_view` over MCP
+or save it as `request.json` and run `rea inspect-analysis-view request.json --json`.
+
+```json
+{
+  "source": { "kind": "evidence-file", "path": "/absolute/scenario.json" },
+  "view": { "kind": "summary" }
+}
+```
+
+For step pages, replace `view` with
+`{"kind":"native-ui-scenario","offset":0,"limit":10}`. Follow
+`coverage.next_offset` through recorded order. Each item keeps the original
+index, recognized action (otherwise null), outcome and before/after counts.
+A null `after` means no snapshot was recorded. A zero node count describes
+only retained nodes. Check the capture flags, which are null if unrecorded.
+
+The summary separates the first failed or cancelled step from the first
+step with a missing after snapshot, truncation, a reported gap or a missing
+requested screenshot. It reports the initial snapshot separately and counts
+after snapshots once, since each can recur as the next step's before snapshot.
+Both views keep the original file identity and its display path when available.
+Use the parent Evidence for window details, input text, images and gap reasons.
+A standalone `partial_observation` needs an Evidence envelope to be a source.
+
 ## Windows read-only process sampling
 
 `sample_windows_process` / `rea sample-windows-process <pe-executable> --pid <pid>`
@@ -2214,6 +2240,34 @@ Inspect `searched` for page coverage and skipped uninitialized blocks. A
 missing match does not establish absence from uninitialized or excluded memory.
 See [Ghidra byte search](../../providers/ghidra-provider.md#masked-byte-search) for mask and coverage
 semantics. This query never executes or modifies target bytes.
+
+## Find a function in another build
+
+After an update, a function you already know usually has a new address. To find
+it with Ghidra:
+
+1. Open the old build and call `derive_byte_signature` with the function's entry
+   address. Bytes that encode addresses are left open, so the signature still
+   matches after code moves.
+2. If `status` is `ambiguous`, the function looks like the places in
+   `competing`. Raise `max_length` if `limited_by` is `max_length`, or use a more
+   distinctive address inside the function.
+3. Open the new build and pass `pattern` to `search_bytes`, with `mask` if it is
+   not null.
+
+One match is the function's new address. Several matches are candidates to check
+by hand. No match means that these instructions changed, or are outside searched
+memory; it does not show that the function was removed. The search result lists
+skipped blocks.
+
+A match shows that the first instructions are the same, not the whole function.
+Compare both versions with `analyze_function` and `compare_functions` before you
+carry a finding over. REA does not copy names to the new build; use
+`set_addresses_names` for that.
+
+In the CLI, run `rea derive-byte-signature ./old 0x401000 --provider ghidra`,
+then `rea search-bytes ./new PATTERN --provider ghidra`. Add `--mask MASK` if
+the signature has a mask.
 
 ## Find code that uses a constant
 

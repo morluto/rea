@@ -233,8 +233,8 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
           (presented.inputSchema ?? config.inputSchema)["~standard"].jsonSchema,
         ),
       },
-      this.scopedTool(name, config.inputSchema, (input) =>
-        catalog.discover(input),
+      this.scopedTool(name, config.inputSchema, (input, { mcpReq }) =>
+        catalog.discover(input, mcpReq.signal),
       ),
     );
     const catalog: ProgressiveToolCatalog = new ProgressiveToolCatalog(
