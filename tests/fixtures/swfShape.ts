@@ -34,15 +34,18 @@ export const swfShape = (
     curved = false,
     fill = 0,
     paint = Buffer.alloc(0),
+    extraFill = Buffer.alloc(0),
     rule = 0,
   } = {},
 ) => {
   const alpha = code === 2 || code === 22 ? [] : [128];
   const top = curved ? -50 : 0;
+  const fillBits = extraFill.length ? 2 : 1;
   const records =
     (stroke ? "001" : "000") +
     (reverse ? "010" : "100") +
-    (stroke ? "11" : "1") +
+    bits(1, fillBits) +
+    (stroke ? "1" : "") +
     (curved ? curve : line(false, 1000)) +
     line(true, 600) +
     line(false, -1000) +
@@ -54,8 +57,9 @@ export const swfShape = (
       Buffer.of(41, 0),
       rect(top, stroke ? 20 : 0),
       ...(code === 83 ? [rect(top, 0), Buffer.of(rule)] : []),
-      Buffer.of(1, fill),
+      Buffer.of(extraFill.length ? 2 : 1, fill),
       paint.length ? paint : Buffer.from([20, 100, 180, ...alpha]),
+      extraFill,
       stroke
         ? Buffer.from([
             1,
@@ -68,7 +72,7 @@ export const swfShape = (
             ...alpha,
           ])
         : Buffer.of(0),
-      Buffer.of(stroke ? 0x11 : 0x10),
+      Buffer.of((fillBits << 4) | Number(stroke)),
       pack(records),
     ]),
   );
@@ -77,7 +81,14 @@ export const swfShape = (
 export const gradientShape = (
   code: 2 | 22 | 32 | 83,
   fill: number,
-  { mode = 2, first = 0, last = 255, focal = 0, rotate = false } = {},
+  {
+    mode = 2,
+    first = 0,
+    last = 255,
+    focal = 0,
+    rotate = false,
+    unused = false,
+  } = {},
 ) => {
   const matrix = pack(
     "1" +
@@ -104,8 +115,11 @@ export const gradientShape = (
   ]);
   const focus = Buffer.alloc(fill === 0x13 ? 2 : 0);
   if (focus.length) focus.writeInt16LE(focal);
-  return swfShape(code, {
-    fill,
-    paint: Buffer.concat([matrix, colors, focus]),
-  });
+  const paint = Buffer.concat([matrix, colors, focus]);
+  return swfShape(
+    code,
+    unused
+      ? { extraFill: Buffer.concat([Buffer.of(fill), paint]) }
+      : { fill, paint },
+  );
 };

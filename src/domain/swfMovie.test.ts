@@ -403,6 +403,7 @@ it.each([
   [83, 0x12, { mode: 0x22 }],
   [83, 0x13, { mode: 0xc2 }],
   [83, 0x13, { focal: 257 }],
+  [83, 0x13, { focal: 257, unused: true }],
   [83, 0x10, { first: 100, last: 50 }],
 ] as const)(
   "retains invalid gradient data as raw bytes %#",
@@ -414,6 +415,23 @@ it.each([
     expect(parsed.value.shapes[0]!.bytes.equals(shape.subarray(2))).toBe(true);
   },
 );
+
+it("spends SVG bytes only on gradients with visible paths", () => {
+  const reference = decode(swfMovie([swfShape(83), swfShape(2)]));
+  if (!reference.ok) throw new Error(reference.error.message);
+  const previews = reference.value.shapes.map((shape) => shape.bytes);
+  const movie = swfMovie([
+    gradientShape(83, 0x10, { unused: true }),
+    swfShape(2),
+  ]);
+  const limit = previews[0]!.length + previews[1]!.length;
+  const result = decode(movie, movie.length, limit);
+  if (!result.ok) throw new Error(result.error.message);
+  expect(result.value.shapes.map((shape) => shape.metadata.conversion)).toEqual(
+    ["svg", "svg"],
+  );
+  expect(result.value.shapes.map((shape) => shape.bytes)).toEqual(previews);
+});
 
 it("leaves the SVG allowance intact when gradient stops do not fit", () => {
   const tags = [gradientShape(83, 0x10), swfShape(2)];

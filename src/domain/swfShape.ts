@@ -154,6 +154,7 @@ interface Edge {
 
 interface Paint {
   readonly attrs: string;
+  readonly define?: (add: Append) => void;
   readonly edges: Edge[];
 }
 
@@ -171,10 +172,9 @@ type Append = (chunk: string) => void;
 const gradient = (
   input: ShapeReader,
   work: Budget,
-  add: Append,
   id: string,
   kind: number,
-) => {
+): Paint => {
   if (kind !== 0x10 && kind !== 0x12 && kind !== 0x13)
     throw new ShapeStop("unsupported");
   const matrix = input.matrix();
@@ -207,31 +207,29 @@ const gradient = (
     kind === 0x10
       ? 'x1="-16384" y1="0" x2="16384" y2="0"'
       : `cx="0" cy="0" r="16384" fx="${focal * 64}" fy="0"`;
-  add(
-    `  <defs><${tag} id="${id}" gradientUnits="userSpaceOnUse" ${geometry} gradientTransform="${matrix}" spreadMethod="${spread}" color-interpolation="${interpolation}">\n`,
-  );
-  for (const stop of stops)
-    add(`    <stop offset="${stop.ratio / 255}" ${stop.color}/>\n`);
-  add(`  </${tag}></defs>\n`);
-  return `fill="url(#${id})"`;
+  return {
+    attrs: `fill="url(#${id})"`,
+    edges: [],
+    define(add) {
+      add(
+        `  <defs><${tag} id="${id}" gradientUnits="userSpaceOnUse" ${geometry} gradientTransform="${matrix}" spreadMethod="${spread}" color-interpolation="${interpolation}">\n`,
+      );
+      for (const stop of stops)
+        add(`    <stop offset="${stop.ratio / 255}" ${stop.color}/>\n`);
+      add(`  </${tag}></defs>\n`);
+    },
+  };
 };
 
-const styles = (
-  input: ShapeReader,
-  work: Budget,
-  stroke: boolean,
-  add: Append,
-) => {
+const styles = (input: ShapeReader, work: Budget, stroke: boolean) => {
   const count = input.count();
   reserve(work, count);
   return Array.from({ length: count }, (_, index): Paint => {
     if (!stroke) {
       const kind = input.bits(8);
-      const attrs =
-        kind === 0
-          ? input.color("fill")
-          : gradient(input, work, add, `fill${String(index + 1)}`, kind);
-      return { attrs, edges: [] };
+      return kind === 0
+        ? { attrs: input.color("fill"), edges: [] }
+        : gradient(input, work, `fill${String(index + 1)}`, kind);
     }
     const width = input.short();
     if (input.code === 83 && input.bits(16) !== 0)
@@ -362,12 +360,13 @@ const svg = (input: ShapeReader, work: Budget, output: Budget) => {
   add(
     `<svg xmlns="http://www.w3.org/2000/svg" width="${w / 20}" height="${h / 20}" viewBox="${x} ${y} ${w} ${h}" fill-rule="${nonzero ? "nonzero" : "evenodd"}">\n`,
   );
-  const fills = styles(input, work, false, add);
-  const strokes = styles(input, work, true, add);
+  const fills = styles(input, work, false);
+  const strokes = styles(input, work, true);
   readEdges(input, work, fills, strokes);
   const draw = (paints: Paint[], path: typeof lines) => {
     for (const paint of paints) {
       if (!paint.edges.length) continue;
+      paint.define?.(add);
       add(`  <path ${paint.attrs} d="`);
       for (const part of path(paint.edges)) add(part);
       add('"/>\n');
