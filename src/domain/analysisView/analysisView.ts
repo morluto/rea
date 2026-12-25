@@ -1,6 +1,9 @@
 import { projectNativeByteReadView } from "./nativeByteReadView.js";
 import { projectArtifactComparisonView } from "./artifactComparisonView.js";
-import { projectBundleComparisonView } from "./bundleComparisonView.js";
+import {
+  projectBundleComparisonView,
+  projectBundleComparisonViewSteps,
+} from "./bundleComparisonView.js";
 import { projectArtifactFamilyClusteringView } from "./artifactFamilyClusteringView.js";
 import { projectEvtxArchiveView } from "./evtxArchiveView.js";
 import { projectNetTraceView } from "./netTraceView.js";
@@ -180,6 +183,15 @@ export function* prepareJavaScriptFactGroupsProjector(
     view,
     true,
   );
+  return () => result;
+}
+
+export function* prepareBundleComparisonProjector(
+  parent: AnalysisViewParent,
+  view: Extract<AnalysisViewRequest, { readonly kind: "bundle-comparison" }>,
+): Generator<void, AnalysisViewProjection["project"] | undefined> {
+  if (parent.operation !== "compare_bundles") return undefined;
+  const result = yield* projectBundleComparisonViewSteps(parent, view);
   return () => result;
 }
 
