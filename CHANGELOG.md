@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Repair REA client registrations after their Bun cache entry disappears by running `npx rea-agents@latest setup`.
+
 - Stop building an MCP summary if the request is cancelled after its producer finishes, including saved web capture and binary layout inspection. The completed Evidence remains recoverable. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop preparing MCP tool catalog and completion replies if the client cancels before they are sent. [#1065](https://github.com/morluto/rea/issues/1065).
 

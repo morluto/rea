@@ -6,13 +6,17 @@ import {
   statSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
-import { valid } from "semver";
+import { valid, validRange } from "semver";
 import { z } from "zod";
 
 import { isExecutableFileSync } from "../filesystem/regularFileProbe.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { isEnoentError } from "./ClientConfigPath.js";
-import { npxCache, packageRunnerSegments } from "./PackageRunnerCachePath.js";
+import {
+  bunxCachePackageReference,
+  npxCache,
+  packageRunnerSegments,
+} from "./PackageRunnerCachePath.js";
 
 const MAX_PACKAGE_MANIFEST_BYTES = 1024 * 1024;
 
@@ -86,6 +90,28 @@ const npxReaScript = (path: string, platform: NodeJS.Platform): boolean => {
       npxCache(segments, modules)
     );
   });
+};
+
+const BUNX_PACKAGE_TAG = /^[a-z][a-z0-9._-]*$/iu;
+
+const bunxReaScript = (path: string, platform: NodeJS.Platform): boolean => {
+  const segments = packageRunnerSegments(path, platform);
+  const [modules, packageName, scripts, entrypoint] = segments.slice(-4);
+  if (
+    modules !== "node_modules" ||
+    packageName !== PRODUCT_IDENTITY.packageName ||
+    scripts !== "scripts" ||
+    entrypoint !== "rea.mjs"
+  )
+    return false;
+  const reference = bunxCachePackageReference(segments, segments.length - 4);
+  const prefix = `${PRODUCT_IDENTITY.packageName}@`;
+  if (!reference?.startsWith(prefix)) return false;
+  const selector = reference.slice(prefix.length);
+  return (
+    selector.length > 0 &&
+    (BUNX_PACKAGE_TAG.test(selector) || validRange(selector) !== null)
+  );
 };
 
 const absent = (path: string): boolean => {
@@ -219,12 +245,15 @@ export const nixRegistrationLauncher = (
   return undefined;
 };
 
+export type RemovedReaInstallation = "npx" | "bunx" | "nix";
+
 export const removedReaInstallation = (
   interpreter: string,
   script: string,
   platform: NodeJS.Platform,
-): "npx" | "nix" | undefined => {
+): RemovedReaInstallation | undefined => {
   if (npxReaScript(script, platform) && absent(script)) return "npx";
+  if (bunxReaScript(script, platform) && absent(script)) return "bunx";
   if (platform !== "linux") return undefined;
   const runtime = nixBinPath(interpreter);
   if (runtime?.name !== "rea-nodejs" || runtime.bin !== "node")

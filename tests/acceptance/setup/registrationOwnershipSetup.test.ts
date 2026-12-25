@@ -217,7 +217,13 @@ const expectOwnedLauncherRefresh = async (
     command,
     script,
     remediation,
-  }: { command: string; script: string; remediation: string },
+    checkPreview = false,
+  }: {
+    command: string;
+    script: string;
+    remediation: string;
+    checkPreview?: boolean;
+  },
 ) => {
   const config = join(home, ".claude.json");
   const original = staleClaudePackageConfig(command, script);
@@ -242,6 +248,21 @@ const expectOwnedLauncherRefresh = async (
       ]),
     },
   });
+  if (checkPreview) {
+    const preview = await run([...setup, "--dry-run"]);
+    expect(preview.exitCode, preview.stdout).toBe(0);
+    expect(preview.json).toMatchObject({
+      status: "planned",
+      plannedActions: [expect.objectContaining({ kind: "configure_client" })],
+      appliedActions: [],
+    });
+    expect(await readFile(config, "utf8")).toBe(original);
+    await expect(
+      readFile(`${config}.rea.backup`, "utf8"),
+    ).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  }
   const result = await run([...setup, "--yes"]);
   expect(result.exitCode, result.stdout).toBe(0);
   const refreshed = JSON.parse(await readFile(config, "utf8"));
@@ -355,6 +376,43 @@ for (const [runtime, launcher] of [
     },
   );
 
+for (const [label, cacheSegments, useCurrentRuntime] of [
+  ["temporary cache", ["bunx-501-rea-agents@latest"], false],
+  [
+    "private cache",
+    [".bun", "install", "cache", ".bunx-501", "rea-agents@7.1.0"],
+    true,
+  ],
+] as const)
+  cliTest(
+    `setup refreshes a launcher from a removed bunx cache entry (${label})`,
+    async ({ cli }) => {
+      const home = await createTestTempDirectory("rea-setup-removed-bunx-");
+      const command = useCurrentRuntime
+        ? process.execPath
+        : join(
+            home,
+            "old-runtime",
+            process.platform === "win32" ? "bun.exe" : "bun",
+          );
+      const script = join(
+        home,
+        ...cacheSegments,
+        "node_modules",
+        "rea-agents",
+        "scripts",
+        "rea.mjs",
+      );
+      await expectOwnedLauncherRefresh(cli, home, {
+        command,
+        script,
+        checkPreview: !useCurrentRuntime,
+        remediation:
+          "The saved REA launcher has disappeared from the Bun cache. Run npx rea-agents@latest setup",
+      });
+    },
+  );
+
 for (const [label, segments] of [
   [
     "a removed global install",
@@ -375,6 +433,16 @@ for (const [label, segments] of [
   [
     "another bin in npx",
     ["_npx", "af752b90495482d7", "node_modules", ".bin", "other"],
+  ],
+  [
+    "a REA-shaped dependency in another bunx package",
+    [
+      "bunx-501-other-agents@latest",
+      "node_modules",
+      "rea-agents",
+      "scripts",
+      "rea.mjs",
+    ],
   ],
 ] as const)
   cliTest(

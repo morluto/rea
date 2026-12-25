@@ -2536,9 +2536,10 @@ through a package runner. Removing either path can stop the server from
 starting. A different package version, cache folder, or runtime can change
 which installation setup selects.
 
-If npm removed the cache entry from an earlier `npx rea-agents setup`, doctor
-reports the registration as owned by REA but stale. Run the repair command
-from a trusted folder outside the project you plan to analyze and any REA checkout.
+If the REA cache entry from an earlier `npx rea-agents setup` or
+`bunx rea-agents setup` is gone, doctor can identify the stale registration.
+Run the repair command from a trusted folder outside the project you plan to
+analyze and any REA checkout.
 
 ```bash
 npx rea-agents@latest setup
