@@ -24,8 +24,9 @@ Detection reads the bytes, so the file name does not matter:
   and the array size. The payload after the header is one region,
   `payload.bin`. For block-compressed formats (BC1–BC7, DXT1–DXT5, ATI1/ATI2),
   DXGI formats with a fixed number of bytes per texel, legacy uncompressed
-  formats, `R1_UNORM`, and packed RGB pairs (`R8G8_B8G8`, `G8R8_G8B8`, and
-  their legacy FourCCs `RGBG` and `GRGB`), `expected_payload_bytes` is derived
+  formats, `R1_UNORM`, packed RGB pairs (`R8G8_B8G8`, `G8R8_G8B8`, and
+  their legacy FourCCs `RGBG` and `GRGB`), and packed YUV FourCCs
+  `UYVY` and `YUY2`, `expected_payload_bytes` is derived
   from the dimensions, mips, cube faces, array layers and volume depth. Each
   packed mip row rounds up to a whole byte for `R1_UNORM` or to a whole
   four-byte pair for packed pairs. The size stays null for formats without
@@ -34,8 +35,10 @@ Detection reads the bytes, so the file name does not matter:
   4×4 block, respectively. Files written for Direct3D 9 can store a D3DFORMAT
   number in the FourCC field instead of four letters, so an HDR texture in
   `D3DFMT_A16B16G16R16F` has the FourCC value 113, and `four_cc` reports it as
-  `q` followed by three NUL characters. The size is derived for the numbers 36,
-  110 to 117, and for the packed YUV FourCCs `UYVY` and `YUY2`.
+  `q` followed by three NUL characters. REA derives the size for legacy
+  numbers 116 and 117. Numbers 36 and 110–115 can refer to a Direct3D 9 or
+  DXGI format, so the exact size stays null and coverage is `unknown`.
+  The raw FourCC and stored bytes remain available.
 - **GLB**: version, declared length and the chunk table. The `asset.version`
   and `asset.generator` fields come from the JSON chunk, along with the
   length of every top-level array (`counts`, for example `meshes` or

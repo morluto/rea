@@ -198,6 +198,7 @@ describe("DDS headers", () => {
     [9, 8],
     [22, 8],
     [23, 4],
+    [36, 4],
     [47, 4],
     [67, 4],
     [87, 4],
@@ -271,9 +272,9 @@ describe("DDS headers", () => {
   );
 
   it.each(["RGBG", "GRGB", "UYVY", "YUY2"])(
-    "sizes legacy packed %s rows",
+    "rounds up odd-width legacy packed %s rows",
     async (fourCc) => {
-      const bytes = ddsDx10Fixture(68, 23, { width: 4, height: 3, pitch: 8 });
+      const bytes = ddsDx10Fixture(68, 23, { width: 3, height: 3, pitch: 8 });
       const header = bytes.subarray(0, 128);
       header.write(fourCc, 84, "latin1");
       const payload = bytes.subarray(148);
@@ -290,13 +291,6 @@ describe("DDS headers", () => {
   );
 
   it.each([
-    [36, 8],
-    [110, 8],
-    [111, 2],
-    [112, 4],
-    [113, 8],
-    [114, 4],
-    [115, 8],
     [116, 16],
     [117, 2],
   ] as const)(
@@ -328,6 +322,45 @@ describe("DDS headers", () => {
             difference === 0 ? "complete" : "unknown",
           );
         }),
+      );
+    },
+  );
+
+  it.each([
+    [36, 0],
+    [36, 24],
+    [36, 48],
+    [110, 24],
+    [111, 24],
+    [112, 24],
+    [113, 24],
+    [114, 24],
+    [115, 24],
+  ] as const)(
+    "keeps numeric FourCC %i unresolved with %i payload bytes",
+    async (fourCc, payloadBytes) => {
+      const header = ddsBc7Fixture(0).subarray(0, 128);
+      header.writeUInt32LE(fourCc, 84);
+      header.writeUInt32LE(2, 12);
+      header.writeUInt32LE(3, 16);
+      header.writeUInt32LE(1, 28);
+      const payload = Buffer.alloc(payloadBytes, 0x55);
+      const result = await read("dds", Buffer.concat([header, payload]));
+      expect(result.metadata).toMatchObject({
+        four_cc: String.fromCharCode(fourCc, 0, 0, 0),
+        dx10: null,
+        expected_payload_bytes: null,
+        payload_bytes: payloadBytes,
+        extent_check: payloadBytes === 0 ? "truncated" : "consistent",
+      });
+      expect(result.coverage[0]).toMatchObject({
+        status: "unknown",
+        limitations: expect.arrayContaining([
+          expect.stringContaining("D3DFORMAT or DXGI_FORMAT"),
+        ]),
+      });
+      expect(result.contents.get("payload.bin")).toEqual(
+        payloadBytes === 0 ? undefined : payload,
       );
     },
   );

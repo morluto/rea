@@ -680,7 +680,7 @@
 
 - Report a DDS texture cut inside its four-byte `DDS ` magic as truncated.
 
-- Check the payload size of DDS textures that store a Direct3D 9 format number, such as HDR half-float textures, or packed `UYVY` and `YUY2` pixels. A cut-off file used to be reported as consistent. [#24568](https://github.com/morluto/rea/pull/24568). Thanks @Plastic-time.
+- Check DDS payload sizes for legacy Direct3D formats 116 and 117 and packed `UYVY` and `YUY2` pixels. Report unknown coverage when a numeric FourCC could name either a Direct3D 9 or DXGI format. [#24568](https://github.com/morluto/rea/pull/24568). Thanks @Plastic-time.
 
 - Return exit code zero for a successful environment comparison even when a recorded value contains an error object. [#18940](https://github.com/morluto/rea/issues/18940).
 
