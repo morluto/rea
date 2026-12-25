@@ -485,6 +485,10 @@ const hasPlatformGate = (source, target) => {
       if (gated) path.stop();
     },
   });
+  traverse.cache.path.delete(tree);
+  traverse.cheap(tree, (node) => {
+    traverse.cache.scope.delete(node);
+  });
   return gated;
 };
 
