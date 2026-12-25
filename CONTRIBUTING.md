@@ -289,7 +289,10 @@ nix build --no-link -L ".#checks.$system.toolchain" ".#checks.$system.native-add
 
 The [Nix workflow](.github/workflows/nix.yml) runs on x86_64 and aarch64
 Linux for pull requests that change the flake, its toolchain and dependency
-pins, or the profile launcher. Each runner checks the flake and boots the
+pins, or the profile launcher. After checking the flake, each runner uses
+`nix run .` and `nix run .#rea` offline. Both apps must report the package
+version, and repeating setup with the named app must preserve the client
+file written by the default app. The runner then boots the
 [NixOS guest](docs/getting-started/installation.md#declarative-nixos-installation).
 It also builds Home Manager activation packages with REA disabled, enabled
 and overridden. Run that check separately with `nix build --no-link -L
