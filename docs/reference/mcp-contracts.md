@@ -107,8 +107,10 @@ A client that supports resources can read the complete JSON in one
 `resources/read` call. Use the `complete-evidence` link or
 `rea://evidence/<evidence_id>`. The content matches the joined
 `evidence-json` pages. When the connection budget prevents a complete read,
-use the `inspect_analysis_view` call in `error.data.next`. To save Evidence
-locally, use `export_evidence_bundle`.
+`error.data.next` identifies the available recovery. Use the supplied
+`inspect_analysis_view` arguments to page the record, or supply a destination
+path when it names `export_evidence_bundle`. If the catalog exposes neither
+tool, the error omits `next` and the record remains retained in the session.
 
 For a file-backed bundle, import it once if the tool is available and the
 whole bundle belongs in the investigation. Then page the record by retained
@@ -478,6 +480,16 @@ Malformed provider replies return `unreadable_output` for
 `resolve_containing_procedure` before successful-result projection;
 cancellation and incomplete cleanup remain errors.
 
+In a Mach-O target, code does not refer to the text of an Objective-C `@"literal"`
+directly. It refers to a CFString record in `__cfstring`, and that record points
+to the text. When a reference to a matched string comes from data outside every
+procedure, `trace_feature` reads the bytes around it. If they form a CFString
+record, the trace also lists the references to that record. These rows keep the
+string as `target_address` and add
+`via: {kind: "cfstring", record_address}`; direct references have no `via`.
+`xrefs` still lists only references to the address it is given. If the provider
+cannot read bytes, a residual unknown says that such uses are not listed.
+
 For a procedure match, `procedure_references` with `direction: "incoming"` can
 provide the selected provider's reference kinds when supported. Its scope covers
 the procedure body, so compare target addresses when selecting references to the
@@ -502,6 +514,12 @@ record with `retain_page: false`. Follow `coverage.next_offset`; the
 continuation, the response names `export_evidence_bundle` when the session
 tool family is available. Pass a destination path to export the full session.
 Complete bundle exports stream canonical JSON into an atomically published file.
+
+If a tool fails and the error itself exceeds the response budget, REA
+uses the same recovery choices for the retained error. Check
+`details.reported_limits.next_operation` for an available tool.
+If the catalog omits both paging and bundle export, the error stays in the
+session and the response includes its Evidence reference without a next call.
 
 On protocol revision `2026-07-28`, completed replies retain the SDK's
 `resultType: "complete"`, including the replacement for an oversized error.
@@ -2063,6 +2081,11 @@ reported only when its owning ledger confirms it; an inline result with
 observation cannot fit the MCP response, its corresponding `_omitted` detail
 reports the delivery limit. Cleanup failure and other completed source failures
 remain visible separately.
+When a client cancels a completed `compare_artifacts` or
+`compare_wasm_interfaces` request during finalization, typed cancellation
+remains the primary error. If a source write fails, the write error appears in
+`details.secondary_failures`. The completed comparison uses the same
+source-closure recovery.
 A composite request that completes one argument's observation before another
 step fails reports it in `details.argument_observations` as
 `{argument, observation}`, named by the composite's input field, beside the
@@ -2233,7 +2256,7 @@ analysis of captured sources starts an owned worker and transfers source through
 private temporary files. Its network and session effects remain declared, and
 the worker does not execute the captured application code.
 
-## Static Ghidra bytes and source mappings
+## Static bytes and source mappings
 
 `read_bytes` returns initialized analysis memory, including loader fixups, rather
 than live process memory. Check `returned_bytes` and `complete` before decoding:
@@ -2632,6 +2655,7 @@ ESP flash partitions (`esp-flash-partition`), Nintendo DS ROM members
 (`nds-entry`), FIT images (`fit-image`), romfs entries (`romfs-entry`), SWF binary data (`swf-binary-data`),
 ActionScript blocks (`swf-script`), SWF event sounds (`swf-sound`),
 SWF audio blocks (`swf-sound-block`),
+SWF audio streams (`swf-sound-stream`),
 SWF shapes (`swf-shape`), SWF images (`swf-image`),
 SWF opacity data (`swf-image-alpha`),
 Unix ar members (`ar-entry`),
@@ -2947,9 +2971,15 @@ available until the connection ends. There is no generic execution gateway.
 Calling an in-scope tool before it is loaded returns a JSON-RPC `-32602` error
 that names the `discover_tools` call to load it. If an exact name belongs to
 an excluded family, both the direct call and `discover_tools` explain how to
-include that family. Ask the user before changing the selection. A rejected
-list of names loads nothing. Retry with only in-scope names, or search with
-`query` to find an alternative.
+include that family. Ask the user before changing the selection. When one focused
+pack covers the current selection and all the missing families, REA
+suggests it. For example, with only `session` selected, asking for
+`inspect_web_page` and `inspect_electron_page` together suggests `web`.
+If no focused pack fits, add the missing families to the current list.
+For a single missing family, REA also offers `all` in that case.
+
+A rejected list of names loads nothing. Retry with only in-scope names, or search with `query` to find an
+alternative.
 If a loaded tool does not appear in the client, enable client catalog refresh
 or reconnect using `REA_MCP_TOOL_CATALOG_PROFILE=full`.
 

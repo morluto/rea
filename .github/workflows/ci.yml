@@ -452,7 +452,7 @@ jobs:
       - name: Run source tests without waiting for build
         id: source
         timeout-minutes: 13
-        run: npm run test:fast -- --reporter=default --reporter=./scripts/ci/coverage-blob-reporter.mjs
+        run: node --run test:fast -- --reporter=default --reporter=./scripts/ci/coverage-blob-reporter.mjs
         env:
           NODE_COMPILE_CACHE: ${{ runner.temp }}/vitest-bytecode
           VITEST_BLOB_LABEL: source
@@ -1389,6 +1389,11 @@ jobs:
           tests/boundary/providers/ghidra/ghidraClientTransport.test.ts
           tests/boundary/mcp/ghidraInventoryMcp.test.ts
           tests/boundary/mcp/ghidraStartupCancellationMcp.test.ts
+          tests/boundary/providers/ghidra/ghidraClient.test.ts
+          tests/boundary/providers/startupCloseWaiters.test.ts
+          tests/boundary/filesystem/ghidraExecutableHeader.test.ts
+          tests/boundary/filesystem/ghidraInstallationProperties.test.ts
+          tests/boundary/providers/ghidra/ghidraLaunchOutcome.test.ts
           tests/boundary/providers/ghidra/ghidraTargetSnapshot.test.ts
           tests/boundary/providers/ghidra/ghidraLauncher.test.ts
           tests/boundary/providers/adb/adbInputSnapshotOwnership.test.ts

@@ -49,6 +49,7 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   },
   devicetree: { cases: ["tests/acceptance/devicetreeCli.test.ts"] },
   dwarfUnits: { cases: ["tests/acceptance/dwarfUnitsCli.test.ts"] },
+  delphiMap: { cases: ["tests/acceptance/delphiMapCliMcp.test.ts"] },
   nativeToolchain: {
     cases: ["tests/acceptance/nativeToolchainCli.test.ts"],
   },
@@ -76,6 +77,9 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   evmInterface: { cases: ["tests/boundary/mcp/evmInterfaceMcp.test.ts"] },
   soliditySourceMap: {
     cases: ["tests/boundary/mcp/soliditySourceMapMcpCli.test.ts"],
+  },
+  solidityAbiPayload: {
+    cases: ["tests/boundary/mcp/solidityAbiPayloadMcpCli.test.ts"],
   },
   solidityMetadata: {
     cases: ["tests/boundary/mcp/solidityMetadataMcpCli.test.ts"],
@@ -209,6 +213,7 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   webSourceLocation: {
     cases: ["tests/acceptance/webSourceLocationCli.test.ts"],
   },
+  windowsMinidump: { cases: ["tests/acceptance/windowsMinidumpCli.test.ts"] },
   windowsShortcut: { cases: ["tests/acceptance/windowsShortcutCli.test.ts"] },
   yaraMatches: {
     cases: [

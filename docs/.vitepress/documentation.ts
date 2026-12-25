@@ -90,6 +90,11 @@ export const documentationSections = [
       ),
       guideAtRoute("DWARF compile units", "/dwarf-units", "guides/native/"),
       guideAtRoute(
+        "Delphi MAP symbols and source lines",
+        "/delphi-map",
+        "guides/native/",
+      ),
+      guideAtRoute(
         "Native toolchain identification",
         "/native-toolchain",
         "guides/native/",
@@ -496,6 +501,11 @@ export const documentationSections = [
         "guides/artifacts/",
       ),
       guideAtRoute("Erlang BEAM files", "/erlang-beam"),
+      guideAtRoute(
+        "Minecraft region files",
+        "/anvil-regions",
+        "guides/artifacts/",
+      ),
       guideAtRoute("Godot PCK archives", "/godot-pck"),
       guideAtRoute("UnityFS AssetBundle archives", "/unityfs"),
       guideAtRoute("iNES containers", "/ines-containers"),
@@ -556,6 +566,11 @@ export const documentationSections = [
       guideAtRoute(
         "Solidity metadata verification",
         "/solidity-metadata",
+        "guides/evm/",
+      ),
+      guideAtRoute(
+        "Solidity ABI payload decoding",
+        "/solidity-abi-payloads",
         "guides/evm/",
       ),
     ],

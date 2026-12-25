@@ -48,6 +48,7 @@ import {
   browserScenarioViewItemsSchema,
   browserScenarioViewRequestSchema,
 } from "./browserScenarioViewSchemas.js";
+import { nativeUiScenarioPageViewResultSchema } from "./nativeUiScenarioView.js";
 import {
   cycloneDxDocumentSchema,
   cycloneDxSourceCoverageSchema,
@@ -646,6 +647,7 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     artifact: z.null(),
     parent_operation: z.literal("capture_browser_scenario"),
   }),
+  nativeUiScenarioPageViewResultSchema,
   z.strictObject({
     kind: z.literal("qlog"),
     view: qlogViewRequestSchema,

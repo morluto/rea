@@ -130,3 +130,5 @@ jobs:
         run: npm run verify:solidity:source-map
       - name: Verify exact compiler artifacts through public CLI and MCP
         run: npm run verify:solc:artifacts
+      - name: Verify ABI selectors and event topics against the compiler
+        run: npm run verify:solidity:abi

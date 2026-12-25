@@ -34,6 +34,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Differential verification with an external oracle](guides/native/differential-verification-with-external-oracle.md)
 - [Go binary build metadata](guides/native/go-binaries.md)
 - [DWARF compile units](guides/native/dwarf-units.md)
+- [Delphi MAP symbols and source lines](guides/native/delphi-map.md)
 - [Native toolchain identification](guides/native/native-toolchain.md)
 - [Offline binary diagnostics](guides/native/binary-diagnostics.md)
 - [YARA rule matches](guides/native/yara-matches.md)
@@ -165,6 +166,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Python wheel inspection](guides/artifacts/python-wheel.md)
 - [Reconstruct source for one JVM class](guides/artifacts/jvm-selected-class.md)
 - [Lua precompiled chunks](guides/artifacts/lua-bytecode.md)
+- [Minecraft region files](guides/artifacts/anvil-regions.md)
 - [Erlang BEAM files](erlang-beam.md)
 - [Godot PCK archives](godot-pck.md)
 - [UnityFS AssetBundle archives](unityfs.md)
@@ -193,6 +195,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 
 - [Offline EVM bytecode](guides/evm/evm-bytecode.md)
 - [Solidity metadata verification](guides/evm/solidity-metadata.md)
+- [Solidity ABI payload decoding](guides/evm/solidity-abi-payloads.md)
 
 ## Databases and recorded packets
 

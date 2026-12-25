@@ -41,6 +41,7 @@ import { access, realpath, stat, type FileHandle } from "node:fs/promises";
 import { extname } from "node:path";
 
 import { BinaryTargetError } from "../domain/configurationErrors.js";
+import type { FunctionBoundsSelection } from "../domain/functionBounds.js";
 import {
   classifyBinaryTargetFilesystemFailure,
   type TargetFilesystemContext,
@@ -148,6 +149,7 @@ export interface BinaryTargetResolverOptions {
   readonly loadSelection?: NativeLoadSelection;
   readonly dsymPath?: string;
   readonly espFlash?: EspFlashSelection;
+  readonly functionBounds?: FunctionBoundsSelection;
   readonly signal?: AbortSignal;
   readonly resources?: ArtifactResourceScope;
 }
@@ -225,73 +227,86 @@ export const parseBinaryTarget = async (
       },
     );
   };
-  try {
-    const resolved = await (options.resources === undefined
-      ? resolve()
-      : options.resources.run(resolve));
-    return finalizedTargetResolution(resolved, signal);
-  } catch (cause: unknown) {
-    if (cause instanceof RegularFileCleanupFailure) {
-      const fileFailure = cause as RegularFileCleanupFailure<TargetResolution>;
-      if (options.resources === undefined)
-        return err(
-          targetFileCleanupError(
-            new RetainedRegularFileCleanupFailure(fileFailure),
-            candidate,
-            stage,
-            signal,
-          ),
-        );
-      const retried = await retryRegularFileCleanup(
-        fileFailure,
-        options.resources,
-        signal,
-      );
-      if (retried.failure !== undefined)
-        return err(
-          targetFileCleanupError(retried.failure, candidate, stage, signal),
-        );
-      const { operationFailure, outcome } = fileFailure;
-      if (outcome.kind === "failed")
-        return targetResolutionFailure(
-          operationFailure ?? outcome.cause,
-          candidate,
-          { stage },
+  const settle = async (
+    operation: () => Promise<TargetResolution>,
+  ): Promise<TargetResolution> => {
+    try {
+      const resolved = await (options.resources === undefined
+        ? operation()
+        : options.resources.run(operation));
+      return finalizedTargetResolution(resolved, signal);
+    } catch (cause: unknown) {
+      if (cause instanceof RegularFileCleanupFailure) {
+        const fileFailure =
+          cause as RegularFileCleanupFailure<TargetResolution>;
+        if (options.resources === undefined)
+          return err(
+            targetFileCleanupError(
+              new RetainedRegularFileCleanupFailure(fileFailure),
+              candidate,
+              stage,
+              signal,
+            ),
+          );
+        const retried = await retryRegularFileCleanup(
+          fileFailure,
+          options.resources,
           signal,
         );
-      return finalizedTargetResolution(outcome.value, signal);
-    }
-    if (cause instanceof RegularFileCancelled)
-      return finalizedTargetResolution(
-        cause.outcome.value as TargetResolution,
+        if (retried.failure !== undefined)
+          return err(
+            targetFileCleanupError(retried.failure, candidate, stage, signal),
+          );
+        const { operationFailure, outcome } = fileFailure;
+        if (outcome.kind === "failed")
+          return targetResolutionFailure(
+            operationFailure ?? outcome.cause,
+            candidate,
+            { stage },
+            signal,
+          );
+        return finalizedTargetResolution(outcome.value, signal);
+      }
+      if (cause instanceof RegularFileCancelled)
+        return finalizedTargetResolution(
+          cause.outcome.value as TargetResolution,
+          signal,
+        );
+      if (
+        cause instanceof ArtifactReaderFailure &&
+        cause.cleanup !== undefined
+      ) {
+        const error = new BinaryTargetError(
+          candidate,
+          "A previous target file could not be closed",
+          {
+            cause,
+            cleanup: cause.cleanup,
+            partialObservation: cause.partialObservation,
+          },
+        );
+        bindTargetCleanupLeases(cause, error);
+        return err(error);
+      }
+      return targetResolutionFailure(
+        cause,
+        candidate,
+        {
+          stage,
+          windowsDrivePath:
+            stage === "resolve"
+              ? windowsShellDrivePath(admitted.data)
+              : undefined,
+        },
         signal,
       );
-    if (cause instanceof ArtifactReaderFailure && cause.cleanup !== undefined) {
-      const error = new BinaryTargetError(
-        candidate,
-        "A previous target file could not be closed",
-        {
-          cause,
-          cleanup: cause.cleanup,
-          partialObservation: cause.partialObservation,
-        },
-      );
-      bindTargetCleanupLeases(cause, error);
-      return err(error);
     }
-    return targetResolutionFailure(
-      cause,
-      candidate,
-      {
-        stage,
-        windowsDrivePath:
-          stage === "resolve"
-            ? windowsShellDrivePath(admitted.data)
-            : undefined,
-      },
-      signal,
-    );
-  }
+  };
+  const target = await settle(resolve);
+  const { functionBounds } = options;
+  return target.ok && functionBounds !== undefined
+    ? settle(() => readFunctionBounds(target.value, functionBounds, signal))
+    : target;
 };
 
 type TargetResolution = Result<
@@ -769,6 +784,63 @@ const retainTargetCancellation = <
       cancelledBy("resolve_binary_target", signal),
     );
   return failure;
+};
+
+const functionBoundsRefusal = (
+  path: string,
+  reason: string,
+  remediationAction: string,
+  cause?: unknown,
+): TargetResolution =>
+  err(
+    new BinaryTargetError(path, reason, {
+      constraint: "load_selection_rejected",
+      field: "function_bounds_path",
+      remediationAction,
+      ...(cause === undefined ? {} : { cause }),
+    }),
+  );
+
+const readFunctionBounds = async (
+  target: BinaryTarget,
+  selection: FunctionBoundsSelection,
+  signal: AbortSignal | undefined,
+): Promise<TargetResolution> => {
+  if (target.kind !== "executable")
+    return functionBoundsRefusal(
+      selection.path,
+      `function_bounds_path applies to an executable, not to a ${target.format} ${target.kind}`,
+      "Omit function_bounds_path for this target.",
+    );
+  try {
+    return await withOwnedRegularFile<TargetResolution>(
+      selection.path,
+      signal === undefined ? {} : { signal },
+      async (source) => {
+        const { sha256, bytes } = await hashStableRegularFileDescriptor(
+          source,
+          selection.path,
+          { symlinks: "follow", ...(signal === undefined ? {} : { signal }) },
+        );
+        return ok({
+          ...target,
+          functionBounds: { ...selection, sha256, bytes },
+        });
+      },
+    );
+  } catch (cause: unknown) {
+    if (
+      cause instanceof RegularFileCleanupFailure ||
+      regularFileCancellation(cause) !== undefined
+    )
+      throw cause;
+    return functionBoundsRefusal(
+      selection.path,
+      `the function map could not be read: ${errorMessage(cause)}`,
+      "Pass function_bounds_path the absolute path of a readable text file, or omit it.",
+      cause,
+    );
+  }
 };
 
 const finalizedTargetResolution = (

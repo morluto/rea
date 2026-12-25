@@ -1,14 +1,20 @@
 import { ProtocolErrorCode } from "@modelcontextprotocol/server";
-import { toolPackForFamily } from "../contracts/mcpToolPacks.js";
+import { toolPackForFamilies } from "../contracts/mcpToolPacks.js";
 import type { ToolFamilyId } from "../contracts/toolFamilyIds.js";
 import {
   type AdvertisedToolCatalog,
   formatUnknownMcpToolMessage,
 } from "./toolCatalogSearch.js";
 
+export interface ExcludedToolFamily {
+  readonly kind: "excluded";
+  readonly family: ToolFamilyId;
+  readonly selected: ReadonlySet<string>;
+}
+
 export type DisabledToolReason =
   | { readonly kind: "unloaded" }
-  | { readonly kind: "excluded"; readonly family: ToolFamilyId };
+  | ExcludedToolFamily;
 
 export interface McpToolLookup {
   readonly advertised: () => AdvertisedToolCatalog;
@@ -16,17 +22,18 @@ export interface McpToolLookup {
 }
 
 export const excludedFamilyRecovery = (
-  family: ToolFamilyId,
-  others: readonly ToolFamilyId[] = [],
+  { family, selected }: ExcludedToolFamily,
+  others: readonly ExcludedToolFamily[] = [],
 ): string => {
-  const families = [family, ...others];
+  const families = [family, ...others.map((other) => other.family)];
   const scope =
     others.length === 0
       ? `the ${family} family`
       : `the ${families.join(" and ")} families`;
+  const pack = toolPackForFamilies(families, selected);
   const alternative =
-    others.length === 0
-      ? `, or replace the selection with npx rea-agents@latest setup --client <id> --tool-pack ${toolPackForFamily(family)}`
+    pack !== "all" || others.length === 0
+      ? `, or replace the selection with npx rea-agents@latest setup --client <id> --tool-pack ${pack}`
       : "";
   return `This connection excludes ${scope}. Ask the user before changing the tool selection. Add ${families.join(",")} to their existing --tool-families list${alternative}. Save needed Evidence and restart the client.`;
 };
@@ -44,5 +51,5 @@ export const mcpToolLookupRefusal = (
   if (reason === undefined) return undefined;
   if (reason.kind === "unloaded")
     return `MCP tool ${requested} is in scope but not loaded on this connection. Call discover_tools with names: [${JSON.stringify(requested)}] to load it and read its input schema, then call it again.`;
-  return `Tool ${requested} disabled. ${excludedFamilyRecovery(reason.family)}`;
+  return `Tool ${requested} disabled. ${excludedFamilyRecovery(reason)}`;
 };

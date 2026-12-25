@@ -1,5 +1,5 @@
 import { createCommandCli } from "../../support/cli/commandCli.js";
-import { resolve } from "node:path";
+import { delimiter, resolve } from "node:path";
 import { z } from "zod";
 import { expect, it } from "vitest";
 
@@ -7,6 +7,7 @@ import { registerCliCommand } from "../../../src/cli/commandRegistry.js";
 import { createCliShell } from "../../../src/cli/cliShell.js";
 import { createCliCompletions } from "../../../src/cli/completions.js";
 import type { CompletionShell } from "../../../src/cli/completionProtocol.js";
+import { writeCommandStub } from "../../fixtures/shellStub.js";
 import { workspaceCliTest } from "../../support/cli/workspaceCliFixture.js";
 import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 
@@ -219,6 +220,23 @@ it("still removes actual global options before resolving the pending flag", () =
   ).toEqual(["raw-binary"]);
 });
 
+it("signals Zsh filename fallback to hooks that request it after a terminator", () => {
+  const words = ["rea", "instructions", "--", "--nonexistent"];
+  const transport = { _COMPLETE_ZSH_FILE_FALLBACK: "1" };
+  expect(completionOutput("zsh", words)).toBe("");
+  expect(completionOutput("zsh", words, 3, transport)).toBe(
+    ":rea-file-fallback",
+  );
+  expect(
+    completionOutput(
+      "zsh",
+      ["rea", "instructions", "--procedure", "--", "--format=j"],
+      4,
+      transport,
+    ),
+  ).toBe("--format=json\n--format=jsonl");
+});
+
 it("completes whole-word inline values with their option spelling", () => {
   expect(
     JSON.parse(
@@ -262,6 +280,23 @@ it("completes whole-word inline values with their option spelling", () => {
       ]),
     ),
   ).toEqual([]);
+});
+
+it("signals native Nushell fallback after the end-of-options marker", () => {
+  expect(
+    completionOutput("nushell", ["rea", "instructions", "--", "sam"]),
+  ).toBe("null");
+  expect(
+    JSON.parse(
+      completionOutput("nushell", [
+        "rea",
+        "instructions",
+        "--procedure",
+        "--",
+        "--format=j",
+      ]),
+    ),
+  ).toEqual([{ value: "--format=json" }, { value: "--format=jsonl" }]);
 });
 
 it("preserves command scope and the replacement fragment in Bash inline words", () => {
@@ -599,8 +634,11 @@ done
         "zsh",
         "rea inspect-byte-entropy sam",
         "rea inspect-byte-entropy --format y",
+        "rea inspect-byte-entropy --for\ty",
         "rea inspect-byte-ent",
         "rea inspect-byte-entropy --nonexistent",
+        "rea instructions --procedure -- --nonexistent",
+        "rea inspect-byte-entropy -- --nonexistent",
       ],
       {
         cwd: workspace.root,
@@ -619,8 +657,11 @@ done
     expect(result.stdout.trimEnd().split("\n")).toEqual([
       "rea|inspect-byte-entropy|sample file.txt",
       "rea|inspect-byte-entropy|--format|yaml",
+      "rea|inspect-byte-entropy|--format|yaml",
       "rea|inspect-byte-entropy",
       "rea|inspect-byte-entropy|--nonexistent",
+      "rea|instructions|--procedure|--|--nonexistent",
+      "rea|inspect-byte-entropy|--|--nonexistent-file.txt",
     ]);
   },
 );
@@ -747,6 +788,82 @@ complete -C 'rea inspect-byte-ent'
     expect(result.stdout).toContain("inspect-byte-entropy\t");
     expect(result.stdout).not.toContain("yaml-backup");
     expect(result.stdout).not.toContain("inspect-byte-entropy-draft");
+  },
+);
+
+workspaceCliTest.skipIf(process.platform === "win32")(
+  "falls back to native filenames in Nushell without mixing them into explicit candidates",
+  async ({ processes, workspace, skip }) => {
+    try {
+      const version = await processes.run("nu", ["--version"]);
+      expect(version.exitCode, version.stderr).toBe(0);
+      const [major, minor = 0] = version.stdout.trim().split(".").map(Number);
+      if (major === 0 && minor < 118)
+        skip("This test uses the Nushell 0.118 commandline completion API");
+    } catch (cause) {
+      if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
+        skip("Nushell is not installed");
+      throw cause;
+    }
+
+    const launcher = resolve("scripts/rea.mjs");
+    const hook = await processes.run(process.execPath, [
+      launcher,
+      "completions",
+      "nushell",
+    ]);
+    expect(hook.exitCode, hook.stderr).toBe(0);
+    await writeCommandStub(
+      workspace.path("rea"),
+      '#!/bin/sh\nexec "$REA_TEST_NODE" "$REA_TEST_DISPATCHER" "$@"\n',
+    );
+    for (const path of [
+      "sample file.txt",
+      "inspect-byte-entropy-draft",
+      "--format=yaml-backup",
+      "--nonexistent-fixture",
+    ])
+      await workspace.write(path, "fixture");
+
+    const result = await processes.run(
+      "nu",
+      [
+        "--no-config-file",
+        "-c",
+        `${hook.stdout}
+$env.config.completions.external.enable = true
+$env.config.completions.external.completer = $_incur_complete_rea
+{
+  path: ('rea inspect-byte-entropy sam' | commandline complete),
+  after_options: ('rea inspect-byte-entropy -- sam' | commandline complete),
+  dash_after_options: ('rea inspect-byte-entropy -- --nonexistent' | commandline complete),
+  command: ('rea inspect-byte-ent' | commandline complete),
+  format: ('rea inspect-byte-entropy --format=y' | commandline complete),
+  flag: ('rea inspect-byte-entropy --nonexistent' | commandline complete)
+} | to json --raw
+`,
+      ],
+      {
+        cwd: workspace.root,
+        env: {
+          ...process.env,
+          ...workspace.environment,
+          PATH: [workspace.root, process.env.PATH].join(delimiter),
+          REA_LOG_LEVEL: "silent",
+          REA_TEST_NODE: process.execPath,
+          REA_TEST_DISPATCHER: launcher,
+        },
+      },
+    );
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({
+      path: ["`sample file.txt`"],
+      after_options: ["`sample file.txt`"],
+      dash_after_options: ["`--nonexistent-fixture`"],
+      command: ["inspect-byte-entropy"],
+      format: ["--format=yaml"],
+      flag: [],
+    });
   },
 );
 

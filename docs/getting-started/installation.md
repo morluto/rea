@@ -115,8 +115,14 @@ profile, including other packages. Check `rea --version` and rerun
 Setup refreshes the bundled skill and any older registrations.
 If Nix already removed the previous package,
 `rea setup` recognizes a saved pair of REA Node.js and CLI store paths.
-Review the proposed refresh before applying it. A custom launcher may
-need a manual update in the client.
+Preview the refresh with `rea setup --dry-run` before applying it.
+
+An older registration can also name a symlink you have since removed,
+such as `~/.local/bin/rea`. Setup leaves it alone if it cannot verify
+the launcher. If you recognize the link, restore it to the selected
+profile and run that profile's setup command, for example
+`~/.nix-profile/bin/rea setup`. Check that the client now names the
+profile command before removing the link again.
 
 Both `rea` and `rea-agents` use the packaged Node.js
 runtime and procps, including when an agent starts with a minimal search path.
@@ -190,9 +196,21 @@ rea.homeModules.default
 The module adds REA to `home.packages` and leaves your client files alone.
 Set `programs.rea.package` to use a different derivation. With Home Manager
 inside NixOS, import `rea.homeModules.default` in the user's home module.
-With `home-manager.useUserPackages = true`, check that `command -v rea`
-selects `/etc/profiles/per-user/$USER/bin/rea` before running setup.
-The saved command follows that user's packages when you rebuild NixOS.
+
+Before running setup, compare `command -v rea` with the launcher you
+want your clients to follow.
+
+| Home Manager installation                                  | Launcher                                                    |
+| ---------------------------------------------------------- | ----------------------------------------------------------- |
+| NixOS with `home-manager.useUserPackages = true`           | `/etc/profiles/per-user/$USER/bin/rea`                      |
+| User profile with Nix's `use-xdg-base-directories` enabled | `${XDG_STATE_HOME:-$HOME/.local/state}/nix/profile/bin/rea` |
+| Default user profile                                       | `$HOME/.nix-profile/bin/rea`                                |
+
+If your shell finds `/run/current-system/sw/bin/rea` first, run the user
+profile's launcher by its full path. For example, run
+`"$HOME/.nix-profile/bin/rea" setup` for the default profile. A saved
+user command stays on that path even if you later remove the user
+package and the shell finds the system copy.
 
 You can also add the package directly. Pass the input to your home
 module with `extraSpecialArgs = { inherit rea; };`.
@@ -210,6 +228,13 @@ your user. When you use the Home Manager profile launcher, the saved MCP
 command follows the profile across generations. After switching packages
 or returning to an earlier generation, restart the client to pick up the
 selected REA and Node runtime. Rerun setup to refresh the bundled skill.
+
+From a REA checkout, run
+`nix build --no-link -L --file nix/test-home-manager.nix vm` to test
+both Home Manager setups in a NixOS guest. The guest switches the
+managed user to a different REA package while a system copy is on the
+search path. It starts the saved MCP command before the switch, after
+the switch and after returning to the original configuration.
 
 ### Build from a checkout
 
