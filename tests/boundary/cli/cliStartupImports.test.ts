@@ -453,6 +453,11 @@ describe("CLI startup imports", () => {
         },
         { name: "binary-composition", path: "/dist/composition/binary.js" },
         {
+          name: "tool-contracts",
+          path: "/dist/contracts/toolContracts.js",
+          bundledSource: true,
+        },
+        {
           name: "one-shot-operation-catalog",
           path: "/dist/application/oneShotOperationInput.js",
           bundledSource: true,

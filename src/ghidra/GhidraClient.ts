@@ -1131,6 +1131,10 @@ export class GhidraClient {
     return structuredClone(this.#diagnostics());
   }
 
+  requestActivity() {
+    return this.#requestQueue.activity();
+  }
+
   runtimeLineage() {
     return this.#lineage.snapshot();
   }
@@ -1457,6 +1461,7 @@ export class GhidraClient {
     this.#startupOutputCheckpoint = this.#process.checkpointOutput();
     const completed = await this.#connectAndHandshake(endpoint, deadline);
     if (!completed.ok) return this.#startupFailure(completed.error, deadline);
+    await launched.value.onReady?.(deadline.signal);
     if (intelHexTarget !== undefined) {
       const limits = this.#wire.sessionLimits();
       const observed = await this.#wire.request(

@@ -1,3 +1,4 @@
+import { bridgeRequestActivitySnapshots } from "../providers/BridgeRequestActivity.js";
 import { retainCloseOutcome } from "../domain/engineCloseReport.js";
 import {
   projectSessionError,
@@ -138,6 +139,7 @@ import {
   unverifiedGhidraBuildLimitation,
 } from "./GhidraReleasePolicy.js";
 import { GhidraHeadlessLauncher } from "./GhidraLauncher.js";
+import type { GhidraBridgeBundleCache } from "./GhidraBridgeBundleCache.js";
 import type { GhidraLaunchPreparation } from "./GhidraLaunchPreparation.js";
 import { attestGhidraNativeLoadImage } from "./GhidraLoadImageAttest.js";
 import type { NativeAotPeResult } from "../domain/native/nativeAotPe.js";
@@ -208,6 +210,7 @@ export type GhidraProviderClientFactory = (
       | "operationHealthSnapshot"
       | "unsavedCloseReport"
       | "runtimeLineage"
+      | "requestActivity"
       | "readTargetSnapshot"
       | "readTargetSnapshotRanges"
       | "hashTargetSnapshot"
@@ -358,6 +361,7 @@ export const createGhidraProviderClient = (input: {
   readonly context?: AnalysisClientContext;
   readonly installation: GhidraInstallationInspection;
   readonly launchPreparation?: GhidraLaunchPreparation;
+  readonly bridgeBundles?: GhidraBridgeBundleCache;
   readonly signal: AbortSignal;
 }): Result<AnalysisClient, AnalysisError> => {
   const { config, logger, clientFactory, context, installation } = input;
@@ -826,6 +830,9 @@ export const createGhidraProviderClient = (input: {
       ...(input.launchPreparation === undefined
         ? {}
         : { launchPreparation: input.launchPreparation }),
+      ...(input.bridgeBundles === undefined
+        ? {}
+        : { bridgeBundles: input.bridgeBundles }),
       bridgeScriptPath: fileURLToPath(
         new URL(
           `../../bridge/ghidra/${GHIDRA_BRIDGE_SOURCES.bridge}`,
@@ -1661,6 +1668,11 @@ export const createGhidraProviderClient = (input: {
             },
           ];
     },
+    requestActivitySnapshots: () =>
+      bridgeRequestActivitySnapshots(
+        committedProfile.provider,
+        client.requestActivity?.(),
+      ),
     runtimeLineageSnapshots: () => {
       const observation = client.runtimeLineage?.() ?? null;
       return observation === null

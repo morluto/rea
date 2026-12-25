@@ -210,6 +210,71 @@ it.each([
   },
 );
 
+it.each([
+  [[0x47], "return;"],
+  [[0x26, 0x48], "return true;"],
+  [[0x2c, 2, 3], 'throw "hello";'],
+] as const)(
+  "keeps the remaining loop body after an unreachable jump from exit %#",
+  (exit, statement) => {
+    const body = twoArms([...exit], trace);
+    expect(infer(loop(body, [0xd1], 0x11))).toEqual({
+      status: "inferred",
+      source: [
+        "while (arg1) {",
+        "  if (arg1) {",
+        "    " + statement,
+        "  }",
+        '  trace("hello");',
+        "}",
+      ].join("\n"),
+    });
+  },
+);
+it("returns early or chooses the next branch before testing again", () => {
+  const update = twoArms([0xc2, 1], [0xc3, 1]);
+  const body = twoArms([0x26, 0x48], update);
+  const tree = [...loop(body, [0xd1], 0x11), 0x27, 0x48];
+  expect(infer(tree)).toEqual({
+    status: "inferred",
+    source: [
+      "while (arg1) {",
+      "  if (arg1) {",
+      "    return true;",
+      "  }",
+      "  if (arg1) {",
+      "    arg1 = int(int(arg1) + 1);",
+      "    continue;",
+      "  }",
+      "  arg1 = int(int(arg1) - 1);",
+      "}",
+      "return false;",
+    ].join("\n"),
+  });
+});
+it.each([
+  [-1, "unsupported"],
+  [1, "unsupported"],
+  [5, "unsupported"],
+  [-100, "malformed"],
+  [100, "malformed"],
+] as const)(
+  "checks an unreachable jump displaced from the loop test by %i",
+  (delta, status) => {
+    const body = [
+      ...guarded([0x26, 0x48, ...branch(0x10, trace.length + delta)]),
+      ...trace,
+    ];
+    expect(infer(loop(body, [0xd1], 0x11))).toMatchObject({ status });
+  },
+);
+it("declines an unreachable operation other than an unconditional jump", () => {
+  const body = [...guarded([0x47, ...branch(0x11, trace.length)]), ...trace];
+  expect(infer(loop(body, [0xd1], 0x11))).toMatchObject({
+    status: "unsupported",
+  });
+});
+
 it("finishes a guarded return at the loop test and resumes after the loop", () => {
   const code = loop(guarded([0x27, 0x48]), [0xd1], 0x11);
   expect(infer([...code, 0x26, 0x48])).toEqual({
