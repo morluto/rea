@@ -1794,6 +1794,14 @@ is `unavailable` with a reason when ownership could not be revalidated, or
 at that bounded check. These are historical snapshots, not live process
 inventories, and do not claim that no short-lived descendant existed.
 
+`binary_session.analysis_activity` reports admitted Ghidra and Hopper queue
+requests. For a busy provider, `active` gives the bridge request ID, operation,
+elapsed milliseconds and caller state. `queued_requests` counts other requests
+waiting behind it. A cancelled Ghidra caller can remain visible until its
+request and cancellation cleanup settle. Check the session again before
+retrying. An idle queue says nothing about startup or shutdown. A session with
+no reporting provider shows `not_observed`.
+
 An open target can outlive its Ghidra Program. When cancelling an active
 request forces a reset, both `binary_session` details include
 `analysis_run.provider_session_resets`. Compare `count` for the same
@@ -3164,8 +3172,8 @@ older or imported Evidence without a commitment leave coordinate identity
 unknown. Unparseable coordinates also remain unknown.
 
 Across different artifacts, endpoints use nonempty procedure names whose observed
-symbol facts establish a named origin. Dynamic/default symbols and unknown origin
-remain unknown. Ghidra emits the same source/dynamic symbol facts for inventories
+symbol facts establish a named origin. Dynamic/default symbols, symbols with a
+`loader_role` and unknown origin remain unknown. Ghidra emits the same source/dynamic symbol facts for inventories
 and procedure identities; Hopper, IDA and older imported dossiers without verified
 origin facts cannot establish correspondence from display labels. No name-spelling
 rule classifies `EntryPoint` or a `FUN_` prefix as generated. A name observed at

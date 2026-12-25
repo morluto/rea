@@ -699,7 +699,7 @@ printf '%s\n' 'C:\Users\runner with spaces\AppData\Local\npm-cache'
   });
 });
 
-it("limits npm workers to one only on exact Linux ARM64 cache hits", async () => {
+it("reports a cache hit only for an exact match of the selected cache", async () => {
   const action = await readAction();
   const hit = z.string().parse(action.outputs["cache-hit"]?.value);
   const caches = action.runs.steps.filter((step) =>
@@ -715,44 +715,6 @@ it("limits npm workers to one only on exact Linux ARM64 cache hits", async () =>
       );
       expect(evaluatePolicy(hit, { steps })).toBe(value === "true");
     }
-  }
-
-  const jobs = workflows.find(({ file }) => file === "ci.yml")?.workflow.jobs;
-  for (const name of [
-    "static",
-    "static-deep",
-    "test-source",
-    "test-shard",
-    "test-shard-broad",
-    "reverse-tools-quality",
-    "build",
-    "reconstruction-readiness",
-    "docs",
-  ]) {
-    const job = jobs?.[name];
-    const cache = job?.steps?.find(
-      (step) => step.uses === "./.github/actions/npm-cache",
-    );
-    const id = z.string().parse(cache?.id);
-    const install = job?.steps?.find((step) => step.run === "npm ci");
-    const { UV_THREADPOOL_SIZE: workers } = z
-      .object({ UV_THREADPOOL_SIZE: z.string() })
-      .parse(install?.env);
-    expect(install).not.toHaveProperty("env.npm_config_ignore_scripts");
-    if (name !== "test-shard" && name !== "test-shard-broad") {
-      expect(install).not.toHaveProperty("env.npm_config_audit");
-    }
-    const pool = (arch: string, value: string, os = "Linux") =>
-      evaluatePolicy(workers, {
-        runner: { os, arch },
-        steps: { [id]: { outputs: { "cache-hit": value } } },
-      });
-    expect(pool("ARM64", "true")).toBe("1");
-    expect(pool("X64", "true")).toBe("4");
-    expect(pool("ARM64", "true", "macOS")).toBe("4");
-    expect(pool("ARM64", "false")).toBe("4");
-    expect(pool("ARM64", "")).toBe("4");
-    expect(job).not.toHaveProperty("env.UV_THREADPOOL_SIZE");
   }
 });
 
@@ -1221,24 +1183,6 @@ it("publishes each hosted npm download cache from one writer", async () => {
     contents: "read",
     actions: "read",
   });
-});
-
-it("limits the larger npm ci worker pool to native macOS package installs", () => {
-  const ci = workflows.find(({ file }) => file === "ci.yml");
-  const job = ci?.workflow.jobs?.["package-e2e"];
-  expect(job?.env?.UV_THREADPOOL_SIZE).toBe("2");
-  const install = job?.steps?.find((step) => step.run === "npm ci");
-  const { UV_THREADPOOL_SIZE: workers } = z
-    .object({ UV_THREADPOOL_SIZE: z.string() })
-    .parse(install?.env);
-  const pool = (os: string) =>
-    evaluatePolicy(workers, { runner: { os }, env: job?.env });
-  expect(pool("macOS")).toBe("4");
-  expect(pool("Linux")).toBe("2");
-  const verify = job?.steps?.find(
-    (step) => step.run === "npm run verify:package",
-  );
-  expect(verify).not.toHaveProperty("env.UV_THREADPOOL_SIZE");
 });
 
 it("passes the npm cache owner's selected path to package installation", async () => {

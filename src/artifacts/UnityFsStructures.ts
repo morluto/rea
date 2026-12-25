@@ -182,7 +182,17 @@ export const readUnityFsHeader = async (
       `UnityFS format ${String(facts.formatVersion)} is unsupported; ${String(UNITYFS_FORMAT_VERSION_MIN)}-${String(UNITYFS_FORMAT_VERSION_MAX)} are supported`,
     );
   if (facts.declaredSize > BigInt(size))
-    throw unityFsTruncatedFailure("declared size exceeds the file");
+    throw truncatedArtifact(
+      "unityfs",
+      "UnityFS is truncated: declared size exceeds the file",
+      {
+        field: "bundle",
+        offset: 0,
+        ...(facts.declaredSize <= BigInt(Number.MAX_SAFE_INTEGER)
+          ? { availableBytes: size, requiredBytes: Number(facts.declaredSize) }
+          : {}),
+      },
+    );
   if (facts.declaredSize < BigInt(facts.afterFixed))
     throw unityFsFormatFailure("declared size excludes the header");
   const declaredSize = Number(facts.declaredSize);

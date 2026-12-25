@@ -16,7 +16,6 @@ import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createHash } from "node:crypto";
 import { link, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { phaseGate } from "../../support/lifecycleHarness.js";
@@ -53,7 +52,7 @@ import {
   createSessionMcpHarness,
   snapshotAndRecordUnknown,
 } from "./sessionMcpHarness.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { connectFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const SNAPSHOT_PROFILE = createAnalysisProfile(
   createFixtureProviderIdentity(),
@@ -280,18 +279,14 @@ describe("public provider availability", () => {
       { kind: "session", session },
       { adbDeviceAnalysis, apktoolAnalysis, logger: silentLogger },
     );
-    const mcp = new Client(
+    const mcp = await connectFixtureClient(
+      server,
       {
         name: "provider-host-readiness",
         version: "1.0.0",
       },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
+      resources,
     );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    resources.push(mcp, server);
-    await server.connect(serverTransport);
-    await mcp.connect(clientTransport);
 
     const status = structured(
       await mcp.callTool({ name: "binary_session", arguments: {} }),
@@ -351,15 +346,12 @@ describe("owned-process prerequisite during status discovery", () => {
         { kind: "session", session },
         { adbDeviceAnalysis, apktoolAnalysis, logger: silentLogger },
       );
-      const mcp = new Client(
+      const mcp = await connectFixtureClient(
+        server,
         { name: "ps-prerequisite", version: "1.0.0" },
-        { jsonSchemaValidator: createMcpSchemaValidation() },
+        resources,
       );
-      const [clientTransport, serverTransport] =
-        InMemoryTransport.createLinkedPair();
-      resources.push(mcp, server, apktoolAnalysis);
-      await server.connect(serverTransport);
-      await mcp.connect(clientTransport);
+      resources.push(apktoolAnalysis);
 
       const reply = await mcp.callTool({
         name: "binary_session",
@@ -436,15 +428,11 @@ describe("target-free MCP lifecycle", () => {
         logger: silentLogger,
       },
     );
-    const mcp = new Client(
+    const mcp = await connectFixtureClient(
+      server,
       { name: "status-readiness", version: "1.0.0" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
+      resources,
     );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    resources.push(mcp, server);
-    await server.connect(serverTransport);
-    await mcp.connect(clientTransport);
 
     onTestFinished(() =>
       readiness.release({
@@ -483,15 +471,11 @@ describe("target-free MCP lifecycle", () => {
       { kind: "session", session },
       { logger: silentLogger },
     );
-    const mcp = new Client(
+    const mcp = await connectFixtureClient(
+      server,
       { name: "replaced-target", version: "1.0.0" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
+      resources,
     );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    resources.push(mcp, server);
-    await server.connect(serverTransport);
-    await mcp.connect(clientTransport);
 
     const first = structured(
       await mcp.callTool({

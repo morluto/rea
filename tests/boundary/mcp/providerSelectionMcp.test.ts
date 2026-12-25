@@ -60,7 +60,7 @@ import {
   toolAvailabilitySummaryInventory,
 } from "../../../src/contracts/toolOutputSchemaPrimitives.js";
 import { releaseOwnedCleanup } from "../../support/cleanupRelease.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { connectFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const resources: Array<{ close(): Promise<unknown> }> = [];
 afterEach(async () => {
@@ -91,15 +91,12 @@ it("delivers provider-owned diagnostic keys without narrowing their JSON facts",
     { kind: "session", session },
     { logger: silentLogger },
   );
-  const mcp = new Client(
+  const mcp = await connectFixtureClient(
+    server,
     { name: "provider-diagnostics", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
+    resources,
   );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(mcp, server, { close: () => session.close() });
-  await server.connect(serverTransport);
-  await mcp.connect(clientTransport);
+  resources.push({ close: () => session.close() });
   const response = await mcp.callTool({
     name: "binary_session",
     arguments: { detail: "complete" },
@@ -157,15 +154,12 @@ const createAliasedTargetMcp = async (beforeLookup?: () => Promise<void>) => {
     { kind: "session", session },
     { logger: silentLogger },
   );
-  const client = new Client(
+  const client = await connectFixtureClient(
+    server,
     { name: "target-aliases", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
+    resources,
   );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(client, server, { close: () => session.close() });
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  resources.push({ close: () => session.close() });
   const tools = new Map(
     (await client.listTools()).tools.map((tool) => [tool.name, tool]),
   );
@@ -420,15 +414,11 @@ describe("provider selection over MCP", () => {
       { kind: "session", session },
       { logger: silentLogger },
     );
-    const mcp = new Client(
+    const mcp = await connectFixtureClient(
+      server,
       { name: "provider-selection", version: "1.0.0" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
+      resources,
     );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    resources.push(mcp, server);
-    await server.connect(serverTransport);
-    await mcp.connect(clientTransport);
 
     const before = structured(
       await mcp.callTool({
@@ -568,15 +558,11 @@ it("offers admitted providers and retains unconfigured rejections", async () => 
     { kind: "session", session },
     { logger: silentLogger },
   );
-  const mcp = new Client(
+  const mcp = await connectFixtureClient(
+    server,
     { name: "provider-selection", version: "1.0.0" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
+    resources,
   );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(mcp, server);
-  await server.connect(serverTransport);
-  await mcp.connect(clientTransport);
 
   const ambiguous = await mcp.callTool({
     name: "open_binary",
@@ -811,15 +797,12 @@ describe("binary_session detail over MCP", () => {
       { kind: "session", session },
       { logger: silentLogger },
     );
-    const mcp = new Client(
+    const mcp = await connectFixtureClient(
+      server,
       { name: "session-detail", version: "1.0.0" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
+      resources,
     );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    resources.push(mcp, server, { close: () => session.close() });
-    await server.connect(serverTransport);
-    await mcp.connect(clientTransport);
+    resources.push({ close: () => session.close() });
 
     const probesBeforeInvalidRequest = inspectAvailability.mock.calls.length;
     expect(
@@ -1019,15 +1002,12 @@ it("reports confirmed snapshot binding differences and keeps the active session"
     ]),
   );
   const server = createServer({ kind: "session", session });
-  const mcp = new Client(
+  const mcp = await connectFixtureClient(
+    server,
     { name: "snapshot-mismatch", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
+    resources,
   );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(mcp, server, { close: () => session.close() });
-  await server.connect(serverTransport);
-  await mcp.connect(clientTransport);
+  resources.push({ close: () => session.close() });
   const call = (name: string, args: Record<string, unknown>) =>
     mcp.callTool({ name, arguments: args });
   expect(
@@ -1147,15 +1127,12 @@ it.each([true, false])(
       { kind: "session", session },
       { logger: silentLogger },
     );
-    const mcp = new Client(
+    const mcp = await connectFixtureClient(
+      server,
       { name: "comment-recovery", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
+      resources,
     );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    resources.push(mcp, server, { close: () => session.close() });
-    await server.connect(serverTransport);
-    await mcp.connect(clientTransport);
+    resources.push({ close: () => session.close() });
     expect(
       (
         await mcp.callTool({
@@ -1241,15 +1218,12 @@ it("keeps containing-function recovery for undeclared comment facets", async () 
     { kind: "session", session },
     { logger: silentLogger },
   );
-  const mcp = new Client(
+  const mcp = await connectFixtureClient(
+    server,
     { name: "undeclared-comment-facet", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
+    resources,
   );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(mcp, server, { close: () => session.close() });
-  await server.connect(serverTransport);
-  await mcp.connect(clientTransport);
+  resources.push({ close: () => session.close() });
   expect(
     (
       await mcp.callTool({
@@ -1347,6 +1321,7 @@ it.each(["off", "compact"])(
   async (profile) => {
     const target = await createStubHopperProject("rea-known-metadata-");
     const provider = candidate("hopper", []);
+    let limitation = "Defined strings only";
     const session = composeBinarySession(
       new AnalysisProviderRegistry([
         {
@@ -1360,7 +1335,7 @@ it.each(["off", "compact"])(
                 createAnalysisExecution(
                   [],
                   profile?.provider ?? provider.identity(),
-                  { limitations: ["Defined strings only"] },
+                  { limitations: [limitation] },
                 ),
               ),
             close: async () => ok(null),
@@ -1401,11 +1376,15 @@ it.each(["off", "compact"])(
       text: JSON.stringify(full.structuredContent),
     });
     expect(reply._meta).toEqual(full._meta);
+    expect(await lookup("invalid digest")).toEqual(full);
     if (profile === "compact") {
       expect(reply).toEqual(full);
       return;
     }
     const { session_metadata_ref, ...observed } = structured(reply);
+    expect(Buffer.byteLength(JSON.stringify(reply))).toBeLessThan(
+      Buffer.byteLength(JSON.stringify(full)),
+    );
     expect(session_metadata_ref).toBe(digest);
     expect(Object.keys(observed)).not.toContain("analysis_profile");
     expect(Object.keys(observed)).not.toContain("provider_selection");
@@ -1428,6 +1407,18 @@ it.each(["off", "compact"])(
       { ...metadata, analysis_profile: null },
     ])
       expect(await lookup(digestCanonicalValue(changed))).toEqual(full);
+    limitation = "Defined strings in selected sections only";
+    const revised = await client.callTool({
+      name: query.name,
+      arguments: { pattern: "revised" },
+      _meta: { "rea.tools/known-metadata": digest },
+    });
+    expect(parseEvidence(revised.structuredContent).limitations).toContain(
+      limitation,
+    );
+    expect(revised.structuredContent).not.toHaveProperty(
+      "session_metadata_ref",
+    );
   },
 );
 
@@ -1598,15 +1589,12 @@ it("preserves a selected Ghidra project's read-only guidance when an edit is req
     { kind: "session", session },
     { logger: silentLogger },
   );
-  const mcp = new Client(
+  const mcp = await connectFixtureClient(
+    server,
     { name: "project-refusal", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
+    resources,
   );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(mcp, server, { close: () => session.close() });
-  await server.connect(serverTransport);
-  await mcp.connect(clientTransport);
+  resources.push({ close: () => session.close() });
   expect(
     (await mcp.callTool({ name: "open_binary", arguments: { path: target } }))
       .isError,
@@ -1656,15 +1644,12 @@ it("points unavailable tools to recorded candidate reasons for an unbound target
     { kind: "session", session },
     { logger: silentLogger },
   );
-  const mcp = new Client(
+  const mcp = await connectFixtureClient(
+    server,
     { name: "unbound-recovery", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
+    resources,
   );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(mcp, server, { close: () => session.close() });
-  await server.connect(serverTransport);
-  await mcp.connect(clientTransport);
+  resources.push({ close: () => session.close() });
   expect(
     (await mcp.callTool({ name: "open_binary", arguments: { path: target } }))
       .isError,
@@ -1730,15 +1715,12 @@ it("labels unbound provider observations as selection-time after a repair", asyn
     { kind: "session", session },
     { logger: silentLogger },
   );
-  const mcp = new Client(
+  const mcp = await connectFixtureClient(
+    server,
     { name: "candidate-scope", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
+    resources,
   );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(mcp, server, { close: () => session.close() });
-  await server.connect(serverTransport);
-  await mcp.connect(clientTransport);
+  resources.push({ close: () => session.close() });
   expect(
     (await mcp.callTool({ name: "open_binary", arguments: { path: target } }))
       .isError,
@@ -1839,15 +1821,12 @@ it("preserves the bound client when a candidate refresh is cancelled during fina
     { kind: "session", session },
     { logger: silentLogger },
   );
-  const mcp = new Client(
+  const mcp = await connectFixtureClient(
+    server,
     { name: "candidate-refresh-cancel", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
+    resources,
   );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(mcp, server, { close: () => session.close() });
-  await server.connect(serverTransport);
-  await mcp.connect(clientTransport);
+  resources.push({ close: () => session.close() });
   let refreshing: ReturnType<typeof mcp.callTool> | undefined;
   try {
     expect(
@@ -1920,15 +1899,12 @@ it("orders a provider switch after an in-flight candidate refresh", async () => 
     { kind: "session", session },
     { logger: silentLogger },
   );
-  const mcp = new Client(
+  const mcp = await connectFixtureClient(
+    server,
     { name: "refresh-switch-race", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
+    resources,
   );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(mcp, server, { close: () => session.close() });
-  await server.connect(serverTransport);
-  await mcp.connect(clientTransport);
+  resources.push({ close: () => session.close() });
   let refreshing: ReturnType<typeof mcp.callTool> | undefined;
   let switching: ReturnType<typeof mcp.callTool> | undefined;
   try {
@@ -2006,15 +1982,12 @@ it("does not cancel an already admitted prompt lookup for a candidate refresh", 
     { kind: "session", session },
     { logger: silentLogger },
   );
-  const mcp = new Client(
+  const mcp = await connectFixtureClient(
+    server,
     { name: "refresh-prompt", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
+    resources,
   );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(mcp, server, { close: () => session.close() });
-  await server.connect(serverTransport);
-  await mcp.connect(clientTransport);
+  resources.push({ close: () => session.close() });
   let lookup: ReturnType<typeof session.executeIfProviderReady> | undefined;
   try {
     expect(
@@ -2079,15 +2052,12 @@ it("retains failed candidate-refresh cleanup while preserving the selected bindi
     { kind: "session", session },
     { logger: silentLogger },
   );
-  const mcp = new Client(
+  const mcp = await connectFixtureClient(
+    server,
     { name: "candidate-refresh-cleanup", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
+    resources,
   );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(mcp, server, { close: () => session.close() });
-  await server.connect(serverTransport);
-  await mcp.connect(clientTransport);
+  resources.push({ close: () => session.close() });
   try {
     expect(
       (
@@ -2153,16 +2123,13 @@ it("retains attributed mixed profile cleanup through registered MCP calls and pa
     { kind: "session", session },
     { logger: silentLogger },
   );
-  const mcp = new Client(
+  const mcp = await connectFixtureClient(
+    server,
     { name: "profile-completion", version: "1.0.0" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
+    resources,
   );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(mcp, server, { close: () => session.close() });
+  resources.push({ close: () => session.close() });
   try {
-    await server.connect(serverTransport);
-    await mcp.connect(clientTransport);
     const opening = parseMcpToolError(
       await mcp.callTool({
         name: "open_binary",
@@ -2240,15 +2207,12 @@ it.each(["ready", "cancelled", "physical"] as const)(
       { kind: "session", session },
       { logger: silentLogger },
     );
-    const mcp = new Client(
+    const mcp = await connectFixtureClient(
+      server,
       { name: "async-readiness", version: "1.0.0" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
+      resources,
     );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    resources.push(mcp, server, { close: () => session.close() });
-    await server.connect(serverTransport);
-    await mcp.connect(clientTransport);
+    resources.push({ close: () => session.close() });
     let settled = false;
     const observing = mcp
       .callTool({ name: "binary_session", arguments: {} })

@@ -122,10 +122,20 @@ export const macosPkgMetadataSchema = z.strictObject({
           cf_bundle_identifier: z.string().nullable(),
           cf_bundle_version: z.string().nullable(),
           cf_bundle_short_version: z.string().exactOptional(),
+          parent_index: uint32.exactOptional(),
         }),
       ),
       preinstall: z.string().nullable(),
       postinstall: z.string().nullable(),
+      install_scripts: z
+        .array(
+          z.strictObject({
+            kind: z.enum(["preinstall", "postinstall"]),
+            file: z.string().nullable(),
+            component_id: z.string().nullable(),
+          }),
+        )
+        .exactOptional(),
     }),
   ),
   scripts: z.strictObject({

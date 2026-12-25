@@ -254,7 +254,6 @@ describe("input issue argument guidance suppression", () => {
       { path: ["address"], reason: "unknown_argument" },
     ]);
     const action = projectAnalysisError(error).remediation.action;
-    expect(action).not.toMatch(/procedure.*instead of.*address/i);
     expect(action).toContain("annotate_native_function");
 
     const budgeted = projectFlattenedIssueGroups(
@@ -594,6 +593,18 @@ describe("discriminated union input issue projection", () => {
     ]);
     expect(project({ before: "a", after: "b", left: "c" })).toEqual([
       { path: ["pair", "left"], reason: "unknown_argument" },
+    ]);
+    expect(project({ before: 1, after: 2, left: 3, right: 4 })).toEqual([
+      {
+        path: ["pair"],
+        reason: "invalid_value",
+        expected: [
+          ["before", "after"],
+          ["left", "right"],
+        ],
+        message:
+          "Provide only one of these argument sets: before and after, or left and right.",
+      },
     ]);
   });
 

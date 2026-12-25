@@ -19,10 +19,9 @@ import { analysisErrorProjectionSchema } from "../domain/analysisErrorProjection
 import { transportClosedByOwner } from "./transportOwnerClose.js";
 import { ForwardingTransport } from "./ForwardingTransport.js";
 import {
-  formatUnknownMcpToolMessage,
-  formatDisabledMcpToolMessage,
-  type AdvertisedToolCatalog,
-} from "./toolCatalogSearch.js";
+  mcpToolLookupRefusal,
+  type McpToolLookup,
+} from "./mcpToolLookupRefusal.js";
 import {
   advertiseToolOutput,
   type AdvertisedToolPresentation,
@@ -38,7 +37,6 @@ import type { ExclusiveLimitOrRemediation } from "../domain/analysisErrorBase.js
 import { projectAnalysisErrorWithoutPartialObservation } from "../domain/analysisErrorProjection.js";
 import { mcpInputRefusal } from "./mcpInputRefusal.js";
 import { failureEvidence } from "../domain/agentBudgetFailure.js";
-import { isDigest } from "../domain/digests.js";
 import { ownedJsonObjectSchema, type JsonValue } from "../domain/jsonValue.js";
 import {
   mcpResponseOverflowProjection,
@@ -160,9 +158,7 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     private readonly maximumInputElements: number,
     private readonly evidenceReferenceAlternatives: ReadonlySet<string>,
     private readonly toolsListPageBudget: McpToolsListPageBudget,
-    private readonly currentAdvertisedTools: (
-      requested?: string,
-    ) => AdvertisedToolCatalog,
+    private readonly toolLookup: McpToolLookup,
   ) {
     super(transport);
   }
@@ -246,10 +242,13 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     ) {
       const name = message.params["name"];
       owner.toolName = name;
-      owner.validation = new McpToolRequest(message.id, name);
-      const digest = message.params._meta?.["rea.tools/known-metadata"];
-      if (this.outputPresentation === undefined && isDigest(digest))
-        owner.validation.knownMetadata = { digest };
+      owner.validation = new McpToolRequest(
+        message.id,
+        name,
+        this.outputPresentation === undefined
+          ? message.params._meta?.["rea.tools/known-metadata"]
+          : undefined,
+      );
       return;
     }
     if (message.method === "tools/list") {
@@ -433,17 +432,18 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     }
     if (paged.result.isError !== true) {
       const known = request?.knownMetadata;
-      if (known?.retainedId === undefined) {
-        await this.transport.send(paged, options);
-        return;
-      }
-      const result = this.delivery.presentKnownMetadata(
-        paged.result,
-        known.retainedId,
-        known.digest,
+      const result =
+        known?.retainedId === undefined
+          ? paged.result
+          : this.delivery.presentKnownMetadata(
+              paged.result,
+              known.retainedId,
+              known.digest,
+            );
+      return this.transport.send(
+        result === paged.result ? paged : { ...paged, result },
+        options,
       );
-      await this.transport.send({ ...paged, result }, options);
-      return;
     }
     const { structuredContent: _diagnostic, ...result } = paged.result;
     const marked =
@@ -743,32 +743,12 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     request: McpToolRequest | undefined,
   ): JSONRPCMessage {
     const recovered = this.recoverError(message, tool, request);
-    if (
-      !isJSONRPCErrorResponse(recovered) ||
-      tool === undefined ||
-      recovered.error.code !== -32602
-    )
+    if (!isJSONRPCErrorResponse(recovered) || tool === undefined)
       return recovered;
-    if (recovered.error.message === `Tool ${tool} disabled`) {
-      const message = formatDisabledMcpToolMessage(
-        tool,
-        this.currentAdvertisedTools(tool),
-      );
-      return message === undefined
-        ? recovered
-        : { ...recovered, error: { ...recovered.error, message } };
-    }
-    if (recovered.error.message !== `Tool ${tool} not found`) return recovered;
-    return {
-      ...recovered,
-      error: {
-        ...recovered.error,
-        message: formatUnknownMcpToolMessage(
-          tool,
-          this.currentAdvertisedTools(),
-        ),
-      },
-    };
+    const detail = mcpToolLookupRefusal(tool, recovered.error, this.toolLookup);
+    return detail === undefined
+      ? recovered
+      : { ...recovered, error: { ...recovered.error, message: detail } };
   }
 }
 

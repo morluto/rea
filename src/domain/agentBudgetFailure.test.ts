@@ -125,95 +125,58 @@ it("never replaces fields already shorter than or equal to the ellipsis when del
   expect(summary.details).not.toHaveProperty("truncated_fields");
 });
 
-it("falls back to single-field message truncation when two-field truncation metadata would overflow", () => {
-  const baseFailure = {
-    code: "execution_failure",
-    category: "execution_failure",
-    message: "m".repeat(500),
-    retryable: false,
-    remediation: { action: "abcde" },
-    details: {},
-  } as unknown as AnalysisErrorProjection;
-  const baseDelivery = {
-    kind: "agent-budget-summary",
-    note: "",
-  } as unknown as AgentBudgetDelivery;
-  const targetBytes = 4096;
-  const probe = {
-    ...baseFailure,
-    message: "…",
-    details: {
+it.each([
+  {
+    field: "message",
+    original: { message: "m".repeat(500), action: "abcde" },
+    truncated: { message: "…", action: "abcde" },
+  },
+  {
+    field: "remediation.action",
+    original: { message: "abcde", action: "r".repeat(500) },
+    truncated: { message: "abcde", action: "…" },
+  },
+])(
+  "falls back to single-field $field truncation when two-field truncation metadata would overflow",
+  ({ field, original, truncated }) => {
+    const failure = (text: typeof original, details: object) =>
+      ({
+        code: "execution_failure",
+        category: "execution_failure",
+        message: text.message,
+        retryable: false,
+        remediation: { action: text.action },
+        details,
+      }) as unknown as AnalysisErrorProjection;
+    const noted = (note: string) =>
+      ({
+        kind: "agent-budget-summary",
+        note,
+      }) as unknown as AgentBudgetDelivery;
+    const targetBytes = 4096;
+    const probe = failure(truncated, {
       omitted_details: [],
-      truncated_fields: ["message"],
-      failure_delivery: baseDelivery,
-    },
-  };
-  const padding =
-    targetBytes - Buffer.byteLength(JSON.stringify(probe), "utf8");
-  const tightDelivery = {
-    kind: "agent-budget-summary",
-    note: "n".repeat(padding),
-  } as unknown as AgentBudgetDelivery;
+      truncated_fields: [field],
+      failure_delivery: noted(""),
+    });
+    const padding =
+      targetBytes - Buffer.byteLength(JSON.stringify(probe), "utf8");
 
-  const summary = boundedFailureSummary(
-    baseFailure,
-    targetBytes,
-    tightDelivery,
-  );
+    const summary = boundedFailureSummary(
+      failure(original, {}),
+      targetBytes,
+      noted("n".repeat(padding)),
+    );
 
-  expect(analysisErrorProjectionSchema.safeParse(summary).success).toBe(true);
-  expect(summary.message).toBe("…");
-  expect(summary.remediation.action).toBe("abcde");
-  expect(summary.details?.truncated_fields).toEqual(["message"]);
-  expect(
-    Buffer.byteLength(JSON.stringify(summary), "utf8"),
-  ).toBeLessThanOrEqual(targetBytes);
-});
-
-it("falls back to single-field remediation truncation when two-field truncation metadata would overflow", () => {
-  const baseFailure = {
-    code: "execution_failure",
-    category: "execution_failure",
-    message: "abcde",
-    retryable: false,
-    remediation: { action: "r".repeat(500) },
-    details: {},
-  } as unknown as AnalysisErrorProjection;
-  const baseDelivery = {
-    kind: "agent-budget-summary",
-    note: "",
-  } as unknown as AgentBudgetDelivery;
-  const targetBytes = 4096;
-  const probe = {
-    ...baseFailure,
-    remediation: { action: "…" },
-    details: {
-      omitted_details: [],
-      truncated_fields: ["remediation.action"],
-      failure_delivery: baseDelivery,
-    },
-  };
-  const padding =
-    targetBytes - Buffer.byteLength(JSON.stringify(probe), "utf8");
-  const tightDelivery = {
-    kind: "agent-budget-summary",
-    note: "n".repeat(padding),
-  } as unknown as AgentBudgetDelivery;
-
-  const summary = boundedFailureSummary(
-    baseFailure,
-    targetBytes,
-    tightDelivery,
-  );
-
-  expect(analysisErrorProjectionSchema.safeParse(summary).success).toBe(true);
-  expect(summary.message).toBe("abcde");
-  expect(summary.remediation.action).toBe("…");
-  expect(summary.details?.truncated_fields).toEqual(["remediation.action"]);
-  expect(
-    Buffer.byteLength(JSON.stringify(summary), "utf8"),
-  ).toBeLessThanOrEqual(targetBytes);
-});
+    expect(analysisErrorProjectionSchema.safeParse(summary).success).toBe(true);
+    expect(summary.message).toBe(truncated.message);
+    expect(summary.remediation.action).toBe(truncated.action);
+    expect(summary.details?.truncated_fields).toEqual([field]);
+    expect(
+      Buffer.byteLength(JSON.stringify(summary), "utf8"),
+    ).toBeLessThanOrEqual(targetBytes);
+  },
+);
 
 it("prefers the smaller single-field layout over two-field truncation when delivery itself exceeds the budget", () => {
   const oversizedDelivery = {

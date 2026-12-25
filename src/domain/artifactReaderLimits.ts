@@ -276,6 +276,16 @@ export const tarReaderLimitsSchema = z.strictObject({
 });
 export type TarReaderLimits = z.output<typeof tarReaderLimitsSchema>;
 
+export const DEFAULT_UBI_IMAGE_READER_LIMITS = {
+  eraseblock_bytes: 16 * 1024 * 1024,
+  eraseblock_count: 262_144,
+};
+export const ubiImageReaderLimitsSchema = z.strictObject({
+  eraseblock_bytes: bytes.max(64 * 1024 * 1024),
+  eraseblock_count: count.max(1_048_576),
+});
+export type UbiImageReaderLimits = z.output<typeof ubiImageReaderLimitsSchema>;
+
 export const DEFAULT_KUBERNETES_AUDIT_LOG_READER_LIMITS = {
   line_bytes: 4 * 1024 * 1024,
 };
@@ -536,6 +546,17 @@ export const artifactReaderLimitsInputSchema = z.strictObject({
     .describe(
       `tar admission; omitted fields use ${JSON.stringify(DEFAULT_TAR_READER_LIMITS)}. Extended-header bytes bound one pax or GNU long-name record; metadata bytes bound retained member metadata.`,
     ),
+  ubi_image: z
+    .strictObject({
+      eraseblock_bytes:
+        ubiImageReaderLimitsSchema.shape.eraseblock_bytes.exactOptional(),
+      eraseblock_count:
+        ubiImageReaderLimitsSchema.shape.eraseblock_count.exactOptional(),
+    })
+    .exactOptional()
+    .describe(
+      `UBI image admission; omitted fields use ${JSON.stringify(DEFAULT_UBI_IMAGE_READER_LIMITS)}. Eraseblock bytes bound the PEB-size search window and static-evidence span; eraseblock count bounds the PEBs scanned and retained for one image.`,
+    ),
   kubernetes_audit_log: z
     .strictObject({
       line_bytes:
@@ -573,6 +594,7 @@ const readerLimitGroups = {
   dotnet_assembly: dotnetAssemblyReaderLimitsSchema,
   dotnet_resources: dotnetResourcesReaderLimitsSchema,
   tar: tarReaderLimitsSchema,
+  ubi_image: ubiImageReaderLimitsSchema,
   kubernetes_audit_log: kubernetesAuditLogReaderLimitsSchema,
 } as const;
 
@@ -596,6 +618,7 @@ export const artifactReaderLimitsSchema =
     dotnet_assembly: dotnetAssemblyReaderLimitsSchema.exactOptional(),
     dotnet_resources: dotnetResourcesReaderLimitsSchema.exactOptional(),
     zip: zipReaderLimitsSchema.exactOptional(),
+    ubi_image: ubiImageReaderLimitsSchema.exactOptional(),
     kubernetes_audit_log: kubernetesAuditLogReaderLimitsSchema.exactOptional(),
   });
 
@@ -679,6 +702,7 @@ export const resolveArtifactReaderLimits = (
     ...selected?.dotnet_resources,
   },
   tar: { ...DEFAULT_TAR_READER_LIMITS, ...selected?.tar },
+  ubi_image: { ...DEFAULT_UBI_IMAGE_READER_LIMITS, ...selected?.ubi_image },
   kubernetes_audit_log: {
     ...DEFAULT_KUBERNETES_AUDIT_LOG_READER_LIMITS,
     ...selected?.kubernetes_audit_log,
@@ -729,6 +753,7 @@ export interface ArtifactReaderLimitFact {
   readonly minimum: 1;
   readonly maximum: number;
   readonly required_value?: number | string;
+  readonly lower_bound?: number | string;
   readonly applies_at: "next_operation";
   readonly agent_editable: true;
   readonly can_increase: boolean;

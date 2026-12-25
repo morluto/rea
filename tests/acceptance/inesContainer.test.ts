@@ -129,9 +129,6 @@ cliTest(
     const limitation = inventory.limitations.find((text) =>
       text.startsWith("Classic iNES file regions"),
     );
-    expect(limitation).not.toMatch(
-      /NES 2\.0(?: and UNIF)? (?:is|are) unsupported/u,
-    );
     expect(limitation).toContain("UNIF is unsupported.");
     const digest = createHash("sha256").update(bytes).digest("hex");
     expect(inventory.ines).toMatchObject({

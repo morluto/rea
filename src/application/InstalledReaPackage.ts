@@ -1,4 +1,10 @@
-import { lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
+import {
+  lstatSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { valid } from "semver";
 import { z } from "zod";
@@ -102,21 +108,10 @@ const nixBinPath = (path: string) => {
 const nixProfile =
   /^(?:\/nix\/store\/[0-9abcdfghijklmnpqrsvwxyz]{32})-(?:home-manager-path|profile|user-environment|system-path)$/u;
 
-export const nixRegistrationLauncher = (
-  path: string | undefined,
+const nixLauncher = (
+  path: string,
   interpreter: string,
-  platform: NodeJS.Platform,
 ): { kind: "profile" | "result"; path: string } | undefined => {
-  if (
-    platform !== "linux" ||
-    !path ||
-    !isAbsolute(path) ||
-    path.startsWith("/nix/store/")
-  )
-    return undefined;
-  const runtime = nixBinPath(interpreter);
-  if (runtime?.name !== "rea-nodejs" || runtime.bin !== "node")
-    return undefined;
   const bin = dirname(path);
   if (
     basename(bin) !== "bin" ||
@@ -156,6 +151,41 @@ export const nixRegistrationLauncher = (
   } catch {
     return undefined;
   }
+};
+
+export const nixRegistrationLauncher = (
+  path: string | undefined,
+  interpreter: string,
+  platform: NodeJS.Platform,
+): { kind: "profile" | "result"; path: string } | undefined => {
+  if (
+    platform !== "linux" ||
+    !path ||
+    !isAbsolute(path) ||
+    path.startsWith("/nix/store/")
+  )
+    return undefined;
+  const runtime = nixBinPath(interpreter);
+  if (runtime?.name !== "rea-nodejs" || runtime.bin !== "node")
+    return undefined;
+  let current = path;
+  const seen = new Set<string>();
+  for (let hops = 0; hops < 8; hops++) {
+    if (seen.has(current) || current.startsWith("/nix/store/"))
+      return undefined;
+    const launcher = nixLauncher(current, interpreter);
+    if (launcher !== undefined) return launcher;
+    seen.add(current);
+    try {
+      const target = readlinkSync(current);
+      current = isAbsolute(target)
+        ? target
+        : join(realpathSync(dirname(current)), target);
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
 };
 
 export const removedReaInstallation = (

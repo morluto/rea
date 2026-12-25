@@ -37,6 +37,7 @@ import {
 } from "../config/mcpResponseBudget.js";
 import { analysisSettingLimit } from "../domain/analysisSettingDefinitions.js";
 import {
+  carriesTargetContentMarker,
   encodeToolResult,
   errorTextWireBytes,
   measureMcpResultWithinBudget,
@@ -493,7 +494,15 @@ export class ToolResultDelivery {
     )
       return result;
     const structuredContent = { ...observed, session_metadata_ref: digest };
-    const encoded = encodeToolResult(structuredContent, this.resultBudgetBytes);
+    const encoded = encodeToolResult(
+      structuredContent,
+      rest.reduce(
+        (remaining, block) => remaining - contentBlockBytes(block),
+        this.resultBudgetBytes,
+      ),
+      "structured-and-text",
+      carriesTargetContentMarker(result),
+    );
     if (!encoded.ok) return result;
     return {
       ...result,
@@ -981,7 +990,7 @@ const retainedSummaryExample = (
   };
 };
 
-const contentBlockBytes = (block: ResourceLink | ExampleText): number =>
+const contentBlockBytes = (block: CallToolResult["content"][number]): number =>
   Buffer.byteLength(JSON.stringify(block)) + 1;
 
 interface BudgetedPartialObservation {

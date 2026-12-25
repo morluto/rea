@@ -172,7 +172,7 @@ export class GhidraWire {
     // Ownership of background work moves only with a frame that passed
     // admission. An oversized hint never reaches the socket and must not
     // replace the previous owner.
-    options.onAdmitted?.();
+    options.onAdmitted?.(id);
     this.#replyLimit = replyLimit;
     this.#inFlightReplyLimits.set(id, replyLimit);
     const response = this.#options.pending.wait(id, {

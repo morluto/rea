@@ -18,6 +18,7 @@ import {
   zip64EndRecordOffsets,
   zip64EndUsesSingleVolume,
   zip64LocatorUsesSingleVolume,
+  zipEndHasClassicDirectoryFields,
   zipEndOfCentralDirectoryCandidates,
   zipEndUsesSingleVolume,
   ZIP_EOCD_BYTES,
@@ -211,15 +212,7 @@ const trailingDirectory = async (
       };
     }
   }
-  const limits = ZIP_CLASSIC_DIRECTORY_LIMITS;
-  if (
-    !zipEndUsesSingleVolume(classic) ||
-    classic.entriesOnDisk !== classic.totalEntries ||
-    classic.totalEntries === limits.count ||
-    classic.directorySize === limits.size ||
-    classic.directoryOffset === limits.offset
-  )
-    return undefined;
+  if (!zipEndHasClassicDirectoryFields(classic)) return undefined;
   return {
     end,
     size: BigInt(classic.directorySize),
