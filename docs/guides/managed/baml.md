@@ -72,7 +72,9 @@ The complete report contains:
 - `resource_references`: `StaticResource` and `DynamicResource` keys, with
   the property that uses them.
 
-Dictionary values carry the keys from the deferred key section, and a
+Dictionary values carry the keys from the deferred key section. In a dictionary
+without one, such as `Style.Resources`, each value carries the key recorded
+inside it, and the last key wins when BAML records two. A
 `StaticResource` that BAML stores by index is resolved to its key. WPF's own
 types, properties and strings are named from a table generated from a pinned
 dotnet/wpf revision, recorded as `known_types_source`. Values that WPF stores
