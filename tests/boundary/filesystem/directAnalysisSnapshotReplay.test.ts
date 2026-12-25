@@ -2322,7 +2322,7 @@ it.each([true, false])(
     );
     expect(fresh.ok).toBe(declared);
     if (!fresh.ok)
-      expect(fresh.error, JSON.stringify(fresh.error)).toMatchObject({
+      expect(projectAnalysisError(fresh.error)).toMatchObject({
         code: "capability_unavailable",
       });
     expect(
@@ -2443,7 +2443,7 @@ it("preserves captured sources when a transitive source is missing", async () =>
   expect(result.ok).toBe(false);
   expect(result.sourceEvidence).toHaveLength(1);
   const outputPath = join(dirname(fixture.snapshotPath), "missing-source.json");
-  const output = await publishCliAnalysisEvidence(result, {
+  const { value: output } = await publishCliAnalysisEvidence(result, {
     operation: "procedure_pseudo_code",
     signal: new AbortController().signal,
     detail: "complete",
@@ -2497,7 +2497,7 @@ it("retains completed function sources when cancellation arrives as execution re
   );
   expect(result.ok).toBe(false);
   const outputPath = join(dirname(fixture.snapshotPath), "cancelled.json");
-  const output = await publishCliAnalysisEvidence(result, {
+  const { value: output } = await publishCliAnalysisEvidence(result, {
     operation: "analyze_function",
     signal: controller.signal,
     detail: "complete",
@@ -2544,7 +2544,7 @@ it("publishes captured function sources when completed parent admission fails", 
   const sourceIds = [...fixture.sources.keys()];
   expect(sourceIds).toHaveLength(1);
   const outputPath = join(dirname(fixture.snapshotPath), "refused.json");
-  const output = await publishCliAnalysisEvidence(result, {
+  const { value: output } = await publishCliAnalysisEvidence(result, {
     operation: "analyze_function",
     signal: new AbortController().signal,
     detail: "complete",

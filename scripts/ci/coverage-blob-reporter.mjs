@@ -2,13 +2,14 @@ import { constants, zstdCompressSync } from "node:zlib";
 import { hash } from "node:crypto";
 
 import { ReportersMap } from "vitest/node";
-import { packRanges } from "./coverage-ranges.mjs";
+import { hasDenseIds, packRanges } from "./coverage-ranges.mjs";
 
-function encode(value) {
+function encode(value, params) {
   return zstdCompressSync(JSON.stringify(value), {
     params: {
       [constants.ZSTD_c_compressionLevel]: 9,
       [constants.ZSTD_c_minMatch]: 6,
+      ...params,
     },
   }).toString("base64");
 }
@@ -16,8 +17,7 @@ function encode(value) {
 function denseValues(counts) {
   if (!counts || typeof counts !== "object" || Array.isArray(counts)) return;
   const values = Object.keys(counts);
-  const last = values.length - 1;
-  if (last >= 0 && values[last] !== String(last)) return;
+  if (!hasDenseIds(values)) return;
   for (let i = 0; i < values.length; i++) {
     const value = counts[i];
     if (value === undefined) return;
@@ -74,7 +74,9 @@ function encodeCoverage(locations, counters) {
       files.map((name) => ids.get(name)),
       files.map((name) => counters[name]),
     ];
-    return `v20:${encode(columns)}:${encode(hits)}`;
+    const locationParams = { [constants.ZSTD_c_searchLog]: 6 };
+    const counterParams = { [constants.ZSTD_c_hashLog]: 12 };
+    return `v20:${encode(columns, locationParams)}:${encode(hits, counterParams)}`;
   }
   const maps = Object.fromEntries(names.map((name, i) => [name, rows[i]]));
   return `v18:${encode(maps)}:${encode(counters)}`;

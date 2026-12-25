@@ -81,7 +81,7 @@ import {
 import {
   accountZipTailRegion,
   readZipTailBoundaries,
-  type ZipTailAccount,
+  type ZipTailBoundaries,
 } from "../domain/zip/zipTailRegion.js";
 import { ZIP_CENTRAL_HEADER } from "../domain/zip/zipCentralHeader.js";
 import type { ZipPackageFormat } from "../domain/zipPackageFormat.js";
@@ -151,11 +151,23 @@ export const ZIP_READER_OPTIONS = {
 } as const satisfies ZipReaderConstructorOptions;
 
 const ZIP_READ_AHEAD_BYTES = 4096;
-const ZIP_SMALL_READ_BYTES = 256;
+const ZIP_MAXIMUM_READ_AHEAD_BYTES = 256 * 1024;
+const ZIP_BUFFERED_READ_BYTES = 64 * 1024;
 const ZIP_CUT_SCAN_WINDOW_BYTES = 1024 * 1024;
 
+interface ZipReadAhead {
+  readonly start: number;
+  readonly bytes: Buffer;
+}
+
+interface ZipWindowRead {
+  readonly bytes: Buffer;
+  readonly ahead: ZipReadAhead | undefined;
+}
+
 class NodeFileReader extends Reader<string> {
-  #readAhead: { readonly start: number; readonly bytes: Buffer } | undefined;
+  #readAhead: ZipReadAhead | undefined;
+  #readAheadBytes = ZIP_READ_AHEAD_BYTES;
   #handle: FileHandle | undefined;
   readonly #source: ArtifactFileSource;
   #initPromise: Promise<void> | undefined;
@@ -202,11 +214,52 @@ class NodeFileReader extends Reader<string> {
     index: number,
     length: number,
   ): Promise<Uint8Array> {
-    await this.verify();
+    const readBytes = Math.min(length, this.size - index);
+    const buffered = this.#bufferedRange(index, readBytes);
+    if (buffered !== undefined) return buffered;
+    let read: ZipWindowRead;
+    try {
+      read = await this.#readWindow(index, readBytes);
+    } finally {
+      await this.verify();
+    }
+    if (read.ahead !== undefined) this.#readAhead = read.ahead;
+    return read.bytes;
+  }
+
+  #bufferedRange(index: number, readBytes: number): Buffer | undefined {
+    const window = this.#readAhead;
+    if (
+      window === undefined ||
+      readBytes <= 0 ||
+      index < window.start ||
+      index + readBytes > window.start + window.bytes.length
+    )
+      return undefined;
+    return Buffer.from(
+      window.bytes.subarray(
+        index - window.start,
+        index - window.start + readBytes,
+      ),
+    );
+  }
+
+  #nextReadAheadBytes(index: number): number {
+    const window = this.#readAhead;
+    const nearby =
+      window !== undefined &&
+      index >= window.start - ZIP_BUFFERED_READ_BYTES &&
+      index <= window.start + window.bytes.length + ZIP_BUFFERED_READ_BYTES;
+    this.#readAheadBytes = nearby
+      ? Math.min(this.#readAheadBytes * 4, ZIP_MAXIMUM_READ_AHEAD_BYTES)
+      : ZIP_READ_AHEAD_BYTES;
+    return this.#readAheadBytes;
+  }
+
+  async #readWindow(index: number, readBytes: number): Promise<ZipWindowRead> {
     const handle = this.#handle;
     if (handle === undefined)
       throw invariantViolation("ZIP reader is not initialized");
-    const readBytes = Math.min(length, this.size - index);
     if (readBytes < 0)
       throw malformedArtifactFor("zip", "ZIP archive")(
         `read at ${index} extends beyond the ${this.size}-byte archive`,
@@ -220,49 +273,40 @@ class NodeFileReader extends Reader<string> {
         "limit",
         `ZIP metadata read requires ${readBytes} bytes, exceeding the ${this.maximumReadBytes}-byte read budget`,
       );
-    const end = index + readBytes;
-    const smallRead =
-      readBytes > 0 &&
-      readBytes <= ZIP_SMALL_READ_BYTES &&
-      index >= 0 &&
-      Number.isSafeInteger(index) &&
-      Number.isSafeInteger(readBytes) &&
-      Number.isSafeInteger(end);
-    const window = this.#readAhead;
-    const cached =
-      smallRead &&
-      window !== undefined &&
-      index >= window.start &&
-      end <= window.start + window.bytes.length;
-    const bytes = cached
-      ? Buffer.from(
-          window.bytes.subarray(index - window.start, end - window.start),
-        )
-      : await readFileHandleRange(handle, index, readBytes);
+    const bytes = await readFileHandleRange(handle, index, readBytes);
     if (bytes.length !== readBytes)
       throw new ArtifactReaderFailure(
         "integrity",
         `ZIP source ended before its admitted extent: ${this.path}`,
         { integrityCheck: "read-coverage" },
       );
-    const headroom =
-      smallRead && !cached
-        ? Math.min(
-            ZIP_READ_AHEAD_BYTES,
-            this.size - end,
-            (this.maximumReadBytes ?? Infinity) - readBytes,
-          )
-        : 0;
+    const end = index + readBytes;
+    const buffers =
+      readBytes > 0 &&
+      readBytes <= ZIP_BUFFERED_READ_BYTES &&
+      index >= 0 &&
+      Number.isSafeInteger(index) &&
+      Number.isSafeInteger(end);
+    const headroom = buffers
+      ? Math.min(
+          this.#nextReadAheadBytes(index),
+          this.size - end,
+          (this.maximumReadBytes ?? Infinity) - readBytes,
+        )
+      : 0;
     const ahead =
       headroom > 0
         ? await readFileHandleRange(handle, end, headroom).catch(
             () => undefined,
           )
         : undefined;
-    await this.verify();
-    if (ahead !== undefined && ahead.length > 0)
-      this.#readAhead = { start: end, bytes: ahead };
-    return bytes;
+    return {
+      bytes,
+      ahead:
+        ahead !== undefined && ahead.length > 0
+          ? { start: end, bytes: ahead }
+          : undefined,
+    };
   }
 
   async closeHandle(): Promise<void> {
@@ -381,13 +425,18 @@ export class ZipArtifactReader implements ArtifactReader {
             this.expandedBytes ??
               artifactExpansionBudgetBytes(this.#source.size),
           ));
-          if (!budget.tryCharge(metadata.declaredSize))
+          if (!budget.tryCharge(metadata.declaredSize)) {
+            const declared =
+              BigInt(budget.used) + BigInt(metadata.declaredSize);
             throw artifactReaderLimitFailure(
               "artifact_limits.expanded_bytes",
               budget.maximum,
               "bytes",
-              BigInt(budget.used) + BigInt(metadata.declaredSize),
+              records.length === declaredEntries
+                ? declared
+                : { lowerBound: declared },
             );
+          }
         }
         if (
           stored !== undefined &&
@@ -608,17 +657,25 @@ export const zipMemberCoverage = (
 };
 
 const zipTailLimitations = (
-  tail: ZipTailAccount | undefined,
-): readonly string[] =>
-  tail === undefined
-    ? [
-        "ZIP end of central directory structures could not be established; bytes after the central directory records were not accounted for.",
-      ]
-    : tail.unaccountedRanges === 0
-      ? []
-      : [
-          `ZIP listing does not account for ${String(tail.unaccountedBytes)} byte(s) in ${String(tail.unaccountedRanges)} range(s) after the central directory records, first at offset ${String(tail.firstUnaccountedOffset)}; another archive or payload may exist there.`,
-        ];
+  boundaries: ZipTailBoundaries | undefined,
+): readonly string[] => {
+  if (boundaries === undefined)
+    return [
+      "ZIP end of central directory structures could not be established; bytes after the central directory records were not accounted for.",
+    ];
+  const { commentShortfall } = boundaries;
+  const tail = accountZipTailRegion(boundaries);
+  const limitations: string[] = [];
+  if (commentShortfall !== undefined)
+    limitations.push(
+      `ZIP end of central directory comment is truncated with ${String(commentShortfall.availableBytes)} of ${String(commentShortfall.requiredBytes)} declared bytes available.`,
+    );
+  if (tail.unaccountedRanges > 0)
+    limitations.push(
+      `ZIP listing does not account for ${String(tail.unaccountedBytes)} byte(s) in ${String(tail.unaccountedRanges)} range(s) after the central directory records, first at offset ${String(tail.firstUnaccountedOffset)}; another archive or payload may exist there.`,
+    );
+  return limitations;
+};
 
 export const zipReaderListingCoverage = async (
   reader: {
@@ -664,13 +721,7 @@ export const zipReaderListingCoverage = async (
           read,
         );
   const tail =
-    directoryOffset === undefined
-      ? []
-      : zipTailLimitations(
-          boundaries === undefined
-            ? undefined
-            : accountZipTailRegion(boundaries),
-        );
+    directoryOffset === undefined ? [] : zipTailLimitations(boundaries);
   return {
     status:
       members.status === "complete" && tail.length === 0

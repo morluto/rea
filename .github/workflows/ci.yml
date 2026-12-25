@@ -774,36 +774,40 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      - name: Identify the advertised schema engine interpreter
+      - name: Identify advertised schema engine versions
         if: needs.changes.outputs.advertised_schema_checks == 'true'
-        id: schema-python
-        run: python3 -c 'import sys; print(f"version={sys.version_info[0]}.{sys.version_info[1]}")' >> "$GITHUB_OUTPUT"
+        id: schema-versions
+        run: |
+          python3 -c 'import sys; print(f"python={sys.version_info[0]}.{sys.version_info[1]}")' >> "$GITHUB_OUTPUT"
+          go_version=$(GOTOOLCHAIN=local GOFLAGS="" go env GOVERSION) || go_version=unknown
+          echo "go=$go_version" >> "$GITHUB_OUTPUT"
       - name: Restore advertised schema engines
         if: needs.changes.outputs.advertised_schema_checks == 'true'
         id: schema-engines
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/rea-schema-engines
-          key: rea-schema-engines-v1-${{ runner.os }}-${{ runner.arch }}-py${{ steps.schema-python.outputs.version }}-${{ hashFiles('scripts/verify/advertised-schemas/requirements.txt') }}
+          key: rea-schema-engines-v2-${{ runner.os }}-${{ runner.arch }}-py${{ steps.schema-versions.outputs.python }}-${{ steps.schema-versions.outputs.go }}-${{ hashFiles('scripts/verify/advertised-schemas/requirements.txt', 'scripts/verify/advertised-schemas/regexp.go') }}
       - name: Install advertised schema engines
         if: needs.changes.outputs.advertised_schema_checks == 'true' && steps.schema-engines.outputs.cache-hit != 'true'
         run: |
           python3 -m venv ~/.cache/rea-schema-engines
           ~/.cache/rea-schema-engines/bin/pip install --disable-pip-version-check --no-input --require-hashes -r scripts/verify/advertised-schemas/requirements.txt
-      - name: Save advertised schema engines
-        if: needs.changes.outputs.advertised_schema_checks == 'true' && steps.schema-engines.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/rea-schema-engines
-          key: ${{ steps.schema-engines.outputs.cache-primary-key }}
       - name: Check advertised schemas with client engines and validators
         if: needs.changes.outputs.advertised_schema_checks == 'true'
         env:
           REA_REQUIRE_SCHEMA_ENGINES: "1"
           SCHEMA_CHECK_OPTIONS: ${{ needs.changes.outputs.tier == 'full' && '--complete' || '' }}
         run: |
+          GOCACHE="$HOME/.cache/rea-schema-engines/go-build" \
           REA_SCHEMA_ENGINES_PYTHON="$HOME/.cache/rea-schema-engines/bin/python" \
-            node scripts/verify-advertised-schemas.mjs $SCHEMA_CHECK_OPTIONS
+            node scripts/verify-advertised-schemas.mjs ${SCHEMA_CHECK_OPTIONS:+"$SCHEMA_CHECK_OPTIONS"}
+      - name: Save advertised schema engines
+        if: needs.changes.outputs.advertised_schema_checks == 'true' && steps.schema-engines.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/rea-schema-engines
+          key: ${{ steps.schema-engines.outputs.cache-primary-key }}
 
   sqlite-runtime:
     needs: [changes, static, build]
@@ -874,7 +878,7 @@ jobs:
           success() && !cancelled() &&
           needs.changes.outputs.tier == 'full'
         env:
-          NODE_OPTIONS: "--max-old-space-size=6144"
+          NODE_OPTIONS: "--max-old-space-size=6144 --max-semi-space-size=32"
         run: >-
           node --run test:ci:merge --
           --coverage.reportsDirectory=coverage
@@ -891,6 +895,8 @@ jobs:
         if: >-
           success() && !cancelled() &&
           needs.changes.outputs.tier == 'fast'
+        env:
+          NODE_OPTIONS: "--max-semi-space-size=32"
         run: >-
           node node_modules/vitest/vitest.mjs --merge-reports
           --reporter=minimal --silent=false
@@ -1181,19 +1187,25 @@ jobs:
           node scripts/verify/apple/legacy-simulator.mjs
           node scripts/verify/apple/dispatch.mjs
           node scripts/verify/apple/interface-builder.mjs
+      - name: Discover Apple test phases
+        id: apple-inventory
+        if: matrix.suite == 'tests'
+        run: node scripts/ci/apple-native-test-inventory.mjs --github-output >> "$GITHUB_OUTPUT"
       - name: Run native Apple, iNES, and process boundary regressions
         if: matrix.suite == 'tests'
-        run: |
-          tests="$(node scripts/ci/apple-native-test-inventory.mjs compiler)"
-          npm run test:focused -- $tests
+        env:
+          TEST_FILES: ${{ steps.apple-inventory.outputs.compiler }}
+        run: &apple-focused-tests |
+          read -r -a tests <<< "${TEST_FILES:?}"
+          npm run test:focused -- "${tests[@]}"
       - name: Build the packaged process ownership helper for the artifact tests
         if: matrix.suite == 'tests'
         run: node scripts/ci/prepare-apple-test-helper.mjs
       - name: Run macOS artifact tests with the packaged helper
         if: matrix.suite == 'tests'
-        run: |
-          tests="$(node scripts/ci/apple-native-test-inventory.mjs packaged)"
-          npm run test:focused -- $tests
+        env:
+          TEST_FILES: ${{ steps.apple-inventory.outputs.packaged }}
+        run: *apple-focused-tests
 
   reconstruction-readiness:
     name: Reconstruction readiness
@@ -1351,6 +1363,7 @@ jobs:
           tests/acceptance/setup/registrationRuntimeEnvironmentCli.test.ts
           tests/boundary/android/workspaceGuardianRetry.test.ts
           tests/acceptance/setup/homeDirectoryFallback.test.ts
+          tests/acceptance/setup/skillPathRecoveryCli.test.ts
           tests/boundary/filesystem/javascriptApplicationWorkflows.test.ts
           tests/boundary/filesystem/webScriptManifestPaths.test.ts
           tests/boundary/process/ProcessEvidence.host.test.ts

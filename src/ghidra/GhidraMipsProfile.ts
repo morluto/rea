@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import type { GhidraAnalyzerOption } from "../config/ghidraAnalyzerOptions.js";
 import type { GhidraLanguageOverride } from "../config/ghidraLanguageOverride.js";
 import {
   isRecordlessLegacyMipsExecHeader,
@@ -492,6 +493,34 @@ export const ghidraMipsElfImageBaseCommitment = (
     ? undefined
     : { offset: `0x${imageBase}`, selection: "elf-link-base" };
 };
+
+const importsMipsLanguage = (
+  target: BinaryTarget,
+  languageId: unknown,
+): boolean =>
+  languageId === "auto-from-header"
+    ? target.architecture === "mips"
+    : typeof languageId === "string" && /^(?:MIPS|Allegrex):/u.test(languageId);
+
+export const ghidraMipsAnalysisThreads = (
+  target: BinaryTarget,
+  freshImport: {
+    readonly platform: NodeJS.Platform;
+    readonly languageId: unknown;
+  },
+  analyzerOptions: readonly GhidraAnalyzerOption[] = [],
+): 1 | undefined =>
+  freshImport.platform !== "win32" &&
+  importsMipsLanguage(target, freshImport.languageId) &&
+  !analyzerOptions.some(
+    ({ analyzer, option, value }) =>
+      analyzer === "MIPS Constant Reference Analyzer" &&
+      option === "Max Threads" &&
+      typeof value === "number" &&
+      value > 1,
+  )
+    ? 1
+    : undefined;
 
 export const ghidraMipsProfileParameters = (
   target: BinaryTarget,

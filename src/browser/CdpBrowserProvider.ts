@@ -70,7 +70,6 @@ import {
   type CdpEndpointTarget,
 } from "./CdpEndpoint.js";
 import {
-  attachCdpTargetSession,
   closeCdpTargetSession,
   openCdpEndpoint,
   openCdpTargetSession,
@@ -574,25 +573,17 @@ const withTargetSession = async <
           )
             ? input
             : { ...input, allowed_origins: [...allowedOrigins] };
-        if (endpoint.connection === undefined) {
-          targetSession = await openCdpTargetSession(
-            endpoint.discovery,
-            target,
-            operation,
-            options.signal,
-            { commandTimeoutMs },
+        attachAttempted = endpoint.connection !== undefined;
+        targetSession = await openCdpTargetSession(
+          endpoint,
+          target,
+          operation,
+          {
+            signal: options.signal,
+            commandTimeoutMs,
             owner,
-          );
-        } else {
-          attachAttempted = true;
-          targetSession = await attachCdpTargetSession(
-            endpoint.connection,
-            target,
-            operation,
-            options.signal,
-            owner,
-          );
-        }
+          },
+        );
         return ok(
           await work({
             connection: targetSession.connection,

@@ -50,6 +50,13 @@ it("reads a named handler, cleanup and following timeline commands", () => {
       'try {\n  throw "oops";\n} catch (err) {\n  trace(err);\n} finally {\n  stop();\n}\nplay();',
   });
 });
+it("ignores the catch register flag when only a finally block is present", () => {
+  const finalOnly = [0x8f, 8, 0, 6, 1, 0, 0, 0, 1, 0, 2, 7, 6];
+  expect(read(finalOnly)).toEqual({
+    status: "inferred",
+    source: "try {\n  stop();\n} finally {\n  play();\n}",
+  });
+});
 it("does not invent absent handlers", () => {
   expect(read(block([7], [], undefined))).toMatchObject({
     source: "try {\n  stop();\n} catch (err) {}",

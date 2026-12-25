@@ -1,11 +1,14 @@
 import { z } from "zod";
 
+import { cliFailureOutcome } from "../cliLogging.js";
 import { evmInterfaceModule } from "../composition/evm.js";
+import {
+  MAP_SOLIDITY_SOURCE_CONTRACT,
+  VERIFY_SOLIDITY_METADATA_CONTRACT,
+} from "../contracts/evm/solidityMetadataToolContracts.js";
 import { AnalysisInputError } from "../domain/analysisErrorCore.js";
-import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { evmEncodingSchema } from "../domain/evm/evmInterface.js";
 import { compilerSelectionSchema } from "../domain/evm/solcArtifact.js";
-import { VERIFY_SOLIDITY_METADATA_CONTRACT } from "../contracts/evm/solidityMetadataToolContracts.js";
 import { registerContractCommand } from "./contractCommand.js";
 import { inspectWithService } from "./contractCommandRunners.js";
 import { PRODUCER_LIMITS_HELP } from "./producerLimitsOption.js";
@@ -58,20 +61,18 @@ export const registerEvmCommands = (
           "One-shot output is complete Evidence; this command has no summary delivery",
       },
     },
-    (input, context): Promise<unknown> => {
+    async (input, context) => {
       const {
         cliOptions: { encoding, sourceUnit, contractName, bytecodeKind },
       } = context;
       const refused = (
         reason: "invalid_value" | "missing_argument",
         message: string,
-      ): Promise<ReturnType<typeof projectAnalysisError>> =>
-        Promise.resolve(
-          projectAnalysisError(
-            new AnalysisInputError("inspect_evm_interface", undefined, [
-              { path: ["encoding"], reason, message },
-            ]),
-          ),
+      ) =>
+        cliFailureOutcome(
+          new AnalysisInputError(context.operation, undefined, [
+            { path: ["encoding"], reason, message },
+          ]),
         );
       const selectors = [sourceUnit, contractName, bytecodeKind] as const;
       const selected = selectors.some((value) => value !== undefined);
@@ -129,6 +130,43 @@ export const registerEvmCommands = (
           await import("../composition/solidityMetadata.js")
         ).createSolidityMetadataBindingService(),
       "rea-solidity-metadata",
+    ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
+    MAP_SOLIDITY_SOURCE_CONTRACT,
+    {
+      description:
+        "Map bytecode PCs to Solidity source using a compiler output",
+      positionals: ["path", "source_unit", "contract", "code"],
+      callerPaths: ["path"],
+      jsonText: ["sources"],
+      fields: {
+        path: { description: "Local solc Standard JSON output file" },
+        source_unit: { description: "Source unit name under contracts" },
+        contract: { description: "Contract name in that source unit" },
+        code: { description: "Bytecode to map: creation or deployed" },
+        expected_sha256: {
+          description:
+            "SHA-256 of the exact compiler output from a trusted build record",
+        },
+        pcs: { description: "Byte PC to map; repeat for more" },
+        sources: {
+          description:
+            'Source files with absolute paths, as JSON (for example [{"name":"A.sol","path":"/abs/A.sol"}])',
+        },
+        max_artifact_bytes: { description: "Maximum compiler output bytes" },
+        max_source_bytes: { description: "Maximum bytes per source file" },
+        max_snippet_bytes: { description: "Maximum source bytes shown per PC" },
+      },
+    },
+    inspectWithService(
+      async () =>
+        (
+          await import("../composition/soliditySourceMap.js")
+        ).createSoliditySourceMapService(),
+      "rea-solidity-source-map",
     ),
   );
 };

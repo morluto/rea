@@ -50,6 +50,7 @@ import {
   JsonLineBridgeReader,
   type JsonLineBridgeFailure,
 } from "../process/JsonLineBridgeReader.js";
+import { bridgeReplyFailure } from "../providers/bridgeReplyFailure.js";
 import {
   BridgeStartupCoordinator,
   type StartupCloseHandoff,
@@ -65,10 +66,7 @@ import {
 } from "../process/ProviderProcess.js";
 import { DEFAULT_GHIDRA_STARTUP_TIMEOUT_MS } from "../domain/analysisResourceLimits.js";
 import { DEFAULT_BRIDGE_MAX_REQUEST } from "../config/bridgeMaxRequestBytes.js";
-import {
-  bridgeReplyOversizeError,
-  DEFAULT_BRIDGE_MAX_REPLY,
-} from "../config/bridgeMaxReplyBytes.js";
+import { DEFAULT_BRIDGE_MAX_REPLY } from "../config/bridgeMaxReplyBytes.js";
 import type {
   GhidraClientOptions,
   GhidraRequestOptions,
@@ -1125,6 +1123,10 @@ export class GhidraClient {
     return structuredClone(this.#diagnostics());
   }
 
+  requestActivity() {
+    return this.#requestQueue.activity();
+  }
+
   runtimeLineage() {
     return this.#lineage.snapshot();
   }
@@ -1410,6 +1412,7 @@ export class GhidraClient {
     this.#startupOutputCheckpoint = this.#process.checkpointOutput();
     const completed = await this.#connectAndHandshake(endpoint, deadline);
     if (!completed.ok) return this.#startupFailure(completed.error, deadline);
+    await launched.value.onReady?.(deadline.signal);
     try {
       await this.#lineage.observe(this.#launch);
     } catch (cause: unknown) {
@@ -1625,6 +1628,10 @@ export class GhidraClient {
       ...(this.#options.expectedImageBase === undefined
         ? {}
         : { expectedImageBase: this.#options.expectedImageBase }),
+      ...(this.#options.expectedAnalysisThreads === undefined ||
+      this.#checkpointRestore !== undefined
+        ? {}
+        : { expectedAnalysisThreads: this.#options.expectedAnalysisThreads }),
     });
     if (parsed.ok) return parsed;
     return err(
@@ -1842,41 +1849,15 @@ export class GhidraClient {
   }
 
   #abortReplyStream(failure: JsonLineBridgeFailure): void {
-    switch (failure.kind) {
-      case "reply_oversize": {
-        const oversize = bridgeReplyOversizeError(
-          "Ghidra",
-          this.#wire.replyLimit(),
-          failure.observedBytes,
-        );
-        this.#abortProtocol(oversize.message, oversize);
-        return;
-      }
-      case "utf8":
-        this.#abortProtocol(
-          "Ghidra bridge response is not valid UTF-8",
-          failure.cause,
-        );
-        return;
-      case "envelope":
-        this.#abortProtocol(failure.cause.message, failure.cause);
-        return;
-      case "unknown_id":
-        this.#abortProtocol("Ghidra returned an unknown response id");
-        return;
-      case "connection_rejected":
-        this.#abortProtocol(
-          `Ghidra rejected the connection: ${failure.cause.message}`,
-          failure.cause,
-        );
-    }
-  }
-
-  #abortProtocol(message: string, cause?: Error): void {
+    const { message, cause } = bridgeReplyFailure(
+      "Ghidra",
+      failure,
+      this.#wire.replyLimit().source,
+    );
     this.#readAheadCancellation.stop();
-    const failure = this.#failure("protocol", message, cause);
-    this.#requestQueue.failQueued(failure);
-    this.#failAll(failure);
+    const error = this.#failure("protocol", message, cause);
+    this.#requestQueue.failQueued(error);
+    this.#failAll(error);
     this.#socket?.destroy();
   }
 

@@ -1,6 +1,5 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
 import { createFixtureProviderIdentity } from "../../fixtures/analysisExecution.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
@@ -14,7 +13,7 @@ import {
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { err, ok } from "../../../src/domain/result.js";
 import { createServer } from "../../../src/server/createServer.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 it.each([
   ["resolved padded", true, "0x00401000", "0x401000", "available"],
@@ -60,15 +59,11 @@ it.each([
       close: async () => ok(null),
     }));
     const server = createServer({ kind: "session", session });
-    const client = new Client(
-      { name: "bookmark-verifier", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
+    const client = await linkFixtureClient(server, {
+      name: "bookmark-verifier",
+      version: "1",
+    });
     try {
-      await server.connect(serverTransport);
-      await client.connect(clientTransport);
       const opened = await client.callTool({
         name: "open_binary",
         arguments: { path: target, format: "dos-com" },
@@ -122,15 +117,11 @@ it.each([false, true])(
       close: async () => ok(null),
     }));
     const server = createServer({ kind: "session", session });
-    const client = new Client(
-      { name: "context-cleanup", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
+    const client = await linkFixtureClient(server, {
+      name: "context-cleanup",
+      version: "1",
+    });
     try {
-      await server.connect(serverTransport);
-      await client.connect(clientTransport);
       expect(
         (
           await client.callTool({

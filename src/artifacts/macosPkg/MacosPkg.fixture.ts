@@ -293,12 +293,18 @@ export const assembleXar = (
     readonly checksumAlgorithmId?: number;
     readonly version?: number;
     readonly headerSize?: number;
+    readonly tocChecksum?: { readonly xml: string; readonly bytes: Buffer };
   } = {},
 ): Buffer => {
-  const toc = `<?xml version="1.0" encoding="UTF-8"?><xar><toc><checksum style="sha1"><offset>0</offset><size>20</size></checksum>${tocRecords}</toc></xar>`;
+  const checksumXml =
+    options.tocChecksum?.xml ??
+    '<checksum style="sha1"><offset>0</offset><size>20</size></checksum>';
+  const toc = `<?xml version="1.0" encoding="UTF-8"?><xar><toc>${checksumXml}${tocRecords}</toc></xar>`;
   const uncompressedToc = Buffer.from(toc, "utf8");
   const compressedToc = deflateSync(uncompressedToc);
-  const checksum = createHash("sha1").update(compressedToc).digest();
+  const checksum =
+    options.tocChecksum?.bytes ??
+    createHash("sha1").update(compressedToc).digest();
   const headerSize = options.headerSize ?? XAR_HEADER_MIN_BYTES;
   const header = Buffer.alloc(headerSize);
   header.writeUInt32BE(XAR_MAGIC, 0);

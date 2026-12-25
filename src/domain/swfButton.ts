@@ -1,5 +1,6 @@
 import type { BinaryReader } from "./binaryContainer.js";
 import type { SwfScriptMetadata } from "./formatMetadata/swfMetadata.js";
+import { afterFilters } from "./swfClipActions.js";
 import { afterMatrix } from "./swfDisplayFields.js";
 
 type Button = NonNullable<SwfScriptMetadata["button"]>;
@@ -21,8 +22,11 @@ const legacyActions = (bytes: Buffer): number => {
   while (at < bytes.length) {
     const flags = bytes[at++]!;
     if (flags === 0) return at;
-    if (flags & 0xf0) return -1;
+    if (flags & 0xc0) return -1;
     at = afterMatrix(bytes, at + 4);
+    if (flags & 0x10) at = afterFilters(bytes, at);
+    if (at < 0) return -1;
+    if (flags & 0x20 && (at >= bytes.length || bytes[at++]! > 14)) return -1;
   }
   return -1;
 };
@@ -33,12 +37,13 @@ export const readButton = (
   visit: (offset: number, end: number, button: Button) => boolean,
 ): "ok" | "malformed" | "limited" => {
   const bytes = reader.bytes;
-  if (bytes.length < (code === 7 ? 4 : 6)) return "malformed";
+  if (bytes.length < (code === 7 ? 3 : 6)) return "malformed";
   const character_id = reader.u16(0);
   if (!character_id) return "malformed";
   if (code === 7) {
     const start = legacyActions(bytes);
-    if (start < 0 || start >= bytes.length) return "malformed";
+    if (start < 0) return "malformed";
+    if (start === bytes.length) return "ok";
     return visit(start, bytes.length, {
       character_id,
       conditions: null,

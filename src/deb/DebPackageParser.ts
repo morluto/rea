@@ -808,10 +808,28 @@ const interpreterLine = (bytes: Uint8Array): string | null => {
   return interpreter.length === 0 ? null : interpreter;
 };
 
+const countDeclaredConffiles = (text: string, missing: Set<string>): number => {
+  let count = 0;
+  let start = 0;
+  while (start < text.length) {
+    const end = text.indexOf("\n", start);
+    const line = text
+      .slice(start, end === -1 ? text.length : end)
+      .trim()
+      .replace(/^remove-on-upgrade\s+/u, "");
+    if (line.startsWith("/") && missing.delete(logicalTarPath(line.slice(1))))
+      count += 1;
+    if (end === -1) break;
+    start = end + 1;
+  }
+  return count;
+};
+
 interface ParsedControl {
   readonly control: DebControl;
   readonly controlFilePresent: boolean;
   readonly md5sumsText: string | null;
+  readonly conffilesText: string | null;
 }
 
 const parseControl = (
@@ -946,6 +964,7 @@ const parseControl = (
     },
     controlFilePresent: bytes !== undefined,
     md5sumsText: md5sums.text,
+    conffilesText: conffiles.present ? conffiles.text : "",
   };
 };
 
@@ -1077,6 +1096,7 @@ export const parseDebPackage = async (
   let control: DebControl | null = null;
   let controlFilePresent = false;
   let md5sumsText: string | null = null;
+  let conffilesText: string | null = null;
   let controlTar: TarParse | null = null;
   let dataTar: TarParse | null = null;
   let examined_control_bytes = 0;
@@ -1143,6 +1163,7 @@ export const parseDebPackage = async (
         control = parsedControl.control;
         controlFilePresent = parsedControl.controlFilePresent;
         md5sumsText = parsedControl.md5sumsText;
+        conffilesText = parsedControl.conffilesText;
       }
       if (controlTar.error !== undefined)
         attachPartial(controlTar.error, report());
@@ -1190,15 +1211,24 @@ export const parseDebPackage = async (
       if (inventory.has(path)) present += 1;
       else missing_from_inventory += 1;
     }
-    let missing_from_md5sums = 0;
     const listedSet = new Set(listed);
-    for (const path of inventory)
-      if (!listedSet.has(path)) missing_from_md5sums += 1;
+    const unlisted = new Set(
+      [...inventory].filter((path) => !listedSet.has(path)),
+    );
+    const missing_from_md5sums = unlisted.size;
     md5sums_cross_check = {
       listed: listed.length,
       present,
       missing_from_inventory,
       missing_from_md5sums,
+      ...(conffilesText === null
+        ? {}
+        : {
+            conffiles_missing_from_md5sums: countDeclaredConffiles(
+              conffilesText,
+              unlisted,
+            ),
+          }),
     };
   }
   for (const tar of [controlTar, dataTar])

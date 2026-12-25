@@ -131,6 +131,7 @@ export const parseGhidraFunctionInput = (
     : err(
         analysisInputErrorFromIssues(operation, parsed.error.issues, value, {
           cause: parsed.error,
+          schema: inputSchemas[operation],
         }),
       );
 };
