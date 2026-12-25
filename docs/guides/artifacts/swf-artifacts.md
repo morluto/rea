@@ -275,6 +275,20 @@ distinct string literals. Movies before version 7 compare keys without
 regard to case. A `__proto__` key or an element with a deferred read stops
 reconstruction.
 
+When a function builds an array from calls, REA saves each result in
+the order the calls run. For example, if the movie calls `right()` and
+then `left()`, the array holds the result of `left()` first.
+
+```actionscript
+var element2 = right();
+var element1 = left();
+trace([element1, element2]);
+```
+
+This requires a straight-line expression. REA stops if a temporary
+would hide another name or a call would move ahead of a pending read.
+It leaves calls inside object literals and argument lists unsupported.
+
 MTASC pushes object properties in source order. REA keeps that order so
 recompiling the listing with MTASC preserves the order in which a
 `for…in` loop visits the keys.
