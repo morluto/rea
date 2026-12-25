@@ -286,18 +286,25 @@ export const processTreeHistories = (
     .map(({ observation }) => observation);
 };
 
+type ProcessTreeHistory = ReturnType<typeof processTreeHistories>[number];
+
+export const comparableProcessTreeHistory = ({
+  at_ms: _atMs,
+  events,
+  ...history
+}: ProcessTreeHistory) => ({
+  ...history,
+  events: events.map((event) => {
+    const { at_ms: _eventAtMs, ...facts } = event;
+    if (!("not_before_ms" in facts)) return facts;
+    const { not_before_ms: _notBeforeMs, ...change } = facts;
+    return change;
+  }),
+});
+
 export const comparableProcessTreeHistories = (
   tree: ProcessTreeObservation | undefined,
-) =>
-  processTreeHistories(tree).map(({ at_ms: _atMs, events, ...history }) => ({
-    ...history,
-    events: events.map((event) => {
-      const { at_ms: _eventAtMs, ...facts } = event;
-      if (!("not_before_ms" in facts)) return facts;
-      const { not_before_ms: _notBeforeMs, ...change } = facts;
-      return change;
-    }),
-  }));
+) => processTreeHistories(tree).map(comparableProcessTreeHistory);
 
 const GAP_DESCRIPTIONS = {
   target_start_unobserved: "the target's first exec was not observed",

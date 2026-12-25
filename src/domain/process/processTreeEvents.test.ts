@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  accountFullyObservedProcessCapture,
   compareUnverifiedProcessCaptures,
   emptyUnverifiedProcessCapture,
   processCaptureIssues,
@@ -39,6 +40,19 @@ const exit = {
   basis: "reported",
   parent: 1,
 } as const satisfies ProcessTreeEvent;
+const exec = (
+  sequence: number,
+  process: number,
+  at_ms: number,
+  image: string,
+): ProcessTreeEvent => ({
+  sequence,
+  at_ms,
+  process,
+  kind: "exec",
+  basis: "reported",
+  image,
+});
 const empty = { coverage: observed, events: [] };
 const child = { coverage: observed, events: [spawn, exit] };
 const lossy = {
@@ -144,6 +158,107 @@ describe("comparison", () => {
     });
   });
 
+  it.each([
+    ["the earlier terminal difference", "terminal", 100],
+    ["the changed exec", "process_events", 200],
+  ] as const)("locates %s after a shared spawn", (_name, dimension, atMs) => {
+    const side = (image: string) =>
+      accountFullyObservedProcessCapture({
+        ...capture({
+          coverage: { ...observed, end_ms: 250 },
+          events: [spawn, exec(1, 2, 200, image)],
+        }),
+        frames: [
+          {
+            sequence: 0,
+            at_ms: 100,
+            data: dimension === "terminal" ? image : "same",
+          },
+        ],
+      });
+    expect(
+      compareUnverifiedProcessCaptures(side("one"), side("two")),
+    ).toMatchObject({
+      first_divergence: {
+        status: "found",
+        dimension,
+        left_at_ms: atMs,
+        right_at_ms: atMs,
+      },
+    });
+  });
+
+  it("finds the earlier change in a later lineage", () => {
+    const side = (image: string) => ({
+      coverage: { ...observed, end_ms: 250 },
+      events: [
+        spawn,
+        { ...spawn, sequence: 1, at_ms: 20, process: 3 },
+        exec(2, 3, 50, image),
+        exec(3, 2, 200, image),
+      ],
+    });
+    expect(compare(side("one"), side("two")).first_divergence).toMatchObject({
+      status: "found",
+      dimension: "process_events",
+      index: 1,
+      left_at_ms: 50,
+      right_at_ms: 50,
+    });
+  });
+
+  it("dates a missing trailing event on the observed side", () => {
+    expect(
+      compare({ coverage: observed, events: [spawn] }, child).first_divergence,
+    ).toMatchObject({
+      status: "found",
+      dimension: "process_events",
+      left_at_ms: null,
+      right_at_ms: 20,
+    });
+  });
+
+  it("keeps a later sibling paired when a descendant is added", () => {
+    const sibling = { ...spawn, sequence: 1, at_ms: 15, process: 3 };
+    const descendant = {
+      ...spawn,
+      sequence: 2,
+      at_ms: 30,
+      process: 4,
+      creator: 2,
+    };
+    expect(
+      compare(
+        { coverage: observed, events: [spawn, sibling] },
+        { coverage: observed, events: [spawn, sibling, descendant] },
+      ).first_divergence,
+    ).toMatchObject({
+      status: "found",
+      dimension: "process_events",
+      index: 1,
+      left_at_ms: null,
+      right_at_ms: 30,
+      left: null,
+      right: { process: "root.1.1" },
+    });
+  });
+
+  it("keeps separate histories for different children with unknown lineages", () => {
+    const first = { ...spawn, creator: "external" as const };
+    const second = { ...first, sequence: 1, at_ms: 15, process: 3 };
+    const side = (image: string) => ({
+      coverage: observed,
+      events: [first, second, exec(2, 2, 30, image)],
+    });
+    expect(compare(side("one"), side("two")).first_divergence).toMatchObject({
+      status: "found",
+      dimension: "process_events",
+      index: 0,
+      left_at_ms: 30,
+      right_at_ms: 30,
+    });
+  });
+
   it("does not let sample differences reach the event verdict", () => {
     const sampled = capture(child);
     const right = {
@@ -228,6 +343,12 @@ describe("comparison", () => {
       process: "unchanged",
       process_events: "changed",
       trace: { verdict: "different" },
+      first_divergence: {
+        status: "found",
+        dimension: "process_events",
+        left_at_ms: 20,
+        right_at_ms: 30,
+      },
     });
     expect(
       compareUnverifiedProcessCaptures(journal(lossyJournal), journal(child), {

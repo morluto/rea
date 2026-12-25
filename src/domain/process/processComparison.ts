@@ -7,6 +7,7 @@ import {
 } from "./processCaptureCoverage.js";
 import {
   comparableProcessTreeHistories,
+  comparableProcessTreeHistory,
   processTreeHistories,
 } from "./processTreeEvents.js";
 import type {
@@ -444,6 +445,17 @@ const eventTime = (
     : null;
 };
 
+const firstDifferingIndex = (
+  left: readonly unknown[],
+  right: readonly unknown[],
+): number | undefined => {
+  const length = Math.max(left.length, right.length);
+  for (let index = 0; index < length; index += 1) {
+    if (!sameJsonValue(left[index] ?? null, right[index] ?? null)) return index;
+  }
+  return undefined;
+};
+
 const firstCollectionDivergence = (
   dimension: ProcessComparisonDimension,
   leftComparable: readonly unknown[],
@@ -451,27 +463,91 @@ const firstCollectionDivergence = (
   leftObserved: readonly unknown[],
   rightObserved: readonly unknown[],
 ): FoundDivergence | null => {
-  const length = Math.max(leftComparable.length, rightComparable.length);
-  for (let index = 0; index < length; index += 1) {
-    const leftComparisonValue = leftComparable[index] ?? null;
-    const rightComparisonValue = rightComparable[index] ?? null;
-    if (sameJsonValue(leftComparisonValue, rightComparisonValue)) continue;
-    const leftValue = leftObserved[index] ?? null;
-    const rightValue = rightObserved[index] ?? null;
-    return {
+  const index = firstDifferingIndex(leftComparable, rightComparable);
+  if (index === undefined) return null;
+  const leftValue = leftObserved[index] ?? null;
+  const rightValue = rightObserved[index] ?? null;
+  return {
+    status: "found",
+    dimension,
+    index,
+    left_at_ms: eventTime(dimension, leftValue),
+    right_at_ms: eventTime(dimension, rightValue),
+    fields: [
+      ...differingFieldPaths(
+        leftComparable[index] ?? null,
+        rightComparable[index] ?? null,
+      ),
+    ],
+    left: jsonValueSchema.parse(leftValue),
+    right: jsonValueSchema.parse(rightValue),
+  };
+};
+
+const divergenceTime = ({
+  left_at_ms,
+  right_at_ms,
+}: Pick<FoundDivergence, "left_at_ms" | "right_at_ms">): number =>
+  Math.min(
+    left_at_ms ?? Number.MAX_SAFE_INTEGER,
+    right_at_ms ?? Number.MAX_SAFE_INTEGER,
+  );
+
+const firstProcessTreeDivergence = (
+  left: ProcessCapture,
+  right: ProcessCapture,
+  includeTiming: boolean,
+): FoundDivergence | null => {
+  const historiesByLineage = (capture: ProcessCapture) => {
+    let unresolvedIndex = 0;
+    return new Map(
+      processTreeHistories(capture.process_tree).map((history, index) => [
+        history.process === "unknown" ? unresolvedIndex++ : history.process,
+        {
+          index,
+          observed: history,
+          comparable: includeTiming
+            ? history
+            : comparableProcessTreeHistory(history),
+        },
+      ]),
+    );
+  };
+  const leftHistories = historiesByLineage(left);
+  const rightHistories = historiesByLineage(right);
+  const lineages = new Set([...leftHistories.keys(), ...rightHistories.keys()]);
+  let first: FoundDivergence | null = null;
+  for (const lineage of lineages) {
+    const before = leftHistories.get(lineage);
+    const after = rightHistories.get(lineage);
+    const index = before?.index ?? after?.index;
+    const event = firstDifferingIndex(
+      before?.comparable.events ?? [],
+      after?.comparable.events ?? [],
+    );
+    if (index === undefined || event === undefined) continue;
+    const timing = {
+      left_at_ms: before?.observed.events[event]?.at_ms ?? null,
+      right_at_ms: after?.observed.events[event]?.at_ms ?? null,
+    };
+    if (first !== null && divergenceTime(first) <= divergenceTime(timing))
+      continue;
+    first = {
       status: "found",
-      dimension,
+      dimension: "process_events",
       index,
-      left_at_ms: eventTime(dimension, leftValue),
-      right_at_ms: eventTime(dimension, rightValue),
+      ...timing,
       fields: [
-        ...differingFieldPaths(leftComparisonValue, rightComparisonValue),
+        ...differingFieldPaths(
+          before?.comparable ?? null,
+          after?.comparable ?? null,
+        ),
       ],
-      left: jsonValueSchema.parse(leftValue),
-      right: jsonValueSchema.parse(rightValue),
+      left: jsonValueSchema.parse(before?.observed ?? null),
+      right: jsonValueSchema.parse(after?.observed ?? null),
     };
   }
-  return null;
+  return first;
 };
 
 const firstTerminalDivergence = (
@@ -527,17 +603,9 @@ const chooseFirstDivergence = (
       candidate !== null,
   );
   return (
-    found.sort((left, right) => {
-      const leftTime = Math.min(
-        left.left_at_ms ?? Number.MAX_SAFE_INTEGER,
-        left.right_at_ms ?? Number.MAX_SAFE_INTEGER,
-      );
-      const rightTime = Math.min(
-        right.left_at_ms ?? Number.MAX_SAFE_INTEGER,
-        right.right_at_ms ?? Number.MAX_SAFE_INTEGER,
-      );
-      return leftTime - rightTime;
-    })[0] ?? { status: "none" }
+    found.sort(
+      (left, right) => divergenceTime(left) - divergenceTime(right),
+    )[0] ?? { status: "none" }
   );
 };
 
@@ -897,6 +965,13 @@ export const compareProcessCaptures = (
         dimensions[dimension] === "unknown"
       )
         return null;
+      if (dimension === "process_events")
+        return firstProcessTreeDivergence(
+          left,
+          right,
+          dimensions.process_events === "changed" &&
+            timedDimensions.has(dimension),
+        );
       const observedLeft = processDimensionObservations(left, dimension);
       const observedRight = processDimensionObservations(right, dimension);
       const timedCandidate =
