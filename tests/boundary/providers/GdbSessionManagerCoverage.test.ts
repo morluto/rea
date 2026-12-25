@@ -3550,26 +3550,28 @@ it("does not send a command cancelled while it waits its turn, and keeps the ses
   const controller = new AbortController();
   const reason = { source: "cancelled while queued" };
   const commands: string[] = [];
-  let heldToken = "";
+  const held = phaseArrival<string>();
   const fake = createFakeSpawner((child, token, command) => {
     commands.push(command);
-    if (command.includes("held command")) heldToken = token;
+    if (command.includes("held command")) held.arrive(token);
     else child.stdout.write(`${token}^done\n`);
   });
   const manager = managerWithFakeSpawner(fake.spawnProcess);
   const started = await expectGdbSessionStarted(manager);
   const id = started.value.session_id;
   const active = manager.execute(id, "held command");
-  await expect.poll(() => heldToken).not.toBe("");
-
+  const heldToken = await held.reached(active, "held GDB command");
   const queued = manager.execute(id, "must-not-be-sent", controller.signal);
-  controller.abort(reason);
-  const cancelled = await queued;
-  if (cancelled.ok) throw new Error("Expected the queued command to cancel");
-  expect(cancelled.error._tag).toBe("AnalysisCancelledError");
-  expect(cancelled.error.cause).toBe(reason);
-
-  fake.children[0]?.stdout.write(`${heldToken}^done\n`);
+  try {
+    controller.abort(reason);
+    const cancelled = await queued;
+    if (cancelled.ok) throw new Error("Expected the queued command to cancel");
+    expect(cancelled.error._tag).toBe("AnalysisCancelledError");
+    expect(cancelled.error.cause).toBe(reason);
+  } finally {
+    fake.children[0]?.stdout.write(`${heldToken}^done\n`);
+    await Promise.all([active, queued]);
+  }
   expect((await active).ok).toBe(true);
   expect((await manager.execute(id, "show version")).ok).toBe(true);
   expect(commands.join("\n")).not.toContain("must-not-be-sent");
