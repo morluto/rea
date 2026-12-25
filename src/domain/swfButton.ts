@@ -68,6 +68,7 @@ export const readButton = (
       : "limited";
   }
 
+  if (bytes[2]! & 0xfe) return "malformed";
   const offset = reader.u16(3);
   if (offset === 0) {
     let at = 5;
