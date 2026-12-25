@@ -565,7 +565,12 @@ stdio response budget reports `details.limit` with
 (its effective value, 10 MiB floor, range and `applies_at: "next_startup"`).
 An MCP argument bag above the input element allowance reports
 `control_kind: "environment"` and `environment: "REA_MCP_MAX_INPUT_ELEMENTS"`
-(count, default 1,024). A tool result that would exceed REA's reserved
+(count, default 1,024). For tools that accept retained Evidence references,
+use the source record's ID instead of repeating the inline data. If you
+have the original bundle, the refusal names `import_evidence_bundle` when
+the connection offers it and explains how to load it if needed.
+
+A tool result that would exceed REA's reserved
 single-string limit reports the fixed allowance "The MCP response
 single-string allowance" as `details.refusal` (`kind: "fixed_ceiling"`,
 `unit: "code_units"`); neither the response budget nor the input element

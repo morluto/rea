@@ -9,6 +9,8 @@ import {
   renderInputSchemaRemediation,
 } from "../domain/analysisErrorPresentation.js";
 import { projectInputIssueGroupsWithinBudget } from "../domain/inputIssueProjection.js";
+import { mcpInputElementLimit } from "../config/mcpInputBudget.js";
+import { INSPECT_ANALYSIS_VIEW_OPERATION } from "../domain/analysisView/analysisViewErrors.js";
 import type { ToolAdmission } from "./analysisAdmission.js";
 
 type InputIssues = NonNullable<
@@ -130,4 +132,51 @@ export const mcpInputRefusal = ({
     },
     issues,
   );
+};
+
+export interface McpInputCapacity {
+  readonly maximumInputElements: number;
+  readonly evidenceReferenceAlternatives: ReadonlySet<string>;
+  readonly importAvailability: () => "loaded" | "unloaded" | undefined;
+}
+
+const inputElementRecovery = (
+  tool: string,
+  capacity: McpInputCapacity,
+): string => {
+  if (tool === INSPECT_ANALYSIS_VIEW_OPERATION)
+    return 'If using inline Evidence, save the Evidence record as a local JSON file and use source {"kind":"evidence-file","path":"..."}; if it is retained, use its retained-evidence ID. Otherwise reduce the combined array elements and object members, or restart REA with a larger REA_MCP_MAX_INPUT_ELEMENTS allowance.';
+  if (!capacity.evidenceReferenceAlternatives.has(tool))
+    return "Reduce the combined array elements and object members in the arguments, or restart REA with a larger REA_MCP_MAX_INPUT_ELEMENTS allowance for this workload.";
+  const reference =
+    'If the source Evidence is retained, use {"kind":"retained-evidence","evidence_id":"ev_..."} for declared Evidence fields; use a summary\'s parent_evidence_id for its complete source.';
+  const availability = capacity.importAvailability();
+  const alternative =
+    availability === "loaded"
+      ? " Otherwise use import_evidence_bundle with the originating bundle."
+      : availability === "unloaded"
+        ? ' Otherwise call discover_tools with names: ["import_evidence_bundle"] to load it, then import the originating bundle.'
+        : "";
+  return `${reference}${alternative} Reduce the arguments, or restart REA with a larger REA_MCP_MAX_INPUT_ELEMENTS allowance.`;
+};
+
+export const mcpInputElementRefusal = (
+  tool: string,
+  diagnostic: string | undefined,
+  capacity: McpInputCapacity,
+) => {
+  const { maximumInputElements } = capacity;
+  if (
+    diagnostic !==
+    `Invalid arguments for tool ${tool}: arguments contain more than the maximum of ${String(maximumInputElements)} elements`
+  )
+    return undefined;
+  const limit = mcpInputElementLimit(maximumInputElements);
+  return {
+    operation: tool,
+    reason:
+      "The MCP tool arguments exceed the configured input element allowance; schema validation and tool execution did not start.",
+    limits: { max_input_elements: limit.effective_value },
+    options: { remediationAction: inputElementRecovery(tool, capacity), limit },
+  };
 };

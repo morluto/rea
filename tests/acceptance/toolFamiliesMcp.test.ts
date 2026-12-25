@@ -87,6 +87,46 @@ it.each([
   },
 );
 
+it.each(["browser", "browser,session"])(
+  "limits oversized input recovery to the tools available in %s",
+  async (families) => {
+    const { client, call } = await connectLocalToolsMcp({
+      REA_MCP_TOOL_FAMILIES: families,
+      REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold",
+      REA_MCP_MAX_INPUT_ELEMENTS: "64",
+    });
+    const name = "compare_web_captures";
+    const load = async (tool: string) =>
+      expect(
+        (await call("discover_tools", { names: [tool] })).isError,
+      ).not.toBe(true);
+    await load(name);
+    const recover = async () => {
+      const { error } = parseMcpToolError(
+        await call(name, { before: { inspection: Array(64).fill(0) } }),
+      );
+      expect(error).toMatchObject({
+        code: "resource_constraint",
+        details: { reported_limits: { max_input_elements: 64 } },
+      });
+      expect(error.remediation.action).toContain("retained-evidence");
+      return error.remediation.action;
+    };
+    const initial = await client.listTools();
+    const action = await recover();
+    expect(await client.listTools()).toEqual(initial);
+    if (families === "browser") {
+      expect(action).not.toContain("import");
+      return;
+    }
+    expect(action).toMatch(/discover_tools.*import_evidence_bundle/u);
+    await load("import_evidence_bundle");
+    const loaded = await recover();
+    expect(loaded).toContain("import_evidence_bundle");
+    expect(loaded).not.toContain("discover_tools");
+  },
+);
+
 it("keeps the selected family when recommending a pack for a session tool", async () => {
   const { client, call } = await connectLocalToolsMcp({
     REA_MCP_TOOL_FAMILIES: "javascript-runtime",
