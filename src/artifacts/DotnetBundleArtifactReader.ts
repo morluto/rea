@@ -131,9 +131,8 @@ export class DotnetBundleArtifactReader implements ArtifactReader {
           this.format,
           source.handle,
           bundle.headerOffset,
-          signal,
+          () => this.#assertOpen(signal),
         ),
-        assertOpen: () => this.#assertOpen(signal),
       });
       if (counts.firstNonzero !== undefined)
         limitations.push(
