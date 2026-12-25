@@ -95,7 +95,7 @@ const elementType = (dtype: string): ElementType | undefined =>
     ? { dtype, itemsize: DTYPE_ITEMSIZES[dtype]! }
     : undefined;
 
-const dtypeType = (name: string): ElementType | undefined => {
+export const dtypeType = (name: string): ElementType | undefined => {
   const dtype = /^torch\.([a-z0-9_]+)$/u.exec(name)?.[1];
   return dtype === undefined ? undefined : elementType(dtype);
 };
@@ -589,7 +589,7 @@ export interface StorageRecord {
   readonly declaredElements: bigint | null;
 }
 
-const safe = (value: bigint, what: string): number => {
+export const safe = (value: bigint, what: string): number => {
   if (value > BigInt(Number.MAX_SAFE_INTEGER))
     throw modelCapacityFailure(
       "exact-offset",
@@ -637,7 +637,7 @@ export const storageRows = (
   return rows;
 };
 
-const boundedProduct = (
+export const boundedProduct = (
   values: readonly bigint[],
   cap: bigint,
 ): bigint | null => {
@@ -650,13 +650,31 @@ const boundedProduct = (
   return product;
 };
 
+export const disambiguateTensorNames = (rows: ModelTensor[]): number => {
+  const countsByName = new Map<string, number>();
+  for (const row of rows) incrementCount(countsByName, row.name);
+  const used = new Set<string>();
+  for (const [name, count] of countsByName) if (count === 1) used.add(name);
+  let disambiguated = 0;
+  for (const row of rows) {
+    if (row.json_pointer === null || (countsByName.get(row.name) ?? 0) === 1)
+      continue;
+    let candidate = `#${String(row.index)}`;
+    while (used.has(candidate)) candidate = `#${candidate}`;
+    used.add(candidate);
+    row.name = candidate;
+    row.json_pointer = null;
+    disambiguated++;
+  }
+  return disambiguated;
+};
+
 export const tensorRows = (
   tensors: readonly PlacedTensor[],
   storages: ReadonlyMap<string, PytorchStorage>,
   budget: ModelReportBudget,
 ): { rows: ModelTensor[]; unnamed: number } => {
   let unnamed = 0;
-  const countsByName = new Map<string, number>();
   const rows: ModelTensor[] = tensors.map(({ tensor, path }, index) => {
     const storage = storages.get(tensor.storage.key)!;
     const stored = storageType(storage.storage_type);
@@ -731,7 +749,6 @@ export const tensorRows = (
         : safe(tensor.storageOffset * itemsize, "tensor offset");
     const name = path?.join(".") ?? `#${String(index)}`;
     budget.charge(256 + 2 * name.length + 24 * tensor.shape.length);
-    incrementCount(countsByName, name);
     if (path === undefined) unnamed++;
     return {
       index,
@@ -763,18 +780,7 @@ export const tensorRows = (
           : `/${path.map(escapeJsonPointerToken).join("/")}`,
     };
   });
-  const used = new Set<string>();
-  for (const [name, count] of countsByName) if (count === 1) used.add(name);
-  for (const row of rows) {
-    if (row.json_pointer === null || (countsByName.get(row.name) ?? 0) === 1)
-      continue;
-    let candidate = `#${String(row.index)}`;
-    while (used.has(candidate)) candidate = `#${candidate}`;
-    used.add(candidate);
-    row.name = candidate;
-    row.json_pointer = null;
-    unnamed++;
-  }
+  unnamed += disambiguateTensorNames(rows);
   return { rows, unnamed };
 };
 

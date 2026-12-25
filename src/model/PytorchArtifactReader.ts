@@ -3,6 +3,7 @@ import type { FileHandle } from "node:fs/promises";
 import { setImmediate } from "node:timers/promises";
 import type { Readable } from "node:stream";
 import type {
+  DistributedCheckpointFacts,
   ModelTensor,
   PickleFacts,
   PytorchFacts,
@@ -36,6 +37,7 @@ import {
   operationZipMemberCount,
   zipMemberCountConstraint,
 } from "../config/artifactMemberCount.js";
+import { readDistributedCheckpoint } from "./DistributedCheckpoint.js";
 import {
   pickleFacts,
   placeTensors,
@@ -67,6 +69,7 @@ export interface PickleArtifact {
   readonly limitations: string[];
   readonly pickle: PickleFacts;
   readonly pytorch?: PytorchFacts;
+  readonly distributed_checkpoint?: DistributedCheckpointFacts;
   readonly header_length: number;
   readonly header_sha256: string;
   readonly sha256: string | null;
@@ -396,6 +399,14 @@ export const readPickleFile = async (
     budget,
     references,
   );
+  const dcp = legacy
+    ? undefined
+    : readDistributedCheckpoint(data.result!, budget);
+  const useDcpTensors = dcp !== undefined && interpreted.rows.length === 0;
+  if (dcp !== undefined && !useDcpTensors)
+    limitations.push(
+      "This pickle contains both torch.save tensor rebuild calls and torch.distributed.checkpoint metadata; tensor rows come from the rebuild calls and distributed_checkpoint preserves the DCP declarations.",
+    );
   const facts = pickleFacts(streams, budget);
   const artifact: PickleArtifact = {
     format: legacy ? "pytorch-legacy" : "pickle",
@@ -404,12 +415,13 @@ export const readPickleFile = async (
     alignment: null,
     tensor_data_offset: tensorDataOffset,
     metadata: [],
-    tensors: interpreted.rows,
-    tensors_complete: interpreted.complete,
+    tensors: useDcpTensors ? dcp.tensors : interpreted.rows,
+    tensors_complete: dcp === undefined ? interpreted.complete : false,
     limitations: [
       ...facts.limitations,
       ...limitations,
       ...interpreted.limitations,
+      ...(dcp?.limitations ?? []),
     ],
     pickle: facts.facts,
     ...(legacy
@@ -422,6 +434,7 @@ export const readPickleFile = async (
           },
         }
       : {}),
+    ...(dcp === undefined ? {} : { distributed_checkpoint: dcp.facts }),
     header_length: headerEnd,
     header_sha256: sha256Hex(prefix.buffer.subarray(0, headerEnd)),
     sha256: null,

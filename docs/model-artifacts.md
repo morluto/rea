@@ -477,7 +477,28 @@ the end records, and stops when the request is cancelled.
   persistent ID, or storage bytes past the end of the file, is refused.
 - `pickle`: any other protocol 2–5 stream. Only the first stream is read;
   trailing bytes are noted. A standalone pickle has no storage bytes, so
-  storage sizes and tensor file offsets are unknown.
+  storage sizes and tensor file offsets are unknown. When the pickled root
+  object is a `torch.distributed.checkpoint` `Metadata` (or subclass, recognized
+  structurally when `state_dict_metadata` values are
+  `torch.distributed.checkpoint.metadata.TensorStorageMetadata` or
+  `BytesStorageMetadata` and any `storage_data` values are
+  `torch.distributed.checkpoint.filesystem._StorageInfo`), `format` stays
+  `pickle`, `tensors` lists one row per `TensorStorageMetadata` entry with
+  derived `parameter_count`, `byte_length`, and `totals` (while `data_offset`
+  and `file_offset` are `null` and `storage_validation` is `unknown`), and
+  complete Evidence adds `distributed_checkpoint` with `root_class`, `version`,
+  `storage_meta` (recording writer-side `checkpoint_id` as text without opening
+  it, `save_id`, `load_id`, and `modules`), `bytes_entries`, `chunks`, and
+  `storages`. Compact summaries retain `root_class`, `version`, `storage_meta`
+  (with a bounded `modules` preview plus `module_count` and `modules_omitted`),
+  and entry/chunk/storage counts. Sibling `.distcp` shard files are never
+  opened, so `coverage.storage_sizes` and `coverage.tensor_ranges` remain
+  `partial`. Rank mismatches, chunks extending outside their tensor's global
+  size, chunk element sums that do not match the global size, unreadable
+  declarations, and `storage_data` rows for undeclared fqns are reported as
+  limitations. Extra fields (such as `planner_data`, `mcore_data`, or
+  `all_local_plans`), `pickle.references`, `pickle.callables`, `allow_listed`
+  flags, and foreign-callable limitations are preserved unchanged.
 
 `pickle.streams` records each stream's role, record or file offset, length,
 protocol, opcode count, persistent IDs and values left on the stack at

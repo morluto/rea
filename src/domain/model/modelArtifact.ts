@@ -132,6 +132,40 @@ export const pytorchSchema = z.strictObject({
   storages: z.array(pytorchStorageSchema),
 });
 
+export const dcpStorageMetaSchema = z.strictObject({
+  checkpoint_id: z.string().nullable(),
+  save_id: z.string().nullable(),
+  load_id: z.string().nullable(),
+  modules: z.array(z.string()),
+});
+
+export const dcpChunkSchema = z.strictObject({
+  index: count,
+  fqn: z.string(),
+  offsets: z.array(decimal),
+  sizes: z.array(decimal),
+});
+
+export const dcpStorageRowSchema = z.strictObject({
+  index: count,
+  fqn: z.string(),
+  chunk_offset: z.array(decimal).nullable(),
+  chunk_index: count.nullable(),
+  relative_path: z.string(),
+  offset: count,
+  length: count,
+  transform_descriptors: z.array(z.string()).nullable(),
+});
+
+export const distributedCheckpointSchema = z.strictObject({
+  root_class: z.string().nullable(),
+  version: z.string().nullable(),
+  storage_meta: dcpStorageMetaSchema.nullable(),
+  bytes_entries: z.array(z.string()),
+  chunks: z.array(dcpChunkSchema),
+  storages: z.array(dcpStorageRowSchema),
+});
+
 export const modelArtifactObjectSchema = z.strictObject({
   artifact: modelSourceSchema,
   format: modelFormatSchema,
@@ -163,6 +197,7 @@ export const modelArtifactObjectSchema = z.strictObject({
   }),
   pickle: pickleSchema.optional(),
   pytorch: pytorchSchema.optional(),
+  distributed_checkpoint: distributedCheckpointSchema.optional(),
   limitations: z.array(z.string()),
 });
 
@@ -195,6 +230,7 @@ export const modelArtifactPartialSchema = z.strictObject({
   tensors: z.array(modelTensorSchema),
   pickle: pickleSchema.optional(),
   pytorch: pytorchSchema.optional(),
+  distributed_checkpoint: distributedCheckpointSchema.optional(),
   coverage: z.strictObject({
     header: knownCoverageStatusSchema,
     metadata: z.enum(["not-started", ...knownCoverageStatusSchema.options]),
@@ -253,6 +289,9 @@ export type ModelMetadata = z.infer<typeof modelMetadataSchema>;
 export type ModelArtifactPartial = z.infer<typeof modelArtifactPartialSchema>;
 export type PickleFacts = z.infer<typeof pickleSchema>;
 export type PytorchFacts = z.infer<typeof pytorchSchema>;
+export type DistributedCheckpointFacts = z.infer<
+  typeof distributedCheckpointSchema
+>;
 export type ModelArtifactPartialTensor = z.infer<
   typeof modelArtifactPartialTensorSchema
 >;
