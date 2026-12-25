@@ -177,10 +177,18 @@ export type PrivacyImage = {
   | { readonly issue: string }
 );
 
+export type PrivacyManifestContent =
+  | {
+      readonly facts: PrivacyManifestFacts;
+      readonly limitations: readonly string[];
+      readonly ambiguous: boolean;
+    }
+  | { readonly issue: string };
+
 export type PrivacyManifestFile = {
   readonly path: string;
   readonly sha256: string | null;
-} & ({ readonly facts: PrivacyManifestFacts } | { readonly issue: string });
+} & PrivacyManifestContent;
 
 type AnatomyBundle = z.infer<typeof appleBundleSchema>;
 
@@ -212,7 +220,7 @@ const LIMITATIONS = {
   linked:
     "Code from a statically linked SDK is part of the executable that contains it, so an import cannot be traced to the SDK.",
   reference:
-    "A not_established row is a reference to a name that Apple lists as Objective-C or Swift API, or an import whose manifest could not be read. It does not show a missing declaration.",
+    "A not_established row is a reference to a name that Apple lists as Objective-C or Swift API, or an import whose manifest could not be read or declares a key more than once. It does not show a missing declaration.",
   noImport:
     "declared_without_import is not an error: the APIs of UserDefaults and ActiveKeyboards, and some of the other categories, leave no C import.",
   macos:
@@ -261,10 +269,15 @@ const expectedManifest = (
     : joined(versions, version, "Resources", PRIVACY_MANIFEST_NAME);
 };
 
+const lacksPlatform = (image: PrivacyImage): boolean =>
+  !("slices" in image) ||
+  image.slices.some(({ platforms }) => platforms.length === 0);
+
 const applicability = (
   platforms: readonly string[],
+  images: readonly PrivacyImage[],
 ): ReportedBundle["applicability"] => {
-  if (platforms.length === 0) return "unknown";
+  if (platforms.length === 0 || images.some(lacksPlatform)) return "unknown";
   if (platforms.every((platform) => REQUIRED_PLATFORMS.has(platform)))
     return "required";
   return platforms.every((platform) => platform === "MACOS")
@@ -315,9 +328,9 @@ const importStatus = (
   basis: RequiredReasonSymbol["basis"],
   categories: readonly RequiredReasonCategory[],
   declared: ReadonlySet<RequiredReasonCategory>,
-  manifest: ReportedBundle["manifest"],
+  manifestReliable: boolean,
 ): ReportedImport["status"] => {
-  if (basis === "reference" || manifest === "unknown") return "not_established";
+  if (basis === "reference" || !manifestReliable) return "not_established";
   const matching = categories.filter((category) => declared.has(category));
   if (matching.length === categories.length) return "declared";
   return matching.length === 0 ? "missing" : "category_ambiguous";
@@ -347,13 +360,18 @@ const reportedManifest = (
       }),
 });
 
+interface ManifestEvidence {
+  readonly complete: boolean;
+  readonly ambiguousManifests: ReadonlySet<string>;
+}
+
 const reportedBundle = (
   { path, role }: AnatomyBundle,
   location: string | null,
   images: readonly PrivacyImage[],
   manifests: readonly ReportedManifest[],
   resourceManifests: readonly ReportedManifest[],
-  complete: boolean,
+  { complete, ambiguousManifests }: ManifestEvidence,
 ): ReportedBundle => {
   const platforms = [
     ...new Set(
@@ -373,6 +391,9 @@ const reportedBundle = (
       : manifest.status === "unreadable"
         ? "unknown"
         : "present";
+  const reliable =
+    presence !== "unknown" &&
+    (location === null || !ambiguousManifests.has(location));
   const declarations = manifest?.accessed_apis ?? [];
   const declared = new Set(declarations.map(({ category }) => category));
   const rows = importRows(images);
@@ -380,12 +401,12 @@ const reportedBundle = (
     path,
     role,
     platforms,
-    applicability: applicability(platforms),
+    applicability: applicability(platforms, images),
     expected_manifest: location,
     manifest: presence,
     imports: rows.map(({ basis, ...row }) => ({
       ...row,
-      status: importStatus(basis, row.categories, declared, presence),
+      status: importStatus(basis, row.categories, declared, reliable),
       declared_by: declarations
         .filter(({ category }) => row.categories.includes(category))
         .map(({ key_path }) => key_path),
@@ -470,6 +491,11 @@ export const assemblePrivacyManifestReport = (
     ({ path }) => findWithinRoot(parentPath(path), codePaths),
   );
 
+  const ambiguousManifests = new Set(
+    inputs.manifests.flatMap((file) =>
+      "facts" in file && file.ambiguous ? [file.path] : [],
+    ),
+  );
   const bundles = inputs.bundles
     .filter(isCode)
     .map((bundle) =>
@@ -479,7 +505,7 @@ export const assemblePrivacyManifestReport = (
         imagesOf.get(bundle.path) ?? [],
         manifests,
         resourceManifests.get(bundle.path) ?? [],
-        inputs.complete,
+        { complete: inputs.complete, ambiguousManifests },
       ),
     );
 
@@ -512,6 +538,11 @@ export const assemblePrivacyManifestReport = (
       ...reportLimitations(
         bundles,
         inputs.images.some(({ path }) => owner(path) === null),
+      ),
+      ...inputs.manifests.flatMap((file) =>
+        "facts" in file
+          ? file.limitations.map((limitation) => `${file.path}: ${limitation}`)
+          : [],
       ),
       ...inputs.limitations,
     ],

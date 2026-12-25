@@ -29,20 +29,20 @@ bundle with code.
   manifest itself could not be read.
 - `applicability` comes from the platform recorded in the executables. Apple
   requires declared reasons on the iOS family (`required`) and not on macOS
-  (`not_required`). It is `unknown` for Mac Catalyst and for missing or mixed
-  platforms.
+  (`not_required`). It is `unknown` for Mac Catalyst, for mixed platforms, and
+  when any executable in the bundle has no readable platform.
 
 ## Required-reason APIs
 
 `imports` compares the C functions that each executable imports with the
 categories in the bundle's own manifest.
 
-| `status`             | Meaning                                                                                                                                 |
-| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `declared`           | The manifest declares every category of the API. `declared_by` names the entry                                                          |
-| `missing`            | The manifest declares none of its categories, or the bundle has no manifest                                                             |
-| `category_ambiguous` | The API is in two categories, such as `getattrlist`, and only one is declared                                                           |
-| `not_established`    | The code refers to a name such as `NSUserDefaults`, which does not show that it uses the covered API, or the manifest could not be read |
+| `status`             | Meaning                                                                                                                                                         |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `declared`           | The manifest declares every category of the API. `declared_by` names the entry                                                                                  |
+| `missing`            | The manifest declares none of its categories, or the bundle has no manifest                                                                                     |
+| `category_ambiguous` | The API is in two categories, such as `getattrlist`, and only one is declared                                                                                   |
+| `not_established`    | The code refers to a name such as `NSUserDefaults`, which does not show that it uses the covered API, or the manifest could not be read or declares a key twice |
 
 A `declared` API can still have a problem. If a finding has a `key_path` that
 starts with the value in `declared_by`, the entry for that API is not valid.

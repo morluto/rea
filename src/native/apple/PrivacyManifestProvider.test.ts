@@ -13,7 +13,10 @@ import {
   importingMacho,
   MACHO_PLATFORM,
 } from "../../../tests/fixtures/privacyManifest.js";
-import { INFO_PLIST } from "../../../tests/fixtures/provisioningProfile.js";
+import {
+  INFO_PLIST,
+  plist,
+} from "../../../tests/fixtures/provisioningProfile.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import {
   CPU_ARM64,
@@ -251,6 +254,47 @@ describe("privacy manifests", () => {
     ]);
   });
 
+  it.each([
+    [
+      "a key without a value",
+      "<key>NSPrivacyTracking</key>",
+      { status: "invalid", findings: [{ key_path: "", source: "TN3181" }] },
+      "missing",
+    ],
+    [
+      "more content than the decoder accepts",
+      `<key>NSPrivacyTrackingDomains</key><array>${"<true/>".repeat(140_000)}</array>`,
+      { status: "unreadable", reason: expect.stringContaining("decode") },
+      "not_established",
+    ],
+    [
+      "a list that is declared twice",
+      "<key>NSPrivacyAccessedAPITypes</key><array/><key>NSPrivacyAccessedAPITypes</key><array/>",
+      { status: "invalid" },
+      "not_established",
+    ],
+  ])(
+    "keeps the other results when a manifest has %s",
+    async (name, body, manifest, status) => {
+      const other = `Sdk.bundle/${MANIFEST}`;
+      const result = await report(
+        await iosApp(["_stat"], plist(body), {
+          [other]: accessedApis(accessedApi("DiskSpace", ["85F4.1"])),
+        }),
+      );
+      expect(result.manifests).toMatchObject([
+        { path: MANIFEST, ...manifest },
+        { path: other, status: "valid" },
+      ]);
+      expect(statuses(result)).toEqual([[["_stat"], status]]);
+      expect(
+        result.limitations.some((limitation) =>
+          limitation.startsWith(`${MANIFEST}: 1 dictionary(ies) declare`),
+        ),
+      ).toBe(name.includes("twice"));
+    },
+  );
+
   it("uses the macOS locations and follows the current framework version", async () => {
     const framework = "Contents/Frameworks/Kit.framework/Versions";
     const macho = (imports: readonly string[]) =>
@@ -297,6 +341,20 @@ describe("privacy manifests", () => {
       Fixture: importingMacho([], { platforms }),
     });
     expect((await report(app)).bundles).toMatchObject([{ applicability }]);
+  });
+
+  it("leaves applicability open when one image does not record its platform", async () => {
+    const extra = (platforms: readonly number[]) =>
+      iosApp(["_stat"], undefined, {
+        "libextra.dylib": importingMacho([], { platforms }),
+      });
+    expect((await report(await extra([]))).bundles).toMatchObject([
+      { platforms: ["IOS"], applicability: "unknown" },
+    ]);
+    const readable = await extra([MACHO_PLATFORM.ios]);
+    expect((await report(readable)).bundles).toMatchObject([
+      { applicability: "required" },
+    ]);
   });
 
   it("separates architectures that import different names", async () => {
@@ -373,6 +431,29 @@ describe("privacy manifests", () => {
     ]);
     expect(limited.unread_images).toMatchObject([
       { reason: expect.stringContaining("max_executable_bytes") },
+    ]);
+  });
+
+  it("reads an iOS app that was zipped without a Payload directory", async () => {
+    const root = await createTestTempDirectory("rea-privacy-");
+    const zip = join(root, "Fixture.zip");
+    await writeFile(
+      zip,
+      await zipWith([
+        { name: "build/Fixture.app/Info.plist", data: INFO_PLIST },
+        { name: "build/Fixture.app/Fixture", data: importingMacho(["_stat"]) },
+        { name: "Notes.app/readme.txt", data: "not an app" },
+      ]),
+    );
+    const result = await report(zip);
+    expect(result.artifact.format).toBe("zip");
+    expect(result.bundles).toMatchObject([
+      {
+        path: "build/Fixture.app",
+        expected_manifest: `build/Fixture.app/${MANIFEST}`,
+        manifest: "absent",
+        imports: [{ status: "missing" }],
+      },
     ]);
   });
 

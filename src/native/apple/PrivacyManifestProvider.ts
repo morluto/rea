@@ -12,13 +12,13 @@ import {
   type InspectPrivacyManifestsInput,
   type PrivacyImage,
   type PrivacyManifestBudget,
+  type PrivacyManifestContent,
   type PrivacyManifestFile,
   type PrivacyManifestReport,
 } from "../../domain/apple/privacyManifestReport.js";
 import {
   invalidPropertyList,
   validatePrivacyManifest,
-  type PrivacyManifestFacts,
 } from "../../domain/apple/privacyManifestValidation.js";
 import { isMachOFormat } from "../../domain/binaryTargetTypes.js";
 import { PRIVACY_MANIFEST_PROVIDER } from "../../domain/investigationProviders.js";
@@ -179,7 +179,11 @@ const inspectInventory = async (
               format: memberFormat,
             },
     })),
-    { name: input.path.replace(/[/\\]+$/u, ""), format },
+    {
+      name: input.path.replace(/[/\\]+$/u, ""),
+      format,
+      acceptsShallowApps: true,
+    },
   );
   if (roots.length === 0)
     throw unrecognizedInput(
@@ -280,17 +284,25 @@ const applicationFormat = (
     : "zip";
 };
 
-const manifestFacts = (
-  content: Buffer | string,
-): { facts: PrivacyManifestFacts } | { issue: string } => {
+const manifestFacts = (content: Buffer | string): PrivacyManifestContent => {
   if (typeof content === "string") return { issue: content };
   try {
+    const { values, limitations, repeatedKeys } =
+      decodeApplePropertyList(content);
     return {
-      facts: validatePrivacyManifest(decodeApplePropertyList(content).values),
+      facts: validatePrivacyManifest(values),
+      limitations,
+      ambiguous: repeatedKeys !== null,
     };
   } catch (cause: unknown) {
     if (!(cause instanceof ParseFailureError)) throw cause;
-    return { facts: invalidPropertyList(cause.message) };
+    return cause.kind === "limit" || cause.kind === "unsupported"
+      ? { issue: cause.message }
+      : {
+          facts: invalidPropertyList(cause.message),
+          limitations: [],
+          ambiguous: false,
+        };
   }
 };
 

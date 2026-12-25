@@ -99,19 +99,22 @@ export const anatomyTailMatches = (
   });
 };
 
+interface AnatomySubject {
+  readonly name: string;
+  readonly format: string;
+  readonly acceptsShallowApps?: true;
+}
+
 export const projectAppleBundleAnatomy = (
   entries: readonly Entry[],
-  subject: { readonly name: string; readonly format: string },
+  subject: AnatomySubject,
 ) => {
   const tree = indexTree(entries);
   const roots = applicationRoots(tree, subject);
   return { roots, bundles: detectBundles(tree, roots) };
 };
 
-const applicationRoots = (
-  tree: Tree,
-  subject: { readonly name: string; readonly format: string },
-): string[] => {
+const applicationRoots = (tree: Tree, subject: AnatomySubject): string[] => {
   if (subject.format === "directory" && /\.app$/iu.test(subject.name))
     return ["."];
   const found = new Set<string>();
@@ -122,8 +125,13 @@ const applicationRoots = (
         if (/\.app$/iu.test(app)) found.add(joinPath(payload, app));
     }
   } else {
-    for (const [path, children] of tree.directories)
-      if (/\.app$/iu.test(path) && anatomyChild(children, "Contents") !== null)
+    for (const path of directoryPaths(tree))
+      if (
+        /\.app$/iu.test(path) &&
+        (namedDirectory(tree, path, "Contents") !== null ||
+          (subject.acceptsShallowApps === true &&
+            namedFile(tree, path, "Info.plist") !== null))
+      )
         found.add(path);
   }
   return [...found]

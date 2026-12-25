@@ -12,6 +12,7 @@ export const PRIVACY_RULE_SOURCES = [
   "TN3181",
   "TN3183",
   "TN3184",
+  "NSPrivacyTracking",
   "NSPrivacyTrackingDomains",
   "Adding a privacy manifest",
 ] as const;
@@ -145,6 +146,13 @@ const checkTracking = (root: Dictionary, report: Report): void => {
     report,
     domainRule,
   );
+  if (tracking === true && domains === undefined)
+    report(
+      "NSPrivacyTrackingDomains",
+      undefined,
+      "Must list the tracking domains when NSPrivacyTracking is true.",
+      "NSPrivacyTracking",
+    );
   if (!Array.isArray(domains)) return;
   if (tracking === true && domains.length === 0)
     report(

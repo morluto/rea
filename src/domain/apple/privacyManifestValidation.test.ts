@@ -123,6 +123,11 @@ describe("privacy manifest rules", () => {
       [["NSPrivacyTrackingDomains", [], "TN3181"]],
     ],
     [
+      "tracking without a domains key",
+      { NSPrivacyTracking: true },
+      [["NSPrivacyTrackingDomains", null, "NSPrivacyTracking"]],
+    ],
+    [
       "domains without tracking",
       { NSPrivacyTracking: false, NSPrivacyTrackingDomains: ["example.com"] },
       [["NSPrivacyTrackingDomains", ["example.com"], "TN3181"]],
