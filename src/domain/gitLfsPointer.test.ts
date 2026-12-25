@@ -36,6 +36,24 @@ it.each([
   },
 );
 
+it("leaves pointer extensions outside ascending priority order unclassified", () => {
+  const higher = `ext-2-test ${oid}\n`;
+  const lower = `ext-1-test ${oid}\n`;
+  expect(
+    parse(pointer.replace(version, `${version}${higher}${lower}`)),
+  ).toBeUndefined();
+});
+
+it("accepts pointer extensions in ascending priority order", () => {
+  const lower = `ext-1-test ${oid}\n`;
+  const higher = `ext-2-test ${oid}\n`;
+  expect(
+    parse(pointer.replace(version, `${version}${lower}${higher}`)),
+  ).toMatchObject({
+    oid,
+  });
+});
+
 it("requires the entire file", () => {
   const bytes = Buffer.from(pointer);
   expect(

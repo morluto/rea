@@ -40,6 +40,7 @@ export const parseGitLfsPointer = (
     return undefined;
 
   const priorities = new Set<string>();
+  let previousPriority: bigint | undefined;
   for (const line of lines.slice(1, -2)) {
     const priority = EXTENSION.exec(line)?.[1];
     if (
@@ -48,6 +49,10 @@ export const parseGitLfsPointer = (
       priorities.has(priority)
     )
       return undefined;
+    const numericPriority = BigInt(priority);
+    if (previousPriority !== undefined && numericPriority <= previousPriority)
+      return undefined;
+    previousPriority = numericPriority;
     priorities.add(priority);
   }
   return { oid, sizeBytes };
