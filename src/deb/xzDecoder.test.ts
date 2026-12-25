@@ -479,26 +479,35 @@ it.each([
     Buffer.from([0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00, 0x00, 0xff]),
     "malformed",
   ],
-  [
-    "short header with invalid CRC32",
-    Buffer.from([
-      0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00,
-    ]),
-    "malformed",
-  ],
   ["valid partial magic prefix", Buffer.from([0xfd, 0x37]), "truncated"],
-  [
-    "valid 12-byte header without body or footer",
-    compressXz(Buffer.from("hello")).subarray(0, 12),
-    "truncated",
-  ],
 ] as const)(
-  "classifies %s as %s before invoking native xz decode",
+  "classifies %s before invoking native xz decode",
   async (_label, input, expectedKind) => {
     const decodeCalls = trackNativeDecodes();
     expect(await decodeXz(input, 4096)).toEqual({
       ok: false,
       error: { kind: expectedKind },
+    });
+    expect(decodeCalls()).toBe(0);
+  },
+);
+
+it.each([9, 10, 11, 12])(
+  "checks every available checksum byte of a %i-byte XZ header before decoding",
+  async (length) => {
+    const header = Buffer.from("fd377a585a000004e6d6b446", "hex").subarray(
+      0,
+      length,
+    );
+    const decodeCalls = trackNativeDecodes();
+    expect(await decodeXz(header, 4096)).toEqual({
+      ok: false,
+      error: { kind: "truncated" },
+    });
+    header[length - 1] = header[length - 1]! ^ 1;
+    expect(await decodeXz(header, 4096)).toEqual({
+      ok: false,
+      error: { kind: "malformed" },
     });
     expect(decodeCalls()).toBe(0);
   },
