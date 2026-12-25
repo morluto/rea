@@ -402,6 +402,8 @@
 
 - Release a cancelled MCP request while the runtime is starting. Other requests can keep using the same startup.
 
+- Keep the investigation ledger unchanged when a queued MCP cancellation arrives before a saved Evidence bundle is imported. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Release a cancelled MCP analysis request while a progress notification is waiting for the transport. Provider work starts only while the request is active. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Share one shutdown attempt when cancellation triggers another close call, and allow a retry if cleanup fails. [#22964](https://github.com/morluto/rea/pull/22964). Thanks @MalikAhed.
