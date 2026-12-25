@@ -825,6 +825,8 @@ that arm, before the next label or shared exit. A conditional
 return or throw stays inside its guard. Any jump skipped after that
 exit must lead to a verified join. If a skipped jump leads to a shared
 continuation, a reachable break must confirm the target, even in a later arm.
+In nested switches, a skipped jump can also land on the enclosing arm's
+own verified jump immediately before the next label.
 Labels that share a target share one body. A table with more than 4,096
 cases returns `limited`. An arm may end in another switch if every path
 through the inner table returns or throws. Labels must stay inside the
