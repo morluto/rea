@@ -21,7 +21,8 @@ decompressed payload holds a tar archive.
 
 Each regular file, directory and symbolic link is an occurrence. Names come
 from, in order: a pax `path` record, a GNU `L` long-name record, or the ustar
-`prefix` and `name` fields. A leading `./` is dropped from the logical path
+`prefix` and `name` fields. Empty and `.` folder segments, such as a leading `./` or the
+`src/./` that `tar -cf x.tar src/.` writes, are dropped from the logical path
 and kept in `source_path`. A pax `path`, `linkpath`, `uname` or `gname`
 value that is not UTF-8 is read as Latin-1 with a limitation giving its raw
 bytes, whether or not the header declares `hdrcharset=BINARY`; GNU tar

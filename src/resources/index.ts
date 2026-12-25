@@ -151,10 +151,10 @@ export {
   DestinationPathUnrepresentableFailure,
   absoluteArtifactPathBasename,
   annotateEnglishUnicodeCaseCollisions,
-  currentDirectoryPrefixLimitation,
+  redundantSegmentsLimitation,
   hasDestinationPath,
   normalizeArtifactPath,
-  withoutCurrentDirectoryPrefix,
+  withoutRedundantSegments,
 } from "./ArtifactPaths.js";
 export { readMachoTargetEncryptionLimitations } from "./MachoTargetEncryption.js";
 export {

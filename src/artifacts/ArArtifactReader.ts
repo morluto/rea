@@ -21,7 +21,7 @@ import {
   malformedArtifact,
   truncatedArtifact,
   normalizeArtifactPath,
-  withoutCurrentDirectoryPrefix,
+  withoutRedundantSegments,
   type ArtifactEntry,
 } from "../resources/index.js";
 import {
@@ -36,7 +36,7 @@ import {
 const logicalMemberPath = (name: string): string | null => {
   try {
     return normalizeArtifactPath(
-      absoluteArtifactPathBasename(name) ?? withoutCurrentDirectoryPrefix(name),
+      absoluteArtifactPathBasename(name) ?? withoutRedundantSegments(name),
     );
   } catch (cause: unknown) {
     if (!(cause instanceof ArtifactReaderFailure) || cause.reason !== "path")

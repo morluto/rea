@@ -65,7 +65,7 @@ it("preserves mixed source spellings and session ordering within one SAZ", async
     },
   ]);
   expect(capture.records[0]?.limitations ?? []).not.toContainEqual(
-    expect.stringContaining("leading current-directory prefix"),
+    expect.stringContaining('empty or "." folder segments'),
   );
   expect(capture.container.reported).toHaveProperty(
     "members",

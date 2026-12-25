@@ -236,7 +236,7 @@ describe.each([
         status: "complete",
         limitations: [
           expect.stringMatching(
-            /^\d+ tar member name\(s\) have a leading current-directory prefix/u,
+            /^\d+ tar member name\(s\) have empty or "\." folder segments/u,
           ),
         ],
       },
@@ -251,6 +251,45 @@ describe.each([
     });
     expect(result.entries[1]?.byteOffset).toBe(
       compression === "none" ? 3 * 512 : null,
+    );
+  });
+
+  it("reads the names tar stores for src/., src//sub and .//src", async () => {
+    const result = await read(
+      build([
+        { name: ".//", type: "5" },
+        { name: "src/./", type: "5" },
+        { name: "src/./a.txt", data: "a" },
+        { name: "src//sub/", type: "5" },
+        { name: "src//sub//b.txt", data: "b" },
+        { name: ".//src/c.txt", data: "c" },
+        { name: "src/./pipe", type: "6" },
+        { name: "src/d.txt", data: "d" },
+      ]),
+    );
+    expect(
+      result.entries.map(({ path, sourcePath, kind }) => [
+        path,
+        sourcePath,
+        kind,
+      ]),
+    ).toEqual([
+      ["src/", "src/./", "directory"],
+      ["src/a.txt", "src/./a.txt", "file"],
+      ["src/sub/", "src//sub/", "directory"],
+      ["src/sub/b.txt", "src//sub//b.txt", "file"],
+      ["src/c.txt", ".//src/c.txt", "file"],
+      ["src/d.txt", undefined, "file"],
+    ]);
+    expect([...result.contents]).toEqual([
+      ["src/a.txt", "a"],
+      ["src/sub/b.txt", "b"],
+      ["src/c.txt", "c"],
+      ["src/d.txt", "d"],
+    ]);
+    expect(result.omissions).toMatchObject([{ path: "src/pipe" }]);
+    expect(result.coverage[0]?.limitations).toContainEqual(
+      expect.stringMatching(/^5 tar member name/u),
     );
   });
 
