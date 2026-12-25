@@ -1,13 +1,17 @@
-import { InMemoryTransport } from "@modelcontextprotocol/client";
+import { type Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it, onTestFinished, vi } from "vitest";
+import { z } from "zod";
 
 import { closeVerifierResources } from "../../../scripts/lib/verifier-cleanup.mjs";
 import { ARTIFACT_COMPARISON_EXAMPLE } from "../../../src/contracts/artifactComparisonExample.js";
+import { AnalysisInputError } from "../../../src/domain/analysisErrorCore.js";
 import { createEvidence } from "../../../src/domain/evidence.js";
 import * as jsonSerialization from "../../../src/domain/jsonSerialization.js";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { isRecord } from "../../../src/kernel/isRecord.js";
 import { createServer } from "../../../src/server/createServer.js";
+import { EvidenceMcpServer } from "../../../src/server/EvidenceMcpServer.js";
+import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpEvidenceBundle } from "../../fixtures/mcpEvidenceBundle.js";
@@ -17,6 +21,54 @@ import {
   createSchemaClient,
   linkFixtureClient,
 } from "../../support/mcp/mcpFixture.js";
+
+const cancelDuringEncoding = async (
+  server: EvidenceMcpServer,
+  client: Client,
+  request: Parameters<Client["callTool"]>[0],
+  matches: (payload: Record<string, unknown>) => boolean,
+) => {
+  const controller = new AbortController();
+
+  const started = phaseArrival();
+  const finished = vi.fn();
+  const jsonParts = jsonSerialization.jsonParts;
+  const encoding = vi
+    .spyOn(jsonSerialization, "jsonParts")
+    .mockImplementation(function* (value, pretty) {
+      const requested =
+        isRecord(value) && matches(value) && !controller.signal.aborted;
+      if (requested) {
+        started.arrive();
+        controller.abort(new Error("Cancelled during response encoding"));
+      }
+      yield* jsonParts(value, pretty);
+      if (requested) finished();
+    });
+  try {
+    const running = client.callTool(request, { signal: controller.signal });
+    const settled = running.then(
+      () => "fulfilled",
+      (error: unknown) => error,
+    );
+    await started.reached(running, "response encoding");
+    expect(await settled).toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining("Cancelled during response encoding"),
+    });
+    expect(await server.drainRequests()).toBe(true);
+    expect(finished).not.toHaveBeenCalled();
+  } finally {
+    controller.abort();
+    encoding.mockRestore();
+  }
+  await client.ping();
+};
+
+const errorDetails = (payload: Record<string, unknown>) =>
+  isRecord(payload.error) && isRecord(payload.error.details)
+    ? payload.error.details
+    : undefined;
 
 it("stops encoding a cancelled Evidence response and returns the complete bundle on retry", async () => {
   const session = createTestBinarySession(() => {
@@ -28,9 +80,7 @@ it("stops encoding a cancelled Evidence response and returns the complete bundle
   );
   server.enableRequestTracking();
   const client = createSchemaClient("evidence-response-encoding-cancellation");
-  const controller = new AbortController();
   onTestFinished(async () => {
-    controller.abort();
     vi.restoreAllMocks();
     await closeVerifierResources([
       () => client.close(),
@@ -60,33 +110,13 @@ it("stops encoding a cancelled Evidence response and returns the complete bundle
   const published = vi.spyOn(serverTransport, "send");
   const refusal = vi.spyOn(ToolResultDelivery.prototype, "toErrorToolResult");
 
-  const started = phaseArrival();
-  const finished = vi.fn();
-  const jsonParts = jsonSerialization.jsonParts;
-  const encoding = vi
-    .spyOn(jsonSerialization, "jsonParts")
-    .mockImplementation(function* (value, pretty) {
-      const requested =
-        isRecord(value) &&
-        value.result === snapshot &&
-        !controller.signal.aborted;
-      if (requested) {
-        started.arrive();
-        controller.abort(new Error("Cancelled during Evidence encoding"));
-      }
-      yield* jsonParts(value, pretty);
-      if (requested) finished();
-    });
   const request = { name: "get_evidence_bundle", arguments: {} };
-  const running = client.callTool(request, { signal: controller.signal });
-  const cancelled = expect(running).rejects.toMatchObject({
-    code: "REQUEST_TIMEOUT",
-    message: expect.stringContaining("Cancelled during Evidence encoding"),
-  });
-  await started.reached(running, "Evidence response encoding");
-  await cancelled;
-  expect(await server.drainRequests()).toBe(true);
-  expect(finished).not.toHaveBeenCalled();
+  await cancelDuringEncoding(
+    server,
+    client,
+    request,
+    (payload) => payload.result === snapshot,
+  );
   expect(refusal.mock.calls.map(([error]) => error)).toContainEqual(
     expect.objectContaining({
       _tag: "AnalysisCancelledError",
@@ -106,8 +136,6 @@ it("stops encoding a cancelled Evidence response and returns the complete bundle
   ).toBe(false);
   expect(session.immutableEvidenceBundle()).toBe(snapshot);
 
-  encoding.mockRestore();
-  await client.ping();
   const reply = await client.callTool(request);
   expect(parseMcpEvidenceBundle(reply)).toEqual(snapshot);
   const text = reply.content[0];
@@ -128,10 +156,7 @@ it("stops encoding a cancelled comparison error and preserves the normal retry",
     name: "comparison-error-encoding-cancellation",
     version: "1",
   });
-  const controller = new AbortController();
   onTestFinished(async () => {
-    controller.abort();
-    vi.restoreAllMocks();
     await closeVerifierResources([
       () => client.close(),
       () => server.close(),
@@ -163,44 +188,9 @@ it("stops encoding a cancelled comparison error and preserves the normal retry",
       right: { kind: "retained-evidence", evidence_id: missing },
     },
   };
-  const started = phaseArrival();
-  const finished = vi.fn();
-  const jsonParts = jsonSerialization.jsonParts;
-  const encoding = vi
-    .spyOn(jsonSerialization, "jsonParts")
-    .mockImplementation(function* (value, pretty) {
-      const requested =
-        isRecord(value) &&
-        isRecord(value.error) &&
-        isRecord(value.error.details) &&
-        Array.isArray(value.error.details.argument_observations) &&
-        !controller.signal.aborted;
-      if (requested) {
-        started.arrive();
-        controller.abort(
-          new Error("Cancelled during comparison error encoding"),
-        );
-      }
-      yield* jsonParts(value, pretty);
-      if (requested) finished();
-    });
-  const running = client.callTool(request, { signal: controller.signal });
-  const settled = running.then(
-    () => "fulfilled",
-    (error: unknown) => error,
+  await cancelDuringEncoding(server, client, request, (payload) =>
+    Array.isArray(errorDetails(payload)?.argument_observations),
   );
-  await started.reached(running, "comparison error encoding");
-  expect(await settled).toMatchObject({
-    code: "REQUEST_TIMEOUT",
-    message: expect.stringContaining(
-      "Cancelled during comparison error encoding",
-    ),
-  });
-  expect(await server.drainRequests()).toBe(true);
-  expect(finished).not.toHaveBeenCalled();
-
-  encoding.mockRestore();
-  await client.ping();
   expect(parseMcpToolError(await client.callTool(request)).error).toMatchObject(
     {
       code: "invalid_request",
@@ -211,4 +201,76 @@ it("stops encoding a cancelled comparison error and preserves the normal retry",
       },
     },
   );
+});
+
+it("stops an omission retry while an inline observation is still being encoded", async () => {
+  const delivery = createToolResultDelivery(1024 * 1024, {
+    REA_AGENT_RESULT_BUDGET_BYTES: "unbudgeted",
+  });
+  const server = new EvidenceMcpServer(
+    { name: "omission-retry", version: "1" },
+    { capabilities: {} },
+    undefined,
+    delivery,
+  );
+  const observation = (size: number) =>
+    createEvidence(
+      unknownTarget("not-observed"),
+      { id: "fixture", name: "Fixture", version: "1" },
+      {
+        operation: "fixture_observation",
+        parameters: {},
+        result: { text: "x".repeat(size * 1024) },
+      },
+    );
+  const partial = observation(540);
+  const completed = observation(640);
+  const request = { name: "inline_failure", arguments: {} };
+  server.registerTool(request.name, { inputSchema: z.object({}) }, async () =>
+    delivery.toDetailedErrorToolResult(
+      new AnalysisInputError(request.name),
+      {
+        partial_observation: { kind: "unretained-evidence", evidence: partial },
+        completed_observation: { kind: "inline-evidence", evidence: completed },
+      },
+      true,
+    ),
+  );
+  server.enableRequestTracking();
+  const client = await linkFixtureClient(server, {
+    name: "omission-client",
+    version: "1",
+  });
+  onTestFinished(async () => {
+    await closeVerifierResources([() => client.close(), () => server.close()]);
+  });
+  const passes: string[] = [];
+  await cancelDuringEncoding(server, client, request, (payload) => {
+    const details = errorDetails(payload);
+    if (details === undefined) return false;
+    const compact = isRecord(details.completed_observation_omitted);
+    passes.push(compact ? "compact" : "full");
+    return compact && isRecord(details.partial_observation);
+  });
+  expect(passes).toEqual(["full", "compact"]);
+  const response = await client.callTool(request);
+  expect(response._meta).toMatchObject({
+    provenance: { untrusted_content: true, source: "analysis_target" },
+  });
+  const error = parseMcpToolError(response).error;
+  expect(error).toMatchObject({
+    code: "invalid_request",
+    details: {
+      partial_observation: { kind: "unretained-evidence", evidence: partial },
+      completed_observation_omitted: {
+        reason: "mcp-response-limit",
+        constraint: "receive-buffer",
+        retention: "unknown",
+        evidence_id: completed.evidence_id,
+        source_closure: "not-established",
+      },
+    },
+  });
+  expect(error.details).not.toHaveProperty("completed_observation");
+  expect(error.details).not.toHaveProperty("partial_observation_omitted");
 });
