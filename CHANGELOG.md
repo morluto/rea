@@ -437,6 +437,8 @@
 
 - Name the missing tool families when a caller requests excluded tools through `discover_tools` and explain how to include them. A rejected request leaves the loaded tools unchanged.
 
+- Keep custom MCP tool lists small when a tool is missing. If no focused pack fits, REA suggests a setup command that keeps the selected families and adds only the missing ones. [#17345](https://github.com/morluto/rea/issues/17345).
+
 - Suggest one focused MCP tool pack when it covers the current selection and all the families missing from a `discover_tools` request.
 
 - For oversized MCP calls, suggest Evidence references and file views when the input allowance can fit them. Name the bundle import tool or its discovery step when available on the connection. [#18939](https://github.com/morluto/rea/issues/18939).
