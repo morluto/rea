@@ -125,7 +125,7 @@ export const logCliCommand = <Value>(
   execute: () => Promise<Value>,
   verdict?: (value: Value) => boolean | "completedReport",
 ): Promise<CliOutcome> =>
-  logOutcome(logger, command, async () => {
+  logCliOutcome(logger, command, async () => {
     const value = await execute();
     const failed = verdict?.(value);
     return new CliOutcome(
@@ -139,10 +139,10 @@ export const logCliCommand = <Value>(
 export const logCliResult = (
   logger: Logger,
   command: string,
-  errorLabel: string,
+  errorLabel: string | undefined,
   execute: () => Promise<Result<unknown, unknown>>,
 ): Promise<CliOutcome> =>
-  logOutcome(logger, command, async () =>
+  logCliOutcome(logger, command, async () =>
     cliOutcomeFromResult(await execute(), errorLabel),
   );
 
@@ -151,9 +151,11 @@ export const logProjected = (
   command: string,
   execute: () => Promise<unknown>,
 ): Promise<CliOutcome> =>
-  logOutcome(logger, command, async () => projectedCliOutcome(await execute()));
+  logCliOutcome(logger, command, async () =>
+    projectedCliOutcome(await execute()),
+  );
 
-const logOutcome = async (
+export const logCliOutcome = async (
   logger: Logger,
   command: string,
   execute: () => Promise<CliOutcome>,

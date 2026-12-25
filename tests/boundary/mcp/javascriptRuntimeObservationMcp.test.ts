@@ -4,7 +4,6 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { afterEach, describe, expect, test } from "vitest";
 
@@ -25,7 +24,7 @@ import { parseMcpEvidenceBundle } from "../../fixtures/mcpEvidenceBundle.js";
 import { observed } from "../../fixtures/analysisExecution.js";
 import { startFakeV8Inspector } from "../../fixtures/inspector/fakeV8Inspector.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { connectFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 describe("JavaScript runtime observation MCP tools", () => {
   const resources: Array<{ close(): Promise<unknown> }> = [];
@@ -47,14 +46,12 @@ function registerRuntimeParameterContract(
       throw new Error("No provider expected");
     });
     const server = createServer({ kind: "session", session });
-    const client = new Client(
+    const client = await connectFixtureClient(
+      server,
       { name: "runtime-parameter-test", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
+      resources,
     );
-    const [ct, st] = InMemoryTransport.createLinkedPair();
-    resources.push(client, server, session);
-    await server.connect(st);
-    await client.connect(ct);
+    resources.push(session);
     const observation = javascriptRuntimeObservationSchema.parse({
       runtime: {
         product: "node.js",
@@ -331,14 +328,11 @@ const createObservationClient = async (
       }),
     },
   );
-  const client = new Client(
+  const client = await connectFixtureClient(
+    server,
     { name: "v8-mcp-test", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
+    resources,
   );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(client, server, session);
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  resources.push(session);
   return { entry, inspector, client };
 };

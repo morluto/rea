@@ -4,13 +4,30 @@ import { JUnitReporter } from "vitest/node";
 
 const BATCH_CHARACTERS = 64 * 1024;
 
+const maximumFractionDigits = 10;
+const quarterUnit = 10 ** -maximumFractionDigits / 4;
 const seconds = new Intl.NumberFormat("en-US", {
   useGrouping: false,
-  maximumFractionDigits: 10,
+  maximumFractionDigits,
 });
 
-function simpleAttribute(value) {
-  if (typeof value !== "string" || /[^ -~]|[&<"']/u.test(value)) return;
+function formatSeconds(value) {
+  if (value >= 1e-6 && value < 1) {
+    const roundedSeconds = Math.round(value * 1e9) / 1e9;
+    if (Math.abs(value - roundedSeconds) < quarterUnit)
+      return String(roundedSeconds);
+  }
+  return seconds.format(value);
+}
+
+function asciiAttribute(value) {
+  if (typeof value !== "string" || /[^ -~]/u.test(value)) return;
+  if (/[&<"']/u.test(value))
+    value = value
+      .replaceAll("&", "&amp;")
+      .replaceAll('"', "&quot;")
+      .replaceAll("'", "&apos;")
+      .replaceAll("<", "&lt;");
   return value.replaceAll(">", "&gt;");
 }
 
@@ -21,12 +38,18 @@ class MergeJUnitReporter extends JUnitReporter {
   }
 
   async writeTasks(tasks, filename, fileAbsPath) {
-    const classname = simpleAttribute(filename);
+    const classname = asciiAttribute(filename);
     for (const task of tasks) {
+      const name = asciiAttribute(task.name);
+      const printable = classname !== undefined && name !== undefined;
+      const skipped =
+        printable &&
+        task.mode === "skip" &&
+        (!task.result || task.result.state === "skip");
+      const passed = task.mode === "run" && task.result?.state === "pass";
       if (
         task.type !== "test" ||
-        task.mode !== "run" ||
-        task.result?.state !== "pass" ||
+        (!passed && !skipped) ||
         task.annotations.length ||
         task.benchmarks.length ||
         task.logs?.length
@@ -34,11 +57,11 @@ class MergeJUnitReporter extends JUnitReporter {
         await super.writeTasks([task], filename, fileAbsPath);
         continue;
       }
-      const time = seconds.format((task.result.duration ?? 0) / 1_000);
-      const name = simpleAttribute(task.name);
-      if (classname !== undefined && name !== undefined) {
+      const time = formatSeconds((task.result?.duration ?? 0) / 1_000);
+      if (printable) {
+        const body = skipped ? "            <skipped/>\n" : "";
         this.log(
-          `        <testcase classname="${classname}" name="${name}" time="${time}">\n        </testcase>`,
+          `        <testcase classname="${classname}" name="${name}" time="${time}">\n${body}        </testcase>`,
         );
         continue;
       }

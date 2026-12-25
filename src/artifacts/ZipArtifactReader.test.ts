@@ -821,6 +821,46 @@ describe("ZipArtifactReader decompression budget", () => {
     }
   });
 
+  it.each([
+    { sizes: [5, 7, 13], yielded: [5], lower: 12 },
+    { sizes: [5, 7, 0], yielded: [5], lower: 12 },
+    { sizes: [13, 7, 5], yielded: [], lower: 13 },
+  ])(
+    "preserves the yielded prefix and reports a lower bound for $sizes",
+    async ({ sizes, yielded, lower }) => {
+      const path = await writeZipWithDeclaredSize(
+        await createTestTempDirectory("rea-zip-prefix-"),
+        sizes,
+      );
+      const reader = new ZipArtifactReader(
+        path,
+        "zip",
+        undefined,
+        undefined,
+        10,
+      );
+      const iterator = reader.entries()[Symbol.asyncIterator]();
+      try {
+        for (const size of yielded)
+          expect((await iterator.next()).value?.declaredSize).toBe(size);
+        const refused = iterator.next();
+        await expect(refused).rejects.toMatchObject({
+          reason: "limit",
+          readerLimit: { lower_bound: lower, can_increase: true },
+          message: expect.stringContaining(
+            "at least " + String(lower) + " bytes",
+          ),
+        });
+        await expect(refused).rejects.not.toHaveProperty(
+          "readerLimit.required_value",
+        );
+      } finally {
+        await iterator.return?.();
+        await reader.close();
+      }
+    },
+  );
+
   it("keeps repeated and interleaved metadata traversals independently charged", async () => {
     const directory = await createTestTempDirectory(
       "rea-zip-budget-iterators-",

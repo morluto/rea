@@ -10,6 +10,7 @@ import {
   CLI_COMMAND_REGISTRATIONS,
   type CliCommandRegistrationId,
 } from "./cli/cliCommandRegistrations.js";
+import { PRODUCT_IDENTITY } from "./identity.js";
 import type { CliResultOutput } from "./cli/cliResultOutput.js";
 import type { CliCompletionInput, CliInstance } from "./cli/types.js";
 
@@ -65,7 +66,9 @@ const selectCliRegistrations = (
   if (name === "mcp" || name === "completions")
     return needsIndex ? undefined : [];
   if (!Object.hasOwn(recorded, name))
-    return "kind" in request || needsIndex || name.startsWith("-")
+    return "kind" in request ||
+      (needsIndex && name === PRODUCT_IDENTITY.cliBinary) ||
+      name.startsWith("-")
       ? undefined
       : "root";
   const id = recorded[name]!;

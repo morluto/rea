@@ -1,8 +1,10 @@
 import { artifactComparisonResultSchema } from "../../src/domain/artifactComparison.js";
 import { writeFile } from "node:fs/promises";
+import { arArchive } from "../../src/domain/arFormat.fixture.js";
 import { join } from "node:path";
 import { expect } from "vitest";
 
+import { readArtifactInspection } from "../support/cli/artifactInspection.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { tarFixture, tarMembers } from "../fixtures/tar.js";
@@ -60,6 +62,41 @@ cliTest(
     );
   },
 );
+
+for (const member of ["PS-X EXE", "PK\u0003\u0004notes", "NES\u001a"]) {
+  cliTest(
+    `keeps a tar member named ${JSON.stringify(member)} through root admission and inventory`,
+    async ({ cli }) => {
+      const directory = await createTestTempDirectory("rea-tar-claims-");
+      const source = join(directory, "package.bin");
+      await writeFile(source, tarFixture([{ name: member, data: "report" }]));
+      const { graph } = readArtifactInspection(
+        await cli.run({ arguments: ["inspect-artifact", source, "--json"] }),
+      );
+      expect(graph.manifest.root_format).toBe("tar");
+      expect(graph.coverage.status).toBe("complete");
+      expect(graph.occurrences).toContainEqual(
+        expect.objectContaining({ logical_path: member }),
+      );
+    },
+  );
+}
+
+cliTest("recognizes ar with a tar marker inside a member", async ({ cli }) => {
+  const directory = await createTestTempDirectory("rea-ar-claims-");
+  const source = join(directory, "package.bin");
+  const bytes = arArchive([{ name: "data.bin", data: Buffer.alloc(512) }]);
+  bytes.write("ustar\0", 257, "ascii");
+  await writeFile(source, bytes);
+  const { graph } = readArtifactInspection(
+    await cli.run({ arguments: ["inspect-artifact", source, "--json"] }),
+  );
+  expect(graph.manifest.root_format).toBe("ar");
+  expect(graph.coverage.status).toBe("complete");
+  expect(graph.occurrences).toContainEqual(
+    expect.objectContaining({ logical_path: "data.bin" }),
+  );
+});
 
 cliTest(
   "refuses a tar whose first header fails its checksum with that reason",

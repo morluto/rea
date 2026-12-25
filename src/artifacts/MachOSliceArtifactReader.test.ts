@@ -567,6 +567,24 @@ describe("Mach-O FAT alignment padding coverage", () => {
     expect(coverage).toEqual([{ status: "complete", limitations: [] }]);
   });
 
+  it("counts sparse padding across slices without carrying bytes between ranges", async () => {
+    const { binary, runner } = await paddingFixture((bytes) => {
+      bytes[4095] = 1;
+      bytes[4144] = 2;
+    });
+    const reader = new MachOSliceArtifactReader(binary, {}, runner);
+    onTestFinished(() => reader.close());
+    const { coverage } = await collectEntriesWithCoverage(reader);
+    expect(coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          "2 nonzero byte(s) in Mach-O FAT alignment padding, the first at offset 4095, were not exposed as entries.",
+        ],
+      },
+    ]);
+  });
+
   it("downgrades nonzero padding before the first and between slices", async () => {
     const { binary, runner } = await paddingFixture((bytes) => {
       bytes.fill(0x41, 48, 4096);

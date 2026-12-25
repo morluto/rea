@@ -45,6 +45,15 @@ const infer = (...args: Parameters<typeof read>) => {
 };
 it.each([
   [[0xd1, 0xd2, 0x66, 1, 0x73, 0x48], "return int((items)[key]);"],
+  [[0xd1, 0x6a, 2, 0x48], "return delete (items).draw;"],
+  [
+    [0xd1, 0xd2, 0x6a, 1, 0x29, 0x26, 0x48],
+    "delete (items)[key];\nreturn true;",
+  ],
+  [
+    [0xd1, 0x46, 2, 0, 0xd2, 0x46, 2, 0, 0x6a, 1, 0x48],
+    "return delete ((items).draw())[(key).draw()];",
+  ],
   [[0xd1, 0x24, 2, 0x66, 1, 0x48], "return (items)[2];"],
   [[0xd1, 0x2c, 2, 0x66, 1, 0x48], 'return (items)["draw"];'],
   [[0xd1, 0xd2, 0xd3, 0x61, 1, 0x47], "(items)[key] = value;"],
@@ -70,6 +79,10 @@ it.each([
   { set: [0] },
   { index: 0 },
 ])("leaves ambiguous or attribute lookups unsupported for %j", (options) => {
+  expect(infer([0xd1, 0xd2, 0x6a, 1, 0x48], options)).toEqual({
+    status: "unsupported",
+    offset: 2,
+  });
   expect(infer([0xd1, 0xd2, 0x66, 1, 0x48], options)).toEqual({
     status: "unsupported",
     offset: 2,
@@ -81,6 +94,10 @@ it.each([
   [[0xd1, 0x5d, 2, 0x66, 1, 0x48], "unsupported", 3],
   [[0x5e, 2, 0xd2, 0x66, 1, 0x48], "unsupported", 3],
   [[0xd1, 0x66, 1, 0x48], "malformed", 1],
+  [[0xd1, 0x6a, 1, 0x48], "malformed", 1],
+  [[0x6a, 2, 0x48], "malformed", 0],
+  [[0xd1, 0x6a, 0, 0x48], "malformed", 1],
+  [[0x5e, 2, 0x6a, 2, 0x48], "unsupported", 2],
   [[0xd1, 0xd2, 0x61, 1, 0x47], "malformed", 2],
   [[0xd1, 0xd2, 0x46, 1, 1, 0x48], "malformed", 2],
   [[0xd1, 0xd2, 0x66, 3, 0x48], "malformed", 2],

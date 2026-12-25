@@ -220,6 +220,8 @@ export interface ElfSectionSpec {
   readonly flags?: bigint;
   readonly type?: number;
   readonly info?: number;
+  readonly link?: number;
+  readonly entrySize?: number;
 }
 
 export const elfImage = (
@@ -270,7 +272,15 @@ export const elfImage = (
     const at = shoff + (index + 1) * shent;
     write32(bytes, at, nameOffsets[index] ?? 0, little);
     write32(bytes, at + 4, section.type ?? 1, little);
+    write32(bytes, at + (bits === 64 ? 40 : 24), section.link ?? 0, little);
     write32(bytes, at + (bits === 64 ? 44 : 28), section.info ?? 0, little);
+    writeWord(
+      bytes,
+      at + (bits === 64 ? 56 : 36),
+      section.entrySize ?? 0,
+      bits,
+      little,
+    );
     writeWord(bytes, at + 8, section.flags ?? 0n, bits, little);
     writeWord(
       bytes,
@@ -347,6 +357,7 @@ export interface MachoSectionSpec {
   readonly name: string;
   readonly body: Buffer;
   readonly segment?: string;
+  readonly flags?: number;
 }
 
 export const macho64 = (options: {
@@ -386,6 +397,7 @@ export const macho64 = (options: {
     bytes.writeBigUInt64LE(BigInt(address), at + 32);
     bytes.writeBigUInt64LE(BigInt(section.body.length), at + 40);
     bytes.writeUInt32LE(file, at + 48);
+    bytes.writeUInt32LE(section.flags ?? 0, at + 64);
     address += section.body.length;
     file += section.body.length;
   });
