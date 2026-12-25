@@ -26,8 +26,6 @@ import { hasUnpairedSurrogate } from "../kernel/hasUnpairedSurrogate.js";
 import { createRequire } from "node:module";
 import { edgeSpan } from "../kernel/trimEdges.js";
 
-import { encode as encodeToon } from "@toon-format/toon";
-
 import type { CliOutputFormat } from "./cliOutput.js";
 import type { AnalysisInputError } from "../domain/analysisErrorCore.js";
 import { invalidAnalysisInputValue } from "../domain/inputIssueProjection.js";
@@ -36,6 +34,7 @@ import { err, ok, type Result } from "../domain/result.js";
 import { isRecord } from "../kernel/isRecord.js";
 
 type Yaml = typeof import("yaml");
+type Toon = typeof import("@toon-format/toon");
 
 export interface CliDelimitedOutputOptions {
   readonly fields: readonly string[];
@@ -139,9 +138,13 @@ let yaml: Yaml | undefined;
 const loadYaml = (): Yaml =>
   (yaml ??= createRequire(import.meta.url)("yaml") as Yaml);
 
+let toon: Toon | undefined;
+export const loadToonEncoder = (): Toon =>
+  (toon ??= createRequire(import.meta.url)("@toon-format/toon") as Toon);
+
 const formatYaml = (value: unknown): string => {
   const { Document, isMap, isScalar, Scalar } = loadYaml();
-  const document = new Document(value, (_key: unknown, item: unknown) => {
+  const quoteBlankLines = (_key: unknown, item: unknown) => {
     if (
       typeof item !== "string" ||
       !item.endsWith("\n") ||
@@ -152,6 +155,9 @@ const formatYaml = (value: unknown): string => {
     const scalar = new Scalar(item);
     scalar.type = Scalar.QUOTE_DOUBLE;
     return scalar;
+  };
+  const document = new Document(value, quoteBlankLines, {
+    aliasDuplicateObjects: false,
   });
   const root = document.contents;
   const first = isMap(root) ? root.items[0]?.key : root;
@@ -161,7 +167,7 @@ const formatYaml = (value: unknown): string => {
     (first.value.startsWith("\ufeff") || first.value.includes("\n"))
   )
     first.type = Scalar.QUOTE_DOUBLE;
-  return document.toString({ doubleQuotedAsJSON: true });
+  return document.toString({ blockQuote: "literal", doubleQuotedAsJSON: true });
 };
 
 const formatDocument = (
@@ -181,7 +187,7 @@ const formatDocument = (
     case "toon":
       return typeof value !== "string" && isScalar(value)
         ? String(value)
-        : encodeToon(value);
+        : loadToonEncoder().encode(value);
   }
 };
 

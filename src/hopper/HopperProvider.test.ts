@@ -341,6 +341,39 @@ describe("Hopper relationship coverage", () => {
 });
 
 describe("Hopper caller reconciliation failures", () => {
+  it("refuses a byte range instead of answering for its first address", async () => {
+    const config = parseConfig({});
+    if (!config.ok) throw config.error;
+    const callTool = vi.spyOn(HopperClient.prototype, "callTool");
+    const client = new HopperProvider(
+      config.value,
+      silentLogger,
+      {},
+      "linux",
+    ).createClient({
+      path: "/tmp/fixture.hop",
+      sha256: "a".repeat(64),
+      kind: "database",
+      format: "analysis-database",
+      databaseEngine: "hopper",
+    });
+    try {
+      const observed = await client.execute("procedure_references", {
+        procedure: "0x1000",
+        direction: "incoming",
+        size: 64,
+      });
+      expect(observed).toMatchObject({
+        ok: false,
+        error: { _tag: "AnalysisCapabilityUnavailableError" },
+      });
+      expect(callTool).not.toHaveBeenCalled();
+    } finally {
+      await client.close();
+      callTool.mockRestore();
+    }
+  });
+
   it("keeps the native caller reply when a later scan page fails", async () => {
     const config = parseConfig({});
     if (!config.ok) throw config.error;

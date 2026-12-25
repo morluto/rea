@@ -3,7 +3,10 @@ import {
   type ProviderFailureDialect,
 } from "../providers/classifyProviderFailure.js";
 import { CDP_BROWSER_PROVIDER_IDENTITY } from "../domain/comparisonEvidenceIdentity.js";
-import { comparePngScreenshots } from "../domain/pngVisualDiff.js";
+import {
+  comparePngScreenshots,
+  InvalidPngError,
+} from "../domain/pngVisualDiff.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { BrowserObservationError } from "../domain/browserObservationError.js";
 import type { Evidence } from "../domain/evidence.js";
@@ -44,6 +47,7 @@ import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { err, ok, type Result } from "../domain/result.js";
 import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
 import type { BrowserObservationPort } from "../ports/BrowserObservationPort.js";
+import { dispatchQueuedInterrupts } from "../process/queuedInterrupts.js";
 import { createBrowserEvidence } from "./BrowserEvidence.js";
 import {
   admitBrowserCaptureComparison,
@@ -144,9 +148,11 @@ export const discoverWebMcpTools =
 export const compareWebCaptureEvidence = (
   request: unknown,
   lookup?: EvidenceLookup,
+  options?: ExecutionOptions,
 ): Promise<Result<Evidence, AnalysisError>> =>
-  compareResolvedWebCaptures(() =>
-    admitBrowserCaptureComparison(request, lookup),
+  compareResolvedWebCaptures(
+    () => admitBrowserCaptureComparison(request, lookup),
+    options,
   );
 
 export const compareParsedWebCaptureEvidence = (
@@ -159,25 +165,30 @@ export const compareParsedWebCaptureEvidence = (
 
 const compareResolvedWebCaptures = async (
   resolve: () => Result<ResolvedBrowserCaptureComparison, AnalysisError>,
+  options: ExecutionOptions = {},
 ): Promise<Result<Evidence, AnalysisError>> => {
+  const operation = "compare_web_captures";
+  const { signal } = options;
+  if (signal?.aborted) return err(cancelledBy(operation, signal));
   const resolved = resolve();
   if (!resolved.ok) return resolved;
+  if (signal !== undefined) {
+    await dispatchQueuedInterrupts();
+    if (signal.aborted) return err(cancelledBy(operation, signal));
+  }
   const { input, sources } = resolved.value;
   try {
     return browserEvidence(
-      "compare_web_captures",
+      operation,
       input,
       compareBrowserCaptures(input),
       CDP_BROWSER_PROVIDER_IDENTITY,
-      {},
+      options,
       sources,
     );
   } catch (cause) {
     return err(
-      classifyProviderFailure(
-        cause,
-        comparisonFailureDialect("compare_web_captures"),
-      ),
+      classifyProviderFailure(cause, comparisonFailureDialect(operation)),
     );
   }
 };
@@ -200,10 +211,14 @@ export const compareWebScreenshotEvidence = async (
       {},
     );
   } catch (cause) {
-    if (cause instanceof TypeError)
+    if (cause instanceof InvalidPngError)
       return err(
         new AnalysisInputError("compare_web_screenshots", { cause }, [
-          { path: [], reason: "invalid_format", message: cause.message },
+          {
+            path: [cause.field, "data_base64"],
+            reason: "invalid_format",
+            message: cause.message,
+          },
         ]),
       );
     return err(

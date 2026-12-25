@@ -116,6 +116,24 @@ it.each([" \n", "  \n \n", " \t\n", " \n\t\n"])(
   },
 );
 
+it("round-trips YAML rows that share the same coverage object", async () => {
+  const coverage = Object.freeze({ complete: true });
+  const rows = Array.from({ length: 128 }, (_, id) => ({ id, coverage }));
+  const result = await runFilteredCli({ rows }, "yaml");
+  const documents = parseAllDocuments(result);
+  expect(documents.flatMap((doc) => doc.errors)).toEqual([]);
+  expect(documents.map((doc) => doc.toJSON())).toEqual([{ rows }]);
+});
+
+it("preserves line breaks around long indented YAML fields", async () => {
+  const text = `  ${"line ".repeat(20)}end\n  \nnext`;
+  const value = { rows: [{ text }, { text: `\n${text}\n` }] };
+  const result = await runFilteredCli(value, "yaml", "rows[].text");
+  const documents = parseAllDocuments(result);
+  expect(documents.flatMap((doc) => doc.errors)).toEqual([]);
+  expect(documents.map((doc) => doc.toJSON())).toEqual([value]);
+});
+
 it("preserves a leading byte order mark in the first YAML key", async () => {
   const value = { "\ufeffname": "file", name: "other" };
   const result = await runFilteredCli(value, "yaml");
@@ -311,6 +329,83 @@ it.each(["csv", "tsv"] as const)(
     ]);
   },
 );
+
+it.each(["csv", "tsv"] as const)(
+  "preserves the continuation and final page of a %s guidance export",
+  async (format) => {
+    for (const page of [
+      { offset: 0, has_more: true, next_cursor: "next-page" },
+      { offset: 1, has_more: false },
+    ]) {
+      const pagination = { limit: 1, total_matches: 2, ...page };
+      const output = await runFilteredCli(
+        {
+          matches: [{ heading: "Overview", next_cursor: "row" }],
+          ...pagination,
+        },
+        format,
+        "matches",
+        ["heading"],
+      );
+      const [metadataLine, ...rows] = output.trimEnd().split(/\r?\n/u);
+      expect(
+        JSON.parse(metadataLine!.slice("# rea-delimited-v1 ".length))
+          .pagination,
+      ).toEqual(pagination);
+      expect(rows).toEqual(["heading", "Overview"]);
+    }
+  },
+);
+
+it.each(["csv", "tsv"] as const)(
+  "keeps the rest of source coverage when exporting its issues as %s",
+  async (format) => {
+    const source = freezeRecursively({
+      normalized_result: {
+        source_coverage: {
+          status: "partial",
+          issues: [{ code: "missing-body", detail: "not selected" }],
+        },
+      },
+    });
+    const output = await runFilteredCli(
+      source,
+      format,
+      "normalized_result.source_coverage.issues",
+      ["code"],
+    );
+    const [metadata, ...rows] = output.trimEnd().split(/\r?\n/u);
+    expect(
+      JSON.parse(metadata!.slice("# rea-delimited-v1 ".length)),
+    ).toMatchObject({
+      selected_path: ["normalized_result", "source_coverage", "issues"],
+      source_coverage: { status: "partial", issues: null },
+    });
+    expect(output).not.toContain("not selected");
+    expect(rows).toEqual(["code", "missing-body"]);
+  },
+);
+
+it("does not substitute an outer field for a selected metadata collection", async () => {
+  const output = await runFilteredCli(
+    {
+      unknowns: [{ kind: "outer" }],
+      limitations: ["Partial capture"],
+      page: { unknowns: [{ kind: "inner", statement: "not selected" }] },
+    },
+    "csv",
+    "page.unknowns",
+    ["kind"],
+  );
+  const [metadata, ...rows] = output.trimEnd().split("\r\n");
+  expect(
+    JSON.parse(metadata!.slice("# rea-delimited-v1 ".length)),
+  ).toMatchObject({
+    unknowns: null,
+    limitations: ["Partial capture"],
+  });
+  expect(rows).toEqual(["kind", "inner"]);
+});
 
 it("retains owning-view metadata when rows are selected through a nested page", async () => {
   const value = {

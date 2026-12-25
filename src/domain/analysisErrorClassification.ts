@@ -243,6 +243,12 @@ const UNKNOWN_REGISTRY_CLASSIFICATIONS = {
   Record<UnknownRegistryError["reason"], AnalysisErrorClassification>
 >;
 
+const PROVIDER_CONFIGURATION_REFUSED = classified(
+  "provider_unavailable",
+  "unavailable",
+  "change_first",
+);
+
 const PROVIDER_SELECTION_CLASSIFICATIONS = {
   unknown_provider: classified(
     "capability_unavailable",
@@ -293,6 +299,11 @@ const BINARY_TARGET_CLASSIFICATIONS = {
     "invalid_input",
     "change_first",
   ),
+  debug_companion_rejected: classified(
+    "invalid_request",
+    "invalid_input",
+    "change_first",
+  ),
   bundle_type_unsupported: unavailableBinaryTarget("unsupported_target"),
   bundle_info_plist_decode_budget_exceeded:
     unavailableBinaryTarget("unavailable"),
@@ -311,7 +322,9 @@ const binaryTargetClassification = (
   readPermissionDenied: boolean,
 ): AnalysisErrorClassification => {
   const base = BINARY_TARGET_CLASSIFICATIONS[constraint];
-  return readPermissionDenied && constraint !== "load_selection_rejected"
+  return readPermissionDenied &&
+    constraint !== "load_selection_rejected" &&
+    constraint !== "debug_companion_rejected"
     ? { ...base, code: "access_denied" }
     : base;
 };
@@ -438,7 +451,14 @@ export const classifyAnalysisError = (
       retry: targetFailureRetryClass(error.failure),
     };
   if (error instanceof ProviderSelectionError)
-    return PROVIDER_SELECTION_CLASSIFICATIONS[error.reason];
+    return error.reason === "provider_unavailable" &&
+      error.rejections.some(
+        ({ providerId, code }) =>
+          providerId === error.requestedProviderId &&
+          code === "open_options_invalid",
+      )
+      ? PROVIDER_CONFIGURATION_REFUSED
+      : PROVIDER_SELECTION_CLASSIFICATIONS[error.reason];
   if (error instanceof BrowserObservationError)
     return error.userCategory === "cancelled"
       ? ANALYSIS_CANCELLED_CLASSIFICATION
@@ -631,5 +651,10 @@ export const analysisErrorCatalogue =
       ANALYSIS_CANCELLED_CLASSIFICATION,
     ),
     ...reasonRows("ProviderSelectionError", PROVIDER_SELECTION_CLASSIFICATIONS),
+    catalogueRow(
+      "ProviderSelectionError",
+      "requested provider has invalid settings",
+      PROVIDER_CONFIGURATION_REFUSED,
+    ),
     ...reasonRows("UnknownRegistryError", UNKNOWN_REGISTRY_CLASSIFICATIONS),
   ];

@@ -7,8 +7,12 @@ which are gzip-compressed tar archives of `<guid>/asset`, `<guid>/asset.meta`
 and `<guid>/pathname` members.
 
 REA checks file bytes regardless of the file name. A tar inventory starts
-with a 512-byte ustar or GNU header with a valid checksum. For a gzip
-member (RFC 1952), REA checks the first decompressed block. A gzip stream
+with a 512-byte ustar or GNU header with a valid checksum. A validated
+header takes precedence over a ZIP, iNES or PlayStation signature in the
+first member name. If bytes in another archive resemble a damaged tar header,
+REA continues checking the other formats before reporting a tar error.
+
+For a gzip member (RFC 1952), REA checks the first decompressed block. A gzip stream
 that does not hold tar is not claimed. A gzip header that sets any reserved
 flag bit (`0x20`, `0x40` or `0x80`) is not claimed as tar, even when its
 decompressed payload holds a tar archive.
@@ -97,10 +101,15 @@ archives separately to inventory both files.
 
 If an uncompressed file ends inside the first 512-byte header, REA can
 still identify tar once the complete dialect marker is present (263 bytes
-for ustar or 265 for GNU). Inspection reports a truncated header at offset
-0 with the available byte count and the 512 bytes required. Retrieve the
-complete archive before retrying. Padding the header cannot recover its
-missing fields.
+for ustar or 265 for GNU). If the numeric fields and stored checksum are
+readable, the header takes precedence over a format signature in the first
+member name. A marker alone is a fallback after checking the other formats.
+For example, an ar member can contain `ustar` at byte 257 of the archive.
+
+Inspection reports a truncated header at offset 0 with the available byte
+count and the 512 bytes required. REA can verify the checksum only with
+the full header. Retrieve the complete archive before retrying. Padding
+the header cannot recover its missing fields.
 
 A complete first header with a bad checksum is malformed. Neither failure
 produces an inventory. After the first valid header, the reader keeps what
@@ -111,6 +120,7 @@ it has read and reports `unknown` coverage instead of refusing:
 - A member whose data runs past the end of the stream is not listed. A header cut off by the end of the stream, or a gzip stream that ends early, sets `end_state: "truncated"`.
 - Corrupt deflate data or a gzip CRC mismatch sets `end_state: "malformed"`. Members whose bytes were fully decompressed before that point are kept.
 - A missing or short second zero block sets `end_state: "truncated"`. A full second block containing non-zero bytes sets `end_state: "malformed"`. A complete end marker after a per-file pax header, GNU long name or long link also reports `malformed` when the member it describes is missing. Earlier members remain available with `unknown` coverage.
+- Non-zero padding after member data or an extended header makes coverage `unknown`. The limitation gives the first such byte's offset in the uncompressed tar stream. The member remains readable, and padding does not contribute to `trailing_nonzero_bytes`.
 - Non-zero bytes after the first zero block are counted and named in a limitation, including any in an invalid second block.
 
 ### Distinguish missing member padding from a missing end marker

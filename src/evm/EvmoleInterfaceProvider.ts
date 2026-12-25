@@ -100,6 +100,14 @@ import {
   EVMOLE_VERSION,
 } from "./EvmoleProviderIdentity.js";
 import { decodeEvmBytecodeCarrier } from "./EvmBytecodeCarrier.js";
+import { assertArtifactCommandPath } from "../process/ArtifactCommandPath.js";
+import { classifyLaunchFailure } from "../process/classifyProviderOutcome.js";
+import {
+  admitLinuxLimiter,
+  LIMITER_PROBE_LIMITS,
+  readLimiterProbeOutput,
+} from "../process/LinuxLimiterAdmission.js";
+import { launcherFailureOf } from "../process/launchFailure.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 
@@ -639,9 +647,114 @@ export class EvmoleInterfaceProvider implements EvmInterfacePort {
       );
       const { NODE_OPTIONS: _ambientNodeOptions, ...workerEnvironment } =
         environment;
+      const retainCleanup = (
+        owner: ProviderProcessSupervisor,
+        cleanup: { readonly reason: string },
+      ) => {
+        processOwner = owner;
+        processLeaseFor(owner);
+        processCleanup = {
+          reason: cleanup.reason,
+          resources:
+            owner.launch.ownership === undefined
+              ? ["owned-worker"]
+              : ownedCommandResources(owner.launch.ownership, root?.path),
+        };
+      };
+      const probeRoot = root.path;
+      const { command: admittedLimiter } = await admitLinuxLimiter({
+        environment,
+        configurationKey: "REA_EVM_PRLIMIT_COMMAND",
+        subject: "inspecting EVM bytecode",
+        ...(options?.signal === undefined ? {} : { signal: options.signal }),
+        operation: OPERATION,
+        provider: EVMOLE_PROVIDER_IDENTITY.id,
+        probe: async (selected, arguments_) => {
+          let probeCleanupRetained = false;
+          const output = await runOwnedCommand(
+            {
+              command: selected.invocationPath,
+              arguments: arguments_,
+              cwd: probeRoot,
+              expectedCommand: null,
+              runId: `rea-evm-limiter-probe-${randomUUID()}`,
+              hostEnvironment: {
+                ...workerEnvironment,
+                LC_ALL: "C",
+                LANG: "C",
+              },
+            },
+            {
+              timeoutMs: LIMITER_PROBE_LIMITS.command_timeout_ms,
+              diagnosticBytes: LIMITER_PROBE_LIMITS.output_bytes,
+            },
+            {
+              ...(options?.signal === undefined
+                ? {}
+                : { signal: options.signal }),
+              ...(this.launcher === undefined
+                ? {}
+                : { launcher: this.launcher }),
+              retainCleanup: (owner, cleanup) => {
+                probeCleanupRetained = true;
+                retainCleanup(owner, cleanup);
+              },
+            },
+          ).catch((cause: unknown) => {
+            const launchFailure = launcherFailureOf(cause);
+            if (launchFailure !== undefined)
+              throw classifyLaunchFailure(launchFailure, {
+                providerId: EVMOLE_PROVIDER_IDENTITY.id,
+                operation: OPERATION,
+                command: selected.invocationPath,
+                selection: "the selected limiter",
+                fixedArguments: true,
+                details: { cause },
+              });
+            if (
+              cause instanceof OwnedCommandFailure &&
+              cause.reason === "process" &&
+              cause.snapshot !== null &&
+              cause.cleanupOwner === undefined &&
+              cause.cleanupFailure === null
+            )
+              throw new ProviderAdapterError(
+                EVMOLE_PROVIDER_IDENTITY.id,
+                OPERATION,
+                {
+                  cause,
+                  capturedOutput: capturedProviderOutput(cause.snapshot),
+                  diagnostics: {
+                    reason:
+                      "The selected limiter could not be run or exited unsuccessfully",
+                    exit_code: cause.snapshot.exitCode ?? null,
+                  },
+                },
+              );
+            throw cause;
+          });
+          const probeOutput = capturedProviderOutput(output);
+          if (probeCleanupRetained)
+            throw new ProviderAdapterError(
+              EVMOLE_PROVIDER_IDENTITY.id,
+              OPERATION,
+              {
+                capturedOutput: probeOutput,
+                diagnostics: {
+                  reason:
+                    "The selected limiter probe left an unresolved process",
+                },
+              },
+            );
+          return readLimiterProbeOutput(output, OPERATION, probeOutput);
+        },
+      });
+      await assertArtifactCommandPath(admittedLimiter, OPERATION, {
+        signal: options?.signal,
+      });
       const execution = await runOwnedCommand(
         {
-          command: limiter,
+          command: admittedLimiter.invocationPath,
           arguments: [
             `--as=${String(workerLimits.address_space_bytes)}:`,
             `--fsize=${String(workerLimits.file_bytes)}:`,
@@ -670,17 +783,7 @@ export class EvmoleInterfaceProvider implements EvmInterfacePort {
         {
           ...(options?.signal === undefined ? {} : { signal: options.signal }),
           ...(this.launcher === undefined ? {} : { launcher: this.launcher }),
-          retainCleanup: (owner, cleanup) => {
-            processOwner = owner;
-            processLeaseFor(owner);
-            processCleanup = {
-              reason: cleanup.reason,
-              resources:
-                owner.launch.ownership === undefined
-                  ? ["owned-worker"]
-                  : ownedCommandResources(owner.launch.ownership, root?.path),
-            };
-          },
+          retainCleanup,
         },
       );
       const capturedOutput = capturedProviderOutput(execution);

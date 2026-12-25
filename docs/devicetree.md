@@ -5,6 +5,8 @@ engine, target execution or external tools. It supports FDT versions 16 and 17.
 As [DTSpec §5.1](https://devicetree-specification.readthedocs.io/en/stable/flattened-format.html#versioning)
 requires, a later version whose `last_comp_version` is 17 or lower is read with
 the version 17 header layout. Other versions return `unsupported_target`.
+A file of any size that does not start with the FDT magic, including an empty
+file, returns `unsupported_target` with `details.failure_kind: "unsupported"`.
 Exhausted budgets return `resource_constraint` without partial success.
 
 A damaged DTB also returns `unsupported_target`. Check `details.failure_kind`
@@ -23,6 +25,12 @@ example, [libfdt's node rename](https://github.com/dgibson/dtc/blob/c954f9dd8357
 can leave bytes from the old name after the new terminator. REA reports the
 count and first file offset of nonzero padding while retaining the tree's
 observations when all fields fit.
+
+`totalsize` can also cover bytes that belong to no block, such as alignment
+between blocks or free space after the strings block. `dtc` fills them with
+zeros, and zeros are not reported. Nonzero bytes there make coverage `partial`,
+with their count and first file offset in `limitations`. They can be appended
+data, or old bytes that libfdt left behind when it edited the tree in place.
 
 ```bash
 rea inspect-devicetree /artifacts/board.dtb --json

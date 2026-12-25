@@ -7,14 +7,15 @@ import { providerCapabilitySet } from "../contracts/toolOutputSchemaPrimitives.j
 import { providerCapabilitySets } from "./binary/BinarySessionStatus.js";
 import { sqliteDatabaseCapability } from "./sqlite/SqliteDatabaseCapability.js";
 import { CURRENT_ENTRYPOINT_PATH } from "../process/CurrentEntrypointPath.js";
+import { toolFamilyScope } from "../contracts/toolFamilyIds.js";
 import { catalogIdentityForToolFamilies } from "../contracts/catalog/catalogIdentity.js";
 import { progressiveCatalogIdentity } from "../contracts/catalog/catalogDiscovery.js";
 import {
   directAnalysisCleanupFailure,
-  projectInvocationFailure,
+  type DirectAnalysisResult,
   withSessionCleanup,
 } from "./DirectAnalysisCleanup.js";
-import { err, ok, type Result } from "../domain/result.js";
+import { ok } from "../domain/result.js";
 import {
   COMPACT_INPUT_SCHEMA_PRESENTATION,
   resolveMcpOutputSchemaProfile,
@@ -26,9 +27,9 @@ export const runSessionStatus = async (
     "createBinarySession" | "readConfiguration"
   >,
   logger: Logger = silentLogger,
-): Promise<Result<JsonValue, JsonValue>> => {
+): Promise<DirectAnalysisResult<JsonValue>> => {
   const config = dependencies.readConfiguration();
-  if (!config.ok) return err({ error: projectInvocationFailure(config.error) });
+  if (!config.ok) return config;
   const session = await dependencies.createBinarySession(config.value, logger);
   return withSessionCleanup(
     session,
@@ -37,9 +38,7 @@ export const runSessionStatus = async (
       const catalog = catalogIdentityForToolFamilies(
         COMPACT_INPUT_SCHEMA_PRESENTATION,
         resolveMcpOutputSchemaProfile(config.value.mcpOutputSchemaProfile),
-        config.value.mcpToolFamilies === undefined
-          ? undefined
-          : new Set(config.value.mcpToolFamilies),
+        toolFamilyScope(config.value.mcpToolFamilies),
       );
       return ok<JsonValue>({
         ...status,
@@ -59,6 +58,6 @@ export const runSessionStatus = async (
         }),
       });
     },
-    (status, cleanup) => err(directAnalysisCleanupFailure(status, cleanup)),
+    (status, cleanup) => directAnalysisCleanupFailure(status, cleanup),
   );
 };

@@ -69,6 +69,7 @@ const ELF_PROCESSORS: Readonly<Record<number, string>> = {
   0x5d: "gfx1170",
   0x5e: "gfx1171",
   0x5f: "gfx9-4-generic",
+  0x60: "gfx1260",
   0x62: "gfx11-7-generic",
   0x63: "gfx13-generic",
   0xeb: "gfx1250-strict",

@@ -50,6 +50,17 @@ it("reports a journal file's header and object headers as the root occurrence", 
   });
 });
 
+it("reports journal header bytes past the modeled header as uninterpreted", async () => {
+  const inventory = await scanJournal(
+    "extended-header.journal",
+    journalBytes({ headerSize: 280 }),
+  );
+  expect(inventory.manifest.root_format).toBe("systemd-journal");
+  expect(inventory.limitations.join(" ")).toContain(
+    "the header declares 280 bytes; 8 byte(s) after the modeled 272-byte header were not interpreted",
+  );
+});
+
 it("names every flag bit the header and objects declare", async () => {
   const inventory = await scanJournal(
     "flags.journal",
@@ -89,7 +100,7 @@ it("stops the object chain at an object whose declared size overruns the file", 
   );
 });
 
-it("reports a tail too short to hold an object header", async () => {
+it("keeps trailing bytes separate when no further journal object is declared", async () => {
   const inventory = await scanJournal(
     "tail.journal",
     journalBytes({ objects: [{ type: 1, size: 64 }], tailBytes: 6 }),
@@ -98,7 +109,39 @@ it("reports a tail too short to hold an object header", async () => {
     valid_object_count: 1,
     trailing_bytes: 6,
   });
+  expect(inventory.limitations.join(" ")).not.toContain(
+    "the next 16-byte object header",
+  );
 });
+
+it.each([
+  ["in alignment padding", -2, 0],
+  ["at the aligned offset", 0, 0],
+  ["inside the header", 6, 6],
+])(
+  "reports the aligned offset of a declared journal object when the file ends %s",
+  async (_where, cut, available) => {
+    const offset = HEADER_BYTES + 64;
+    const full = journalBytes({
+      objects: [
+        { type: 1, size: 60 },
+        { type: 3, size: 48 },
+      ],
+    });
+    const inventory = await scanJournal(
+      "cut-next-object.journal",
+      full.subarray(0, offset + cut),
+    );
+    expect(inventory.occurrences[0]?.format_metadata).toMatchObject({
+      object_count: 1,
+      valid_object_count: 1,
+      trailing_bytes: available,
+    });
+    expect(inventory.limitations.join(" ")).toContain(
+      `the object chain ends before the next 16-byte object header at byte offset ${String(offset)}: ${String(available)} of 16 bytes are present`,
+    );
+  },
+);
 
 it("keeps an object with an unknown type rather than guessing it", async () => {
   const inventory = await scanJournal(
@@ -347,9 +390,9 @@ it("starts the object-header window at a selected index", async () => {
     objectHeaderStart: 32,
   });
   try {
-    for await (const _entry of reader.entries()) {
-      // No members.
-    }
+    await expect(
+      reader.entries()[Symbol.asyncIterator]().next(),
+    ).resolves.toMatchObject({ done: true });
     const metadata = reader.formatMetadata();
     if (metadata?.kind !== "systemd-journal")
       throw new Error("Expected systemd-journal metadata");

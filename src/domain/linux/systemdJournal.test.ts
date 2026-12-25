@@ -84,6 +84,19 @@ describe("createJournalDecoder", () => {
     expect(result.ok).toBe(false);
   });
 
+  it("reports header bytes beyond the modeled journal header as uninterpreted", () => {
+    const header = Buffer.alloc(280, 0);
+    makeJournalHeader({ headerSize: 280n }).copy(header);
+    header.writeBigUInt64LE(0x123456789abcdefn, 272);
+    const result = decodeAll(header);
+    if (!result.ok) throw new Error(result.error.message);
+    expect(result.value.metadata.header.header_size).toBe(280);
+    expect(result.value.metadata.header.unread_fields).toEqual([]);
+    expect(result.value.limitations).toContain(
+      "the header declares 280 bytes; 8 byte(s) after the modeled 272-byte header were not interpreted",
+    );
+  });
+
   it("reports a file shorter than the 208-byte header with its byte extent", () => {
     for (const available of [8, 40, 207]) {
       const bytes = Buffer.alloc(available);
@@ -245,6 +258,22 @@ describe("createJournalDecoder", () => {
       `the header declares a tail object at ${String(HEADER_SIZE)} that the walked chain never reached; the object area is not complete`,
     );
   });
+
+  it.each([0, 1, 15])(
+    "reports %i of 16 bytes for the first declared object header across chunks",
+    (available) => {
+      const header = makeJournalHeader({ arenaSize: 16n, nObjects: 1n });
+      const result = decodeAll(
+        Buffer.concat([header, Buffer.alloc(available)]),
+        0,
+        3,
+      );
+      if (!result.ok) throw new Error(result.error.message);
+      expect(result.value.limitations).toContain(
+        `the object chain ends before the next 16-byte object header at byte offset ${String(HEADER_SIZE)}: ${String(available)} of 16 bytes are present`,
+      );
+    },
+  );
 
   it("does not emit a clamped MAX_SAFE_INTEGER tail-object limitation when tail_object_offset overflows 2^53-1", () => {
     const header = makeJournalHeader({

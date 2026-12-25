@@ -305,7 +305,7 @@ it("inspects retained pages without constructing an Evidence bundle", async () =
       { filters: { evidence_id: unretainedSource.evidence_id } },
     ]) {
       const options = { detail: "summary" as const, ...selection };
-      const expected = inspectEvidenceBundle(canonicalBundle, options);
+      const expected = await inspectEvidenceBundle(canonicalBundle, options);
       if (!expected.ok) throw expected.error;
       const result = await reply(options);
       expect(result.isError).not.toBe(true);
@@ -324,7 +324,7 @@ it("inspects retained pages without constructing an Evidence bundle", async () =
   try {
     for (const detail of ["summary", "records", "links"] as const) {
       const options = { detail, offset: 0, limit: 1 };
-      const expected = inspectEvidenceBundle(canonicalBundle, options);
+      const expected = await inspectEvidenceBundle(canonicalBundle, options);
       if (!expected.ok) throw expected.error;
       const result = await reply(options);
       expect(result.isError).not.toBe(true);

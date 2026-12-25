@@ -11,6 +11,7 @@ import { ESP_IMAGE_LIMITATIONS } from "../domain/firmware/espImageFacts.js";
 import { MCUBOOT_INVENTORY_SCOPE } from "../domain/firmware/mcuboot.js";
 import { TRX_INVENTORY_SCOPE } from "../domain/firmware/trx.js";
 import { UBI_IMAGE_LIMITATIONS } from "../domain/firmware/ubiImage.js";
+import { AUDITD_RETAINED_EVENT_SCOPE } from "../domain/linux/auditdLog.js";
 import {
   ZIP_PACKAGE_FORMATS,
   type ZipPackageFormat,
@@ -58,6 +59,7 @@ import { MegaDriveRomArtifactReader } from "./MegaDriveRomArtifactReader.js";
 import { N64RomArtifactReader } from "./N64RomArtifactReader.js";
 import { PsxExeArtifactReader } from "./PsxExeArtifactReader.js";
 import { LuaBytecodeArtifactReader } from "./LuaBytecodeArtifactReader.js";
+import { AnvilRegionArtifactReader } from "./AnvilRegionArtifactReader.js";
 import { NdsRomArtifactReader } from "./NdsRomArtifactReader.js";
 import { Iso9660ArtifactReader } from "./Iso9660ArtifactReader.js";
 import { Image4ArtifactReader } from "./Image4ArtifactReader.js";
@@ -536,6 +538,17 @@ const NON_ZIP_FORMATS = {
         options.readerLimits?.expanded_bytes,
       ),
   }),
+  "anvil-region": container("anvil-region", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation:
+      "Anvil region inventory reads the chunk location and timestamp tables and lists each chunk's stored payload with its declared compression type. Payloads are not decompressed, NBT is not decoded, and external .mcc files are not opened.",
+    createReader: (path, options) =>
+      new AnvilRegionArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.expanded_bytes,
+      ),
+  }),
   "lua-bytecode": container("lua-bytecode", {
     ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
@@ -656,7 +669,11 @@ const NON_ZIP_FORMATS = {
     ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation: UBI_IMAGE_LIMITATIONS.inventoryScope,
     createReader: (path, options) =>
-      new UbiImageArtifactReader(path, sourceOf(options)),
+      new UbiImageArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.ubi_image,
+      ),
   }),
   romfs: container("romfs", {
     roleContainer: true,
@@ -699,6 +716,7 @@ const NON_ZIP_FORMATS = {
         undefined,
         sourceOf(options),
         options.integrity,
+        options.readerLimits?.expanded_bytes,
       ),
   }),
   "mach-o": described("mach-o", plain),
@@ -727,19 +745,42 @@ const NON_ZIP_FORMATS = {
     createReader: (path, options) =>
       new HeaderOnlyArtifactReader(path, "evtx", sourceOf(options)),
   }),
-  sqlite: described("sqlite", plain),
+  nettrace: described("nettrace", {
+    ...headerOnly,
+    createReader: (path, options) =>
+      new HeaderOnlyArtifactReader(path, "nettrace", sourceOf(options)),
+  }),
+  "windows-minidump": described("windows-minidump", {
+    ...headerOnly,
+    createReader: (path, options) =>
+      new HeaderOnlyArtifactReader(path, "windows-minidump", sourceOf(options)),
+  }),
+  sqlite: described("sqlite", {
+    ...headerOnly,
+    createReader: (path, options) =>
+      new HeaderOnlyArtifactReader(path, "sqlite", sourceOf(options)),
+  }),
   "windows-shortcut": described("windows-shortcut", {
     ...headerOnly,
     createReader: (path, options) =>
       new HeaderOnlyArtifactReader(path, "windows-shortcut", sourceOf(options)),
   }),
   "python-pyc": described("python-pyc", plain),
+  "delphi-map": described("delphi-map", plain),
   "jvm-class": described("jvm-class", { ...plain, role: "resource" }),
-  baml: described("baml", plain),
+  baml: described("baml", {
+    ...headerOnly,
+    createReader: (path, options) =>
+      new HeaderOnlyArtifactReader(path, "baml", sourceOf(options)),
+  }),
   devicetree: described("devicetree", plain),
   "esp-nvs": described("esp-nvs", plain),
   deb: described("deb", plain),
-  "labview-rsrc": described("labview-rsrc", plain),
+  "labview-rsrc": described("labview-rsrc", {
+    ...headerOnly,
+    createReader: (path, options) =>
+      new HeaderOnlyArtifactReader(path, "labview-rsrc", sourceOf(options)),
+  }),
   "hermes-bytecode": described("hermes-bytecode", {
     ...headerOnly,
     role: "resource",
@@ -846,7 +887,7 @@ const NON_ZIP_FORMATS = {
   swf: container("swf", {
     ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
-      "SWF inventory covers top-level tags and DefineBinaryData payloads. Embedded SWF signatures are candidates that can be inspected after extraction. Script execution and nested sprite timelines are outside this inventory.",
+      "SWF inventory covers top-level tags, DefineBinaryData payloads, button and clip actions and script blocks on movie and sprite timelines. Embedded SWF signatures are candidates that can be inspected after extraction. Inspection does not execute scripts or simulate playback.",
     createReader: (path, options) =>
       new SwfArtifactReader(
         path,
@@ -951,8 +992,7 @@ const NON_ZIP_FORMATS = {
     ...plain,
     role: "resource",
     retainClassifiedSource: true,
-    readerLimitation:
-      "auditd log inventory reports record and event totals, per-type counts and a bounded window of events joined on their full audit event identity (node, timestamp and serial), with duplicate, out-of-order and malformed records counted. Per-record identity is retained for a bounded window of recent events; events and records past it are counted in the totals but their duplicate and interleaving status is not established. Record key-value fields, hex and escaped values, argument ordering and decoded syscall or permission meanings are not interpreted; the log is not treated as complete or authentic.",
+    readerLimitation: `auditd log inventory reports record and event totals, per-type counts and a sample of events joined by node, timestamp and serial. It counts out-of-order and malformed records. Duplicate record and interleaving checks cover only ${AUDITD_RETAINED_EVENT_SCOPE}. Records for other events still contribute to the totals. Record key-value fields, hex and escaped values, argument ordering and decoded syscall or permission meanings are not interpreted. The log is not treated as complete or authentic.`,
     createReader: (path, options) =>
       new AuditdLogArtifactReader(path, sourceOf(options)),
   }),

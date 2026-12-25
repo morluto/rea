@@ -676,8 +676,7 @@ export class AnalysisProviderRegistry {
             throw new TypeError(
               "Registered provider is absent from discovery output",
             );
-          return status.availability.status === "available" &&
-            status.targetSupport.status === "supported"
+          return availableForTarget(status)
             ? evaluateAnalysisProviderCandidate(provider, status, target, {
                 signal,
                 resourceScope: this.#profileOwner,
@@ -810,10 +809,7 @@ const projectCandidateStatus = async (
             diagnostics: {},
           }
         : cloneCandidateObservation(
-            await (provider.inspectTargetSupportWithOptions?.(
-              target,
-              options,
-            ) ?? provider.inspectTargetSupport(target)),
+            await inspectCandidateTarget(provider, target, options),
           ),
     selected: false,
     capabilities: readiness.capabilities.map((capability) =>
@@ -822,6 +818,29 @@ const projectCandidateStatus = async (
     selectionSource: null,
     rejections: [],
   });
+};
+
+const inspectCandidateTarget = async (
+  provider: AnalysisProviderCandidate,
+  target: BinaryTarget,
+  options: AnalysisProviderInspectionOptions,
+): Promise<ProviderTargetSupport> => {
+  const support = await (provider.inspectTargetSupportWithOptions?.(
+    target,
+    options,
+  ) ?? provider.inspectTargetSupport(target));
+  if (
+    support.status !== "supported" ||
+    target.functionBounds === undefined ||
+    provider.acceptsFunctionBounds === true
+  )
+    return support;
+  return {
+    status: "unsupported",
+    code: "function_bounds_unsupported",
+    reason: `${provider.identity().name} cannot take caller-supplied function bounds. Omit function_bounds_path to let it find functions itself.`,
+    diagnostics: support.diagnostics,
+  };
 };
 
 const selectedResult = (
@@ -878,6 +897,12 @@ const replaceCandidate = (
     status.provider.id === replacement.provider.id ? replacement : status,
   );
 
+const availableForTarget = ({
+  availability,
+  targetSupport,
+}: AnalysisProviderCandidateStatus): boolean =>
+  availability.status === "available" && targetSupport.status === "supported";
+
 const selectionError = (
   reason: ProviderSelectionFailureReason,
   requestedProviderId: string,
@@ -902,6 +927,17 @@ const selectionError = (
     reason,
     requestedProviderId,
     candidateIds: candidateChoices.map(({ provider }) => provider.id),
+    ...(reason === "target_unsupported"
+      ? {
+          offeredProviderIds: candidateChoices
+            .filter(
+              (candidate) =>
+                candidate.provider.id !== requestedProviderId &&
+                availableForTarget(candidate),
+            )
+            .map(({ provider }) => provider.id),
+        }
+      : {}),
     rejections: selectionRejections(
       options.rejectionCandidates ?? candidateChoices,
     ),
