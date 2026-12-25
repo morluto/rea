@@ -10,10 +10,47 @@ import {
 import { err, ok } from "../domain/result.js";
 import { createSwfDecoder, type SwfMovie } from "../domain/swfMovie.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
+import { readerCoverageFromLimitations } from "./ArtifactTraversalObservation.js";
 import {
   DecodedRegionArtifactReader,
   type RegionDecoding,
 } from "./DecodedRegionArtifactReader.js";
+
+const movieRegions = (movie: SwfMovie) => {
+  const region = (
+    path: string,
+    { metadata, bytes }: SwfMovie["scripts" | "binaryData" | "sounds"][number],
+  ) => ({
+    path,
+    byteOffset:
+      movie.metadata.signature === "FWS" &&
+      !(metadata.kind === "swf-sound" && metadata.wave_rate_hz !== undefined)
+        ? metadata.normalized_payload_offset
+        : null,
+    formatMetadata: metadata,
+    bytes,
+  });
+  return [
+    ...movie.binaryData.map((entry) =>
+      region(
+        `binary-data/${String(entry.metadata.character_id)}.${entry.metadata.nested_swf_signature === null ? "bin" : "swf"}`,
+        entry,
+      ),
+    ),
+    ...movie.scripts.map((entry, index) =>
+      region(
+        `scripts/${String(index + 1)}.${entry.metadata.tag_code === 72 || entry.metadata.tag_code === 82 ? "abc" : "avm1"}`,
+        entry,
+      ),
+    ),
+    ...movie.sounds.map((entry) =>
+      region(
+        `audio/${String(entry.metadata.character_id)}.${entry.metadata.sound_format === 2 ? "mp3" : entry.metadata.wave_rate_hz === undefined ? "bin" : "wav"}`,
+        entry,
+      ),
+    ),
+  ];
+};
 
 const swfRegions = (
   limits: SwfReaderLimits,
@@ -59,21 +96,14 @@ const swfRegions = (
   },
   describe: (movie) => ({
     metadata: movie.metadata,
-    regions: [...movie.binaryData, ...movie.scripts].map(
-      ({ metadata, bytes }, index) => ({
-        path:
-          metadata.kind === "swf-script"
-            ? `scripts/${String(index - movie.binaryData.length + 1)}.${metadata.tag_code === 72 || metadata.tag_code === 82 ? "abc" : "avm1"}`
-            : `binary-data/${String(metadata.character_id)}.${metadata.nested_swf_signature === null ? "bin" : "swf"}`,
-        byteOffset:
-          movie.metadata.signature === "FWS"
-            ? metadata.normalized_payload_offset
-            : null,
-        formatMetadata: metadata,
-        bytes,
-      }),
+    regions: movieRegions(movie),
+    coverage: readerCoverageFromLimitations(
+      movie.trailing.bytes === 0
+        ? []
+        : [
+            `${String(movie.trailing.bytes)} byte(s) after the SWF movie, starting at offset ${String(movie.trailing.offset)}, were not exposed as entries.`,
+          ],
     ),
-    coverage: { status: "complete", limitations: [] },
   }),
 });
 

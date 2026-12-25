@@ -1,8 +1,8 @@
+import { readFileSync } from "node:fs";
 import { readFile, readdir, stat } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript6";
-import { mapWithConcurrency } from "./bounded-file-reads.mjs";
 import { mayContainStringText } from "./string-literal-guard.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -1330,6 +1330,12 @@ export const loadExportedNumericLimitBounds = async () => {
   };
 };
 
+function* readSources(paths) {
+  for (const path of paths) {
+    yield { path: relative(root, path), source: readFileSync(path, "utf8") };
+  }
+}
+
 const direct =
   process.argv[1] !== undefined &&
   import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
@@ -1355,13 +1361,7 @@ if (direct) {
   }
 
   const discovered = discoverNumericLimitUses(
-    await mapWithConcurrency(
-      await listFiles(join(root, "src")),
-      async (path) => ({
-        path: relative(root, path),
-        source: await readFile(path, "utf8"),
-      }),
-    ),
+    readSources(await listFiles(join(root, "src"))),
   );
 
   for (const issue of discovered.unresolved)

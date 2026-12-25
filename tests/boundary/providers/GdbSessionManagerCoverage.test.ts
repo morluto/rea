@@ -3546,47 +3546,35 @@ it("preserves cancellation without cleanup details when stop is confirmed", asyn
   }
 });
 
-it("rechecks cancellation after registering the active MI request listener", async () => {
+it("does not send a command cancelled while it waits its turn, and keeps the session usable", async () => {
   const controller = new AbortController();
-  let registrations = 0;
-  const signal = new Proxy(controller.signal, {
-    get(target, property) {
-      if (property === "addEventListener")
-        return (...arguments_: Parameters<AbortSignal["addEventListener"]>) => {
-          registrations += 1;
-          const result = target.addEventListener(...arguments_);
-          if (registrations === 2) controller.abort();
-          return result;
-        };
-      const value = Reflect.get(target, property, target) as unknown;
-      return typeof value === "function" ? value.bind(target) : value;
-    },
-  });
+  const reason = { source: "cancelled while queued" };
   const commands: string[] = [];
+  const held = phaseArrival<string>();
   const fake = createFakeSpawner((child, token, command) => {
     commands.push(command);
-    child.stdout.write(`${token}^done\n`);
+    if (command.includes("held command")) held.arrive(token);
+    else child.stdout.write(`${token}^done\n`);
   });
-  const manager = managerWithFakeSpawner(fake.spawnProcess, {
-    stopProcess: async () => ({
-      status: "stopped",
-      inferior: { state: "none_observed" },
-    }),
-  });
+  const manager = managerWithFakeSpawner(fake.spawnProcess);
   const started = await expectGdbSessionStarted(manager);
-
-  const cancelled = await manager.execute(
-    started.value.session_id,
-    "must-not-be-sent",
-    signal,
-  );
-
-  expect(cancelled).toMatchObject({
-    ok: false,
-    error: { _tag: "AnalysisCancelledError" },
-  });
-  expect(commands).not.toContain(expect.stringContaining("must-not-be-sent"));
-  expect(registrations).toBeGreaterThanOrEqual(2);
+  const id = started.value.session_id;
+  const active = manager.execute(id, "held command");
+  const heldToken = await held.reached(active, "held GDB command");
+  const queued = manager.execute(id, "must-not-be-sent", controller.signal);
+  try {
+    controller.abort(reason);
+    const cancelled = await queued;
+    if (cancelled.ok) throw new Error("Expected the queued command to cancel");
+    expect(cancelled.error._tag).toBe("AnalysisCancelledError");
+    expect(cancelled.error.cause).toBe(reason);
+  } finally {
+    fake.children[0]?.stdout.write(`${heldToken}^done\n`);
+    await Promise.all([active, queued]);
+  }
+  expect((await active).ok).toBe(true);
+  expect((await manager.execute(id, "show version")).ok).toBe(true);
+  expect(commands.join("\n")).not.toContain("must-not-be-sent");
 });
 
 it("classifies timeout and unexpected failures raised while quoting console commands", async () => {

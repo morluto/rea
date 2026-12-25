@@ -69,19 +69,22 @@ function* measureRetainedEvidenceRead(
   return undefined;
 }
 
-export const retainedEvidenceReadFits = (
-  evidence: Evidence,
-  budgetBytes: number,
-  stringLimit = MCP_RESULT_STRING_LIMIT,
-): boolean => {
-  const measurement = measureRetainedEvidenceRead(
-    evidence,
-    budgetBytes,
-    stringLimit,
-  );
+const finishCooperatively = async <T>(
+  measurement: Generator<void, T | undefined>,
+  signal?: AbortSignal,
+): Promise<T | undefined> => {
+  signal?.throwIfAborted();
   let step = measurement.next();
-  while (!step.done) step = measurement.next();
-  return step.value === undefined;
+  try {
+    while (!step.done) {
+      await setImmediate();
+      signal?.throwIfAborted();
+      step = measurement.next();
+    }
+    return step.value;
+  } finally {
+    measurement.return(undefined);
+  }
 };
 
 export const readRetainedEvidenceResource = async (
@@ -106,23 +109,10 @@ export const readRetainedEvidenceResource = async (
       `Evidence ${evidenceId} is not retained in this MCP session. Only Evidence retained by this session can be read, and a session reset clears it; call get_evidence_bundle with detail summary to list what is retained.`,
     );
   const parts: string[] = [];
-  const measurement = measureRetainedEvidenceRead(
-    evidence,
-    budgetBytes,
-    stringLimit,
-    parts,
+  const constraint = await finishCooperatively(
+    measureRetainedEvidenceRead(evidence, budgetBytes, stringLimit, parts),
+    signal,
   );
-  let step = measurement.next();
-  try {
-    while (!step.done) {
-      await setImmediate();
-      signal.throwIfAborted();
-      step = measurement.next();
-    }
-  } finally {
-    measurement.return(undefined);
-  }
-  const constraint = step.value;
   if (constraint !== undefined)
     throw new ProtocolError(
       ProtocolErrorCode.InvalidRequest,
@@ -186,22 +176,39 @@ export const registerRetainedEvidenceResource = (
   );
 };
 
-export const retainedEvidenceLink = (
+function* retainedEvidenceLinkSteps(
   evidence: Evidence,
   completeBytes: number,
   budgetBytes: number,
-): ResourceLink | undefined =>
-  completeBytes <= budgetBytes &&
-  (completeBytes <=
-    (Math.min(budgetBytes, MCP_RESULT_STRING_LIMIT) - READ_ENVELOPE_BYTES) /
-      2 ||
-    retainedEvidenceReadFits(evidence, budgetBytes))
-    ? {
-        type: "resource_link",
-        uri: retainedEvidenceUri(evidence.evidence_id),
-        name: "complete-evidence",
-        title: `Complete ${evidence.operation} Evidence (${String(completeBytes)} bytes)`,
-        mimeType: MIME_TYPE,
-        size: completeBytes,
-      }
-    : undefined;
+): Generator<void, ResourceLink | undefined> {
+  if (completeBytes > budgetBytes) return undefined;
+  const bounds = Math.min(budgetBytes, MCP_RESULT_STRING_LIMIT);
+  if (
+    completeBytes > (bounds - READ_ENVELOPE_BYTES) / 2 &&
+    (yield* measureRetainedEvidenceRead(
+      evidence,
+      budgetBytes,
+      MCP_RESULT_STRING_LIMIT,
+    )) !== undefined
+  )
+    return undefined;
+  return {
+    type: "resource_link",
+    uri: retainedEvidenceUri(evidence.evidence_id),
+    name: "complete-evidence",
+    title: `Complete ${evidence.operation} Evidence (${String(completeBytes)} bytes)`,
+    mimeType: MIME_TYPE,
+    size: completeBytes,
+  };
+}
+
+export const retainedEvidenceLinkCooperatively = (
+  evidence: Evidence,
+  completeBytes: number,
+  budgetBytes: number,
+  signal?: AbortSignal,
+): Promise<ResourceLink | undefined> =>
+  finishCooperatively(
+    retainedEvidenceLinkSteps(evidence, completeBytes, budgetBytes),
+    signal,
+  );

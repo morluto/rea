@@ -181,9 +181,14 @@ both `serde = { workspace = true }` under `[dependencies]` and
 The row at `/workspace/dependencies/serde` has `source: "registry"` and
 `requirement: "1.0.200"`. Keep both rows when comparing declarations.
 
-`max_file_bytes` defaults to and is capped at 32 MiB. Retained facts are bounded
-by a separate 32 MiB allowance, so a manifest large enough to parse can still be
-refused for its representation rather than silently truncated.
+`max_file_bytes` and `max_fact_bytes` each default to 32 MiB and accept values
+from 1 byte up to 256 MiB. Raising `max_file_bytes` allows reading a larger
+manifest without raising `max_fact_bytes`. Retained facts are charged separately
+before they are stored, so a manifest small enough to read can still be refused
+with `details.limit` for `max_fact_bytes` rather than silently truncated;
+because parsing stops at the first excess inventory step, that refusal omits
+`required_value`. A file-size refusal reports `details.limit` for
+`max_file_bytes` with the observed file size as `required_value` when known.
 
 The manifest must be UTF-8 TOML. Bytes that are not TOML text at all (a NUL
 byte, invalid UTF-8) are typed `invalid_format` input failures. A file that is

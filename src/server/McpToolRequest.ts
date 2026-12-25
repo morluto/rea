@@ -14,6 +14,7 @@ import {
 import { err, ok, type Result } from "../domain/result.js";
 
 import { callerAnalysisParameters } from "../application/AnalysisInput.js";
+import { isDigest } from "../domain/digests.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import type { ProjectedErrorEncoding } from "./ToolResultDelivery.js";
 import type { EvidenceWriter } from "../application/investigation/InvestigationRecordPort.js";
@@ -22,6 +23,7 @@ const currentRequest = new AsyncLocalStorage<McpToolRequest>();
 
 export class McpToolRequest {
   readonly cancellation = new AbortController();
+  readonly knownMetadata?: { readonly digest: string; retainedId?: string };
   projectedErrorEncoding?: ProjectedErrorEncoding | undefined;
   readonly #parameterSelections = new WeakMap<
     object,
@@ -32,6 +34,7 @@ export class McpToolRequest {
   >();
   validation?: {
     readonly issues: readonly z.core.$ZodIssue[];
+    readonly schema?: z.ZodType | undefined;
     readonly input: unknown;
   };
   deliverySelection?: {
@@ -58,7 +61,11 @@ export class McpToolRequest {
   constructor(
     readonly id: RequestId,
     readonly tool: string,
-  ) {}
+    knownMetadataDigest?: unknown,
+  ) {
+    if (isDigest(knownMetadataDigest))
+      this.knownMetadata = { digest: knownMetadataDigest };
+  }
 
   captureCallerParameters(tool: string, input: unknown, parsed: unknown): void {
     if (parsed !== null && typeof parsed === "object")

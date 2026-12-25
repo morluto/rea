@@ -70,6 +70,7 @@ export const installedReaPackageEvidence = (
 
 const NPX_LAUNCHER_LAYOUTS: readonly (readonly string[])[] = [
   [".bin", PRODUCT_IDENTITY.cliBinary],
+  [".bin", PRODUCT_IDENTITY.packageName],
   [PRODUCT_IDENTITY.packageName, "scripts", "rea.mjs"],
 ];
 

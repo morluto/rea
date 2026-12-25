@@ -1,4 +1,10 @@
-import { cliOutcomeFromResult } from "../cliLogging.js";
+import { directAnalysisOutcome } from "./directAnalysisFailure.js";
+import {
+  cliOutcomeFromProjection,
+  CliOutcome,
+  cliAnalysisFailure,
+  cliFailureOutcome,
+} from "../cliLogging.js";
 import { cliPublicationInvocation } from "./cliEvidencePublication.js";
 import type { Logger } from "pino";
 
@@ -108,7 +114,7 @@ export const inspectWithService =
       context.operation,
       context.signal,
       spellings.others,
-    ).then(cliOutcomeFromResult);
+    ).then(cliOutcomeFromProjection);
   };
 
 export const runOnSessionTarget =
@@ -137,7 +143,7 @@ export const runOnSessionTarget =
           signal,
           openBinaryTargetSelection(opening),
         ));
-    if (delivery === undefined) return cliOutcomeFromResult(result);
+    if (delivery === undefined) return directAnalysisOutcome(result);
     return publishCliAnalysisEvidence(result, {
       operation,
       signal,
@@ -196,14 +202,14 @@ export const runDirectOnTarget =
           : {}),
       },
     );
-    if (delivery === undefined) return cliOutcomeFromResult(result);
+    if (delivery === undefined) return directAnalysisOutcome(result);
     if (
       options.requireSourceEvidence === true &&
       result.ok &&
       evidenceOutput !== undefined &&
       result.sourceEvidence === undefined
     )
-      return projectAnalysisError(
+      return cliFailureOutcome(
         new AnalysisOutputError(
           operation,
           "The CLI session did not return its source Evidence.",
@@ -247,16 +253,21 @@ export const runOnEvidenceTargets =
     for (const { field, key, target } of evidenceTargets.targets) {
       const source = await runSource(target, parameters, signal);
       if (!source.ok)
-        return projectCliInputFields(
-          {
-            error: "Analysis failed",
-            ...projectAnalysisError(retainSources(source.error), "invocation"),
-          },
-          {
-            operation: evidenceTargets.source,
-            fields: { path: key },
-            flags: evidenceTargets.sourceFlags,
-          },
+        return cliFailureOutcome(
+          projectCliInputFields(
+            {
+              error: "Analysis failed",
+              ...projectAnalysisError(
+                retainSources(source.error),
+                "invocation",
+              ),
+            },
+            {
+              operation: evidenceTargets.source,
+              fields: { path: key },
+              flags: evidenceTargets.sourceFlags,
+            },
+          ),
         );
       sources[field] = source.value;
     }
@@ -288,11 +299,11 @@ export const runOnEvidenceTargets =
         },
       ),
     );
-    if (result.ok) return result.value;
-    return {
-      error: "Analysis failed",
-      ...projectAnalysisError(retainSources(result.error), "invocation"),
-    };
+    if (result.ok) return new CliOutcome(result.value);
+    return cliAnalysisFailure(
+      projectAnalysisError(retainSources(result.error), "invocation"),
+      "Analysis failed",
+    );
   };
 
 export const analyzeWithService =
@@ -307,7 +318,7 @@ export const analyzeWithService =
       providerId,
       context.operation,
       context.signal,
-    ).then(cliOutcomeFromResult);
+    ).then(cliOutcomeFromProjection);
   };
 
 export const deliverWithService =

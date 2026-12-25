@@ -47,7 +47,7 @@ import type {
   ToolAdmission,
   WithAdmittedAnalysis,
 } from "./analysisAdmission.js";
-import { canReferenceInlineEvidence } from "./evidenceInputRegistration.js";
+import { toolInputRegistration } from "./evidenceInputRegistration.js";
 import { currentMcpToolRequest } from "./McpToolRequest.js";
 import type { PromptCompletionSource } from "./promptCompletion.js";
 import {
@@ -57,6 +57,7 @@ import {
   COMPACT_INPUT_SCHEMA_PRESENTATION,
 } from "../contracts/mcpSchemaPresentation.js";
 import { ErrorEvidenceTransport } from "./ErrorEvidenceTransport.js";
+import type { DisabledToolReason } from "./mcpToolLookupRefusal.js";
 import type {
   AdvertisedToolCatalog,
   AdvertisedToolDescriptor,
@@ -68,7 +69,10 @@ import { registerRetainedEvidenceResource } from "./retainedEvidenceResource.js"
 
 const captureInputValidation = <Schema extends StandardSchemaWithJSON>(
   tool: string,
-  schema: Schema,
+  {
+    schema,
+    canonical,
+  }: { readonly schema: Schema; readonly canonical: z.ZodType | undefined },
   pageable: boolean,
   isViewReaderEnabled: () => boolean,
   record: () => EvidenceWriter["recordEvidence"] | undefined,
@@ -88,6 +92,7 @@ const captureInputValidation = <Schema extends StandardSchemaWithJSON>(
             context.validation = {
               issues: result.issues as readonly z.core.$ZodIssue[],
               input: value,
+              schema: canonical,
             };
           if (zod && result.issues === undefined)
             context?.captureCallerParameters(tool, value, result.value);
@@ -370,7 +375,8 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
     },
     callback: ToolCallback<InputArgs>,
   ): RegisteredTool {
-    if (canReferenceInlineEvidence(config.inputSchema))
+    const registration = toolInputRegistration(config.inputSchema);
+    if (registration?.canReferenceEvidence === true)
       this.registerEvidenceReferenceAlternative(name);
     const advertised = this.advertisesTool(name);
     const presented = advertised ? this.presentInput(name, config) : config;
@@ -391,7 +397,10 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
             : {
                 inputSchema: captureInputValidation(
                   name,
-                  presented.inputSchema as StandardSchemaWithJSON,
+                  {
+                    schema: presented.inputSchema as StandardSchemaWithJSON,
+                    canonical: registration?.schema,
+                  },
                   this.advertisesTool(INSPECT_ANALYSIS_VIEW_OPERATION),
                   () =>
                     this.registrations.get(INSPECT_ANALYSIS_VIEW_OPERATION)
@@ -437,7 +446,7 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
             : this.analysisSettings.run(invoke));
         } catch (cause: unknown) {
           if (!(cause instanceof AnalysisTargetFailureError)) throw cause;
-          result = this.delivery.toErrorToolResult(cause, true);
+          result = await this.delivery.toErrorToolResult(cause, true);
         }
         if (request !== undefined)
           request.projectedErrorEncoding = projectedErrorEncoding(result);
@@ -533,37 +542,37 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
     return registered;
   }
 
-  private advertisedToolCatalog(
-    requested: string | undefined,
-  ): AdvertisedToolCatalog {
+  private discoveryAvailable(): boolean {
+    return (
+      this.progressiveCatalog !== undefined &&
+      this.discoveryTool?.enabled === true
+    );
+  }
+
+  private disabledToolReason(name: string): DisabledToolReason | undefined {
+    if (this.discoveryAvailable() && this.progressiveCatalog?.isUnloaded(name))
+      return { kind: "unloaded" };
+    if (!this.registrations.has(name)) return undefined;
+    const family = this.toolScope?.familyForTool(name);
+    return family !== undefined && !this.advertisesFamily(family)
+      ? { kind: "excluded", family }
+      : undefined;
+  }
+
+  private advertisedToolCatalog(): AdvertisedToolCatalog {
     const tools: AdvertisedToolDescriptor[] = [];
     for (const [name, registered] of this.registrations) {
       if (registered.enabled)
         tools.push({ name, description: registered.description });
     }
-    const discoveryAvailable =
-      this.progressiveCatalog !== undefined &&
-      this.discoveryTool?.enabled === true;
+    const discoveryAvailable = this.discoveryAvailable();
     if (discoveryAvailable)
       tools.push({
         name: DISCOVER_TOOLS.name,
         description:
           this.discoveryTool?.description ?? DISCOVER_TOOLS.description,
       });
-    const family =
-      requested !== undefined && this.registrations.has(requested)
-        ? this.toolScope?.familyForTool(requested)
-        : undefined;
-    return {
-      tools,
-      discoveryAvailable,
-      ...(family !== undefined && !this.advertisesFamily(family)
-        ? { excludedFamily: family }
-        : {}),
-      ...(discoveryAvailable && this.progressiveCatalog !== undefined
-        ? { unloadedTools: this.progressiveCatalog.unloadedTools() }
-        : {}),
-    };
+    return { tools, discoveryAvailable };
   }
 
   override connect(transport: Transport): Promise<void> {
@@ -579,7 +588,10 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
         this.maximumInputElements,
         this.evidenceReferenceAlternatives,
         this.toolsListPageBudget,
-        (requested) => this.advertisedToolCatalog(requested),
+        {
+          advertised: () => this.advertisedToolCatalog(),
+          disabledReason: (name) => this.disabledToolReason(name),
+        },
       ),
     );
   }
