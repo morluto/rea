@@ -2,6 +2,7 @@ import { z } from "zod";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { spawnSync } from "node:child_process";
+import { cpSync } from "node:fs";
 import {
   appendFile,
   cp,
@@ -23,6 +24,7 @@ import {
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { callOk } from "../../support/mcp/toolResult.js";
 import { PROMPT_CONTRACTS } from "../../../src/contracts/promptContracts.js";
+import { TOOL_FAMILY_IDS } from "../../../src/contracts/toolFamilyIds.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { evidenceSchema } from "../../../src/domain/evidence.js";
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
@@ -314,12 +316,34 @@ registerHooks({
   };
 };
 
+const withoutDirect = TOOL_FAMILY_IDS.filter((id) => id !== "direct").join(",");
+
 it.each([
   { name: "deferred", environment: {}, eager: false },
   {
     name: "family-scoped deferred",
     environment: { REA_MCP_TOOL_FAMILIES: "artifact,session" },
+    scope: "artifact,session",
     eager: false,
+  },
+  {
+    name: "hot/cold with every family selected",
+    environment: {
+      REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold",
+      REA_MCP_TOOL_FAMILIES: [...TOOL_FAMILY_IDS.toReversed(), "session"].join(
+        ",",
+      ),
+    },
+    eager: false,
+  },
+  {
+    name: "hot/cold missing one family",
+    environment: {
+      REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold",
+      REA_MCP_TOOL_FAMILIES: `${withoutDirect},session`,
+    },
+    scope: withoutDirect,
+    eager: true,
   },
   {
     name: "hot/cold deferred",
@@ -338,7 +362,7 @@ it.each([
   },
 ])(
   "loads compiled analysis at the intended phase for $name startup",
-  async ({ environment, eager }) => {
+  async ({ environment, eager, scope }) => {
     const { nodeArguments, loadedModules } = await observeRuntimeModules();
     const { client, stderr } = await connect(
       "legacy",
@@ -346,10 +370,8 @@ it.each([
       nodeArguments,
     );
     const instructions = client.getInstructions();
-    if (environment.REA_MCP_TOOL_FAMILIES !== undefined) {
-      expect(instructions).toContain(
-        `REA_MCP_TOOL_FAMILIES=${environment.REA_MCP_TOOL_FAMILIES} `,
-      );
+    if (scope !== undefined) {
+      expect(instructions).toContain(`REA_MCP_TOOL_FAMILIES=${scope} `);
       expect(instructions).toContain("#choosing-families-for-common-workflows");
     } else {
       expect(instructions).not.toContain("REA_MCP_TOOL_FAMILIES=");
@@ -855,7 +877,6 @@ it.each([
     const directory = await createTestTempDirectory("rea-deferred-startup-");
     const stub = join(directory, "eager-stub.mjs");
     const hook = join(directory, "register-eager-hook.mjs");
-    const resolver = join(directory, "resolve-eager.mjs");
     await writeFile(
       stub,
       `export const runEager = async (dependencies) => {
@@ -868,22 +889,18 @@ it.each([
 `,
     );
     await writeFile(
-      resolver,
-      `import { pathToFileURL } from "node:url";
-const stub = pathToFileURL(${JSON.stringify(stub)}).href;
-export async function resolve(specifier, context, next) {
-  const fromDeferred = context.parentURL?.includes("/dist/main/deferredRuntime.js") === true;
-  const eager = specifier === "./eagerRuntime.js" || specifier.endsWith("/main/eagerRuntime.js");
-  if (fromDeferred && eager) return { url: stub, shortCircuit: true };
-  return next(specifier, context);
-}
-`,
-    );
-    await writeFile(
       hook,
-      `import { register } from "node:module";
+      `import { registerHooks } from "node:module";
 import { pathToFileURL } from "node:url";
-register(pathToFileURL(${JSON.stringify(resolver)}).href, import.meta.url);
+const stub = pathToFileURL(${JSON.stringify(stub)}).href;
+registerHooks({
+  resolve(specifier, context, next) {
+    const fromDeferred = context.parentURL?.includes("/dist/main/deferredRuntime.js") === true;
+    const eager = specifier === "./eagerRuntime.js" || specifier.endsWith("/main/eagerRuntime.js");
+    if (fromDeferred && eager) return { url: stub, shortCircuit: true };
+    return next(specifier, context);
+  },
+});
 `,
     );
     const child = spawnSync(
@@ -1008,7 +1025,7 @@ it("runs the real static artifact workflow after deferred initialization", async
 
 const copyCompiledPackage = async (prefix: string): Promise<string> => {
   const directory = await createTestTempDirectory(prefix);
-  await cp(resolve("dist"), join(directory, "dist"), { recursive: true });
+  cpSync(resolve("dist"), join(directory, "dist"), { recursive: true });
   await mkdir(join(directory, "scripts/lib"), { recursive: true });
   await cp(resolve("scripts/rea.mjs"), join(directory, "scripts/rea.mjs"));
   const manifest = JSON.parse(await readFile("package.json", "utf8")) as {

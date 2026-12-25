@@ -8,7 +8,6 @@ export interface AdvertisedToolDescriptor {
 export interface AdvertisedToolCatalog {
   readonly tools: readonly AdvertisedToolDescriptor[];
   readonly discoveryAvailable: boolean;
-  readonly unloadedTools?: ReadonlySet<string>;
 }
 
 export interface SearchableCatalogTool {
@@ -111,9 +110,6 @@ export const suggestAdvertisedTools = (
   if (words.length <= 1) return [];
   return rankCatalogToolMatches(searchable, words, "any", true).slice(0, limit);
 };
-
-export const formatUnloadedMcpToolMessage = (requested: string): string =>
-  `MCP tool ${requested} is in scope but not loaded on this connection. Call discover_tools with names: [${JSON.stringify(requested)}] to load it and read its input schema, then call it again.`;
 
 export const formatUnknownMcpToolMessage = (
   requested: string,

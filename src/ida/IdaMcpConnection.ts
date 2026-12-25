@@ -145,10 +145,17 @@ const idaStdioLauncher =
       throw new Error(
         failure.kind === "invalid_extension"
           ? "Windows PATHEXT must contain filename extensions, not paths"
-          : failure.kind === "inspection"
-            ? `IDA MCP command candidate ${JSON.stringify(failure.path)} could not be inspected (${failure.code ?? "unknown error"})`
-            : `IDA MCP command ${JSON.stringify(options.command)} was not found at its path or on the registration PATH/PATHEXT`,
-        { cause: failure.kind === "inspection" ? failure.cause : failure },
+          : failure.kind === "store_alias"
+            ? `IDA MCP command candidate ${JSON.stringify(failure.path)} is a Microsoft Store app execution alias REA cannot launch; install a non-Store version or register the full path to a non-Store executable`
+            : failure.kind === "inspection"
+              ? `IDA MCP command candidate ${JSON.stringify(failure.path)} could not be inspected (${failure.code ?? "unknown error"})`
+              : `IDA MCP command ${JSON.stringify(options.command)} was not found at its path or on the registration PATH/PATHEXT`,
+        {
+          cause:
+            failure.kind === "inspection" || failure.kind === "store_alias"
+              ? failure.cause
+              : failure,
+        },
       );
     }
     const command = found.value;

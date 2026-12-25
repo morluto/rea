@@ -658,6 +658,10 @@ declarations alongside the stored names. Undecodable group or device names
 are preserved as hex bytes. REA checks extent lengths against the logical
 block size and counts linear extent bytes toward each group's capacity.
 
+A name such as `system_b-cow` with `group_name` `cow` is a copy-on-write
+partition that a Virtual A/B update added. It holds snapshot data for `system_b`,
+not a complete `system_b` filesystem.
+
 Linear extents report a device-relative physical offset and the availability
 of their range in the selected image. A capture that ends inside or before a
 mapped range retains the primary metadata and marks that range as truncated.

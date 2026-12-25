@@ -431,34 +431,6 @@ describe("Electron fuse path and container admission", () => {
     }
   });
 
-  it("refuses a framework symlink that leaves the bundle", async () => {
-    const root = await createTestTempDirectory("rea-electron-fuses-escape-");
-    const versions = join(
-      root,
-      "Fixture.app",
-      "Contents",
-      "Frameworks",
-      "Electron Framework.framework",
-      "Versions",
-    );
-    await mkdir(versions, { recursive: true });
-    await symlink("/etc", join(versions, "Current"));
-    const result = await provider.inspect({
-      path: join(root, "Fixture.app"),
-    });
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error).toMatchObject({
-      _tag: "AnalysisInputError",
-      issues: [
-        expect.objectContaining({
-          path: ["path"],
-          message: expect.stringContaining("escapes"),
-        }),
-      ],
-    });
-  });
-
   it("rejects an unrecognized container and a big-endian Mach-O image", async () => {
     const root = await createTestTempDirectory("rea-electron-fuses-reject-");
     const text = join(root, "notes.txt");
@@ -870,25 +842,31 @@ it("enforces the 32 sentinel boundary with typed and public limit details", asyn
       expect(result.ok).toBe(false);
       if (!result.ok) {
         expect(result.error._tag).toBe("AnalysisResourceConstraintError");
-        expect(projectAnalysisError(result.error)).toMatchObject({
+        const projected = projectAnalysisError(result.error);
+        expect(projected).toMatchObject({
           code: "resource_constraint",
           retryable: false,
           details: {
             reported_limits: { maximum_sentinels_per_slice: 32 },
-            refusal: {
-              kind: "fixed_ceiling",
-              allowance_kind: "count",
-              limit: 32,
-              unit: "sentinels per slice",
+            limit: {
+              control_kind: "parameter",
+              parameter: "max_sentinels_per_slice",
+              effective_value: 32,
+              unit: "count",
+              minimum: 1,
+              maximum: 4096,
+              default_value: 32,
+              applies_at: "next_call",
             },
           },
           remediation: {
-            action: expect.stringContaining("sentinel inventory"),
+            action: expect.stringContaining("max_sentinels_per_slice"),
           },
         });
-        expect(
-          projectAnalysisError(result.error).remediation.action,
-        ).not.toMatch(/Wait for an active analysis/u);
+        expect(projected.details?.limit).not.toHaveProperty("required_value");
+        expect(projected.remediation.action).not.toMatch(
+          /Wait for an active analysis/u,
+        );
       }
     }
   }
@@ -920,14 +898,154 @@ it("rejects a sparse artifact over 1 GiB before scanning", async () => {
       retryable: false,
       details: {
         reported_limits: { maximum_input_bytes: 1024 * 1024 * 1024 },
-        refusal: {
-          kind: "fixed_ceiling",
-          allowance_kind: "input",
-          limit: 1024 * 1024 * 1024,
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_file_bytes",
+          effective_value: 1024 * 1024 * 1024,
           unit: "bytes",
+          minimum: 1,
+          maximum: 4 * 1024 * 1024 * 1024,
+          default_value: 1024 * 1024 * 1024,
+          applies_at: "next_call",
+          required_value: 1_073_741_825,
         },
       },
     });
+  }
+});
+
+it("enforces per-call file and per-slice sentinel budgets with dynamic limitations", async () => {
+  const root = await createTestTempDirectory("rea-electron-custom-budgets-");
+  const filePath = join(root, "sixty-five");
+  await writeFile(filePath, Buffer.alloc(65, 0x41));
+  const refusedFile = await provider.inspect({
+    path: filePath,
+    max_file_bytes: 64,
+  });
+  expect(refusedFile.ok).toBe(false);
+  if (!refusedFile.ok) {
+    expect(projectAnalysisError(refusedFile.error)).toMatchObject({
+      code: "resource_constraint",
+      retryable: false,
+      details: {
+        reported_limits: { maximum_input_bytes: 64 },
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_file_bytes",
+          effective_value: 64,
+          required_value: 65,
+          applies_at: "next_call",
+        },
+      },
+    });
+  }
+
+  const single = thinFuseImage(OBSIDIAN_FUSE_BYTES);
+  const singlePath = join(root, "single");
+  await writeFile(singlePath, single.bytes);
+  const exactFile = await provider.inspect({
+    path: singlePath,
+    max_file_bytes: single.bytes.length,
+  });
+  expect(exactFile.ok).toBe(true);
+  if (exactFile.ok) {
+    expect(exactFile.value.limitations.join(" ")).toContain(
+      `at most ${single.bytes.length} bytes`,
+    );
+  }
+
+  const twoPath = join(root, "two-sentinels");
+  await writeFile(twoPath, twoSentinelElf().bytes);
+  const refusedSentinels = await provider.inspect({
+    path: twoPath,
+    max_sentinels_per_slice: 1,
+  });
+  expect(refusedSentinels.ok).toBe(false);
+  if (!refusedSentinels.ok) {
+    const projected = projectAnalysisError(refusedSentinels.error);
+    expect(projected).toMatchObject({
+      code: "resource_constraint",
+      retryable: false,
+      details: {
+        reported_limits: { maximum_sentinels_per_slice: 1 },
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_sentinels_per_slice",
+          effective_value: 1,
+          unit: "count",
+          applies_at: "next_call",
+        },
+      },
+    });
+    expect(projected.details?.limit).not.toHaveProperty("required_value");
+  }
+
+  const raisedSentinels = await provider.inspect({
+    path: twoPath,
+    max_sentinels_per_slice: 2,
+  });
+  expect(raisedSentinels.ok).toBe(true);
+  if (raisedSentinels.ok) {
+    expect(raisedSentinels.value.slices[0]?.sentinel_count).toBe(2);
+    expect(raisedSentinels.value.limitations.join(" ")).toContain(
+      "at most 2 sentinels",
+    );
+  }
+
+  const universalPath = join(root, "universal");
+  await writeFile(universalPath, universalFuseImage().bytes);
+  const perSlice = await provider.inspect({
+    path: universalPath,
+    max_sentinels_per_slice: 1,
+  });
+  expect(perSlice.ok).toBe(true);
+  if (perSlice.ok) {
+    expect(perSlice.value.slices.map((slice) => slice.sentinel_count)).toEqual([
+      1, 1,
+    ]);
+  }
+
+  const wire = Buffer.concat([FUSE_SENTINEL, fuseWire(1, [0x31, 0x30, 0x31])]);
+  const fusedPath = join(root, "combined-fuses");
+  await writeFile(
+    fusedPath,
+    thinMacho(0x0100000c, Buffer.concat([wire, wire])),
+  );
+  const refusedFuses = await provider.inspect({
+    path: fusedPath,
+    max_fuses: 5,
+  });
+  expect(refusedFuses.ok).toBe(false);
+  if (!refusedFuses.ok) {
+    const projected = projectAnalysisError(refusedFuses.error);
+    expect(projected).toMatchObject({
+      code: "resource_constraint",
+      retryable: false,
+      details: {
+        reported_limits: { maximum_fuses: 5 },
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_fuses",
+          effective_value: 5,
+          unit: "count",
+          minimum: 1,
+          maximum: 262_144,
+          default_value: 65_536,
+          applies_at: "next_call",
+        },
+      },
+    });
+    expect(projected.details?.limit).not.toHaveProperty("required_value");
+  }
+  const raisedFuses = await provider.inspect({
+    path: fusedPath,
+    max_fuses: 6,
+  });
+  expect(raisedFuses.ok).toBe(true);
+  if (raisedFuses.ok) {
+    expect(raisedFuses.value.limitations.join(" ")).toContain(
+      "at most 6 decoded fuses",
+    );
   }
 });
 

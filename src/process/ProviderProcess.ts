@@ -50,6 +50,16 @@ const DEFAULT_KILL_GRACE_MS = 1_000;
 const OUTPUT_CLOSE_GRACE_MS = 1_000;
 const MAX_LATE_OUTPUT_BYTES = 64 * 1024;
 
+const updateStreamReference = (
+  stream:
+    | ((Readable | Writable) & { ref?(): void; unref?(): void })
+    | null
+    | undefined,
+  action: "ref" | "unref",
+): void => {
+  if (stream && !stream.destroyed && !stream.closed) stream[action]?.();
+};
+
 export interface OwnedProviderProcessSpawnOptions {
   readonly command: string;
   readonly arguments: readonly string[];
@@ -249,19 +259,17 @@ export const spawnOwnedProviderProcess = async (
   options: OwnedProviderProcessSpawnOptions,
 ): Promise<SpawnedOwnedProviderProcess> => {
   assertProcessOwnershipInspectionActive(options.signal);
-  await prepareProcessOwnershipInspection(options.signal);
-  assertProcessOwnershipInspectionActive(options.signal);
   const platform = options.platform ?? HOST_PLATFORM.platform;
-  const sweepTokenOwnedProcesses =
-    options.sweepTokenOwnedProcesses === true && platform !== "win32";
   let captureBaseline: ProcessOwnershipBaseline | undefined;
-  if (sweepTokenOwnedProcesses) {
+  if (options.sweepTokenOwnedProcesses === true && platform !== "win32") {
     const capture = systemProcessOwnershipHost.captureBaseline;
     if (capture === undefined)
       throw new ProcessAdmissionError("baseline_unavailable");
     captureBaseline = await capture(options.signal);
-    assertProcessOwnershipInspectionActive(options.signal);
+  } else {
+    await prepareProcessOwnershipInspection(options.signal);
   }
+  assertProcessOwnershipInspectionActive(options.signal);
   const hostEnvironment = options.hostEnvironment ?? process.env;
   const selectedEnvironment = mergeEnvironmentOverrides(
     hostEnvironment,
@@ -324,12 +332,10 @@ export const spawnOwnedProviderProcess = async (
     processGroupId: pid,
     expectedParentPid: process.pid,
     evidenceOwner: new ProcessOwnershipEvidenceOwner(),
-    ...(sweepTokenOwnedProcesses
-      ? {
-          sweepTokenOwnedProcesses: true,
-          captureBaseline: captureBaseline!,
-        }
-      : {}),
+    ...(platform === "win32" ? {} : { launchGroupHeld: () => unreaped(child) }),
+    ...(captureBaseline === undefined
+      ? {}
+      : { sweepTokenOwnedProcesses: true, captureBaseline }),
     ...(options.expectedCommand === null
       ? {}
       : { expectedCommand: options.expectedCommand ?? options.command }),
@@ -341,12 +347,15 @@ export const spawnOwnedProviderProcess = async (
   };
 };
 
+const unreaped = (child: ChildProcess): boolean =>
+  child.exitCode === null && child.signalCode === null;
+
 const signalUnreapedGroup = (
   child: ChildProcess,
   processGroupId: number,
   signal: NodeJS.Signals,
 ): boolean => {
-  if (child.exitCode !== null || child.signalCode !== null) return false;
+  if (!unreaped(child)) return false;
   try {
     process.kill(-processGroupId, signal);
     return true;
@@ -681,14 +690,8 @@ export class ProviderProcessSupervisor {
   }
 
   unrefOutputStreams(): void {
-    for (const stream of [
-      this.launch.process.stdout,
-      this.launch.process.stderr,
-    ]) {
-      const unref = (stream as (Readable & { unref?: () => void }) | null)
-        ?.unref;
-      unref?.call(stream);
-    }
+    updateStreamReference(this.launch.process.stdout, "unref");
+    updateStreamReference(this.launch.process.stderr, "unref");
   }
 
   retainInspectionFailure(cause: unknown): void {
@@ -794,17 +797,16 @@ export class ProviderProcessSupervisor {
   unref(): void {
     const process = this.launch.process;
     process.unref?.();
-    (process.stdin as { unref?: () => void } | null | undefined)?.unref?.();
-    (process.stdout as { unref?: () => void } | null | undefined)?.unref?.();
-    (process.stderr as { unref?: () => void } | null | undefined)?.unref?.();
+    updateStreamReference(process.stdin, "unref");
+    this.unrefOutputStreams();
   }
 
   ref(): void {
     const process = this.launch.process;
     process.ref?.();
-    (process.stdin as { ref?: () => void } | null | undefined)?.ref?.();
-    (process.stdout as { ref?: () => void } | null | undefined)?.ref?.();
-    (process.stderr as { ref?: () => void } | null | undefined)?.ref?.();
+    updateStreamReference(process.stdin, "ref");
+    updateStreamReference(process.stdout, "ref");
+    updateStreamReference(process.stderr, "ref");
   }
 
   async #stop(

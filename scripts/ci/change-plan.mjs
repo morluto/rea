@@ -46,6 +46,7 @@ const PORTABLE_CI_REPORTERS = new Set([
   "scripts/ci/artifacts.d.mts",
   "scripts/ci/artifacts.mjs",
   "scripts/ci/coverage-blob-reporter.mjs",
+  "scripts/ci/coverage-files-reporter.mjs",
   "scripts/ci/coverage-merge-provider.mjs",
   "scripts/ci/coverage-ranges.mjs",
   "scripts/ci/failure-report.d.mts",
@@ -54,6 +55,7 @@ const PORTABLE_CI_REPORTERS = new Set([
   "scripts/ci/github-api.mjs",
   "scripts/ci/job-timings.mjs",
   "scripts/ci/job-timings-batch.mjs",
+  "scripts/ci/junit-reporter.mjs",
   ...PR_CI_HEALTH_INPUTS,
   "scripts/ci/summary-text.mjs",
   "scripts/ci/test-progress-reporter.mjs",
@@ -112,8 +114,17 @@ const DOCS_CHECK_SCRIPTS = [
   "test:local",
   "verify:docs:routes",
 ];
-const matchesAny = (file, patterns) =>
-  patterns.some((pattern) => matchesGlob(file, pattern));
+const literalTopDirectory = (path) =>
+  path.includes("..") ? undefined : /^[a-z0-9_-]+\//u.exec(path)?.[0];
+
+const matchesAny = (file, patterns) => {
+  const directory = literalTopDirectory(file);
+  return patterns.some((pattern) => {
+    const required = literalTopDirectory(pattern);
+    if (directory && required && directory !== required) return false;
+    return matchesGlob(file, pattern);
+  });
+};
 
 const isTestFile = (file) =>
   /^(src|tests)\/.*\.(?:test|spec)\.[cm]?[jt]sx?$/.test(file);

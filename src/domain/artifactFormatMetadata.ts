@@ -128,6 +128,7 @@ import {
 import {
   swfBinaryDataMetadataSchema,
   swfMetadataSchema,
+  swfScriptMetadataSchema,
 } from "./formatMetadata/swfMetadata.js";
 import {
   mqlProgramEntryMetadataSchema,
@@ -208,6 +209,7 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   fitMetadataSchema,
   fitImageMetadataSchema,
   swfMetadataSchema,
+  swfScriptMetadataSchema,
   swfBinaryDataMetadataSchema,
   image4EntryMetadataSchema,
   image4MetadataSchema,
@@ -287,7 +289,7 @@ const declarationsByKind: {
   "godot-pck":
     "Its fields come from the pack's own bytes, which content comparison covers.",
   "godot-pck-entry":
-    "index and declared_offset are layout; flags and md5_status repeat occurrence facts; source_path spells Godot's lookup path in a version-dependent way. docs/godot-pck.md gives the evidence.",
+    "index and declared_offset are layout; md5_status and the encryption flag repeat occurrence facts; the delta flag says how to read the stored bytes, which content comparison covers; source_path spells Godot's lookup path in a version-dependent way. docs/godot-pck.md gives the evidence.",
   unityfs:
     "Its fields come from the bundle's own bytes, which content comparison covers.",
   "unityfs-entry": declaredFields("source_path", "flags"),
@@ -554,6 +556,25 @@ const declarationsByKind: {
   "mega-drive-rom-entry":
     "Its role is in its path and its image offset is layout; content comparison covers its bytes.",
   swf: "The carrier and normalized digests identify the stored file and its decoded representation. Content comparison covers stored bytes.",
+  "swf-script": {
+    declaration: ({
+      tag_code,
+      init_sprite_id,
+      timeline,
+      clip,
+      button,
+      abc_flags,
+      abc_name,
+    }) => ({
+      tag_code,
+      init_sprite_id,
+      timeline: timeline ?? null,
+      clip: clip ?? null,
+      button: button ?? null,
+      abc_flags,
+      abc_name,
+    }),
+  },
   "swf-binary-data": declaredFields("symbol_names"),
   fit: "Its fields come from the FIT's own bytes, which content comparison covers.",
   mcuboot:

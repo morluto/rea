@@ -1,4 +1,3 @@
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { runDirectAnalysis } from "../../../src/application/DirectAnalysis.js";
 import type { DirectAnalysisDependencies } from "../../../src/application/DirectAnalysisDependencies.js";
@@ -14,7 +13,7 @@ import {
   createBinarySessionTargets,
   createTestBinarySession,
 } from "../../fixtures/binarySession.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 describe("inspect_procedure_hardware_instructions CLI and MCP parity", () => {
   it("executes over advertised MCP session and public CLI with Evidence linkage", async () => {
@@ -53,19 +52,15 @@ describe("inspect_procedure_hardware_instructions CLI and MCP parity", () => {
       { kind: "session", session },
       { environment: {}, logger: silentLogger },
     );
-    const client = new Client(
-      { name: "hw-insn-test", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
+    const client = await linkFixtureClient(server, {
+      name: "hw-insn-test",
+      version: "1",
+    });
     onTestFinished(async () => {
       await client.close();
       await server.close();
       await session.close();
     });
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
 
     const mcpRes = await client.callTool({
       name: "inspect_procedure_hardware_instructions",

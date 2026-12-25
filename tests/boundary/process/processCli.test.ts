@@ -1,3 +1,4 @@
+import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { access, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -235,6 +236,7 @@ describe("process CLI errors", () => {
           analysisCliErrorEnvelopeSchema.safeParse(result.json).success,
         ).toBe(true);
         expect(result.json).toMatchObject({
+          error: "Process command failed",
           code: "invalid_request",
           category: "invalid_input",
           retryable: false,
@@ -313,8 +315,9 @@ describe("process CLI errors", () => {
       JSON.stringify({ executable: process.execPath, arguments: ["\0"] }),
     );
 
-    expect(await captureProcessScenarioFile(scenario)).toMatchObject({
-      error: "Process command failed",
+    const result = await captureProcessScenarioFile(scenario);
+    if (result.ok) throw new Error("Expected an input refusal");
+    expect(projectAnalysisError(result.error)).toMatchObject({
       code: "invalid_request",
       category: "invalid_input",
       details: {
@@ -346,8 +349,9 @@ describe("process CLI environment key diagnostics", () => {
       }),
     );
 
-    expect(await captureProcessScenarioFile(scenario)).toMatchObject({
-      error: "Process command failed",
+    const result = await captureProcessScenarioFile(scenario);
+    if (result.ok) throw new Error("Expected an input refusal");
+    expect(projectAnalysisError(result.error)).toMatchObject({
       code: "invalid_request",
       category: "invalid_input",
       details: {
@@ -376,7 +380,9 @@ describe("process CLI evidence validation", () => {
         arguments: ["-e", "process.stdout.write('minimal-capture')"],
       }),
     );
-    const evidence = await captureProcessScenarioFile(scenario);
+    const result = await captureProcessScenarioFile(scenario);
+    if (!result.ok) throw result.error;
+    const evidence = result.value;
     expect(evidence).toMatchObject({
       predicate_type: "rea.process-capture",
       operation: "capture_process_scenario",
@@ -406,7 +412,9 @@ describe("process CLI evidence validation", () => {
       }),
     );
 
-    const evidence = await captureProcessScenarioFile(scenario);
+    const result = await captureProcessScenarioFile(scenario);
+    if (!result.ok) throw result.error;
+    const evidence = result.value;
     expect(evidence).toMatchObject({
       predicate_type: "rea.process-scenario-plan",
       operation: "capture_process_scenario",

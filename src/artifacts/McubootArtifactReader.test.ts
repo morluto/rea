@@ -368,8 +368,9 @@ it("distinguishes 0xff flash padding from non-erased swap-trailer bytes and boun
       value: Buffer.from([i & 0xff]),
     }),
   );
+  const padding = Buffer.alloc(64 * 1024 + 16, 0xff);
   const swapTrailer = Buffer.concat([
-    Buffer.alloc(16, 0xff),
+    padding,
     Buffer.from([0x77, 0xc2, 0x95, 0xf3]),
   ]);
   const swapImage = buildMcubootImage({
@@ -382,7 +383,21 @@ it("distinguishes 0xff flash padding from non-erased swap-trailer bytes and boun
   );
   try {
     const { coverage } = await collectEntriesWithCoverage(swapReader);
-    expect(coverage).toMatchObject([{ status: "unknown" }]);
+    const imageEnd = swapImage.length - swapTrailer.length;
+    const firstNonErased = imageEnd + padding.length;
+    expect(coverage).toMatchObject([
+      {
+        status: "unknown",
+        limitations: expect.arrayContaining([
+          expect.stringContaining(
+            `${String(swapTrailer.length)} trailing byte(s) starting at offset ${String(imageEnd)}`,
+          ),
+          expect.stringContaining(
+            `first non-erased byte at file offset ${String(firstNonErased)}`,
+          ),
+        ]),
+      },
+    ]);
     expect(swapReader.formatMetadata()).toMatchObject({
       trailing_bytes: swapTrailer.length,
       trailing_erased_only: false,

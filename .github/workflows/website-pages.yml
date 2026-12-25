@@ -64,7 +64,7 @@ jobs:
           npm ci --omit=dev --ignore-scripts
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y libcairo2 fonts-dejavu-core
-          python3 -m pip install -r website/requirements.txt
+          python3 -m pip install --require-hashes --only-binary=:all: -r website/requirements.txt
       - name: Check shared HTML, links, assets and contributor workflows
         run: python3 scripts/website.py check
       - name: Record the published commit

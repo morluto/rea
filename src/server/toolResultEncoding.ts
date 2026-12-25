@@ -2,7 +2,11 @@ import { constants as bufferConstants } from "node:buffer";
 
 import type { JsonValue } from "../domain/jsonValue.js";
 import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
-import { bufferedJsonParts, jsonParts } from "../domain/jsonSerialization.js";
+import {
+  bufferedJsonParts,
+  jsonByteLength,
+  jsonParts,
+} from "../domain/jsonSerialization.js";
 
 export const NODE_MAX_STRING_LENGTH = bufferConstants.MAX_STRING_LENGTH;
 
@@ -74,13 +78,10 @@ export const measureMcpResultWithinBudget = (
       readonly bytesAtLeast: number;
       readonly constraint: "receive-buffer";
     } => {
-  let bytes = 0;
-  for (const part of bufferedJsonParts(jsonParts(value))) {
-    bytes += Buffer.byteLength(part);
-    if (bytes > budgetBytes)
-      return { ok: false, bytesAtLeast: bytes, constraint: "receive-buffer" };
-  }
-  return { ok: true, bytes };
+  const bytes = jsonByteLength(value, budgetBytes);
+  return bytes > budgetBytes
+    ? { ok: false, bytesAtLeast: bytes, constraint: "receive-buffer" }
+    : { ok: true, bytes };
 };
 
 const escapableJsonCharacters = ['"', "\\"] as const;

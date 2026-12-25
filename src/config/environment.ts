@@ -39,39 +39,7 @@ import { parseLoaderArgs, parseStringArray } from "./parsers.js";
 import { processStartConfigurationSchema } from "./processStart.js";
 import { parseJebMcpEndpoint } from "./jebMcpEndpoint.js";
 
-const environmentSchema = z.object({
-  ...debuggerSessionLimitEnvironmentShape,
-  REA_ANALYSIS_PROVIDER: analysisProviderSelectorSchema.default("auto"),
-  REA_MCP_MAX_RESPONSE_BYTES: mcpResponseBudgetSchema.optional(),
-  REA_MCP_MAX_INPUT_ELEMENTS: mcpInputBudgetSchema.optional(),
-  REA_MCP_INITIALIZE_BUDGET_MS: mcpInitializeBudgetMsSchema.optional(),
-  REA_MCP_TOOLS_LIST_BUDGET_MS: mcpToolsListBudgetMsSchema.optional(),
-  REA_MCP_TOOLS_LIST_PAGE_BYTES: mcpToolsListPageBytesSchema.optional(),
-  REA_MCP_FIRST_CATALOG_BUDGET_MS: mcpFirstCatalogBudgetMsSchema.optional(),
-  REA_MCP_DOCTOR_DEADLINE_MS: mcpDoctorDeadlineMsSchema.optional(),
-  REA_MCP_INPUT_SCHEMA_PROFILE: mcpInputSchemaProfileSchema.optional(),
-  REA_MCP_TOOL_FAMILIES: mcpToolFamiliesSchema.optional(),
-  REA_MCP_OUTPUT_SCHEMA_PROFILE: mcpOutputSchemaProfileSchema.optional(),
-  REA_MCP_TOOL_CATALOG_PROFILE: mcpToolCatalogProfileSchema.optional(),
-  REA_IDA_MCP_CONFIG: z
-    .string()
-    .min(1)
-    .refine(isAbsolute, "REA_IDA_MCP_CONFIG must be absolute")
-    .optional(),
-  REA_JEB_MCP_URL: z
-    .string()
-    .superRefine((value, context) => {
-      const parsed = parseJebMcpEndpoint(value);
-      if (!parsed.ok)
-        context.addIssue({
-          code: "custom",
-          message:
-            typeof parsed.error.cause === "string"
-              ? parsed.error.cause
-              : parsed.error.message,
-        });
-    })
-    .optional(),
+const ghidraEnvironmentShape = {
   GHIDRA_INSTALL_DIR: z
     .string()
     .min(1)
@@ -87,9 +55,6 @@ const environmentSchema = z.object({
     .min(1)
     .refine(isAbsolute, "REA_GHIDRA_NATIVEAOT_JAR must be absolute")
     .optional(),
-  REA_SWIFTC_COMPILE_TIMEOUT_MS: providerStartupTimeoutSchema.default(
-    DEFAULT_SWIFTC_COMPILE_TIMEOUT_MS,
-  ),
   REA_GHIDRA_PROJECT_PATH: ghidraProjectPathSchema.optional(),
   REA_GHIDRA_CHECKPOINT_DIR: z
     .string()
@@ -109,6 +74,49 @@ const environmentSchema = z.object({
     .min(1)
     .refine(isAbsolute, "REA_GHIDRA_SEED_FILE must be absolute")
     .optional(),
+};
+
+const idaEnvironmentShape = {
+  REA_IDA_MCP_CONFIG: z
+    .string()
+    .min(1)
+    .refine(isAbsolute, "REA_IDA_MCP_CONFIG must be absolute")
+    .optional(),
+};
+
+const environmentSchema = z.object({
+  ...ghidraEnvironmentShape,
+  ...idaEnvironmentShape,
+  ...debuggerSessionLimitEnvironmentShape,
+  REA_ANALYSIS_PROVIDER: analysisProviderSelectorSchema.default("auto"),
+  REA_MCP_MAX_RESPONSE_BYTES: mcpResponseBudgetSchema.optional(),
+  REA_MCP_MAX_INPUT_ELEMENTS: mcpInputBudgetSchema.optional(),
+  REA_MCP_INITIALIZE_BUDGET_MS: mcpInitializeBudgetMsSchema.optional(),
+  REA_MCP_TOOLS_LIST_BUDGET_MS: mcpToolsListBudgetMsSchema.optional(),
+  REA_MCP_TOOLS_LIST_PAGE_BYTES: mcpToolsListPageBytesSchema.optional(),
+  REA_MCP_FIRST_CATALOG_BUDGET_MS: mcpFirstCatalogBudgetMsSchema.optional(),
+  REA_MCP_DOCTOR_DEADLINE_MS: mcpDoctorDeadlineMsSchema.optional(),
+  REA_MCP_INPUT_SCHEMA_PROFILE: mcpInputSchemaProfileSchema.optional(),
+  REA_MCP_TOOL_FAMILIES: mcpToolFamiliesSchema.optional(),
+  REA_MCP_OUTPUT_SCHEMA_PROFILE: mcpOutputSchemaProfileSchema.optional(),
+  REA_MCP_TOOL_CATALOG_PROFILE: mcpToolCatalogProfileSchema.optional(),
+  REA_JEB_MCP_URL: z
+    .string()
+    .superRefine((value, context) => {
+      const parsed = parseJebMcpEndpoint(value);
+      if (!parsed.ok)
+        context.addIssue({
+          code: "custom",
+          message:
+            typeof parsed.error.cause === "string"
+              ? parsed.error.cause
+              : parsed.error.message,
+        });
+    })
+    .optional(),
+  REA_SWIFTC_COMPILE_TIMEOUT_MS: providerStartupTimeoutSchema.default(
+    DEFAULT_SWIFTC_COMPILE_TIMEOUT_MS,
+  ),
   REA_ILSPY_CMD_PATH: z
     .string()
     .min(1)
@@ -306,4 +314,52 @@ export const parseEnvironment = (
       }),
     );
   return parsed;
+};
+
+type ProviderEnvironmentId = "ghidra" | "ida";
+
+const providerOwningSetting = (
+  setting: string,
+): ProviderEnvironmentId | undefined => {
+  if (Object.hasOwn(ghidraEnvironmentShape, setting)) return "ghidra";
+  return Object.hasOwn(idaEnvironmentShape, setting) ? "ida" : undefined;
+};
+
+export const parseRuntimeEnvironment = (
+  environment: Readonly<Record<string, string | undefined>>,
+): Result<
+  {
+    readonly environment: Environment;
+    readonly providerFailures: Readonly<
+      Partial<Record<ProviderEnvironmentId, ConfigurationError>>
+    >;
+  },
+  ConfigurationError
+> => {
+  const providerFailures: Partial<
+    Record<ProviderEnvironmentId, ConfigurationError>
+  > = {};
+  let admitted = environment;
+  for (;;) {
+    const parsed = parseEnvironment(admitted);
+    if (parsed.ok) return ok({ environment: parsed.value, providerFailures });
+    const { error } = parsed;
+    const refused = new Set(
+      error.settings.map(({ setting }) => providerOwningSetting(setting)),
+    );
+    if (refused.size === 0 || refused.has(undefined)) return parsed;
+    for (const id of refused)
+      if (id !== undefined)
+        providerFailures[id] = new ConfigurationError(error.message, {
+          cause: error,
+          settings: error.settings.filter(
+            ({ setting }) => providerOwningSetting(setting) === id,
+          ),
+        });
+    admitted = Object.fromEntries(
+      Object.entries(admitted).filter(
+        ([setting]) => !refused.has(providerOwningSetting(setting)),
+      ),
+    );
+  }
 };
