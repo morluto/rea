@@ -1,7 +1,10 @@
 import { z } from "zod";
 import { unavailableNativeFactSchema } from "./nativeFactAvailability.js";
 import { procedureIdentitySchema } from "./procedureInfo.js";
-import { nativeCallClassificationSchema } from "./nativeCallReference.js";
+import {
+  nativeCallClassificationSchema,
+  objectiveCDispatchSchema,
+} from "./nativeCallReference.js";
 
 export const availableReferenceKindSchema = z
   .object({
@@ -40,5 +43,6 @@ export const referenceEdgeSchema = z
     target_procedure: procedureIdentitySchema.nullable(),
     kind: referenceKindSchema,
     call: nativeCallClassificationSchema.exactOptional(),
+    objective_c_dispatch: objectiveCDispatchSchema.exactOptional(),
   })
   .strict();

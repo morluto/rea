@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { objectiveCDispatchSchema } from "./nativeCallReference.js";
 import { nativeReferenceMmioSchema } from "./nativeReferenceMmio.js";
 
 export const nativeInstructionInputSchema = z.strictObject({
@@ -13,6 +14,7 @@ const baseReference = z.strictObject({
   indirect: z.boolean(),
   computed: z.boolean(),
   operand_index: z.int(),
+  objective_c_dispatch: objectiveCDispatchSchema.exactOptional(),
   source_address: z.string().min(1).nullable().optional(),
   data: z.boolean().nullable().optional(),
   read: z.boolean().nullable().optional(),

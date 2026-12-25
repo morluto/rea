@@ -1697,3 +1697,96 @@ describe("Ghidra instruction reference MMIO attribution", () => {
     }
   });
 });
+
+describe("Ghidra ARM64 Mach-O ObjC stubs and literal address formation xrefs", () => {
+  it("retains literal_address_constructions provenance without changing the xrefs value", () => {
+    const result = {
+      value: ["0x344"],
+      limitations: [
+        "Sources are Apple ARM64 ADRP/ADD literal address formations. Memory reads, subsequent uses, and Swift-specific encodings remain unverified.",
+      ],
+      literal_address_constructions: ["0x344"],
+    };
+    const parsed = parseGhidraFunctionResult("xrefs", result);
+    expect(parsed).toMatchObject({
+      ok: true,
+      value: {
+        value: ["0x344"],
+        limitations: result.limitations,
+        rawResult: result,
+      },
+    });
+    expect(
+      parseGhidraFunctionResult("xrefs", {
+        value: ["0x344"],
+        limitations: [],
+      }),
+    ).toMatchObject({ ok: false, error: { _tag: "AnalysisOutputError" } });
+  });
+
+  it("accepts verified objective_c_dispatch metadata on procedure and call-target references", () => {
+    const dispatch = {
+      selector: "reaFixtureTransform:",
+      stub_address: "0x100003f40",
+      selector_reference_address: "0x100008000",
+      selector_string_address: "0x100003fa0",
+      dispatcher_slot_address: "0x100004000",
+      dispatcher: "objc_msgSend",
+      provenance: "ghidra-arm64-macho-objc-stub-bytes",
+    } as const;
+    expect(
+      parseFunctionValueFixture("procedure_references", {
+        procedure: ghidraFunctionIdentity(),
+        direction: "outgoing",
+        references: [
+          {
+            ...ghidraReferenceEdge(),
+            objective_c_dispatch: dispatch,
+          },
+        ],
+        reference_kinds_available: true,
+        unresolved_calls: [],
+      }),
+    ).toMatchObject({ ok: true });
+    expect(
+      parseFunctionValueFixture(
+        "resolve_native_call_targets",
+        compactCallTargets([
+          {
+            target_address: dispatch.stub_address,
+            type: "UNCONDITIONAL_CALL",
+            call: true,
+            jump: false,
+            indirect: false,
+            computed: false,
+            operand_index: 0,
+            objective_c_dispatch: dispatch,
+          },
+        ]),
+      ),
+    ).toMatchObject({ ok: true });
+    for (const field of [
+      "stub_address",
+      "selector_reference_address",
+      "selector_string_address",
+      "dispatcher_slot_address",
+    ] as const) {
+      for (const malformed of ["not-an-address", "0xZZZ", "100003f40"]) {
+        expect(
+          parseFunctionValueFixture("procedure_references", {
+            procedure: ghidraFunctionIdentity(),
+            direction: "outgoing",
+            references: [
+              {
+                ...ghidraReferenceEdge(),
+                objective_c_dispatch: { ...dispatch, [field]: malformed },
+              },
+            ],
+            reference_kinds_available: true,
+            unresolved_calls: [],
+          }),
+        ).toMatchObject({ ok: false, error: { _tag: "AnalysisOutputError" } });
+      }
+    }
+  });
+});
