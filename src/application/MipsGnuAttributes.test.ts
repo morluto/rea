@@ -67,6 +67,41 @@ describe("MIPS GNU attribute parsing", () => {
     if (!result.ok) expect(result.error).toMatch(reason);
   });
 
+  it("reports the byte extent of a truncated subsection length", () => {
+    expect(parseMipsGnuAttributes(Buffer.from([0x41, 1, 0]), true)).toEqual({
+      ok: false,
+      error:
+        "truncated MIPS GNU attribute subsection length at byte offset 1: 2 byte(s) available, 4 required",
+    });
+  });
+
+  it("reports the byte extent of a truncated scope length", () => {
+    const bytes = Buffer.from([
+      0x41,
+      ...u32(10, true),
+      0x67,
+      0x6e,
+      0x75,
+      0,
+      1,
+      0,
+    ]);
+    expect(parseMipsGnuAttributes(bytes, true)).toEqual({
+      ok: false,
+      error:
+        "truncated MIPS GNU attribute scope length at byte offset 10: 1 byte(s) available, 4 required",
+    });
+  });
+
+  it("reports how many bytes remain when a subsection length overruns the section", () => {
+    const bytes = Buffer.from([0x41, ...u32(64, true), 0x67, 0x6e, 0x75, 0]);
+    expect(parseMipsGnuAttributes(bytes, true)).toEqual({
+      ok: false,
+      error:
+        "MIPS GNU attribute subsection length does not fit the section: the subsection at byte offset 1 declares 64 bytes but only 8 bytes remain",
+    });
+  });
+
   it("requires subsection lengths in the ELF byte order", () => {
     expect(
       parseMipsGnuAttributes(section([4, 1], { little: true }), false).ok,

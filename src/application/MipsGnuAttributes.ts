@@ -23,11 +23,13 @@ export const parseMipsGnuAttributes = (
   let position = 1;
   while (position < bytes.length) {
     if (bytes.length - position < 4)
-      return err("truncated MIPS GNU attribute subsection length");
+      return err(
+        `truncated MIPS GNU attribute subsection length at byte offset ${String(position)}: ${String(bytes.length - position)} byte(s) available, 4 required`,
+      );
     const length = reader.u32(position);
     if (length < 4 || length > bytes.length - position)
       return err(
-        "MIPS GNU attribute subsection length does not fit the section",
+        `MIPS GNU attribute subsection length does not fit the section: the subsection at byte offset ${String(position)} declares ${String(length)} bytes but only ${String(bytes.length - position)} bytes remain`,
       );
     const end = position + length;
     const vendorEnd = bytes.subarray(0, end).indexOf(0, position + 4);
@@ -52,14 +54,16 @@ export const parseMipsGnuAttributes = (
           "MIPS GNU attributes scoped to sections or symbols are not inspected by REA",
         );
       if (end - scope.next < 4)
-        return err("truncated MIPS GNU attribute scope length");
+        return err(
+          `truncated MIPS GNU attribute scope length at byte offset ${String(scope.next)}: ${String(end - scope.next)} byte(s) available, 4 required`,
+        );
       const scopeLength = reader.u32(scope.next);
       if (
         scopeLength < scope.next + 4 - scopeStart ||
         scopeLength > end - scopeStart
       )
         return err(
-          "MIPS GNU attribute scope length does not fit its subsection",
+          `MIPS GNU attribute scope length does not fit its subsection: the scope at byte offset ${String(scopeStart)} declares ${String(scopeLength)} bytes but only ${String(end - scopeStart)} bytes remain`,
         );
       const scopeEnd = scopeStart + scopeLength;
       cursor = scope.next + 4;
