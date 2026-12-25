@@ -76,6 +76,58 @@ const closureOf = (output: unknown) =>
   (output as { details: { source_closure: UndeliveredSourceClosure } }).details
     .source_closure;
 
+it("counts the source note when deciding whether a complete answer fits", async () => {
+  const root = await createTestTempDirectory("rea-source-budget-");
+  const path = join(root, "input.txt");
+  await writeFile(path, "artifact contents");
+  const inventory = await inventoryArtifact(path);
+  const held = source("held");
+  const complete = createEvidence(
+    {
+      path,
+      sha256: inventory.manifest.root_sha256,
+      format: inventory.manifest.root_format,
+    },
+    provider,
+    {
+      operation: "inventory_artifact",
+      parameters: {},
+      result: inventory,
+      evidenceLinks: [held.evidence_id],
+      limitations: ["é".repeat(4096)],
+    },
+  );
+  const publish = async (bytes?: number) => {
+    const outcome = await withCliEvidencePublication(
+      () =>
+        publishCliAnalysisEvidence(ok(complete), {
+          operation: complete.operation,
+          signal: new AbortController().signal,
+          detail: bytes === undefined ? "complete" : undefined,
+          evidenceOutput: undefined,
+          sourceEvidence: [held],
+        }),
+      { agentBudgetSeed: bytes?.toString() },
+    );
+    expect(outcome.failure).toBeUndefined();
+    return outcome.value;
+  };
+  const full = await publish();
+  expect(full).toMatchObject({
+    source_closure: {
+      omitted: [{ evidence_id: held.evidence_id, reason: "not_inlined" }],
+    },
+  });
+  const size = jsonByteLength(full);
+  expect(await publish(size)).toEqual(full);
+  expect(await publish(size - 1)).toMatchObject({
+    delivery: {
+      budget_bytes: size - 1,
+      complete_bytes: jsonByteLength(complete),
+    },
+  });
+});
+
 it("keeps the source note on a complete fallback when the result cannot be replayed", async () => {
   const held = source("held");
   const complete = source("x".repeat(8192), [held.evidence_id]);

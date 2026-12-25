@@ -18,6 +18,7 @@ import { BinaryReader } from "./binaryContainer.js";
 import { inspectAbc } from "./swfAbc.js";
 import { readAmfPacket } from "./swfAmf.js";
 import { inferAvm1 } from "./swfActionSource.js";
+import { exportSwfOpacity } from "./swfOpacity.js";
 import { readSwfImage, type SwfImage } from "./swfImage.js";
 import { readClipActions } from "./swfClipActions.js";
 import {
@@ -26,6 +27,7 @@ import {
   type SwfShapeRecord,
 } from "./swfShape.js";
 import { exportSwfSound, readSwfSound, type SwfSound } from "./swfSound.js";
+import { SwfSoundStream, type SwfStreamAudio } from "./swfSoundStream.js";
 import { readButton } from "./swfButton.js";
 import { addHandlerHeader } from "./swfHandlerHeader.js";
 import { Budget } from "./budget.js";
@@ -43,6 +45,9 @@ const BINARY_DATA_HEADER_BYTES = 6;
 const END = 0;
 const SHOW_FRAME = 1;
 const DEFINE_SOUND = 14;
+const SOUND_STREAM_HEAD = 18;
+const SOUND_STREAM_BLOCK = 19;
+const SOUND_STREAM_HEAD_2 = 45;
 const DEFINE_SPRITE = 39;
 const FILE_ATTRIBUTES = 69;
 const SYMBOL_CLASS = 76;
@@ -65,6 +70,8 @@ export interface SwfMovie {
   readonly sounds: readonly SwfSound[];
   readonly images: readonly SwfImage[];
   readonly shapes: readonly SwfShape[];
+  readonly soundStreams: readonly SwfStreamAudio[];
+  readonly streamLimitations: readonly string[];
   readonly trailing: { readonly offset: number; readonly bytes: number };
 }
 
@@ -190,6 +197,8 @@ class SwfTags {
   readonly sounds = new Map<number, SwfSound>();
   readonly images: SwfImage[] = [];
   readonly shapes: SwfShapeRecord[] = [];
+  readonly soundStreams: SwfSoundStream[] = [];
+  readonly streamLimitations = new Set<string>();
   readonly counts = new Uint32Array(1024);
   readonly binary = new Map<
     number,
@@ -268,8 +277,11 @@ class SwfTags {
           (new BinaryReader(bytes, true, "swf").u32(0) & 0x08) !== 0;
         break;
       case 21:
+      case 35:
+      case 90:
         this.images.push(
           readSwfImage(
+            code,
             bytes,
             HEADER_BYTES + tagOffset,
             HEADER_BYTES + payloadOffset,
@@ -473,6 +485,7 @@ const readTags = (
         ? shortBody(message, body, required)
         : malformed("SWF control tag crosses its DefineSprite boundary.");
     let frame = 1;
+    let stream: SwfSoundStream | undefined;
     while (offset < stop) {
       if (!tagBudget.tryCharge(1))
         return limit(
@@ -503,7 +516,38 @@ const readTags = (
         return length === 0 && end === stop
           ? ok(undefined)
           : malformed("SWF End must be empty and finish its tag stream.");
-      if (code === DEFINE_SPRITE) {
+      if (code === SOUND_STREAM_HEAD || code === SOUND_STREAM_HEAD_2) {
+        stream = SwfSoundStream.read(
+          code,
+          body.subarray(offset, end),
+          HEADER_BYTES + tagOffset,
+          spriteId,
+        );
+        if (stream) tags.soundStreams.push(stream);
+        else
+          tags.streamLimitations.add(
+            "An SWF sound stream header has an invalid length and was skipped.",
+          );
+      } else if (code === SOUND_STREAM_BLOCK) {
+        const block = stream?.addBlock(
+          frame,
+          HEADER_BYTES + tagOffset,
+          HEADER_BYTES + offset,
+          body.subarray(offset, end),
+        );
+        if (block === undefined)
+          tags.streamLimitations.add(
+            "An SWF sound block without a readable header on its timeline was skipped.",
+          );
+        else if (block === "duplicate")
+          tags.streamLimitations.add(
+            "An additional SWF sound block in the same stream and frame was skipped.",
+          );
+        else if (block === "short")
+          tags.streamLimitations.add(
+            "An SWF MP3 block has an incomplete sample or seek count. Its full payload is exposed as stored.",
+          );
+      } else if (code === DEFINE_SPRITE) {
         if (spriteId !== null)
           return malformed(
             "SWF DefineSprite cannot contain another definition.",
@@ -667,10 +711,16 @@ const readMovie = (
     },
     binaryData: tags.value.binaryData(),
     scripts: tags.value.scripts,
+    streamLimitations: [...tags.value.streamLimitations],
     sounds: Array.from(tags.value.sounds.values(), (sound) =>
       exportSwfSound(sound, mediaBudgets),
     ),
-    images: tags.value.images,
+    soundStreams: tags.value.soundStreams.map((stream) =>
+      stream.finish(mediaBudgets),
+    ),
+    images: tags.value.images.map((image) =>
+      exportSwfOpacity(image, mediaBudgets),
+    ),
     shapes: tags.value.shapes.map((tag) => exportSwfShape(tag, mediaBudgets)),
     trailing: { offset: sourceEnd, bytes: source.length - sourceEnd },
   });

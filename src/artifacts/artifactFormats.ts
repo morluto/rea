@@ -57,6 +57,7 @@ import { MegaDriveRomArtifactReader } from "./MegaDriveRomArtifactReader.js";
 import { N64RomArtifactReader } from "./N64RomArtifactReader.js";
 import { PsxExeArtifactReader } from "./PsxExeArtifactReader.js";
 import { LuaBytecodeArtifactReader } from "./LuaBytecodeArtifactReader.js";
+import { AnvilRegionArtifactReader } from "./AnvilRegionArtifactReader.js";
 import { NdsRomArtifactReader } from "./NdsRomArtifactReader.js";
 import { Iso9660ArtifactReader } from "./Iso9660ArtifactReader.js";
 import { Image4ArtifactReader } from "./Image4ArtifactReader.js";
@@ -535,6 +536,17 @@ const NON_ZIP_FORMATS = {
         options.readerLimits?.expanded_bytes,
       ),
   }),
+  "anvil-region": container("anvil-region", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation:
+      "Anvil region inventory reads the chunk location and timestamp tables and lists each chunk's stored payload with its declared compression type. Payloads are not decompressed, NBT is not decoded, and external .mcc files are not opened.",
+    createReader: (path, options) =>
+      new AnvilRegionArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.expanded_bytes,
+      ),
+  }),
   "lua-bytecode": container("lua-bytecode", {
     ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
@@ -735,6 +747,11 @@ const NON_ZIP_FORMATS = {
     ...headerOnly,
     createReader: (path, options) =>
       new HeaderOnlyArtifactReader(path, "nettrace", sourceOf(options)),
+  }),
+  "windows-minidump": described("windows-minidump", {
+    ...headerOnly,
+    createReader: (path, options) =>
+      new HeaderOnlyArtifactReader(path, "windows-minidump", sourceOf(options)),
   }),
   sqlite: described("sqlite", {
     ...headerOnly,

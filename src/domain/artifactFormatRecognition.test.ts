@@ -16,6 +16,7 @@ import { buildFv } from "../../tests/fixtures/uefiImage.js";
 import { buildGodotPck } from "../../tests/fixtures/godotPck.js";
 import { hermesBytecodeFixture } from "../../tests/fixtures/hermesBytecode.js";
 import { arArchive } from "./arFormat.fixture.js";
+import { buildNro } from "./switchExecutable.fixture.js";
 import {
   dotnetResourcesFile,
   resourceString,
@@ -938,6 +939,29 @@ it("recognizes a Mega Drive image and an SMD dump, and yields to ELF", () => {
   mz[0] = 0x4d;
   mz[1] = 0x5a;
   expect(recognize(mz)?.format).not.toBe("mega-drive-rom");
+});
+
+it.each(["!<arch>\n", "!<thin>\n"])(
+  "keeps a framed %j member whose name contains an NRO signature",
+  (magic) => {
+    const bytes = arArchive([{ name: "report--NRO0", data: Buffer.alloc(0) }]);
+    bytes.write(magic, 0, "ascii");
+    expect(bytes.toString("ascii", 16, 20)).toBe("NRO0");
+    expect(recognize(bytes)).toMatchObject(recognizedFormat("ar"));
+  },
+);
+
+it("keeps an NRO when the leading bytes look like ar without a member header", () => {
+  const bytes = buildNro();
+  expect(recognize(bytes)).toMatchObject(recognizedFormat("nro"));
+  bytes.write("!<arch>\n", 0, "ascii");
+  expect(recognize(bytes)).toMatchObject(recognizedFormat("nro"));
+});
+
+it("keeps ISO recognition ahead of an ar header in the system area", () => {
+  const { bytes } = buildIso9660Image();
+  arArchive([{ name: "readme.txt", data: Buffer.from("test") }]).copy(bytes);
+  expect(recognize(bytes)).toMatchObject(recognizedFormat("iso9660"));
 });
 
 it("recognizes ordinary and thin ar without mistaking late Debian markers for packages", () => {

@@ -26,6 +26,29 @@ export type NetTraceArtifact = z.output<typeof netTraceArtifactSchema>;
 
 const decimalSchema = z.string().regex(/^-?(0|[1-9][0-9]{0,19})$/u);
 const countSchema = z.int().nonnegative();
+const hexSchema = z.string().regex(/^0x[0-9a-f]+$/u);
+
+const decodedExceptionSchema = z.strictObject({
+  status: z.literal("decoded"),
+  exception_type: z.string(),
+  exception_message: z.string(),
+  instruction_pointer: hexSchema,
+  hresult: hexSchema,
+  flags: countSchema,
+  clr_instance_id: countSchema,
+});
+
+const exceptionPayloadSchema = z.discriminatedUnion("status", [
+  decodedExceptionSchema,
+  z.strictObject({
+    status: z.enum(["truncated", "malformed", "unsupported-pointer-width"]),
+  }),
+  z.strictObject({
+    status: z.literal("byte-budget-exceeded"),
+    remaining_bytes: countSchema,
+  }),
+]);
+export type NetTraceExceptionPayload = z.output<typeof exceptionPayloadSchema>;
 
 const eventTimeSchema = z.strictObject({
   timestamp: decimalSchema,
@@ -69,7 +92,7 @@ export const netTraceSchema = z.strictObject({
       event_name: z.string().nullable(),
       version: z.int(),
       level: z.int(),
-      keywords: z.string().regex(/^0x[0-9a-f]+$/u),
+      keywords: hexSchema,
       opcode: countSchema.nullable(),
       events: countSchema,
     }),
@@ -87,6 +110,7 @@ export const netTraceSchema = z.strictObject({
       payload_bytes: countSchema,
       activity_id: z.string().optional(),
       related_activity_id: z.string().optional(),
+      exception_payload: exceptionPayloadSchema.optional(),
     }),
   ),
   page: z.strictObject({
@@ -118,6 +142,7 @@ export const netTraceSchema = z.strictObject({
         "unsupported-block",
         "trailing-bytes",
         "unknown-metadata",
+        "conflicting-metadata",
         "unreadable-metadata-fields",
         "sequence-start-gap",
         "sequence-reset",
@@ -144,7 +169,15 @@ export const netTraceSchema = z.strictObject({
     scope: z.literal("event-headers"),
     status: z.enum(["complete-within-scope", "partial", "not-decoded"]),
     examined_bytes: countSchema,
-    payloads: z.literal("not-decoded"),
+    payloads: z.union([
+      z.literal("not-decoded"),
+      z.strictObject({
+        scope: z.literal("runtime-exceptions-on-page"),
+        decoded: countSchema,
+        unavailable: countSchema,
+        max_exception_payload_bytes: z.int().positive(),
+      }),
+    ]),
     stacks: z.literal("not-resolved"),
     live_process: z.literal("not-contacted"),
   }),

@@ -1,6 +1,7 @@
 import { isParseLimit } from "../../domain/parseFailureAnalysisError.js";
 import {
   assertArtifactReadActive,
+  readAdmittedRange,
   yieldArtifactRead,
 } from "../../resources/index.js";
 import {
@@ -88,10 +89,7 @@ import {
   type ElfProgramDeclaration,
   type NativeSection,
 } from "../../domain/native/nativeSectionDirectory.js";
-import {
-  readByteSourceSlice,
-  type ByteSource,
-} from "../../domain/byteSource.js";
+import type { ByteSource } from "../../domain/byteSource.js";
 import { partitionPoint } from "../../kernel/partitionPoint.js";
 
 const ET_EXEC = 2;
@@ -265,7 +263,11 @@ export const readElfHardeningFromHandle = async (
   while (!next.done) {
     assertArtifactReadActive(signal);
     const { offset, length } = next.value;
-    next = steps.next(await readByteSourceSlice(source, offset, length));
+    const bytes =
+      source.prefix !== undefined && offset + length <= source.prefix.length
+        ? source.prefix.subarray(offset, offset + length)
+        : await readAdmittedRange("ELF hardening", source, offset, length);
+    next = steps.next(bytes);
   }
   return next.value;
 };

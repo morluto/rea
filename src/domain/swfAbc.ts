@@ -29,6 +29,11 @@ const readPool = <T>(
   return rows;
 };
 
+export type LookupKey =
+  | string
+  | { namespace: string; name: string }
+  | { privateIndex: number; name: string };
+
 const readPools = (
   input: AbcCursor,
   budget: Budget,
@@ -48,15 +53,20 @@ const readPools = (
   });
   const namespaces = readPool(
     input,
-    null as { kind: number; name: string; builtin: boolean } | null,
-    () => {
+    null as {
+      kind: number;
+      name: string;
+      builtin: boolean;
+      index: number;
+    } | null,
+    (index) => {
       const kind = input.byte();
       if (![5, 8, 22, 23, 24, 25, 26].includes(kind))
         throw new ScriptStop("malformed", input.offset - 1);
       const name = input.index(strings);
       const builtin =
         kind === 8 && name === "http://adobe.com/AS3/2006/builtin";
-      return { kind, name, builtin };
+      return { kind, name, builtin, index };
     },
   );
   const namespaceSets = readPool(
@@ -75,10 +85,7 @@ const readPools = (
       return valid ? "multiple" : null;
     },
   );
-  const lookupKeys = new Map<
-    number,
-    string | { namespace: string; name: string }
-  >();
+  const lookupKeys = new Map<number, LookupKey>();
   const internalNames = new Map<number, string>();
   const indexedNames = new Set<number>();
   const qualifiedNames = new Set<number>();
@@ -104,6 +111,11 @@ const readPools = (
             throw new ScriptStop("limited", input.offset);
           const keys = ns === "multiple" ? lookupKeys : internalNames;
           keys.set(id, name);
+          return null;
+        }
+        if (ns.kind === 5) {
+          budget.charge(24, () => new ScriptStop("limited", input.offset));
+          lookupKeys.set(id, { privateIndex: ns.index, name });
           return null;
         }
         if (ns.kind !== 22 && ns.kind !== 8) return null;

@@ -134,6 +134,23 @@ const authoredResults = new Map<string, JsonValue>([
     },
   ],
   [
+    "derive_byte_signature",
+    {
+      address: "0x1000",
+      procedure: null,
+      status: "unique",
+      pattern: "c3",
+      mask: null,
+      length: 1,
+      limited_by: null,
+      variable_bytes: [],
+      competing: [],
+      competing_total: 0,
+      searched_bytes: 1,
+      skipped_blocks: [],
+    },
+  ],
+  [
     "search_instructions",
     {
       matches: [],
