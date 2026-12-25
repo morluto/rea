@@ -362,6 +362,13 @@ to slot 0 is local. A zero in the parameter table still means the argument
 has no assigned register. REA skips the listing if a generated name
 would hide a parameter. In SWF 6, this includes names that differ
 only by case, such as `Register2` and `register2`.
+
+If the active constant pool already contains `register2`, REA names
+the new function register `register2_`. This keeps a loop key called
+`register2` separate from a counter in slot 2. The name stays with the
+register if the pool changes. If a parameter or variable also uses the
+alternate name, reconstruction stops.
+
 A store leaves the saved value on the stack.
 A following read can use that name without repeating the expression.
 For stores inside a loop test, the listing puts the writes and an explicit
