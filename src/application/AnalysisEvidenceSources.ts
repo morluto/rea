@@ -46,22 +46,31 @@ export type UnavailableSourceClosure = {
   readonly recovery: string;
 };
 
+export type SourceClosure = UndeliveredSourceClosure | UnavailableSourceClosure;
+
+export type SourceClosureRequest =
+  | { readonly kind: "delivered"; readonly evidence: Evidence }
+  | {
+      readonly kind: "partial";
+      readonly observation: unknown;
+      readonly inlineRecords: boolean;
+    };
+
 const collectSourceClosure = (
   observation: Evidence,
   captured: readonly Evidence[],
   options: {
     readonly inlineRecords: boolean;
-    readonly recovery?: string;
-    readonly includeCaptured?: boolean;
+    readonly recovery: string;
+    readonly includeCaptured: boolean;
   },
 ): UndeliveredSourceClosure | undefined => {
-  const recovery = options.recovery ?? SOURCE_CLOSURE_RECOVERY;
   const inspection = analysisEvidenceSources(observation);
   const embedded = indexEvidenceById(inspection.ok ? inspection.value : []);
   const held = indexEvidenceById(captured);
   const closure = new Set([observation.evidence_id]);
   for (const evidenceId of observation.evidence_links) closure.add(evidenceId);
-  if (options.includeCaptured !== false)
+  if (options.includeCaptured)
     for (const evidenceId of held.keys()) closure.add(evidenceId);
   const records: Evidence[] = [];
   const omitted: SourceClosureOmission[] = [];
@@ -96,49 +105,35 @@ const collectSourceClosure = (
     records,
     omitted_count: omittedCount,
     omitted,
-    recovery,
+    recovery: options.recovery,
   };
 };
 
-export const undeliveredSourceClosure = (
-  partialObservation: unknown,
+export const analysisSourceClosure = (
+  request: SourceClosureRequest,
   captured: readonly Evidence[],
-  options: { readonly inlineRecords: boolean },
-): UndeliveredSourceClosure | UnavailableSourceClosure | undefined => {
+): SourceClosure | undefined => {
+  const delivered = request.kind === "delivered";
+  const recovery = delivered
+    ? DELIVERED_SOURCE_CLOSURE_RECOVERY
+    : SOURCE_CLOSURE_RECOVERY;
   try {
-    const observation = recognizeEvidence(partialObservation);
-    return !observation.ok || observation.value === undefined
-      ? undefined
-      : collectSourceClosure(observation.value, captured, options);
-  } catch (cause: unknown) {
-    return {
-      publication: "not_published",
-      complete: false,
-      collection_failure: cause instanceof Error ? cause.name : "unknown",
-      recovery: SOURCE_CLOSURE_RECOVERY,
-    };
-  }
-};
-
-export const deliveredSourceClosure = (
-  observation: unknown,
-  captured: readonly Evidence[],
-): UndeliveredSourceClosure | UnavailableSourceClosure | undefined => {
-  try {
-    const record = recognizeEvidence(observation);
+    const record = delivered
+      ? ok(request.evidence)
+      : recognizeEvidence(request.observation);
     if (!record.ok || record.value === undefined) return undefined;
     const closure = collectSourceClosure(record.value, captured, {
-      inlineRecords: false,
-      includeCaptured: false,
-      recovery: DELIVERED_SOURCE_CLOSURE_RECOVERY,
+      inlineRecords: !delivered && request.inlineRecords,
+      includeCaptured: !delivered,
+      recovery,
     });
-    return closure?.complete === true ? undefined : closure;
+    return delivered && closure?.complete === true ? undefined : closure;
   } catch (cause: unknown) {
     return {
       publication: "not_published",
       complete: false,
       collection_failure: cause instanceof Error ? cause.name : "unknown",
-      recovery: DELIVERED_SOURCE_CLOSURE_RECOVERY,
+      recovery,
     };
   }
 };

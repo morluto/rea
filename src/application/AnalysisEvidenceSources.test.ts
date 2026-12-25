@@ -1,9 +1,9 @@
 import { expect, it } from "vitest";
 
 import {
-  deliveredSourceClosure,
+  analysisSourceClosure,
   type UndeliveredSourceClosure,
-  type UnavailableSourceClosure,
+  type SourceClosure,
 } from "./AnalysisEvidenceSources.js";
 import {
   createEvidence,
@@ -12,8 +12,13 @@ import {
 } from "../domain/evidence.js";
 import { unknownTarget } from "../domain/targetIdentity.js";
 
+const deliveredSourceClosure = (
+  evidence: Evidence,
+  captured: readonly Evidence[],
+) => analysisSourceClosure({ kind: "delivered", evidence }, captured);
+
 const named = (
-  closure: UndeliveredSourceClosure | UnavailableSourceClosure | undefined,
+  closure: SourceClosure | undefined,
 ): UndeliveredSourceClosure => {
   if (closure === undefined || !("records" in closure))
     throw new Error(`Expected a named closure: ${JSON.stringify(closure)}`);
@@ -99,7 +104,41 @@ it("counts identities beyond the listed omissions", () => {
   expect(closure.omitted).toHaveLength(64);
 });
 
-it("reports a closure it cannot examine as unknown rather than absent", () => {
-  const closure = deliveredSourceClosure({ not: "evidence" }, []);
-  expect(closure).toBeUndefined();
+it("ignores partial observations that are not Evidence", () => {
+  expect(
+    analysisSourceClosure(
+      {
+        kind: "partial",
+        observation: { not: "evidence" },
+        inlineRecords: true,
+      },
+      [],
+    ),
+  ).toBeUndefined();
+});
+
+it("keeps unavailable source details separate from an empty list", () => {
+  const error = new Error("source lookup stopped");
+  error.name = "SourceLookupError";
+  const captured = new Proxy<Evidence[]>([], {
+    get() {
+      throw error;
+    },
+  });
+  const complete = observation([source("linked").evidence_id]);
+  for (const request of [
+    { kind: "delivered", evidence: complete },
+    { kind: "partial", observation: complete, inlineRecords: true },
+  ] as const) {
+    const result = analysisSourceClosure(request, captured);
+    expect(result).toMatchObject({
+      publication: "not_published",
+      complete: false,
+      collection_failure: error.name,
+    });
+    expect(result).not.toHaveProperty("records");
+    expect(result?.recovery.includes("--evidence_output")).toBe(
+      request.kind === "delivered",
+    );
+  }
 });

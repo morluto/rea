@@ -49,6 +49,11 @@ import {
   failureEvidence,
 } from "../domain/agentBudgetFailure.js";
 import { readCliErrorDocument } from "../contracts/errorSchemas.js";
+import type {
+  SourceClosure,
+  SourceClosureRequest,
+} from "../application/AnalysisEvidenceSources.js";
+import { SOURCE_CLOSURE_FIELD } from "../domain/sourceClosure.js";
 import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
 import { isRecord } from "../kernel/isRecord.js";
 import {
@@ -59,9 +64,6 @@ import {
 } from "../cliLogging.js";
 import { bindCliEvidenceCallerPath } from "./cliEvidenceCallerPath.js";
 import type { AnalysisResultWithSources } from "../application/investigation/recordEvidenceSources.js";
-import { SOURCE_CLOSURE_FIELD } from "../domain/sourceClosure.js";
-
-const NOTE_MEMBER_OVERHEAD_BYTES = 1;
 
 interface CliEvidencePublication {
   readonly view?: AnalysisViewRequest;
@@ -146,6 +148,17 @@ export const deliverCliAnalysisEvidence = async (
   });
 };
 
+const NOTE_MEMBER_OVERHEAD_BYTES = 1;
+
+const sourceClosureFor = async (
+  request: SourceClosureRequest,
+  captured: readonly Evidence[] = [],
+): Promise<SourceClosure | undefined> => {
+  const { analysisSourceClosure } =
+    await import("../application/AnalysisEvidenceSources.js");
+  return analysisSourceClosure(request, captured);
+};
+
 const withUndeliveredSourceClosure = async (
   failure: JsonValue,
   input: CliEvidencePublication,
@@ -154,12 +167,13 @@ const withUndeliveredSourceClosure = async (
   const { details } = failure;
   if (!isRecord(details) || details.partial_observation === undefined)
     return failure;
-  const { undeliveredSourceClosure } =
-    await import("../application/AnalysisEvidenceSources.js");
-  const closure = undeliveredSourceClosure(
-    details.partial_observation,
-    input.sourceEvidence ?? [],
-    { inlineRecords: (input.sensitiveValues?.length ?? 0) === 0 },
+  const closure = await sourceClosureFor(
+    {
+      kind: "partial",
+      observation: details.partial_observation,
+      inlineRecords: (input.sensitiveValues?.length ?? 0) === 0,
+    },
+    input.sourceEvidence,
   );
   return closure === undefined
     ? failure
@@ -214,14 +228,17 @@ export const publishCliEvidenceOutcome = async (
   }
   const sourceClosure =
     evidenceOutput === undefined
-      ? await deliveredSourceClosureOf(complete, input)
+      ? await sourceClosureFor(
+          { kind: "delivered", evidence: complete },
+          input.sourceEvidence,
+        )
       : undefined;
   const noteBytes =
     sourceClosure === undefined
       ? undefined
       : jsonValueByteLength({
           [SOURCE_CLOSURE_FIELD]: sourceClosure,
-        } as JsonValue) - NOTE_MEMBER_OVERHEAD_BYTES;
+        }) - NOTE_MEMBER_OVERHEAD_BYTES;
   const overBudget = budgetDelivery(complete, input, noteBytes);
   if (evidenceOutput === undefined) {
     if (overBudget !== undefined) {
@@ -280,21 +297,6 @@ export const publishCliEvidenceOutcome = async (
       withheld,
     ),
   );
-};
-
-const deliveredSourceClosureOf = async (
-  complete: Evidence,
-  input: CliEvidencePublication,
-): Promise<
-  Awaited<
-    ReturnType<
-      (typeof import("../application/AnalysisEvidenceSources.js"))["deliveredSourceClosure"]
-    >
-  >
-> => {
-  const { deliveredSourceClosure } =
-    await import("../application/AnalysisEvidenceSources.js");
-  return deliveredSourceClosure(complete, input.sourceEvidence ?? []);
 };
 
 const deliverRetainedSummary = async (
