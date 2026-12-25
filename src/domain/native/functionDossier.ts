@@ -18,6 +18,7 @@ import {
 } from "./swiftStringLiteral.js";
 import { nativeApiBoundarySchema } from "./nativeApiBoundary.js";
 import { nativeValueFlowSchema } from "./nativeValueFlow.js";
+import { decompilerCompletenessSchema } from "./decompilerCompleteness.js";
 
 export const functionInstructionWindowSchema = z
   .object({
@@ -115,6 +116,7 @@ export const functionDossierSchema = requirePresence(
       ),
       native_api: nativeApiBoundarySchema.nullable(),
       native_value_flow: nativeValueFlowSchema.nullable(),
+      decompiler_completeness: decompilerCompletenessSchema.exactOptional(),
       facet_availability: functionFacetAvailabilitySchema.exactOptional(),
       limitation_codes: z
         .array(functionDossierLimitationCodeSchema)
