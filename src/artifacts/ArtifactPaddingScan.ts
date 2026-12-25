@@ -32,7 +32,6 @@ export const scanArtifactPadding = async (input: {
   readonly ranges: readonly PaddingRange[];
   readonly budget: number;
   readonly read: ReturnType<typeof createExactArtifactRead>;
-  readonly assertOpen: () => void;
 }): Promise<void> => {
   let remaining = input.budget;
   let buffer: Buffer | undefined;
@@ -48,7 +47,6 @@ export const scanArtifactPadding = async (input: {
         size,
         buffer.length === size ? buffer : buffer.subarray(0, size),
       );
-      input.assertOpen();
       counts.observe(bytes, cursor);
       cursor += size;
       remaining -= size;

@@ -391,7 +391,7 @@ export class MachOSliceArtifactReader implements ArtifactReader {
       "mach-o-universal",
       handle,
       fileSize,
-      signal,
+      () => this.#assertOpen(signal),
     );
     const counts = new PaddingByteCounts();
     await scanArtifactPadding({
@@ -402,7 +402,6 @@ export class MachOSliceArtifactReader implements ArtifactReader {
       })),
       budget: this.expandedBytes ?? artifactExpansionBudgetBytes(fileSize),
       read,
-      assertOpen: () => this.#assertOpen(signal),
     });
     const { nonzeroBytes, firstNonzero, uncheckedBytes, firstUnchecked } =
       counts;
