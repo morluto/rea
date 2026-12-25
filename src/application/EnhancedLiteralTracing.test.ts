@@ -280,8 +280,10 @@ const interiorTrace = async (options: {
   readonly caseSensitive?: boolean;
   readonly targets?: readonly number[];
   readonly refusal?: AnalysisError;
+  readonly storedBytes?: Buffer;
+  readonly otherEncoding?: string;
 }) => {
-  const { value, encoding = "US-ASCII", refusal } = options;
+  const { value, encoding = "US-ASCII", refusal, storedBytes } = options;
   const requested: unknown[] = [];
   const identity = {
     address: INTERIOR,
@@ -300,9 +302,12 @@ const interiorTrace = async (options: {
             address,
             value,
             string: {
-              encoding,
+              encoding:
+                address === INTERIOR
+                  ? encoding
+                  : (options.otherEncoding ?? encoding),
               termination: "present_or_not_required",
-              byte_length: 200,
+              byte_length: storedBytes?.length ?? 200,
             },
           })),
         );
@@ -313,6 +318,16 @@ const interiorTrace = async (options: {
           procedure: null,
           reason: "not_in_procedure",
         });
+      if (operation === "read_bytes" && storedBytes !== undefined) {
+        expect(parameters.length).toBe(storedBytes.length);
+        return answer({
+          address: String(parameters.address),
+          requested_bytes: storedBytes.length,
+          returned_bytes: storedBytes.length,
+          bytes_hex: storedBytes.toString("hex"),
+          complete: true,
+        });
+      }
       if (operation !== "procedure_references") return answer([]);
       requested.push(parameters);
       if (refusal !== undefined) return err(refusal);
@@ -322,13 +337,15 @@ const interiorTrace = async (options: {
         direction: "incoming",
         reference_kinds_available: false,
         unresolved_calls: [],
-        references: (selected ? (options.targets ?? []) : []).map((offset) => ({
-          source_address: `0x${(0x600 + offset).toString(16)}`,
-          target_address: `0x${(Number(INTERIOR) + offset).toString(16)}`,
-          source_procedure: null,
-          target_procedure: null,
-          kind: { available: false, reason: "not reported" },
-        })),
+        references: (selected ? (options.targets ?? []) : [])
+          .filter((offset) => offset < Number(parameters.size))
+          .map((offset) => ({
+            source_address: `0x${(0x600 + offset).toString(16)}`,
+            target_address: `0x${(Number(INTERIOR) + offset).toString(16)}`,
+            source_procedure: null,
+            target_procedure: null,
+            kind: { available: false, reason: "not reported" },
+          })),
       });
     },
   };
@@ -361,29 +378,51 @@ it.each([
     name: "UTF-8 text",
     encoding: "UTF-8",
     value: "é refused",
-    targets: [3, 4],
-    offsets: [3],
+    targets: [1, 2, 3, 4],
+    offsets: [2, 3],
   },
   {
     name: "UTF-16 text",
     encoding: "UTF-16LE",
     value: "was refused",
-    targets: [8, 10],
+    targets: [7, 8, 10],
     offsets: [8],
+  },
+  {
+    name: "UTF-16 text with a surrogate pair",
+    encoding: "UTF-16LE",
+    value: "🙂 refused",
+    targets: [2, 4, 6, 8],
+    offsets: [4, 6],
   },
   {
     name: "UTF-32 text",
     encoding: "UTF-32LE",
     value: "was refused",
-    targets: [16, 20],
+    targets: [15, 16, 20],
     offsets: [16],
   },
   {
-    name: "text whose byte positions are unknown",
+    name: "Windows-1251 text with an observed terminator",
     encoding: "windows-1251",
     value: "он refused",
-    targets: [3, 4],
-    offsets: [3, 4],
+    storedBytes: Buffer.concat([
+      Buffer.from([0xee, 0xed]),
+      Buffer.from(" refused\0", "ascii"),
+    ]),
+    targets: [3, 4, 10],
+    offsets: [3],
+  },
+  {
+    name: "Shift_JIS text with a multibyte character",
+    encoding: "Shift_JIS",
+    value: "　 refused",
+    storedBytes: Buffer.concat([
+      Buffer.from([0x81, 0x40]),
+      Buffer.from(" refused\0", "ascii"),
+    ]),
+    targets: [1, 2, 3, 4],
+    offsets: [2, 3],
   },
 ])(
   "lists code that uses the end of a matched string in $name",
@@ -401,6 +440,21 @@ it("excludes the terminator from the bytes it asks about", async () => {
     direction: "incoming",
     size: 7,
   });
+});
+
+it("keeps tracing other strings when recorded bytes disagree with a match", async () => {
+  const traced = await interiorTrace({
+    value: "was refused",
+    encoding: "windows-1251",
+    otherEncoding: "US-ASCII",
+    storedBytes: Buffer.from("now refused\0", "ascii"),
+  });
+  expect(traced.residual).toEqual([
+    "Some references into the middle of matched text could not be inspected: matched string bytes disagree with the decoded text",
+  ]);
+  expect(traced.requested).toEqual([
+    { procedure: "0x3000", direction: "incoming", size: 11 },
+  ]);
 });
 
 it("says once that a provider cannot look inside matched text", async () => {

@@ -298,6 +298,7 @@ const traceReferences = async (
     }
   }
   const interiorTraced = new Set<string>();
+  const unreadStrings = new Set<string>();
   for (const match of request.matches) {
     if (interiorTraced.has(match.address)) continue;
     interiorTraced.add(match.address);
@@ -308,6 +309,10 @@ const traceReferences = async (
       request.signal,
     );
     if (!interior.ok) return interior;
+    if (interior.value.status === "unread") {
+      unreadStrings.add(interior.value.reason);
+      continue;
+    }
     if (interior.value.status === "unsupported") {
       residual.push(
         `Code that points into the middle of matched text is not listed: ${interior.value.reason}`,
@@ -325,6 +330,10 @@ const traceReferences = async (
       });
     }
   }
+  for (const reason of unreadStrings)
+    residual.push(
+      `Some references into the middle of matched text could not be inspected: ${reason}`,
+    );
   for (const reason of unreadRecords)
     residual.push(
       `Code that uses matched text through Objective-C string literals is not listed, because the literals could not be read: ${reason}`,

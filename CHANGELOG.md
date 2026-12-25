@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- List code in `trace_feature` and `rea trace` that uses the end of a longer string, with Ghidra. A linker can store `"connection refused"` inside `"network connection refused"`, and the code that uses the shorter text was missing. [#8569](https://github.com/morluto/rea/issues/8569).
+- List code in `trace_feature` and `rea trace` that uses the end of a longer string, with Ghidra. The trace excludes terminators and offsets inside encoded characters. [#8569](https://github.com/morluto/rea/issues/8569).
 
 - Stop building an MCP summary if the request is cancelled after its producer finishes, including saved web capture and binary layout inspection. The completed Evidence remains recoverable. [#1065](https://github.com/morluto/rea/issues/1065).
 
