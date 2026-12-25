@@ -49,7 +49,7 @@ workspace.releaseAfter(async () => {
   if (!closed.ok) throw closed.error;
 });
 workspace.releaseAfter(() => profileResources.close());
-await withVerifierFixture(workspace, async () => {
+const report = await withVerifierFixture(workspace, async () => {
   await copyFile(fixtures.primary.path, target);
   const parsed = await parseBinaryTarget(target);
   if (!parsed.ok) throw parsed.error;
@@ -129,31 +129,47 @@ await withVerifierFixture(workspace, async () => {
     assert.equal(await call("comment", { address }), original);
     assert.equal(client.requestActivity(), null);
   }
+  const deadline = await verifyActiveDeadline(client, address);
+  return {
+    expiredNativeMutations: "not_applied",
+    delayedProgress: "deadline_enforced",
+    ...deadline,
+  };
+});
+console.log(JSON.stringify({ ...report, cleanShutdown: true }, null, 2));
+
+async function verifyActiveDeadline(client, address) {
   const active = await client.callTool(
     "analyze_function",
     { procedure: address },
     { timeoutMs: 1 },
   );
-  if (!active.ok) assert.equal(active.error._tag, "HopperTimeoutError");
-  const activityAfterDeadline = client.requestActivity();
-  await call("health");
+  const timeout = active.ok ? undefined : active.error;
+  if (timeout !== undefined) assert.equal(timeout._tag, "HopperTimeoutError");
+  const activity = client.requestActivity();
+  const notDispatched = timeout?.providerState === "not_started";
+  const retainedRequest =
+    timeout?.providerState === "busy" &&
+    timeout.operation === "analyze_function" &&
+    timeout.requestId !== undefined &&
+    activity?.requestId === timeout.requestId &&
+    activity.operation === timeout.operation &&
+    activity.callerState === "timed_out";
+  const health = await client.callToolIfReady("health");
+  assert.ok(health, "Cannot verify recovery on the existing Hopper bridge");
+  if (!health.ok) throw health.error;
   assert.equal(client.requestActivity(), null);
-  const closed = await client.close();
-  if (!closed.ok) throw closed.error;
-  console.log(
-    JSON.stringify(
-      {
-        expiredNativeMutations: "not_applied",
-        delayedProgress: "deadline_enforced",
-        activeAnalysis: active.ok
-          ? "completed_within_deadline"
-          : "caller_timed_out",
-        nativeWorkRetained: activityAfterDeadline !== null,
-        lateReplyRecovery: "passed",
-        cleanShutdown: true,
-      },
-      null,
-      2,
-    ),
-  );
-});
+  return {
+    activeAnalysis: active.ok
+      ? "completed_within_deadline"
+      : notDispatched
+        ? "not_dispatched"
+        : "caller_timed_out",
+    nativeWorkRetained: retainedRequest
+      ? true
+      : active.ok || notDispatched
+        ? false
+        : null,
+    lateReplyRecovery: retainedRequest ? "passed" : "not_observed",
+  };
+}
