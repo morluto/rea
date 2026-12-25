@@ -56,6 +56,11 @@ it.each([
     ].join("\n");
     processList.mockReset().mockResolvedValue({ stdout, completedPid });
     const processes = await host.listProcesses();
+    expect(processList).toHaveBeenCalledExactlyOnceWith(
+      expect.any(String),
+      expect.any(Array),
+      expect.objectContaining({ includeCompletedPid: true }),
+    );
     expect(processes.map(({ pid }) => pid)).toEqual(expected);
   },
 );
