@@ -1,7 +1,7 @@
 # Flash SWF files
 
 Use `inspect-artifact` or `inspect_artifact` to read a local SWF container and
-list its top-level binary data and ActionScript blocks from the movie and
+list its event sounds, binary data and ActionScript blocks from the movie and
 its sprites. The reader inventories FWS (stored), CWS (zlib) and ZWS
 (LZMA, SWF 13 and later).
 If inspection fails, check `details.format` before interpreting
@@ -832,6 +832,20 @@ to `symbol_bytes`, charging input blocks, ABC metadata, property name lookups an
 statement text. If it runs out, look for `limited`. Increase
 `artifact_limits.swf.symbol_bytes` within the documented range and retry.
 Reconstruction never executes a script.
+
+### Extract event sounds
+
+A `DefineSound` tag (14) has one occurrence named by its character ID.
+Use its `occurrence_id` with the extraction command above. For example,
+`audio/42.mp3` contains the stored MP3 frames. The two-byte signed
+`seek_samples` count belongs to the SWF header for that sound and appears
+in `format_metadata`. Other formats keep their sound data in `audio/42.bin`.
+
+`sound_format`, `rate_code`, `sample_bits`, `channels` and `sample_count`
+describe the [SWF declaration](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=180).
+A codec may ignore some of these fields. REA does not validate individual MP3
+frames or apply playback effects. Only an uncompressed FWS movie gives
+these bytes a physical `source_location`.
 
 ### Extract binary data
 

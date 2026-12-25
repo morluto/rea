@@ -355,6 +355,69 @@ cliTest(
 );
 
 cliTest(
+  "extracts the declared MP3 bytes without the signed SWF seek count",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-swf-audio-");
+    const frames = Buffer.from([0xff, 0xfb, 0x90, 0x64, 1, 2, 3]);
+    const tags = [
+      tag(
+        14,
+        Buffer.concat([
+          Buffer.from([42, 0, 0x2f, 0x80, 4, 0, 0, 0xfc, 0xff]),
+          frames,
+        ]),
+      ),
+      tag(12, Buffer.of(7, 0)),
+    ];
+    const call = await cli.sharedMcpCall?.();
+    if (!call) throw new Error("Expected a stdio MCP session");
+    for (const signature of ["FWS", "CWS", "ZWS"]) {
+      const path = join(root, signature + ".swf");
+      const bytes = movie(tags, signature);
+      await writeFile(path, bytes);
+      const result = await cli.run({
+        arguments: ["inspect-artifact", path, "--json"],
+      });
+      expect(result.exitCode, result.stdout + result.stderr).toBe(0);
+      const inventory = readInventory(result.json);
+      const entry = inventory.occurrences.find(
+        (row) => row.logical_path === "audio/42.mp3",
+      );
+      expect(entry).toMatchObject({
+        source_location:
+          signature === "FWS" ? { offset: 27, length: frames.length } : null,
+        format_metadata: {
+          kind: "swf-sound",
+          character_id: 42,
+          normalized_tag_offset: 16,
+          normalized_payload_offset: 27,
+          sound_format: 2,
+          sample_count: 1152,
+          seek_samples: -4,
+        },
+      });
+      expect(inventory.occurrences.map((row) => row.logical_path)).toContain(
+        "scripts/1.avm1",
+      );
+      if (!entry) throw new Error("Missing sound");
+      const opened = await call("open_binary", { path });
+      expect(opened.isError).not.toBe(true);
+      const inspected = await call("inspect_artifact", {});
+      expect(readInventory(inspected.structuredContent)).toEqual(inventory);
+      const output = join(root, signature);
+      const extracted = await call("extract_artifact", {
+        output_root: output,
+        occurrence_ids: [entry.occurrence_id],
+      });
+      expect(extracted.isError, JSON.stringify(extracted)).not.toBe(true);
+      expect(
+        (await readFile(join(output, entry.logical_path))).equals(frames),
+      ).toBe(true);
+    }
+  },
+);
+
+cliTest(
   "extracts payloads from a movie with bytes appended after it",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-swf-appended-");

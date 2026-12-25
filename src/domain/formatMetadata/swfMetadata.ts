@@ -36,6 +36,20 @@ export const swfBinaryDataMetadataSchema = z.strictObject({
   nested_swf_signature: swfSignatureSchema.nullable(),
 });
 
+export const swfSoundMetadataSchema = z.strictObject({
+  kind: z.literal("swf-sound"),
+  character_id: z.int().min(1).max(0xffff),
+  normalized_tag_offset: z.int().min(8),
+  normalized_payload_offset: z.int().min(8),
+  sound_format: z.int().min(0).max(15),
+  rate_code: z.int().min(0).max(3),
+  sample_bits: z.literal([8, 16]),
+  channels: z.literal([1, 2]),
+  sample_count: z.int().min(0).max(0xffff_ffff),
+  seek_samples: z.int().min(-32768).max(32767).nullable(),
+});
+export type SwfSoundMetadata = z.infer<typeof swfSoundMetadataSchema>;
+
 const swfScriptSourceSchema = z.union([
   z.strictObject({ status: z.literal("inferred"), source: z.string() }),
   z.strictObject({
