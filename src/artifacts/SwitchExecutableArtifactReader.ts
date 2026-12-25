@@ -302,6 +302,7 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
           memory_offset: segment.memoryOffset,
           file_size: segment.fileSize,
           compressed: segment.compression !== "none",
+          compression: segment.compression,
           declared_sha256: segment.sha256,
           observed_sha256: observed,
           hash_status: hashStatus,

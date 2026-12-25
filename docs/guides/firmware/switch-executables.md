@@ -38,6 +38,8 @@ its `role` (`text`, `rodata`, `data`, `icon`, `nacp`, `romfs`), file offset,
 memory offset for segments, stored size and whether it is compressed. Entries
 are named `text.bin`, `rodata.bin`, `data.bin`, `assets/icon.jpg`,
 `assets/control.nacp` and `assets/romfs.bin`.
+NSO entries also record `compression` as `none`, `lz4` or `zbic`, including
+segments whose content is truncated or unsupported.
 
 ## Locate NRO assets in the original file
 

@@ -9,6 +9,7 @@ import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { phaseGate } from "../../tests/support/lifecycleHarness.js";
 import { testWaitDeadline } from "../../tests/support/testWait.js";
 import { resolveArtifactReaderLimits } from "../domain/artifactReaderLimits.js";
+import { switchExecutableEntryMetadataSchema } from "../domain/formatMetadata/packageAndGameMetadata.js";
 import { openRegularFile } from "../filesystem/RegularFile.js";
 import {
   ArtifactEntryContentUnavailable,
@@ -641,6 +642,45 @@ const occurrence = (
   snapshot: Awaited<ReturnType<typeof scanCanonicalArtifactInventory>>,
   path: string,
 ) => snapshot.occurrences.find((row) => row.logical_path === path);
+
+it.each([
+  { kind: "LZ4", options: {}, path: "text.bin", compression: "lz4" },
+  {
+    kind: "ZBIC",
+    options: { extraFlags: 0x80 },
+    path: "text.bin",
+    compression: "zbic",
+  },
+  {
+    kind: "truncated ZBIC",
+    options: { extraFlags: 0x80, truncateBy: 3 },
+    path: "data.bin",
+    compression: "zbic",
+  },
+])(
+  "keeps $kind compression in the canonical inventory",
+  async ({ options, path, compression }) => {
+    const inventory = await scanCanonicalArtifactInventory(
+      await fixture(buildNso(options)),
+    );
+    const segment = switchExecutableEntryMetadataSchema.parse(
+      occurrence(inventory, path)?.format_metadata,
+    );
+    expect(segment.compression).toBe(compression);
+    expect(segment.compressed).toBe(true);
+    const stored = switchExecutableEntryMetadataSchema.parse(
+      occurrence(inventory, "rodata.bin")?.format_metadata,
+    );
+    expect(stored).toMatchObject({
+      compressed: false,
+      compression: "none",
+    });
+    const { compression: _compression, ...historical } = stored;
+    expect(switchExecutableEntryMetadataSchema.parse(historical)).toEqual(
+      historical,
+    );
+  },
+);
 
 it("keeps the NSO inventory when segment content is refused", async () => {
   const truncated = await scanCanonicalArtifactInventory(

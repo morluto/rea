@@ -1,4 +1,5 @@
 import { BinaryReader } from "./binaryContainer.js";
+import type { NsoSegmentCompression } from "./formatMetadata/packageAndGameMetadata.js";
 import { ParseFailureError, type ParseFailure } from "./parseFailure.js";
 import { err, ok, type Result } from "./result.js";
 
@@ -31,7 +32,7 @@ export interface NsoSegment {
   readonly memoryOffset: number;
   readonly size: number;
   readonly fileSize: number;
-  readonly compression: "none" | "lz4" | "zbic";
+  readonly compression: NsoSegmentCompression;
   readonly hashChecked: boolean;
   readonly sha256: string;
   readonly truncated: boolean;
