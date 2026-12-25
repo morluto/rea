@@ -802,3 +802,100 @@ it.each([
 ])("rejects a switch that cannot rejoin its enclosing loop %#", (...code) => {
   expect(infer(code)).toMatchObject({ status: "unsupported" });
 });
+
+it.each([
+  [[0x26, 0x48], "return true;"],
+  [[0xd1, 0x03], "throw arg1;"],
+  [[0xc2, 1], "arg1 = int(int(arg1) + 1);"],
+] as const)(
+  "lets the last condition rejoin a proven switch exit %#",
+  (body, statement) => {
+    expect(infer(continued(condition([...body])))).toEqual({
+      status: "inferred",
+      source: [
+        "switch (arg1) {",
+        "  default:",
+        "    break;",
+        "  case 0:",
+        "    if (arg1) {",
+        "      " + statement,
+        "    }",
+        "}",
+        "return arg1;",
+      ].join("\n"),
+    });
+  },
+);
+it("resumes the enclosing loop test after a conditional case return", () => {
+  const last = [0xd1, 0x24, 0, 0x13, ...signed(2), 0x26, 0x48];
+  expect(infer(whileBody(atTest(last)))).toEqual({
+    status: "inferred",
+    source: [
+      "while (arg1) {",
+      "  switch (arg1) {",
+      "    default:",
+      "      break;",
+      "    case 0:",
+      "      if (!((arg1 == 0))) {",
+      "        return true;",
+      "      }",
+      "  }",
+      "}",
+      "return arg1;",
+    ].join("\n"),
+  });
+});
+it.each([
+  continued(condition([0x26])),
+  continued(condition([0x26, 0x48], 3)),
+  continued(condition([0x26, 0x48]), 2),
+  cases(condition([0xc2, 1])),
+])(
+  "rejects a guard without a balanced and verified final join %#",
+  (...code) => {
+    expect(infer(code)).toMatchObject({ status: "unsupported" });
+  },
+);
+
+it("keeps a final guard inside a case that shares a void epilogue", () => {
+  const last = condition([0xc2, 1]);
+  expect(infer(continued(last, last.length, [0x47]))).toEqual({
+    status: "inferred",
+    source: [
+      "switch (arg1) {",
+      "  default:",
+      "    break;",
+      "  case 0:",
+      "    if (arg1) {",
+      "      arg1 = int(int(arg1) + 1);",
+      "    }",
+      "    return;",
+      "}",
+    ].join("\n"),
+  });
+});
+
+it.each([
+  [0x26, 0x48],
+  [0xd1, 0x03],
+] as const)("skips a redundant dead jump to the shared exit %#", (...op) => {
+  for (const tail of [[0xd1, 0x48], [0x47]]) {
+    const plain = condition(op);
+    const padded = condition([...op, ...jump(0)]);
+    const expected = infer(continued(plain, plain.length, tail));
+    expect(expected).toMatchObject({ status: "inferred" });
+    expect(infer(continued(padded, padded.length, tail))).toEqual(expected);
+  }
+});
+
+it.each([
+  continued(condition([0x26, 0x48, ...jump(-1)])),
+  continued([...condition([0x26, 0x48, ...jump(0)]), 0xc2, 1]),
+  cases(condition([0x26, 0x48, ...jump(0)])),
+  continued(condition([0x26]), 6, [0x47]),
+])(
+  "rejects an unverified guard join or a live value at the void epilogue %#",
+  (...code) => {
+    expect(infer(code)).toMatchObject({ status: "unsupported" });
+  },
+);

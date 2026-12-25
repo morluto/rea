@@ -848,8 +848,11 @@ statement without a jump if its operand stack is empty. Earlier arms can
 fall through to the next label after a statement when the stack is empty
 and all branches within the arm have closed. An arm can contain
 a condition or a conditional expression when its branches rejoin inside
-that arm, before the next label or shared exit. A conditional
-return or throw stays inside its guard. Any jump skipped after that
+that arm, before the next label or shared exit. In the last arm, a guard
+can also end at a shared exit, including the final void return, when
+an earlier `break` proves its target. REA ignores a redundant jump after
+a guarded return or throw if the jump lands immediately at that exit.
+A conditional return or throw stays inside its guard. Any jump skipped after that
 exit must lead to a verified join. If a skipped jump leads to a shared
 continuation, a reachable break must confirm the target, even in a later arm.
 In nested switches, a skipped jump can also land on the enclosing arm's
@@ -1075,8 +1078,9 @@ The script accepts one file up to 8 MiB and a normalized movie up to
 16 MiB. It rejects trailing data. It launches a fresh sandboxed headless
 browser and supplies the movie from memory. The page runs offline, with
 host scripting, network access and downloads disabled. The preview has a
-20-second timeout and closes the browser on exit. Ruffle may render
-differently from Flash Player. Movies that need external assets or user
+20-second timeout and closes the browser on exit. The preview requests
+WebGL because Ruffle's Canvas renderer can darken translucent bitmaps.
+Ruffle may render differently from Flash Player. Movies that need external assets or user
 input may show a blank or incomplete frame.
 
 ## Limits
