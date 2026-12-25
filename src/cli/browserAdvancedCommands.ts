@@ -81,7 +81,12 @@ const registerScreenshot = (
       description:
         "Capture one visible page viewport from a selected CDP target or a disposable REA-owned headless browser",
       positionals: ["cdp_endpoint", "target_id"],
-      jsonText: ["viewport"],
+      flatten: {
+        viewport: {
+          width: { name: "viewportWidth" },
+          height: { name: "viewportHeight" },
+        },
+      },
       fields: {
         cdp_endpoint: {
           name: "endpoint",
@@ -92,10 +97,6 @@ const registerScreenshot = (
         url: {
           description:
             "Owned mode: absolute HTTP(S) page URL loaded in a disposable headless browser; omit endpoint and targetId",
-        },
-        viewport: {
-          description:
-            "Owned mode: viewport JSON object with positive width and height, default 1280x720",
         },
         command_timeout_ms: {
           description: "Command deadline in milliseconds",

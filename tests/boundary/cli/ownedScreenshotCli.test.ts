@@ -17,8 +17,10 @@ cliTest(
         "capture-web-screenshot",
         "--url",
         "https://app.example.test/",
-        "--viewport",
-        '{"width":800,"height":600}',
+        "--viewport-width",
+        "800",
+        "--viewport-height",
+        "600",
         "--json",
       ],
       environment: withoutExecutable(),
@@ -120,26 +122,27 @@ cliTest(
 );
 
 cliTest(
-  "rejects an owned viewport that is not a valid positive-size JSON object",
+  "rejects an owned viewport with a non-positive dimension",
   async ({ cli }) => {
-    for (const [viewport, path] of [
-      ["not-json", "viewport"],
-      ['{"width":0,"height":600}', "viewport.width"],
-      ['{"width":800}', "viewport.height"],
+    for (const [flag, path] of [
+      ["--viewport-width", "viewportWidth"],
+      ["--viewport-height", "viewportHeight"],
     ] as const) {
       const result = await cli.run({
         arguments: [
           "capture-web-screenshot",
           "--url",
           "https://app.example.test/",
-          "--viewport",
-          viewport,
+          "--viewport-width",
+          flag === "--viewport-width" ? "0" : "800",
+          "--viewport-height",
+          flag === "--viewport-height" ? "0" : "600",
           "--json",
         ],
         environment: withoutExecutable(),
       });
-      expect(result.exitCode, viewport).toBe(1);
-      expect(result.json, viewport).toMatchObject({
+      expect(result.exitCode, flag).toBe(1);
+      expect(result.json, flag).toMatchObject({
         code: "VALIDATION_ERROR",
         fieldErrors: [
           expect.objectContaining({
@@ -150,3 +153,34 @@ cliTest(
     }
   },
 );
+
+cliTest("rejects an owned viewport missing a dimension", async ({ cli }) => {
+  for (const [flag, missing] of [
+    ["--viewport-width", "height"],
+    ["--viewport-height", "width"],
+  ] as const) {
+    const result = await cli.run({
+      arguments: [
+        "capture-web-screenshot",
+        "--url",
+        "https://app.example.test/",
+        flag,
+        "800",
+        "--json",
+      ],
+      environment: withoutExecutable(),
+    });
+    expect(result.exitCode, flag).toBe(1);
+    expect(result.json, flag).toMatchObject({
+      code: "invalid_request",
+      details: {
+        operation: "capture_web_screenshot",
+        issues: [
+          expect.objectContaining({
+            path: ["viewport", missing],
+          }),
+        ],
+      },
+    });
+  }
+});

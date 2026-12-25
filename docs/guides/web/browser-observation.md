@@ -568,7 +568,7 @@ installs no browser.
 
 ```bash
 rea capture-web-screenshot --url http://127.0.0.1:3000 \
-  --viewport '{"width":1280,"height":720}' --json
+  --viewport-width 1280 --viewport-height 720 --json
 ```
 
 Owned mode waits for the load event and captures the visible viewport at device

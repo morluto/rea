@@ -85,7 +85,16 @@ export const captureWebScreenshotInputSchema = z
         "Owned mode: absolute HTTP(S) page URL REA loads in a disposable headless browser before capturing its visible viewport. Omit cdp_endpoint and target_id.",
       ),
     viewport: z
-      .strictObject({ width: z.int().positive(), height: z.int().positive() })
+      .strictObject({
+        width: z
+          .int()
+          .positive()
+          .describe("Emulated viewport width in CSS pixels"),
+        height: z
+          .int()
+          .positive()
+          .describe("Emulated viewport height in CSS pixels"),
+      })
       .optional()
       .describe(
         "Owned mode: viewport in CSS pixels; defaults to 1280x720. Passive mode inherits the page viewport.",
