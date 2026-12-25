@@ -72,24 +72,34 @@ const printedNames = new Set([
   "Infinity",
 ]);
 
+const foldedPrintedNames = new Set(
+  [...printedNames].map((name) => name.toLowerCase()),
+);
+
+const bindingKey = (name: string, caseInsensitive: boolean) =>
+  caseInsensitive ? name.toLowerCase() : name;
+
+const checkedKey = (name: string, caseInsensitive: boolean, offset: number) => {
+  const key = bindingKey(name, caseInsensitive);
+  if ((caseInsensitive ? foldedPrintedNames : printedNames).has(key))
+    throw new ScriptStop("unsupported", offset);
+  return key;
+};
+
 interface ActionBindings {
   readonly registers: Map<number, string>;
   readonly limit: number | undefined;
   readonly references: Set<string>;
   readonly generatedNames: Set<string>;
   readonly unavailable: Set<string>;
-  readonly parameters: ReadonlySet<string>;
+  readonly parameters: ReadonlyMap<string, string>;
   readonly caseInsensitive: boolean;
   readonly actionEnd: number;
   readonly parent: ActionBindings | undefined;
 }
 
-const bindingKey = (name: string, caseInsensitive: boolean) =>
-  caseInsensitive ? name.toLowerCase() : name;
-
 const variable = (name: string, bindings: ActionBindings, offset: number) => {
-  if (printedNames.has(name)) throw new ScriptStop("unsupported", offset);
-  const key = bindingKey(name, bindings.caseInsensitive);
+  const key = checkedKey(name, bindings.caseInsensitive, offset);
   for (
     let scope: ActionBindings | undefined = bindings;
     scope;
@@ -100,10 +110,10 @@ const variable = (name: string, bindings: ActionBindings, offset: number) => {
         throw new ScriptStop("unsupported", offset);
       scope.references.add(key);
     }
-    if (scope.unavailable.has(name) || scope.unavailable.has(key))
-      throw new ScriptStop("unsupported", offset);
-    if (scope.parameters.has(key) || name === "this" || name === "arguments")
-      break;
+    if (scope.unavailable.has(key)) throw new ScriptStop("unsupported", offset);
+    const parameter = scope.parameters.get(key);
+    if (parameter !== undefined) return parameter;
+    if (key === "this" || key === "arguments") break;
   }
   return name;
 };
@@ -452,10 +462,7 @@ const bindingName = (
   offset: number,
   caseInsensitive: boolean,
 ) => {
-  if (
-    preloadNames.has(caseInsensitive ? name.toLowerCase() : name) ||
-    printedNames.has(name)
-  )
+  if (preloadNames.has(checkedKey(name, caseInsensitive, offset)))
     throw new ScriptStop("unsupported", offset);
   return name;
 };
@@ -506,7 +513,7 @@ const functionHeader = (
   }
   if (at + count * (code === 0x8e ? 2 : 1) + 2 > header.length)
     throw new ScriptStop("malformed", offset);
-  const params: string[] = [];
+  const parameters = new Map<string, string>();
   for (let i = 0; i < count; i++) {
     const slot = code === 0x8e ? reader.u8(at++) : 0;
     const raw = name();
@@ -515,17 +522,13 @@ const functionHeader = (
       offset,
       caseInsensitive,
     );
-    if (unavailable.has(bindingKey(param, caseInsensitive)))
+    const key = bindingKey(param, caseInsensitive);
+    if (parameters.has(key) || unavailable.has(key))
       throw new ScriptStop("unsupported", offset);
     if (slot) bind(slot, param);
-    params.push(param);
+    parameters.set(key, param);
   }
   if (at + 2 !== header.length) throw new ScriptStop("malformed", offset);
-  const parameters = new Set(
-    params.map((param) => bindingKey(param, caseInsensitive)),
-  );
-  if (parameters.size !== params.length)
-    throw new ScriptStop("unsupported", offset);
   return {
     length: reader.u16(at),
     bindings: {
@@ -537,7 +540,7 @@ const functionHeader = (
       generatedNames: new Set<string>(),
     },
     functionName,
-    signature: `function(${params.join(", ")})`,
+    signature: `function(${[...parameters.values()].join(", ")})`,
   };
 };
 
@@ -1019,7 +1022,7 @@ export const inferAvm1 = (
     return translate(0, bytes.length, 0, [], "script", {
       registers: new Map(),
       limit: globalRegisters.length - 1,
-      parameters: new Set(),
+      parameters: new Map(),
       unavailable: new Set(),
       references: new Set(),
       generatedNames: new Set(),
