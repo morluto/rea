@@ -15,6 +15,7 @@ interface JumpToTest {
   mark: number;
   body?: string;
   exit?: number;
+  named?: boolean;
 }
 
 interface Arm {
@@ -421,10 +422,29 @@ export class Avm2Branches {
       return;
     }
     if (this.#switch) {
-      if (op === 0x10 && this.#loop?.test === target && !this.#guardJoin) {
+      const enclosing = this.#loop;
+      if (
+        op === 0x10 &&
+        enclosing &&
+        target >= enclosing.test &&
+        !this.#guardJoin
+      ) {
+        const exits = target > enclosing.test;
+        if (exits) {
+          if (
+            target > enclosing.end ||
+            (enclosing.exit !== undefined && enclosing.exit !== target)
+          )
+            throw new ScriptStop("unsupported", source.offset);
+          enclosing.exit = target;
+          enclosing.named = true;
+        }
+        const statement = exits ? `break loop${enclosing.label};` : "continue;";
         if (parent?.end === input.offset && !parent.depth)
-          return source.emit("continue;");
-        if (!parent && this.#switch.continueToTest(input, target)) return;
+          return source.emit(statement);
+        if (!parent && this.#switch.jumpFromCase(input, target, statement))
+          return;
+        if (exits) throw new ScriptStop("unsupported", source.offset);
       }
       if (op === 0x10 && !parent) {
         if (this.#guardJoin)
@@ -448,7 +468,10 @@ export class Avm2Branches {
         if (source.statements.length > loop.mark) {
           const body = block(source.statements.splice(loop.mark).join("\n"));
           source.emit(`do ${body} while (${taken});`);
-        } else source.emit(`while (${taken}) ${loop.body}`);
+        } else {
+          const prefix = loop.named ? `loop${loop.label}: ` : "";
+          source.emit(`${prefix}while (${taken}) ${loop.body}`);
+        }
         this.#loops.pop();
         this.#switch = loop.enclosing;
         this.#label = undefined;

@@ -895,6 +895,12 @@ A guard or nested case that jumps directly to the test can use `continue`
 to skip the statements between the switch and the test. A final case can
 do this when an earlier case identifies the next instruction as the switch
 exit. The listing resumes the enclosing case there.
+
+If a jump leaves the loop as well as the switch, the listing names
+the loop. For example, `break loop4;` exits the loop whose bytecode
+label is at offset 4. A plain `break;` in the same case exits only the
+switch. The reader checks that the loop's conditional back edge ends
+exactly at the labeled break's target.
 A case can have a loop of its own. The loop body and test must both fit
 before the next case or shared exit, and the test must branch back to
 the loop's label.
