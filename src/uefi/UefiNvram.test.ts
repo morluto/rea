@@ -437,6 +437,23 @@ it("stops after max_stores EDK2 regions", () => {
   expect(limited.limitations.join(" ")).toContain("Stopped after 1 EDK2");
 });
 
+it("reports an EDK2 store signature cut before its header ends", () => {
+  const full = Buffer.alloc(0x80, 0xff);
+  guidBytes("ddcf3616-3275-4164-98b6-fe85707ffe7d").copy(full, 0);
+  full.writeUInt32LE(0x100, 16);
+  full.writeUInt8(0x5a, 20);
+  full.writeUInt8(0xfe, 21);
+  const image = full.subarray(0, 20);
+
+  const scan = scanEdk2VariableStores(image, 8);
+  expect(scan.stores).toEqual([]);
+  expect(scan.coverage).toBe("partial");
+  expect(scan.absent).toBe(false);
+  expect(scan.limitations).toEqual([
+    "EDK2 gEfiVariableGuid signature at 0x0 is truncated: 20 of 28 variable-store header bytes are present.",
+  ]);
+});
+
 it("keeps a truncated EDK2 store header with readable variables and partial coverage", () => {
   const full = Buffer.alloc(0x80, 0xff);
   guidBytes("ddcf3616-3275-4164-98b6-fe85707ffe7d").copy(full, 0);
