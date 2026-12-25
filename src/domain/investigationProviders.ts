@@ -70,6 +70,12 @@ export const DWARF_UNITS_PROVIDER = Object.freeze({
   version: "1",
 } as const);
 
+export const DELPHI_MAP_PROVIDER = Object.freeze({
+  id: "rea-delphi-map",
+  name: "REA Delphi MAP parser",
+  version: "1",
+} as const);
+
 export const NATIVE_TOOLCHAIN_PROVIDER = Object.freeze({
   id: "rea-native-toolchain",
   name: "REA native toolchain marker search",

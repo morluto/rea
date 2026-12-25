@@ -59,6 +59,10 @@ structures keeps the known fields. `undecoded_file_header_bytes` and
 limitation reports the omitted byte count when that extension is longer. Bytes
 after the declared chunks are counted in `trailing_bytes`.
 
+Undecoded file or chunk header bytes make coverage `unknown`. The expanded
+`image.raw` remains available. If the image has no chunks, `chunk_header_size`
+still records the declared width and `undecoded_chunk_header_bytes` is zero.
+
 ## Expansion
 
 The image has one child, `image.raw`, written in chunk order:

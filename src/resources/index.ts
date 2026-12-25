@@ -62,7 +62,10 @@ export {
   sameArtifactEntry,
   sameArtifactSourceIdentity,
 } from "./ArtifactReader.js";
-export { artifactReaderLimitFailure } from "./ArtifactReaderLimits.js";
+export {
+  artifactReaderLimitFailure,
+  zipPackageConstraint,
+} from "./ArtifactReaderLimits.js";
 export type {
   ArtifactEntry,
   ArtifactFixedLimit,
@@ -120,6 +123,7 @@ export {
   writeTextParts,
 } from "./TextFileWrite.js";
 export {
+  admittedByteSource,
   assertStableArtifactState,
   completedStableArtifact,
   completedStableArtifactStream,

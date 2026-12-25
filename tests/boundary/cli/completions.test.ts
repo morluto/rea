@@ -220,6 +220,23 @@ it("still removes actual global options before resolving the pending flag", () =
   ).toEqual(["raw-binary"]);
 });
 
+it("signals Zsh filename fallback to hooks that request it after a terminator", () => {
+  const words = ["rea", "instructions", "--", "--nonexistent"];
+  const transport = { _COMPLETE_ZSH_FILE_FALLBACK: "1" };
+  expect(completionOutput("zsh", words)).toBe("");
+  expect(completionOutput("zsh", words, 3, transport)).toBe(
+    ":rea-file-fallback",
+  );
+  expect(
+    completionOutput(
+      "zsh",
+      ["rea", "instructions", "--procedure", "--", "--format=j"],
+      4,
+      transport,
+    ),
+  ).toBe("--format=json\n--format=jsonl");
+});
+
 it("completes whole-word inline values with their option spelling", () => {
   expect(
     JSON.parse(
@@ -620,6 +637,8 @@ done
         "rea inspect-byte-entropy --for\ty",
         "rea inspect-byte-ent",
         "rea inspect-byte-entropy --nonexistent",
+        "rea instructions --procedure -- --nonexistent",
+        "rea inspect-byte-entropy -- --nonexistent",
       ],
       {
         cwd: workspace.root,
@@ -641,6 +660,8 @@ done
       "rea|inspect-byte-entropy|--format|yaml",
       "rea|inspect-byte-entropy",
       "rea|inspect-byte-entropy|--nonexistent",
+      "rea|instructions|--procedure|--|--nonexistent",
+      "rea|inspect-byte-entropy|--|--nonexistent-file.txt",
     ]);
   },
 );
