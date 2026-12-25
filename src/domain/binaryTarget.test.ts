@@ -28,6 +28,7 @@ describe("executable header parsing", () => {
     [thinMach(0xcefaedfe, 0x0200000c), "mach-o", "arm64_32"],
     [pe(0x8664), "pe", "x86_64"],
     [pe(0xaa64), "pe", "arm64"],
+    [pe(0x01a6), "pe", "sh4"],
   ] as const)("parses metadata for %s", (bytes, format, architecture) => {
     const result = parseExecutableHeader(bytes, "arm64");
     expect(result.ok && result.value).toMatchObject({ format, architecture });
@@ -132,6 +133,10 @@ describe("executable header parsing", () => {
     ],
     [fat([0x00000012]), "FAT binary declares no supported Mach-O architecture"],
     [pe(0xffff), "unsupported PE architecture (COFF machine 0xffff)"],
+    [pe(0x01a2), "unsupported PE architecture (COFF machine 0x01a2)"],
+    [pe(0x01a3), "unsupported PE architecture (COFF machine 0x01a3)"],
+    [pe(0x01a4), "unsupported PE architecture (COFF machine 0x01a4)"],
+    [pe(0x01a8), "unsupported PE architecture (COFF machine 0x01a8)"],
   ] as const)(
     "rejects malformed, truncated, or unsupported metadata (%#)",
     (bytes, error) => {

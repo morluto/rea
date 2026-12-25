@@ -243,6 +243,14 @@ it("reads DllCharacteristics from the optional header", () => {
   });
 });
 
+it("reports SH4 PE machine 0x01a6 as sh4", () => {
+  expect(readPeImage(pe(0x01a6))).toMatchObject({
+    pe_machine: 0x01a6,
+    architecture: "sh4",
+    bits: 32,
+  });
+});
+
 it.each([0xffff, 0x8664 ^ 0x7b79])(
   "retains raw unknown machine %s without managed override proof",
   (machine) => {

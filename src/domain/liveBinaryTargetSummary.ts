@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   BINARY_ARCHITECTURES,
   HEADER_ARCHITECTURE_EXCLUSIONS,
+  PE_ONLY_ARCHITECTURES,
   RAW_ONLY_ARCHITECTURES,
 } from "./binaryTargetTypes.js";
 import { digestSchema } from "./digests.js";
@@ -37,6 +38,7 @@ export const liveBinaryTargetSummaryVariants = [
     format: z.literal("elf"),
     architecture: architectureSchema.exclude([
       ...RAW_ONLY_ARCHITECTURES,
+      ...PE_ONLY_ARCHITECTURES,
       "arm64_32",
     ]),
   }),
@@ -47,8 +49,16 @@ export const liveBinaryTargetSummaryVariants = [
   }),
   z.object({
     ...executable,
-    format: z.enum(["mach-o-universal", "pe", "dos-mz", "dos-com"]),
+    format: z.enum(["mach-o-universal", "dos-mz", "dos-com"]),
     architecture: headerArchitectureSchema,
+  }),
+  z.object({
+    ...executable,
+    format: z.literal("pe"),
+    architecture: z.enum([
+      ...headerArchitectureSchema.options,
+      ...PE_ONLY_ARCHITECTURES,
+    ]),
   }),
   z.object({
     ...executable,
