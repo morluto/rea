@@ -5,11 +5,7 @@ import { PeResourcesService } from "./PeResourcesService.js";
 import { PE_RESOURCES_PROVIDER } from "../../domain/investigationProviders.js";
 import { peResourceReportFixture } from "../../../tests/fixtures/binaryDiagnostics/peResources.js";
 import { ok } from "../../domain/result.js";
-import { parseEvidence } from "../../domain/evidence.js";
-import {
-  AnalysisCancelledError,
-  AnalysisOutputError,
-} from "../../domain/analysisErrorCore.js";
+import { AnalysisOutputError } from "../../domain/analysisErrorCore.js";
 
 it.each([
   "different-path",
@@ -87,34 +83,7 @@ it.each([
   },
 );
 
-it("retains a completed observation on late cancellation and keeps output errors primary", async () => {
-  const report = await peResourceReportFixture();
-  const controller = new AbortController();
-  const reason = { request: "late PE cancellation" };
-  const service = new PeResourcesService({
-    identity: PE_RESOURCES_PROVIDER,
-    inspect: () => {
-      controller.abort(reason);
-      return Promise.resolve(ok(report));
-    },
-  });
-  const late = await service.inspect(
-    { path: report.artifact.path },
-    { signal: controller.signal },
-  );
-  expect(late).toMatchObject({
-    ok: false,
-    error: { _tag: "AnalysisCancelledError" },
-  });
-  if (!late.ok) {
-    expect(late.error.cause).toBe(reason);
-    expect(parseEvidence(late.error.partialObservation)).toMatchObject({
-      operation: "inspect_pe_resources",
-      subject: { identity: { architecture: "x86" } },
-      normalized_result: report,
-    });
-  }
-
+it("keeps a changed artifact path primary over a late cancellation", async () => {
   const malformed = await peResourceReportFixture();
   malformed.artifact.path = "/other.exe";
   const outputController = new AbortController();

@@ -25,12 +25,16 @@ const reservedGlobals = new Set(["undefined", "NaN", "Infinity"]);
 const conversion = (input: AbcCursor) =>
   conversions.get(input.reader.bytes[input.offset]!);
 
+export const storesLocal = (opcode: number | undefined) =>
+  opcode === 0x63 || opcode === 0xd5 || opcode === 0xd6 || opcode === 0xd7;
+
 export class Avm2Locals {
   readonly #inlineWrites = new Set<string>();
   readonly #names = new Map<number, string>([[0, "this"]]);
   readonly #bindings = new Set<string>();
   readonly #references = new Set<string>();
   #savedRegister: number | undefined;
+  #initializer: { receiver: string; index: number; end: number } | undefined;
   #hidden: number | undefined;
 
   constructor(
@@ -65,7 +69,19 @@ export class Avm2Locals {
     }
   }
 
-  beginInstruction() {
+  get stackDepth() {
+    return this.source.stack.length + (this.#initializer ? 1 : 0);
+  }
+
+  beginInstruction(op: number) {
+    if (
+      this.#initializer &&
+      (this.source.offset >= this.#initializer.end ||
+        op === 0x03 ||
+        op === 0x47 ||
+        op === 0x48)
+    )
+      throw new ScriptStop("unsupported", this.source.offset);
     if (this.#inlineWrites.size && !this.source.stack.length)
       this.#inlineWrites.clear();
   }
@@ -171,12 +187,39 @@ export class Avm2Locals {
     this.#names.delete(index);
   }
 
-  assign(index: number, conditional: boolean) {
+  finishInitializer(op: number, offset: number, guardEnd: number | undefined) {
+    const pending = this.#initializer;
+    if (!pending || pending.end !== offset) return;
+    const { stack } = this.source;
+    if (
+      op !== 0x68 ||
+      guardEnd !== offset ||
+      stack.length !== 1 ||
+      stack[0]?.known !== "local" ||
+      stack[0].text !== this.read(pending.index)
+    )
+      throw new ScriptStop("unsupported", this.source.offset);
+    stack.unshift({ text: pending.receiver, known: "local" });
+    this.#initializer = undefined;
+  }
+
+  assign(index: number, conditional: boolean, guardEnd?: number) {
     const existing = this.#lookup(index);
     const value = this.source.pop();
     if (index === 0) throw new ScriptStop("unsupported", this.source.offset);
     this.checkCatchWrite(index);
     if (existing !== undefined) {
+      const { stack } = this.source;
+      if (
+        guardEnd !== undefined &&
+        !this.#initializer &&
+        !this.limits.guarded &&
+        stack.length === 1 &&
+        stack[0]?.known === "lexical"
+      ) {
+        const receiver = this.#captureReceiver(this.source.pop().text);
+        this.#initializer = { receiver, index, end: guardEnd };
+      }
       this.source.emit(`${existing} = ${value.text};`);
       return;
     }
@@ -248,7 +291,7 @@ export class Avm2Locals {
   emitPropertyWrite(
     statement: string,
     input: AbcCursor,
-    readIndex: () => void,
+    readSavedUse: () => void,
   ) {
     const index = this.#savedRegister;
     this.#savedRegister = undefined;
@@ -262,13 +305,13 @@ export class Avm2Locals {
     for (const item of pending) source.stack.push(item);
     source.push(this.read(index), "local");
     if (pending[0]!.literal !== undefined) {
-      if (pending.length % 2 === 0) return readIndex();
+      if (pending.length % 2 === 0) return readSavedUse();
       const next = input.reader.bytes[input.offset];
       if (next === 0x55 || next === 0x2c) return;
     }
     if (pending.length !== 1)
       throw new ScriptStop("unsupported", source.offset);
-    readIndex();
+    readSavedUse();
   }
 
   #captureFields(held: ScriptValue[]) {
@@ -291,6 +334,35 @@ export class Avm2Locals {
       : `(${this.lexical("Number")}(${value}) ${delta} 1)`;
   }
 
+  #saveOperand(value: ScriptValue, index: number): ScriptValue {
+    if (value.scope || value.namespace)
+      throw new ScriptStop("unsupported", this.source.offset);
+    const name = `operand${this.#methodOffset}_${index}`;
+    this.#declare(name, value.text);
+    return { text: name, known: "local" };
+  }
+
+  #assignCopy(
+    value: ScriptValue,
+    index: number,
+    conditional: boolean,
+    converted: string | undefined,
+    update: NumericUpdate | undefined,
+  ) {
+    const source = this.source;
+    let saved: string | undefined;
+    if (converted !== undefined || update) {
+      saved = `saved${this.#methodOffset}`;
+      this.#declare(saved, value.text);
+      const copy = update ? this.updatedValue(saved, update) : saved;
+      source.push(
+        converted === undefined ? copy : `${this.lexical(converted)}(${copy})`,
+      );
+    } else source.stack.push(value);
+    this.assign(index, conditional);
+    return saved ?? this.read(index);
+  }
+
   duplicateForStore(
     input: AbcCursor,
     writeProperty: (op: number) => void,
@@ -299,6 +371,31 @@ export class Avm2Locals {
     const source = this.source;
     const value = source.pop();
     const prefix = source.stack;
+    const bytes = input.reader.bytes;
+    const update = stackUpdates.get(bytes[input.offset]!);
+    if (update) input.byte();
+    const converted = conversion(input);
+    const identity = bytes[input.offset] === 0x82;
+    if (converted !== undefined || identity) input.byte();
+    const index = this.#register(input, "write");
+    const existing = this.#lookup(index);
+    const next = bytes[input.offset];
+    if (
+      (next === 0x41 && prefix.length >= 2) ||
+      (next === 0x42 && prefix.length >= 1)
+    ) {
+      if (conditional || existing === undefined)
+        throw new ScriptStop("unsupported", source.offset);
+      const held = prefix
+        .splice(0)
+        .map((operand, i) => this.#saveOperand(operand, i));
+      const result = this.#assignCopy(value, index, false, converted, update);
+      for (const operand of held) prefix.push(operand);
+      source.push(result, "local");
+      return;
+    }
+    if (prefix.length && (update || identity))
+      throw new ScriptStop("unsupported", source.offset);
     const scoped = prefix.every((item) => item.scope !== undefined);
     const chained = scoped && prefix.length === 2;
     const storeTarget = prefix.at(-1);
@@ -312,20 +409,6 @@ export class Avm2Locals {
         (!scoped && prefix.some((item) => item.known !== "local")))
     )
       throw new ScriptStop("unsupported", source.offset);
-    const bytes = input.reader.bytes;
-    const update = prefix.length
-      ? undefined
-      : stackUpdates.get(bytes[input.offset]!);
-    if (update) input.byte();
-    const converted = conversion(input);
-    if (
-      converted !== undefined ||
-      (!prefix.length && bytes[input.offset] === 0x82)
-    )
-      input.byte();
-    const index = this.#register(input, "write");
-    const existing = this.#lookup(index);
-    const next = bytes[input.offset];
     if (conditional || (prefix.length && existing !== undefined)) {
       if (
         existing === undefined ||
@@ -369,9 +452,7 @@ export class Avm2Locals {
     }
     for (const [i, item] of held.entries()) {
       if (item.known === "local" && this.#inlineWrites.has(item.text)) {
-        const operand = `operand${this.#methodOffset}_${i}`;
-        this.#declare(operand, item.text);
-        held[i] = { text: operand, known: "local" };
+        held[i] = this.#saveOperand(item, i);
         continue;
       }
       const scope = item.scope;
@@ -380,16 +461,13 @@ export class Avm2Locals {
       this.#declare(target, item.text || this.scopeExpression(scope));
       held[i] = { text: target, scope };
     }
-    let saved: string | undefined;
-    if (converted !== undefined || update) {
-      saved = `saved${this.#methodOffset}`;
-      this.#declare(saved, value.text);
-      const copy = update ? this.updatedValue(saved, update) : saved;
-      source.push(
-        converted === undefined ? copy : `${this.lexical(converted)}(${copy})`,
-      );
-    } else source.stack.push(value);
-    this.assign(index, conditional);
+    const result = this.#assignCopy(
+      value,
+      index,
+      conditional,
+      converted,
+      update,
+    );
     if (chained) {
       source.stack.push(held.pop()!);
       source.push(this.read(index), "local");
@@ -397,7 +475,7 @@ export class Avm2Locals {
       this.#transfer(input, index);
     }
     for (const item of held) source.stack.push(item);
-    source.push(saved ?? this.read(index), "local");
+    source.push(result, "local");
   }
 
   updateNumeric(
@@ -443,16 +521,7 @@ export class Avm2Locals {
       ) {
         left = `left${this.#methodOffset}`;
         this.#declare(left, source.pop().text);
-      } else if (
-        source.stack.length ||
-        !(
-          next === 0x48 ||
-          next === 0x63 ||
-          next === 0xd5 ||
-          next === 0xd6 ||
-          next === 0xd7
-        )
-      )
+      } else if (source.stack.length || !(next === 0x48 || storesLocal(next)))
         throw new ScriptStop("unsupported", source.offset);
       saved = `saved${this.#methodOffset}`;
       this.#declare(saved, name);

@@ -160,7 +160,12 @@ To test the module from a REA checkout without changing your system, run
 guest with 3 GiB of RAM. It runs setup twice as an ordinary user, starts
 the saved MCP command with an empty tool search path, inspects an ELF file
 and checks that updates stay with Nix. A second user checks the per-user
-launcher. The first run can download the NixOS system and QEMU. Software
+launcher. A third user runs setup through a temporary symlink, removes
+it and runs `nix profile upgrade rea` against a local test flake. The
+saved commands must still work after the upgrade and rollback. The
+guest uses `--impure` to select prebuilt packages from its offline store.
+A normal installation does not need that flag.
+The first run can download the NixOS system and QEMU. Software
 emulation works when KVM is unavailable.
 
 ### Home Manager
@@ -2310,7 +2315,8 @@ export REA_GHIDRA_DISABLED_ANALYZERS="Objective-C Message Analyzer"
 ```
 
 The value is a comma-separated list of exact Ghidra analyzer names. A pre-script
-disables each name before auto-analysis, the analysis profile records the
+disables each name before analysis seeds are applied and before auto-analysis, so
+seeded functions do not run it either. The analysis profile records the
 override in `analyzer_preset` (for example
 `ghidra-default+disabled:Objective-C Message Analyzer`), and a session fails to
 open when its committed profile and the setting differ. A name starts with an
@@ -2432,7 +2438,8 @@ The Linux/macOS launch sets `-XX:ParallelGCThreads=2` and
 `-XX:CICompilerCount=2`; the supported Windows headless script also sets these
 counts. These constrain particular JVM thread pools, not all analysis threads
 or CPU usage. REA does not pass Ghidra's `-max-cpu` option or expose a general
-Ghidra CPU limit. When needed, apply host CPU affinity and scheduling controls
+Ghidra CPU limit. For MIPS programs it sets one analysis thread to
+[keep results repeatable](../providers/ghidra-mips.md#repeatable-results). When needed, apply host CPU affinity and scheduling controls
 to the REA process and verify the resulting JVM's affinity. Select CPUs allowed
 on the host; do not assume CPU numbers from another machine are valid.
 

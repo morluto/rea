@@ -9,7 +9,10 @@ import {
 } from "../../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { inspectViewBundleArgs } from "../../support/cli/inspectEvidenceView.js";
-import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
+import {
+  connectLocalToolsMcp,
+  lazyLocalToolsMcp,
+} from "../../fixtures/localToolsMcp.js";
 import {
   expectAdapterErrorParity,
   parseMcpToolError,
@@ -27,6 +30,8 @@ import {
   parseEvidenceBundle,
 } from "../../../src/domain/evidenceBundle.js";
 import { nativeFunctionMatchingSchema } from "../../../src/domain/native/functionMatching.js";
+
+const sharedMcp = lazyLocalToolsMcp();
 
 const reference = (evidence_id: string) => ({
   kind: "retained-evidence",
@@ -429,7 +434,7 @@ cliTest(
   async () => {
     const fixture = await createMatchingFixture();
     const { left, right, leftDetails, root, importedPath } = fixture;
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     const importedSources = await call("import_evidence_bundle", {
       path: importedPath,
     });
@@ -548,7 +553,7 @@ cliTest(
       bundlePath,
       JSON.stringify(createEvidenceBundle([left, right])),
     );
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     for (const field of [
       "left",
       "right",
@@ -676,7 +681,7 @@ cliTest(
       bundlePath,
       JSON.stringify(createEvidenceBundle([left, right, ...reads])),
     );
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     const imported = await call("import_evidence_bundle", { path: bundlePath });
     expect(imported.isError, JSON.stringify(imported)).not.toBe(true);
     const input = {
@@ -1037,7 +1042,7 @@ cliTest(
       path,
       JSON.stringify(createEvidenceBundle([left, right, info, ...reads])),
     );
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     const imported = await call("import_evidence_bundle", { path });
     expect(imported.isError, JSON.stringify(imported)).not.toBe(true);
     const result = await call("match_native_functions", {
@@ -1133,7 +1138,7 @@ cliTest(
         limitations: ["x".repeat(1_100_000)],
       },
     );
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     const match = await call("match_native_functions", {
       left,
       right,

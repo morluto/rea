@@ -151,10 +151,10 @@ it or require another human sign-off. AI agents must leave human declarations to
 the human owner and must not attest to a human review on their behalf.
 
 Maintainers review the **Author readiness** declaration in the PR body. PRs
-authored by @morluto, @kaoru0822-kitauji, @N0zoM1z0, @gensokyo-dev, or
-@vincentkoc are exempt from the declaration. Their human ownership, review,
-and evidence responsibilities above still apply. Existing PRs can copy the
-**Author readiness** section from the current template.
+authored by @morluto, @kaoru0822-kitauji, @N0zoM1z0, @gensokyo-dev,
+@vincentkoc, or @mvanhorn are exempt from the declaration. Their human
+ownership, review, and evidence responsibilities above still apply. Existing
+PRs can copy the **Author readiness** section from the current template.
 
 When an open PR may overlap another open change or a recently landed fix, note
 the related PR, issue, or commit in the description or a comment as soon as the
@@ -286,6 +286,18 @@ tools and compile a native module against the pinned headers, run
 system=$(nix eval --impure --raw --expr builtins.currentSystem)
 nix build --no-link -L ".#checks.$system.toolchain" ".#checks.$system.native-addon"
 ```
+
+The [Nix workflow](.github/workflows/nix.yml) runs on x86_64 and aarch64
+Linux for pull requests that change the flake, its toolchain and dependency
+pins, or the profile launcher. Each runner checks the flake and boots the
+[NixOS guest](docs/getting-started/installation.md#declarative-nixos-installation).
+It also builds Home Manager activation packages with REA disabled, enabled
+and overridden. Run that check separately with `nix build --no-link -L
+--file nix/test-home-manager.nix`. The test pins Home Manager independently
+of the user-facing flake. It checks the generated profile and leaves your
+own Home Manager configuration untouched.
+
+For other changes, run the workflow manually on the branch you want to check.
 
 When updating Node.js, replace both Linux archive names and hashes in
 `nix/node-archives.json` using the

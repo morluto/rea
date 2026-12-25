@@ -63,6 +63,10 @@ export interface FitStructure {
   readonly extent: number;
   readonly trailingPaddingLengths: readonly number[];
   readonly interiorGaps: readonly FitInteriorGap[];
+  readonly memoryReservations: {
+    readonly count: number;
+    readonly firstOffset: number;
+  } | null;
 }
 
 interface FitLayout {
@@ -623,6 +627,7 @@ export const readFitStructure = (
     structureLimitations,
     unassignedLimitations,
   } = parseFit(fdt, path);
+  const firstReservation = tree.reservations[0];
   const byPath = new Map(tree.nodes.map((node) => [node.path, node]));
   const children = groupByNonNullKey(tree.nodes, ({ parent }) => parent);
   const root = byPath.get("/");
@@ -650,6 +655,13 @@ export const readFitStructure = (
     images,
     limitations: facts.limitations,
     unassignedLimitations,
+    memoryReservations:
+      firstReservation === undefined
+        ? null
+        : {
+            count: tree.reservations.length,
+            firstOffset: firstReservation.offset,
+          },
     ...extent,
     metadata: {
       kind: "fit",

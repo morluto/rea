@@ -25,6 +25,7 @@ import { baml, bamlDocument, knownType } from "../../../fixtures/baml.js";
 import { createSqliteDatabaseFixture } from "../../../fixtures/sqlite/database.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 import { evtxLog } from "../../../fixtures/evtxLog.js";
+import { netTrace } from "../../../fixtures/netTrace.js";
 import { buildFv } from "../../../fixtures/uefiImage.js";
 import { createDirectAnalysis } from "../../../../src/composition/directAnalysis.js";
 import { debPackageFixture } from "../../../../src/deb/DebPackage.fixture.js";
@@ -120,6 +121,12 @@ it.each([
     create: writeBytes("capture.data", () => evtxLog(1)),
     format: "evtx",
     operation: "inspect_evtx_archive",
+  },
+  {
+    name: "a .NET trace under a misleading extension",
+    create: writeBytes("capture.data", () => netTrace(1)),
+    format: "nettrace",
+    operation: "inspect_nettrace",
   },
   {
     name: "a Windows shortcut",

@@ -8,12 +8,28 @@ The package owns the artifact path. The loader checks the package version,
 ABI, Node-API compatibility, PE architecture, and SHA-256 before loading it.
 There is no environment override for loading an arbitrary native module.
 
+The loader keeps a verified copy of the addon at
+`~/.rea/cache/native/windows/<digest>/rea-windows-x64.node`. Before loading
+it, REA checks that your account owns the Windows cache folder, the digest
+folder and the copy, and that only your account and SYSTEM have access. REA
+refuses to repair permissions if it cannot confirm ownership or if the repair
+could affect unrelated files. Packaged helper processes use the same copy. Native
+`loaded_image_verify` ties the loaded module to that copy by file identity
+before authority is granted. `rea uninstall --purge-data` removes the folder with
+the rest of `~/.rea/cache` once no REA process is running; deleting it by hand
+is safe.
+
 ## Build
 
 The artifact lane requires Linux, MinGW-w64 `x86_64-w64-mingw32-g++`,
 `x86_64-w64-mingw32-dlltool`, and `tar`. It never installs these commands.
 Node-API headers are reused from the build cache or downloaded from the
 pinned official Node release with its published SHA-256 checked.
+
+Run the build with the same toolchain when comparing two checkouts. The linker
+uses a repository-relative output name when choosing the preferred image base,
+so the checkout path does not change the addon digest. To compare both builds,
+check `artifactSha256` in each `build/manifest.json`.
 
 ```sh
 npm run build:windows-native
@@ -143,8 +159,12 @@ The private-directory check must succeed in the environment that will run REA.
   requested path, size, and digest observations are preserved separately.
 - New runtime roots and private child objects are created relative to admitted
   parent handles with `NtCreateFile`. A protected DACL and current-user owner
-  are installed at creation. Readback permits exactly the current user and SYSTEM. Child
-  files inherit this boundary; private files are also checked by handle.
+  are installed at creation. A creation that succeeds while Windows drops the
+  protection flag is repaired: the same two-trustee DACL is re-applied with
+  `PROTECTED_DACL_SECURITY_INFORMATION` and read back before the object is
+  used, and a readback that still allows inheritance is refused. Readback
+  permits exactly the current user and SYSTEM. Child files inherit this
+  boundary; private files are also checked by handle.
 - Snapshots stream through a 64 KiB buffer on a Node async worker. Cancellation
   is checked between reads, cleanup waits for settlement, and the digest
   commits to the bytes written. Descriptor and snapshot handles remain held

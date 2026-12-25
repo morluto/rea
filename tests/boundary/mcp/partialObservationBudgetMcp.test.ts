@@ -1,8 +1,9 @@
 import { randomBytes } from "node:crypto";
+import type { Client } from "@modelcontextprotocol/client";
 import { writeFile } from "node:fs/promises";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { inspectAnalysisView } from "../../../src/application/analysisView/AnalysisViewService.js";
 import { publishCliAnalysisEvidence } from "../../../src/cli/analysisEvidenceDelivery.js";
@@ -22,8 +23,11 @@ import {
   MINIMUM_AGENT_RESULT_BUDGET_BYTES,
 } from "../../../src/domain/analysisResourceLimits.js";
 import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
+import * as jsonSerialization from "../../../src/domain/jsonSerialization.js";
 import type { JsonValue } from "../../../src/domain/jsonValue.js";
 import { err, ok } from "../../../src/domain/result.js";
+import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
+import { createDeferred } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { connectBudgetedLayout } from "./budgetedLayout.js";
@@ -89,6 +93,16 @@ const pageText = (evidence: Evidence) => {
   return { text, next: coverage.next_offset };
 };
 
+const setAgentBudget = async (client: Client, value: number) => {
+  const updated = await client.callTool({
+    name: "update_analysis_settings",
+    arguments: {
+      changes: [{ setting: AGENT_RESULT_BUDGET_SETTING, action: "set", value }],
+    },
+  });
+  expect(updated.isError).not.toBe(true);
+};
+
 it("delivers an over-budget partial observation as its summary with a cursor on MCP, never budgeting the failure facts", async () => {
   let partial: Evidence | undefined;
   const { client, target } = await connectBudgetedLayout(
@@ -98,18 +112,7 @@ it("delivers an over-budget partial observation as its summary with a cursor on 
         ? ok(layout)
         : err(stoppedWith(partial, "inspect_binary_layout")),
   );
-  const setBudget = async (value: number) => {
-    const updated = await client.callTool({
-      name: "update_analysis_settings",
-      arguments: {
-        changes: [
-          { setting: AGENT_RESULT_BUDGET_SETTING, action: "set", value },
-        ],
-      },
-    });
-    expect(updated.isError).not.toBe(true);
-  };
-  await setBudget(MINIMUM_AGENT_RESULT_BUDGET_BYTES);
+  await setAgentBudget(client, MINIMUM_AGENT_RESULT_BUDGET_BYTES);
   const complete = await client.callTool({
     name: "inspect_binary_layout",
     arguments: { ...target, detail: "complete" },
@@ -172,7 +175,7 @@ it("delivers an over-budget partial observation as its summary with a cursor on 
       arguments: { ...target, detail: "complete" },
     }),
   ).error as unknown as Failure;
-  await setBudget(MAXIMUM_AGENT_RESULT_BUDGET_BYTES);
+  await setAgentBudget(client, MAXIMUM_AGENT_RESULT_BUDGET_BYTES);
   const fitting = parseMcpToolError(
     await client.callTool({ name: "inspect_binary_layout", arguments: target }),
   ).error as unknown as Failure;
@@ -217,6 +220,97 @@ const entropyEvidence = async (bytes: number): Promise<Evidence> => {
   return inspected.value;
 };
 
+it.each(["partial observation", "failure report"] as const)(
+  "stops sizing a retained %s when the MCP call is cancelled",
+  async (kind) => {
+    const operation = "inspect_binary_layout";
+    const failure =
+      kind === "partial observation"
+        ? stoppedWith(await entropyEvidence(1024 * 1024), operation)
+        : new AnalysisResourceConstraintError(
+            operation,
+            "capacity",
+            "The fixture stopped with a large report.",
+            { diagnostic: "fixture".repeat(40_000) },
+          );
+    const inspect = () => err(failure);
+    const budget =
+      kind === "partial observation"
+        ? 32 * 1024
+        : MINIMUM_AGENT_RESULT_BUDGET_BYTES;
+    const reference = await connectBudgetedLayout("reference", inspect);
+    await setAgentBudget(reference.client, budget);
+    const control = await reference.client.callTool({
+      name: operation,
+      arguments: reference.target,
+    });
+    expect(parseMcpToolError(control).error.code).toBe("resource_constraint");
+    const link = control.content.find((part) => part.type === "resource_link");
+    if (link?.type !== "resource_link" || link.size === undefined)
+      throw new Error("Expected a complete Evidence resource link");
+    const resource = { uri: link.uri };
+    const options = { cacheMode: "bypass" } as const;
+    const complete = await reference.client.readResource(resource, options);
+    const contents = complete.contents[0];
+    if (!contents || !("text" in contents))
+      throw new Error("Expected the complete Evidence JSON");
+    const record = parseEvidence(JSON.parse(contents.text));
+    expect(record.operation).toBe(
+      kind === "partial observation"
+        ? "inspect_byte_entropy"
+        : "mcp_tool_error",
+    );
+    expect(link.size).toBeGreaterThan(128 * 1024);
+    const subject = await connectBudgetedLayout(
+      "cancelled",
+      inspect,
+      new ToolResultDelivery(Math.floor(link.size * 1.75) + 1024),
+    );
+    await setAgentBudget(subject.client, budget);
+    const controller = new AbortController();
+    const scanFinished = createDeferred<boolean>();
+    const jsonParts = jsonSerialization.jsonParts;
+    const serialize = vi.spyOn(jsonSerialization, "jsonParts");
+    serialize.mockImplementation(function* (value, pretty) {
+      if (
+        value === null ||
+        typeof value !== "object" ||
+        !("evidence_id" in value) ||
+        value.evidence_id !== record.evidence_id
+      ) {
+        yield* jsonParts(value, pretty);
+        return;
+      }
+      setImmediate(() => controller.abort());
+      let exhausted = false;
+      try {
+        yield* jsonParts(value, pretty);
+        exhausted = true;
+      } finally {
+        scanFinished.resolve(exhausted);
+      }
+    });
+    try {
+      const outcome = await subject.client
+        .callTool(
+          { name: operation, arguments: subject.target },
+          { signal: controller.signal },
+        )
+        .then(
+          () => "fulfilled",
+          () => "rejected",
+        );
+      expect(await scanFinished.promise).toBe(false);
+      expect(outcome).toBe("rejected");
+    } finally {
+      serialize.mockRestore();
+    }
+    expect(await subject.client.readResource(resource, options)).toEqual(
+      complete,
+    );
+  },
+);
+
 it("delivers an over-budget partial observation as its summary on the CLI, with the bundle or the rerun arguments", async () => {
   const large = await entropyEvidence(1024 * 1024);
   const publish = (partial: Evidence, evidenceOutput?: string) =>
@@ -233,7 +327,7 @@ it("delivers an over-budget partial observation as its summary on the CLI, with 
         detail: undefined,
         evidenceOutput,
       },
-    ) as Promise<unknown> as Promise<Failure>;
+    ).then(({ value }) => value) as Promise<unknown> as Promise<Failure>;
 
   const unretained = await withCliResultControls(async () => {
     const output = await publish(large);
@@ -304,20 +398,22 @@ it("keeps the paging call when a summarized partial's bundle commits but its cle
   syncBuiltinESMExports();
   let failure: Failure;
   try {
-    failure = (await publishCliAnalysisEvidence(
-      {
-        ok: false,
-        error: projectAnalysisError(
-          stoppedWith(large, "inspect_byte_entropy"),
-        ) as unknown as JsonValue,
-      },
-      {
-        operation: "inspect_byte_entropy",
-        signal: new AbortController().signal,
-        detail: undefined,
-        evidenceOutput: bundle,
-      },
-    )) as unknown as Failure;
+    failure = (
+      await publishCliAnalysisEvidence(
+        {
+          ok: false,
+          error: projectAnalysisError(
+            stoppedWith(large, "inspect_byte_entropy"),
+          ) as unknown as JsonValue,
+        },
+        {
+          operation: "inspect_byte_entropy",
+          signal: new AbortController().signal,
+          detail: undefined,
+          evidenceOutput: bundle,
+        },
+      )
+    ).value as unknown as Failure;
   } finally {
     fs.rmdir = rmdir;
     syncBuiltinESMExports();

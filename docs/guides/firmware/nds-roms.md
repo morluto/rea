@@ -2,9 +2,9 @@
 
 `inspect-artifact` and `extract-artifact` read a Nintendo DS cartridge ROM
 (`.nds`) offline. The ROM is inventoried as a container. Its root
-`format_metadata` (`kind: "nds"`) holds the cartridge header facts, and each
-CPU binary, declared banner, overlay file and filesystem file is a member
-that can be hashed, classified and extracted. Nothing is decrypted,
+`format_metadata` (`kind: "nds"`) holds the cartridge header facts, and the
+ARM9 and ARM7 binaries, declared banner, overlay files and filesystem files
+are members that can be hashed, classified and extracted. Nothing is decrypted,
 decompressed or executed.
 
 The format has no magic number. Detection reads the header, so the file name
@@ -91,7 +91,8 @@ match the `banner.bin` occurrence to its inventory node by `artifact_id`.
 ## Ranges that disagree with the file
 
 Coverage is `complete` only when the stored checksums agree, every table
-was read in full, and every range fits in the file. For cartridge images,
+was read in full, every range fits in the file, and the header declares no
+ARM9i or ARM7i binary. For cartridge images,
 bytes beyond both the declared capacity and the last declared range also
 make coverage `unknown`. The reader names each problem in a limitation.
 
@@ -103,6 +104,10 @@ make coverage `unknown`. The reader names each problem in a limitation.
   after the first NUL.
 - A CPU binary or FAT entry that ends past the file is not listed. A range is
   never clipped.
+- An `nds-dsi` or `dsi` header can declare two more CPU binaries, ARM9i at
+  `0x1C0` and ARM7i at `0x1D0`. They are not listed. Each one with a non-zero
+  size is named with its offset and size, wherever it lies, and leaves
+  coverage `unknown`.
 - A banner that starts or ends past the file, or whose version is not 1, 2, 3
   or `0x103`, is not listed and leaves coverage `unknown`. Each banner CRC16
   the version declares is checked; a mismatch is named and also leaves
@@ -177,6 +182,7 @@ version plus out-of-range, truncated, unknown-version and CRC-mismatching
 banners, one overlay, a two-level file tree, an empty overlay table, a FAT
 entry past the file end, a directory
 loop, an unsafe name, a file ID claimed twice, two overlays that share a
-file ID, and truncated headers. No commercial ROM was used.
+file ID, truncated headers, and ARM9i and ARM7i ranges inside and past the
+file. No commercial ROM was used.
 Secure-area encryption, compressed overlays, NitroARC (`NARC`) archives
-inside files and the DSi extended header are not decoded.
+inside files and the rest of the DSi extended header are not decoded.

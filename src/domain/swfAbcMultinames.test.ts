@@ -224,6 +224,26 @@ it.each([
   ).toMatchObject({ status: "unsupported" });
 });
 
+it("charges non-ASCII public name lookups by their UTF-8 bytes", () => {
+  const options = { kind: 7, nameIndex: 2, index: 2 };
+  const ascii = new Budget(4096);
+  expect(
+    method([0x47], { ...options, name: "abc", budget: ascii }).reconstruction,
+  ).toEqual({ status: "inferred", source: "" });
+  const unicode = new Budget(4096);
+  expect(
+    method([0x47], { ...options, name: "名", budget: unicode }).reconstruction,
+  ).toEqual({ status: "inferred", source: "" });
+  expect(unicode.used).toBe(ascii.used);
+  expect(
+    method([0x47], {
+      ...options,
+      name: "名",
+      budget: new Budget(ascii.used - 1),
+    }).reconstruction,
+  ).toMatchObject({ status: "limited" });
+});
+
 it("charges the lookup and escaped label against the reconstruction budget", () => {
   const budget = new Budget(4096);
   const options = { ...lookup, name: "one\ntwo\u2028" };

@@ -33,12 +33,13 @@ export const readButton = (
   visit: (offset: number, end: number, button: Button) => boolean,
 ): "ok" | "malformed" | "limited" => {
   const bytes = reader.bytes;
-  if (bytes.length < (code === 7 ? 4 : 6)) return "malformed";
+  if (bytes.length < (code === 7 ? 3 : 6)) return "malformed";
   const character_id = reader.u16(0);
   if (!character_id) return "malformed";
   if (code === 7) {
     const start = legacyActions(bytes);
-    if (start < 0 || start >= bytes.length) return "malformed";
+    if (start < 0) return "malformed";
+    if (start === bytes.length) return "ok";
     return visit(start, bytes.length, {
       character_id,
       conditions: null,

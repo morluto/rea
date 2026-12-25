@@ -69,6 +69,39 @@ const connect = (
     version: "1",
   });
 
+it("distinguishes a streamed ZIP prefix from the final total on the same open artifact", async ({
+  mcp,
+  onTestFinished,
+}) => {
+  const archive = join(
+    await createTestTempDirectory("rea-zip-admission-"),
+    "sizes.zip",
+  );
+  const writer = new ZipWriter(new Uint8ArrayWriter());
+  for (const size of [5, 7, 13])
+    await writer.add(String(size), new TextReader("x".repeat(size)));
+  await writeFile(archive, await writer.close());
+  const session = await createArtifactBinarySession({});
+  ownArtifactSession(session, onTestFinished);
+  const client = await connect(mcp, session, "zip-admission");
+  await callOk(client, "open_binary", { path: archive });
+  const inspect = (expanded_bytes: number) =>
+    client.callTool({
+      name: "inspect_artifact",
+      arguments: { artifact_limits: { expanded_bytes } },
+    });
+  const prefix = parseMcpToolError(await inspect(10)).error;
+  expect(prefix).toMatchObject({
+    code: "resource_constraint",
+    details: { reader_limit: { lower_bound: 12, can_increase: true } },
+  });
+  expect(prefix).not.toHaveProperty("details.reader_limit.required_value");
+  const final = parseMcpToolError(await inspect(12)).error;
+  expect(final).toHaveProperty("details.reader_limit.required_value", 25);
+  expect(final).not.toHaveProperty("details.reader_limit.lower_bound");
+  expect((await inspect(25)).isError).not.toBe(true);
+});
+
 it("refuses an artifact parent and summary when its actual inventory source cannot be recorded", async ({
   mcp,
   onTestFinished,

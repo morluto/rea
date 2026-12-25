@@ -1,15 +1,7 @@
 # Testing REA
 
-Use this guide when choosing coverage, pruning tests, or running a verification
-lane. Start with the commands below; use [real-toolchain lanes](#real-toolchain-verification-lanes)
-for engine prerequisites and [client verification](client-verification.md) for
-installed-client and agent runs.
-
-Historical verification records may refer to `experiments/analysis-efficiency`.
-Those experiment scripts are available in the [archived source tree](https://github.com/morluto/rea/tree/a2e2c29b59e8775b0e6aedb09a9eb16adf32646b/experiments/analysis-efficiency);
-they are not included in current checkouts. The retained [test support](https://github.com/morluto/rea/blob/main/tests/support/analysis-efficiency/README.md)
-contains deterministic checkers and fixtures. The [allocation report](../verification/analysis-efficiency/mcp-integer-allocation.md)
-and its original receipt JSON remain documentation, checked by the report producer.
+Use the commands below for local checks. Choose a verification lane based on
+the behavior you changed and the claim you need to support.
 
 ## Developer commands
 
@@ -17,20 +9,6 @@ Use source feedback while editing, explicit boundary checks for the changed
 behavior, and complete CI evidence before merging. To diagnose a stalled run,
 check [worker and subprocess limits](#worker-and-subprocess-limits) and
 [test deadlines and waits](#test-deadlines-and-waits).
-
-On Windows, PowerShell may resolve `npm` to `npm.ps1` and refuse to load it
-when script execution is restricted. If the error names `npm.ps1`, use the
-installed `npm.cmd` launcher for the same commands, for example:
-
-```powershell
-npm.cmd run test:local -- src/config.test.ts
-npm.cmd run check:fast
-```
-
-This selects npm's Windows command launcher without changing PowerShell's
-execution policy. Keep the repository's pinned Node.js and npm versions on
-`PATH`; this does not install a toolchain or fix missing dependencies. Scripts
-that invoke PowerShell themselves remain subject to their own policy checks.
 
 | Command                           | Scope                                                                                                                   |
 | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
@@ -50,6 +28,42 @@ that invoke PowerShell themselves remain subject to their own policy checks.
 | `npm run docs:check`              | Generated-document validation and fresh onboarding example consistency checks                                           |
 | `npm run docs:build`              | Generate and build the VitePress site for local preview                                                                 |
 | `npm run verify:docs:routes`      | Build the VitePress site and verify rendered local routes, anchors, images, and physical edit targets                   |
+
+## Choose verification for the change
+
+For behavior changes, prefer a public CLI or MCP test. Use an integration test
+at the production boundary when the public workflow cannot isolate the behavior.
+Use a producer golden for behavior owned by the producer. Provider behavior
+claims require the matching real-provider lane.
+
+| Change or claim                           | Command or lane                                                               | Host or tools                                                 | Coverage and limits                                                                                               |
+| ----------------------------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Source semantics                          | `npm run test:local -- PATH...`                                               | Pinned Node.js and npm                                        | Runs the named source tests without a build. Add a boundary test when behavior crosses a port.                    |
+| CLI or MCP workflow                       | `npm run test:focused -- PATH...`                                             | Pinned Node.js and npm plus the selected test's prerequisites | Builds required artifacts. An unmatched path fails. Tests with an injected provider cover the simulated boundary. |
+| Documentation or generated metadata       | `npm run docs:check` and `npm run verify:docs:routes`                         | Pinned Node.js and npm                                        | Checks generated facts and onboarding examples, then builds the site to check local routes and anchors.           |
+| Engine adapter                            | [Real-toolchain verification lanes](#real-toolchain-verification-lanes)       | Host and engine version named by the lane                     | Check target identity and owned cleanup. Record skipped cases as unverified coverage.                             |
+| Client configuration or schema conversion | [Client verification](client-verification.md)                                 | Client and model or loopback fixture named by the lane        | Check the installed client's behavior. Record whether the run used a live service or a controlled model.          |
+| Agent investigation quality               | [Agent evaluation and conformance](#agent-evaluation-and-conformance-records) | Agent, provider and fixture named by the scenario             | Review the transcript and scenario assertions. Record the prerequisites the run met.                              |
+
+For a new ChatGPT Work build or a desktop-only report, use the
+[manual desktop check](client-verification.md#check-a-desktop-release).
+
+## Developer command details
+
+### Run npm on Windows
+
+If PowerShell blocks `npm.ps1`, use the installed `npm.cmd` launcher.
+
+```powershell
+npm.cmd run test:local -- src/config.test.ts
+npm.cmd run check:fast
+```
+
+Keep the pinned Node.js and npm versions on `PATH`. This uses the Windows
+command launcher with the current execution policy. Scripts that invoke
+PowerShell remain subject to that policy.
+
+### Check types and select test files
 
 `typecheck` also checks the JavaScript verification scripts listed in
 `tsconfig.scripts.json` (`checkJs`, with the main compiler options). Those
@@ -545,13 +559,16 @@ suite. Fast CI runs it from the selected Python job after installing dependencie
 and preparing the compiled runtime; full qualification runs it from the deep
 static job. These producer tests do not establish real LLDB engine coverage.
 
-Vitest's persistent compile cache remains disabled. The `cliTest` fixture shares
-a temporary Node compile cache among its fresh CLI subprocesses. The worker
-removes it after test-scoped processes finish. Explicit child environment
-settings take precedence; children requesting `NODE_V8_COVERAGE` do not receive
-the fixture cache. These subprocesses are outside aggregate Vitest coverage;
-subprocess coverage attachment remains disabled. Cold-start import checks launch
-independently without this fixture cache.
+Vitest's persistent compile cache remains disabled. In complete fast CI runs,
+`cliTest` and the local stdio MCP fixtures reuse the Actions job's temporary
+Node compile cache across workers. The job owns cleanup. Outside Actions, without
+an absolute cache path, or when the worker requests coverage or disables caching,
+standalone MCP fixtures omit the default cache. In those cases, `cliTest` uses
+a private cache and removes it after test-scoped processes finish.
+Explicit child settings take precedence. Children requesting `NODE_V8_COVERAGE`
+skip the fixture cache. Vitest excludes these subprocesses from aggregate
+coverage. Cold-start import checks launch independently without this fixture
+cache.
 
 `analyzeJavaScriptDirectory` stdio MCP cases in one `cliTest` file share one
 server and that compile cache. The first case pays startup; later cases reuse
@@ -725,25 +742,7 @@ the extracted-file inventory and diagnostics, and retain both complete reports.
 Alert counts do not establish a false-positive rate or a speedup. Report elapsed
 time, CPU time, and process-family memory with their measurement limits.
 
-## Choose verification for the change
-
-`test:local` is fast source-level feedback. For the strongest practical
-regression, prefer a real public CLI/MCP workflow, then production-boundary
-integration, then a producer golden; use the table to select quick feedback and
-claim-specific additional evidence. Provider-behavior claims require the
-matching real-provider lane.
-
-| Change or claim                           | Fast feedback                                                 | Claim-specific coverage                                      |
-| ----------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------ |
-| Source semantics                          | `npm run test:local -- PATH...`                               | Relevant boundary cases when the behavior crosses a port     |
-| CLI/MCP workflow                          | `npm run test:focused -- PATH...`                             | Actual public calls; an injected provider has limited scope  |
-| Documentation or generated metadata       | `npm run docs:check`                                          | `npm run verify:docs:routes` for rendered routes and anchors |
-| Engine adapter                            | Its real-provider lane below                                  | Host, version, target identity, and owned cleanup            |
-| Client configuration or schema conversion | [Native client lane](client-verification.md)                  | Distinguish loopback models from live services               |
-| Agent investigation quality               | [Agent evaluation](#agent-evaluation-and-conformance-records) | Review transcript and scenario-specific evidence             |
-
-For a new ChatGPT Work build or a desktop-only report, use the
-[manual desktop check](client-verification.md#check-a-desktop-release).
+## Verify providers, hosts and artifacts
 
 ### Provider-backed workflow verification
 
@@ -1376,6 +1375,12 @@ CI owns coverage; aggregate and domain/contract thresholds are maintained in
 `vitest.config.ts`. They are glob-specific and never updated automatically.
 Coverage does not replace named boundary or real-provider scenarios.
 
+Historical verification records may refer to `experiments/analysis-efficiency`.
+Find those scripts in the [archived source tree](https://github.com/morluto/rea/tree/a2e2c29b59e8775b0e6aedb09a9eb16adf32646b/experiments/analysis-efficiency).
+The retained [test support](https://github.com/morluto/rea/blob/main/tests/support/analysis-efficiency/README.md)
+contains deterministic checkers and fixtures. The [allocation report](../verification/analysis-efficiency/mcp-integer-allocation.md)
+and its original receipt JSON remain documentation, checked by the report producer.
+
 The `reverse-tools` commands run the focused tests and report coverage and
 mutation results without an additional percentage requirement. Test failures,
 invalid mutation configuration, and runner failures still fail the check.
@@ -1656,6 +1661,9 @@ revision and selects:
 - the boundary tests of a changed leaf adapter (the owner table in the same
   file), which reach their sources through the built CLI, the MCP server or a
   fake provider process;
+- the verifier CDP command inventory test, when present, for changes to
+  `.js`, `.mjs` or `.ts` files under `scripts/`. It scans the whole tree.
+  If no other test matches, the complete suite still runs;
 - tests whose text names a changed path;
 - for a removed test file, the test-project inventory test
   (`tests/boundary/filesystem/ciTestProjects.test.ts`) and the tests beside the

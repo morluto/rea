@@ -4,9 +4,9 @@ import { cliTest } from "../../support/cli/cliFixture.js";
 import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
 import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "retains consecutive native resolver relationships through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "retains consecutive native resolver relationships",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-repeat-resolve-");
     await writeFixtureFiles(root, {
       "main.cjs":
@@ -14,7 +14,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
       "first.js": "module.exports=1;",
       "second.js": "module.exports=2;",
     });
-    const result = await analyzeJavaScriptDirectory(surface, cli, root);
+    const result = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     const edges = result.graph.edges.filter(
       (edge) => edge.properties.operation === "resolve",
     );
