@@ -434,6 +434,8 @@
 
 - Show how to repair an incomplete plugin installation when the launcher or MCP runtime path is missing or has the wrong file type. [#22340](https://github.com/morluto/rea/pull/22340). Thanks @ShuaixinHuang.
 
+- Repair MCP registrations that point to the `rea-agents` launcher in an npx cache entry npm has removed. Run `npx rea-agents@latest setup`.
+
 - Preserve exact JSON values when `rea setup` migrates existing ZCode fallback servers. [#22365](https://github.com/morluto/rea/pull/22365). Thanks @MalikAhed.
 
 - Report when Qwen Code will not load REA because `mcp.allowed` in its settings does not list it, including when the list is empty. `rea doctor` and setup name the settings file to change. Thanks @mvanhorn.
