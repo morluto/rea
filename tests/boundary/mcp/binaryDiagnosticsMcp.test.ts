@@ -8,7 +8,6 @@ import {
   advertisedMcpToolSchemas,
   assertRecordedMcpEvidence,
 } from "../../fixtures/advertisedMcpTool.js";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it, onTestFinished } from "vitest";
 import { BinaryLayoutService } from "../../../src/application/binaryDiagnostics/BinaryLayoutService.js";
 import { ByteEntropyService } from "../../../src/application/binaryDiagnostics/ByteEntropyService.js";
@@ -34,7 +33,10 @@ import {
 } from "../../fixtures/binaryDiagnostics/nativeExports.js";
 import { parseNativeExports } from "../../../src/domain/native/nativeExportParser.js";
 import { createNativeExportsService } from "../../../src/composition/binaryDiagnostics/nativeExports.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import {
+  connectFixtureClient,
+  linkFixtureClient,
+} from "../../support/mcp/mcpFixture.js";
 
 it("reports the exhausted native export allowance through MCP", async () => {
   const root = await createTestTempDirectory("rea-native-export-mcp-limits-");
@@ -42,19 +44,16 @@ it("reports the exhausted native export allowance through MCP", async () => {
     throw new Error("deep provider must not start");
   });
   const server = createServer({ kind: "session", session });
-  const client = new Client(
-    { name: "native-export-limits", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const resources: Array<{ close(): Promise<void> }> = [];
   onTestFinished(async () => {
-    await client.close();
-    await server.close();
+    for (const resource of resources) await resource.close();
     await session.close();
   });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  const client = await connectFixtureClient(
+    server,
+    { name: "native-export-limits", version: "1" },
+    resources,
+  );
 
   const cases = [
     {
@@ -126,22 +125,15 @@ it.each(["inspect_native_exports", "inspect_byte_entropy"] as const)(
         : { nativeExports: service },
       { logger: silentLogger },
     );
-    const client = new Client(
-      {
-        name: "exports-preflight-client",
-        version: "1",
-      },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
+    const client = await linkFixtureClient(server, {
+      name: "exports-preflight-client",
+      version: "1",
+    });
     onTestFinished(async () => {
       await client.close();
       await server.close();
       await service.close();
     });
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
     const schemas = await advertisedMcpToolSchemas(client, name);
     expect(
       schemas.ajv.validate(schemas.inputSchema, {
@@ -220,10 +212,10 @@ it.each([false, true])(
         withAdmittedAnalysis: admission,
       },
     );
-    const client = new Client(
-      { name: "entropy-cleanup-client", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
+    const client = await linkFixtureClient(server, {
+      name: "entropy-cleanup-client",
+      version: "1",
+    });
     onTestFinished(async () => {
       failClose = false;
       try {
@@ -234,10 +226,6 @@ it.each([false, true])(
         await session.close();
       }
     });
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
     const response = await client.callTool({
       name: "inspect_byte_entropy",
       arguments: { path, block_size: 256 },
@@ -315,20 +303,16 @@ it("records inline layout with compact schemas and canonical path checks", async
     { kind: "session", session },
     { binaryLayout: service },
   );
-  const client = new Client(
-    { name: "binary-layout-contract", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = await linkFixtureClient(server, {
+    name: "binary-layout-contract",
+    version: "1",
+  });
   onTestFinished(async () => {
     await client.close();
     await server.close();
     expect(providerClosed).toBe(true);
     await session.close();
   });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
   const schemas = await advertisedMcpToolSchemas(
     client,
     "inspect_binary_layout",
@@ -395,19 +379,16 @@ it("profiles real bytes with exact offsets, valid advertised schemas and read-on
     throw new Error("No provider needed");
   });
   const server = createServer({ kind: "session", session });
-  const client = new Client(
-    { name: "entropy-contract", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const resources: Array<{ close(): Promise<void> }> = [];
   onTestFinished(async () => {
-    await client.close();
-    await server.close();
+    for (const resource of resources) await resource.close();
     await session.close();
   });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  const client = await connectFixtureClient(
+    server,
+    { name: "entropy-contract", version: "1" },
+    resources,
+  );
   for (const [options, field, reason] of [
     [{ detail: "summary", surprise: true }, "surprise", "unknown_argument"],
     [{ block_size: 257 }, "block_size", "invalid_value"],
@@ -478,19 +459,16 @@ it("records a portable export inventory through MCP without a binary target", as
     throw new Error("deep provider must not start");
   });
   const server = createServer({ kind: "session", session });
-  const client = new Client(
-    { name: "native-exports-contract", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const resources: Array<{ close(): Promise<void> }> = [];
   onTestFinished(async () => {
-    await client.close();
-    await server.close();
+    for (const resource of resources) await resource.close();
     await session.close();
   });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  const client = await connectFixtureClient(
+    server,
+    { name: "native-exports-contract", version: "1" },
+    resources,
+  );
   const schemas = await advertisedMcpToolSchemas(
     client,
     "inspect_native_exports",

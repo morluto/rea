@@ -29,8 +29,8 @@ lanes:
   in `Tag_RISCV_arch`. Soft-float PIE images remain refused.
 - ELF32 `ET_EXEC` images that declare `EF_RISCV_FLOAT_ABI_SINGLE` (ilp32f)
   use REA's [ilp32f calling-convention policy](#ilp32f). They must declare an
-  RV32I base, the F extension, only decoded extensions, and not the D
-  extension. Single-float PIE images remain refused.
+  RV32I base, the F extension, only decoded extensions, and neither the D
+  nor the Zcd compressed-double extension. Single-float PIE images remain refused.
 
 These are header declarations, not proof that every instruction conforms to
 that ISA.
@@ -43,11 +43,11 @@ guessing a compatible profile:
 | Little-endian ELF64 `ET_EXEC` or PIE (`ET_DYN`), double-float ABI                     | admitted, `RISCV:LE:64:default` + `gcc`, lane `elf64-exec-le-double-float-generic-v1` or `elf64-pie-le-double-float-generic-v1` |
 | Little-endian ELF32 `ET_EXEC` or PIE (`ET_DYN`), double-float ABI                     | admitted, `RISCV:LE:32:default` + `gcc`, lane `elf32-exec-le-double-float-generic-v1` or `elf32-pie-le-double-float-generic-v1` |
 | Little-endian ELF32 `ET_EXEC`, soft-float ABI, decoded extensions only                | admitted, `RISCV:LE:32:default` + `gcc` with the `__rea_ilp32` prototype, lane `elf32-exec-le-soft-float-generic-v1`            |
-| Little-endian ELF32 `ET_EXEC`, single-float ABI, F and decoded extensions             | admitted, `RISCV:LE:32:default` + `gcc` with the `__rea_ilp32f` prototype, lane `elf32-exec-le-single-float-generic-v1`         |
+| Little-endian ELF32 `ET_EXEC`, single-float ABI, F and decoded extensions, not D/Zcd  | admitted, `RISCV:LE:32:default` + `gcc` with the `__rea_ilp32f` prototype, lane `elf32-exec-le-single-float-generic-v1`         |
 | ELF32 soft-float PIE (`ET_DYN`)                                                       | refused; soft-float position-independent executables need separate load verification                                            |
 | ELF32 soft- or single-float ABI without `Tag_RISCV_arch`, or with any other extension | refused; the reason names the extensions outside the decoded set                                                                |
 | ELF32 single-float ABI without the F extension                                        | refused; the ABI needs F                                                                                                        |
-| ELF32 single-float ABI with the D extension                                           | refused; Ghidra's model preserves more of `fs0`–`fs11` than the ABI does                                                        |
+| ELF32 single-float ABI with the D or Zcd extension                                    | refused; Ghidra's model preserves more of `fs0`–`fs11` than the ABI does                                                        |
 | ELF32 single-float image whose signatures `__rea_ilp32f` cannot express               | refused after analysis; the reason names the signatures ([ilp32f](#ilp32f))                                                     |
 | ELF32 single-float PIE (`ET_DYN`)                                                     | refused; single-float position-independent executables need separate load verification                                          |
 | ELF64 soft- or single-float ABI (lp64, lp64f), or the quad-float ABI                  | refused; no verified calling-convention policy                                                                                  |
@@ -61,6 +61,12 @@ guessing a compatible profile:
 | The same reservation in a position-independent executable (PIE)                       | refused; REA verifies that preparation for `ET_EXEC` images only                                                                |
 | Any other section overlap involving executable code                                   | refused; the reason names the two sections that cause the refusal, with their ranges                                            |
 | A section table that cannot be read, or with more than 65,280 allocated sections      | refused with the read failure or the count; REA rejects most malformed tables when it opens the file                            |
+| A direct `e_shnum` of `0xFF00` (65,280) or more                                       | refused as a reserved direct section count before any header is read, regardless of allocated sections                          |
+
+Extended numbering sets `e_shnum` to zero and stores the section count in
+section zero's `sh_size`. The reserved direct-count refusal is separate from the
+[overlap check](#load-layout), which keeps at most 65,280 allocated sections and
+refuses a table with more, even when the extended count itself is valid.
 
 `e_type`, program headers and, for executables, the
 [section overlaps](#load-layout) decide the load model this lane reads. A
@@ -487,7 +493,8 @@ The lane builds fifteen fixtures from committed freestanding C and assembly sour
 - An RV32 soft-float build of `riscv-float-abi.c` with ESP32-C3's
   `-march=rv32imc_zicsr_zifencei -mabi=ilp32`, and an RV32 single-float build
   with ESP32-H4's `-march=rv32imafc_zicsr_zifencei -mabi=ilp32f`, both typed
-  with DWARF.
+  with DWARF. The soft-float build also links `riscv-noreturn.c` and
+  `riscv-noreturn-proof.S`, each compiled separately with `-mno-relax`.
 - The same objects of each linked with `--strip-all`. Every allocated section
   keeps its address and bytes, so the typed build's symbols locate its
   functions.
@@ -553,6 +560,19 @@ For the soft- and single-float builds the lane also checks:
   single-float build it names no register value that a prototype leaves out.
 - Retained Evidence states the prototype outcome; the stripped builds have no
   function definitions.
+- An LLVM objdump reading finds the call from `rea_riscv_stop_caller` to
+  `rea_riscv_stop`, which DWARF declares no-return, as one `auipc`+`jalr` pair,
+  as in ESP-IDF's calls between flash and IRAM. In the typed soft-float build,
+  Ghidra's Listing ends that computed call, its basic block has no successor,
+  and the caller's terminal-call limitation names `rea_riscv_stop`.
+- The same reading finds the calls of `riscv-noreturn-proof.S`: one whose
+  `auipc` and `jalr` span four instructions, one that spans five, one whose
+  `jalr` a jump also reaches from a second `auipc` with the same target, and
+  one that masks the address with itself twice within four instructions.
+  Ghidra's Listing ends both four-instruction calls in the same way. The other
+  two keep their fallthrough and their reference to `rea_riscv_stop`, and no
+  terminal-call limitation names them, because the repair's proof holds at
+  most four instructions that no other code enters.
 - The unmodelled build is admitted by its headers, then refused over MCP and
   the CLI with the bridge's reason, which names its refused signatures and not
   the `float[2]` or bit-field functions.
@@ -579,9 +599,10 @@ For the ESP layout build the lane checks:
   flash function that ends by calling a `noreturn` function stops at that call.
   A flash function's pseudocode names its DWARF parameters, and an IRAM
   function's call reaches flash code.
-- The outcome states the four moved functions, the entry points the load image
-  reports in the code's range and the one overlay label. Retained Evidence
-  keeps it, and the reopened snapshot lists the same procedures.
+- The MCP results link the session record that states the outcome: the four
+  moved functions, the entry points the load image reports in the code's range
+  and the one overlay label. Retained Evidence keeps it, and the reopened
+  snapshot lists the same procedures.
 - A copy whose reservation is smaller than the code is refused over CLI and
   MCP, with the reservation named. `analyzeHeadless` with a code file offset one
   byte off makes the pre-analysis script refuse, and Ghidra then runs no

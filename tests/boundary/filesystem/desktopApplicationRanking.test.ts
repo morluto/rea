@@ -1,11 +1,13 @@
-import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { expect, it } from "vitest";
 
 import { createDesktopApplicationService } from "../../../src/composition/desktop.js";
 import { desktopApplicationSchema } from "../../../src/domain/desktopApplication.js";
-import { buildManagedPeFixture } from "../../../src/dotnet/ManagedPe.fixture.js";
+import {
+  buildManagedPeFixture,
+  buildNativePeFixture,
+} from "../../../src/dotnet/ManagedPe.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { writeFixtureFile as put } from "../../support/workspace/writeFixtureFiles.js";
 
 const inspect = async (path: string) => {
   const service = createDesktopApplicationService();
@@ -17,22 +19,8 @@ const inspect = async (path: string) => {
     await service.close();
   }
 };
-const put = async (root: string, path: string, bytes: Buffer | string) => {
-  const destination = join(root, path);
-  await mkdir(join(destination, ".."), { recursive: true });
-  await writeFile(destination, bytes);
-};
 
-/** A complete PE image whose CLI directory is cleared: a native Windows image. */
-const nativePe = (): Buffer => {
-  const bytes = buildManagedPeFixture({ references: [] });
-  const pe = bytes.readUInt32LE(0x3c);
-  const optional = pe + 24;
-  const directories =
-    optional + (bytes.readUInt16LE(optional) === 0x20b ? 112 : 96);
-  bytes.fill(0, directories + 14 * 8, directories + 15 * 8);
-  return bytes;
-};
+const nativePe = (): Buffer => buildNativePeFixture({ references: [] });
 
 const pathsOf = (
   report: ReturnType<typeof desktopApplicationSchema.parse>,
@@ -57,7 +45,6 @@ it("recognises a native Qt release and points at its main executable", async () 
     family: "native",
     confidence: "inferred",
   });
-  // The shallowest executable is the main one; nested tools are not.
   expect(pathsOf(report, report.candidates[0]!.basis_file_ids)).toEqual([
     "x64dbg.exe",
   ]);
@@ -84,6 +71,119 @@ it("recognises a native Qt release and points at its main executable", async () 
   ]);
 });
 
+it("names shipped crash-reporting, analytics and update services by their file conventions", async () => {
+  const root = await createTestTempDirectory("rea-desktop-services-");
+  const app = "Notes.app/Contents";
+  await put(root, `${app}/MacOS/Notes`, "main");
+  for (const framework of [
+    "Sentry.framework",
+    "FirebaseCrashlytics.framework",
+    "FirebaseAnalytics.framework",
+    "Sparkle.framework",
+  ])
+    await put(
+      root,
+      `${app}/Frameworks/${framework}/Versions/A/Resources/Info.plist`,
+      "plist",
+    );
+  await put(root, `${app}/Resources/app-update.yml`, "provider: generic");
+  await put(root, "win/Tool.exe", nativePe());
+  await put(root, "win/sentry.dll", nativePe());
+  await put(root, "win/BugSplat64.dll", nativePe());
+  await put(root, "win/BsSndRpt64.exe", nativePe());
+  await put(root, "win/WinSparkle.dll", nativePe());
+  await put(root, "win/Microsoft.AppCenter.Analytics.dll", nativePe());
+  await put(root, "win/update.exe", nativePe());
+  await put(root, "win/sentry-notes.txt", "notes");
+  await put(root, "win/app-update.yml", "not under resources");
+  await put(
+    root,
+    "placeholder/resources/app-update.yml/item.txt",
+    "directory named like update configuration",
+  );
+  const report = await inspect(root);
+  const services = report.components.filter(({ category }) =>
+    ["crash-reporting", "analytics", "auto-update"].includes(category),
+  );
+  expect(services.map(({ name, category }) => [name, category])).toEqual([
+    ["Sentry", "crash-reporting"],
+    ["BugSplat", "crash-reporting"],
+    ["Firebase Crashlytics", "crash-reporting"],
+    ["App Center Analytics", "analytics"],
+    ["Firebase Analytics", "analytics"],
+    ["Sparkle", "auto-update"],
+    ["WinSparkle", "auto-update"],
+    ["electron-updater configuration", "auto-update"],
+  ]);
+  const basis = (name: string) =>
+    pathsOf(
+      report,
+      services.find((service) => service.name === name)!.basis_file_ids,
+    ).sort();
+  expect(basis("Sentry")).toEqual([
+    `${app}/Frameworks/Sentry.framework`,
+    "win/sentry.dll",
+  ]);
+  expect(basis("BugSplat")).toEqual([
+    "win/BsSndRpt64.exe",
+    "win/BugSplat64.dll",
+  ]);
+  expect(basis("electron-updater configuration")).toEqual([
+    `${app}/Resources/app-update.yml`,
+  ]);
+  for (const service of services)
+    expect(service).toMatchObject({
+      confidence: "inferred",
+      runtime_presence: "unknown",
+    });
+});
+
+const SERVICE_FILES = [
+  ["Sentry", "crash-reporting", "sentry.dll"],
+  ["Sentry", "crash-reporting", "libsentry.so"],
+  ["Sentry", "crash-reporting", "libsentry.dylib"],
+  ["Sentry", "crash-reporting", "Sentry.framework"],
+  ["BugSplat", "crash-reporting", "BugSplat.dll"],
+  ["BugSplat", "crash-reporting", "BugSplat64.dll"],
+  ["BugSplat", "crash-reporting", "BugSplatRc.dll"],
+  ["BugSplat", "crash-reporting", "BugSplatRc64.dll"],
+  ["BugSplat", "crash-reporting", "BsSndRpt.exe"],
+  ["BugSplat", "crash-reporting", "BsSndRpt64.exe"],
+  ["Firebase Crashlytics", "crash-reporting", "FirebaseCrashlytics.framework"],
+  ["Firebase Crashlytics", "crash-reporting", "Crashlytics.framework"],
+  ["Bugsnag", "crash-reporting", "Bugsnag.dll"],
+  ["Bugsnag", "crash-reporting", "Bugsnag.framework"],
+  ["App Center Crashes", "crash-reporting", "Microsoft.AppCenter.Crashes.dll"],
+  ["App Center Crashes", "crash-reporting", "AppCenterCrashes.framework"],
+  ["App Center Analytics", "analytics", "Microsoft.AppCenter.Analytics.dll"],
+  ["App Center Analytics", "analytics", "AppCenterAnalytics.framework"],
+  ["Firebase Analytics", "analytics", "FirebaseAnalytics.framework"],
+  ["Mixpanel", "analytics", "Mixpanel.framework"],
+  ["Sparkle", "auto-update", "Sparkle.framework"],
+  ["WinSparkle", "auto-update", "WinSparkle.dll"],
+  ["electron-updater configuration", "auto-update", "resources/app-update.yml"],
+] as const;
+
+it.each(SERVICE_FILES)(
+  "names %s (%s) from %s alone",
+  async (name, category, path) => {
+    const root = await createTestTempDirectory("rea-desktop-service-file-");
+    await put(
+      root,
+      path.endsWith(".framework") ? `${path}/Resources/Info.plist` : path,
+      "content",
+    );
+    const report = await inspect(root);
+    expect(
+      report.components.map((component) => [
+        component.name,
+        component.category,
+        pathsOf(report, component.basis_file_ids),
+      ]),
+    ).toEqual([[name, category, [path]]]);
+  },
+);
+
 it("ranks a self-contained .NET release's own assemblies above counted runtime facades", async () => {
   const root = await createTestTempDirectory("rea-desktop-dotnet-rank-");
   const assembly = buildManagedPeFixture({ references: ["System.Runtime"] });
@@ -103,13 +203,17 @@ it("ranks a self-contained .NET release's own assemblies above counted runtime f
   const report = await inspect(root);
   expect(report.candidates.map(({ family }) => family)).toEqual(["dotnet"]);
   const rows = report.next_probes.map((probe) => [
+    probe.operation,
     pathsOf(report, [probe.file_id])[0],
     probe.priority,
   ]);
   expect(rows).toEqual([
-    ["OpenRA.Game.dll", "application"],
-    ["RedAlert.dll", "application"],
-    ["BeaconLib.dll", "dependency"],
+    ["inspect_managed_artifact", "OpenRA.Game.dll", "application"],
+    ["inspect_artifact", "OpenRA.Game.dll", "application"],
+    ["inspect_managed_artifact", "RedAlert.dll", "application"],
+    ["inspect_artifact", "RedAlert.dll", "application"],
+    ["inspect_managed_artifact", "BeaconLib.dll", "dependency"],
+    ["inspect_artifact", "BeaconLib.dll", "dependency"],
   ]);
   expect(report.deferred_probes).toEqual([
     expect.objectContaining({
@@ -159,7 +263,6 @@ it("reads Unix mains without relying on host executable marking", async () => {
   elf.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1]);
   const macho = Buffer.alloc(64);
   macho.writeUInt32LE(0xfeedfacf);
-  // Written without the executable bit, as on a Windows host.
   await put(root, "game", elf);
   await put(root, "Game.app/Contents/MacOS/Game", macho);
   const report = await inspect(root);

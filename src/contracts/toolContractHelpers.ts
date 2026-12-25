@@ -10,8 +10,6 @@ export const document = z
   .describe(
     "The active target's provider document name; use open_binary to switch targets",
   );
-// A selector names one object, so an empty address or procedure is refused
-// at admission rather than reaching a provider.
 export const address = z
   .string()
   .min(1)

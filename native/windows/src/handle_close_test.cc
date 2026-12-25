@@ -234,7 +234,7 @@ void testMovePreservesTheCloseGate() {
          "a moved blocked value is probed and not closed while liveness is unknown");
 }
 
-}  // namespace
+}
 
 int main() {
   testDecisionMatrix();

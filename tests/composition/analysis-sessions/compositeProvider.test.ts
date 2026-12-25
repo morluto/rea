@@ -87,7 +87,6 @@ describe("composite analysis provider", () => {
     await client.execute("address_name", {});
     const failed = await client.close();
     if (failed.ok) throw new Error("the sibling cleanup failure was lost");
-    // The released child is skipped on retry, so this failure must say so.
     expect(projectAnalysisError(failed.error).details).toMatchObject({
       partial_observation: discarded,
     });
@@ -297,7 +296,6 @@ const provider = (
   id: string,
   operation: Exclude<AnalysisOperation, "health">,
   starts: string[],
-  /** Close outcomes in order; ok(null) after they run out. */
   closes: Awaited<ReturnType<AnalysisClient["close"]>>[] = [],
 ): AnalysisProvider => {
   const identity: ProviderIdentity = { id, name: id, version: "1" };

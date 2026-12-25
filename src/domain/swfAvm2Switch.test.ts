@@ -1,0 +1,901 @@
+import { expect, it } from "vitest";
+import { traceAbc } from "../../tests/fixtures/swfMovie.js";
+import { Budget } from "./budget.js";
+import { inspectAbc } from "./swfAbc.js";
+import { inferAvm2 } from "./swfAvm2.js";
+
+const signed = (n: number) => [n & 255, (n >> 8) & 255, (n >> 16) & 255];
+const table = (fallback: number, ...cases: number[]) => [
+  0x1b,
+  ...signed(fallback),
+  cases.length - 1,
+  ...cases.flatMap(signed),
+];
+const infer = (code: readonly number[]) => {
+  const abc = inspectAbc(
+    traceAbc(code, { signature: [1, 0, 0, 0, 0], locals: 2 }),
+    new Budget(4096),
+  );
+  if (abc.status !== "decoded") throw new Error(abc.status);
+  return abc.methods[0]!.reconstruction;
+};
+
+it("resolves lookupswitch offsets from the opcode and skips only dead jumps to the epilogue", () => {
+  const code = [
+    0xd1,
+    ...table(11, 18, 25),
+    0x2c,
+    2,
+    0x48,
+    0x10,
+    ...signed(10),
+    0x24,
+    0,
+    0x48,
+    0x10,
+    ...signed(3),
+    0x24,
+    1,
+    0x48,
+    0x47,
+  ];
+  expect(infer(code)).toEqual({
+    status: "inferred",
+    source: [
+      "switch (arg1) {",
+      "  default:",
+      '    return "hello";',
+      "  case 0:",
+      "    return 0;",
+      "  case 1:",
+      "    return 1;",
+      "}",
+    ].join("\n"),
+  });
+});
+it("groups shared targets and keeps the physical order of case bodies", () => {
+  expect(
+    infer([0xd1, ...table(16, 14, 16, 14), 0x26, 0x48, 0x27, 0x48]),
+  ).toEqual({
+    status: "inferred",
+    source: [
+      "switch (arg1) {",
+      "  case 0:",
+      "  case 2:",
+      "    return true;",
+      "  case 1:",
+      "  default:",
+      "    return false;",
+      "}",
+    ].join("\n"),
+  });
+});
+it("preserves statements on both sides of the table and evaluates a selector once", () => {
+  const call = [0x5d, 1, 0x2c, 2, 0x4f, 1, 1];
+  expect(
+    infer([...call, 0xd1, 0x46, 1, 0, ...table(16, 8), ...call, 0x47, 0x47]),
+  ).toEqual({
+    status: "inferred",
+    source: [
+      'trace("hello");',
+      "switch ((arg1).trace()) {",
+      "  case 0:",
+      '    trace("hello");',
+      "    return;",
+      "  default:",
+      "    return;",
+      "}",
+    ].join("\n"),
+  });
+});
+it.each([
+  [[...table(8, 8), 0x47], "malformed"],
+  [[0xd1, ...table(-2, 8), 0x47], "malformed"],
+  [[0xd1, ...table(9, 8), 0x47], "malformed"],
+  [[0xd1, ...table(7, 8), 0x47], "malformed"],
+  [[0xd1, ...table(8, 9), 0x24, 4, 0x48], "malformed"],
+  [[0xd1, ...table(8, 9), 0x26, 0x48], "unsupported"],
+  [[0xd1, ...table(9, 9), 0x02, 0x47], "unsupported"],
+  [
+    [0xd1, ...table(8, 14), 0x26, 0x48, 0x10, ...signed(0), 0x27, 0x48],
+    "unsupported",
+  ],
+  [
+    [0xd1, ...table(8, 14), 0x26, 0x48, 0x10, ...signed(-100), 0x27, 0x48],
+    "malformed",
+  ],
+  [[0xd1, ...table(8, 8), 0x26, 0x48, 0x02, 0x47], "unsupported"],
+  [[0xd1, ...table(8, 8), 0x27, 0x12, ...signed(1), 0x02, 0x47], "unsupported"],
+  [[0xd1, ...table(8, 8), 0xd0, 0x30, 0x47], "unsupported"],
+  [[0xd0, 0xd1, ...table(8, 8), 0x47], "unsupported"],
+  [[0x5d, 1, ...table(8, 8), 0x47], "unsupported"],
+  [[0xd1, 0x1b, 8, 0, 0, 0, 8], "malformed"],
+  [[0xd1, 0x1b, 8, 0, 0, 255, 255, 255, 255, 3, 8, 0, 0, 0x47], "malformed"],
+] as const)(
+  "rejects an incomplete or ambiguous table in case %#",
+  (code, status) => {
+    expect(infer(code)).toMatchObject({ status });
+  },
+);
+const direct = (code: number[], bytes: number) =>
+  inferAvm2(
+    Buffer.from(code),
+    {
+      integers: [0],
+      unsigned: [0],
+      doubles: [NaN],
+      strings: [""],
+      names: [null],
+      qualifiedNames: new Set<number>(),
+    },
+    new Budget(bytes),
+    { maxStack: 1, locals: 1, scopeLimit: 0 },
+  );
+it("checks the number of targets before expanding a large table", () => {
+  const size = 4097;
+  const target = 6 + size * 3;
+  expect(
+    direct(
+      [
+        0xd0,
+        0x1b,
+        ...signed(target),
+        0x80,
+        0x20,
+        ...Array.from({ length: size }, () => signed(target)).flat(),
+        0x47,
+      ],
+      1000000,
+    ),
+  ).toEqual({ status: "limited", offset: 1 });
+});
+it("charges the text of case labels even with a shared return", () => {
+  expect(direct([0xd0, ...table(8, 8), 0x47], 24)).toMatchObject({
+    status: "limited",
+  });
+});
+
+it.each([
+  [0x10, ...signed(0), 0x47],
+  [0x10, ...signed(1), 0x47],
+  [0x10, ...signed(0)],
+])("allows a final dead jump to the epilogue in case %#", (...tail) => {
+  expect(
+    infer([0xd1, ...table(8, 10), 0x27, 0x48, 0x26, 0x48, ...tail]),
+  ).toEqual({
+    status: "inferred",
+    source:
+      "switch (arg1) {\n  default:\n    return false;\n  case 0:\n    return true;\n}",
+  });
+});
+it.each([
+  [[0x10, ...signed(-8), 0x47], "unsupported"],
+  [[0x10, ...signed(0), 0x02, 0x47], "unsupported"],
+  [[0x10, ...signed(2), 0x47], "malformed"],
+  [[0x10, 0, 0], "malformed"],
+] as const)("validates the last dead jump in case %#", (tail, status) => {
+  expect(infer([0xd1, ...table(8, 8), 0x26, 0x48, ...tail])).toMatchObject({
+    status,
+  });
+});
+
+const jump = (delta: number) => [0x10, ...signed(delta)];
+
+it("keeps shared labels and empty arms that break to the final return", () => {
+  const call = [0x5d, 1, 0x2c, 2, 0x4f, 1, 1];
+  const code = [
+    0xd1,
+    ...table(14, 18, 18, 29),
+    ...jump(13),
+    ...call,
+    ...jump(2),
+    0x27,
+    0x48,
+    0x47,
+  ];
+  expect(infer(code)).toEqual({
+    status: "inferred",
+    source: [
+      "switch (arg1) {",
+      "  default:",
+      "    break;",
+      "  case 0:",
+      "  case 1:",
+      '    trace("hello");',
+      "    break;",
+      "  case 2:",
+      "    return false;",
+      "}",
+    ].join("\n"),
+  });
+});
+
+it("allows the last arm to jump directly to the epilogue", () => {
+  expect(infer([0xd1, ...table(8, 12), ...jump(4), ...jump(0), 0x47])).toEqual({
+    status: "inferred",
+    source: "switch (arg1) {\n  default:\n    break;\n  case 0:\n    break;\n}",
+  });
+});
+
+it.each([
+  [[0xd1, ...table(8, 12), ...jump(0), 0x26, 0x48, 0x47], "unsupported"],
+  [[0xd1, ...table(8, 12), ...jump(3), 0x26, 0x48, 0x47], "malformed"],
+  [[0xd1, ...table(8, 12), ...jump(2), 0x26, 0x48, 0x48], "unsupported"],
+  [[0xd1, ...table(8, 13), ...jump(3), 0x02, 0x26, 0x48, 0x47], "unsupported"],
+  [[0xd1, ...table(8, 13), 0x26, ...jump(2), 0x26, 0x48, 0x47], "unsupported"],
+  [[0xd1, ...table(8, 11), ...jump(2), 0x26, 0x48, 0x47], "malformed"],
+  [[0xd1, ...table(8, 8), 0x10, 0], "malformed"],
+] as const)("rejects an unproven switch exit %#", (code, status) => {
+  expect(infer(code)).toMatchObject({ status });
+});
+
+const condition = (yes: number[], skip = yes.length) => [
+  0xd1,
+  0x12,
+  ...signed(skip),
+  ...yes,
+];
+const cases = (first: number[], second = [0x26, 0x48]) => [
+  0xd1,
+  ...table(8, 8 + first.length),
+  ...first,
+  ...second,
+  0x47,
+];
+
+const traceCall = [0x5d, 1, 0x2c, 2, 0x4f, 1, 1];
+
+it("keeps consecutive fallthroughs in bytecode order without adding a break", () => {
+  const code = [
+    0xd1,
+    ...table(21, 14, 28, 28),
+    ...traceCall,
+    ...traceCall,
+    0x27,
+    0x48,
+  ];
+  expect(infer(code)).toEqual({
+    status: "inferred",
+    source: [
+      "switch (arg1) {",
+      "  case 0:",
+      '    trace("hello");',
+      "  default:",
+      '    trace("hello");',
+      "  case 1:",
+      "  case 2:",
+      "    return false;",
+      "}",
+    ].join("\n"),
+  });
+});
+
+it("keeps the shared continuation outside a switch with a fallthrough", () => {
+  expect(infer(cases(traceCall, [...jump(0), 0x26, 0x48]))).toEqual({
+    status: "inferred",
+    source: [
+      "switch (arg1) {",
+      "  default:",
+      '    trace("hello");',
+      "  case 0:",
+      "    break;",
+      "}",
+      "return true;",
+    ].join("\n"),
+  });
+});
+
+it("keeps fallthroughs inside the inner switch", () => {
+  const first = [0xd1, ...table(8, 15), ...traceCall, 0x27, 0x48];
+  expect(infer(cases(first))).toEqual({
+    status: "inferred",
+    source: [
+      "switch (arg1) {",
+      "  default:",
+      "    switch (arg1) {",
+      "      default:",
+      '        trace("hello");',
+      "      case 0:",
+      "        return false;",
+      "    }",
+      "  case 0:",
+      "    return true;",
+      "}",
+    ].join("\n"),
+  });
+});
+
+it.each([
+  [...traceCall, 0x26],
+  [...traceCall, ...condition(traceCall)],
+  [...traceCall, ...jump(0)],
+  [0x02],
+])("refuses ambiguous fallthrough %#", (...first) => {
+  expect(infer(cases(first))).toMatchObject({ status: "unsupported" });
+});
+
+it("finishes the outer arm when every path in the inner switch exits", () => {
+  const inner = [0xd1, ...table(8, 10), 0x26, 0x48, 0xd1, 0x03];
+  expect(infer(cases(inner, [0x27, 0x48]))).toEqual({
+    status: "inferred",
+    source: [
+      "switch (arg1) {",
+      "  default:",
+      "    switch (arg1) {",
+      "      default:",
+      "        return true;",
+      "      case 0:",
+      "        throw arg1;",
+      "    }",
+      "  case 0:",
+      "    return false;",
+      "}",
+    ].join("\n"),
+  });
+});
+
+const terminalTable = (delta: number) => [
+  0xd1,
+  ...table(8, 14),
+  0x26,
+  0x48,
+  ...jump(delta),
+  0x27,
+  0x48,
+];
+
+it("follows skipped inner jumps to the enclosing arm's own skipped jump", () => {
+  expect(infer(cases([...terminalTable(2), ...jump(2)]))).toEqual({
+    status: "inferred",
+    source: [
+      "switch (arg1) {",
+      "  default:",
+      "    switch (arg1) {",
+      "      default:",
+      "        return true;",
+      "      case 0:",
+      "        return false;",
+      "    }",
+      "  case 0:",
+      "    return true;",
+      "}",
+    ].join("\n"),
+  });
+});
+
+it.each([
+  [...terminalTable(1), ...jump(2)],
+  [...terminalTable(2), ...jump(1)],
+  [...terminalTable(2)],
+  [...terminalTable(2), 0x02, 0x02, 0x02, 0x02],
+])("requires both levels to confirm skipped jumps %#", (...first) => {
+  expect(infer(cases(first))).toMatchObject({ status: "unsupported" });
+});
+
+it("retains two sets of shared labels at the end of the method", () => {
+  expect(infer([0xd1, ...table(8, 8), 0xd1, ...table(8, 8), 0x47])).toEqual({
+    status: "inferred",
+    source:
+      "switch (arg1) {\n  case 0:\n  default:\n    switch (arg1) {\n      case 0:\n      default:\n        return;\n    }\n}",
+  });
+});
+
+const innerBreak = (last: number[], delta = last.length) => [
+  0xd1,
+  ...table(8, 12),
+  ...jump(delta),
+  ...last,
+];
+
+it.each([
+  [[0x5d, 1, 0x2c, 2, 0x4f, 1, 1], 'trace("hello");'],
+  [jump(0), "break;"],
+  [[0x26, 0x48], "return true;"],
+] as const)(
+  "resumes the enclosing arm after an inner break %#",
+  (last, line) => {
+    expect(infer(cases([...innerBreak([...last]), 0x27, 0x48]))).toEqual({
+      status: "inferred",
+      source: [
+        "switch (arg1) {",
+        "  default:",
+        "    switch (arg1) {",
+        "      default:",
+        "        break;",
+        "      case 0:",
+        "        " + line,
+        "    }",
+        "    return false;",
+        "  case 0:",
+        "    return true;",
+        "}",
+      ].join("\n"),
+    });
+  },
+);
+
+it("attributes consecutive breaks to the correct switches", () => {
+  expect(infer(cases([...innerBreak(jump(0)), ...jump(2)]))).toEqual({
+    status: "inferred",
+    source: [
+      "switch (arg1) {",
+      "  default:",
+      "    switch (arg1) {",
+      "      default:",
+      "        break;",
+      "      case 0:",
+      "        break;",
+      "    }",
+      "    break;",
+      "  case 0:",
+      "    return true;",
+      "}",
+    ].join("\n"),
+  });
+});
+
+it.each([1, 3, 4, 5, 6])(
+  "rejects an unconfirmed or cross-arm inner exit at %i",
+  (delta) => {
+    const first = [...innerBreak([0x26, 0x48], delta), 0x27, 0x48];
+    expect(infer(cases(first))).toMatchObject({ status: "unsupported" });
+  },
+);
+
+it("refuses an inner table that reaches another outer label", () => {
+  expect(infer(cases([0xd1, ...table(8, 10), 0x26, 0x48]))).toEqual({
+    status: "unsupported",
+    offset: 10,
+  });
+});
+
+it("limits switch nesting independently of the number of cases", () => {
+  const layer = [0xd0, ...table(8, 8)];
+  const nested = (n: number) =>
+    direct([...Array<number[]>(n).fill(layer).flat(), 0x47], 1_000_000);
+  expect(nested(32).status).toBe("inferred");
+  expect(nested(33)).toEqual({
+    status: "limited",
+    offset: 32 * layer.length + 1,
+  });
+});
+
+it("closes a condition before a switch break", () => {
+  const call = [0x5d, 1, 0x2c, 2, 0x4f, 1, 1];
+  const body = [...condition(call), ...jump(2)];
+  expect(infer(cases(body))).toEqual({
+    status: "inferred",
+    source: [
+      "switch (arg1) {",
+      "  default:",
+      "    if (arg1) {",
+      '      trace("hello");',
+      "    }",
+      "    break;",
+      "  case 0:",
+      "    return true;",
+      "}",
+    ].join("\n"),
+  });
+});
+
+it("keeps a conditional expression inside a case with a pending receiver", () => {
+  const choice = [...condition([0x26, ...jump(1)]), 0x27];
+  const body = [0x5d, 1, ...choice, 0x4f, 1, 1, 0x47];
+  expect(infer(cases([0x27, 0x48], body))).toEqual({
+    status: "inferred",
+    source: [
+      "switch (arg1) {",
+      "  default:",
+      "    return false;",
+      "  case 0:",
+      "    trace((arg1 ? true : false));",
+      "    return;",
+      "}",
+    ].join("\n"),
+  });
+});
+
+it.each([
+  [...condition([0x02, 0x47])],
+  [...condition([0x02, 0x47], 3)],
+  [...condition([0x26, ...jump(2)]), 0x27, 0x48],
+  [...condition([0x26, ...jump(1)]), 0x27, 0x47],
+  [...condition([...jump(-9)]), 0x47],
+  [...condition([...jump(1), 0x09]), 0x47],
+])("declines a case with an escaping or ambiguous branch %#", (...body) => {
+  expect(infer(cases(body))).toMatchObject({ status: "unsupported" });
+});
+
+it.each([
+  [[0x27, 0x48], "return false;"],
+  [[0x47], "return;"],
+  [[0x2c, 2, 3], 'throw "hello";'],
+] as const)(
+  "keeps the guarded case exit inside its condition %#",
+  (exit, statement) => {
+    const first = [...condition([...exit]), 0x26, 0x48];
+    expect(infer(cases(first))).toEqual({
+      status: "inferred",
+      source: [
+        "switch (arg1) {",
+        "  default:",
+        "    if (arg1) {",
+        "      " + statement,
+        "    }",
+        "    return true;",
+        "  case 0:",
+        "    return true;",
+        "}",
+      ].join("\n"),
+    });
+  },
+);
+
+const exits = (delta: number, last = jump(2)) =>
+  cases([...condition([0x27, 0x48, ...jump(delta)]), 0x26, 0x48, ...last]);
+
+it("checks the jump after the last case return before closing the guard", () => {
+  expect(infer(exits(2))).toEqual(
+    infer(cases([...condition([0x27, 0x48]), 0x26, 0x48])),
+  );
+  expect(infer(exits(2))?.status).toBe("inferred");
+});
+
+it.each([exits(1), exits(3), exits(6), exits(2, jump(0)), exits(2, [])])(
+  "rejects a case exit with an unproven join %#",
+  (...code) => {
+    expect(infer([...code])).toMatchObject({ status: "unsupported" });
+  },
+);
+
+const continued = (
+  last: number[],
+  delta = last.length,
+  tail = [0xd1, 0x48],
+) => [0xd1, ...table(8, 12), ...jump(delta), ...last, ...tail];
+
+it.each([
+  [[0x26, 0x48], "return true;"],
+  [[0xd1, 0x03], "throw arg1;"],
+  [[0x26, 0x48, ...jump(0)], "return true;"],
+  [jump(0), "break;"],
+] as const)("resumes after the final switch arm %#", (last, statement) => {
+  expect(infer(continued([...last]))).toEqual({
+    status: "inferred",
+    source: [
+      "switch (arg1) {",
+      "  default:",
+      "    break;",
+      "  case 0:",
+      "    " + statement,
+      "}",
+      "return arg1;",
+    ].join("\n"),
+  });
+});
+
+const earlierExit = (first: number[], last = jump(0)) => [
+  0xd1,
+  ...table(8, 8 + first.length),
+  ...first,
+  ...last,
+  0xd1,
+  0x48,
+];
+
+it.each([
+  [0x26, 0x48],
+  [0xd1, 0x03],
+])(
+  "matches a dead jump after an earlier exit to a later break %#",
+  (...exit) => {
+    const direct = infer(earlierExit(exit));
+    expect(direct?.status).toBe("inferred");
+    expect(infer(earlierExit([...exit, ...jump(4)]))).toEqual(direct);
+  },
+);
+
+const guardedExit = (delta: number) => [
+  ...condition([0x27, 0x48, ...jump(delta)]),
+  0x26,
+  0x48,
+];
+
+it("checks dead jumps after guarded returns against earlier and later breaks", () => {
+  const direct = [...condition([0x27, 0x48]), 0x26, 0x48];
+  for (const [expected, code] of [
+    [continued(direct), continued(guardedExit(2))],
+    [earlierExit(direct), earlierExit(guardedExit(6))],
+  ] as const) {
+    const base = infer(expected);
+    expect(base?.status).toBe("inferred");
+    expect(infer(code)).toEqual(base);
+  }
+});
+
+it.each([
+  earlierExit([0x26, 0x48, ...jump(3)]),
+  earlierExit([0xd1, 0x03, ...jump(1)]),
+  earlierExit([0x26, 0x48, ...jump(3)], [0x26, 0x48]),
+  earlierExit(guardedExit(5)),
+  continued(guardedExit(3)),
+])("requires a live break to confirm each dead switch exit %#", (...code) => {
+  expect(infer(code)).toMatchObject({ status: "unsupported" });
+});
+
+it("runs a shared successor once after both switch exits", () => {
+  const call = [0x5d, 1, 0x2c, 2, 0x4f, 1, 1];
+  const middle = [...condition([0x27, 0x48]), ...jump(2)];
+  const code = [
+    0xd1,
+    ...table(11, 15, 15 + middle.length),
+    ...jump(middle.length + 2),
+    ...middle,
+    0x26,
+    0x48,
+    ...call,
+    0x47,
+  ];
+  expect(infer(code)).toEqual({
+    status: "inferred",
+    source: [
+      "switch (arg1) {",
+      "  default:",
+      "    break;",
+      "  case 0:",
+      "    if (arg1) {",
+      "      return false;",
+      "    }",
+      "    break;",
+      "  case 1:",
+      "    return true;",
+      "}",
+      'trace("hello");',
+    ].join("\n"),
+  });
+});
+
+it.each([
+  continued(jump(1)),
+  continued([0x26, 0x48, 0x02]),
+  continued([0x26, 0x48, ...jump(1)]),
+  continued([0x02]),
+  continued([0x27, 0x48], 2, [0xff]),
+  continued([...condition([0x27, 0x48], 4), 0x26, 0x48]),
+])(
+  "refuses competing exits, skipped bytes and unproven continuations %#",
+  (...code) => {
+    expect(infer(code)).toMatchObject({ status: "unsupported" });
+  },
+);
+
+it("rejects a switch successor inside the final arm's operand", () => {
+  expect(infer(continued([0x24, 2, 0x48], 1))).toMatchObject({
+    status: "malformed",
+  });
+});
+
+it("preserves the last arm through a shared final void return", () => {
+  expect(infer(continued([0xd1, 0x29], 2, [0x47]))).toEqual({
+    status: "inferred",
+    source:
+      "switch (arg1) {\n  default:\n    break;\n  case 0:\n    void (arg1);\n    return;\n}",
+  });
+  expect(infer(continued([], 0, [0x47]))).toMatchObject({ status: "inferred" });
+});
+
+it("ends a final assignment at the shared switch successor", () => {
+  const code = continued([0xc2, 1]);
+  expect(infer(code)).toEqual({
+    status: "inferred",
+    source: [
+      "switch (arg1) {",
+      "  default:",
+      "    break;",
+      "  case 0:",
+      "    arg1 = int(int(arg1) + 1);",
+      "}",
+      "return arg1;",
+    ].join("\n"),
+  });
+});
+
+it("leaves one shared call outside the final arm", () => {
+  const call = [0x5d, 1, 0x2c, 2, 0x4f, 1, 1];
+  expect(infer(continued(call, call.length, [...call, 0x47]))).toEqual({
+    status: "inferred",
+    source: [
+      "switch (arg1) {",
+      "  default:",
+      "    break;",
+      "  case 0:",
+      '    trace("hello");',
+      "}",
+      'trace("hello");',
+    ].join("\n"),
+  });
+});
+
+it.each([
+  continued([0xc2, 1, 0x26]),
+  continued([0xd1]),
+  [
+    0xd1,
+    ...table(11, 15, 17),
+    ...jump(8),
+    0xc2,
+    1,
+    ...jump(2),
+    0x26,
+    0x48,
+    0xd1,
+    0x48,
+  ],
+])("requires the last arm to finish with an empty stack %#", (...code) => {
+  expect(infer(code)).toMatchObject({ status: "unsupported" });
+});
+
+const whileBody = (body: number[], shift = 0) => [
+  ...jump(1 + body.length + shift),
+  0x09,
+  ...body,
+  0xd1,
+  0x11,
+  ...signed(-body.length - 6),
+  0xd1,
+  0x48,
+];
+const atTest = (last: number[], distance = last.length) =>
+  continued(last, distance, []);
+
+it("keeps a switch break inside the loop and resumes at the loop test", () => {
+  expect(infer(whileBody(atTest([0xc2, 1])))).toEqual({
+    status: "inferred",
+    source: [
+      "while (arg1) {",
+      "  switch (arg1) {",
+      "    default:",
+      "      break;",
+      "    case 0:",
+      "      arg1 = int(int(arg1) + 1);",
+      "  }",
+      "}",
+      "return arg1;",
+    ].join("\n"),
+  });
+});
+
+it("keeps a guard inside a case and a continue outside the switch", () => {
+  const last = [...condition([0x27, 0x48]), ...jump(0)];
+  const body = atTest(last);
+  const skip = condition(jump(body.length));
+  expect(infer(whileBody([...skip, ...body]))).toEqual({
+    status: "inferred",
+    source: [
+      "while (arg1) {",
+      "  if (arg1) {",
+      "    continue;",
+      "  }",
+      "  switch (arg1) {",
+      "    default:",
+      "      break;",
+      "    case 0:",
+      "      if (arg1) {",
+      "        return false;",
+      "      }",
+      "      break;",
+      "  }",
+      "}",
+      "return arg1;",
+    ].join("\n"),
+  });
+});
+
+it.each([
+  whileBody(atTest([0xc2, 1], 3)),
+  whileBody(atTest([0xd1])),
+  whileBody(atTest([0xc2, 1]), -2),
+  whileBody([0xd1, ...table(8, 13), ...jump(1), 0x02]),
+  whileBody([0xd1, ...table(8, 10), 0x26, 0x48, 0x27, 0x48]),
+  whileBody([0xd1, ...table(8, 14), 0x26, 0x48, ...jump(11), ...jump(0)]),
+])("rejects a switch that cannot rejoin its enclosing loop %#", (...code) => {
+  expect(infer(code)).toMatchObject({ status: "unsupported" });
+});
+
+it.each([
+  [[0x26, 0x48], "return true;"],
+  [[0xd1, 0x03], "throw arg1;"],
+  [[0xc2, 1], "arg1 = int(int(arg1) + 1);"],
+] as const)(
+  "lets the last condition rejoin a proven switch exit %#",
+  (body, statement) => {
+    expect(infer(continued(condition([...body])))).toEqual({
+      status: "inferred",
+      source: [
+        "switch (arg1) {",
+        "  default:",
+        "    break;",
+        "  case 0:",
+        "    if (arg1) {",
+        "      " + statement,
+        "    }",
+        "}",
+        "return arg1;",
+      ].join("\n"),
+    });
+  },
+);
+it("resumes the enclosing loop test after a conditional case return", () => {
+  const last = [0xd1, 0x24, 0, 0x13, ...signed(2), 0x26, 0x48];
+  expect(infer(whileBody(atTest(last)))).toEqual({
+    status: "inferred",
+    source: [
+      "while (arg1) {",
+      "  switch (arg1) {",
+      "    default:",
+      "      break;",
+      "    case 0:",
+      "      if (!((arg1 == 0))) {",
+      "        return true;",
+      "      }",
+      "  }",
+      "}",
+      "return arg1;",
+    ].join("\n"),
+  });
+});
+it.each([
+  continued(condition([0x26])),
+  continued(condition([0x26, 0x48], 3)),
+  continued(condition([0x26, 0x48]), 2),
+  cases(condition([0xc2, 1])),
+])(
+  "rejects a guard without a balanced and verified final join %#",
+  (...code) => {
+    expect(infer(code)).toMatchObject({ status: "unsupported" });
+  },
+);
+
+it("keeps a final guard inside a case that shares a void epilogue", () => {
+  const last = condition([0xc2, 1]);
+  expect(infer(continued(last, last.length, [0x47]))).toEqual({
+    status: "inferred",
+    source: [
+      "switch (arg1) {",
+      "  default:",
+      "    break;",
+      "  case 0:",
+      "    if (arg1) {",
+      "      arg1 = int(int(arg1) + 1);",
+      "    }",
+      "    return;",
+      "}",
+    ].join("\n"),
+  });
+});
+
+it.each([
+  [0x26, 0x48],
+  [0xd1, 0x03],
+] as const)("skips a redundant dead jump to the shared exit %#", (...op) => {
+  for (const tail of [[0xd1, 0x48], [0x47]]) {
+    const plain = condition(op);
+    const padded = condition([...op, ...jump(0)]);
+    const expected = infer(continued(plain, plain.length, tail));
+    expect(expected).toMatchObject({ status: "inferred" });
+    expect(infer(continued(padded, padded.length, tail))).toEqual(expected);
+  }
+});
+
+it.each([
+  continued(condition([0x26, 0x48, ...jump(-1)])),
+  continued([...condition([0x26, 0x48, ...jump(0)]), 0xc2, 1]),
+  cases(condition([0x26, 0x48, ...jump(0)])),
+  continued(condition([0x26]), 6, [0x47]),
+])(
+  "rejects an unverified guard join or a live value at the void epilogue %#",
+  (...code) => {
+    expect(infer(code)).toMatchObject({ status: "unsupported" });
+  },
+);

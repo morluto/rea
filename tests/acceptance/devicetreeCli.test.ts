@@ -12,8 +12,19 @@ import {
   emptyStringsAtReservationBoundaryFixture,
 } from "../../src/domain/firmware/devicetree.fixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
-import { parseMcpToolError } from "../fixtures/mcpToolError.js";
-import { cliTest } from "../support/cli/cliFixture.js";
+import {
+  expectAdapterErrorParity,
+  parseMcpToolError,
+} from "../fixtures/mcpToolError.js";
+import { cliTest, type TestCli } from "../support/cli/cliFixture.js";
+
+const readDevicetreeCli = async (cli: TestCli, path: string) => {
+  const result = await cli.run({
+    arguments: ["inspect-devicetree", path, "--json"],
+  });
+  expect(result.exitCode, result.stderr).toBe(0);
+  return toolContract("inspect_devicetree").outputSchema.parse(result.json);
+};
 
 const paddingDiagnostic = /FDT structure padding contains/iu;
 
@@ -26,13 +37,7 @@ for (const lastCompatibleVersion of [16, 17]) {
       const bytes = devicetreeFixture(undefined, 18, lastCompatibleVersion);
       await writeFile(path, bytes);
 
-      const result = await cli.run({
-        arguments: ["inspect-devicetree", path, "--json"],
-      });
-      expect(result.exitCode, result.stderr).toBe(0);
-      const observed = toolContract("inspect_devicetree").outputSchema.parse(
-        result.json,
-      );
+      const observed = await readDevicetreeCli(cli, path);
       expect(observed.normalized_result).toMatchObject({
         header: {
           version: 18,
@@ -68,19 +73,13 @@ cliTest(
     });
     const nonzeroPadded = Buffer.from(zeroPadded);
     const start = nonzeroPadded.readUInt32BE(8);
-    // Two-byte model value rounded up to four, then a child named "a".
     const propertyPadding = start + 22;
     nonzeroPadded[propertyPadding] = 1;
-    // libfdt's in-place rename from "abc" to "a" leaves the former 'c'.
     nonzeroPadded[start + 30] = 0x63;
 
     const inspect = async (bytes: Buffer) => {
       await writeFile(path, bytes);
-      const result = await cli.run({
-        arguments: ["inspect-devicetree", path, "--json"],
-      });
-      expect(result.exitCode, result.stderr).toBe(0);
-      return toolContract("inspect_devicetree").outputSchema.parse(result.json);
+      return await readDevicetreeCli(cli, path);
     };
     const control = await inspect(zeroPadded);
     expect(control.limitations).not.toEqual(
@@ -213,13 +212,7 @@ cliTest(
     const path = join(root, "board.dtb");
     const bytes = devicetreeFixture();
     await writeFile(path, bytes);
-    const original = await cli.run({
-      arguments: ["inspect-devicetree", path, "--json"],
-    });
-    expect(original.exitCode, original.stderr).toBe(0);
-    const evidence = toolContract("inspect_devicetree").outputSchema.parse(
-      original.json,
-    );
+    const evidence = await readDevicetreeCli(cli, path);
     const report = evidence.normalized_result;
     if (!("nodes" in report)) throw new Error("Expected complete DTB report");
     const nodePath = "/serial@1000";
@@ -335,13 +328,7 @@ for (const version of [16, 17] as const) {
       const path = join(root, "board.dtb");
       const bytes = emptyStringsAtReservationBoundaryFixture(version);
       await writeFile(path, bytes);
-      const result = await cli.run({
-        arguments: ["inspect-devicetree", path, "--json"],
-      });
-      expect(result.exitCode, result.stderr).toBe(0);
-      const report = toolContract("inspect_devicetree").outputSchema.parse(
-        result.json,
-      ).normalized_result;
+      const report = (await readDevicetreeCli(cli, path)).normalized_result;
       expect(report).toMatchObject({
         header: {
           version,
@@ -390,13 +377,7 @@ cliTest(
         ],
       }),
     );
-    const result = await cli.run({
-      arguments: ["inspect-devicetree", path, "--json"],
-    });
-    expect(result.exitCode, result.stderr).toBe(0);
-    const report = toolContract("inspect_devicetree").outputSchema.parse(
-      result.json,
-    ).normalized_result;
+    const report = (await readDevicetreeCli(cli, path)).normalized_result;
     if (!("references" in report)) throw new Error("Expected complete report");
     expect(report.references).toMatchObject([
       { source: "/canonical_consumer", phandle: 3, target: null },
@@ -481,42 +462,91 @@ cliTest(
     );
   },
 );
-for (const [name, build, flags, code] of [
-  [
-    "malformed",
-    () => devicetreeFixture().subarray(0, 30),
-    [],
-    "unsupported_target",
-  ],
-  [
-    "unsupported",
-    () => devicetreeFixture(undefined, 18, 18),
-    [],
-    "unsupported_target",
-  ],
-  [
-    "exhausted",
-    () => devicetreeFixture(),
-    ["--max-nodes", "1"],
-    "resource_constraint",
-  ],
-] as const) {
-  cliTest(`reports ${name} DTB input`, async ({ cli }) => {
+cliTest(
+  "reports truncated DTB headers through both adapters",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-dtb-cli-errors-");
     const path = join(root, "board.dtb");
-    await writeFile(path, build());
+    await writeFile(path, devicetreeFixture().subarray(0, 30));
     const result = await cli.run({
-      arguments: ["inspect-devicetree", path, ...flags, "--json"],
+      arguments: ["inspect-devicetree", path, "--json"],
     });
     expect(result.exitCode).toBe(1);
-    expect(result.json).toMatchObject({ code });
-    if (name === "exhausted")
-      expect(result.json).toMatchObject({
-        details: {
-          reported_limits: { boundary: "max_nodes", maximum: 1 },
-          reason: "Devicetree exceeds max_nodes (1).",
-        },
-        retryable: false,
-      });
-  });
-}
+    expect(result.json).toMatchObject({
+      code: "unsupported_target",
+      details: {
+        failure_kind: "truncated",
+        format: "devicetree",
+        field: "header",
+        available_bytes: 30,
+        required_bytes: 40,
+      },
+    });
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
+    const response = await call("inspect_devicetree", { path });
+    expectAdapterErrorParity(
+      parseMcpToolError(response).error,
+      result.json,
+      "inspect_devicetree",
+    );
+  },
+);
+
+cliTest(
+  "refuses an unsupported DTB version through CLI and MCP",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-dtb-version-");
+    const path = join(root, "board.dtb");
+    await writeFile(path, devicetreeFixture(undefined, 18, 18));
+    const result = await cli.run({
+      arguments: ["inspect-devicetree", path, "--json"],
+    });
+    expect(result.exitCode).toBe(1);
+    expect(result.json).toMatchObject({ code: "unsupported_target" });
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
+    const response = await call("inspect_devicetree", { path });
+    expectAdapterErrorParity(
+      parseMcpToolError(response).error,
+      result.json,
+      "inspect_devicetree",
+    );
+  },
+);
+
+cliTest(
+  "reports the DTB node budget refusal through CLI and MCP",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-dtb-node-budget-");
+    const path = join(root, "board.dtb");
+    await writeFile(path, devicetreeFixture());
+    const result = await cli.run({
+      arguments: ["inspect-devicetree", path, "--max-nodes", "1", "--json"],
+    });
+    expect(result.exitCode).toBe(1);
+    expect(result.json).toMatchObject({
+      code: "resource_constraint",
+      details: {
+        reported_limits: { boundary: "max_nodes", maximum: 1 },
+        reason: "Devicetree exceeds max_nodes (1).",
+      },
+      retryable: false,
+    });
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
+    const response = await call("inspect_devicetree", { path, max_nodes: 1 });
+    const error = parseMcpToolError(response).error;
+    expect(error.code).toBe("resource_constraint");
+    expect(error.details?.limit).toEqual({
+      control_kind: "parameter",
+      parameter: "max_nodes",
+      effective_value: 1,
+      unit: "count",
+      minimum: 1,
+      maximum: 65536,
+      default_value: 8192,
+      applies_at: "next_call",
+    });
+  },
+);

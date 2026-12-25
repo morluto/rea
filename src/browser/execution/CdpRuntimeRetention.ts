@@ -31,7 +31,6 @@ const retentionExceeded = (
   );
 };
 
-/** Enforce the retained runtime representation, separately from wire payloads. */
 export const assertRuntimeRetention = (
   operation: string,
   kind: RuntimeRetentionKind,
@@ -41,7 +40,6 @@ export const assertRuntimeRetention = (
     throw retentionExceeded(operation, kind, retainedBytes);
 };
 
-/** Cumulative retention of one runtime kind across a capture. */
 export class RuntimeRetention {
   readonly #bytes: Budget;
 
@@ -52,7 +50,6 @@ export class RuntimeRetention {
     this.#bytes = new Budget(retentionLimit(kind));
   }
 
-  /** Charge `bytes` before retaining them, or throw the retention failure. */
   charge(bytes: number): void {
     this.#bytes.charge(bytes, () =>
       retentionExceeded(this.operation, this.kind, this.#bytes.used + bytes),

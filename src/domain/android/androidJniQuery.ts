@@ -10,7 +10,6 @@ const page = {
   ...analysisViewPageFields("android-jni"),
   indices: z.array(z.int().nonnegative()).optional(),
 };
-/** Pages reference original parent collection indices, independently of source ordinals. */
 export const androidJniViewRequestSchema = z.discriminatedUnion("collection", [
   z.strictObject({
     ...page,

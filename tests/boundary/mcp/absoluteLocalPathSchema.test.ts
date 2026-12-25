@@ -1,4 +1,3 @@
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { resolve } from "node:path";
 import { expect, it } from "vitest";
 
@@ -6,7 +5,7 @@ import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { silentLogger } from "../../../src/logger.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 interface PathInputCase {
   readonly name: string;
@@ -34,12 +33,10 @@ const createMcp = async (firmwareCalls: string[], profile?: "compact") => {
       },
     },
   );
-  const client = new Client(
-    { name: "absolute-path-schema", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "absolute-path-schema",
+    version: "1",
+  });
 
   const close = async (): Promise<void> => {
     const failures: unknown[] = [];
@@ -58,14 +55,7 @@ const createMcp = async (firmwareCalls: string[], profile?: "compact") => {
       throw new AggregateError(failures, "MCP path fixture cleanup failed");
   };
 
-  try {
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
-    return { client, close };
-  } catch (cause: unknown) {
-    await close();
-    throw cause;
-  }
+  return { client, close };
 };
 
 const standaloneAnalysisCases = (
@@ -247,6 +237,7 @@ const inputCases = (
 
 const relativeInspectionPaths = [
   ["inspect_dwarf_units", "program"],
+  ["identify_native_toolchain", "program"],
   ["inspect_elf_dependencies", "program"],
   ["inspect_elf_notes", "program"],
   ["inspect_elf_unwind_ranges", "program"],
@@ -256,6 +247,7 @@ const relativeInspectionPaths = [
   ["inspect_maven_gradle_metadata", "pom.xml"],
   ["inspect_native_initializers", "program"],
   ["inspect_nuget_nupkg", "pkg.nupkg"],
+  ["inspect_python_wheel", "pkg.whl"],
   ["inspect_pe_certificates", "signed.exe"],
   ["inspect_pe_imports", "app.exe"],
   ["inspect_python_pyc", "sample.pyc"],
@@ -314,8 +306,6 @@ it("rejects relative paths through in-memory MCP handlers", async () => {
   }
 });
 
-// advertisedDialect.test.ts proves no schema profile advertises the
-// surrogate escape; this case proves the handlers still refuse such paths.
 it("rejects unpaired surrogates through in-memory MCP handlers", async () => {
   const firmwareCalls: string[] = [];
   const { client, close } = await createMcp(firmwareCalls);
@@ -357,7 +347,6 @@ it("rejects unpaired surrogates through in-memory MCP handlers", async () => {
       ]),
     );
 
-    // Disassembly symbols share the rule and its correction shape.
     const symbol = await client.callTool({
       name: "inspect_with_objdump",
       arguments: {

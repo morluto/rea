@@ -3,8 +3,6 @@ import { expect, it } from "vitest";
 
 import { inspectAnalysisView } from "../../../src/application/analysisView/AnalysisViewService.js";
 import { publishCliAnalysisEvidence } from "../../../src/cli/analysisEvidenceDelivery.js";
-import { parseCliOutputArguments } from "../../../src/cli/cliOutput.js";
-import { createCliResultOutput } from "../../../src/cli/cliResultOutput.js";
 import { withCliEvidencePublication } from "../../../src/cli/cliEvidencePublication.js";
 import {
   FAILURE_DELIVERY,
@@ -16,12 +14,9 @@ import { analysisErrorProjectionSchema } from "../../../src/domain/analysisError
 import { DEFAULT_AGENT_RESULT_BUDGET_BYTES } from "../../../src/domain/analysisResourceLimits.js";
 import type { JsonValue } from "../../../src/domain/jsonValue.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { captureOutput } from "../../support/cli/capturedOutput.js";
+import { captureResultOutput } from "../../support/cli/capturedOutput.js";
+// distinct-adapter: CLI calls publishCliAnalysisEvidence directly and checks retained cache-file delivery, complete failure fallback and interactive-terminal retrieval facts. MCP drives an in-memory client/server and checks session retention, resource links and property-based reply bounds.
 
-/**
- * A failure far over the default agent budget whose large fact is not
- * Evidence, as a mid-extraction stop's partial artifact inventory is.
- */
 const stopped = projectAnalysisError(
   new AnalysisResourceConstraintError(
     "extract_artifact",
@@ -44,7 +39,6 @@ const failure = {
   },
 } as unknown as JsonValue;
 
-/** The same failure as provider-backed CLI commands print it, with their label. */
 const labelled = {
   error: "Analysis failed",
   ...(failure as Record<string, JsonValue>),
@@ -66,10 +60,7 @@ const publish = (
         },
       ),
     retention === undefined ? {} : { retention },
-  ) as Promise<unknown> as Promise<{
-    readonly details: Record<string, unknown>;
-    readonly [key: string]: unknown;
-  }>;
+  );
 
 it.for([
   ["unlabelled", failure, undefined],
@@ -81,23 +72,20 @@ it.for([
       DEFAULT_AGENT_RESULT_BUDGET_BYTES,
     );
     const root = await createTestTempDirectory("rea-cli-failure-budget-");
-    const output = await publish(printed, {
+    const { value: output, failure: outcome } = await publish(printed, {
       directory: join(root, "evidence"),
       capBytes: 1024 * 1024 * 1024,
     });
     expect(Buffer.byteLength(JSON.stringify(output))).toBeLessThanOrEqual(
       DEFAULT_AGENT_RESULT_BUDGET_BYTES,
     );
-    // The command's label stays on the bounded failure, apart from its
-    // canonical fields.
-    const { error, ...canonical } = output;
+    expect(outcome?.kind).toBe("analysis");
+    const { error, ...canonical } = output as Record<string, unknown>;
     expect(error).toBe(label);
-    expect(analysisErrorProjectionSchema.parse(canonical)).toBeDefined();
+    const { details } = analysisErrorProjectionSchema.parse(canonical);
     expect(output).toMatchObject({ code: "resource_constraint" });
-    expect(output.details[OMITTED_FAILURE_DETAILS]).toEqual([
-      "partial_observation",
-    ]);
-    const delivery = output.details[FAILURE_DELIVERY] as {
+    expect(details?.[OMITTED_FAILURE_DETAILS]).toEqual(["partial_observation"]);
+    const delivery = details?.[FAILURE_DELIVERY] as {
       readonly retained: string;
       readonly evidence_id: string;
       readonly next: {
@@ -116,7 +104,6 @@ it.for([
       complete_bytes: Buffer.byteLength(JSON.stringify(printed)),
     });
 
-    // The saved cli_command_error Evidence pages back the complete failure.
     const pages: string[] = [];
     let offset: number | null = 0;
     while (offset !== null) {
@@ -142,8 +129,8 @@ it.for([
 );
 
 it("prints the complete failure when the cache keeps nothing", async () => {
-  expect(await publish(failure)).toEqual(failure);
-  expect(await publish(labelled)).toEqual(labelled);
+  expect((await publish(failure)).value).toEqual(failure);
+  expect((await publish(labelled)).value).toEqual(labelled);
 });
 
 it("prints a bounded failure's retrieval facts on an interactive terminal", async () => {
@@ -152,25 +139,20 @@ it("prints a bounded failure's retrieval facts on an interactive terminal", asyn
     directory: join(root, "evidence"),
     capBytes: 1024 * 1024 * 1024,
   });
-  const delivery = bounded.details[FAILURE_DELIVERY] as {
+  const { details } = analysisErrorProjectionSchema.parse(bounded.value);
+  const delivery = details?.[FAILURE_DELIVERY] as {
     readonly next: {
       readonly arguments: { readonly source: { readonly path: string } };
     };
   };
-  const { destination, text } = captureOutput(true);
-  const output = createCliResultOutput(
-    parseCliOutputArguments(["extract-artifact"]),
-    destination,
-  );
+  const { output, text } = captureResultOutput(["extract-artifact"], true);
   if (output === undefined) throw new Error("Missing CLI result output");
   expect(
-    await output.write(bounded as unknown as JsonValue, {
+    await output.write(bounded, {
       command: "extract-artifact",
       duration: "1ms",
     }),
   ).toBe(true);
-  // The structured failure is printed whole, not the concise human error,
-  // so the saved record's path and paging call stay visible.
   const rendered = text();
   expect(rendered).toContain(`${FAILURE_DELIVERY}:`);
   expect(rendered).toContain(delivery.next.arguments.source.path);

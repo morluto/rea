@@ -24,6 +24,7 @@ vi.mock("../process/ProviderProcess.js", async (original) => ({
   spawnOwnedProviderProcess: vi.fn(),
 }));
 
+import { commandOutput } from "../../tests/fixtures/commandOutput.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
@@ -59,7 +60,6 @@ type Route =
   | "children"
   | "cancelledStat";
 
-/** Actual procfs reader and file owner; only the selected path and native command port are recorded. */
 const samplingFiles = async (route: Route, cancel: () => void) => {
   const root = await createTestTempDirectory("desktop-sampling-owner-");
   const paths = new Map<number, string>();
@@ -188,13 +188,6 @@ const recordingChild = () => {
   });
   return { child, finish };
 };
-
-const commandOutput = (stdout: string) => ({
-  stdout,
-  stderr: "",
-  stdoutBytes: Buffer.byteLength(stdout),
-  stderrBytes: 0,
-});
 
 const observeSamplingFailure = (
   route: Route,

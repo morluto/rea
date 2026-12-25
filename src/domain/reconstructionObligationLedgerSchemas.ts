@@ -1,3 +1,4 @@
+import { consumeCount, incrementCount } from "./valueCounts.js";
 import { z } from "zod";
 import { knownCoverageStatusSchema } from "./coverage.js";
 
@@ -29,17 +30,11 @@ const sameProjection = <Value>(
 ): boolean => {
   if (actual.length !== expected.length) return false;
   const counts = new Map<string, number>();
-  for (const value of actual) {
-    const key = canonicalJson(value, "Reconstruction obligation ledger");
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
-  for (const value of expected) {
-    const key = canonicalJson(value, "Reconstruction obligation ledger");
-    const count = counts.get(key);
-    if (count === undefined) return false;
-    if (count === 1) counts.delete(key);
-    else counts.set(key, count - 1);
-  }
+  const context = "Reconstruction obligation ledger";
+  for (const value of actual)
+    incrementCount(counts, canonicalJson(value, context));
+  for (const value of expected)
+    if (!consumeCount(counts, canonicalJson(value, context))) return false;
   return counts.size === 0;
 };
 
@@ -157,13 +152,7 @@ export const reconstructionObligationManifestSchema = z.strictObject({
   ),
 });
 
-export const reviewedReconstructionObligationSchema = z.strictObject({
-  obligation_id: stableIdSchema,
-  obligation_version: z.int().min(1),
-  title: textSchema,
-  application_layer: obligationLayerSchema,
-  family: textSchema,
-  target: obligationTargetSchema,
+const obligationRequirementShape = {
   required: z.boolean(),
   required_case_kinds: z.array(obligationCaseKindSchema).min(1),
   required_original_authority: obligationOriginalAuthoritySchema,
@@ -174,6 +163,16 @@ export const reviewedReconstructionObligationSchema = z.strictObject({
   residual_unknown_ids: z.array(stableIdSchema),
   unavailable_authority: z.array(textSchema),
   required_next_evidence: z.array(textSchema),
+};
+
+export const reviewedReconstructionObligationSchema = z.strictObject({
+  obligation_id: stableIdSchema,
+  obligation_version: z.int().min(1),
+  title: textSchema,
+  application_layer: obligationLayerSchema,
+  family: textSchema,
+  target: obligationTargetSchema,
+  ...obligationRequirementShape,
   disposition: z.enum(["active", "blocked", "out-of-scope"]),
   review_evidence_ids: z.array(evidenceIdSchema).min(1),
 });
@@ -221,16 +220,7 @@ export const reconstructionObligationSchema = z.strictObject({
   authority_references: z.array(authorityReferenceSchema).min(1),
   source_state: obligationEvidenceStateSchema,
   observed_cases: z.array(observedCaseSchema),
-  required: z.boolean(),
-  required_case_kinds: z.array(obligationCaseKindSchema).min(1),
-  required_original_authority: obligationOriginalAuthoritySchema,
-  required_fixture_authority: obligationProofAuthoritySchema,
-  required_verifier_authority: obligationProofAuthoritySchema,
-  requires_parser_type: z.boolean(),
-  dependency_obligation_ids: z.array(stableIdSchema),
-  residual_unknown_ids: z.array(stableIdSchema),
-  unavailable_authority: z.array(textSchema),
-  required_next_evidence: z.array(textSchema),
+  ...obligationRequirementShape,
   binding: reconstructionObligationManifestBindingSchema.nullable(),
   status: obligationStatusSchema,
   diagnostics: z.array(diagnosticSchema),

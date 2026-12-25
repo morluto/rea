@@ -54,14 +54,12 @@ interface ReadPresence {
   ) => ReadOwnData | undefined;
 }
 
-/** A proved own slot yields its initializer's result, even if that result is null. */
 export const isKnownDefinedSource = (node: t.Node | undefined): boolean =>
   node !== undefined &&
   (t.isLiteral(node) ||
     t.isObjectMethod(node) ||
     staticJavaScriptTruthiness(node) === true);
 
-/** Prove a direct data slot in its source at the time of the read. */
 export const createSemanticReadPresenceQuery = (
   state: JavaScriptSemanticAnalysisState,
 ) => {
@@ -98,8 +96,6 @@ export const createSemanticReadPresenceQuery = (
         break;
       }
       const target = resolveSemanticBindingState(state, value, value.name);
-      // Each accepted alias captures an already initialized const in this
-      // activation, so the walk strictly precedes the last initializer read.
       if (
         target === undefined ||
         !semanticBindingPrecedesCapture(
@@ -231,8 +227,6 @@ export const createSemanticReadPresenceQuery = (
           : selected;
       };
     };
-    // Object patterns read numeric own data directly, even through a
-    // projected receiver. Array patterns also acquire a native iterator.
     if (destructuring !== undefined) {
       const literal = ownDataAtPath(value, destructuring.path);
       if (t.isArrayExpression(literal)) {
@@ -273,7 +267,6 @@ export const createSemanticReadPresenceQuery = (
   };
 };
 
-/** Check first default guards against the completed conservative effect inventory. */
 export function* semanticInactiveFirstDefaultWritesSteps(
   state: JavaScriptSemanticAnalysisState,
   defaults: ReadonlyMap<t.VariableDeclarator, t.AssignmentPattern>,

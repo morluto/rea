@@ -1,3 +1,7 @@
+import {
+  androidPackageComponent,
+  androidPackageReport,
+} from "../../fixtures/androidPackageReport.js";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { fileIdentity } from "../../fixtures/evidenceSubject.js";
 import {
@@ -6,10 +10,9 @@ import {
 } from "../../fixtures/canonicalOutputSchema.js";
 import { unlink } from "node:fs/promises";
 import { join } from "node:path";
-import {
+import type {
   Client,
-  InMemoryTransport,
-  type CallToolRequestOptions,
+  CallToolRequestOptions,
 } from "@modelcontextprotocol/client";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -25,6 +28,7 @@ import {
   androidPackageInspectionInputSchema,
   androidResultSchemas,
 } from "../../../src/domain/android/androidAnalysis.js";
+import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
 import {
   androidPackageSummaryViewResultSchema,
   androidManifestViewResultSchema,
@@ -32,8 +36,7 @@ import {
   androidComponentSummaryViewResultSchema,
   androidJniSummaryViewResultSchema,
   androidJniPageViewResultSchema,
-  analysisViewResultSchema,
-} from "../../../src/domain/analysisView/analysisViewResult.js";
+} from "../../../src/domain/analysisView/summarySchemas/androidSummarySchemas.js";
 import {
   createEvidence,
   parseEvidence,
@@ -49,7 +52,7 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { writeOrderedZip } from "../../fixtures/artifactEntryOrder.js";
 import { expectProviderLaunchCleanup } from "../../support/process/expectProviderLaunchCleanup.js";
 import { createJadxProtocolFixture } from "../../fixtures/android/jadx.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 async function assertAndroidPackageSelectedFacetContract(options: {
   client: Pick<Client, "callTool">;
@@ -79,7 +82,6 @@ async function assertAndroidPackageSelectedFacetContract(options: {
       facet === "components"
         ? androidComponentsViewResultSchema.parse(result)
         : androidComponentSummaryViewResultSchema.parse(result);
-    // A fresh acquisition gets its own Evidence ID even when the engine is reused.
     const selectedParent = retained(projected.parent_evidence_id);
     expect(selectedParent?.operation).toBe("inspect_android_package");
     expect(selectedParent?.subject).toEqual(parent.subject);
@@ -351,7 +353,6 @@ it.skipIf(process.platform === "win32")(
     expect(receipt.evidence_links).toEqual([parent.evidence_id]);
     const { manifest, components, ...declarations } = report;
     expect(view.summary).toMatchObject(declarations);
-    // Component rows page through the components view; the summary counts them.
     const { items, ...componentFacts } = components;
     expect(view.summary.components).toMatchObject({
       ...componentFacts,
@@ -587,18 +588,15 @@ it("rejects unavailable retention, invalid selectors and cancellation before pro
     { kind: "fixed", analysis: session },
     { androidAnalysis: provider },
   );
-  const client = new Client(
-    { name: "android-fixed-summary", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = await linkFixtureClient(server, {
+    name: "android-fixed-summary",
+    version: "1",
+  });
   onTestFinished(async () => {
     await client.close();
     await server.close();
     await session.close();
   });
-  const [a, b] = InMemoryTransport.createLinkedPair();
-  await server.connect(b);
-  await client.connect(a);
   const reply = await client.callTool({
     name: "inspect_android_package",
     arguments: { path: "/missing.apk", detail: "summary" },
@@ -614,61 +612,17 @@ it("delivers the selected retained page in one analysis and reads it later witho
     {
       operation: "inspect_android_package",
       parameters: { path: "/never-reopened.apk" },
-      result: {
-        engine: {
-          name: "jadx",
-          version: null,
-          artifact_sha256: "b".repeat(64),
-          source_revision: null,
-          worker_count: 1,
-          heap_limit_mib: null,
-        },
-        package_name: "example",
-        version_name: null,
-        version_code: null,
-        min_sdk: null,
-        target_sdk: "35",
-        permissions: [],
-        manifest: {
-          status: "complete",
-          text: "<manifest/>",
-          reported_total_bytes: 11,
-        },
-        components: {
-          status: "complete",
-          limitations: [],
-          items: [
-            {
-              kind: "activity",
-              declared_name: ".Main",
-              name: "example.Main",
-              exported: true,
-              exported_default: null,
-              permission: null,
-              permission_source: "none",
-              intent_filter_count: 1,
-              actions: ["VIEW"],
-              categories: [],
-              foreground_service_type: null,
-              authorities: null,
-              target_activity: null,
-              declaration_coverage: "complete",
-              declaration_index: 0,
-              location: null,
-              enabled: null,
-              enabled_declaration: null,
-              process: null,
-              grant_uri_permissions: null,
-              grant_uri_permissions_declaration: null,
-              intent_filters: [],
-              meta_data: [],
-            },
-          ],
-        },
-        class_count: 1,
-        resource_count: 0,
-        signature_verification: "not_performed",
-      },
+      result: androidPackageReport(
+        [
+          androidPackageComponent("example.Main", {
+            declared_name: ".Main",
+            exported: true,
+            intent_filter_count: 1,
+            actions: ["VIEW"],
+          }),
+        ],
+        { engineDigest: "b".repeat(64), classCount: 1, complete: true },
+      ),
     },
   );
   const provider = {

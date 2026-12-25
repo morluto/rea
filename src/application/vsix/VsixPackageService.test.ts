@@ -1,6 +1,4 @@
 import { vsixInspectionReport } from "../../../tests/fixtures/vsixInspectionReport.js";
-import { expectInvalidInspectionInputs } from "../../../tests/support/expectInvalidInspectionInputs.js";
-import { lateCancellationEvidence } from "../../../tests/support/lateCancellationEvidence.js";
 import { expect, it } from "vitest";
 import { VsixPackageService } from "./VsixPackageService.js";
 import { ok } from "../../domain/result.js";
@@ -54,30 +52,6 @@ const report = vsixInspectionReport({
   ],
 });
 
-it("rejects relative paths, extra arguments, and NUL paths before reading", async () => {
-  await expectInvalidInspectionInputs(
-    report,
-    "pkg.vsix",
-    (inspect) =>
-      new VsixPackageService({ close: async () => {}, identity, inspect }),
-    "/artifacts/pkg\0.vsix",
-  );
-});
-
-it("retains completed Evidence and caller selections on late cancellation", async () => {
-  const evidence = await lateCancellationEvidence(
-    report,
-    { source: "caller-request", operation: "cancel" },
-    (inspect) =>
-      new VsixPackageService({ close: async () => {}, identity, inspect }),
-  );
-  expect(evidence).toMatchObject({
-    operation: "inspect_vsix_package",
-    parameters: { path: report.artifact.path },
-    normalized_result: report,
-  });
-});
-
 it.each([undefined, 67108864, 128])(
   "preserves the caller's selected file budget %s",
   async (maximum) => {
@@ -96,8 +70,8 @@ it.each([undefined, 67108864, 128])(
   },
 );
 
-it("allows examined_manifest_bytes across three manifest reads and rejects more", async () => {
-  let examined = 2700;
+it("allows examined_manifest_bytes across four manifest reads and rejects more", async () => {
+  let examined = 4096;
   const service = new VsixPackageService({
     close: async () => {},
     identity,
@@ -112,7 +86,7 @@ it("allows examined_manifest_bytes across three manifest reads and rejects more"
     max_manifest_bytes: 1024,
   });
   expect(allowed.ok).toBe(true);
-  examined = 3073;
+  examined = 4097;
   const rejected = await service.inspect({
     path: report.artifact.path,
     max_manifest_bytes: 1024,

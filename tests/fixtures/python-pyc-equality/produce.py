@@ -66,7 +66,6 @@ loaded = marshal.loads(serialized)
 expected = []
 for (label, left, right), members in zip(cases, loaded.co_consts, strict=True):
     assert isinstance(members, frozenset)
-    # CPython's code equality and the independently loaded container must agree.
     assert len(members) == (1 if left == right else 2)
     expected.append({"label": label, "members": len(members)})
 blob = importlib.util.MAGIC_NUMBER + bytes(12) + serialized

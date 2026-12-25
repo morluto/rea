@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { digestSchema } from "../digests.js";
 import { offset, uint32 } from "./primitives.js";
 
 const macosPkgChecksumSchema = z.strictObject({
@@ -35,10 +36,19 @@ const macosPkgCpioMemberSchema = z.strictObject({
   symlink_target: z.string().nullable(),
 });
 
-/**
- * XAR header, installer documents, and bounded Scripts/Payload inventory for a
- * macOS flat installer package. Signature certificates are named, not verified.
- */
+export const CPIO_COMPRESSIONS = [
+  "gzip-cpio-odc",
+  "cpio-odc",
+  "pbzx",
+  "unsupported",
+] as const;
+
+const reportedCpioCompressions = [
+  ...CPIO_COMPRESSIONS,
+  "unread",
+  "absent",
+] as const;
+
 export const macosPkgMetadataSchema = z.strictObject({
   kind: z.literal("macos-pkg"),
   xar: z.strictObject({
@@ -66,6 +76,15 @@ export const macosPkgMetadataSchema = z.strictObject({
     ),
     verification: z.literal("not_verified"),
   }),
+  stapled_ticket: z
+    .strictObject({
+      offset,
+      length: uint32,
+      sha256: digestSchema.exactOptional(),
+      magic: z.enum(["s8ch", "unknown"]).exactOptional(),
+    })
+    .nullable()
+    .exactOptional(),
   archive_kind: z.enum(["product", "component", "unknown"]),
   distribution: z
     .strictObject({
@@ -103,36 +122,32 @@ export const macosPkgMetadataSchema = z.strictObject({
           cf_bundle_identifier: z.string().nullable(),
           cf_bundle_version: z.string().nullable(),
           cf_bundle_short_version: z.string().exactOptional(),
+          parent_index: uint32.exactOptional(),
         }),
       ),
       preinstall: z.string().nullable(),
       postinstall: z.string().nullable(),
+      install_scripts: z
+        .array(
+          z.strictObject({
+            kind: z.enum(["preinstall", "postinstall"]),
+            file: z.string().nullable(),
+            component_id: z.string().nullable(),
+          }),
+        )
+        .exactOptional(),
     }),
   ),
   scripts: z.strictObject({
     present: z.boolean(),
-    compression: z.enum([
-      "gzip-cpio-odc",
-      "cpio-odc",
-      "pbzx",
-      "unsupported",
-      "unread",
-      "absent",
-    ]),
+    compression: z.enum(reportedCpioCompressions),
     preinstall: z.boolean(),
     postinstall: z.boolean(),
     members: z.array(macosPkgCpioMemberSchema),
   }),
   payload: z.strictObject({
     present: z.boolean(),
-    compression: z.enum([
-      "gzip-cpio-odc",
-      "cpio-odc",
-      "pbzx",
-      "unsupported",
-      "unread",
-      "absent",
-    ]),
+    compression: z.enum(reportedCpioCompressions),
     members: z.array(macosPkgCpioMemberSchema),
   }),
   bom: z.strictObject({

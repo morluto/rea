@@ -1,9 +1,9 @@
 import { createServer } from "node:http";
+import { promisify } from "node:util";
 import { pathToFileURL } from "node:url";
 import { access } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 
-/** Generate a real compiler map and serve only source-owned fixture code. */
 export async function startBrowserSourceMapSite(options = {}) {
   const command = process.env.REA_WEB_SOURCE_MAP_COMPILER;
   if (!command || !isAbsolute(command))
@@ -88,10 +88,7 @@ export async function startBrowserSourceMapSite(options = {}) {
     originalOffset,
     mapRequests: () => mapRequests,
     compiler: { id: "esbuild", version: compiler.version },
-    close: () =>
-      new Promise((resolve, reject) =>
-        server.close((error) => (error ? reject(error) : resolve())),
-      ),
+    close: () => promisify(server.close).call(server),
   };
 }
 const textPosition = (text, offset) => {

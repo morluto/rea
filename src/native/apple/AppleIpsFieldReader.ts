@@ -18,11 +18,6 @@ const observedType = (value: LosslessJson | undefined): string =>
       ? value.type
       : value.kind;
 
-/**
- * Typed field access that records every present value whose JSON type differs
- * from the documented one, so wrong-type input never reads as observed absence.
- * JSON `null` and a missing member both mean "not recorded".
- */
 export class FieldReader {
   readonly mismatches: AppleIpsTypeMismatch[] = [];
   readonly #integers = new WeakMap<RecordedInteger, bigint>();
@@ -30,9 +25,7 @@ export class FieldReader {
 
   constructor(readonly maximumIntegerTextBytes: number) {}
 
-  /** Reserve a safe decimal/hex upper bound before BigInt or string expansion. */
   #reserve(decimalCharacters: number, hexadecimal: boolean): number {
-    // log16(10) < 5/6. Include the 0x prefix; signs only enlarge this bound.
     const hexCharacters = hexadecimal
       ? Math.ceil((decimalCharacters * 5) / 6) + 2
       : 0;
@@ -84,7 +77,6 @@ export class FieldReader {
     return this.#retain(value, value.toString(), reserved);
   }
 
-  /** Charge each serialized appearance of a borrowed integer, without reinterpreting it. */
   retainIntegerReference(
     value: RecordedInteger | null,
   ): RecordedInteger | null {
@@ -124,27 +116,33 @@ export class FieldReader {
     this.mismatches.push({ path, expected, observed: observedType(value) });
   }
 
+  #matchesField<Kind extends Exclude<LosslessJson["kind"], "null">>(
+    value: LosslessJson | undefined,
+    path: string,
+    kind: Kind,
+    required = false,
+  ): value is Extract<LosslessJson, { kind: Kind }> {
+    if (value?.kind === kind) return true;
+    if (required || (value !== undefined && value.kind !== "null"))
+      this.mismatch(path, kind, value);
+    return false;
+  }
+
   text(value: LosslessJson | undefined, path: string): string | null {
-    if (value === undefined || value.kind === "null") return null;
-    if (value.kind === "string") return value.value;
-    this.mismatch(path, "string", value);
-    return null;
+    return this.#matchesField(value, path, "string") ? value.value : null;
   }
 
   integer(
     value: LosslessJson | undefined,
     path: string,
   ): RecordedInteger | null {
-    if (value === undefined || value.kind === "null") return null;
-    if (value.kind === "integer") return this.recordedInteger(value.decimal);
-    this.mismatch(path, "integer", value);
-    return null;
+    return this.#matchesField(value, path, "integer")
+      ? this.recordedInteger(value.decimal)
+      : null;
   }
 
   index(value: LosslessJson | undefined, path: string): number | null {
     if (value?.kind === "integer") {
-      // Every uint32 fits in ten decimal digits, safely below Number's exact
-      // integer limit. Oversized source indices need no BigInt allocation.
       const index = value.decimal.length <= 10 ? Number(value.decimal) : NaN;
       if (Number.isInteger(index) && index >= 0 && index <= UINT32_MAX)
         return index === 0 ? 0 : index;
@@ -162,7 +160,6 @@ export class FieldReader {
     return null;
   }
 
-  /** Keep a recorded lookup separate from whether it resolves to an object. */
   resolveIndex(
     index: number | null,
     rows: readonly LosslessJson[],
@@ -186,30 +183,23 @@ export class FieldReader {
   }
 
   boolean(value: LosslessJson | undefined, path: string): boolean | null {
-    if (value === undefined || value.kind === "null") return null;
-    if (value.kind === "boolean") return value.value;
-    this.mismatch(path, "boolean", value);
-    return null;
+    return this.#matchesField(value, path, "boolean") ? value.value : null;
   }
 
   object(
     value: LosslessJson | undefined,
     path: string,
   ): { members: Members; unlisted: readonly string[] } | null {
-    if (value === undefined || value.kind === "null") return null;
-    if (value.kind === "object") return value;
-    this.mismatch(path, "object", value);
-    return null;
+    return this.#matchesField(value, path, "object") ? value : null;
   }
 
-  /** An array element is always recorded, so `null` there is a mismatch too. */
   row(
     value: LosslessJson,
     path: string,
   ): { members: Members; unlisted: readonly string[] } {
-    if (value.kind === "object") return value;
-    this.mismatch(path, "object", value);
-    return { members: {}, unlisted: [] };
+    return this.#matchesField(value, path, "object", true)
+      ? value
+      : { members: {}, unlisted: [] };
   }
 
   array(
@@ -217,12 +207,8 @@ export class FieldReader {
     path: string,
     required: boolean,
   ): readonly LosslessJson[] | null {
-    if (value?.kind === "array") return value.items;
-    if (value === undefined || value.kind === "null") {
-      if (required) this.mismatch(path, "array", value);
-      return null;
-    }
-    this.mismatch(path, "array", value);
-    return null;
+    return this.#matchesField(value, path, "array", required)
+      ? value.items
+      : null;
   }
 }

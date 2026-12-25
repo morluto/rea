@@ -2,15 +2,6 @@ import { isUtf8 } from "node:buffer";
 import { bridgeResponseOversizeError } from "../config/bridgeMaxRequestBytes.js";
 import type { BridgeMaxRequestBytes } from "../config/bridgeMaxRequestBytes.js";
 
-/**
- * Decode one authenticated Cutter response frame.
- *
- * The wire frame is `{"response":"<escaped JSON>","proof":"<64 hex>"}\n`.
- * Socket chunks are unescaped into one payload buffer and then one string.
- * The paged wire bytes, a concatenated copy, and an outer `JSON.parse` string
- * are not retained. The caller checks the proof and parses that one string.
- */
-
 const PREFIX = Buffer.from('{"response":"');
 const PROOF_MARK = Buffer.from(',"proof":"');
 const CLOSE = Buffer.from('"}');
@@ -73,7 +64,6 @@ export class CutterAuthenticatedResponseDecoder {
     while (offset < chunk.length) offset = this.#take(chunk, offset);
   }
 
-  /** Release the decode buffer and return the one response string. */
   finish(): DecodedCutterResponse {
     if (this.#stage !== "done") throw invalid();
     if (!isUtf8(this.#out.subarray(0, this.#outLength))) throw invalid();
@@ -138,8 +128,6 @@ export class CutterAuthenticatedResponseDecoder {
 
   #takeBody(chunk: Buffer, offset: number): number {
     if (this.#escape !== "none") return this.#takeEscape(chunk, offset);
-    // Stop at the first quote or backslash. Searching the whole tail for a
-    // quote after every escape repeats that scan for backslash-heavy replies.
     const slash = chunk.indexOf(0x5c, offset);
     let quote = -1;
     if (slash < 0) quote = chunk.indexOf(0x22, offset);
@@ -270,7 +258,6 @@ type CutterInboundFrame =
       readonly proof: string;
     };
 
-/** Read a Cutter challenge, then one authenticated response, from socket chunks. */
 export class CutterBridgeResponseFrames {
   readonly #limit: BridgeMaxRequestBytes;
   #challenge: Buffer | undefined;

@@ -9,21 +9,16 @@ const FIRST_DESCRIPTOR_SECTOR = 16;
 export interface Iso9660FixtureFile {
   readonly path: string;
   readonly bytes: Buffer;
-  /** Override the primary tree's stored identifier for the final segment. */
   readonly primaryIdentifier?: string;
-  /** Override the Joliet tree's stored identifier for the final segment. */
   readonly jolietIdentifier?: string;
   readonly hidden?: boolean;
-  /** Split the file into records of these sizes; all but the last are sector multiples. */
   readonly extents?: readonly number[];
-  /** Leave one unused sector between extents. */
   readonly fragmented?: boolean;
   readonly interleaved?: boolean;
 }
 
 export interface Iso9660FixtureSpec {
   readonly files?: readonly Iso9660FixtureFile[];
-  /** Directories created even when no file names them. */
   readonly directories?: readonly string[];
   readonly joliet?: boolean;
   readonly elTorito?: boolean;
@@ -32,12 +27,9 @@ export interface Iso9660FixtureSpec {
 }
 
 export interface Iso9660FixtureLayout {
-  /** Absolute offset of the primary volume descriptor. */
   readonly primaryDescriptor: number;
-  /** Primary tree records by logical path, `.` excluded. */
   readonly primaryRecords: ReadonlyMap<string, number>;
   readonly jolietRecords: ReadonlyMap<string, number>;
-  /** Directory extent block numbers by logical path; the root is `""`. */
   readonly directoryBlocks: ReadonlyMap<string, number>;
   readonly fileOffsets: ReadonlyMap<string, number>;
 }
@@ -67,15 +59,15 @@ const directoryAt = (root: DirectoryNode, path: string): DirectoryNode => {
   return node;
 };
 
-const bothEndian32 = (target: Buffer, at: number, value: number): void => {
+export function bothEndian32(target: Buffer, at: number, value: number): void {
   target.writeUInt32LE(value, at);
   target.writeUInt32BE(value, at + 4);
-};
+}
 
-const bothEndian16 = (target: Buffer, at: number, value: number): void => {
+export function bothEndian16(target: Buffer, at: number, value: number): void {
   target.writeUInt16LE(value, at);
   target.writeUInt16BE(value, at + 2);
-};
+}
 
 const encodeIdentifier = (identifier: string, joliet: boolean): Buffer =>
   joliet
@@ -85,7 +77,6 @@ const encodeIdentifier = (identifier: string, joliet: boolean): Buffer =>
 const recordLength = (identifier: Buffer): number =>
   33 + identifier.length + (identifier.length % 2 === 0 ? 1 : 0);
 
-/** Bytes a list of records needs once none crosses a sector boundary. */
 const directoryBytes = (lengths: readonly number[]): number => {
   let used = 0;
   for (const length of lengths) {
@@ -173,7 +164,6 @@ const fileIdentifier = (file: Iso9660FixtureFile, tree: Tree): Buffer =>
 const fileParts = (file: Iso9660FixtureFile): readonly number[] =>
   file.extents ?? [file.bytes.length];
 
-/** Directories breadth first, the root first. */
 const plannedDirectories = (spec: Iso9660FixtureSpec): DirectoryNode[] => {
   const root: DirectoryNode = {
     path: "",
@@ -369,7 +359,6 @@ const writeVolume = (
   image[at + 881] = 1;
 };
 
-/** Primary, El Torito, Joliet and terminator descriptors from sector 16. */
 const writeDescriptors = (
   image: Buffer,
   spec: Iso9660FixtureSpec,

@@ -9,6 +9,7 @@ import { createDesktopApplicationService } from "../../../src/composition/deskto
 import { desktopApplicationSchema } from "../../../src/domain/desktopApplication.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { buildManagedPeFixture } from "../../../src/dotnet/ManagedPe.fixture.js";
+// distinct-adapter: CLI checks empty-selection and missing/non-directory root refusals, CLI/MCP directory fact parity and unpacked Electron resource ordering. MCP checks advertised schemas, compact typed directory pages and unavailable-probe diagnostics.
 
 cliTest(
   "rejects an empty desktop selection while explicit . selects the working directory",
@@ -208,8 +209,6 @@ cliTest.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
   },
 );
 
-// Numeric coercion admits each spelling within the field's bounds:
-// "0x1" as 1 entry, "1e1" as 10 entries and "0x1000" as 4096 bytes.
 cliTest.for([
   ["max_entries", "0x1"],
   ["max_entries", "1e1"],
@@ -234,33 +233,35 @@ cliTest.for([
   },
 );
 
-cliTest("keeps a decimal desktop entry limit", async ({ cli }) => {
-  const root = await createTestTempDirectory("rea-desktop-limit-");
-  await writeFile(join(root, "a.txt"), "a");
-  await writeFile(join(root, "b.txt"), "b");
-  const result = await cli.run({
-    arguments: [
-      "inspect-desktop-application",
-      root,
-      "--max_entries=01",
-      "--json",
-    ],
-  });
-  expect(result.exitCode, result.stderr).toBe(0);
-  expect(parseEvidence(result.json).normalized_result).toMatchObject({
-    coverage: {
-      status: "partial",
-      entries_examined: 1,
-      limits: { max_entries: 1 },
-    },
-  });
-});
+cliTest.for(["--max-entries", "--max_entries"])(
+  "applies a decimal desktop entry limit through %s",
+  async (flag, { cli }) => {
+    const root = await createTestTempDirectory("rea-desktop-limit-");
+    await writeFile(join(root, "a.txt"), "a");
+    await writeFile(join(root, "b.txt"), "b");
+    const help = await cli.run({
+      arguments: ["inspect-desktop-application", "--help"],
+    });
+    expect(help.exitCode).toBe(0);
+    expect(help.stdout).toContain("--max-entries");
+    expect(help.stdout).not.toContain("--max_entries");
+    const result = await cli.run({
+      arguments: ["inspect-desktop-application", root, `${flag}=01`, "--json"],
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(parseEvidence(result.json).normalized_result).toMatchObject({
+      coverage: {
+        status: "partial",
+        entries_examined: 1,
+        limits: { max_entries: 1 },
+      },
+    });
+  },
+);
 
 cliTest(
   "names an unpacked resources/app Electron folder ahead of the managed helpers it bundles",
   async ({ cli }) => {
-    // GitHub Desktop's Windows layout: an unpacked app folder with Git's
-    // managed helpers deep inside it, and no app.asar.
     const root = await realpath(
       await createTestTempDirectory("rea-desktop-electron-dir-"),
     );
@@ -272,8 +273,6 @@ cliTest(
       JSON.stringify({ name: "desktop", main: "main.js" }),
     );
     await writeFile(join(app, "main.js"), "require('electron');\n");
-    // Git Credential Manager names itself with a runtimeconfig, which makes
-    // its probe application priority too; the Electron probe still leads.
     await writeFile(
       join(helpers, "git-credential-manager.dll"),
       buildManagedPeFixture(),
@@ -322,7 +321,13 @@ cliTest(
         join(helpers, "git-credential-manager.dll"),
         "application",
       ],
+      [
+        "inspect_artifact",
+        join(helpers, "git-credential-manager.dll"),
+        "application",
+      ],
       ["inspect_managed_artifact", join(helpers, "askpass.dll"), "dependency"],
+      ["inspect_artifact", join(helpers, "askpass.dll"), "dependency"],
     ]);
   },
 );

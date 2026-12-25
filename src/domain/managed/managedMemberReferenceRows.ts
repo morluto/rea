@@ -8,13 +8,11 @@ import {
   metadataToken,
 } from "./managedMetadataHeaps.js";
 
-/** Scalar MemberRef facts; consumers own heap admission and parent diagnostics. */
 export const readMemberReferenceRowFacts = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
   row: number,
 ) => {
-  // Layout admission bounds the complete row independently of its heap values.
   const cursor = metadataRowCursor(bytes, layout, 10, row);
   const parentRaw = cursor.readIndex(layout.codedIndexSize("MemberRefParent"));
   return {

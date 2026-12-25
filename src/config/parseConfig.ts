@@ -8,7 +8,7 @@ import {
   launchAnalysisSetting,
 } from "./analysisSettings.js";
 import type { AnalysisSettingId } from "../domain/analysisSettings.js";
-import { parseEnvironment } from "./environment.js";
+import { parseEnvironment, parseRuntimeEnvironment } from "./environment.js";
 import { providerStartupTimeoutSchema } from "./providerStartupTimeout.js";
 import {
   DEFAULT_GHIDRA_STARTUP_TIMEOUT_MS,
@@ -46,13 +46,11 @@ const nativeAnalysisEnvironment = (
   return appEnvironment;
 };
 
-/** Native admission issues and an explicitly configured timeout's independent facts. */
 export interface NativeAnalysisConfigurationInspection {
   readonly issues: readonly ConfigurationSettingIssue[];
   readonly configuredHopperStartupTimeout?: Result<number, ConfigurationError>;
 }
 
-/** Inspect native admission without probing launchers or losing mixed-invalid diagnostics. */
 export const inspectNativeAnalysisConfiguration = (
   environment: Readonly<Record<string, string | undefined>>,
 ): NativeAnalysisConfigurationInspection => {
@@ -74,8 +72,6 @@ export const inspectNativeAnalysisConfiguration = (
       issues,
       configuredHopperStartupTimeout: ok(admitted.value.value),
     };
-  // Another setting may reject the aggregate before this supplied timeout's
-  // facts are available. Its dedicated diagnostic still uses the same schema.
   const timeout = providerStartupTimeoutSchema.safeParse(configuredTimeout);
   return {
     issues,
@@ -93,13 +89,14 @@ export const inspectNativeAnalysisConfiguration = (
   };
 };
 
-/** Parse provider configuration and runtime prerequisites at the composition root. */
 export const parseConfig = (
   environment: Readonly<Record<string, string | undefined>>,
 ): Result<AppConfig, ConfigurationError> => {
-  const parsed = parseEnvironment(nativeAnalysisEnvironment(environment));
+  const parsed = parseRuntimeEnvironment(
+    nativeAnalysisEnvironment(environment),
+  );
   if (!parsed.ok) return parsed;
-  const env = parsed.value;
+  const { environment: env, providerFailures } = parsed.value;
   const invalidRuntimeSeeds: Partial<
     Record<AnalysisSettingId, ConfigurationError>
   > = {};
@@ -118,6 +115,9 @@ export const parseConfig = (
     "ghidra.value_flow_max_inputs_per_operation",
   );
   const valueFlowEdges = admitted("ghidra.value_flow_max_edges");
+  const instructionSearchBudget = admitted(
+    "ghidra.instruction_search_max_instructions",
+  );
   const callerScan = admitted("hopper.caller_scan_budget_ms");
   const bridgeBytes = admitted("bridge.max_request_bytes");
   const bridgeReplyBytes = admitted("bridge.max_reply_bytes");
@@ -152,6 +152,12 @@ export const parseConfig = (
     ...(env.REA_IDA_MCP_CONFIG === undefined
       ? {}
       : { idaMcpConfigPath: env.REA_IDA_MCP_CONFIG }),
+    ...(providerFailures.ida === undefined
+      ? {}
+      : { idaConfigurationFailure: providerFailures.ida }),
+    ...(providerFailures.ghidra === undefined
+      ? {}
+      : { ghidraConfigurationFailure: providerFailures.ghidra }),
     ...(env.REA_GHIDRA_PROJECT_PATH === undefined
       ? {}
       : {
@@ -186,6 +192,10 @@ export const parseConfig = (
     ...(valueFlowEdges === undefined || valueFlowEdges === null
       ? {}
       : { ghidraValueFlowMaxEdges: valueFlowEdges }),
+    ...(instructionSearchBudget === undefined ||
+    instructionSearchBudget === null
+      ? {}
+      : { ghidraInstructionSearchMaxInstructions: instructionSearchBudget }),
     ...(decompileTimeout === undefined || decompileTimeout === null
       ? {}
       : { ghidraDecompileTimeoutSeconds: decompileTimeout }),
@@ -205,6 +215,9 @@ export const parseConfig = (
     ...(env.REA_GHIDRA_DISABLED_ANALYZERS === undefined
       ? {}
       : { ghidraDisabledAnalyzers: env.REA_GHIDRA_DISABLED_ANALYZERS }),
+    ...(env.REA_GHIDRA_ANALYZER_OPTIONS === undefined
+      ? {}
+      : { ghidraAnalyzerOptions: env.REA_GHIDRA_ANALYZER_OPTIONS }),
     ...(env.REA_GHIDRA_NATIVEAOT_JAR === undefined
       ? {}
       : { ghidraNativeAotJar: env.REA_GHIDRA_NATIVEAOT_JAR }),

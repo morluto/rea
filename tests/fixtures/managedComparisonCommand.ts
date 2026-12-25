@@ -9,10 +9,6 @@ import { createCommandCli } from "../support/cli/commandCli.js";
 
 type ManagedEvidenceRunner = DirectAnalysis["runManagedProviderEvidence"];
 
-/**
- * The registered compare-managed-members command, run in this process with
- * the production managed Evidence runner unless a test supplies one.
- */
 export const managedComparisonCommand = (
   runManagedProviderEvidence: ManagedEvidenceRunner = createDirectAnalysis({})
     .runManagedProviderEvidence,
@@ -30,16 +26,16 @@ export const managedComparisonCommand = (
   )?.definition;
   if (command === undefined)
     throw new Error("compare-managed-members is not registered");
-  /** Run the command as argv would select it, returning its JSON output. */
   return async (
     leftPath: string,
     rightPath: string,
     options: Readonly<Record<string, unknown>> = {},
   ): Promise<Record<string, unknown>> => {
-    const value = await command.run({
+    const { value } = await command.run({
       args: { leftPath, rightPath },
       options,
       structuredOutput: false,
+      stdoutIsTerminal: false,
     });
     if (!isRecord(value))
       throw new Error("Managed comparison did not return a document");

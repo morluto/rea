@@ -4,8 +4,6 @@ import {
   type RecordedCrashArchitecture,
 } from "../../../src/domain/native/recordedCrash.js";
 
-// One note is a 12-byte header, the "CORE\0" owner padded to 8 bytes, then the
-// descriptor. The first note starts at the end of the owned header and phdr.
 const NOTE_START = 0x80;
 const OWNER_START = NOTE_START + 12;
 const DESCRIPTOR_START = OWNER_START + 8;
@@ -13,7 +11,6 @@ const NOTE_HEADER_BYTES = 20;
 
 const hex = (value: number): string => `0x${value.toString(16)}`;
 
-/** Source-owned observation seam; these bytes do not simulate a verified ELF engine. */
 export const recordedCrashFixture = (
   path = "/artifacts/source-owned.core",
   architecture: RecordedCrashArchitecture = "x86_64-little-endian",
@@ -23,7 +20,6 @@ export const recordedCrashFixture = (
   const descriptor = Buffer.alloc(profile.prstatusBytes);
   descriptor.writeInt32LE(123, 32);
   descriptor.writeInt16LE(11, 12);
-  // One distinguishable register carries a full uint64 so retention is asserted.
   descriptor.writeBigUInt64LE(
     0x1122334455667788n,
     profile.registerOffset + 14 * profile.registerBytes,
@@ -104,7 +100,6 @@ export const recordedCrashFixture = (
   };
 };
 
-/** Source-owned SIGSEGV descriptor for scalar/source binding regressions. */
 export const recordedCrashSignalFixture = (
   path?: string,
   architecture: RecordedCrashArchitecture = "x86_64-little-endian",
@@ -152,7 +147,6 @@ export const recordedCrashSignalFixture = (
   return value;
 };
 
-/** Source-owned ELF64 NT_FILE descriptor with exact pathname bytes. */
 export const recordedCrashFileMappingFixture = (
   paths: readonly Buffer[],
   path?: string,
@@ -191,7 +185,6 @@ export const recordedCrashFileMappingFixture = (
   return value;
 };
 
-/** Construct only the original byte ranges consumed by the provider protocol tests. */
 export const recordedCrashFixtureBytes = (value: RecordedCrash): Buffer => {
   const bytes = Buffer.alloc(value.artifact.bytes);
   bytes.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1]);
@@ -244,7 +237,6 @@ export const RECORDED_CRASH_TEST_PROVIDER = {
   version: "1",
 } as const;
 
-/** Source-owned debugger representation with deliberately unreported permission flags. */
 export const recordedCrashDebuggerFixture = (): Extract<
   RecordedCrash["debugger"],
   { status: "available" }

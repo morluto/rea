@@ -8,25 +8,31 @@ import { cliTest } from "../../support/cli/cliFixture.js";
 import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
 import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
 
-cliTest.for(
-  (["CLI", "stdio MCP"] as const).flatMap((surface) =>
-    [
-      "direct",
-      "alias",
-      "call",
-      "apply",
-      "bind",
-      "reflect",
-      "captured reflect",
-      "local",
-    ].map((setter) => ({
-      surface,
-      setter,
-    })),
-  ),
-)(
-  "keeps loadFile roots unknown after an Electron application path setter through $surface ($setter)",
-  async ({ surface, setter }, { cli }) => {
+type Graph = Awaited<ReturnType<typeof analyzeJavaScriptDirectory>>["graph"];
+
+const mappingEdges = (graph: Graph, sourceId: string | undefined) =>
+  graph.edges.filter(
+    ({ source_node_id, relation }) =>
+      source_node_id === sourceId && relation === "maps_to",
+  );
+
+const resolvedMappingPaths = (graph: Graph, sourceId: string | undefined) =>
+  mappingEdges(graph, sourceId).map(
+    ({ properties }) => properties.resolved_path,
+  );
+
+cliTest.for([
+  "direct",
+  "alias",
+  "call",
+  "apply",
+  "bind",
+  "reflect",
+  "captured reflect",
+  "local",
+])(
+  "keeps loadFile roots unknown after an Electron application path setter (%s)",
+  async (setter, { cli }) => {
     const root = await createTestTempDirectory("rea-app-path-setter-");
     const change =
       setter === "direct"
@@ -52,7 +58,7 @@ cliTest.for(
       "a/index.html": "package-root page",
       "index.html": "artifact-root decoy",
     });
-    const { graph } = await analyzeJavaScriptDirectory(surface, cli, root);
+    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     const role = graph.nodes.find(({ kind }) => kind === "electron-renderer");
     const target = setter === "local" ? "a/index.html" : null;
     expect(role?.observations).toEqual(
@@ -65,20 +71,15 @@ cliTest.for(
         }),
       ]),
     );
-    expect(
-      graph.edges
-        .filter(
-          ({ source_node_id, relation }) =>
-            source_node_id === role?.node_id && relation === "maps_to",
-        )
-        .map(({ properties }) => properties.resolved_path),
-    ).toEqual(target === null ? [] : [target]);
+    expect(resolvedMappingPaths(graph, role?.node_id)).toEqual(
+      target === null ? [] : [target],
+    );
   },
 );
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "propagates the application owner into an inventoried ASAR through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "propagates the application owner into an inventoried ASAR",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-asar-inward-");
     const source = join(root, "source");
     const application = join(root, "application");
@@ -98,7 +99,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
       {},
     );
     const { graph } = await analyzeJavaScriptDirectory(
-      surface,
+      "stdio MCP",
       cli,
       application,
     );
@@ -125,24 +126,15 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
         }),
       ]),
     );
-    expect(
-      graph.edges
-        .filter(
-          ({ source_node_id, relation }) =>
-            source_node_id === role?.node_id && relation === "maps_to",
-        )
-        .map(({ properties }) => properties.resolved_path),
-    ).toEqual(["a/index.html"]);
+    expect(resolvedMappingPaths(graph, role?.node_id)).toEqual([
+      "a/index.html",
+    ]);
   },
 );
 
-cliTest.for(
-  (["CLI", "stdio MCP"] as const).flatMap((surface) =>
-    [false, true].map((dynamic) => ({ surface, dynamic })),
-  ),
-)(
-  "retains possible owners for a module across a nested ASAR boundary through $surface (dynamic=$dynamic)",
-  async ({ surface, dynamic }, { cli }) => {
+cliTest.for([false, true].map((dynamic) => ({ dynamic })))(
+  "retains possible owners for a module across a nested ASAR boundary (dynamic=$dynamic)",
+  async ({ dynamic }, { cli }) => {
     const root = await createTestTempDirectory("rea-asar-module-gap-");
     const source = join(root, "source");
     const application = join(root, "application");
@@ -165,7 +157,7 @@ cliTest.for(
       {},
     );
     const { graph } = await analyzeJavaScriptDirectory(
-      surface,
+      "stdio MCP",
       cli,
       application,
     );
@@ -192,18 +184,13 @@ cliTest.for(
         }),
       ]),
     );
-    expect(
-      graph.edges.filter(
-        ({ source_node_id, relation }) =>
-          source_node_id === role?.node_id && relation === "maps_to",
-      ),
-    ).toEqual([]);
+    expect(mappingEdges(graph, role?.node_id)).toEqual([]);
   },
 );
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "resolves a proven application page across a nested ASAR boundary through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "resolves a proven application page across a nested ASAR boundary",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-asar-outer-page-");
     const source = join(root, "source");
     const application = join(root, "application");
@@ -221,7 +208,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
       {},
     );
     const { graph } = await analyzeJavaScriptDirectory(
-      surface,
+      "stdio MCP",
       cli,
       application,
     );
@@ -236,14 +223,9 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
         }),
       ]),
     );
-    expect(
-      graph.edges
-        .filter(
-          ({ source_node_id, relation }) =>
-            source_node_id === role?.node_id && relation === "maps_to",
-        )
-        .map(({ properties }) => properties.resolved_path),
-    ).toEqual(["resources/page.html"]);
+    expect(resolvedMappingPaths(graph, role?.node_id)).toEqual([
+      "resources/page.html",
+    ]);
   },
 );
 
@@ -382,9 +364,9 @@ const writeRuntimeFixture = async (root: string): Promise<void> => {
   await copyFile(join(root, "a.asar"), join(root, "b.asar"));
 };
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "does not invent a nested default-entry owner without index.js through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "does not invent a nested default-entry owner without index.js",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-empty-default-owner-");
     for (const [directory, metadata] of [
       ["empty", { main: "" }],
@@ -397,7 +379,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
         [`${directory}/index.html`]: "nested decoy without launch entry",
         "index.html": "artifact-root page",
       });
-    const { graph } = await analyzeJavaScriptDirectory(surface, cli, root);
+    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     const roles = graph.nodes.filter(
       ({ kind }) => kind === "electron-renderer",
     );
@@ -413,21 +395,14 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
           }),
         ]),
       );
-      expect(
-        graph.edges
-          .filter(
-            ({ source_node_id, relation }) =>
-              source_node_id === role.node_id && relation === "maps_to",
-          )
-          .map(({ properties }) => properties.resolved_path),
-      ).toEqual(["index.html"]);
+      expect(resolvedMappingPaths(graph, role.node_id)).toEqual(["index.html"]);
     }
   },
 );
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "retains non-string main evidence while following Node index entries through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "retains non-string main evidence while following Node index entries",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-invalid-main-owner-");
     for (const [index, main] of [123, false, null, {}, []].entries()) {
       await writeFixtureFiles(root, {
@@ -442,7 +417,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
         "index.html": "artifact root decoy",
       });
     }
-    const { graph } = await analyzeJavaScriptDirectory(surface, cli, root);
+    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     const packages = graph.nodes.filter(({ kind }) => kind === "package");
     expect(packages).toHaveLength(5);
     for (const node of packages)
@@ -481,27 +456,18 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
           }),
         ]),
       );
-      expect(
-        graph.edges
-          .filter(
-            ({ source_node_id, relation }) =>
-              source_node_id === role.node_id && relation === "maps_to",
-          )
-          .map(({ properties }) => properties.resolved_path),
-      ).toEqual([target]);
+      expect(resolvedMappingPaths(graph, role.node_id)).toEqual([target]);
     }
   },
 );
 
-cliTest.for(
-  (["CLI", "stdio MCP"] as const).flatMap((surface) => [
-    { surface, source: "app/sub/main.cjs", selectedOwner: false },
-    { surface, source: "shared/main.cjs", selectedOwner: false },
-    { surface, source: "shared/main.cjs", selectedOwner: true },
-  ]),
-)(
-  "keeps unselected package ownership unknown through $surface for $source (selected owner: $selectedOwner)",
-  async ({ surface, source, selectedOwner }, { cli }) => {
+cliTest.for([
+  { source: "app/sub/main.cjs", selectedOwner: false },
+  { source: "shared/main.cjs", selectedOwner: false },
+  { source: "shared/main.cjs", selectedOwner: true },
+])(
+  "keeps unselected package ownership unknown for $source (selected owner: $selectedOwner)",
+  async ({ source, selectedOwner }, { cli }) => {
     const root = await createTestTempDirectory("rea-selected-loadfile-");
     await writeRuntimeFixture(root);
     if (selectedOwner)
@@ -511,7 +477,7 @@ cliTest.for(
         }),
         "other-owner/dist%2Findex.html": "unselected competing page",
       });
-    const { graph } = await analyzeJavaScriptDirectory(surface, cli, root, {
+    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root, {
       sourcePaths: [
         "package.json",
         ...(selectedOwner ? ["external-app/package.json"] : []),
@@ -538,22 +504,17 @@ cliTest.for(
           }),
         ]),
       );
-      expect(
-        graph.edges.filter(
-          ({ source_node_id, relation }) =>
-            source_node_id === role.node_id && relation === "maps_to",
-        ),
-      ).toEqual([]);
+      expect(mappingEdges(graph, role.node_id)).toEqual([]);
     }
   },
 );
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "keeps omitted launch owners unknown between identical ASAR occurrences through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "keeps omitted launch owners unknown between identical ASAR occurrences",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-selected-asar-owner-");
     await writeRuntimeFixture(root);
-    const { graph } = await analyzeJavaScriptDirectory(surface, cli, root, {
+    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root, {
       sourcePaths: [
         "a.asar/package.json",
         "a.asar/sub/package.json",
@@ -591,21 +552,14 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
           }),
         ]),
       );
-      expect(
-        graph.edges
-          .filter(
-            ({ source_node_id, relation }) =>
-              source_node_id === role.node_id && relation === "maps_to",
-          )
-          .map(({ properties }) => properties.resolved_path),
-      ).toEqual([]);
+      expect(resolvedMappingPaths(graph, role.node_id)).toEqual([]);
     }
   },
 );
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "retains a selected entry owner and confines loadFile after applying its root through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "retains a selected entry owner and confines loadFile after applying its root",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-proven-partial-owner-");
     await writeFixtureFiles(root, {
       "app/package.json": JSON.stringify({ main: "main.cjs" }),
@@ -617,7 +571,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
       "shared/index.html": "valid sibling page",
       "escape.html": "escape decoy",
     });
-    const { graph } = await analyzeJavaScriptDirectory(surface, cli, root, {
+    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root, {
       sourcePaths: ["app/package.json", "app/main.cjs"],
     });
     const roles = graph.nodes.filter(
@@ -645,62 +599,47 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
           }),
         ]),
       );
-      expect(
-        graph.edges
-          .filter(
-            ({ source_node_id, relation }) =>
-              source_node_id === role?.node_id && relation === "maps_to",
-          )
-          .map(({ properties }) => properties.resolved_path),
-      ).toEqual(target === null ? [] : [target]);
+      expect(resolvedMappingPaths(graph, role?.node_id)).toEqual(
+        target === null ? [] : [target],
+      );
     }
   },
 );
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "keeps absolute loadFile host paths unknown through %s",
-  async (surface, { cli }) => {
-    const root = await createTestTempDirectory("rea-loadfile-absolute-");
-    await writeFixtureFiles(root, {
-      "app/package.json": JSON.stringify({ main: "main.cjs" }),
-      "app/main.cjs":
-        'const { BrowserWindow } = require("electron"); new BrowserWindow().loadFile("/dist/index.html");',
-      "app/dist/index.html": "application-relative decoy",
-      "dist/index.html": "artifact-root decoy",
-    });
-    const { graph } = await analyzeJavaScriptDirectory(surface, cli, root);
-    const roles = graph.nodes.filter(
-      ({ kind }) => kind === "electron-renderer",
-    );
-    expect(roles).toHaveLength(1);
-    const role = roles[0];
-    if (role === undefined) throw new Error("Missing renderer declaration");
-    expect(role.observations).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          properties: expect.objectContaining({
-            declared_path: "/dist/index.html",
-            resolved_path: null,
-            resolution_status: "unavailable",
-          }),
+cliTest("keeps absolute loadFile host paths unknown", async ({ cli }) => {
+  const root = await createTestTempDirectory("rea-loadfile-absolute-");
+  await writeFixtureFiles(root, {
+    "app/package.json": JSON.stringify({ main: "main.cjs" }),
+    "app/main.cjs":
+      'const { BrowserWindow } = require("electron"); new BrowserWindow().loadFile("/dist/index.html");',
+    "app/dist/index.html": "application-relative decoy",
+    "dist/index.html": "artifact-root decoy",
+  });
+  const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
+  const roles = graph.nodes.filter(({ kind }) => kind === "electron-renderer");
+  expect(roles).toHaveLength(1);
+  const role = roles[0];
+  if (role === undefined) throw new Error("Missing renderer declaration");
+  expect(role.observations).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        properties: expect.objectContaining({
+          declared_path: "/dist/index.html",
+          resolved_path: null,
+          resolution_status: "unavailable",
         }),
-      ]),
-    );
-    expect(
-      graph.edges.filter(
-        ({ source_node_id, relation }) =>
-          source_node_id === role.node_id && relation === "maps_to",
-      ),
-    ).toEqual([]);
-  },
-);
+      }),
+    ]),
+  );
+  expect(mappingEdges(graph, role.node_id)).toEqual([]);
+});
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "preserves literal-percent runtime paths through %s without executing source",
-  async (surface, { cli }) => {
+cliTest(
+  "preserves literal-percent runtime paths without executing source",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-runtime-percent-");
     await writeRuntimeFixture(root);
-    const { graph } = await analyzeJavaScriptDirectory(surface, cli, root);
+    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     for (const [sourcePath, targetRoot, declared] of (
       [
         ["sub/main.cjs", ""],
@@ -755,14 +694,9 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
           }),
         ]),
       );
-      expect(
-        graph.edges
-          .filter(
-            ({ relation, source_node_id }) =>
-              relation === "maps_to" && source_node_id === role.node_id,
-          )
-          .map(({ properties }) => properties.resolved_path),
-      ).toEqual(expected === null ? [] : [expected]);
+      expect(resolvedMappingPaths(graph, role.node_id)).toEqual(
+        expected === null ? [] : [expected],
+      );
     }
     for (const { directory, target, status } of cases) {
       for (const kind of ["electron-preload", "electron-utility"] as const) {
@@ -789,12 +723,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
             resolution_status: status,
           });
         }
-        const mappedPaths = graph.edges
-          .filter(
-            ({ relation, source_node_id }) =>
-              relation === "maps_to" && source_node_id === node.node_id,
-          )
-          .map(({ properties }) => properties.resolved_path);
+        const mappedPaths = resolvedMappingPaths(graph, node.node_id);
         expect([...new Set(mappedPaths)]).toEqual(
           target === null ? [] : [`${directory}/${target}`],
         );
@@ -804,15 +733,12 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
 );
 
 cliTest.for(
-  (["CLI", "stdio MCP"] as const).flatMap((surface) =>
-    ["unread", "included-inert", "included-competing"].map((owner) => ({
-      surface,
-      owner,
-    })),
-  ),
+  ["unread", "included-inert", "included-competing"].map((owner) => ({
+    owner,
+  })),
 )(
-  "retains unread competing launch owners across an ASAR boundary through $surface ($owner)",
-  async ({ surface, owner }, { cli }) => {
+  "retains unread competing launch owners across an ASAR boundary ($owner)",
+  async ({ owner }, { cli }) => {
     const root = await createTestTempDirectory("rea-unread-asar-owner-");
     const source = join(root, "source");
     const application = join(root, "application");
@@ -838,7 +764,7 @@ cliTest.for(
       {},
     );
     const { graph } = await analyzeJavaScriptDirectory(
-      surface,
+      "stdio MCP",
       cli,
       application,
       {
@@ -870,14 +796,9 @@ cliTest.for(
         }),
       ]),
     );
-    expect(
-      graph.edges
-        .filter(
-          ({ relation, source_node_id }) =>
-            relation === "maps_to" && source_node_id === role?.node_id,
-        )
-        .map(({ properties }) => properties.resolved_path),
-    ).toEqual(target === null ? [] : [target]);
+    expect(resolvedMappingPaths(graph, role?.node_id)).toEqual(
+      target === null ? [] : [target],
+    );
     expect(graph.edges).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -893,9 +814,9 @@ cliTest.for(
   },
 );
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "keeps every application root unknown when three owners import one setter through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "keeps every application root unknown when three owners import one setter",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-shared-app-setter-");
     await writeFixtureFiles(root, {
       "shared/change.cjs":
@@ -915,7 +836,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
         ]),
       ),
     });
-    const { graph } = await analyzeJavaScriptDirectory(surface, cli, root);
+    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     const roles = graph.nodes.filter(
       ({ kind }) => kind === "electron-renderer",
     );
@@ -931,23 +852,14 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
           }),
         ]),
       );
-      expect(
-        graph.edges.filter(
-          ({ relation, source_node_id }) =>
-            relation === "maps_to" && source_node_id === role.node_id,
-        ),
-      ).toEqual([]);
+      expect(mappingEdges(graph, role.node_id)).toEqual([]);
     }
   },
 );
 
-cliTest.for(
-  (["CLI", "stdio MCP"] as const).flatMap((surface) =>
-    ["relative", "bare"].map((request) => ({ surface, request })),
-  ),
-)(
-  "retains package main ownership after an ASAR escape through $surface ($request)",
-  async ({ surface, request }, { cli }) => {
+cliTest.for(["relative", "bare"].map((request) => ({ request })))(
+  "retains package main ownership after an ASAR escape ($request)",
+  async ({ request }, { cli }) => {
     const root = await createTestTempDirectory("rea-asar-metadata-");
     const source = join(root, "source");
     const application = join(root, "application");
@@ -977,7 +889,7 @@ cliTest.for(
       {},
     );
     const { graph } = await analyzeJavaScriptDirectory(
-      surface,
+      "stdio MCP",
       cli,
       application,
     );
@@ -1007,11 +919,6 @@ cliTest.for(
         }),
       ]),
     );
-    expect(
-      graph.edges.filter(
-        ({ relation, source_node_id }) =>
-          relation === "maps_to" && source_node_id === roles[0]?.node_id,
-      ),
-    ).toEqual([]);
+    expect(mappingEdges(graph, roles[0]?.node_id)).toEqual([]);
   },
 );

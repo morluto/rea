@@ -5,17 +5,13 @@ export type HopperPrivateDisplayStrategy =
   | "user-mount-namespace"
   | "unavailable";
 
-/** Environment setting that widens the Linux demo-dialog watch. */
 export const HOPPER_DEMO_DIALOG_TIMEOUT_SETTING =
   "REA_HOPPER_DEMO_DIALOG_TIMEOUT_MS";
 
-/** Watch used when the setting is unset. */
 export const DEFAULT_HOPPER_DEMO_DIALOG_TIMEOUT_MS = 10_000;
 
-/** Smallest accepted dialog watch. Zero is not a deadline. */
 export const MINIMUM_HOPPER_DEMO_DIALOG_TIMEOUT_MS = 1;
 
-/** Rejected dialog-timeout setting retained with the adapter diagnostic. */
 export type DialogTimeoutRejection = {
   readonly setting: typeof HOPPER_DEMO_DIALOG_TIMEOUT_SETTING;
   readonly value: string;
@@ -25,7 +21,6 @@ export type DialogTimeoutRejection = {
   readonly default_ms: typeof DEFAULT_HOPPER_DEMO_DIALOG_TIMEOUT_MS;
 };
 
-/** Public recovery for a rejected REA_HOPPER_DEMO_DIALOG_TIMEOUT_MS value. */
 export const invalidDialogTimeoutMessage = (
   setting?: DialogTimeoutRejection,
 ): string => {
@@ -123,7 +118,6 @@ interface HopperStartupDiagnosticContext {
   readonly xvfb_stderr_bytes: number;
 }
 
-/** Non-secret facts emitted by the Linux private-display adapter. */
 export type HopperStartupDiagnostic = HopperStartupDiagnosticContext &
   (
     | {
@@ -136,13 +130,11 @@ export type HopperStartupDiagnostic = HopperStartupDiagnosticContext &
       }
   );
 
-/** A parsed Linux private-display diagnostic that reports startup failure. */
 export type HopperStartupFailureDiagnostic = Extract<
   HopperStartupDiagnostic,
   { readonly status: "error" }
 >;
 
-/** A parsed Linux private-display diagnostic that reports readiness. */
 export type HopperStartupReadyDiagnostic = Extract<
   HopperStartupDiagnostic,
   { readonly status: "ready" }
@@ -153,11 +145,9 @@ const HOPPER_STARTUP_FAILURES = new Map<
   { readonly code: HopperStartupFailureCode; readonly message: string }
 >(failures.map(([exitCode, code, message]) => [exitCode, { code, message }]));
 
-/** Return the stable public failure associated with a Linux demo adapter exit. */
 export const hopperStartupFailure = (exitCode: number | null) =>
   exitCode === null ? undefined : HOPPER_STARTUP_FAILURES.get(exitCode);
 
-/** Return the adapter exit associated with one stable startup failure code. */
 export const hopperStartupExitCode = (
   code: HopperStartupFailureCode,
 ): number | undefined =>
@@ -182,11 +172,6 @@ const isDialogTimeoutRejection = (
   );
 };
 
-/**
- * Read a validated dialog-timeout rejection carried beside the diagnostic.
- * The field stays off the static diagnostic type so an absent rejection is
- * not an undefined JSON value.
- */
 export const dialogTimeoutFromDiagnostic = (
   diagnostic: HopperStartupDiagnostic | undefined,
 ): DialogTimeoutRejection | undefined => {
@@ -195,7 +180,6 @@ export const dialogTimeoutFromDiagnostic = (
   return isDialogTimeoutRejection(value) ? value : undefined;
 };
 
-/** Narrow an untrusted diagnostic field to the public startup code union. */
 export const isHopperStartupFailureCode = (
   value: string,
 ): value is HopperStartupFailureCode =>

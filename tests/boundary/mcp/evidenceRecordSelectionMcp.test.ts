@@ -34,7 +34,6 @@ const target = (letter: string) => ({
   sha256: letter.repeat(64),
 });
 
-// Synthetic records with the shapes the issue observed; no provider is run.
 const annotation = (letter: string, name: string) =>
   createEvidence(target(letter), GHIDRA, {
     operation: "annotate_native_function",
@@ -61,7 +60,6 @@ const trace = createEvidence(target("a"), GHIDRA, {
 });
 const LEDGER = [annotatedA, pseudocode, annotatedB, trace];
 type Record_ = (typeof LEDGER)[number];
-/** Canonical bundle order: exact Evidence ID code-point order. */
 const canonical = (records: readonly Record_[]) =>
   [...records].sort((left, right) =>
     left.evidence_id < right.evidence_id ? -1 : 1,
@@ -117,6 +115,77 @@ const connect = async (
   return { client, session, reply, select };
 };
 
+it("finds saved edits by the refreshed procedure identity across all record selections", async () => {
+  const procedure = { address: "CODE:0x40", name: "renamed" };
+  const edit = (identity: typeof procedure) =>
+    createEvidence(target("a"), GHIDRA, {
+      operation: "annotate_native_function",
+      parameters: { procedure: "previous_name", name: procedure.name },
+      result: {
+        annotations: { ...identity, comment: "pending" },
+        dossier: {
+          procedure,
+          native_value_flow: { available: false, reason: "Not recovered" },
+        },
+      },
+      evidenceLinks: [pseudocode.evidence_id],
+    });
+  const saved = edit(procedure);
+  const mismatched = [
+    edit({ ...procedure, address: "INTMEM:0x40" }),
+    edit({ ...procedure, name: "previous_name" }),
+  ];
+  const { reply, select } = await connect({
+    records: [saved, ...mismatched, annotatedA, pseudocode],
+  });
+  const filters = {
+    procedure_address: procedure.address,
+    operation: "annotate_native_function",
+  };
+  const summary = await reply({ detail: "summary", filters });
+  expect(summary.structuredContent).toMatchObject({
+    result: {
+      matching_records: 1,
+      records: [
+        {
+          evidence_id: saved.evidence_id,
+          native_dossier: {
+            available: true,
+            procedure_address: procedure.address,
+            procedure_name: procedure.name,
+            value_flow: { status: "unavailable", reason: "Not recovered" },
+          },
+        },
+      ],
+    },
+  });
+  expect((await select({ filters })).selection.records).toEqual([saved]);
+  for (const record of [saved, ...mismatched]) {
+    const exact = await select({
+      filters: { ...filters, evidence_id: record.evidence_id },
+    });
+    expect(exact.selection.records).toEqual(record === saved ? [saved] : []);
+  }
+  const missing = await select({
+    filters: {
+      evidence_id: annotatedA.evidence_id,
+      procedure_address: "0x100000430",
+    },
+  });
+  expect(missing.selection.records).toEqual([]);
+  for (const record of [...mismatched, annotatedA]) {
+    const byId = await select({ filters: { evidence_id: record.evidence_id } });
+    expect(byId.selection.records).toEqual([record]);
+  }
+  const links = await reply({ detail: "links", filters, link_status: "all" });
+  expect(links.structuredContent).toMatchObject({
+    result: {
+      matching_records: 1,
+      links: { total: 1, retained: 1, missing: 0 },
+    },
+  });
+});
+
 it("looks up exact record pages without enumerating inspection records", async () => {
   const { select, session } = await connect();
   const bundle = vi.spyOn(session, "evidenceInspectionRecords");
@@ -155,6 +224,57 @@ it("looks up exact record pages without enumerating inspection records", async (
   }
 });
 
+it("reads only the requested unfiltered record page", async () => {
+  const { client, select, session } = await connect();
+  const snapshot = session.evidenceInspectionRecords();
+  const offset = canonical(LEDGER).findIndex(
+    (record) => record.evidence_id === trace.evidence_id,
+  );
+  const visited: number[] = [];
+  const records = new Proxy(snapshot.records, {
+    get(target, key, receiver) {
+      if (typeof key === "string" && /^\d+$/u.test(key))
+        visited.push(Number(key));
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  const inspection = vi
+    .spyOn(session, "evidenceInspectionRecords")
+    .mockReturnValue({ ...snapshot, records });
+  const hasEvidence = vi.spyOn(session, "hasEvidence");
+  try {
+    const { selection } = await select({ filters: {}, offset, limit: 1 });
+    expect(selection).toMatchObject({
+      filters: {},
+      total_retained_records: LEDGER.length,
+      matching_records: LEDGER.length,
+      offset,
+      limit: 1,
+      next_offset: offset + 1 < LEDGER.length ? offset + 1 : null,
+      records: [{ evidence_id: trace.evidence_id }],
+      missing_evidence_links: [unretainedSource.evidence_id],
+    });
+    expect(visited).toEqual([offset]);
+    expect(hasEvidence.mock.calls).toHaveLength(2);
+    expect(hasEvidence).toHaveBeenCalledWith(pseudocode.evidence_id);
+    expect(hasEvidence).toHaveBeenCalledWith(unretainedSource.evidence_id);
+    visited.length = 0;
+    hasEvidence.mockClear();
+    const pastEnd = await select({ offset: Number.MAX_SAFE_INTEGER, limit: 1 });
+    expect(pastEnd.selection).toMatchObject({
+      matching_records: LEDGER.length,
+      records: [],
+      next_offset: null,
+    });
+    expect(visited).toEqual([]);
+    expect(hasEvidence).not.toHaveBeenCalled();
+  } finally {
+    hasEvidence.mockRestore();
+    inspection.mockRestore();
+    await client.close();
+  }
+});
+
 it("inspects retained pages without constructing an Evidence bundle", async () => {
   const { client, session, reply } = await connect({
     records: [...LEDGER].reverse(),
@@ -175,6 +295,28 @@ it("inspects retained pages without constructing an Evidence bundle", async () =
   expect(unknown.isError).not.toBe(true);
   const canonicalBundle = session.immutableEvidenceBundle();
   expect(canonicalBundle.unknowns).toHaveLength(1);
+  const inspect = vi.spyOn(session, "evidenceInspectionRecords");
+  try {
+    const filters = { evidence_id: trace.evidence_id };
+    for (const selection of [
+      { filters },
+      { filters, offset: 1 },
+      { filters: { ...filters, operation: "procedure_pseudo_code" } },
+      { filters: { evidence_id: unretainedSource.evidence_id } },
+    ]) {
+      const options = { detail: "summary" as const, ...selection };
+      const expected = inspectEvidenceBundle(canonicalBundle, options);
+      if (!expected.ok) throw expected.error;
+      const result = await reply(options);
+      expect(result.isError).not.toBe(true);
+      expect(result.structuredContent).toMatchObject({
+        result: expected.value,
+      });
+    }
+    expect(inspect).not.toHaveBeenCalled();
+  } finally {
+    inspect.mockRestore();
+  }
   const snapshot = session.evidenceInspectionRecords();
   expect(snapshot).toBe(session.evidenceInspectionRecords());
   expect(Object.isFrozen(snapshot.records)).toBe(true);
@@ -198,6 +340,19 @@ it("inspects retained pages without constructing an Evidence bundle", async () =
     expect(builder).toHaveBeenCalledOnce();
     expect(session.evidenceInspectionRecords()).toBe(snapshot);
     expect(session.recordEvidence(unretainedSource).ok).toBe(true);
+    const updated = await reply({
+      detail: "summary",
+      filters: { evidence_id: trace.evidence_id },
+    });
+    expect(updated.structuredContent).toMatchObject({
+      result: {
+        total_retained_records: canonicalBundle.records.length + 1,
+        unknown_revisions: 1,
+        matching_records: 1,
+        direct_links: 2,
+        missing_direct_links: 0,
+      },
+    });
     expect(session.evidenceInspectionRecords()).not.toBe(snapshot);
     const page = await reply({
       detail: "records",
@@ -229,7 +384,6 @@ it.each(["compact"] as const)(
       next_offset: null,
       missing_evidence_links: [],
     });
-    // The readback is the retained record itself, authenticated under its original ID.
     expect(exact.selection.records).toEqual([annotatedA]);
     expect(parseEvidence(exact.selection.records[0]).evidence_id).toBe(
       annotatedA.evidence_id,
@@ -253,7 +407,6 @@ it.each(["compact"] as const)(
         limit: 1,
       }),
     ).toBe(true);
-    // Pages follow canonical bundle order across distinct targets.
     const annotations = canonical([annotatedA, annotatedB]);
     const first = await select({
       filters: { operation: "annotate_native_function" },
@@ -296,7 +449,6 @@ it("reports only the selected records' unretained direct links", async () => {
   expect(selected.selection.missing_evidence_links).toEqual([
     unretainedSource.evidence_id,
   ]);
-  // Unselected records never contribute closure facts.
   expect(
     (await select({ filters: { operation: "annotate_native_function" } }))
       .selection.missing_evidence_links,
@@ -374,7 +526,6 @@ it("guides an oversized record page toward a smaller selection", async () => {
   });
   const failed = parseMcpToolError(await reply({ detail: "records" })).error;
   expect(failed.code).toBe("resource_constraint");
-  // Guidance comes from its owning value; the limit facts are checked separately.
   expect(failed.remediation?.action).toContain(MCP_TRANSPORT_EVIDENCE_RECORDS);
   const limits = z
     .object({
@@ -389,7 +540,6 @@ it("guides an oversized record page toward a smaller selection", async () => {
   expect(limits.response_bytes_at_least).toBeGreaterThan(
     limits.result_budget_bytes,
   );
-  // An exact selection that excludes the large record still fits.
   expect(
     (await select({ filters: { evidence_id: annotatedA.evidence_id } }))
       .selection.records,

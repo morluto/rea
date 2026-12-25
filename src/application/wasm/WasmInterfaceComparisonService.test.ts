@@ -8,7 +8,10 @@ import { compareWasmInterfaces } from "./WasmInterfaceComparisonService.js";
 import { retainAnalysisResultSources } from "../investigation/recordEvidenceSources.js";
 import { ok } from "../../domain/result.js";
 import type { WasmInterface } from "../../domain/wasm/wasmInterface.js";
-import { wasmArtifactFixture } from "../../../tests/fixtures/wasm/artifact.js";
+import {
+  wasmArtifactFixture,
+  wasmEvidenceFixture as evidence,
+} from "../../../tests/fixtures/wasm/artifact.js";
 
 const facts = (
   name: string,
@@ -29,27 +32,6 @@ const facts = (
     },
   ],
 });
-const evidence = (
-  interfaceFacts?: WasmInterface,
-  format: "file" | "pe" = "file",
-) => {
-  const report = wasmArtifactFixture();
-  if (interfaceFacts !== undefined) report.interface = interfaceFacts;
-  return createEvidence(
-    {
-      path: report.artifact.path,
-      sha256: report.artifact.sha256,
-      format,
-    },
-    { id: "fixture", name: "typed fixture", version: "1" },
-    {
-      operation: "inspect_wasm_artifact",
-      parameters: { path: report.artifact.path },
-      result: report,
-      confidence: "observed",
-    },
-  );
-};
 const compare = async (
   left: ReturnType<typeof evidence>,
   right: ReturnType<typeof evidence>,
@@ -102,8 +84,6 @@ it("reports all five comparison states, including duplicate ambiguity and explic
 
 it("withholds absence claims for historical or partial inventories and unsupported signatures", async () => {
   const known = facts("f");
-  // A historical inspection without interface facts cannot tell what that
-  // side declares: the comparison is unknown, not a known gap.
   const absent = await compare(evidence(), evidence(known));
   expect(absent).toMatchObject({
     coverage: "unknown",
@@ -121,7 +101,6 @@ it("withholds absence claims for historical or partial inventories and unsupport
     coverage: "partial",
     changes: [{ state: "unknown" }],
   });
-  // Unknown wins beside a known gap on the other side.
   expect(await compare(evidence(), evidence(partial))).toMatchObject({
     coverage: "unknown",
   });
@@ -174,7 +153,6 @@ it("refuses a non-Evidence side with the shared bounded integrity failure", asyn
   expect(projectAnalysisError(result.error)).toMatchObject({
     code: "evidence_integrity_mismatch",
   });
-  // The schema failure is summarized, not embedded as raw issue JSON.
   expect(result.error.message.length).toBeLessThan(600);
 });
 
@@ -468,8 +446,6 @@ it("retains the complete comparison when cancelled at the final handoff", async 
     { left, right, scope: "both" },
     { signal: controller.signal },
   );
-  // One entry per side needs no batched yields. The initial turn resumes the
-  // comparison and queues its final handoff before this control turn resumes.
   await nextTurn();
   controller.abort(reason);
   const result = await pending;

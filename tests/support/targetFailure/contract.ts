@@ -3,11 +3,6 @@ import type {
   TargetFailureRetryClass,
 } from "../../../src/domain/targetFailure.js";
 
-/**
- * The public target-failure contract, spelled out independently of the
- * projection table so a change to the table fails its tests. It matches
- * `docs/reference/target-failures.md`.
- */
 export const TARGET_FAILURE_CONTRACT = {
   selection: {
     code: "invalid_request",
