@@ -5,7 +5,6 @@ import { parseBinary } from "plist";
 import { PlistNestingLimitError, projectPlistValue } from "./plistValue.js";
 import { UnknownPlistScalar } from "./unknownPlistScalar.js";
 
-// Binary decoders build dates from seconds; beyond the Date range they are invalid.
 it("projects an unrepresentable date as unknown and counts it", () => {
   expect(
     projectPlistValue({ far: new Date(Number.NaN), near: new Date(0) }),
@@ -33,7 +32,6 @@ it("keeps a negative-zero real distinct from positive zero and counts it", () =>
   expect(projected.value[0]).toEqual({ $plist_type: "real", value: "-0" });
   expect(Object.is(projected.value[1], 0)).toBe(true);
   expect(projected.value[2]).toBe(1.25);
-  // Only the generated wrapper is reported; the lookalike stays a dictionary.
   expect(projected.value[3]).toEqual(projected.value[0]);
   expect(observed).toHaveLength(1);
   expect(observed[0]).toBe(projected.value[0]);
@@ -160,7 +158,6 @@ it("projects known non-finite and unknown XML scalars without wrapping lookalike
   );
   expect(Array.isArray(projected.value)).toBe(true);
   if (!Array.isArray(projected.value)) throw new Error("Expected array");
-  // Only generated wrappers are reported; the lookalike stays a dictionary.
   expect(observed).toEqual(projected.value.slice(0, 5));
   expect(observed).not.toContain(projected.value[5]);
   expect(observed).not.toContain(projected.value[6]);
@@ -192,7 +189,6 @@ it.each([
     ],
   ],
 ] as const)("retains independently authored %s IEEE values", (_, payloads) => {
-  // An array object followed by seven real objects; no plist builder oracle.
   const start = 8 + 1 + payloads.length;
   const width = payloads[0].length / 2;
   const offsets = [

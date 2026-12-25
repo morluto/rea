@@ -32,9 +32,6 @@ def note_header(content, note, **changes):
     content[note.n_offset:note.n_offset + len(encoded)] = encoded
 
 
-# Authored metadata carriers exercise actual parser projection through public
-# inspection, independently of the host that produced the captured amd64 core.
-# The named ARCHEXT/UNWIND carriers are written once below using numeric type IDs.
 for name, machine, kind in [
     ("aarch64-mte-opaque", "EM_AARCH64", 0x70000002),
     ("amd64-processor-opaque", "EM_X86_64", 0x70000001),
@@ -88,7 +85,6 @@ for name, kind in [("gnu-type3", 3), ("gnu-file-collision", 0x46494c45)]:
     content = bytearray(original)
     note_header(content, status, n_type=kind)
     owner_start = status.n_offset + image.structs.Elf_Nhdr.sizeof()
-    # Preserve the original five-byte name extent and all note alignment.
     content[owner_start:owner_start + 5] = b"GNU\0\0"
     save(name, content)
 for name, kind in [("aarch64-archext", 0x70000000), ("aarch64-unwind", 0x70000001)]:
@@ -119,7 +115,6 @@ for name, pid in [("historical-pid-collision", sentinel), ("historical-pid-unlis
     content[start:start + ctypes.sizeof(ctypes.c_uint32)] = pid.to_bytes(4, "little")
     for note in notes:
         if note.n_name == "CORE" and note.n_type == "NT_PRPSINFO":
-            # Build with unchanged pyelftools; no hard-coded PID offset or host file resolution.
             raw = dict(note.n_desc, pr_pid=pid)
             encoded = image.structs.Elf_Prpsinfo.build(Container(**raw))
             offset = descriptor_start(note)

@@ -1,8 +1,9 @@
+import { expectInspectionHints } from "../../support/mcp/fileInspection.js";
 import { nugetNupkgSchema } from "../../../src/domain/nuget/nupkg.js";
+import { budgetedSummaryOf } from "../../fixtures/mcpClientProjection.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { ZipReader } from "@zip.js/zip.js";
-import { expect, vi } from "vitest";
+import { expect } from "vitest";
 import { NUGET_NUPKG_TOOL_CONTRACTS } from "../../../src/contracts/nuget/nupkgToolContracts.js";
 import { contractNamed } from "../../../src/cli/contractCliDescription.js";
 import { createServer } from "../../../src/server/createServer.js";
@@ -11,9 +12,11 @@ import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { nugetNupkgFixture } from "../../../src/nuget/NugetNupkg.fixture.js";
 import { ZIP_ZSTANDARD_WINDOW_CEILING } from "../../../src/resources/ZipArtifactReader.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { zstandardZipRefusalFixture } from "../../fixtures/zipZstandard.js";
 import { mcpTest, type TestMcp } from "../../support/mcp/mcpFixture.js";
 import { testDeliveryEnvironment } from "../../support/completeEvidenceByDefault.js";
 
+// distinct-adapter: Packaged acceptance checks identity parity. This suite covers advertised hints, refusals, and retained delivery.
 const nupkgContract = contractNamed(
   NUGET_NUPKG_TOOL_CONTRACTS,
   "inspect_nuget_nupkg",
@@ -31,60 +34,17 @@ const connect = async (mcp: TestMcp) => {
 };
 
 mcpTest(
-  "advertises inspect_nuget_nupkg and reads package identity",
-  async ({ mcp }) => {
-    const { client, session } = await connect(mcp);
-    try {
-      const advertised = (await client.listTools()).tools.find(
-        (tool) => tool.name === "inspect_nuget_nupkg",
-      );
-      expect(advertised?.annotations).toMatchObject({
-        readOnlyHint: false,
-        idempotentHint: true,
-      });
-      const root = await createTestTempDirectory("rea-nupkg-mcp-");
-      const path = join(root, "Demo.Package.nupkg");
-      await writeFile(path, await nugetNupkgFixture());
-      const response = await client.callTool({
-        name: "inspect_nuget_nupkg",
-        arguments: { path },
-      });
-      expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
-      const evidence = completeNupkgEvidenceSchema.parse(
-        response.structuredContent,
-      );
-      expect(evidence.normalized_result.identity?.id).toBe("Demo.Package");
-      expect(evidence.normalized_result.identity?.version).toBe("1.2.3");
-    } finally {
-      await session.close();
-    }
-  },
-);
-
-mcpTest(
   "advises a fixed allowance, not more memory, for a Zstandard window refusal",
   async ({ mcp }) => {
     const { client, session } = await connect(mcp);
-    const refusal = Object.assign(new Error("Frame requires too much memory"), {
-      code: "ZSTD_error_frameParameter_windowTooLarge",
-    });
-    const original = ZipReader.prototype.getEntriesGenerator;
-    const enumeration = vi
-      .spyOn(ZipReader.prototype, "getEntriesGenerator")
-      .mockImplementation(async function* (this: ZipReader<unknown>, options) {
-        for await (const entry of original.call(this, options)) {
-          if (entry.filename === "Demo.Package.nuspec" && !entry.directory) {
-            entry.compressionMethod = 93;
-            entry.getData = () => Promise.reject(refusal);
-          }
-          yield entry;
-        }
-        return true;
-      });
     try {
+      await expectInspectionHints(client, "inspect_nuget_nupkg");
       const root = await createTestTempDirectory("rea-nupkg-mcp-");
       const path = join(root, "Demo.Package.nupkg");
-      await writeFile(path, await nugetNupkgFixture());
+      await writeFile(
+        path,
+        zstandardZipRefusalFixture("Demo.Package.nuspec", "window"),
+      );
       const response = await client.callTool({
         name: "inspect_nuget_nupkg",
         arguments: { path },
@@ -103,7 +63,6 @@ mcpTest(
         },
       });
     } finally {
-      enumeration.mockRestore();
       await session.close();
     }
   },
@@ -113,26 +72,13 @@ mcpTest(
   "reports a Zstandard dictionary member as an unsupported target, not a malformed package",
   async ({ mcp }) => {
     const { client, session } = await connect(mcp);
-    const refusal = Object.assign(new Error("Dictionary mismatch"), {
-      code: "ZSTD_error_dictionary_wrong",
-    });
-    const original = ZipReader.prototype.getEntriesGenerator;
-    const enumeration = vi
-      .spyOn(ZipReader.prototype, "getEntriesGenerator")
-      .mockImplementation(async function* (this: ZipReader<unknown>, options) {
-        for await (const entry of original.call(this, options)) {
-          if (entry.filename === "Demo.Package.nuspec" && !entry.directory) {
-            entry.compressionMethod = 93;
-            entry.getData = () => Promise.reject(refusal);
-          }
-          yield entry;
-        }
-        return true;
-      });
     try {
       const root = await createTestTempDirectory("rea-nupkg-mcp-");
       const path = join(root, "Demo.Package.nupkg");
-      await writeFile(path, await nugetNupkgFixture());
+      await writeFile(
+        path,
+        zstandardZipRefusalFixture("Demo.Package.nuspec", "dictionary"),
+      );
       const response = await client.callTool({
         name: "inspect_nuget_nupkg",
         arguments: { path },
@@ -141,7 +87,32 @@ mcpTest(
       expect(error.code).toBe("unsupported_target");
       expect(error.message).toMatch(/Zstandard dictionary/u);
     } finally {
-      enumeration.mockRestore();
+      await session.close();
+    }
+  },
+);
+
+mcpTest(
+  "does not advise a larger budget than the maximum a measured .nuspec needs",
+  async ({ mcp }) => {
+    const { client, session } = await connect(mcp);
+    try {
+      const root = await createTestTempDirectory("rea-nupkg-mcp-nuspec-");
+      const path = join(root, "Large.Nuspec.nupkg");
+      const maximum = 16 * 1024 * 1024;
+      const nuspec = `<!--${"x".repeat(maximum - 6)}-->`;
+      await writeFile(path, await nugetNupkgFixture({ nuspec }));
+      const response = await client.callTool({
+        name: "inspect_nuget_nupkg",
+        arguments: { path, max_nuspec_bytes: 1024 },
+      });
+      const { error } = parseMcpToolError(response);
+      expect(error.code).toBe("resource_constraint");
+      expect(error.remediation.action).toContain(
+        `The request requires ${String(maximum + 1)} bytes, above the max_nuspec_bytes maximum`,
+      );
+      expect(error.remediation.action).not.toMatch(/Raise max_nuspec_bytes/u);
+    } finally {
       await session.close();
     }
   },
@@ -170,8 +141,13 @@ mcpTest(
       });
       expect(inline.isError, JSON.stringify(inline.content)).not.toBe(true);
       expect(
-        completeNupkgEvidenceSchema.parse(inline.structuredContent).operation,
-      ).toBe("inspect_nuget_nupkg");
+        completeNupkgEvidenceSchema.parse(inline.structuredContent),
+      ).toMatchObject({
+        operation: "inspect_nuget_nupkg",
+        normalized_result: {
+          identity: { id: "Demo.Package", version: "1.2.3" },
+        },
+      });
 
       const large = join(root, "Large.nupkg");
       const members = Object.fromEntries(
@@ -192,7 +168,7 @@ mcpTest(
         true,
       );
       const summary = nupkgContract.outputSchema.parse(
-        summarized.structuredContent,
+        budgetedSummaryOf(summarized),
       );
       expect(summary).toMatchObject({
         operation: "inspect_analysis_view",

@@ -6,10 +6,6 @@ import { SessionProviderRouter } from "./SessionProviderRouter.js";
 import type { BundleResourceClientFactory } from "./BundleResourceSession.js";
 import type { SessionLimitationDelivery } from "./SessionLimitationContext.js";
 
-/**
- * Compose one provider-neutral session from deep-provider selection and
- * disjoint auxiliary operation families.
- */
 export const composeBinarySession = (
   registry: AnalysisProviderRegistry,
   auxiliaryProviders: readonly AnalysisProvider[] = [],

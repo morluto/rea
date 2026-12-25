@@ -3,7 +3,7 @@ import type {
   FlutterRequest,
   FlutterOperation,
 } from "../domain/flutter/flutterBuildAnalysis.js";
-import { projectCliAnalysisResult } from "./projectCliAnalysisResult.js";
+import { cliOutcomeFromProjection } from "../cliLogging.js";
 import { withEvidenceCallerInputPath } from "../domain/evidence.js";
 import { recognizeEvidence } from "../domain/evidenceValidation.js";
 import { createFlutterBuildAnalysisService } from "../application/ProviderOperationServices.js";
@@ -19,18 +19,14 @@ import {
 import { finishAnalysisCommand } from "./finishAnalysisCommand.js";
 import { bindCliEvidenceCallerPath } from "./cliEvidenceCallerPath.js";
 
-/** Expose the same explicit Flutter requests through one-shot CLI commands. */
 export const registerFlutterCommands = (
   cli: CliInstance,
   logger: Logger,
-  provider: RequestAnalysisPort<FlutterRequest> = createFlutterBuildAnalysisProvider(),
+  environment: Readonly<Record<string, string | undefined>> = process.env,
+  provider: RequestAnalysisPort<FlutterRequest> = createFlutterBuildAnalysisProvider(
+    environment,
+  ),
 ): void => {
-  /**
-   * Run one operation on the APK the caller selected, recording that spelling
-   * in Evidence, including a result completed before cleanup failed. The
-   * contract admits a relative path, resolved by the provider from the working
-   * directory, so the CLI passes it on as spelled.
-   */
   const run =
     (operation: FlutterOperation) =>
     (input: { readonly path: string }, { signal }: ContractCommandContext) =>
@@ -51,14 +47,13 @@ export const registerFlutterCommands = (
         undefined,
         {
           recoverCompletedObservation: (observation) => {
-            // Only authenticated Evidence is recovered; otherwise the error stands.
             const parsed = recognizeEvidence(observation);
             return parsed.ok && parsed.value !== undefined
               ? withEvidenceCallerInputPath(parsed.value, input.path)
               : undefined;
           },
         },
-      ).then(projectCliAnalysisResult);
+      ).then(cliOutcomeFromProjection);
 
   registerContractCommand(
     cli,

@@ -7,9 +7,7 @@ import { expect } from "vitest";
 
 import { sqliteDatabaseCapability } from "../../../src/application/sqlite/SqliteDatabaseCapability.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
-import { analysisErrorRemediationAction } from "../../../src/domain/analysisErrorPresentation.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
-import { ResourceSnapshotMismatchError } from "../../../src/domain/evidenceErrors.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
@@ -46,8 +44,6 @@ const expectIndependentResourceWorkflows = async (
     const parsed = toolContract("binary_session").outputSchema.parse(
       status.structuredContent,
     );
-    // inspect_artifact inventories a caller-selected path without the open
-    // target, so a resource-only session still admits it.
     for (const name of ["inspect_desktop_application", "inspect_artifact"])
       expect(
         parsed.result.tool_availability.groups.find((group) =>
@@ -200,13 +196,12 @@ cliTest.skipIf(process.platform !== "darwin")(
     expect(refusedSnapshot.isError).toBe(true);
     expect(errorBody(refusedSnapshot)).toMatchObject({
       error: {
-        code: "evidence_integrity_mismatch",
-        category: "integrity_mismatch",
+        code: "invalid_request",
+        category: "invalid_input",
         retryable: false,
         remediation: {
-          action: analysisErrorRemediationAction(
-            new ResourceSnapshotMismatchError("export"),
-          ),
+          action:
+            "Call close_binary without snapshot_path to close this resource-only session.",
         },
       },
     });

@@ -23,26 +23,22 @@ import type { Evidence } from "../../domain/evidence.js";
 import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
 
-/** A published tree whose output handles could not be released. */
 type FailedRelease = Extract<
   ArtifactCleanupAttempt,
   { readonly kind: "failed" }
 >;
 
-/** Facts observed by the output owner after publication and final cleanup. */
 export interface DesktopOutputCompletion {
   readonly kind: "published";
   readonly release: FailedRelease | undefined;
   readonly cancellation: AnalysisCancelledError | undefined;
 }
 
-/** A caller-selected destination and the filesystem path admitted for writing. */
 export interface DesktopOutputPlan {
   readonly requested: string;
   readonly physical: string;
 }
 
-/** The closest existing directory above a canonical path whose leaf is absent. */
 const nearestExisting = async (physical: string): Promise<string> => {
   let current = dirname(physical);
   for (;;) {
@@ -58,7 +54,6 @@ const nearestExisting = async (physical: string): Promise<string> => {
   }
 };
 
-/** Establish destination identity before either output tree is created. */
 export const planOutputTree = async (
   requested: string,
   refusal: { readonly operation: string; readonly field: string },
@@ -94,10 +89,6 @@ export const planOutputTree = async (
       throw new SafeOutputTreeDestinationRefusal(
         "Output directory is not empty",
       );
-    // Publication writes into the folder, or creates it (and any missing
-    // parents) under its nearest existing ancestor, then opens the folder's
-    // parent to sync it. Check those accesses now rather than only when the
-    // tree is written; parents publication creates itself are owner-only.
     const parent = dirname(physical);
     const writable =
       existing === undefined ? await nearestExisting(physical) : physical;
@@ -135,18 +126,11 @@ export const planOutputTree = async (
   }
 };
 
-/** Observe cancellation at an output-owned checkpoint without interpreting a caught cause. */
 const outputCancellation = (
   operation: string,
   signal: AbortSignal | undefined,
 ) => (signal?.aborted === true ? cancelledBy(operation, signal) : undefined);
 
-/**
- * Write a new or empty folder through the safe output tree, rolling an
- * unpublished tree back on any failure so no partial copy remains. A
- * published tree is kept; its cleanup and cancellation facts are returned. A
- * refused destination names the caller's `field` under `operation`.
- */
 export const writeOutputTree = async (
   plan: DesktopOutputPlan,
   write: (tree: SafeOutputTree) => Promise<void>,
@@ -201,7 +185,6 @@ export const writeOutputTree = async (
   throw new Error("Output tree completed without publication");
 };
 
-/** Project publication facts after the caller has its complete Evidence. */
 export const desktopOutputFailure = (
   context: {
     readonly provider: string;

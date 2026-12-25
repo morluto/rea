@@ -1,5 +1,3 @@
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { buffer } from "node:stream/consumers";
 import { describe, expect, it } from "vitest";
 import {
@@ -7,43 +5,27 @@ import {
   type AndroidDtboReaderLimits,
 } from "../domain/artifactReaderLimits.js";
 import { ANDROID_DTBO_MAGIC } from "../domain/firmware/androidDtboFormat.js";
-import type {
-  ArtifactEntry,
-  ArtifactReaderTraversal,
-} from "../resources/ArtifactReader.js";
-import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
+import type { ArtifactEntry } from "../resources/ArtifactReader.js";
+import {
+  collectEntries,
+  collectEntriesWithCoverage,
+} from "../../tests/fixtures/artifactEntries.js";
 import {
   buildSyntheticAndroidDtbo,
   sampleAndroidDtboV0,
   sampleAndroidDtboV1Mixed,
 } from "../../tests/fixtures/androidDtbo.js";
-import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { AndroidDtboArtifactReader } from "./AndroidDtboArtifactReader.js";
+import { classifyArtifactBytesAtPath } from "../../tests/fixtures/artifactClassification.js";
+import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
 
-async function writeTempImage(
-  bytes: Buffer,
-  name = "dtbo.img",
-): Promise<string> {
-  const dir = await createTestTempDirectory("rea-android-dtbo-reader-");
-  const target = join(dir, name);
-  await writeFile(target, bytes);
-  return target;
-}
+const writeTempImage = (bytes: Buffer, name = "dtbo.img"): Promise<string> =>
+  createTestTempFile("rea-android-dtbo-reader-", name, bytes);
 
-async function readWithCoverage(reader: AndroidDtboArtifactReader): Promise<{
-  entries: ArtifactEntry[];
-  coverage: ArtifactReaderTraversal | undefined;
-}> {
-  const entries: ArtifactEntry[] = [];
-  let coverage: ArtifactReaderTraversal | undefined;
-  for await (const entry of reader.entries(undefined, {
-    onCoverage: (observed) => {
-      coverage = observed;
-    },
-  })) {
-    entries.push(entry);
-  }
-  return { entries, coverage };
+async function readWithCoverage(reader: AndroidDtboArtifactReader) {
+  const { entries, coverage } = await collectEntriesWithCoverage(reader);
+  return { entries, coverage: coverage.at(-1) };
 }
 
 async function collectClosed(
@@ -59,6 +41,25 @@ async function collectClosed(
 }
 
 describe("AndroidDtboArtifactReader", () => {
+  it("reports a DTBO magic prefix cut before its final byte as truncated", async () => {
+    const bytes = Buffer.from([0xd7, 0xb7, 0xab]);
+    expect(classifyArtifactBytesAtPath("dtbo.img", bytes)).toEqual({
+      kind: "container",
+      format: "android-dtbo",
+    });
+    const path = await writeTempImage(bytes, "cut-dtbo.img");
+    await expect(scanCanonicalArtifactInventory(path)).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "android-dtbo",
+        offset: 0,
+        field: "magic",
+        extent: { availableBytes: 3, requiredBytes: 32 },
+      },
+    });
+  });
+
   it("lists and extracts valid v0 DTBO FDT entries with complete coverage", async () => {
     const fixture = sampleAndroidDtboV0();
     const imagePath = await writeTempImage(fixture.image);
@@ -104,6 +105,71 @@ describe("AndroidDtboArtifactReader", () => {
       const secondExtracted = await buffer(await reader.open(entries[1]!));
       expect(firstExtracted.equals(fixture.entries[0]!)).toBe(true);
       expect(secondExtracted.equals(fixture.entries[1]!)).toBe(true);
+    } finally {
+      await reader.close();
+    }
+  });
+
+  it("lists and extracts plain and compressed v2 entries with their eleven custom words", async () => {
+    const { plainOverlay, gzipPayload } = sampleAndroidDtboV1Mixed();
+    const image = buildSyntheticAndroidDtbo({
+      version: 2,
+      entries: [
+        {
+          payload: plainOverlay,
+          id: 0x11,
+          rev: 0x22,
+          custom: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+        },
+        {
+          payload: gzipPayload,
+          id: 0x33,
+          rev: 0x44,
+          flags: 2,
+          custom: [21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31],
+        },
+      ],
+    });
+    const reader = new AndroidDtboArtifactReader(await writeTempImage(image));
+
+    try {
+      const { entries, coverage } = await readWithCoverage(reader);
+      expect(reader.formatMetadata()).toMatchObject({
+        version: 2,
+        dt_entry_size: 64,
+        emitted_entry_count: 2,
+      });
+      expect(entries.map((entry) => entry.formatMetadata)).toEqual([
+        {
+          kind: "android-dtbo-entry",
+          index: 0,
+          dt_size: plainOverlay.length,
+          dt_offset: 160,
+          id: 0x11,
+          rev: 0x22,
+          flags: 0,
+          compression: "none",
+          custom: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+          fdt_magic_valid: true,
+        },
+        {
+          kind: "android-dtbo-entry",
+          index: 1,
+          dt_size: gzipPayload.length,
+          dt_offset: 160 + plainOverlay.length,
+          id: 0x33,
+          rev: 0x44,
+          flags: 2,
+          compression: "gzip",
+          custom: [21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31],
+          fdt_magic_valid: null,
+        },
+      ]);
+      expect(coverage?.status).toBe("complete");
+      const plain = await buffer(await reader.open(entries[0]!));
+      const compressed = await buffer(await reader.open(entries[1]!));
+      expect(plain.equals(plainOverlay)).toBe(true);
+      expect(compressed.equals(gzipPayload)).toBe(true);
     } finally {
       await reader.close();
     }
@@ -193,6 +259,76 @@ describe("AndroidDtboArtifactReader", () => {
     }
   });
 
+  it("keeps DTB contents readable while trailing carrier bytes leave coverage unknown", async () => {
+    const fixture = sampleAndroidDtboV0();
+    const trailing = Buffer.from("TAIL");
+    const reader = new AndroidDtboArtifactReader(
+      await writeTempImage(Buffer.concat([fixture.image, trailing])),
+    );
+    try {
+      const { entries, coverage } = await readWithCoverage(reader);
+      expect(coverage).toEqual({
+        status: "unknown",
+        limitations: [
+          expect.stringContaining(
+            "4 trailing bytes follow declared total_size",
+          ),
+        ],
+      });
+      expect(entries.map(({ path }) => path)).toEqual([
+        "dtbo-0.dtbo",
+        "dtbo-1.dtbo",
+      ]);
+      expect(
+        (await buffer(await reader.open(entries[0]!))).equals(
+          fixture.entries[0]!,
+        ),
+      ).toBe(true);
+    } finally {
+      await reader.close();
+    }
+  });
+
+  it.each([
+    {
+      name: "extra header bytes beyond the 32-byte dt_table_header",
+      options: { version: 0 as const, headerSize: 64 },
+      limitation:
+        "32 extra header bytes beyond the 32-byte dt_table_header were not decoded.",
+    },
+    {
+      name: "trailing entry bytes beyond the v1 dt_table_entry layout",
+      options: { version: 1 as const, dtEntrySize: 48 },
+      limitation:
+        "Each dt_table_entry reserves 48 bytes; 16 trailing bytes per entry beyond 32 bytes were not decoded.",
+    },
+  ])(
+    "leaves coverage unknown for $name when file size matches total_size",
+    async ({ options, limitation }) => {
+      const overlay = sampleAndroidDtboV0().entries[0]!;
+      const image = buildSyntheticAndroidDtbo({
+        ...options,
+        entries: [{ payload: overlay, id: 1, rev: 1 }],
+      });
+      const reader = new AndroidDtboArtifactReader(
+        await writeTempImage(image, "undecoded.dtbo"),
+      );
+      try {
+        const { entries, coverage } = await readWithCoverage(reader);
+        expect(coverage).toEqual({
+          status: "unknown",
+          limitations: [limitation],
+        });
+        expect(entries.map((entry) => entry.path)).toEqual(["dtbo-0.dtbo"]);
+        expect(
+          (await buffer(await reader.open(entries[0]!))).equals(overlay),
+        ).toBe(true);
+      } finally {
+        await reader.close();
+      }
+    },
+  );
+
   it("handles empty DTBO tables, extra header/entry bytes, omitted zero-size entries, and trailing padding", async () => {
     const emptyImage = buildSyntheticAndroidDtbo({
       entries: [],
@@ -239,7 +375,6 @@ describe("AndroidDtboArtifactReader", () => {
   });
 
   it("charges every row of a shared payload against expanded_bytes", async () => {
-    // Three rows naming one 64-byte payload declare 192 readable bytes.
     const rows = 3;
     const payloadAt = 32 + rows * 32;
     const image = Buffer.alloc(payloadAt + 64);

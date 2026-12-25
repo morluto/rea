@@ -1,47 +1,20 @@
+import type { ReadonlySchemaOutput } from "../formatMetadata/primitives.js";
+import { createUsnMftCorrelator } from "./ntfsJournalCorrelation.js";
+import type { ntfsJournalResultSchema } from "./ntfsJournalQuery.js";
 import type { MftIndex } from "./ntfsMft.js";
-import {
-  createUsnMftCorrelator,
-  type UsnMftMatches,
-} from "./ntfsJournalCorrelation.js";
-import {
-  readUsnJournal,
-  type UsnRecordIssue,
-  type UsnRecord,
-} from "./ntfsUsnJournal.js";
+import { readUsnJournal } from "./ntfsUsnJournal.js";
 
-type JournalEvent = Omit<
-  UsnRecord,
-  | "fileReference"
-  | "parentReference"
-  | "usn"
-  | "timestampFileTime"
-  | "extentSample"
-> & {
-  readonly fileReference: string;
-  readonly parentReference: string;
-  readonly usn: string;
-  readonly timestampFileTime: string | null;
-  readonly extentSample?: readonly {
-    readonly fileOffset: number;
-    readonly offset: string;
-    readonly length: string;
-  }[];
-  readonly mft: UsnMftMatches;
-};
-
-type TimelineRow =
-  | { readonly kind: "event"; readonly event: JournalEvent }
-  | { readonly kind: "coverage"; readonly issue: UsnRecordIssue };
+type TimelineRow = ReadonlySchemaOutput<
+  typeof ntfsJournalResultSchema.shape.rows
+>[number];
 
 export interface NtfsJournalTimeline {
   readonly rows: readonly TimelineRow[];
   readonly historyCompleteness: "unknown";
-  /** First source offset left out of the delivery window. */
   readonly nextFileOffset: number | null;
   readonly mftLimitations: readonly string[];
 }
 
-/** Compose a bounded source-order page for an explicitly paired acquisition. */
 export const composeNtfsJournalTimeline = (
   mft: MftIndex,
   journal: Buffer,

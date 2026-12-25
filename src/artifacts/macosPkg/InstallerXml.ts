@@ -1,5 +1,7 @@
 import type { Element } from "@xmldom/xmldom";
 
+import type { MacosPkgMetadata } from "../../domain/formatMetadata/macosPkgMetadata.js";
+
 import {
   MACOS_PKG_FORMAT,
   MACOS_PKG_MAX_METADATA_RECORDS,
@@ -15,44 +17,6 @@ import { err, ok, type Result } from "../../domain/result.js";
 import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
 import { parseXmlDocumentWithinNodeLimit } from "../../domain/xmlDocument.js";
 import { attributeOf, childElement, childElements } from "./xmlElements.js";
-
-export interface PkgRefRecord {
-  readonly id: string | null;
-  readonly version: string | null;
-  readonly installKBytes: number | null;
-}
-
-export interface OsVersionRange {
-  readonly min: string | null;
-  readonly max: string | null;
-}
-
-export interface DistributionFacts {
-  readonly title: string | null;
-  readonly pkgRefs: readonly PkgRefRecord[];
-  readonly choices: readonly string[];
-  readonly allowedOsVersions: readonly OsVersionRange[];
-  readonly installationCheckScriptBytes: number | null;
-  readonly volumeCheckScriptBytes: number | null;
-}
-
-export interface PackageBundleRecord {
-  readonly id: string | null;
-  readonly path: string | null;
-  readonly cfBundleIdentifier: string | null;
-  readonly cfBundleVersion: string | null;
-}
-
-export interface PackageInfoFacts {
-  readonly identifier: string | null;
-  readonly version: string | null;
-  readonly installLocation: string | null;
-  readonly auth: string | null;
-  readonly postinstallAction: string | null;
-  readonly bundles: readonly PackageBundleRecord[];
-  readonly preinstall: string | null;
-  readonly postinstall: string | null;
-}
 
 export interface InstallerXmlLimits {
   readonly remainingRecords: number;
@@ -81,7 +45,7 @@ const resolveXmlLimits = (
 const parseUtf8Xml = (
   bytes: Buffer,
   rootName: string,
-  rootElement: string,
+  rootElements: readonly string[],
   maxXmlNodes: number = MACOS_PKG_MAX_METADATA_XML_NODES,
 ): Result<Element, MacosPkgParseError> => {
   let text: string;
@@ -96,13 +60,14 @@ const parseUtf8Xml = (
     );
   }
   const nodeLimit = Math.max(0, Math.floor(maxXmlNodes));
-  // Count nodes while streaming so dense documents cannot build an unbounded DOM.
   const document = parseXmlDocumentWithinNodeLimit(text, {
     maximumNodes: nodeLimit,
     lineEndings: "preserve",
   });
   if (!document.ok) {
     const failure = document.error;
+    if (failure instanceof ParseFailureError && failure.kind === "limit")
+      return err(failure);
     return err(
       failure instanceof ParseFailureError
         ? malformedInput(MACOS_PKG_FORMAT, failure.failure.detail, {
@@ -131,20 +96,21 @@ const parseUtf8Xml = (
         },
       ),
     );
-  if (root.tagName !== rootElement)
+  if (!rootElements.includes(root.tagName))
     return err(
       malformedInput(
         MACOS_PKG_FORMAT,
-        `${rootName} XML root is not <${rootElement}>`,
+        `${rootName} XML root is not ${rootElements.map((name) => `<${name}>`).join(" or ")}`,
         { field: rootName },
       ),
     );
   return ok(root);
 };
 
+const DISTRIBUTION_ROOT_ELEMENTS = ["installer-gui-script", "installer-script"];
+
 const UINT32_MAX = 0xffff_ffff;
 
-/** Unsigned decimal attribute that fits the report's uint32 field, else unknown. */
 const uint32Attribute = (element: Element, name: string): number | null => {
   const text = attributeOf(element, name);
   if (text === null || !/^[0-9]+$/u.test(text)) return null;
@@ -152,22 +118,23 @@ const uint32Attribute = (element: Element, name: string): number | null => {
   return Number.isSafeInteger(value) && value <= UINT32_MAX ? value : null;
 };
 
-const metadataRecordLimitError = (
+const metadataRecordLimit = (
   rootName: "Distribution" | "PackageInfo",
-  maxRecords: number,
-  remainingRecords: number,
+  { maxRecords, remainingRecords }: InstallerXmlLimits,
   requiredInDoc: number,
-): MacosPkgParseError =>
-  macosPkgLimitFailure(
-    remainingRecords < maxRecords
-      ? `${rootName} XML exceeds the ${String(maxRecords)}-record package installer metadata allowance; raise artifact_limits.expanded_bytes to admit more installer metadata`
-      : `${rootName} XML declares more than ${String(maxRecords)} metadata records; raise artifact_limits.expanded_bytes to admit more installer metadata`,
-    {
-      name: "macos_pkg_metadata_records",
-      maximum: maxRecords,
-      required: maxRecords - remainingRecords + requiredInDoc,
-    },
-    rootName,
+) =>
+  err(
+    macosPkgLimitFailure(
+      remainingRecords < maxRecords
+        ? `${rootName} XML exceeds the ${String(maxRecords)}-record package installer metadata allowance; raise artifact_limits.expanded_bytes to admit more installer metadata`
+        : `${rootName} XML declares more than ${String(maxRecords)} metadata records; raise artifact_limits.expanded_bytes to admit more installer metadata`,
+      {
+        name: "macos_pkg_metadata_records",
+        maximum: maxRecords,
+        required: maxRecords - remainingRecords + requiredInDoc,
+      },
+      rootName,
+    ),
   );
 
 const collectChoices = (
@@ -192,17 +159,19 @@ const scriptLength = (parent: Element | undefined): number | null => {
   return Buffer.byteLength(text, "utf8");
 };
 
-/** Parse a product-archive `Distribution` document. JavaScript is length-only. */
 export const parseDistributionXml = (
   bytes: Buffer,
   limits?: Partial<InstallerXmlLimits>,
-): Result<DistributionFacts, MacosPkgParseError> => {
-  const { remainingRecords, maxRecords, maxXmlNodes } =
-    resolveXmlLimits(limits);
+): Result<
+  NonNullable<MacosPkgMetadata["distribution"]>,
+  MacosPkgParseError
+> => {
+  const budget = resolveXmlLimits(limits);
+  const { remainingRecords, maxXmlNodes } = budget;
   const root = parseUtf8Xml(
     bytes,
     "Distribution",
-    "installer-gui-script",
+    DISTRIBUTION_ROOT_ELEMENTS,
     maxXmlNodes,
   );
   if (!root.ok) return root;
@@ -210,14 +179,7 @@ export const parseDistributionXml = (
   const title = childElement(installer, "title")?.textContent ?? null;
   const pkgRefElements = childElements(installer, "pkg-ref");
   if (pkgRefElements.length > remainingRecords)
-    return err(
-      metadataRecordLimitError(
-        "Distribution",
-        maxRecords,
-        remainingRecords,
-        pkgRefElements.length,
-      ),
-    );
+    return metadataRecordLimit("Distribution", budget, pkgRefElements.length);
   let retained = pkgRefElements.length;
   const choices: string[] = [];
   const outline = childElement(installer, "choices-outline");
@@ -225,32 +187,36 @@ export const parseDistributionXml = (
     outline !== undefined &&
     !collectChoices(outline, choices, remainingRecords - retained)
   )
-    return err(
-      metadataRecordLimitError(
-        "Distribution",
-        maxRecords,
-        remainingRecords,
-        retained + choices.length + 1,
-      ),
+    return metadataRecordLimit(
+      "Distribution",
+      budget,
+      retained + choices.length + 1,
     );
   retained += choices.length;
-  const osVersionElements = childElements(
-    childElement(installer, "allowed-os-versions") ?? installer,
-    "os-version",
-  );
+  const volumeCheck = childElement(installer, "volume-check");
+  const volumeCheckOsVersions =
+    volumeCheck === undefined
+      ? undefined
+      : childElement(volumeCheck, "allowed-os-versions");
+  const osVersionElements = [
+    ...childElements(
+      childElement(installer, "allowed-os-versions") ?? installer,
+      "os-version",
+    ),
+    ...(volumeCheckOsVersions === undefined
+      ? []
+      : childElements(volumeCheckOsVersions, "os-version")),
+  ];
   if (retained + osVersionElements.length > remainingRecords)
-    return err(
-      metadataRecordLimitError(
-        "Distribution",
-        maxRecords,
-        remainingRecords,
-        retained + osVersionElements.length,
-      ),
+    return metadataRecordLimit(
+      "Distribution",
+      budget,
+      retained + osVersionElements.length,
     );
   const pkgRefs = pkgRefElements.map((element) => ({
     id: attributeOf(element, "id"),
     version: attributeOf(element, "version"),
-    installKBytes: uint32Attribute(element, "installKBytes"),
+    install_kbytes: uint32Attribute(element, "installKBytes"),
   }));
   const allowedOsVersions = osVersionElements.map((element) => ({
     min: attributeOf(element, "min"),
@@ -258,62 +224,127 @@ export const parseDistributionXml = (
   }));
   return ok({
     title,
-    pkgRefs,
+    pkg_refs: pkgRefs,
     choices,
-    allowedOsVersions,
-    installationCheckScriptBytes: scriptLength(
+    allowed_os_versions: allowedOsVersions,
+    installation_check_script_bytes: scriptLength(
       childElement(installer, "installation-check"),
     ),
-    volumeCheckScriptBytes: scriptLength(
-      childElement(installer, "volume-check"),
-    ),
+    volume_check_script_bytes: scriptLength(volumeCheck),
   });
 };
 
-/** Parse a component `PackageInfo` / `pkg-info` document. */
+type PackageInfoFacts = Omit<MacosPkgMetadata["packages"][number], "path">;
+
+interface DeclaredBundle {
+  readonly element: Element;
+  readonly parentIndex: number | null;
+}
+
+const declaredBundles = (info: Element): DeclaredBundle[] => {
+  const direct = childElements(info, "bundle");
+  const referenced = new Set([
+    null,
+    ...direct.map((element) => attributeOf(element, "path")),
+  ]);
+  const roots = [
+    ...direct,
+    ...childElements(info, "bundle-version")
+      .flatMap((element) => childElements(element, "bundle"))
+      .filter((element) => !referenced.has(attributeOf(element, "path"))),
+  ];
+  const declared: DeclaredBundle[] = [];
+  const pending = roots
+    .map((element): DeclaredBundle => ({ element, parentIndex: null }))
+    .reverse();
+  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+    const parentIndex = declared.length;
+    declared.push(next);
+    for (const element of childElements(next.element, "bundle").reverse())
+      pending.push({ element, parentIndex });
+  }
+  return declared;
+};
+
+const installScripts = (
+  info: Element,
+): Pick<PackageInfoFacts, "preinstall" | "postinstall" | "install_scripts"> => {
+  const elements = childElements(info).flatMap((element) =>
+    element.tagName === "scripts" ? childElements(element) : [element],
+  );
+  const declared = elements.flatMap((element) => {
+    const kind = element.tagName;
+    return kind === "preinstall" || kind === "postinstall"
+      ? [
+          {
+            kind,
+            file: attributeOf(element, "file"),
+            component_id: attributeOf(element, "component-id"),
+          } as const,
+        ]
+      : [];
+  });
+  const packageScript = (tag: "preinstall" | "postinstall") => {
+    const candidates = declared.filter(
+      ({ kind, file }) => kind === tag && file !== null,
+    );
+    const own = candidates.find(({ component_id: id }) => id === null);
+    return (own ?? candidates[0])?.file ?? null;
+  };
+  const kinds = new Set(declared.map(({ kind }) => kind));
+  const needsList =
+    declared.length > kinds.size ||
+    declared.some(({ component_id: id, file }) => id !== null || file === null);
+  return {
+    preinstall: packageScript("preinstall"),
+    postinstall: packageScript("postinstall"),
+    ...(needsList ? { install_scripts: declared } : {}),
+  };
+};
+
+export const packageInfoRecordCount = ({
+  bundles,
+  install_scripts: scripts,
+}: {
+  readonly bundles: readonly unknown[];
+  readonly install_scripts?: readonly unknown[];
+}): number => 1 + bundles.length + (scripts?.length ?? 0);
+
 export const parsePackageInfoXml = (
   bytes: Buffer,
   limits?: Partial<InstallerXmlLimits>,
 ): Result<PackageInfoFacts, MacosPkgParseError> => {
-  const { remainingRecords, maxRecords, maxXmlNodes } =
-    resolveXmlLimits(limits);
+  const budget = resolveXmlLimits(limits);
+  const { remainingRecords, maxXmlNodes } = budget;
   if (remainingRecords < 1)
-    return err(
-      metadataRecordLimitError("PackageInfo", maxRecords, remainingRecords, 1),
-    );
-  const root = parseUtf8Xml(bytes, "PackageInfo", "pkg-info", maxXmlNodes);
+    return metadataRecordLimit("PackageInfo", budget, 1);
+  const root = parseUtf8Xml(bytes, "PackageInfo", ["pkg-info"], maxXmlNodes);
   if (!root.ok) return root;
   const info = root.value;
-  const bundleElements = childElements(info, "bundle");
-  const totalRecords = 1 + bundleElements.length;
+  const bundles = declaredBundles(info);
+  const scripts = installScripts(info);
+  const totalRecords = packageInfoRecordCount({ bundles, ...scripts });
   if (totalRecords > remainingRecords)
-    return err(
-      metadataRecordLimitError(
-        "PackageInfo",
-        maxRecords,
-        remainingRecords,
-        totalRecords,
-      ),
-    );
-  const scripts = childElement(info, "scripts");
-  const scriptFile = (tag: "preinstall" | "postinstall"): string | null => {
-    const holder = scripts ?? info;
-    const element = childElement(holder, tag);
-    return element === undefined ? null : attributeOf(element, "file");
-  };
+    return metadataRecordLimit("PackageInfo", budget, totalRecords);
   return ok({
     identifier: attributeOf(info, "identifier"),
     version: attributeOf(info, "version"),
-    installLocation: attributeOf(info, "install-location"),
+    install_location: attributeOf(info, "install-location"),
     auth: attributeOf(info, "auth"),
-    postinstallAction: attributeOf(info, "postinstall-action"),
-    bundles: bundleElements.map((element) => ({
-      id: attributeOf(element, "id"),
-      path: attributeOf(element, "path"),
-      cfBundleIdentifier: attributeOf(element, "CFBundleIdentifier"),
-      cfBundleVersion: attributeOf(element, "CFBundleVersion"),
-    })),
-    preinstall: scriptFile("preinstall"),
-    postinstall: scriptFile("postinstall"),
+    postinstall_action: attributeOf(info, "postinstall-action"),
+    bundles: bundles.map(({ element, parentIndex }) => {
+      const shortVersion = attributeOf(element, "CFBundleShortVersionString");
+      return {
+        id: attributeOf(element, "id"),
+        path: attributeOf(element, "path"),
+        cf_bundle_identifier: attributeOf(element, "CFBundleIdentifier"),
+        cf_bundle_version: attributeOf(element, "CFBundleVersion"),
+        ...(shortVersion === null
+          ? {}
+          : { cf_bundle_short_version: shortVersion }),
+        ...(parentIndex === null ? {} : { parent_index: parentIndex }),
+      };
+    }),
+    ...scripts,
   });
 };

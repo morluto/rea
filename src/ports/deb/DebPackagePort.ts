@@ -9,7 +9,6 @@ import type {
 } from "../../domain/deb/debPackage.js";
 import type { Result } from "../../domain/result.js";
 
-/** Stable read and .deb ar/tar decoding, independent of dpkg or an analysis target. */
 export interface DebPackagePort {
   readonly identity: ProviderIdentity;
   close(): Promise<void>;

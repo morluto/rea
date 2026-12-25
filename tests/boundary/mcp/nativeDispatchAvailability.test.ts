@@ -1,11 +1,12 @@
 import {
+  noProviderEffects,
   createFixtureProviderIdentity,
   supportedFixtureTarget,
 } from "../../fixtures/analysisExecution.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import type { Client } from "@modelcontextprotocol/client";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -24,7 +25,6 @@ import {
 } from "../../../src/domain/native/objcSwiftMetadata.js";
 import { err, ok } from "../../../src/domain/result.js";
 import type { ProviderRejectionCode } from "../../../src/domain/providerSelection.js";
-import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { expandToolAvailability } from "../../../src/contracts/toolOutputSchemaPrimitives.js";
 import { silentLogger } from "../../../src/logger.js";
 import { NativeMacOSProvider } from "../../../src/native/NativeMacOSProvider.js";
@@ -32,12 +32,11 @@ import { createServer } from "../../../src/server/createServer.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { NativeFixtureRunner } from "../../fixtures/nativeCommands.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { createSessionMcpHarness } from "./sessionMcpHarness.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { createSessionMcpHarness, readInventory } from "./sessionMcpHarness.js";
+import { connectFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const resources: Array<{ close(): Promise<unknown> }> = [];
 
-// createTestTempDirectory owns each directory's removal.
 afterEach(async () => {
   await Promise.all(resources.splice(0).map((resource) => resource.close()));
 });
@@ -148,6 +147,37 @@ describe("native dispatch availability at the public MCP boundary", () => {
       try {
         const inventory = await readInventory(mcp);
         const availability = dispatchAvailability(inventory);
+        if (
+          !scenario.capabilities.some(
+            ({ operation }) => operation === "list_names",
+          )
+        ) {
+          const classes = await mcp.callTool({
+            name: "get_objc_classes",
+            arguments: { pattern: "BuildViewController" },
+          });
+          const { error } = parseMcpToolError(classes);
+          expect(error).toMatchObject({
+            code: "capability_unavailable",
+            details: { operation: "list_names" },
+          });
+          if (scenario === directOnly) {
+            expect(error).toMatchObject({
+              details: { alternatives: ["inspect_native_dispatch_metadata"] },
+              remediation: {
+                action: expect.stringContaining(
+                  "Call inspect_native_dispatch_metadata on the open target for decoded dispatch metadata.",
+                ),
+              },
+            });
+          } else {
+            expect(error.details).not.toHaveProperty("alternatives");
+            expect(error.remediation.action).not.toContain(
+              "inspect_native_dispatch_metadata",
+            );
+          }
+          expect(calls).toEqual([]);
+        }
         const result = await mcp.callTool({
           name: "inspect_native_dispatch_metadata",
           arguments: { max_records: 10 },
@@ -192,7 +222,6 @@ describe("native dispatch availability at the public MCP boundary", () => {
       "rea-native-dispatch-fallback-",
     );
     const path = join(directory, "armv7");
-    // A complete thin 32-bit armv7 MH_EXECUTE header with no load commands.
     const header = Buffer.alloc(28);
     header.writeUInt32LE(0xfeedface, 0);
     header.writeUInt32LE(12, 4);
@@ -259,18 +288,6 @@ describe("native dispatch availability at the public MCP boundary", () => {
   });
 });
 
-const readInventory = async (mcp: Client) => {
-  const result = await mcp.callTool({ name: "binary_session", arguments: {} });
-  return toolContract("binary_session").outputSchema.parse(
-    result.structuredContent,
-  );
-};
-
-/**
- * Compose dispatch inspection with the real native reader and provider
- * registry: Mach-O targets open without a deep provider, and the only
- * `list_names` candidate is not configured. Calls to that candidate are recorded.
- */
 const connectUnconfiguredSymbolFallback = async (
   calls: Operation[],
 ): Promise<Client> => {
@@ -301,22 +318,18 @@ const connectUnconfiguredSymbolFallback = async (
       "auto",
       isAppleDispatchMetadataTarget,
     ),
-    // The real byte reader, with Darwin host support injected on any host.
     [new NativeMacOSProvider({}, new NativeFixtureRunner(), "darwin")],
   );
   const server = createServer(
     { kind: "session", session },
     { logger: silentLogger },
   );
-  const mcp = new Client(
+  const mcp = await connectFixtureClient(
+    server,
     { name: "native-dispatch-fallback", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
+    resources,
   );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(mcp, server, { close: () => session.close() });
-  await server.connect(serverTransport);
-  await mcp.connect(clientTransport);
+  resources.push({ close: () => session.close() });
   return mcp;
 };
 
@@ -381,15 +394,7 @@ const provider = (scenario: Scenario, calls: Operation[]): AnalysisProvider => {
       const common = {
         provider: identity,
         operation: capability.operation,
-        effects: {
-          mutatesArtifact: false,
-          launchesProcess: false,
-          mayShowUi: false,
-          mayAccessNetwork: false,
-          mayWriteFilesystem: false,
-          changesPermissions: false,
-          requiresRoot: false,
-        },
+        effects: noProviderEffects(),
         limitations: [],
       };
       return capability.available

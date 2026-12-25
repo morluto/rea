@@ -1,3 +1,4 @@
+import { collectEntriesWithCoverage } from "../../tests/fixtures/artifactEntries.js";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { buffer } from "node:stream/consumers";
@@ -27,12 +28,7 @@ const writeImage = (name: string, bytes: Buffer): Promise<string> =>
   createTestTempFile("rea-img4-", name, bytes);
 
 const readAll = async (reader: Image4ArtifactReader) => {
-  const coverage: unknown[] = [];
-  const entries = [];
-  for await (const entry of reader.entries(undefined, {
-    onCoverage: (value) => coverage.push(value),
-  }))
-    entries.push(entry);
+  const { entries, coverage } = await collectEntriesWithCoverage(reader);
   return { entries, coverage, metadata: reader.formatMetadata() };
 };
 
@@ -121,6 +117,29 @@ it("extracts an IMG4 manifest and restore info and refuses an encrypted payload"
     expect(json).not.toContain(SAMPLE_IV.toString("hex"));
     expect(json).not.toContain(SAMPLE_KEY.toString("hex"));
     expect(json).not.toContain("BOOTNONCE-SECRET-VALUE!!");
+  } finally {
+    await reader.close();
+  }
+});
+
+it("marks coverage unknown when the manifest DGST does not match the payload", async () => {
+  const file = img4(
+    im4p({ type: "ibot", payload: Buffer.from("kernel-bytes") }),
+    im4m({ digest: Buffer.alloc(48, 0xab) }),
+  );
+  const reader = new Image4ArtifactReader(
+    await writeImage("firmware.img4", file),
+  );
+  try {
+    const { coverage } = await readAll(reader);
+    expect(coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          "Image4 manifest DGST does not match the SHA-384 digest of the encoded IM4P element.",
+        ],
+      },
+    ]);
   } finally {
     await reader.close();
   }

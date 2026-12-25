@@ -119,8 +119,12 @@ describe("bundle task reads", () => {
     if (refused.ok) throw new Error("Expected directory refusal");
     expect(refused.error.userMessage).toContain(directory);
     expect(endAttempts).toBe(1);
-    await expect(access(join(directory, "witness.json"))).rejects.toThrow();
-    await expect(access(join(other, "witness.json"))).rejects.toThrow();
+    await expect(access(join(directory, "witness.json"))).rejects.toMatchObject(
+      { code: "ENOENT" },
+    );
+    await expect(access(join(other, "witness.json"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
 
     const saved = await witness.check(
       { task, stage: "seed", directory },
@@ -360,7 +364,6 @@ describe("published witness cancellation recovery", () => {
       } finally {
         closing.mockRestore();
         committing.mockRestore();
-        // Retry any real retained witness owner even when an assertion fails.
         await witnessed.check(
           { task, stage: "seed", directory },
           new AbortController().signal,
@@ -370,7 +373,6 @@ describe("published witness cancellation recovery", () => {
   );
 });
 
-// Mode bits do not bind root, so a read-only folder is admitted there.
 const unwritable = process.getuid?.() === 0 ? [] : ["read-only folder"];
 
 describe.skipIf(process.platform === "win32")(
@@ -420,9 +422,6 @@ describe.skipIf(process.platform === "win32")(
         );
         expect(recordings).toBe(0);
 
-        // The refused seed opened no witness, so a fresh seed with a usable
-        // folder passes the folder check and reaches the bundle-task
-        // comparison instead of a directory or already-open refusal.
         const retry = await witness.check(
           { task, stage: "seed", directory: join(root, "record") },
           signal,

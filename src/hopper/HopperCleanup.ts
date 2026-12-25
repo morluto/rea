@@ -21,7 +21,7 @@ import {
   type HopperDiagnostic,
   providerCleanupFailure,
 } from "./HopperDiagnostics.js";
-import type { HopperRequestActivity } from "./HopperRequestQueue.js";
+import type { BridgeRequestActivity } from "../providers/BridgeRequestActivity.js";
 import { parseHopperShutdownReply } from "./HopperReplyContracts.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { retainArtifactCommandCleanup } from "../providers/OwnedCommandCleanup.js";
@@ -32,7 +32,6 @@ interface CleanupIssue {
   readonly reason: string;
 }
 
-/** Exit evidence for an authenticated external application, when it applies. */
 type ExternalApplicationExitObservation =
   | Awaited<ReturnType<typeof observeProcessStartIdentityExit>>
   | undefined;
@@ -42,13 +41,10 @@ interface CleanupState {
   readonly resources: Set<string>;
   cleanupResult: ProcessCleanupResult | undefined;
   processStopped: boolean;
-  /** Why document shutdown was or was not confirmed by the bridge request. */
   shutdownRequest: JsonValue | undefined;
-  /** The final external-application exit observation before retention. */
   applicationExit: ExternalApplicationExitObservation;
 }
 
-/** Owned capabilities survive failed cleanup until their release is verified. */
 export interface HopperOwnedResources {
   launch: BridgeLaunch | undefined;
   processSupervisor: ProviderProcessSupervisor | undefined;
@@ -60,14 +56,13 @@ export interface HopperOwnedResources {
         readonly identity: ProcessIdentityObservation;
       }
     | undefined;
-  /** Descriptors a failed bridge identity read left open, released by cleanup. */
   readonly inspections: ArtifactResourceScope;
 }
 
 export interface HopperCleanupInput {
   readonly socket: Socket | undefined;
   readonly resources: HopperOwnedResources;
-  readonly activeRequest: HopperRequestActivity | null;
+  readonly activeRequest: BridgeRequestActivity | null;
   readonly retainDocument: boolean;
   readonly progress: ProgressReporter | undefined;
   readonly logger: Logger;
@@ -78,7 +73,6 @@ export interface HopperCleanupInput {
   releaseTransport(socket: Socket | undefined): void;
 }
 
-/** Close Hopper phases and retain every resource whose cleanup is unverified. */
 export const cleanupHopperSession = async (
   input: HopperCleanupInput,
 ): Promise<Result<null, AnalysisError>> => {
@@ -111,7 +105,6 @@ export const cleanupHopperSession = async (
   )
     input.releaseTransport(input.socket);
   await stopProcess(input, state);
-  // A late authenticated application may exit while shutdown is in flight.
   state.applicationExit = await confirmExternalApplicationExit(
     input.resources,
     input.socket,
@@ -153,7 +146,6 @@ export const cleanupHopperSession = async (
   return cleanupOutcome(input, state);
 };
 
-/** Retry descriptors whose identity read could not close them. */
 const releaseInspections = async (
   input: HopperCleanupInput,
   state: CleanupState,
@@ -191,7 +183,6 @@ export const confirmExternalApplicationExit = async (
       application.identity.identity,
     );
   } catch (cause: unknown) {
-    // Exit stays unverified; descriptors the read left open stay owned.
     if (
       retainArtifactCommandCleanup(cause, resources.inspections, "close_binary")
         .length === 0
@@ -331,7 +322,6 @@ const isConfirmed = (
   outcome: ReturnType<typeof parseHopperShutdownReply>,
 ): boolean => outcome.ok && outcome.value === "confirmed";
 
-/** Name the fields of a reply outside the shutdown contract. */
 const replyContractDetails = (
   outcome: ReturnType<typeof parseHopperShutdownReply> | undefined,
 ): Record<string, JsonValue> =>
@@ -346,7 +336,6 @@ const shutdownRequestFailure = (
   return new HopperProcessError(null, { operation, cause });
 };
 
-/** Name the shutdown failure in retained-cleanup details without its cause text. */
 const shutdownErrorDetails = (
   error: AnalysisError,
 ): Record<string, JsonValue> => ({
@@ -412,7 +401,6 @@ const stopProcess = async (
   try {
     input.onDiagnostic?.(diagnostic);
   } catch (cause: unknown) {
-    // Diagnostic consumers cannot change the already-observed cleanup result.
     void cause;
   }
   input.logger.info(diagnostic, "Owned Hopper launcher shutdown completed");
@@ -448,7 +436,6 @@ const recordUnconfirmedDocument = (
     state.processStopped &&
     input.resources.launch?.providerLifetime === "launcher-process"
   ) {
-    // Startup never connected a document; the verified provider lifetime ended.
     input.resources.shutdownConfirmed = true;
   }
   if (
@@ -531,16 +518,11 @@ const cleanupOutcome = (
   );
 };
 
-/** Recovery for a caller whose REA runtime and bridge connection keep running. */
 const RETAINED_DOCUMENT_CONTINUING_REMEDIATION =
   "Export the Evidence bundle before close_binary clears session records. Let Hopper finish initial analysis or complete its pending dialog, then retry close_binary on this connection so REA can authenticate and close the retained document. If no matching bridge becomes available, manually close the reported document in Hopper, then restart the MCP connection. A helper exit or open:false does not establish that retained cleanup is complete.";
 
-/**
- * Recovery that holds after the calling invocation has ended: only the user
- * can act on the Hopper application, and no REA connection remains to retry.
- */
 const retainedDocumentRemediation = (
-  activeRequest: HopperRequestActivity | null,
+  activeRequest: BridgeRequestActivity | null,
 ): string =>
   activeRequest === null
     ? "Hopper may still hold the document REA opened, running initial analysis or waiting on a dialog. Let it finish or complete the dialog, then close that document in Hopper, or quit Hopper if it has no other work. This command has ended, so no REA connection remains to close the document."
@@ -552,7 +534,7 @@ const cleanupIssueDetails = (issues: readonly CleanupIssue[]): JsonValue =>
     reason: issue.reason,
   }));
 
-const activityDetails = (activity: HopperRequestActivity): JsonValue => ({
+const activityDetails = (activity: BridgeRequestActivity): JsonValue => ({
   request_id: activity.requestId,
   operation: activity.operation,
   elapsed_ms: activity.elapsedMs,

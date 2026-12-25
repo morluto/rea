@@ -1,11 +1,10 @@
+import { inspectScopedBufferedArtifact } from "../providers/inspectBufferedArtifact.js";
 import { DEB_PACKAGE_PROVIDER_IDENTITY } from "./DebPackageProviderIdentity.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import {
   ArtifactResourceScope,
   completedStableArtifactObservation,
-  projectArtifactCloseFailure,
-  readStableArtifact,
-  type StableArtifactSnapshot,
+  closeArtifactScope,
 } from "../resources/index.js";
 import type { DebPackagePort } from "../ports/deb/DebPackagePort.js";
 import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
@@ -18,7 +17,6 @@ import {
   parseLimitConstraint,
 } from "../domain/parseFailureAnalysisError.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
-import { err, ok } from "../domain/result.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import type { AnalysisErrorOptions } from "../domain/analysisErrorBase.js";
 import {
@@ -45,9 +43,6 @@ const partialDiagnostics = (cause: unknown) => {
     return {};
   const partial = cause.partial;
   if (partial === undefined) return {};
-  // The partial report is already bounded by the caller's limits, so carry
-  // it whole: control facts, scripts, member offsets and file rows read
-  // before the refusal stay visible to CLI and MCP callers.
   return { diagnostics: { partial: partial satisfies JsonValue } };
 };
 
@@ -67,11 +62,6 @@ const capacityConstraint = (
     },
   );
 
-/**
- * The refusal for a fixed reader allowance, such as ar name bytes or
- * relationship alternatives. No request budget raises it, so the recovery
- * names the allowance rather than an option.
- */
 const allowanceConstraint = (
   cause: DebPackageAllowanceFailure,
   details: Omit<AnalysisErrorOptions, "cause">,
@@ -86,11 +76,6 @@ const allowanceConstraint = (
     ...partialDiagnostics(cause),
   });
 
-/**
- * Debian's dialect for the shared provider failure classifier. Parser limit
- * and format refusals, and the recovery text for those limits, are the only
- * cases this provider names.
- */
 const failureDialect = (
   input: InspectDebPackageInput,
 ): ProviderFailureDialect => ({
@@ -135,59 +120,38 @@ const failureDialect = (
     }),
 });
 
-/** Portable parser over one bounded, identity-checked regular file. */
 export class DebPackageProvider implements DebPackagePort {
   readonly identity = DEB_PACKAGE_PROVIDER_IDENTITY;
   readonly #resources = new ArtifactResourceScope();
 
-  async close(): Promise<void> {
-    try {
-      await this.#resources.close();
-    } catch (cause: unknown) {
-      throw projectArtifactCloseFailure(
-        cause,
-        DEB_PACKAGE_PROVIDER_IDENTITY.id,
-        OPERATION,
-      );
-    }
+  close(): Promise<void> {
+    return closeArtifactScope(
+      this.#resources,
+      DEB_PACKAGE_PROVIDER_IDENTITY,
+      OPERATION,
+    );
   }
 
-  async inspect(input: InspectDebPackageInput, options?: ExecutionOptions) {
-    let snapshot: StableArtifactSnapshot | undefined;
-    try {
-      const report = await this.#resources.run(async () => {
-        snapshot = await readStableArtifact(
-          input.path,
-          input.max_file_bytes,
-          options?.signal,
-          undefined,
-          this.#resources,
-        );
-        return parseDebPackage(
-          snapshot.bytes,
-          {
-            path: input.path,
-            sha256: snapshot.sha256,
-            bytes: snapshot.bytes.length,
-          },
-          input,
-          options?.signal,
-        );
-      });
-      return ok(report);
-    } catch (cause) {
-      const failure = classifyProviderFailure(cause, failureDialect(input));
-      // The read already completed; its byte identity stays on the parser refusal.
-      if (snapshot !== undefined) {
-        const observation = completedStableArtifactObservation(
-          cause,
-          input.path,
-          snapshot,
-        );
-        if (observation !== undefined)
-          failure.retainPartialObservation(observation);
-      }
-      return err(failure);
-    }
+  inspect(input: InspectDebPackageInput, options?: ExecutionOptions) {
+    return inspectScopedBufferedArtifact(
+      this.#resources,
+      input,
+      options,
+      (bytes, artifact) =>
+        parseDebPackage(bytes, artifact, input, options?.signal),
+      (cause, input, snapshot) => {
+        const failure = classifyProviderFailure(cause, failureDialect(input));
+        if (snapshot !== undefined) {
+          const observation = completedStableArtifactObservation(
+            cause,
+            input.path,
+            snapshot,
+          );
+          if (observation !== undefined)
+            failure.retainPartialObservation(observation);
+        }
+        return failure;
+      },
+    );
   }
 }

@@ -303,7 +303,9 @@ it("preserves leading U+FEFF as custom-name data, not a debug-name marker", () =
     "",
   ]);
   expect(parsed.debugModuleNames).toEqual([]);
-  expect(() => parseWabtWat('(module (@custom "\\ff" "payload"))')).toThrow();
+  expect(() => parseWabtWat('(module (@custom "\\ff" "payload"))')).toThrow(
+    expect.objectContaining({ code: "ERR_ENCODING_INVALID_ENCODED_DATA" }),
+  );
 });
 it("extracts recorded WAT forms and refuses malformed outer framing", async () => {
   const text = await readFile(
@@ -353,8 +355,6 @@ it("keeps exact local, ambiguous URL, computed and unparseable glue distinct", (
 
 it("retains .wasm references in glue whose conditional arrows only parse as JavaScript", () => {
   const candidates = ["/app/module.wasm"];
-  // TypeScript grammar reads `n===0?H=>(x):H=>(y)` as a return type, so the
-  // unnamed-source fallback fails the file; the .js filename selects JavaScript.
   const conditional = associateWasmGlue(
     'const pick=n===0?H=>({start:H.startY}):H=>({start:H.startX});\nfetch("./module.wasm");\n',
     "/app/glue.js",
@@ -434,7 +434,6 @@ it.each([
   ["\n", 2],
   ["\r", 2],
   ["\r\n", 2],
-  // JSON.stringify leaves LS and PS literal, so they advance the source line.
   ["\u2028", 3],
   ["\u2029", 3],
 ] as const)(

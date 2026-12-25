@@ -1,7 +1,12 @@
+import type {
+  AnalysisError,
+  AnalysisPartialObservation,
+} from "../domain/analysisErrorBase.js";
+import type { Result } from "../domain/result.js";
 import {
   ArtifactReaderFailure,
   type readStableArtifact,
-  stableArtifactInputRecovery,
+  stableArtifactInputOptions,
 } from "../resources/index.js";
 import { AnalysisInputError } from "../domain/analysisErrorCore.js";
 import type { JsonValue } from "../domain/jsonValue.js";
@@ -15,13 +20,9 @@ import {
   classifyProviderFailure,
   type ProviderFailureDialect,
 } from "./classifyProviderFailure.js";
+import { finalizedResult, runOwned } from "./runOwned.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/**
- * The dialect for a failure the artifact resources observed: a selected input
- * read, a post-run identity read, or the resources' own descriptors. Each is
- * built from the typed pieces those resources own.
- */
 export const artifactResourceDialect = (
   resources: ArtifactAnalysisResources,
   context: ArtifactResourceFailureContext,
@@ -59,13 +60,7 @@ export const artifactResourceDialect = (
         unclassified: (cause, details) =>
           new AnalysisInputError(
             operation,
-            {
-              ...details,
-              cause,
-              ...(cause instanceof ArtifactReaderFailure
-                ? stableArtifactInputRecovery(cause)
-                : {}),
-            },
+            stableArtifactInputOptions(cause, details),
             [
               {
                 path: ["path"],
@@ -113,7 +108,6 @@ export const artifactResourceDialect = (
   }
 };
 
-/** Artifact resources whose observed failures classify through the shared owner. */
 export const createArtifactAnalysisResources = (
   providerId: string,
   operation: string,
@@ -138,3 +132,20 @@ export const createArtifactAnalysisResources = (
   );
   return resources;
 };
+
+export const finishArtifactRun = async <Value>(
+  resources: ArtifactAnalysisResources,
+  result: Result<Value, AnalysisError>,
+  partial: (value: Value) => AnalysisPartialObservation,
+  operation = resources.operation,
+  signal?: AbortSignal,
+): Promise<Result<Value, AnalysisError>> =>
+  finalizedResult(
+    await runOwned(async () => result, {
+      providerId: resources.providerId,
+      operation,
+      signal,
+      close: () => resources.release(),
+      partial,
+    }),
+  );

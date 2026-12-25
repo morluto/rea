@@ -8,6 +8,7 @@ import { pcapResultSchemas } from "../../src/domain/pcap/pcapAnalysis.js";
 import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import {
+  pcapStubEnvironment,
   writeStubTools,
   type PcapStubToolsOptions,
 } from "../fixtures/pcap/pcapTestTools.js";
@@ -36,19 +37,6 @@ const invalidVersionCases = [
   },
 ] as const;
 
-const environmentFor = (
-  root: string,
-  tools: { readonly tshark: string; readonly capinfos: string },
-) => ({
-  HOME: root,
-  USERPROFILE: root,
-  XDG_CONFIG_HOME: root,
-  XDG_CACHE_HOME: root,
-  REA_LOG_LEVEL: "silent",
-  REA_TSHARK_COMMAND: tools.tshark,
-  REA_CAPINFOS_COMMAND: tools.capinfos,
-});
-
 cliTest.skipIf(process.platform !== "linux")(
   "preserves contradictory packet counts through CLI and MCP",
   async ({ cli }) => {
@@ -60,7 +48,7 @@ cliTest.skipIf(process.platform !== "linux")(
       capinfosText:
         "File type: pcap\nFile encapsulation: Ethernet\nNumber of packets: 1\n",
     });
-    const environment = environmentFor(root, { tshark, capinfos });
+    const environment = pcapStubEnvironment(root, { tshark, capinfos });
     const response = await cli.run({
       arguments: ["inspect-pcap-capture", path, "--json"],
       environment,
@@ -98,7 +86,7 @@ cliTest.skipIf(process.platform === "win32")(
         root,
         scenario.options as PcapStubToolsOptions,
       );
-      const environment = environmentFor(root, tools);
+      const environment = pcapStubEnvironment(root, tools);
       const cliResponse = await cli.run({
         arguments: ["inspect-pcap-client", "--json"],
         environment,
@@ -138,7 +126,7 @@ cliTest.skipIf(process.platform === "win32")(
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-pcap-version-literal-");
     const tools = await writeStubTools(root, { literalTsharkVersion: true });
-    const environment = environmentFor(root, tools);
+    const environment = pcapStubEnvironment(root, tools);
     const outputSchema = toolContract("inspect_pcap_client").outputSchema;
     const cliResponse = await cli.run({
       arguments: ["inspect-pcap-client", "--json"],

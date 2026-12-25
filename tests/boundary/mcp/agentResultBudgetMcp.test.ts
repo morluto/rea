@@ -1,8 +1,9 @@
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import { textBytes } from "../../support/mcp/toolResult.js";
+import type { Client } from "@modelcontextprotocol/client";
 import { randomBytes } from "node:crypto";
 import { readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { createCli } from "../../../src/cli.js";
 
 import {
@@ -13,43 +14,71 @@ import {
   AGENT_RESULT_BUDGET_SETTING,
   EVIDENCE_OUTPUT_PLACEHOLDER,
 } from "../../../src/domain/agentResultBudget.js";
-import { AGENT_BUDGET_DELIVERY_META } from "../../../src/server/ToolResultDelivery.js";
 import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
+import * as jsonSerialization from "../../../src/domain/jsonSerialization.js";
 import { createServer } from "../../../src/server/createServer.js";
+import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
 import { publishCliAnalysisEvidence } from "../../../src/cli/analysisEvidenceDelivery.js";
 import { withCliEvidencePublication } from "../../../src/cli/cliEvidencePublication.js";
 import { createByteEntropyService } from "../../../src/composition/binaryDiagnostics/byteEntropy.js";
 import { inspectAnalysisView } from "../../../src/application/analysisView/AnalysisViewService.js";
-import { createTestBinarySession } from "../../fixtures/binarySession.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import {
+  createDeferred,
+  createTestBinarySession,
+} from "../../fixtures/binarySession.js";
+import { connectFixtureClient } from "../../support/mcp/mcpFixture.js";
+import { clientProjections } from "../../fixtures/mcpClientProjection.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { connectBudgetedLayout } from "./budgetedLayout.js";
 
-const connect = async () => {
+const connect = async (
+  overrides: Record<string, string> = {},
+  delivery?: ToolResultDelivery,
+) => {
   const session = createTestBinarySession(() => {
     throw new Error("Entropy inspection must not start a deep provider");
   });
-  // Exercise the default budget, not the complete-delivery seed the test
-  // environment gives spawned processes.
   const { REA_AGENT_RESULT_BUDGET_BYTES: _seed, ...environment } = process.env;
-  const server = createServer({ kind: "session", session }, { environment });
-  const client = new Client(
-    { name: "agent-result-budget", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
+  const server = createServer(
+    { kind: "session", session },
+    {
+      environment: { ...environment, ...overrides },
+      ...(delivery && { delivery }),
+    },
   );
+  const resources: Array<{ close(): Promise<void> }> = [];
   onTestFinished(async () => {
-    await client.close();
-    await server.close();
+    for (const resource of resources) await resource.close();
     await session.close();
   });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  const client = await connectFixtureClient(
+    server,
+    { name: "agent-result-budget", version: "1" },
+    resources,
+  );
   return client;
 };
 
-/** Random bytes in 256-byte blocks give one entropy row per block. */
+const setAgentResultBudgetAtRuntime = async (
+  client: Client,
+  budget: number,
+) => {
+  const lowered = await client.callTool({
+    name: "update_analysis_settings",
+    arguments: {
+      changes: [
+        {
+          setting: AGENT_RESULT_BUDGET_SETTING,
+          action: "set",
+          value: budget,
+        },
+      ],
+    },
+  });
+  expect(lowered.isError).not.toBe(true);
+};
+
 const entropyTarget = async (bytes: number) => {
   const root = await createTestTempDirectory("rea-agent-budget-");
   const path = join(root, "bytes");
@@ -57,15 +86,10 @@ const entropyTarget = async (bytes: number) => {
   return { path, block_size: 256 };
 };
 
-const textBytes = (content: unknown): number => {
-  const [first] = Array.isArray(content) ? content : [];
-  if (first?.type !== "text") throw new Error("Missing MCP text result");
-  return Buffer.byteLength(String(first.text));
-};
-
 type Delivery = {
   readonly kind: string;
   readonly budget_bytes: number;
+  readonly budget_source: string;
   readonly complete_bytes: number;
   readonly evidence_id: string;
   readonly retained: string;
@@ -87,25 +111,25 @@ type Link = {
   readonly size: number;
 };
 
-/**
- * The delivery facts block that follows the summary's own text block, and
- * the resource link to the complete record after it.
- */
 const deliveryOf = (result: {
   readonly content?: unknown;
+  readonly structuredContent?: unknown;
   readonly _meta?: Record<string, unknown> | undefined;
-}): Delivery & { readonly link: Link } => {
-  const blocks = result.content as { type: string; text: string }[];
-  expect(blocks.map(({ type }) => type)).toEqual([
-    "text",
-    "text",
-    "resource_link",
-  ]);
-  const { delivery } = JSON.parse(blocks[1]!.text) as {
+}): Delivery & { readonly summary: Evidence; readonly link: Link } => {
+  const blocks = result.content as { type: string }[];
+  expect(blocks.map(({ type }) => type)).toEqual(["text", "resource_link"]);
+  const { summary, delivery } = clientProjections(result) as {
+    readonly summary: unknown;
     readonly delivery: Delivery;
   };
-  expect(result._meta?.[AGENT_BUDGET_DELIVERY_META]).toEqual(delivery);
-  return { ...delivery, link: blocks[2] as unknown as Link };
+  expect(Object.keys(result._meta ?? {})).not.toContain(
+    "rea/agent-budget-delivery",
+  );
+  return {
+    ...delivery,
+    summary: parseEvidence(summary),
+    link: blocks[1] as unknown as Link,
+  };
 };
 
 type EvidenceJsonPage = {
@@ -113,10 +137,10 @@ type EvidenceJsonPage = {
   readonly coverage: { readonly next_offset: number | null };
 };
 
-/** Page the retained record through inspect_analysis_view until exhausted. */
 const pageEvidenceJson = async (
   client: Client,
   next: NonNullable<Delivery["next"]>,
+  budgetBytes = DEFAULT_AGENT_RESULT_BUDGET_BYTES,
 ): Promise<string> => {
   const pages: string[] = [];
   let offset: number | null = 0;
@@ -129,10 +153,7 @@ const pageEvidenceJson = async (
       },
     });
     expect(page.isError).not.toBe(true);
-    // Each default page itself fits the agent result budget.
-    expect(textBytes(page.content)).toBeLessThanOrEqual(
-      DEFAULT_AGENT_RESULT_BUDGET_BYTES,
-    );
+    expect(textBytes(page.content)).toBeLessThanOrEqual(budgetBytes);
     const result = parseEvidence(page.structuredContent)
       .normalized_result as unknown as EvidenceJsonPage;
     pages.push(result.text);
@@ -140,6 +161,171 @@ const pageEvidenceJson = async (
   }
   return pages.join("");
 };
+
+it("stops encoding a retained resource when its MCP read is cancelled", async () => {
+  const client = await connect();
+  const delivered = await client.callTool({
+    name: "inspect_byte_entropy",
+    arguments: await entropyTarget(1024 * 1024),
+  });
+  const { uri } = deliveryOf(delivered).link;
+  const opts = { cacheMode: "bypass" } as const;
+  const complete = await client.readResource({ uri }, opts);
+  const controller = new AbortController();
+  const serializationFinished = createDeferred<boolean>();
+  const jsonParts = jsonSerialization.jsonParts;
+  const serialize = vi.spyOn(jsonSerialization, "jsonParts");
+  serialize.mockImplementationOnce(function* (value, pretty) {
+    setImmediate(() => controller.abort());
+    let exhausted = false;
+    try {
+      yield* jsonParts(value, pretty);
+      exhausted = true;
+    } finally {
+      serializationFinished.resolve(exhausted);
+    }
+  });
+  try {
+    const outcome = await client
+      .readResource({ uri }, { ...opts, signal: controller.signal })
+      .then(
+        () => "fulfilled",
+        () => "rejected",
+      );
+    expect(outcome).toBe("rejected");
+    expect(await serializationFinished.promise).toBe(false);
+  } finally {
+    serialize.mockRestore();
+  }
+  expect(await client.readResource({ uri }, opts)).toEqual(complete);
+});
+
+it("stops sizing a retained resource link when its tool call is cancelled", async () => {
+  const request = {
+    name: "inspect_byte_entropy",
+    arguments: await entropyTarget(1024 * 1024),
+  };
+  const reference = await connect();
+  const control = deliveryOf(await reference.callTool(request));
+  const client = await connect(
+    {},
+    new ToolResultDelivery(Math.floor(control.complete_bytes * 1.75) + 1024),
+  );
+  const controller = new AbortController();
+  const scanFinished = createDeferred<boolean>();
+  let scannedEvidenceId: unknown;
+  const jsonParts = jsonSerialization.jsonParts;
+  const serialize = vi.spyOn(jsonSerialization, "jsonParts");
+  serialize.mockImplementation(function* (value, pretty) {
+    if (
+      value === null ||
+      typeof value !== "object" ||
+      !("operation" in value) ||
+      value.operation !== request.name ||
+      !("evidence_id" in value)
+    ) {
+      yield* jsonParts(value, pretty);
+      return;
+    }
+    scannedEvidenceId = value.evidence_id;
+    setImmediate(() => controller.abort());
+    let exhausted = false;
+    try {
+      yield* jsonParts(value, pretty);
+      exhausted = true;
+    } finally {
+      scanFinished.resolve(exhausted);
+    }
+  });
+  try {
+    const outcome = await client
+      .callTool(request, { signal: controller.signal })
+      .then(
+        () => "fulfilled",
+        () => "rejected",
+      );
+    expect(scannedEvidenceId).toBe(control.evidence_id);
+    expect(await scanFinished.promise).toBe(false);
+    expect(outcome).toBe("rejected");
+  } finally {
+    serialize.mockRestore();
+  }
+  const resource = { uri: control.link.uri };
+  const options = { cacheMode: "bypass" } as const;
+  expect(await client.readResource(resource, options)).toEqual(
+    await reference.readResource(resource, options),
+  );
+  expect(deliveryOf(await client.callTool(request)).link).toEqual(control.link);
+});
+
+it("stops a cancelled first Evidence JSON page before caching the record", async () => {
+  const client = await connect();
+  const delivered = await client.callTool({
+    name: "inspect_byte_entropy",
+    arguments: await entropyTarget(1024 * 1024),
+  });
+  const { evidence_id, link } = deliveryOf(delivered);
+  const complete = await client.readResource(
+    { uri: link.uri },
+    { cacheMode: "bypass" },
+  );
+  const contents = complete.contents[0];
+  if (!contents || !("text" in contents))
+    throw new Error("Missing Evidence JSON");
+  const request = {
+    name: "inspect_analysis_view",
+    arguments: {
+      source: { kind: "retained-evidence", evidence_id },
+      view: { kind: "evidence-json", offset: 0, limit: 1 },
+      retain_page: false,
+    },
+  };
+  const controller = new AbortController();
+  const scanFinished = createDeferred<boolean>();
+  const jsonParts = jsonSerialization.jsonParts;
+  let scans = 0;
+  const serialize = vi.spyOn(jsonSerialization, "jsonParts");
+  serialize.mockImplementation(function* (value, pretty) {
+    if (
+      value === null ||
+      typeof value !== "object" ||
+      !("evidence_id" in value) ||
+      value.evidence_id !== evidence_id ||
+      ++scans !== 1
+    ) {
+      yield* jsonParts(value, pretty);
+      return;
+    }
+    setImmediate(() => controller.abort());
+    let exhausted = false;
+    try {
+      yield* jsonParts(value, pretty);
+      exhausted = true;
+    } finally {
+      scanFinished.resolve(exhausted);
+    }
+  });
+  try {
+    const outcome = await client
+      .callTool(request, { signal: controller.signal })
+      .then(
+        () => "fulfilled",
+        () => "rejected",
+      );
+    expect(outcome).toBe("rejected");
+    expect(await scanFinished.promise).toBe(false);
+    const retry = await client.callTool(request);
+    expect(
+      parseEvidence(retry.structuredContent).normalized_result,
+    ).toMatchObject({
+      text: contents.text.slice(0, 1),
+      coverage: { examined: 1, total: contents.text.length, next_offset: 1 },
+    });
+    expect(scans).toBe(2);
+  } finally {
+    serialize.mockRestore();
+  }
+});
 
 it("delivers a retained summary with a cursor when complete Evidence exceeds the agent budget", async () => {
   const client = await connect();
@@ -153,7 +339,8 @@ it("delivers a retained summary with a cursor when complete Evidence exceeds the
   expect(textBytes(delivered.content)).toBeLessThanOrEqual(
     DEFAULT_AGENT_RESULT_BUDGET_BYTES,
   );
-  const summary = parseEvidence(delivered.structuredContent);
+  const delivery = deliveryOf(delivered);
+  const { summary } = delivery;
   expect(summary.operation).toBe("inspect_analysis_view");
   const view = summary.normalized_result as {
     readonly kind: string;
@@ -166,7 +353,6 @@ it("delivers a retained summary with a cursor when complete Evidence exceeds the
     parent_operation: "inspect_byte_entropy",
     summary: { block_count: 4096 },
   });
-  const delivery = deliveryOf(delivered);
   expect(delivery).toMatchObject({
     kind: "agent-budget-summary",
     budget_bytes: DEFAULT_AGENT_RESULT_BUDGET_BYTES,
@@ -184,8 +370,6 @@ it("delivers a retained summary with a cursor when complete Evidence exceeds the
     },
   });
 
-  // The budgeted summary is the same record detail summary delivers, so its
-  // identity holds wherever a summary is accepted.
   const explicit = await client.callTool({
     name: "inspect_byte_entropy",
     arguments: { ...input, detail: "summary" },
@@ -193,7 +377,6 @@ it("delivers a retained summary with a cursor when complete Evidence exceeds the
   expect(parseEvidence(explicit.structuredContent).evidence_id).toBe(
     summary.evidence_id,
   );
-  // The delivered summary is itself retained, as an explicit one is.
   const summaryRecord = await client.callTool({
     name: "inspect_analysis_view",
     arguments: {
@@ -203,7 +386,6 @@ it("delivers a retained summary with a cursor when complete Evidence exceeds the
   });
   expect(summaryRecord.isError).not.toBe(true);
 
-  // An explicit per-call detail keeps complete inline delivery.
   const complete = await client.callTool({
     name: "inspect_byte_entropy",
     arguments: { ...input, detail: "complete" },
@@ -215,13 +397,10 @@ it("delivers a retained summary with a cursor when complete Evidence exceeds the
   expect(complete.content).toHaveLength(1);
   expect(textBytes(complete.content)).toBe(delivery.complete_bytes);
 
-  // Paging the cursor reproduces the complete retained Evidence exactly.
   const joined = await pageEvidenceJson(client, delivery.next!);
   expect(joined).toBe(JSON.stringify(complete.structuredContent));
   expect(JSON.parse(joined)).toEqual(complete.structuredContent);
 
-  // The link names the same retained parent, and one read returns its exact
-  // JSON: the bytes the cursor pages and that complete detail delivers.
   expect(delivery.link).toEqual({
     type: "resource_link",
     uri: `rea://evidence/${view.parent_evidence_id}`,
@@ -245,6 +424,97 @@ it("delivers a retained summary with a cursor when complete Evidence exceeds the
   expect(Buffer.byteLength(contents!.text)).toBe(delivery.link.size);
 });
 
+it.each([
+  { budget: MINIMUM_AGENT_RESULT_BUDGET_BYTES, source: "setting" },
+  { budget: MINIMUM_AGENT_RESULT_BUDGET_BYTES, source: "runtime" },
+] as const)(
+  "refuses an over-budget summary and binds the $source budget of $budget bytes",
+  async ({ budget, source }) => {
+    const client = await connect(
+      source === "setting"
+        ? { REA_AGENT_RESULT_BUDGET_BYTES: String(budget) }
+        : {},
+    );
+    if (source === "runtime")
+      await setAgentResultBudgetAtRuntime(client, budget);
+    const input = await entropyTarget(256 * 1024);
+    const delivered = await client.callTool({
+      name: "inspect_byte_entropy",
+      arguments: input,
+    });
+    expect(delivered.isError).toBe(true);
+    const refused = parseMcpToolError(delivered).error;
+    const details = refused.details as {
+      readonly reported_limits: { readonly agent_budget: Delivery };
+      readonly limit: Record<string, unknown>;
+      readonly refusal: Record<string, unknown>;
+    };
+    expect(refused.code).toBe("resource_constraint");
+    expect(details.limit).toMatchObject({
+      setting: AGENT_RESULT_BUDGET_SETTING,
+      effective_value: budget,
+      unit: "bytes",
+      source,
+      applies_at: "next_operation",
+    });
+    expect(details.refusal).toMatchObject({
+      kind: "adjustable_budget",
+      setting: AGENT_RESULT_BUDGET_SETTING,
+      effective_value: budget,
+      source,
+    });
+    const delivery = details.reported_limits.agent_budget;
+    expect(delivery).toMatchObject({
+      budget_bytes: budget,
+      budget_source: source,
+    });
+    const complete = await client.callTool({
+      name: "inspect_byte_entropy",
+      arguments: { ...input, detail: "complete" },
+    });
+    expect(complete.isError).not.toBe(true);
+    const joined = await pageEvidenceJson(client, delivery.next!, budget);
+    expect(joined).toBe(JSON.stringify(complete.structuredContent));
+  },
+);
+
+it("delivers and pages a summary that fits the runtime budget", async () => {
+  const client = await connect();
+  await setAgentResultBudgetAtRuntime(client, 12_000);
+  const input = await entropyTarget(256 * 1024);
+  const delivered = await client.callTool({
+    name: "inspect_byte_entropy",
+    arguments: input,
+  });
+  expect(delivered.isError).not.toBe(true);
+  const delivery = deliveryOf(delivered);
+  expect(delivery).toMatchObject({
+    budget_bytes: 12_000,
+    budget_source: "runtime",
+  });
+  const complete = await client.callTool({
+    name: "inspect_byte_entropy",
+    arguments: { ...input, detail: "complete" },
+  });
+  expect(complete.isError).not.toBe(true);
+  const joined = await pageEvidenceJson(client, delivery.next!, 12_000);
+  expect(joined).toBe(JSON.stringify(complete.structuredContent));
+});
+
+it("advertises the summary result in the compact output schema the client validates", async () => {
+  const client = await connect({ REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact" });
+  const { tools } = await client.listTools();
+  expect(
+    tools.find(({ name }) => name === "inspect_byte_entropy")?.outputSchema,
+  ).toMatchObject({ type: "object" });
+  const delivered = await client.callTool({
+    name: "inspect_byte_entropy",
+    arguments: await entropyTarget(1024 * 1024),
+  });
+  expect(delivered.isError).not.toBe(true);
+  expect(deliveryOf(delivered).summary.operation).toBe("inspect_analysis_view");
+});
+
 it("serves retained Evidence by template only, and refuses an ID this session does not retain", async () => {
   const client = await connect();
   expect(client.getServerCapabilities()?.resources).toBeDefined();
@@ -256,10 +526,8 @@ it("serves retained Evidence by template only, and refuses an ID this session do
       mimeType: "application/json",
     }),
   ]);
-  // Records are linked from the results that summarize them, not listed.
   expect((await client.listResources()).resources).toEqual([]);
 
-  // Complete Evidence that fits is delivered inline, with no link.
   const fitting = await client.callTool({
     name: "inspect_byte_entropy",
     arguments: await entropyTarget(4096),
@@ -269,7 +537,6 @@ it("serves retained Evidence by template only, and refuses an ID this session do
     (fitting.content as { type: string }[]).map(({ type }) => type),
   ).toEqual(["text"]);
   const retained = parseEvidence(fitting.structuredContent);
-  // Any record the session retains reads exactly.
   const read = await client.readResource({
     uri: `rea://evidence/${retained.evidence_id}`,
   });
@@ -277,8 +544,6 @@ it("serves retained Evidence by template only, and refuses an ID this session do
     JSON.stringify(fitting.structuredContent),
   );
 
-  // An unknown ID, one another session retained, or one a reset cleared is
-  // not found.
   const other = await connect();
   const cleared = await connect();
   const before = await cleared.callTool({
@@ -303,6 +568,19 @@ it("serves retained Evidence by template only, and refuses an ID this session do
       code: -32602,
       message: expect.stringContaining("is not retained in this MCP session"),
     });
+});
+
+it("refuses a retained Evidence URI whose template variable is not valid percent-encoding", async () => {
+  const client = await connect();
+  for (const uri of ["rea://evidence/%E0%A4%A", "rea://evidence/ev_%ZZ"]) {
+    await expect(client.readResource({ uri })).rejects.toMatchObject({
+      code: -32602,
+      message: expect.stringContaining(
+        `Resource URI ${uri} is not valid percent-encoding.`,
+      ),
+      data: { uri, reason: "invalid_uri" },
+    });
+  }
 });
 
 it("delivers complete Evidence that fits, and follows a runtime budget override", async () => {
@@ -368,10 +646,9 @@ it("budgets tools whose SDK schema defers validation to the application", async 
     arguments: target,
   });
   expect(budgeted.isError).not.toBe(true);
-  expect(parseEvidence(budgeted.structuredContent).operation).toBe(
-    "inspect_analysis_view",
-  );
-  expect(deliveryOf(budgeted)).toMatchObject({
+  const delivery = deliveryOf(budgeted);
+  expect(delivery.summary.operation).toBe("inspect_analysis_view");
+  expect(delivery).toMatchObject({
     budget_bytes: MINIMUM_AGENT_RESULT_BUDGET_BYTES,
     evidence_id: parseEvidence(complete.structuredContent).evidence_id,
   });
@@ -379,7 +656,6 @@ it("budgets tools whose SDK schema defers validation to the application", async 
 
 it("writes nothing for CLI overflow with --no-retain and names both rerun commands", async () => {
   const input = await entropyTarget(1024 * 1024);
-  // Every location a spill could use is a fresh, empty directory.
   const home = await createTestTempDirectory("rea-agent-budget-home-");
   const temporary = await createTestTempDirectory("rea-agent-budget-tmp-");
   const cache = await createTestTempDirectory("rea-agent-budget-cache-");
@@ -423,8 +699,6 @@ it("writes nothing for CLI overflow with --no-retain and names both rerun comman
   expect(parseEvidence(output.summary).operation).toBe("inspect_analysis_view");
   expect(output.evidence_bundle).toBeUndefined();
   expect(output.delivery).toMatchObject({ retained: "not-retained" });
-  // Only the arguments to add: caller inputs, which can carry access
-  // credentials such as a browser socket ID, are never echoed.
   expect(output.delivery.rerun).toEqual({
     complete: ["--detail", "complete"],
     retained: ["--evidence_output", EVIDENCE_OUTPUT_PLACEHOLDER],
@@ -439,7 +713,6 @@ it("writes nothing for CLI overflow with --no-retain and names both rerun comman
 
 it("keeps admission refusals unchanged by the delivery budget", async () => {
   const client = await connect();
-  // 32,769 blocks of 256 bytes exceed the 32,768-block admission limit.
   const input = await entropyTarget(256 * 32_769);
   for (const detail of [undefined, "complete"] as const) {
     const refused = await client.callTool({
@@ -485,8 +758,9 @@ it("delivers a target failure unchanged by the delivery budget", async () => {
   expect(JSON.parse(first!.text)).toMatchObject({
     error: { code: "unsupported_target" },
   });
-  // The failure keeps its own projection: no summary, no delivery facts.
-  expect(omitted._meta?.[AGENT_BUDGET_DELIVERY_META]).toBeUndefined();
+  expect(JSON.parse(first!.text).error.details).not.toHaveProperty(
+    "partial_observation_delivery",
+  );
   expect(omitted).toEqual(complete);
 });
 
@@ -504,7 +778,7 @@ it("delivers the same over-budget summary through CLI publication, with complete
       signal: new AbortController().signal,
       detail,
       evidenceOutput,
-    });
+    }).then(({ value }) => value);
 
   const unretained = (await publish(undefined)) as {
     readonly summary: unknown;
@@ -524,8 +798,6 @@ it("delivers the same over-budget summary through CLI publication, with complete
   expect(parseEvidence(await publish("complete")).evidence_id).toBe(
     complete.evidence_id,
   );
-  // The invocation's captured seed, a valid value below the result size,
-  // decides the budget.
   const seeded = (await withCliEvidencePublication(() => publish(undefined), {
     agentBudgetSeed: "8192",
   })) as { readonly delivery: Delivery & { readonly budget_source: string } };

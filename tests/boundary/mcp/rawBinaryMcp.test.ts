@@ -2,7 +2,6 @@ import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { expect, it, onTestFinished } from "vitest";
 import { z } from "zod";
@@ -24,7 +23,7 @@ import { silentLogger } from "../../../src/logger.js";
 import { GHIDRA_PROVIDER_IDENTITY } from "../../../src/ghidra/GhidraProviderMetadata.js";
 import { RAW_ONLY_ARCHITECTURES } from "../../../src/domain/binaryTargetTypes.js";
 import type { CallToolResult } from "@modelcontextprotocol/server";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const connect = async (
   provider: AnalysisProvider = createCacheProvider([]),
@@ -34,19 +33,15 @@ const connect = async (
     { kind: "session", session },
     { logger: silentLogger },
   );
-  const client = new Client(
-    { name: "raw-binary-mcp", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = await linkFixtureClient(server, {
+    name: "raw-binary-mcp",
+    version: "1",
+  });
   onTestFinished(async () => {
     await client.close();
     await server.close();
     await session.close();
   });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
   return { client, session };
 };
 
@@ -128,6 +123,7 @@ it.each([
   ["arm", "0x08000000", "0x8000000", "1eff2fe1"],
   ["6502", "0x008001", "0x8001", "a92a60"],
   ["m68k", "0x00001000", "0x1000", "4e714e7170014e75"],
+  ["8051", "0x0000", "0x0", "02000322"],
 ])(
   "opens a headerless %s image when architecture and entry are supplied",
   async (architecture, entryPoint, canonical, bytes) => {
@@ -388,8 +384,6 @@ it.skipIf(process.platform !== "win32")(
     await symlink(actual, linked, "junction");
     const calls: string[] = [];
     const fixture = createCacheProvider([]);
-    // This fixture accepts the alias to isolate cache behavior after admission.
-    // The real Ghidra verifier checks that a junction itself is rejected.
     const { client, session } = await connect(
       withGhidraFixtureIdentity({
         ...fixture,

@@ -161,7 +161,6 @@ it("returns normal completion without a timeout and preserves child errors", asy
 
 const releaseDescendant = async (peer: Socket | undefined): Promise<void> => {
   if (peer === undefined) {
-    // The child has a finite self-expiry even if it never connects.
     await delay(9_500);
     return;
   }
@@ -280,10 +279,8 @@ it("terminates a stalled real child at its deadline while retaining captured out
 
 it(
   "stops a hung child before its running test's deadline and reports its output",
-  // The test deadline is the behavior under test: the child gets what remains.
   { timeout: 8_000 },
   async () => {
-    // processTest uses this registry, so one registry covers both entry points.
     const processes = createTestProcessRegistry();
     const started = performance.now();
     try {

@@ -12,7 +12,6 @@ export interface TraceLineBudget {
   decodedBytes: number;
   readonly limits: PlaywrightTraceLimits;
 }
-/** Buffer one physical line; do not decode a partial UTF-8 sequence or split records by characters. */
 export async function* traceLines(
   stream: Readable,
   budget: TraceLineBudget,

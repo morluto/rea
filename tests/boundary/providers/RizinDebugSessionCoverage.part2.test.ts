@@ -94,7 +94,10 @@ it.skipIf(process.platform === "win32").each([false, true])(
     const { manager, started } = await startInjected(injected.spawnProcess, {
       stopProcess: incomplete
         ? incompleteStop
-        : async () => ({ status: "stopped" }),
+        : async () => ({
+            status: "stopped",
+            inferior: { state: "none_observed" },
+          }),
     });
     if (!started.ok) throw started.error;
     const sessionId = started.value.session_id;

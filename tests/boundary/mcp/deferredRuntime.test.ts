@@ -2,7 +2,9 @@ import { z } from "zod";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { spawnSync } from "node:child_process";
+import { cpSync } from "node:fs";
 import {
+  appendFile,
   cp,
   mkdir,
   readFile,
@@ -20,7 +22,9 @@ import {
   removeTestWorkspace,
 } from "../../support/workspace/workspaceFixture.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { callOk } from "../../support/mcp/toolResult.js";
 import { PROMPT_CONTRACTS } from "../../../src/contracts/promptContracts.js";
+import { TOOL_FAMILY_IDS } from "../../../src/contracts/toolFamilyIds.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { evidenceSchema } from "../../../src/domain/evidence.js";
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
@@ -101,7 +105,6 @@ const connect = async (
   });
   const client = new Client(
     { name: "deferred-runtime-boundary", version: "1" },
-    // Compile output validators for the tools a test calls, not the catalog.
     { versionNegotiation: { mode }, jsonSchemaValidator: schemaValidation },
   );
   onTestFinished(async () => {
@@ -150,7 +153,6 @@ it.each([
         );
       validatedToolSchemas.add(signature);
     }
-    // Discovery is not recorded; the launcher advertises its compact schema.
     const discovery = initial.tools.find(
       ({ name }) => name === "discover_tools",
     );
@@ -163,6 +165,7 @@ it.each([
         minItems: 1,
         maxItems: 20,
       },
+      load: { type: "boolean" },
       offset: { type: "integer", minimum: 0 },
       limit: { type: "integer", minimum: 1, maximum: 20 },
     });
@@ -183,7 +186,6 @@ it.each([
       );
     }
     const call = async (name: string, args: Record<string, unknown>) => {
-      // Without a listed output schema, call with the listed definition.
       if (environment.REA_MCP_OUTPUT_SCHEMA_PROFILE !== "compact") {
         const definition = (await client.listTools()).tools.find(
           (tool) => tool.name === name,
@@ -201,6 +203,22 @@ it.each([
       names: ["inspect_sqlite_database", "missing_tool"],
     });
     expect(invalid.isError).toBe(true);
+    expect(await client.listTools()).toEqual(initial);
+    const preview = await call("discover_tools", {
+      query: "sqlite",
+      load: false,
+    });
+    expect(preview.isError).not.toBe(true);
+    const candidates = DISCOVER_TOOLS.outputSchema.parse(
+      preview.structuredContent,
+    );
+    expect(candidates).toMatchObject({
+      loaded_count: initial.tools.length,
+      total_matches: 1,
+      tools: [{ name: "inspect_sqlite_database" }],
+      next_step: expect.stringContaining("exact names"),
+    });
+    expect(candidates.tools[0]).not.toHaveProperty("input_schema");
     expect(await client.listTools()).toEqual(initial);
     const loaded = await call("discover_tools", {
       names: ["list_unknowns", "discover_tools", "list_unknowns"],
@@ -258,6 +276,7 @@ it.each([
 
 const analysisModules = [
   "main/eagerRuntime.js",
+  "application/analysisView/AnalysisViewService.js",
   "server/createServer.js",
   "composition/binary.js",
   "contracts/toolContracts.js",
@@ -297,12 +316,34 @@ registerHooks({
   };
 };
 
+const withoutDirect = TOOL_FAMILY_IDS.filter((id) => id !== "direct").join(",");
+
 it.each([
   { name: "deferred", environment: {}, eager: false },
   {
     name: "family-scoped deferred",
     environment: { REA_MCP_TOOL_FAMILIES: "artifact,session" },
+    scope: "artifact,session",
     eager: false,
+  },
+  {
+    name: "hot/cold with every family selected",
+    environment: {
+      REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold",
+      REA_MCP_TOOL_FAMILIES: [...TOOL_FAMILY_IDS.toReversed(), "session"].join(
+        ",",
+      ),
+    },
+    eager: false,
+  },
+  {
+    name: "hot/cold missing one family",
+    environment: {
+      REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold",
+      REA_MCP_TOOL_FAMILIES: `${withoutDirect},session`,
+    },
+    scope: withoutDirect,
+    eager: true,
   },
   {
     name: "hot/cold deferred",
@@ -321,26 +362,29 @@ it.each([
   },
 ])(
   "loads compiled analysis at the intended phase for $name startup",
-  async ({ environment, eager }) => {
+  async ({ environment, eager, scope }) => {
     const { nodeArguments, loadedModules } = await observeRuntimeModules();
     const { client, stderr } = await connect(
       "legacy",
       environment,
       nodeArguments,
     );
+    const instructions = client.getInstructions();
+    if (scope !== undefined) {
+      expect(instructions).toContain(`REA_MCP_TOOL_FAMILIES=${scope} `);
+      expect(instructions).toContain("#choosing-families-for-common-workflows");
+    } else {
+      expect(instructions).not.toContain("REA_MCP_TOOL_FAMILIES=");
+    }
     let discovery = await client.listTools();
     await client.listPrompts();
     if (environment.REA_MCP_TOOL_CATALOG_PROFILE === "hot-cold") {
-      await client.callTool({
-        name: "discover_tools",
-        arguments: { names: ["list_unknowns"] },
-      });
+      await callOk(client, "discover_tools", { names: ["list_unknowns"] });
       discovery = await client.listTools();
     }
     expect(await loadedModules()).toEqual(
       new Set(eager ? ["entrypoint", ...analysisModules] : ["entrypoint"]),
     );
-    // Keep output-off coverage too, using this connection's named definition.
     const toolDefinition = discovery.tools.find(
       ({ name }) => name === "list_unknowns",
     );
@@ -450,8 +494,6 @@ it.each([
     }: {
       outputSchema?: unknown;
     }) => tool;
-    // Compact output schemas come from the recorded catalog. The rest of
-    // each tool's wire definition must match the deferred off-profile listing.
     if (mode === "legacy") {
       const eager = await connect(mode, {
         REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact",
@@ -468,7 +510,6 @@ it.each([
     expect(before.tools.map(withoutOutput)).toEqual(
       recorded.tools.map(withoutOutput),
     );
-    // The default output profile omits the recorded output schemas.
     expect(
       before.tools.filter(({ outputSchema }) => outputSchema !== undefined),
     ).toEqual([]);
@@ -492,8 +533,6 @@ it.each([
           prompt,
       ),
     );
-    // Discovery is checked in full above. Validate each called tool's actual
-    // schema without compiling unrelated outputs in every fresh SDK client.
     const results = await Promise.all([
       artifactMcpCall(client, { name: "list_unknowns", arguments: {} }),
       artifactMcpCall(client, {
@@ -662,7 +701,6 @@ console.log(JSON.stringify({ result, output, closeCalls, unregistrations }));
 type DeferredPublisher = Parameters<McpServe>[0];
 const legacyContext = { era: "legacy" } as const;
 
-/** Drive the compiled runtime and recorded catalog with a controlled transport. */
 const deferredLifecycle = async (
   serve: (
     publish: DeferredPublisher,
@@ -839,7 +877,6 @@ it.each([
     const directory = await createTestTempDirectory("rea-deferred-startup-");
     const stub = join(directory, "eager-stub.mjs");
     const hook = join(directory, "register-eager-hook.mjs");
-    const resolver = join(directory, "resolve-eager.mjs");
     await writeFile(
       stub,
       `export const runEager = async (dependencies) => {
@@ -852,22 +889,18 @@ it.each([
 `,
     );
     await writeFile(
-      resolver,
-      `import { pathToFileURL } from "node:url";
-const stub = pathToFileURL(${JSON.stringify(stub)}).href;
-export async function resolve(specifier, context, next) {
-  const fromDeferred = context.parentURL?.includes("/dist/main/deferredRuntime.js") === true;
-  const eager = specifier === "./eagerRuntime.js" || specifier.endsWith("/main/eagerRuntime.js");
-  if (fromDeferred && eager) return { url: stub, shortCircuit: true };
-  return next(specifier, context);
-}
-`,
-    );
-    await writeFile(
       hook,
-      `import { register } from "node:module";
+      `import { registerHooks } from "node:module";
 import { pathToFileURL } from "node:url";
-register(pathToFileURL(${JSON.stringify(resolver)}).href, import.meta.url);
+const stub = pathToFileURL(${JSON.stringify(stub)}).href;
+registerHooks({
+  resolve(specifier, context, next) {
+    const fromDeferred = context.parentURL?.includes("/dist/main/deferredRuntime.js") === true;
+    const eager = specifier === "./eagerRuntime.js" || specifier.endsWith("/main/eagerRuntime.js");
+    if (fromDeferred && eager) return { url: stub, shortCircuit: true };
+    return next(specifier, context);
+  },
+});
 `,
     );
     const child = spawnSync(
@@ -992,11 +1025,9 @@ it("runs the real static artifact workflow after deferred initialization", async
 
 const copyCompiledPackage = async (prefix: string): Promise<string> => {
   const directory = await createTestTempDirectory(prefix);
-  await cp(resolve("dist"), join(directory, "dist"), { recursive: true });
+  cpSync(resolve("dist"), join(directory, "dist"), { recursive: true });
   await mkdir(join(directory, "scripts/lib"), { recursive: true });
   await cp(resolve("scripts/rea.mjs"), join(directory, "scripts/rea.mjs"));
-  // Copy the helpers selected by the package, so this fixture exercises the
-  // same launcher files that an installation receives.
   const manifest = JSON.parse(await readFile("package.json", "utf8")) as {
     files: string[];
   };
@@ -1013,12 +1044,26 @@ const copyCompiledPackage = async (prefix: string): Promise<string> => {
   return directory;
 };
 
-it("records the canonical catalog without a host account or ambient configuration", async () => {
+const copyMetadataRecorders = async (directory: string) => {
+  for (const script of [
+    "record-runtime-metadata.mjs",
+    "record-mcp-catalog.mjs",
+    "record-cli-commands.mjs",
+  ])
+    await cp(resolve("scripts", script), join(directory, "scripts", script));
+  return join(directory, "scripts/record-runtime-metadata.mjs");
+};
+
+it("records MCP and CLI metadata without a host account or ambient configuration", async () => {
   const directory = await copyCompiledPackage("rea-catalog-without-account-");
-  await cp(
-    resolve("scripts/record-mcp-catalog.mjs"),
-    join(directory, "scripts/record-mcp-catalog.mjs"),
-  );
+  const script = await copyMetadataRecorders(directory);
+  const outputs = [
+    "mcp-catalog.json",
+    "recordedMcpCatalog.js",
+    "recordedCliCommandRegistrations.js",
+  ];
+  for (const file of outputs)
+    await appendFile(join(directory, "dist", file), "\n");
   const temporary = join(directory, "temporary");
   await mkdir(temporary);
   const hook = `data:text/javascript,${encodeURIComponent(`
@@ -1027,35 +1072,29 @@ import { syncBuiltinESMExports } from "node:module";
 os.userInfo = () => { throw new Error("Host account is unavailable"); };
 syncBuiltinESMExports();
 `)}`;
-  const child = spawnSync(
-    process.execPath,
-    [`--import=${hook}`, join(directory, "scripts/record-mcp-catalog.mjs")],
-    {
-      cwd: directory,
-      env: withCompileCache({
-        ...process.env,
-        HOME: join(directory, "ambient-home"),
-        USERPROFILE: join(directory, "ambient-home"),
-        TMPDIR: temporary,
-        TMP: temporary,
-        TEMP: temporary,
-        REA_MCP_INPUT_SCHEMA_PROFILE: "compact",
-        REA_MCP_OUTPUT_SCHEMA_PROFILE: "off",
-      }),
-      encoding: "utf8",
-      timeout: 30000,
-    },
-  );
+  const child = spawnSync(process.execPath, [`--import=${hook}`, script], {
+    cwd: directory,
+    env: withCompileCache({
+      ...process.env,
+      HOME: join(directory, "ambient-home"),
+      USERPROFILE: join(directory, "ambient-home"),
+      TMPDIR: temporary,
+      TMP: temporary,
+      TEMP: temporary,
+      REA_MCP_INPUT_SCHEMA_PROFILE: "compact",
+      REA_MCP_OUTPUT_SCHEMA_PROFILE: "off",
+    }),
+    encoding: "utf8",
+    timeout: 30000,
+  });
   expect(child.error).toBeUndefined();
   expect(child.status, child.stderr).toBe(0);
   expect(child.stdout).toBe("");
   expect(child.stderr).toBe("");
-  expect(await readFile(join(directory, "dist/mcp-catalog.json"), "utf8")).toBe(
-    await readFile("dist/mcp-catalog.json", "utf8"),
-  );
-  expect(
-    await readFile(join(directory, "dist/recordedMcpCatalog.js"), "utf8"),
-  ).toBe(await readFile("dist/recordedMcpCatalog.js", "utf8"));
+  for (const file of outputs)
+    expect(await readFile(join(directory, "dist", file), "utf8")).toBe(
+      await readFile(join("dist", file), "utf8"),
+    );
   expect(await readdir(temporary)).toEqual([]);
 });
 
@@ -1069,12 +1108,10 @@ it.each([
     const directory = await createTestTempDirectory("rea-catalog-cleanup-");
     const log = join(directory, "cleanup.jsonl");
     const temporary = join(directory, "temporary");
-    const script = join(directory, "scripts", "record-mcp-catalog.mjs");
     await mkdir(temporary);
     await mkdir(join(directory, "dist"));
     await mkdir(join(directory, "scripts"));
-    await cp(resolve("scripts/record-mcp-catalog.mjs"), script);
-    // Fault injection tests recorder ownership, not provider or SDK behavior.
+    const script = await copyMetadataRecorders(directory);
     const close = (owner: string) => `async () => {
       const { appendFileSync } = await import("node:fs");
       appendFileSync(${JSON.stringify(log)}, JSON.stringify(${JSON.stringify(owner)}) + "\\n");
@@ -1083,6 +1120,7 @@ it.each([
       return { ok: true };
     }`;
     const replacements = {
+      "/record-cli-commands.mjs": `await (${close("cli")})();`,
       "/dist/server/createServer.js": `export const createServer = () => ({ connect: async () => {}, close: ${close("server")} });`,
       "/dist/composition/binary.js": `export const createBinarySession = () => ({ close: ${close("session")} });`,
       "/dist/config/parseConfig.js":
@@ -1090,8 +1128,6 @@ it.each([
       "/dist/logger.js": "export const silentLogger = {};",
       "/dist/contracts/promptContracts.js":
         "export const PROMPT_CONTRACTS = [];",
-      // The recorder derives Evidence-input names from these contracts. This
-      // fault injection has no tools, so the derived list stays empty.
       "/dist/contracts/toolContracts.js": "export const TOOL_CONTRACTS = [];",
       "/dist/domain/evidenceInputContract.js":
         "export const getEvidenceInputContract = () => ({ hasEvidenceReferenceAlternative: false });",
@@ -1147,11 +1183,9 @@ registerHooks({
       (await readFile(log, "utf8"))
         .trim()
         .split("\n")
-        .map((line): unknown => JSON.parse(line))
+        .map((line) => z.string().parse(JSON.parse(line)))
         .sort(),
     ).toEqual(
-      // A successful listing also records compact output schemas, which owns
-      // a second server and client. A producer failure stops before that.
       (producerFails
         ? ["client", "server", "session"]
         : ["client", "client", "server", "server", "session"]
@@ -1324,8 +1358,6 @@ it("distinguishes an exhausted production discovery page from an unmatched query
     next_step: expect.stringContaining("Call the returned tool"),
   });
   const before = await client.listTools();
-  // Each newly visible page publishes one event. Wait for both before
-  // probing pages that must leave the catalog alone.
   await expect.poll(() => changed).toBe(2);
   for (const offset of [total, total + 1]) {
     const page = await discover({ query: "inspect", offset, limit: 1 });

@@ -17,6 +17,7 @@ import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 it("preserves the exact reason when import is cancelled after reading the bundle", async () => {
   const root = await createTestTempDirectory(
@@ -103,7 +104,6 @@ it("keeps the complete session unchanged after SDK import cancellation and permi
     result: { retained: "雪😀" },
   });
   const bundle = createEvidenceBundle([imported]);
-  // Valid whitespace crosses the streaming threshold without a large JSON tree.
   await writeFile(path, " ".repeat(9 * 1024 * 1024) + JSON.stringify(bundle));
   const server = createServer({ kind: "session", session });
   const client = new Client(
@@ -154,7 +154,6 @@ it("keeps the complete session unchanged after SDK import cancellation and permi
   const completed = new Promise<void>((resolve) => {
     resolveCompleted = resolve;
   });
-  // Only the import fails while this spy is installed.
   let settledFailure: unknown;
   const deliver = ToolResultDelivery.prototype.toPartialErrorToolResult;
   vi.spyOn(
@@ -181,13 +180,11 @@ it("keeps the complete session unchanged after SDK import cancellation and permi
       (error: unknown) => error,
     );
   await dispatch.reached(cancellation, "import_evidence_bundle dispatch");
-  // The real SDK ping completes while the dispatched file reader awaits I/O.
   await client.ping();
   controller.abort(new Error("SDK import cancellation verification"));
   expect(await cancellation).toMatchObject({
     message: expect.stringContaining("SDK import cancellation verification"),
   });
-  // Observe handler settlement, not just the client's local rejection.
   await completed;
   expect(session.exportEvidenceBundle()).toEqual(before);
   expect(settledFailure).toBeInstanceOf(AnalysisCancelledError);
@@ -246,13 +243,10 @@ it("retains a failed import close in the server scope through SDK error projecti
     });
 
   const server = createServer({ kind: "session", session });
-  const client = new Client(
-    {
-      name: "evidence-import-close-failure",
-      version: "1",
-    },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = await linkFixtureClient(server, {
+    name: "evidence-import-close-failure",
+    version: "1",
+  });
   onTestFinished(async () => {
     allowClose = true;
     close.mockRestore();
@@ -260,10 +254,6 @@ it("retains a failed import close in the server scope through SDK error projecti
     await server.close();
     await session.close();
   });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
   const before = session.exportEvidenceBundle();
 
   const result = await client.callTool({
@@ -308,23 +298,16 @@ it("retries a transient import close failure before admitting the bundle", async
       throw new Error("one transient file close failure");
     });
   const server = createServer({ kind: "session", session });
-  const client = new Client(
-    {
-      name: "evidence-import-close-retry",
-      version: "1",
-    },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = await linkFixtureClient(server, {
+    name: "evidence-import-close-retry",
+    version: "1",
+  });
   onTestFinished(async () => {
     close.mockRestore();
     await client.close();
     await server.close();
     await session.close();
   });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
 
   const result = await client.callTool({
     name: "import_evidence_bundle",

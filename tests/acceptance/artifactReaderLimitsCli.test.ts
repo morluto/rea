@@ -14,13 +14,16 @@ import {
   denoElf,
 } from "../../src/artifacts/deno/DenoStandalone.fixture.js";
 import { dotnetBundleFixture } from "../../src/artifacts/dotnet/DotnetBundle.fixture.js";
-import { tarFixture } from "../../src/artifacts/tar/tar.fixture.js";
+import { tarFixture } from "../fixtures/tar.js";
+import { twoVolumeUbiImage } from "../../src/domain/firmware/ubiImage.fixture.js";
 import { nodeSeaElf } from "../../src/artifacts/nodeSea/NodeSea.fixture.js";
 import {
   ANDROID_VBMETA_OVERFLOW_DESCRIPTORS,
   androidVbmetaDescriptorCountOverflow,
 } from "../../src/domain/firmware/androidVbmeta.fixture.js";
 import type { ArtifactReaderLimitsInput } from "../../src/domain/artifactReaderLimits.js";
+import { buildRomfsImage } from "../../src/domain/firmware/romfs.fixture.js";
+import { buildIso9660Image } from "../../src/domain/iso9660/iso9660.fixture.js";
 import {
   artifactExtractionResultSchema,
   artifactInventoryResultSchema,
@@ -54,11 +57,35 @@ interface ReaderCase {
   readonly raised: ArtifactReaderLimitsInput;
   readonly parameter: string;
   readonly value: number;
+  readonly expansion?: {
+    readonly bytes: number;
+    readonly boundary: "capacity" | "memory";
+  };
 }
 
 const readers: readonly ReaderCase[] = [
   {
+    format: "ar",
+    create: () => {
+      const member = (name: string) =>
+        Buffer.from(
+          `${name.padEnd(16)}${"0".padEnd(12)}${"0".padEnd(6)}${"0".padEnd(6)}${"100644".padEnd(8)}${"0".padEnd(10)}\u0060\n`,
+        );
+      return Buffer.concat([
+        Buffer.from("!<arch>\n"),
+        member("one.o/"),
+        member("two.o/"),
+      ]);
+    },
+    lower: { ar: { header_count: 1 } },
+    raised: { ar: { header_count: 2 } },
+    parameter: "artifact_limits.ar.header_count",
+    value: 1,
+  },
+
+  {
     format: "bun-standalone",
+    expansion: { bytes: 43, boundary: "capacity" },
     create: () =>
       elfAppendedBunPayload(
         bunModuleGraphPayload({
@@ -93,7 +120,13 @@ const readers: readonly ReaderCase[] = [
   },
   {
     format: "node-sea",
-    create: () => nodeSeaElf({ execArgv: ["", ""] }),
+    expansion: { bytes: 11, boundary: "memory" },
+    create: () =>
+      nodeSeaElf({
+        main: "first",
+        assets: [{ name: "data", body: "second" }],
+        execArgv: ["", ""],
+      }),
     lower: { node_sea: { argument_count: 1 } },
     raised: { node_sea: { argument_count: 2 } },
     parameter: "artifact_limits.node_sea.argument_count",
@@ -110,6 +143,7 @@ const readers: readonly ReaderCase[] = [
   },
   {
     format: "deno-standalone",
+    expansion: { bytes: 8, boundary: "capacity" },
     create: () =>
       denoElf(
         buildDenoSection({
@@ -127,6 +161,7 @@ const readers: readonly ReaderCase[] = [
   },
   {
     format: "wxapkg",
+    expansion: { bytes: 7, boundary: "memory" },
     create: () =>
       buildWxapkg([
         { path: "/app.js", data: "app" },
@@ -135,6 +170,22 @@ const readers: readonly ReaderCase[] = [
     lower: { wxapkg: { table_bytes: 1 } },
     raised: { wxapkg: { table_bytes: 4096 } },
     parameter: "artifact_limits.wxapkg.table_bytes",
+    value: 1,
+  },
+  {
+    format: "iso9660",
+    expansion: { bytes: 25, boundary: "capacity" },
+    create: () =>
+      buildIso9660Image({
+        files: [
+          { path: "first.bin", bytes: Buffer.alloc(5) },
+          { path: "second.bin", bytes: Buffer.alloc(7) },
+          { path: "dir/last.bin", bytes: Buffer.alloc(13) },
+        ],
+      }).bytes,
+    lower: { iso9660: { directory_bytes: 1 } },
+    raised: { iso9660: { directory_bytes: 4096 } },
+    parameter: "artifact_limits.iso9660.directory_bytes",
     value: 1,
   },
   {
@@ -147,6 +198,14 @@ const readers: readonly ReaderCase[] = [
     lower: { tar: { metadata_bytes: 1 } },
     raised: { tar: { metadata_bytes: 4096 } },
     parameter: "artifact_limits.tar.metadata_bytes",
+    value: 1,
+  },
+  {
+    format: "ubi-image",
+    create: () => twoVolumeUbiImage(),
+    lower: { ubi_image: { eraseblock_count: 1 } },
+    raised: { ubi_image: { eraseblock_count: 16 } },
+    parameter: "artifact_limits.ubi_image.eraseblock_count",
     value: 1,
   },
   {
@@ -164,14 +223,113 @@ const readers: readonly ReaderCase[] = [
   },
 ];
 
+for (const { format, create, expansion } of readers) {
+  if (expansion === undefined) continue;
+  test(`reports an exact ${format} expansion budget for a single retry`, async ({
+    cli,
+    workspace,
+  }) => {
+    const path = workspace.path("carrier.bin");
+    await writeFile(path, await create());
+    const inspect = (expanded_bytes: number) =>
+      cli.run({
+        arguments: [
+          "inspect-artifact",
+          path,
+          "--json",
+          "--artifact-limits",
+          JSON.stringify({ expanded_bytes }),
+        ],
+      });
+    const refused = await inspect(1);
+    expect(refused.exitCode).toBe(1);
+    expect(refused.json).toMatchObject({
+      code: "resource_constraint",
+      details: {
+        boundary: expansion.boundary,
+        reader_limit: {
+          parameter: "artifact_limits.expanded_bytes",
+          effective_value: 1,
+          required_value: expansion.bytes,
+          can_increase: true,
+        },
+      },
+    });
+    const recovered = await inspect(expansion.bytes);
+    expect(recovered.exitCode, recovered.stderr).toBe(0);
+    expect(readInspection(recovered.json).inventory.manifest.root_format).toBe(
+      format,
+    );
+  });
+}
+
+test("distinguishes a partial romfs walk from a complete expansion total", async ({
+  cli,
+  workspace,
+}) => {
+  const path = workspace.path("image.romfs");
+  const { bytes, headerOffsets } = buildRomfsImage({
+    includeRootDotEntries: false,
+    entries: [
+      { kind: "file", name: "first", content: Buffer.alloc(5) },
+      { kind: "symlink", name: "alias", target: "first" },
+      { kind: "file", name: "second", content: Buffer.alloc(7) },
+      { kind: "file", name: "third", content: Buffer.alloc(13) },
+    ],
+  });
+  const inspect = (expanded_bytes: number) =>
+    cli.run({
+      arguments: [
+        "inspect-artifact",
+        path,
+        "--json",
+        "--artifact-limits",
+        JSON.stringify({ expanded_bytes }),
+      ],
+    });
+  await writeFile(path, bytes);
+  const complete = await inspect(1);
+  expect(complete.exitCode).toBe(1);
+  expect(complete.json).toHaveProperty(
+    "details.reader_limit.required_value",
+    25,
+  );
+  expect(complete.json).not.toHaveProperty("details.reader_limit.lower_bound");
+
+  const second = headerOffsets.get("second")!;
+  bytes.writeUInt32BE(second | 2, second);
+  await writeFile(path, bytes);
+  const partial = await inspect(1);
+  expect(partial.exitCode).toBe(1);
+  expect(partial.json).toMatchObject({
+    code: "resource_constraint",
+    details: {
+      boundary: "capacity",
+      reader_limit: {
+        parameter: "artifact_limits.expanded_bytes",
+        effective_value: 1,
+        lower_bound: 12,
+        can_increase: true,
+      },
+    },
+  });
+  expect(partial.json).not.toHaveProperty(
+    "details.reader_limit.required_value",
+  );
+
+  const retried = await inspect(12);
+  expect(retried.exitCode, retried.stderr).toBe(0);
+  const { inventory } = readInspection(retried.json);
+  expect(inventory.coverage.status).toBe("unknown");
+  expect(inventory.manifest.root_sha256).toBe(digest(bytes));
+});
+
 test("rejects malformed directory dimensions before suggesting a budget increase", async ({
   cli,
   workspace,
 }) => {
   const path = workspace.path("unrepresentable-directory.pck");
   const bytes = buildGodotPck(2, [{ path: "main.gd", data: "extends Node\n" }]);
-  // The v2 directory follows its 96-byte header and four-byte entry count.
-  // Change only the declared length; do not allocate the claimed path.
   bytes.writeUInt32LE(0xffffffff, 100);
   await writeFile(path, bytes);
   const result = await cli.run({
@@ -227,8 +385,8 @@ for (const reader of readers)
     });
     expect(refused.exitCode).toBe(1);
     expect(refused.json).toMatchObject({
-      code: "partial",
-      retryable: true,
+      code: "resource_constraint",
+      retryable: false,
       details: {
         reader_limit: {
           parameter: reader.parameter,
@@ -240,6 +398,15 @@ for (const reader of readers)
         },
       },
     });
+    if (reader.format === "zip") {
+      expect(refused.json).toHaveProperty(
+        "details.reader_limit.lower_bound",
+        5,
+      );
+      expect(refused.json).not.toHaveProperty(
+        "details.reader_limit.required_value",
+      );
+    }
     const recovered = await cli.run({
       arguments: [
         ...command,
@@ -278,7 +445,7 @@ test("admits the same SEA carrier above the legacy 4096-argument ceiling", async
   const refused = await cli.run({ arguments: command });
   expect(refused.exitCode).toBe(1);
   expect(refused.json).toMatchObject({
-    code: "partial",
+    code: "resource_constraint",
     details: {
       reader_limit: {
         parameter: "artifact_limits.node_sea.argument_count",
@@ -312,8 +479,8 @@ test("admits the same vbmeta image above the default 4096-descriptor admission",
   const refused = await cli.run({ arguments: command });
   expect(refused.exitCode).toBe(1);
   expect(refused.json).toMatchObject({
-    code: "partial",
-    retryable: true,
+    code: "resource_constraint",
+    retryable: false,
     details: {
       reader_limit: {
         parameter: "artifact_limits.android_vbmeta.descriptor_count",
@@ -362,7 +529,7 @@ test("applies the selected reader budget before extraction and preserves its out
   });
   expect(refused.exitCode).toBe(1);
   expect(refused.json).toMatchObject({
-    code: "partial",
+    code: "resource_constraint",
     details: {
       reader_limit: { parameter: "artifact_limits.dotnet_bundle.entry_count" },
     },
@@ -425,12 +592,10 @@ test("names artifact.member_count and both routes when the launch seed refuses a
       },
     },
   });
-  // A one-invocation caller is told the per-call field and the launch seed.
   const action = (refused.json as { remediation: { action: string } })
     .remediation.action;
   expect(action).toContain("artifact_limits.dotnet_bundle.entry_count");
   expect(action).toContain("REA_ARTIFACT_MEMBER_COUNT");
-  // The caller's own field wins over the session value for this call.
   const selected = await cli.run({
     arguments: [
       ...command,
@@ -446,7 +611,6 @@ test("names artifact.member_count and both routes when the launch seed refuses a
   });
   expect(raised.exitCode, raised.stderr).toBe(0);
   const inspected = readInspection(raised.json);
-  // The caller selected nothing; the session value is the accepted policy.
   expect(inspected.source.parameters).toEqual({ integrity_policy: "fail" });
   expect(inspected.inventory.effective_limits).toMatchObject({
     dotnet_bundle: { entry_count: 2 },
@@ -466,7 +630,6 @@ test("admits explicit member counts without reading an invalid artifact.member_c
   await writeFile(path, bytes);
   const command = ["inspect-artifact", path, "--json"];
   const environment = { REA_ARTIFACT_MEMBER_COUNT: "invalid" };
-  // Every field the setting backs is selected, so the seed is not consulted.
   const explicit = await cli.run({
     arguments: [
       ...command,
@@ -476,12 +639,15 @@ test("admits explicit member counts without reading an invalid artifact.member_c
         dotnet_bundle: { entry_count: 2 },
         node_sea: { asset_count: 2 },
         deno: { vfs_entries: 2 },
+        zip: { member_count: 2 },
+        ar: { header_count: 2 },
+        dotnet_resources: { resource_count: 2 },
+        dotnet_assembly: { resource_count: 2 },
       }),
     ],
     environment,
   });
   expect(explicit.exitCode, explicit.stderr).toBe(0);
-  // A field left to the session value still reports the invalid seed.
   const fallback = await cli.run({ arguments: command, environment });
   expect(fallback.exitCode).toBe(1);
   expect(fallback.json).toMatchObject({ code: "configuration_invalid" });
@@ -494,7 +660,6 @@ test("rejects unknown reader-policy fields before opening the selected artifact"
   for (const policy of [
     { unknown: 1 },
     { node_sea: { argument_count: 1, unknown: 1 } },
-    // An indexed Deno fallback path has two parts, so one is unrepresentable.
     { deno: { path_parts: 1 } },
   ]) {
     const invalid = await cli.run({

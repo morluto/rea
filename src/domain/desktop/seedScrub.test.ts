@@ -13,13 +13,11 @@ const GEANY: HostIdentity = {
   user: "ada",
 };
 
-/** Text as UTF-16 after a byte-order mark, in either byte order. */
 const utf16 = (text: string, order: "le" | "be") => {
   const bytes = Buffer.from(`\uFEFF${text}`, "utf16le");
   return order === "be" ? bytes.swap16() : bytes;
 };
 
-/** A seed at a home path that says nothing of its format. */
 const seed = (format: string) => ({ home: "seed", format });
 
 const scrubbed = (text: string, format: string, identity = GEANY) => {
@@ -401,7 +399,6 @@ url='http://\u006581232be457d.local/'
   });
 });
 
-/** A BGZF block as htslib writes one: a gzip member whose extra field's `BC` subfield gives the block's size less one. */
 const bgzfBlock = (text: string) => {
   const block = Buffer.concat([
     Buffer.from([0x1f, 0x8b, 8, 4, 0, 0, 0, 0, 0, 0xff, 6, 0, 0x42, 0x43]),
@@ -411,10 +408,8 @@ const bgzfBlock = (text: string) => {
   block.writeUInt16LE(block.length - 1, 16);
   return block;
 };
-/** A BGZF file: a block for each text, then the empty block that ends one. */
 const bgzf = (...texts: string[]) =>
   Buffer.concat([...texts, ""].map(bgzfBlock));
-/** A dictzip file: one gzip member named `name`, its extra field's `RA` subfield indexing its one chunk. */
 const dictzip = (text: string, name: string) => {
   const member = gzipSync(text).subarray(10);
   const extra = Buffer.alloc(14);
@@ -434,17 +429,14 @@ const dictzip = (text: string, name: string) => {
 describe("scrubSeed on gzip files", () => {
   const XML = (author: string) =>
     `<?xml version="1.0" encoding="UTF-8"?>\n<gnm:Workbook xmlns:gnm="http://www.gnumeric.org/v10.dtd"><gnm:Summary><gnm:Item><gnm:name>author</gnm:name><gnm:val-string>${author}</gnm:val-string></gnm:Item></gnm:Summary></gnm:Workbook>\n`;
-  /** A Gnumeric workbook gzip-compressed with a file name and modification time in its header, as gzip(1) writes one. */
   const workbook = (author: string, name = "Budget.gnumeric") =>
     Buffer.concat([
       Buffer.from([0x1f, 0x8b, 8, 8, 0x10, 0x20, 0x30, 0x40, 0, 3]),
       Buffer.from(`${name}\0`),
       gzipSync(XML(author)).subarray(10),
     ]);
-  /** A gzip header's magic, method, flags and modification time, and its operating system. */
   const header = (bytes: Buffer | undefined) =>
     bytes === undefined ? undefined : [...bytes.subarray(0, 8), bytes[9]];
-  /** Deflate, no flags (so no file name, comment or extra field), modification time 0 and the operating system unknown. */
   const DETERMINISTIC = [0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0xff];
 
   it("scrubs the document inside as its format and compresses it again with no name or time", () => {
@@ -542,7 +534,6 @@ describe("scrubSeed on gzip files", () => {
   });
 
   it("stores a document that deflating would make expand past the 100 times a view reads, so the seed stays readable", () => {
-    // An app that stores its document uncompressed, so the captured file reads.
     const stored = gzipSync(XML(`ada@e81232be457d ${"x".repeat(60_000)}`), {
       level: 0,
     });
@@ -561,7 +552,6 @@ describe("scrubSeed on gzip files", () => {
   });
 
   it("reports the identity in the document inside where the scrub leaves it", () => {
-    // XML names are never rewritten.
     const named = { ...GEANY, hostname: "Workbook" };
 
     expect(scrubSeed(workbook("x"), seed("xml"), named).holdsIdentity).toBe(

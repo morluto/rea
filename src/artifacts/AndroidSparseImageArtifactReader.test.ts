@@ -33,6 +33,24 @@ const nodeAt = (snapshot: Snapshot, logicalPath: string) => {
 const writeCarrier = (name: string, bytes: Buffer): Promise<string> =>
   createTestTempFile("rea-android-sparse-", name, bytes);
 
+it("reports a sparse signature cut before its last byte as truncated", async () => {
+  const bytes = Buffer.from("3aff26", "hex");
+  expect(classifyArtifactBytesAtPath("system.img", bytes)).toEqual({
+    kind: "container",
+    format: "android-sparse-image",
+  });
+  await expect(
+    scanCanonicalArtifactInventory(await writeCarrier("system.img", bytes)),
+  ).rejects.toMatchObject({
+    reason: "truncated",
+    parseFailure: {
+      kind: "truncated",
+      format: "android-sparse-image",
+      extent: { availableBytes: 3, requiredBytes: 28 },
+    },
+  });
+});
+
 it("classifies sparse image bytes as a container by magic, not by suffix", () => {
   expect(
     classifyArtifactBytesAtPath("vendor.bin", mixedAndroidSparseImage()),
@@ -151,3 +169,25 @@ it("classifies a sparse image nested in a factory zip", async () => {
     artifact_kind: "container",
   });
 });
+
+it.each([30, 75])(
+  "reports nonzero reserved chunk bytes at %i without changing expansion",
+  async (offset) => {
+    const bytes = mixedAndroidSparseImage();
+    bytes[offset] = 0x41;
+    bytes[75] = 0x42;
+    const snapshot = await scanCanonicalArtifactInventory(
+      await writeCarrier("reserved.img", bytes),
+    );
+    expect(snapshot.coverage.status).toBe("unknown");
+    expect(
+      snapshot.limitations.filter((message) => message.includes("reserved1")),
+    ).toEqual([
+      `Nonzero reserved1 data in Android sparse chunk headers starts at file offset ${String(offset)} and was not decoded.`,
+    ]);
+    expect(nodeAt(snapshot, "image.raw")).toMatchObject({
+      size: 16,
+      sha256: MIXED_ANDROID_SPARSE_SHA256,
+    });
+  },
+);

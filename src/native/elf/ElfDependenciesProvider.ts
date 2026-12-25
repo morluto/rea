@@ -1,3 +1,4 @@
+import { inspectElfArtifact } from "./elfArtifactInspection.js";
 import { setImmediate as immediate } from "node:timers/promises";
 import {
   isParseLimit,
@@ -5,40 +6,29 @@ import {
 } from "../../domain/parseFailureAnalysisError.js";
 import { decodeLimit } from "../../domain/parseFailure.js";
 import {
-  closeArtifactResources,
-  projectStableArtifactFailure,
-  withStableArtifactHandle,
-  artifactFilePrimaryFacts,
+  closeArtifactScope,
   ArtifactResourceScope,
   assertArtifactReadActive,
 } from "../../resources/index.js";
-import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../../providers/offlineArtifactFailure.js";
+import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
 import { fixedAllowanceOptions } from "../../domain/fixedAllowanceRemediation.js";
 import {
   elfDependencyBudgetLimit,
   type ElfDependencies,
   type InspectElfDependenciesInput,
 } from "../../domain/native/elfDependencies.js";
-import { err, ok } from "../../domain/result.js";
 import { ELF_DEPENDENCIES_PROVIDER } from "../../domain/investigationProviders.js";
 import { parseElfDependenciesFromHandle } from "./ElfDependencyParser.js";
 
 const OPERATION = "inspect_elf_dependencies";
-const HEADER_PREFIX_BYTES = 4096;
 
-/** Portable parser over one bounded, identity-checked regular file. */
-/**
- * Satisfies ElfDependenciesPort structurally; composition
- * checks the fit, so this provider does not import the application layer.
- */
 export class ElfDependenciesProvider {
   readonly identity = ELF_DEPENDENCIES_PROVIDER;
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       ELF_DEPENDENCIES_PROVIDER,
       OPERATION,
     );
@@ -48,55 +38,41 @@ export class ElfDependenciesProvider {
     input: InspectElfDependenciesInput,
     options?: { readonly signal?: AbortSignal },
   ) {
-    let completed: ElfDependencies | undefined;
-    let observed:
-      | { readonly sha256: string; readonly bytes: number }
-      | undefined;
-    try {
-      return await this.#resources.run(async () => {
-        const result = await withStableArtifactHandle<ElfDependencies>(
-          input.path,
-          input.max_file_bytes,
-          {
-            signal: options?.signal,
-            resourceScope: this.#resources,
-            retainBytes: (size) => Math.min(size, HEADER_PREFIX_BYTES),
-            onIdentity: (identity) => {
-              observed = identity;
-            },
-            onVerifiedResult: (value) => {
-              completed = value;
-            },
-          },
-          async (handle) => {
+    return inspectElfArtifact(
+      this.#resources,
+      input,
+      options,
+      async (handle, artifact) => {
+        assertArtifactReadActive(options?.signal);
+        const parsed = await parseElfDependenciesFromHandle(
+          handle,
+          artifact,
+          input,
+          async () => {
+            await immediate();
             assertArtifactReadActive(options?.signal);
-            const parsed = await parseElfDependenciesFromHandle(
-              handle,
-              {
-                path: input.path,
-                sha256: handle.sha256,
-                bytes: handle.size,
-              },
-              input,
-              async () => {
-                await immediate();
-                assertArtifactReadActive(options?.signal);
-              },
-            );
-            assertArtifactReadActive(options?.signal);
-            return parsed;
           },
         );
-        return ok(result);
-      });
-    } catch (cause) {
-      return err(elfDependenciesFailure(cause, input, observed, completed));
-    }
+        assertArtifactReadActive(options?.signal);
+        return parsed;
+      },
+      (cause, observed) =>
+        elfDependenciesFailure(
+          cause,
+          input,
+          observed.identity,
+          observed.completed,
+        ),
+    );
   }
 }
 
-/** The count budgets the parser names in its limit. */
-const COUNT_BUDGETS = ["max_needed", "max_versions", "max_imports"] as const;
+const COUNT_BUDGETS = [
+  "max_needed",
+  "max_versions",
+  "max_imports",
+  "max_dynamic_symbols",
+] as const;
 
 const elfDependenciesFailure = (
   cause: unknown,
@@ -104,10 +80,9 @@ const elfDependenciesFailure = (
   observed: { readonly sha256: string; readonly bytes: number } | undefined,
   completed?: ElfDependencies,
 ) => {
-  const facts = artifactFilePrimaryFacts(cause);
-  const primary = classifyProviderFailure(
-    facts.cause,
-    offlineArtifactFailureDialect(facts, {
+  return projectOfflineArtifactFailure(
+    cause,
+    {
       providerId: ELF_DEPENDENCIES_PROVIDER.id,
       operation: OPERATION,
       path: input.path,
@@ -116,32 +91,45 @@ const elfDependenciesFailure = (
       recognise: (failure) => {
         if (isParseLimit(failure, "elf-dependencies")) {
           const limit = failure.failure.limit;
-          const parameter = COUNT_BUDGETS.find((name) => name === limit.name);
-          if (parameter !== undefined)
-            return parseLimitConstraint(OPERATION, "capacity", failure, {
-              path: input.path,
-              retryable: false,
-              limit: elfDependencyBudgetLimit(parameter, limit.maximum),
-            });
-          const text =
-            limit.name === "scanned_text_bytes" ||
-            limit.name === "retained_text_bytes";
-          const work = limit.name === "gnu_hash_entries";
-          return parseLimitConstraint(
-            OPERATION,
-            text ? "memory" : work ? "cpu" : "capacity",
-            failure,
-            {
-              path: input.path,
-              ...fixedAllowanceOptions(
-                text
-                  ? "The ELF dependency text budget fixed by the admitted image length"
-                  : `The ELF dependency ${limit.name} allowance`,
-                text ? "parser" : work ? "work" : "count",
-                { limit: limit.maximum, unit: text ? "bytes" : "entries" },
-              ),
-            },
-          );
+          const parameter =
+            COUNT_BUDGETS.find((name) => name === limit.name) ??
+            (limit.name === "gnu_hash_entries"
+              ? "max_dynamic_symbols"
+              : undefined);
+          if (parameter !== undefined) {
+            const required =
+              limit.name === "gnu_hash_entries" ||
+              limit.name === "max_dynamic_symbols"
+                ? limit.required
+                : undefined;
+            return parseLimitConstraint(
+              OPERATION,
+              limit.name === "gnu_hash_entries" ? "cpu" : "capacity",
+              failure,
+              {
+                path: input.path,
+                retryable: false,
+                limit: elfDependencyBudgetLimit(
+                  parameter,
+                  input[parameter],
+                  required,
+                ),
+              },
+            );
+          }
+          return parseLimitConstraint(OPERATION, "memory", failure, {
+            path: input.path,
+            ...fixedAllowanceOptions(
+              "The ELF dependency text budget fixed by the admitted image length",
+              "parser",
+              {
+                limit: limit.maximum,
+                unit: "bytes",
+                narrowing:
+                  "Repeated DT_NEEDED, version, or symbol string offsets are charged for each retained copy and can exceed the admitted image length; raising max_file_bytes does not raise retained text for repeated references in the same image.",
+              },
+            ),
+          });
         }
         return undefined;
       },
@@ -164,15 +152,8 @@ const elfDependenciesFailure = (
             ),
           },
         ),
-    }),
-  );
-  if (completed !== undefined) primary.retainPartialObservation(completed);
-  return projectStableArtifactFailure(
-    cause,
-    primary,
-    input.path,
-    ELF_DEPENDENCIES_PROVIDER.id,
-    OPERATION,
+    },
     observed,
+    completed,
   );
 };

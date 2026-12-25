@@ -9,19 +9,19 @@ import {
   ArtifactFileCleanupFailure,
   artifactFileCompletion,
   artifactFileCancellationError,
+  projectSelectedArtifactFileFailure,
 } from "../resources/index.js";
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import { regularFileCancellation } from "../filesystem/OwnedRegularFile.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
-  AnalysisAccessDeniedError,
   AnalysisArtifactChangedError,
   AnalysisInputError,
   AnalysisOutputError,
   cancelledBy,
   carriedReason,
 } from "../domain/analysisErrorCore.js";
-import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
+import { electronFuseBudgetLimit } from "../domain/electron/electronFuses.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { ZodError } from "zod";
 import {
@@ -34,12 +34,27 @@ import { errorMessage } from "../kernel/errorMessage.js";
 
 const OPERATION = "inspect_electron_fuses";
 
-/** Translate the shared fuse reader without replacing its producing outcome or cleanup owner. */
 export const electronFuseFailure = (
   cause: unknown,
   path: string,
   operation = OPERATION,
+  field = "path",
 ): AnalysisError => {
+  const selection = (
+    reason: "invalid_value" | "invalid_format",
+    message: string,
+    selectionCause: Error,
+  ) =>
+    new AnalysisInputError(
+      operation,
+      {
+        cause: selectionCause,
+        conformsToInputContract: true,
+        userMessage: message,
+        remediationAction: `Select an Electron executable, an Electron .app bundle, or the Electron Framework binary inside one as ${field}, then retry.`,
+      },
+      [{ path: [field], reason, message }],
+    );
   if (cause instanceof AnalysisError) return cause;
   const cleanup = artifactFileCleanupError(
     cause,
@@ -52,7 +67,7 @@ export const electronFuseFailure = (
       const cancellation = artifactFileCompletion(cause)?.cancellation;
       const primary =
         outcome.kind === "failed"
-          ? electronFuseFailure(outcome.cause, path, operation)
+          ? electronFuseFailure(outcome.cause, path, operation, field)
           : cancellation === undefined
             ? undefined
             : cancelledBy(operation, carriedReason(cancellation.reason));
@@ -71,25 +86,31 @@ export const electronFuseFailure = (
   if (cancellation !== undefined)
     return cancelledBy(operation, carriedReason(cancellation.reason));
   if (cause instanceof ElectronFusePathFailure)
-    return new AnalysisInputError(operation, { cause }, [
-      { path: ["path"], reason: cause.reason, message: cause.message },
-    ]);
+    return selection(cause.reason, cause.message, cause);
   if (cause instanceof ElectronFuseResourceFailure) {
-    const { name, maximum } = cause.limit;
+    const { name, maximum, required } = cause.limit;
     const fileSize = name === "maximum_input_bytes";
+    const requiredBytes =
+      typeof required === "bigint"
+        ? required <= BigInt(Number.MAX_SAFE_INTEGER)
+          ? Number(required)
+          : undefined
+        : typeof required === "number" && Number.isSafeInteger(required)
+          ? required
+          : undefined;
+    const limit = fileSize
+      ? electronFuseBudgetLimit("max_file_bytes", maximum, requiredBytes)
+      : name === "maximum_fuses"
+        ? electronFuseBudgetLimit("max_fuses", maximum)
+        : electronFuseBudgetLimit("max_sentinels_per_slice", maximum);
     return parseLimitConstraint(
       operation,
       fileSize ? "file-size" : "capacity",
       cause,
       {
         legacyMaximumKey: name,
-        ...fixedAllowanceOptions(
-          fileSize
-            ? "the Electron fuse input allowance"
-            : "The Electron fuse sentinel inventory",
-          fileSize ? "input" : "count",
-          { limit: maximum, unit: fileSize ? "bytes" : "sentinels per slice" },
-        ),
+        limit,
+        retryable: false,
       },
     );
   }
@@ -100,37 +121,21 @@ export const electronFuseFailure = (
       cause,
     });
   if (cause instanceof NonRegularFileReadError)
-    return new AnalysisInputError(operation, { cause }, [
-      {
-        path: ["path"],
-        reason: "invalid_format",
-        message: cause.message,
-      },
-    ]);
+    return selection("invalid_format", cause.message, cause);
   if (cause instanceof ZodError)
     return new AnalysisOutputError(
       operation,
       "Electron fuse reader produced a report outside its schema.",
       { cause },
     );
-  if (cause instanceof Error && "code" in cause) {
-    if (cause.code === "EACCES" || cause.code === "EPERM")
-      return new AnalysisAccessDeniedError(operation, path, cause.code, {
-        cause,
-      });
-    if (
-      ["ENOENT", "ENOTDIR", "ELOOP", "ENAMETOOLONG"].includes(
-        String(cause.code),
-      )
-    )
-      return new AnalysisInputError(operation, { cause }, [
-        {
-          path: ["path"],
-          reason: "invalid_value",
-          message: `Selected artifact could not be read (${String(cause.code)}): ${path}.`,
-        },
-      ]);
-  }
+  const selected = projectSelectedArtifactFileFailure(
+    cause,
+    operation,
+    path,
+    "artifact",
+    field,
+  );
+  if (selected !== undefined) return selected;
   return new ProviderAdapterError(
     ELECTRON_FUSE_PROVIDER_IDENTITY.id,
     operation,

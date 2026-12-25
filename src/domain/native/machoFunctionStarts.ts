@@ -6,7 +6,7 @@ import {
 } from "../apple/machoTargetSelection.js";
 import { BINARY_ARCHITECTURES } from "../binaryTargetTypes.js";
 import { knownCoverageStatusSchema } from "../coverage.js";
-import { digestSchema } from "../digests.js";
+import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 import type { AnalysisParameterLimit } from "../analysisSettings.js";
 import { maxStructureBytesSchema } from "./nativeStructureBudget.js";
@@ -19,21 +19,10 @@ import {
 const uint = z.number().int().min(0).max(0xffffffff);
 const hexAddress = z.string().regex(/^0x[0-9a-f]+$/u);
 
-/**
- * Whole-file identity ceiling. `LC_FUNCTION_STARTS` and `LC_DATA_IN_CODE`
- * `dataoff` fields, and FAT32 slice offsets, are 32-bit. FAT64 files larger
- * than 4 GiB are outside this reader. `max_file_bytes` does not raise it.
- */
 export const MACHO_FUNCTION_STARTS_FILE_CEILING_BYTES = 0xffffffff;
-/** Hard ceiling on the caller-selected input read budget. */
 export const MAX_INSPECT_MACHO_FUNCTION_STARTS_FILE_BYTES = 536870912;
-/** Hard ceiling on one returned page of either table. */
 export const MAX_INSPECT_MACHO_FUNCTION_STARTS_PAGE = 4096;
 
-/**
- * Limitation texts the parser emits and the application layer checks for.
- * One owner keeps the producer and the report validation in step.
- */
 export const MACHO_FUNCTION_STARTS_LIMITATIONS = {
   missingStarts:
     "A missing LC_FUNCTION_STARTS does not prove the image has no function starts.",
@@ -72,7 +61,6 @@ export const MACHO_FUNCTION_STARTS_LIMITATIONS = {
     "LC_FUNCTION_STARTS ends without its zero terminator; the list may be cut off.",
 } as const;
 
-/** `max_entries` of `inspect_macho_function_starts`: decoded starts plus data-in-code entries. */
 export const MACHO_FUNCTION_STARTS_ENTRY_BUDGET = {
   minimum: 1,
   maximum: 16_777_216,
@@ -80,7 +68,6 @@ export const MACHO_FUNCTION_STARTS_ENTRY_BUDGET = {
   unit: "count",
 } as const satisfies ParameterBudget;
 
-/** The `max_entries` control that stopped a function-start decode. */
 export const machoFunctionStartsEntryLimit = (
   effectiveValue: number,
 ): AnalysisParameterLimit =>
@@ -137,12 +124,6 @@ export type InspectMachoFunctionStartsInput = z.infer<
   typeof inspectMachoFunctionStartsInputSchema
 >;
 
-/**
- * `data_in_code_entry.kind` values named in <mach-o/loader.h>
- * (`DICE_KIND_DATA` through `DICE_KIND_ABS_JUMP_TABLE32`), the same five that
- * dyld's `mach_o::DataInCode` accepts. Any other value is reported as its
- * number. The reader, the schema and the report check share this table.
- */
 export const MACHO_DICE_KIND_NAMES = {
   1: "DICE_KIND_DATA",
   2: "JUMP_TABLE8",
@@ -155,7 +136,6 @@ const DICE_KINDS = Object.values(MACHO_DICE_KIND_NAMES) as [
   ...(typeof MACHO_DICE_KIND_NAMES)[keyof typeof MACHO_DICE_KIND_NAMES][],
 ];
 
-/** The reported `kind` of one raw `data_in_code_entry.kind`. */
 export const machoDataInCodeKind = (raw: number): MachoDataInCode["kind"] =>
   Object.hasOwn(MACHO_DICE_KIND_NAMES, raw)
     ? MACHO_DICE_KIND_NAMES[raw as keyof typeof MACHO_DICE_KIND_NAMES]
@@ -169,17 +149,11 @@ const dataIssueSchema = z.enum([
   "out_of_order",
 ]);
 
-/** An observed section name, which may be empty (an all-zero `sectname`). */
 const sectionNameSchema = z.string().nullable();
 
 export const machoFunctionStartSchema = z.strictObject({
   index: uint,
-  /** Code address. On 32-bit ARM the Thumb tag in bit 0 is cleared here. */
   vmaddr: hexAddress,
-  /**
-   * 32-bit ARM only: bit 0 of the encoded start was set, marking Thumb code.
-   * Other architectures omit it, because their starts carry no ISA tag.
-   */
   thumb: z.boolean().optional(),
   section: sectionNameSchema,
   issues: z.array(startIssueSchema),
@@ -193,17 +167,11 @@ const ownerSchema = z.strictObject({
 
 export const machoDataInCodeSchema = z.strictObject({
   index: uint,
-  /**
-   * `data_in_code_entry.offset`, relative to the mach_header's address: ld64
-   * writes the entry's address minus that address. For MH_OBJECT, whose
-   * header is not mapped, it is the address itself.
-   */
   offset: uint,
   vmaddr: hexAddress.nullable(),
   length: z.number().int().min(0).max(0xffff),
   kind: z.union([z.enum(DICE_KINDS), z.number().int().min(0).max(0xffff)]),
   section: sectionNameSchema,
-  /** Greatest decoded start at or before `vmaddr`, or null when none applies. */
   owner: ownerSchema.nullable(),
   issues: z.array(dataIssueSchema),
 });
@@ -213,22 +181,16 @@ const commandSchema = z.strictObject({
   status: z.enum(["present", "absent"]),
   dataoff: uint.nullable(),
   datasize: uint.nullable(),
-  /** Container file offset of `dataoff`, or null when the command is absent. */
   file_offset: uint.nullable(),
   in_linkedit: z.boolean().nullable(),
 });
 
 export const machoFunctionStartsSchema = z.strictObject({
-  artifact: z.strictObject({
-    path: z.string().min(1),
-    sha256: digestSchema,
-    bytes: uint,
-  }),
+  artifact: artifactReportSourceSchema(uint),
   format: z.literal("macho"),
   architecture: z.enum(BINARY_ARCHITECTURES).nullable(),
   bits: z.union([z.literal(32), z.literal(64)]),
   byte_order: z.enum(["little", "big"]),
-  /** Present only for a universal file. A thin image omits it. */
   selected_slice: machoTargetSelectionSchema.optional(),
   function_starts: commandSchema,
   data_in_code: commandSchema,
@@ -245,9 +207,7 @@ export const machoFunctionStartsSchema = z.strictObject({
     non_monotonic: uint,
     out_of_text: uint,
     missing_text_anchor: uint,
-    /** 1 when __TEXT does not map file offset 0, so the delta base is disputed. */
     text_not_at_header: uint,
-    /** 1 when the table ends after a delta without its zero terminator. */
     unterminated_starts: uint,
     trailing_nonzero: uint,
     data_trailing_bytes: uint,
@@ -273,7 +233,6 @@ export const machoFunctionStartsSchema = z.strictObject({
 });
 export type MachoFunctionStarts = z.infer<typeof machoFunctionStartsSchema>;
 
-/** Whether any decoded-table problem made coverage partial. */
 export const machoFunctionStartsHasIssues = (
   coverage: MachoFunctionStarts["coverage"],
 ): boolean =>

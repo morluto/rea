@@ -6,7 +6,6 @@ import { expect } from "vitest";
 import { keyedArchiveResultSchema } from "../../src/domain/apple/keyedArchive.js";
 import { createTestTempDirectory } from "./temporaryDirectory.js";
 
-/** Inert XML with producer-equivalent key spellings and unchanged ordinary data. */
 export const keyedArchivePrototypeKeyFixture = async () => {
   const directory = await createTestTempDirectory("rea-keyed-xml-keys-");
   const path = join(directory, "archive.plist");
@@ -32,7 +31,6 @@ export const keyedArchivePrototypeKeyFixture = async () => {
   return { path, digest: createHash("sha256").update(bytes).digest("hex") };
 };
 
-/** Require original source identity and every decoded dictionary member. */
 export const expectKeyedArchivePrototypeKeys = (
   value: unknown,
   digest: string,

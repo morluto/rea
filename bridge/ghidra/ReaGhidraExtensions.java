@@ -15,7 +15,6 @@ import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Session-owned extension loading; analyzer algorithms stay behind each adapter ABI. */
 final class ReaGhidraExtensions implements AutoCloseable {
     private record Loaded(URLClassLoader loader, Object instance, String sha256) {}
     private final List<Loaded> loaded = new ArrayList<>();

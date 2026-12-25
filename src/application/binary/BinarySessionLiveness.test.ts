@@ -1,4 +1,5 @@
 import {
+  noProviderEffects,
   availableFixtureProvider,
   supportedFixtureTarget,
 } from "../../../tests/fixtures/analysisExecution.js";
@@ -165,9 +166,6 @@ it("keeps unbound observations out of persisted target snapshots", async () => {
   );
 });
 
-// Keep the same-target reopen regression from issue #1719 exercised through
-// the real router and composite. The child snapshot takes precedence over the
-// health probe, and an incomplete startup must retire its retained client.
 describe("BinarySession open liveness", () => {
   it("retires a locally blocked owner even when its native health is idle", async () => {
     const { session, deep } = openSession();
@@ -237,9 +235,6 @@ describe("BinarySession open liveness", () => {
     expect((await session.execute("address_name", {})).ok).toBe(true);
 
     const controller = new AbortController();
-    // Fire the abort while the fast-path liveness probe is in flight: the
-    // hook runs synchronously inside the snapshot read, so the abort lands
-    // after the probe started but before the fast-path decision completes.
     let fired = false;
     onProbe(() => {
       if (!fired) {
@@ -255,7 +250,6 @@ describe("BinarySession open liveness", () => {
       ok: false,
       error: { _tag: "AnalysisCancelledError" },
     });
-    // The dead-or-live question is moot: the session must be untouched.
     expect(deep.created).toHaveLength(1);
     expect(deep.created[0]?.closeCalled).toBe(false);
     const reopened = await session.open(process.execPath);
@@ -317,8 +311,6 @@ it("clears retired runtime availability after cancelled-switch restoration", asy
     reason: "available",
     remediation: null,
   });
-  // Cancellation remains the caller-visible outcome after cleanup and
-  // restoration, while the new restored client is healthy and usable.
   expect((await session.execute("address_name", {})).ok).toBe(true);
   expect(deep.created).toHaveLength(2);
   expect(await availability()).toMatchObject({
@@ -384,15 +376,7 @@ const capability = (
   operation,
   available: true,
   reason: null,
-  effects: {
-    mutatesArtifact: false,
-    launchesProcess: false,
-    mayShowUi: false,
-    mayAccessNetwork: false,
-    mayWriteFilesystem: false,
-    changesPermissions: false,
-    requiresRoot: false,
-  },
+  effects: noProviderEffects(),
   limitations: [],
 });
 
@@ -410,8 +394,6 @@ const openSession = (
   onProbe: (hook: () => void) => void;
 } => {
   const { provider, created, onProbe } = killableDeepProvider(options);
-  // A deep provider plus an auxiliary provider uses the production composite
-  // route. Its health probe reaches instantiated children only.
   const aux: AnalysisProvider = {
     identity: () => auxIdentity,
     capabilities: () => [],
@@ -498,8 +480,6 @@ const killableDeepProvider = (options: {
                 ),
               );
         },
-        // Genuine child-liveness signal, like HopperClient.operationHealth:
-        // a recorded process exit stays visible after the kill.
         ...(withOperationHealth
           ? {
               operationHealthSnapshot: (): ProviderOperationHealth => {

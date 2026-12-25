@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import {
   webSourceLocationResultSchema,
@@ -12,21 +13,22 @@ import type { JsonValue } from "../jsonValue.js";
 import { AnalysisResourceConstraintError } from "../analysisErrorCore.js";
 import { err, ok } from "../result.js";
 import {
-  createAnalysisViewResultReader,
+  createReportProjector,
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
 import {
-  ownedView,
-  type AdmittedView,
+  completeDelivery,
+  summaryDelivery,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
-  boundedViewMessages,
+  boundedViewLimitations,
   pageViewCoverage,
   unavailableViewCoverage,
 } from "./analysisViewCoverage.js";
 import { analysisTextPage } from "./analysisViewText.js";
+import { viewPageBytesWithDigest } from "./analysisViewPageBudget.js";
 
 const DEFAULT_PAGE_BYTES = 1024 * 1024;
 const DEFAULT_MATCH_LIMIT = 64;
@@ -81,16 +83,9 @@ export const webSourceLocationSummarySchema =
   webSourceLocationContextSchema.extend({
     matches: z.array(webSourceLocationMatchViewSchema),
   });
-export const webSourceLocationCompleteDeliveryShape = {
-  detail: z.literal("complete").optional().default("complete"),
-  view: z.never().exactOptional(),
-};
-export const webSourceLocationSummaryDeliveryShape = {
-  detail: z.literal("summary"),
-  view: webSourceLocationViewRequestSchema.exactOptional(),
-};
-const readReport = createAnalysisViewResultReader(
-  webSourceLocationResultSchema,
+export const webSourceLocationCompleteDeliveryShape = completeDelivery();
+export const webSourceLocationSummaryDeliveryShape = summaryDelivery(
+  webSourceLocationViewRequestSchema,
 );
 type Match = z.output<typeof webSourceMapMatchSchema>;
 const metadata = (
@@ -108,11 +103,6 @@ const metadata = (
     content: { ...identity, code_units: text.length },
   };
 };
-/**
- * Refuse a page above its byte allowance. A page view selects
- * `view.max_bytes`; a summary uses the fixed default and names that page
- * control as its route.
- */
 const tooLarge = (maxBytes: number, parentEvidenceId: string) =>
   err(
     new AnalysisResourceConstraintError(
@@ -138,18 +128,9 @@ const tooLarge = (maxBytes: number, parentEvidenceId: string) =>
           default_value: DEFAULT_PAGE_BYTES,
           applies_at: "next_call",
         },
-        remediationAction:
-          maxBytes < MAX_SOURCE_MAP_ENCODED_BYTES
-            ? `Select a smaller source-location limit or increase view.max_bytes (maximum ${String(MAX_SOURCE_MAP_ENCODED_BYTES)}) and retry this retained parent. A single metadata row may require a larger allowance; complete Evidence remains available for export.`
-            : "view.max_bytes is already at its supported maximum. Select a smaller source-location limit or export complete parent Evidence; a single metadata row that cannot fit requires export.",
       },
     ),
   );
-const withinBudget = (value: unknown, maxBytes: number) =>
-  jsonValueByteLength(
-    { ...(value as Record<string, JsonValue>), view_digest: "0".repeat(64) },
-    maxBytes,
-  ) <= maxBytes;
 
 type Report = z.output<typeof webSourceLocationResultSchema>;
 type LocationView = z.output<typeof webSourceLocationViewRequestSchema>;
@@ -161,19 +142,12 @@ const viewContext = (parent: AnalysisViewParent, report: Report) => {
     diagnostic_count: diagnostics.length,
   };
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "trace_web_source_location" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "trace_web_source_location"),
     artifact: { path: identity.source.path, sha256: identity.source.sha256 },
-    limitations: boundedViewMessages(
-      [
-        ...parent.limitations,
-        ...limitations,
-        "Match pages preserve retained lookup alternatives; exhausting a page does not establish execution or deployment authenticity. Complete map text and diagnostics remain in parent Evidence.",
-      ],
-      parent.evidenceId,
-      "limitations",
-    ),
+    limitations: boundedViewLimitations(parent, [
+      ...limitations,
+      "Match pages preserve retained lookup alternatives; exhausting a page does not establish execution or deployment authenticity. Complete map text and diagnostics remain in parent Evidence.",
+    ]),
     unknowns: [] as string[],
   };
   return { shared, context };
@@ -191,44 +165,34 @@ const projectSourceText = (
       "match_index",
     );
   const selected = metadata(match, view.match_index);
+  let page;
   if (match.state === "generated-only" || match.content.state !== "embedded") {
-    const result = {
-      ...shared,
-      kind: "source-location-text" as const,
-      view,
-      source_location: context,
-      match: selected,
-      item: null,
-      coverage: unavailableViewCoverage(),
-    };
-    return withinBudget(result, view.max_bytes)
-      ? ok(result)
-      : tooLarge(view.max_bytes, shared.parent_evidence_id);
+    page = { item: null, coverage: unavailableViewCoverage() };
+  } else {
+    const selectedUnits = Math.min(
+      view.limit,
+      Math.max(0, match.content.text.length - view.offset),
+    );
+    if (selectedUnits + 2 > view.max_bytes)
+      return tooLarge(view.max_bytes, shared.parent_evidence_id);
+    const text = analysisTextPage(
+      match.content.text,
+      view.offset,
+      view.limit,
+      "Source text",
+    );
+    if (!text.ok) return text;
+    page = text.value;
   }
-  const selectedUnits = Math.min(
-    view.limit,
-    Math.max(0, match.content.text.length - view.offset),
-  );
-  // Each retained UTF-16 unit needs at least one JSON byte. Refuse before copying a huge selected range; exact escaping is checked below.
-  if (selectedUnits + 2 > view.max_bytes)
-    return tooLarge(view.max_bytes, shared.parent_evidence_id);
-  // Text is already bounded and retained by the parent admission. Check serialized expansion before Evidence cloning/encoding.
-  const text = analysisTextPage(
-    match.content.text,
-    view.offset,
-    view.limit,
-    "Source text",
-  );
-  if (!text.ok) return text;
   const result = {
     ...shared,
     kind: "source-location-text" as const,
     view,
     source_location: context,
     match: selected,
-    ...text.value,
+    ...page,
   };
-  return withinBudget(result, view.max_bytes)
+  return viewPageBytesWithDigest(result, view.max_bytes) <= view.max_bytes
     ? ok(result)
     : tooLarge(view.max_bytes, shared.parent_evidence_id);
 };
@@ -246,7 +210,7 @@ const projectMatches = (
     ...shared,
     coverage: pageViewCoverage(offset, 0, matches.length),
   };
-  const build = () =>
+  const result =
     view.kind === "summary"
       ? {
           ...common,
@@ -261,57 +225,45 @@ const projectMatches = (
           source_location: context,
           items,
         };
-  const base = build();
-  // Reserve maximum numeric coverage widths once; row admission remains linear in returned rows.
-  let bytes = jsonValueByteLength(
-    {
-      ...base,
-      view_digest: "0".repeat(64),
-      coverage: {
-        ...common.coverage,
-        examined: Number.MAX_SAFE_INTEGER,
-        next_offset: Number.MAX_SAFE_INTEGER,
-      },
-    } as JsonValue,
-    maxBytes,
-  );
+  const bytes = viewPageBytesWithDigest(result, maxBytes);
   if (bytes > maxBytes) return tooLarge(maxBytes, shared.parent_evidence_id);
+  let remaining = maxBytes - bytes + jsonValueByteLength(result.coverage);
   for (
     let index = offset;
     index < matches.length && items.length < limit;
     index++
   ) {
     const item = metadata(matches[index]!, index);
+    const coverage = pageViewCoverage(offset, items.length + 1, matches.length);
+    const allowance = remaining - jsonValueByteLength(coverage);
     const added =
-      jsonValueByteLength(item as JsonValue, maxBytes - bytes) +
+      jsonValueByteLength(item as JsonValue, allowance) +
       (items.length === 0 ? 0 : 1);
-    if (bytes + added > maxBytes) {
+    if (added > allowance) {
       if (items.length === 0)
         return tooLarge(maxBytes, shared.parent_evidence_id);
       break;
     }
     items.push(item);
-    bytes += added;
+    remaining -= added;
+    result.coverage = coverage;
   }
-  common.coverage = pageViewCoverage(offset, items.length, matches.length);
-  return ok(build());
+  return ok(result);
 };
-/** Query authenticated source-location facts without reopening any selected artifact. */
-export const projectWebSourceLocationView = (
-  parent: AnalysisViewParent,
-  admitted: AdmittedView,
-) => {
-  const view = ownedView<
-    SummaryAnalysisView | z.output<typeof webSourceLocationViewRequestSchema>
-  >(admitted, "summary", "source-location");
-  if (view === undefined)
-    return invalidAnalysisView(
-      "Source-location Evidence supports summary and source-location views.",
-    );
-  const parsed = readReport(parent);
-  if (!parsed.ok) return parsed;
-  const context = viewContext(parent, parsed.value);
-  return view.kind !== "summary" && view.collection === "source-text"
-    ? projectSourceText(context, parsed.value.matches, view)
-    : projectMatches(context, parsed.value.matches, view);
-};
+export const projectWebSourceLocationView = createReportProjector(
+  webSourceLocationResultSchema,
+  ["summary", "source-location"],
+  "Source-location Evidence supports summary and source-location views.",
+  (
+    parent,
+    view:
+      | SummaryAnalysisView
+      | z.output<typeof webSourceLocationViewRequestSchema>,
+    retainedReport,
+  ) => {
+    const context = viewContext(parent, retainedReport);
+    return view.kind !== "summary" && view.collection === "source-text"
+      ? projectSourceText(context, retainedReport.matches, view)
+      : projectMatches(context, retainedReport.matches, view);
+  },
+);

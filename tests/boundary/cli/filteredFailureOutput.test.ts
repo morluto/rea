@@ -1,4 +1,4 @@
-import { captureOutput } from "../../support/cli/capturedOutput.js";
+import { captureResultOutput } from "../../support/cli/capturedOutput.js";
 import { registerCliCommand } from "../../../src/cli/commandRegistry.js";
 import { createCommandCli } from "../../support/cli/commandCli.js";
 import { randomUUID } from "node:crypto";
@@ -7,30 +7,20 @@ import { z } from "zod";
 import { parse as parseYaml } from "yaml";
 import { expect, it } from "vitest";
 
-import { parseCliOutputArguments } from "../../../src/cli/cliOutput.js";
-import { createCliResultOutput } from "../../../src/cli/cliResultOutput.js";
 import { parseCliJsonInput } from "../../../src/cli/cliJsonInput.js";
-import { logCliCommand } from "../../../src/cliLogging.js";
+import { CliOutcome, logCliResult } from "../../../src/cliLogging.js";
 import { silentLogger } from "../../../src/logger.js";
 
 const runCli = async (arguments_: readonly string[]) => {
-  const { destination, text: readText } = captureOutput();
-  const output = createCliResultOutput(
-    parseCliOutputArguments(arguments_),
-    destination,
-  );
+  const { output, text: readText } = captureResultOutput(arguments_);
   if (output === undefined) throw new Error("Missing CLI result output owner");
   const cli = createCommandCli(output);
   registerCliCommand(cli, "trace-application-feature", {
     args: z.object({ path: z.string() }),
     run: ({ args }) =>
-      logCliCommand(silentLogger, "trace-application-feature", async () => {
-        const input = await parseCliJsonInput(
-          args.path,
-          "trace-application-feature",
-        );
-        return input.ok ? input.value : input.error;
-      }),
+      logCliResult(silentLogger, "trace-application-feature", undefined, () =>
+        parseCliJsonInput(args.path, "trace-application-feature"),
+      ),
   });
   let fallback = "";
   await cli.serve([...arguments_], {
@@ -163,15 +153,13 @@ it.each(["json", "toon", "yaml", "md"] as const)(
 );
 
 it("keeps successful scalar filtering available", async () => {
-  const { destination, text: readText } = captureOutput();
   const argv = ["open-control", "--json", "--filter-output", "open"];
-  const output = createCliResultOutput(
-    parseCliOutputArguments(argv),
-    destination,
-  );
+  const { output, text: readText } = captureResultOutput(argv);
   if (output === undefined) throw new Error("Missing CLI result output owner");
   const cli = createCommandCli(output);
-  registerCliCommand(cli, "open-control", { run: () => ({ open: false }) });
+  registerCliCommand(cli, "open-control", {
+    run: () => new CliOutcome({ open: false }),
+  });
   const previousExitCode = process.exitCode;
   process.exitCode = 0;
   try {

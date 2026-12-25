@@ -1,15 +1,18 @@
 import { expect, it } from "vitest";
+import { z } from "zod";
 
 import {
   AnalysisCancelledError,
   AnalysisOutputError,
 } from "../../domain/analysisErrorCore.js";
+import { analysisInputErrorFromIssues } from "../../domain/inputIssueProjection.js";
 import { ProviderCleanupError } from "../../domain/providerCleanupError.js";
 import { parseEvidence } from "../../domain/evidence.js";
 import {
   electronPageInspectionSchema,
   electronTargetListSchema,
   inspectElectronPageInputSchema,
+  listElectronTargetsInputSchema,
 } from "../../domain/javascript/electronObservation.js";
 import { emptyElectronPageCoverage } from "../../domain/javascript/electronPageInspection.fixture.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -139,9 +142,9 @@ it("returns a typed output error for malformed Electron target output after abor
   };
   const result = await listElectronTargets(
     provider,
-    {
+    listElectronTargetsInputSchema.parse({
       cdp_endpoint: "http://127.0.0.1:9222",
-    },
+    }),
     { signal: controller.signal },
   );
   expect(result.ok).toBe(false);
@@ -178,7 +181,7 @@ it("retains completed target facts when cancellation arrives before Evidence pub
     expect(parseEvidence(result.error.partialObservation)).toMatchObject({
       operation: "list_electron_targets",
       provider: identity,
-      parameters: { cdp_endpoint: input.cdp_endpoint },
+      parameters: { cdp_endpoint: input.cdp_endpoint.recorded },
       confidence: "observed",
       authority: "external-service",
       environment: {
@@ -236,7 +239,6 @@ it.each(["list", "inspect"] as const)(
 
 it("keeps cancellation when the retained Electron inspection is incomplete", async () => {
   const reason = { requested: "stop before page inspection completed" };
-  // A JSON-safe but incomplete inspection cannot be converted into Evidence.
   const partial = {
     kind: "electron-page-observation",
     inspection: { target_id: "electron-page" },
@@ -402,4 +404,27 @@ it("does not duplicate unchanged passive Electron source JSON", async () => {
   );
   if (!result.ok) throw result.error;
   expect(result.value.raw_result).toBeNull();
+});
+
+it("projects a single object input schema without spurious include_script_sources issues on a bad endpoint", () => {
+  const raw = {
+    cdp_endpoint: "https://example.com:9222",
+    target_id: "electron-page",
+  };
+  const parsed = inspectElectronPageInputSchema.safeParse(raw);
+  expect(parsed.success).toBe(false);
+  if (parsed.success) return;
+  const projected = analysisInputErrorFromIssues(
+    "inspect_electron_page",
+    parsed.error.issues,
+    raw,
+  );
+  expect(projected.issues).toEqual([
+    expect.objectContaining({ path: ["cdp_endpoint"] }),
+  ]);
+  const jsonSchema = z.toJSONSchema(inspectElectronPageInputSchema, {
+    io: "input",
+  });
+  expect(jsonSchema).not.toHaveProperty("anyOf");
+  expect(jsonSchema).not.toHaveProperty("oneOf");
 });

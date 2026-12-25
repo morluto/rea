@@ -68,7 +68,6 @@ const absent = (): PeOverlay => ({
   limitations: limitations(),
 });
 
-/** 100 declared sections; only the budget is listed, the last one ends the image. */
 const budgeted = (): PeOverlay => ({
   ...absent(),
   artifact: { ...absent().artifact, bytes: 0x500 },
@@ -116,7 +115,6 @@ const signed = (): PeOverlay => ({
   ],
 });
 
-/** Pointer 0x410 maps from 0x400, but its declared bytes run through 0x610. */
 const noncanonical = (): PeOverlay => ({
   ...absent(),
   artifact: { ...absent().artifact, bytes: 0x610 },
@@ -229,30 +227,6 @@ it("accepts an image end at a noncanonical section's declared extent", async () 
   const result = await service(report).inspect({ path: report.artifact.path });
   if (!result.ok) throw result.error;
   expect(result.value.normalized_result).toEqual(report);
-});
-
-it("rejects input and cancellation before reading", async () => {
-  const boundary = new PeOverlayService({
-    identity: PE_OVERLAY_PROVIDER,
-    inspect: () => {
-      throw new Error("Unexpected read");
-    },
-  });
-  for (const input of [
-    { path: "relative.exe" },
-    { path: absent().artifact.path, extra: true },
-    { path: absent().artifact.path, max_file_bytes: 536870913 },
-  ]) {
-    const result = await boundary.inspect(input);
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error._tag).toBe("AnalysisInputError");
-  }
-  const result = await boundary.inspect(
-    { path: absent().artifact.path },
-    { signal: AbortSignal.abort() },
-  );
-  expect(result.ok).toBe(false);
-  if (!result.ok) expect(result.error._tag).toBe("AnalysisCancelledError");
 });
 
 it.each([

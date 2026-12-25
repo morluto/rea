@@ -32,7 +32,12 @@ describe("enhanced MCP tools", () => {
             : err(
                 new AnalysisInputError(
                   operation,
-                  { conformsToInputContract: true },
+                  {
+                    conformsToInputContract: true,
+                    userMessage: "No procedure matches the selector.",
+                    remediationAction:
+                      "Select an observed procedure name or address.",
+                  },
                   [{ path: ["procedure"], reason: "invalid_value" }],
                 ),
               ),
