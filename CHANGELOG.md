@@ -425,6 +425,8 @@
 
 - Verify whether a caller-selected Solidity metadata file matches the IPFS commitment in local EVM bytecode. [#14967](https://github.com/morluto/rea/pull/14967). Thanks @akshad-exe.
 
+- Map EVM byte PCs to Solidity source locations using a selected compiler artifact. Include snippets when the supplied source bytes match the compiler metadata. [#23509](https://github.com/morluto/rea/pull/23509). Thanks @imawais004.
+
 - Report an HFS+ or HFSX volume header cut before its version as truncated.
 
 - Report an Electron executable that ends inside its fuse sentinel as a truncated fuse wire.
