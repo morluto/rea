@@ -19,40 +19,13 @@ export const chargeStreamedExpansion = (
   );
 };
 
-export class StoredArtifactExpansion {
-  #bytes = 0n;
-
-  add(size: number | null): void {
-    if (size !== null) this.#bytes += BigInt(size);
-  }
-
-  admit(
-    encodedBytes: number,
-    expandedBytes: number | undefined,
-    boundary: "memory" | "capacity" = "memory",
-  ): number {
-    const budget = expandedBytes ?? artifactExpansionBudgetBytes(encodedBytes);
-    admitArtifactExpansion(this.#bytes, budget, boundary);
-    return Number(this.#bytes);
-  }
-}
-
-export const admitRepeatedStoredRanges = <T>(
-  ranges: Iterable<T>,
-  sizeOf: (range: T) => number | null,
-  encodedBytes: number,
-  expandedBytes: number | undefined,
-): void => {
-  const expansion = new StoredArtifactExpansion();
-  for (const range of ranges) expansion.add(sizeOf(range));
-  expansion.admit(encodedBytes, expandedBytes);
-};
-
 export const admitArtifactExpansion = (
   declared: number | bigint,
-  budget: number,
-  boundary: "memory" | "capacity" = "memory",
-): void => {
+  encodedBytes: number,
+  expandedBytes: number | undefined,
+  boundary: "memory" | "capacity" = "capacity",
+): number => {
+  const budget = expandedBytes ?? artifactExpansionBudgetBytes(encodedBytes);
   if (declared > budget)
     throw artifactReaderLimitFailure(
       "artifact_limits.expanded_bytes",
@@ -61,17 +34,45 @@ export const admitArtifactExpansion = (
       declared,
       boundary,
     );
+  return budget;
+};
+
+export class StoredArtifactExpansion {
+  #bytes = 0n;
+
+  add(size: number | null): void {
+    if (size !== null) this.#bytes += BigInt(size);
+  }
+
+  admit(encodedBytes: number, expandedBytes: number | undefined) {
+    const budget = admitArtifactExpansion(
+      this.#bytes,
+      encodedBytes,
+      expandedBytes,
+    );
+    return { declaredBytes: Number(this.#bytes), budget };
+  }
+}
+
+export const admitRepeatedStoredRanges = <T>(
+  ranges: Iterable<T>,
+  sizeOf: (range: T) => number | null,
+  encodedBytes: number,
+  expandedBytes: number | undefined,
+): number => {
+  const expansion = new StoredArtifactExpansion();
+  for (const range of ranges) expansion.add(sizeOf(range));
+  return expansion.admit(encodedBytes, expandedBytes).budget;
 };
 
 export const admitPositionalRegionBytes = (
   regions: readonly { readonly length: number }[],
   encodedBytes: number,
   expandedBytes: number | undefined,
-): void => {
+): number =>
   admitRepeatedStoredRanges(
     regions,
     (region) => region.length,
     encodedBytes,
     expandedBytes,
   );
-};

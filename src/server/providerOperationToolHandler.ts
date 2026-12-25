@@ -91,7 +91,7 @@ export const createProviderOperationToolHandler =
             mcpProgressReporter(context),
             contract.name,
           );
-          await progress.start();
+          await progress.start(context.mcpReq.signal);
           const providerParameters =
             contract.retainedSummary === undefined
               ? parameters

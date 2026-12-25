@@ -8,7 +8,10 @@ import type { JsonValue } from "../domain/jsonValue.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { err, ok, type Result } from "../domain/result.js";
 import type { Logger } from "pino";
-import type { PrivateRuntimeRoot } from "../process/PrivateRuntimeRoot.js";
+import {
+  type BridgeRuntimeRoots,
+  closeBridgeRuntimeRoots,
+} from "../providers/BridgeRuntimeRoots.js";
 import type {
   ProcessCleanupResult,
   ProcessIdentityObservation,
@@ -45,10 +48,9 @@ interface CleanupState {
   applicationExit: ExternalApplicationExitObservation;
 }
 
-export interface HopperOwnedResources {
+export interface HopperOwnedResources extends BridgeRuntimeRoots {
   launch: BridgeLaunch | undefined;
   processSupervisor: ProviderProcessSupervisor | undefined;
-  runtimeRoot: PrivateRuntimeRoot | undefined;
   shutdownConfirmed: boolean;
   externalApplication:
     | {
@@ -112,23 +114,7 @@ export const cleanupHopperSession = async (
   );
   recordUnconfirmedDocument(input, state);
   await report(input.progress, 0.75, "removing Hopper private runtime files");
-  if (
-    input.resources.runtimeRoot !== undefined &&
-    (!state.processStopped ||
-      (!input.resources.shutdownConfirmed &&
-        (input.resources.launch?.preparedImagePath !== undefined ||
-          input.resources.launch?.providerLifetime === "external-application")))
-  ) {
-    const resource = input.resources.runtimeRoot.path;
-    state.resources.add(resource);
-    state.issues.push({
-      resource,
-      reason:
-        "Private runtime retained because process or native document closure was not confirmed",
-    });
-  } else {
-    await closeRuntimeRoot(input, state);
-  }
+  await releaseRuntimeRoot(input.resources, state);
   if (state.processStopped && input.resources.shutdownConfirmed) {
     const launch = input.resources.launch;
     try {
@@ -144,6 +130,39 @@ export const cleanupHopperSession = async (
   }
   await releaseInspections(input, state);
   return cleanupOutcome(input, state);
+};
+
+const releaseRuntimeRoot = async (
+  resources: HopperOwnedResources,
+  state: CleanupState,
+): Promise<void> => {
+  if (
+    resources.runtimeRoot !== undefined &&
+    (!state.processStopped ||
+      (!resources.shutdownConfirmed &&
+        (resources.launch?.preparedImagePath !== undefined ||
+          resources.launch?.providerLifetime === "external-application")))
+  ) {
+    const resource = resources.runtimeRoot.path;
+    state.resources.add(resource);
+    state.issues.push({
+      resource,
+      reason:
+        "Private runtime retained because process or native document closure was not confirmed",
+    });
+    return;
+  }
+  const { failures } = await closeBridgeRuntimeRoots(resources);
+  for (const { path, cause } of failures) {
+    state.resources.add(path);
+    state.issues.push({
+      resource: path,
+      reason:
+        cause instanceof Error
+          ? cause.message
+          : "private runtime root cleanup failed",
+    });
+  }
 };
 
 const releaseInspections = async (
@@ -453,27 +472,6 @@ const recordUnconfirmedDocument = (
   });
 };
 
-const closeRuntimeRoot = async (
-  input: HopperCleanupInput,
-  state: CleanupState,
-): Promise<void> => {
-  const runtimeRoot = input.resources.runtimeRoot;
-  try {
-    await runtimeRoot?.close();
-    input.resources.runtimeRoot = undefined;
-  } catch (cause: unknown) {
-    const resource = runtimeRoot?.path ?? "hopper-runtime-root";
-    state.resources.add(resource);
-    state.issues.push({
-      resource,
-      reason:
-        cause instanceof Error
-          ? cause.message
-          : "private runtime root cleanup failed",
-    });
-  }
-};
-
 const cleanupOutcome = (
   input: HopperCleanupInput,
   state: CleanupState,
@@ -547,7 +545,6 @@ const report = async (
   completed: number,
   message: string,
 ): Promise<void> => {
-  // best-effort cleanup: progress reporting must not fail session cleanup.
   try {
     await progress?.report({
       phase: "hopper_cleanup",
@@ -556,6 +553,6 @@ const report = async (
       message,
     });
   } catch {
-    // Observer failures cannot prevent release of the session's owned resources.
+    return;
   }
 };

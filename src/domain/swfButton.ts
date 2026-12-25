@@ -1,5 +1,6 @@
 import type { BinaryReader } from "./binaryContainer.js";
 import type { SwfScriptMetadata } from "./formatMetadata/swfMetadata.js";
+import { afterFilters } from "./swfClipActions.js";
 import { afterMatrix } from "./swfDisplayFields.js";
 
 type Button = NonNullable<SwfScriptMetadata["button"]>;
@@ -21,8 +22,11 @@ const legacyActions = (bytes: Buffer): number => {
   while (at < bytes.length) {
     const flags = bytes[at++]!;
     if (flags === 0) return at;
-    if (flags & 0xf0) return -1;
+    if (flags & 0xc0) return -1;
     at = afterMatrix(bytes, at + 4);
+    if (flags & 0x10) at = afterFilters(bytes, at);
+    if (at < 0) return -1;
+    if (flags & 0x20 && (at >= bytes.length || bytes[at++]! > 14)) return -1;
   }
   return -1;
 };

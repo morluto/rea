@@ -40,6 +40,8 @@ let
     passthru.vm = import ./test-home-manager-vm.nix {
       inherit
         pkgs
+        rea
+        source
         enabled
         disabled
         selected
