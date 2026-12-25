@@ -62,6 +62,19 @@ const readFixtureHeader = async (bytes: Buffer) => {
   return result.value;
 };
 
+const readFixtureFully = async (bytes: Buffer) => {
+  const { provider, path } = await providerAt(bytes);
+  const result = await provider.inspect({ path, hash: "full" });
+  if (!result.ok) throw result.error;
+  return result.value;
+};
+
+const nonzeroPadding = (count: number, first: number) =>
+  `${String(count)} nonzero byte(s) in GGUF alignment padding, the first at offset ${String(first)}, were not decoded. GGUF pads with zero bytes.`;
+
+const paddingLimitations = (report: { readonly limitations: string[] }) =>
+  report.limitations.filter((line) => line.includes("alignment padding"));
+
 it("refuses a missing model file as the shared selected-file input refusal", async () => {
   const root = await createTestTempDirectory("rea-model-missing-");
   const provider = new ModelArtifactProvider();
@@ -581,6 +594,106 @@ it("keeps exact alignment padding between GGUF tensors at complete tensor ranges
   expect(
     report.limitations.some((line) => line.includes("unindexed byte(s)")),
   ).toBe(false);
+});
+
+it("keeps zero GGUF alignment padding at complete tensor ranges after a full read", async () => {
+  const fixture = ggufFixture();
+  expect(fixture.dataOffset).toBeGreaterThan(fixture.header.length);
+  const report = await readFixtureFully(
+    Buffer.concat([fixture.bytes, Buffer.alloc(14)]),
+  );
+  expect(report.coverage.tensor_ranges).toBe("complete");
+  expect(paddingLimitations(report)).toEqual([]);
+});
+
+it.each([
+  { where: "before the tensor data", first: "directory", at: 0 },
+  { where: "right after a tensor", first: "data", at: 16 },
+  { where: "right before the next tensor", first: "data", at: 31 },
+  { where: "right after the last tensor", first: "data", at: 50 },
+  { where: "at the end of the file", first: "data", at: 63 },
+])(
+  "discloses a nonzero GGUF padding byte $where after a full read",
+  async ({ first, at }) => {
+    const fixture = ggufFixture();
+    const bytes = Buffer.concat([fixture.bytes, Buffer.alloc(14)]);
+    const offset =
+      (first === "directory" ? fixture.header.length : fixture.dataOffset) + at;
+    expect(bytes[offset]).toBe(0);
+    bytes[offset] = 1;
+    const report = await readFixtureFully(bytes);
+    expect(paddingLimitations(report)).toEqual([nonzeroPadding(1, offset)]);
+    expect(report.coverage.tensor_ranges).toBe("partial");
+    expect(report.coverage.storage_sizes).toBe("complete");
+  },
+);
+
+it("counts nonzero GGUF padding across regions and names the first", async () => {
+  const fixture = ggufFixture();
+  const bytes = Buffer.concat([fixture.bytes, Buffer.alloc(14)]);
+  bytes.write("hidden", fixture.dataOffset + 20);
+  bytes.write("tail", fixture.dataOffset + 55);
+  const report = await readFixtureFully(bytes);
+  expect(paddingLimitations(report)).toEqual([
+    nonzeroPadding(10, fixture.dataOffset + 20),
+  ]);
+});
+
+it("counts nonzero GGUF padding split between two full-read chunks", async () => {
+  const chunk = 1024 * 1024;
+  const alignment = 4096;
+  const length = chunk - alignment + 16;
+  const fixture = ggufFixture({
+    alignment,
+    tensors: [
+      {
+        name: "large",
+        type: 0,
+        shape: [BigInt(length / 4)],
+        offset: 0n,
+        bytes: length,
+      },
+      {
+        name: "next",
+        type: 0,
+        shape: [4n],
+        offset: BigInt(chunk),
+        bytes: 16,
+      },
+    ],
+  });
+  const boundary = fixture.header.length + chunk;
+  expect(boundary).toBeGreaterThan(fixture.dataOffset + length);
+  expect(boundary).toBeLessThan(fixture.dataOffset + chunk);
+  fixture.bytes.fill(1, boundary - 1, boundary + 2);
+  const report = await readFixtureFully(fixture.bytes);
+  expect(paddingLimitations(report)).toEqual([nonzeroPadding(3, boundary - 1)]);
+});
+
+it("leaves GGUF alignment padding unread when only the header is hashed", async () => {
+  const fixture = ggufFixture();
+  fixture.bytes[fixture.dataOffset + 16] = 1;
+  const report = await readFixtureHeader(fixture.bytes);
+  expect(report.artifact.bytes_read).toBe(fixture.header.length);
+  expect(paddingLimitations(report)).toEqual([]);
+});
+
+it("checks GGUF padding before an unknown-length tensor but not after it", async () => {
+  const fixture = ggufFixture({
+    tensors: [
+      { name: "weight", type: 0, shape: [2n, 2n], offset: 0n, bytes: 16 },
+      { name: "future", type: 999, shape: [1n], offset: 32n, bytes: 4 },
+      { name: "last", type: 0, shape: [4n], offset: 64n, bytes: 16 },
+    ],
+  });
+  const bytes = Buffer.concat([fixture.bytes, Buffer.alloc(16)]);
+  bytes[fixture.dataOffset + 17] = 1;
+  bytes[fixture.dataOffset + 81] = 1;
+  const report = await readFixtureFully(bytes);
+  expect(paddingLimitations(report)).toEqual([
+    nonzeroPadding(1, fixture.dataOffset + 17),
+  ]);
+  expect(report.coverage.tensor_ranges).toBe("partial");
 });
 
 it("discloses a proven GGUF gap before an unknown-length tensor without naming later bytes", async () => {

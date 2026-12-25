@@ -748,6 +748,7 @@ const DIRECTORY_MEMBER_FORMATS: readonly ArtifactInventoryResult["manifest"]["ro
     "sqlite",
     "evtx",
     "nettrace",
+    "windows-minidump",
     "python-pyc",
   ];
 
@@ -882,6 +883,11 @@ const STANDALONE_FORMAT_READERS = {
     operation: "inspect_nettrace",
     rationale:
       "List the .NET runtime events recorded in this saved trace, with counts by provider and any events the recorder lost, without contacting a running process.",
+  },
+  "windows-minidump": {
+    operation: "inspect_windows_minidump",
+    rationale:
+      "List recorded threads, exception details, module names and present memory ranges from this saved dump.",
   },
   uefi: {
     operation: "inspect_uefi_firmware",

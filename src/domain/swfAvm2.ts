@@ -4,6 +4,7 @@ import {
   integerOperations,
   integerLiteral,
   isIntegerPush,
+  lookupLabel,
   numberOperations,
   operationCall,
 } from "./swfAvm2Values.js";
@@ -159,7 +160,11 @@ export const inferAvm2 = (
       );
     if (typeof conditional === "string") return conditional;
     const source = new ScriptExpressions(budget);
-    const branches = new Avm2Branches(source, !!limits.onFallthrough);
+    const branches = new Avm2Branches(
+      source,
+      pools.strings,
+      !!limits.onFallthrough,
+    );
     let scopes = conditional ? 2 : 0;
     const fail = (status: "malformed" | "unsupported"): never => {
       throw new ScriptStop(status, source.offset);
@@ -295,11 +300,7 @@ export const inferAvm2 = (
         if (base.scope && base.scope.id !== id) return fail("unsupported");
         const receiver = base.text;
         const notation = lexical("AVM2");
-        const lookup = name.lookup;
-        const label =
-          typeof lookup === "string"
-            ? `${id}, ${source.string(lookup).text}`
-            : `${notation}.qname(${id}, ${source.string(lookup.namespace).text}, ${source.string(lookup.name).text})`;
+        const label = lookupLabel(source, notation, id, name.lookup);
         const extra = values ? `, ${values}` : "";
         return `${notation}.${operation}(${receiver}, ${label}${extra})`;
       }
@@ -565,9 +566,18 @@ export const inferAvm2 = (
             source.stack.push({ text, scope });
             break;
           }
-          case 0x60:
-            source.push(lexical(typeReference().text), "lexical");
+          case 0x60: {
+            const id = input.uint();
+            const key = pools.lookupKeys?.get(id);
+            if (typeof key === "object" && "privateIndex" in key) {
+              limits.scopeAccess?.();
+              const notation = lexical("AVM2");
+              source.push(
+                `${notation}.getlex(${lookupLabel(source, notation, id, key)})`,
+              );
+            } else source.push(lexical(typeReference(id).text), "lexical");
             break;
+          }
           case 0x61:
           case 0x68:
             writeProperty(op);
@@ -666,6 +676,7 @@ export const inferAvm2 = (
               op === 0x63 ? input.uint() : op - 0xd4,
               branches.active,
               branches.singleGuardEnd,
+              branches.loopBodyEnd,
             );
             break;
           case 0x92:

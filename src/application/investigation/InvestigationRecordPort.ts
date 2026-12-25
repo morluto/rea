@@ -57,7 +57,14 @@ export interface UnknownRegistryPort {
     filters?: Pick<UnknownQuery, "status" | "severity" | "domain">,
   ): ResidualUnknown[];
   listUnknownsPage(query?: UnknownQuery): UnknownPage;
-  listUnresolvedUnknownIds(prefix: string): string[];
+  listUnknownsPageForRequest(
+    query: UnknownQuery,
+    signal: AbortSignal,
+  ): Promise<Result<UnknownPage, AnalysisError>>;
+  listUnresolvedUnknownIds(
+    prefix: string,
+    signal?: AbortSignal,
+  ): Promise<string[]>;
   verifyUnknownResolution(unknownId: string): Result<
     {
       readonly valid: boolean;
