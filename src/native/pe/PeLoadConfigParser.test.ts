@@ -577,3 +577,34 @@ it("reads the full callback allowance in bounded windows with the terminator", a
     (callbackCount + 1) * 8,
   );
 });
+
+it("rejects short readRange reads in load config handle inspection as read-coverage integrity failures", async () => {
+  const bytes = peLoadConfigImage({ bits: 64 });
+  const artifact = {
+    path: input.path,
+    sha256: "a".repeat(64),
+    bytes: bytes.length,
+  };
+  const source = bufferByteSource(bytes, 64);
+  for (const minOffset of [0, 0x200]) {
+    await expect(
+      parsePeLoadConfigFromHandle(
+        {
+          ...source,
+          sha256: artifact.sha256,
+          readRange: async (offset, length) => {
+            const slice = await source.readRange(offset, length);
+            return offset > minOffset
+              ? slice.subarray(0, Math.max(0, length - 1))
+              : slice;
+          },
+        },
+        artifact,
+        input,
+      ),
+    ).rejects.toMatchObject({
+      reason: "integrity",
+      integrityCheck: "read-coverage",
+    });
+  }
+});
