@@ -551,42 +551,63 @@ workspaceCliTest.skipIf(process.platform === "win32")(
       throw cause;
     }
 
+    await Promise.all([
+      workspace.write("sample file.txt", ""),
+      workspace.write("yarrow.txt", ""),
+      workspace.write("inspect-byte-entry.txt", ""),
+      workspace.write("--nonexistent-file.txt", ""),
+      workspace.write(
+        "completion.zsh",
+        `
+rea() { "$REA_TEST_NODE" "$REA_TEST_DISPATCHER" "$@"; }
+autoload -Uz compinit
+compinit -i -D
+hook=$(rea completions zsh) && eval "$hook" || exit 1
+report_completion() {
+  local -a tokens=( "\${(@Q)\${(z)BUFFER}}" )
+  print -r -- "REA_TAB:\${(j:|:)tokens}:END"
+  BUFFER=''
+  zle accept-line
+}
+zle -N report_completion
+bindkey -e
+bindkey '^X' report_completion
+PS1='rea-test-ready> '
+RPS1=''
+`,
+      ),
+    ]);
+
     const result = await processes.run(
       "zsh",
       [
         "-f",
         "-c",
         `
-rea() { "$REA_TEST_NODE" "$REA_TEST_DISPATCHER" "$@"; }
-autoload -Uz compinit
-compinit -i -D
-hook=$(rea completions zsh) && eval "$hook" || exit 1
-_files() { print -r -- "file-fallback"; }
-_describe() { print -rl -- "\${completions[@]}"; }
-print -r -- "path:"
-words=(rea inspect-byte-entropy sam)
-CURRENT=3
-_incur_complete_rea
-print -r -- "format:"
-words=(rea inspect-byte-entropy --format y)
-CURRENT=4
-_incur_complete_rea
-print -r -- "command:"
-words=(rea inspect-byte-ent)
-CURRENT=2
-_incur_complete_rea
-print -r -- "flag:"
-words=(rea inspect-byte-entropy --nonexistent)
-CURRENT=3
-_incur_complete_rea
-print -r -- "done"
+zmodload zsh/zpty || exit 1
+zpty rea_session zsh -f || exit 1
+trap 'zpty -d rea_session' EXIT
+zpty -w rea_session 'source ./completion.zsh'
+zpty -r rea_session output '*rea-test-ready> ' || exit 1
+for input in "$@"; do
+  # Tab completes, then Ctrl-X reports the parsed line without running it.
+  zpty -w -n rea_session "$input"$'\\t\\x18'
+  zpty -r rea_session output '*REA_TAB:*:END' || exit 1
+  print -r -- "\${\${output##*REA_TAB:}%:END}"
+done
 `,
+        "zsh",
+        "rea inspect-byte-entropy sam",
+        "rea inspect-byte-entropy --format y",
+        "rea inspect-byte-ent",
+        "rea inspect-byte-entropy --nonexistent",
       ],
       {
         cwd: workspace.root,
         env: {
           ...process.env,
           ...workspace.environment,
+          TERM: "xterm",
           REA_LOG_LEVEL: "silent",
           REA_TEST_NODE: process.execPath,
           REA_TEST_DISPATCHER: resolve("scripts/rea.mjs"),
@@ -595,9 +616,12 @@ print -r -- "done"
     );
     expect(result.exitCode, result.stderr).toBe(0);
     expect(result.stderr).toBe("");
-    expect(result.stdout).toMatch(
-      /^path:\nfile-fallback\nformat:\nyaml\ncommand:\ninspect-byte-entropy:[^\n]+\nflag:\ndone\n$/u,
-    );
+    expect(result.stdout.trimEnd().split("\n")).toEqual([
+      "rea|inspect-byte-entropy|sample file.txt",
+      "rea|inspect-byte-entropy|--format|yaml",
+      "rea|inspect-byte-entropy",
+      "rea|inspect-byte-entropy|--nonexistent",
+    ]);
   },
 );
 
