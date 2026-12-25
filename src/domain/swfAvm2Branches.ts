@@ -93,6 +93,7 @@ export class Avm2Branches {
 
   constructor(
     readonly source: ScriptExpressions,
+    readonly strings: readonly string[],
     readonly allowEnd = false,
   ) {}
 
@@ -125,6 +126,7 @@ export class Avm2Branches {
     )?.enclosing;
     this.#switch = new Avm2Switch(
       this.source,
+      this.strings,
       input,
       loop?.test,
       this.#switch,

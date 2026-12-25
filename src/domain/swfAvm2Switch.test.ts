@@ -20,6 +20,54 @@ const infer = (code: readonly number[]) => {
   return abc.methods[0]!.reconstruction;
 };
 
+const switchPositions = (first: number[], second: number[]) => [
+  0xd1,
+  ...table(10 + first.length + second.length, 8 + first.length),
+  ...first,
+  0x26,
+  0x48,
+  ...second,
+  0x27,
+  0x48,
+];
+
+it.each([
+  [0xf0, 0x80, 1],
+  [0xf1, 2, 0xf0, 3],
+  [0xef, 1, 1, 0, 2],
+])("reads debug records outside switch targets %#", (...positions) => {
+  const expected = infer(switchPositions([], []));
+  expect(expected.status).toBe("inferred");
+  expect(infer(switchPositions(positions, []))).toEqual(expected);
+  expect(infer(switchPositions([], positions))).toEqual(expected);
+  expect(infer(switchPositions(positions, positions))).toEqual(expected);
+});
+
+it.each([
+  [[0xf0], "malformed"],
+  [[0xf0, 0x80], "malformed"],
+  [[0xf1, 0], "malformed"],
+  [[0xf1, 3], "malformed"],
+  [[0xef, 1, 1, 0], "malformed"],
+  [[0xf0, 1, 0x26], "unsupported"],
+  [[0x02, 0xf0, 1], "unsupported"],
+] as const)("checks each gap up to its case boundary %#", (gap, status) => {
+  expect(infer(switchPositions([...gap], [])).status).toBe(status);
+  expect(infer(switchPositions([], [...gap])).status).toBe(status);
+});
+
+it("reports the case target inside a position record", () => {
+  const cut = [0xf0, 0x81];
+  expect(infer(switchPositions(cut, []))).toEqual({
+    status: "malformed",
+    offset: 11,
+  });
+  expect(infer(switchPositions([], cut))).toEqual({
+    status: "malformed",
+    offset: 13,
+  });
+});
+
 it("resolves lookupswitch offsets from the opcode and skips only dead jumps to the epilogue", () => {
   const code = [
     0xd1,
