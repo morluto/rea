@@ -98,6 +98,16 @@ describe("rankCatalogToolMatches", () => {
     ).toEqual(["zebra_decompile", "alpha_pseudo"]);
   });
 
+  it("compares names case-insensitively and returns the registered spelling", () => {
+    const tools = [
+      createSearchableCatalogTool("alpha_helper", "Decompile a saved result."),
+      createSearchableCatalogTool("zebraDecompile", undefined),
+    ];
+    expect(rankCatalogToolMatches(tools, ["decompile"], "all")).toEqual([
+      "zebraDecompile",
+      "alpha_helper",
+    ]);
+  });
   it("ranks any-word fallback by matched word count, then name matches, then alphabetical", () => {
     expect(
       rankCatalogToolMatches(

@@ -33,6 +33,7 @@ import {
   workflowGit as git,
   workflowFixtureEnvironment,
 } from "../../support/workflowGit.js";
+import { packageScriptNames } from "../../support/workflowSteps.js";
 
 async function commit(directory: string) {
   await git(directory, ["add", "."]);
@@ -503,6 +504,20 @@ it("routes offline MCP bindings to their hosted verifier lanes", async () => {
     web_source_map: false,
   });
 });
+
+it.each([
+  ["src/server/javascriptRecoveryToolBindings.ts", true],
+  ["src/cli/javascriptRecoveryCommands.ts", true],
+  ["src/server/webSourceLocationToolBindings.ts", false],
+])(
+  "JavaScript recovery verifier selection for %s is %s",
+  async (path, expected) => {
+    expect(await classifyPaths([path])).toMatchObject({
+      tier: "fast",
+      javascript_recovery: expected,
+    });
+  },
+);
 
 it("reuses only scheduled qualification and preserves every explicit full request", async () => {
   const { directory, base } = await fixture();
@@ -1799,7 +1814,7 @@ it("retains native Inspector verification on every documented package host", asy
   const inspector = "node scripts/verify/inspector/runtime-observation.mjs";
   const packageSteps = workflow.jobs["package-e2e"].steps;
   const verifyPackage = packageSteps.findIndex(
-    ({ run }) => run === "npm run verify:package",
+    ({ run }) => run === "node --run verify:package",
   );
   expect(verifyPackage).toBeGreaterThanOrEqual(0);
   expect(packageSteps[verifyPackage]?.if).toBeUndefined();
@@ -2812,8 +2827,8 @@ it("never runs a manual-only verifier from an automatic workflow", async () => {
     const command = commands.pop() ?? "";
     for (const [, file] of command.matchAll(/\b(scripts\/[\w./-]+\.mjs)\b/g))
       if (file) files.add(file);
-    for (const [, script] of command.matchAll(/npm run ([\w:.-]+)/g)) {
-      if (!script || seen.has(script)) continue;
+    for (const script of packageScriptNames(command)) {
+      if (seen.has(script)) continue;
       seen.add(script);
       const body = scripts[script];
       if (body) commands.push(body);

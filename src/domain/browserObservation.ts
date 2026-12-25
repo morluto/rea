@@ -137,6 +137,13 @@ export interface BrowserObservationEndpoint {
   readonly recorded: string;
 }
 
+export const browserTargetIdSchema = z
+  .string()
+  .min(1)
+  .describe(
+    "Exact CDP target identifier selected from the endpoint's target listing.",
+  );
+
 export const browserObservationEndpointSchema = declaredCheckedPattern(
   z.string().min(1),
   EXPLICIT_PORT_ENDPOINT_PATTERN,
@@ -227,7 +234,7 @@ export const listBrowserTargetsInputSchema = z.strictObject({
 
 const inspectWebPageInputFacts = {
   ...browserInput,
-  target_id: z.string().min(1),
+  target_id: browserTargetIdSchema,
   command_timeout_ms: webRuntimeCommandTimeoutSchema,
   observation_ms: z.int().min(0).default(500),
   include_accessibility_text: z.boolean().default(false),
