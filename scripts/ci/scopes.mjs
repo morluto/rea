@@ -987,6 +987,7 @@ const PATH_SCOPES = {
     "tests/conformance/android/**",
     "tests/fixtures/android/static-initializers/**",
     "tests/fixtures/android/direct-invokes/**",
+    "tests/fixtures/android/jna-bindings/**",
     "tests/fixtures/android/external-invokes/**",
   ],
   website: [
