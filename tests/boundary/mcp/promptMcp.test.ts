@@ -800,86 +800,98 @@ it.each(["replacement", "shutdown"])(
 );
 
 describe("guided prompt completion lifecycle", () => {
-  it("cancels a procedure completion after the provider returns its inventory", async () => {
-    const controller = new AbortController();
-    const readLastName = vi.fn(() => "last-procedure");
-    const inventory = ok({
-      ...createAnalysisExecution([], createFixtureProviderIdentity()),
-      result: [
-        ...Array.from({ length: 5_999 }, (_, index) => ({
-          address: `0x${index.toString(16)}`,
-          value: `procedure-${index}`,
-        })),
-        {
-          address: "0xffff",
-          get value() {
-            return readLastName();
-          },
-        },
-      ],
-    });
-    let cancellation: NodeJS.Immediate | undefined;
-    const server = new EvidenceMcpServer(
-      { name: "procedure-completion-cancellation", version: "1" },
-      {},
-      undefined,
-      createToolResultDelivery(STDIO_DEFAULT_MAX_BUFFER_SIZE),
-    );
-    server.enableRequestTracking();
-    registerGuidedPrompts(server, {
-      execute() {
-        if (cancellation === undefined)
-          cancellation = setImmediate(() => controller.abort());
-        return Promise.resolve(inventory);
-      },
-    });
-    const client = new Client(
-      { name: "procedure-completion-client", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    retainPromptResources(client, server);
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
-    const clientSend = vi.spyOn(clientTransport, "send");
-    const serverSend = vi.spyOn(serverTransport, "send");
-
-    try {
-      await expect(
-        client.complete(
-          {
-            ref: { type: "ref/prompt", name: "investigate_feature" },
-            argument: { name: "procedure", value: "last-procedure" },
-          },
-          { signal: controller.signal },
-        ),
-      ).rejects.toMatchObject({
-        code: "REQUEST_TIMEOUT",
-        message: expect.stringContaining("AbortError"),
+  it.each(["procedure", "document"] as const)(
+    "cancels a %s completion after the provider returns its inventory",
+    async (kind) => {
+      const controller = new AbortController();
+      const lastName = `last-${kind}`;
+      const readLastName = vi.fn(() => lastName);
+      const names = Array.from(
+        { length: 6_000 },
+        (_, index) => `${kind}-${index}`,
+      );
+      Object.defineProperty(names, names.length - 1, { get: readLastName });
+      const inventory = ok({
+        ...createAnalysisExecution([], createFixtureProviderIdentity()),
+        result:
+          kind === "document"
+            ? names
+            : Array.from({ length: names.length }, (_, index) => ({
+                address: `0x${index.toString(16)}`,
+                get value() {
+                  return names[index]!;
+                },
+              })),
       });
-      const request = clientSend.mock.calls[0]?.[0];
-      expect(request).toMatchObject({ method: "completion/complete" });
-      expect(await server.drainRequests()).toBe(true);
-      expect(readLastName).not.toHaveBeenCalled();
-      expect(
-        serverSend.mock.calls.some(
-          ([message]) =>
-            request !== undefined &&
-            "id" in request &&
-            "id" in message &&
-            "result" in message &&
-            message.id === request.id,
-        ),
-      ).toBe(false);
-      expect(await complete(client, "procedure", "last-procedure")).toEqual([
-        "last-procedure",
-      ]);
-      expect(readLastName).toHaveBeenCalled();
-    } finally {
-      if (cancellation !== undefined) clearImmediate(cancellation);
-    }
-  });
+      let cancellation: NodeJS.Immediate | undefined;
+      const server = new EvidenceMcpServer(
+        { name: `${kind}-completion-cancellation`, version: "1" },
+        {},
+        undefined,
+        createToolResultDelivery(STDIO_DEFAULT_MAX_BUFFER_SIZE),
+      );
+      server.enableRequestTracking();
+      registerGuidedPrompts(server, {
+        execute(operation) {
+          expect(operation).toBe(
+            kind === "document" ? "list_documents" : "list_procedures",
+          );
+          if (cancellation === undefined)
+            cancellation = setImmediate(() => controller.abort());
+          return Promise.resolve(inventory);
+        },
+      });
+      const client = new Client(
+        { name: `${kind}-completion-client`, version: "1" },
+        { jsonSchemaValidator: createMcpSchemaValidation() },
+      );
+      const [clientTransport, serverTransport] =
+        InMemoryTransport.createLinkedPair();
+      retainPromptResources(client, server);
+      await server.connect(serverTransport);
+      await client.connect(clientTransport);
+      const clientSend = vi.spyOn(clientTransport, "send");
+      const serverSend = vi.spyOn(serverTransport, "send");
+
+      try {
+        const outcome = await client
+          .complete(
+            {
+              ref: { type: "ref/prompt", name: "investigate_feature" },
+              argument: { name: kind, value: lastName },
+            },
+            { signal: controller.signal },
+          )
+          .then(
+            (reply) => reply,
+            (cause: unknown) => cause,
+          );
+        const request = clientSend.mock.calls[0]?.[0];
+        expect(request).toMatchObject({ method: "completion/complete" });
+        expect(await server.drainRequests()).toBe(true);
+        expect(readLastName).not.toHaveBeenCalled();
+        expect(outcome).toMatchObject({
+          code: "REQUEST_TIMEOUT",
+          message: expect.stringContaining("AbortError"),
+        });
+        await client.ping();
+        expect(await complete(client, kind, lastName)).toEqual([lastName]);
+        expect(readLastName).toHaveBeenCalled();
+        expect(
+          serverSend.mock.calls.some(
+            ([message]) =>
+              request !== undefined &&
+              "id" in request &&
+              "id" in message &&
+              "result" in message &&
+              message.id === request.id,
+          ),
+        ).toBe(false);
+      } finally {
+        if (cancellation !== undefined) clearImmediate(cancellation);
+      }
+    },
+  );
 
   it("survives a cancelled completion and ignores its late result", async () => {
     let calls = 0;

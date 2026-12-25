@@ -18,7 +18,6 @@ import { currentMcpRequestSignal } from "./ErrorEvidenceTransport.js";
 import { parseArtifactInventoryEvidence } from "../domain/artifactInventoryEvidence.js";
 import { EvidenceIntegrityError } from "../domain/evidenceErrors.js";
 
-const documentListSchema = z.array(z.string().min(1));
 const providerStatusSchema = z.object({
   analysis_provider_candidates: z.array(
     z.object({ provider: z.object({ id: z.string().min(1) }) }),
@@ -61,28 +60,38 @@ export const createPromptCompletionSource = (
         context?.arguments?.document,
         matchesPrefix,
       );
-    const candidates =
-      kind === "document"
-        ? await documentCandidates(analysis, session)
-        : await providerCandidates(session);
+    if (kind === "document")
+      return documentMatches(analysis, session, matchesPrefix);
+    const candidates = await providerCandidates(session);
     return uniqueSorted(candidates.filter(matchesPrefix));
   },
 });
 
-const documentCandidates = async (
+const documentMatches = async (
   analysis: AnalysisOperationPort,
   session: BinarySessionPort | undefined,
+  matchesPrefix: (candidate: string) => boolean,
 ): Promise<readonly string[]> => {
+  const signal = currentMcpRequestSignal();
   const result = await completionInventoryLookup(
     analysis,
     session,
     "list_documents",
     {},
   );
-  if (result === undefined) return [];
-  if (!result.ok) return [];
-  const parsed = documentListSchema.safeParse(result.value.result);
-  return parsed.success ? parsed.data : [];
+  if (isAborted(signal) || !result?.ok || !Array.isArray(result.value.result))
+    return [];
+  const matches: string[] = [];
+  let scanned = 0;
+  for (const document of result.value.result) {
+    if (signal !== undefined && ++scanned % COMPLETION_SCAN_BATCH_SIZE === 0) {
+      await yieldToEventLoop();
+      if (isAborted(signal)) return [];
+    }
+    if (typeof document !== "string" || document.length === 0) return [];
+    if (matchesPrefix(document)) matches.push(document);
+  }
+  return isAborted(signal) ? [] : uniqueSorted(matches);
 };
 
 const procedureMatches = async (
