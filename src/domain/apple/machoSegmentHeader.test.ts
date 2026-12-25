@@ -54,8 +54,10 @@ it.each(formats)(
       ).toEqual({
         ok: false,
         error: {
-          kind: "malformed",
-          message: expect.stringContaining("truncated"),
+          kind: "truncated",
+          message: expect.stringContaining(
+            `${String(length)} bytes available, ${String(headerSize)} required`,
+          ),
         },
       });
     expect(backing.equals(before)).toBe(true);
