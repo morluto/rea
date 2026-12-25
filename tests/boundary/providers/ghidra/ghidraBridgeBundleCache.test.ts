@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { beforeEach, describe, expect, it } from "vitest";
 
+import { ghidraBridgeBundleCacheDirectory } from "../../../../src/filesystem/cacheDirectory.js";
 import { GhidraBridgeBundleCache } from "../../../../src/ghidra/GhidraBridgeBundleCache.js";
 import { createTestArtifactResourceScope } from "../../../fixtures/artifactResourceScope.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
@@ -33,6 +34,7 @@ describe.skipIf(process.platform === "win32")(
   () => {
     let root: string;
     let cacheRoot: string;
+    let environment: NodeJS.ProcessEnv;
     let sessions = 0;
 
     const file = (...parts: string[]) => join(root, ...parts);
@@ -40,12 +42,6 @@ describe.skipIf(process.platform === "win32")(
       await mkdir(join(path, ".."), { recursive: true });
       await writeFile(path, content);
     };
-    const cache = (environment: NodeJS.ProcessEnv = {}) =>
-      new GhidraBridgeBundleCache({
-        HOME: root,
-        XDG_CACHE_HOME: file("cache"),
-        ...environment,
-      });
     const session = async () => {
       const configRoot = file("sessions", String(sessions++), "config");
       await mkdir(join(configRoot, "ghidra", RELEASE), { recursive: true });
@@ -80,9 +76,9 @@ describe.skipIf(process.platform === "win32")(
         ),
       );
     };
-    const open = async (selected = cache()) => {
+    const open = async () => {
       const input = await session();
-      const publish = await selected.restore(
+      const publish = await new GhidraBridgeBundleCache(environment).restore(
         input,
         createTestArtifactResourceScope(),
       );
@@ -102,7 +98,11 @@ describe.skipIf(process.platform === "win32")(
 
     beforeEach(async () => {
       root = await createTestTempDirectory("rea-ghidra-bundles-");
-      cacheRoot = file("cache", "rea", "ghidra-bridge");
+      environment = { HOME: root, XDG_CACHE_HOME: file("cache") };
+      cacheRoot = ghidraBridgeBundleCacheDirectory(
+        environment,
+        process.platform,
+      );
       await write(file("ghidra/Ghidra/application.properties"), "version=1");
       await write(file("ghidra/Ghidra/Features/Base/lib/Base.jar"), "jar");
       await write(file("jdk/release"), "JAVA_VERSION=25");
@@ -209,9 +209,8 @@ describe.skipIf(process.platform === "win32")(
     });
 
     it("leaves an unusable cache location to a normal compile", async () => {
-      await write(file("occupied"), "a file");
-      const selected = cache({ XDG_CACHE_HOME: file("occupied") });
-      const { input, publish } = await open(selected);
+      await write(cacheRoot, "a file");
+      const { input, publish } = await open();
       expect(publish).toBeUndefined();
       expect(await restored(input.configRoot)).toBeUndefined();
     });
