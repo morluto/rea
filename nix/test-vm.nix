@@ -130,11 +130,64 @@ let
     profile rollback
     verify ${package}
   '';
+  removal = pkgs.writeShellScript "rea-profile-removal" ''
+    set -euo pipefail
+    trap 'echo "REA profile removal failed at line $LINENO" >&2' ERR
+    test "$(id -u)" != 0
+    export XDG_STATE_HOME="$HOME/profile state"
+    profile() {
+      nix --offline --extra-experimental-features "nix-command flakes" \
+        --option use-xdg-base-directories true profile "$@"
+    }
+    run() {
+      env -i HOME="$HOME" XDG_STATE_HOME="$XDG_STATE_HOME" PATH=/no-ambient-tools "$@"
+    }
+    profile add ${package}
+    profile list --json | jq -e '.elements | keys == ["rea-agents"]'
+    cli="$XDG_STATE_HOME/nix/profile/bin/rea-agents"
+    test "$cli" -ef ${package}/bin/rea-agents
+    echo '{"mcpServers":{"other":{"command":"other-tool","args":["keep"]}}}' > .claude.json
+    mkdir -p .codex .cursor
+    cp .claude.json .cursor/mcp.json
+    printf '%s\n' '[mcp_servers.other]' 'command = "other-tool"' > .codex/config.toml
+    run "$cli" setup --client claude_code --client codex --client cursor --skill=false --yes --json > setup.json
+    jq -e '.status == "ready"' setup.json
+    for file in .claude.json .cursor/mcp.json; do
+      jq -e --arg cli "$cli" '.mcpServers.rea | .command == $cli and .args == ["mcp"]' "$file"
+    done
+    grep -Fx "command = \"$cli\"" .codex/config.toml
+    sha256sum .claude.json .codex/config.toml .cursor/mcp.json > configs
+    uninstall() {
+      run "$1" uninstall --json > removal.json
+      jq -e --arg status "$2" '
+        .status == "complete" and
+        ([.items[] | select(.name == "claude_code" or .name == "codex" or .name == "cursor")
+          | select(.status == $status) | .name] | sort) == ["claude_code", "codex", "cursor"]
+      ' removal.json
+    }
+
+    profile remove rea-agents
+    test ! -e "$cli"
+    uninstall ${package}/bin/rea retained
+    sha256sum -c configs
+    profile rollback
+    test "$cli" -ef ${package}/bin/rea-agents
+    uninstall "$cli" removed
+    for file in .claude.json .cursor/mcp.json; do
+      jq -e '.mcpServers == {other: {command: "other-tool", args: ["keep"]}}' "$file"
+    done
+    grep -Fx '[mcp_servers.other]' .codex/config.toml
+    grep -Fx 'command = "other-tool"' .codex/config.toml
+    if grep -Fq '[mcp_servers.rea]' .codex/config.toml; then exit 1; fi
+    uninstall "$cli" skipped
+    profile remove rea-agents
+    test ! -e "$cli"
+  '';
 in
 pkgs.testers.runNixOSTest {
   name = "rea";
   requiredFeatures.kvm = false;
-  globalTimeout = 2160;
+  globalTimeout = 2460;
   nodes.machine = {
     imports = [ rea.nixosModules.default ];
     programs.rea.enable = true;
@@ -144,6 +197,7 @@ pkgs.testers.runNixOSTest {
       packages = [ package ];
     };
     users.users.generationuser.isNormalUser = true;
+    users.users.removaluser.isNormalUser = true;
     networking.useDHCP = false;
     environment.systemPackages = [ pkgs.jq ];
     virtualisation = {
@@ -151,6 +205,7 @@ pkgs.testers.runNixOSTest {
         smoke
         userSmoke
         generations
+        removal
       ];
       cores = 3;
       memorySize = 3072;
@@ -168,6 +223,7 @@ pkgs.testers.runNixOSTest {
     machine.succeed("su - tester -c ${smoke}", timeout=timedelta(minutes=15))
     machine.succeed("su - profileuser -c ${userSmoke}", timeout=timedelta(minutes=5))
     machine.succeed("su - generationuser -c ${generations}", timeout=timedelta(minutes=15))
+    machine.succeed("su - removaluser -c ${removal}", timeout=timedelta(minutes=8))
     machine.succeed("test ! -e /root/.claude.json")
   '';
 }
