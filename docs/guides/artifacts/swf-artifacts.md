@@ -1034,9 +1034,13 @@ and [`DefineBitsLossless2`](https://open-flash.github.io/mirrors/swf-spec-19.pdf
 `bitmap_format: 5` gives one four-byte record per pixel. With
 `bitmap_format: 3`, each pixel selects one of up to 256 palette entries.
 REA skips padding at the end of each row and keeps the original tag
-if a pixel refers outside the palette. Both formats produce an
-RGB or RGBA PNG in the same definition order as embedded images. For
-RGBA pixels, REA reverses premultiplication and rounds to the nearest
+if a pixel refers outside the palette. The older `DefineBitsLossless`
+also supports `bitmap_format: 4` (RGB555). REA scales each five-bit
+channel to the nearest eight-bit value and omits row padding.
+
+All three formats produce an RGB or RGBA PNG in the same definition
+order as embedded images. For RGBA pixels, REA reverses
+premultiplication and rounds to the nearest
 channel value. A fully transparent pixel becomes transparent black.
 
 A generated PNG reports `conversion: "png"` and no physical
