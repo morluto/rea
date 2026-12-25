@@ -381,23 +381,26 @@ export class IdaSessionClient implements AnalysisClient {
     );
   }
 
+  #executionRefusal(
+    operation: AnalysisOperation,
+    signal: AbortSignal | undefined,
+  ) {
+    if (this.#closed || this.#closing)
+      return new AnalysisProtocolError(
+        "IDA session is closing or closed; reopen the target.",
+      );
+    return isAborted(signal) ? cancelledBy(operation, signal) : undefined;
+  }
+
   async #execute(
     operation: AnalysisOperation,
     parameters: Readonly<Record<string, JsonValue>>,
     options?: ExecutionOptions,
     readyOnly = false,
   ) {
-    const validation =
-      operation === "health" ? undefined : await import("./IdaInput.js");
-    if (this.#closed || this.#closing)
-      return err(
-        new AnalysisProtocolError(
-          "IDA session is closing or closed; reopen the target.",
-        ),
-      );
-    if (isAborted(options?.signal))
-      return err(cancelledBy(operation, options?.signal));
-    if (validation !== undefined) {
+    const refusal = this.#executionRefusal(operation, options?.signal);
+    if (refusal !== undefined) return err(refusal);
+    if (operation !== "health") {
       const unavailableReason = isIdaOperation(operation)
         ? idaOperationUnavailableReason(
             operation,
@@ -412,7 +415,10 @@ export class IdaSessionClient implements AnalysisClient {
             unavailableReason,
           ),
         );
-      const parsed = validation.parseIdaInput(operation, parameters);
+      const { parseIdaInput } = await import("./IdaInput.js");
+      const interrupted = this.#executionRefusal(operation, options?.signal);
+      if (interrupted !== undefined) return err(interrupted);
+      const parsed = parseIdaInput(operation, parameters);
       if (!parsed.ok) return parsed;
       parameters = parsed.value;
     }

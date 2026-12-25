@@ -472,6 +472,28 @@ describe("CLI startup imports", () => {
     expect(imports).toEqual(new Set(["artifact-session"]));
   });
 
+  it("refuses closed, cancelled and unavailable IDA calls without loading input contracts", async () => {
+    const resolved = await resolvedPackages(
+      evaluate(`
+      import assert from "node:assert/strict";
+      import { IdaSessionClient } from "./dist/ida/IdaSessionClient.js";
+      const client = new IdaSessionClient({ protocol: "native", mode: "attached" }, {}, { close: async () => {} });
+      const refusal = async (operation, signal) => (await client.execute(operation, {}, { signal })).error?._tag;
+      assert.equal(await refusal("list_documents", AbortSignal.abort()), "AnalysisCancelledError");
+      assert.equal(await refusal("read_bytes"), "AnalysisCapabilityUnavailableError");
+      assert.equal(await refusal("resolve_containing_procedure"), "AnalysisCapabilityUnavailableError");
+      assert.equal((await client.close()).ok, true);
+      assert.equal(await refusal("list_documents"), "AnalysisProtocolError");
+    `),
+      [
+        ...DEFERRED_IMPORTS,
+        { name: "ida-input", path: "/dist/ida/IdaInput.js" },
+      ],
+    );
+    expect(resolved).not.toContain("ida-input");
+    expect(resolved).not.toContain("tool-contracts");
+  });
+
   it("checks one-shot input and a missing target without loading the full catalog", async () => {
     const target = join(
       await createTestTempDirectory("rea-startup-target-"),
