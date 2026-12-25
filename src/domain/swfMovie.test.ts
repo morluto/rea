@@ -923,6 +923,37 @@ it("retains the original DefineBits payload if the table is missing or invalid",
   }
 });
 
+it.each([1, 2])(
+  "checks every value of a shared %i-byte quantization table",
+  (width) => {
+    const { tables, scans } = splitJpeg();
+    const raw = sharedPhoto(scans);
+    const values = Buffer.alloc(64 * width, 1);
+    if (width === 2) {
+      values[0] = 0;
+      values[3] = 0;
+    }
+    const photo = () => {
+      const shared = Buffer.concat([
+        tables.subarray(0, -2),
+        Buffer.of(0xff, 0xdb, 0, values.length + 3, width === 1 ? 1 : 0x11),
+        values,
+        Buffer.of(0xff, 0xd9),
+      ]);
+      return firstImage(swfMovie([swfTag(8, shared), swfTag(6, raw)]));
+    };
+    expect(photo().metadata.conversion).toBe("jpeg");
+    for (const index of [0, 31, 63]) {
+      const from = index * width;
+      values.fill(0, from, from + width);
+      const entry = photo();
+      expect(entry.metadata.conversion).toBe("malformed");
+      expect(entry.bytes.equals(raw)).toBe(true);
+      values.fill(1, from, from + width);
+    }
+  },
+);
+
 const huffmanPhoto = (counts: number[]) => {
   const { tables, scans } = splitJpeg();
   const raw = sharedPhoto(scans);

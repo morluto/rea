@@ -26,7 +26,13 @@ const completeTables = (bytes: Buffer, marker: number) => {
     const info = bytes[at++]!;
     if ((info & 15) > 3 || info > 0x13) return false;
     if (marker === 0xdb) {
-      at += info >>> 4 === 0 ? 64 : 128;
+      const width = info < 0x10 ? 1 : 2;
+      const end = at + 64 * width;
+      if (end > bytes.length) return false;
+      for (; at < end; at += width) {
+        if (bytes[at] === 0 && (width === 1 || bytes[at + 1] === 0))
+          return false;
+      }
     } else {
       if (at + 16 > bytes.length) return false;
       let symbols = 0;
