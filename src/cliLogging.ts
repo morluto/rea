@@ -87,14 +87,24 @@ export const cliOperationFailurePayload = (
   return undefined;
 };
 
-export const projectedCliOutcome = (value: unknown): CliOutcome => {
-  if (value instanceof CliOutcome) return value;
-  const projection = cliOperationFailurePayload(value);
-  return new CliOutcome(
-    value,
-    projection === undefined ? undefined : canonicalFailure(projection),
+export const cliAnalysisFailure = (
+  projection: AnalysisErrorProjection,
+  errorLabel?: string,
+): CliOutcome =>
+  new CliOutcome(
+    errorLabel === undefined
+      ? projection
+      : { error: errorLabel, ...projection },
+    canonicalFailure(projection),
   );
-};
+
+export const cliOutcomeFromProjection = (
+  result: Result<unknown, AnalysisErrorProjection>,
+  errorLabel?: string,
+): CliOutcome =>
+  result.ok
+    ? new CliOutcome(result.value)
+    : cliAnalysisFailure(result.error, errorLabel);
 
 export const cliOutcomeFromResult = (
   result: Result<unknown, CliCommandFailure>,
@@ -108,15 +118,8 @@ export const cliFailureOutcome = (
   failure: CliCommandFailure,
   errorLabel?: string,
 ): CliOutcome => {
-  if (failure instanceof AnalysisError) {
-    const projection = projectAnalysisError(failure);
-    return new CliOutcome(
-      errorLabel === undefined
-        ? projection
-        : { error: errorLabel, ...projection },
-      canonicalFailure(projection),
-    );
-  }
+  if (failure instanceof AnalysisError)
+    return cliAnalysisFailure(projectAnalysisError(failure), errorLabel);
   const projection = cliOperationFailurePayload(failure);
   return new CliOutcome(
     failure,
@@ -125,9 +128,6 @@ export const cliFailureOutcome = (
       : canonicalFailure(projection),
   );
 };
-
-export const isCliOperationFailure = (value: unknown): boolean =>
-  cliOperationFailurePayload(value) !== undefined;
 
 export const logCliCommand = <Value>(
   logger: Logger,
@@ -154,15 +154,6 @@ export const logCliResult = (
 ): Promise<CliOutcome> =>
   logCliOutcome(logger, command, async () =>
     cliOutcomeFromResult(await execute(), errorLabel),
-  );
-
-export const logProjected = (
-  logger: Logger,
-  command: string,
-  execute: () => Promise<unknown>,
-): Promise<CliOutcome> =>
-  logCliOutcome(logger, command, async () =>
-    projectedCliOutcome(await execute()),
   );
 
 export const logCliOutcome = async (

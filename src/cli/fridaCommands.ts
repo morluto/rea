@@ -1,10 +1,13 @@
-import { projectCliAnalysisResult } from "./projectCliAnalysisResult.js";
+import {
+  cliOutcomeFromProjection,
+  cliFailureOutcome,
+  type CliOutcome,
+} from "../cliLogging.js";
 import { z } from "zod";
 
 import { FridaInstrumentationService } from "../application/frida/FridaInstrumentationService.js";
 import type { FridaInstrumentationPort } from "../ports/frida/FridaInstrumentationPort.js";
 import { createFridaInstrumentationProvider } from "../composition/frida.js";
-import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { AnalysisInputError } from "../domain/analysisErrorCore.js";
 import { err, ok, type Result } from "../domain/result.js";
 import type {
@@ -82,7 +85,7 @@ export const registerFridaCommands = (
         "frida",
         contract.name,
         signal,
-      ).then(projectCliAnalysisResult);
+      ).then(cliOutcomeFromProjection);
   const listDevices = contractNamed(FRIDA_TOOL_CONTRACTS, "list_frida_devices");
   const listProcesses = contractNamed(
     FRIDA_TOOL_CONTRACTS,
@@ -182,12 +185,9 @@ export const registerFridaCommands = (
       },
     },
     (input, { signal, cliOptions: { target } }) => {
-      const refused = (
-        path: string,
-        message: string,
-      ): Promise<ReturnType<typeof projectAnalysisError>> =>
+      const refused = (path: string, message: string): Promise<CliOutcome> =>
         Promise.resolve(
-          projectAnalysisError(
+          cliFailureOutcome(
             new AnalysisInputError(instrumentContract.name, undefined, [
               { path: [path], reason: "invalid_value", message },
             ]),
@@ -224,7 +224,7 @@ export const registerFridaCommands = (
       const admitted = instrumentContract.inputSchema.safeParse(candidate);
       if (!admitted.success)
         return Promise.resolve(
-          projectAnalysisError(
+          cliFailureOutcome(
             analysisInputErrorFromIssues(
               instrumentContract.name,
               admitted.error.issues,
@@ -247,7 +247,7 @@ export const registerFridaCommands = (
         "frida",
         instrumentContract.name,
         signal,
-      ).then(projectCliAnalysisResult);
+      ).then(cliOutcomeFromProjection);
     },
   );
 };
