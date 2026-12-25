@@ -6,7 +6,6 @@ import {
   type CliOutcome,
   cliOutcomeFromResult,
   logCliOutcome,
-  projectedCliOutcome,
 } from "../cliLogging.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { AnalysisInputError } from "../domain/analysisErrorCore.js";
@@ -111,11 +110,10 @@ export const callerTargetPath = ({
 };
 
 export const projectCliResult = (
-  result: unknown,
+  outcome: CliOutcome,
   binding: Parameters<typeof projectCliInputFields>[1],
   outputSchema?: z.ZodType,
 ): CliOutcome => {
-  const outcome = projectedCliOutcome(result);
   if (outputSchema !== undefined && Object.keys(binding.flags).length > 0)
     recordCliResultControls(() =>
       cliResultControlsIn(
@@ -234,7 +232,6 @@ export const commandOptions = (
 
 export const registerContractCommand = <
   Contract extends ProjectedContract,
-  Value,
   CliOptions extends CliOptionShape = Record<never, z.ZodType>,
   Checks extends {
     readonly [Key in ContractField<Contract>]?: CliJsonInputCheck;
@@ -253,7 +250,7 @@ export const registerContractCommand = <
       z.output<Contract["inputSchema"]>,
       CliCheckedJsonInputs<Checks>
     >,
-  ) => Promise<Value>,
+  ) => Promise<CliOutcome>,
 ): void => {
   const description = describeContractCommand(contract, projection);
   const chosen = describeOperationChoices(description, projection);
