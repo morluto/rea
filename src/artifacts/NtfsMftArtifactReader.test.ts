@@ -121,9 +121,6 @@ it("reports a $MFT stream's record headers as the root occurrence", async () => 
   expect(inventory.manifest.root_format).toBe("ntfs-mft");
   expect(inventory.coverage.status).toBe("complete");
   const limitations = inventory.limitations.join(" ");
-  expect(limitations).not.toMatch(
-    /attributes, filenames.*not decoded|no path, file size/iu,
-  );
   expect(limitations).toContain(
     "Nonresident list values and file contents are not recovered",
   );

@@ -305,10 +305,7 @@ export const analysisErrorRemediationAction = (
       return analysisRefusalRemediation(refusal, callerLifetime);
     if (error.conformsToInputContract && error.remediationAction !== undefined)
       return error.remediationAction;
-    const mistakeRemediation = knownArgumentMistakeRemediation(
-      error.operation,
-      error.issues,
-    );
+    const mistakeRemediation = knownArgumentMistakeRemediation(error.issues);
     const baseAction =
       error.remediationAction ??
       renderInputSchemaRemediation(error.operation, MCP_INPUT_SCHEMA_SPELLING);

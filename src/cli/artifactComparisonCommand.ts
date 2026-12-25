@@ -1,3 +1,4 @@
+import { cliFailureOutcome } from "../cliLogging.js";
 import type { Logger } from "pino";
 
 import {
@@ -14,7 +15,6 @@ import { SESSION_TOOL_CONTRACTS } from "../contracts/sessionToolContracts.js";
 import { ARTIFACT_COMPARISON_PROVIDER } from "../domain/comparisonEvidenceIdentity.js";
 import type { Evidence } from "../domain/evidence.js";
 import { artifactComparisonInputSchema } from "../contracts/artifactComparisonContracts.js";
-import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import {
   analysisEvidenceDeliveryOptions,
   cliEvidenceDeliveryInputError,
@@ -57,7 +57,7 @@ export const registerArtifactComparisonCommand = (
         operation,
       });
       if (invalidDelivery !== undefined)
-        return projectAnalysisError(invalidDelivery);
+        return cliFailureOutcome(invalidDelivery);
       const resources = new ArtifactResourceScope();
       let sourceEvidence: readonly Evidence[] = [];
       const result = await finishAnalysisCommand(

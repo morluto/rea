@@ -30,6 +30,7 @@ const tablesOf = (rom: Buffer): NdsTables => {
     fat: slice(header.fat),
     arm9Overlays: slice(header.arm9_overlay_table),
     arm7Overlays: slice(header.arm7_overlay_table),
+    unreadableArea: rom.subarray(0x1000, 0x4000),
   };
 };
 
@@ -206,6 +207,30 @@ describe("DS ROM layout", () => {
     expect(layout.regions.map((region) => region.path)).toContain(
       "fat/00000.bin",
     );
+  });
+
+  it("reports nonzero bytes in the cartridge unreadable area", () => {
+    const rom = ndsRomFixture();
+    rom.write("HIDDEN", 0x1000, "latin1");
+    rom[0x3fff] = 1;
+    const layout = layoutOf(rom);
+    expect(layout.complete).toBe(false);
+    expect(layout.limitations).toEqual([
+      "7 nonzero byte(s) in the DS cartridge unreadable area, the first at offset 4096, were not exposed as entries.",
+    ]);
+  });
+
+  it("does not report declared bytes inside the cartridge unreadable area", () => {
+    const rom = ndsRomFixture();
+    rom.write("HIDDEN", 0x1000, "latin1");
+    rom[0x1006] = 1;
+    rom.writeUInt32LE(0x1000, 0x20);
+    rom.writeUInt32LE(6, 0x2c);
+    const layout = layoutOf(resealNdsHeader(rom));
+    expect(layout.complete).toBe(false);
+    expect(layout.limitations).toEqual([
+      "1 nonzero byte(s) in the DS cartridge unreadable area, the first at offset 4102, were not exposed as entries.",
+    ]);
   });
 
   it("reports a payload appended past the declared cartridge capacity", () => {

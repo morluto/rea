@@ -56,6 +56,7 @@ import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import {
   noProviderEffects,
   availableFixtureProvider,
+  createFixtureProviderIdentity,
   supportedFixtureTarget,
   observed,
 } from "../../fixtures/analysisExecution.js";
@@ -799,6 +800,87 @@ it.each(["replacement", "shutdown"])(
 );
 
 describe("guided prompt completion lifecycle", () => {
+  it("cancels a procedure completion after the provider returns its inventory", async () => {
+    const controller = new AbortController();
+    const readLastName = vi.fn(() => "last-procedure");
+    const inventory = ok({
+      ...createAnalysisExecution([], createFixtureProviderIdentity()),
+      result: [
+        ...Array.from({ length: 5_999 }, (_, index) => ({
+          address: `0x${index.toString(16)}`,
+          value: `procedure-${index}`,
+        })),
+        {
+          address: "0xffff",
+          get value() {
+            return readLastName();
+          },
+        },
+      ],
+    });
+    let cancellation: NodeJS.Immediate | undefined;
+    const server = new EvidenceMcpServer(
+      { name: "procedure-completion-cancellation", version: "1" },
+      {},
+      undefined,
+      createToolResultDelivery(STDIO_DEFAULT_MAX_BUFFER_SIZE),
+    );
+    server.enableRequestTracking();
+    registerGuidedPrompts(server, {
+      execute() {
+        if (cancellation === undefined)
+          cancellation = setImmediate(() => controller.abort());
+        return Promise.resolve(inventory);
+      },
+    });
+    const client = new Client(
+      { name: "procedure-completion-client", version: "1" },
+      { jsonSchemaValidator: createMcpSchemaValidation() },
+    );
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair();
+    retainPromptResources(client, server);
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    const clientSend = vi.spyOn(clientTransport, "send");
+    const serverSend = vi.spyOn(serverTransport, "send");
+
+    try {
+      await expect(
+        client.complete(
+          {
+            ref: { type: "ref/prompt", name: "investigate_feature" },
+            argument: { name: "procedure", value: "last-procedure" },
+          },
+          { signal: controller.signal },
+        ),
+      ).rejects.toMatchObject({
+        code: "REQUEST_TIMEOUT",
+        message: expect.stringContaining("AbortError"),
+      });
+      const request = clientSend.mock.calls[0]?.[0];
+      expect(request).toMatchObject({ method: "completion/complete" });
+      expect(await server.drainRequests()).toBe(true);
+      expect(readLastName).not.toHaveBeenCalled();
+      expect(
+        serverSend.mock.calls.some(
+          ([message]) =>
+            request !== undefined &&
+            "id" in request &&
+            "id" in message &&
+            "result" in message &&
+            message.id === request.id,
+        ),
+      ).toBe(false);
+      expect(await complete(client, "procedure", "last-procedure")).toEqual([
+        "last-procedure",
+      ]);
+      expect(readLastName).toHaveBeenCalled();
+    } finally {
+      if (cancellation !== undefined) clearImmediate(cancellation);
+    }
+  });
+
   it("survives a cancelled completion and ignores its late result", async () => {
     let calls = 0;
     const completionStart = phaseGate();

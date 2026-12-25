@@ -1,5 +1,3 @@
-import { toolPackForFamily } from "../contracts/mcpToolPacks.js";
-import type { ToolFamilyId } from "../contracts/toolFamilyIds.js";
 import { compareUtf16Strings } from "../domain/canonicalOrdering.js";
 
 export interface AdvertisedToolDescriptor {
@@ -10,8 +8,6 @@ export interface AdvertisedToolDescriptor {
 export interface AdvertisedToolCatalog {
   readonly tools: readonly AdvertisedToolDescriptor[];
   readonly discoveryAvailable: boolean;
-  readonly unloadedTools?: ReadonlySet<string>;
-  readonly excludedFamily?: ToolFamilyId;
 }
 
 export interface SearchableCatalogTool {
@@ -114,20 +110,6 @@ export const suggestAdvertisedTools = (
   if (words.length <= 1) return [];
   return rankCatalogToolMatches(searchable, words, "any", true).slice(0, limit);
 };
-
-export const formatDisabledMcpToolMessage = (
-  requested: string,
-  catalog: AdvertisedToolCatalog,
-): string | undefined => {
-  if (catalog.unloadedTools?.has(requested) === true)
-    return formatUnloadedMcpToolMessage(requested);
-  const family = catalog.excludedFamily;
-  if (family === undefined) return undefined;
-  return `Tool ${requested} disabled. This connection excludes the ${family} family. Ask the user before changing the tool selection. Add ${family} to their existing --tool-families list, or replace the selection with npx rea-agents@latest setup --client <id> --tool-pack ${toolPackForFamily(family)}. Save needed Evidence and restart the client.`;
-};
-
-const formatUnloadedMcpToolMessage = (requested: string): string =>
-  `MCP tool ${requested} is in scope but not loaded on this connection. Call discover_tools with names: [${JSON.stringify(requested)}] to load it and read its input schema, then call it again.`;
 
 export const formatUnknownMcpToolMessage = (
   requested: string,

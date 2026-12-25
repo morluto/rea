@@ -27,6 +27,7 @@ import {
   startBuildComputer,
 } from "../../fixtures/buildComputerMcp.js";
 import { callOk } from "../../support/mcp/toolResult.js";
+import { expectResultError } from "../../support/expectResultValue.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
@@ -134,7 +135,9 @@ it("reports a capture that fails before the app's window opens with its own mess
       report: async () => {},
     },
   );
-  const { path, failure } = await failureFile(refused);
+  const { path, failure } = await failureFile(
+    printedFailure(expectResultError(refused)),
+  );
   const { client } = await fakes({ env: { FAKE_REA_CAPTURE_FAILURE: path } });
   const id = await startBuildComputer(client, REQUEST);
   const { error } = await call(client, "start_build_capture", {
