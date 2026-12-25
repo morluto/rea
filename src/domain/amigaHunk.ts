@@ -462,6 +462,8 @@ class AmigaHunkParser {
   private readonly hunks: HunkDraft[] = [];
   private readonly units: UnitDraft[] = [];
   private readonly limitations: AmigaHunkLimitation[] = [];
+  private namePaddingBytes = 0;
+  private firstNamePadding: number | undefined;
   private readonly entries: AmigaHunkEntry[] = [];
   private symbolBytes = 0;
   private aborted = false;
@@ -518,7 +520,7 @@ class AmigaHunkParser {
         name: unit.name,
         offset: unit.offset,
       })),
-      limitations: this.limitations,
+      limitations: [...this.limitations, ...this.namePadding()],
       entries: this.entries,
     };
   }
@@ -1207,7 +1209,24 @@ class AmigaHunkParser {
     const slice = this.bytes.subarray(this.offset, this.offset + byteLength);
     this.offset += byteLength;
     this.symbolBytes += byteLength;
-    return latin1Name(slice);
+    const name = latin1Name(slice);
+    for (let index = name.length; index < slice.length; index++) {
+      if (slice[index] === 0) continue;
+      this.namePaddingBytes += 1;
+      this.firstNamePadding ??= this.offset - byteLength + index;
+    }
+    return name;
+  }
+
+  private namePadding(): readonly AmigaHunkLimitation[] {
+    if (this.firstNamePadding === undefined) return [];
+    return [
+      {
+        kind: "padding",
+        offset: this.firstNamePadding,
+        detail: `${String(this.namePaddingBytes)} nonzero byte(s) after Amiga Hunk name terminators, the first at offset ${String(this.firstNamePadding)}, are not part of any reported name.`,
+      },
+    ];
   }
 
   private align4(): boolean {

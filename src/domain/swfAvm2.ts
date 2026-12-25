@@ -310,9 +310,22 @@ export const inferAvm2 = (
       const construct = operation === "constructprop" ? "new " : "";
       return `${construct}${target}(${values})`;
     };
+    const readSavedUse = () => {
+      const op = input.reader.bytes[input.offset];
+      if (op !== 0x46 && op !== 0x4f) return readIndex();
+      const call = new AbcCursor(reader);
+      call.offset = input.offset + 1;
+      const id = call.uint();
+      if (
+        call.uint() !== 1 ||
+        pools.indexedNames?.has(id) ||
+        pools.runtimeNames?.has(id)
+      )
+        return fail("unsupported");
+    };
     const writeProperty = (op: number) => {
       const statement = access(op === 0x68 ? "initproperty" : "setproperty");
-      locals.emitPropertyWrite(statement + ";", input, readIndex);
+      locals.emitPropertyWrite(statement + ";", input, readSavedUse);
     };
     while (input.offset < body.length) {
       source.offset = input.offset;

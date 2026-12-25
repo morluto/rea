@@ -60,6 +60,7 @@ import { currentMcpToolRequest } from "./McpToolRequest.js";
 import { isAgentBudgetOperation } from "../domain/analysisView/retainedViewOperations.js";
 import {
   retainedEvidenceLink,
+  retainedEvidenceLinkCooperatively,
   retainedEvidencePagingCall,
 } from "./retainedEvidenceResource.js";
 import {
@@ -389,23 +390,45 @@ export class ToolResultDelivery {
     );
   }
 
-  toEvidenceToolResult(
+  async toSummarizableEvidenceToolResult(
     evidence: Evidence,
     contract: ToolContract,
     recorded: Result<unknown, AnalysisError> | undefined,
     viewSource?: JsonValue | (() => JsonValue | undefined),
     recordSummary?: EvidenceWriter["recordEvidence"],
-  ): CallToolResult {
-    const refusal = this.evidenceDeliveryRefusal(contract, recorded);
-    if (refusal !== undefined) return refusal;
-    const budgeted =
-      recorded === undefined
-        ? undefined
-        : overBudgetSummary(evidence, contract, recordSummary, {
-            agentBudgetSeed: this.agentBudgetSeed,
-            resultBudgetBytes: this.resultBudgetBytes,
-            summarizeEvidence: this.resolveEvidenceSummary(),
-          });
+  ): Promise<CallToolResult> {
+    const signal = currentMcpToolRequest()?.cancellation.signal;
+    if (
+      recorded?.ok !== true ||
+      recordSummary === undefined ||
+      isAborted(signal)
+    )
+      return this.toEvidenceToolResult(
+        evidence,
+        contract,
+        recorded,
+        viewSource,
+      );
+    let budgeted: Awaited<ReturnType<typeof overBudgetSummary>>;
+    try {
+      budgeted = await overBudgetSummary(evidence, contract, recordSummary, {
+        agentBudgetSeed: this.agentBudgetSeed,
+        resultBudgetBytes: this.resultBudgetBytes,
+        summarizeEvidence: this.resolveEvidenceSummary(),
+        signal,
+      });
+    } catch (cause: unknown) {
+      if (!isAborted(signal) || cause !== signal.reason) throw cause;
+      return this.toErrorToolResult(
+        cancelledBy(contract.name, signal, {
+          partialObservation: {
+            kind: "retained-evidence",
+            evidence_id: evidence.evidence_id,
+          },
+        }),
+        contract.returnsTargetContent,
+      );
+    }
     if (budgeted?.kind === "summary-withheld")
       return this.toErrorToolResult(
         withheldSummaryRefusal(contract, budgeted.delivery, budgeted.reason),
@@ -430,6 +453,17 @@ export class ToolResultDelivery {
         budgeted.link,
       );
     }
+    return this.toEvidenceToolResult(evidence, contract, recorded, viewSource);
+  }
+
+  toEvidenceToolResult(
+    evidence: Evidence,
+    contract: ToolContract,
+    recorded: Result<unknown, AnalysisError> | undefined,
+    viewSource?: JsonValue | (() => JsonValue | undefined),
+  ): CallToolResult {
+    const refusal = this.evidenceDeliveryRefusal(contract, recorded);
+    if (refusal !== undefined) return refusal;
     const recovery = (): OverflowRecovery => {
       const resolvedViewSource =
         typeof viewSource === "function" ? viewSource() : viewSource;
@@ -789,16 +823,17 @@ export class ToolResultDelivery {
   }
 }
 
-const overBudgetSummary = (
+const overBudgetSummary = async (
   evidence: Evidence,
   contract: ToolContract,
-  recordSummary: EvidenceWriter["recordEvidence"] | undefined,
+  recordSummary: EvidenceWriter["recordEvidence"],
   limits: {
     readonly agentBudgetSeed: string | undefined;
     readonly resultBudgetBytes: number;
     readonly summarizeEvidence: EvidenceSummarizer | undefined;
+    readonly signal: AbortSignal | undefined;
   },
-):
+): Promise<
   | {
       readonly kind: "summary";
       readonly summary: Evidence;
@@ -810,11 +845,12 @@ const overBudgetSummary = (
       readonly reason: "byte-budget" | "retention";
       readonly delivery: AgentBudgetDelivery;
     }
-  | undefined => {
+  | undefined
+> => {
   if (evidence.operation === INSPECT_ANALYSIS_VIEW_OPERATION) return undefined;
   if (!isAgentBudgetOperation(contract.name)) return undefined;
   const selection = currentMcpToolRequest()?.deliverySelection;
-  if (selection === undefined || recordSummary === undefined) return undefined;
+  if (selection === undefined) return undefined;
   const budget = currentAgentResultBudget(limits.agentBudgetSeed);
   const completeBytes = budgetedSummaryBytes({
     detail: selection.detail,
@@ -842,29 +878,32 @@ const overBudgetSummary = (
     { summary: summary.value, delivery } as unknown as JsonValue,
     budget.bytes + 1,
   );
-  const reason =
-    answerBytes > budget.bytes
-      ? "byte-budget"
-      : recordSummary(summary.value).ok
-        ? undefined
-        : "retention";
-  if (reason !== undefined)
+  if (answerBytes > budget.bytes)
     return {
       kind: "summary-withheld",
-      reason,
+      reason: "byte-budget",
+      delivery: agentBudgetDelivery({ ...facts, withheld: true }),
+    };
+  const link = await retainedEvidenceLinkCooperatively(
+    evidence,
+    completeBytes,
+    limits.resultBudgetBytes,
+    limits.signal,
+  );
+  limits.signal?.throwIfAborted();
+  if (!recordSummary(summary.value).ok)
+    return {
+      kind: "summary-withheld",
+      reason: "retention",
       delivery: agentBudgetDelivery({
         ...facts,
-        withheld: reason === "retention" ? reason : true,
+        withheld: "retention",
       }),
     };
   return {
     kind: "summary",
     summary: summary.value,
-    link: retainedEvidenceLink(
-      evidence,
-      completeBytes,
-      limits.resultBudgetBytes,
-    ),
+    link,
     delivery,
   };
 };
