@@ -83,6 +83,7 @@ import {
   UNBLOB_PROVIDER_IDENTITY,
 } from "../firmware/FirmwareProviderIdentities.js";
 import { FLUTTER_PROVIDER_IDENTITY } from "../flutter/FlutterProviderIdentity.js";
+import { XPANDA_PROVIDER_IDENTITY } from "../harmony/XpandaRelease.js";
 import { FRIDA_PROVIDER_IDENTITY } from "../frida/FridaProviderIdentity.js";
 import { GDB_PROVIDER_IDENTITY } from "../gdb/GdbProviderIdentity.js";
 import {
@@ -338,6 +339,13 @@ export const CAPABILITY_DECLARATIONS = {
     FIRMWARE_VECTOR_TABLE_PROVIDER,
     "inspect_firmware_vector_table",
   ),
+  harmonyAbc: {
+    providers: [
+      providerBinding(XPANDA_PROVIDER_IDENTITY, {
+        group: "HARMONY_ABC_TOOL_CONTRACTS",
+      }),
+    ],
+  },
   uefiAnalysis: {
     providers: [
       providerBinding(UEFI_PROVIDER_IDENTITY, { group: "UEFI_TOOL_CONTRACTS" }),

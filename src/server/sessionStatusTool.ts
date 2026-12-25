@@ -14,6 +14,7 @@ import type { EvidenceMcpServer } from "./EvidenceMcpServer.js";
 import type { BinarySessionPort } from "../application/binary/BinarySessionPort.js";
 import type { ProviderAvailability } from "../ports/AnalysisProvider.js";
 import type { JebAnalysisAvailability } from "../ports/jeb/JebAnalysisPort.js";
+import type { HarmonyAbcAnalysisAvailability } from "../ports/harmony/HarmonyAbcAnalysisPort.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
@@ -57,6 +58,7 @@ const probeSessionAvailability = async (
   readonly apktool: ProviderAvailability | undefined;
   readonly jvm: ProviderAvailability | undefined;
   readonly jeb: JebAnalysisAvailability | undefined;
+  readonly harmonyAbc: HarmonyAbcAnalysisAvailability | undefined;
   readonly evmLimiter: ProviderAvailability | undefined;
 }> => {
   const probe = <T>(family: ToolFamilyId, run: () => Promise<T> | undefined) =>
@@ -67,6 +69,7 @@ const probeSessionAvailability = async (
     probe("apktool", () => probes.apktoolAnalysisAvailability?.(signal)),
     probe("jvm", () => probes.jvmAnalysisAvailability?.(signal)),
     probe("jeb", () => probes.jebAnalysisAvailability?.(signal)),
+    probe("harmony", () => probes.harmonyAbcAvailability?.(signal)),
     probe("artifact", () => probes.evmLimiterAvailability?.(signal)),
     probe("session", () =>
       probes.processPrerequisites?.(signal, {
@@ -76,9 +79,26 @@ const probeSessionAvailability = async (
     ),
   ] as const;
   try {
-    const [android, adb, apktool, jvm, jeb, evmLimiter, prerequisites] =
-      await Promise.all(pending);
-    return { android, adb, apktool, jvm, jeb, evmLimiter, prerequisites };
+    const [
+      android,
+      adb,
+      apktool,
+      jvm,
+      jeb,
+      harmonyAbc,
+      evmLimiter,
+      prerequisites,
+    ] = await Promise.all(pending);
+    return {
+      android,
+      adb,
+      apktool,
+      jvm,
+      jeb,
+      harmonyAbc,
+      evmLimiter,
+      prerequisites,
+    };
   } catch (cause: unknown) {
     const settled = await Promise.allSettled(pending);
     let failure = cause;
@@ -156,6 +176,9 @@ export const readSessionStatus = async (
       ...(availabilityResults.jeb === undefined
         ? {}
         : { jebAnalysisAvailability: availabilityResults.jeb }),
+      ...(availabilityResults.harmonyAbc === undefined
+        ? {}
+        : { harmonyAbcAvailability: availabilityResults.harmonyAbc }),
       ...(availabilityResults.evmLimiter === undefined
         ? {}
         : { evmLimiterAvailability: availabilityResults.evmLimiter }),

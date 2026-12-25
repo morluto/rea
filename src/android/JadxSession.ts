@@ -171,7 +171,7 @@ export class JadxSession {
       : addAbortListener(signal, abort);
     try {
       throwIfJadxInterrupted(signal);
-      this.transport.beginOperation();
+      this.transport.beginRequest();
       if (!this.#connected) {
         await this.#client.connect(this.transport, {
           timeout: JADX_STARTUP_HANDSHAKE_MS,

@@ -452,6 +452,11 @@ export const documentationSections = [
         "/harmony-analysis",
         "guides/harmony/",
       ),
+      guideAtRoute(
+        "HarmonyOS Ark bytecode analysis",
+        "/harmony-abc-analysis",
+        "guides/harmony/",
+      ),
     ],
   },
   {

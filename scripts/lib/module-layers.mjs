@@ -55,6 +55,7 @@ export const UNIT_LAYERS = Object.freeze(
       "ghidra",
       "go",
       "gpu",
+      "harmony",
       "hopper",
       "ida",
       "il2cpp",
@@ -285,6 +286,12 @@ export const ENTRY_FILES = Object.freeze(
         "vectorTable/FirmwareVectorTableProvider.ts",
       ],
       flutter: ["FlutterBuildProvider.ts", "FlutterProviderIdentity.ts"],
+      harmony: [
+        "XpandaConfiguration.ts",
+        "XpandaDoctor.ts",
+        "XpandaProvider.ts",
+        "XpandaRelease.ts",
+      ],
       frida: [
         "FridaBindingReadiness.ts",
         "FridaInstrumentationManager.ts",

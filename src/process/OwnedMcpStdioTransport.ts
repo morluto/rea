@@ -226,6 +226,10 @@ export class OwnedMcpStdioTransport implements Transport {
 
   beginOperation(): void {
     this.#bytes?.restore(0);
+  }
+
+  beginRequest(): void {
+    this.beginOperation();
     this.#supervisor?.resetOutput();
   }
 
