@@ -669,10 +669,12 @@ manifest.
 The control checks one declared marker file and one owned process before and
 after teardown. It checks the same captured process identity both times and
 reports an unknown state when inspection cannot establish whether that
-process is present. The control passes only when both resources are present
-before teardown and absent afterward.
+process is present. A passing result requires both resources to be present
+before teardown and absent afterward, plus an observed OS build.
 
-The manifest records the host OS build source and version. Its
+The manifest records the build source and version in `os.build`. A blank
+response leaves `os.build.value` null and adds `os_build` to `unknowns`. The
+manifest still reports the file and process checks. Its
 `local_fixture_cleanup` scope leaves the snapshot ID and guest permission,
 Keychain, quarantine, and credential results unknown. Guest rollback
 qualification needs two restores of the declared snapshot and observations
