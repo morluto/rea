@@ -242,7 +242,13 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     ) {
       const name = message.params["name"];
       owner.toolName = name;
-      owner.validation = new McpToolRequest(message.id, name);
+      owner.validation = new McpToolRequest(
+        message.id,
+        name,
+        this.outputPresentation === undefined
+          ? message.params._meta?.["rea.tools/known-metadata"]
+          : undefined,
+      );
       return;
     }
     if (message.method === "tools/list") {
@@ -425,13 +431,24 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
       message.id !== undefined
         ? paginateToolsList(message, toolList.cursor, this.toolsListPageBudget)
         : message;
-    if (
-      !isJSONRPCResultResponse(paged) ||
-      !isCallToolResult(paged.result) ||
-      paged.result.isError !== true
-    ) {
+    if (!isJSONRPCResultResponse(paged) || !isCallToolResult(paged.result)) {
       await this.transport.send(paged, options);
       return;
+    }
+    if (paged.result.isError !== true) {
+      const known = request?.knownMetadata;
+      const result =
+        known?.retainedId === undefined
+          ? paged.result
+          : this.delivery.presentKnownMetadata(
+              paged.result,
+              known.retainedId,
+              known.digest,
+            );
+      return this.transport.send(
+        result === paged.result ? paged : { ...paged, result },
+        options,
+      );
     }
     const { structuredContent: _diagnostic, ...result } = paged.result;
     const marked =
