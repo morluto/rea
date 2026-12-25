@@ -56,15 +56,16 @@ const movieRegions = (movie: SwfMovie) => {
         entry.metadata.wave_rate_hz !== undefined,
       ),
     ),
-    ...movie.images.map((entry, index) =>
-      region(
-        "images/" +
-          String(index + 1) +
-          "." +
-          (entry.metadata.image_format ?? "bin"),
+    ...movie.images.flatMap((entry, index) => {
+      const prefix = "images/" + String(index + 1) + ".";
+      const picture = region(
+        prefix + (entry.metadata.image_format ?? "bin"),
         entry,
-      ),
-    ),
+      );
+      return entry.alpha
+        ? [picture, region(prefix + "alpha.zlib", entry.alpha)]
+        : [picture];
+    }),
     ...movie.shapes.map((entry, index) => {
       const svg = entry.metadata.conversion === "svg";
       return region(

@@ -906,7 +906,21 @@ real start. REA skips that pair. Only an uncompressed movie can report
 a direct `source_location`. An unrecognized format or invalid header
 leaves the complete tag payload in a `.bin` file with `conversion` set to
 `unsupported` or `malformed`. At matching paths, artifact comparison
-checks the tag code and character ID and ignores the offset.
+checks the tag code, character ID and any JPEG4 deblocking setting and
+ignores the offset. For separate opacity data, it also checks dimensions.
+
+[`DefineBitsJPEG3`](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=141)
+and [`DefineBitsJPEG4`](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=145)
+may store opacity separately from the JPEG. Select both `images/1.jpeg`
+and `images/1.alpha.zlib` to preserve the two parts. The alpha occurrence
+contains the original compressed bytes. Its declared dimensions come from
+the JPEG. A valid stream expands to one opacity byte per pixel, in row order.
+Extraction preserves the stream even if it cannot be inflated.
+
+The image's `deblock_raw` preserves the JPEG4 filter setting. Divide it by
+256 for the fixed-point value. REA does not apply this filter. A split
+outside the tag or an extra alpha plane on a PNG or GIF leaves the full
+tag payload available as `.bin`.
 
 ### Extract vector shapes
 

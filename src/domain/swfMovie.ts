@@ -268,8 +268,11 @@ class SwfTags {
           (new BinaryReader(bytes, true, "swf").u32(0) & 0x08) !== 0;
         break;
       case 21:
+      case 35:
+      case 90:
         this.images.push(
           readSwfImage(
+            code,
             bytes,
             HEADER_BYTES + tagOffset,
             HEADER_BYTES + payloadOffset,
