@@ -41,7 +41,7 @@ import {
   assertJavaScriptAnalysisActive,
   completeJavaScriptAnalysisSteps,
 } from "./JavaScriptAnalysisControl.js";
-import { htmlArtifactReferences } from "../../domain/javascript/htmlArtifactReferences.js";
+import { htmlArtifactReferenceSteps } from "../../domain/javascript/htmlArtifactReferences.js";
 import type { JavaScriptSourceAnalysisPort } from "../../domain/javascript/javascriptSourceAnalysis.js";
 import type {
   JavaScriptSemanticGraphProjection,
@@ -425,7 +425,11 @@ const analyzeArtifactMetadata = async (
 ): Promise<void> => {
   addStructuredObservations(file, state);
   if (file.kind === "html" && file.text.included) {
-    const html = parseHtmlScripts(file.path, file.text.value);
+    const html = await completeJavaScriptAnalysisSteps(
+      parseHtmlScriptSteps(file.path, file.text.value),
+      signal,
+    );
+    assertJavaScriptAnalysisActive(signal);
     for (const script of html.scripts) state.htmlScripts.push(script);
     if (html.inlineScripts !== null)
       state.htmlInlineScripts.push(html.inlineScripts);
@@ -596,23 +600,31 @@ const unavailablePackage = (
   limitation,
 });
 
-const parseHtmlScripts = (
+function* parseHtmlScriptSteps(
   path: string,
   text: string,
-): {
-  readonly scripts: JavaScriptHtmlScriptObservation[];
-  readonly inlineScripts: JavaScriptHtmlInlineScriptsObservation | null;
-} => {
+): Generator<
+  void,
+  {
+    readonly scripts: JavaScriptHtmlScriptObservation[];
+    readonly inlineScripts: JavaScriptHtmlInlineScriptsObservation | null;
+  }
+> {
   const { scripts, inlineScripts, inlineScriptCount } =
-    htmlArtifactReferences(text);
-  return {
-    scripts: scripts.map(({ scriptPath, scriptType, location, baseHref }) => ({
+    yield* htmlArtifactReferenceSteps(text);
+  const observations: JavaScriptHtmlScriptObservation[] = [];
+  for (const { scriptPath, scriptType, location, baseHref } of scripts) {
+    observations.push({
       html_path: path,
       script_path: scriptPath,
       script_type: scriptType,
       base_href: baseHref,
       location,
-    })),
+    });
+    yield;
+  }
+  return {
+    scripts: observations,
     inlineScripts:
       inlineScriptCount === 0
         ? null
@@ -625,7 +637,7 @@ const parseHtmlScripts = (
             })),
           },
   };
-};
+}
 
 const parseSourceMap = async (
   file: JavaScriptArtifactFile,
