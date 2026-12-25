@@ -2,11 +2,9 @@
 
 ## Unreleased
 
-- Export artifact comparison changes as JSON Lines with a final Evidence metadata record. [#24482](https://github.com/morluto/rea/issues/24482).
+- Stop building an MCP summary if the request is cancelled after its producer finishes, including saved web capture and binary layout inspection. The completed Evidence remains recoverable. [#1065](https://github.com/morluto/rea/issues/1065).
 
-- Stop building an MCP summary if the request is cancelled after its producer finishes. The completed Evidence remains recoverable. [#1065](https://github.com/morluto/rea/issues/1065).
-
-- Require an observed OS build for the rollback fixture verifier to pass. A blank build leaves the file and process cleanup results available. [#382](https://github.com/morluto/rea/issues/382).
+- Require an observed OS build for the rollback fixture verifier to pass. A blank build or a nonzero exit from the macOS build probe leaves the file and process cleanup results available. [#382](https://github.com/morluto/rea/issues/382).
 
 - List the code that uses an Objective-C `@"literal"` in `trace_feature` and `rea trace`. Before, the trace stopped at the data record between the code and the text. [#5344](https://github.com/morluto/rea/issues/5344).
 - Stop JavaScript application analysis during HTML parsing and script discovery when the client cancels, and retain observations from completed files.
@@ -41,6 +39,8 @@
 - Reject incomplete positional reads during ELF dependency scans before decoding a partial dynamic table.
 
 - Report measured `available_bytes` and `required_bytes` for truncated WebAssembly sections and section-size integers in `inspect-rust-binary` / `inspect_rust_binary`, and for short custom-section-name reads from direct `ByteSource` callers.
+
+- Report structured byte counts for truncated PyInstaller cookies and PYZ headers, including the absolute cookie offset and the decoded PYZ size.
 
 - List the events recorded in a saved .NET trace (`.nettrace`) with `rea inspect-nettrace`, including counts by provider and events the recorder lost, without contacting a running process. [#2370](https://github.com/morluto/rea/issues/2370).
 
@@ -83,6 +83,8 @@
 
 - Preserve line breaks in long indented values when exporting CLI results as YAML.
 - Write shared values inline in CLI YAML exports so readers can load repeated rows without hitting alias limits. [#24366](https://github.com/morluto/rea/pull/24366).
+
+- Inventory and extract the stored chunk payloads of Minecraft Anvil region files (`.mca`), with coordinates, timestamps and compression types. [#3702](https://github.com/morluto/rea/issues/3702).
 
 - Reject a bare CLI argument separator instead of printing help when a later token looks like a help flag. [#23983](https://github.com/morluto/rea/issues/23983).
 
@@ -137,6 +139,8 @@
 
 - Format the flake and package files with `nix fmt -- flake.nix nix/*.nix`. The Nix checks use the same pinned formatter.
 
+- Honor uppercase and lowercase npm registry environment settings when checking for REA updates. [#24398](https://github.com/morluto/rea/issues/24398).
+
 - Identify NixOS with `rea doctor` and update REA through Nix. For mise installations, the Aube shim finds system helpers even with an empty search path. Automatic Hopper installation stays disabled on NixOS.
 
 - Use `nix develop` for pinned Node.js, npm, native headers and TypeScript checks. Nix verifies the Node.js archive for `.nvmrc` and builds from the npm lockfile, skipping downloads for incompatible optional packages. Edits to [script tests](https://github.com/morluto/rea/pull/23776), other excluded tests, fixtures or CI helpers no longer trigger package rebuilds. The npm integrity pin still applies. The installed runtime omits the build headers. Thanks @XiaoBinGan.
@@ -177,11 +181,11 @@
 
 - [Extract SWF event sounds](docs/guides/artifacts/swf-artifacts.md#extract-event-sounds) by character ID. MP3 files keep their original frame bytes. The signed playback offset appears separately in the inventory. Extract PCM and decode Flash ADPCM as WAV files. If a byte limit prevents WAV export, the original samples remain available with the minimum allowance needed.
 
-- [Extract SWF streaming audio](docs/guides/artifacts/swf-artifacts.md#extract-streaming-audio) by stream and frame. Movie and sprite timelines keep their own blocks, sample counts and signed MP3 seek values.
+- [Extract SWF streaming audio](docs/guides/artifacts/swf-artifacts.md#extract-streaming-audio) by stream and frame. Movie and sprite timelines keep their own blocks, sample counts and signed MP3 seek values. Extract a complete MP3 stream as one file or select individual blocks.
 
 - [Inspect and extract ActionScript](docs/guides/artifacts/swf-artifacts.md#find-a-script-body) from FWS, zlib-compressed CWS and LZMA-compressed ZWS movies through the CLI and MCP. REA reads scripts without executing them. You can extract the original bytecode even when the reader cannot reconstruct a method. [#3614](https://github.com/morluto/rea/issues/3614).
 
-- [Export SWF vector shapes](docs/guides/artifacts/swf-artifacts.md#extract-vector-shapes) with solid or gradient fills, styled strokes and quadratic curves as SVG. Other shapes keep their original tag data.
+- [Export SWF vector shapes](docs/guides/artifacts/swf-artifacts.md#extract-vector-shapes) with solid or gradient fills, styled strokes and quadratic curves as SVG. Shapes that switch style tables keep their drawing layers in order. Other shapes keep their original tag data.
 
 - Read AMF0 and AMF3 packet headers, messages and values in SWF binary data, including typed vectors and dictionaries. Each extracted file keeps its original bytes.
 
@@ -494,6 +498,8 @@
 
 - Keep the investigation ledger unchanged when a queued MCP cancellation arrives before a saved Evidence bundle is imported. [#1065](https://github.com/morluto/rea/issues/1065).
 
+- Stop validating more saved process captures when a caller cancels during an Evidence bundle read or export. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Send the final process cleanup status to MCP clients that cancel a capture when the progress channel is free. Cleanup can finish even if the client stops reading.
 
 - Release a cancelled MCP analysis request while a progress notification is waiting for the transport. Provider work starts only while the request is active. [#1065](https://github.com/morluto/rea/issues/1065).
@@ -748,6 +754,8 @@
 - Report IL2CPP metadata that ends inside its four-byte magic as truncated. Thanks @Plastic-time.
 
 - Report a Game Boy Advance ROM with a recognized logo and an incomplete header as truncated. [#21441](https://github.com/morluto/rea/pull/21441). Thanks @XiaoBinGan.
+
+- Distinguish SQLite allocation failures from JavaScript heap exhaustion. A native allocation failure no longer reports the worker’s JavaScript heap size as the cause.
 
 - Report a SQLite database cut inside its 16-byte signature as truncated, with the available and required header byte counts. Thanks @Plastic-time.
 
@@ -1225,6 +1233,8 @@
 
 ### Features
 
+- Export artifact comparison changes as JSON Lines with a final Evidence metadata record. [#24482](https://github.com/morluto/rea/issues/24482).
+
 - Inspect standalone JVM class files without loading them. Identify archived classes up to the 16 MiB scan limit even when renamed. Report the limit on unresolved archive entries and keep their digests. Reuse standalone class identity after verifying the original digest. Show standalone class names, versions, access flags and declaration counts from the original bytes. Distinguish missing superclass references from undecodable names and label recognized class flags. Inspect direct interfaces in declaration order and page through JVM fields and methods with exact descriptors and original byte ranges. Filter by exact name and descriptor to retrieve overloads without paging through other declarations. Optionally read selected method bytecode with original offsets and SHA-256, preserving declarations when a body is unavailable. Find class constants by exact internal name or array descriptor without discarding repeated slots. Reduce CPU time when inspecting classes with large constant pools. Inspect symbolic field and method references with their original pool indexes and select them by exact owner. The MCP schema for `inspect_jvm_members` rejects unknown fields such as `path`. Thanks @FerroLx and @nadezhdkov.
 
 - Preview hot/cold MCP tool names and descriptions with `load=false`, then load the selected tools by exact name.
@@ -1416,6 +1426,8 @@
 ### Fixes
 
 - Report bytes after a Classic Mac OS PEF container's header and last section, such as a second code fragment or padding, as unknown coverage with their offset and length instead of complete coverage. Thanks @mvanhorn.
+
+- Exit the JADX bridge when its client disconnects before or during the MCP handshake instead of leaving the Java process running.
 
 - Identify a JADX bridge startup handshake timeout separately from a Java launch failure. CLI and MCP now report the handshake deadline and how to investigate a stalled startup.
 

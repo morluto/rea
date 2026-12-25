@@ -978,6 +978,11 @@ solid or gradient paint. Matching endpoints can stay open. A stroke
 with scaling disabled on both axes uses a fixed width in pixels.
 Different caps at opposite ends, pixel hinting and scaling on just one
 axis require the raw shape.
+
+A new [style table](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=129)
+starts a drawing layer. REA draws each layer's fills before its strokes.
+A fill in a later layer can cover a stroke in an earlier one.
+
 For linear and radial gradients, REA maps the
 [gradient square](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=136)
 through the shape's matrix. `DefineShape4` can also specify a focal point,
@@ -990,7 +995,7 @@ For a shape that needs another paint style, has incomplete geometry or
 exceeds a limit, extract `shapes/1.bin` instead. It contains the complete
 tag payload, starting with the character ID. The `conversion` field reports
 `unsupported`, `malformed` or `limited` respectively. Styles and records
-share a separate `tag_count` allowance across shapes. Generated SVGs and WAVs
+share a separate `tag_count` allowance across shapes. Generated SVGs, WAVs and joined MP3 streams
 share the media allowance described below.
 
 For a limited shape, `conversion_limits` lists each control that blocked
@@ -1041,9 +1046,24 @@ media in an uncompressed FWS movie gets a physical `source_location`.
 
 ### Extract streaming audio
 
+For a combined file, artifact comparison checks the header code, sprite ID,
+format, rate code, sample size, channels, samples per block, latency, first
+and last frames, block count and total sample count.
+
 For each block, artifact comparison checks the header code, sprite ID,
 frame, format, rate code, sample size, channels, samples per block,
 latency, sample count and seek count. Offsets can differ.
+
+For MP3, `audio/streams/1.mp3` contains the stream's stored frames in order.
+The file omits SWF block headers. It does not apply seek counts, insert
+silence for missing blocks or mix sprite audio. Its `source_location` is
+null. A short MP3 prefix, duplicate block in a frame or empty stream
+prevents assembly. The reader still exposes the blocks it kept.
+
+If a combined file exceeds the shared media allowance, check
+`conversion_limits` on its first block for the minimum needed. Individual
+blocks remain available. Event sounds use the allowance first, followed
+by combined streams in header order and then shapes.
 
 Select `audio/streams/1/3.bin` to extract the first stream's block for
 frame 3. The first number counts readable
