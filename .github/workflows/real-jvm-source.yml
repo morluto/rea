@@ -9,6 +9,7 @@ on:
       - src/jvm/**
       - src/domain/jvm/**
       - src/contracts/jvm/**
+      - src/application/analysisView/AnalysisViewService.ts
       - src/cli/jvmCommands.ts
       - src/composition/jvm.ts
   workflow_dispatch:

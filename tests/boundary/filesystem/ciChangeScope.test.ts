@@ -2771,6 +2771,17 @@ it("runs the browser request journey in the real browser lane", async () => {
   );
 });
 
+it("runs JVM source verification when the retained MCP summary owner changes", async () => {
+  const workflow = z
+    .object({
+      on: z.object({ pull_request: z.object({ paths: z.array(z.string()) }) }),
+    })
+    .parse(await workflowFile("real-jvm-source.yml"));
+  expect(workflow.on.pull_request.paths).toContain(
+    "src/application/analysisView/AnalysisViewService.ts",
+  );
+});
+
 it("owns every explicit native-host test path with the lane that runs it", async () => {
   const { CI_LANES } = await loadScopes();
   const ci = stepRuns.parse(await workflowFile("ci.yml"));
