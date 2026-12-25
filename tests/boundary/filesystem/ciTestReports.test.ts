@@ -3314,8 +3314,10 @@ it("runs every Python bridge and analysis-efficiency test and names the ones it 
     ),
   });
   await rm(join(root, "bridge/mitmproxy/test_case.py"));
-  await expect(run()).rejects.toMatchObject({
-    code: 1,
-    stderr: '{"code": "missing_bridge_family", "families": ["mitmproxy"]}\n',
+  const missing = await run().catch((error: unknown) => error);
+  expect(missing).toMatchObject({ code: 1 });
+  expect(JSON.parse((missing as { stderr: string }).stderr)).toEqual({
+    code: "missing_bridge_family",
+    families: ["mitmproxy"],
   });
 });
