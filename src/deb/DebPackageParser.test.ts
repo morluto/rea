@@ -289,7 +289,11 @@ it.each([
       expect(report.data_entries.map(({ path }) => path)).toEqual([
         "usr/bin/visible",
       ]);
-      expect(report.coverage.status).toBe("partial");
+      expect(report.coverage).toMatchObject({
+        status: "partial",
+        examined_control_bytes: 2048,
+        examined_data_bytes: 2048,
+      });
       expect(
         report.limitations.filter((text) => text.includes("compressed stream")),
       ).toEqual([bytesAfterStream(HIDDEN.length, `${member}.tar.${suffix}`)]);
