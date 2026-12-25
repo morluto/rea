@@ -51,6 +51,7 @@ export const MAX_RETAINED_VECTOR_TABLES = 8;
 export const MAX_SAMPLE_LOCATIONS = 16;
 export const MAX_VECTOR_SCAN_OFFSET = 65536;
 const ALIGNED_TABLE_STEP_BYTES = 128;
+const TABLES_PER_YIELD = 4096;
 
 export interface UImageArchTraits {
   readonly cpuFamily: FirmwareCpuFamily;
@@ -672,7 +673,8 @@ export const scanCortexMVectorTableCandidates = async (
   const guessed = new BoundedListCollector<CortexMLoadBaseCandidate>(
     MAX_RETAINED_VECTOR_TABLES,
   );
-  for (const table of tables) {
+  for (const [index, table] of tables.entries()) {
+    if (index % TABLES_PER_YIELD === 0) await breathe(checkActive);
     const evidence = placed.get(table.tableOffset);
     if (evidence !== undefined) {
       confirmed.push(evidenceForTable(table, evidence));
