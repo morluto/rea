@@ -28,6 +28,8 @@ it("reads unsigned COFF fields inside the supplied 40-byte view", () => {
       error: expect.objectContaining({
         kind: "truncated",
         failure: expect.objectContaining({
+          format: "pe",
+          field: "section header",
           extent: { availableBytes: size, requiredBytes: 40 },
         }),
       }),

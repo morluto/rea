@@ -1,6 +1,6 @@
 import { BinaryReader } from "./binaryContainer.js";
 import { truncatedInput } from "./parseFailure.js";
-import { ok } from "./result.js";
+import { err, ok } from "./result.js";
 
 export const PE_SECTION_HEADER_BYTES = 40;
 
@@ -47,9 +47,8 @@ export const observePeHeaderExtent = ({
 
 export const readPeSectionHeader = (bytes: Buffer) => {
   if (bytes.length < PE_SECTION_HEADER_BYTES)
-    return {
-      ok: false as const,
-      error: truncatedInput(
+    return err(
+      truncatedInput(
         "pe",
         `PE section header is truncated: ${String(bytes.length)} bytes available, ${String(PE_SECTION_HEADER_BYTES)} required`,
         {
@@ -60,7 +59,7 @@ export const readPeSectionHeader = (bytes: Buffer) => {
           },
         },
       ),
-    };
+    );
   const reader = new BinaryReader(bytes, true, "pe");
   const name = bytes.subarray(0, 8);
   const nul = name.indexOf(0);
