@@ -33,16 +33,22 @@ it.each(MCP_TOOL_PACKS.filter(({ id }) => id !== "all"))(
 );
 
 it.each([
-  { outputProfile: "off", scope: "session", runtimeTools: [] },
+  {
+    outputProfile: "off",
+    scope: "session",
+    runtimeTools: [],
+    managedPack: "dotnet",
+  },
   {
     outputProfile: "compact",
     scope: "session,javascript-runtime",
+    managedPack: "all",
     runtimeTools:
       TOOL_CONTRACT_GROUPS.JAVASCRIPT_RUNTIME_OBSERVATION_TOOL_CONTRACTS,
   },
 ] as const)(
   "keeps stdio discovery, status and calls in the same $scope scope with $outputProfile schemas",
-  async ({ outputProfile, scope, runtimeTools }) => {
+  async ({ outputProfile, scope, runtimeTools, managedPack }) => {
     const { client, call } = await connectLocalToolsMcp({
       REA_MCP_TOOL_FAMILIES: scope,
       ...(outputProfile === "compact"
@@ -76,10 +82,27 @@ it.each([
       }),
     ).rejects.toThrow(/disabled.*native.*Ask.*--tool-pack all/u);
     await expect(call("inspect_managed_artifact", {})).rejects.toThrow(
-      /disabled.*managed.*Ask.*--tool-pack dotnet/u,
+      `--tool-pack ${managedPack}`,
     );
   },
 );
+
+it("keeps the selected family when recommending a pack for a session tool", async () => {
+  const { client, call } = await connectLocalToolsMcp({
+    REA_MCP_TOOL_FAMILIES: "javascript-runtime",
+    REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold",
+  });
+  const before = await client.listTools();
+  const name = "binary_session";
+  const refused = parseMcpToolError(
+    await call("discover_tools", { names: [name] }),
+  ).error;
+  expect(refused.remediation.action).toMatch(
+    /excludes the session family.*Ask.*Add session.*--tool-pack web/u,
+  );
+  await expect(call(name, {})).rejects.toThrow(refused.remediation.action);
+  expect(await client.listTools()).toEqual(before);
+});
 
 it("distinguishes excluded families from unknown names without loading part of a discovery request", async () => {
   const { client, call } = await connectLocalToolsMcp({

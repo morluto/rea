@@ -515,6 +515,12 @@ continuation, the response names `export_evidence_bundle` when the session
 tool family is available. Pass a destination path to export the full session.
 Complete bundle exports stream canonical JSON into an atomically published file.
 
+If a tool fails and the error itself exceeds the response budget, REA
+uses the same recovery choices for the retained error. Check
+`details.reported_limits.next_operation` for an available tool.
+If the catalog omits both paging and bundle export, the error stays in the
+session and the response includes its Evidence reference without a next call.
+
 On protocol revision `2026-07-28`, completed replies retain the SDK's
 `resultType: "complete"`, including the replacement for an oversized error.
 This marks completion of the MCP exchange; Evidence coverage, partial facts
@@ -2960,9 +2966,13 @@ available until the connection ends. There is no generic execution gateway.
 Calling an in-scope tool before it is loaded returns a JSON-RPC `-32602` error
 that names the `discover_tools` call to load it. If an exact name belongs to
 an excluded family, both the direct call and `discover_tools` explain how to
-include that family. Ask the user before changing the selection. A rejected
-list of names loads nothing. Retry with only in-scope names, or search with
-`query` to find an alternative.
+include that family. Ask the user before changing the selection. For a single
+excluded family, the suggested pack covers it and the current selection.
+For example, requesting a session tool with only `javascript-runtime` selected
+suggests `web`. If no single specialist pack fits, add the missing family
+directly or choose `all` for the full catalog. A rejected list of names loads
+nothing. Retry with only in-scope names, or search with `query` to find an
+alternative.
 If a loaded tool does not appear in the client, enable client catalog refresh
 or reconnect using `REA_MCP_TOOL_CATALOG_PROFILE=full`.
 

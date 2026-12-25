@@ -1,6 +1,4 @@
 {
-  "src/domain/apiContract/parseGraphqlContract.ts": 1,
   "src/domain/native/nativeAotPe.ts": 1,
-  "src/model/ModelArtifactProvider.ts": 1,
-  "src/native/NativePlistSource.ts": 1
+  "src/model/ModelArtifactProvider.ts": 1
 }
