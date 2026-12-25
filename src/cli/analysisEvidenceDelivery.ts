@@ -1,5 +1,5 @@
 import type { DirectAnalysisResult } from "../application/DirectAnalysisCleanup.js";
-import { directFailureOutcome } from "./directAnalysisFailure.js";
+import { directAnalysisOutcome } from "./directAnalysisFailure.js";
 import { isAborted } from "../domain/analysisErrorCore.js";
 import {
   explicitValuesOccurIn,
@@ -58,7 +58,6 @@ import {
   cliOutcomeFromResult,
 } from "../cliLogging.js";
 import { bindCliEvidenceCallerPath } from "./cliEvidenceCallerPath.js";
-import type { AnalysisResultWithSources } from "../application/investigation/recordEvidenceSources.js";
 
 interface CliEvidencePublication {
   readonly view?: AnalysisViewRequest;
@@ -164,9 +163,7 @@ const withUndeliveredSourceClosure = async (
 };
 
 export const publishCliAnalysisEvidence = (
-  result:
-    | AnalysisResultWithSources<Evidence, JsonValue>
-    | DirectAnalysisResult<Evidence>,
+  result: DirectAnalysisResult<Evidence>,
   input: CliEvidencePublication,
 ): Promise<CliOutcome> => {
   const capturedSources = [
@@ -174,7 +171,7 @@ export const publishCliAnalysisEvidence = (
     ...(result.sourceEvidence ?? []),
   ];
   return publishCliEvidenceOutcome(
-    result.ok ? new CliOutcome(result.value) : directFailureOutcome(result),
+    directAnalysisOutcome(result),
     capturedSources.length === 0
       ? input
       : { ...input, sourceEvidence: capturedSources },
