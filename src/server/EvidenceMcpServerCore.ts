@@ -240,19 +240,22 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
     const catalog: ProgressiveToolCatalog = new ProgressiveToolCatalog(
       this.registrations,
       adapter,
-      (change) => {
-        this.catalogChangeDepth++;
-        try {
-          change();
-        } finally {
-          this.catalogChangeDepth--;
-          if (this.catalogChangeDepth === 0 && this.catalogChanged) {
-            this.catalogChanged = false;
-            super.sendToolListChanged();
+      {
+        batchChanges: (change) => {
+          this.catalogChangeDepth++;
+          try {
+            change();
+          } finally {
+            this.catalogChangeDepth--;
+            if (this.catalogChangeDepth === 0 && this.catalogChanged) {
+              this.catalogChanged = false;
+              super.sendToolListChanged();
+            }
           }
-        }
+        },
+        delivery: () => this.delivery,
+        disabledReason: (name) => this.disabledToolReason(name),
       },
-      () => this.delivery,
     );
     this.discoveryTool = adapter;
     this.progressiveCatalog = catalog;

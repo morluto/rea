@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { functionBodySchema } from "./functionBody.js";
+import { nativeByteReadSchema } from "./nativeByteRead.js";
 import { nativeInventoryRowsSchemas } from "./nativeInventory.js";
 import { containingProcedureResolutionSchema } from "./nativeObservation.js";
 
@@ -59,4 +60,9 @@ export const resolveContainingProcedureFact = factContract(
   "resolve_containing_procedure",
   "containing-procedure resolution",
   containingProcedureResolutionSchema,
+);
+export const readBytesFact = factContract(
+  "read_bytes",
+  "byte read",
+  nativeByteReadSchema,
 );
