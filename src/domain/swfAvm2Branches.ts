@@ -42,6 +42,19 @@ const branchTarget = (input: AbcCursor) => {
   return input.offset + delta;
 };
 
+const skipsSibling = (input: AbcCursor, arm: Arm, join: number | undefined) => {
+  if (
+    arm.first ||
+    input.offset + 4 !== arm.end ||
+    join === undefined ||
+    arm.end >= join
+  )
+    return false;
+  const check = new AbcCursor(input.reader);
+  check.offset = input.offset;
+  return check.byte() === 0x10 && branchTarget(check) === join;
+};
+
 const exitsBottomTest = (
   input: AbcCursor,
   target: number,
@@ -408,6 +421,11 @@ export class Avm2Branches {
       return;
     }
     if (this.#switch) {
+      if (op === 0x10 && this.#loop?.test === target && !this.#guardJoin) {
+        if (parent?.end === input.offset && !parent.depth)
+          return source.emit("continue;");
+        if (!parent && this.#switch.continueToTest(input, target)) return;
+      }
       if (op === 0x10 && !parent) {
         if (this.#guardJoin)
           throw new ScriptStop("unsupported", this.#guardJoin.jump);
@@ -459,17 +477,32 @@ export class Avm2Branches {
       if (
         op === 0x10 &&
         this.#arms.length > loop.depth &&
-        parent?.end === input.offset &&
+        parent &&
         !parent.depth &&
-        !source.stack.length &&
-        target >= loop.test &&
-        target <= loop.end
+        !source.stack.length
       ) {
-        if (target === loop.test) return source.emit("continue;");
-        if (loop.exit !== undefined && loop.exit !== target)
-          throw new ScriptStop("unsupported", source.offset);
-        loop.exit = target;
-        return source.emit("break;");
+        const outer =
+          this.#arms.length > loop.depth + 1 ? this.#arms.at(-2) : undefined;
+        const join =
+          outer?.first?.kind === "statements" ? outer.end : undefined;
+        if (
+          target === input.offset &&
+          target === join &&
+          target === parent.end &&
+          !parent.first
+        )
+          return;
+        if (
+          target >= loop.test &&
+          target <= loop.end &&
+          (parent.end === input.offset || skipsSibling(input, parent, join))
+        ) {
+          if (target === loop.test) return source.emit("continue;");
+          if (loop.exit !== undefined && loop.exit !== target)
+            throw new ScriptStop("unsupported", source.offset);
+          loop.exit = target;
+          return source.emit("break;");
+        }
       }
       if (target <= input.offset || target > loop.test)
         throw new ScriptStop("unsupported", source.offset);
