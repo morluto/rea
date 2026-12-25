@@ -24,7 +24,7 @@ const providerStatusSchema = z.object({
     z.object({ provider: z.object({ id: z.string().min(1) }) }),
   ),
 });
-const PROCEDURE_SCAN_BATCH_SIZE = 1_024;
+const COMPLETION_SCAN_BATCH_SIZE = 1_024;
 
 interface CompletionContext {
   readonly arguments?: Readonly<Record<string, string>>;
@@ -47,7 +47,10 @@ export const createPromptCompletionSource = (
     if (kind === "evidence" || kind === "capture")
       return evidenceIdCandidates(kind, session, prefix);
     if (kind === "unknown")
-      return session?.listUnresolvedUnknownIds(prefix) ?? [];
+      return (
+        session?.listUnresolvedUnknownIds(prefix, currentMcpRequestSignal()) ??
+        []
+      );
     if (kind === "manifest" || kind === "occurrence")
       return inventoryCandidates(kind, session, prefix);
     const prefixIsAscii = isAscii(prefix);
@@ -107,7 +110,7 @@ const procedureMatches = async (
   const matches: string[] = [];
   let scanned = 0;
   for (const row of result.value.result) {
-    if (signal !== undefined && ++scanned % PROCEDURE_SCAN_BATCH_SIZE === 0) {
+    if (signal !== undefined && ++scanned % COMPLETION_SCAN_BATCH_SIZE === 0) {
       await yieldToEventLoop();
       if (isAborted(signal)) return [];
     }
@@ -125,7 +128,7 @@ const procedureMatches = async (
     );
   }
   for (const [name, address] of addressByName) {
-    if (signal !== undefined && ++scanned % PROCEDURE_SCAN_BATCH_SIZE === 0) {
+    if (signal !== undefined && ++scanned % COMPLETION_SCAN_BATCH_SIZE === 0) {
       await yieldToEventLoop();
       if (isAborted(signal)) return [];
     }
@@ -196,22 +199,36 @@ const evidenceIdCandidates = (
   return matches.sort();
 };
 
-const inventoryCandidates = (
+const inventoryCandidates = async (
   kind: "manifest" | "occurrence",
   session: BinarySessionPort | undefined,
   prefix: string,
-): readonly string[] => {
-  if (session === undefined) return [];
+): Promise<readonly string[]> => {
+  const signal = currentMcpRequestSignal();
+  if (session === undefined || isAborted(signal)) return [];
   const matches = new Set<string>();
   const readIds = inventoryIds[kind];
+  let scanned = 0;
   for (const evidence of session.recordsForAnalysis()) {
+    if (signal !== undefined && ++scanned % COMPLETION_SCAN_BATCH_SIZE === 0) {
+      await yieldToEventLoop();
+      if (isAborted(signal)) return [];
+    }
     if (
       evidence.operation !== "inventory_artifact" &&
       evidence.operation !== "inspect_artifact"
     )
       continue;
-    for (const id of readIds(evidence))
+    for (const id of readIds(evidence)) {
+      if (
+        signal !== undefined &&
+        ++scanned % COMPLETION_SCAN_BATCH_SIZE === 0
+      ) {
+        await yieldToEventLoop();
+        if (isAborted(signal)) return [];
+      }
       if (id.startsWith(prefix)) matches.add(id);
+    }
   }
   return [...matches].sort();
 };

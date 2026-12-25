@@ -4,7 +4,11 @@ import {
   embeddedImages,
   splitImagePayload,
 } from "../../tests/fixtures/swfImage.js";
-import { swfShape, gradientShape } from "../../tests/fixtures/swfShape.js";
+import {
+  swfShape,
+  gradientShape,
+  layeredShape,
+} from "../../tests/fixtures/swfShape.js";
 
 import {
   traceAbc,
@@ -285,6 +289,7 @@ it.each([0, 1, 2, 3])("retains an MP3 block with %i prefix bytes", (length) => {
     swfMovie([mp3StreamHead, swfTag(19, raw), swfTag(SHOW_FRAME), streamBlock]),
   );
   if (!result.ok) throw new Error(result.error.message);
+  expect(result.value.soundStreams[0]!.joined).toBeUndefined();
   const blocks = result.value.soundStreams[0]!.blocks;
   expect(blocks).toHaveLength(2);
   const first = blocks[0]!;
@@ -326,6 +331,122 @@ it("does not borrow a stale header or repeat the same limitation for every block
   expect(
     result.value.soundStreams.map((s) => s.blocks.map((b) => b.metadata.frame)),
   ).toEqual([[1], [3]]);
+});
+
+it.each(["FWS", "CWS"])(
+  "joins MP3 in %s stream order without headers or sprite audio",
+  (signature) => {
+    const tags = [
+      mp3StreamHead,
+      streamBlock,
+      swfTag(SHOW_FRAME),
+      spriteStream(mp3StreamHead, swfTag(19, Buffer.of(1, 0, 0, 0, 91))),
+      swfTag(19, Buffer.of(0, 0, 0xff, 0xff)),
+      swfTag(SHOW_FRAME),
+      swfTag(SHOW_FRAME),
+      swfTag(19, Buffer.of(3, 0, 0xfe, 0xff, 5, 6, 7)),
+    ];
+    const movie = swfMovie(tags, signature);
+    const header = signature === "FWS" ? 0 : swfMovie(tags).length - 8;
+    const parsed = decode(movie, movie.length, header + 6);
+    if (!parsed.ok) throw new Error(parsed.error.message);
+    const [main, child] = parsed.value.soundStreams;
+    expect([...main!.joined!.bytes]).toEqual([255, 251, 5, 6, 7]);
+    expect(main!.joined!.metadata).toMatchObject({
+      kind: "swf-sound-stream",
+      sprite_id: null,
+      header_code: 18,
+      sound_format: 2,
+      normalized_header_offset: 16,
+      first_frame: 1,
+      last_frame: 4,
+      block_count: 3,
+      sample_count: 579,
+      latency_seek: -2,
+    });
+    expect([...child!.joined!.bytes]).toEqual([91]);
+    expect(child!.joined!.metadata).toMatchObject({
+      sprite_id: 11,
+      first_frame: 1,
+      last_frame: 1,
+      block_count: 1,
+      sample_count: 1,
+    });
+    const limited = decode(movie, movie.length, header + 4);
+    if (!limited.ok) throw new Error(limited.error.message);
+    expect(limited.value.soundStreams[0]?.joined).toBeUndefined();
+    expect(
+      limited.value.soundStreams[0]?.blocks.map(
+        (b) => b.metadata.conversion_limits,
+      ),
+    ).toEqual([
+      [
+        {
+          parameter: "artifact_limits.expanded_bytes",
+          effective: header + 4,
+          required_at_least: header + 5,
+        },
+      ],
+      undefined,
+      undefined,
+    ]);
+    expect(
+      limited.value.soundStreams[0]?.blocks.map((b) => b.bytes.length),
+    ).toEqual([2, 0, 3]);
+    expect(limited.value.soundStreams[1]?.joined?.bytes.length).toBe(1);
+  },
+);
+
+it.each([
+  [
+    "short prefix",
+    [swfTag(SHOW_FRAME), swfTag(19, Buffer.of(1, 2, 3))],
+    [2, 3, 2],
+  ],
+  ["duplicate frame", [streamBlock], [2, 2]],
+] as const)(
+  "omits only the incomplete MP3 stream after a %s",
+  (_, blocks, lengths) => {
+    const movie = swfMovie([
+      mp3StreamHead,
+      streamBlock,
+      ...blocks,
+      swfTag(SHOW_FRAME),
+      streamBlock,
+      swfTag(SHOW_FRAME),
+      mp3StreamHead,
+      streamBlock,
+    ]);
+    for (const allowance of [2, movie.length]) {
+      const result = decode(movie, movie.length, allowance);
+      if (!result.ok) throw new Error(result.error.message);
+      const [partial, complete] = result.value.soundStreams;
+      expect(result.value.streamLimitations).toHaveLength(1);
+      expect(partial?.joined).toBeUndefined();
+      expect(partial?.blocks.map((b) => b.bytes.length)).toEqual(lengths);
+      expect(partial?.blocks[0]?.metadata.conversion_limits).toBeUndefined();
+      expect(complete?.joined?.bytes).toEqual(Buffer.of(255, 251));
+    }
+  },
+);
+
+it("does not produce an empty or non-MP3 stream file", () => {
+  const parsed = decode(
+    swfMovie([
+      mp3StreamHead,
+      mp3StreamHead,
+      swfTag(19, Buffer.of(0, 0, 0, 0)),
+      swfTag(SHOW_FRAME),
+      swfTag(45, Buffer.of(14, 0x6f, 1, 0)),
+      swfTag(19, Buffer.of(5, 6)),
+    ]),
+  );
+  if (!parsed.ok) throw new Error(parsed.error.message);
+  expect(parsed.value.soundStreams.map((s) => s.joined)).toEqual([
+    undefined,
+    undefined,
+    undefined,
+  ]);
 });
 
 const TAG_REFUSALS: readonly RefusalCase[] = [
@@ -998,6 +1119,98 @@ it("spends SVG bytes only on gradients with visible paths", () => {
     ["svg", "svg"],
   );
   expect(result.value.shapes.map((shape) => shape.bytes)).toEqual(previews);
+});
+
+it.each([22, 32, 83] as const)(
+  "keeps each layer's fills below its strokes for shape tag %i",
+  (code) => {
+    const result = decode(swfMovie([layeredShape(code)]));
+    if (!result.ok) throw new Error(result.error.message);
+    const shape = result.value.shapes[0]!;
+    expect(shape.metadata.conversion).toBe("svg");
+    const paths = shape.bytes.toString().split("<path ").slice(1);
+    expect(paths).toHaveLength(4);
+    expect(paths[0]).toContain('fill="#ff0000"');
+    expect(paths[1]).toContain('stroke="#101820"');
+    expect(paths[2]).toContain('fill="#008000"');
+    expect(paths[2]).toContain("L500 0");
+    expect(paths[3]).toContain('fill="#0000ff"');
+    expect(paths[3]).toContain("M500 0");
+  },
+);
+it("remaps the active style index and keeps gradient IDs distinct across layers", () => {
+  const result = decode(
+    swfMovie([layeredShape(32, { gradients: true, retain: true })]),
+  );
+  if (!result.ok) throw new Error(result.error.message);
+  const svg = result.value.shapes[0]!.bytes.toString();
+  expect(svg.match(/id="fill\d+"/g)).toEqual([
+    'id="fill1"',
+    'id="fill2"',
+    'id="fill3"',
+  ]);
+  expect(svg.match(/url\(#fill\d+\)/g)).toEqual([
+    "url(#fill1)",
+    "url(#fill2)",
+    "url(#fill3)",
+  ]);
+});
+it.each([false, true])(
+  "draws both gradient strokes above their own fills with retained styles %s",
+  (retain) => {
+    const result = decode(
+      swfMovie([layeredShape(83, { gradients: true, strokes: true, retain })]),
+    );
+    if (!result.ok) throw new Error(result.error.message);
+    const shape = result.value.shapes[0]!;
+    expect(shape.metadata.conversion).toBe("svg");
+    const svg = shape.bytes.toString();
+    expect(svg.match(/id="stroke\d+"/g)).toEqual([
+      'id="stroke1"',
+      'id="stroke2"',
+    ]);
+    expect(svg.match(/url\(#(?:fill|stroke)\d+\)/g)).toEqual([
+      "url(#fill1)",
+      "url(#stroke1)",
+      "url(#fill2)",
+      "url(#fill3)",
+      "url(#stroke2)",
+    ]);
+    expect(svg).toContain('stroke="url(#stroke1)" stroke-width="40"');
+    expect(svg).toContain('stroke="url(#stroke2)" stroke-width="60"');
+  },
+);
+
+it.each([
+  [2, {}, "unsupported"],
+  [22, { invalid: true }, "malformed"],
+  [32, { cut: true }, "malformed"],
+] as const)(
+  "keeps raw bytes for invalid style replacement %#",
+  (code, options, reason) => {
+    const tag = layeredShape(code, options);
+    const result = decode(swfMovie([tag]));
+    if (!result.ok) throw new Error(result.error.message);
+    const shape = result.value.shapes[0]!;
+    expect(shape.metadata.conversion).toBe(reason);
+    expect(
+      shape.bytes.equals(
+        tag.subarray((tag.readUInt16LE(0) & 63) === 63 ? 6 : 2),
+      ),
+    ).toBe(true);
+  },
+);
+it("restores the output allowance if the second drawing layer does not fit", () => {
+  const movie = swfMovie([layeredShape(32), swfShape(32)]);
+  const ref = decode(movie);
+  if (!ref.ok) throw new Error(ref.error.message);
+  const allowance = ref.value.shapes[0]!.bytes.length - 1;
+  const result = decode(movie, movie.length, allowance);
+  if (!result.ok) throw new Error(result.error.message);
+  expect(result.value.shapes.map((s) => s.metadata.conversion)).toEqual([
+    "limited",
+    "svg",
+  ]);
 });
 
 it("leaves the SVG allowance intact when gradient stops do not fit", () => {
