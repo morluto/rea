@@ -233,6 +233,8 @@
 
 - Report the available and required byte counts for a short Mach-O section header. [#24554](https://github.com/morluto/rea/pull/24554). Thanks @XiaoBinGan.
 
+- Identify the offset and field of an undersized Mach-O load command. Include the available and required bytes when a command read ends early. [#24470](https://github.com/morluto/rea/pull/24470). Thanks @xu91102.
+
 - Report a short Mach-O header or load command table with byte counts bounded to the selected slice. Keep impossible command counts distinct from truncation.
 
 - Report ISO 9660 bytes after the declared volume space, and a declared volume larger than the image, as unknown coverage instead of complete. [#23411](https://github.com/morluto/rea/issues/23411).
