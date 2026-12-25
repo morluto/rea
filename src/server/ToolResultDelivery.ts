@@ -222,7 +222,17 @@ const retainedEvidenceOverflow = (
       facts: located,
     };
   if (facts.continuation !== undefined)
-    return { kind: "retained", next: CONTINUATION_NEXT_CALL, facts: located };
+    return {
+      kind: "retained",
+      next:
+        facts.fallback_continuation === undefined
+          ? CONTINUATION_NEXT_CALL
+          : {
+              ...CONTINUATION_NEXT_CALL,
+              guidance: `${CONTINUATION_NEXT_CALL.guidance} If investigation storage is full, use fallback_continuation to page exact Evidence JSON without storing pages.`,
+            },
+      facts: located,
+    };
   const paging = retainedEvidencePagingCall(retainedEvidenceId);
   return {
     kind: "retained",

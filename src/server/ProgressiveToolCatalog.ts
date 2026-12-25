@@ -16,8 +16,6 @@ import {
   DISCOVER_TOOLS,
   DISCOVERY_REFRESH_GUIDANCE,
   HOT_TOOL_NAMES,
-  progressiveCatalogIdentity,
-  type CatalogIdentity,
 } from "../contracts/catalog/catalogDiscovery.js";
 import {
   createSearchableCatalogTool,
@@ -40,7 +38,6 @@ const catalogListing = (registered: RegisteredTool): CatalogListing => {
 };
 
 export class ProgressiveToolCatalog {
-  readonly identity: CatalogIdentity;
   private readonly tools: ReadonlyMap<string, CatalogListing>;
   private readonly inventory: ReadonlyMap<string, CatalogListing>;
   private browseNames: readonly string[] | undefined;
@@ -53,11 +50,9 @@ export class ProgressiveToolCatalog {
   constructor(
     registrations: ReadonlyMap<string, RegisteredTool>,
     adapter: RegisteredTool,
-    identity: CatalogIdentity,
     private readonly batchChanges: (change: () => void) => void,
     private readonly delivery: () => ToolResultDelivery,
   ) {
-    this.identity = progressiveCatalogIdentity(identity);
     const tools = new Map<string, CatalogListing>();
     for (const [name, registered] of registrations)
       if (registered.enabled) tools.set(name, catalogListing(registered));
