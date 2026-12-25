@@ -557,6 +557,33 @@ it("walks note framing without reading a whole opaque descriptor", async () => {
   expect(report).toEqual(readElfHardening(bytes));
 });
 
+it.each(["symbol entry", "import name"] as const)(
+  "rejects a short Mach-O %s read before reporting stack protection",
+  async (part) => {
+    const bytes = machoHardeningFixture({ stackChk: true });
+    const [complete] = await readMachoHardening(bytes);
+    expect(findRow(complete?.rows ?? [], "stack_protector").state).toBe(
+      "enabled",
+    );
+    const symtab = 32 + 72;
+    const target =
+      part === "symbol entry"
+        ? bytes.readUInt32LE(symtab + 8)
+        : bytes.indexOf("___stack_chk_fail");
+    expect(target).toBeGreaterThan(0);
+    await expect(
+      readMachoHardeningFromHandle({
+        size: bytes.length,
+        readRange: async (offset, length) =>
+          bytes.subarray(offset, offset + length - (offset === target ? 1 : 0)),
+      }),
+    ).rejects.toMatchObject({
+      reason: "integrity",
+      integrityCheck: "read-coverage",
+    });
+  },
+);
+
 it("reuses a Mach-O window for nearby short import names", async () => {
   const names = "alpha\0beta\0__stack_chk_fail\0";
   const bytes = machoHardeningFixture({

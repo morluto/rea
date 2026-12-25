@@ -82,6 +82,8 @@
 
 - Report available and required byte counts from the start of the missing ASAR Pickle prefix or declared header range.
 
+- Report incomplete Mach-O hardening reads as integrity failures so a short import name read cannot hide stack protector evidence.
+
 - Report truncated Windows Prefetch signatures when the captured bytes identify the format. [#24376](https://github.com/morluto/rea/pull/24376). Thanks @XiaoBinGan.
 
 - Keep the original file error when reading JSON input in the CLI, so a permission denial still reports which file needs read access even if its error code is available only once.
