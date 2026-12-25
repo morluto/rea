@@ -5,6 +5,7 @@ import type { JsonValue } from "../domain/jsonValue.js";
 import { AnalysisOutputError } from "../domain/analysisErrorCore.js";
 import { createEvidence, type Evidence } from "../domain/evidence.js";
 import { err } from "../domain/result.js";
+import { McpToolRequest, runMcpToolRequest } from "./McpToolRequest.js";
 import { ToolResultDelivery } from "./ToolResultDelivery.js";
 
 const evidence = createEvidence(
@@ -25,6 +26,37 @@ const refusal = (
   const error = new AnalysisOutputError("record_evidence", "ledger refused");
   return fact === undefined ? error : error.retainPartialObservation(fact);
 };
+
+it.each(["missing", "refused"] as const)(
+  "keeps a cancelled partial inline when its writer is %s",
+  async (writer) => {
+    const request = new McpToolRequest(1, "observe");
+    const attempts: Evidence[] = [];
+    request.deliverySelection = {
+      detail: undefined,
+      pageable: true,
+      record:
+        writer === "missing"
+          ? undefined
+          : (value) => {
+              attempts.push(value);
+              return err(refusal());
+            },
+    };
+    request.cancellation.abort();
+    const result = await runMcpToolRequest(request, () =>
+      new ToolResultDelivery(1024 * 1024).toErrorToolResult(primary(), true),
+    );
+    expect(attempts).toEqual(writer === "missing" ? [] : [evidence]);
+    expect(result.content).toEqual([]);
+    expect(result.structuredContent).toMatchObject({
+      error: {
+        code: "unreadable_output",
+        details: { partial_observation: evidence },
+      },
+    });
+  },
+);
 
 const deliver = async (recorded: ReturnType<typeof refusal>) => {
   const result = await new ToolResultDelivery(
