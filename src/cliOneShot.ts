@@ -49,11 +49,10 @@ const recordedOptionValueFlags = (
 const AMP_PROJECT_SCOPE_REFUSAL =
   "Amp does not support project-scoped registration. Run without --no-global to register Amp globally, or select a client with project settings. No client settings were changed.";
 
-const isRootPage = (global: CliGlobalArguments): boolean => {
-  const { arguments: args, command, flags, outputValues } = global;
+const canUseRecordedPage = (global: CliGlobalArguments): boolean => {
+  const { arguments: args, flags, outputValues } = global;
   if (flags.has("--llms"))
     return (
-      command.length === 0 &&
       [...flags].every(
         (flag) =>
           flag === "--llms" || flag === "--json" || flag === "--token-count",
@@ -164,9 +163,13 @@ export const runOneShotCli = async (
     ({ environment, savedDefaults } = configuration.value);
   }
 
-  if (global !== undefined && isRootPage(global)) {
-    const { recordedRootPage } = await import("./cli/discovery.js");
-    const page = recordedRootPage(global, outputOptions, host.stdoutIsTerminal);
+  if (global !== undefined && canUseRecordedPage(global)) {
+    const { recordedDiscoveryPage } = await import("./cli/discovery.js");
+    const page = recordedDiscoveryPage(
+      global,
+      outputOptions,
+      host.stdoutIsTerminal,
+    );
     if (page !== undefined) {
       host.writeStdout(page.text);
       if (page.exitCode !== 0) host.setExitCode(page.exitCode);

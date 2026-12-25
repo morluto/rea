@@ -417,15 +417,6 @@ const LAZY_DISCOVERY_CASES: readonly LazyDiscoveryCase[] = [
     },
   },
   {
-    label: "--llms",
-    arguments: ["list-cutter-sessions", "--llms"],
-    assertOutput: (stdout) => {
-      const rows = llmsCommandRows(stdout);
-      expect(rows).toHaveLength(1);
-      expect(rows[0]).toContain("`rea list-cutter-sessions`");
-    },
-  },
-  {
     label: "--llms-full",
     arguments: ["list-cutter-sessions", "--llms-full"],
     assertOutput: (stdout) => {
@@ -437,7 +428,28 @@ const LAZY_DISCOVERY_CASES: readonly LazyDiscoveryCase[] = [
   },
 ];
 
-const COMPLETE_CLI_DISCOVERY_CASES: readonly LazyDiscoveryCase[] = [
+const SCOPED_INDEX_CASES: readonly LazyDiscoveryCase[] = [
+  {
+    label: "command --llms",
+    arguments: ["list-cutter-sessions", "--llms"],
+    assertOutput: (stdout) => {
+      const rows = llmsCommandRows(stdout);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toContain("`rea list-cutter-sessions`");
+    },
+  },
+  {
+    label: "filtered command index",
+    arguments: [
+      "--llms",
+      "analyze",
+      "--json",
+      "--filter-output=commands[0].name",
+    ],
+    assertOutput: (stdout) => {
+      expect(JSON.parse(stdout)).toEqual({ commands: [{ name: "analyze" }] });
+    },
+  },
   {
     label: "MCP --llms",
     arguments: ["mcp", "--llms"],
@@ -558,7 +570,7 @@ describe("lazy CLI discovery", () => {
     },
   );
 
-  processTest.for(ROOT_DISCOVERY_CASES)(
+  processTest.for([...ROOT_DISCOVERY_CASES, ...SCOPED_INDEX_CASES])(
     "uses recorded rows for $label",
     async ({ arguments: args, assertOutput, exitCode = 0 }, { processes }) => {
       const home = await createTestTempDirectory("rea-root-help-");
@@ -572,17 +584,20 @@ describe("lazy CLI discovery", () => {
       expect(recorded.exitCode, recorded.stderr).toBe(exitCode);
       expect(recorded.stdout).toBe(expected.stdout);
       expect(recorded.stderr).not.toContain(COMPLETE_CLI_IMPORT);
+      if (args.includes("--llms"))
+        expect(recorded.stderr).not.toContain(RESULT_OUTPUT_IMPORT);
     },
   );
 
-  processTest(
-    "falls back to the full CLI for root help without recorded rows",
-    async ({ processes }) => {
+  processTest.for([
+    { label: "root help", args: ["--help"] },
+    { label: "a scoped index", args: ["analyze", "--llms"] },
+  ])(
+    "falls back to the full CLI for $label without recorded rows",
+    async ({ args }, { processes }) => {
       const home = await createTestTempDirectory("rea-root-help-");
-      const expected = await serveInProcessCli(createCli(ENVIRONMENT), [
-        "--help",
-      ]);
-      const fallback = await runMonitoredDiscoveryCli(processes, ["--help"], {
+      const expected = await serveInProcessCli(createCli(ENVIRONMENT), args);
+      const fallback = await runMonitoredDiscoveryCli(processes, args, {
         home,
         compileCache,
         recording: {},
@@ -636,20 +651,6 @@ describe("lazy CLI discovery", () => {
       expect(result.exitCode, result.stderr).toBe(0);
       assertOutput(result.stdout);
       expect(result.stderr).not.toContain(COMPLETE_CLI_IMPORT);
-    },
-  );
-
-  processTest.for(COMPLETE_CLI_DISCOVERY_CASES)(
-    "loads the complete CLI for $label",
-    async ({ arguments: cliArguments, assertOutput }, { processes }) => {
-      const home = await createTestTempDirectory("rea-cli-complete-discovery-");
-      const result = await runMonitoredDiscoveryCli(processes, cliArguments, {
-        home,
-        compileCache,
-      });
-      expect(result.exitCode, result.stderr).toBe(0);
-      assertOutput(result.stdout);
-      expect(result.stderr).toContain(COMPLETE_CLI_IMPORT);
     },
   );
 });
