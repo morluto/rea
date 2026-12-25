@@ -651,7 +651,12 @@ export const bindSessionRecordTools = ({
     admission: "sdk",
     admitted: true,
     value: async (input, { signal }) => {
-      const bundle = session.immutableEvidenceBundle();
+      const snapshot = await session.snapshotEvidenceBundle(
+        "export_evidence_bundle",
+        signal,
+      );
+      if (!snapshot.ok) return snapshot;
+      const bundle = snapshot.value;
       const written = await writeEvidenceBundle(
         bundle,
         input.path,
