@@ -174,23 +174,26 @@ export const inspectCall = (
         : undefined;
     const moduleUrl =
       script === undefined
-        ? undefined
-        : moduleUrlSpecifier(
+        ? unknownModuleUrl
+        : moduleUrlReference(
             script,
             workerConstructor === "node"
               ? (url) => context.pathIntrinsics?.(url, "source-url") === true
               : globalSourceUrl(bindings),
+            context.source,
           );
     const anchoredPath =
       workerConstructor === "node" &&
       script !== undefined &&
-      moduleUrl === undefined
+      moduleUrl.specifier === undefined &&
+      moduleUrl.expression === undefined
         ? sourceDirectoryWorkerPath(script, context)
         : undefined;
     addReference(context, {
       node,
       kind: "worker",
-      specifier: moduleUrl ?? anchoredPath,
+      ...moduleUrl,
+      specifier: moduleUrl.specifier ?? anchoredPath,
       ...(anchoredPath === undefined ? {} : { pathBase: "source-directory" }),
     });
   }
@@ -205,7 +208,7 @@ export const inspectCall = (
     addReference(context, {
       node,
       kind: "service-worker",
-      specifier: moduleUrlSpecifier(node, globalSourceUrl(bindings)),
+      ...moduleUrlReference(node, globalSourceUrl(bindings), context.source),
     });
   if (context.workletModuleLoad?.(node) === true) {
     const argument = argumentNode(node.arguments[0]);
@@ -227,7 +230,7 @@ export const inspectCall = (
       {
         node,
         kind: "worklet",
-        specifier: moduleUrlSpecifier(node, globalSourceUrl(bindings)),
+        ...moduleUrlReference(node, globalSourceUrl(bindings), context.source),
       },
       url ?? node,
     );
@@ -305,23 +308,59 @@ const globalSourceUrl =
       "URL",
     ) && isUnmodifiedImportMetaUrl(argumentNode(url.arguments[1]), bindings);
 
-const moduleUrlSpecifier = (
+type ModuleUrlReference = Pick<ReferenceInput, "specifier" | "expression">;
+
+const unknownModuleUrl: ModuleUrlReference = { specifier: undefined };
+
+const moduleUrlReference = (
   call: JavaScriptCallLike,
   isSourceUrl: (url: t.NewExpression) => boolean,
-): string | undefined => {
+  source: string,
+): ModuleUrlReference => {
   const argumentExpression = argumentNode(call.arguments[0]);
-  if (argumentExpression === undefined) return undefined;
+  if (argumentExpression === undefined) return unknownModuleUrl;
   const node = unwrapJavaScriptExpression(argumentExpression).node;
-  if (!t.isNewExpression(node) || !isSourceUrl(node)) return undefined;
-  const specifier = stringValue(node.arguments[0]);
-  if (specifier === undefined) return undefined;
+  if (!t.isNewExpression(node) || !isSourceUrl(node)) return unknownModuleUrl;
+  const argument = argumentNode(node.arguments[0]);
+  const specifier = stringValue(argument);
+  if (argument === undefined || specifier === undefined)
+    return unknownModuleUrl;
   const pathname = stripQueryAndFragment(specifier);
-  return pathname.length > 0 &&
-    !pathname.startsWith("/") &&
-    !/%(?![0-9a-f]{2})/iu.test(pathname) &&
-    stripQueryAndFragment(htmlUrlText(specifier)) === pathname
-    ? removeTransportCredentials(specifier)
-    : undefined;
+  if (
+    pathname.length === 0 ||
+    pathname.startsWith("/") ||
+    /%(?![0-9a-f]{2})/iu.test(pathname) ||
+    stripQueryAndFragment(htmlUrlText(specifier)) !== pathname
+  )
+    return unknownModuleUrl;
+
+  if (moduleUrlCredentialsDependOnBase(specifier)) {
+    const expression =
+      call.start == null ||
+      call.end == null ||
+      argument.start == null ||
+      argument.end == null
+        ? REDACTED_ENDPOINT_VALUE
+        : source.slice(call.start, argument.start) +
+          JSON.stringify(REDACTED_ENDPOINT_VALUE) +
+          source.slice(argument.end, call.end);
+    return { specifier: undefined, expression };
+  }
+  return { specifier: removeTransportCredentials(specifier) };
+};
+
+const moduleUrlCredentialsDependOnBase = (specifier: string): boolean => {
+  const absolute = specifier.includes("@") ? URL.parse(specifier) : null;
+  if (
+    absolute === null ||
+    (absolute.username === "" && absolute.password === "")
+  )
+    return false;
+  // A same-scheme base can make apparent credentials part of a local path.
+  const relative = URL.parse(specifier, `${absolute.protocol}//base.invalid/`);
+  return (
+    relative !== null && relative.username === "" && relative.password === ""
+  );
 };
 
 const sourceDirectoryWorkerPath = (
@@ -1302,13 +1341,14 @@ export const addReference = (
       ? {
           specifier: null,
           expression:
-            urlExpression === undefined
+            input.expression ??
+            (urlExpression === undefined
               ? sourceSlice(context.source, input.node)
               : sourceWithoutTransportCredentials(
                   context.source,
                   input.node,
                   urlExpression,
-                ),
+                )),
         }
       : { specifier, expression: null };
   addLocatedFinding(context, {

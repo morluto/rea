@@ -156,6 +156,7 @@ export interface JavaScriptReferenceInput {
   readonly node: t.Node;
   readonly kind: JavaScriptStaticReference["kind"];
   readonly specifier: string | undefined;
+  readonly expression?: string;
   readonly resolutionBasePath?: string;
   readonly loader?: JavaScriptStaticReference["loader"];
   readonly loaderAuthority?: "candidate";

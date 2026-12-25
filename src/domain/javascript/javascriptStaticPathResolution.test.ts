@@ -498,6 +498,31 @@ it("retains Worker URL references through their separate URL-aware producer", ()
   expect(analysis.role_paths).toEqual([]);
 });
 
+it.each([
+  ["worker", "new Worker", "https:fixture-worker@v2.js"],
+  [
+    "service-worker",
+    "navigator.serviceWorker.register",
+    "https:/fixture-worker@v2.js",
+  ],
+  ["worklet", "CSS.paintWorklet.addModule", "https:fixture-worker@v2.js"],
+] as const)(
+  "leaves a base-dependent %s URL unresolved",
+  (kind, callee, url) => {
+    const analysis = analyzeJavaScriptStaticSource(
+      `${callee}(new URL(${JSON.stringify(url)}, import.meta.url));`,
+    );
+    expect(
+      analysis.references.filter((reference) => reference.kind === kind),
+    ).toMatchObject([
+      {
+        specifier: null,
+        expression: `${callee}(new URL("[redacted endpoint]", import.meta.url))`,
+      },
+    ]);
+  },
+);
+
 it("removes URL userinfo from a browser Worker specifier", () => {
   const analysis = analyzeJavaScriptStaticSource(`
     new Worker(new URL("https://fixture-user:fixture-value@cdn.example/worker.js?v=1", import.meta.url));
