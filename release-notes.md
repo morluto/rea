@@ -1509,6 +1509,7 @@
 * **swf:** read AVM2 stack swaps ([#23871](https://github.com/morluto/rea/issues/23871)) ([f755c4b](https://github.com/morluto/rea/commit/f755c4b3b3806fc9853bedcc7f69d6517ab26936))
 * **swf:** read debug records around class exports and catch setup ([#23801](https://github.com/morluto/rea/issues/23801)) ([591ba28](https://github.com/morluto/rea/commit/591ba28e7037c9bf6d0953e950ff0ad803df02e7))
 * **swf:** read image placements that carry a class name ([#23866](https://github.com/morluto/rea/issues/23866)) ([e690994](https://github.com/morluto/rea/commit/e690994a16617d823592f86c7e62db8ac9aa77f4))
+* **swf:** read movies followed by extra bytes ([#24039](https://github.com/morluto/rea/issues/24039)) ([992c7a6](https://github.com/morluto/rea/commit/992c7a65d83624537b6036c1d466a753538b2be8))
 * **swf:** read movies whose DefineButton has no actions ([#23830](https://github.com/morluto/rea/issues/23830)) ([05e9699](https://github.com/morluto/rea/commit/05e9699c1828aafd7b2b887760ba6e0b474cab3d))
 * **swf:** reconstruct AVM1 constructors with undefined method names ([#23831](https://github.com/morluto/rea/issues/23831)) ([75653b9](https://github.com/morluto/rea/commit/75653b945c32258f188c58bd6da7c183b216076e))
 * **swf:** report a CWS body cut before its zlib stream ends as truncated ([#20870](https://github.com/morluto/rea/issues/20870)) ([d9e5698](https://github.com/morluto/rea/commit/d9e56987acc3b12d18bffd0a638a9f9feefb1b2f))
