@@ -878,7 +878,7 @@ jobs:
           success() && !cancelled() &&
           needs.changes.outputs.tier == 'full'
         env:
-          NODE_OPTIONS: "--max-old-space-size=6144"
+          NODE_OPTIONS: "--max-old-space-size=6144 --max-semi-space-size=32"
         run: >-
           node --run test:ci:merge --
           --coverage.reportsDirectory=coverage
@@ -895,6 +895,8 @@ jobs:
         if: >-
           success() && !cancelled() &&
           needs.changes.outputs.tier == 'fast'
+        env:
+          NODE_OPTIONS: "--max-semi-space-size=32"
         run: >-
           node node_modules/vitest/vitest.mjs --merge-reports
           --reporter=minimal --silent=false
@@ -1361,6 +1363,7 @@ jobs:
           tests/acceptance/setup/registrationRuntimeEnvironmentCli.test.ts
           tests/boundary/android/workspaceGuardianRetry.test.ts
           tests/acceptance/setup/homeDirectoryFallback.test.ts
+          tests/acceptance/setup/skillPathRecoveryCli.test.ts
           tests/boundary/filesystem/javascriptApplicationWorkflows.test.ts
           tests/boundary/filesystem/webScriptManifestPaths.test.ts
           tests/boundary/process/ProcessEvidence.host.test.ts

@@ -21,6 +21,7 @@ import {
   cliCommands,
   type CliCommandEntry,
 } from "../../../src/cli/commandRegistry.js";
+import { absoluteLocalPathStringSchema } from "../../../src/domain/localPath.js";
 import { absoluteCallerPath } from "../../../src/filesystem/callerPath.js";
 import { presentRootDiscriminator } from "../../../src/domain/schemaAnnotations.js";
 import {
@@ -405,6 +406,39 @@ it("builds every contract-named command from its contract", () => {
   expect(
     [...contractBuilt].filter((name) => !named.has(name)).toSorted(),
   ).toEqual(RENAMED_CONTRACT_COMMANDS);
+});
+
+const ABSOLUTE_ONLY_PATHS = [
+  "extract-artifact outputRoot",
+  "inspect-android-class mappingPath",
+  "inspect-android-method mappingPath",
+  "recover-javascript-sources additionalPath",
+  "recover-javascript-sources outputDirectory",
+  "recover-javascript-sources path",
+  "trace-web-module-imports importMapPath",
+];
+
+it("resolves every absolute contract path from the caller's directory except the listed ones", () => {
+  const { pattern } = z.toJSONSchema(absoluteLocalPathStringSchema, {
+    io: "input",
+  });
+  const needsAbsolutePath = (schema: z.ZodType) =>
+    JSON.stringify(
+      z.toJSONSchema(schema, { io: "input", unrepresentable: "any" }),
+    ).includes(JSON.stringify(pattern));
+  expect(
+    descriptions
+      .flatMap((description) =>
+        description.parameters
+          .filter(
+            (parameter) =>
+              !parameter.callerPath &&
+              needsAbsolutePath(suppliedField(description, parameter)),
+          )
+          .map(({ key }) => `${description.command} ${key}`),
+      )
+      .sort(),
+  ).toEqual(ABSOLUTE_ONLY_PATHS);
 });
 
 it("describes every caller path without requiring an absolute path", () => {

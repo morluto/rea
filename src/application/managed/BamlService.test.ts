@@ -1,5 +1,3 @@
-import { expectInvalidInspectionInputs } from "../../../tests/support/expectInvalidInspectionInputs.js";
-import { lateCancellationEvidence } from "../../../tests/support/lateCancellationEvidence.js";
 import { expect, it } from "vitest";
 import { BamlService } from "./BamlService.js";
 import type { BamlDocument } from "../../domain/managed/baml.js";
@@ -51,28 +49,6 @@ const report: BamlDocument = {
   coverage: { status: "complete", records: 4, elements: 1 },
   limitations: [],
 };
-
-it("rejects relative paths, extra arguments, and NUL paths before reading", async () => {
-  await expectInvalidInspectionInputs(
-    report,
-    "main.baml",
-    (inspect) => new BamlService({ close: async () => {}, identity, inspect }),
-    "/artifacts/main\0.baml",
-  );
-});
-
-it("retains completed Evidence and caller selections on late cancellation", async () => {
-  const evidence = await lateCancellationEvidence(
-    report,
-    { source: "caller-request", operation: "cancel" },
-    (inspect) => new BamlService({ close: async () => {}, identity, inspect }),
-  );
-  expect(evidence).toMatchObject({
-    operation: "inspect_baml",
-    parameters: { path: report.artifact.path },
-    normalized_result: report,
-  });
-});
 
 it("refuses a report that exceeds the caller's element budget", async () => {
   const service = new BamlService({

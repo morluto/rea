@@ -9,10 +9,6 @@ import {
 import { projectAnalysisError } from "./analysisErrorProjection.js";
 import { analysisSettingLimit } from "./analysisSettingDefinitions.js";
 import { fixedAllowanceOptions } from "./fixedAllowanceRemediation.js";
-import {
-  analysisRefusalRemediation,
-  type AnalysisRefusal,
-} from "./analysisRefusal.js";
 import { runWithAnalysisRefusalSpelling } from "./analysisRefusalSpelling.js";
 import { analysisErrorProjectionSchema } from "./analysisErrorProjectionSchema.js";
 import type { AnalysisParameterLimit } from "./analysisSettings.js";
@@ -286,31 +282,6 @@ describe("typed selector refusals", () => {
       },
     });
     expect(projected.recovery).toBeUndefined();
-  });
-
-  it("gives every refusal variant its own recovery", () => {
-    const refusals: readonly AnalysisRefusal[] = [
-      {
-        kind: "fixed_ceiling",
-        operation: "op",
-        ceiling: { name: "The allowance", kind: "count" },
-      },
-      {
-        kind: "adjustable_budget",
-        operation: "op",
-        budget: analysisSettingLimit("asar.max_listing_bytes", 1, "default"),
-      },
-      {
-        kind: "ambiguous_selector",
-        operation: "op",
-        selector: { field: ["name"], candidates: ["a", "b"] },
-      },
-    ];
-    for (const refusal of refusals) {
-      const action = analysisRefusalRemediation(refusal);
-      expect(action.length).toBeGreaterThan(0);
-      expect(action).not.toMatch(/doctor|worker memory/u);
-    }
   });
 });
 

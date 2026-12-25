@@ -16,6 +16,7 @@ export const bundleRuntime = async (root) => {
   const { imports = {} } = JSON.parse(
     await readFile(join(root, "package.json"), "utf8"),
   );
+  const mcpTransforms = new Map();
   for (const [directory, entries] of [
     ["mcp", { main: "main.js" }],
     [
@@ -47,8 +48,11 @@ export const bundleRuntime = async (root) => {
           name: "preserve-compiled-module-locations",
           transform: {
             filter: { code: /import\.meta/ },
-            handler(code, id) {
+            handler(source, id) {
               if (id === RUNTIME_MODULE_ID) return null;
+              const cached = mcpTransforms.get(id);
+              if (cached?.source === source)
+                return { code: cached.code, map: null };
               const sourcePath = relative(compiledRoot, id);
               if (
                 isAbsolute(sourcePath) ||
@@ -93,11 +97,13 @@ export const bundleRuntime = async (root) => {
                   else visit(value);
                 }
               };
-              visit(parse(code, { sourceType: "module" }).program);
+              visit(parse(source, { sourceType: "module" }).program);
+              let code = source;
               for (const { start, end } of edits.sort(
                 (a, b) => b.start - a.start,
               ))
                 code = code.slice(0, start) + moduleUrl + code.slice(end);
+              if (directory === "mcp") mcpTransforms.set(id, { source, code });
               return { code, map: null };
             },
           },

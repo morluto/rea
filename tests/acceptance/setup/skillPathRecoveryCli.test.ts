@@ -27,6 +27,14 @@ cliTest.for(["ancestor", "selected-root"] as const)(
         cwd: home,
         environment: { HOME: home, USERPROFILE: home },
       });
+    const preview = await run(["setup", "--skill", "--dry-run", "--json"]);
+    expect(preview.exitCode, preview.stderr).toBe(1);
+    expect(preview.json).toMatchObject({
+      status: "needs_human",
+      code: "skill_install_failed",
+      appliedActions: [],
+      remediation: expect.stringContaining("not a directory"),
+    });
     expect(
       await validateCanonicalSkillDirectories(home, [], {}, process.platform),
     ).toMatchObject({
@@ -64,9 +72,15 @@ cliTest.for(["ancestor", "selected-root"] as const)(
     expect(doctor.exitCode, doctor.stderr).toBe(1);
     expect(doctor.json).toMatchObject({
       healthy: false,
-      identity: { skill: { state: "unmanaged" } },
+      identity: {
+        skill: {
+          state: "unmanaged",
+          issues: expect.arrayContaining([
+            expect.objectContaining({ path: selected, kind: "not_directory" }),
+          ]),
+        },
+      },
     });
-    expect(doctor.stdout).toContain(selected);
 
     const saved = `${blocker}.saved`;
     await rename(blocker, saved);
