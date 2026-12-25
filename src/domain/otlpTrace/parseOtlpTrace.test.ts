@@ -1313,8 +1313,7 @@ it("omits entries past the attribute allowance without validating them", () => {
     ],
   };
   const parsed = parseOtlpTrace(document, artifact, { maxAttributes: 1 });
-  expect(parsed.ok).toBe(true);
-  if (!parsed.ok) return;
+  if (!parsed.ok) throw new Error(parsed.problem);
   const report = otlpTraceSchema.parse(parsed.value);
   expect(report.spans[0]!.attributes).toHaveLength(1);
   expect(report.spans[0]!.attributes[0]).toMatchObject({

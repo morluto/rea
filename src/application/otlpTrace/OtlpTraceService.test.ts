@@ -102,8 +102,7 @@ it("keeps a fractional JSON number retained as raw evidence", async () => {
   const resources = new ArtifactResourceScope();
   onTestFinished(() => resources.close());
   const result = await inspectOtlpTraceEvidence({ path }, resources);
-  expect(result.ok).toBe(true);
-  if (!result.ok) throw new Error("Expected an inventory");
+  if (!result.ok) throw result.error;
   expect(result.value.evidence.normalized_result).toMatchObject({
     spans: [{ attributes: [{ string_value: null, string_value_raw: 1.5 }] }],
   });
@@ -228,7 +227,15 @@ it("admits a parent value that fits the Evidence nesting limit", async () => {
   const resources = new ArtifactResourceScope();
   onTestFinished(() => resources.close());
   const result = await inspectOtlpTraceEvidence({ path }, resources);
-  expect(result.ok).toBe(true);
+  if (!result.ok) throw result.error;
+  expect(result.value.evidence.normalized_result).toMatchObject({
+    spans: [
+      {
+        parent_span_id_state: "invalid",
+        parent_span_id_raw: expect.any(Array),
+      },
+    ],
+  });
 });
 
 it("accepts exact numeric fields without interpreting unrelated similarly named data", async () => {
@@ -242,8 +249,7 @@ it("accepts exact numeric fields without interpreting unrelated similarly named 
   const resources = new ArtifactResourceScope();
   onTestFinished(() => resources.close());
   const result = await inspectOtlpTraceEvidence({ path }, resources);
-  expect(result.ok).toBe(true);
-  if (!result.ok) throw new Error("Expected an inventory");
+  if (!result.ok) throw result.error;
   expect(result.value.evidence.normalized_result).toMatchObject({
     spans: [{ start_time_unix_nano: "42", attributes: [{ int_value: "17" }] }],
   });
@@ -260,8 +266,7 @@ it("accepts exact integer values written using JSON exponent and decimal forms",
   const resources = new ArtifactResourceScope();
   onTestFinished(() => resources.close());
   const result = await inspectOtlpTraceEvidence({ path }, resources);
-  expect(result.ok).toBe(true);
-  if (!result.ok) throw new Error("Expected an inventory");
+  if (!result.ok) throw result.error;
   expect(result.value.evidence.normalized_result).toMatchObject({
     spans: [{ start_time_unix_nano: "1000", attributes: [{ int_value: "1" }] }],
   });
@@ -376,7 +381,17 @@ it.each([
     const resources = new ArtifactResourceScope();
     onTestFinished(() => resources.close());
     const result = await inspectOtlpTraceEvidence({ path }, resources);
-    expect(result.ok).toBe(accepted);
+    if (!accepted) {
+      expect(result).toMatchObject({
+        ok: false,
+        error: { _tag: "AnalysisInputError" },
+      });
+      return;
+    }
+    if (!result.ok) throw result.error;
+    expect(result.value.evidence.normalized_result).toMatchObject({
+      spans: [{ attributes: [{ key: "count", int_value: "1" }] }],
+    });
   },
 );
 
@@ -390,8 +405,7 @@ it("counts a large unexamined array without interpreting its numeric members", a
   const resources = new ArtifactResourceScope();
   onTestFinished(() => resources.close());
   const result = await inspectOtlpTraceEvidence({ path }, resources);
-  expect(result.ok).toBe(true);
-  if (!result.ok) throw new Error("Expected an inventory");
+  if (!result.ok) throw result.error;
   expect(result.value.evidence.normalized_result).toMatchObject({
     spans: [{ attributes: [{ value_kind: "array", element_count: 20000 }] }],
   });
@@ -439,8 +453,7 @@ it("ignores overwritten containers before charging the numeric-coordinate limit"
   const resources = new ArtifactResourceScope();
   onTestFinished(() => resources.close());
   const result = await inspectOtlpTraceEvidence({ path }, resources);
-  expect(result.ok).toBe(true);
-  if (!result.ok) throw new Error("Expected the surviving spans");
+  if (!result.ok) throw result.error;
   const trace = otlpTraceSchema.parse(result.value.evidence.normalized_result);
   expect(trace.spans).toHaveLength(129);
   expect(
