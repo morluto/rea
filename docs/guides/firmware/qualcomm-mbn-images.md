@@ -99,8 +99,11 @@ regions are present, they shift the OEM signature further. Use
 ### Account for bytes after a legacy image
 
 If every region fits but inventory coverage is `unknown`, compare the file
-length with `header.header_bytes + header.image_size`. This sum gives the
-first offset past the declared legacy image.
+length with the end of the last declared region. Add
+`header.ranges.certificate_chain.offset` and
+`header.ranges.certificate_chain.length`, even when the length is zero.
+In version 6, `header.image_size` can exclude both metadata regions.
+Adding only the header size to that value can put the end inside the image.
 
 For example, a version 3 header of 40 bytes followed by 16 bytes of code,
 32 bytes of signature and 16 bytes of certificate chain ends at offset 104.
