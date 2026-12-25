@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Decode recorded .NET exception types, messages, and runtime fields from a saved EventPipe trace when requested. [#2370](https://github.com/morluto/rea/issues/2370).
+
 - Analyze large JavaScript bundles with less CPU by not repeating two whole-program checks. Results are unchanged. [#7510](https://github.com/morluto/rea/issues/7510).
 - Read ZIP, JAR and APK members that follow each other in larger blocks, which cuts file operations by about 60% on archives with many small members. [#14276](https://github.com/morluto/rea/issues/14276).
 
