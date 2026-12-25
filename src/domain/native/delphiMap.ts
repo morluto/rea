@@ -35,7 +35,9 @@ const maximumPageRows = 128;
 export const inspectDelphiMapInputSchema = z
   .strictObject({
     path: absoluteLocalPathStringSchema,
-    collection: collection.default("publics"),
+    collection: collection
+      .default("publics")
+      .describe("Select public symbols or source line mappings"),
     address: address.optional().describe("Match an exact MAP segment:offset"),
     symbol: z
       .string()
@@ -44,9 +46,19 @@ export const inspectDelphiMapInputSchema = z
       .describe(
         "Match a complete, case-sensitive name in the publics collection",
       ),
-    offset: nonnegative.default(0),
-    limit: z.number().int().min(1).max(maximumPageRows).default(32),
-    max_file_bytes: parameterBudgetSchema(DELPHI_MAP_FILE_BYTES),
+    offset: nonnegative
+      .default(0)
+      .describe("Zero-based offset among matching rows"),
+    limit: z
+      .number()
+      .int()
+      .min(1)
+      .max(maximumPageRows)
+      .default(32)
+      .describe("Maximum matching rows to return"),
+    max_file_bytes: parameterBudgetSchema(DELPHI_MAP_FILE_BYTES).describe(
+      "Maximum MAP file size in bytes",
+    ),
   })
   .refine(
     (input) => input.collection === "publics" || input.symbol === undefined,
