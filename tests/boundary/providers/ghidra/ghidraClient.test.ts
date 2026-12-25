@@ -3,6 +3,11 @@ import type { BridgeMaxReplyBytes } from "../../../../src/config/bridgeMaxReplyB
 import type { GhidraCancelGrace } from "../../../../src/config/ghidraCancelGrace.js";
 import { GhidraProvider } from "../../../../src/ghidra/GhidraProvider.js";
 import { fixtureDosLoadImage } from "../../../../src/ghidra/GhidraLoadImage.fixture.js";
+import { GhidraWire } from "../../../../src/ghidra/GhidraClientWire.js";
+import type { BinaryTarget } from "../../../../src/domain/binaryTargetTypes.js";
+import { intelHexRecord } from "../../../../src/domain/firmware/hexRecords.fixture.js";
+import { createHexRecordDecoder } from "../../../../src/domain/firmware/hexRecords.js";
+import { planIntelHexProgram } from "../../../../src/domain/firmware/intelHexProgram.js";
 import { jsonValueSchema } from "../../../../src/domain/jsonValue.js";
 import { artifactFilePrimaryFacts } from "../../../../src/resources/ArtifactFileOperation.js";
 import {
@@ -141,6 +146,10 @@ const clientFor = (
     readonly logger?: Logger;
     readonly targetPath?: string;
     readonly targetSha256?: string;
+    readonly intelHexTarget?: Extract<
+      BinaryTarget,
+      { format: "intel-hex-program" }
+    >;
     readonly universalSlice?: UniversalMachOSlice;
     readonly universalContainerImport?: boolean;
     readonly bridgeMaxReplyBytes?: BridgeMaxReplyBytes;
@@ -151,6 +160,9 @@ const clientFor = (
     launcher,
     targetPath: options.targetPath ?? fixturePath,
     targetSha256: options.targetSha256 ?? TARGET_SHA256,
+    ...(options.intelHexTarget === undefined
+      ? {}
+      : { intelHexTarget: options.intelHexTarget }),
     transport: options.transport ?? HOST_TRANSPORT,
     providerVersion: PROVIDER_VERSION,
     profileDigest: PROFILE_DIGEST,
@@ -1593,6 +1605,95 @@ it("cancels a retry waiter without taking ownership of startup cleanup", async (
   await expect(waitForChildExit(child, 5_000)).resolves.toBe(true);
   await expectRemoved(launcher.runtimeRoots[0]);
 });
+
+const writeIntelHexTarget = async () => {
+  const table = [0x00, 0x20, 0x00, 0x20, 0x11, 0x00, 0x00, 0x08];
+  const code = [0x00, 0xbf, 0x00, 0xbf];
+  const carrier = Buffer.from(
+    [
+      intelHexRecord(4, 0, [8, 0]),
+      intelHexRecord(0, 0, table),
+      intelHexRecord(0, 0x10, code),
+      intelHexRecord(1, 0),
+    ].join("\n"),
+  );
+  const decoder = createHexRecordDecoder("intel-hex", carrier.length);
+  if (!decoder.ok || !decoder.value.write(carrier).ok)
+    throw new Error("Expected valid authored HEX records");
+  const decoded = decoder.value.finish();
+  if (!decoded.ok) throw new Error("Expected complete HEX input");
+  const planned = planIntelHexProgram(decoded.value, {
+    variant: "armv7-m",
+    vectorAddress: 0x0800_0000,
+  });
+  if (!planned.ok) throw new Error("Expected valid authored Reset vector");
+  const path = join(
+    await createTestTempDirectory("rea-ghidra-hex-startup-"),
+    "program.hex",
+  );
+  await writeFile(path, carrier);
+  return {
+    path,
+    kind: "executable",
+    format: "intel-hex-program",
+    architecture: "arm",
+    availableArchitectures: ["arm"],
+    bits: 32,
+    byteOrder: "little",
+    sha256: digest(carrier),
+    packedSha256: digest(Buffer.from([...table, ...code])),
+    intelHex: planned.value,
+  } as const satisfies BinaryTarget;
+};
+
+it.skipIf(process.platform === "win32").each([
+  [
+    "startup deadline",
+    { kind: "timeout", timeoutMs: 30_000, message: expect.any(String) },
+  ],
+  ["caller", { kind: "cancelled", message: "Ghidra startup was cancelled" }],
+] as const)(
+  "names the %s that stopped the Intel HEX memory map check",
+  async (interruption, error) => {
+    vi.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout", "Date"],
+      shouldAdvanceTime: true,
+    });
+    const target = await writeIntelHexTarget();
+    const cancellation = new AbortController();
+    const client = clientFor(new FixtureLauncher(), {
+      targetPath: target.path,
+      targetSha256: target.sha256,
+      intelHexTarget: target,
+      startupTimeoutMs: 30_000,
+    });
+    const mapRequest = phaseGate();
+    const request = GhidraWire.prototype.request;
+    const wire = vi
+      .spyOn(GhidraWire.prototype, "request")
+      .mockImplementation(async function (
+        this: GhidraWire,
+        method,
+        params,
+        options,
+      ) {
+        if (method === "inspect_native_load_image") await mapRequest.hold();
+        return request.call(this, method, params, options);
+      });
+    onTestFinished(() => wire.mockRestore());
+    const pending = client.callTool(
+      "list_strings",
+      {},
+      { signal: cancellation.signal },
+    );
+    await mapRequest.reached(pending, "Intel HEX memory map check");
+    if (interruption === "caller") cancellation.abort();
+    else await vi.advanceTimersByTimeAsync(30_000);
+    mapRequest.release();
+    expect(await pending).toMatchObject({ ok: false, error });
+    expect(client.isReady()).toBe(false);
+  },
+);
 
 it("applies one startup deadline and removes the private runtime", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });

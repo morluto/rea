@@ -1510,7 +1510,14 @@ export class GhidraClient {
           ...(limits === undefined ? {} : { limits }),
         },
       );
-      if (!observed.ok) return this.#startupFailure(observed.error, deadline);
+      if (!observed.ok)
+        return this.#startupFailure(
+          observed.error.kind === "cancelled" ||
+            observed.error.kind === "timeout"
+            ? this.#interruptionFailure(deadline, observed.error)
+            : observed.error,
+          deadline,
+        );
       const measured = parseGhidraInventoryResult(
         "inspect_native_load_image",
         observed.value,
