@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { OwnerCancellation } from "../domain/analysisErrorCore.js";
 import { err, ok, type Result } from "../domain/result.js";
@@ -53,13 +53,11 @@ const createCoordinator = (
     cancelWait: cancelFailure,
     blocksRestart: (failure) => failure.kind === "failed" && failure.blocked,
     retainBlockedAttempt: false,
-    activeClose: () => undefined,
     afterClose: () => ({ kind: "retry" }),
     ...overrides,
   });
 
 it("rejects pre-aborted callers without consulting close, memo, or runStartup", async () => {
-  let activeCloseCalls = 0;
   let beforeCalls = 0;
   let runCalls = 0;
   const coordinator = createCoordinator({
@@ -71,11 +69,8 @@ it("rejects pre-aborted callers without consulting close, memo, or runStartup", 
       beforeCalls += 1;
       return { kind: "memoized" };
     },
-    activeClose: () => {
-      activeCloseCalls += 1;
-      return undefined;
-    },
   });
+  const activeClose = vi.spyOn(coordinator, "activeClose", "get");
 
   const controller = new AbortController();
   const reason = { caller: "already-aborted" };
@@ -84,7 +79,7 @@ it("rejects pre-aborted callers without consulting close, memo, or runStartup", 
   const result = await coordinator.start(controller.signal);
 
   expect(result).toEqual(err({ kind: "cancelled", reason }));
-  expect(activeCloseCalls).toBe(0);
+  expect(activeClose).not.toHaveBeenCalled();
   expect(beforeCalls).toBe(0);
   expect(runCalls).toBe(0);
   expect(coordinator.hasStartupAttempt).toBe(false);
@@ -149,8 +144,10 @@ it("clears the abandoned startup slot before a retry waiter wakes up so retry la
     onStartupFailure: (failure, observation) => {
       observations.push({ failure, observation });
     },
-    activeClose: boundedStartEntries(3),
   });
+  vi.spyOn(coordinator, "activeClose", "get").mockImplementation(
+    boundedStartEntries(3),
+  );
 
   const firstController = new AbortController();
   const firstWait = coordinator.start(firstController.signal);
@@ -195,8 +192,10 @@ it("supports retaining or clearing restart-blocking failures according to retain
       onStartupFailure: (_failure, observation) => {
         observations.push(observation);
       },
-      activeClose: boundedStartEntries(3),
     });
+    vi.spyOn(coordinator, "activeClose", "get").mockImplementation(
+      boundedStartEntries(3),
+    );
 
     const firstController = new AbortController();
     const firstWait = coordinator.start(firstController.signal);
@@ -254,177 +253,143 @@ it("evaluates beforeNewStartup only when idle and skips it while an attempt is a
   expect(launches).toBe(1);
 });
 
-it("maps a rejected activeClose through onCloseRejected and propagates it raw when omitted", async () => {
-  const closeCause = new Error("close boom");
-
-  const mappedReject = deferred<void>();
-  let mappedClose: Promise<void> | undefined = mappedReject.promise;
-  const mappedCoordinator = createCoordinator({
+it("maps a rejected close through onCloseRejected and propagates it raw when omitted", async () => {
+  const cause = new Error("close failed");
+  const mapped = createCoordinator({
     runStartup: () => Promise.resolve(ok("unused")),
-    retainBlockedAttempt: true,
-    activeClose: () => mappedClose,
-    onCloseRejected: (cause) => ({ kind: "close-failed", cause }),
+    onCloseRejected: (error) => ({ kind: "close-failed", cause: error }),
   });
-  const mappedWait = mappedCoordinator.start();
-  mappedClose = undefined;
-  mappedReject.reject(closeCause);
-  await expect(mappedWait).resolves.toEqual(
-    err({ kind: "close-failed", cause: closeCause }),
-  );
-
-  const rawReject = deferred<void>();
-  let rawClose: Promise<void> | undefined = rawReject.promise;
-  const rawCoordinator = createCoordinator({
+  const raw = createCoordinator({
     runStartup: () => Promise.resolve(ok("unused")),
-    activeClose: () => rawClose,
   });
-  const rawWait = rawCoordinator.start();
-  rawClose = undefined;
-  rawReject.reject(closeCause);
-  await expect(rawWait).rejects.toBe(closeCause);
+  const reject = () => Promise.reject(cause);
+  const mappedClose = mapped.close(reject);
+  const rawClose = raw.close(reject);
+  await Promise.all([
+    expect(mapped.start()).resolves.toEqual(
+      err({ kind: "close-failed", cause }),
+    ),
+    expect(raw.start()).rejects.toBe(cause),
+    expect(mappedClose).rejects.toBe(cause),
+    expect(rawClose).rejects.toBe(cause),
+  ]);
+  expect(mapped.activeClose).toBeUndefined();
+  expect(raw.activeClose).toBeUndefined();
 });
 
-it("signals active startup on abortForClose, settles cleanly, and guards release against clobbering a newer attempt", async () => {
-  const attempts = [
-    deferred<Result<string, TestFailure>>(),
-    deferred<Result<string, TestFailure>>(),
-  ];
+it("shares one close through startup settlement and cleanup while a waiting caller cancels", async () => {
+  const startup = deferred<Result<string, TestFailure>>();
+  const cleaning = deferred<void>();
+  const stopped = deferred<void>();
   const signals: AbortSignal[] = [];
-  let launches = 0;
-
   const coordinator = createCoordinator({
     runStartup: (signal) => {
       signals.push(signal);
-      const next = attempts[launches];
-      launches += 1;
-      if (next === undefined) throw new Error("unexpected extra launch");
-      return next.promise;
+      return signals.length === 1
+        ? startup.promise
+        : Promise.resolve(ok("new"));
     },
   });
-
-  const idleHandoff = coordinator.abortForClose();
-  await expect(idleHandoff.settle()).resolves.toBeUndefined();
-
-  const firstStart = coordinator.start();
-  const firstHandoff = coordinator.abortForClose();
-  expect(signals[0]?.aborted).toBe(true);
+  const first = coordinator.start();
+  const run = vi.fn(() => {
+    cleaning.resolve();
+    return stopped.promise;
+  });
+  const close = coordinator.close(run);
+  expect(coordinator.close(run)).toBe(close);
   expect(signals[0]?.reason).toBe(OwnerCancellation.startupOwnerClosed);
-
-  idleHandoff.release();
-  expect(coordinator.hasStartupAttempt).toBe(true);
-
-  attempts[0]?.resolve(err({ kind: "failed", blocked: false }));
-  await expect(firstHandoff.settle()).resolves.toBeUndefined();
-  await expect(firstStart).resolves.toEqual(
-    err({ kind: "failed", blocked: false }),
+  expect(coordinator.startupPending).toBe(true);
+  expect(run).not.toHaveBeenCalled();
+  const failure: TestFailure = { kind: "failed", blocked: false };
+  startup.resolve(err(failure));
+  await cleaning.promise;
+  await expect(first).resolves.toEqual(err(failure));
+  const caller = new AbortController();
+  const cancelled = coordinator.start(caller.signal);
+  const retry = coordinator.start();
+  const joined = coordinator.start();
+  caller.abort("caller stopped");
+  await expect(cancelled).resolves.toEqual(
+    err({ kind: "cancelled", reason: "caller stopped" }),
   );
-  expect(coordinator.hasStartupAttempt).toBe(false);
-
-  const secondStart = coordinator.start();
-  expect(launches).toBe(2);
-  expect(coordinator.hasStartupAttempt).toBe(true);
-  expect(coordinator.startupPending).toBe(true);
-
-  // Stale handoff release MUST NOT clear attempt #2's slot.
-  firstHandoff.release();
-  expect(coordinator.hasStartupAttempt).toBe(true);
-  expect(coordinator.startupPending).toBe(true);
-
-  const joinedSecond = coordinator.start();
-  expect(launches).toBe(2);
-
-  attempts[1]?.resolve(ok("second-ready"));
-  await expect(Promise.all([secondStart, joinedSecond])).resolves.toEqual([
-    ok("second-ready"),
-    ok("second-ready"),
+  expect(coordinator.activeClose).toBe(close);
+  expect(signals).toHaveLength(1);
+  stopped.resolve();
+  await close;
+  expect(run).toHaveBeenCalledTimes(1);
+  await expect(Promise.all([retry, joined])).resolves.toEqual([
+    ok("new"),
+    ok("new"),
   ]);
-
-  const secondHandoff = coordinator.abortForClose();
-  secondHandoff.release();
+  expect(signals).toHaveLength(2);
+  expect(coordinator.startupSucceeded).toBe(true);
+  await coordinator.close(() => Promise.resolve());
   expect(coordinator.hasStartupAttempt).toBe(false);
-  expect(coordinator.startupSucceeded).toBe(false);
 });
 
-it("swallows unexpected startup rejection in abortForClose.settle and protects a newer attempt from stale bookkeeping", async () => {
-  const attempts = [
-    deferred<Result<string, TestFailure>>(),
-    deferred<Result<string, TestFailure>>(),
-  ];
-  let launches = 0;
+it("runs cleanup after startup rejects and waits for it before relaunching", async () => {
+  const startup = deferred<Result<string, TestFailure>>();
+  const failure = new TypeError("startup exploded");
   const rejections: unknown[] = [];
-  const failureObservations: StartupFailureObservation[] = [];
-
+  const cleanup = vi.fn(() => Promise.resolve());
+  let launches = 0;
   const coordinator = createCoordinator({
-    runStartup: () => {
-      const next = attempts[launches];
-      launches += 1;
-      if (next === undefined) throw new Error("unexpected extra launch");
-      return next.promise;
-    },
-    onStartupFailure: (_failure, observation) => {
-      failureObservations.push(observation);
-    },
-    onStartupRejection: (cause) => {
-      rejections.push(cause);
-    },
+    runStartup: () =>
+      ++launches === 1 ? startup.promise : Promise.resolve(ok("new")),
+    onStartupRejection: (cause) => rejections.push(cause),
   });
-
-  const firstStart = coordinator.start();
-  const firstHandoff = coordinator.abortForClose();
-  firstHandoff.release();
-  expect(coordinator.hasStartupAttempt).toBe(false);
-
-  const secondStart = coordinator.start();
+  const first = coordinator.start();
+  const close = coordinator.close(cleanup);
+  const next = coordinator.start();
+  expect(launches).toBe(1);
+  expect(cleanup).not.toHaveBeenCalled();
+  startup.reject(failure);
+  await expect(first).rejects.toBe(failure);
+  await expect(close).resolves.toBeUndefined();
+  await expect(next).resolves.toEqual(ok("new"));
+  expect(rejections).toEqual([failure]);
+  expect(cleanup).toHaveBeenCalledTimes(1);
+  expect(coordinator.startupSucceeded).toBe(true);
   expect(launches).toBe(2);
-  expect(coordinator.startupPending).toBe(true);
-
-  const unexpected = new TypeError("startup exploded");
-  attempts[0]?.reject(unexpected);
-  await expect(firstHandoff.settle()).resolves.toBeUndefined();
-  await expect(firstStart).rejects.toBe(unexpected);
-
-  expect(rejections).toEqual([unexpected]);
-  expect(coordinator.hasStartupAttempt).toBe(true);
-  expect(coordinator.startupPending).toBe(true);
-
-  const joinedSecond = coordinator.start();
-  expect(launches).toBe(2);
-
-  attempts[1]?.resolve(ok("attempt-2-ok"));
-  await expect(Promise.all([secondStart, joinedSecond])).resolves.toEqual([
-    ok("attempt-2-ok"),
-    ok("attempt-2-ok"),
-  ]);
-
-  const thirdDeferred = deferred<Result<string, TestFailure>>();
-  const fourthDeferred = deferred<Result<string, TestFailure>>();
-  const staleAttempts = [thirdDeferred, fourthDeferred];
-  let staleLaunches = 0;
-  const staleCoordinator = createCoordinator({
-    runStartup: () => {
-      const next = staleAttempts[staleLaunches];
-      staleLaunches += 1;
-      if (next === undefined) throw new Error("unexpected launch");
-      return next.promise;
-    },
-    blocksRestart: () => false,
-    onStartupFailure: (_failure, observation) => {
-      failureObservations.push(observation);
-    },
-  });
-
-  const staleFirst = staleCoordinator.start();
-  const staleHandoff = staleCoordinator.abortForClose();
-  staleHandoff.release();
-  const staleSecond = staleCoordinator.start();
-
-  thirdDeferred.resolve(err({ kind: "failed", blocked: false }));
-  await expect(staleFirst).resolves.toEqual(
-    err({ kind: "failed", blocked: false }),
-  );
-  expect(failureObservations).toEqual([{ isCurrent: false, cleared: false }]);
-  expect(staleCoordinator.hasStartupAttempt).toBe(true);
-
-  fourthDeferred.resolve(ok("fourth-ok"));
-  await expect(staleSecond).resolves.toEqual(ok("fourth-ok"));
 });
+
+it.each(["fulfilled", "rejected"] as const)(
+  "keeps a forced close current after the interrupted close %s",
+  async (outcome) => {
+    const entered = deferred<void>();
+    const normal = deferred<void>();
+    const forced = deferred<void>();
+    const interrupted = new Error("interrupted");
+    const escalate = vi.fn(() => {
+      if (outcome === "rejected") normal.reject(interrupted);
+      else normal.resolve();
+    });
+    const force = vi.fn(() => forced.promise);
+    const coordinator = createCoordinator({
+      runStartup: () => Promise.resolve(ok("ready")),
+    });
+    await coordinator.start();
+    const close = coordinator.close(
+      () => {
+        entered.resolve();
+        return normal.promise;
+      },
+      { escalate, releaseStartup: () => false },
+    );
+    await entered.promise;
+    const stop = coordinator.close(force, "force");
+    expect(coordinator.close(force, "force")).toBe(stop);
+    expect(coordinator.close(force)).toBe(stop);
+    expect(escalate).toHaveBeenCalledTimes(1);
+    expect(force).not.toHaveBeenCalled();
+    if (outcome === "rejected") await expect(close).rejects.toBe(interrupted);
+    else await expect(close).resolves.toBeUndefined();
+    expect(coordinator.activeClose).toBe(stop);
+    expect(coordinator.startupSucceeded).toBe(true);
+    forced.resolve();
+    await stop;
+    expect(force).toHaveBeenCalledTimes(1);
+    expect(coordinator.activeClose).toBeUndefined();
+    expect(coordinator.hasStartupAttempt).toBe(false);
+  },
+);
