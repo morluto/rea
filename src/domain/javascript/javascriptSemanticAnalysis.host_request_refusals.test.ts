@@ -141,6 +141,24 @@ it.each([
   expect(requestsFor(call)).toEqual([method]);
 });
 
+it.each([
+  ["mixed slashes", "/\\fixture-user@api.example.test/x"],
+  ["an extra slash", "///fixture-user@api.example.test/x"],
+] as const)("retains the fetch and response consumer for %s", (_name, url) => {
+  const { requestOperations } = analyzeJavaScriptSemantics(`
+    async function load() {
+      const response = await fetch(${JSON.stringify(url)});
+      return response.json();
+    }
+  `);
+  expect(
+    requestOperations.map(({ kind, method }) => ({ kind, method })),
+  ).toEqual([
+    { kind: "request", method: "fetch" },
+    { kind: "response-consumer", method: "json" },
+  ]);
+});
+
 it("keeps header enumeration with getters unknown across hosts", () => {
   expect(
     requestsFor(

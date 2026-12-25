@@ -17,6 +17,9 @@ const FORBIDDEN_METHODS = new Set(["CONNECT", "TRACE", "TRACK"]);
 
 const WEBSOCKET_SCHEMES = new Set(["ws:", "wss:", "http:", "https:"]);
 
+const hasUrlCredentials = (url: URL | null): boolean =>
+  url !== null && (url.username !== "" || url.password !== "");
+
 const carriesCredentials = (url: string): boolean => {
   const parsedText = url
     .replace(/^[\u0000- ]+|[\u0000- ]+$/gu, "")
@@ -24,10 +27,13 @@ const carriesCredentials = (url: string): boolean => {
   const scheme = /^[A-Za-z][A-Za-z0-9+.-]*:/u.exec(parsedText);
   const authority = parsedText.slice(scheme?.[0].length ?? 0);
   if (!/^[\\/]{2}/u.test(authority)) return false;
-  const parsed = scheme
-    ? URL.parse(parsedText)
-    : URL.parse(parsedText, "http://base.invalid/");
-  return parsed !== null && (parsed.username !== "" || parsed.password !== "");
+  if (scheme !== null) return hasUrlCredentials(URL.parse(parsedText));
+  // A scheme-less reference is a proven refusal only if both URL base
+  // grammars interpret it as containing credentials.
+  return (
+    hasUrlCredentials(URL.parse(parsedText, "https://base.invalid/")) &&
+    hasUrlCredentials(URL.parse(parsedText, "extension://base.invalid/"))
+  );
 };
 
 const recordHeaderNames = (
