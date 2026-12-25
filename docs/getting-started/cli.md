@@ -1388,9 +1388,12 @@ Use `--json` to stream the result without TOON staging or to save it for a
 JSON consumer. Valued output flags (`--format`, `--filter-output`,
 `--token-limit`, `--token-offset`) accept `--flag value` or `--flag=value`; a
 missing value fails with `MISSING_OUTPUT_VALUE` before the command runs.
-Malformed format values and invalid token bounds fail with `INVALID_OUTPUT_VALUE`
-before command execution. These errors use YAML or JSONL when selected and
-JSON otherwise.
+Commands using the shared output parser report `INVALID_OUTPUT_VALUE` for
+malformed format values and invalid token bounds before execution. These errors
+use YAML or JSONL when selected and JSON otherwise.
+
+`mcp doctor` reports `VALIDATION_ERROR` for an invalid `--format` value. A
+missing format value reports `MISSING_OUTPUT_VALUE`.
 
 Use `--format json` for a complete report from `mcp add`, `config --set`,
 `config --unset`, `evidence-export`, `setup --yes` or `update`. These commands reject JSON Lines
