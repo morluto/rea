@@ -104,6 +104,18 @@ describe("BSA layout", () => {
     expect(layout.entries[0]?.path).toBe("root.txt");
   });
 
+  it("reports members whose folder is not stored", async () => {
+    const layout = await parse(bsaFixture(FILES, { flags: 2 }));
+    expect(layout.entries.map((entry) => entry.path)).toEqual([
+      "a.nif",
+      "b.nif",
+      "c.pex",
+    ]);
+    expect(layout.limitations).toEqual([
+      "BSA stores no folder names, so 3 member(s) are listed by file name alone.",
+    ]);
+  });
+
   it("searches a name table without a terminator once", async () => {
     const files = FILES.map((file) => ({ ...file, content: Buffer.alloc(0) }));
     const bytes = bsaFixture(files);
@@ -225,7 +237,28 @@ describe("BA2 layout", () => {
       sourcePath: undefined,
       metadata: { stored_name: null },
     });
-    expect(layout.limitations[0]).toContain("missing, repeated or unsafe name");
+    expect(layout.limitations[0]).toContain("are listed by index");
+  });
+
+  it("keeps a file apart from a directory of the same name", async () => {
+    const layout = await parse(
+      ba2Fixture([
+        { path: "a", content: TEXT },
+        { path: "A\\b.txt", content: TEXT },
+      ]),
+    );
+    expect(layout.entries.map((entry) => entry.path)).toEqual([
+      "a",
+      "unnamed/000001.bin",
+    ]);
+    expect(layout.entries[1]?.metadata.stored_name).toBe("A\\b.txt");
+  });
+
+  it("lists a deeply nested name by index", async () => {
+    const layout = await parse(
+      ba2Fixture([{ path: "a\\".repeat(30_000) + "b", content: TEXT }]),
+    );
+    expect(layout.entries[0]?.path).toBe("unnamed/000000.bin");
   });
 
   it.each([

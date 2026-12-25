@@ -287,6 +287,7 @@ const PATH_SCOPES = {
     "src/domain/n64Rom*.ts",
     "src/artifacts/BethesdaArchiveArtifactReader*.ts",
     "src/domain/bethesda*.ts",
+    "src/domain/memberPathClaims*.ts",
     "src/domain/formatMetadata/bethesdaArchiveMetadata.ts",
     "docs/guides/artifacts/bethesda-archives.md",
     "src/artifacts/PsxExeArtifactReader*.ts",

@@ -73,6 +73,7 @@ export const parseBsa = async (
   const records: FileRecord[] = [];
   const extents: Extent[] = [{ offset: 0, size: tablesEnd }];
   let cursor = fileRecordsStart;
+  let unknownFolders = 0;
   for (let directory = 0; directory < directoryCount; directory++) {
     const count = tables.u32(
       BSA_HEADER_BYTES + directory * directoryRecordBytes + 8,
@@ -100,9 +101,17 @@ export const parseBsa = async (
         embeddedNames,
         compression: compressed ? codec : "none",
       });
+      const fileName = names?.next();
+      if (
+        directoryName === undefined &&
+        fileName !== undefined &&
+        !hasSeparator(fileName) &&
+        data.embeddedName === undefined
+      )
+        unknownFolders++;
       records.push({
         index: records.length,
-        name: bsaName(directoryName, names?.next(), data.embeddedName),
+        name: bsaName(directoryName, fileName, data.embeddedName),
         hash: tables.range(cursor, 8, "file hash").toString("hex"),
         ...data,
       });
@@ -117,6 +126,10 @@ export const parseBsa = async (
       : [
           `BSA directory names end at offset ${String(cursor)}, but the header places the file names at ${String(namesStart)}; member names may be wrong.`,
         ];
+  if (unknownFolders > 0)
+    limitations.push(
+      `BSA stores no folder names, so ${String(unknownFolders)} member(s) are listed by file name alone.`,
+    );
   return finishLayout(records, extents, limitations, {
     kind: "bethesda-archive",
     variant: "bsa",
@@ -221,6 +234,9 @@ const readBsaData = async (
 
 const SEPARATOR = Buffer.from("\\");
 
+const hasSeparator = (name: Buffer): boolean =>
+  name.includes(SEPARATOR) || name.includes("/");
+
 const bsaName = (
   directory: Buffer | undefined,
   file: Buffer | undefined,
@@ -230,14 +246,13 @@ const bsaName = (
     if (embedded === undefined) return undefined;
     return directory === undefined ||
       directory.length === 0 ||
-      /[\\/]/u.test(embedded.toString("latin1"))
+      hasSeparator(embedded)
       ? embedded
       : Buffer.concat([directory, SEPARATOR, embedded]);
   }
   if (directory !== undefined && directory.length > 0)
     return Buffer.concat([directory, SEPARATOR, file]);
-  if (embedded === undefined || /[\\/]/u.test(file.toString("latin1")))
-    return file;
+  if (embedded === undefined || hasSeparator(file)) return file;
   const separator = Math.max(
     embedded.lastIndexOf(SEPARATOR),
     embedded.lastIndexOf("/"),

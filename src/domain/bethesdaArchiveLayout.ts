@@ -1,12 +1,11 @@
 import { BinaryReader } from "./binaryContainer.js";
-import { logicalPathNfc } from "./artifactIdentity.js";
 import type {
   BethesdaArchiveEntryMetadata,
   BethesdaArchiveMetadata,
   BethesdaCompression,
 } from "./formatMetadata/bethesdaArchiveMetadata.js";
+import { MemberPathClaims } from "./memberPathClaims.js";
 import { decodeLimit, truncatedInput } from "./parseFailure.js";
-import { isPortablePathSegment } from "./portablePathSegment.js";
 import { decodeUtf8PreservingBomOrNull } from "./strictUtf8.js";
 import { unaccountedBytes } from "./unaccountedBytes.js";
 
@@ -141,24 +140,11 @@ export const finishLayout = (
 ): BethesdaArchiveLayout => {
   const limitations = [...tableLimitations];
   const names = records.map((record) => decodeName(record.name));
-  const used = new Set<string>();
-  const storedPaths = names.map(({ name }) => {
-    const path =
-      name === undefined
-        ? undefined
-        : logicalPathNfc(name.replaceAll("\\", "/"));
-    const key = path?.toLowerCase();
-    if (
-      path === undefined ||
-      key === undefined ||
-      used.has(key) ||
-      !path.split("/").every(isPortablePathSegment)
-    )
-      return undefined;
-    used.add(key);
-    return path;
-  });
-  const fallbackDirectory = unusedDirectory(used);
+  const claims = new MemberPathClaims();
+  const storedPaths = names.map(({ name }) =>
+    name === undefined ? undefined : claims.claim(name.replaceAll("\\", "/")),
+  );
+  const fallbackDirectory = claims.unusedDirectory();
   const renamed: string[] = [];
   const refused = new Map<string, number>();
   const entries = records.map((record, position): BethesdaArchiveEntry => {
@@ -198,7 +184,7 @@ export const finishLayout = (
     );
   if (renamed.length > 0)
     limitations.push(
-      `${String(renamed.length)} Bethesda archive member(s) have a missing, repeated or unsafe name and are listed by index; the first is ${renamed[0]!}.`,
+      `${String(renamed.length)} Bethesda archive member(s) have a missing, repeated, conflicting, unsafe or too deeply nested name and are listed by index; the first is ${renamed[0]!}.`,
     );
   const gaps = unaccountedBytes(0, metadata.file_size, extents);
   if (gaps.firstOffset !== null)
@@ -206,15 +192,6 @@ export const finishLayout = (
       `${String(gaps.bytes)} byte(s) in ${String(gaps.ranges)} range(s) starting at offset ${String(gaps.firstOffset)} belong to no Bethesda archive table or member.`,
     );
   return { entries, limitations, metadata };
-};
-
-const unusedDirectory = (used: ReadonlySet<string>): string => {
-  const roots = new Set<string>();
-  for (const path of used) roots.add(path.split("/", 1)[0]!);
-  let name = "unnamed";
-  for (let suffix = 2; roots.has(name); suffix++)
-    name = `unnamed-${String(suffix)}`;
-  return name;
 };
 
 const decodeName = (
