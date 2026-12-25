@@ -930,6 +930,27 @@ it("selects only affected Windows candidates from a mixed test plan", async () =
 const windowsOnlyTest =
   'it.skipIf(process.platform !== "win32")("runs on Windows", () => {});\n';
 
+it("retains affected Windows tests alongside package verification", async () => {
+  const { directory } = await fixture();
+  const windows = "tests/boundary/filesystem/windowsProbe.test.ts";
+  const base = await change(directory, [".nvmrc"], "24.22.0\n");
+  await change(directory, [".nvmrc"], "24.22.1\n");
+  const head = await change(
+    directory,
+    [windows],
+    portableTest + windowsOnlyTest,
+  );
+
+  expect(await runPlanScript(directory, base, head)).toMatchObject({
+    package: true,
+    testSelection: { mode: "full" },
+    windowsTestFiles: [windows],
+  });
+  expect(await confirmWindowsCandidates(directory)).toMatchObject({
+    confirmed: { mode: "selected", files: [windows], shards: 1 },
+  });
+});
+
 it("queues changed Windows-gated tests when the portable suite uses a full plan", async () => {
   const { directory } = await fixture();
   const shared = "src/process/ExecutableLookup.ts";
