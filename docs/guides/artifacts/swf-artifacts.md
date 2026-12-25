@@ -709,7 +709,9 @@ original start of the test, before those records.
 
 Apache Royale can place strict comparisons after the case bodies.
 REA follows a table that tests one register against distinct signed
-byte values in case order and ends with a jump to the default label.
+bytes or strings in case order and ends with a jump to the default
+label. Strict comparisons keep the number 10 separate from the
+string `"10"`. REA reads at most 4,096 case values per table.
 Each case must reach the next label or break to the same exit. The
 last case must skip the comparisons. For example, cases 10 and 80
 can share an exit without a dense table between them.
