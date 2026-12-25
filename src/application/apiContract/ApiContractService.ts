@@ -28,7 +28,7 @@ import { completeApiContractSteps } from "./ApiContractTraversal.js";
 import { completeProviderEvidence } from "../ProviderOperationExecution.js";
 
 const JSON_SYNTAX_REMEDIATION =
-  "The file was read as openapi-json, the default format. If it is OpenAPI YAML or GraphQL SDL, retry with format openapi-yaml or graphql-sdl (--contract-format on the CLI). Otherwise correct the JSON syntax.";
+  "The file was read as openapi-json. If it is OpenAPI YAML or GraphQL SDL, set format to openapi-yaml or graphql-sdl and retry. Otherwise correct the JSON syntax.";
 
 const decodeJsonDocument = (
   bytes: Buffer,
@@ -48,7 +48,10 @@ const decodeJsonDocument = (
           apiContractFormatFailure(parsed.error, {
             cause: parsed.cause,
             ...(parsed.userMessage === undefined
-              ? { remediationAction: JSON_SYNTAX_REMEDIATION }
+              ? {
+                  remediationAction: JSON_SYNTAX_REMEDIATION,
+                  related: { parameters: ["format"] },
+                }
               : {}),
           }),
         );
