@@ -43,7 +43,6 @@ node --version
 npm --version
 dpkg-query -W nodejs-lts termux-exec openjdk-21 procps
 npm ci
-npm run build:termux
 fixtures="$report/android-fixtures"
 mkdir -p "$fixtures"
 tar -xf "$report/android-fixtures.tar" -C "$fixtures"

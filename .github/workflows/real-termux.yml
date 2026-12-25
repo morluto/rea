@@ -30,6 +30,9 @@ jobs:
         with:
           package-manager-cache: false
           node-version-file: .nvmrc
+      - run: npm ci
+      - name: Build REA on the Actions host
+        run: npm run build:cached
       - name: Stage checksum-pinned JADX fixtures
         shell: bash
         run: |

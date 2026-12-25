@@ -33,6 +33,7 @@ until adb shell test -x "$prefix/bin/bash"; do
 done
 
 git archive --format=tar HEAD > "$staging/source.tar"
+tar --append --file "$staging/source.tar" dist skills
 adb push "$staging/source.tar" /data/local/tmp/rea-source.tar
 adb push "$staging/android-fixtures.tar" /data/local/tmp/rea-android-fixtures.tar
 adb push scripts/verify/termux/in-app.sh /data/local/tmp/rea-in-app.sh
