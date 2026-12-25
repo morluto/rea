@@ -434,6 +434,8 @@
 
 - Stop encoding a retained Evidence resource when its MCP read is cancelled. The record stays available for another read.
 
+- Stop encoding a complete MCP Evidence bundle when the caller cancels. The retained bundle remains available for another request. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Skip MCP HTTP initialization when the client disconnects during a session drain or transport connection.
 
 - Stop sizing complete Evidence links when an MCP call is cancelled during summary or error delivery. Retained records stay available to other requests.

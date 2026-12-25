@@ -9,6 +9,10 @@ import { summaryParentReference } from "../application/EvidenceInputResolver.js"
 import type { EvidenceWriter } from "../application/investigation/InvestigationRecordPort.js";
 import type { Evidence } from "../domain/evidence.js";
 import { digestCanonicalValue } from "../domain/canonicalDigest.js";
+import {
+  freezeJsonSnapshot,
+  isImmutableJsonSnapshot,
+} from "../domain/immutableJson.js";
 import { safeParseEvidence } from "../domain/evidenceValidation.js";
 import {
   omitUnretainedEvidenceFromError,
@@ -38,6 +42,7 @@ import {
 import { analysisSettingLimit } from "../domain/analysisSettingDefinitions.js";
 import {
   carriesTargetContentMarker,
+  encodeSuccessToolResult,
   encodeToolResult,
   errorTextWireBytes,
   measureMcpResultWithinBudget,
@@ -341,8 +346,15 @@ export class ToolResultDelivery {
     } = {},
   ): Promise<CallToolResult> {
     const { alternatives } = declared;
-    const shaped = (value: JsonValue): JsonValue =>
-      contract.kind === "session" ? { result: value } : value;
+    const shaped = (value: JsonValue): JsonValue => {
+      if (contract.kind !== "session") return value;
+      const envelope = { result: value };
+      return value !== null &&
+        typeof value === "object" &&
+        isImmutableJsonSnapshot(value)
+        ? freezeJsonSnapshot(envelope)
+        : envelope;
+    };
     return result.ok
       ? this.successResult(
           shaped(result.value),
@@ -844,26 +856,36 @@ export class ToolResultDelivery {
     const reservedBytes =
       supplement?.type === "resource_link" ? contentBlockBytes(supplement) : 0;
     const budgetBytes = this.resultBudgetBytes - reservedBytes;
-    let encoded = encodeToolResult(
-      value,
-      budgetBytes,
-      "structured-and-text",
-      contract.returnsTargetContent,
-    );
-    if (!encoded.ok && alternatives !== undefined)
-      for (const candidate of alternatives(encoded, budgetBytes)) {
-        const candidateEncoding = encodeToolResult(
-          candidate,
-          budgetBytes,
-          "structured-and-text",
-          contract.returnsTargetContent,
-        );
-        if (candidateEncoding.ok) {
-          value = candidate;
-          encoded = candidateEncoding;
-          break;
+    const signal = currentMcpToolRequest()?.cancellation.signal;
+    const encode = (candidate: JsonValue) =>
+      encodeSuccessToolResult(
+        candidate,
+        budgetBytes,
+        contract.returnsTargetContent,
+        signal,
+      );
+    let encoded: ToolResultEncoding;
+    try {
+      encoded = await encode(value);
+      signal?.throwIfAborted();
+      if (!encoded.ok && alternatives !== undefined) {
+        for (const candidate of alternatives(encoded, budgetBytes)) {
+          const candidateEncoding = await encode(candidate);
+          signal?.throwIfAborted();
+          if (candidateEncoding.ok) {
+            value = candidate;
+            encoded = candidateEncoding;
+            break;
+          }
         }
       }
+    } catch (cause: unknown) {
+      if (!isAborted(signal) || cause !== signal.reason) throw cause;
+      return this.toErrorToolResult(
+        cancelledBy(contract.name, signal),
+        contract.returnsTargetContent,
+      );
+    }
     if (encoded.ok) {
       const content: CallToolResult["content"] = [
         { type: "text", text: encoded.text },
