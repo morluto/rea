@@ -2137,7 +2137,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       retry: covered(
         test(
           REVERSE_EDGE_CASES,
-          "releases a retained provider owner after cleanup succeeds",
+          "retains an objdump command's unverified process owner until a later inspection stops it",
         ),
       ),
     },
