@@ -101,10 +101,15 @@ archives separately to inventory both files.
 
 If an uncompressed file ends inside the first 512-byte header, REA can
 still identify tar once the complete dialect marker is present (263 bytes
-for ustar or 265 for GNU). Inspection reports a truncated header at offset
-0 with the available byte count and the 512 bytes required. Retrieve the
-complete archive before retrying. Padding the header cannot recover its
-missing fields.
+for ustar or 265 for GNU). If the numeric fields and stored checksum are
+readable, the header takes precedence over a format signature in the first
+member name. A marker alone is a fallback after checking the other formats.
+For example, an ar member can contain `ustar` at byte 257 of the archive.
+
+Inspection reports a truncated header at offset 0 with the available byte
+count and the 512 bytes required. REA can verify the checksum only with
+the full header. Retrieve the complete archive before retrying. Padding
+the header cannot recover its missing fields.
 
 A complete first header with a bad checksum is malformed. Neither failure
 produces an inventory. After the first valid header, the reader keeps what

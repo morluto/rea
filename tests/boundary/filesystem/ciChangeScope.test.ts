@@ -1291,6 +1291,11 @@ it("records an over-cap prediction separately and shards a smaller change", asyn
   expect(wideOutput).toContain(
     `test_selection=${JSON.stringify(activeSelection)}\n`,
   );
+  const expectedShadow = {
+    version: 1,
+    sha: wide,
+    files: [...many].sort(),
+  };
   expect(
     JSON.parse(
       await readFile(
@@ -1298,11 +1303,25 @@ it("records an over-cap prediction separately and shards a smaller change", asyn
         "utf8",
       ),
     ),
-  ).toEqual({
-    version: 1,
-    sha: wide,
-    files: [...many].sort(),
-  });
+  ).toEqual(expectedShadow);
+
+  const worktree = join(directory, "linked-checkout");
+  await git(directory, ["worktree", "add", "--detach", worktree, wide]);
+  const linkedPlan = await runPlanScript(worktree, base, wide);
+  expect(linkedPlan.testSelection).toEqual(activeSelection);
+  const linkedOutput = await readFile(join(worktree, "scope-output"), "utf8");
+  expect(/^test_shadow=(.*)$/mu.exec(linkedOutput)?.[1]).toBe("true");
+  const worktreeShadow = (
+    await git(worktree, [
+      "rev-parse",
+      "--path-format=absolute",
+      "--git-path",
+      "test-selection-shadow.json",
+    ])
+  ).trimEnd();
+  expect(JSON.parse(await readFile(worktreeShadow, "utf8"))).toEqual(
+    expectedShadow,
+  );
   const capped = await commitTests(many.slice(0, 101), "// edited\n");
   expect(await classify(directory, wide, capped)).toMatchObject({
     testSelection: { mode: "selected" },
@@ -2991,6 +3010,30 @@ it("outputs only changed, tracked JS and TS paths for fast PR typed lint", async
   expect(await classify(directory, base, head, "push")).toMatchObject({
     typedLintFiles: [],
   });
+});
+
+it("selects typed lint for website JavaScript without running source CI", async () => {
+  const { directory, base } = await fixture();
+  const script = "website/public/assets/guide-search.js";
+  const html = "website/public/get-started/index.html";
+  const htmlOnly = await change(directory, [html]);
+  expect(
+    await classify(directory, base, htmlOnly, "pull_request"),
+  ).toMatchObject({
+    code: false,
+    website: true,
+    typedLintFiles: [],
+  });
+
+  const head = await change(directory, [script]);
+  expect(await runPlanScript(directory, base, head)).toMatchObject({
+    code: false,
+    website: true,
+    typedLintFiles: [script],
+  });
+  expect(await readFile(join(directory, "scope-output"), "utf8")).toContain(
+    `typed_lint_files=${JSON.stringify([script])}\n`,
+  );
 });
 
 it("requests full typed lint when changed paths exceed the CI output budget", () => {
