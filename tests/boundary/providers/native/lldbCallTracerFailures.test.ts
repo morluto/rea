@@ -967,16 +967,16 @@ describe.skipIf(process.platform === "win32")(
         expect(error.partialObservation).toMatchObject({
           coverage: { reason: cancelled ? "cancelled" : "timeout" },
         });
-        const close = await tracer.close();
         if (provesTargetGone(published)) {
           expect(error.cleanupIncomplete).toBe(false);
           expect(error.cleanupResources).toEqual([]);
-          expect(close.ok).toBe(true);
+          expect((await tracer.close()).ok).toBe(true);
           return;
         }
         expect(error.cleanupIncomplete).toBe(true);
         expect(error.cleanupResources).toContain("native-target:unknown");
         expect(error.cleanupResources).not.toContain("lldb-process-group");
+        const close = await tracer.close();
         if (close.ok) throw new Error("Expected retained target cleanup");
         expect(close.error.cleanupResources).toContain("native-target:unknown");
       },
