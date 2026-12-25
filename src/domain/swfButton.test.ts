@@ -110,9 +110,21 @@ describe("DefineButton records and release actions", () => {
   });
 });
 
-it("rejects an unterminated record list when no actions follow", () => {
-  expect(decodeButton2([5, 0, 0, 0, 0, 1, 2, 0, 1, 0, 0])).toMatchObject({
-    ok: false,
-    error: { kind: "malformed" },
+describe("DefineButton2 records without actions", () => {
+  const header = [5, 0, 0, 0, 0];
+  const record = [1, 2, 0, 1, 0, 0, 0];
+
+  it("requires a terminator even after a complete record", () => {
+    expect(decodeButton2([...header, ...record])).toMatchObject({
+      ok: false,
+      error: { kind: "malformed" },
+    });
+  });
+
+  it("accepts terminated empty and nonempty record lists", () => {
+    expect(decodeButton2([...header, 0])).toMatchObject({ ok: true });
+    expect(decodeButton2([...header, ...record, 0])).toMatchObject({
+      ok: true,
+    });
   });
 });
