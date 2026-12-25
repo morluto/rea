@@ -87,6 +87,12 @@ export class Avm2Branches {
     return this.#switch !== undefined || this.#arms.length !== 0;
   }
 
+  get singleGuardEnd() {
+    if (this.#loop || this.#switch || this.#arms.length !== 1) return undefined;
+    const arm = this.#arms[0]!;
+    return arm.first || arm.depth || arm.loop ? undefined : arm.end;
+  }
+
   get startsLoopTest() {
     return this.#loop?.testOp === this.source.offset;
   }

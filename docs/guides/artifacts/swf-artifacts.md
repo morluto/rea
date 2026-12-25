@@ -424,6 +424,10 @@ preserve AVM2 signed integer arithmetic. When the same register already
 supplied the receiver or index of an assignment, a temporary can keep
 that earlier operand across the update.
 
+An initializer can look up a class before preparing a field's value inside
+an `if`. A temporary saves that receiver while the code updates a local.
+The final `initproperty` must use the same register at the end of the guard.
+
 When a call immediately follows a copied update, the listing saves its
 callee, receiver and earlier arguments before changing the register.
 In `fn(value, value--)`, both arguments use the old value. The function
