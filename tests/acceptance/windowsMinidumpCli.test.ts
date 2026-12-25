@@ -42,6 +42,6 @@ cliTest(
       exception: { code: 0xc0000005, historical_thread_id: 4242 },
       coverage: { status: "complete" },
     });
-    expect(await readFile(path)).toEqual(bytes);
+    expect((await readFile(path)).equals(bytes)).toBe(true);
   },
 );
