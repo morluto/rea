@@ -1,8 +1,16 @@
 import {
   AnalysisInputError,
+  OwnerCancellation,
   AnalysisResourceConstraintError,
 } from "../../../src/domain/analysisErrorCore.js";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import { join } from "node:path";
+import { readFile, readdir } from "node:fs/promises";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
+import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
+import { OwnedStagedOutput } from "../../../src/filesystem/OwnedStagedOutput.js";
+import { Il2cppGhidraSeedWriter } from "../../../src/il2cpp/Il2cppGhidraSeedWriter.js";
 import {
   ghidraDefaultBase,
   il2cppGhidraSeeds,
@@ -295,4 +303,121 @@ it("refuses names the real Ghidra seed parser cannot admit", () => {
     "fixed byte allowance",
   );
   expect(caught.retryable).toBe(false);
+});
+
+it("admits one seed export and preserves caller cancellation during contention", async () => {
+  const dir = await createTestTempDirectory("rea-seed-writer-");
+  const writer = new Il2cppGhidraSeedWriter();
+  const first = { path: join(dir, "first.tsv") };
+  const second = { path: join(dir, "second.tsv") };
+  const signal = AbortSignal.abort(new Error("cancelled"));
+  try {
+    const [written, checked, busy, cancelled] = await Promise.all([
+      writer.write(report, first),
+      writer.check(second),
+      writer.write(report, second),
+      writer.write(report, second, { signal }),
+    ]);
+    expect(written.ok).toBe(true);
+    for (const result of [checked, busy]) {
+      if (result.ok) throw new Error("Expected occupied writer");
+      expect(projectAnalysisError(result.error)).toMatchObject({
+        code: "resource_constraint",
+        retry_class: "same_call",
+        details: {
+          reported_limits: {
+            active_seed_exports: 1,
+            maximum_concurrent_seed_exports: 1,
+          },
+        },
+        remediation: { action: expect.stringContaining("seed export") },
+      });
+    }
+    expect(cancelled).toMatchObject({
+      ok: false,
+      error: { _tag: "AnalysisCancelledError", cause: signal.reason },
+    });
+    expect(await writer.check(first)).toMatchObject({
+      ok: false,
+      error: { _tag: "AnalysisInputError" },
+    });
+    expect((await writer.write(report, second)).ok).toBe(true);
+    expect(
+      (await readFile(first.path)).equals(await readFile(second.path)),
+    ).toBe(true);
+  } finally {
+    await writer.close();
+  }
+});
+
+it("stops seed output admission when close starts and drains the admitted write", async () => {
+  const dir = await createTestTempDirectory("rea-seed-close-");
+  const writer = new Il2cppGhidraSeedWriter();
+  const output = { path: join(dir, "later.tsv") };
+  const first = writer.write(report, { path: join(dir, "first.tsv") });
+  const closing = writer.close();
+  const checked = writer.check(output);
+  const during = writer.write(report, output);
+  const [written, , preflight, blocked] = await Promise.all([
+    first,
+    closing,
+    checked,
+    during,
+  ]);
+  expect(written.ok).toBe(true);
+  for (const result of [
+    preflight,
+    blocked,
+    await writer.check(output),
+    await writer.write(report, output),
+  ])
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisCancelledError",
+        cause: OwnerCancellation.ownerClosed,
+        userMessage: expect.stringContaining("fresh writer"),
+      },
+    });
+  expect(await readdir(dir)).toEqual(["first.tsv"]);
+});
+
+it("shares pending seed cleanup through failed close and clears it on retry", async () => {
+  const dir = await createTestTempDirectory("rea-seed-cleanup-");
+  const writer = new Il2cppGhidraSeedWriter();
+  const next = { path: join(dir, "next.tsv") };
+  const close = vi
+    .spyOn(OwnedStagedOutput.prototype, "close")
+    .mockRejectedValue(new Error("staging busy"));
+  try {
+    const written = await writer.write(report, {
+      path: join(dir, "first.tsv"),
+    });
+    if (written.ok) throw new Error("Expected retained staging directory");
+    expect(written.error.cleanupResources).toHaveLength(1);
+    const checked = await writer.check(next);
+    const rejected = await writer.write(report, next);
+    await expect(writer.close()).rejects.toBeInstanceOf(ProviderCleanupError);
+    const pending = await writer.check(next);
+    const failures = [checked, rejected, pending].map((result) => {
+      if (result.ok) throw new Error("Expected pending cleanup");
+      expect(result.error).toBeInstanceOf(ProviderCleanupError);
+      expect(projectAnalysisError(result.error).remediation.action).toContain(
+        "same seed writer",
+      );
+      expect(result.error.cleanupResources).toEqual(
+        written.error.cleanupResources,
+      );
+      expect(result.error.cleanupIncomplete).toBe(true);
+      return result.error;
+    });
+    close.mockRestore();
+    await writer.close();
+    for (const failure of [written.error, ...failures])
+      expect(failure.cleanupIncomplete).toBe(false);
+    expect(await readdir(dir)).toEqual(["first.tsv"]);
+  } finally {
+    close.mockRestore();
+    await writer.close();
+  }
 });
