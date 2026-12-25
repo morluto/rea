@@ -19,6 +19,7 @@ import {
   compactEvidenceLinkInspectionSchema,
 } from "../../../src/domain/compactEvidencePage.js";
 import { inspectEvidenceBundle } from "../../../src/application/investigation/InspectEvidenceBundle.js";
+import { buildCallPathEvidence } from "../../../src/application/investigation/InvestigationWorkflows.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
 import { createEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
 import {
@@ -36,6 +37,8 @@ import {
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { observeToolCall } from "../../support/mcpToolCallObserver.js";
+import { structuredEvidence } from "../../support/mcp/toolResult.js";
 import { waitFor } from "../../support/testWait.js";
 
 const schemaValidation = createMcpSchemaValidation();
@@ -847,9 +850,8 @@ it("pages selected link rows in a stable order without skips or duplicates", asy
   });
 });
 
-it("reports the source a composed workflow refuses, and clears it on import", async () => {
+const linkedCallPathFixture = (evidenceLinks: readonly string[]) => {
   const dossier = FUNCTION_COMPARISON_EXAMPLE.left;
-  const health = record("get_project_health");
   const linked = createEvidence(
     {
       path: fileSubjectDisplay(dossier.subject).local_path,
@@ -863,9 +865,115 @@ it("reports the source a composed workflow refuses, and clears it on import", as
       result: dossier.normalized_result,
       confidence: dossier.confidence,
       authority: dossier.authority,
-      evidenceLinks: [health.evidence_id],
+      evidenceLinks,
     },
   );
+  const procedure = z
+    .looseObject({ procedure: z.looseObject({ address: z.string() }) })
+    .parse(dossier.normalized_result).procedure.address;
+  return {
+    linked,
+    request: {
+      name: "build_call_path",
+      arguments: {
+        start: { address: procedure },
+        goal: { address: procedure },
+        functions: [
+          { kind: "retained-evidence", evidence_id: linked.evidence_id },
+        ],
+      },
+    },
+  };
+};
+
+it("stops resolving derived Evidence links when the MCP caller cancels", async () => {
+  const leaf = record("get_project_health");
+  const dependencies = [leaf];
+  for (let i = 0; i < 384; i++)
+    dependencies.push(
+      record("get_project_health", [dependencies.at(-1)!.evidence_id]),
+    );
+  const firstDependency = dependencies.at(-1)!;
+  const { linked, request } = linkedCallPathFixture([
+    firstDependency.evidence_id,
+  ]);
+  const session = createTestBinarySession(() => {
+    throw new Error("Retained call paths must not open a provider");
+  });
+  for (const evidence of [...dependencies, linked])
+    expect(session.recordEvidence(evidence).ok).toBe(true);
+  const controller = new AbortController();
+  const reason = new Error("stop collecting retained source links");
+  const lookup = session.evidenceForAnalysis.bind(session);
+  const calls = vi
+    .spyOn(session, "evidenceForAnalysis")
+    .mockImplementation((id) => {
+      const evidence = lookup(id);
+      if (id === firstDependency.evidence_id && !controller.signal.aborted)
+        setImmediate(() => controller.abort(reason));
+      return evidence;
+    });
+  const { client } = await createApplicationMcpHarness({ session });
+  const observed = observeToolCall(request.name, { kind: "none" });
+  const lookedUp = (id: string) =>
+    calls.mock.calls.some(([found]) => found === id);
+  try {
+    await expect(
+      client.callTool(request, { signal: controller.signal }),
+    ).rejects.toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining(reason.message),
+    });
+    const waiting = new Promise<never>(() => undefined);
+    await observed.cancelled(waiting, request.name);
+    await observed.settled(waiting, request.name);
+    expect(lookedUp(firstDependency.evidence_id)).toBe(true);
+    expect(lookedUp(leaf.evidence_id)).toBe(false);
+    expect(observed.replies).toEqual([]);
+    expect(session.evidenceInspectionRecords().records).toHaveLength(
+      dependencies.length + 1,
+    );
+
+    await expect(client.ping()).resolves.toEqual({});
+    calls.mockClear();
+    const retried = structuredEvidence(await client.callTool(request));
+    expect(lookedUp(leaf.evidence_id)).toBe(true);
+    expect(retried.evidence_links).toEqual(
+      [...dependencies, linked].map(({ evidence_id }) => evidence_id).sort(),
+    );
+    expect(session.evidenceForAnalysis(retried.evidence_id)).toEqual(retried);
+  } finally {
+    observed.restore();
+    calls.mockRestore();
+  }
+});
+
+it("returns cancellation before creating derived Evidence after the final link", async () => {
+  const leaf = record("get_project_health");
+  const { linked, request } = linkedCallPathFixture([leaf.evidence_id]);
+  const records = new Map(
+    [linked, leaf].map((evidence) => [evidence.evidence_id, evidence]),
+  );
+  const controller = new AbortController();
+  const result = await buildCallPathEvidence(
+    request.arguments,
+    {
+      evidenceForAnalysis: (id) => {
+        if (id === leaf.evidence_id) queueMicrotask(() => controller.abort());
+        return records.get(id);
+      },
+    },
+    controller.signal,
+  );
+  expect(result).toMatchObject({
+    ok: false,
+    error: { _tag: "AnalysisCancelledError", operation: request.name },
+  });
+});
+
+it("reports the source a composed workflow refuses, and clears it on import", async () => {
+  const health = record("get_project_health");
+  const { linked, request } = linkedCallPathFixture([health.evidence_id]);
   const { client, links, summary } = await connect({ records: [linked] });
   const walk = { traversal: "retained-closure" };
   expect(await links(walk)).toMatchObject({
@@ -879,20 +987,7 @@ it("reports the source a composed workflow refuses, and clears it on import", as
   });
   expect(await summary()).toMatchObject({ missing_direct_links: 1 });
 
-  const procedure = z
-    .looseObject({ procedure: z.looseObject({ address: z.string() }) })
-    .parse(dossier.normalized_result).procedure.address;
-  const callPath = () =>
-    client.callTool({
-      name: "build_call_path",
-      arguments: {
-        start: { address: procedure },
-        goal: { address: procedure },
-        functions: [
-          { kind: "retained-evidence", evidence_id: linked.evidence_id },
-        ],
-      },
-    });
+  const callPath = () => client.callTool(request);
   expect(JSON.stringify(parseMcpToolError(await callPath()))).toContain(
     health.evidence_id,
   );
