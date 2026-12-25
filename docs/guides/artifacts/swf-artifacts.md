@@ -719,12 +719,13 @@ original start of the test, before those records.
 
 Apache Royale can place strict comparisons after the case bodies.
 REA follows a table that tests one register against distinct signed
-bytes or strings in case order and ends with a jump to the default
-label. Strict comparisons keep the number 10 separate from the
-string `"10"`. REA reads at most 4,096 case values per table.
-Each case must reach the next label or break to the same exit. The
-last case must skip the comparisons. For example, cases 10 and 80
-can share an exit without a dense table between them.
+bytes or strings in case order. The table can jump to a default label
+or fall through to the shared exit. Without a default, the last case
+must jump directly over the table to that exit. Strict comparisons
+keep the number 10 separate from the string `"10"`. REA reads at most
+4,096 case values per table. Each case must reach the next label or
+break to the same exit. Adjacent labels such as `case 50` and `case 60`
+can share a body.
 
 For sparse case values, Haxe can emit a chain of comparisons instead
 of a switch table. A matching arm can leave the loop or continue to
