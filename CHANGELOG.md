@@ -48,6 +48,8 @@
 - Report the declared end and available bytes when a DOS MZ load module or relocation table is truncated. [#24372](https://github.com/morluto/rea/pull/24372). Thanks @XiaoBinGan.
 - Recognize hyphenated tRPC procedure names when JavaScript analysis can corroborate the tRPC client. [#24161](https://github.com/morluto/rea/pull/24161). Thanks @XiaoBinGan.
 
+- Match shell completion to the output formats accepted for schema, version, LLM manifest and `mcp add` help requests. [#24430](https://github.com/morluto/rea/pull/24430). Thanks @ShuaixinHuang.
+
 - Return structured JSON or JSONL errors for invalid `rea completions` commands. [#23723](https://github.com/morluto/rea/issues/23723).
 
 - Return an error in the requested output format when `rea --schema` is missing a command. [#24291](https://github.com/morluto/rea/pull/24291). Thanks @ShuaixinHuang.

@@ -32,6 +32,7 @@ import {
 import { COMPLETIONS_DESCRIPTION, MCP_GROUP_DESCRIPTION } from "./discovery.js";
 import {
   isMcpRegistrationCommand,
+  mcpAddOutputFormats,
   MCP_SUBCOMMANDS,
 } from "./mcpBuiltinCommands.js";
 import type { CliCompletionInput, CliInstance } from "./types.js";
@@ -72,23 +73,26 @@ export const completionHelpNote = (
   return "Zsh: initialize completion with `autoload -Uz compinit; compinit` before evaluating the zsh hook. If your shell already runs compinit, place the hook after it.\n";
 };
 
+const completionFormats = (cli: CliInstance, global: CliGlobalArguments) => {
+  const { command, flags } = global;
+  if (isMcpRegistrationCommand(global)) return mcpAddOutputFormats(flags);
+  if (flags.has("--version") || discoveryDocumentFlag(flags) !== undefined)
+    return CLI_DOCUMENT_OUTPUT_FORMATS;
+  if (command[0] === "mcp")
+    return (
+      MCP_SUBCOMMANDS.get(command[1] ?? "")?.globalOptions?.formats ??
+      CLI_OUTPUT_FORMATS
+    );
+  const entry = cliCommand(cli, command[0] ?? "");
+  return (entry && reportFormatsFor(entry.definition)) ?? CLI_OUTPUT_FORMATS;
+};
+
 const standardGlobals = (
   cli: CliInstance,
   global: CliGlobalArguments,
 ): z.ZodObject => {
-  const { command: before, flags } = global;
-  const root = before.length === 0;
-  const entry = cliCommand(cli, before[0] ?? "");
-  const declared =
-    before[0] === "mcp"
-      ? MCP_SUBCOMMANDS.get(before[1] ?? "")?.globalOptions?.formats
-      : entry && reportFormatsFor(entry.definition);
-  const formats =
-    flags.has("--version") ||
-    (discoveryDocumentFlag(flags) !== undefined &&
-      !isMcpRegistrationCommand(global))
-      ? CLI_DOCUMENT_OUTPUT_FORMATS
-      : (declared ?? CLI_OUTPUT_FORMATS);
+  const root = global.command.length === 0;
+  const formats = completionFormats(cli, global);
   const format = z.enum(formats).optional();
   const tables = formats.some(isTableFormat);
   const valued = [...VALUED_OUTPUT_FLAGS].filter(

@@ -105,13 +105,17 @@ it("offers only document formats for mcp add", () => {
 });
 
 it.for([
-  ["--llms"],
-  ["--llms-full"],
-  ["--version"],
-  ["--schema"],
-  ["instructions", "--schema"],
-  ["mcp", "add", "--llms-full"],
-])("completes only document formats for %j", (args) => {
+  { args: ["--llms"] },
+  { args: ["--llms-full"] },
+  { args: ["--version"] },
+  { args: ["--schema"] },
+  { args: ["instructions", "--schema"] },
+  { args: ["mcp", "add", "--llms-full"] },
+  { args: ["mcp", "add", "--help"] },
+  { args: ["mcp", "add", "-h"] },
+  { args: ["mcp", "add", "--schema", "--help"] },
+  { args: ["mcp", "add", "--version"] },
+])("completes only document formats for $args", ({ args }) => {
   const before = ["rea", ...args];
   const formats = ["toon", "json", "yaml", "md", "jsonl"];
   expect(complete([...before, "--format", ""])).toEqual(formats);
