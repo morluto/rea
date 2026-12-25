@@ -10,6 +10,7 @@ import * as jsonSerialization from "../../../src/domain/jsonSerialization.js";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { isRecord } from "../../../src/kernel/isRecord.js";
 import { createServer } from "../../../src/server/createServer.js";
+import { ErrorEvidenceTransport } from "../../../src/server/ErrorEvidenceTransport.js";
 import { EvidenceMcpServer } from "../../../src/server/EvidenceMcpServer.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
@@ -32,13 +33,14 @@ const cancelDuringEncoding = async (
 
   const started = phaseArrival();
   const finished = vi.fn();
+  let attempts = 0;
+  const offers = vi.spyOn(ErrorEvidenceTransport.prototype, "send");
   const jsonParts = jsonSerialization.jsonParts;
   const encoding = vi
     .spyOn(jsonSerialization, "jsonParts")
     .mockImplementation(function* (value, pretty) {
-      const requested =
-        isRecord(value) && matches(value) && !controller.signal.aborted;
-      if (requested) {
+      const requested = isRecord(value) && matches(value);
+      if (requested && ++attempts === 1) {
         started.arrive();
         controller.abort(new Error("Cancelled during response encoding"));
       }
@@ -57,9 +59,14 @@ const cancelDuringEncoding = async (
       message: expect.stringContaining("Cancelled during response encoding"),
     });
     expect(await server.drainRequests()).toBe(true);
+    for (const sent of offers.mock.results) {
+      if (sent.type === "return") await sent.value;
+    }
+    expect(attempts).toBe(1);
     expect(finished).not.toHaveBeenCalled();
   } finally {
     controller.abort();
+    offers.mockRestore();
     encoding.mockRestore();
   }
   await client.ping();
@@ -143,9 +150,9 @@ it("stops encoding a cancelled Evidence response and returns the complete bundle
   expect(JSON.parse(text.text)).toEqual(reply.structuredContent);
 });
 
-it("stops encoding a cancelled comparison error and preserves the normal retry", async () => {
+const errorClient = async () => {
   const session = createTestBinarySession(() => {
-    throw new Error("An inventory comparison must not start a provider");
+    throw new Error("An error response must not start a provider");
   });
   const server = createServer(
     { kind: "session", session },
@@ -153,7 +160,7 @@ it("stops encoding a cancelled comparison error and preserves the normal retry",
   );
   server.enableRequestTracking();
   const client = await linkFixtureClient(server, {
-    name: "comparison-error-encoding-cancellation",
+    name: "error-encoding-cancellation",
     version: "1",
   });
   onTestFinished(async () => {
@@ -166,6 +173,28 @@ it("stops encoding a cancelled comparison error and preserves the normal retry",
       },
     ]);
   });
+  return { session, server, client };
+};
+
+it("does not restart a cancelled input error during reply recovery", async () => {
+  const { server, client } = await errorClient();
+  const unknown = "x".repeat(384 * 1024);
+  const request = {
+    name: "get_evidence_bundle",
+    arguments: { detail: "complete", [unknown]: true },
+  };
+  await cancelDuringEncoding(server, client, request, (payload) =>
+    Array.isArray(errorDetails(payload)?.issues),
+  );
+  const { error } = parseMcpToolError(await client.callTool(request));
+  expect(error).toMatchObject({
+    code: "invalid_request",
+    details: { issues: [{ path: [unknown], reason: "unknown_argument" }] },
+  });
+});
+
+it("stops encoding a cancelled comparison error and preserves the normal retry", async () => {
+  const { session, server, client } = await errorClient();
   const fixture = ARTIFACT_COMPARISON_EXAMPLE.left;
   const inventory = createEvidence(
     { path: "fixture-left", sha256: "0".repeat(64), format: "file" },
