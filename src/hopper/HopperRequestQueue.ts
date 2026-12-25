@@ -122,9 +122,10 @@ export class HopperRequestQueue {
         timeoutMs,
       };
       if (entry.signal !== undefined)
-        entry.abortListener = addAbortListener(entry.signal, () =>
-          this.#abandon(entry, { kind: "cancelled" }),
-        );
+        entry.abortListener = addAbortListener(entry.signal, () => {
+          if (!this.#expireIfElapsed(entry))
+            this.#abandon(entry, { kind: "cancelled" });
+        });
       if (timeoutMs !== undefined)
         entry.deadline = setTimeout(
           () => this.#abandon(entry, { kind: "timed_out", timeoutMs }),
@@ -325,6 +326,7 @@ export class HopperRequestQueue {
   }
 
   #reportUpdate(entry: QueuedRequest, update: ProgressUpdate): void {
+    if (this.#expireIfElapsed(entry)) return;
     try {
       void Promise.resolve(entry.progress?.report(update)).catch(
         (cause: unknown) => {
