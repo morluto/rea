@@ -132,6 +132,8 @@ _incur_complete_${id}() {
     )}")
     if [[ -n $completions ]]; then
         _describe 'values' completions -S ''
+    elif [[ \${words[CURRENT]} != -* ]]; then
+        _files
     fi
 }
 compdef _incur_complete_${id} ${name}`;
