@@ -57,6 +57,7 @@ const table = <Row extends z.ZodType>(row: Row) =>
     declared_count: count,
     row_offset: count,
     next_row_offset: count.nullable(),
+    report_budget_exhausted: z.boolean(),
     coverage: z.enum(["complete", "partial"]),
     rows: z.array(row),
   });

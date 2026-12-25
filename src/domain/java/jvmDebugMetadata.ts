@@ -71,6 +71,7 @@ interface DebugTable<Row> {
   readonly declared_count: number;
   readonly row_offset: number;
   readonly next_row_offset: number | null;
+  readonly report_budget_exhausted: boolean;
   readonly coverage: "complete" | "partial";
   readonly rows: readonly Row[];
 }
@@ -122,6 +123,7 @@ const emptyTable = <Row>(presence: "absent" | "unread"): DebugTable<Row> => ({
   declared_count: 0,
   row_offset: 0,
   next_row_offset: null,
+  report_budget_exhausted: false,
   coverage: presence === "absent" ? "complete" : "partial",
   rows: [],
 });
@@ -141,6 +143,7 @@ const readTable = <Row>(
   let declared = 0;
   let available = 0;
   let pageFull = false;
+  let reportBudgetExhausted = false;
   const rows: Row[] = [];
   for (const attribute of code.attributes) {
     if (attribute.name !== name) continue;
@@ -158,8 +161,13 @@ const readTable = <Row>(
     const first = Math.max(0, options.rowOffset - available);
     for (let index = first; !pageFull && index < framedRows; index += 1) {
       const at = 2 + index * stride;
-      if (rows.length >= options.rowLimit || !claim(rowCost(reader, at))) {
+      if (rows.length >= options.rowLimit) {
         pageFull = true;
+        break;
+      }
+      if (!claim(rowCost(reader, at))) {
+        pageFull = true;
+        reportBudgetExhausted = true;
         break;
       }
       const row = decode(reader, at);
@@ -174,7 +182,9 @@ const readTable = <Row>(
     presence: malformed ? "malformed" : "present",
     declared_count: declared,
     row_offset: options.rowOffset,
-    next_row_offset: coveredThrough < available ? coveredThrough : null,
+    next_row_offset:
+      rows.length > 0 && coveredThrough < available ? coveredThrough : null,
+    report_budget_exhausted: reportBudgetExhausted,
     coverage:
       code.complete && options.rowOffset === 0 && rows.length === available
         ? "complete"

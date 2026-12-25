@@ -4,12 +4,14 @@ import {
   Uint8ArrayWriter,
   ZipWriter,
 } from "@zip.js/zip.js";
+import { rename, writeFile } from "node:fs/promises";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { JvmDebugMetadataService } from "../../src/application/java/JvmDebugMetadataService.js";
 import { primaryAnalysisError } from "../../src/domain/analysisErrorBase.js";
 import { OwnedFileHandle } from "../../src/filesystem/OwnedFileHandle.js";
 import { sha256Hex } from "../../src/kernel/sha256Hex.js";
 import { ZipArtifactReader } from "../../src/resources/index.js";
+import * as stableRoot from "../../src/resources/StableRootArtifact.js";
 import { jvmDebugClass } from "../fixtures/jvmDebugClass.js";
 import { createDeferred } from "../fixtures/binarySession.js";
 import { createTestTempFile } from "../fixtures/temporaryDirectory.js";
@@ -122,3 +124,29 @@ it("keeps missing-member diagnostics when releasing the JAR reader also fails", 
   const next = await service.inspect(input);
   expect(next.ok).toBe(true);
 });
+
+it.skipIf(process.platform === "win32")(
+  "keeps identity failure primary when the hashed JAR is replaced before cleanup",
+  async () => {
+    const { service, input } = await fixture();
+    const hash = stableRoot.hashStableRootArtifactHandle;
+    vi.spyOn(stableRoot, "hashStableRootArtifactHandle").mockImplementationOnce(
+      async (...args) => {
+        const completed = await hash(...args);
+        await rename(input.path, input.path + ".moved");
+        await writeFile(input.path, "replacement");
+        return completed;
+      },
+    );
+    vi.spyOn(ZipArtifactReader.prototype, "close").mockRejectedValueOnce(
+      new Error("reader close failed"),
+    );
+    const result = await service.inspect(input);
+    if (result.ok) throw new Error("A replaced JAR published success");
+    expect(result.error.cleanupIncomplete).toBe(true);
+    expect(result.error.partialObservation).toBeUndefined();
+    expect(primaryAnalysisError(result.error)).toMatchObject({
+      integrityCheck: "container-identity",
+    });
+  },
+);

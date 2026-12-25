@@ -16,7 +16,7 @@ const internalName = rejectUnpairedSurrogates(
     .string()
     .min(1, "Supply an internal name such as app/Main")
     .regex(
-      /^[^.;\x5b\x2f\x5c\x00]+(?:\x2f[^.;\x5b\x2f\x5c\x00]+)*$/u,
+      /^(?:[^.;\x5b\x2f\x5c\x00]+(?:\x2f[^.;\x5b\x2f\x5c\x00]+)*)?$/u,
       "Use nonempty slash-separated names such as app/Main, without dots, semicolons, [, backslashes, NUL or the .class suffix",
     ),
   "Use a well-formed Unicode internal name such as app/Main",

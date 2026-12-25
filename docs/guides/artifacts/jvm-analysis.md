@@ -43,6 +43,9 @@ can map one bytecode position to several lines. Local rows identify a slot and
 a half-open bytecode range, so two variables can use the same slot. Follow
 `next_method_offset` and each table's `next_row_offset` to continue. For a
 table page, filter to its method and pass the next offset as `row_offset`.
+If `report_budget_exhausted` is true and a table returns no rows, retry its
+current `row_offset` with an exact method name and descriptor,
+`method_limit: 1`, and `row_limit: 1`.
 
 `SourceFile` is the raw compiler declaration. It cannot identify a matching
 source file on disk by itself. `source_debug_extension` includes the payload

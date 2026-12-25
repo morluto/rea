@@ -106,6 +106,29 @@ it("distinguishes local scope alignment and the two-slot boundary", () => {
   });
 });
 
+it("reports exhausted row delivery without returning a nonadvancing cursor", () => {
+  const bytes = jvmDebugClass({ additionalLines: [7, 8] });
+  const first = inspect(bytes, { maxReportBytes: 1180 }).methods[0]!;
+  expect(first.local_variable_table).toMatchObject({
+    coverage: "partial",
+    rows: [],
+    next_row_offset: null,
+    report_budget_exhausted: true,
+  });
+  const retry = inspect(bytes, {
+    maxReportBytes: 1180,
+    methodName: "run",
+    descriptor: "(J)V",
+    methodLimit: 1,
+    rowLimit: 1,
+  }).methods[0]!;
+  expect(retry.local_variable_table).toMatchObject({
+    coverage: "complete",
+    rows: [{ slot: 0 }],
+    report_budget_exhausted: false,
+  });
+});
+
 it("matches a generic type row without replacing its declared local descriptor", () => {
   const row = { startPc: 0, length: 1, slot: 0, descriptor: "L" } as const;
   expect(

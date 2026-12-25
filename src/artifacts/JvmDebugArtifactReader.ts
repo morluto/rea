@@ -12,6 +12,7 @@ import {
   type StreamDigest,
   ZipArtifactReader,
   abortIfNeeded,
+  assertArtifactFileSelectedSource,
   assertArtifactSelectedSource,
   completedStableArtifactObservation,
   digestReadableToCompletion,
@@ -128,13 +129,15 @@ const readJar = async (
   try {
     await assertArtifactSelectedSource(path, selectedPath);
     const member = await readClassFromJar(reader, selection, signal);
-    digest = await hashStableRootArtifactHandle(
+    const hashed = await hashStableRootArtifactHandle(
       path,
       root.handle,
       root.initial,
       signal,
     );
     await assertArtifactSelectedSource(path, selectedPath);
+    await assertArtifactFileSelectedSource(path, root, "JAR");
+    digest = hashed;
     outcome = { kind: "completed", value: { ...member, digest } };
   } catch (cause: unknown) {
     outcome = { kind: "failed", cause };
