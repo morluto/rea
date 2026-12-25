@@ -23,7 +23,8 @@ import {
 import { projectInputIssues } from "../domain/inputIssueProjection.js";
 import { safeParseJson } from "../domain/safeJson.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
-import { logCliResult } from "../cliLogging.js";
+import { sessionStatusOutcome } from "./directAnalysisFailure.js";
+import { logCliOutcome, logCliResult } from "../cliLogging.js";
 import { CLI_COMMANDS } from "../contracts/cliCommandNames.js";
 import { localPathStringSchema } from "../domain/localPath.js";
 import type { Logger } from "pino";
@@ -127,8 +128,8 @@ const registerCapabilityCommands = (
           ? "List provider capabilities and side effects"
           : "List configured analysis providers",
       run: () =>
-        logCliResult(logger, command, "Analysis failed", () =>
-          runSessionStatus(logger),
+        logCliOutcome(logger, command, () =>
+          runSessionStatus(logger).then(sessionStatusOutcome),
         ),
     });
   }

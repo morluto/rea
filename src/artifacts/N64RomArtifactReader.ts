@@ -1,7 +1,6 @@
 import { isAborted } from "../domain/analysisErrorCore.js";
 import type { Readable } from "node:stream";
 
-import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
 import { admitArtifactExpansion } from "./artifactExpansionAdmission.js";
 import {
   N64_CHECKSUM_END,
@@ -116,10 +115,12 @@ export class N64RomArtifactReader extends PositionalArtifactReader<N64RomMetadat
   }
 
   #admitMembers(fileSize: number, order: N64ByteOrder): void {
-    const expansionBudget =
-      this.expandedBytes ?? artifactExpansionBudgetBytes(fileSize);
-    const required = n64RomMemberBytes(fileSize, order);
-    admitArtifactExpansion(required, expansionBudget);
+    admitArtifactExpansion(
+      n64RomMemberBytes(fileSize, order),
+      fileSize,
+      this.expandedBytes,
+      order === "z64" ? "capacity" : "memory",
+    );
   }
 
   protected override entrySource(

@@ -1404,6 +1404,30 @@ const swiftLayoutFixture = (initializer: boolean) => {
   return decodeAppleDispatchMetadata(bytes, 100, provenance);
 };
 
+const zeroFillOffsetFixture = (initializer: boolean) => {
+  const bytes = fixture();
+  bytes.writeUInt32LE(initializer ? 0x42 : 2, 0x300);
+  bytes.writeUInt32LE(3, 0x380);
+  bytes.writeBigUInt64LE(0x2000n, 64);
+  bytes.writeUInt32LE(2, 0x504);
+  bytes.writeUInt32LE(3, 0x520);
+  bytes.writeUInt32LE(8, 0x524);
+  bytes.writeBigUInt64LE(base + 0x1ffcn, 0x508);
+  bytes.writeBigUInt64LE(base + 0x1ffdn, 0x528);
+  bytes.writeBigUInt64LE(base + 0x6c0n, 0x530);
+  bytes.writeBigUInt64LE(base + 0x6e0n, 0x538);
+  bytes.writeUInt32LE(3, 0x540);
+  bytes.writeUInt32LE(8, 0x544);
+  bytes.write("beyond\0", 0x6c0);
+  bytes.write("q\0", 0x6e0);
+  return bytes;
+};
+
+const zeroFillOffsetIvars = (bytes: Buffer) =>
+  decodeAppleDispatchMetadata(bytes, 100, provenance).objc_ivars.map(
+    ({ name, offset, decode }) => ({ name, offset, decode }),
+  );
+
 describe("Objective-C ivar layout assigned by a Swift metadata initializer", () => {
   it("reports placeholder offsets and layouts as unknown when the class has a Swift initializer", () => {
     const result = swiftLayoutFixture(true);
@@ -1452,6 +1476,69 @@ describe("Objective-C ivar layout assigned by a Swift metadata initializer", () 
       status: "partial",
       reason:
         "ivar Fixture.tail: ivar_layout_assigned_at_load; ivar Fixture.registrar: ivar_layout_assigned_at_load",
+    });
+  });
+
+  it("reads an ivar offset held in zero-fill memory as a placeholder, not as an unresolved pointer", () => {
+    const bytes = zeroFillOffsetFixture(true);
+    expect(zeroFillOffsetIvars(bytes)).toEqual([
+      {
+        name: "state",
+        offset: null,
+        decode: { status: "partial", reason: "ivar_layout_assigned_at_load" },
+      },
+      {
+        name: "beyond",
+        offset: null,
+        decode: { status: "partial", reason: "ivar_offset_pointer_unresolved" },
+      },
+    ]);
+    const reason = decodeAppleDispatchMetadata(
+      bytes,
+      100,
+      provenance,
+    ).coverage.find(
+      ({ facet }) => facet === "objc_class_method_ivar_metadata",
+    )?.reason;
+    expect(reason).toContain(
+      `Unresolved ivar offset pointer 0x${(base + 0x1ffdn).toString(16)}`,
+    );
+    expect(reason).not.toContain(
+      `Unresolved ivar offset pointer 0x${(base + 0x1ffcn).toString(16)}`,
+    );
+  });
+
+  it("keeps a zero-fill offset of a class without a Swift initializer as the stored zero", () => {
+    expect(zeroFillOffsetIvars(zeroFillOffsetFixture(false))).toEqual([
+      {
+        name: "state",
+        offset: 0,
+        decode: { status: "decoded", reason: null },
+      },
+      {
+        name: "beyond",
+        offset: null,
+        decode: { status: "partial", reason: "ivar_offset_pointer_unresolved" },
+      },
+    ]);
+  });
+
+  it("leaves an ivar offset unresolved when file bytes also map its zero-fill address", () => {
+    const bytes = zeroFillOffsetFixture(true);
+    bytes.writeUInt32LE(2, 16);
+    bytes.writeUInt32LE(224, 20);
+    bytes.writeUInt32LE(0x19, 184);
+    bytes.writeUInt32LE(72, 188);
+    bytes.write("__SHADOW", 192);
+    bytes.writeBigUInt64LE(base + 0x1000n, 208);
+    bytes.writeBigUInt64LE(0x1000n, 216);
+    bytes.writeBigUInt64LE(0n, 224);
+    bytes.writeBigUInt64LE(0x1000n, 232);
+    bytes.writeUInt32LE(1, 244);
+    expect(zeroFillOffsetIvars(bytes)[0]).toEqual({
+      name: "state",
+      offset: null,
+      decode: { status: "partial", reason: "ivar_offset_pointer_unresolved" },
     });
   });
 
@@ -3800,7 +3887,7 @@ const objcDispatchLocation = (addr: bigint) => ({
 
 const objcDispatchSourceReaders: Pick<
   ObjcDispatchFixture["readers"],
-  "location" | "evidence" | "offset"
+  "location" | "evidence" | "offset" | "isZeroFill"
 > = {
   location: objcDispatchLocation,
   evidence: (addr, description) => [
@@ -3813,6 +3900,7 @@ const objcDispatchSourceReaders: Pick<
     },
   ],
   offset: () => 0,
+  isZeroFill: () => false,
 };
 
 describe("Objective-C protocol class properties", () => {

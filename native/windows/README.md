@@ -8,6 +8,17 @@ The package owns the artifact path. The loader checks the package version,
 ABI, Node-API compatibility, PE architecture, and SHA-256 before loading it.
 There is no environment override for loading an arbitrary native module.
 
+The loader keeps a verified copy of the addon at
+`~/.rea/cache/native/windows/<digest>/rea-windows-x64.node`. Before loading
+it, REA checks that your account owns the Windows cache folder, the digest
+folder and the copy, and that only your account and SYSTEM have access. REA
+refuses to repair permissions if it cannot confirm ownership or if the repair
+could affect unrelated files. Packaged helper processes use the same copy. Native
+`loaded_image_verify` ties the loaded module to that copy by file identity
+before authority is granted. `rea uninstall --purge-data` removes the folder with
+the rest of `~/.rea/cache` once no REA process is running; deleting it by hand
+is safe.
+
 ## Build
 
 The artifact lane requires Linux, MinGW-w64 `x86_64-w64-mingw32-g++`,
@@ -39,6 +50,35 @@ zero in writable image data; zero-filled image tails are allowed. Bound and
 unload table RVAs and the bound timestamp must be zero, matching GNU dlltool
 output. A refusal means the linker output must be rebuilt with the required
 MinGW toolchain before publication.
+
+## Compare a rebuild with a release
+
+Every published Windows package includes the expected SHA-256 in
+`package/native/windows/build/manifest.json` under `artifactSha256`.
+Use the matching version of the package and verify the archive against
+the registry integrity value as described below. Extract the manifest to
+a separate directory. Keep your local build and its manifest in place.
+
+Run this from the checkout root after building the addon. Replace the
+last argument with the path to the extracted manifest.
+
+```sh
+npm run verify:windows-native:artifact -- --reference-manifest release/package/native/windows/build/manifest.json
+```
+
+The verifier works offline. It checks the local addon against its own
+manifest and validates the reference for the same version, architecture
+and ABI. A match adds `referenceManifestMatches: true` to the JSON result.
+A digest mismatch exits with an error and prints both digests. Use a
+manifest from an independently verified archive. A comparison alone
+cannot establish who published that archive.
+
+For [7.2.0](https://github.com/morluto/rea/releases/tag/rea-agents-7.2.0)
+the published addon SHA-256 is
+`d6a066407b06139f3a70f33d36f8800c65dc8b5de3004775abd035d7e038b043`.
+That tag predates the relative linker output path and this comparison
+option. Rebuilding older tags at a different checkout path can change
+the digest even with the same compiler.
 
 ## Restore the artifact in a source checkout
 

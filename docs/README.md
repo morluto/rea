@@ -201,6 +201,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Packet capture summaries](guides/data/pcap-analysis.md)
 - [Offline Cargo manifests](guides/data/cargo-manifests.md)
 - [Offline Windows event logs](guides/data/evtx-archives.md)
+- [Saved .NET traces](guides/data/dotnet-traces.md)
 
 ## Audit logs
 
