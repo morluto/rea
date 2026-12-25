@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { lstat, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import {
   cleanupOwnedProcessGroup,
   readProcessRunId,
 } from "../../../dist/process/ProcessOwnership.js";
+import { createCanonicalTemporaryDirectory } from "../../lib/canonical-temporary-directory.mjs";
 import { completeEvidenceCliArguments } from "../../lib/complete-evidence.mjs";
 
 export const verifyAndroidCliCancellation = async ({
@@ -14,19 +17,23 @@ export const verifyAndroidCliCancellation = async ({
   execute,
 }) => {
   await readProcessRunId(process.pid);
-  const child = spawn(
-    process.execPath,
-    [
-      entrypoint,
-      ...(await completeEvidenceCliArguments([
-        "inspect-android-package",
-        path,
-        "--format",
-        "json",
-      ])),
-    ],
-    { cwd: repository, env: environment, stdio: ["ignore", "pipe", "pipe"] },
+  const cliArguments = await completeEvidenceCliArguments([
+    "inspect-android-package",
+    path,
+    "--format",
+    "json",
+  ]);
+  const temp = await createCanonicalTemporaryDirectory(
+    "rea-verify-jadx-cancel-",
   );
+  const baseline = "baseline";
+  const baselineContents = "Verifier-owned file";
+  await writeFile(join(temp.path, baseline), baselineContents);
+  const child = spawn(process.execPath, [entrypoint, ...cliArguments], {
+    cwd: repository,
+    env: { ...environment, TMPDIR: temp.path },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
   let stdout = "";
   let stderr = "";
   child.stdout.on("data", (chunk) => {
@@ -37,10 +44,11 @@ export const verifyAndroidCliCancellation = async ({
   });
   const exited = new Promise((resolve, reject) => {
     child.once("error", reject);
-    child.once("exit", (code, signal) => resolve({ code, signal }));
+    child.once("close", (code, signal) => resolve({ code, signal }));
   });
   let group;
   let ownership;
+  let ownedJavaCommand;
   try {
     const deadline = Date.now() + 30_000;
     while (Date.now() < deadline) {
@@ -69,6 +77,7 @@ export const verifyAndroidCliCancellation = async ({
             leaderPid: Number(entry[1]),
             processGroupId: group,
           };
+          ownedJavaCommand = entry[4];
         }
       }
       if (group !== undefined) break;
@@ -82,6 +91,14 @@ export const verifyAndroidCliCancellation = async ({
       group !== undefined,
       "CLI did not acquire the expected owned Java group",
     );
+    const workspaces = (await readdir(temp.path)).filter((name) =>
+      name.startsWith("rea-android-"),
+    );
+    assert.equal(workspaces.length, 1, "Expected one private JADX workspace");
+    const workspace = join(temp.path, workspaces[0]);
+    assert.ok((await lstat(workspace)).isDirectory());
+    assert.ok(ownedJavaCommand?.includes(join(workspace, "engine.jar")));
+    assert.ok(ownedJavaCommand.includes(join(workspace, "ReaJadxBridge.java")));
     child.kill("SIGTERM");
     let timer;
     const result = await Promise.race([
@@ -97,11 +114,18 @@ export const verifyAndroidCliCancellation = async ({
     assert.equal(result.signal, null);
     assert.equal(JSON.parse(stdout).code, "cancelled", `${stdout}\n${stderr}`);
     assert.throws(() => process.kill(-group, 0), { code: "ESRCH" });
+    await assert.rejects(lstat(workspace), { code: "ENOENT" });
+    assert.deepEqual(await readdir(temp.path), [baseline]);
+    assert.equal(
+      await readFile(join(temp.path, baseline), "utf8"),
+      baselineContents,
+    );
     console.log(
-      "PASS real CLI SIGTERM cancellation and owned Java group cleanup",
+      "PASS real CLI SIGTERM removed its owned Java group and observed JADX workspace",
     );
   } finally {
     await cleanupCancellation(child, exited, ownership);
+    await rm(temp.allocatedPath, { recursive: true, force: true });
   }
 };
 

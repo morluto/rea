@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Host-side orchestration. Root is used only to stage/read files and send the
-# intent; TermuxService launches all package/build/browser work as the app UID.
 set -euo pipefail
 
 staging="${RUNNER_TEMP:?}/rea-termux"
@@ -11,6 +9,9 @@ collect_diagnostics() {
   adb logcat -d > "$staging/diagnostics/logcat.txt" 2>&1 || true
   adb exec-out cat "$app_home/rea-ci/run.log" > "$staging/diagnostics/termux.log" 2>&1 || true
   adb exec-out cat "$app_home/rea-ci/status" > "$staging/diagnostics/status.txt" 2>&1 || true
+  if adb shell test -f "$app_home/rea-ci/jadx-report.json"; then
+    adb exec-out cat "$app_home/rea-ci/jadx-report.json" > "$staging/diagnostics/jadx-report.json" 2>&1 || true
+  fi
 }
 trap collect_diagnostics EXIT
 
@@ -31,6 +32,7 @@ done
 
 git archive --format=tar HEAD > "$staging/source.tar"
 adb push "$staging/source.tar" /data/local/tmp/rea-source.tar
+adb push "$staging/android-fixtures.tar" /data/local/tmp/rea-android-fixtures.tar
 adb push scripts/verify/termux/in-app.sh /data/local/tmp/rea-in-app.sh
 adb shell chmod 644 /data/local/tmp/rea-source.tar /data/local/tmp/rea-in-app.sh
 app_uid=$(adb shell stat -c %u /data/data/com.termux | tr -d '\r')
@@ -39,13 +41,16 @@ adb shell mkdir -p "$app_home/rea-ci" "$app_home/.termux"
 adb shell "echo allow-external-apps=true > $app_home/.termux/termux.properties"
 adb shell cp /data/local/tmp/rea-in-app.sh "$app_home/rea-ci/in-app.sh"
 adb shell cp /data/local/tmp/rea-source.tar "$app_home/rea-ci/source.tar"
+adb shell cp /data/local/tmp/rea-android-fixtures.tar "$app_home/rea-ci/android-fixtures.tar"
 adb shell chown -R "$app_uid:$app_uid" "$app_home/rea-ci" "$app_home/.termux"
 adb shell restorecon -RF "$app_home/rea-ci" "$app_home/.termux"
-# Reload the external-command policy in a fresh app process before sending it.
 adb shell am force-stop com.termux
-adb shell am start -n com.termux/.app.TermuxActivity
-# Root may send this permission-protected intent; the service executes as the
-# application, rather than running Node/Chromium through adb shell or su.
+launch=$(adb shell am start -W -n com.termux/.app.TermuxActivity)
+printf '%s\n' "$launch"
+if ! grep -qx 'Status: ok' <<< "${launch//$'\r'/}"; then
+  echo 'Termux did not finish launching after reloading its settings' >&2
+  exit 1
+fi
 adb shell am startservice \
   -n com.termux/.app.RunCommandService \
   -a com.termux.RUN_COMMAND \
