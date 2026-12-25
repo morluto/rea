@@ -2960,7 +2960,14 @@ it.each([
   "package-lock.json",
   ".nvmrc",
   ".npmrc",
-])("selects package hosts for compiler input %s", async (path) => {
+  "scripts/plugin-mcp-launcher.mjs",
+  ".claude-plugin/plugin.json",
+  ".codex-plugin/plugin.json",
+  ".codex-plugin/mcp.json",
+  ".cursor-plugin/plugin.json",
+  "mcp.json",
+  "assets/rea-plugin.png",
+])("selects package hosts when %s changes", async (path) => {
   const plan = await classifyPaths([path]);
   expect(plan).toMatchObject({
     tier: "fast",
