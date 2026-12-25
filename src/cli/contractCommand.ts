@@ -47,7 +47,6 @@ import {
   registerCliCommand,
 } from "./commandRegistry.js";
 import type { CliInstance } from "./types.js";
-import { isRecord } from "../kernel/isRecord.js";
 import { optionFlagName } from "./optionFields.js";
 
 export interface ContractCommandContext<
@@ -420,20 +419,21 @@ export const readJsonInputs = async (
     if (!parsed.ok)
       return {
         ok: false,
-        error: keepsOwnFailure(parsed.error)
-          ? parsed.error
-          : projectAnalysisError(
-              new AnalysisInputError(description.contract.name, undefined, [
-                {
-                  path: [key],
-                  reason: "invalid_format",
-                  expected: "JSON",
-                  ...(runtimeJson === undefined
-                    ? {}
-                    : { message: runtimeJson }),
-                },
-              ]),
-            ),
+        error:
+          parsed.kind !== "invalid-inline"
+            ? parsed.error
+            : projectAnalysisError(
+                new AnalysisInputError(description.contract.name, undefined, [
+                  {
+                    path: [key],
+                    reason: "invalid_format",
+                    expected: "JSON",
+                    ...(runtimeJson === undefined
+                      ? {}
+                      : { message: runtimeJson }),
+                  },
+                ]),
+              ),
       };
     decoded[key] = parsed.value;
     if (checkJsonInput === undefined) continue;
@@ -450,8 +450,3 @@ export const readJsonInputs = async (
   }
   return { ok: true, value: decoded, checked };
 };
-
-const keepsOwnFailure = (error: JsonValue): boolean =>
-  isRecord(error) &&
-  ("input_path" in error ||
-    (error as { readonly code?: unknown }).code === "cancelled");

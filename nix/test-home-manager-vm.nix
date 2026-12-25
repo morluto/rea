@@ -2,12 +2,26 @@
   pkgs,
   rea,
   source,
+  configure,
   enabled,
   disabled,
   selected,
 }:
 
 let
+  nodejs = pkgs.callPackage ./toolchain.nix { };
+  inherit
+    (pkgs.callPackage ./next-profile.nix {
+      inherit nodejs;
+      rea = selected;
+    })
+    nextRea
+    nextNode
+    ;
+  replacement = configure {
+    enable = true;
+    package = nextRea;
+  };
   saveCommand = ''
     setup() {
       env -i HOME="$HOME" PATH=/no-ambient-tools "$cli" setup --client claude_code --skill=false --yes --json
@@ -52,10 +66,17 @@ let
     test ! -e "$HOME/.nix-profile/bin/rea-agents"
     cmp before.json .claude.json
 
-    ${enabled}/activate
-    test "$cli" -ef ${selected}/bin/rea
-    cmp before.json .claude.json
-    ${checkCommand}
+    switchAndCheck() {
+      "$1/activate"
+      test "$cli" -ef "$2/bin/rea"
+      test "$HOME/.nix-profile/bin/rea-agents" -ef "$2/bin/rea-agents"
+      test "$(head -n 1 "$cli")" = "#!$3/bin/node"
+      cmp before.json .claude.json
+      ${checkCommand}
+    }
+    switchAndCheck ${enabled} ${selected} ${nodejs}
+    switchAndCheck ${replacement} ${nextRea} ${nextNode}
+    switchAndCheck ${enabled} ${selected} ${nodejs}
   '';
   integrated = pkgs.writeShellScript "rea-home-user-packages" ''
     set -euo pipefail

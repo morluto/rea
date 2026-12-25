@@ -36,6 +36,17 @@ export const binaryTargetSummary = (target: BinaryTarget) =>
           entry_point: `0x${target.intelHex.resetAddress.toString(16)}`,
         }
       : {}),
+    ...(target.format !== "mach-o" && target.format !== "mach-o-universal"
+      ? {}
+      : target.debugCompanion === undefined
+        ? {}
+        : {
+            debug_companion: {
+              source_path: target.debugCompanion.sourcePath,
+              uuid: target.debugCompanion.uuid,
+              member_sha256: target.debugCompanion.memberSha256,
+            },
+          }),
     ...(target.format === "esp-flash-image"
       ? {
           flash_offset: target.espFlash.flashOffset,

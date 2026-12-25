@@ -33,6 +33,26 @@ describe("romfs domain parser", () => {
     expect(hasRomfsMagic(Buffer.from("-rom2fs-00000000"), 16)).toBe(false);
   });
 
+  it("reports the measured bounds when the volume name runs to the end of the file", async () => {
+    const bytes = Buffer.alloc(24);
+    bytes.write("-rom1fs-", 0, "latin1");
+    bytes.writeUInt32BE(24, 8);
+    bytes.fill(0x61, 16);
+    const result = await parseRomfsImage(bytes.length, bufferReader(bytes));
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        kind: "truncated",
+        failure: {
+          format: "romfs",
+          offset: 16,
+          field: "volume_name",
+          extent: { availableBytes: 8, requiredBytes: 9 },
+        },
+      },
+    });
+  });
+
   it("pads NUL-terminated names to 16-byte boundaries", () => {
     expect(romfsPaddedStringBytes(0)).toBe(16);
     expect(romfsPaddedStringBytes(1)).toBe(16);

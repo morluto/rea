@@ -14,6 +14,7 @@ it("reports an already-cancelled inline JSON read as cancellation", async () => 
     await parseCliJsonInput('{"value":1}', "test-input", controller.signal),
   ).toMatchObject({
     ok: false,
+    kind: "input-failure",
     error: { code: "cancelled", details: { operation: "test-input" } },
   });
 });

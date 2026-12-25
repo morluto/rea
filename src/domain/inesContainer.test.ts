@@ -189,6 +189,9 @@ it.each([
     size: 8,
     reason: "truncated iNES header",
     kind: "truncated",
+    offset: 0,
+    field: "header",
+    extent: { availableBytes: 8, requiredBytes: 16 },
   },
   {
     label: "short payload",
@@ -196,6 +199,9 @@ it.each([
     size: 16,
     reason: "truncated iNES payload",
     kind: "truncated",
+    offset: 0,
+    field: "payload",
+    extent: { availableBytes: 16, requiredBytes: 16_400 },
   },
   {
     label: "dirty legacy header",
@@ -247,6 +253,9 @@ it.each([
     size: 16_400,
     reason: `truncated NES 2.0 payload: header declares ${16 + 0x101 * 16_384} bytes; file has 16400`,
     kind: "truncated",
+    offset: 0,
+    field: "payload",
+    extent: { availableBytes: 16_400, requiredBytes: 16 + 0x101 * 16_384 },
   },
   {
     label: "NES 2.0 exponent beyond safe integers",
@@ -254,6 +263,9 @@ it.each([
     size: 16_400,
     reason: `header declares ${16n + 2n ** 63n * 7n} bytes`,
     kind: "truncated",
+    offset: 0,
+    field: "payload",
+    noExtent: true,
   },
   {
     label: "empty NES 2.0 PRG",
@@ -268,6 +280,9 @@ it.each([
     size: 16_400,
     reason: "declares 1 miscellaneous ROM but no bytes follow CHR-ROM",
     kind: "truncated",
+    offset: 16_400,
+    field: "miscellaneous ROM",
+    noExtent: true,
   },
   ...(
     [
@@ -292,10 +307,20 @@ it.each([
   },
 ])(
   "refuses $label before producing regions",
-  ({ modify, size, reason, kind }) => {
-    expect(parseInesLayout(modify(header()), size)).toMatchObject({
+  ({ modify, size, reason, kind, offset, field, extent, noExtent }) => {
+    const result = parseInesLayout(modify(header()), size);
+    expect(result).toMatchObject({
       ok: false,
-      error: { kind, format: "ines", detail: expect.stringContaining(reason) },
+      error: {
+        kind,
+        format: "ines",
+        detail: expect.stringContaining(reason),
+        ...(offset === undefined ? {} : { offset }),
+        ...(field === undefined ? {} : { field }),
+        ...(extent === undefined ? {} : { extent }),
+      },
     });
+    if (noExtent && !result.ok)
+      expect(result.error).not.toHaveProperty("extent");
   },
 );

@@ -207,8 +207,9 @@ module with `extraSpecialArgs = { inherit rea; };`.
 
 Apply the configuration, check `command -v rea` and run `rea setup` as
 your user. When you use the Home Manager profile launcher, the saved MCP
-command follows the profile across generations. Rerun setup after an
-update to refresh the bundled skill.
+command follows the profile across generations. After switching packages
+or returning to an earlier generation, restart the client to pick up the
+selected REA and Node runtime. Rerun setup to refresh the bundled skill.
 
 ### Build from a checkout
 

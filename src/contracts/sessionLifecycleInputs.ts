@@ -20,6 +20,10 @@ import {
 } from "../domain/firmware/espFlashSelection.js";
 import { analysisProviderSelectorSchema } from "../domain/providerSelection.js";
 
+const dsymPathSchema = absoluteLocalPathStringSchema.describe(
+  "Absolute path to a caller-selected .dSYM bundle with a DWARF member matching the Mach-O executable's selected CPU slice and LC_UUID. Omission preserves automatic sibling discovery for Ghidra.",
+);
+
 const snapshotPathSchema = absoluteLocalPathStringSchema.describe(
   "Absolute local filesystem path for the analysis snapshot; relative paths are rejected.",
 );
@@ -101,8 +105,17 @@ export const openBinaryInputSchema = z
       ),
     provider_id: analysisProviderSelectorSchema.optional(),
     snapshot_path: snapshotPathSchema.optional(),
+    dsym_path: dsymPathSchema.optional(),
   })
   .superRefine((value, context) => {
+    if (value.dsym_path !== undefined && value.format !== undefined) {
+      context.addIssue({
+        code: "custom",
+        path: ["dsym_path"],
+        message:
+          "dsym_path applies only to detected Mach-O executable targets, not to explicit format selections",
+      });
+    }
     const flash = espFlashSelectionError({
       format: value.format,
       flashOffset:
@@ -160,11 +173,13 @@ export const openBinaryTargetSelection = (
     | "base_address"
     | "architecture_variant"
     | "vector_table_address"
+    | "dsym_path"
     | "flash_offset"
     | "partition_table_offset"
   >,
 ) => ({
   loadSelection: openBinaryLoadSelection(input),
+  ...(input.dsym_path === undefined ? {} : { dsymPath: input.dsym_path }),
   ...(input.flash_offset === undefined &&
   input.partition_table_offset === undefined
     ? {}

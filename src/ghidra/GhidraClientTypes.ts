@@ -10,6 +10,7 @@ import type {
 } from "../domain/binaryTargetTypes.js";
 import type { Result } from "../domain/result.js";
 import type { LinuxCgroupMemoryState } from "../process/LinuxCgroupMemory.js";
+import type { MachODebugCompanion } from "../domain/binaryTargetTypes.js";
 import type { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import type { GhidraLauncher } from "./GhidraLauncher.js";
 import type { GhidraSessionError } from "./GhidraSessionError.js";
@@ -61,6 +62,7 @@ export interface GhidraClientOptions {
   >;
   readonly companionDsymSha256?: string | null;
   readonly existingProject?: boolean;
+  readonly debugCompanion?: MachODebugCompanion;
   readonly checkpoint?: GhidraCheckpointSelection;
   readonly universalSlice?: UniversalMachOSlice;
   readonly universalContainerImport?: boolean;
