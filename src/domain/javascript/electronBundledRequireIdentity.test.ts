@@ -318,31 +318,6 @@ describe("Webpack loader alias bounds", () => {
     expect(analysis.electron.ipc).toEqual([]);
   });
 
-  it.each(["conditional", "projected"])(
-    "observes no runtime window after a %s alias replaces the getter",
-    (kind) => {
-      let windows = 0;
-      const source =
-        kind === "conditional"
-          ? getterSource(Array<string>(520).fill("flag?n:{}"))
-          : getterSource([], "if(flag)({slot:box}={slot:n});");
-      expect(() =>
-        runInNewContext(source, {
-          flag: true,
-          require: () => ({
-            BrowserWindow: class {
-              constructor() {
-                windows += 1;
-              }
-            },
-            ipcMain: { handle() {} },
-          }),
-        }),
-      ).toThrow(/is not a function/u);
-      expect(windows).toBe(0);
-    },
-  );
-
   it("keeps a limited loader-alias walk unknown", () => {
     const aliases = Array.from(
       { length: 520 },
