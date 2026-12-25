@@ -29,9 +29,12 @@ let
       ];
     };
   configure = settings: (home { programs.rea = settings; }).activationPackage;
+  stateDir = ".state";
   xdg = home {
     programs.rea.enable = true;
     nix.assumeXdg = true;
+    xdg.enable = true;
+    xdg.stateHome = "${homeDir}/${stateDir}";
   };
   selected = rea.packages.${system}.default;
   other = pkgs.writeShellScriptBin "rea" "exit 1";
@@ -73,17 +76,17 @@ check ''
   mkdir "$HOME"
   cd "$HOME"
   ln -s ${enabled}/home-path .nix-profile
-  test "${xdg.config.home.profileDirectory}" = "${homeDir}/.local/state/nix/profile"
-  export XDG_STATE_HOME="$HOME/.local/state"
-  mkdir -p "$XDG_STATE_HOME/nix"
-  ln -s ${xdg.activationPackage}/home-path "$XDG_STATE_HOME/nix/profile"
+  test "${xdg.config.home.profileDirectory}" = "${homeDir}/${stateDir}/nix/profile"
+  state="$HOME/${stateDir}"
+  mkdir -p "$state/nix"
+  ln -s ${xdg.activationPackage}/home-path "$state/nix/profile"
   setup() {
-    env -i HOME="$HOME" XDG_STATE_HOME="$XDG_STATE_HOME" PATH=/no-ambient-tools \
+    env -i HOME="$HOME" PATH=/no-ambient-tools "$@" \
       "$cli" setup --client claude_code --skill=false --yes --json
   }
-  for cli in "$HOME/.nix-profile/bin/rea" "$XDG_STATE_HOME/nix/profile/bin/rea"; do
+  for cli in "$HOME/.nix-profile/bin/rea" "$state/nix/profile/bin/rea"; do
     test "$cli" -ef ${selected}/bin/rea
-    setup > first.json
+    setup XDG_STATE_HOME="$state" > first.json
     jq -e '.status == "ready"' first.json
     jq -e --arg cli "$cli" '.mcpServers.rea | .command == $cli and .args == ["mcp"]' .claude.json
     cp .claude.json before.json
