@@ -1,4 +1,5 @@
 import {
+  attributeLabel,
   coerce,
   doubleLiteral,
   integerOperations,
@@ -600,9 +601,19 @@ export const inferAvm2 = (
           case 0x65:
             source.push(locals.scopeSlot(input));
             break;
+          case 0x59:
           case 0x66: {
             const id = input.uint();
-            if (
+            if (!id || pools.names[id] === undefined) return fail("malformed");
+            const attribute = pools.attributeNames?.get(id);
+            if (attribute !== undefined) {
+              const opName = op === 0x59 ? "getdescendants" : "getproperty";
+              const receiver = source.pop().text;
+              source.push(
+                `${lexical("AVM2")}.${opName}(${receiver}, ${attributeLabel(source, id, attribute)})`,
+              );
+            } else if (op === 0x59) return fail("unsupported");
+            else if (
               source.stack.at(-1)?.scope?.id === id &&
               !pools.lookupKeys?.has(id)
             ) {
