@@ -34,15 +34,16 @@ function followLanguage(link) {
   const updateDestination = () => {
     const target = new URL(link.href);
     target.hash = window.location.hash;
-    if (
-      document.getElementById("contributor-search") !== null &&
-      target.origin === window.location.origin
-    ) {
+    const search = document.getElementById("contributor-search");
+    if (search !== null && target.origin === window.location.origin) {
       const contributor = new URLSearchParams(window.location.search).get(
         "contributor",
       );
-      if (contributor !== null)
-        target.searchParams.set("contributor", contributor);
+      if (contributor !== null) {
+        if (search.value === contributor)
+          target.searchParams.set("contributor", contributor);
+        else target.searchParams.delete("contributor");
+      }
     }
     link.href = target.href;
   };

@@ -235,7 +235,7 @@ await test("changing contributor editions preserves a shared filter", async (t) 
       <a href="${destination}?edition=es" data-language="es">Español</a>
       </details>`,
     );
-  for (const method of ["picker", "suggestion"]) {
+  for (const method of ["picker", "suggestion", "cleared"]) {
     await t.test(method, async () => {
       const page = await browser.newPage({ locale: "es-ES" });
       try {
@@ -267,10 +267,20 @@ await test("changing contributor editions preserves a shared filter", async (t) 
           origin + source + "?contributor=%40ALICE&ref=guide#people",
         );
         const link = page.locator(
-          method === "picker"
+          method !== "suggestion"
             ? '.language-picker a[data-language="es"]'
             : ".language-suggestion a",
         );
+        if (method === "cleared") {
+          await link.dispatchEvent("contextmenu");
+          await page.getByRole("searchbox").fill("");
+          await link.click();
+          await page.waitForURL(origin + destination + "?edition=es#people", {
+            timeout: 3000,
+          });
+          assert.equal(await page.getByRole("searchbox").inputValue(), "");
+          return;
+        }
         await link.click();
         await page.waitForURL(
           origin + destination + "?edition=es&contributor=%40ALICE#people",
