@@ -1031,6 +1031,9 @@ const decodePpc32Stream = (
 
 const arm64XReg = (r: number): string => (r === 31 ? "xzr" : `x${String(r)}`);
 
+const isArm64ExcludedIntLoadStore = (sizeBits: number, opc: number): boolean =>
+  (sizeBits === 3 && opc >= 2) || (sizeBits === 2 && opc === 3);
+
 const decodeArm64Stream = (
   options: StreamDecoderOptions,
 ): Omit<DisassembledStreamResult, "candidates"> => {
@@ -1118,8 +1121,9 @@ const decodeArm64Stream = (
       const widthBytes = 1 << sizeBits;
       const byteOffset = BigInt(imm12) * BigInt(widthBytes);
       const isStore = opc === 0;
+      const excluded = isArm64ExcludedIntLoadStore(sizeBits, opc);
       const tracked = rn !== 31 ? states.get(rn) : undefined;
-      if (tracked !== undefined && !(sizeBits === 3 && opc >= 2)) {
+      if (tracked !== undefined && !excluded) {
         const mnemBase = isStore
           ? sizeBits === 0
             ? "strb"
@@ -1160,7 +1164,7 @@ const decodeArm64Stream = (
           synthesizedAddress: addr,
         });
       }
-      if (!isStore && rt !== 31) states.delete(rt);
+      if (!isStore && !excluded && rt !== 31) states.delete(rt);
     } else if (
       (word & 0x7c00_0000) >>> 0 === 0x1400_0000 ||
       (word & 0xff00_0000) >>> 0 === 0x5400_0000 ||
@@ -1216,11 +1220,11 @@ const decodeArm64Stream = (
           const writeback =
             (bit21 === 0 && (idxMode === 0x1 || idxMode === 0x3)) ||
             (bit21 === 1 && idxMode === 0x3);
-          if (writeback && rn !== 31) {
+          const excluded = isArm64ExcludedIntLoadStore(sizeBits, opc);
+          if (writeback && (isFpSimd || !excluded) && rn !== 31) {
             states.delete(rn);
           }
-          const isPrfm = sizeBits === 3 && opc === 2;
-          if (opc !== 0 && !isFpSimd && !isPrfm && rt !== 31) {
+          if (opc !== 0 && !isFpSimd && !excluded && rt !== 31) {
             states.delete(rt);
           }
         }

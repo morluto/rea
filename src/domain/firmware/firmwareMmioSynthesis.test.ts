@@ -976,4 +976,77 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
       ).toBe(false);
     }
   });
+
+  it("preserves ARM64 tracked registers across PRFM and ignores unallocated size=2 opc=3", () => {
+    const prfmStream = Buffer.alloc(12, 0);
+    prfmStream.writeUInt32LE(0x9004_8000, 0);
+    prfmStream.writeUInt32LE(0xf980_0000, 4);
+    prfmStream.writeUInt32LE(0xb940_0001, 8);
+    const prfmResult = parseFirmwareMmioSynthesis({
+      artifact: {
+        path: "/fw/arm64_prfm.bin",
+        sha256: "a".repeat(64),
+        bytes: prfmStream.length,
+      },
+      architecture: "arm64",
+      baseAddressHex: "0x0",
+      scanOffset: 0,
+      maxScanBytes: prfmStream.length,
+      maxWindowInstructions: 8,
+      mmioOnly: true,
+      scanBytes: prfmStream,
+      svdSupplied: false,
+      svdPeripherals: [],
+      svdSkipped: [],
+    });
+    expect(prfmResult.ok).toBe(true);
+    if (prfmResult.ok) {
+      expect(prfmResult.value.accesses).toHaveLength(1);
+      expect(prfmResult.value.accesses[0]).toMatchObject({
+        instruction_offset: 8,
+        source: expect.objectContaining({
+          pattern: "adrp+ldr",
+        }),
+        access_kind: "load",
+        access_width_bytes: 4,
+        address: "0x9000000",
+      });
+    }
+
+    const unallocatedStream = Buffer.alloc(16, 0);
+    unallocatedStream.writeUInt32LE(0x9004_8000, 0);
+    unallocatedStream.writeUInt32LE(0xb9c0_0000, 4);
+    unallocatedStream.writeUInt32LE(0xb8c0_0000, 8);
+    unallocatedStream.writeUInt32LE(0xb940_0001, 12);
+    const unallocatedResult = parseFirmwareMmioSynthesis({
+      artifact: {
+        path: "/fw/arm64_unalloc.bin",
+        sha256: "b".repeat(64),
+        bytes: unallocatedStream.length,
+      },
+      architecture: "arm64",
+      baseAddressHex: "0x0",
+      scanOffset: 0,
+      maxScanBytes: unallocatedStream.length,
+      maxWindowInstructions: 8,
+      mmioOnly: true,
+      scanBytes: unallocatedStream,
+      svdSupplied: false,
+      svdPeripherals: [],
+      svdSkipped: [],
+    });
+    expect(unallocatedResult.ok).toBe(true);
+    if (unallocatedResult.ok) {
+      expect(unallocatedResult.value.accesses).toHaveLength(1);
+      expect(unallocatedResult.value.accesses[0]).toMatchObject({
+        instruction_offset: 12,
+        source: expect.objectContaining({
+          pattern: "adrp+ldr",
+        }),
+        access_kind: "load",
+        access_width_bytes: 4,
+        address: "0x9000000",
+      });
+    }
+  });
 });
