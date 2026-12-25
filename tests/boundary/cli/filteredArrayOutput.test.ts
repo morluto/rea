@@ -980,3 +980,28 @@ it.each(["[0,1][0,1].left,right", "right,[0,1][0,1].left"])(
     ]);
   },
 );
+
+it.each(["id,[1,4].name", "[1,4].name,id"])(
+  "keeps gaps and nested runs when merging implicit fields for %s",
+  async (filter) => {
+    const rows = freezeRecursively([
+      { id: 1 },
+      { id: 2, name: "two" },
+      { name: "three" },
+      { id: 4, name: "four" },
+      { id: 5 },
+      { name: "skip" },
+      [{ id: 6 }, { id: 7 }, {}, { id: 8 }],
+      { id: 9 },
+    ]);
+    expect(JSON.parse(await runFilteredCli(rows, "json", filter))).toEqual([
+      { id: 1 },
+      { id: 2, name: "two" },
+      { name: "three" },
+      { id: 4, name: "four" },
+      { id: 5 },
+      [{ id: 6 }, { id: 7 }, { id: 8 }],
+      { id: 9 },
+    ]);
+  },
+);
