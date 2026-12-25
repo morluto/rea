@@ -494,10 +494,11 @@ it("preserves caller-selected paths and verbatim crash signals", async () => {
 });
 
 describe("guided prompt completion registry", () => {
-  it("applies the MCP 100-value limit while reporting total and hasMore", async () => {
+  it("stops cancelled Evidence ID completion and preserves prefix and exact matches", async () => {
     const session = fixtureSession();
+    retainPromptResources(session);
     const evidenceIds: string[] = [];
-    for (let index = 0; index < 150; index += 1) {
+    for (let index = 0; index < 2_100; index += 1) {
       const evidence = createEvidence(
         unknownTarget("not-observed"),
         fixtureProvider,
@@ -512,17 +513,62 @@ describe("guided prompt completion registry", () => {
       expect(session.recordEvidence(evidence).ok).toBe(true);
       evidenceIds.push(evidence.evidence_id);
     }
-    const client = await connect(createServer({ kind: "session", session }));
-    retainPromptResources(session);
-
+    const server = createServer({ kind: "session", session });
+    server.enableRequestTracking();
+    const client = new Client(
+      { name: "evidence-completion-cancellation", version: "1" },
+      { jsonSchemaValidator: createMcpSchemaValidation() },
+    );
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair();
+    retainPromptResources(client, server);
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    const clientSend = vi.spyOn(clientTransport, "send");
+    const serverSend = vi.spyOn(serverTransport, "send");
     const bundle = vi.spyOn(session, "immutableEvidenceBundle");
-    const result = await client.complete({
+    const roster = session.recordsForAnalysis();
+    const controller = new AbortController();
+    const readLastId = vi.fn();
+    const records = vi.spyOn(session, "recordsForAnalysis");
+    records.mockReturnValueOnce(
+      roster.map((record, index) => {
+        if (index !== 0 && index !== roster.length - 1) return record;
+        return {
+          ...record,
+          get evidence_id() {
+            if (index === 0) controller.abort();
+            else readLastId();
+            return record.evidence_id;
+          },
+        };
+      }),
+    );
+    const prefixRequest = {
       ref: { type: "ref/prompt", name: "verify_reconstruction" },
       argument: { name: "comparison_evidence_id", value: "ＥＶ_" },
-    });
+    } as const;
+    await expect(
+      client.complete(prefixRequest, { signal: controller.signal }),
+    ).rejects.toMatchObject({ code: "REQUEST_TIMEOUT" });
+    const request = clientSend.mock.calls[0]?.[0];
+    expect(request).toMatchObject({ method: "completion/complete" });
+    expect(await server.drainRequests()).toBe(true);
+    expect(readLastId).not.toHaveBeenCalled();
+    expect(
+      serverSend.mock.calls.some(
+        ([message]) =>
+          request !== undefined &&
+          "id" in request &&
+          "id" in message &&
+          message.id === request.id,
+      ),
+    ).toBe(false);
+    await client.ping();
+    const result = await client.complete(prefixRequest);
     expect(result.completion).toEqual({
       values: evidenceIds.sort().slice(0, 100),
-      total: 150,
+      total: evidenceIds.length,
       hasMore: true,
     });
     const newlyRetained = createEvidence(
@@ -537,7 +583,7 @@ describe("guided prompt completion registry", () => {
       },
     );
     expect(session.recordEvidence(newlyRetained).ok).toBe(true);
-    const records = vi.spyOn(session, "recordsForAnalysis");
+    records.mockClear();
     expect(
       (
         await client.complete({

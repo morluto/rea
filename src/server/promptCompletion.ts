@@ -176,16 +176,22 @@ const isValidCapture = retainedCompletion(
   (record) => parseProcessCaptureEvidence(record).ok,
 );
 
-const evidenceIdCandidates = (
+const evidenceIdCandidates = async (
   kind: "evidence" | "capture",
   session: BinarySessionPort | undefined,
   prefix: string,
-): readonly string[] => {
-  if (session === undefined) return [];
+): Promise<readonly string[]> => {
+  const signal = currentMcpRequestSignal();
+  if (session === undefined || isAborted(signal)) return [];
   const exact = session.evidenceForAnalysis(prefix);
   const records = exact === undefined ? session.recordsForAnalysis() : [exact];
   const matches: string[] = [];
+  let scanned = 0;
   for (const record of records) {
+    if (signal !== undefined && ++scanned % COMPLETION_SCAN_BATCH_SIZE === 0) {
+      await yieldToEventLoop();
+      if (isAborted(signal)) return [];
+    }
     if (kind === "capture" && !matchesProcessCaptureWorkflow(record)) continue;
     if (
       record.evidence_id.startsWith(prefix) &&
