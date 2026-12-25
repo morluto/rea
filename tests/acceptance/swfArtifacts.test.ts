@@ -6,6 +6,7 @@ import { artifactInventoryResultSchema } from "../../src/domain/artifactGraph.js
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
 import { swfShape } from "../fixtures/swfShape.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
+import { haxeBatches, mtascEcho } from "../fixtures/swfCompiler.js";
 import {
   catalogAbc,
   traceAbc,
@@ -218,6 +219,118 @@ cliTest(
         offset: 18,
         length: actions.length,
       });
+    }
+  },
+);
+
+cliTest.for([
+  {
+    compiler: "MTASC 1.14",
+    sample: mtascEcho,
+    expected: [
+      {
+        tag_code: 59,
+        init_sprite_id: 0x5000,
+        reconstruction: {
+          status: "inferred",
+          source: [
+            "if (!(Echo)) {",
+            "  var register0;",
+            '  (_global)["Echo"] = (register0 = function() {});',
+            '  var register1 = (register0)["prototype"];',
+            '  (register0)["main"] = function() {',
+            '    trace("postcard");',
+            "  };",
+            "  ASSetPropFlags(register1, null, 1);",
+            "}",
+          ].join("\n"),
+        },
+      },
+      {
+        tag_code: 12,
+        reconstruction: {
+          status: "inferred",
+          source: 'var register0 = "MTASC_MAIN";\n(Echo)["main"](this);',
+        },
+      },
+    ],
+  },
+  {
+    compiler: "Haxe 4.3.7",
+    sample: haxeBatches,
+    expected: [
+      {
+        tag_code: 82,
+        abc: {
+          methods: [
+            {
+              code_bytes: 91,
+              reconstruction: {
+                status: "inferred",
+                source: expect.stringContaining(
+                  [
+                    "  case 0:",
+                    "    while ((local3 < arg2)) {",
+                    "      local3 = int(int(local3) + 1);",
+                    "      if ((local3 > 3)) {",
+                    "        break;",
+                    "      }",
+                    "    }",
+                    "    break;",
+                    "  case 1:",
+                  ].join("\n"),
+                ),
+              },
+            },
+            { method_index: 1 },
+          ],
+        },
+      },
+    ],
+  },
+])(
+  "keeps $compiler listings and original bytecode together through CLI and MCP",
+  async ({ sample, expected }, { cli }) => {
+    const root = await createTestTempDirectory("rea-swf-compiler-");
+    const path = join(root, "movie.swf");
+    const { movie: input, scripts } = sample();
+    await writeFile(path, input);
+    const result = await cli.run({
+      arguments: ["inspect-artifact", path, "--detail", "complete", "--json"],
+    });
+    expect(result.exitCode, result.stdout + result.stderr).toBe(0);
+    const inventory = readInventory(result.json);
+    const rows = inventory.occurrences.slice(1);
+    expect(rows.map((row) => row.format_metadata)).toMatchObject(expected);
+    const call = await cli.sharedMcpCall?.();
+    if (!call) throw new Error("Expected a stdio MCP session");
+    const opened = await call("open_binary", { path });
+    expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
+    const inspected = await call("inspect_artifact", { detail: "complete" });
+    expect(inspected.isError, JSON.stringify(inspected)).not.toBe(true);
+    expect(readInventory(inspected.structuredContent)).toEqual(inventory);
+    const output = join(root, "output");
+    const extracted = await call("extract_artifact", {
+      occurrence_ids: rows.map((row) => row.occurrence_id),
+      output_root: output,
+    });
+    expect(extracted.isError, JSON.stringify(extracted)).not.toBe(true);
+    const cliOutput = join(root, "cli");
+    const selected = await cli.run({
+      arguments: [
+        "extract-artifact",
+        path,
+        "--output-root",
+        cliOutput,
+        "--json",
+      ],
+    });
+    expect(selected.exitCode, selected.stdout + selected.stderr).toBe(0);
+    for (const [i, row] of rows.entries()) {
+      for (const dir of [cliOutput, output]) {
+        const bytes = await readFile(join(dir, row.logical_path));
+        expect(bytes.equals(scripts[i]!)).toBe(true);
+      }
     }
   },
 );
