@@ -347,45 +347,69 @@ it("retains a cross-client lease until owned cleanup succeeds", async () => {
   }
 });
 
-it("retries a failed lease release after document, process, and runtime cleanup are confirmed", async () => {
-  const fixture = new RetryCleanupLauncher();
-  fixture.allowCleanup = true;
-  let releaseAllowed = false;
-  const launcher: BridgeLauncher = {
-    async launch(session) {
-      const launched = await fixture.launch(session);
-      if (!launched.ok) return launched;
-      return ok({
-        ...launched.value,
-        releaseLease: async () => {
-          if (!releaseAllowed) throw new Error("fixture lease release denial");
-        },
+it.each(["lease", "process"] as const)(
+  "keeps only the lease after the process stops when startup cleanup first fails at the %s",
+  async (firstFailure) => {
+    const fixture = new RetryCleanupLauncher();
+    fixture.allowCleanup = firstFailure === "lease";
+    let releaseAllowed = false;
+    const launcher: BridgeLauncher = {
+      async launch(session) {
+        const launched = await fixture.launch(session);
+        if (!launched.ok) return launched;
+        return ok({
+          ...launched.value,
+          releaseLease: async () => {
+            if (!releaseAllowed)
+              throw new Error("fixture lease release denial");
+          },
+        });
+      },
+    };
+    const client = createClient({ launcher });
+    const started = await client.start();
+    if (started.ok) throw new Error("Expected a startup failure");
+    const first = await client.close();
+    if (first.ok) throw new Error("Expected pending cleanup");
+    const directory = fixture.sessions[0]!.directory;
+    expect(first.error.cleanupResources).toEqual(
+      firstFailure === "lease"
+        ? ["hopper-lease"]
+        : ["hopper-process", "hopper-document", directory],
+    );
+    fixture.allowCleanup = true;
+    const second = await client.close();
+    expect(second).toMatchObject({
+      ok: false,
+      error: { cleanupIncomplete: true, cleanupResources: ["hopper-lease"] },
+    });
+    expect(fixture.processes).toHaveLength(1);
+    expect(fixture.sessions).toHaveLength(1);
+    expectStoppedFixture(fixture.processes[0]!);
+    await expect(access(directory)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    await expect(client.start()).resolves.toMatchObject({
+      ok: false,
+      error: {
+        cleanupIncomplete: true,
+        diagnostics: { primary_error: { code: "provider_timeout" } },
+      },
+    });
+    for (const failure of [first.error, started.error]) {
+      expect(projectAnalysisError(failure)).toMatchObject({
+        code: "cleanup_incomplete",
+        details: { resources: ["hopper-lease"] },
       });
-    },
-  };
-  const client = createClient({ launcher });
-  await expect(client.start()).resolves.toMatchObject({ ok: false });
-  await expect(client.close()).resolves.toMatchObject({
-    ok: false,
-    error: { cleanupIncomplete: true, cleanupResources: ["hopper-lease"] },
-  });
-  expect(fixture.processes).toHaveLength(1);
-  expect(fixture.sessions).toHaveLength(1);
-  expectStoppedFixture(fixture.processes[0]!);
-  await expect(access(fixture.sessions[0]!.directory)).rejects.toMatchObject({
-    code: "ENOENT",
-  });
-  await expect(client.start()).resolves.toMatchObject({
-    ok: false,
-    error: {
-      cleanupIncomplete: true,
-      diagnostics: { primary_error: { code: "provider_timeout" } },
-    },
-  });
-  releaseAllowed = true;
-  await expect(client.close()).resolves.toEqual({ ok: true, value: null });
-  expect(fixture.processes).toHaveLength(1);
-});
+    }
+    releaseAllowed = true;
+    await expect(client.close()).resolves.toEqual({ ok: true, value: null });
+    expect(first.error.cleanupIncomplete).toBe(false);
+    expect(first.error.cleanupResources).toEqual([]);
+    expect(started.error.cleanupIncomplete).toBe(false);
+    expect(fixture.processes).toHaveLength(1);
+  },
+);
 
 it("reports a launcher aggregate released by its own owner while session cleanup still fails", async () => {
   const fixture = new RetryCleanupLauncher();

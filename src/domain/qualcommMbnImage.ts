@@ -263,44 +263,53 @@ const fileRanges = (
   };
 };
 
-const decodeMbnHeader = (
-  bytes: Buffer,
-  base: number,
-  end: number,
-  codeRole: "code" | "hash table",
-  description?: string,
-): ParsedHeader => {
+const imageEnd = ({ certificateChain }: QualcommMbnRanges) =>
+  certificateChain.offset + certificateChain.length;
+
+const checkedImageLength = (
+  raw: QualcommMbnHeader,
+  ranges: QualcommMbnRanges,
+): number | null => {
+  const { offset, length: headerBytes } = ranges.header;
+  const length = imageEnd(ranges) - offset;
+  const payload = length - headerBytes;
+  if (payload > UINT32_MAX || sumSafe([offset, length]) === null) return null;
+  if (raw.version === 3 && !v3PointersPlausible(raw, ranges)) return null;
+  return raw.imageSize === payload ? length : null;
+};
+
+type HeaderBounds =
+  | { readonly layout: "legacy"; readonly end: number }
+  | {
+      readonly layout: "elf";
+      readonly base: number;
+      readonly end: number;
+      readonly description: string;
+    };
+
+const decodeMbnHeader = (bytes: Buffer, bounds: HeaderBounds): ParsedHeader => {
+  const { layout, end } = bounds;
+  const base = layout === "elf" ? bounds.base : 0;
   if (!Number.isSafeInteger(end) || base > end) return { kind: "rejected" };
   const raw = readRawHeader(bytes, Math.min(bytes.length, end - base));
   if (raw !== null && "truncatedVersion" in raw)
     return { kind: "truncated-version", version: raw.truncatedVersion };
   if (raw === null || raw.codeSize === 0) return { kind: "rejected" };
-  const payload = sumUint32([
-    raw.codeSize,
-    raw.signatureSize,
-    raw.certificateChainSize,
-    raw.metadata0Size ?? 0,
-    raw.metadata1Size ?? 0,
-    raw.qtiSignatureSize ?? 0,
-    raw.qtiCertificateChainSize ?? 0,
-  ]);
-  const imageLength = raw.headerBytes + raw.imageSize;
-  if (raw.imageSize !== payload || sumSafe([base, imageLength]) === null)
-    return { kind: "rejected" };
   const ranges = fileRanges(raw, base);
-  if (raw.version === 3 && !v3PointersPlausible(raw, ranges))
-    return { kind: "rejected" };
+  const imageLength = checkedImageLength(raw, ranges);
+  if (imageLength === null) return { kind: "rejected" };
   const named = [
     ["image", { offset: base, length: imageLength }],
     ["metadata 0", ranges.metadata0],
     ["metadata 1", ranges.metadata1],
-    [codeRole, ranges.code],
+    [layout === "elf" ? "hash table" : "code", ranges.code],
     ["QTI signature", ranges.qtiSignature],
     ["QTI certificate chain", ranges.qtiCertificateChain],
     ["signature", ranges.signature],
     ["certificate chain", ranges.certificateChain],
   ] as const;
-  const boundDescription = description ?? `the ${String(end)}-byte file`;
+  const boundDescription =
+    layout === "elf" ? bounds.description : `the ${String(end)}-byte file`;
   const limitations = named.flatMap(([name, range]) =>
     range !== null && exceedsEnd(range.offset, range.length, end)
       ? [rangeLimitation(name, range.offset, range.length, boundDescription)]
@@ -316,12 +325,25 @@ const decodeMbnHeader = (
 };
 
 const readLegacyHeader = (bytes: Buffer, fileSize: number): ParsedHeader => {
-  const parsed = decodeMbnHeader(bytes, 0, fileSize, "code");
+  const parsed = decodeMbnHeader(bytes, { layout: "legacy", end: fileSize });
   if (parsed.kind === "truncated-version") return parsed;
   return parsed.kind === "header" &&
     !exceedsEnd(parsed.ranges.code.offset, parsed.ranges.code.length, fileSize)
     ? parsed
     : { kind: "rejected" };
+};
+
+const trailingImageLimitations = ({
+  ranges,
+  readableEnd,
+}: MbnHeaderFacts): readonly string[] => {
+  const end = imageEnd(ranges);
+  const trailing = readableEnd - end;
+  return trailing > 0
+    ? [
+        `${String(trailing)} byte(s) after the declared MBN image at offset ${String(end)} were not exposed as entries.`,
+      ]
+    : [];
 };
 
 const inspectLegacy = (
@@ -341,20 +363,10 @@ const inspectLegacy = (
     };
   if (parsed.kind !== "header")
     return unrecognized("bytes are not a Qualcomm MBN header");
-  const declaredEnd =
-    parsed.ranges.certificateChain.offset +
-    parsed.ranges.certificateChain.length;
-  const trailingBytes = fileSize - declaredEnd;
   return {
     ...parsed,
     kind: "legacy",
-    limitations:
-      trailingBytes > 0
-        ? [
-            ...parsed.limitations,
-            `${String(trailingBytes)} byte(s) after the declared MBN image at offset ${String(declaredEnd)} were not exposed as entries.`,
-          ]
-        : parsed.limitations,
+    limitations: [...parsed.limitations, ...trailingImageLimitations(parsed)],
   };
 };
 
@@ -804,13 +816,12 @@ export const inspectQualcommMbnElf = (input: {
       : `the ${String(input.fileSize)}-byte file`;
   const parsed =
     offset === input.hashOffset && segmentSize !== null
-      ? decodeMbnHeader(
-          input.hashHeader,
-          offset,
+      ? decodeMbnHeader(input.hashHeader, {
+          layout: "elf",
+          base: offset,
           end,
-          "hash table",
           description,
-        )
+        })
       : { kind: "rejected" as const };
   if (parsed.kind === "truncated-version")
     return elfInspection(
@@ -846,9 +857,6 @@ export const inspectQualcommMbnElf = (input: {
       ),
     );
   const facet = facetFromHeader(parsed, rows);
-  const imageEnd =
-    input.hashOffset + parsed.header.headerBytes + parsed.header.imageSize;
-  const slack = segmentSize === null ? 0 : end - imageEnd;
   return elfInspection(
     preface,
     located,
@@ -856,11 +864,7 @@ export const inspectQualcommMbnElf = (input: {
     elfFindings(
       [
         ...facet.limitations,
-        ...(slack > 0
-          ? [
-              `${String(slack)} byte(s) after the declared MBN image at offset ${String(imageEnd)} were not exposed as entries.`,
-            ]
-          : []),
+        ...trailingImageLimitations(parsed),
         ...layout,
         ...extras.limitations,
       ],

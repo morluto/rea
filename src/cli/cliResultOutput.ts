@@ -851,18 +851,27 @@ const delimitedMetadata = (
   format: "csv" | "tsv",
   metadata: CliResultOutputMetadata,
 ): Readonly<Record<string, unknown>> => {
-  const ownerOf = (key: string) =>
-    selection.ancestors.findLast((owner) => Object.hasOwn(owner, key));
+  const { ancestors, path } = selection;
+  const field = (key: string): unknown => {
+    const depth = ancestors.findLastIndex((owner) => Object.hasOwn(owner, key));
+    if (depth < 0) return undefined;
+    if (path[depth] !== key) return ancestors[depth]![key];
+
+    let context: unknown = null;
+    for (let i = path.length - 1; i > depth; i--)
+      context = { ...ancestors[i], [path[i]!]: context };
+    return context;
+  };
   const projectOwnFields = (
     keys: readonly string[],
   ): Readonly<Record<string, unknown>> =>
     Object.fromEntries(
       keys.flatMap((key) => {
-        const owner = ownerOf(key);
-        return owner === undefined ? [] : [[key, owner[key]]];
+        const value = field(key);
+        return value === undefined ? [] : [[key, value]];
       }),
     );
-  const metadataValue = (key: string): unknown => ownerOf(key)?.[key] ?? null;
+  const metadataValue = (key: string): unknown => field(key) ?? null;
   return {
     version: 1,
     format,

@@ -488,11 +488,11 @@ export const createAnalysisToolHandler =
             contract.returnsTargetContent,
           );
         const progress = createOperationProgress(
-          mcpProgressReporter(context),
+          mcpProgressReporter(context, options.completionProgress),
           contract.name,
           options.completionProgress,
         );
-        await progress.start();
+        await progress.start(signal);
         const request = currentMcpToolRequest();
         const analyzed = await logToolExecution(logger, contract.name, () =>
           analyze(input, analysis, {

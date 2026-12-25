@@ -10,6 +10,8 @@ import {
   BinaryReader,
 } from "../binaryContainer.js";
 import { knownCoverage } from "../coverageAccumulator.js";
+import { NonzeroByteCounts } from "../nonzeroByteCounts.js";
+import { unaccountedRanges } from "../unaccountedBytes.js";
 import { readDevicetreeHeader } from "./devicetreeHeader.js";
 import { decodeLimit, type ParseFailureError } from "../parseFailure.js";
 
@@ -36,39 +38,6 @@ const FDT_STRING_PROPERTIES: ReadonlySet<string> = new Set([
   "bootargs",
   "stdout-path",
 ]);
-interface NonzeroBytes {
-  // not-an-allowance: tally of nonzero bytes
-  count: number;
-  first: number | undefined;
-}
-
-const tallyNonzero = (
-  bytes: Buffer,
-  start: number,
-  end: number,
-  tally: NonzeroBytes,
-): void => {
-  for (let offset = start; offset < end; offset += 1) {
-    if (bytes[offset] === 0) continue;
-    tally.count += 1;
-    tally.first ??= offset;
-  }
-};
-
-const nonzeroOutsideBlocks = (
-  bytes: Buffer,
-  totalsize: number,
-  blocks: readonly { readonly start: number; readonly end: number }[],
-): NonzeroBytes => {
-  const tally: NonzeroBytes = { count: 0, first: undefined };
-  let reach = 0;
-  for (const { start, end } of blocks.toSorted((a, b) => a.start - b.start)) {
-    tallyNonzero(bytes, reach, start, tally);
-    reach = Math.max(reach, end);
-  }
-  tallyNonzero(bytes, reach, totalsize, tally);
-  return tally;
-};
 
 const countPrintableStrings = (raw: Buffer): number => {
   if (raw.length === 0 || raw[raw.length - 1] !== 0) return 0;
@@ -100,6 +69,27 @@ const FDT_PHANDLE_REFERENCE_PROPERTIES: ReadonlySet<string> = new Set([
   "msi-parent",
 ]);
 
+const unassignedByteLimitations = (
+  bytes: Buffer,
+  { header, headerEnd }: ReturnType<typeof readDevicetreeHeader>,
+  reservationBytes: number,
+  structureBytes: number,
+): readonly string[] => {
+  const unassigned = new NonzeroByteCounts();
+  for (const { offset, length } of unaccountedRanges(0, header.totalsize, [
+    { offset: 0, size: headerEnd },
+    { offset: header.off_mem_rsvmap, size: reservationBytes },
+    { offset: header.off_dt_struct, size: structureBytes },
+    { offset: header.off_dt_strings, size: header.size_dt_strings },
+  ]))
+    unassigned.observe(bytes.subarray(offset, offset + length), offset);
+  const { nonzeroBytes: count, firstNonzero: first } = unassigned;
+  if (first === undefined) return [];
+  return [
+    `${String(count)} nonzero ${count === 1 ? "byte" : "bytes"} inside the FDT totalsize ${count === 1 ? "belongs" : "belong"} to no FDT block and ${count === 1 ? "was" : "were"} not decoded. The first is at file offset ${String(first)}.`,
+  ];
+};
+
 export const parseDevicetree = (
   bytes: Buffer,
   artifact: Devicetree["artifact"],
@@ -111,12 +101,8 @@ export const parseDevicetree = (
 } => {
   if (bytes.length > input.max_file_bytes)
     throw devicetreeLimitFailure("max_file_bytes", input.max_file_bytes);
-  const {
-    header,
-    headerEnd,
-    reservationEnd,
-    structureEnd: structEnd,
-  } = readDevicetreeHeader(bytes);
+  const layout = readDevicetreeHeader(bytes);
+  const { header, reservationEnd, structureEnd: structEnd } = layout;
   const end = header.totalsize;
   if (end > bytes.length)
     throw new BinaryFormatFailure(
@@ -158,7 +144,7 @@ export const parseDevicetree = (
       size: hexLiteral(size),
     });
   }
-  const reservationBlock = { start: header.off_mem_rsvmap, end: cursor };
+  const reservationBytes = cursor - header.off_mem_rsvmap;
   const text = (
     start: number,
     stop: number,
@@ -184,7 +170,7 @@ export const parseDevicetree = (
     if (cursor > structEnd - n)
       malformed("Truncated FDT structure token or property");
   };
-  const padding: NonzeroBytes = { count: 0, first: undefined };
+  const padding = new NonzeroByteCounts();
   while (cursor < structEnd) {
     need(4);
     const offset = cursor,
@@ -198,7 +184,8 @@ export const parseDevicetree = (
       const name = text(cursor, structEnd);
       const next = align(name.next);
       need(next - cursor);
-      tallyNonzero(bytes, name.next, next, padding);
+      if (name.next < next)
+        padding.observe(bytes.subarray(name.next, next), name.next);
       cursor = next;
       const parent = stack.at(-1);
       if (
@@ -235,7 +222,7 @@ export const parseDevicetree = (
       const end = cursor + length;
       const next = align(end);
       need(next - cursor + (stack.length + 1) * 4);
-      tallyNonzero(bytes, end, next, padding);
+      if (end < next) padding.observe(bytes.subarray(end, next), end);
       if (++properties > input.max_properties)
         throw devicetreeLimitFailure("max_properties", input.max_properties);
       if (nameoff >= header.size_dt_strings)
@@ -306,26 +293,17 @@ export const parseDevicetree = (
   };
   const handles = new Map<number, string | null>();
   const structureLimitations =
-    padding.first === undefined
+    padding.firstNonzero === undefined
       ? []
       : [
-          `FDT structure padding contains ${String(padding.count)} nonzero ${padding.count === 1 ? "byte" : "bytes"}. The first is at file offset ${String(padding.first)}.`,
+          `FDT structure padding contains ${String(padding.nonzeroBytes)} nonzero ${padding.nonzeroBytes === 1 ? "byte" : "bytes"}. The first is at file offset ${String(padding.firstNonzero)}.`,
         ];
-  const unassigned = nonzeroOutsideBlocks(bytes, header.totalsize, [
-    { start: 0, end: headerEnd },
-    reservationBlock,
-    { start: header.off_dt_struct, end: cursor },
-    {
-      start: header.off_dt_strings,
-      end: header.off_dt_strings + header.size_dt_strings,
-    },
-  ]);
-  const unassignedLimitations =
-    unassigned.first === undefined
-      ? []
-      : [
-          `${String(unassigned.count)} nonzero ${unassigned.count === 1 ? "byte" : "bytes"} inside the FDT totalsize ${unassigned.count === 1 ? "belongs" : "belong"} to no FDT block and ${unassigned.count === 1 ? "was" : "were"} not decoded. The first is at file offset ${String(unassigned.first)}.`,
-        ];
+  const unassignedLimitations = unassignedByteLimitations(
+    bytes,
+    layout,
+    reservationBytes,
+    cursor - header.off_dt_struct,
+  );
   const trailingBytes = bytes.length - header.totalsize;
   const trailingLimitations =
     trailingBytes > 0
@@ -340,7 +318,8 @@ export const parseDevicetree = (
     `Raw property previews are limited to ${String(DEVICETREE_PROPERTY_PREVIEW_BYTES)} bytes; offsets and lengths identify complete values in the hashed artifact.`,
     "Phandle references cover only single-cell interrupt-parent, remote-endpoint and msi-parent; binding-specific arrays and overlays are not resolved.",
   ];
-  let coverageComplete = unassigned.first === undefined && trailingBytes === 0;
+  let coverageComplete =
+    unassignedLimitations.length === 0 && trailingBytes === 0;
   const recordUndecoded = (limitation: string) => {
     limitations.push(limitation);
     coverageComplete = false;

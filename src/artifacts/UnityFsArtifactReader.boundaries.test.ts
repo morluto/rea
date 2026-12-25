@@ -462,6 +462,31 @@ describe("UnityFS allocation and malformed-input boundaries", () => {
     }
   });
 
+  it.each([0, 23])(
+    "measures a %i-byte decoded blocks-info table independently of following data",
+    async (size) => {
+      const bytes = buildUnityFs([{ path: "data", data: "abc" }], {
+        blocksInfoCompression: 0,
+        blockCompression: 0,
+      });
+      bytes.writeUInt32BE(size, 40);
+      bytes.writeUInt32BE(size, 44);
+      const reader = new UnityFsArtifactReader(await fixture(bytes));
+      try {
+        await expect(collectEntries(reader)).rejects.toMatchObject({
+          reason: "truncated",
+          parseFailure: {
+            kind: "truncated",
+            field: "blocks_info",
+            extent: { availableBytes: size, requiredBytes: 24 },
+          },
+        });
+      } finally {
+        await reader.close();
+      }
+    },
+  );
+
   it("types a short later node after an unterminated first node consumes its bytes", async () => {
     const bytes = buildUnityFs(
       [
@@ -478,6 +503,10 @@ describe("UnityFS allocation and malformed-input boundaries", () => {
     try {
       await expect(collectEntries(reader)).rejects.toMatchObject({
         reason: "truncated",
+        parseFailure: {
+          field: "node",
+          extent: { availableBytes: 3, requiredBytes: 20 },
+        },
         message: expect.stringContaining("UnityFS is truncated:"),
       });
     } finally {

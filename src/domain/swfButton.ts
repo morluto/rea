@@ -1,6 +1,10 @@
 import type { BinaryReader } from "./binaryContainer.js";
 import type { SwfScriptMetadata } from "./formatMetadata/swfMetadata.js";
-import { afterMatrix } from "./swfDisplayFields.js";
+import { afterFilters } from "./swfClipActions.js";
+import {
+  afterColorTransformWithAlpha,
+  afterMatrix,
+} from "./swfDisplayFields.js";
 
 type Button = NonNullable<SwfScriptMetadata["button"]>;
 
@@ -21,10 +25,24 @@ const legacyActions = (bytes: Buffer): number => {
   while (at < bytes.length) {
     const flags = bytes[at++]!;
     if (flags === 0) return at;
-    if (flags & 0xf0) return -1;
+    if (flags & 0xc0) return -1;
     at = afterMatrix(bytes, at + 4);
+    if (flags & 0x10) at = afterFilters(bytes, at);
+    if (at < 0) return -1;
+    if (flags & 0x20 && (at >= bytes.length || bytes[at++]! > 14)) return -1;
   }
   return -1;
+};
+
+const recordEnd = (bytes: Buffer, start: number): number => {
+  const flags = bytes[start]!;
+  if (flags & 0xc0) return -1;
+  let at = afterColorTransformWithAlpha(bytes, afterMatrix(bytes, start + 5));
+  if (at < 0) return -1;
+  if (flags & 0x10) at = afterFilters(bytes, at);
+  if (at < 0) return -1;
+  if (flags & 0x20 && (at >= bytes.length || bytes[at++]! > 14)) return -1;
+  return at;
 };
 
 export const readButton = (
@@ -51,7 +69,15 @@ export const readButton = (
   }
 
   const offset = reader.u16(3);
-  if (offset === 0) return "ok";
+  if (offset === 0) {
+    let at = 5;
+    while (at < bytes.length) {
+      if (!bytes[at]) return "ok";
+      at = recordEnd(bytes, at);
+      if (at < 0) return "malformed";
+    }
+    return "malformed";
+  }
   let at = 3 + offset;
   if (offset < 3 || bytes[at - 1] !== 0) return "malformed";
   while (at + 5 <= bytes.length) {

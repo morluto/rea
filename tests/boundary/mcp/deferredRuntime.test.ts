@@ -319,12 +319,11 @@ registerHooks({
 const withoutDirect = TOOL_FAMILY_IDS.filter((id) => id !== "direct").join(",");
 
 it.each([
-  { name: "deferred", environment: {}, eager: false },
+  { name: "deferred", environment: {} },
   {
     name: "family-scoped deferred",
     environment: { REA_MCP_TOOL_FAMILIES: "artifact,session" },
     scope: "artifact,session",
-    eager: false,
   },
   {
     name: "hot/cold with every family selected",
@@ -334,7 +333,15 @@ it.each([
         ",",
       ),
     },
-    eager: false,
+  },
+  {
+    name: "hot/cold scoped compact output",
+    environment: {
+      REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold",
+      REA_MCP_TOOL_FAMILIES: "artifact,session",
+      REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact",
+    },
+    scope: "artifact,session",
   },
   {
     name: "hot/cold missing one family",
@@ -343,26 +350,22 @@ it.each([
       REA_MCP_TOOL_FAMILIES: `${withoutDirect},session`,
     },
     scope: withoutDirect,
-    eager: true,
   },
   {
     name: "hot/cold deferred",
     environment: { REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold" },
-    eager: false,
   },
   {
     name: "compact deferred",
     environment: { REA_MCP_INPUT_SCHEMA_PROFILE: "compact" },
-    eager: false,
   },
   {
     name: "output-compact deferred",
     environment: { REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact" },
-    eager: false,
   },
 ])(
   "loads compiled analysis at the intended phase for $name startup",
-  async ({ environment, eager, scope }) => {
+  async ({ environment, scope }) => {
     const { nodeArguments, loadedModules } = await observeRuntimeModules();
     const { client, stderr } = await connect(
       "legacy",
@@ -379,12 +382,13 @@ it.each([
     let discovery = await client.listTools();
     await client.listPrompts();
     if (environment.REA_MCP_TOOL_CATALOG_PROFILE === "hot-cold") {
+      expect(discovery.tools.some(({ name }) => name === "list_unknowns")).toBe(
+        false,
+      );
       await callOk(client, "discover_tools", { names: ["list_unknowns"] });
       discovery = await client.listTools();
     }
-    expect(await loadedModules()).toEqual(
-      new Set(eager ? ["entrypoint", ...analysisModules] : ["entrypoint"]),
-    );
+    expect(await loadedModules()).toEqual(new Set(["entrypoint"]));
     const toolDefinition = discovery.tools.find(
       ({ name }) => name === "list_unknowns",
     );

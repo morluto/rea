@@ -116,7 +116,11 @@ and maximum 20,000, which bounds retained Evidence) from the zero-based
 shortened list. Totals still cover the whole file unless a
 `tracking-limit-reached` diagnostic appears. REA tracks at most 100,000 event
 types, 4,194,304 characters of their names and 100,000 capture threads. Entries
-past those limits are left out and coverage is `partial`.
+past those limits are left out and coverage is `partial`. The optional
+`max_exception_payload_bytes` accepts 1 byte through 4 MiB and bounds the
+source bytes examined for runtime exception payloads on the page. If a
+payload exceeds the remaining allowance, its event reports
+`byte-budget-exceeded` and retains the recorded offset and length.
 
 `inspect_electron_fuses` accepts per-call `max_file_bytes` (default 1 GiB /
 `1073741824` bytes, range `1..4294967296` bytes), `max_sentinels_per_slice`
@@ -202,6 +206,10 @@ import and lambda rows combined; default 65,536, at most 1,048,576).
 `recover_protobuf_descriptors` reports `details.limit` for `max_descriptor_bytes`, `max_descriptor_depth`, `max_snapshot_bytes` and `max_metadata_representation_bytes`.
 
 `inventory_managed_features` reports `details.limit` for `max_entries`, `max_text_bytes`, `max_snapshot_bytes` and `max_metadata_representation_bytes`.
+
+`inspect_windows_minidump` reports `details.limit` for `max_file_bytes`,
+`max_entries` and `max_name_bytes`. The name budget counts cumulative UTF-16LE
+source bytes decoded for recorded module names.
 
 `inspect_uniffi_library` reports `details.limit` for its per-call budgets (`max_file_bytes`, `max_entries`, `max_text_bytes` and `max_structure_bytes`).
 
@@ -391,13 +399,22 @@ are runtime-wide, not scoped to a target or an individual connection.
 AgentEnv guest-file admission derives its wire allowance from a quarter of the
 current V8 heap, divided among three simultaneous answer copies. When the
 base64 answer and file envelopes exceed it, `details.refusal.kind` is
-`host_capacity`. Its `effective_value` and `required_value` are wire bytes;
-`derivation` records the heap-quarter source, observed bytes and copy count.
+`host_capacity`. Its `representation` is `wire`. The `effective_value` and
+`required_value` count wire bytes. The `derivation` records the heap-quarter
+source, observed bytes and copy count.
 The refusal keeps `retry_class: "change_first"`. Restart REA with a larger
 Node `--max-old-space-size` (or use it for the next CLI invocation), then retry
 when the resulting allowance covers the answer. This is a launch-derived
 capacity, not a fixed release ceiling or an `update_analysis_settings` control.
 Incorrect guest size reports keep their separate correction guidance.
+
+`measure_build_task` and `check_build_task` read the local task and verifier
+files under the same allowance before starting a solve or recording.
+For these reads, `representation` is `file`. The required size counts bytes
+in the named file, before any encoding.
+Sizes above JavaScript's safe integer range are exact decimal strings.
+Choose a smaller exported bundle or restart REA with a larger Node heap.
+Waiting for another analysis to finish cannot change this allowance.
 
 Check the ASAR inventory error before raising a limit. When
 `inspect_artifact` reports `details.format: "asar"`, `field: "header"` and
@@ -826,7 +843,7 @@ It has four variants. Each one projects under `details.refusal` with the
 | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `fixed_ceiling`      | `fixedAllowanceOptions(name, kind, { limit, unit, narrowing })`, or an artifact reader's `artifactFixedLimitFailure(allowance, outcome)` | `allowance`, `allowance_kind`, `limit`, `unit`, `narrowing`                                                                                         |
 | `adjustable_budget`  | an `AnalysisSettingLimit`, or a `control_kind: "parameter"` limit, bound as `limit`                                                      | `control`, `setting` and `source` (settings only), `effective_value`, `unit`, `range`, `default_value` (parameters only), optional `required_value` |
-| `host_capacity`      | an `AnalysisResourceConstraintError` option `hostCapacity: { effectiveBytes, requiredBytes, derivation, recovery: "node-heap-startup" }` | `effective_value`, `required_value`, `unit`, `derivation`, `recovery`, `applies_at`                                                                 |
+| `host_capacity`      | an `AnalysisResourceConstraintError` option `hostCapacity` with the byte representation, both sizes, derivation and startup recovery     | `representation`, `effective_value`, `required_value`, `unit`, `derivation`, `recovery`, `applies_at`                                               |
 | `ambiguous_selector` | `AnalysisInputError` option `ambiguousSelector: { field, candidates }`                                                                   | `field`, `candidates`                                                                                                                               |
 
 Presentation is total over these variants. Typed refusal guidance takes precedence over authored `remediationAction`, and `limit` is mutually exclusive with a free-text `remediationAction` in resource-constraint error options (except for environment-controlled limits where the type permits an explicit remediation note). The variant names the recovery:
@@ -1067,6 +1084,14 @@ three formats also obey `artifact_limits.swf.movie_bytes`. Amiga Hunk does not u
 file. Omission retains each archive's encoded-size-derived default. The
 .NET bundle group's own `expanded_bytes` controls its independently enforced
 bundle expansion.
+
+When a reader admits a declared total of stored member bytes, a refusal
+reports `boundary: capacity`. This includes each Android DTBO payload and
+the declared output length of an Android sparse image. Work that charges
+decoded copies, such as byte-swapped Nintendo 64 images, or measures
+inflating output, such as tar, reports `boundary: memory`. Both use the
+same `artifact_limits.expanded_bytes` setting. Use `reader_limit` to
+distinguish an exact retry size from a lower bound.
 
 The Bun standalone, Node.js SEA, Deno standalone, wxapkg and ISO 9660 readers
 count the declared bytes of readable members before returning entries. ISO 9660

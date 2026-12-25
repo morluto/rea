@@ -818,6 +818,7 @@ it("charges every image linked to one range against expanded_bytes", async () =>
   try {
     await expect(collectEntries(refused)).rejects.toMatchObject({
       reason: "limit",
+      boundary: "capacity",
       readerLimit: {
         parameter: "artifact_limits.expanded_bytes",
         effective_value: declared - 1,

@@ -1,3 +1,4 @@
+import type { ArtifactFormatMetadata } from "../domain/artifactFormatMetadata.js";
 import {
   DEFAULT_SWF_READER_LIMITS,
   type SwfReaderLimits,
@@ -16,15 +17,20 @@ import {
   type RegionDecoding,
 } from "./DecodedRegionArtifactReader.js";
 
+interface SwfPayload {
+  readonly metadata: Extract<ArtifactFormatMetadata, { kind: `swf-${string}` }>;
+  readonly bytes: Uint8Array;
+}
+
 const movieRegions = (movie: SwfMovie) => {
   const region = (
     path: string,
-    { metadata, bytes }: SwfMovie["scripts" | "binaryData" | "sounds"][number],
+    { metadata, bytes }: SwfPayload,
+    derived = false,
   ) => ({
     path,
     byteOffset:
-      movie.metadata.signature === "FWS" &&
-      !(metadata.kind === "swf-sound" && metadata.wave_rate_hz !== undefined)
+      movie.metadata.signature === "FWS" && !derived
         ? metadata.normalized_payload_offset
         : null,
     formatMetadata: metadata,
@@ -43,12 +49,39 @@ const movieRegions = (movie: SwfMovie) => {
         entry,
       ),
     ),
+    ...movie.soundStreams.flatMap((stream, index) =>
+      stream.blocks.map((entry) =>
+        region(
+          `audio/streams/${String(index + 1)}/${String(entry.metadata.frame)}.bin`,
+          entry,
+        ),
+      ),
+    ),
     ...movie.sounds.map((entry) =>
       region(
         `audio/${String(entry.metadata.character_id)}.${entry.metadata.sound_format === 2 ? "mp3" : entry.metadata.wave_rate_hz === undefined ? "bin" : "wav"}`,
         entry,
+        entry.metadata.wave_rate_hz !== undefined,
       ),
     ),
+    ...movie.images.flatMap((entry, index) => {
+      const prefix = "images/" + String(index + 1) + ".";
+      const picture = region(
+        prefix + (entry.metadata.image_format ?? "bin"),
+        entry,
+      );
+      return entry.alpha
+        ? [picture, region(prefix + "alpha.zlib", entry.alpha)]
+        : [picture];
+    }),
+    ...movie.shapes.map((entry, index) => {
+      const svg = entry.metadata.conversion === "svg";
+      return region(
+        "shapes/" + String(index + 1) + (svg ? ".svg" : ".bin"),
+        entry,
+        svg,
+      );
+    }),
   ];
 };
 
@@ -94,17 +127,18 @@ const swfRegions = (
       },
     });
   },
-  describe: (movie) => ({
-    metadata: movie.metadata,
-    regions: movieRegions(movie),
-    coverage: readerCoverageFromLimitations(
-      movie.trailing.bytes === 0
-        ? []
-        : [
-            `${String(movie.trailing.bytes)} byte(s) after the SWF movie, starting at offset ${String(movie.trailing.offset)}, were not exposed as entries.`,
-          ],
-    ),
-  }),
+  describe: (movie) => {
+    const limitations = [...movie.streamLimitations];
+    if (movie.trailing.bytes)
+      limitations.push(
+        `${String(movie.trailing.bytes)} byte(s) after the SWF movie, starting at offset ${String(movie.trailing.offset)}, were not exposed as entries.`,
+      );
+    return {
+      metadata: movie.metadata,
+      regions: movieRegions(movie),
+      coverage: readerCoverageFromLimitations(limitations),
+    };
+  },
 });
 
 export class SwfArtifactReader extends DecodedRegionArtifactReader<SwfMovie> {

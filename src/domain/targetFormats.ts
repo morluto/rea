@@ -79,6 +79,7 @@ export const BINARY_TARGET_FORMAT_KINDS = {
   uefi: "artifact",
   evtx: "artifact",
   nettrace: "artifact",
+  "windows-minidump": "artifact",
   sqlite: "artifact",
   "windows-shortcut": "artifact",
   "python-pyc": "artifact",
