@@ -297,8 +297,10 @@ In a function, MTASC can enumerate an object with `ActionEnumerate2`.
 REA shows `for (var k in v)` when the loop saves each key in register
 zero, tests it against `null` and declares the local variable before the
 body. The back edge and any `continue` must return to the same key test.
-Nested loops keep their own key tests. If the temporary register is
-already in use, the listing stays unsupported.
+A `break` must jump to a cleanup loop that discards the remaining keys
+through the final `null`. Nested loops keep their own key tests and
+cleanup. If the temporary register is already in use, the listing stays
+unsupported.
 
 Other supported loops appear as `while`. The original source may have
 used another loop construct. A standalone increment or decrement

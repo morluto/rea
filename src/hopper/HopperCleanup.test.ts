@@ -1,4 +1,4 @@
-import { access, rm, writeFile } from "node:fs/promises";
+import { access, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { PrivateRuntimeRoot } from "../process/PrivateRuntimeRoot.js";
@@ -505,7 +505,6 @@ it("keeps a prepared backing image when native document closure cannot be confir
     await expect(access(preparedImagePath)).resolves.toBeUndefined();
   } finally {
     await runtimeRoot.close();
-    await rm(parent, { recursive: true, force: true });
   }
 });
 

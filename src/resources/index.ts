@@ -123,6 +123,7 @@ export {
   writeTextParts,
 } from "./TextFileWrite.js";
 export {
+  admittedByteSource,
   assertStableArtifactState,
   completedStableArtifact,
   completedStableArtifactStream,

@@ -6,8 +6,8 @@ import { isParseLimit } from "../../domain/parseFailureAnalysisError.js";
 import { ParseFailureError } from "../../domain/parseFailure.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
+  admittedByteSource,
   assertArtifactReadActive,
-  readAdmittedRange,
   yieldArtifactRead,
 } from "../../resources/index.js";
 import { readElfFixedHeader } from "../../domain/elfFixedHeader.js";
@@ -896,12 +896,7 @@ export const parseElfDebugLinkFromHandle = async (
   );
   const locate = (name: (typeof DEBUG_SECTION_NAMES)[number]): LocatedSection =>
     locateSection(source.size, debugSections.get(name) ?? [], namesComplete);
-  const debugSource: PrefixedByteSource = {
-    size: source.size,
-    prefix: source.prefix,
-    readRange: (offset, length) =>
-      readAdmittedRange("ELF debug section", source, offset, length),
-  };
+  const debugSource = admittedByteSource("ELF debug section", source);
   const debuglink = await parseDebuglink(
     debugSource,
     locate(".gnu_debuglink"),
