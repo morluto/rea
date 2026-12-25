@@ -295,6 +295,12 @@ can share one body. When an arm jumps just past the next case’s selector
 pop, it falls through to that case without a `break`. A jump to the pop
 itself would discard the selector twice and stays unsupported.
 
+MTASC can instead save the selector in register zero. The first test
+uses the value left on the stack and subsequent tests read the saved
+register. REA keeps the assignment before the switch and prints the
+cases in bytecode order. The default can precede another case. When all
+cases return or throw, a shared fallback stays after the switch.
+
 For `DefineFunction2`, the reader follows parameter registers and preloaded
 `this`, `arguments`, `_root`, `_parent` and `_global` values. An unnamed
 register parameter gets a positional label such as `arg1`. The first
