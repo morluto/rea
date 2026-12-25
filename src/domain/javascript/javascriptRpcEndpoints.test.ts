@@ -290,6 +290,27 @@ describe("tRPC binding identity and bundled syntax", () => {
       expectedProcedure(path, "useQuery"),
     ]);
   });
+
+  it("recognizes hyphenated procedure names through bracket access", () => {
+    expect(
+      rpcEndpoints(`
+        const client = createTRPCClient({
+          links: [httpBatchLink({ url: "/api/trpc" })],
+        });
+        client["get-user"].query({ id: 1 });
+        client.posts["get-author"].useQuery();
+        store["get-user"].query({ id: 1 });
+      `),
+    ).toEqual([
+      {
+        kind: "network",
+        value: "/api/trpc",
+        mechanism: "trpc:link:httpBatchLink",
+      },
+      expectedProcedure("get-user", "query"),
+      expectedProcedure("posts.get-author", "useQuery"),
+    ]);
+  });
 });
 
 describe("GraphQL operation recognition", () => {

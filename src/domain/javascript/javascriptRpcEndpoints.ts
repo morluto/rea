@@ -69,7 +69,7 @@ const BROWSER_GLOBAL_NAMES: ReadonlySet<string> = new Set([
   "frames",
 ]);
 
-const PROCEDURE_SEGMENT = /^[A-Za-z_$][\w$]*$/u;
+const PROCEDURE_SEGMENT = /^[A-Za-z_$][\w$-]*$/u;
 
 interface MemberPath {
   readonly root: t.Node;
