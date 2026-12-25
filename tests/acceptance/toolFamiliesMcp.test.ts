@@ -42,18 +42,18 @@ it.each([
     outputProfile: "off",
     scope: "session",
     runtimeTools: [],
-    managedPack: "dotnet",
+    managedOption: "--tool-pack dotnet",
   },
   {
     outputProfile: "compact",
     scope: "session,javascript-runtime",
-    managedPack: "all",
+    managedOption: "--tool-families session,javascript-runtime,managed",
     runtimeTools:
       TOOL_CONTRACT_GROUPS.JAVASCRIPT_RUNTIME_OBSERVATION_TOOL_CONTRACTS,
   },
 ] as const)(
   "keeps stdio discovery, status and calls in the same $scope scope with $outputProfile schemas",
-  async ({ outputProfile, scope, runtimeTools, managedPack }) => {
+  async ({ outputProfile, scope, runtimeTools, managedOption }) => {
     const { client, call } = await connectLocalToolsMcp({
       REA_MCP_TOOL_FAMILIES: scope,
       ...(outputProfile === "compact"
@@ -85,28 +85,38 @@ it.each([
       call("inspect_native_exports", {
         path: join(process.cwd(), "disabled-target-is-never-read.elf"),
       }),
-    ).rejects.toThrow(/disabled.*native.*Ask.*--tool-pack all/u);
+    ).rejects.toThrow(`--tool-families ${scope},native`);
     await expect(call("inspect_managed_artifact", {})).rejects.toThrow(
-      `--tool-pack ${managedPack}`,
+      managedOption,
     );
   },
 );
 
 it.each([
-  ["session", "inspect_analysis_view", "evidence"],
-  ["application", "import_evidence_bundle", "evidence"],
-  ["managed,session", "inspect_analysis_view", "all"],
-])("keeps %s when recommending a pack for %s", async (scope, name, pack) => {
-  const { call } = await connectLocalToolsMcp({
-    REA_MCP_TOOL_FAMILIES: scope,
-    REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold",
-  });
-  const refused = parseMcpToolError(
-    await call("discover_tools", { names: [name] }),
-  ).error;
-  expect(refused.remediation.action).toContain(`--tool-pack ${pack}`);
-  await expect(call(name, {})).rejects.toThrow(refused.remediation.action);
-});
+  ["session", "inspect_analysis_view", "--tool-pack evidence"],
+  ["application", "import_evidence_bundle", "--tool-pack evidence"],
+  [
+    "managed,session",
+    "inspect_analysis_view",
+    "--tool-families managed,session,application",
+  ],
+])(
+  "keeps %s when recommending a selection for %s",
+  async (scope, name, option) => {
+    const { call } = await connectLocalToolsMcp({
+      REA_MCP_TOOL_FAMILIES: scope,
+      REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold",
+    });
+    const refused = parseMcpToolError(
+      await call("discover_tools", { names: [name] }),
+    ).error;
+    expect(refused.remediation.action).toContain(
+      `setup --client <id> ${option}.`,
+    );
+    expect(refused.remediation.action).not.toContain("--tool-pack all");
+    await expect(call(name, {})).rejects.toThrow(refused.remediation.action);
+  },
+);
 
 it("keeps the selected family when recommending a pack for a session tool", async () => {
   const { client, call } = await connectLocalToolsMcp({
@@ -119,7 +129,9 @@ it("keeps the selected family when recommending a pack for a session tool", asyn
       names: ["inspect_uefi_firmware", "inspect_firmware_regions"],
     }),
   ).error;
-  expect(unrelated.remediation.action).toContain("Add uefi,firmware");
+  expect(unrelated.remediation.action).toContain(
+    "--tool-families javascript-runtime,uefi,firmware.",
+  );
   expect(unrelated.remediation.action).not.toContain("--tool-pack");
   const name = "binary_session";
   const refused = parseMcpToolError(
@@ -177,7 +189,9 @@ it("distinguishes excluded families from unknown names without loading part of a
     { path: ["names", 4], message: expect.stringContaining("browser") },
   ]);
   expect(mixed.remediation.action).toContain("Search with query");
-  expect(mixed.remediation.action).toContain("Add managed,browser");
+  expect(mixed.remediation.action).toContain(
+    "--tool-families session,managed,browser.",
+  );
   expect(mixed.remediation.action).not.toContain("--tool-pack");
   expect(await client.listTools()).toEqual(before);
   expect((await call("discover_tools", { names: [local] })).isError).not.toBe(
