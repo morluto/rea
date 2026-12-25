@@ -311,8 +311,11 @@ register alone cannot justify a read after the loop.
 The back edge and any `continue` must return to the same key test.
 A `break` must jump to a cleanup loop that discards the remaining keys
 through the final `null`. Nested loops keep their own key tests and
-cleanup. If the temporary register is already in use, the listing stays
-unsupported.
+cleanup. If a function starts a key loop immediately after a switch
+that saved its selector in register zero, the key test overwrites the
+selector, even for an empty object. REA requires a fresh store before
+reading that register again. Other uses of a live temporary register
+at the start of the loop remain unsupported.
 
 Other supported loops appear as `while`. The original source may have
 used another loop construct. A standalone increment or decrement
