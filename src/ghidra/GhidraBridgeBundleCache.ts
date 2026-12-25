@@ -229,7 +229,7 @@ export class GhidraBridgeBundleCache {
     input: GhidraBridgeBundleInput,
     resources: ArtifactResourceScope,
     signal?: AbortSignal,
-  ): Promise<(() => Promise<void>) | undefined> {
+  ): Promise<((signal: AbortSignal) => Promise<void>) | undefined> {
     const uid = process.getuid?.();
     if (uid === undefined) return undefined;
     try {
@@ -244,7 +244,13 @@ export class GhidraBridgeBundleCache {
       const path = join(root, `${key}${ENTRY_SUFFIX}`);
       const entry = await this.#read(path, uid, resources, signal);
       if (entry?.key !== key)
-        return () => this.#publish(input, { root, key, path }, resources);
+        return (publishing) =>
+          this.#publish(
+            input,
+            { directory, uid, root, key, path },
+            resources,
+            publishing,
+          );
       await restoreBundle(input, entry);
       const now = new Date();
       await utimes(path, now, now);
@@ -289,21 +295,38 @@ export class GhidraBridgeBundleCache {
   async #publish(
     input: GhidraBridgeBundleInput,
     target: {
+      readonly directory: string;
+      readonly uid: number;
       readonly root: string;
       readonly key: string;
       readonly path: string;
     },
     resources: ArtifactResourceScope,
+    signal: AbortSignal,
   ): Promise<void> {
     const staged = join(target.root, `.publish-${randomUUID()}`);
     try {
+      signal.throwIfAborted();
       const entry = await compiledBundle(input, target.key);
+      signal.throwIfAborted();
       if (entry === undefined || (await bundleKey(input)) !== target.key)
         return;
+      signal.throwIfAborted();
       const packed = await promisify(gzip)(JSON.stringify(entry));
       if (packed.byteLength > MAX_ENTRY_BYTES) return;
+      if (
+        (await trustedCacheDirectory(target.directory, target.uid)) !==
+          target.root ||
+        !(await withoutAclWriteGrants(
+          realAncestors(target.root),
+          this.environment,
+          signal,
+        ))
+      )
+        return;
       try {
-        await writeGhidraProfileArtifact(staged, packed, resources);
+        await writeGhidraProfileArtifact(staged, packed, resources, signal);
+        signal.throwIfAborted();
         await rename(staged, target.path);
       } finally {
         await rm(staged, { force: true });

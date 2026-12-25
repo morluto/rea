@@ -109,7 +109,7 @@ export type GhidraLaunch = ProviderProcessLaunch & {
   readonly scriptLogPath: string;
   readonly configuredMaxHeap?: GhidraConfiguredMaxHeap;
   readonly launchSupport?: readonly GhidraLaunchSupportDiagnostic[];
-  readonly onReady?: () => Promise<void>;
+  readonly onReady?: (signal: AbortSignal) => Promise<void>;
 };
 
 export const GHIDRA_LAUNCH_COMMAND_OUTPUT_BYTES = 8 * 1024;

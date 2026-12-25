@@ -1,8 +1,10 @@
+import { execFile } from "node:child_process";
 import {
   chmod,
   mkdir,
   readdir,
   readFile,
+  rmdir,
   stat,
   symlink,
   truncate,
@@ -10,6 +12,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { beforeEach, describe, expect, it } from "vitest";
 
@@ -88,7 +91,7 @@ describe.skipIf(process.platform === "win32")(
       const { input, publish } = await open();
       await compile(input.configRoot);
       expect(publish).toBeTypeOf("function");
-      await publish?.();
+      await publish?.(new AbortController().signal);
     };
     const onlyEntry = async () => {
       const names = await readdir(cacheRoot);
@@ -141,14 +144,14 @@ describe.skipIf(process.platform === "win32")(
       const { input, publish } = await open();
       await compile(input.configRoot);
       await write(file("bridge/ReaGhidraBridge.java"), "class Changed {}");
-      await publish?.();
+      await publish?.(new AbortController().signal);
       expect(await readdir(cacheRoot)).toEqual([]);
     });
 
     it("does not keep a bundle in which a source failed to compile", async () => {
       const { input, publish } = await open();
       await compile(input.configRoot, { "ReaGhidraBridge.class": "bridge" });
-      await publish?.();
+      await publish?.(new AbortController().signal);
       expect(await readdir(cacheRoot)).toEqual([]);
     });
 
@@ -158,7 +161,7 @@ describe.skipIf(process.platform === "win32")(
       const { input, publish } = await open();
       expect(await restored(input.configRoot)).toBeUndefined();
       await compile(input.configRoot);
-      await publish?.();
+      await publish?.(new AbortController().signal);
       expect(await restored((await open()).input.configRoot)).toEqual(CLASSES);
     });
 
@@ -206,6 +209,45 @@ describe.skipIf(process.platform === "win32")(
       await symlink(file("elsewhere"), cacheRoot);
       expect((await open()).publish).toBeUndefined();
       expect(await readdir(file("elsewhere"))).toEqual([]);
+    });
+
+    it("does not follow a cache directory replaced during startup", async () => {
+      const { input, publish } = await open();
+      await compile(input.configRoot);
+      expect(publish).toBeTypeOf("function");
+      const names = Array.from({ length: 9 }, (_, index) => `kept-${index}`);
+      for (const name of names) await write(file("elsewhere", name), name);
+      await rmdir(cacheRoot);
+      await symlink(file("elsewhere"), cacheRoot);
+      await publish?.(new AbortController().signal);
+      expect((await readdir(file("elsewhere"))).sort()).toEqual(names);
+    });
+
+    it.skipIf(process.platform !== "darwin")(
+      "does not write to a cache directory whose ACL lets another user write",
+      async () => {
+        const { input, publish } = await open();
+        await compile(input.configRoot);
+        expect(publish).toBeTypeOf("function");
+        await promisify(execFile)("/bin/chmod", [
+          "+a",
+          "group:everyone allow add_file,delete_child",
+          cacheRoot,
+        ]);
+        await publish?.(new AbortController().signal);
+        expect(await readdir(cacheRoot)).toEqual([]);
+      },
+    );
+
+    it("stops keeping classes once startup is cancelled", async () => {
+      const { input, publish } = await open();
+      await compile(input.configRoot);
+      expect(publish).toBeTypeOf("function");
+      const controller = new AbortController();
+      const publishing = publish?.(controller.signal);
+      controller.abort();
+      await publishing;
+      expect(await readdir(cacheRoot)).toEqual([]);
     });
 
     it("leaves an unusable cache location to a normal compile", async () => {
