@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { swfShape } from "../../tests/fixtures/swfShape.js";
+import { swfShape, gradientShape } from "../../tests/fixtures/swfShape.js";
 
 import {
   traceAbc,
@@ -355,6 +355,79 @@ it("keeps the stroke around a curve outside the DefineShape4 edge bounds", () =>
   expect(parsed.value.shapes[0]!.bytes.toString()).toContain(
     'viewBox="-20 -70 1040 690"',
   );
+});
+
+it.each([2, 22, 32, 83] as const)(
+  "exports two transformed gradient stops in shape tag %i",
+  (code) => {
+    const parsed = decode(
+      swfMovie([gradientShape(code, 0x10, { rotate: true })]),
+    );
+    if (!parsed.ok) throw new Error(parsed.error.message);
+    const { metadata, bytes } = parsed.value.shapes[0]!;
+    expect(metadata.conversion).toBe("svg");
+    const svg = bytes.toString();
+    expect(svg).toContain('<linearGradient id="fill1"');
+    expect(svg).toContain('x1="-16384" y1="0" x2="16384" y2="0"');
+    expect(svg).toContain('gradientUnits="userSpaceOnUse"');
+    expect(svg).toContain(
+      'gradientTransform="matrix(0.030517578125 0.015625 -0.015625 0.018310546875 500 300)"',
+    );
+    expect(svg).toContain('<stop offset="0" stop-color="#ff1400"');
+    expect(svg).toContain('<stop offset="1" stop-color="#0050ff"');
+    expect(svg.includes('stop-opacity="0.5019607843137255"')).toBe(code >= 32);
+    expect(svg).toContain('<path fill="url(#fill1)"');
+  },
+);
+it.each([
+  [0x12, 0x42, 0, "reflect", "sRGB"],
+  [0x13, 0x92, -128, "repeat", "linearRGB"],
+] as const)(
+  "keeps radial mode %i and signed focal offset",
+  (fill, mode, focal, spread, rgb) => {
+    const parsed = decode(swfMovie([gradientShape(83, fill, { mode, focal })]));
+    if (!parsed.ok) throw new Error(parsed.error.message);
+    const svg = parsed.value.shapes[0]!.bytes.toString();
+    expect(svg).toContain('<radialGradient id="fill1"');
+    expect(svg).toContain(`cx="0" cy="0" r="16384" fx="${focal * 64}" fy="0"`);
+    expect(svg).toContain(`spreadMethod="${spread}"`);
+    expect(svg).toContain(`color-interpolation="${rgb}"`);
+  },
+);
+
+it.each([
+  [2, 0x10, { mode: 0x42 }],
+  [22, 0x12, { mode: 9 }],
+  [32, 0x13, { focal: 128 }],
+  [83, 0x10, { mode: 0 }],
+  [83, 0x12, { mode: 0x22 }],
+  [83, 0x13, { mode: 0xc2 }],
+  [83, 0x13, { focal: 257 }],
+  [83, 0x10, { first: 100, last: 50 }],
+] as const)(
+  "retains invalid gradient data as raw bytes %#",
+  (code, fill, options) => {
+    const shape = gradientShape(code, fill, options);
+    const parsed = decode(swfMovie([shape]));
+    if (!parsed.ok) throw new Error(parsed.error.message);
+    expect(parsed.value.shapes[0]!.metadata.conversion).toBe("malformed");
+    expect(parsed.value.shapes[0]!.bytes.equals(shape.subarray(2))).toBe(true);
+  },
+);
+
+it("leaves the SVG allowance intact when gradient stops do not fit", () => {
+  const tags = [gradientShape(83, 0x10), swfShape(2)];
+  const movie = swfMovie(tags);
+  const reference = decode(movie);
+  if (!reference.ok) throw new Error(reference.error.message);
+  const allowance = reference.value.shapes[1]!.bytes.length;
+  const parsed = decode(movie, movie.length, allowance);
+  if (!parsed.ok) throw new Error(parsed.error.message);
+  expect(parsed.value.shapes.map((s) => s.metadata.conversion)).toEqual([
+    "limited",
+    "svg",
+  ]);
+  expect(parsed.value.shapes[1]!.bytes.length).toBe(allowance);
 });
 
 it("preserves the complete tag payload when a vector preview is unavailable", () => {

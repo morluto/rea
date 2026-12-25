@@ -33,6 +33,7 @@ export const swfShape = (
     stroke = false,
     curved = false,
     fill = 0,
+    paint = Buffer.alloc(0),
     rule = 0,
   } = {},
 ) => {
@@ -53,7 +54,8 @@ export const swfShape = (
       Buffer.of(41, 0),
       rect(top, stroke ? 20 : 0),
       ...(code === 83 ? [rect(top, 0), Buffer.of(rule)] : []),
-      Buffer.from([1, fill, 20, 100, 180, ...alpha]),
+      Buffer.of(1, fill),
+      paint.length ? paint : Buffer.from([20, 100, 180, ...alpha]),
       stroke
         ? Buffer.from([
             1,
@@ -70,4 +72,40 @@ export const swfShape = (
       pack(records),
     ]),
   );
+};
+
+export const gradientShape = (
+  code: 2 | 22 | 32 | 83,
+  fill: number,
+  { mode = 2, first = 0, last = 255, focal = 0, rotate = false } = {},
+) => {
+  const matrix = pack(
+    "1" +
+      bits(13, 5) +
+      bits(2000, 13) +
+      bits(1200, 13) +
+      (rotate ? "1" + bits(12, 5) + bits(1024, 12) + bits(-1024, 12) : "0") +
+      bits(10, 5) +
+      bits(500, 10) +
+      bits(300, 10),
+  );
+  const colors = Buffer.from([
+    mode,
+    first,
+    255,
+    20,
+    0,
+    ...(code >= 32 ? [255] : []),
+    last,
+    0,
+    80,
+    255,
+    ...(code >= 32 ? [128] : []),
+  ]);
+  const focus = Buffer.alloc(fill === 0x13 ? 2 : 0);
+  if (focus.length) focus.writeInt16LE(focal);
+  return swfShape(code, {
+    fill,
+    paint: Buffer.concat([matrix, colors, focus]),
+  });
 };

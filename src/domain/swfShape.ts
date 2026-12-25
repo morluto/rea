@@ -92,8 +92,10 @@ class ShapeReader {
     return value >= 2 ** (count - 1) ? value - 2 ** count : value;
   }
 
-  short() {
-    const value = this.source.u16(this.#bit >>> 3);
+  short(signed = false) {
+    const value = signed
+      ? this.source.i16(this.#bit >>> 3)
+      : this.source.u16(this.#bit >>> 3);
     this.#bit += 16;
     return value;
   }
@@ -108,12 +110,28 @@ class ShapeReader {
     return { x, y, w, h };
   }
 
-  color(attribute: "fill" | "stroke") {
+  matrix() {
+    const pair = (fallback: number) => {
+      if (!this.bits(1)) return [fallback, fallback] as const;
+      const width = this.bits(5);
+      return [this.signed(width) / 65536, this.signed(width) / 65536] as const;
+    };
+    const [a, d] = pair(1);
+    const [b, c] = pair(0);
+    const width = this.bits(5);
+    const x = this.signed(width);
+    const y = this.signed(width);
+    this.align();
+    if (a * d === b * c) throw new ShapeStop("unsupported");
+    return `matrix(${a} ${b} ${c} ${d} ${x} ${y})`;
+  }
+
+  color(attribute: "fill" | "stroke" | "stop") {
     const color = this.bits(24).toString(16).padStart(6, "0");
     const alpha = this.code >= 32 ? this.bits(8) : 255;
     const opacity =
       alpha === 255 ? "" : ` ${attribute}-opacity="${alpha / 255}"`;
-    return `${attribute}="#${color}"${opacity}`;
+    return `${attribute === "stop" ? "stop-color" : attribute}="#${color}"${opacity}`;
   }
 
   count() {
@@ -148,13 +166,72 @@ const reserve = (budget: Budget, size = 1, name = tagLimit) => {
     });
 };
 
-const styles = (input: ShapeReader, work: Budget, stroke: boolean) => {
+type Append = (chunk: string) => void;
+
+const gradient = (
+  input: ShapeReader,
+  work: Budget,
+  add: Append,
+  id: string,
+  kind: number,
+) => {
+  if (kind !== 0x10 && kind !== 0x12 && kind !== 0x13)
+    throw new ShapeStop("unsupported");
+  const matrix = input.matrix();
+  const spread = ["pad", "reflect", "repeat"][input.bits(2)];
+  const interpolation = ["sRGB", "linearRGB"][input.bits(2)];
+  const count = input.bits(4);
+  if (
+    !count ||
+    !spread ||
+    !interpolation ||
+    (input.code !== 83 &&
+      (kind === 0x13 ||
+        count > 8 ||
+        spread !== "pad" ||
+        interpolation !== "sRGB"))
+  )
+    throw new ShapeStop("malformed");
+  reserve(work, count);
+  let previous = -1;
+  const stops = Array.from({ length: count }, () => {
+    const ratio = input.bits(8);
+    if (ratio < previous) throw new ShapeStop("malformed");
+    previous = ratio;
+    return { ratio, color: input.color("stop") };
+  });
+  const focal = kind === 0x13 ? input.short(true) : 0;
+  if (Math.abs(focal) > 256) throw new ShapeStop("malformed");
+  const tag = kind === 0x10 ? "linearGradient" : "radialGradient";
+  const geometry =
+    kind === 0x10
+      ? 'x1="-16384" y1="0" x2="16384" y2="0"'
+      : `cx="0" cy="0" r="16384" fx="${focal * 64}" fy="0"`;
+  add(
+    `  <defs><${tag} id="${id}" gradientUnits="userSpaceOnUse" ${geometry} gradientTransform="${matrix}" spreadMethod="${spread}" color-interpolation="${interpolation}">\n`,
+  );
+  for (const stop of stops)
+    add(`    <stop offset="${stop.ratio / 255}" ${stop.color}/>\n`);
+  add(`  </${tag}></defs>\n`);
+  return `fill="url(#${id})"`;
+};
+
+const styles = (
+  input: ShapeReader,
+  work: Budget,
+  stroke: boolean,
+  add: Append,
+) => {
   const count = input.count();
   reserve(work, count);
-  return Array.from({ length: count }, (): Paint => {
+  return Array.from({ length: count }, (_, index): Paint => {
     if (!stroke) {
-      if (input.bits(8) !== 0) throw new ShapeStop("unsupported");
-      return { attrs: input.color("fill"), edges: [] };
+      const kind = input.bits(8);
+      const attrs =
+        kind === 0
+          ? input.color("fill")
+          : gradient(input, work, add, `fill${String(index + 1)}`, kind);
+      return { attrs, edges: [] };
     }
     const width = input.short();
     if (input.code === 83 && input.bits(16) !== 0)
@@ -277,9 +354,6 @@ const svg = (input: ShapeReader, work: Budget, output: Budget) => {
     if (flags & 0xf8) throw new ShapeStop("malformed");
     nonzero = Boolean(flags & 4);
   }
-  const fills = styles(input, work, false);
-  const strokes = styles(input, work, true);
-  readEdges(input, work, fills, strokes);
   const chunks: string[] = [];
   const add = (ascii: string) => {
     reserve(output, ascii.length, mediaLimit);
@@ -288,6 +362,9 @@ const svg = (input: ShapeReader, work: Budget, output: Budget) => {
   add(
     `<svg xmlns="http://www.w3.org/2000/svg" width="${w / 20}" height="${h / 20}" viewBox="${x} ${y} ${w} ${h}" fill-rule="${nonzero ? "nonzero" : "evenodd"}">\n`,
   );
+  const fills = styles(input, work, false, add);
+  const strokes = styles(input, work, true, add);
+  readEdges(input, work, fills, strokes);
   const draw = (paints: Paint[], path: typeof lines) => {
     for (const paint of paints) {
       if (!paint.edges.length) continue;
