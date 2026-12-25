@@ -68,6 +68,8 @@
 
 - Read an IDA MCP registration saved as UTF-8 with a byte order mark, such as one written by Windows PowerShell 5.1 with `Set-Content -Encoding utf8`. [#21819](https://github.com/morluto/rea/pull/21819). Thanks @Plastic-time.
 
+- Set `max_file_bytes`, `max_sentinels_per_slice` and `max_fuses` per call to `inspect_electron_fuses`. Read `details.limit` for the parameter to change. The fuse limit covers all slices together. [#22001](https://github.com/morluto/rea/pull/22001). Thanks @dark13b.
+
 - Report a Windows shortcut cut after its signature as truncated, with its available and required header byte counts. [#21445](https://github.com/morluto/rea/pull/21445). Thanks @XiaoBinGan.
 
 - Report a Bink 2 file that ends after the `KB2` magic as truncated with its available and required header byte counts.
