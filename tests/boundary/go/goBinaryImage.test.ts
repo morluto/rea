@@ -1051,3 +1051,41 @@ it.each(pointerMappingCases)(
     });
   },
 );
+
+it.each(["search", "header", "version", "module"] as const)(
+  "rejects an incomplete Go build-info %s read as an integrity failure",
+  async (part) => {
+    const { bytes, headerOffset, versionOffset, moduleOffset } =
+      createGoSplitElfFixture({ sectionless: true, encoding: "pointer" });
+    const target = {
+      search: headerOffset,
+      header: headerOffset,
+      version: versionOffset,
+      module: moduleOffset,
+    }[part];
+    await expect(
+      readGoBinaryImageFromHandle(
+        {
+          size: bytes.length,
+          prefix: bytes.subarray(0, 512),
+          readRange: async (offset, length) => {
+            if (offset !== target)
+              return bytes.subarray(offset, offset + length);
+            const cut = {
+              search: length > 32,
+              header: length === 32,
+              version: true,
+              module: true,
+            }[part];
+            return bytes.subarray(offset, offset + length - (cut ? 1 : 0));
+          },
+        },
+        undefined,
+        async () => {},
+      ),
+    ).rejects.toMatchObject({
+      reason: "integrity",
+      integrityCheck: "read-coverage",
+    });
+  },
+);

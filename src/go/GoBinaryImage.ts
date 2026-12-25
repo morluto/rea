@@ -27,7 +27,8 @@ import {
   type GoBuildInfoSearchRange,
 } from "./GoBuildInfoSearch.js";
 import { recoverGoStringLiteralsFromReader } from "./GoStringLiterals.js";
-import { readByteSourceSlice, type ByteSource } from "../domain/byteSource.js";
+import { readAdmittedRange } from "../resources/index.js";
+import type { ByteSource } from "../domain/byteSource.js";
 
 const SEARCH_CHUNK_BYTES = 64 * 1024;
 const MAGIC = Buffer.from("ff20476f206275696c64696e663a", "hex");
@@ -360,14 +361,9 @@ const readExactSlice = async (
       `${label} range is outside the file`,
       { format, offset, field: label },
     );
-  const loaded = await readByteSourceSlice(source, offset, size);
-  if (loaded.length < size)
-    throw new BinaryFormatFailure(
-      "truncated",
-      `${label} range is outside the file`,
-      { format, offset, field: label },
-    );
-  return loaded.subarray(0, size);
+  if (source.prefix !== undefined && offset + size <= source.prefix.length)
+    return source.prefix.subarray(offset, offset + size);
+  return readAdmittedRange(label, source, offset, size);
 };
 
 function* findHeaderSteps(
