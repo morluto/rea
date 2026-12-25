@@ -331,28 +331,25 @@ itWithCaptureCapability(
       expect(unownedState).toBeDefined();
       expect(unownedState?.startsWith("Z")).toBe(false);
     } finally {
+      let fixturePids: number[] = [];
+      let teardownFailure: unknown;
       try {
-        let fixturePids: number[] = [];
-        let teardownFailure: unknown;
-        try {
-          fixturePids = await readDetachedFixturePids(pidMarker);
-        } catch (cause: unknown) {
-          teardownFailure = cause;
-        }
-        for (const pid of new Set([
-          ...fixturePids,
-          ...(ownedPid === undefined ? [] : [ownedPid]),
-          ...(unownedPid === undefined ? [] : [unownedPid]),
-        ])) {
-          try {
-            await terminateFixtureProcess(pid);
-          } catch (cause: unknown) {
-            teardownFailure ??= cause;
-          }
-        }
-        if (teardownFailure !== undefined) throw teardownFailure;
-      } finally {
+        fixturePids = await readDetachedFixturePids(pidMarker);
+      } catch (cause: unknown) {
+        teardownFailure = cause;
       }
+      for (const pid of new Set([
+        ...fixturePids,
+        ...(ownedPid === undefined ? [] : [ownedPid]),
+        ...(unownedPid === undefined ? [] : [unownedPid]),
+      ])) {
+        try {
+          await terminateFixtureProcess(pid);
+        } catch (cause: unknown) {
+          teardownFailure ??= cause;
+        }
+      }
+      if (teardownFailure !== undefined) throw teardownFailure;
     }
   },
   10_000,
