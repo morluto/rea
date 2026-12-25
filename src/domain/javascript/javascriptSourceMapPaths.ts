@@ -3,6 +3,8 @@ import { domainToASCII, fileURLToPath, pathToFileURL } from "node:url";
 
 import { z } from "zod";
 
+import { removeTransportCredentials } from "../browserObservation.js";
+import { stripRecordedTransportUrlUserInfo } from "../recordedTransportUrl.js";
 import { createSyntheticUrlRoot } from "./javascriptSyntheticUrlRoot.js";
 
 export const javascriptSourceMapReferenceSchema = z.strictObject({
@@ -25,6 +27,9 @@ export type JavaScriptSourceMapReference = z.infer<
   typeof javascriptSourceMapReferenceSchema
 >;
 
+const withoutUserinfo = (value: string): string =>
+  stripRecordedTransportUrlUserInfo(value) ?? removeTransportCredentials(value);
+
 export const resolveJavaScriptSourceMapReference = (
   sourceName: string | null,
   sourceRoot: string | null,
@@ -32,8 +37,8 @@ export const resolveJavaScriptSourceMapReference = (
 ): JavaScriptSourceMapReference | null => {
   if (sourceName === null) return null;
   return {
-    source_name: sourceName,
-    source_root: sourceRoot,
+    source_name: withoutUserinfo(sourceName),
+    source_root: sourceRoot === null ? null : withoutUserinfo(sourceRoot),
     map_path: mapPath,
     resolution: resolveJavaScriptSourceMapPath(
       sourceMapReference(sourceName, sourceRoot),
