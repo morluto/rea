@@ -215,6 +215,8 @@ source bytes decoded for recorded module names.
 
 `inspect_vsix_package` uses `max_xml_nodes` and `max_json_values` independently of the manifest byte budget. Both default to 1,048,576. The maxima are 1,572,864 XML nodes and 2,097,152 JSON values. A primary document over budget reports `details.limit` and the first excess in `details.reported_limits.lower_bound`. The total is unknown, so `required_value` is absent. See [VSIX limits and failures](../guides/managed/vsix-package.md#limits-and-failures).
 
+`inspect_provisioning_profile` reports `details.limit` for its per-call budgets (`max_file_bytes`, `max_profile_bytes` and `max_entries`). An IPA executable over `max_executable_bytes` leaves the profile in the result and names the budget as the reason the entitlements were not compared.
+
 `inspect_baml` reports `details.limit` for its per-call budgets (`max_file_bytes`, `max_records`, `max_elements` and `max_text_bytes`).
 
 `inspect_python_pyc` reports `details.limit` for each of its per-call budgets (`max_file_bytes`, `max_objects`, `max_depth` and `max_string_bytes`). When a pyc limit is the product of two budgets (`max_objects` and `max_depth`), the refusal lists them in `details.related_parameters` instead.
@@ -1039,6 +1041,7 @@ values. See [.NET bundles](../dotnet-bundles.md),
 [Node SEA](../node-sea.md), [Godot PCK](../godot-pck.md),
 [Bun standalone](../bun-standalone.md), [Deno compile](../deno-standalone.md),
 [wxapkg](../wxapkg.md), [ar](../guides/artifacts/ar-archives.md),
+[Java runtime images](../guides/artifacts/jimage-runtime-images.md),
 [.NET resource sets](../guides/managed/dotnet-resources.md), [tar](../tar-archives.md),
 [Android sparse images](../guides/firmware/android-sparse-image.md),
 [Android vbmeta](../guides/firmware/android-vbmeta.md),
@@ -1072,7 +1075,7 @@ the source and normalized movie sizes, top-level tag count, binary-data
 occurrence count, and total SymbolClass payload bytes.
 
 `artifact_limits.expanded_bytes` selects aggregate plaintext work for ZIP, Bun,
-SEA, PCK, ISO 9660, Deno, wxapkg, tar, macOS flat `.pkg` (including
+SEA, PCK, ISO 9660, Deno, wxapkg, Java runtime images, tar, macOS flat `.pkg` (including
 `Scripts`/`Payload` cpio archive decoding and scaled cpio member and path-byte
 allowances, plus `Distribution`/`PackageInfo` metadata decoding and scaled
 metadata record and XML-node allowances), Android sparse image and Android DTBO

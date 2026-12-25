@@ -24,6 +24,7 @@ import {
 } from "../native/peResources.js";
 import { decodeLimit, type LimitRef } from "../parseFailure.js";
 import { peFailure, requirePeExtent } from "./peImageHeaders.js";
+import { peImageRangeReader } from "../native/peImage.js";
 import { peDirectorySizeAnomaly } from "../native/peHeaderAnomalies.js";
 import { readPeResourceLayoutAt } from "./peResourceLayout.js";
 import type { PrefixedByteSource } from "../byteSource.js";
@@ -112,10 +113,7 @@ const parsePeResourceInventory = async (
   metadataBudget: number,
 ): Promise<PeResourceInventory> => {
   signal?.throwIfAborted();
-  const readBytes = (offset: number, length: number): Promise<Buffer> =>
-    length === 0
-      ? Promise.resolve(Buffer.alloc(0))
-      : source.readRange(offset, length);
+  const readBytes = peImageRangeReader(source);
   const directories: PeResources["directories"] = [];
   const resources: PeResources["resources"] = [];
   const occupied: OccupiedRange[] = [];

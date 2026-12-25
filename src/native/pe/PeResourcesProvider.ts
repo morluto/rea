@@ -7,12 +7,11 @@ import {
   artifactReadBudgetConstraint,
   closeArtifactScope,
   ArtifactReaderFailure,
-  readAdmittedRange,
+  admittedByteSource,
   withStableArtifactHandle,
   ArtifactResourceScope,
   artifactParseFailure,
   type StableArtifactFileSystem,
-  type StableArtifactHandle,
 } from "../../resources/index.js";
 import type { PeResourcesPort } from "../../ports/binaryDiagnostics/PeResourcesPort.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
@@ -79,23 +78,10 @@ export class PeResourcesProvider implements PeResourcesPort {
             },
           },
           async (handle) => {
-            const coveredHandle: StableArtifactHandle = {
-              ...handle,
-              readRange: (offset, length) =>
-                Number.isSafeInteger(offset) &&
-                Number.isSafeInteger(length) &&
-                offset >= 0 &&
-                length >= 0 &&
-                offset + length <= handle.prefix.length
-                  ? Promise.resolve(
-                      handle.prefix.subarray(offset, offset + length),
-                    )
-                  : readAdmittedRange("PE resources", handle, offset, length),
-            };
             try {
               return ok(
                 await parsePeResourcesFromSource(
-                  coveredHandle,
+                  admittedByteSource("PE resources", handle),
                   {
                     path: input.path,
                     sha256: handle.sha256,

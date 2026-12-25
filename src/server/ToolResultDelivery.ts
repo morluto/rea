@@ -44,6 +44,7 @@ import {
   carriesTargetContentMarker,
   encodeSuccessToolResult,
   encodeToolResult,
+  encodeToolResultCooperatively,
   errorTextWireBytes,
   measureMcpResultWithinBudget,
   mcpResultStringAllowance,
@@ -718,6 +719,10 @@ export class ToolResultDelivery {
     error: AnalysisError,
     targetContent: boolean,
     recordEvidence?: EvidenceWriter["recordEvidence"],
+    projectRetainedEvidence?: (
+      projected: AnalysisErrorProjection,
+      evidenceId: string,
+    ) => AnalysisErrorProjection,
   ): Promise<CallToolResult> {
     if (recordEvidence === undefined)
       return this.toErrorToolResult(error, targetContent);
@@ -746,7 +751,10 @@ export class ToolResultDelivery {
         },
         targetContent,
       );
-    const budgeted = budgetedPartialObservation(projected, {
+    const retainedProjection =
+      projectRetainedEvidence?.(projected, partial.value.evidence_id) ??
+      projected;
+    const budgeted = budgetedPartialObservation(retainedProjection, {
       partial: partial.value,
       record: recordEvidence,
       agentBudgetSeed: this.agentBudgetSeed,
@@ -755,9 +763,9 @@ export class ToolResultDelivery {
     });
     return this.projectedErrorResult(
       budgeted?.projected ?? {
-        ...projected,
+        ...retainedProjection,
         details: {
-          ...projected.details,
+          ...retainedProjection.details,
           partial_observation: {
             kind: "retained-evidence",
             evidence_id: partial.value.evidence_id,
@@ -812,14 +820,20 @@ export class ToolResultDelivery {
     }
     const linkBytes = link === undefined ? 0 : contentBlockBytes(link);
     let structuredContent = { error: projected };
+    const failureResult: CallToolResult = {
+      content: [],
+      structuredContent,
+      isError: true,
+      ...(targetContent ? { _meta: TARGET_CONTENT_RESULT_META } : {}),
+    };
     const encode = (content: typeof structuredContent) =>
-      encodeToolResult(
+      encodeToolResultCooperatively(
         content,
         this.resultBudgetBytes - linkBytes,
-        "error-text",
-        targetContent,
+        { representations: "error-text", targetContent, signal },
       );
-    let encoded = encode(structuredContent);
+    let encoded = await encode(structuredContent);
+    if (encoded === undefined) return failureResult;
     if (!encoded.ok) {
       let candidateProjection = projected;
       const rawCandidates = [
@@ -847,7 +861,8 @@ export class ToolResultDelivery {
         if (compact === undefined) continue;
         candidateProjection = compact;
         const content = { error: compact };
-        const compactEncoded = encode(content);
+        const compactEncoded = await encode(content);
+        if (compactEncoded === undefined) return failureResult;
         if (compactEncoded.ok) {
           structuredContent = content;
           encoded = compactEncoded;
@@ -856,6 +871,7 @@ export class ToolResultDelivery {
       }
     }
     const result: CallToolResult = {
+      ...failureResult,
       content: encoded.ok
         ? [
             { type: "text", text: encoded.text },
@@ -863,8 +879,6 @@ export class ToolResultDelivery {
           ]
         : [],
       structuredContent,
-      isError: true,
-      ...(targetContent ? { _meta: TARGET_CONTENT_RESULT_META } : {}),
     };
     projectedErrorEncodings.set(
       result,

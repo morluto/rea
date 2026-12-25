@@ -30,6 +30,7 @@ import type { EvidenceWriter } from "../application/investigation/InvestigationR
 import {
   AnalysisResourceConstraintError,
   CallerAbort,
+  isAborted,
   OwnerCancellation,
   type ResourceConstraintRecovery,
 } from "../domain/analysisErrorCore.js";
@@ -358,6 +359,7 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
                 ),
               }
             : message;
+        if (isAborted(request?.cancellation.signal)) return;
         const recovered = await this.recoverProtocolError(reply, tool, request);
         if (
           (toolList?.cancellation ?? owner?.completion)?.signal.aborted === true
@@ -435,7 +437,7 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     request: McpToolRequest | undefined,
     toolList: { readonly cursor: string | undefined } | undefined,
   ): Promise<void> {
-    if (request?.cancellation.signal.aborted === true) return;
+    if (isAborted(request?.cancellation.signal)) return;
     const paged =
       toolList !== undefined &&
       isJSONRPCResultResponse(message) &&
@@ -549,6 +551,7 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     if (refusal !== undefined) {
       const normalized = replaceToolResultPayload(message.result, refusal);
       const { structuredContent, ...wireResult } = normalized;
+      if (isAborted(request?.cancellation.signal)) return message;
       encoded =
         normalized.content.length === 0
           ? encodeToolResult(
@@ -654,9 +657,14 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
         ),
         targetContent,
       );
+    const signal = currentMcpToolRequest()?.cancellation.signal;
     const delivered = await deliver(limits);
     const preview = limits.diagnostic_preview;
-    if (delivered.content.length > 0 || typeof preview !== "string")
+    if (
+      isAborted(signal) ||
+      delivered.content.length > 0 ||
+      typeof preview !== "string"
+    )
       return delivered;
     let low = 0;
     let high = preview.length - 1;
@@ -669,6 +677,7 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
         diagnostic_preview: preview.slice(0, length),
         diagnostic_truncated: true,
       });
+      if (isAborted(signal)) return candidate;
       if (candidate.content.length > 0) {
         fitted = candidate;
         fittedLength = length;

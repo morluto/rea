@@ -113,11 +113,12 @@ ELF and thin Mach-O executables are admitted for x86-64, AArch64 and ARM. PE/COF
 | `procedure_callers`, `procedure_callees`                    | Call-kind edges from a lazy, body-free Kuna graph; synthetic import nodes are accepted by address                                |
 | `list_strings`, `search_strings`                            | Typed string candidates from one cached, reference-free scan; exact-address, literal and ECMAScript regex selection              |
 | `xrefs`                                                     | Exact-address incoming reference sites, with forwarding aliases filtered explicitly                                              |
+| `read_bytes`                                                | The file's bytes at an address, with [loader pointers applied](#bytes)                                                           |
 | `analyze_function`                                          | Pseudocode and assembly from the export, plus call relationships; typed references, comments, strings and CFG remain unavailable |
 
 Kuna's inventory gives some entries aliases, such as ELF versioned-symbol names and generated `sub_` names. Name selectors accept an alias that names one entry and list every entry a shared alias names. `search_procedures` matches aliases too: each entry appears once under its primary name, with the matching aliases in `matched_aliases`. `list_procedures` shows primary names only.
 
-Typed procedure references, basic blocks, raw-memory tools, annotations and type recovery are not available from this provider. Use another provider for those operations.
+Typed procedure references, basic blocks, byte searches, address-to-file mapping, annotations and type recovery are not available from this provider. Use another provider for those operations.
 
 ## Use your own function map
 
@@ -191,6 +192,18 @@ Results keep exact u64 virtual addresses, decoded text, native encoding, termina
 Use `search_strings` for the matching rows or `list_strings` with an exact address for that location. The validated inventory is sorted by numeric address and encoding. Once cached, exact-address reads use binary search and return every encoding at that address without scanning the full inventory or retaining another lookup index. Literal and regex matching run in REA, preserving the existing case and ECMAScript Unicode semantics instead of substituting Kuna's different regex dialect. Procedure and string regex queries share one worker slot per session. Input projections are materialized only after admission, so queued queries retain no per-query inventory arrays. Close cancels and drains matching. Native metadata queries also share one admission slot, including references; a failed stop retains admission until cleanup is proven.
 
 `raw_result.strings` reports the source JSON digest/size, scanned scope, extraction policy, complete inventory count and selected count without copying unrequested text into the answer. Omit the address from `list_strings` to retrieve the complete inventory as Evidence; normal session retention and bundle export apply, including transport-capacity errors for oversized inline replies. These operations preserve their complete-result contracts and do not add paging. Function-referenced string facets in `analyze_function` remain unavailable; call `xrefs` explicitly when references to one returned string are needed.
+
+## Bytes
+
+`read_bytes` runs `kuna read ADDRESS --addr --bytes N --json` on the digest-checked private input. It returns the bytes the file holds at that address, up to the first byte it does not hold:
+
+- A read stops at memory without file content, such as `.bss`, and at the end of the segment. `complete` is then false. Zeros that Kuna fills in are never returned as observed bytes.
+- Pointers that the loader relocates show their target, as in Ghidra's memory view. Import slots show the file's bytes, because their addresses are only known at run time.
+- An address outside every segment returns no bytes.
+
+`raw_result.bytes` gives the file offset of each returned range, why the read stopped, and every loader slot it touches with the slot's original file bytes. If Kuna could not read all of the image's fixup metadata, the answer says so, because some pointers may then show file bytes.
+
+Kuna loads the whole image for each run, so REA reads at least 64 KiB at a time and answers later reads in that range from memory. A run took about 2 seconds for a 7 MB executable and over a minute for a 127 MB one on a busy machine.
 
 ## Calls and references
 

@@ -31,7 +31,7 @@ const timingsSchema = {
 
 interface HarProducerProfile {
   readonly name: string;
-  readonly version: string;
+  readonly version: string | { readonly minimumMajor: number };
   readonly label?: string;
   readonly bracketedIpv6?: true;
   readonly emptyServerAddress?: true;
@@ -39,6 +39,7 @@ interface HarProducerProfile {
   readonly nullPostDataText?: true;
   readonly emptyCookieExpiry?: true;
   readonly nullStrings?: true;
+  readonly firefoxOmissions?: true;
 }
 
 const OBSERVED_CHARLES_VERSIONS = [
@@ -102,7 +103,22 @@ const HAR_PRODUCER_PROFILES: readonly HarProducerProfile[] = [
     version,
     nullStrings: true,
   })),
+  {
+    name: "Firefox",
+    version: { minimumMajor: 76 },
+    firefoxOmissions: true,
+  },
 ];
+
+const FIREFOX_CACHE_FIELDS = new Set([
+  "expires",
+  "eTag",
+  "lastFetched",
+  "fetchCount",
+  "_dataSize",
+  "_lastModified",
+  "_device",
+]);
 
 interface HarEntryAdaptation {
   readonly producer: string;
@@ -115,6 +131,7 @@ interface HarProducerAdaptations {
   readonly failedRequests: HarEntryAdaptation | null;
   readonly emptyCookieExpiry: HarEntryAdaptation | null;
   readonly nullStrings?: HarEntryAdaptation;
+  readonly firefoxOmissions?: HarEntryAdaptation;
 }
 
 let compiledHarValidator: ValidateFunction | undefined;
@@ -192,10 +209,73 @@ const findProducerProfile = (
 ): HarProducerProfile | undefined => {
   for (let i = 0; i < HAR_PRODUCER_PROFILES.length; i += 1) {
     const profile = HAR_PRODUCER_PROFILES[i]!;
-    if (profile.name === name && profile.version === version) return profile;
+    if (profile.name === name && acceptsVersion(profile.version, version))
+      return profile;
   }
   return undefined;
 };
+
+const acceptsVersion = (
+  accepted: HarProducerProfile["version"],
+  reported: unknown,
+): boolean => {
+  if (typeof accepted === "string") return accepted === reported;
+  const major =
+    typeof reported === "string" ? /^(\d+)\./u.exec(reported)?.[1] : undefined;
+  return major !== undefined && Number(major) >= accepted.minimumMajor;
+};
+
+const omitFirefoxCacheEntry = (candidate: Record<string, unknown>): boolean => {
+  const { cache } = candidate;
+  if (!captureObject(cache) || !captureObject(cache.afterRequest)) return false;
+  const fields = Object.entries(cache.afterRequest);
+  if (
+    fields.length === 0 ||
+    !fields.every(
+      ([name, value]) =>
+        FIREFOX_CACHE_FIELDS.has(name) && typeof value === "string",
+    )
+  )
+    return false;
+  delete cache.afterRequest;
+  return true;
+};
+
+const fillEmptyTimings = (candidate: Record<string, unknown>): boolean => {
+  const { timings } = candidate;
+  if (!captureObject(timings) || Object.keys(timings).length > 0) return false;
+  for (const field of REQUIRED_TIMING_FIELDS) timings[field] = 0;
+  return true;
+};
+
+const fillUnavailableSizes = ({
+  request,
+  response,
+}: Record<string, unknown>): boolean => {
+  let adapted = false;
+  if (captureObject(request) && request.headersSize === null) {
+    request.headersSize = -1;
+    adapted = true;
+  }
+  if (!captureObject(response)) return adapted;
+  if (response.headersSize === undefined) {
+    response.headersSize = -1;
+    adapted = true;
+  }
+  const { content } = response;
+  if (captureObject(content) && content.size === undefined) {
+    content.size = 0;
+    adapted = true;
+  }
+  return adapted;
+};
+
+const adaptFirefoxOmissions = (candidate: Record<string, unknown>): boolean =>
+  [
+    omitFirefoxCacheEntry(candidate),
+    fillEmptyTimings(candidate),
+    fillUnavailableSizes(candidate),
+  ].includes(true);
 
 const adaptFailedTiming = (
   candidate: Record<string, unknown>,
@@ -322,6 +402,7 @@ const allowObservedProducerRepresentations = (
   const emptyAddressEntries: number[] = [];
   const emptyExpiryEntries: number[] = [];
   const nullStringEntries: number[] = [];
+  const firefoxOmissionEntries: number[] = [];
   const addressSets = { adaptedEntries, emptyAddressEntries };
   const entries = log.entries;
   for (let ordinal = 0; ordinal < entries.length; ordinal += 1) {
@@ -334,13 +415,17 @@ const allowObservedProducerRepresentations = (
       emptyExpiryEntries.push(ordinal);
     if (profile.nullStrings && adaptNullStrings(candidate))
       nullStringEntries.push(ordinal);
+    if (profile.firefoxOmissions && adaptFirefoxOmissions(candidate))
+      firefoxOmissionEntries.push(ordinal);
     if (!profile.nullPostDataText) continue;
     const request = candidate.request;
     if (!captureObject(request)) continue;
     const body = request.postData;
     if (captureObject(body) && body.text === null) delete body.text;
   }
-  const producer = profile.label ?? `${profile.name} ${profile.version}`;
+  const producer =
+    profile.label ??
+    `${profile.name} ${typeof profile.version === "string" ? profile.version : `${String(profile.version.minimumMajor)} or later`}`;
   return {
     bracketedIpv6:
       adaptedEntries.length === 0
@@ -361,6 +446,9 @@ const allowObservedProducerRepresentations = (
     ...(nullStringEntries.length === 0
       ? {}
       : { nullStrings: { producer, entries: nullStringEntries } }),
+    ...(firefoxOmissionEntries.length === 0
+      ? {}
+      : { firefoxOmissions: { producer, entries: firefoxOmissionEntries } }),
   };
 };
 
