@@ -565,8 +565,8 @@ export async function inventoryRomfsImage(
           offset: ROMFS_SUPERBLOCK_MIN_BYTES,
           field: "volume_name",
           extent: {
-            availableBytes: fileSize,
-            requiredBytes: firstHeaderOffset,
+            availableBytes: fileSize - ROMFS_SUPERBLOCK_MIN_BYTES,
+            requiredBytes: paddedVolumeBytes,
           },
         },
       ),
