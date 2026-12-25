@@ -1,4 +1,4 @@
-import { cliFailureOutcome } from "../cliLogging.js";
+import { cliFailureOutcome, cliOutcomeFromProjection } from "../cliLogging.js";
 import type { Logger } from "pino";
 
 import {
@@ -19,7 +19,7 @@ import {
   analysisEvidenceDeliveryOptions,
   cliEvidenceDeliveryInputError,
 } from "./analysisEvidenceDeliveryOptions.js";
-import { publishCliAnalysisEvidence } from "./analysisEvidenceDelivery.js";
+import { publishCliEvidenceOutcome } from "./analysisEvidenceDelivery.js";
 import { contractNamed } from "./contractCliDescription.js";
 import { registerContractDocumentCommand } from "./contractDocumentCommand.js";
 import { finishAnalysisCommand } from "./finishAnalysisCommand.js";
@@ -92,7 +92,7 @@ export const registerArtifactComparisonCommand = (
         operation,
         signal,
       );
-      return publishCliAnalysisEvidence(result, {
+      return publishCliEvidenceOutcome(cliOutcomeFromProjection(result), {
         operation,
         signal,
         detail,

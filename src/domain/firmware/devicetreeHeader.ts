@@ -47,6 +47,7 @@ export const readDevicetreeHeader = (
   bytes: Buffer,
 ): {
   header: DevicetreeHeader;
+  headerEnd: number;
   structureEnd: number;
   reservationEnd: number;
 } => {
@@ -131,5 +132,5 @@ export const readDevicetreeHeader = (
     malformed("Reservation block overlaps another FDT block");
   if (header.off_mem_rsvmap > reservationEnd - 16)
     malformed("Unterminated or overlapping FDT reservation block");
-  return { header, structureEnd, reservationEnd };
+  return { header, headerEnd: headerBytes, structureEnd, reservationEnd };
 };

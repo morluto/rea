@@ -1,3 +1,4 @@
+import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { createHash, type Hash } from "node:crypto";
 import type { FileHandle } from "node:fs/promises";
 import { setImmediate } from "node:timers/promises";
@@ -12,6 +13,7 @@ import {
   truncatedInput,
   unsupportedInput,
 } from "../domain/parseFailure.js";
+import { fixedCeilingConstraint } from "../domain/analysisErrorCore.js";
 import { BinaryReader } from "../domain/binaryContainer.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
@@ -20,6 +22,7 @@ import {
   ArtifactReaderFailure,
   assertArtifactReadActive,
   throwZipPackageFailure,
+  zipPackageConstraint,
   ZipArtifactReader,
   type ArtifactEntry,
 } from "../resources/index.js";
@@ -32,10 +35,7 @@ import {
   rejectForeignZip,
   rejectModel,
 } from "./ModelFormat.js";
-import {
-  operationZipMemberCount,
-  zipMemberCountConstraint,
-} from "../config/artifactMemberCount.js";
+import { operationZipMemberCount } from "../config/artifactMemberCount.js";
 import {
   pickleFacts,
   placeTensors,
@@ -536,11 +536,35 @@ export const readPytorchZip = async (
       retain,
     );
   } catch (cause) {
-    const count =
-      cause instanceof ArtifactReaderFailure
-        ? zipMemberCountConstraint(MODEL_OPERATION, cause, memberCount)
-        : undefined;
-    if (count !== undefined) throw count;
+    if (cause instanceof ArtifactReaderFailure && cause.reason === "limit") {
+      const refusal = zipPackageConstraint(
+        MODEL_OPERATION,
+        cause,
+        memberCount,
+        fixedAllowanceOptions(
+          "The PyTorch ZIP expansion allowance (derived from the archive size)",
+          "parser",
+        ).fixedAllowance,
+      );
+      if (refusal !== undefined) throw refusal;
+      throw fixedCeilingConstraint(
+        MODEL_OPERATION,
+        "memory",
+        cause.message,
+        fixedAllowanceOptions(
+          "The PyTorch ZIP metadata read allowance",
+          "parser",
+          {
+            limit: MODEL_REPORT_BYTES,
+            unit: "bytes",
+          },
+        ).fixedAllowance,
+        {
+          cause,
+          reportedLimits: { max_metadata_read_bytes: MODEL_REPORT_BYTES },
+        },
+      );
+    }
     if (
       cause instanceof ArtifactReaderFailure &&
       cause.reason === "unavailable"

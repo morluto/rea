@@ -115,8 +115,14 @@ profile, including other packages. Check `rea --version` and rerun
 Setup refreshes the bundled skill and any older registrations.
 If Nix already removed the previous package,
 `rea setup` recognizes a saved pair of REA Node.js and CLI store paths.
-Review the proposed refresh before applying it. A custom launcher may
-need a manual update in the client.
+Preview the refresh with `rea setup --dry-run` before applying it.
+
+An older registration can also name a symlink you have since removed,
+such as `~/.local/bin/rea`. Setup leaves it alone if it cannot verify
+the launcher. If you recognize the link, restore it to the selected
+profile and run that profile's setup command, for example
+`~/.nix-profile/bin/rea setup`. Check that the client now names the
+profile command before removing the link again.
 
 Both `rea` and `rea-agents` use the packaged Node.js
 runtime and procps, including when an agent starts with a minimal search path.
@@ -210,6 +216,13 @@ your user. When you use the Home Manager profile launcher, the saved MCP
 command follows the profile across generations. After switching packages
 or returning to an earlier generation, restart the client to pick up the
 selected REA and Node runtime. Rerun setup to refresh the bundled skill.
+
+From a REA checkout, run
+`nix build --no-link -L --file nix/test-home-manager.nix vm` to test
+both Home Manager setups in a NixOS guest. The guest switches the
+managed user to a different REA package while a system copy is on the
+search path. It starts the saved MCP command before the switch, after
+the switch and after returning to the original configuration.
 
 ### Build from a checkout
 

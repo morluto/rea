@@ -73,8 +73,7 @@ const PROVIDER_VERSION = "12.2";
 const TARGET_SHA256 = createHash("sha256")
   .update(readFileSync(fixturePath))
   .digest("hex");
-const HOST_TRANSPORT: GhidraTransportKind =
-  process.platform === "win32" ? "authenticated-loopback-tcp" : "unix-socket";
+const HOST_TRANSPORT = GhidraTransport.defaultGhidraTransport(process.platform);
 
 const preExitedProcessLauncher = (options: {
   readonly output: string;
@@ -1874,7 +1873,8 @@ describe("GhidraClient cleanup and diagnostics", () => {
   it("makes double close idempotent and releases its process runtime", async () => {
     const launcher = new FixtureLauncher();
     const client = clientFor(launcher);
-    await expect(client.start()).resolves.toMatchObject({ ok: true });
+    const started = await client.start();
+    if (!started.ok) throw started.error;
 
     await Promise.all([client.close(), client.close()]);
     await client.close();

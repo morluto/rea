@@ -4,6 +4,7 @@ import type { ToolFamilyId } from "../contracts/toolFamilyIds.js";
 import { err, ok } from "../domain/result.js";
 import {
   excludedFamilyRecovery,
+  type ExcludedToolFamily,
   type McpToolLookup,
 } from "./mcpToolLookupRefusal.js";
 import { excerptEnd } from "../domain/excerpt.js";
@@ -18,6 +19,7 @@ import {
   mcpResultStringAllowance,
 } from "./toolResultEncoding.js";
 import { mcpResponseBudgetLimit } from "../config/mcpResponseBudget.js";
+import { dispatchQueuedInterrupts } from "../process/queuedInterrupts.js";
 import type { ToolResultDelivery } from "./ToolResultDelivery.js";
 import {
   DISCOVER_TOOLS,
@@ -114,7 +116,7 @@ export class ProgressiveToolCatalog {
 
   private exactNames(requested: readonly string[]) {
     const names = new Set<string>();
-    const excluded = new Set<ToolFamilyId>();
+    const excluded = new Map<ToolFamilyId, ExcludedToolFamily>();
     const issues: AnalysisInputIssue[] = [];
     let unknown = false;
     for (const [index, name] of requested.entries()) {
@@ -123,19 +125,20 @@ export class ProgressiveToolCatalog {
       if (this.inventory.has(name)) continue;
 
       const reason = this.host.disabledReason(name);
-      const family = reason?.kind === "excluded" ? reason.family : undefined;
-      if (family === undefined) unknown = true;
-      else excluded.add(family);
+      if (reason?.kind === "excluded") excluded.set(reason.family, reason);
+      else unknown = true;
       issues.push({
         path: ["names", index],
         reason: "invalid_value",
         message:
-          family === undefined ? name : `${name} needs the ${family} family.`,
+          reason?.kind === "excluded"
+            ? `${name} needs the ${reason.family} family.`
+            : name,
       });
     }
     if (issues.length === 0) return ok([...names]);
 
-    const [first, ...rest] = excluded;
+    const [first, ...rest] = excluded.values();
     const guidance = [];
     if (unknown)
       guidance.push("Search with query to find exact in-scope names.");
@@ -153,7 +156,10 @@ export class ProgressiveToolCatalog {
     );
   }
 
-  discover(input: z.infer<typeof DISCOVER_TOOLS.inputSchema>) {
+  async discover(
+    input: z.infer<typeof DISCOVER_TOOLS.inputSchema>,
+    signal: AbortSignal,
+  ) {
     const requested =
       input.names === undefined ? undefined : this.exactNames(input.names);
     if (requested?.ok === false)
@@ -166,12 +172,25 @@ export class ProgressiveToolCatalog {
       name,
       ...this.inventory.get(name)!,
     }));
+    const tools = selected.map(
+      ({ name, description, fullDescription, registered }) => ({
+        name,
+        description: names !== undefined ? fullDescription : description,
+        ...(input.load
+          ? { input_schema: this.inputSchemaFor(registered) }
+          : {}),
+      }),
+    );
     let loadedCount = 0;
+    if (input.load) {
+      await dispatchQueuedInterrupts();
+      signal.throwIfAborted();
+      for (const { registered } of selected) {
+        if (!registered.enabled) loadedCount += 1;
+      }
+    }
     for (const { registered } of this.inventory.values()) {
       if (registered.enabled) loadedCount += 1;
-    }
-    for (let i = 0; i < selected.length; i++) {
-      if (input.load && !selected[i]!.registered.enabled) loadedCount += 1;
     }
     const result: z.infer<typeof DISCOVER_TOOLS.outputSchema> = {
       profile: "hot-cold",
@@ -182,15 +201,7 @@ export class ProgressiveToolCatalog {
         names === undefined && input.offset + page.length < matches.length
           ? input.offset + page.length
           : null,
-      tools: selected.map(
-        ({ name, description, fullDescription, registered }) => ({
-          name,
-          description: names !== undefined ? fullDescription : description,
-          ...(input.load
-            ? { input_schema: this.inputSchemaFor(registered) }
-            : {}),
-        }),
-      ),
+      tools,
       next_step:
         selected.length === 0
           ? matches.length === 0
@@ -226,12 +237,14 @@ export class ProgressiveToolCatalog {
         ),
         false,
       );
-    if (input.load)
+    if (input.load) {
+      signal.throwIfAborted();
       this.host.batchChanges(() => {
         for (const { registered } of selected) {
           if (!registered.enabled) registered.enable();
         }
       });
+    }
     return {
       content: [{ type: "text" as const, text: encoded.text }],
       structuredContent: payload,

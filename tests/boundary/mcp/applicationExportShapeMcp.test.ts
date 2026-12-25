@@ -3,7 +3,7 @@ import {
   canonicalOutputSchema,
 } from "../../fixtures/canonicalOutputSchema.js";
 import { describe, expect, it, onTestFinished } from "vitest";
-import { copyFile, mkdir, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, writeFile } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { z } from "zod";
@@ -270,7 +270,6 @@ describe("application workflow MCP parity", () => {
       });
     } finally {
       await harness.close();
-      await rm(root, { recursive: true, force: true });
     }
   });
 });

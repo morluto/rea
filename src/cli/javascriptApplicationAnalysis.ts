@@ -7,14 +7,13 @@ import {
 } from "./contractCommand.js";
 import type { CliInstance } from "./types.js";
 import type { AnalysisViewRequest } from "../domain/analysisView/analysisViewRequest.js";
-import { publishCliAnalysisEvidence } from "./analysisEvidenceDelivery.js";
+import { publishCliEvidenceOutcome } from "./analysisEvidenceDelivery.js";
 import { JAVASCRIPT_APPLICATION_PROVIDER } from "../domain/investigationProviders.js";
 import { createProgressReporter } from "../ports/ProgressReporter.js";
 import { ArtifactResourceScope } from "../resources/index.js";
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import { completeProviderEvidence } from "../application/ProviderOperationExecution.js";
-import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
-import type { JsonValue } from "../domain/jsonValue.js";
+import type { AnalysisInputError } from "../domain/analysisErrorCore.js";
 import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
 import { javaScriptSourcePathsSchema } from "../domain/javascript/javascriptSourceSelection.js";
 import { parseCliJsonInput } from "./cliJsonInput.js";
@@ -23,8 +22,10 @@ import { ownCliProcessResource } from "./cliResources.js";
 import type { AnalysisCallerLifetime } from "../domain/analysisErrorBase.js";
 import { finishAnalysisCommand } from "./finishAnalysisCommand.js";
 import {
+  type CliInputFailure,
   type CliOutcome,
   cliFailureOutcome,
+  cliOutcomeFromProjection,
   cliOutcomeFromResult,
 } from "../cliLogging.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
@@ -40,7 +41,7 @@ export const cliJavaScriptSourcePaths = async (
   signal?: AbortSignal,
 ): Promise<
   | { readonly ok: true; readonly value: readonly string[] | undefined }
-  | { readonly ok: false; readonly error: JsonValue }
+  | { readonly ok: false; readonly error: CliInputFailure | AnalysisInputError }
 > => {
   if (sourcePathsJson === undefined) return { ok: true, value: sourcePath };
   const input = await parseCliJsonInput(sourcePathsJson, OPERATION, signal);
@@ -49,15 +50,13 @@ export const cliJavaScriptSourcePaths = async (
   if (!parsed.success)
     return {
       ok: false,
-      error: cliError(
-        analysisInputErrorFromIssues(
-          OPERATION,
-          parsed.error.issues.map((issue) => ({
-            ...issue,
-            path: ["source_paths_json", ...issue.path],
-          })),
-          { source_paths_json: input.value },
-        ),
+      error: analysisInputErrorFromIssues(
+        OPERATION,
+        parsed.error.issues.map((issue) => ({
+          ...issue,
+          path: ["source_paths_json", ...issue.path],
+        })),
+        { source_paths_json: input.value },
       ),
     };
   return { ok: true, value: [...(sourcePath ?? []), ...parsed.data] };
@@ -165,51 +164,37 @@ export const runCliJavaScriptApplicationAnalysis = async (
           ),
     };
   }
-  if (host.callerLifetime === "invocation") {
-    const finalized = await finishAnalysisCommand(
-      async () => result,
-      host,
-      JAVASCRIPT_APPLICATION_PROVIDER.id,
-      OPERATION,
-      signal ?? new AbortController().signal,
-      undefined,
-      {
-        recoverResolvedCleanup: () =>
-          completedBeforeCleanup?.ok ? completedBeforeCleanup.value : undefined,
-      },
-    );
-    const output = finalized.ok
-      ? finalized
-      : { ok: false as const, error: { error: CLI_ERROR, ...finalized.error } };
-    return delivery === undefined
-      ? cliOutcomeFromResult(output)
-      : publishCliAnalysisEvidence(output, {
-          ...delivery,
-          operation: OPERATION,
-          signal: signal ?? new AbortController().signal,
-        });
-  }
-  const completed = result.ok
-    ? completeProviderEvidence(result.value, signal)
-    : result;
-  const finalized = completed.ok
-    ? completed
-    : { ok: false as const, error: cliError(completed.error) };
+  const outcome =
+    host.callerLifetime === "invocation"
+      ? cliOutcomeFromProjection(
+          await finishAnalysisCommand(
+            async () => result,
+            host,
+            JAVASCRIPT_APPLICATION_PROVIDER.id,
+            OPERATION,
+            signal ?? new AbortController().signal,
+            undefined,
+            {
+              recoverResolvedCleanup: () =>
+                completedBeforeCleanup?.ok
+                  ? completedBeforeCleanup.value
+                  : undefined,
+            },
+          ),
+          CLI_ERROR,
+        )
+      : cliOutcomeFromResult(
+          result.ok ? completeProviderEvidence(result.value, signal) : result,
+          CLI_ERROR,
+        );
   return delivery === undefined
-    ? cliOutcomeFromResult(finalized)
-    : publishCliAnalysisEvidence(finalized, {
+    ? outcome
+    : publishCliEvidenceOutcome(outcome, {
         ...delivery,
-        operation: "analyze_javascript_application",
+        operation: OPERATION,
         signal: signal ?? new AbortController().signal,
       });
 };
-
-const cliError = (
-  error: Parameters<typeof projectAnalysisError>[0],
-): JsonValue => ({
-  error: CLI_ERROR,
-  ...projectAnalysisError(error),
-});
 
 export const javaScriptApplicationCliProjection = (target: string) =>
   ({
@@ -273,7 +258,7 @@ export const runJavaScriptApplicationCommand =
       cliOptions.sourcePathsJson,
       signal,
     );
-    if (!sourcePaths.ok) return cliFailureOutcome(sourcePaths.error);
+    if (!sourcePaths.ok) return cliFailureOutcome(sourcePaths.error, CLI_ERROR);
     return runCliJavaScriptApplicationAnalysis(
       {
         ...input,

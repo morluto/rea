@@ -809,10 +809,7 @@ const projectCandidateStatus = async (
             diagnostics: {},
           }
         : cloneCandidateObservation(
-            await (provider.inspectTargetSupportWithOptions?.(
-              target,
-              options,
-            ) ?? provider.inspectTargetSupport(target)),
+            await inspectCandidateTarget(provider, target, options),
           ),
     selected: false,
     capabilities: readiness.capabilities.map((capability) =>
@@ -821,6 +818,29 @@ const projectCandidateStatus = async (
     selectionSource: null,
     rejections: [],
   });
+};
+
+const inspectCandidateTarget = async (
+  provider: AnalysisProviderCandidate,
+  target: BinaryTarget,
+  options: AnalysisProviderInspectionOptions,
+): Promise<ProviderTargetSupport> => {
+  const support = await (provider.inspectTargetSupportWithOptions?.(
+    target,
+    options,
+  ) ?? provider.inspectTargetSupport(target));
+  if (
+    support.status !== "supported" ||
+    target.functionBounds === undefined ||
+    provider.acceptsFunctionBounds === true
+  )
+    return support;
+  return {
+    status: "unsupported",
+    code: "function_bounds_unsupported",
+    reason: `${provider.identity().name} cannot take caller-supplied function bounds. Omit function_bounds_path to let it find functions itself.`,
+    diagnostics: support.diagnostics,
+  };
 };
 
 const selectedResult = (

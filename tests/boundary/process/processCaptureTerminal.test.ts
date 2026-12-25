@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -55,38 +55,34 @@ itWithCaptureCapability(
         'await writeFile("state.txt", "created");',
       ].join("\n"),
     );
-    try {
-      const result = await captureProcessScenario(
-        processScenarioSchema.parse({
-          executable: process.execPath,
-          arguments: [script],
-          working_directory: root,
-          environment: { CAPTURE_VALUE: "caller-selected" },
-          filesystem_observation_paths: ["."],
-        }),
-        undefined,
-        process.platform,
-      );
-      if (!result.ok) throw result.error;
-      expect(result.value.frames.map(({ data }) => data).join("")).toContain(
-        "value:caller-selected",
-      );
-      expect(result.value.files_after).toContainEqual(
-        expect.objectContaining({ path: "root_0:state.txt" }),
-      );
-      expect(result.value.filesystem_effects).toContainEqual(
-        expect.objectContaining({
-          status: "created",
-          path: "root_0:state.txt",
-        }),
-      );
-      expect(result.value.cleanup).toMatchObject({
-        owned_process_group: "verified",
-        temporary_root: "removed",
-      });
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
+    const result = await captureProcessScenario(
+      processScenarioSchema.parse({
+        executable: process.execPath,
+        arguments: [script],
+        working_directory: root,
+        environment: { CAPTURE_VALUE: "caller-selected" },
+        filesystem_observation_paths: ["."],
+      }),
+      undefined,
+      process.platform,
+    );
+    if (!result.ok) throw result.error;
+    expect(result.value.frames.map(({ data }) => data).join("")).toContain(
+      "value:caller-selected",
+    );
+    expect(result.value.files_after).toContainEqual(
+      expect.objectContaining({ path: "root_0:state.txt" }),
+    );
+    expect(result.value.filesystem_effects).toContainEqual(
+      expect.objectContaining({
+        status: "created",
+        path: "root_0:state.txt",
+      }),
+    );
+    expect(result.value.cleanup).toMatchObject({
+      owned_process_group: "verified",
+      temporary_root: "removed",
+    });
   },
   20_000,
 );

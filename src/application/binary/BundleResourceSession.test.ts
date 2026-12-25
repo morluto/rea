@@ -8,6 +8,7 @@ import {
 } from "../../ports/AnalysisProvider.js";
 import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
 import { ProviderCleanupError } from "../../domain/providerCleanupError.js";
+import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { err, ok } from "../../domain/result.js";
 import { releaseOwnedCleanup } from "../../../tests/support/cleanupRelease.js";
 
@@ -54,7 +55,8 @@ it("retains both child close failures when a resource owner rejects", async () =
   expect((failures[1] as Error).cause).toBe(nativeCause);
 });
 
-it("reports the first mixed child failure before awaiting the other owner and retries both", async () => {
+it("reports a rejected child close before awaiting its peer and only retries the unfinished owner", async () => {
+  const artifactCause = new Error("artifact close rejected");
   let artifactCloseAttempts = 0;
   let nativeCloseAttempts = 0;
   let nativeCloseStarted!: () => void;
@@ -76,13 +78,8 @@ it("reports the first mixed child failure before awaiting the other owner and re
     }),
     close: async () => {
       artifactCloseAttempts += 1;
-      return artifactCloseAttempts === 1
-        ? err(
-            new ProviderCleanupError(identity.id, ["artifact-reader"], {
-              reason: "artifact owner remains open",
-            }),
-          )
-        : { ok: true, value: null };
+      if (artifactCloseAttempts === 1) throw artifactCause;
+      return ok(null);
     },
   };
   const native: AnalysisClient = {
@@ -103,15 +100,30 @@ it("reports the first mixed child failure before awaiting the other owner and re
   const closing = combined.close({
     onCleanupFailure: cleanupFailureObserved,
   });
-  await Promise.all([nativeStarted, failureObserved]);
+  const [, observed] = await Promise.all([nativeStarted, failureObserved]);
   releaseNativeClose();
   const first = await closing;
   if (first.ok) throw new Error("Expected mixed close failure");
-  expect(first.error.cleanupIncomplete).toBe(true);
+  expect(observed).toBe(first.error);
+  expect(first.error.cause).toBe(artifactCause);
+  expect(projectAnalysisError(first.error)).toMatchObject({
+    code: "cleanup_incomplete",
+    details: { cleanup: "incomplete", resources: ["provider-client"] },
+  });
 
-  expect(await combined.close()).toMatchObject({ ok: true });
-  expect(artifactCloseAttempts).toBe(2);
-  expect(nativeCloseAttempts).toBe(2);
+  expect(await combined.close()).toEqual(ok(null));
+  const projected = projectAnalysisError(first.error);
+  expect({
+    artifactCloseAttempts,
+    nativeCloseAttempts,
+    incomplete: first.error.cleanupIncomplete,
+    projectedCleanup: projected.details?.cleanup,
+  }).toEqual({
+    artifactCloseAttempts: 2,
+    nativeCloseAttempts: 1,
+    incomplete: false,
+    projectedCleanup: undefined,
+  });
 });
 
 it("updates retained cleanup facts as the two child owners release independently", async () => {

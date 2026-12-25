@@ -418,3 +418,46 @@ it("reserves the AVM2 name and charges quoted private labels", () => {
       .reconstruction.status,
   ).toBe("unsupported");
 });
+
+it.each([
+  [0x5e, 0x61, "findproperty", "setproperty"],
+  [0x5d, 0x68, "findpropstrict", "initproperty"],
+] as const)(
+  "keeps the value before receiver lookup %#",
+  (lookup, write, find, store) => {
+    const code = [0xd0, 0x46, 1, 0, lookup, 2, 0x2b, write, 2, 0x47];
+    const budget = new Budget(4096);
+    expect(privateField(code, budget)).toEqual({
+      status: "inferred",
+      source: [
+        'var operand6_0 = AVM2.callproperty(this, AVM2.privateName(1, 1, "a\\"b"));',
+        `AVM2.${store}(AVM2.${find}(2), AVM2.privateName(2, 2, "a\\"b"), operand6_0);`,
+      ].join("\n"),
+    });
+    expect(privateField(code, new Budget(budget.used - 1)).status).toBe(
+      "limited",
+    );
+  },
+);
+
+it("saves the local before a namespace search and checks the temporary name", () => {
+  const code = [0xd1, 0x5e, 1, 0x2b, 0x61, 1, 0x47];
+  expect(method(code, lookup).reconstruction).toEqual({
+    status: "inferred",
+    source:
+      'var operand3_0 = arg1;\nAVM2.setproperty(AVM2.findproperty(1), 1, "draw", operand3_0);',
+  });
+  expect(
+    method(code, { ...lookup, parameter: "operand3_0" }).reconstruction.status,
+  ).toBe("unsupported");
+});
+
+it.each([
+  [0xd0, 0x5e, 2, 0x2b, 0x61, 1, 0x47],
+  [0xd0, 0x5e, 2, 0x2b, 0x02, 0x61, 2, 0x47],
+  [0xd0, 0x5e, 2, 0x2b, 0x4f, 2, 1, 0x47],
+  [0x5e, 1, 0x5e, 2, 0x2b, 0x61, 2, 0x47],
+  [0x26, 0x12, 6, 0, 0, 0xd0, 0x5e, 2, 0x2b, 0x61, 2, 0x47],
+])("declines an ambiguous or nonadjacent receiver swap %#", (...code) => {
+  expect(privateField(code).status).toBe("unsupported");
+});

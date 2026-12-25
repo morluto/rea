@@ -1,11 +1,5 @@
 import { createHash } from "node:crypto";
-import {
-  access,
-  readFile,
-  rm,
-  writeFile,
-  type FileHandle,
-} from "node:fs/promises";
+import { access, readFile, writeFile, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 
@@ -118,7 +112,6 @@ describe("safe artifact output close failures", () => {
         } finally {
           if (failedHandle !== undefined && failedHandle.fd !== -1)
             await recover?.();
-          await rm(parent, { recursive: true, force: true });
         }
       }
     },

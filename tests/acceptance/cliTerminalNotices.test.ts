@@ -28,11 +28,12 @@ workspaceCliTest.skipIf(process.platform === "win32")(
     const run = async (
       arguments_: readonly string[],
       stderrContains?: string,
+      overrides: Readonly<Record<string, string>> = {},
     ) => {
       const result = await cli.run({
         arguments: arguments_,
         cwd: workspace.root,
-        environment,
+        environment: { ...environment, ...overrides },
         terminal: true,
       });
       expect(result.exitCode, result.stderr).toBe(0);
@@ -43,6 +44,9 @@ workspaceCliTest.skipIf(process.platform === "win32")(
     const entropy = ["inspect-byte-entropy", workspace.path("sample.bin")];
     const notice = "Update available for rea-agents:";
     expect(await run(entropy)).toContain(notice);
+    expect(
+      await run(entropy, undefined, { NPM_CONFIG_UPDATE_NOTIFIER: "false" }),
+    ).not.toContain(notice);
     expect(await run([...entropy, "--full-output"])).toContain(notice);
     for (const flags of [[], ["--full-output"], ["--token-limit", "10"]]) {
       const output = await run([
