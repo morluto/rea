@@ -3,7 +3,10 @@ import {
   SWF_CLIP_EVENTS,
   type SwfScriptMetadata,
 } from "./formatMetadata/swfMetadata.js";
-import { afterMatrix } from "./swfDisplayFields.js";
+import {
+  afterColorTransformWithAlpha,
+  afterMatrix,
+} from "./swfDisplayFields.js";
 
 type Clip = NonNullable<SwfScriptMetadata["clip"]>;
 
@@ -44,10 +47,8 @@ const actionsOffset = (
   let at = start;
   if (flags & 4) at = afterMatrix(reader.bytes, at);
   if (flags & 8) {
-    const first = reader.u8(at);
-    const width = (first >> 2) & 15;
-    const groups = (first >> 7) + ((first >> 6) & 1);
-    at += Math.ceil((6 + 4 * width * groups) / 8);
+    at = afterColorTransformWithAlpha(reader.bytes, at);
+    if (at < 0) return -1;
   }
   if (flags & 16) at += 2;
   if (flags & 32) {

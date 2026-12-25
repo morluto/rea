@@ -472,6 +472,52 @@ describe("CLI startup imports", () => {
     expect(imports).toEqual(new Set(["artifact-session"]));
   });
 
+  it("refuses closed, cancelled and unavailable IDA calls without loading input contracts", async () => {
+    const resolved = await resolvedPackages(
+      evaluate(`
+      import assert from "node:assert/strict";
+      import { IdaSessionClient } from "./dist/ida/IdaSessionClient.js";
+      const client = new IdaSessionClient({ protocol: "native", mode: "attached" }, {}, { close: async () => {} });
+      const refusal = async (operation, signal) => (await client.execute(operation, {}, { signal })).error?._tag;
+      assert.equal(await refusal("list_documents", AbortSignal.abort()), "AnalysisCancelledError");
+      assert.equal(await refusal("read_bytes"), "AnalysisCapabilityUnavailableError");
+      assert.equal(await refusal("resolve_containing_procedure"), "AnalysisCapabilityUnavailableError");
+      assert.equal((await client.close()).ok, true);
+      assert.equal(await refusal("list_documents"), "AnalysisProtocolError");
+    `),
+      [
+        ...DEFERRED_IMPORTS,
+        { name: "ida-input", path: "/dist/ida/IdaInput.js" },
+      ],
+    );
+    expect(resolved).not.toContain("ida-input");
+    expect(resolved).not.toContain("tool-contracts");
+  });
+
+  it("checks one-shot input and a missing target without loading the full catalog", async () => {
+    const target = join(
+      await createTestTempDirectory("rea-startup-target-"),
+      "missing.exe",
+    );
+    const resolved = await resolvedPackages(
+      evaluate(`
+        import assert from "node:assert/strict";
+        import { createDirectAnalysis } from "./dist/composition/directAnalysis.js";
+        const analysis = createDirectAnalysis({});
+        const inspect = input => analysis.runDirectAnalysis(
+          ${JSON.stringify(target)}, "inspect_native_load_image", input, { providerId: "ghidra" },
+        );
+        const invalid = await inspect({ detail: "summary" });
+        assert.equal(invalid.error?._tag, "AnalysisInputError");
+        const missing = await inspect({});
+        assert.equal(missing.error?._tag, "BinaryTargetError");
+      `),
+    );
+    expect(resolved).toContain("direct-analysis");
+    expect(resolved).toContain("binary-composition");
+    expect(resolved).not.toContain("tool-contracts");
+  });
+
   it("loads native provider composition when a provider operation is called", async () => {
     const resolved = await resolvedPackages(
       evaluate(

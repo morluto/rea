@@ -13,7 +13,6 @@
   "src/application/Utf8JsonInput.ts": 1,
   "src/application/apiContract/ApiContractRead.ts": 1,
   "src/application/binaryDiagnostics/ByteEntropyService.ts": 1,
-  "src/application/desktop/DesktopBuildSolves.ts": 1,
   "src/application/environment/environmentState.ts": 1,
   "src/application/environment/environmentStateAnswer.ts": 1,
   "src/application/environment/environmentStateStore.ts": 2,

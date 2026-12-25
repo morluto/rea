@@ -298,8 +298,10 @@ It also builds Home Manager activation packages with REA disabled, enabled
 and overridden. Run that check separately with `nix build --no-link -L
 --file nix/test-home-manager.nix`. Add `vm` at the end to run the activation
 test in a separate offline NixOS guest. The guest user enables REA, runs
-setup, disables REA and reactivates the original generation. The saved
-MCP command must work again without rewriting the client configuration.
+setup, disables REA and reactivates the original generation. The user then
+switches to an override with different REA and Node store paths and back.
+Each active generation must run the saved MCP command without rewriting
+the client configuration.
 A second user gets REA through the NixOS Home Manager module with
 `home-manager.useUserPackages`. The test runs the saved MCP command from
 that user’s profile without relying on `PATH` and confirms that REA stays
