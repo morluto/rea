@@ -56,6 +56,7 @@ export const PE_OVERLAY_LEADING_FORMATS = [
   "game-boy-rom",
   "gba-rom",
   "nds",
+  "java-serialization",
   "lua-bytecode",
   "mega-drive-rom",
   "n64-rom",

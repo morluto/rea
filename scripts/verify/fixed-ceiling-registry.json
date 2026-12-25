@@ -160,6 +160,16 @@
       "reason": "Bounds aggregate UTF-8 bytes of expanded FNT member paths (16 MiB) before allocation so 61,440 files under deep prefixes cannot expand an 8 MiB FNT into gigabytes of retained path strings."
     }
   },
+  "src/artifacts/JavaSerializationArtifactReader.ts": {
+    "\"The Java serialization stream byte ceiling\"": {
+      "class": "representation",
+      "reason": "Bounds the stream (64 MiB) because its grammar can only be walked from the start with earlier handles available."
+    },
+    "\"The Java serialization handle allowance\"": {
+      "class": "representation",
+      "reason": "Bounds assigned handles (1,048,576) so a stream of tiny values cannot retain an unbounded handle table."
+    }
+  },
   "src/artifacts/PositionalArtifactReader.ts": {
     "allowance.fixedAllowance.name": {
       "class": "forwarding",

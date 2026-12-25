@@ -201,6 +201,8 @@
 
 - Report nonzero bytes in Android super geometry padding and the raw image's reserved area as unknown coverage while keeping the listed partitions. [#24068](https://github.com/morluto/rea/issues/24068).
 
+- Inspect Java Object Serialization streams: class descriptors, `serialVersionUID` values, fields and handle references, without loading any class. [#3696](https://github.com/morluto/rea/issues/3696).
+
 - Report bytes after an Android super template's metadata as unknown coverage while keeping the listed partitions. [#23406](https://github.com/morluto/rea/issues/23406). Thanks @PCTEJA.
 
 - List Android super images whose metadata names a Virtual A/B `-cow` partition instead of refusing the image or losing that slot. [#23532](https://github.com/morluto/rea/pull/23532). Thanks @Plastic-time.

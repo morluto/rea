@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 
 import { amigaLoadFile } from "../../../../src/domain/amigaHunk.fixture.js";
+import { JDK_LINKED_HASH_MAP_STREAM } from "../../../../src/domain/java/javaSerialization.fixture.js";
 import { im4p } from "../../../../src/domain/apple/image4.fixture.js";
 import { applePefContainer } from "../../../../src/domain/apple/pef.fixture.js";
 import { bfltFile } from "../../../../src/domain/bfltExecutable.fixture.js";
@@ -275,6 +276,20 @@ it("inventories an Amiga Hunk load file without a follow-up probe", async () => 
   expect(await inspect(path)).toEqual({
     format: "amiga-hunk",
     subject: "amiga-hunk",
+    probes: [],
+  });
+});
+
+it("inventories a Java serialization stream without a follow-up probe", async () => {
+  const directory = await createTestTempDirectory("rea-standalone-format-");
+  const path = await writeBytes(
+    "session.ser",
+    () => JDK_LINKED_HASH_MAP_STREAM,
+  )(directory);
+
+  expect(await inspect(path)).toEqual({
+    format: "java-serialization",
+    subject: "java-serialization",
     probes: [],
   });
 });

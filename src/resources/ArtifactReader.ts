@@ -228,6 +228,7 @@ export interface ArtifactReader {
     | "game-boy-rom"
     | "gba-rom"
     | "nds"
+    | "java-serialization"
     | "lua-bytecode"
     | "mega-drive-rom"
     | "n64-rom"
