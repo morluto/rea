@@ -4,7 +4,7 @@
 
 - Stop building an MCP summary if the request is cancelled after its producer finishes. The completed Evidence remains recoverable. [#1065](https://github.com/morluto/rea/issues/1065).
 
-- Require an observed OS build for the rollback fixture verifier to pass. A blank build leaves the file and process cleanup results available. [#382](https://github.com/morluto/rea/issues/382).
+- Require an observed OS build for the rollback fixture verifier to pass. A blank build or a nonzero exit from the macOS build probe leaves the file and process cleanup results available. [#382](https://github.com/morluto/rea/issues/382).
 
 - List the code that uses an Objective-C `@"literal"` in `trace_feature` and `rea trace`. Before, the trace stopped at the data record between the code and the text. [#5344](https://github.com/morluto/rea/issues/5344).
 - Stop JavaScript application analysis during HTML parsing and script discovery when the client cancels, and retain observations from completed files.
