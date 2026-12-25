@@ -29,6 +29,11 @@ export const registerJvmDebugMetadataCommands = (
       jsonText: ["jar_class"],
       fields: {
         path: { description: "Local JVM class or JAR file" },
+        method_limit: { description: "Maximum matching methods per page" },
+        row_limit: { description: "Maximum rows per method debug table" },
+        extension_limit: {
+          description: "Maximum SourceDebugExtension bytes per page",
+        },
       },
     },
     inspectWithService(
