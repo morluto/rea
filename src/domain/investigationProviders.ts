@@ -273,6 +273,12 @@ export const FIRMWARE_VECTOR_TABLE_PROVIDER = Object.freeze({
   version: "1",
 } as const);
 
+export const EVM_PROXY_PROVIDER = Object.freeze({
+  id: "rea-evm-proxy",
+  name: "REA offline EVM proxy reader",
+  version: "1",
+} as const);
+
 export const SOLIDITY_METADATA_BINDING_PROVIDER = Object.freeze({
   id: "rea-solidity-metadata",
   name: "REA offline Solidity metadata verifier",
