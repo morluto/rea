@@ -436,6 +436,8 @@
 
 - Skip formatting selected MCP Evidence views after cancellation reaches delivery. The retained view and its parent remain available.
 
+- Stop grouping retained JavaScript observations when an MCP caller cancels a fact-group request. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Avoid adding listeners to closed provider pipes when cleanup needs another attempt.
 
 - Stop encoding a retained Evidence resource when its MCP read is cancelled. The record stays available for another read.

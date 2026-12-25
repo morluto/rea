@@ -25,7 +25,10 @@ import {
   type AnalysisViewRequest,
   type InspectAnalysisViewInput,
 } from "../../domain/analysisView/analysisViewRequest.js";
-import { prepareAnalysisViewProjection } from "../../domain/analysisView/analysisView.js";
+import {
+  prepareAnalysisViewProjection,
+  prepareJavaScriptFactGroupsProjector,
+} from "../../domain/analysisView/analysisView.js";
 import { admitAnalysisViewParent } from "../../domain/analysisView/analysisViewProjection.js";
 import { prepareEvidenceJsonProjector } from "../../domain/analysisView/evidenceJsonView.js";
 import { formatRecordPageSource } from "../../domain/analysisView/artifactInventoryView.js";
@@ -322,13 +325,18 @@ const projectInterruptibleAnalysisView = async (
     readonly preserveParent?: boolean;
   },
 ): Promise<Result<Evidence, AnalysisError>> => {
-  if (input.view.kind !== "evidence-json" || signal === undefined)
+  const view = input.view;
+  if (
+    signal === undefined ||
+    (view.kind !== "evidence-json" && view.kind !== "javascript-fact-groups")
+  )
     return projectReadyAnalysisView(input, lookup, budgetBytes);
-  const projection = prepareAnalysisViewProjection(input.view);
+  const projection = prepareAnalysisViewProjection(view);
   const resolved = resolveAnalysisViewSource(input, lookup, projection);
   if (!resolved.ok) return resolved;
   const parent = resolved.value;
-  const admitted = admitAnalysisViewParent(analysisViewParentOf(parent));
+  const viewParent = analysisViewParentOf(parent);
+  const admitted = admitAnalysisViewParent(viewParent);
   if (!admitted.ok) return admitted;
   const cancelled = () =>
     err(
@@ -337,17 +345,22 @@ const projectInterruptibleAnalysisView = async (
       }),
     );
   if (signal.aborted) return cancelled();
-  const steps = prepareEvidenceJsonProjector(parent, input.view, budgetBytes);
+  const steps =
+    view.kind === "evidence-json"
+      ? prepareEvidenceJsonProjector(parent, view, budgetBytes)
+      : prepareJavaScriptFactGroupsProjector(viewParent, view);
   try {
     let step = steps.next();
     while (!step.done) {
-      await setImmediate();
+      if (view.kind === "evidence-json") await setImmediate();
+      else await dispatchQueuedInterrupts();
       if (signal.aborted) return cancelled();
       step = steps.next();
     }
+    if (signal.aborted) return cancelled();
     return projectResolvedAnalysisView(
       input,
-      { ...projection, project: step.value },
+      { ...projection, project: step.value ?? projection.project },
       parent,
       { budgetBytes },
     );
