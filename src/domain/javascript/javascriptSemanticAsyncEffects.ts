@@ -33,6 +33,7 @@ import {
 } from "./javascriptSemanticEffectLog.js";
 import { createGlobalReferenceReader } from "./javascriptSemanticAmbientWrites.js";
 import { semanticGlobalCodeSites } from "./javascriptSemanticEffectRecord.js";
+import { javaScriptRuntimeContext } from "./javascriptSourceParser.js";
 import { range } from "./javascriptStaticAnalysisHelpers.js";
 import {
   builtinDataEffectCallablePath,
@@ -423,6 +424,19 @@ const schedulesWithNonFunctionCallback = (
     seen.add(binding.bindingId);
     const initializer = semanticStableInitializer(binding, state);
     if (initializer === undefined || initializer.projection.length !== 0)
+      return false;
+    if (
+      binding.declarationKinds.has("var") &&
+      state.scopesById.get(binding.scopeId)?.kind === "program" &&
+      javaScriptRuntimeContext(state.program) === "unknown"
+    )
+      return false;
+    const read = semanticBindingAtRead(binding, value, state);
+    if (
+      !read.hasDefiniteInitializer ||
+      read.binding.initializers[0] !== initializer ||
+      read.binding.referenceInitializers.length !== 0
+    )
       return false;
     value = unwrapJavaScriptExpression(initializer.node).node;
   }

@@ -1,5 +1,7 @@
 import { expect, it } from "vitest";
 
+import { analyzeCommonJsSemanticFixture } from "../../../tests/fixtures/javascriptCommonJsAnalysis.js";
+
 import { analyzeJavaScriptSemantics } from "./javascriptSemanticAnalysis.js";
 
 const nodeTimersCalls = (call: string) =>
@@ -173,4 +175,29 @@ it.each([
 it("still drops a global callback when no eval can shadow it", () => {
   expect(sloppyTimersCalls(`setTimeout(undefined, 0)`)).toEqual([]);
   expect(sloppyTimersCalls(`setTimeout(NaN, 0)`)).toEqual([]);
+});
+
+it("keeps a Node timer when its callback captures the CommonJS wrapper require", () => {
+  const calls = (alias: string) =>
+    analyzeCommonJsSemanticFixture(`
+      const { setTimeout } = require("node:timers");
+      ${alias}
+      setTimeout(callback, 0, "node:path");
+    `).timerOperations.map(({ kind, method }) => ({ kind, method }));
+  expect(calls('const callback = require; var require = "code";')).toEqual([
+    { kind: "schedule", method: "setTimeout" },
+  ]);
+  expect(calls('var require = "code"; const callback = require;')).toEqual([]);
+});
+
+it("keeps a Node timer when a classic script can change its global var", () => {
+  const calls = (decl: string) =>
+    analyzeJavaScriptSemantics(`
+      const { setTimeout } = require("node:timers");
+      ${decl} callback = "code";
+      globalThis.callback = () => {};
+      setTimeout(callback, 0);
+    `).timerOperations.map(({ kind, method }) => ({ kind, method }));
+  expect(calls("var")).toEqual([{ kind: "schedule", method: "setTimeout" }]);
+  expect(calls("const")).toEqual([]);
 });
