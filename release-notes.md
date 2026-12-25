@@ -2332,6 +2332,7 @@
 * **build:** avoid comparing retained schemas against the full union ([#23380](https://github.com/morluto/rea/issues/23380)) ([a6362a5](https://github.com/morluto/rea/commit/a6362a5c321510e7a2ceccb6057c88d7d70b9a39))
 * **build:** filter runtime transforms before crossing into JavaScript ([#23374](https://github.com/morluto/rea/issues/23374)) ([134e624](https://github.com/morluto/rea/commit/134e6247e1ed99850db759f6ef18756746015ba2))
 * **build:** reuse loaded modules when recording CLI and MCP metadata ([#23379](https://github.com/morluto/rea/issues/23379)) ([fcd0f96](https://github.com/morluto/rea/commit/fcd0f9671e465a7591c76754a2cb4fd778783fff))
+* **build:** reuse matching module transforms across runtime bundles ([#24145](https://github.com/morluto/rea/issues/24145)) ([edb2ae5](https://github.com/morluto/rea/commit/edb2ae55be20fed547df2a3ea53471b72dbf4861))
 * **build:** run dependency checks directly in build and check hooks ([#23910](https://github.com/morluto/rea/issues/23910)) ([77c6a75](https://github.com/morluto/rea/commit/77c6a75faee200cc5c1de2f69ea2dbf437be59b1))
 * **build:** share runtime emit across hosts and check types separately ([bcba510](https://github.com/morluto/rea/commit/bcba51036aa2c7939aef9e5394bad0e51d828345))
 * **build:** skip duplicate type checking and reuse the Linux build on Windows ([#19311](https://github.com/morluto/rea/issues/19311)) ([bcba510](https://github.com/morluto/rea/commit/bcba51036aa2c7939aef9e5394bad0e51d828345))
