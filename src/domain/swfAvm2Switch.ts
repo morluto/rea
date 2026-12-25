@@ -183,7 +183,7 @@ export class Avm2Switch {
       next === undefined &&
       this.#exit === undefined &&
       input.offset === this.#end &&
-      target === this.parent.#continuation &&
+      target === this.parent.#exit?.target &&
       (!this.#deadExit || this.#deadExit.target === source.offset)
     ) {
       this.#closeArm();

@@ -1181,28 +1181,36 @@ const fallsToOuterBreak = (last: number[], delta = last.length) => [
   ...last,
 ];
 
-it("closes an inner assignment at the enclosing break confirmed by another case", () => {
-  expect(infer(sharesOuterBreak(fallsToOuterBreak([0xc2, 1])))).toEqual({
-    status: "inferred",
-    source: [
-      "switch (arg1) {",
-      "  default:",
-      "    break;",
-      "  case 0:",
-      "    switch (arg1) {",
-      "      default:",
-      "        return true;",
-      "      case 0:",
-      "        arg1 = int(int(arg1) + 1);",
-      "    }",
-      "    break;",
-      "  case 1:",
-      "    break;",
-      "}",
-      "return arg1;",
-    ].join("\n"),
-  });
-});
+it.each([
+  [[0xd1, 0x48], ["return arg1;"]],
+  [[0x47], []],
+])(
+  "closes the inner assignment at a verified enclosing break %#",
+  (tail, continuation) => {
+    expect(
+      infer(sharesOuterBreak(fallsToOuterBreak([0xc2, 1]), 4, tail)),
+    ).toEqual({
+      status: "inferred",
+      source: [
+        "switch (arg1) {",
+        "  default:",
+        "    break;",
+        "  case 0:",
+        "    switch (arg1) {",
+        "      default:",
+        "        return true;",
+        "      case 0:",
+        "        arg1 = int(int(arg1) + 1);",
+        "    }",
+        "    break;",
+        "  case 1:",
+        "    break;",
+        "}",
+        ...continuation,
+      ].join("\n"),
+    });
+  },
+);
 
 it("keeps a label on the enclosing jump after another case continues", () => {
   const inner = [0xd1, ...table(8, 16), ...jump(14), ...jump(0)];
@@ -1234,6 +1242,10 @@ it.each([
   sharesOuterBreak(fallsToOuterBreak([0xc2, 1], 1)),
   sharesOuterBreak(fallsToOuterBreak([0xc2, 1], 3)),
   sharesOuterBreak(fallsToOuterBreak([0xc2, 1]), 3),
+  sharesOuterBreak(fallsToOuterBreak([0xc2, 1]), 3, [0x47]),
+  sharesOuterBreak(fallsToOuterBreak([0xc2, 1], 1), 4, [0x47]),
+  sharesOuterBreak(fallsToOuterBreak([0xd1]), 4, [0x47]),
+  sharesOuterBreak(fallsToOuterBreak([0xc2, 1]), 4, [0x48]),
   sharesOuterBreak(fallsToOuterBreak([0xd1])),
   sharesOuterBreak([...fallsToOuterBreak([0xc2, 1]), ...jump(8)]),
   cases([...fallsToOuterBreak([0xc2, 1]), ...jump(2)]),
