@@ -16,10 +16,7 @@ import type {
   ExecutionOptions,
   RetainedResourceScope,
 } from "../../ports/AnalysisProvider.js";
-import {
-  type ArtifactResourceScope,
-  translateArtifactFailure,
-} from "../../resources/index.js";
+import { translateArtifactFailure } from "../../resources/index.js";
 import type { InspectArtifactDirectory } from "../../ports/artifacts/ArtifactDirectoryInspectionPort.js";
 import type { DirectAnalysisDependencies } from "../DirectAnalysisDependencies.js";
 import {
@@ -85,17 +82,12 @@ export const executeArtifactPathInspection = async (
       managedAnalysisCleanupFailure,
       retained === undefined
         ? undefined
-        : (error, close) =>
-            retained.retain(
-              { close, cleanupResources: error.cleanupResources },
-              `artifact inspection session for ${path}`,
-            ),
+        : {
+            scope: retained,
+            resource: `artifact inspection session for ${path}`,
+          },
     );
   });
-
-export const retainedInArtifactScope = (
-  scope: ArtifactResourceScope,
-): RetainedResourceScope => scope.forCloseOwners();
 
 export const inventoryArtifactPath = async (
   dependencies: ArtifactPathInspectionDependencies,

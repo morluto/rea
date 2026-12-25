@@ -10,7 +10,10 @@ import { jsonValueSchema, type JsonValue } from "../domain/jsonValue.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { err, ok, type Result } from "../domain/result.js";
-import type { AnalysisExecution } from "../ports/AnalysisProvider.js";
+import type {
+  AnalysisExecution,
+  RetainedResourceScope,
+} from "../ports/AnalysisProvider.js";
 import type { BinarySessionPort } from "./binary/BinarySessionPort.js";
 import {
   analysisErrorWithCloseRejection,
@@ -49,26 +52,37 @@ export const directAnalysisCleanupFailure = (
 export const withSessionCleanup = async <Value, CleanupFailure = Value>(
   session: Pick<BinarySessionPort, "close">,
   operation: () => Promise<Value>,
-  onCleanupFailure: (value: Value, error: AnalysisError) => CleanupFailure,
-  retainCleanup?: (error: AnalysisError, retry: () => Promise<void>) => void,
+  onCleanupFailure: (
+    value: Value,
+    error: AnalysisError,
+    release?: AnalysisCleanupRelease,
+  ) => CleanupFailure,
+  retained?: {
+    readonly scope: RetainedResourceScope;
+    readonly resource: string;
+  },
 ): Promise<Value | CleanupFailure> => {
   const release =
-    retainCleanup === undefined ? undefined : new AnalysisCleanupRelease();
+    retained === undefined ? undefined : new AnalysisCleanupRelease();
   const close = async () => {
+    let closed: Awaited<ReturnType<typeof session.close>>;
     try {
-      const closed = await session.close();
-      if (closed.ok) release?.confirm();
-      return closed;
+      closed = await session.close();
     } catch (cause: unknown) {
-      if (cause instanceof AnalysisError) return err(cause);
-      const failure = new ProviderCleanupError(
-        "rea",
-        ["binary-session"],
-        { reason: "binary session close rejected unexpectedly" },
-        { cause },
+      closed = err(
+        cause instanceof AnalysisError
+          ? cause
+          : new ProviderCleanupError(
+              "rea",
+              ["binary-session"],
+              { reason: "binary session close rejected unexpectedly" },
+              { cause },
+            ),
       );
-      return err(release?.bind(failure) ?? failure);
     }
+    if (closed.ok) release?.confirm();
+    else release?.bindUnowned(closed.error);
+    return closed;
   };
   let outcome: Result<Value, unknown>;
   try {
@@ -77,11 +91,25 @@ export const withSessionCleanup = async <Value, CleanupFailure = Value>(
     outcome = err(cause);
   }
   const closed = await close();
-  if (!closed.ok)
-    retainCleanup?.(closed.error, async () => {
-      const retried = await close();
-      if (!retried.ok) throw retried.error;
-    });
+  if (!closed.ok && retained !== undefined) {
+    let failure = closed.error;
+    retained.scope.retain(
+      {
+        get cleanupResources() {
+          const resources = failure.cleanupResources;
+          return resources.length === 0 ? undefined : resources;
+        },
+        async close() {
+          const retried = await close();
+          if (!retried.ok) {
+            failure = retried.error;
+            throw failure;
+          }
+        },
+      },
+      retained.resource,
+    );
+  }
   if (!outcome.ok) {
     if (!closed.ok)
       throw new AggregateError(
@@ -93,7 +121,7 @@ export const withSessionCleanup = async <Value, CleanupFailure = Value>(
   }
   return closed.ok
     ? outcome.value
-    : onCleanupFailure(outcome.value, closed.error);
+    : onCleanupFailure(outcome.value, closed.error, release);
 };
 
 const failedFinalization = (
@@ -125,9 +153,14 @@ const failedFinalization = (
 export const managedAnalysisCleanupFailure = (
   result: Result<AnalysisExecution, AnalysisError>,
   error: AnalysisError,
-): Result<AnalysisExecution, AnalysisError> =>
-  err(
-    result.ok
-      ? failedFinalization(error, jsonValueSchema.parse(result.value))
-      : analysisErrorWithCloseRejection(result.error, error),
-  );
+  release?: AnalysisCleanupRelease,
+): Result<AnalysisExecution, AnalysisError> => {
+  const failure = result.ok
+    ? failedFinalization(error, jsonValueSchema.parse(result.value))
+    : analysisErrorWithCloseRejection(result.error, error);
+  if (release !== undefined && !error.cleanupIncomplete) {
+    release.bind(failure);
+    if (!result.ok) withInheritedCleanupOwnership(failure, result.error);
+  }
+  return err(failure);
+};
