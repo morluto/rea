@@ -1779,6 +1779,14 @@ is `unavailable` with a reason when ownership could not be revalidated, or
 at that bounded check. These are historical snapshots, not live process
 inventories, and do not claim that no short-lived descendant existed.
 
+`binary_session.analysis_activity` reports admitted Ghidra and Hopper queue
+requests. For a busy provider, `active` gives the bridge request ID, operation,
+elapsed milliseconds and caller state. `queued_requests` counts other requests
+waiting behind it. A cancelled Ghidra caller can remain visible until its
+request and cancellation cleanup settle. Check the session again before
+retrying. An idle queue says nothing about startup or shutdown. A session with
+no reporting provider shows `not_observed`.
+
 An open target can outlive its Ghidra Program. When cancelling an active
 request forces a reset, both `binary_session` details include
 `analysis_run.provider_session_resets`. Compare `count` for the same
@@ -2587,7 +2595,8 @@ when both are omitted, storage is not compared.
 (`pyinstaller-entry`), Node SEA members (`node-sea-entry`),
 UBI volumes (`ubi-volume`), ESP image segments (`esp-image-segment`), DfuSe elements (`dfuse-element`),
 ESP flash partitions (`esp-flash-partition`), Nintendo DS ROM members
-(`nds-entry`), FIT images (`fit-image`), romfs entries (`romfs-entry`), SWF binary data (`swf-binary-data`) and ActionScript blocks (`swf-script`), Unix ar members (`ar-entry`),
+(`nds-entry`), FIT images (`fit-image`), romfs entries (`romfs-entry`), SWF binary data (`swf-binary-data`),
+ActionScript blocks (`swf-script`), SWF event sounds (`swf-sound`), Unix ar members (`ar-entry`),
 .NET resource set entries (`dotnet-resources-entry`), .NET assembly manifest resources (`dotnet-assembly-resource`),
 MetaTrader program resources (`mql-program-entry`), Lua bytecode prototypes
 (`lua-bytecode-entry`), Amiga Hunk entries (`amiga-hunk-entry`) and tar members (`tar-entry`)<!-- END:compare-artifacts:compared-format-metadata-kinds -->;

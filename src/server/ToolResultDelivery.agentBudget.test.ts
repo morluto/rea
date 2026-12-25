@@ -39,7 +39,6 @@ import {
 import {
   readRetainedEvidenceResource,
   retainedEvidenceLink,
-  retainedEvidenceReadFits,
   retainedEvidenceUri,
 } from "./retainedEvidenceResource.js";
 
@@ -76,7 +75,7 @@ const deliver = (
   const request = new McpToolRequest(1, contract.name);
   request.deliverySelection = { detail: undefined, pageable: true };
   return runMcpToolRequest(request, () =>
-    delivery.toEvidenceToolResult(
+    delivery.toSummarizableEvidenceToolResult(
       evidence,
       contract,
       ledger.record(evidence),
@@ -124,7 +123,7 @@ it("only appends a retained example when the entire MCP frame fits", () => {
 
 it("counts the delivery facts and the link in the frame check, at the exact boundary", async () => {
   const evidence = await largeEntropyEvidence();
-  const unlimited = deliver(
+  const unlimited = await deliver(
     createToolResultDelivery(1024 * 1024 * 1024),
     evidence,
     new EvidenceLedger(),
@@ -137,7 +136,7 @@ it("counts the delivery facts and the link in the frame check, at the exact boun
     content: unlimited.content.slice(0, -1),
   });
 
-  const short = deliver(
+  const short = await deliver(
     createToolResultDelivery(total - 1 + 1024),
     evidence,
     new EvidenceLedger(),
@@ -162,7 +161,7 @@ it("counts the delivery facts and the link in the frame check, at the exact boun
   });
 
   const roomy = createToolResultDelivery(total + 1024);
-  const sent = deliver(roomy, evidence, new EvidenceLedger());
+  const sent = await deliver(roomy, evidence, new EvidenceLedger());
   expect(sent.isError).not.toBe(true);
   expect(frameBytes(sent)).toBeLessThanOrEqual(roomy.resultBudgetBytes);
 });
@@ -172,7 +171,7 @@ it("reads the budget seed from the environment the server captured, not the proc
   const previous = process.env[AGENT_RESULT_BUDGET_ENVIRONMENT];
   process.env[AGENT_RESULT_BUDGET_ENVIRONMENT] = String(10 * 1024 * 1024);
   try {
-    const defaulted = deliver(
+    const defaulted = await deliver(
       createToolResultDelivery(64 * 1024 * 1024),
       evidence,
       new EvidenceLedger(),
@@ -181,7 +180,7 @@ it("reads the budget seed from the environment the server captured, not the proc
       budget_bytes: DEFAULT_AGENT_RESULT_BUDGET_BYTES,
       budget_source: "default",
     });
-    const seeded = deliver(
+    const seeded = await deliver(
       createToolResultDelivery(64 * 1024 * 1024, {
         [AGENT_RESULT_BUDGET_ENVIRONMENT]: String(VALID_SEED_BYTES),
       }),
@@ -195,7 +194,7 @@ it("reads the budget seed from the environment the server captured, not the proc
       budget_bytes: VALID_SEED_BYTES,
       budget_source: "setting",
     });
-    const invalid = deliver(
+    const invalid = await deliver(
       createToolResultDelivery(64 * 1024 * 1024, {
         [AGENT_RESULT_BUDGET_ENVIRONMENT]: String(
           MAXIMUM_AGENT_RESULT_BUDGET_BYTES + 1,
@@ -282,7 +281,7 @@ it("links the complete record only when one read can fit the frame, and refuses 
   const ledger = new EvidenceLedger();
   const uri = new URL(retainedEvidenceUri(evidence.evidence_id));
   const completeBytes = Buffer.byteLength(JSON.stringify(evidence));
-  const linked = deliver(
+  const linked = await deliver(
     createToolResultDelivery(64 * 1024 * 1024),
     evidence,
     ledger,
@@ -311,19 +310,12 @@ it("links the complete record only when one read can fit the frame, and refuses 
 
   const escaped = createToolResultDelivery(completeBytes + 1024 + 2048);
   expect(escaped.resultBudgetBytes).toBeGreaterThanOrEqual(completeBytes);
-  expect(retainedEvidenceReadFits(evidence, escaped.resultBudgetBytes)).toBe(
-    false,
-  );
-  const escapedResult = deliver(escaped, evidence, new EvidenceLedger());
+  const escapedResult = await deliver(escaped, evidence, new EvidenceLedger());
   expect(escapedResult.isError).not.toBe(true);
   expect(escapedResult.content.map(({ type }) => type)).toEqual(["text"]);
-  expect(retainedEvidenceReadFits(evidence, 64 * 1024 * 1024)).toBe(true);
-  expect(
-    retainedEvidenceReadFits(evidence, 64 * 1024 * 1024, completeBytes),
-  ).toBe(false);
 
   const narrow = createToolResultDelivery(completeBytes);
-  const unlinked = deliver(narrow, evidence, new EvidenceLedger());
+  const unlinked = await deliver(narrow, evidence, new EvidenceLedger());
   expect(unlinked.isError).not.toBe(true);
   expect(unlinked.content.map(({ type }) => type)).toEqual(["text"]);
   await expect(
@@ -354,7 +346,7 @@ it("links the complete record only when one read can fit the frame, and refuses 
   );
 });
 
-it("charges plain and escaped fragments at the exact retained read limits", () => {
+it("charges plain and escaped fragments at the exact retained read limits", async () => {
   const evidence = createEvidence(
     unknownTarget("not-observed"),
     { id: "fixture", name: "Fixture", version: "1" },
@@ -367,9 +359,23 @@ it("charges plain and escaped fragments at the exact retained read limits", () =
   const encoded = JSON.stringify(JSON.stringify(evidence));
   const bytes = 1024 + Buffer.byteLength(encoded) - 2;
   const units = 1024 + encoded.length - 2;
-  expect(retainedEvidenceReadFits(evidence, bytes, units)).toBe(true);
-  expect(retainedEvidenceReadFits(evidence, bytes - 1, units)).toBe(false);
-  expect(retainedEvidenceReadFits(evidence, bytes, units - 1)).toBe(false);
+  const uri = new URL(retainedEvidenceUri(evidence.evidence_id));
+  const read = (budgetBytes: number, stringLimit: number) =>
+    readRetainedEvidenceResource(
+      uri,
+      evidence.evidence_id,
+      { lookup: () => evidence, budgetBytes, stringLimit },
+      new AbortController().signal,
+    );
+  await expect(read(bytes, units)).resolves.toMatchObject({
+    contents: [{ text: JSON.stringify(evidence) }],
+  });
+  await expect(read(bytes - 1, units)).rejects.toMatchObject({
+    data: { constraint: "receive-buffer" },
+  });
+  await expect(read(bytes, units - 1)).rejects.toMatchObject({
+    data: { constraint: "string-length" },
+  });
 });
 
 it("names the bound a refused retained read crossed: REA's string limit before the byte budget", async () => {
@@ -488,7 +494,7 @@ it("bounds delivery when the complete record fits the ledger but its summary doe
     maximumRepresentationBytes:
       measuring.statistics().retainedRepresentationBytes,
   });
-  const result = deliver(
+  const result = await deliver(
     createToolResultDelivery(64 * 1024 * 1024),
     evidence,
     ledger,
@@ -560,7 +566,9 @@ it("keeps complete delivery when the contract rejects the summary", async () => 
     request.deliverySelection = { detail: undefined, pageable: true };
     const ledger = new EvidenceLedger();
     return runMcpToolRequest(request, () =>
-      createToolResultDelivery(64 * 1024 * 1024).toEvidenceToolResult(
+      createToolResultDelivery(
+        64 * 1024 * 1024,
+      ).toSummarizableEvidenceToolResult(
         evidence,
         budgeted,
         ledger.record(evidence),
@@ -590,7 +598,7 @@ it("keeps complete delivery when the contract rejects the summary", async () => 
     ),
   } as unknown as typeof contract;
   expectComplete(
-    deliverWith(completeOnly, (summary) =>
+    await deliverWith(completeOnly, (summary) =>
       new EvidenceLedger().record(summary),
     ),
   );
@@ -622,7 +630,7 @@ it("tells the caller not to repeat a retained call that had effects", async () =
   );
 });
 
-it("does not try to retain a refused-evidence capacity failure that is over the budget", () => {
+it("does not try to retain a refused-evidence capacity failure that is over the budget", async () => {
   const evidence = createEvidence(
     unknownTarget("not-observed"),
     { id: "fixture", name: "Fixture", version: "1" },
@@ -645,8 +653,8 @@ it("does not try to retain a refused-evidence capacity failure that is over the 
       return ledger.record(value);
     },
   };
-  const result = runMcpToolRequest(request, () =>
-    createToolResultDelivery(64 * 1024 * 1024).toEvidenceToolResult(
+  const result = await runMcpToolRequest(request, () =>
+    createToolResultDelivery(64 * 1024 * 1024).toSummarizableEvidenceToolResult(
       evidence,
       contract,
       refused,

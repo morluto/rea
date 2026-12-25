@@ -170,7 +170,15 @@ export class Avm2Switch {
     const next = this.#closeArm();
     const length = input.reader.bytes.length;
     if (next === undefined) {
-      if (this.#deadExit)
+      if (
+        this.#deadExit &&
+        !(
+          this.parent &&
+          this.#deadExit.target === input.offset &&
+          input.offset + 4 === this.#end &&
+          input.reader.bytes[input.offset] === 0x10
+        )
+      )
         throw new ScriptStop("unsupported", this.#deadExit.jump);
       if (this.parent) {
         if (this.#end !== undefined && input.offset > this.#end)
