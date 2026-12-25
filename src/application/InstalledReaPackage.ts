@@ -72,39 +72,57 @@ export const installedReaPackageEvidence = (
   return evidence.every((value) => value === "absent") ? "absent" : "unknown";
 };
 
-const NPX_LAUNCHER_LAYOUTS: readonly (readonly string[])[] = [
-  [".bin", PRODUCT_IDENTITY.cliBinary],
-  [".bin", PRODUCT_IDENTITY.packageName],
-  [PRODUCT_IDENTITY.packageName, "scripts", "rea.mjs"],
-];
+const REA_PACKAGE_SCRIPT = [
+  PRODUCT_IDENTITY.packageName,
+  "scripts",
+  "rea.mjs",
+] as const;
+const REA_BIN_ALIAS = [".bin", PRODUCT_IDENTITY.cliBinary] as const;
 
-const npxReaScript = (path: string, platform: NodeJS.Platform): boolean => {
-  const segments = packageRunnerSegments(path, platform);
-  return NPX_LAUNCHER_LAYOUTS.some((layout) => {
+const NPX_LAUNCHER_LAYOUTS = [
+  REA_BIN_ALIAS,
+  [".bin", PRODUCT_IDENTITY.packageName],
+  REA_PACKAGE_SCRIPT,
+] as const;
+
+const BUNX_POSIX_LAUNCHER_LAYOUTS = [
+  REA_PACKAGE_SCRIPT,
+  REA_BIN_ALIAS,
+] as const;
+
+const launcherModules = (
+  segments: readonly string[],
+  layouts: readonly (readonly string[])[],
+): number | undefined => {
+  for (const layout of layouts) {
     const modules = segments.length - layout.length - 1;
-    return (
+    if (
       segments[modules] === "node_modules" &&
       layout.every(
         (segment, index) => segments[modules + 1 + index] === segment,
-      ) &&
-      npxCache(segments, modules)
-    );
-  });
+      )
+    )
+      return modules;
+  }
+  return undefined;
+};
+
+const npxReaScript = (path: string, platform: NodeJS.Platform): boolean => {
+  const segments = packageRunnerSegments(path, platform);
+  const modules = launcherModules(segments, NPX_LAUNCHER_LAYOUTS);
+  return modules !== undefined && npxCache(segments, modules);
 };
 
 const BUNX_PACKAGE_TAG = /^[a-z][a-z0-9._-]*$/iu;
 
 const bunxReaScript = (path: string, platform: NodeJS.Platform): boolean => {
   const segments = packageRunnerSegments(path, platform);
-  const [modules, packageName, scripts, entrypoint] = segments.slice(-4);
-  if (
-    modules !== "node_modules" ||
-    packageName !== PRODUCT_IDENTITY.packageName ||
-    scripts !== "scripts" ||
-    entrypoint !== "rea.mjs"
-  )
-    return false;
-  const reference = bunxCachePackageReference(segments, segments.length - 4);
+  const modules = launcherModules(
+    segments,
+    platform === "win32" ? [REA_PACKAGE_SCRIPT] : BUNX_POSIX_LAUNCHER_LAYOUTS,
+  );
+  if (modules === undefined) return false;
+  const reference = bunxCachePackageReference(segments, modules);
   const prefix = `${PRODUCT_IDENTITY.packageName}@`;
   if (!reference?.startsWith(prefix)) return false;
   const selector = reference.slice(prefix.length);

@@ -1,7 +1,16 @@
-import { mkdir, readFile, readdir, symlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  readFile,
+  readdir,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { expect } from "vitest";
 
+import { currentClientRegistrationCommand } from "../../../src/application/ClientRegistrationIdentity.js";
 import { ownedPackageCommand } from "../../fixtures/ownedPackageRegistration.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
@@ -413,6 +422,37 @@ for (const [label, cacheSegments, useCurrentRuntime] of [
     },
   );
 
+cliTest.skipIf(process.platform === "win32")(
+  "setup refreshes the Bunx alias saved by registration after the cache is removed",
+  async ({ cli }) => {
+    const home = await createTestTempDirectory("rea-setup-bunx-alias-");
+    const cache = join(home, ".bunx-501", "rea-agents@7.1.0");
+    const modules = join(cache, "node_modules");
+    const entrypoint = await installPackage(
+      join(modules, "rea-agents"),
+      reaManifest,
+    );
+    await chmod(entrypoint, 0o755);
+    const bin = join(modules, ".bin");
+    await mkdir(bin);
+    const alias = join(bin, "rea");
+    await symlink(entrypoint, alias);
+    const [runtime, script, action] = currentClientRegistrationCommand({
+      entrypointPath: entrypoint,
+      environment: { PATH: bin },
+    });
+    expect([runtime, script, action]).toEqual([process.execPath, alias, "mcp"]);
+    await rm(cache, { recursive: true });
+    await expectOwnedLauncherRefresh(cli, home, {
+      command: process.execPath,
+      script: alias,
+      checkPreview: true,
+      remediation:
+        "The saved REA launcher has disappeared from the Bun cache. Run npx rea-agents@latest setup",
+    });
+  },
+);
+
 for (const [label, segments] of [
   [
     "a removed global install",
@@ -443,6 +483,14 @@ for (const [label, segments] of [
       "scripts",
       "rea.mjs",
     ],
+  ],
+  [
+    "a REA alias in another bunx package",
+    ["bunx-501-other-agents@latest", "node_modules", ".bin", "rea"],
+  ],
+  [
+    "another bin in a REA bunx package",
+    ["bunx-501-rea-agents@latest", "node_modules", ".bin", "other"],
   ],
 ] as const)
   cliTest(
