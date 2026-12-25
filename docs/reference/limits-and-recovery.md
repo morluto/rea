@@ -1002,13 +1002,22 @@ values. See [.NET bundles](../dotnet-bundles.md),
 [Android sparse images](../guides/firmware/android-sparse-image.md),
 [Android vbmeta](../guides/firmware/android-vbmeta.md),
 [media asset headers](../media-asset-headers.md),
-[Android DTBO partition images](../android-dtbo.md) and
+[Android DTBO partition images](../android-dtbo.md),
+[UBI images](../guides/firmware/ubi-images.md) and
 [Kubernetes audit logs](../guides/artifacts/kubernetes-audit-logs.md) for format semantics.
 
 For [Android dynamic partition images](../guides/firmware/firmware-analysis.md#inventory-android-dynamic-partitions),
 `artifact_limits.android_super_image` bounds the declared metadata slot
 count and byte reservation, and the total table records examined across
 copies. The defaults are four slots, 2 MiB, and 8,192 records.
+
+`artifact_limits.ubi_image` bounds the physical eraseblock size search window
+and static-evidence span (`eraseblock_bytes`, default 16 MiB, range 1 byte to
+64 MiB) and the physical eraseblock count (`eraseblock_count`, default 262,144,
+range 1 to 1,048,576). A refusal reports `details.reader_limit` for that
+parameter; within its maximum (`can_increase: true`), raise it on the next
+call to retry without restarting REA. The static payload CRC budget
+remains derived from twice the admitted image length.
 
 `artifact_limits.kubernetes_audit_log.line_bytes` sets the largest audit JSON
 record inspected from the log (default 4 MiB, range 1 byte to 16 MiB). The
