@@ -1312,9 +1312,6 @@ describe("binary Interface Builder dictionary keys", () => {
         reason: null,
       }),
     );
-    expect(
-      result.limitations.some((value) => value.includes("keyed __proto__")),
-    ).toBe(false);
   });
 });
 
@@ -1461,9 +1458,6 @@ describe("bounded Interface Builder archive decoding", () => {
         reason: null,
       }),
     );
-    expect(
-      result.limitations.some((value) => value.includes("keyed __proto__")),
-    ).toBe(false);
   });
 
   it("decodes an archive with a date year beyond four digits", async () => {

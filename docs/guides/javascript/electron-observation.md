@@ -199,8 +199,12 @@ Renderer crash/restart and deep-link actions are synthetic
 scenario controls; their attempted and observed outcomes remain in the
 timeline. The active hook blocks and records the shell methods listed below
 and selected navigation, permission, download, popup, updater, and
-OS-integration APIs. These method patches do not contain direct filesystem,
-network, native-addon, or other unpatched target effects. The timeline
+OS-integration APIs. The hook denies session permission requests and checks.
+On macOS, `systemPreferences.askForMediaAccess` resolves `false` for microphone
+and camera without prompting the OS and rejects unsupported media types.
+`getMediaAccessStatus` continues to report the OS consent state.
+These method patches do not contain direct filesystem, network, native-addon,
+or other unpatched target effects. The timeline
 is explicitly partial when attachment starts after application activity. The
 startup, including the initial state snapshot, has a 60-second deadline.
 Actions wait until completion or request cancellation; a click whose target

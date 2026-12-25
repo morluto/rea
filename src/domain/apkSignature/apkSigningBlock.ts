@@ -20,6 +20,8 @@ import {
 } from "../parseFailure.js";
 import { type Result, err, ok } from "../result.js";
 import type { PrefixedByteSource } from "../byteSource.js";
+import { zipEntryShortfall } from "../zip/zipEntryShortfall.js";
+import { ZIP_LOCAL_HEADER_BYTES } from "../zip/zipLocalHeader.js";
 import { zipPackageTruncation } from "../zipPackageFormat.js";
 
 const BLOCK_MAGIC = "APK Sig Block 42";
@@ -226,18 +228,39 @@ export const parseZipTailFromReader = async (
       detail: `${String(candidates.length)} end-of-central-directory records each end the archive (one inside another's comment); the central directory is ambiguous`,
     });
   const eocd = candidates[0];
-  if (eocd === undefined)
-    return hasLocalFileHeader(source.prefix)
-      ? err({
-          kind: "malformed-zip",
-          offset: source.size,
-          detail:
-            "ZIP local headers present but no end-of-central-directory (truncated or damaged archive)",
-        })
-      : err({
-          kind: "not-a-zip",
-          detail: "no end-of-central-directory record",
-        });
+  if (eocd === undefined) {
+    if (!hasLocalFileHeader(source.prefix))
+      return err({
+        kind: "not-a-zip",
+        detail: "no end-of-central-directory record",
+      });
+    if (tailStart === 0) {
+      const shortfall = await zipEntryShortfall(
+        source.size,
+        (offset, length) =>
+          Promise.resolve(tailBuf.subarray(offset, offset + length)),
+        {
+          maximumEntries: Math.floor(source.size / ZIP_LOCAL_HEADER_BYTES),
+          windowBytes: ZIP_TAIL_WINDOW_BYTES,
+          checkpoint: () => undefined,
+        },
+      );
+      if (shortfall?.extent !== undefined)
+        return err(
+          truncatedInput("zip", shortfall.detail, {
+            field: shortfall.field,
+            offset: shortfall.offset,
+            extent: shortfall.extent,
+          }),
+        );
+    }
+    return err({
+      kind: "malformed-zip",
+      offset: source.size,
+      detail:
+        "ZIP local headers present but no end-of-central-directory (truncated or damaged archive)",
+    });
+  }
 
   const eocdOffset = eocd.offset;
   let cd: Result<CentralDirectory, ApkSigningBlockError>;

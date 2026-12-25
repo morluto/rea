@@ -13,7 +13,6 @@ import {
   sessionEvidence,
 } from "./ghidraMcpHarness.js";
 import { launchOwnedGhidraFixture } from "../../fixtures/ghidraRuntime.js";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { GhidraClient } from "../../../src/ghidra/GhidraClient.js";
 import { GhidraProvider } from "../../../src/ghidra/GhidraProvider.js";
 import { GHIDRA_LITERAL_CANDIDATES_LIMITATION } from "../../../src/ghidra/GhidraLiteralSearch.js";
@@ -24,7 +23,7 @@ import { composeBinarySession } from "../../../src/application/binary/BinarySess
 import { AnalysisProviderRegistry } from "../../../src/application/binary/AnalysisProviderRegistry.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { GhidraSessionError } from "../../../src/ghidra/GhidraSessionError.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 it("delivers a complete Ghidra inventory within the existing MCP response budget", async () => {
   const items = Array.from({ length: 30_000 }, (_, index) => ({
@@ -255,15 +254,11 @@ it("searches bytes through MCP and the socket bridge with pagination and skipped
     { kind: "session", session },
     { logger: silentLogger },
   );
-  const client = new Client(
-    { name: "byte-search", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "byte-search",
+    version: "1",
+  });
   try {
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
     const opened = await client.callTool({
       name: "open_binary",
       arguments: { path: process.execPath },

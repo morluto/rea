@@ -27,6 +27,7 @@ import type { NativeInitializerResolution } from "../../domain/native/nativeInit
 import {
   elfAbsoluteRelocationType,
   elfCopyRelocationType,
+  elfPlatformAbsoluteRelocationType,
   elfRelativeRelocationType,
   elfRelocationWidthLookup,
 } from "../../domain/native/elfPointerRelocations.js";
@@ -353,6 +354,10 @@ export const relocationFromEntry = (
 ): SlotRelocation => {
   const relative = elfRelativeRelocationType(facts.machine, facts.bits);
   const absolute = elfAbsoluteRelocationType(facts.machine, facts.bits);
+  const platformAbsolute = elfPlatformAbsoluteRelocationType(
+    facts.machine,
+    facts.bits,
+  );
   if (entry.type === relative && entry.symbolIndex === 0) {
     const addend = addendOf(entry, inplace);
     if (addend === null) return unresolved();
@@ -375,7 +380,7 @@ export const relocationFromEntry = (
     };
   if (
     (symbol.section.kind !== "section" && symbol.section.kind !== "absolute") ||
-    entry.type !== absolute ||
+    (entry.type !== absolute && entry.type !== platformAbsolute) ||
     symbol.type === STT_TLS ||
     symbol.type === STT_GNU_IFUNC
   )
@@ -459,6 +464,7 @@ export interface SectionRelocationScan {
   readonly found: ReadonlyMap<string, SlotRelocation>;
   readonly clobbered: ReadonlySet<string>;
   readonly complete: boolean;
+  readonly platformAbsoluteApplied: boolean;
 }
 
 const SHF_ALLOC = 2n;
@@ -478,7 +484,13 @@ export const sectionRelocations = async (
 ): Promise<SectionRelocationScan> => {
   const found = new Map<string, SlotRelocation>();
   const clobbered = new Set<string>();
-  if (input.wanted.length === 0) return { found, clobbered, complete: true };
+  if (input.wanted.length === 0)
+    return {
+      found,
+      clobbered,
+      complete: true,
+      platformAbsoluteApplied: false,
+    };
   const bySection = new Map<number | null, Map<bigint, ElfInitializerSlot>>();
   for (const slot of input.wanted) {
     const key = input.relocatable ? slot.sectionIndex : null;
@@ -518,6 +530,11 @@ export const sectionRelocations = async (
   let budget = SECTION_RELOCATION_RECORD_SCAN;
   const relative = elfRelativeRelocationType(input.machine, input.bits);
   const copy = elfCopyRelocationType(input.machine, input.bits);
+  const platformAbsolute = elfPlatformAbsoluteRelocationType(
+    input.machine,
+    input.bits,
+  );
+  const platformAbsoluteKeys = new Set<string>();
   const relocationWidths = elfRelocationWidthLookup(input.machine, input.bits);
   const undecoded = new Set<string>();
   let copyAllowance = input.bytes.length;
@@ -672,10 +689,17 @@ export const sectionRelocations = async (
             encoding === "rel"
               ? readInitializerWord(reader, writtenFileOffset, input.bits)
               : null;
-          found.set(key, relocationFromEntry(input, parsed, symbols, inplace));
+          const applied = relocationFromEntry(input, parsed, symbols, inplace);
+          found.set(key, applied);
+          if (
+            parsed.type === platformAbsolute &&
+            applied.method === "symbol_addend"
+          )
+            platformAbsoluteKeys.add(key);
           continue;
         }
         found.delete(key);
+        platformAbsoluteKeys.delete(key);
         clobbered.add(key);
         undecoded.delete(key);
       }
@@ -694,5 +718,10 @@ export const sectionRelocations = async (
     input.notes.add(
       `${String(clobbered.size)} initializer slot(s) are partly overwritten or relocated more than once by section relocations and are listed as unresolved.`,
     );
-  return { found, clobbered, complete };
+  return {
+    found,
+    clobbered,
+    complete,
+    platformAbsoluteApplied: platformAbsoluteKeys.size > 0,
+  };
 };

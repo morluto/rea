@@ -55,13 +55,14 @@ const observe = (
     readonly name: string;
     readonly version: string;
   } = G_HIDRA,
+  architecture: "x86" | "mips" = "x86",
 ): Evidence =>
   createEvidence(
     {
       path: `/tmp/wallace-${digest}`,
       sha256: digest.repeat(64),
-      format: "pe",
-      architecture: "x86",
+      format: architecture === "mips" ? "elf" : "pe",
+      architecture,
     },
     provider,
     {
@@ -990,6 +991,35 @@ describe("normalized view address projection", () => {
       status: "changed",
     });
   });
+
+  it.each([
+    ["mips", "li", "unchanged"],
+    ["mips", "_li", "unchanged"],
+    ["x86", "_li", "changed"],
+  ] as const)(
+    "reports a relocated %s operand after %s as %s",
+    (architecture, mnemonic, status) => {
+      const make = (digest: string, base: string, target: string) =>
+        observe(
+          digest,
+          syntheticDossier({
+            base,
+            name: "reset",
+            pseudocode: "void reset(void) {}",
+            assembly: [`${base}: ${mnemonic} a0, ${target}`],
+            outgoingReferences: [{ source: base, target, operandIndex: 1 }],
+          }),
+          G_HIDRA,
+          architecture,
+        );
+      const result = compareFunctions(
+        make("7", "0x1008", "0x1080"),
+        make("8", "0x3008", "0x3080"),
+        { includeNormalizedViews: true },
+      );
+      expect(view(result, "assembly_normalized")).toMatchObject({ status });
+    },
+  );
 
   it.each(["overlay:0x1010", "overlay: 0x1010"])(
     "keeps address-space-qualified targets visible (%s)",

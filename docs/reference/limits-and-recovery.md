@@ -821,6 +821,9 @@ reads counted before a refusal, omits it and reports the bound in
 - A per-call control without a backing setting has only the per-call route.
 - When the control is already at its maximum, or `required_value` is above it,
   the recovery asks for a narrower request instead.
+- When a per-call control without a backing setting is above the largest value
+  that fits, as with the `inspect_file_strings` window `length`, the recovery
+  reads "Pass a smaller `<parameter>`" and gives the range that fits.
 - On the CLI, the per-call step names the command's flag and command; MCP
   names the contract field and tool.
 
@@ -1018,6 +1021,14 @@ file. Omission retains each archive's encoded-size-derived default. The
 .NET bundle group's own `expanded_bytes` controls its independently enforced
 bundle expansion.
 
+The Bun standalone, Node.js SEA, Deno standalone, wxapkg and ISO 9660 readers
+count the declared bytes of readable members before returning entries. ISO 9660
+counts files in every directory of the selected tree and skips interleaved
+contents it cannot read. Two entries that share a stored range both count.
+If the total exceeds the budget, `reader_limit.required_value` gives the byte
+count needed to retry the listing. Directory, path and metadata limits can
+stop the listing before the total is known.
+
 Mega Drive and Genesis ROM inventory admits a linear image of at most 8 MiB
 (`The Mega Drive ROM byte ceiling`, 8388608 bytes) and an SMD copier dump of
 at most 512 blocks of 16 KiB plus the 512-byte copier header (`The Mega Drive
@@ -1059,6 +1070,15 @@ partial and names that count, the unexamined remainder, and recovery through
 `inspect_analysis_settings` includes this setting for `identify_flutter_build`,
 `inspect_dart_aot`, `inspect_playwright_trace`, `inspect_web_network_capture`,
 and `inspect_android_jni_bindings`.
+
+For `artifact_limits.expanded_bytes`, Godot PCK reports the total of all
+validated plaintext member declarations, including repeated ranges. ZIP
+can stop before reading every directory entry. If it stops early,
+`details.reader_limit.lower_bound` includes the first member that would
+exceed the budget. More members may follow, so a retry at that value can
+still fail. A refusal at the final entry reports `required_value` instead.
+The two fields are mutually exclusive. A lower bound above the supported
+maximum rules out a larger budget.
 
 Failures preserve `details.reader_limit` with the exact parameter, effective
 value, units, supported range, required value when known, next-call scope and

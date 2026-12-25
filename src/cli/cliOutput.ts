@@ -139,12 +139,12 @@ const nonControlIndices = (global: CliGlobalArguments): ReadonlySet<number> =>
 export const readCliOutputArguments = (
   global: CliGlobalArguments,
 ): ParsedCliOutputArguments => {
-  const tokens = global.arguments;
+  const { arguments: tokens, globalsEnd } = global;
   const values = new Set(global.outputValues.map(({ index }) => index));
   const skipped = nonControlIndices(global);
   const rootVersion = global.flags.has("--version");
   let format: CliOutputFormat = "toon";
-  let versionEligible = true;
+  let versionEligible = globalsEnd === tokens.length;
   let formatExplicit = false;
   let filterOutput: string | undefined;
   let columns: readonly string[] | undefined;
@@ -154,7 +154,7 @@ export const readCliOutputArguments = (
   let tokenCount = false;
   let tokenLimit: number | undefined;
   let tokenOffset: number | undefined;
-  for (let index = 0; index < tokens.length; index += 1) {
+  for (let index = 0; index < globalsEnd; index += 1) {
     const argument = tokens[index]!;
     if (values.has(index) || skipped.has(index)) continue;
     if (

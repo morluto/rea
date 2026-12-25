@@ -189,6 +189,11 @@ pointer selects Thumb state. `value_va` keeps the pointer as stored, while
 `value_file_offset` and `section` describe the code address with that bit
 cleared. A Mach-O symbol is matched at either address.
 
+ARM compilers store constructor addresses in object files through
+`R_ARM_TARGET1`, whose meaning the linker chooses. REA reads it as
+`R_ARM_ABS32`, the usual linker default, and `limitations` says so when it set
+a listed address. A link with `--target1-rel` stores a relative offset instead.
+
 In a relocatable object (`ET_REL`) every section starts at address 0. Slot
 and value addresses are offsets inside the named section, and a limitation
 says so.

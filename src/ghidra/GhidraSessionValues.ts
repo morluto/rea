@@ -70,6 +70,7 @@ const sessionInfoSchema = z
     analysis_complete: z.boolean().nullable(),
     existing_project: z.literal(true).optional(),
     analysis_timed_out: z.boolean(),
+    analysis_threads: z.int().optional(),
     pdb: z
       .strictObject({
         file: pdbAttributeSchema,
@@ -233,6 +234,7 @@ export const parseGhidraSessionInfo = (
     readonly expectedLanguageId?: string;
     readonly expectedCompilerSpecId?: string;
     readonly expectedImageBase?: string;
+    readonly expectedAnalysisThreads?: number;
   },
 ): Result<GhidraSessionInfo, Error> => {
   const parsed = sessionInfoSchema.safeParse(value);
@@ -255,6 +257,8 @@ export const parseGhidraSessionInfo = (
         expected.expectedCompilerSpecId) ||
     (expected.expectedImageBase !== undefined &&
       parsed.data.target.image_base !== expected.expectedImageBase) ||
+    (expected.expectedAnalysisThreads !== undefined &&
+      parsed.data.analysis_threads !== expected.expectedAnalysisThreads) ||
     expectedCapabilities.some(
       (capability) => !parsed.data.capabilities.includes(capability),
     ) ||

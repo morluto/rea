@@ -42,6 +42,29 @@ describe("romfs domain parser", () => {
     expect(romfsPaddedStringBytes(32)).toBe(48);
   });
 
+  it.each([18, 127])(
+    "reports nonzero name padding at byte %i with valid checksums",
+    async (offset) => {
+      const { bytes } = buildRomfsImage({
+        volumeName: "v",
+        entries: [{ kind: "file", name: "a", content: "abc" }],
+      });
+      expect(bytes[offset]).toBe(0);
+      bytes[offset] = 0x41;
+      if (offset === 127)
+        bytes.writeUInt32BE(bytes.readUInt32BE(108) - 0x41, 108);
+      else bytes.writeUInt32BE(bytes.readUInt32BE(12) - 0x4100, 12);
+      const result = await parseRomfsImage(bytes.length, bufferReader(bytes));
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.value.entries.map((entry) => entry.path)).toEqual(["a"]);
+      expect(result.value.complete).toBe(false);
+      expect(result.value.limitations).toEqual([
+        `Nonzero romfs name padding at file offset ${String(offset)} was not exposed as an entry.`,
+      ]);
+    },
+  );
+
   it("parses an empty romfs volume cleanly", async () => {
     const built = buildRomfsImage({
       volumeName: "empty-vol",

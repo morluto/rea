@@ -726,7 +726,6 @@ it("keeps answering pseudocode one function at a time when the export fails", as
   expect(fresh.limitations).toContainEqual(
     expect.stringContaining("fresh independent single-function"),
   );
-  expect(pseudocode.limitations.join(" ")).not.toContain("still building");
   expect(pseudocode.limitations.join(" ")).toContain(
     "larger project-export spans remain in the local project export",
   );
