@@ -79,6 +79,8 @@ const CHROME_VERIFICATION_ACTIONS = [
 const BROWSER_OBSERVATION_INPUTS = [
   "src/application/BrowserObservationService.ts",
   "src/cli/browserCommands.ts",
+  "src/cli/browserContractCommands.ts",
+  "src/composition/browserObservation.ts",
 ];
 
 const WEB_SCRIPT_EXPORT_INPUTS = [

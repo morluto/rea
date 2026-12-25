@@ -2242,6 +2242,8 @@ it.each([
     },
     "src/application/BrowserObservationService.ts",
     "src/cli/browserCommands.ts",
+    "src/cli/browserContractCommands.ts",
+    "src/composition/browserObservation.ts",
   ),
   ...scopeCases(
     {
