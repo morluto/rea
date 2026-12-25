@@ -118,6 +118,12 @@ export const ESP_IMAGE_LIMITATIONS = {
     `ESP image is truncated: segment ${String(index)} declares ${String(declared)} bytes at offset ${offsetText(offset)}, but the file holds ${String(available)}.`,
   truncatedSegmentHeaders: (declared: number, present: number): string =>
     `ESP image is truncated: the header declares ${String(declared)} segments, but the file ends before the header of segment ${String(present)}.`,
+  truncatedSegmentHeader: (
+    index: number,
+    offset: number,
+    available: number,
+  ): string =>
+    `ESP image is truncated inside the header of segment ${String(index)} at offset ${offsetText(offset)}: ${String(available)} of ${String(ESP_IMAGE_SEGMENT_HEADER_BYTES)} bytes are present.`,
   truncatedBeforeChecksum: (offset: number): string =>
     `ESP image is truncated before its checksum at offset ${offsetText(offset)}.`,
   checksumMismatch: (
@@ -458,8 +464,23 @@ const truncation = (
     return true;
   }
   if (segments.length < declared) {
+    const last = segments.at(-1);
+    const headerOffset =
+      last === undefined
+        ? observed.header.length
+        : last.dataOffset + last.metadata.data_len;
+    const available = observed.observedEnd - headerOffset;
     limitations.push(
-      ESP_IMAGE_LIMITATIONS.truncatedSegmentHeaders(declared, segments.length),
+      available > 0 && available < ESP_IMAGE_SEGMENT_HEADER_BYTES
+        ? ESP_IMAGE_LIMITATIONS.truncatedSegmentHeader(
+            segments.length,
+            headerOffset,
+            available,
+          )
+        : ESP_IMAGE_LIMITATIONS.truncatedSegmentHeaders(
+            declared,
+            segments.length,
+          ),
     );
     return true;
   }

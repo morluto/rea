@@ -441,6 +441,14 @@ describe("ESP image framing and segment limits", () => {
     ]);
   });
 
+  it("reports a segment header cut inside its record with its measured extent", () => {
+    const decoded = image(APP.subarray(0, 29));
+    expect(decoded.coverage).toBe("unknown");
+    expect(decoded.limitations.join(" ")).toContain(
+      "inside the header of segment 0 at offset 0x18: 5 of 8 bytes are present",
+    );
+  });
+
   it.each([
     ["checksum", 460, "unavailable"],
     ["appended SHA-256", 470, "valid"],
@@ -1069,7 +1077,7 @@ describe("ESP8266 image integrity and refusals", () => {
     const headers = esp8266(ESP8266.subarray(0, 50));
     expect(headers.segments).toHaveLength(1);
     expect(headers.limitations).toEqual([
-      ESP_IMAGE_LIMITATIONS.truncatedSegmentHeaders(2, 1),
+      ESP_IMAGE_LIMITATIONS.truncatedSegmentHeader(1, 0x30, 2),
     ]);
     const checksum = esp8266(ESP8266.subarray(0, 78));
     expect(checksum.coverage).toBe("unknown");
