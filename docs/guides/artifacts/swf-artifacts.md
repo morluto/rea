@@ -891,6 +891,23 @@ statement text. If it runs out, look for `limited`. Increase
 `artifact_limits.swf.symbol_bytes` within the documented range and retry.
 Reconstruction never executes a script.
 
+### Extract embedded images
+
+Each top-level [`DefineBitsJPEG2`](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=140)
+tag gets an occurrence such as `images/1.jpeg` in definition order.
+SWF 8 and later can also carry PNG or GIF89a data here. Select the
+occurrence by its `occurrence_id` to save the encoded bytes directly.
+REA checks the image header, dimensions and end marker without decoding
+the pixels. This does not establish that every scan or frame is intact.
+
+For `conversion: "embedded"`, the payload starts at the image signature.
+A pre-SWF 8 JPEG can have a stray end and start marker pair before the
+real start. REA skips that pair. Only an uncompressed movie can report
+a direct `source_location`. An unrecognized format or invalid header
+leaves the complete tag payload in a `.bin` file with `conversion` set to
+`unsupported` or `malformed`. At matching paths, artifact comparison
+checks the tag code and character ID and ignores the offset.
+
 ### Extract vector shapes
 
 At matching paths, artifact comparison checks the tag code and character
