@@ -404,15 +404,24 @@ export const executeRetainedSummaryOperation = async <
   }
   const executed = await service.execute(operation, providerInput, options);
   if (!executed.ok || detail !== "summary") return executed;
-  const signal = options?.signal;
+  return projectCompletedRetainedAnalysis(
+    executed.value,
+    retention,
+    view ?? { kind: "summary" },
+    options?.signal,
+  );
+};
+
+export const projectCompletedRetainedAnalysis = async (
+  evidence: Evidence,
+  retention: AnalysisViewRetention,
+  view: AnalysisViewRequest,
+  signal: AbortSignal | undefined,
+): Promise<Result<Evidence, AnalysisError>> => {
   if (signal !== undefined && !signal.aborted) await dispatchQueuedInterrupts();
-  const completed = completeProviderEvidence(executed.value, signal);
+  const completed = completeProviderEvidence(evidence, signal);
   return completed.ok
-    ? projectRetainedAnalysis(
-        completed.value,
-        retention,
-        view ?? { kind: "summary" },
-      )
+    ? projectRetainedAnalysis(completed.value, retention, view)
     : completed;
 };
 
