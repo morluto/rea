@@ -536,7 +536,10 @@ local assignment. A Boolean conversion stays visible. For example,
 `var local4 = Boolean(AVM2.hasnext2(obj, pos));` advances the iterator
 before the next read of `obj` or `pos`.
 `AVM2.nextname(obj, pos)` reads the current key and `AVM2.nextvalue(obj, pos)`
-reads its value.
+reads its value. A loop body can introduce a local for the current key or
+value, as in `var local4 = AVM2.nextname(obj, pos);`. The assignment must
+be outside any conditional arm within the loop. REA stops tracking the
+new local at the loop test, which can run before the first iteration.
 
 For a call through a function value, `AVM2.call(fn, receiver, value)`
 preserves the receiver and argument order. `AVM2.global` denotes the global

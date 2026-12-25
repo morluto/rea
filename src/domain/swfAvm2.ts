@@ -666,6 +666,7 @@ export const inferAvm2 = (
               op === 0x63 ? input.uint() : op - 0xd4,
               branches.active,
               branches.singleGuardEnd,
+              branches.loopBodyEnd,
             );
             break;
           case 0x92:
