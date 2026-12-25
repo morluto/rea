@@ -20,7 +20,10 @@ import { InvestigationRecords } from "../application/investigation/Investigation
 import { OFFICIAL_TOOL_CONTRACTS } from "../contracts/officialToolContracts.js";
 import { TOOL_CONTRACTS } from "../contracts/toolContracts.js";
 import { EvidenceMcpServer } from "./EvidenceMcpServer.js";
-import { currentMcpRequestSignal } from "./ErrorEvidenceTransport.js";
+import {
+  currentMcpRequestSignal,
+  ErrorEvidenceTransport,
+} from "./ErrorEvidenceTransport.js";
 import { currentMcpToolRequest } from "./McpToolRequest.js";
 import { TargetContentTransport } from "./environment/targetContentTransport.js";
 import { TARGET_CONTENT_RESULT_META } from "./toolResultEncoding.js";
@@ -28,6 +31,7 @@ import type { BinarySessionPort } from "../application/binary/BinarySessionPort.
 import { ok } from "../domain/result.js";
 import { createDeferred } from "../../tests/fixtures/binarySession.js";
 import {
+  phaseArrival,
   phaseGate,
   type PhaseGate,
 } from "../../tests/support/lifecycleHarness.js";
@@ -671,8 +675,10 @@ describe("unknown MCP tool remediation", () => {
     );
     expect(decompileMessage).not.toContain("discover_tools");
 
-    const hyphenMessage = await callUnknownMessage(client, "open-binary");
-    expect(hyphenMessage).toContain("open_binary");
+    const hyphenMessage = await callUnknownMessage(client, "inspect-signature");
+    expect(hyphenMessage).toContain(
+      "Closest advertised tool: inspect_signature.",
+    );
 
     const fallbackMessage = await callUnknownMessage(
       client,
@@ -707,6 +713,10 @@ describe("unknown MCP tool remediation", () => {
     const server = registerRealCatalogServer();
     server.enableProgressiveCatalog();
     const { client } = await connectStdio(server);
+
+    const hiddenAlias = await callUnknownMessage(client, "inspect-signature");
+    expect(hiddenAlias).not.toContain("inspect_signature");
+    expect(hiddenAlias).toContain("discover_tools");
 
     const coldMessage = await callUnknownMessage(client, "decompile");
     expect(coldMessage).toContain(
@@ -747,7 +757,7 @@ describe("unknown MCP tool remediation", () => {
       "Call tools/list, select an advertised tool, and retry",
     );
     const inScopeMessage = await callUnknownMessage(client, "open-binary");
-    expect(inScopeMessage).toContain("Closest advertised tools: open_binary");
+    expect(inScopeMessage).toContain("Closest advertised tool: open_binary.");
     expect(inScopeMessage).not.toContain("decompile_all");
     await expect(
       client.callTool({ name: "decompile_all", arguments: {} }),
@@ -1034,6 +1044,79 @@ describe("duplicate in-flight request IDs", () => {
         }),
       ]);
     expect(invocations).toBe(1);
+  });
+
+  it("drops a completion reply cancelled during recovery before the raw write", async () => {
+    const server = evidenceServer({ records: new InvestigationRecords() });
+    const completions: { signal: AbortSignal; abortedAtEntry: boolean }[] = [];
+    server.registerCanonicalPrompt(
+      "held",
+      {
+        argsSchema: z.object({
+          topic: completable(z.string(), async (value) => {
+            const signal = currentMcpRequestSignal();
+            if (signal === undefined)
+              throw new Error("missing completion signal");
+            completions.push({ signal, abortedAtEntry: signal.aborted });
+            return [value];
+          }),
+        }),
+      },
+      async () => ({
+        messages: [
+          {
+            role: "user",
+            content: { type: "text", text: "unused" },
+          },
+        ],
+      }),
+    );
+    const { received, complete, cancel, lifetime } = await connectRaw(server);
+    const offered = phaseArrival<{
+      publication: Promise<void>;
+      cancellation: Promise<void>;
+    }>();
+    const send = ErrorEvidenceTransport.prototype.send;
+    const wrapper = vi
+      .spyOn(ErrorEvidenceTransport.prototype, "send")
+      .mockImplementationOnce(function (
+        this: ErrorEvidenceTransport,
+        message,
+        options,
+      ) {
+        const publication = send.call(this, message, options);
+        if (isJSONRPCResultResponse(message) && message.id === 7)
+          offered.arrive({ publication, cancellation: cancel(7, "stop") });
+        return publication;
+      });
+    onTestFinished(() => {
+      wrapper.mockRestore();
+    });
+
+    await complete(7, "first");
+    const { publication, cancellation } = await offered.reached(
+      lifetime,
+      "completion reply recovery",
+    );
+    await Promise.all([publication, cancellation]);
+    expect(completions).toHaveLength(1);
+    expect(completions[0]?.signal.aborted).toBe(true);
+    expect(completions[0]?.signal.reason).toMatchObject({
+      kind: "request-cancelled",
+      clientReason: "stop",
+    });
+    expect(responseFor(received, 7, "result")).toBeUndefined();
+
+    await complete(7, "retry");
+    await expect
+      .poll(() => responseFor(received, 7, "result"))
+      .toMatchObject({
+        id: 7,
+        result: { completion: { values: ["retry"] } },
+      });
+    expect(completions).toHaveLength(2);
+    expect(completions[1]?.abortedAtEntry).toBe(false);
+    expect(completions[1]?.signal).not.toBe(completions[0]?.signal);
   });
 
   it("keeps a completion id reserved until the in-flight reply settles", async () => {

@@ -773,36 +773,58 @@ it.each([
   },
 );
 
-it("keeps a refused cartridge claim until a pending ISO descriptor is resolved", () => {
-  const { bytes } = buildIso9660Image();
-  bytes.set(headerOnlyInes());
-  bytes[4] = 255;
-  const input = {
-    prefix: bytes.subarray(0, 4096),
-    fileSize: bytes.length,
-    espFlashLayout: false,
-  };
-  const pending = recognizeArtifactFormat(input);
-  expect(pending).toMatchObject({ state: "needs-input", format: "iso9660" });
-  const resume = (descriptor: Uint8Array) =>
-    recognizeArtifactFormat(
-      {
-        ...input,
-        iso9660Descriptor: descriptor,
-      },
-      pending,
-    );
-  expect(
-    resume(
-      bytes.subarray(ISO9660_DESCRIPTOR_OFFSET, ISO9660_DESCRIPTOR_OFFSET + 7),
-    ),
-  ).toMatchObject(recognizedFormat("iso9660"));
-  expect(resume(Buffer.alloc(7))).toMatchObject({
-    state: "refused",
-    format: "ines",
-    reason: expect.stringContaining("iNES"),
-  });
-});
+it.each([
+  {
+    label: "a refused cartridge header",
+    prepare: (bytes: Buffer) => {
+      bytes.set(headerOnlyInes());
+      bytes[4] = 255;
+    },
+    fallback: {
+      state: "refused",
+      format: "ines",
+      reason: expect.stringContaining("iNES"),
+    },
+  },
+  {
+    label: "an NRO extending beyond the file",
+    prepare: (bytes: Buffer) => {
+      buildNro().copy(bytes);
+      bytes.writeUInt32LE(bytes.length + 1, 0x18);
+    },
+    fallback: recognizedFormat("nro"),
+  },
+])(
+  "keeps $label until a pending ISO descriptor is resolved",
+  ({ prepare, fallback }) => {
+    const { bytes } = buildIso9660Image();
+    prepare(bytes);
+    const input = {
+      prefix: bytes.subarray(0, 4096),
+      fileSize: bytes.length,
+      espFlashLayout: false,
+    };
+    const pending = recognizeArtifactFormat(input);
+    expect(pending).toMatchObject({ state: "needs-input", format: "iso9660" });
+    const resume = (descriptor: Uint8Array) =>
+      recognizeArtifactFormat(
+        {
+          ...input,
+          iso9660Descriptor: descriptor,
+        },
+        pending,
+      );
+    expect(
+      resume(
+        bytes.subarray(
+          ISO9660_DESCRIPTOR_OFFSET,
+          ISO9660_DESCRIPTOR_OFFSET + 7,
+        ),
+      ),
+    ).toMatchObject(recognizedFormat("iso9660"));
+    expect(resume(Buffer.alloc(7))).toMatchObject(fallback);
+  },
+);
 
 it("recognizes the descriptor signature at sector 16 or asks for it", () => {
   const { bytes } = buildIso9660Image();
@@ -942,6 +964,24 @@ it("recognizes a Mega Drive image and an SMD dump, and yields to ELF", () => {
   expect(recognize(mz)?.format).not.toBe("mega-drive-rom");
 });
 
+it.each(["ar", "nro"] as const)(
+  "keeps an earlier %s signature over a bare tar marker",
+  (format) => {
+    const bytes = Buffer.alloc(300);
+    if (format === "ar") bytes.write("!<arch>\n");
+    else bytes.write("NRO0", 16);
+    bytes.write("ustar", 257);
+    expect(recognize(bytes)).toMatchObject(recognizedFormat(format));
+    expect(
+      recognizeBoundedArtifactFormat({
+        prefix: bytes,
+        fileSize: bytes.length,
+        xmlPlistSignature: false,
+      }),
+    ).toBe(format);
+  },
+);
+
 it.each(["!<arch>\n", "!<thin>\n"])(
   "keeps a framed %j member whose name contains an NRO signature",
   (magic) => {
@@ -959,10 +999,27 @@ it("keeps an NRO when the leading bytes look like ar without a member header", (
   expect(recognize(bytes)).toMatchObject(recognizedFormat("nro"));
 });
 
-it("keeps ISO recognition ahead of an ar header in the system area", () => {
-  const { bytes } = buildIso9660Image();
-  arArchive([{ name: "readme.txt", data: Buffer.from("test") }]).copy(bytes);
-  expect(recognize(bytes)).toMatchObject(recognizedFormat("iso9660"));
+it.each(["readme.txt", "report--NRO0"])(
+  "keeps ISO recognition ahead of an ar member named %s in the system area",
+  (name) => {
+    const { bytes } = buildIso9660Image();
+    arArchive([{ name, data: Buffer.from("test") }]).copy(bytes);
+    expect(recognize(bytes)).toMatchObject(recognizedFormat("iso9660"));
+    expect(
+      recognizeBoundedArtifactFormat({
+        prefix: bytes,
+        fileSize: bytes.length,
+        xmlPlistSignature: false,
+      }),
+    ).toBe("iso9660");
+  },
+);
+
+it("recognizes a complete NRO without reading an unrelated ISO descriptor", () => {
+  const prefix = buildNro();
+  expect(recognizeArtifactFormat({ prefix, fileSize: 65536 })).toMatchObject(
+    recognizedFormat("nro"),
+  );
 });
 
 it("recognizes ordinary and thin ar without mistaking late Debian markers for packages", () => {

@@ -26,6 +26,7 @@ export type DirectAnalysisTool =
   | "read_bytes"
   | "search_bytes"
   | "search_instructions"
+  | "derive_byte_signature"
   | "address_to_file_offset"
   | "binary_overview"
   | "procedure_pseudo_code"

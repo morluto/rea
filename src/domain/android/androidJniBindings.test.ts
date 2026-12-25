@@ -36,6 +36,7 @@ const inventory = (methods = [declaration()]): AndroidNativeDeclarations => ({
     examined_methods: methods.length,
   },
   unknowns: [],
+  jna_registrations: [],
   manifest_splits: {
     status: "observed",
     required_split_types: [],
@@ -588,4 +589,153 @@ it("preserves an observed export with explicit incomplete uniqueness coverage", 
     candidate_ids: [report.candidates[0]?.candidate_id],
   });
   expect(report.libraries[0]?.unknowns).toEqual(observed.unknowns);
+});
+
+describe("JNA bindings", () => {
+  type Registration = AndroidNativeDeclarations["jna_registrations"][number];
+  const registration = (changes: Partial<Registration> = {}): Registration => ({
+    class_names: ["fixture.Native"],
+    other_class_sources: [],
+    mapping: "direct",
+    call_site: {
+      class_name: "fixture.Native",
+      method_name: "<clinit>",
+      descriptor: "()V",
+      dex_entry: "classes.dex",
+      code_unit_offset: 4,
+    },
+    library_names: ["0"],
+    other_name_sources: [],
+    custom_options: false,
+    ...changes,
+  });
+  const registered = (
+    changes: Partial<Registration> = {},
+    methods = [declaration()],
+  ): AndroidNativeDeclarations => ({
+    ...inventory(methods),
+    jna_registrations: [registration(changes)],
+  });
+  const exporting = (index: number, name = "readNative") =>
+    library(index, "arm64-v8a", facts({ exports: [exportRow(7, name)] }));
+
+  it("matches the method name in the library that the class registers", () => {
+    const report = project([exporting(0), exporting(1)], registered());
+    expect(report.candidates).toMatchObject([
+      {
+        library_id: "library-0",
+        basis: "jna-export",
+        name: "readNative",
+        class_attribution: "jna-library-name",
+        export_source_index: 7,
+      },
+    ]);
+    expect(report.bindings).toMatchObject([
+      {
+        status: "matched",
+        coverage: "complete",
+        jna: { mapping: "direct", library_names: ["0"] },
+        unknowns: [],
+      },
+    ]);
+    expect(report.jna_registrations).toHaveLength(1);
+  });
+
+  it("does not look up a JNI name for a class that JNA registers", () => {
+    const report = project(
+      [exporting(0, "Java_fixture_Native_readNative")],
+      registered(),
+    );
+    expect(report.bindings).toMatchObject([
+      { status: "unmatched", candidate_ids: [] },
+    ]);
+  });
+
+  it("keeps a match and names the other source of the library name", () => {
+    const report = project(
+      [exporting(0)],
+      registered({ other_name_sources: ["The result of getProperty"] }),
+    );
+    expect(report.bindings).toMatchObject([
+      {
+        status: "matched",
+        coverage: "partial",
+        unknowns: [expect.stringContaining("The result of getProperty")],
+      },
+    ]);
+  });
+
+  it.each([
+    [[exporting(0)], "unknown", 1],
+    [[exporting(0), exporting(1)], "ambiguous", 2],
+  ] as const)(
+    "lists symbol-only candidates when the library name is unknown",
+    (libraries, status, count) => {
+      const report = project(
+        [...libraries],
+        registered({
+          library_names: [],
+          other_name_sources: ["A parameter of the method"],
+        }),
+      );
+      expect(report.bindings).toMatchObject([{ status }]);
+      expect(report.candidates).toHaveLength(count);
+      expect(
+        report.candidates.every(
+          ({ class_attribution }) => class_attribution === "jna-symbol-only",
+        ),
+      ).toBe(true);
+    },
+  );
+
+  it("is ambiguous when two registered libraries export the name", () => {
+    const report = project(
+      [exporting(0), exporting(1)],
+      registered({ library_names: ["0", "1"] }),
+    );
+    expect(report.bindings).toMatchObject([{ status: "ambiguous" }]);
+  });
+
+  it.each([
+    ["is not in the APK", registered({ library_names: ["c"] }), library(0)],
+    [
+      "has an incomplete export list",
+      registered(),
+      library(
+        0,
+        "arm64-v8a",
+        facts({
+          coverage: { ...facts().coverage, exports_status: "partial" },
+        }),
+      ),
+    ],
+    ["could not be read", registered(), { ...library(0), facts: null }],
+    [
+      "is loaded with options",
+      registered({ custom_options: true }),
+      library(0),
+    ],
+  ] as const)(
+    "does not call a method unmatched when the library %s",
+    (_name, declarations, observed) => {
+      const [binding] = project([observed], declarations).bindings;
+      expect(binding).toMatchObject({ status: "unknown", coverage: "partial" });
+      expect(binding?.unknowns).toHaveLength(1);
+    },
+  );
+
+  it("binds interface methods only through JNA", () => {
+    const mapped = declaration({ declared_as: "jna-interface" });
+    const linked = project(
+      [exporting(0)],
+      registered({ mapping: "interface" }, [mapped]),
+    );
+    expect(linked.bindings).toMatchObject([
+      { status: "matched", jna: { mapping: "interface" } },
+    ]);
+    const unregistered = project([exporting(0)], inventory([mapped]));
+    expect(unregistered.bindings).toMatchObject([
+      { status: "unknown", unknowns: [expect.stringContaining("Native.load")] },
+    ]);
+  });
 });

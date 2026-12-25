@@ -10,6 +10,7 @@ import { invariantViolation } from "../../domain/internalInvariant.js";
 import {
   createEvidenceBundle,
   createImmutableEvidenceBundle,
+  createImmutableEvidenceBundleSteps,
   isImmutableEvidenceBundle,
   safeParseImmutableEvidenceBundle,
   singleEvidenceRecordIssue,
@@ -21,6 +22,7 @@ import {
   AnalysisResourceConstraintError,
   cancelledBy,
   isAborted,
+  type AnalysisCancelledError,
 } from "../../domain/analysisErrorCore.js";
 import { EvidenceIntegrityError } from "../../domain/evidenceErrors.js";
 import { UnknownRegistryError } from "../../domain/unknownRegistryError.js";
@@ -166,6 +168,7 @@ export class EvidenceLedger {
   #unknownHeadPages: UnknownHeadPages | undefined;
   #recordBytes = new Map<string, number>();
   #cachedImmutableBundle: EvidenceBundle | undefined;
+  #bundleRevision = 0;
   #cachedInspectionRecords: EvidenceInspectionRecords | undefined;
   #recordsByOperation: Map<string, Evidence[]> | undefined;
   readonly #retained: Budget;
@@ -384,6 +387,37 @@ export class EvidenceLedger {
       [...this.#unknownRevisions.values()],
     );
     return this.#cachedImmutableBundle;
+  }
+
+  async snapshotBundle(
+    operation: string,
+    signal?: AbortSignal,
+  ): Promise<Result<EvidenceBundle, AnalysisCancelledError>> {
+    if (signal === undefined) return ok(this.immutableBundle());
+    if (signal.aborted) return err(cancelledBy(operation, signal));
+    if (this.#cachedImmutableBundle !== undefined)
+      return ok(this.#cachedImmutableBundle);
+
+    const revision = this.#bundleRevision;
+    const steps = createImmutableEvidenceBundleSteps(
+      [...this.#records.values()],
+      [...this.#unknownRevisions.values()],
+    );
+    try {
+      while (!signal.aborted) {
+        const step = steps.next();
+        if (step.done) {
+          if (signal.aborted) break;
+          if (revision !== this.#bundleRevision) return ok(step.value);
+          this.#cachedImmutableBundle ??= step.value;
+          return ok(this.#cachedImmutableBundle);
+        }
+        await dispatchQueuedInterrupts();
+      }
+      return err(cancelledBy(operation, signal));
+    } finally {
+      steps.return(undefined as never);
+    }
   }
 
   recordsForAnalysis(): readonly Evidence[] {
@@ -749,6 +783,7 @@ export class EvidenceLedger {
   clear(): void {
     this.#records.clear();
     this.#unknownRevisions.clear();
+    this.#bundleRevision += 1;
     this.#cachedImmutableBundle = undefined;
     this.#cachedInspectionRecords = undefined;
     this.#recordsByOperation = undefined;
@@ -918,6 +953,7 @@ export class EvidenceLedger {
   }
 
   #commitAccounting(changes: RetentionChanges, bundle?: EvidenceBundle): void {
+    this.#bundleRevision += 1;
     this.#cachedImmutableBundle = bundle;
     this.#cachedInspectionRecords = undefined;
     this.#recordsByOperation = undefined;
