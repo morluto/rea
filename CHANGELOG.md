@@ -2125,6 +2125,8 @@
 
 - Reuse the matching Unknown heads when paging the same filters.
 
+- Stop building MCP Unknowns pages and prompt completions when the caller cancels. Each read uses a consistent set of Unknown heads while other requests can update them. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Preserve PR CI reports when workflow timestamps are invalid and mark the affected run order as unknown. Thanks @2SinceJuly. [#19685](https://github.com/morluto/rea/pull/19685)
 
 - Name each unsuccessful test prerequisite in the portable CI gate's failure annotations.
