@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type {
@@ -18,6 +18,7 @@ import {
   ghidraProfileConfig as configFor,
   ghidraProfileInstallationHost as host,
   simulatedInstallDirectory,
+  simulatedLanguageModule,
 } from "./GhidraInstallation.fixture.js";
 
 const PPC_LDEFS = `<?xml version="1.0" encoding="UTF-8"?>
@@ -77,11 +78,10 @@ describe("bounded Ghidra PowerPC admission", () => {
 
   it("lets a configured language replace the lane default", async () => {
     const installDir = await simulatedInstallDirectory("rea-ghidra-ppc-");
-    const languages = join(
+    const languages = await simulatedLanguageModule(
       installDir,
-      "Ghidra/Processors/PowerPC/data/languages",
+      "Ghidra/Processors/PowerPC",
     );
-    await mkdir(languages, { recursive: true });
     await writeFile(join(languages, "ppc.ldefs"), PPC_LDEFS);
     const ghidra = new GhidraProvider(
       configFor({
@@ -208,11 +208,10 @@ describe("bounded Ghidra PPC64 admission", () => {
 
   it("lets a configured G2-era language replace the PPC64 lane default", async () => {
     const installDir = await simulatedInstallDirectory("rea-ghidra-ppc64-");
-    const languages = join(
+    const languages = await simulatedLanguageModule(
       installDir,
-      "Ghidra/Processors/PowerPC/data/languages",
+      "Ghidra/Processors/PowerPC",
     );
-    await mkdir(languages, { recursive: true });
     await writeFile(join(languages, "ppc.ldefs"), PPC_LDEFS);
     const ghidra = new GhidraProvider(
       configFor({

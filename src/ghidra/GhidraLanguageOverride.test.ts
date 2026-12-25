@@ -15,6 +15,7 @@ import {
 import {
   createSimulatedInstallDirectory,
   ghidraProfileInstallationHost as host,
+  simulatedLanguageModule,
 } from "./GhidraInstallation.fixture.js";
 import { SUPPORTED_GHIDRA_VERSION } from "./GhidraReleasePolicy.js";
 import { readGhidraLanguageCatalog } from "./GhidraLanguageCatalog.js";
@@ -106,8 +107,10 @@ beforeAll(async () => {
   );
   installDir = directory.path;
   disposeInstallDir = directory.dispose;
-  const languages = join(installDir, "Ghidra/Processors/x86/data/languages");
-  await mkdir(languages, { recursive: true });
+  const languages = await simulatedLanguageModule(
+    installDir,
+    "Ghidra/Processors/x86",
+  );
   await writeFile(join(languages, "x86.ldefs"), X86_LDEFS);
 });
 afterAll(async () => {
@@ -218,12 +221,34 @@ describe("Ghidra language catalog", () => {
       installDir,
       new ArtifactResourceScope(),
     );
+    const source = {
+      ldefsPath: join(
+        installDir,
+        "Ghidra/Processors/x86/data/languages/x86.ldefs",
+      ),
+      ldefsSha256: createHash("sha256").update(X86_LDEFS).digest("hex"),
+    };
     expect(catalog.definitions).toEqual([
       {
+        ...source,
         id: "x86:LE:32:default",
-        compilerSpecIds: ["windows", "gcc", "borlandcpp"],
+        size: 32,
+        slaFile: null,
+        processorSpec: null,
+        compilers: [
+          { id: "windows", spec: "x86win.cspec" },
+          { id: "gcc", spec: "x86gcc.cspec" },
+          { id: "borlandcpp", spec: "x86borland.cspec" },
+        ],
       },
-      { id: "x86:LE:16:Real Mode", compilerSpecIds: ["default"] },
+      {
+        ...source,
+        id: "x86:LE:16:Real Mode",
+        size: 16,
+        slaFile: null,
+        processorSpec: null,
+        compilers: [{ id: "default", spec: "x86-16.cspec" }],
+      },
     ]);
     expect(
       await readGhidraLanguageCatalog(
@@ -283,8 +308,12 @@ describe("Ghidra language catalog", () => {
     const definition = `<language_definitions><language id="${languageId}"/></language_definitions>`;
     const absent = await configured.resolveAnalysisProfile(pe);
     if (absent.ok) throw new Error("Expected a configuration error");
+    const extensionsDir = join(installDir, "Ghidra", "Extensions");
     expect(projectAnalysisError(absent.error)).toMatchObject({
       code: "configuration_invalid",
+      remediation: {
+        action: `Set REA_GHIDRA_LANGUAGE_ID, in the environment that starts REA, to a language the installation defines, or copy the module folder that defines ${languageId}, with its Module.manifest, into ${extensionsDir}; then rerun. REA reads the modules installed under the installation's Ghidra folder (such as Ghidra/Processors and Ghidra/Extensions) and GPL folder, not modules in Ghidra's user settings Extensions folder, where Ghidra's GUI installs extensions.`,
+      },
       details: {
         settings: [
           {
@@ -292,6 +321,7 @@ describe("Ghidra language catalog", () => {
             constraint: `is not a language defined by Ghidra ${SUPPORTED_GHIDRA_VERSION}`,
           },
         ],
+        diagnostics: { install_dir: installDir, extensions_dir: extensionsDir },
       },
     });
     await writeFile(path, definition.padEnd(maximum + 1));
@@ -341,11 +371,10 @@ describe("Ghidra language catalog", () => {
 
 describe("Ghidra language override profile", () => {
   it("accepts the caller-selected language on the legacy MIPS lane", async () => {
-    const mipsLanguages = join(
+    const mipsLanguages = await simulatedLanguageModule(
       installDir,
-      "Ghidra/Processors/MIPS/data/languages",
+      "Ghidra/Processors/MIPS",
     );
-    await mkdir(mipsLanguages, { recursive: true });
     const definition = join(mipsLanguages, "mips.ldefs");
     await writeFile(definition, MIPS_LDEFS);
     try {
@@ -473,8 +502,10 @@ it
     const root = await createTestTempDirectory(
       "rea-ghidra-catalog-permission-",
     );
-    const languages = join(root, "Ghidra/Processors/x86/data/languages");
-    await mkdir(languages, { recursive: true });
+    const languages = await simulatedLanguageModule(
+      root,
+      "Ghidra/Processors/x86",
+    );
     await writeFile(join(languages, "x86.ldefs"), X86_LDEFS);
     const resources = new ArtifactResourceScope();
     const blocked = join(root, relativePath);
@@ -506,10 +537,13 @@ describe("Ghidra concurrent language catalog", () => {
       const modDir = join(root, "Ghidra/Processors", module);
       if (index % 5 === 0) {
         await mkdir(modDir, { recursive: true });
+        await writeFile(join(modDir, "Module.manifest"), "");
         continue;
       }
-      const languages = join(modDir, "data/languages");
-      await mkdir(languages, { recursive: true });
+      const languages = await simulatedLanguageModule(
+        root,
+        `Ghidra/Processors/${module}`,
+      );
       for (const part of ["b", "a"]) {
         const id = `${module}_${part}:LE:32:default`;
         await writeFile(

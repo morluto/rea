@@ -336,6 +336,17 @@ export class GhidraProvider implements AnalysisProviderCandidate {
           "Ghidra v1 can import only the admitted slice of a universal Mach-O, and this target has no admitted slice for its selected architecture; analyze a thinned Mach-O slice instead.",
         diagnostics,
       };
+    if (target.architecture === undefined)
+      return target.format === "raw-binary" &&
+        target.rawLoad.providerLanguage.provider === "ghidra"
+        ? { status: "supported", code: null, reason: null, diagnostics }
+        : {
+            status: "unsupported",
+            code: "architecture_unsupported",
+            reason:
+              "The caller-selected provider language names another provider.",
+            diagnostics,
+          };
     if (!GHIDRA_ARCHITECTURES[target.architecture])
       return {
         status: "unsupported",
@@ -562,6 +573,7 @@ export class GhidraProvider implements AnalysisProviderCandidate {
       const refused = admitGhidraLanguageOverride(
         override,
         catalog,
+        installation.installDir,
         installation.providerVersion,
       );
       if (refused !== null) return err(refused);

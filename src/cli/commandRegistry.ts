@@ -141,10 +141,15 @@ export const contractDescriptionOperations = (
           {
             name: sessionTarget.opening,
             flags: Object.fromEntries(
-              sessionTarget.options.map(({ field, key }) => [
-                field,
-                `--${optionFlagName(key)}`,
-              ]),
+              sessionTarget.options
+                .flatMap(({ field, key }) => {
+                  const flag = `--${optionFlagName(key)}`;
+                  const object = field.split(".")[0] ?? field;
+                  return object === field
+                    ? [[field, flag] as const]
+                    : [[field, flag] as const, [object, flag] as const];
+                })
+                .reverse(),
             ),
           },
         ]),

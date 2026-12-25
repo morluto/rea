@@ -1,5 +1,5 @@
 import { describe, expect, it, onTestFinished } from "vitest";
-import { mkdir, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ok } from "../domain/result.js";
 import { createAnalysisProfile } from "../domain/analysisProfile.js";
@@ -26,6 +26,7 @@ import {
 import {
   ghidraProfileInstallationHost as host,
   simulatedInstallDirectory,
+  simulatedLanguageModule,
 } from "./GhidraInstallation.fixture.js";
 import type { GhidraClientOptions } from "./GhidraClientTypes.js";
 import {
@@ -59,8 +60,10 @@ const MIPS_LANGUAGE_DEFINITIONS = `<?xml version="1.0" encoding="UTF-8"?>
 
 const installedMipsConfig = async (languageId = "MIPS:LE:32:16e") => {
   const installDir = await simulatedInstallDirectory("rea-ghidra-mips-");
-  const languages = join(installDir, "Ghidra/Processors/MIPS/data/languages");
-  await mkdir(languages, { recursive: true });
+  const languages = await simulatedLanguageModule(
+    installDir,
+    "Ghidra/Processors/MIPS",
+  );
   await writeFile(join(languages, "mips.ldefs"), MIPS_LANGUAGE_DEFINITIONS);
   const installed = parseConfig({
     GHIDRA_INSTALL_DIR: installDir,

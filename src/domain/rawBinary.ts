@@ -4,7 +4,9 @@ import { z } from "zod";
 
 import type {
   BinaryArchitecture,
+  FamilyRawBinaryLoad,
   HeaderArchitecture,
+  ProviderLanguageRawBinaryLoad,
   RawBinaryLoad,
   RawOnlyArchitecture,
 } from "./binaryTargetTypes.js";
@@ -19,6 +21,12 @@ import {
   architectureVariantSchema,
   type ArchitectureVariant,
 } from "./architectureVariant.js";
+import {
+  providerLanguageIdentity,
+  providerLanguageIdentitySchema,
+  type ProviderLanguageIdentity,
+  type ProviderLanguageSelection,
+} from "./providerLanguage.js";
 import { BinaryReader } from "./binaryContainer.js";
 import { err, ok, type Result } from "./result.js";
 
@@ -90,12 +98,18 @@ export interface NativeLoadSelection {
   readonly baseAddress?: string;
   readonly architectureVariant?: ArchitectureVariant;
   readonly vectorTableAddress?: string;
+  readonly providerLanguage?: ProviderLanguageSelection;
 }
 
-export interface RawBinaryAdmission {
-  readonly architecture: HeaderArchitecture | RawOnlyArchitecture;
-  readonly load: RawBinaryLoad;
-}
+export type RawBinaryAdmission =
+  | {
+      readonly architecture: HeaderArchitecture | RawOnlyArchitecture;
+      readonly load: FamilyRawBinaryLoad;
+    }
+  | {
+      readonly architecture: null;
+      readonly load: ProviderLanguageRawBinaryLoad;
+    };
 
 export interface RawBinaryAdmissionRejection {
   readonly reason: string;
@@ -114,8 +128,11 @@ export interface RawBinaryVectorTableRead {
 
 export const isLegacyRawLoad = (load: RawBinaryLoad): boolean =>
   load.architectureVariant === undefined &&
+  load.providerLanguage === undefined &&
   load.entrySource.kind === "caller" &&
   load.baseAddress === load.entryPoint;
+
+export const RAW_CALLER_ENTRY = { role: "entry", basis: "caller" } as const;
 
 export const rawEntryRoleAndBasis = (
   load: RawBinaryLoad,
@@ -125,9 +142,9 @@ export const rawEntryRoleAndBasis = (
 } =>
   load.entrySource.kind === "vector-table"
     ? { role: "reset", basis: "vector-table" }
-    : { role: "entry", basis: "caller" };
+    : RAW_CALLER_ENTRY;
 
-export const rawLoadIdentitySchema = z.strictObject({
+export const rawLoadIdentityV1Schema = z.strictObject({
   version: z.literal(1),
   base_address: rawBinaryBaseAddressSchema,
   architecture_variant: architectureVariantSchema.exactOptional(),
@@ -143,7 +160,37 @@ export const rawLoadIdentitySchema = z.strictObject({
     )
     .min(1),
 });
+const rawLoadIdentityV2Schema = z.strictObject({
+  version: z.literal(2),
+  base_address: rawBinaryBaseAddressSchema,
+  provider_language: providerLanguageIdentitySchema,
+  entries: z
+    .array(
+      z.strictObject({
+        address: rawBinaryEntryPointSchema,
+        role: z.literal(RAW_CALLER_ENTRY.role),
+        basis: z.literal(RAW_CALLER_ENTRY.basis),
+      }),
+    )
+    .min(1),
+});
+export const rawLoadIdentitySchema = z.discriminatedUnion("version", [
+  rawLoadIdentityV1Schema,
+  rawLoadIdentityV2Schema,
+]);
 export type RawLoadIdentity = z.infer<typeof rawLoadIdentitySchema>;
+
+export const rawLoadProviderLanguage = (
+  identity: RawLoadIdentity | undefined,
+): ProviderLanguageIdentity | undefined => {
+  if (identity === undefined) return undefined;
+  switch (identity.version) {
+    case 1:
+      return undefined;
+    case 2:
+      return identity.provider_language;
+  }
+};
 
 export const rawLoadAddressFields = (load: RawBinaryLoad) => ({
   base_address: load.baseAddress,
@@ -160,19 +207,26 @@ export const rawLoadIdentity = (
 ): RawLoadIdentity | undefined =>
   isLegacyRawLoad(load)
     ? undefined
-    : {
-        version: 1,
-        ...rawLoadAddressFields(load),
-        entries: [
-          {
-            address: load.entryPoint,
-            ...(load.entryIsaMode === undefined
-              ? {}
-              : { isa_mode: load.entryIsaMode }),
-            ...rawEntryRoleAndBasis(load),
-          },
-        ],
-      };
+    : load.providerLanguage === undefined
+      ? {
+          version: 1,
+          ...rawLoadAddressFields(load),
+          entries: [
+            {
+              address: load.entryPoint,
+              ...(load.entryIsaMode === undefined
+                ? {}
+                : { isa_mode: load.entryIsaMode }),
+              ...rawEntryRoleAndBasis(load),
+            },
+          ],
+        }
+      : {
+          version: 2,
+          base_address: load.baseAddress,
+          provider_language: providerLanguageIdentity(load.providerLanguage),
+          entries: [{ address: load.entryPoint, ...RAW_CALLER_ENTRY }],
+        };
 
 const addressWidth = (architecture: BinaryArchitecture): bigint =>
   architecture === "6502" || architecture === "8051"
@@ -222,11 +276,17 @@ export const admitRawBinary = (input: {
   readonly baseAddress?: unknown;
   readonly architectureVariant?: unknown;
   readonly vectorTableAddress?: unknown;
+  readonly providerLanguage?: ProviderLanguageSelection;
   readonly fileBytes: number;
 }): Result<
   RawBinaryAdmission | RawBinaryVectorTableRead,
   RawBinaryAdmissionRejection
 > => {
+  if (input.providerLanguage !== undefined)
+    return admitProviderLanguageLoad({
+      ...input,
+      providerLanguage: input.providerLanguage,
+    });
   const architecture = binaryArchitectureSchema.safeParse(input.architecture);
   if (!architecture.success)
     return selectionRejected(
@@ -425,26 +485,122 @@ export const admitRawBinary = (input: {
   });
 };
 
+const MAX_ADDRESS = 0xffffffffffffffffn;
+
+const admitProviderLanguageLoad = (input: {
+  readonly architecture: unknown;
+  readonly entryPoint: unknown;
+  readonly baseAddress?: unknown;
+  readonly architectureVariant?: unknown;
+  readonly vectorTableAddress?: unknown;
+  readonly providerLanguage: ProviderLanguageSelection;
+  readonly fileBytes: number;
+}): Result<RawBinaryAdmission, RawBinaryAdmissionRejection> => {
+  const issue = rawBinaryVariantSelectionIssue(input);
+  if (issue !== undefined) return selectionRejected(issue.message, issue.field);
+  if (typeof input.entryPoint !== "string")
+    return selectionRejected(
+      "raw-binary format requires entry_point as a hexadecimal address of the form 0x…",
+      "entry_point",
+    );
+  const entry = parseRawBinaryEntryPoint(input.entryPoint);
+  if (!entry.ok) return selectionRejected(entry.error, "entry_point");
+  let start = entry.value;
+  if (input.baseAddress !== undefined) {
+    const parsed = parseRawBinaryAddress(input.baseAddress, "base_address");
+    if (!parsed.ok) return parsed;
+    start = parsed.value;
+  }
+  const length = validateRawBinaryLength(input.fileBytes);
+  if (!length.ok)
+    return err({ reason: length.error, constraint: "file_format_rejected" });
+  const last = start.value + BigInt(input.fileBytes) - 1n;
+  if (last > MAX_ADDRESS)
+    return selectionRejected(
+      `raw-binary mapping from ${start.canonical} must fit in 64-bit addresses`,
+      input.baseAddress === undefined ? "entry_point" : "base_address",
+    );
+  const mapped = `${start.canonical}..${hexAddress(last)}`;
+  if (entry.value.value < start.value || entry.value.value > last)
+    return selectionRejected(
+      `raw-binary entry_point ${entry.value.canonical} must lie inside the image mapped at ${mapped}`,
+      "entry_point",
+    );
+  return ok({
+    architecture: null,
+    load: {
+      baseAddress: start.canonical,
+      entryPoint: entry.value.canonical,
+      entrySource: { kind: "caller" },
+      providerLanguage: input.providerLanguage,
+      lastAddress: hexAddress(last),
+    },
+  });
+};
+
 export interface LoadSelectionIssue {
   readonly field:
     | "architecture"
     | "entry_point"
     | "base_address"
     | "architecture_variant"
-    | "vector_table_address";
+    | "vector_table_address"
+    | "provider_language";
   readonly message: string;
 }
 
 const RAW_ONLY_INPUTS =
   "base_address, architecture_variant and vector_table_address apply only with format=raw-binary";
 
-export const rawBinaryVariantSelectionIssue = (input: {
+export const PROVIDER_LANGUAGE_PAIRING = [
+  {
+    field: "architecture",
+    refuses: (input: RawSelectionInput) => input.architecture !== undefined,
+    message: "provider_language replaces architecture; omit architecture",
+  },
+  {
+    field: "architecture_variant",
+    refuses: (input: RawSelectionInput) =>
+      input.architectureVariant !== undefined,
+    message:
+      "provider_language replaces architecture_variant; omit architecture_variant",
+  },
+  {
+    field: "vector_table_address",
+    refuses: (input: RawSelectionInput) =>
+      input.vectorTableAddress !== undefined,
+    message:
+      "vector_table_address applies only with architecture_variant; give entry_point with provider_language",
+  },
+  {
+    field: "entry_point",
+    refuses: (input: RawSelectionInput) => input.entryPoint === undefined,
+    message: "provider_language requires entry_point",
+  },
+] as const satisfies readonly {
+  readonly field: LoadSelectionIssue["field"];
+  readonly refuses: (input: RawSelectionInput) => boolean;
+  readonly message: string;
+}[];
+
+interface RawSelectionInput {
   readonly architecture?: unknown;
   readonly entryPoint?: unknown;
   readonly baseAddress?: unknown;
   readonly architectureVariant?: unknown;
   readonly vectorTableAddress?: unknown;
-}): LoadSelectionIssue | undefined => {
+  readonly providerLanguage?: unknown;
+}
+
+export const rawBinaryVariantSelectionIssue = (
+  input: RawSelectionInput,
+): LoadSelectionIssue | undefined => {
+  if (input.providerLanguage !== undefined) {
+    const rule = PROVIDER_LANGUAGE_PAIRING.find((rule) => rule.refuses(input));
+    return rule === undefined
+      ? undefined
+      : { field: rule.field, message: rule.message };
+  }
   const variant = architectureVariantRow(input.architectureVariant);
   if (variant !== undefined && variant.architecture !== input.architecture)
     return {
@@ -466,7 +622,8 @@ export const rawBinaryVariantSelectionIssue = (input: {
   )
     return {
       field: "base_address",
-      message: "base_address applies only with architecture_variant",
+      message:
+        "base_address applies only with architecture_variant or provider_language",
     };
   if (input.entryPoint !== undefined)
     return input.vectorTableAddress === undefined
@@ -492,19 +649,18 @@ export const rawBinaryVariantSelectionIssue = (input: {
       };
 };
 
-export const rawBinarySelectionError = (input: {
-  readonly format?: TargetFormatHint;
-  readonly architecture?: unknown;
-  readonly entryPoint?: unknown;
-  readonly baseAddress?: unknown;
-  readonly architectureVariant?: unknown;
-  readonly vectorTableAddress?: unknown;
-}): LoadSelectionIssue | undefined => {
+const PROVIDER_LANGUAGE_RAW_ONLY =
+  "provider_language applies only with format=raw-binary";
+
+export const rawBinarySelectionError = (
+  input: RawSelectionInput & { readonly format?: TargetFormatHint },
+): LoadSelectionIssue | undefined => {
   const hasArchitecture = input.architecture !== undefined;
   const hasEntry = input.entryPoint !== undefined;
   const hasBase = input.baseAddress !== undefined;
   const hasVariant = input.architectureVariant !== undefined;
   const hasVectorTable = input.vectorTableAddress !== undefined;
+  const hasProviderLanguage = input.providerLanguage !== undefined;
   const rawOnlyField = hasBase
     ? "base_address"
     : hasVariant
@@ -520,10 +676,13 @@ export const rawBinarySelectionError = (input: {
           "format=gamecube-dol takes its architecture from the DOL header; omit architecture",
       };
     return rawOnlyField === undefined
-      ? undefined
+      ? hasProviderLanguage
+        ? { field: "provider_language", message: PROVIDER_LANGUAGE_RAW_ONLY }
+        : undefined
       : { field: rawOnlyField, message: RAW_ONLY_INPUTS };
   }
   if (input.format === "raw-binary") {
+    if (hasProviderLanguage) return rawBinaryVariantSelectionIssue(input);
     if (!hasArchitecture)
       return {
         field: "architecture",
@@ -547,6 +706,8 @@ export const rawBinarySelectionError = (input: {
       message: "architecture and entry_point apply only with format=raw-binary",
     };
   return rawOnlyField === undefined
-    ? undefined
+    ? hasProviderLanguage
+      ? { field: "provider_language", message: PROVIDER_LANGUAGE_RAW_ONLY }
+      : undefined
     : { field: rawOnlyField, message: RAW_ONLY_INPUTS };
 };

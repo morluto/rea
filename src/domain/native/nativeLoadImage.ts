@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { nativeMetadataRecoverySummarySchema } from "./nativeMetadataRecovery.js";
 import { jsonValueSchema } from "../jsonValue.js";
-import { binaryArchitectureSchema } from "../rawBinary.js";
+import { RAW_CALLER_ENTRY, binaryArchitectureSchema } from "../rawBinary.js";
 import {
   RAW_ENTRY_BASES,
   RAW_ENTRY_ISA_MODES,
@@ -229,6 +229,21 @@ export const nativeSegmentsLoadImageSchema = z.strictObject({
   checks: z.array(nativeLoadImageCheckSchema),
   limitations: z.array(z.string().min(1)),
 });
+export const nativeSegmentsLoadImageV2Schema = nativeSegmentsLoadImageSchema
+  .omit({ architecture_variant: true, vector_table: true })
+  .extend({
+    version: z.literal(2),
+    architecture: z.null(),
+    entries: z
+      .array(
+        z.strictObject({
+          address: nativeAddressObservationSchema,
+          role: z.literal(RAW_CALLER_ENTRY.role),
+          basis: z.literal(RAW_CALLER_ENTRY.basis),
+        }),
+      )
+      .min(1),
+  });
 export const nativeDolLoadImageSchema = z.strictObject({
   status: z.enum(["verified", "mismatch"]),
   format: z.literal("gamecube-dol"),
@@ -262,6 +277,7 @@ export const nativeLoadImageSchema = z.union([
   nativeDosLoadImageSchema,
   nativeRawLoadImageSchema,
   nativeSegmentsLoadImageSchema,
+  nativeSegmentsLoadImageV2Schema,
   nativeDolLoadImageSchema,
 ]);
 

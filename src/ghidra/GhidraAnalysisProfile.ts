@@ -7,10 +7,25 @@ import { createFunctionCoordinateContext } from "../domain/native/functionCoordi
 import type { JsonValue } from "../domain/jsonValue.js";
 import { createAnalysisProfile } from "../domain/analysisProfile.js";
 import type { GhidraLanguageOverride } from "../config/ghidraLanguageOverride.js";
-import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
+import type {
+  BinaryTarget,
+  ProviderLanguageRawBinaryTarget,
+} from "../domain/binaryTargetTypes.js";
+import {
+  BinaryTargetError,
+  ConfigurationError,
+} from "../domain/configurationErrors.js";
+import { ghidraFileDialect } from "./GhidraFileArtifacts.js";
+import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
+import {
+  ghidraLanguageDefinitionDigests,
+  ghidraLanguageDefinitionSchema,
+  resolveGhidraLanguageDefinition,
+  type GhidraLanguageDefinitionCommitment,
+  type GhidraLanguageDefinitionRefusal,
+} from "./GhidraLanguageCatalog.js";
 import { cancelledBy, unsupportedTarget } from "../domain/analysisErrorCore.js";
 import { resolveGhidraComImport } from "./GhidraComImport.js";
-import { ConfigurationError } from "../domain/configurationErrors.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { err, ok, type Result } from "../domain/result.js";
@@ -41,7 +56,7 @@ import {
 import {
   GHIDRA_RAW_ENTRY_CONTEXT,
   ghidraRawBinaryLanguage,
-  ghidraVariantProcessorLabels,
+  ghidraRawProcessorLabels,
 } from "./GhidraRawBinaryLanguage.js";
 import { isLegacyRawLoad, rawLoadIdentity } from "../domain/rawBinary.js";
 import {
@@ -113,7 +128,7 @@ const binaryLoaderPolicy = (
 ): Readonly<Record<string, JsonValue>> => ({
   target_kind: target.kind,
   target_format: target.format,
-  architecture: target.architecture,
+  architecture: target.architecture ?? null,
   available_architectures: [...target.availableArchitectures].sort(),
   import_mode: "ephemeral-source-immutable",
   ...sharedAnalysisSemantics(),
@@ -229,14 +244,21 @@ export const resolveGhidraAnalysisProfile = async (
         ),
       );
     const { rawLoad } = target;
-    const language = ghidraRawBinaryLanguage(
-      target.architecture,
-      rawLoad.architectureVariant,
-    );
+    const language = ghidraRawBinaryLanguage(target);
+    let definition: GhidraLanguageDefinitionCommitment | undefined;
+    if (target.architecture === undefined) {
+      const resolved = await resolveProviderLanguageDefinition(
+        target,
+        installation.installDir,
+        installation.providerVersion,
+        resources,
+        signal,
+      );
+      if (!resolved.ok) return resolved;
+      definition = resolved.value;
+    }
     const identity = rawLoadIdentity(rawLoad);
-    const processorLabels = ghidraVariantProcessorLabels(
-      rawLoad.architectureVariant,
-    );
+    const processorLabels = ghidraRawProcessorLabels(rawLoad);
     return Promise.resolve(
       ok({
         profile: createProfile({
@@ -244,7 +266,12 @@ export const resolveGhidraAnalysisProfile = async (
           loader: "BinaryLoader",
           language_id: language.languageId,
           compiler_spec_id: language.compilerSpecId,
-          language_selection: "caller-supplied",
+          ...(definition === undefined
+            ? { language_selection: "caller-supplied" }
+            : {
+                language_selection: "caller-provider-language",
+                language_definition: definition,
+              }),
           ...(identity === undefined
             ? { entry_point: rawLoad.entryPoint }
             : { raw_load: identity }),
@@ -416,6 +443,72 @@ export const resolveGhidraAnalysisProfile = async (
   );
 };
 
+const resolveProviderLanguageDefinition = async (
+  target: ProviderLanguageRawBinaryTarget,
+  installDir: string,
+  providerVersion: string,
+  resources: ArtifactResourceScope,
+  signal: AbortSignal | undefined,
+): Promise<Result<GhidraLanguageDefinitionCommitment, AnalysisError>> => {
+  const { providerLanguage, baseAddress, lastAddress } = target.rawLoad;
+  let resolved: Result<
+    GhidraLanguageDefinitionCommitment,
+    GhidraLanguageDefinitionRefusal
+  >;
+  try {
+    resolved = await resolveGhidraLanguageDefinition(
+      installDir,
+      providerLanguage,
+      providerVersion,
+      resources,
+      signal,
+    );
+  } catch (cause: unknown) {
+    return err(
+      classifyProviderFailure(
+        cause,
+        ghidraFileDialect("resolve_analysis_profile", {
+          input: "provider_language",
+        }),
+      ),
+    );
+  }
+  const refused = (
+    reason: string,
+    field?: "provider_language",
+    recovery?: Extract<
+      GhidraLanguageDefinitionRefusal,
+      { kind: "selection" }
+    >["recovery"],
+  ) =>
+    err(
+      new BinaryTargetError(target.path, reason, {
+        constraint: "load_selection_rejected",
+        ...(field === undefined ? {} : { field }),
+        ...(recovery === undefined
+          ? {}
+          : {
+              remediationAction: recovery.action,
+              diagnostics: recovery.diagnostics,
+            }),
+      }),
+    );
+  if (!resolved.ok)
+    return resolved.error.kind === "limit"
+      ? err(resolved.error.error)
+      : refused(
+          resolved.error.reason,
+          "provider_language",
+          resolved.error.recovery,
+        );
+  const bits = resolved.value.address_bits;
+  if (BigInt(lastAddress) >> BigInt(bits) !== 0n)
+    return refused(
+      `raw-binary mapping from ${baseAddress} to ${lastAddress} must fit in the ${String(bits)}-bit address size that ${providerLanguage.languageId} declares`,
+    );
+  return ok(resolved.value);
+};
+
 export const ghidraProfileLanguageOverride = (
   parameters: Readonly<Record<string, unknown>>,
 ): GhidraLanguageOverride | undefined => {
@@ -535,6 +628,15 @@ const createGhidraProfile = (
             ...(parameters.entry_context === undefined
               ? {}
               : { entry_context: parameters.entry_context }),
+            ...(parameters.language_definition === undefined
+              ? {}
+              : {
+                  language_definition: ghidraLanguageDefinitionDigests(
+                    ghidraLanguageDefinitionSchema.parse(
+                      parameters.language_definition,
+                    ),
+                  ),
+                }),
           }),
         }
       : {}),

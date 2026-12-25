@@ -4,6 +4,7 @@ import type {
   ArchitectureVariant,
   RawEntryIsaMode,
 } from "./architectureVariant.js";
+import type { ProviderLanguageSelection } from "./providerLanguage.js";
 import type { TargetFormatsOfKind } from "./targetFormats.js";
 import type { JvmClassMetadata } from "./formatMetadata/jvmClassMetadata.js";
 import type { BundleExecutableSelection } from "./apple/bundleExecutableProvenance.js";
@@ -55,12 +56,26 @@ export interface ElfFamilyMetadata {
   readonly hasInterpreter?: boolean;
 }
 
-export interface RawBinaryLoad {
+export type RawBinaryLoad = FamilyRawBinaryLoad | ProviderLanguageRawBinaryLoad;
+
+export interface FamilyRawBinaryLoad {
   readonly baseAddress: string;
   readonly architectureVariant?: ArchitectureVariant;
+  readonly providerLanguage?: undefined;
+  readonly lastAddress?: undefined;
   readonly entryPoint: string;
   readonly entryIsaMode?: RawEntryIsaMode;
   readonly entrySource: RawBinaryEntrySource;
+}
+
+export interface ProviderLanguageRawBinaryLoad {
+  readonly baseAddress: string;
+  readonly architectureVariant?: undefined;
+  readonly providerLanguage: ProviderLanguageSelection;
+  readonly lastAddress: string;
+  readonly entryPoint: string;
+  readonly entryIsaMode?: undefined;
+  readonly entrySource: { readonly kind: "caller" };
 }
 
 export type RawBinaryEntrySource =
@@ -71,6 +86,18 @@ export type RawBinaryEntrySource =
       readonly resetVector: string;
       readonly initialStackPointer: string;
     };
+
+export type RawBinaryTarget = Extract<BinaryTarget, { format: "raw-binary" }>;
+
+export type FamilyRawBinaryTarget = Extract<
+  RawBinaryTarget,
+  { readonly architecture: BinaryArchitecture }
+>;
+
+export type ProviderLanguageRawBinaryTarget = Exclude<
+  RawBinaryTarget,
+  FamilyRawBinaryTarget
+>;
 
 export const PE_CODEVIEW_PREFIX_BYTES = 4096;
 
@@ -381,7 +408,16 @@ export type BinaryTarget =
         | HeaderArchitecture
         | RawOnlyArchitecture
       )[];
-      readonly rawLoad: RawBinaryLoad;
+      readonly rawLoad: FamilyRawBinaryLoad;
+      readonly executableRole?: never;
+      readonly managed?: never;
+    })
+  | (BinaryTargetIdentity & {
+      readonly kind: "executable";
+      readonly format: "raw-binary";
+      readonly architecture?: never;
+      readonly availableArchitectures: readonly [];
+      readonly rawLoad: ProviderLanguageRawBinaryLoad;
       readonly executableRole?: never;
       readonly managed?: never;
     })

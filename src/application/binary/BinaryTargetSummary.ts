@@ -4,6 +4,7 @@ import type {
 } from "../../domain/binaryTargetTypes.js";
 
 import { liveBinaryTargetSummarySchema } from "../../domain/liveBinaryTargetSummary.js";
+import { providerLanguageIdentity } from "../../domain/providerLanguage.js";
 import {
   isLegacyRawLoad,
   rawLoadAddressFields,
@@ -11,7 +12,19 @@ import {
 
 const rawLoadSummary = (load: RawBinaryLoad) => ({
   entry_point: load.entryPoint,
-  ...(isLegacyRawLoad(load) ? {} : rawLoadAddressFields(load)),
+  ...(isLegacyRawLoad(load)
+    ? {}
+    : {
+        ...rawLoadAddressFields(load),
+        ...(load.providerLanguage === undefined
+          ? {}
+          : {
+              provider_language: {
+                ...providerLanguageIdentity(load.providerLanguage),
+                verification: "unverified",
+              },
+            }),
+      }),
 });
 
 export const binaryTargetSummary = (target: BinaryTarget) =>

@@ -1,10 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, symlink, writeFile } from "node:fs/promises";
+import { symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
 import { readGhidraLanguageCatalog } from "../../../src/ghidra/GhidraLanguageCatalog.js";
+import { catalogLanguage } from "../../fixtures/ghidraLanguageCatalog.js";
+import { simulatedLanguageModule } from "../../../src/ghidra/GhidraInstallation.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const LIMIT = 4 * 1024 * 1024;
@@ -44,8 +46,10 @@ afterEach(() => {
 
 it("reads an exact-limit definition while skipping its oversized sibling with bounded I/O", async () => {
   const root = await createTestTempDirectory("rea-ghidra-ldefs-bound-");
-  const directory = join(root, "Ghidra/Processors/x86/data/languages");
-  await mkdir(directory, { recursive: true });
+  const directory = await simulatedLanguageModule(
+    root,
+    "Ghidra/Processors/x86",
+  );
   const definition = (id: string, size: number) => {
     const bytes = Buffer.alloc(size, 0x20);
     bytes.write(
@@ -55,12 +59,19 @@ it("reads an exact-limit definition while skipping its oversized sibling with bo
   };
   const oversizedPath = join(directory, OVERSIZED);
   await writeFile(oversizedPath, definition("huge", LIMIT + 64 * 1024));
-  await writeFile(join(directory, "edge.ldefs"), definition("edge", LIMIT));
+  const edge = definition("edge", LIMIT);
+  await writeFile(join(directory, "edge.ldefs"), edge);
 
   expect(
     await readGhidraLanguageCatalog(root, new ArtifactResourceScope()),
   ).toEqual({
-    definitions: [{ id: "edge:LE:32:default", compilerSpecIds: [] }],
+    definitions: [
+      catalogLanguage(
+        "edge:LE:32:default",
+        join(directory, "edge.ldefs"),
+        edge,
+      ),
+    ],
     oversizedFiles: [oversizedPath],
   });
   expect(readBytes.value).toBeLessThanOrEqual(LIMIT + 1);
@@ -68,20 +79,25 @@ it("reads an exact-limit definition while skipping its oversized sibling with bo
 
 it("follows a symlinked definition file", async () => {
   const root = await createTestTempDirectory("rea-ghidra-ldefs-symlink-");
-  const languages = join(root, "Ghidra/Processors/link/data/languages");
-  await mkdir(languages, { recursive: true });
-  const source = join(root, "source.xml");
-  await writeFile(
-    source,
-    '<language_definitions><language id="link:LE:32:default"/></language_definitions>',
+  const languages = await simulatedLanguageModule(
+    root,
+    "Ghidra/Processors/link",
   );
+  const source = join(root, "source.xml");
+  const document =
+    '<language_definitions><language id="link:LE:32:default"/></language_definitions>';
+  await writeFile(source, document);
   await symlink(source, join(languages, "link.ldefs"));
   const catalog = await readGhidraLanguageCatalog(
     root,
     new ArtifactResourceScope(),
   );
   expect(catalog.definitions).toEqual([
-    { id: "link:LE:32:default", compilerSpecIds: [] },
+    catalogLanguage(
+      "link:LE:32:default",
+      join(languages, "link.ldefs"),
+      document,
+    ),
   ]);
 });
 
@@ -89,8 +105,10 @@ it.skipIf(process.platform === "win32")(
   "refuses a non-regular definition without waiting for a writer",
   async () => {
     const root = await createTestTempDirectory("rea-ghidra-ldefs-fifo-");
-    const languages = join(root, "Ghidra/Processors/pipe/data/languages");
-    await mkdir(languages, { recursive: true });
+    const languages = await simulatedLanguageModule(
+      root,
+      "Ghidra/Processors/pipe",
+    );
     execFileSync("mkfifo", [join(languages, "pipe.ldefs")]);
     const resources = new ArtifactResourceScope();
     await expect(

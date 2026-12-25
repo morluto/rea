@@ -39,6 +39,7 @@ const X86_FAMILIES: ReadonlySet<string> = new Set(["x86", "x86_64"]);
 export const isX86OnlyTarget = (target: BinaryTarget): boolean =>
   target.kind === "executable" &&
   !(target.format === "pe" && target.managed) &&
+  target.architecture !== undefined &&
   X86_FAMILIES.has(target.architecture) &&
   target.availableArchitectures.every((family) => X86_FAMILIES.has(family));
 

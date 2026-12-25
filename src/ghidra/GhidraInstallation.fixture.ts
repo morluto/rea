@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, realpath } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, writeFile } from "node:fs/promises";
 import { parseConfig } from "../config/parseConfig.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { tmpdir } from "node:os";
@@ -74,6 +74,16 @@ export const simulatedInstallDirectory = async (
   const directory = await createSimulatedInstallDirectory(prefix);
   onTestFinished(directory.dispose);
   return directory.path;
+};
+
+export const simulatedLanguageModule = async (
+  installDir: string,
+  module: string,
+): Promise<string> => {
+  const languages = join(installDir, module, "data", "languages");
+  await mkdir(languages, { recursive: true });
+  await writeFile(join(installDir, module, "Module.manifest"), "");
+  return languages;
 };
 
 export const missingJavaProbe = err<GhidraJavaProbeFailure>({

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { mkdir, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseConfig } from "../config/parseConfig.js";
 import type {
@@ -16,6 +16,7 @@ import { ghidraMipsLanguageOverride } from "./GhidraMipsProfile.js";
 import {
   createSimulatedInstallDirectory,
   ghidraProfileInstallationHost as host,
+  simulatedLanguageModule,
 } from "./GhidraInstallation.fixture.js";
 import type { GhidraClientOptions } from "./GhidraClientTypes.js";
 import type { GhidraHeadlessLauncher } from "./GhidraLauncher.js";
@@ -30,8 +31,10 @@ beforeAll(async () => {
   );
   installDir = directory.path;
   disposeInstallDir = directory.dispose;
-  const languages = join(installDir, "Ghidra/Processors/ARM/data/languages");
-  await mkdir(languages, { recursive: true });
+  const languages = await simulatedLanguageModule(
+    installDir,
+    "Ghidra/Processors/ARM",
+  );
   await writeFile(
     join(languages, "ARM.ldefs"),
     `<language_definitions><language processor="ARM" endian="little" size="32" variant="Cortex" version="1.0" slafile="ARM.sla" processorspec="ARM.pspec" id="ARM:LE:32:Cortex"><description>ARM Cortex override fixture</description><compiler name="default" spec="default.cspec" id="default"/></language></language_definitions>`,
@@ -321,7 +324,8 @@ describe("Ghidra ARM client import wiring", () => {
       const resolved = await (
         mode === "conflicting override" ? plain : ghidra
       ).resolveAnalysisProfile(target());
-      if (!resolved.ok || resolved.value.profile === null)
+      if (!resolved.ok) throw resolved.error;
+      if (resolved.value.profile === null)
         throw new Error("Expected ARM profile");
       const client = ghidra.createClient(target(), resolved.value.profile);
       try {

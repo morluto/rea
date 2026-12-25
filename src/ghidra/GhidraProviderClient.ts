@@ -45,6 +45,7 @@ import {
   ghidraSeedFailure,
   ghidraSeedLimitations,
 } from "./GhidraAnalysisSeeds.js";
+import { ghidraLanguageDefinitionSchema } from "./GhidraLanguageCatalog.js";
 import {
   ghidraEffectiveImportLanguage,
   ghidraPinnedLanguage,
@@ -559,6 +560,23 @@ export const createGhidraProviderClient = (input: {
       ),
     );
   const seeds = seedProfile.data;
+  const definitionProfile = ghidraLanguageDefinitionSchema
+    .optional()
+    .safeParse(committedProfile.parameters.language_definition);
+  if (
+    !definitionProfile.success ||
+    (target.format === "raw-binary" && target.architecture === undefined) !==
+      (definitionProfile.data !== undefined)
+  )
+    return err(
+      new ProviderAdapterError("ghidra", "open_binary", {
+        diagnostics: {
+          reason:
+            "A caller-selected language opens only with the language definition that its analysis profile committed; resolve the profile again.",
+        },
+      }),
+    );
+  const languageDefinition = definitionProfile.data;
   const parameterLanguage = ghidraProfileLanguageOverride(
     committedProfile.parameters,
   );
@@ -657,10 +675,7 @@ export const createGhidraProviderClient = (input: {
   const disabledAnalyzerLimitations: string[] = [];
   const rawLanguage =
     target.format === "raw-binary"
-      ? ghidraRawBinaryLanguage(
-          target.architecture,
-          target.rawLoad.architectureVariant,
-        )
+      ? ghidraRawBinaryLanguage(target)
       : undefined;
   const universalContainerImport =
     target.format === "mach-o-universal" &&
@@ -855,6 +870,9 @@ export const createGhidraProviderClient = (input: {
               GHIDRA_PROCESSOR_LABELS_NOT_APPLIED
                 ? { applyProcessorLabels: false as const }
                 : {}),
+              ...(languageDefinition === undefined
+                ? {}
+                : { languageDefinition }),
             },
           }),
       ...(target.format === "gamecube-dol"

@@ -14,7 +14,9 @@ import {
   rawBinaryEntryPointSchema,
   rawLoadIdentity,
   rawLoadIdentitySchema,
+  rawLoadProviderLanguage,
 } from "./rawBinary.js";
+import type { ProviderLanguageIdentity } from "./providerLanguage.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 
 const flashOffsetSchema = z.number().int().min(0).max(0xffff_ffff).nullable();
@@ -41,6 +43,13 @@ export const fileTargetSelectionSchema = z.discriminatedUnion("kind", [
 ]);
 
 export type FileTargetSelection = z.infer<typeof fileTargetSelectionSchema>;
+
+export const selectionProviderLanguage = (
+  selection: FileTargetSelection | null | undefined,
+): ProviderLanguageIdentity | undefined =>
+  selection?.kind === "entry-point"
+    ? rawLoadProviderLanguage(selection.raw_load)
+    : undefined;
 
 export const fileTargetIdentitySchema = z.strictObject({
   kind: z.literal("file"),
@@ -262,15 +271,19 @@ const coordinateKey = (identity: TargetIdentity): string => {
       : undefined;
   if (identity.kind !== "file" || load === undefined)
     return targetIdentityKey(identity);
-  const encoded = serializeIdentity({
+  const placed = {
     kind: "raw-load-coordinates",
     sha256: identity.sha256,
     format: identity.format,
     architecture: identity.architecture,
     version: load.version,
     base_address: load.base_address,
-    architecture_variant: load.architecture_variant ?? null,
-  });
+  };
+  const encoded = serializeIdentity(
+    load.version === 1
+      ? { ...placed, architecture_variant: load.architecture_variant ?? null }
+      : { ...placed, provider_language: load.provider_language },
+  );
   return `coordinates_${sha256Hex(encoded)}`;
 };
 

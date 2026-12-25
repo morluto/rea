@@ -839,6 +839,7 @@ const selectArchitecture = (
   available: readonly LipoArchitecture[],
 ): Result<SelectedLipoArchitecture | null, MachoSliceSelectionRefusal> =>
   target.kind !== "executable" ||
+  target.architecture === undefined ||
   (target.availableArchitectures.length < 2 && available.length < 2)
     ? ok(null)
     : selectLipoArchitecture(

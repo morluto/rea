@@ -208,7 +208,10 @@ export class HopperProvider implements AnalysisProviderCandidate {
           "GameCube DOL analysis requires the Ghidra adapter with a caller-selected gamecube-dol format.",
         diagnostics,
       };
-    if (isHopperDeclinedArchitecture(target.architecture))
+    if (
+      target.architecture !== undefined &&
+      isHopperDeclinedArchitecture(target.architecture)
+    )
       return {
         status: "unsupported",
         code: "architecture_unsupported",

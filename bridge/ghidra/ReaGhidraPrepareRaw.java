@@ -1,18 +1,33 @@
+import generic.jar.ResourceFile;
+import ghidra.app.plugin.processors.sleigh.SleighCompilerSpecDescription;
+import ghidra.app.plugin.processors.sleigh.SleighLanguageDescription;
 import ghidra.app.script.GhidraScript;
 import ghidra.program.model.address.Address;
+import ghidra.program.model.address.AddressSpace;
+import ghidra.program.model.lang.CompilerSpecDescription;
+import ghidra.program.model.lang.LanguageDescription;
 import ghidra.program.model.lang.Register;
 import ghidra.program.model.listing.Program;
 import ghidra.program.model.mem.MemoryBlock;
 import ghidra.program.model.mem.MemoryBlockSourceInfo;
+import java.io.InputStream;
 import java.math.BigInteger;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 public final class ReaGhidraPrepareRaw extends GhidraScript {
     @Override
     public void run() throws Exception {
         String[] arguments = getScriptArgs();
-        if (arguments.length != 4) {
+        if (arguments.length != 4 && arguments.length != 5) {
             throw new IllegalArgumentException(
-                "Raw binary preparation requires the committed language, load base, entry and entry context"
+                "Raw binary preparation requires the committed language, load base, entry and entry context, " +
+                    "and the committed definition of a caller-selected language"
             );
         }
         String expectedLanguage = arguments[0];
@@ -24,6 +39,9 @@ public final class ReaGhidraPrepareRaw extends GhidraScript {
             throw new IllegalArgumentException(
                 "Raw binary preparation requires the committed language and BinaryLoader import"
             );
+        }
+        if (arguments.length == 5) {
+            requireCommittedDefinition(expectedLanguage, arguments[4]);
         }
         Address base = currentProgram.getAddressFactory().getDefaultAddressSpace().getAddress(baseHex);
         Address entry = currentProgram.getAddressFactory().getDefaultAddressSpace().getAddress(entryHex);
@@ -63,5 +81,73 @@ public final class ReaGhidraPrepareRaw extends GhidraScript {
             throw new IllegalStateException("Raw binary entry cannot be decoded as a function");
         }
         currentProgram.getOptions(Program.PROGRAM_INFO).setBoolean("REA raw binary prepared", true);
+    }
+
+    private void requireCommittedDefinition(String language, String committed) throws Exception {
+        Map<String, String> values = new LinkedHashMap<>();
+        for (String item : committed.split(";")) {
+            String[] assignment = item.split("=", 2);
+            if (assignment.length != 2 || values.put(assignment[0], assignment[1]) != null) {
+                throw new IllegalArgumentException("Raw binary language definition must be KEY=VALUE pairs");
+            }
+        }
+        if (!values.keySet().equals(Set.of("bits", "ldefs", "sla", "pspec", "cspec"))) {
+            throw new IllegalArgumentException("Raw binary language definition must name bits, ldefs, sla, pspec and cspec");
+        }
+        LanguageDescription description = currentProgram.getLanguage().getLanguageDescription();
+        CompilerSpecDescription compiler = currentProgram.getCompilerSpec().getCompilerSpecDescription();
+        if (!(description instanceof SleighLanguageDescription sleigh) ||
+            !(compiler instanceof SleighCompilerSpecDescription cspec)) {
+            throw new IllegalStateException("Raw binary language " + language + " is not a SLEIGH language definition");
+        }
+        requireDigest(language, "ldefs", sleigh.getDefsFile(), values.get("ldefs"));
+        requireDigest(language, "sla", sleigh.getLanguageFile().getSlaFile(), values.get("sla"));
+        requireDigest(language, "pspec", sleigh.getSpecFile(), values.get("pspec"));
+        requireDigest(language, "cspec", cspec.getFile(), values.get("cspec"));
+        AddressSpace space = currentProgram.getLanguage().getAddressFactory().getDefaultAddressSpace();
+        int bits = Integer.parseInt(values.get("bits"));
+        if (space.getAddressableUnitSize() != 1) {
+            throw new IllegalStateException(
+                "Raw binary language " + language + " has a default address space " + space.getName() +
+                    " that is not byte-addressed"
+            );
+        }
+        if (space.getSize() != bits) {
+            throw new IllegalStateException(
+                "Raw binary language " + language + " has a " + space.getSize() + "-bit default address space " +
+                    space.getName() + ", not the " + bits + " bits its .ldefs entry declares"
+            );
+        }
+        List<String> loaded = new ArrayList<>();
+        for (AddressSpace candidate : currentProgram.getLanguage().getAddressFactory().getAllAddressSpaces()) {
+            if (candidate.isLoadedMemorySpace()) {
+                loaded.add(candidate.getName());
+            }
+        }
+        if (!loaded.equals(List.of(space.getName()))) {
+            throw new IllegalStateException(
+                "Raw binary language " + language + " has loaded memory spaces " + loaded +
+                    "; REA admits a caller-selected language only when its default space is the only one"
+            );
+        }
+    }
+
+    private static void requireDigest(String language, String role, ResourceFile file, String expected)
+        throws Exception {
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        try (InputStream input = file.getInputStream()) {
+            byte[] buffer = new byte[65536];
+            for (int count = input.read(buffer); count >= 0; count = input.read(buffer)) {
+                digest.update(buffer, 0, count);
+            }
+        }
+        String observed = HexFormat.of().formatHex(digest.digest());
+        if (!observed.equals(expected)) {
+            throw new IllegalStateException(
+                "Raw binary language " + language + " loaded " + role + " file " + file.getName() +
+                    " with SHA-256 " + observed + ", not the committed " + expected +
+                    "; the definition changed after REA resolved it, so reopen the target"
+            );
+        }
     }
 }

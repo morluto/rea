@@ -13,8 +13,13 @@ import { err, ok, type Result } from "../domain/result.js";
 import {
   GHIDRA_RAW_ENTRY_CONTEXT,
   ghidraRawBinaryLanguage,
+  ghidraRawProcessorLabels,
 } from "./GhidraRawBinaryLanguage.js";
-import { isLegacyRawLoad, rawEntryRoleAndBasis } from "../domain/rawBinary.js";
+import {
+  RAW_CALLER_ENTRY,
+  isLegacyRawLoad,
+  rawEntryRoleAndBasis,
+} from "../domain/rawBinary.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 import {
   GHIDRA_COM_EXECUTABLE_FORMAT,
@@ -513,10 +518,7 @@ export const attestGhidraRawBinaryLoadImage = (
       "Ghidra raw-binary snapshot digest does not match the admitted target",
     );
   const { rawLoad } = target;
-  const language = ghidraRawBinaryLanguage(
-    target.architecture,
-    rawLoad.architectureVariant,
-  );
+  const language = ghidraRawBinaryLanguage(target);
   const { baseAddress, entryPoint } = rawLoad;
   const base = BigInt(baseAddress);
   const last = hexLiteral(base + BigInt(snapshot.bytes) - 1n);
@@ -533,11 +535,12 @@ export const attestGhidraRawBinaryLoadImage = (
     observations.compiler_spec_id,
   );
   check("image_base", "0x0", observations.image_base);
-  check(
-    "default_address_space",
-    language.defaultAddressSpace,
-    observations.default_address_space,
-  );
+  if (language.defaultAddressSpace !== undefined)
+    check(
+      "default_address_space",
+      language.defaultAddressSpace,
+      observations.default_address_space,
+    );
   checkSource(observations.source_files, snapshot.bytes, target.sha256);
   check("mapping_count", 1, fileMappings.length);
   check(
@@ -591,7 +594,7 @@ export const attestGhidraRawBinaryLoadImage = (
     observations.entry_points.find((entry) => entry === entryPoint) ?? null,
   );
   check("relocation_records", [], observations.relocations);
-  if (rawLoad.architectureVariant !== undefined)
+  if (ghidraRawProcessorLabels(rawLoad) !== undefined)
     check("entry_points", [entryPoint], [...observations.entry_points].sort());
   if (rawLoad.entryIsaMode !== undefined) {
     const context = GHIDRA_RAW_ENTRY_CONTEXT[rawLoad.entryIsaMode];
@@ -605,6 +608,39 @@ export const attestGhidraRawBinaryLoadImage = (
     );
   }
   const status = checks.every((item) => item.matched) ? "verified" : "mismatch";
+  const segments = [
+    {
+      name: "image",
+      address: baseAddress,
+      size: snapshot.bytes,
+      backing: { kind: "source-range", source: 0, offset: 0 },
+    },
+  ];
+  if (target.architecture === undefined)
+    return ok(
+      nativeLoadImageSchema.parse({
+        status,
+        layout: "segments",
+        version: 2,
+        format: "raw-binary",
+        target_sha256: target.sha256,
+        architecture: null,
+        language_id: language.languageId,
+        compiler_spec_id: language.compilerSpecId,
+        file_bytes: snapshot.bytes,
+        segments,
+        entries: [{ address: entryPoint, ...RAW_CALLER_ENTRY }],
+        observations,
+        checks,
+        limitations: [
+          "Raw binary is a headerless interpretation explicitly selected by the caller, not format identification from file bytes.",
+          "The caller selected the Ghidra language. REA did not check that it decodes this image.",
+          "Verification covers complete original/modified source identity, initialized and loaded non-overlay file bytes in the language's default address space, the committed base and entry, and the import of the selected Ghidra language. File offset 0 is mapped at the base. No original executable bytes are changed.",
+          "Verification requires the committed entry to be the only external entry.",
+          "Mapping ends are inclusive; a mismatching digest identifies its source range, not the first differing byte.",
+        ],
+      }),
+    );
   if (!isLegacyRawLoad(rawLoad))
     return ok(
       nativeLoadImageSchema.parse({
@@ -620,14 +656,7 @@ export const attestGhidraRawBinaryLoadImage = (
         language_id: language.languageId,
         compiler_spec_id: language.compilerSpecId,
         file_bytes: snapshot.bytes,
-        segments: [
-          {
-            name: "image",
-            address: baseAddress,
-            size: snapshot.bytes,
-            backing: { kind: "source-range", source: 0, offset: 0 },
-          },
-        ],
+        segments,
         entries: [
           {
             address: entryPoint,

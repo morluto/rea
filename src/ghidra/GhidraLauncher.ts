@@ -23,6 +23,10 @@ import type {
   GhidraRiscvCallingConvention,
   GhidraRiscvLoadPreparation,
 } from "./GhidraRiscvProfile.js";
+import {
+  GHIDRA_LANGUAGE_DEFINITION_FILES,
+  type GhidraLanguageDefinitionCommitment,
+} from "./GhidraLanguageCatalog.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
 import { mkdir, realpath } from "node:fs/promises";
 import { basename, dirname, join, posix, win32 } from "node:path";
@@ -233,7 +237,18 @@ export interface GhidraRawBinaryImport {
   readonly entryPoint: string;
   readonly entryContext?: { readonly register: string; readonly value: string };
   readonly applyProcessorLabels?: false;
+  readonly languageDefinition?: GhidraLanguageDefinitionCommitment;
 }
+
+export const ghidraLanguageDefinitionArgument = (
+  definition: GhidraLanguageDefinitionCommitment,
+): string =>
+  [
+    `bits=${String(definition.address_bits)}`,
+    ...GHIDRA_LANGUAGE_DEFINITION_FILES.map(
+      ({ role }) => `${role}=${definition.files[role].sha256}`,
+    ),
+  ].join(";");
 
 export interface GhidraHeadlessLauncherOptions {
   readonly environment: Readonly<NodeJS.ProcessEnv>;
@@ -1148,6 +1163,9 @@ export const ghidraHeadlessArguments = (
           rawBinary.entryContext === undefined
             ? "language-default"
             : `${rawBinary.entryContext.register}=${rawBinary.entryContext.value}`,
+          ...(rawBinary.languageDefinition === undefined
+            ? []
+            : [ghidraLanguageDefinitionArgument(rawBinary.languageDefinition)]),
         ]),
     ...(gamecubeDol === undefined
       ? []

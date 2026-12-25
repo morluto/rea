@@ -5,6 +5,7 @@ import {
 } from "./evidence.js";
 import {
   sameTargetCoordinates,
+  selectionProviderLanguage,
   type FileTargetIdentity,
 } from "./targetIdentity.js";
 import { AnalysisInputError } from "./analysisErrorCore.js";
@@ -46,7 +47,8 @@ export const functionSnapshotCoordinateContext = (
   right: FunctionSnapshot,
 ): FunctionSnapshotCoordinateContext => {
   if (left.target.sha256 !== right.target.sha256) return "cross-artifact";
-  return left.target.architecture !== null &&
+  return (left.target.architecture !== null ||
+    selectionProviderLanguage(left.target.selection) !== undefined) &&
     sameTargetCoordinates(left.target, right.target) &&
     functionCoordinateContextsEqual(
       left.evidence.analysis_profile,

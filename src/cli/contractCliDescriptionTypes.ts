@@ -134,6 +134,10 @@ export interface CliTargetOpening {
 export interface CliOpeningFieldProjection extends CliFieldProjection {
   readonly values?: readonly [string, ...string[]];
   readonly callerPath?: true;
+  readonly members?: {
+    readonly options: Readonly<Record<string, CliFieldProjection>>;
+    readonly fixed?: Readonly<Record<string, string>>;
+  };
 }
 
 export interface ContractCliOpeningOption {
