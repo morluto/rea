@@ -295,6 +295,12 @@ can share one body. When an arm jumps just past the next case’s selector
 pop, it falls through to that case without a `break`. A jump to the pop
 itself would discard the selector twice and stays unsupported.
 
+MTASC can instead save the selector in register zero. The first test
+uses the value left on the stack and subsequent tests read the saved
+register. REA keeps the assignment before the switch and prints the
+cases in bytecode order. The default can precede another case. When all
+cases return or throw, a shared fallback stays after the switch.
+
 For `DefineFunction2`, the reader follows parameter registers and preloaded
 `this`, `arguments`, `_root`, `_parent` and `_global` values. An unnamed
 register parameter gets a positional label such as `arg1`. The first
@@ -884,6 +890,23 @@ to `symbol_bytes`, charging input blocks, ABC metadata, property name lookups an
 statement text. If it runs out, look for `limited`. Increase
 `artifact_limits.swf.symbol_bytes` within the documented range and retry.
 Reconstruction never executes a script.
+
+### Extract embedded images
+
+Each top-level [`DefineBitsJPEG2`](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=140)
+tag gets an occurrence such as `images/1.jpeg` in definition order.
+SWF 8 and later can also carry PNG or GIF89a data here. Select the
+occurrence by its `occurrence_id` to save the encoded bytes directly.
+REA checks the image header, dimensions and end marker without decoding
+the pixels. This does not establish that every scan or frame is intact.
+
+For `conversion: "embedded"`, the payload starts at the image signature.
+A pre-SWF 8 JPEG can have a stray end and start marker pair before the
+real start. REA skips that pair. Only an uncompressed movie can report
+a direct `source_location`. An unrecognized format or invalid header
+leaves the complete tag payload in a `.bin` file with `conversion` set to
+`unsupported` or `malformed`. At matching paths, artifact comparison
+checks the tag code and character ID and ignores the offset.
 
 ### Extract vector shapes
 
