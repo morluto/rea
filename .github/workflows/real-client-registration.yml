@@ -7,6 +7,7 @@ on:
     paths:
       - ".github/workflows/real-client-registration.yml"
       - ".nvmrc"
+      - ".npmrc"
       - "package*.json"
       - "scripts/rea.mjs"
       - "scripts/verify-*-client.mjs"

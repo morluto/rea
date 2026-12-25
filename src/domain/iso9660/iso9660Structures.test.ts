@@ -7,6 +7,7 @@ import {
 } from "./iso9660Dates.js";
 import { parseIso9660VolumeDescriptors } from "./iso9660VolumeDescriptors.js";
 import {
+  admitIso9660Extent,
   extentOf,
   ISO9660_DESCRIPTOR_OFFSET,
   iso9660DirectoryRecordAt,
@@ -826,6 +827,73 @@ it.each([0, 12, 2048, 2132])(
           field: "volume_descriptor",
           offset: seen < 2048 ? length : 34816,
           extent: { availableBytes: seen % 2048, requiredBytes: 2048 },
+        },
+      },
+    });
+  },
+);
+
+it.each([
+  {
+    name: "an extent starting past the image end",
+    extent: extentOf({
+      offset: 100,
+      extentLocation: 10,
+      extendedAttributeLength: 0,
+      dataLength: 512,
+      fileUnitSize: 0,
+      interleaveGapSize: 0,
+    }),
+    fileSize: 8 * ISO9660_SECTOR_BYTES,
+    volumeBytes: 12 * ISO9660_SECTOR_BYTES,
+    offset: 102,
+    field: "extent_location",
+    requiredBytes: 10 * ISO9660_SECTOR_BYTES + 512,
+  },
+  {
+    name: "an extent ending past the image end",
+    extent: extentOf({
+      offset: 100,
+      extentLocation: 4,
+      extendedAttributeLength: 0,
+      dataLength: 3 * ISO9660_SECTOR_BYTES,
+      fileUnitSize: 0,
+      interleaveGapSize: 0,
+    }),
+    fileSize: 5 * ISO9660_SECTOR_BYTES,
+    volumeBytes: 10 * ISO9660_SECTOR_BYTES,
+    offset: 110,
+    field: "data_length",
+    requiredBytes: 7 * ISO9660_SECTOR_BYTES,
+  },
+  {
+    name: "an interleaved extent whose gaps push the physical end past the image end",
+    extent: extentOf({
+      offset: 200,
+      extentLocation: 4,
+      extendedAttributeLength: 0,
+      dataLength: 2 * ISO9660_SECTOR_BYTES,
+      fileUnitSize: 1,
+      interleaveGapSize: 2,
+    }),
+    fileSize: 6 * ISO9660_SECTOR_BYTES,
+    volumeBytes: 10 * ISO9660_SECTOR_BYTES,
+    offset: 210,
+    field: "data_length",
+    requiredBytes: 8 * ISO9660_SECTOR_BYTES,
+  },
+])(
+  "reports exact byte bounds for $name",
+  ({ extent, fileSize, volumeBytes, offset, field, requiredBytes }) => {
+    expect(admitIso9660Extent(extent, fileSize, volumeBytes)).toMatchObject({
+      ok: false,
+      error: {
+        failure: {
+          kind: "truncated",
+          format: "iso9660",
+          offset,
+          field,
+          extent: { availableBytes: fileSize, requiredBytes },
         },
       },
     });
