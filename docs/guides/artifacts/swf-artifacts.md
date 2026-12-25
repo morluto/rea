@@ -695,6 +695,13 @@ after updating it, the listing keeps the assignment inside the condition.
 A test can start with debug records. A `continue` still targets the
 original start of the test, before those records.
 
+Apache Royale can place strict comparisons after the case bodies.
+REA follows a table that tests one register against distinct signed
+byte values in case order and ends with a jump to the default label.
+Each case must reach the next label or break to the same exit. The
+last case must skip the comparisons. For example, cases 10 and 80
+can share an exit without a dense table between them.
+
 For sparse case values, Haxe can emit a chain of comparisons instead
 of a switch table. A matching arm can leave the loop or continue to
 its test. If a second jump follows that exit, it must reach the same
