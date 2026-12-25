@@ -644,7 +644,9 @@ scope stack alone.
 A `return` or `throw` at the end of an arm stays inside the condition.
 Inside a loop with a trailing test, the exit must end a condition in the
 body. The other path can continue through the body or reach the next
-test. Outside the loop, the reader can skip an unreachable
+test. A compiler may leave one unreachable jump after the exit. REA
+skips that jump only if it ends the arm and targets the start of this
+loop’s test. Outside the loop, the reader can skip an unreachable
 jump ending that arm when it leads to the end of an enclosing arm, a final
 void return or the method end. A jump can also reach the enclosing arm's
 own exit jump when that jump follows another return or throw.
