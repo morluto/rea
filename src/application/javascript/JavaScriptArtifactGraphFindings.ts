@@ -4,6 +4,8 @@ import { compactStringIdentityKey } from "../../domain/compactStringIdentity.js"
 import { resolveBundleClientSdkFindings } from "../../domain/javascript/javascriptClientSdkEndpoints.js";
 import type { ApplicationNode } from "../../domain/javascript/javascriptApplicationGraphSchemas.js";
 import {
+  isScriptUrlReference,
+  javaScriptReferenceSiteKey,
   VITE_OUTPUT_DEPENDENCY_PREFIX,
   type JavaScriptSourceRange,
   type JavaScriptStaticAnalysis,
@@ -45,11 +47,6 @@ type StaticEndpoint = JavaScriptStaticAnalysis["endpoints"][number];
 type StaticStorage = JavaScriptStaticAnalysis["storage"][number];
 type StaticRolePath = JavaScriptStaticAnalysis["role_paths"][number];
 type StaticSourceMap = JavaScriptStaticAnalysis["source_map_urls"][number];
-
-const isScriptUrlReference = (
-  kind: StaticReference["kind"],
-): kind is "worker" | "service-worker" | "worklet" =>
-  kind === "worker" || kind === "service-worker" || kind === "worklet";
 
 interface FindingInput<Value> {
   readonly file: JavaScriptArtifactFile;
@@ -311,14 +308,14 @@ const addReference = (
     omissions.imports.set(input.file.path, targets);
   }
   if (isScriptUrlReference(input.value.kind)) {
+    const { kind, location, path_base, specifier } = input.value;
+    const namespace = path_base === undefined ? kind : `${kind}:${path_base}`;
     const worker = context.accumulator.addNode({
-      kind: input.value.kind,
+      kind,
       identity: artifactLocalIdentity(
         input.file.sha256,
-        input.value.path_base === undefined
-          ? input.value.kind
-          : `${input.value.kind}:${input.value.path_base}`,
-        input.value.specifier ?? input.value.expression,
+        specifier === null ? `${namespace}:source-site` : namespace,
+        specifier ?? javaScriptReferenceSiteKey(location),
       ),
       observations: [
         {

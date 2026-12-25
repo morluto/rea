@@ -73,3 +73,27 @@ it.each([
     await expect(graphIdentities(template)).resolves.toEqual(expected);
   },
 );
+
+it.each([
+  ["worker", "new Worker"],
+  ["service-worker", "navigator.serviceWorker.register"],
+  ["worklet", "CSS.paintWorklet.addModule"],
+] as const)("keeps separate unresolved %s call sites", async (kind, callee) => {
+  const program = [
+    "https:fixture-first@one.js",
+    "https:fixture-second@two.js",
+    "./worker.js",
+    "./worker.js",
+  ]
+    .map(
+      (url) => `${callee}(new URL(${JSON.stringify(url)}, import.meta.url));`,
+    )
+    .join("\n");
+  const references = (await graphIdentities(program)).filter(
+    (identity) => identity.kind === kind,
+  );
+  expect(references).toHaveLength(3);
+  expect(new Set(references.map(({ key }) => key)).size).toBe(3);
+  expect(references.filter(({ key }) => key === "./worker.js")).toHaveLength(1);
+  expect(JSON.stringify(references)).not.toContain("fixture-");
+});

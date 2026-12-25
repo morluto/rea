@@ -23,6 +23,8 @@
 
 - Keep Electron findings in files that bundle a path setter such as `dot-prop` or `zod`, whose receiver loop previously cast doubt on every `require("electron")`. [#7253](https://github.com/morluto/rea/issues/7253).
 
+- Keep base-dependent Worker, service worker, and worklet URLs unresolved, with distinct graph entries for separate call sites and possible credentials redacted. [#24164](https://github.com/morluto/rea/pull/24164). Thanks @XiaoBinGan.
+
 - Keep Electron windows, IPC handlers and preloads when `--source-path` / `source_paths` selects a `.js` file without its `package.json`. REA now reads the nearest one for the module type. [#7253](https://github.com/morluto/rea/issues/7253).
 
 - Raise the default `javascript.member_mutation_alias_states` from 524,288 to 1,048,576, so large bundles such as Bitwarden desktop's 5 MB `main.js` are analyzed without changing a setting. [#7253](https://github.com/morluto/rea/issues/7253).

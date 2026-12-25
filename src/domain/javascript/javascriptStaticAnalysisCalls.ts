@@ -57,7 +57,11 @@ import type {
   JavaScriptFindingContext as FindingContext,
   JavaScriptReferenceInput as ReferenceInput,
 } from "./javascriptStaticAnalysisState.js";
-import { VITE_OUTPUT_DEPENDENCY_PREFIX } from "./javascriptStaticAnalysisTypes.js";
+import {
+  isScriptUrlReference,
+  javaScriptReferenceSiteKey,
+  VITE_OUTPUT_DEPENDENCY_PREFIX,
+} from "./javascriptStaticAnalysisTypes.js";
 import {
   resolveSemanticBindingState,
   semanticBindingLookupAt,
@@ -1350,9 +1354,14 @@ export const addReference = (
                 )),
         }
       : { specifier, expression: null };
+  const location = range(input.node);
+  const identity =
+    specifier === null && isScriptUrlReference(input.kind)
+      ? `site\0${javaScriptReferenceSiteKey(location)}`
+      : `value\0${reference.specifier ?? reference.expression}`;
   addLocatedFinding(context, {
     collection: context.accumulator.references,
-    key: `reference\0${input.kind}\0${input.operation ?? "load"}\0${reference.specifier ?? reference.expression}\0${input.resolutionBasePath ?? ""}`,
+    key: `reference\0${input.kind}\0${input.operation ?? "load"}\0${identity}\0${input.resolutionBasePath ?? ""}`,
     node: input.node,
     value: {
       kind: input.kind,
@@ -1367,7 +1376,7 @@ export const addReference = (
         : { loader_authority: input.loaderAuthority }),
       ...(input.pathBase === undefined ? {} : { path_base: input.pathBase }),
       module_key: null,
-      location: range(input.node),
+      location,
     },
   });
 };

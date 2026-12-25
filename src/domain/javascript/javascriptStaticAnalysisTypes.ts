@@ -50,6 +50,15 @@ export type JavaScriptStaticReference = JavaScriptStaticReferenceState &
     | { readonly specifier: null; readonly expression: string }
   );
 
+export const isScriptUrlReference = (
+  kind: JavaScriptStaticReference["kind"],
+): kind is "worker" | "service-worker" | "worklet" =>
+  kind === "worker" || kind === "service-worker" || kind === "worklet";
+
+export const javaScriptReferenceSiteKey = ({
+  start: { line, column },
+}: JavaScriptSourceRange): string => `${String(line)}:${String(column)}`;
+
 export interface JavaScriptStaticEndpoint {
   readonly kind: "route" | "network";
   readonly value: string;
