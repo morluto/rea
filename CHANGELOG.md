@@ -2040,6 +2040,8 @@
 
 - Settle pending MCP responses and detach stdin when stdout closes before acknowledging the writes. [#19837](https://github.com/morluto/rea/pull/19837). Thanks @ShuaixinHuang01.
 
+- Cancel pending MCP stdio requests and detach stdin when stdout closes before their replies start.
+
 - Prepare keyword search only when MCP discovery needs it, and reuse alphabetical browse order across pages.
 
 - Defer loading retained-analysis views until the MCP runtime starts, reducing startup work for catalog-only connections.
