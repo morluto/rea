@@ -1,5 +1,4 @@
 import { createCommandCli } from "../../support/cli/commandCli.js";
-import { chmod } from "node:fs/promises";
 import { delimiter, resolve } from "node:path";
 import { z } from "zod";
 import { expect, it } from "vitest";
@@ -8,6 +7,7 @@ import { registerCliCommand } from "../../../src/cli/commandRegistry.js";
 import { createCliShell } from "../../../src/cli/cliShell.js";
 import { createCliCompletions } from "../../../src/cli/completions.js";
 import type { CompletionShell } from "../../../src/cli/completionProtocol.js";
+import { writeCommandStub } from "../../fixtures/shellStub.js";
 import { workspaceCliTest } from "../../support/cli/workspaceCliFixture.js";
 import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 
@@ -687,11 +687,10 @@ workspaceCliTest.skipIf(process.platform === "win32")(
       "nushell",
     ]);
     expect(hook.exitCode, hook.stderr).toBe(0);
-    await workspace.write(
-      "rea",
+    await writeCommandStub(
+      workspace.path("rea"),
       '#!/bin/sh\nexec "$REA_TEST_NODE" "$REA_TEST_DISPATCHER" "$@"\n',
     );
-    await chmod(resolve(workspace.root, "rea"), 0o755);
     for (const path of [
       "sample file.txt",
       "inspect-byte-entropy-draft",
