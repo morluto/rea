@@ -758,8 +758,13 @@ name ("The romfs filename byte allowance"), 16 MiB of aggregate expanded
 logical, source and resolved hard link target paths ("The romfs expanded path
 allowance"), and 16 MiB of
 aggregate raw bytes for retained symlink targets ("The romfs symlink target
-byte allowance"). This release has no runtime override for them. Regular file bytes share
-`artifact_limits.expanded_bytes`. See
+byte allowance"). This release has no runtime override for them.
+
+Regular file bytes share `artifact_limits.expanded_bytes`. A complete romfs
+inventory reports the total as `required_value`. With incomplete coverage,
+`lower_bound` counts only regular files with a known size and an available
+data range. Increasing the byte allowance cannot recover unvisited entries
+or repair an invalid directory. See
 [Linux romfs images](../guides/firmware/romfs-images.md).
 
 Classic Mac OS PEF (`Joy!peff`) parsing refuses two representation allowances.

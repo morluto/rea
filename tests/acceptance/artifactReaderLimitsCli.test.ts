@@ -21,6 +21,7 @@ import {
   androidVbmetaDescriptorCountOverflow,
 } from "../../src/domain/firmware/androidVbmeta.fixture.js";
 import type { ArtifactReaderLimitsInput } from "../../src/domain/artifactReaderLimits.js";
+import { buildRomfsImage } from "../../src/domain/firmware/romfs.fixture.js";
 import { buildIso9660Image } from "../../src/domain/iso9660/iso9660.fixture.js";
 import {
   artifactExtractionResultSchema,
@@ -252,6 +253,67 @@ for (const { format, create, expansion } of readers) {
     );
   });
 }
+
+test("distinguishes a partial romfs walk from a complete expansion total", async ({
+  cli,
+  workspace,
+}) => {
+  const path = workspace.path("image.romfs");
+  const { bytes, headerOffsets } = buildRomfsImage({
+    includeRootDotEntries: false,
+    entries: [
+      { kind: "file", name: "first", content: Buffer.alloc(5) },
+      { kind: "symlink", name: "alias", target: "first" },
+      { kind: "file", name: "second", content: Buffer.alloc(7) },
+      { kind: "file", name: "third", content: Buffer.alloc(13) },
+    ],
+  });
+  const inspect = (expanded_bytes: number) =>
+    cli.run({
+      arguments: [
+        "inspect-artifact",
+        path,
+        "--json",
+        "--artifact-limits",
+        JSON.stringify({ expanded_bytes }),
+      ],
+    });
+  await writeFile(path, bytes);
+  const complete = await inspect(1);
+  expect(complete.exitCode).toBe(1);
+  expect(complete.json).toHaveProperty(
+    "details.reader_limit.required_value",
+    25,
+  );
+  expect(complete.json).not.toHaveProperty("details.reader_limit.lower_bound");
+
+  const second = headerOffsets.get("second")!;
+  bytes.writeUInt32BE(second | 2, second);
+  await writeFile(path, bytes);
+  const partial = await inspect(1);
+  expect(partial.exitCode).toBe(1);
+  expect(partial.json).toMatchObject({
+    code: "resource_constraint",
+    details: {
+      boundary: "capacity",
+      reader_limit: {
+        parameter: "artifact_limits.expanded_bytes",
+        effective_value: 1,
+        lower_bound: 12,
+        can_increase: true,
+      },
+    },
+  });
+  expect(partial.json).not.toHaveProperty(
+    "details.reader_limit.required_value",
+  );
+
+  const retried = await inspect(12);
+  expect(retried.exitCode, retried.stderr).toBe(0);
+  const { inventory } = readInspection(retried.json);
+  expect(inventory.coverage.status).toBe("unknown");
+  expect(inventory.manifest.root_sha256).toBe(digest(bytes));
+});
 
 test("rejects malformed directory dimensions before suggesting a budget increase", async ({
   cli,
