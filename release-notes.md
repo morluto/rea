@@ -2563,6 +2563,7 @@
 * **ci:** skip the full npm cache restore for timing reports ([#23323](https://github.com/morluto/rea/issues/23323)) ([7469bfc](https://github.com/morluto/rea/commit/7469bfc4e116a047f7d7f8c2eaced9a4d1873dc8))
 * **ci:** skip the language selector for complete CodeQL runs ([#20551](https://github.com/morluto/rea/issues/20551)) ([8abcdf9](https://github.com/morluto/rea/commit/8abcdf9b50e0417bac7827ccb7712c3235f9ea20))
 * **ci:** skip timing history for single-shard test selections ([#20521](https://github.com/morluto/rea/issues/20521)) ([ab10f7f](https://github.com/morluto/rea/commit/ab10f7f48724fb541bacb897a0735028a861b736))
+* **ci:** skip tokenization for impossible record predicate matches ([#24170](https://github.com/morluto/rea/issues/24170)) ([9c5e344](https://github.com/morluto/rea/commit/9c5e34437f2e270fff07e4067c3fdee9f834b606))
 * **ci:** skip unrelated files in the fixed ceiling guard ([#22225](https://github.com/morluto/rea/issues/22225)) ([d1e7f87](https://github.com/morluto/rea/commit/d1e7f87f023f43148d0c89fa479671589dfb3384))
 * **ci:** skip unrelated source files in numeric limit discovery ([#22176](https://github.com/morluto/rea/issues/22176)) ([29f0299](https://github.com/morluto/rea/commit/29f02993ff765b62c74ab5823c0dc8353442cea4))
 * **ci:** skip unrelated TypeScript parses in lint guards ([#23939](https://github.com/morluto/rea/issues/23939)) ([278fef0](https://github.com/morluto/rea/commit/278fef0c2e4fad6a32d88cce239ad10dce76d7f9))
